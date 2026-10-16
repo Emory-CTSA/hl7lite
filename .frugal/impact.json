@@ -1,0 +1,18 @@
+{
+  "schema": "frugal-impact/1",
+  "features": [],
+  "components": [],
+  "integration": {},
+  "impl_seeds": {},
+  "impl_component": {},
+  "class_rules": {
+    "all": [],
+    "none": [],
+    "select": []
+  },
+  "component_ctest": {},
+  "path_ctest": {},
+  "bench": {},
+  "tests": [],
+  "python_dirs": []
+}

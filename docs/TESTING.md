@@ -1,0 +1,49 @@
+# Testing
+
+## Layout
+
+```
+tests/
+  conftest.py                      fixtures: oru_waveform_msg, adt_msg, oru_file (synthetic messages; fake names/ids)
+  test_smoke.py                    import checks for every module + both Cython extensions
+  test_bed_id.py                   NOT a pytest suite: CLI script (see Gaps)
+  unit/test_tokenizer.py           tokenize_hl7_message, level depth helpers, _segment_to_fields, get_with_default
+  unit/test_datatypes.py           fix_time, parse_time_python, convert_field (scalar/missing/list/as_string), missing_values
+  unit/test_string_utils.py        sanitize_nonascii_python, compress/decompress roundtrip (zlib, lz4, none)
+  integration/test_hl7_parsing.py  tokenizer -> HierarchicalMessage -> hl7_data_factory -> to_row_dicts, convert_msg_to_json
+  integration/test_parquet_roundtrip.py  write_hl7data_parquet, load_bed_parquet(s2)
+```
+
+Config: `pyproject.toml` `[tool.pytest.ini_options] testpaths=["tests"], addopts="-v"`.
+
+## Coverage by suite
+
+- **Tokenizer**: return type, segment count, segment names, MSH-first check, depth levels 2-5, repetition split, MSH.2 preserved, missing/unknown field handling.
+- **Datatypes**: timezone offset repair (`-0359/-0401/-0459/-0501`), Python time parser (tz, no tz, fraction, epoch ns, error), conversions for each `DataType`, sentinels.
+- **String utils**: unicode-to-ASCII substitution, compression roundtrips and base64 shape.
+- **HL7 parsing (integration)**: required MSH/PID/PV1, OBR/OBX nesting, factory dispatch (waveform, ADT, unknown OBR raises), row dict keys, JSON output validity.
+- **Parquet**: file creation/append, directory creation, bed key and column preservation, multi-file load.
+- **Smoke**: imports and Cython modules load.
+
+## Running
+
+Prerequisites: build the extensions (`python setup.py build_ext --inplace`, needs C compiler, Cython, numpy) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
+
+```
+pytest tests/unit tests/integration tests/test_smoke.py
+pytest tests/unit/test_tokenizer.py -k level      # subset
+```
+
+Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseline observed on 2026-10-16 in an environment lacking `lz4` and `fastparquet`: 107 passed, 3 failed (`test_evn_stored_for_adt` real defect; `test_import_string_utils`, `test_import_io_utils` environment), plus collection errors for `test_string_utils.py` and `test_parquet_roundtrip.py` from the missing packages.
+
+## Gaps
+
+- `tests/test_bed_id.py` runs code at import (`sys.argv`, `sys.exit(1)`, reads a file) and is collected by `pytest tests`, breaking the run; it needs `BEDS.tsv` data that is not in `tests/`. Convert to a parametrised test with synthetic PV1.3 strings.
+- No tests for: `hl7_extractor_obx` (`extract_pid_from_obx`, `_pid_codes`), `extract_pid`, `hl7_waveform`, `hl7_aecg_test._verify_hl7_msg`, `hl7_io.read_hl7_file*`/`update_patient_info`, `io_utils/wfdb_io.py`, `emory/fs_utils.py`.
+- Bed-id parsing only covered via the string form in fixtures; no per-format cases (Epic 11, Neuron 9, SJ/JC 4-5, EUH 2) or canonicalisation maps.
+- Cython time parser tested only for import (smoke) and via the Python reference `parse_time_python`; `c_parse_time` lacks direct tests (fraction >9 digits, no-offset DST, bad input).
+- Vitals and alarm message paths have no fixture; only waveform and ADT messages exist.
+- Tokenizer non-default separators and escape sequences untested (and unsupported).
+- Parquet schema/row column mismatch (`pat_fn` vs `first_name`) is not caught because tests build their own DataFrame.
+- Suggested regression tests: EVN stored for ADT (exists, failing); OBX before OBR; `Signal` with unknown OBR type; custom MSH separators; `lz4` in declared deps (import check).
+- No CI configuration or coverage tooling found in the repo.

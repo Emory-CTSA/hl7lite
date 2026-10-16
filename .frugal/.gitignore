@@ -1,0 +1,10 @@
+cache.sqlite
+graph.sqlite
+results.sqlite
+blame.sqlite
+analysis.sqlite
+sandbox.cache
+/index/
+/runs/
+/backfill/
+*.tmp*

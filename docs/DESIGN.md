@@ -1,0 +1,83 @@
+# Design
+
+Rationale is taken from code comments where stated; otherwise marked *(inferred)*.
+
+## Tokenizer strategy (`hl7_tokenizer.py`)
+
+- Hand-rolled `str.split` cascade instead of the `hl7`/`hl7apy` packages. Stated rationale (comment above `message_separator`): the `hl7` package was ~12x slower and showed segment concatenation / missing-MSH / hang problems on large data.
+- Depth is controlled by `level` (1 segment, 2 fields, 3 repetitions, 4 components, 5 subcomponents); `tokenize_hl7_message` clamps to >=2. Each deeper split is guarded by an `in` check ("avoids calling split if the delimiter is not present", per comment) so most fields stay `str`. Consequence: field shape is data-dependent (`str` vs `list`), pushed onto `convert_field`/extractors.
+- Segments split by replacing `\n` with `\r` then `split('\r')`; blank segments dropped. Messages are split in `hl7_io.read_hl7_file` on blank lines.
+- A regex variant exists only as commented-out code ("regex is slower").
+- Defect: separators are read from MSH into function *locals* in `tokenize_hl7_message`, but `_segment_to_fields` and helpers use the module-level constants (`|^~\&`). Non-default encoding characters are therefore silently ignored. Also `hl7_str[3]` etc. are read without length check.
+- OBX.5 is converted at tokenize time when `convert_obx_values=True` using OBX.2 (`_convert_obx_value_type`); the default in `hl7_io` is `False`, so conversion happens inside extractors/`Signal` instead. *(inferred: kept so that scalar attributes such as the sample period can be parsed as values while waveform `NA` arrays stay lists.)*
+
+## Generic segment storage in `HierarchicalMessage` (`hl7_ds.py`)
+
+- Commit ea8a35f added `self.all: dict[label, list[segment]]`, filled for every segment, so segments that are not explicitly modelled (EVN, PV2, DG1, ROL, NK1, AL1, IN1, Z-segments) are retained without code changes. `msh`, `pid`, `pv1` (single) and `obrs` (`[{obr, obx[]}]`, OBX attached to the most recent OBR) remain first-class.
+- Required segments: MSH, PID, PV1 (`ValueError` otherwise). `pv2`, `evn`, `dg1` attributes are initialised but never populated (defect: the constructor loop has no `EVN` branch, so `msg.evn` stays `None`; `tests/integration/test_hl7_parsing.py::test_evn_stored_for_adt` fails, verified by run. Fix: add `elif label == "EVN": self.evn = fields` (and PV2/DG1 likewise) in `HierarchicalMessage.__init__`).
+- Defect: an OBX before any OBR raises `IndexError` (`self.obrs[-1]`).
+- Message type dispatch is deliberately outside this class (`hl7_data_factory`) *(inferred: keeps structure and semantics separate)*.
+
+## OBX extraction
+
+- `Signal` keys `attributes` by OBX name, so repeated names within one OBR overwrite each other. Only OBR.4 types `MDC_OBS_WAVE_CTS`, `monitoring of patient`, `MDC_EVT_ALARM` are accepted; others log and `return` leaving `attributes` unset (later `AttributeError`; `__repr__` also references undefined `self.target`).
+- OBX.3 name/code via `extract_signal_name`; channel id via `extract_signal_id` (OBX.4 / OBX.21 per comments in `hl7_ds.py`).
+- Patient identity for vitals messages comes from OBX using vendor-specific code tables `_pid_codes` in `hl7_extractor_obx.py`, selected by OBR.21 source prefix (`source[:9]`), falling back to `defaultcodes`. First non-empty value wins; `""` and `U` normalised to missing.
+- Typed field access is table-driven (`hl7_field_to_pandas_type`); unmapped fields raise. Comment states "all other fields are treated as strings, except explicitly defined ones".
+
+## Waveform handling
+
+- A waveform is an OBR whose OBR.4 code is `69121`; each OBR becomes one row with `values` (list of numbers from the OBX with value type `NA`), `pd_samp_ms` (OBX name containing `TIME_PD_SAMP`), `nsamp`, and OBR start/end times.
+- `values` is always a list (scalar wrapped) because "parquet does not allow mixed types". `nsamp==1` logs a warning, `0` logs an error, row is still emitted.
+- `channel_type` is `channel_to_type.get(channel, 'other_waveform')` (`WV_ECG/BP/CO2/RESP/PPG`, `NUM`, `DEV`, `PID`, `POC`).
+- WFDB export (`io_utils/wfdb_io.py`): default format `16` (comment: ~64K levels is enough for 3-4 significant digits); `get_format_for_array` picks smaller integer formats for integer data; ADC gain/baseline computed per channel (`calc_adc_gain_baseline`, handles min==max); `samples_per_frame` path uses expanded signals for multi-rate channels. File name `<prefix>_<unix start>`; start time converted to naive UTC.
+- Defect: `write_wfdb_segment` catches write exceptions, logs, and still returns the name (caller cannot detect failure).
+
+## Time and timezone parsing
+
+- Goal: nanosecond-precision UTC `datetime64[ns]` / int64 epoch ns. Comments weigh pandas/datetime options and settle on batch conversion of strings, with a C implementation (`parse_time_tz.pyx`) as the fast path; `parse_time_python` is the reference *(inferred)*.
+- `c_parse_time`: `YYYYMMDDHHMMSS[.frac][+/-ZZZZ]`; fraction padded to 9 digits; with offset uses `timegm - offset`; without offset uses `mktime` under process `TZ` = `America/New_York` (set at import, global state). Timestamps without zone are therefore assumed Eastern.
+- `fix_time` repairs offsets off by one minute (`-0359`, `-0401` -> `-0400`; `-0459`, `-0501` -> `-0500`), presumably an upstream device clock/rounding artefact *(inferred)*. Offsets ending in `00`/`30` pass through.
+- Defects: the `timezone` argument of `_c_parse_time_as_epoch_ns` is never used; `src_frac_str2` (truncation to 9 digits) is computed but not applied, so >9 fraction digits make `int()` exceed ns scale; offset detection `ts[-5] in '+-'` may misfire on date-only strings with a trailing sign. Times are kept as strings until output (`HL7Data._get_time_repr`) so rows can serialise as `''` for JSON.
+- Naming: the string `msh_time`/`start_t` columns are `datetime64[ns]` or epoch ns depending on `time_as_epoch`; JSON path uses epoch ns.
+
+## Canonicalisation of bed ids (`hl7_extractor_common.py`)
+
+- Problem: PV1.3 arrives in at least five shapes (Epic 11-component, Neuron 9, SJ/JC 4-5, EUH 2, and `HOSP-UNIT-BED` string) with inconsistent unit/bed spellings across hospitals.
+- Strategy: per-format parser -> `(hospital, unit, bed)` -> `_canonicalize_location_id` using the JSON maps. ADT-sourced units (starting with a canonical hospital name or `V `) are taken as already canonical; otherwise `unit_to_canonical` then, if unknown, bed-wildcard -> unit (`_bed_id_to_wildcard`, `_lookup_unit_from_bed`). Per-site bed normalisers add `-01` suffix (`_canonicalize_bed_id_euh`, `_canonicalize_bed_id_sj`).
+- Unknown units yield `''` plus a logged error, never an exception. Mapping data is site-specific (Emory); regenerate with `emory/update_beds.sh` (relies on external scripts and local paths).
+- Maintenance note: `log.info("Missing bed unit,  looking up by bed_id {bed_id}")` lacks the `f` prefix.
+
+## Parquet schema and compression (`io_utils/parquet_io.py`)
+
+- Engine: fastparquet; codec `snappy` (comments: fastparquet.write ~2x faster than `to_parquet` for the 1-hour workload). File scheme `simple`; subsequent writes use `append=True`.
+- Schema is enforced by `object_encoding` (column -> pandas dtype): string columns as `string`; `msh_time,start_t,end_t,obx_start_t,obx_end_t` as `datetime64[ns, UTC]` (stored UTC to avoid DST ambiguity); `values` as object list; `pd_samp_ms` float; `nsamp`, `seg_id` `Int64`. `category` was tried and rejected (commented block: no space savings with this engine).
+- Layouts: per bed `stitched/BED_<hosp>-<unit>-<bed>.parquet` (spaces and `-` -> `_`; comment: ~20x slower than direct) or direct `stitched/<dirname>-<i>.parquet`. Loaders dedupe on all columns except `values`/`index`.
+- Defect (schema/row mismatch): the schema lists `pat_fn`, `pat_ln`, `msh_send_app`, `obx_end_t`, while `to_row_dicts` emits `first_name`, `last_name`, `middle_initial`, `hl7_type`, `deployment` (and no `msh_send_app`). Only `read_hl7_file` writes `pat_fn/pat_ln` (via lookup, and only if the keys already exist in `ddict`; `ddict['pat_fn']` is not produced by `to_row_dicts`, so this path can raise `KeyError`). Unlisted columns are written with inferred dtypes.
+- `string_utils.compress_string` (zlib level 1 / lz4 + base64) is for compact storage of raw message text; benchmarks in comments (zlib level 1 ~116 MB vs 437 MB raw).
+
+## Constraints
+
+- Python >=3.10 in practice; needs a C toolchain, Cython>=3.0, numpy at build time.
+- POSIX-only time path (`setenv`, `tzset`, `timegm`); not portable to Windows *(inferred)*.
+- Process-global `TZ` mutation affects the host process.
+- Files expected to be named `...-<segid>.hl7` (`read_hl7_file` parses trailing `-N`).
+- Patient names/IDs are carried in rows; downstream handling of protected data is the caller's responsibility.
+
+## Extension points
+
+- New message type: add a `HL7Data` subclass and a branch in `hl7_data_factory`.
+- New field: add `(seg, idx)` to `hl7_field_to_pandas_type`.
+- New OBX value type: `hl7_type_to_pandas_type` (unmapped types become strings).
+- New channel: `channel_to_type`. New vendor identity codes: `_pid_codes`. New site/unit: edit `emory/bed_location_mappings.json` and add a PV1.3 parser branch in `extract_bed_id`.
+- New Cython module: add to `cythonize([...])` in `setup.py`.
+- New sinks: follow `parquet_io` / `wfdb_io` function signatures.
+
+## Known limitations
+
+- Items marked "Defect" above (separator globals, OBX before OBR, unknown OBR type leaves `Signal` half-built, `Signal.__repr__`, `timezone` arg unused, fraction truncation, schema/row column mismatch, WFDB errors swallowed).
+- `read_hl7_file` rewrites the history/current patient parquet files for every input file (I/O heavy) and `hl7_aecg_test.py` (verification) is imported at runtime from production code.
+- `HL7AlarmData` has no distinct extraction; it reuses ORU defaults.
+- Vitals identity uses only `obrs[0]`.
+- `matplotlib` declared but unused; `lz4` used but undeclared; `requires-python` understates the true minimum.
+- Escape sequences (`\F\`, `\S\`...) are not decoded.
