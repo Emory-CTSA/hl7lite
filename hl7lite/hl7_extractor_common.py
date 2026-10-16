@@ -26,16 +26,16 @@ with _importlib_resources.open_text("emory", "bed_location_mappings.json") as f:
 #%%
 
 # multiple formats:
-# PID|||10636478||XXXX^YYYY^^^^^L||YYYYMMDD|M|||||||ENG|||204022211|
-# PID|||1208966602^^^A^MR||XXXX^YYYYone|||||||||||||100361906^^^A^MR|
-# PID|||1208966603^^^A^MR||XXXX^YYYYtwo|||||||||||||100361906^^^A^MR|
-# PID|||1208966604^^^A^MR||XXXX^YYYYfour|||||||||||||100361906^^^A^MR|
-# PID|||18002928^^^A^MR||HARDADVISOR^NINE|||||||||||||100364371^^^A^MR|
-# PID|||860679383^^^BERNOULLI MRN^MR||TEST81|||||||||||||ACC860679383
-# PID|||I||ANDERSON^DWAYNE|
+# PID|||MRN0000001||TESTPATIENT^SYNTHETIC^^^^^L||19000101|M|||||||ENG|||ACC0000001|
+# PID|||MRN0000002^^^A^MR||TESTPATIENT^ONE|||||||||||||MRN0000009^^^A^MR|
+# PID|||MRN0000003^^^A^MR||TESTPATIENT^TWO|||||||||||||MRN0000009^^^A^MR|
+# PID|||MRN0000004^^^A^MR||TESTPATIENT^FOUR|||||||||||||MRN0000009^^^A^MR|
+# PID|||MRN0000005^^^A^MR||TESTDEVICE^NINE|||||||||||||MRN0000009^^^A^MR|
+# PID|||MRN0000006^^^TESTSITE MRN^MR||TEST81|||||||||||||ACC0000006
+# PID|||I||TESTPATIENT^PLACEHOLDER|
 # PID|||||Not Admitted|
 # PID|||||^^^^^^U|
-# PID|||12121962||^^^^^^U|
+# PID|||MRN0000007||^^^^^^U|
 def extract_pid(pid: list, pv1: list) -> tuple:
     
     # https://rhapsody.health/resources/hl7-pid-segment/

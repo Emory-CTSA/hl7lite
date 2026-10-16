@@ -78,6 +78,11 @@ class HierarchicalMessage:
                 self.obrs[-1]['obx'].append(fields)
 
 
+        # tracked from the stored segments (last PV2/EVN wins; all DG1 kept).
+        self.pv2 = self.all.get("PV2", [None])[-1]
+        self.evn = self.all.get("EVN", [None])[-1]
+        self.dg1 = list(self.all.get("DG1", []))
+
             # the others are saved but not explicitly tracked.
             
                         

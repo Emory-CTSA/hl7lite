@@ -1,0 +1,44 @@
+[
+ {
+  "msh_time": 946746000000000000,
+  "hl7_type": [
+   "ORU",
+   "R01"
+  ],
+  "control_id": "SYNVIT1",
+  "hospital": "EUH",
+  "bed_unit": "EUH 4T NORTH ICU",
+  "bed_id": "T434-01",
+  "msg_type": "monitoring of patient",
+  "start_t": 946746000000000000,
+  "end_t": 946746001000000000,
+  "channel": "MDC_ECG_HEART_RATE",
+  "channel_type": "NUM",
+  "values": [
+   "72"
+  ],
+  "value_type": "NM",
+  "nsamp": 1
+ },
+ {
+  "msh_time": 946746000000000000,
+  "hl7_type": [
+   "ORU",
+   "R01"
+  ],
+  "control_id": "SYNVIT1",
+  "hospital": "EUH",
+  "bed_unit": "EUH 4T NORTH ICU",
+  "bed_id": "T434-01",
+  "msg_type": "monitoring of patient",
+  "start_t": 946746000000000000,
+  "end_t": 946746001000000000,
+  "channel": "MDC_PRESS_BLD_NONINV_SYS",
+  "channel_type": "NUM",
+  "values": [
+   "120"
+  ],
+  "value_type": "NM",
+  "nsamp": 1
+ }
+]

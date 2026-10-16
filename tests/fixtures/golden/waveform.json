@@ -1,0 +1,30 @@
+[
+ {
+  "msh_time": 946746000000000000,
+  "hl7_type": [
+   "ORU",
+   "R01"
+  ],
+  "control_id": "SYNWAV1",
+  "hospital": "EUH",
+  "bed_unit": "EUH 4T NORTH ICU",
+  "bed_id": "T434-01",
+  "msg_type": "MDC_OBS_WAVE_CTS",
+  "start_t": 946746000000000000,
+  "end_t": 946746001000000000,
+  "channel": "MDC_ECG_LEAD_I",
+  "channel_type": "other_waveform",
+  "values": [
+   "1",
+   "2",
+   "3",
+   "-4",
+   "5",
+   "6",
+   "7",
+   "8"
+  ],
+  "value_type": "NA",
+  "nsamp": 8
+ }
+]

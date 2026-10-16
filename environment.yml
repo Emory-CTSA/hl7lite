@@ -1,0 +1,11 @@
+name: aecg
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - pandas>=2.0
+  - numpy>=1.20
+  - fastparquet>=2024.0
+  - lz4-python>=4.0
+  - pytest>=7.0
+  - cython>=3.0

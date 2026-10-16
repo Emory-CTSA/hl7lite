@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "HL7 v2 message processing and conversion for healthcare waveform streaming data"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 keywords = ["hl7", "healthcare", "waveform", "medical", "ecg"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -16,8 +16,6 @@ classifiers = [
     "Intended Audience :: Healthcare Industry",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -26,9 +24,8 @@ classifiers = [
 dependencies = [
     "pandas>=2.0",
     "numpy>=1.20",
-    "wfdb>=4.0",
     "fastparquet>=2024.0",
-    "matplotlib>=3.5",
+    "lz4>=4.0",
 ]
 
 [project.optional-dependencies]
