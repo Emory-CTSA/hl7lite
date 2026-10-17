@@ -2,6 +2,8 @@
 use hl7_parser::ParsedMessage;
 use std::fs;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Barrier, Mutex};
 use std::time::Instant;
 
 const CONTESTANT: &str = "rust-hl7-parser";
@@ -133,24 +135,21 @@ fn jesc(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).flat_map(|c| if c == '"' || c == '\\' { vec!['\\', c] } else { vec![c] }).collect()
 }
 
-struct Pass {
-    secs: f64,
-    lat: Vec<f64>,
-    c: Checks,
-    errs: i64,
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut task, mut out, mut files) = (String::new(), String::new(), Vec::<String>::new());
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut threads = cores;
+    let mut list_path = String::new();
+    let mut budget = f64::INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--task" => { i += 1; task = args[i].clone(); }
             "--out" => { i += 1; out = args[i].clone(); }
             "--threads" => { i += 1; threads = args[i].parse().unwrap_or(1).max(1); }
+            "--budget" => { i += 1; budget = args[i].parse().unwrap_or(f64::INFINITY); }
+            "--corpus-list" => { i += 1; list_path = args[i].clone(); }
             "--corpus" => {
                 while i + 1 < args.len() && !args[i + 1].starts_with('-') { i += 1; files.push(args[i].clone()); }
             }
@@ -158,70 +157,102 @@ fn main() {
         }
         i += 1;
     }
+    if !list_path.is_empty() {
+        match fs::read(&list_path) {
+            Ok(b) => files.extend(String::from_utf8_lossy(&b).lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()).map(String::from)),
+            Err(_) => { eprintln!("cannot read corpus list"); std::process::exit(1); }
+        }
+    }
     if (task != "tokenize" && task != "extract") || out.is_empty() || files.is_empty() {
-        eprintln!("usage: --task tokenize|extract --corpus FILE... --out report.json [--threads N]");
+        eprintln!("usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
         std::process::exit(2);
     }
     let extract = task == "extract";
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
     let mut rows: Vec<String> = Vec::new();
-    for fnm in &files {
-        let raw = match fs::read(fnm) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
-        let recs_idx = split_records(&raw);
-        let text = String::from_utf8_lossy(&raw).into_owned(); // ASCII corpora: offsets identical
-        let nbytes: usize = recs_idx.iter().map(|r| r.1).sum();
-        let base = std::path::Path::new(fnm).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let t_n = threads.min(recs_idx.len().max(1));
-        let run_pass = |keep: bool| -> Pass {
-            let s0 = Instant::now();
-            let mut results: Vec<(Vec<f64>, Checks, i64)> = Vec::new();
-            std::thread::scope(|sc| {
-                let hs: Vec<_> = (0..t_n).map(|t| {
-                    let (recs, text) = (&recs_idx, &text);
-                    sc.spawn(move || {
-                        let (lo, hi) = (recs.len() * t / t_n, recs.len() * (t + 1) / t_n);
-                        let mut lat = Vec::with_capacity(if keep { hi - lo } else { 0 });
-                        let (mut c, mut acc, mut errs) = (Checks::default(), 0f64, 0i64);
-                        for k in lo..hi {
-                            let (o, l) = recs[k];
-                            let r = text.get(o..o + l).unwrap_or("");
-                            let t0 = Instant::now();
-                            if !process(r, extract, &mut c, &mut acc) { errs += 1; }
-                            if keep { lat.push(t0.elapsed().as_secs_f64() * 1e6); }
-                        }
-                        std::hint::black_box(acc);
-                        (lat, c, errs)
-                    })
-                }).collect();
-                for h in hs { results.push(h.join().unwrap()); }
+    struct WRes { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
+    struct PassTot { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
+    let n_w = threads.min(files.len()).max(1);
+    let next = AtomicUsize::new(0);
+    let keep = AtomicBool::new(false);
+    let stop = AtomicBool::new(false);
+    let start_b = Barrier::new(n_w + 1);
+    let end_b = Barrier::new(n_w + 1);
+    let results: Mutex<Vec<WRes>> = Mutex::new(Vec::new());
+    let base = std::path::Path::new(if list_path.is_empty() { &files[0] } else { &list_path })
+        .file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut passes: Vec<PassTot> = Vec::new();
+    std::thread::scope(|sc| {
+        for _ in 0..n_w {
+            sc.spawn(|| loop {
+                start_b.wait();
+                if stop.load(Ordering::SeqCst) { break; }
+                let kp = keep.load(Ordering::SeqCst);
+                let mut w = WRes { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0 };
+                let mut acc = 0f64;
+                loop {
+                    let fi = next.fetch_add(1, Ordering::SeqCst);
+                    if fi >= files.len() { break; }
+                    let raw = match fs::read(&files[fi]) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
+                    let recs = split_records(&raw);
+                    let text = String::from_utf8_lossy(&raw).into_owned(); // ASCII corpora: offsets identical
+                    drop(raw);
+                    w.bytes += recs.iter().map(|r| r.1).sum::<usize>();
+                    w.msgs += recs.len();
+                    if kp { w.lat.reserve(recs.len()); }
+                    let mut dur = 0f64;
+                    for &(o, l) in &recs {
+                        let r = text.get(o..o + l).unwrap_or("");
+                        let t0 = Instant::now();
+                        if !process(r, extract, &mut w.c, &mut acc) { w.errs += 1; }
+                        let d = t0.elapsed().as_secs_f64();
+                        dur += d;
+                        if kp { w.lat.push(d * 1e6); }
+                    }
+                    w.secs += dur;
+                }
+                std::hint::black_box(acc);
+                results.lock().unwrap().push(w);
+                end_b.wait();
             });
-            let secs = s0.elapsed().as_secs_f64();
-            let mut p = Pass { secs, lat: Vec::new(), c: Checks::default(), errs: 0 };
-            for (l, c, e) in results {
-                p.lat.extend(l); p.c.seg += c.seg; p.c.obx += c.obx; p.c.val += c.val; p.errs += e;
+        }
+        let run_pass = |kp: bool| -> PassTot {
+            next.store(0, Ordering::SeqCst);
+            keep.store(kp, Ordering::SeqCst);
+            start_b.wait();
+            end_b.wait();
+            let mut t = PassTot { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0 };
+            for w in results.lock().unwrap().drain(..) {
+                t.secs = t.secs.max(w.secs);
+                t.lat.extend(w.lat);
+                t.c.seg += w.c.seg; t.c.obx += w.c.obx; t.c.val += w.c.val;
+                t.errs += w.errs; t.msgs += w.msgs; t.bytes += w.bytes;
             }
-            p
+            t
         };
         run_pass(false);
-        let mut passes: Vec<Pass> = Vec::new();
         let mut total = 0.0;
-        while total < 2.0 || passes.len() < 3 {
+        while passes.is_empty() || ((total < 2.0 || passes.len() < 3) && total < budget) {
             let p = run_pass(true);
             total += p.secs;
             passes.push(p);
         }
-        let mut idx: Vec<usize> = (0..passes.len()).collect();
-        idx.sort_by(|&a, &b| passes[a].secs.partial_cmp(&passes[b].secs).unwrap());
-        let np = passes.len();
-        let m = &mut passes[idx[idx.len() / 2]];
-        m.lat.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let pct = |q: f64| -> f64 { if m.lat.is_empty() { 0.0 } else { m.lat[((q * m.lat.len() as f64) as usize).min(m.lat.len() - 1)] } };
-        let n = recs_idx.len() as f64;
-        rows.push(format!(
-            "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}}}",
-            CONTESTANT, VERSION, task, jesc(&base), recs_idx.len(), nbytes, np, m.secs, n / m.secs, nbytes as f64 / 1e6 / m.secs,
-            pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, jesc(&cpu_model()), cores, jesc(&os)
-        ));
-    }
+        stop.store(true, Ordering::SeqCst);
+        start_b.wait();
+    });
+    let mut idx: Vec<usize> = (0..passes.len()).collect();
+    idx.sort_by(|&a, &b| passes[a].secs.partial_cmp(&passes[b].secs).unwrap());
+    let np = passes.len();
+    let t_n = n_w;
+    let m = &mut passes[idx[idx.len() / 2]];
+    let (msgs, nbytes) = (m.msgs, m.bytes);
+    m.lat.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let pct = |q: f64| -> f64 { if m.lat.is_empty() { 0.0 } else { m.lat[((q * m.lat.len() as f64) as usize).min(m.lat.len() - 1)] } };
+    let n = msgs as f64;
+    rows.push(format!(
+        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}}}",
+        CONTESTANT, VERSION, task, jesc(&base), msgs, nbytes, np, m.secs, n / m.secs, nbytes as f64 / 1e6 / m.secs,
+        pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, jesc(&cpu_model()), cores, jesc(&os)
+    ));
     fs::write(&out, format!("[\n{}\n]\n", rows.join(",\n"))).unwrap_or_else(|_| std::process::exit(1));
 }

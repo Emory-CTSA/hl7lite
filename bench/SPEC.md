@@ -19,9 +19,37 @@ path on the command line by the user; reports contain only the whitelisted field
   (count of OBX.5 value tokens). Values themselves are never written out.
 
 ## Runner CLI
-`<runner> --task tokenize|extract --corpus FILE [FILE...] --out report.json [--threads N]`
+`<runner> --task tokenize|extract (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
 Method: one warm-up pass, then repeat full passes until >= 2 s of wall time and >= 3 passes; report the median pass.
 Threads default to hardware concurrency for runners that support it; also run threads=1.
+
+Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside
+`bench/corpus` (the synthetic set) form ONE stream, read in the order given (directory contents in natural order;
+`--glob`, `--recursive`) and reported as class `corpus`; file names never appear in reports.
+`--group LABEL PATH...` (repeatable) makes separate classes (for example `--group adt DIR1 --group mixed DIR2`);
+reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
+
+### Streaming contract (files opened one at a time; nothing joined, no whole-stream copy)
+- A class is an ordered list of files. The orchestrator writes it to a list file (UTF-8, one path per line, in order)
+  and passes `--corpus-list LISTFILE` to every runner; `--corpus FILE` (single file) stays supported.
+- One pass = every file of the stream is handled by exactly one worker: the file is opened and read fully (not timed),
+  split into records (blank-line separated; a trailing partial record is kept, and a record never spans files),
+  every record is processed (timed), and the file's memory is released before that worker takes its next file.
+- Parallelism is across files (`--threads N` = N workers, started once per run and reused across passes; never per
+  file). Files are handed out dynamically in stream order (shared atomic counter / work queue). Each worker holds at
+  most one file, so at most N files are in memory; at N=1 the stream is read strictly one file at a time in order.
+  There is no parallelism inside a file. A stream with fewer files than N uses min(N, files) workers; the row's
+  `threads` is that effective count, and the orchestrator does not run an N>1 row for a single-file group.
+- Timing: each worker sums its own timed processing durations; the pass time is the maximum over workers of that sum
+  (reads and pool startup are excluded); throughput = stream bytes / pass time, msgs/s likewise. This understates idle
+  time from uneven file sizes, so rows note `threads` as effective workers only.
+- Per-message latencies are timed per record and kept in a compact array (float64); `messages` and `bytes` are
+  totals over the whole stream; `passes`, median pass, p50/p99 as before. Warm-up pass first.
+- Pass rule: repeat until >= 2 s of timed processing and >= 3 passes, except that a run stops after a pass once its
+  total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
+  stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran.
+- Checks (`segments`, `obx`, `values`) are summed over the stream; the first-100-message prefix check uses the first
+  100 records of the stream in file order.
 
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,

@@ -34,5 +34,13 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
 - `extract` touches all fields of PID/PV1/OBR and parses OBX.5 numerically (NM whole value; NA `^` components);
   other value types add their length. The baseline derives the same via split; libraries via their field/repeat/component API.
+- Streaming (SPEC "Streaming contract"): runners take `--corpus-list LISTFILE` (one path per line) or `--corpus FILE`;
+  one row per stream (class = list/file stem; orchestrator overrides). File-level parallelism: `--threads N` starts
+  min(N, files) workers once per run (reused across passes); files are handed out in stream order via a shared atomic
+  counter; each worker reads its file (untimed), splits, processes every record (timed), drops it, takes the next. No
+  parallelism inside a file; N=1 reads strictly one file at a time. Pass time = max over workers of summed timed
+  processing (reads and startup excluded), so uneven file sizes understate idle time. Peak RSS ~ workers x one file
+  (+ retained per-message latencies). Optional `--budget SECS` stops after a pass once timed total >= budget (>= 1 pass).
+  `threads` in rows = min(N, files). Checked 1 file (threads 1), 50 and 400 tiny copies: messages/checks identical for N=1,4,8.
 - Record splitting (blank line `\n\n` or `\r\n\r\n`) is done by each runner outside the timed region; timing covers parse+extract
-  per record. Threads partition records evenly; `threads` in rows is min(requested, messages).
+  per record.

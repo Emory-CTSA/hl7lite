@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,7 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/esequiel378/hl7"
@@ -201,15 +202,20 @@ func osName() string {
 }
 
 type pass struct {
-	secs float64
-	lat  []float64
-	c    checks
-	errs int64
+	secs  float64
+	lat   []float64
+	c     checks
+	errs  int64
+	msgs  int
+	bytes int64
+	T     int
 }
 
 func main() {
 	var task, out string
 	var files []string
+	var listPath string
+	budget := math.Inf(1) // optional --budget SECS: stop after a pass once timed total >= budget
 	threads := runtime.NumCPU()
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
@@ -223,6 +229,12 @@ func main() {
 		case "--threads":
 			i++
 			threads, _ = strconv.Atoi(args[i])
+		case "--budget":
+			i++
+			budget, _ = strconv.ParseFloat(args[i], 64)
+		case "--corpus-list":
+			i++
+			listPath = args[i]
 		case "--corpus":
 			for i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
@@ -230,8 +242,21 @@ func main() {
 			}
 		}
 	}
+	if listPath != "" {
+		lb, err := os.ReadFile(listPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cannot read corpus list")
+			os.Exit(1)
+		}
+		for _, l := range strings.Split(string(lb), "\n") {
+			l = strings.TrimRight(l, "\r")
+			if l != "" {
+				files = append(files, l)
+			}
+		}
+	}
 	if (task != "tokenize" && task != "extract") || out == "" || len(files) == 0 || threads < 1 {
-		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract --corpus FILE... --out report.json [--threads N]")
+		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
 		os.Exit(2)
 	}
 	extract := task == "extract"
@@ -240,92 +265,110 @@ func main() {
 	version := "esequiel378/hl7 v0.1.0 " + runtime.Version()
 	mach := machine{cpuModel(), runtime.NumCPU(), osName()}
 	var rows []row
-	for _, fn := range files {
-		data, err := os.ReadFile(fn)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "cannot read corpus file")
-			os.Exit(1)
-		}
-		recs := splitRecords(data)
-		var nbytes int64
-		for _, r := range recs {
-			nbytes += int64(len(r))
-		}
-		cls := strings.TrimSuffix(filepath.Base(fn), filepath.Ext(fn))
-		T := threads
-		if T > len(recs) {
-			T = len(recs)
-		}
-		if T < 1 {
-			T = 1
-		}
-		runPass := func(keep bool) pass {
-			var p pass
-			lats := make([][]float64, T)
-			cs := make([]checks, T)
-			es := make([]int64, T)
-			var wg sync.WaitGroup
-			s0 := time.Now()
-			for t := 0; t < T; t++ {
-				wg.Add(1)
-				go func(t int) {
-					defer wg.Done()
-					lo, hi := len(recs)*t/T, len(recs)*(t+1)/T
-					if keep {
-						lats[t] = make([]float64, 0, hi-lo)
-					}
-					var acc float64
-					for k := lo; k < hi; k++ {
-						t0 := time.Now()
-						if !process(recs[k], extract, &cs[t], &acc) {
-							es[t]++
-						}
-						if keep {
-							lats[t] = append(lats[t], float64(time.Since(t0).Nanoseconds())/1000.0)
-						}
-					}
-					_ = acc
-				}(t)
-			}
-			wg.Wait()
-			p.secs = time.Since(s0).Seconds()
-			for t := 0; t < T; t++ {
-				p.c.Segments += cs[t].Segments
-				p.c.Obx += cs[t].Obx
-				p.c.Values += cs[t].Values
-				p.errs += es[t]
-				p.lat = append(p.lat, lats[t]...)
-			}
-			return p
-		}
-		runPass(false)
-		var passes []pass
-		total := 0.0
-		for total < 2.0 || len(passes) < 3 {
-			p := runPass(true)
-			total += p.secs
-			passes = append(passes, p)
-		}
-		idx := make([]int, len(passes))
-		for i := range idx {
-			idx[i] = i
-		}
-		sort.Slice(idx, func(a, b int) bool { return passes[idx[a]].secs < passes[idx[b]].secs })
-		m := passes[idx[len(idx)/2]]
-		sort.Float64s(m.lat)
-		pct := func(q float64) float64 {
-			if len(m.lat) == 0 {
-				return 0
-			}
-			i := int(q * float64(len(m.lat)))
-			if i >= len(m.lat) {
-				i = len(m.lat) - 1
-			}
-			return m.lat[i]
-		}
-		rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, len(recs), nbytes, len(passes), m.secs,
-			float64(len(recs)) / m.secs, float64(nbytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), T, m.errs, m.c, mach})
+	nW := threads
+	if nW > len(files) {
+		nW = len(files)
 	}
+	var nextFile int64
+	starts := make([]chan bool, nW)
+	resCh := make(chan pass, nW)
+	for w := 0; w < nW; w++ {
+		starts[w] = make(chan bool)
+		go func(st chan bool) { // started once per run, reused across passes
+			for keep := range st {
+				var p pass
+				var acc float64
+				var cs checks
+				for {
+					fi := int(atomic.AddInt64(&nextFile, 1)) - 1
+					if fi >= len(files) {
+						break
+					}
+					data, err := os.ReadFile(files[fi])
+					if err != nil {
+						fmt.Fprintln(os.Stderr, "cannot read corpus file")
+						os.Exit(1)
+					}
+					recs := splitRecords(data)
+					for _, r := range recs {
+						p.bytes += int64(len(r))
+					}
+					p.msgs += len(recs)
+					var dur time.Duration
+					for _, r := range recs {
+						t0 := time.Now()
+						if !process(r, extract, &cs, &acc) {
+							p.errs++
+						}
+						d := time.Since(t0)
+						dur += d
+						if keep {
+							p.lat = append(p.lat, float64(d.Nanoseconds())/1000.0)
+						}
+					}
+					p.secs += dur.Seconds()
+					data, recs = nil, nil // release this file before the next one
+				}
+				_ = acc
+				p.c = cs
+				resCh <- p
+			}
+		}(starts[w])
+	}
+	runPass := func(keep bool) pass {
+		atomic.StoreInt64(&nextFile, 0)
+		for _, s := range starts {
+			s <- keep
+		}
+		var tot pass
+		tot.T = nW
+		for w := 0; w < nW; w++ {
+			r := <-resCh
+			if r.secs > tot.secs {
+				tot.secs = r.secs
+			}
+			tot.c.Segments += r.c.Segments
+			tot.c.Obx += r.c.Obx
+			tot.c.Values += r.c.Values
+			tot.errs += r.errs
+			tot.msgs += r.msgs
+			tot.bytes += r.bytes
+			tot.lat = append(tot.lat, r.lat...)
+		}
+		return tot
+	}
+	cls := files[0]
+	if listPath != "" {
+		cls = listPath
+	}
+	cls = strings.TrimSuffix(filepath.Base(cls), filepath.Ext(cls))
+	runPass(false)
+	var passes []pass
+	total := 0.0
+	for len(passes) == 0 || ((total < 2.0 || len(passes) < 3) && total < budget) {
+		p := runPass(true)
+		total += p.secs
+		passes = append(passes, p)
+	}
+	idx := make([]int, len(passes))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.Slice(idx, func(a, b int) bool { return passes[idx[a]].secs < passes[idx[b]].secs })
+	m := passes[idx[len(idx)/2]]
+	sort.Float64s(m.lat)
+	pct := func(q float64) float64 {
+		if len(m.lat) == 0 {
+			return 0
+		}
+		i := int(q * float64(len(m.lat)))
+		if i >= len(m.lat) {
+			i = len(m.lat) - 1
+		}
+		return m.lat[i]
+	}
+	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, mach})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

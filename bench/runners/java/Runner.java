@@ -1,5 +1,4 @@
-// hl7bench/1 runner for HAPI HL7v2 (generic parser, validation off). NOT YET COMPILED/TESTED:
-// the HAPI jars could not be fetched (curl denied in the agent sandbox), see bench/RESULTS_NOTES.md.
+// hl7bench/1 runner for HAPI HL7v2 (generic parser, validation off). Streams files one at a time.
 import ca.uhn.hl7v2.DefaultHapiContext;
 import ca.uhn.hl7v2.HapiContext;
 import ca.uhn.hl7v2.model.*;
@@ -86,105 +85,123 @@ public class Runner {
 
     static String esc(String s) { return s.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("[\\p{Cntrl}]", ""); }
 
-    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs; }
+    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs, bytes; int msgs, T = 1; }
 
     public static void main(String[] a) throws Exception {
         String task = "", out = "";
         List<String> files = new ArrayList<>();
+        String listPath = "";
+        double budget = Double.POSITIVE_INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
                 case "--task": task = a[++i]; break;
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
+                case "--budget": budget = Double.parseDouble(a[++i]); break;
+                case "--corpus-list": listPath = a[++i]; break;
                 case "--corpus": while (i + 1 < a.length && !a[i + 1].startsWith("-")) files.add(a[++i]); break;
                 default:
             }
         }
+        if (!listPath.isEmpty()) {
+            for (String l : Files.readAllLines(Paths.get(listPath), StandardCharsets.UTF_8)) {
+                while (l.endsWith("\r")) l = l.substring(0, l.length() - 1);
+                if (!l.isEmpty()) files.add(l);
+            }
+        }
         if ((!task.equals("tokenize") && !task.equals("extract")) || out.isEmpty() || files.isEmpty()) {
-            System.err.println("usage: --task tokenize|extract --corpus FILE... --out report.json [--threads N]");
+            System.err.println("usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
             System.exit(2);
         }
         final boolean extract = task.equals("extract");
         String os = "Linux " + new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/osrelease"))).trim();
         String version = "hapi-base (generic parser, validation off) java " + System.getProperty("java.version");
         StringBuilder rows = new StringBuilder();
-        for (String fn : files) {
-            byte[] raw = Files.readAllBytes(Paths.get(fn));
-            List<int[]> idx = splitRecords(raw);
-            // HAPI requires \r segment separators: normalise \r\n and \n to \r once at load (outside timing).
-            final String[] recs = new String[idx.size()];
-            long nbytes = 0;
-            for (int k = 0; k < recs.length; k++) {
-                String r = new String(raw, idx.get(k)[0], idx.get(k)[1], StandardCharsets.ISO_8859_1);
-                recs[k] = r.replace("\r\n", "\r").replace('\n', '\r');
-                nbytes += idx.get(k)[1];
-            }
-            String base = Paths.get(fn).getFileName().toString();
-            if (base.contains(".")) base = base.substring(0, base.lastIndexOf('.'));
-            final int T = Math.max(1, Math.min(threads, recs.length));
-            ExecutorService ex = Executors.newFixedThreadPool(T);
-            final PipeParser[] parsers = new PipeParser[T];
-            for (int t = 0; t < T; t++) {
-                HapiContext ctx = new DefaultHapiContext();
-                ctx.setValidationContext(ValidationContextFactory.noValidation());
-                ctx.setModelClassFactory(new GenericModelClassFactory());
-                parsers[t] = ctx.getPipeParser();
-            }
-            final boolean[] keepFlag = new boolean[1];
-            java.util.function.Supplier<Pass> runPass = () -> {
-                Pass p = new Pass();
-                final boolean keep = keepFlag[0];
-                double[][] lats = new double[T][];
-                Checks[] cs = new Checks[T];
-                long[] es = new long[T];
-                List<Future<?>> fs = new ArrayList<>();
-                long s0 = System.nanoTime();
-                for (int t = 0; t < T; t++) {
-                    final int tt = t;
-                    fs.add(ex.submit(() -> {
-                        int lo = (int) ((long) recs.length * tt / T), hi = (int) ((long) recs.length * (tt + 1) / T);
-                        double[] lat = new double[keep ? hi - lo : 0];
-                        Checks c = new Checks();
-                        double[] acc = new double[1];
-                        for (int k = lo; k < hi; k++) {
+        String base = Paths.get(listPath.isEmpty() ? files.get(0) : listPath).getFileName().toString();
+        if (base.contains(".")) base = base.substring(0, base.lastIndexOf('.'));
+        final int Tmax = Math.min(threads, files.size());
+        ExecutorService ex = Executors.newFixedThreadPool(Tmax); // created once, reused by every pass
+        final PipeParser[] parsers = new PipeParser[Tmax];
+        for (int t = 0; t < Tmax; t++) {
+            HapiContext ctx = new DefaultHapiContext();
+            ctx.setValidationContext(ValidationContextFactory.noValidation());
+            ctx.setModelClassFactory(new GenericModelClassFactory());
+            parsers[t] = ctx.getPipeParser();
+        }
+        final List<String> fl = files;
+        java.util.function.Function<Boolean, Pass> runPass = (keep) -> {
+            final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+            final Pass[] res = new Pass[Tmax];
+            List<Future<?>> fs = new ArrayList<>();
+            for (int w = 0; w < Tmax; w++) {
+                final int ww = w;
+                fs.add(ex.submit(() -> {
+                    Pass p = new Pass();
+                    double[] lat = new double[keep ? 1024 : 0];
+                    int nl = 0;
+                    double[] acc = new double[1];
+                    long dur = 0;
+                    for (int fi; (fi = next.getAndIncrement()) < fl.size(); ) {
+                        byte[] raw;
+                        try { raw = Files.readAllBytes(Paths.get(fl.get(fi))); } catch (IOException e) { System.err.println("cannot read corpus file"); System.exit(1); return; }
+                        List<int[]> idx = splitRecords(raw);
+                        // HAPI requires \r segment separators: normalise \r\n and \n to \r per file (outside timing).
+                        final String[] recs = new String[idx.size()];
+                        for (int k = 0; k < recs.length; k++) {
+                            String r = new String(raw, idx.get(k)[0], idx.get(k)[1], StandardCharsets.ISO_8859_1);
+                            recs[k] = r.replace("\r\n", "\r").replace('\n', '\r');
+                            p.bytes += idx.get(k)[1];
+                        }
+                        raw = null;
+                        p.msgs += recs.length;
+                        if (keep && nl + recs.length > lat.length) lat = Arrays.copyOf(lat, Math.max(lat.length * 2, nl + recs.length));
+                        for (int k = 0; k < recs.length; k++) {
                             long t0 = System.nanoTime();
                             try {
-                                Message m = parsers[tt].parse(recs[k]);
-                                walk(m, extract, c, acc);
-                            } catch (Exception e) { es[tt]++; }
-                            if (keep) lat[k - lo] = (System.nanoTime() - t0) / 1000.0;
+                                Message m = parsers[ww].parse(recs[k]);
+                                walk(m, extract, p.c, acc);
+                            } catch (Exception e) { p.errs++; }
+                            long d = System.nanoTime() - t0;
+                            dur += d;
+                            if (keep) lat[nl++] = d / 1000.0;
                         }
-                        if (acc[0] == 0.123456789) System.err.print("");
-                        lats[tt] = lat; cs[tt] = c;
-                    }));
-                }
-                for (Future<?> f : fs) { try { f.get(); } catch (Exception e) { throw new RuntimeException(e); } }
-                p.secs = (System.nanoTime() - s0) / 1e9;
-                int total = 0; for (int t = 0; t < T; t++) total += lats[t].length;
-                p.lat = new double[total];
-                int o = 0;
-                for (int t = 0; t < T; t++) { System.arraycopy(lats[t], 0, p.lat, o, lats[t].length); o += lats[t].length; p.c.seg += cs[t].seg; p.c.obx += cs[t].obx; p.c.val += cs[t].val; p.errs += es[t]; }
-                return p;
-            };
-            keepFlag[0] = false; runPass.get();
-            keepFlag[0] = true;
-            List<Pass> passes = new ArrayList<>();
-            double total = 0;
-            while (total < 2.0 || passes.size() < 3) { Pass p = runPass.get(); total += p.secs; passes.add(p); }
-            ex.shutdown();
-            List<Pass> sorted = new ArrayList<>(passes);
-            sorted.sort(Comparator.comparingDouble(p -> p.secs));
-            Pass m = sorted.get(sorted.size() / 2);
-            Arrays.sort(m.lat);
-            double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
-            double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
-            if (rows.length() > 0) rows.append(",\n");
-            rows.append(String.format(Locale.ROOT,
-                "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}}",
-                CONTESTANT, esc(version), task, esc(base), recs.length, nbytes, passes.size(), m.secs, recs.length / m.secs, nbytes / 1e6 / m.secs,
-                p50, p99, peakRss(), T, m.errs, m.c.seg, m.c.obx, m.c.val, esc(cpuModel()), cores, esc(os)));
-        }
+                    }
+                    if (acc[0] == 0.123456789) System.err.print("");
+                    p.secs = dur / 1e9;
+                    p.lat = Arrays.copyOf(lat, nl);
+                    res[ww] = p;
+                }));
+            }
+            for (Future<?> f : fs) { try { f.get(); } catch (Exception e) { throw new RuntimeException(e); } }
+            Pass tot = new Pass();
+            tot.T = Tmax;
+            int n = 0; for (Pass p : res) n += p.lat.length;
+            tot.lat = new double[n];
+            int o = 0;
+            for (Pass p : res) {
+                tot.secs = Math.max(tot.secs, p.secs);
+                System.arraycopy(p.lat, 0, tot.lat, o, p.lat.length); o += p.lat.length;
+                tot.c.seg += p.c.seg; tot.c.obx += p.c.obx; tot.c.val += p.c.val;
+                tot.errs += p.errs; tot.bytes += p.bytes; tot.msgs += p.msgs;
+            }
+            return tot;
+        };
+        runPass.apply(false);
+        List<Pass> passes = new ArrayList<>();
+        double total = 0;
+        while (passes.isEmpty() || ((total < 2.0 || passes.size() < 3) && total < budget)) { Pass p = runPass.apply(true); total += p.secs; passes.add(p); }
+        ex.shutdown();
+        List<Pass> sorted = new ArrayList<>(passes);
+        sorted.sort(Comparator.comparingDouble(p -> p.secs));
+        Pass m = sorted.get(sorted.size() / 2);
+        Arrays.sort(m.lat);
+        double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
+        double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
+        rows.append(String.format(Locale.ROOT,
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}}",
+            CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, esc(cpuModel()), cores, esc(os)));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

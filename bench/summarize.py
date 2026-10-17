@@ -24,6 +24,12 @@ TASK_DOC = {"tokenize": "split records into segments/fields only",
             "full": "typed-record extraction (hl7_data_factory + to_row_dicts); hl7lite only"}
 
 
+def class_order(rows):
+    """known synthetic classes first, then any other class label (e.g. user --group labels) alphabetically"""
+    seen = {r["class"] for r in rows}
+    return [c for c in CLASSES if c in seen] + sorted(seen - set(CLASSES))
+
+
 def fmt(x, nd=0):
     if x is None:
         return "-"
@@ -74,7 +80,7 @@ def cross_section(ok, prefix_mism):
          "own rows (all thread counts) must also agree with themselves.", ""]
     agree, dis = [], []
     for task in TASKS:
-        for cls in CLASSES:
+        for cls in class_order(full):
             grp = [r for r in full if r["task"] == task and r["class"] == cls and not r.get("errors")]
             if not grp:
                 continue
@@ -163,12 +169,17 @@ def main():
          "- `msgs_subset` rows: python-hl7 and hl7apy are too slow for the full file, so they run a time-budget prefix "
          "of the messages (the row notes give the message count). Their MB/s and msgs/s are rates over that prefix; "
          "their checks are not comparable with full-file counts.",
+         "- Parallelism changed: synthetic reports in docs/BENCHMARKS.md were produced before the file-level "
+         "parallelism change (multi-thread rows then used record-level parallelism within one file); multi-thread "
+         "rows from now on use whole files per worker (`threads` = effective workers, min(N, files)).",
          "- Peak RSS includes the in-memory corpus; for threads > 1 it is the parent plus the largest worker, so it is "
          "not a per-parser memory cost.",
          "- HAPI (`java-hapi-hl7v2`): generic parser (no profile-specific model), warm JVM (the warm-up pass covers JIT), "
          "one parser per thread. It timed out on the 100 KB waveform messages (see Skipped).",
          "- Go (`go-esequiel378-hl7`): `ParseGeneric` allocates a 1 MiB scanner buffer per message, which dominates "
-         "small messages and depresses Go numbers on `adt`/`alarm`/`lab`.",
+         "small messages and depresses Go numbers on `adt`/`alarm`/`lab`. Go also does not scale with workers on a "
+         "many-file stream (a 400-file test: 6.4k msg/s at 1 worker, 5.0k at 8, with per-message p50 rising from "
+         "130 to 350 us); allocation or GC contention is suspected, not profiled.",
          "- External baselines are not equal-work comparisons where noted in `bench/RESULTS_NOTES.md`: "
          "`cpp-split-baseline` is a string_view split, not an HL7 library (native lower bound); the Rust and Go "
          "libraries and HAPI each use their own segment/field model and normalise separators, so their `extract` work "
@@ -178,7 +189,7 @@ def main():
         if not trows:
             continue
         L += [f"## Task: {task}", ""]
-        for cls in CLASSES:
+        for cls in class_order(trows):
             crow = [r for r in trows if r["class"] == cls]
             if crow:
                 L += [f"### {task} / {cls}", ""] + table(crow) + [""]

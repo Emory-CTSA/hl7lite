@@ -78,7 +78,8 @@ def test_runs_and_covers_python_contestants(run):
     assert p.returncode == 0
     rows = json.loads(out.read_text())
     assert {r["contestant"] for r in rows} == {"hl7lite", "python-hl7", "hl7apy"}
-    assert {r["threads"] for r in rows if not r.get("skipped")} == {1, 2}
+    # one-file class: effective workers = min(2, 1) = 1, so only the threads=1 row (N>1 is covered by the file-level tests)
+    assert {r["threads"] for r in rows if not r.get("skipped")} == {1}
 
 
 def test_report_whitelist_schema(run):
@@ -161,3 +162,216 @@ def test_run_bench_rejects_missing_corpus(tmp_path):
                        capture_output=True, text=True)
     assert p.returncode != 0 and "not found" in p.stderr
     assert not out.exists()
+
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+
+
+def _bench(args):
+    return subprocess.run([sys.executable, "-I", str(RUN), "--contestants", "hl7lite", "--task", "tokenize",
+                           "--threads", "1", *args], capture_output=True, text=True, timeout=300)
+
+
+def test_group_directory_is_one_stream_and_hides_filenames(tmp_path):
+    """frugal: verifies ISS-004. A --group directory is one class named by the label; file names never reach output."""
+    d = tmp_path / "split"
+    d.mkdir()
+    (d / "SECRETNAME_a.hl7").write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    (d / "SECRETNAME_b.hl7").write_bytes((FIX / "corpus_crlf.hl7").read_bytes().rstrip(b"\r\n"))  # no trailing blank line
+    out = tmp_path / "r.json"
+    p = _bench(["--group", "adt", str(d), "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert ok and {r["class"] for r in ok} == {"adt"}
+    expect = len(run_bench.load_records(FIX / "corpus_lf.hl7")) + len(run_bench.load_records(FIX / "corpus_crlf.hl7"))
+    assert ok[0]["messages"] == expect
+    assert "SECRETNAME" not in out.read_text() + p.stdout + p.stderr
+
+
+def test_corpus_outside_synthetic_dir_is_one_anonymous_stream(tmp_path):
+    """frugal: verifies ISS-004. --corpus files/directories outside bench/corpus form ONE class `corpus`, no names."""
+    d = tmp_path / "pieces"
+    d.mkdir()
+    (d / "SECRETNAME_1.hl7").write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    (d / "SECRETNAME_2.hl7").write_bytes((FIX / "corpus_crlf.hl7").read_bytes().rstrip(b"\r\n"))
+    extra = tmp_path / "SECRETNAME_3.hl7"
+    extra.write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    out = tmp_path / "r.json"
+    p = _bench(["--corpus", str(d), str(extra), "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert {r["class"] for r in ok} == {"corpus"}
+    n = len(run_bench.load_records(FIX / "corpus_lf.hl7"))
+    assert ok[0]["messages"] == 2 * n + len(run_bench.load_records(FIX / "corpus_crlf.hl7"))
+    assert "SECRETNAME" not in out.read_text() + p.stdout + p.stderr
+
+
+def test_directory_files_are_read_in_natural_order(tmp_path):
+    """frugal: verifies ISS-004. part2 comes before part10 when a directory is expanded."""
+    import argparse
+    for name in ("part10.txt", "part2.txt", "part1.txt"):
+        (tmp_path / name).write_text("MSH|^~\\&|A\r")
+    a = argparse.Namespace(corpus=[str(tmp_path)], group=None, glob="*", recursive=False)
+    (label, files), = run_bench.build_groups(a)
+    assert label == "corpus" and [f.name for f in files] == ["part1.txt", "part2.txt", "part10.txt"]
+
+
+def test_group_glob_selects_files(tmp_path):
+    """frugal: verifies ISS-004. --glob narrows what a directory contributes to its group."""
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "a.keep").write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    (d / "b.skip").write_bytes((FIX / "corpus_crlf.hl7").read_bytes())
+    out = tmp_path / "r.json"
+    p = _bench(["--group", "g", str(d), "--glob", "*.keep", "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert ok[0]["messages"] == len(run_bench.load_records(FIX / "corpus_lf.hl7"))
+
+
+@pytest.mark.parametrize("args,msg", [(["--group", "bad label!", "{f}"], "bad group label"),
+                                      (["--group", "a", "{f}", "--group", "a", "{f}"], "duplicate group label"),
+                                      (["--group", "a", "{d}"], "no non-empty files")])
+def test_group_argument_errors(tmp_path, args, msg):
+    """frugal: verifies ISS-004. Bad labels, duplicate labels and empty groups fail before any benchmarking."""
+    f = tmp_path / "x.hl7"
+    f.write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    d = tmp_path / "empty"
+    d.mkdir()
+    out = tmp_path / "r.json"
+    p = _bench([a.format(f=f, d=d) for a in args] + ["--out", str(out)])
+    assert p.returncode != 0 and msg in p.stderr
+    assert not out.exists()
+
+
+def _msg(i, marker="MARK"):
+    return f"MSH|^~\\&|A|B|C|D|20240101||ADT^A01|{i}|P|2.5\rPID|1||{marker}{i}||{marker}^N\rOBX|1|NM|X||{i}"
+
+
+def test_many_small_files_are_one_class_with_summed_count(tmp_path):
+    """frugal: verifies ISS-004. 50 small files in a directory -> one class, exact summed message count."""
+    d = tmp_path / "many"
+    d.mkdir()
+    total = 0
+    for k in range(50):
+        n = 1 + k % 4
+        (d / f"FILEMARK_{k}.hl7").write_text("\n\n".join(_msg(i) for i in range(n)) + "\n\n")
+        total += n
+    out = tmp_path / "r.json"
+    p = _bench(["--group", "many", str(d), "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert {r["class"] for r in ok} == {"many"} and ok[0]["messages"] == total
+    assert ok[0]["errors"] == 0
+
+
+def test_records_never_span_files_and_missing_trailing_blank_line(tmp_path):
+    """frugal: verifies ISS-004. A file without a trailing blank line ends its last record; the next file starts anew."""
+    a, b = tmp_path / "a.hl7", tmp_path / "b.hl7"
+    a.write_text(_msg(1) + "\n\n" + _msg(2))  # no trailing newline at all
+    b.write_text(_msg(3) + "\n\n" + _msg(4) + "\n")
+    got = [(len(r), sum(len(x) for x in r)) for r, _ in run_bench.iter_stream([a, b])]
+    assert [n for n, _ in got] == [2, 2]
+    recs = [r for rs, _ in run_bench.iter_stream([a, b]) for r in rs]
+    assert all(r.count("MSH|") == 1 for r in recs) and len(recs) == 4
+    out = tmp_path / "r.json"
+    p = _bench(["--group", "g", str(a), str(b), "--out", str(out)])
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert p.returncode == 0 and ok[0]["messages"] == 4 and ok[0]["errors"] == 0
+
+
+def test_report_and_stdout_never_contain_file_or_marker_names(tmp_path):
+    """frugal: verifies ISS-004. File names and field markers stay out of rows, equivalence file, stdout, stderr."""
+    d = tmp_path / "d"
+    d.mkdir()
+    for k in range(3):
+        (d / f"FILENAMEMARK_{k}.hl7").write_text(_msg(k, "FIELDMARK") + "\n\n")
+    out = tmp_path / "r.json"
+    p = _bench(["--corpus", str(d), "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    blob = out.read_text() + out.with_suffix(".equiv.json").read_text() + p.stdout + p.stderr
+    assert "FILENAMEMARK" not in blob and "FIELDMARK" not in blob and "MARK" not in blob
+
+
+def test_stream_iterator_is_lazy_one_file_at_a_time(tmp_path, monkeypatch):
+    """frugal: verifies ISS-004. Consuming file 1 must not have opened files 2..n (no whole-stream materialization)."""
+    files = []
+    for k in range(5):
+        f = tmp_path / f"f{k}.hl7"
+        f.write_text(_msg(k) + "\n\n")
+        files.append(f)
+    opened = []
+    real = run_bench.load_records
+    monkeypatch.setattr(run_bench, "load_records", lambda p: (opened.append(Path(p).name), real(p))[1])
+    it = run_bench.iter_stream(files)
+    assert opened == []
+    next(it)
+    assert opened == ["f0.hl7"]
+    next(it)
+    assert opened == ["f0.hl7", "f1.hl7"]
+
+
+def test_list_file_format_and_class_from_label(tmp_path):
+    """frugal: verifies ISS-004. List file = UTF-8, one resolved path per line, in order; child takes class from label."""
+    fs = [tmp_path / "b.hl7", tmp_path / "a.hl7"]
+    for f in fs:
+        f.write_text(_msg(1) + "\n\n")
+    lst = run_bench.write_list("lbl", fs, tmp_path)
+    assert lst.name == "lbl.list"
+    assert lst.read_text(encoding="utf-8").splitlines() == [str(f.resolve()) for f in fs]
+    assert run_bench.read_list(lst) == [str(f.resolve()) for f in fs]
+
+
+def _tiny_dir(tmp_path, nfiles=50):
+    d = tmp_path / "tiny"
+    d.mkdir()
+    for k in range(nfiles):
+        (d / f"t{k:03d}.hl7").write_text("\n\n".join(_msg(k * 10 + i) for i in range(1 + k % 3)) + "\n\n")
+    return d
+
+
+def _rows(tmp_path, d, threads, name="r.json"):
+    out = tmp_path / name
+    p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "extract", "--contestants",
+                        "hl7lite", "--budget", "2", "--threads", str(threads), "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    return {r["threads"]: r for r in json.loads(out.read_text()) if not r.get("skipped")}
+
+
+def test_file_level_parallelism_same_results_and_effective_threads(tmp_path):
+    """frugal: verifies ISS-004. 50 tiny files: threads 1 and 4 agree on messages/checks; (c) t4 not far below t1."""
+    by = _rows(tmp_path, _tiny_dir(tmp_path), 4)
+    assert sorted(by) == [1, 4]  # min(4, 50) == 4
+    assert by[1]["messages"] == by[4]["messages"] and by[1]["checks"] == by[4]["checks"]
+    assert by[1]["bytes"] == by[4]["bytes"] and by[1]["errors"] == by[4]["errors"]
+    # loose on purpose: timing on a shared/small box is noisy; this only catches catastrophic regressions
+    assert by[4]["msgs_per_s"] >= 0.25 * by[1]["msgs_per_s"]
+
+
+def test_single_file_group_has_only_threads_1_row(tmp_path):
+    """frugal: verifies ISS-004. A one-file group with --threads 8 yields only the threads=1 row (no skipped row)."""
+    f = tmp_path / "one.hl7"
+    f.write_text("\n\n".join(_msg(i) for i in range(20)) + "\n\n")
+    out = tmp_path / "r.json"
+    p = subprocess.run([sys.executable, str(RUN), "--corpus", str(f), "--task", "tokenize", "--contestants",
+                        "hl7lite", "--budget", "2", "--threads", "8", "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    rows = json.loads(out.read_text())
+    assert [(r["threads"], r.get("skipped")) for r in rows] == [(1, None)]
+
+
+def test_pool_built_once_per_run_not_per_file(tmp_path, monkeypatch):
+    """frugal: verifies ISS-004. child_run builds one pool for all passes and files (warm-up included)."""
+    import argparse
+    d = _tiny_dir(tmp_path, 12)
+    lst = run_bench.write_list("g", sorted(d.glob("*.hl7")), tmp_path)
+    built = []
+    real = run_bench._new_pool
+    monkeypatch.setattr(run_bench, "_new_pool", lambda n: (built.append(n), real(n))[1])
+    out = tmp_path / "c.json"
+    run_bench.child_run(argparse.Namespace(contestant="hl7lite", task="tokenize", corpus=None, corpus_list=str(lst),
+                                           label="g", threads=4, budget=1.0, out=str(out)))
+    row = json.loads(out.read_text())["row"]
+    assert built == [4] and row["threads"] == 4 and row["passes"] >= 1

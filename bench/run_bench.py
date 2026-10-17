@@ -19,6 +19,7 @@ import statistics
 import subprocess
 import sys
 import time
+from array import array
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -217,17 +218,18 @@ def machine_info():
 
 
 # ---------------------------------------------------------------- timing core
-_RECS = []  # inherited by forked workers
-_FN = None
+_FN = None  # inherited by forked workers
 
 
-def _work(span):
-    a, b = span
-    fn, recs = _FN, _RECS
+def _work(recs, a, b, deadline=None):
+    fn = _FN
     seg = obx = vals = errs = 0
-    times = []
+    times = array("d")
     pc = time.perf_counter
+    done = a
     for i in range(a, b):
+        if deadline is not None and (i - a) % 16 == 0 and pc() > deadline:
+            break
         t0 = pc()
         try:
             s, o, v = fn(recs[i])
@@ -237,94 +239,127 @@ def _work(span):
         except Exception:
             errs += 1
         times.append(pc() - t0)
-    return seg, obx, vals, errs, times
+        done = i + 1
+    return seg, obx, vals, errs, times, done - a
 
 
-def _spans(n, parts):
-    step = max(1, -(-n // parts))
-    return [(i, min(n, i + step)) for i in range(0, n, step)]
+def iter_stream(paths):
+    """Lazily yield (records, nbytes) per file in order; only the file being consumed is held in memory."""
+    for p in paths:
+        recs = load_records(p)
+        yield recs, sum(len(r) for r in recs)
 
 
-def _merge(results):
-    seg = sum(r[0] for r in results)
-    obx = sum(r[1] for r in results)
-    vals = sum(r[2] for r in results)
-    errs = sum(r[3] for r in results)
-    times = [t for r in results for t in r[4]]
-    return seg, obx, vals, errs, times
+def read_list(path):
+    return [ln for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln]
 
 
-def run_pass(n, pool, procs):
+def _file_job(job):
+    """Handle one whole file: read (untimed), split, process every record (timed), free. job = (path, deadline,
+    force). -> (pid, busy, seg, obx, vals, errs, times, done, nbytes, complete). Runs in a pool worker or in-process."""
+    path, deadline, force = job
+    pid = os.getpid()
+    if not force and time.perf_counter() > deadline:
+        return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False
+    recs = load_records(path)
+    n = len(recs)
     t0 = time.perf_counter()
+    seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline)
+    busy = time.perf_counter() - t0
+    nbytes = sum(len(r) for r in recs) if done == n else sum(len(r) for r in recs[:done])
+    del recs
+    return pid, busy, seg, obx, vals, errs, times, done, nbytes, done == n
+
+
+def _new_pool(workers):
+    """The only place a worker pool is built: once per run, before the warm-up pass (fork: workers see _FN)."""
+    import multiprocessing as mp
+    return mp.get_context("fork").Pool(workers)
+
+
+def stream_pass(paths, pool, deadline):
+    """One pass over the stream. -> (wall, seg, obx, vals, errs, times, msgs, bytes, complete). Files are handed out
+    dynamically in stream order (one at a time without a pool). wall = max over workers of their summed busy time
+    (reads and startup excluded); stops at `deadline` (perf_counter), reporting complete=False."""
+    seg = obx = vals = errs = msgs = nbytes = 0
+    times = array("d")
+    busy = {}
+    complete = True
+
+    def add(r):
+        nonlocal seg, obx, vals, errs, msgs, nbytes, complete
+        busy[r[0]] = busy.get(r[0], 0.0) + r[1]
+        seg += r[2]
+        obx += r[3]
+        vals += r[4]
+        errs += r[5]
+        times.extend(r[6])
+        msgs += r[7]
+        nbytes += r[8]
+        complete = complete and r[9]
+
     if pool is None:
-        res = [_work((0, n))]
+        for p in paths:
+            add(_file_job((p, deadline, msgs == 0)))
+            if not complete:
+                break
     else:
-        res = pool.map(_work, _spans(n, procs * 4))
-    return time.perf_counter() - t0, _merge(res)
+        for r in pool.imap_unordered(_file_job, [(p, deadline, False) for p in paths], 1):
+            add(r)
+    return max(busy.values(), default=0.0), seg, obx, vals, errs, times, msgs, nbytes, complete
 
 
 def child_run(a):
-    """Run one (contestant, task, file, threads); write {row, equiv} to a.out."""
-    global _FN, _RECS
+    """Run one (contestant, task, class, threads) over a stream of files; write {row, equiv} to a.out."""
+    global _FN
     fn = MAKERS[a.contestant](a.task)
     if fn is None:
         raise SystemExit(3)
-    recs = load_records(a.corpus)
-    nbytes_total = os.path.getsize(a.corpus)
-    _FN, _RECS = fn, recs
-    equiv_n = min(EQUIV_PREFIX, len(recs))
-    eq = _work((0, equiv_n))
-    equiv = {"prefix_messages": equiv_n, "checks": dict(zip(CHECK_KEYS, eq[:3]))}
+    paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
+    _FN = fn
+    workers = max(1, min(a.threads, len(paths)))
+    # prefix equivalence check: first EQUIV_PREFIX records of the stream in file order (untimed, in the parent)
+    head = []
+    for recs, _ in iter_stream(paths):
+        head += recs[:EQUIV_PREFIX - len(head)]
+        if len(head) >= EQUIV_PREFIX:
+            break
+    eq = _work(head, 0, len(head))
+    equiv = {"prefix_messages": len(head), "checks": dict(zip(CHECK_KEYS, eq[:3]))}
+    del head
 
-    # probe (also first warm-up) on a prefix of <= 1 MB to size the working set under the time budget
-    probe_n, pb = 0, 0
-    while probe_n < len(recs) and pb < 1_000_000:
-        pb += len(recs[probe_n]) + 2
-        probe_n += 1
-    t0 = time.perf_counter()
-    _work((0, probe_n))
-    probe_t = max(time.perf_counter() - t0, 1e-6)
-    rate = pb / probe_t / (a.threads if a.threads > 1 else 1)  # bytes/s (assume ~linear speedup)
-    allowed = rate * a.budget / 4.0  # warm-up + >=3 passes
-    n, cum = len(recs), 0
-    if allowed < nbytes_total:
-        n, cum = 0, 0
-        while n < len(recs) and cum < allowed:
-            cum += len(recs[n]) + 2
-            n += 1
-        n = max(n, min(len(recs), 10))
-    subset = n < len(recs)
-    nbytes = nbytes_total if not subset else sum(len(r) + 2 for r in recs[:n])
-
-    pool = None
-    if a.threads > 1:
-        import multiprocessing as mp
-        pool = mp.get_context("fork").Pool(a.threads)
+    pool = _new_pool(workers) if workers > 1 else None  # once per run, reused by every pass
     try:
-        run_pass(n, pool, a.threads)  # warm-up
-        walls, last, passes, total = [], None, 0, 0.0
-        while passes < 3 or total < 2.0:
-            w, r = run_pass(n, pool, a.threads)
-            walls.append((w, r))
-            total += w
+        stream_pass(paths, pool, time.perf_counter() + a.budget)  # warm-up
+        results, passes, total, subset = [], 0, 0.0, False
+        while True:
+            r = stream_pass(paths, pool, time.perf_counter() + a.budget)
+            results.append(r)
+            total += r[0]
             passes += 1
-        walls.sort(key=lambda x: x[0])
-        w, (seg, obx, vals, errs, times) = walls[len(walls) // 2]
+            if not r[8]:
+                subset = True
+                break
+            if total >= a.budget or (passes >= 3 and total >= 2.0):
+                break
     finally:
         if pool is not None:
-            pool.close()
+            pool.terminate()
             pool.join()
-    times.sort()
+    results.sort(key=lambda x: x[0])
+    w, seg, obx, vals, errs, times, n, nbytes, _ = results[len(results) // 2]
+    del results
+    times = sorted(times)
     p50 = times[len(times) // 2] * 1e6
     p99 = times[min(len(times) - 1, int(len(times) * 0.99))] * 1e6
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    if a.threads > 1:
+    if workers > 1:
         rss += resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     row = {
         "schema": SCHEMA, "contestant": a.contestant, "version": contestant_version(a.contestant), "task": a.task,
-        "class": Path(a.corpus).stem, "messages": n, "bytes": nbytes, "passes": passes, "seconds": round(w, 6),
+        "class": a.label, "messages": n, "bytes": nbytes, "passes": passes, "seconds": round(w, 6),
         "msgs_per_s": round(n / w, 2), "mb_per_s": round(nbytes / 1e6 / w, 3), "p50_us": round(p50, 2),
-        "p99_us": round(p99, 2), "peak_rss_kb": rss, "threads": a.threads, "errors": errs,
+        "p99_us": round(p99, 2), "peak_rss_kb": rss, "threads": workers, "errors": errs,
         "checks": {"segments": seg, "obx": obx, "values": vals if a.task == "extract" else None},
         "machine": machine_info(), "msgs_subset": subset,
     }
@@ -340,18 +375,20 @@ def clean_row(r):
     return {k: r[k] for k in ROW_KEYS if k in r} if isinstance(r, dict) else None
 
 
-def run_child(args, contestant, task, corpus, threads, tmpdir):
-    out = Path(tmpdir) / f"{contestant}.{task}.{Path(corpus).stem}.{threads}.json"
+def run_child(args, contestant, task, group, threads, tmpdir):
+    label, lst, _ = group
+    out = Path(tmpdir) / f"{contestant}.{task}.{label}.{threads}.json"
     cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--contestant", contestant, "--task", task,
-           "--corpus", str(corpus), "--threads", str(threads), "--budget", str(args.budget), "--out", str(out)]
+           "--corpus-list", str(lst), "--label", label, "--threads", str(threads), "--budget", str(args.budget),
+           "--out", str(out)]
     try:
         p = subprocess.run(cmd, capture_output=True, timeout=args.budget * 4 + 300)
     except subprocess.TimeoutExpired:
-        return None, skipped_row(contestant, task, Path(corpus).stem, "timeout")
+        return None, skipped_row(contestant, task, label, "timeout")
     if p.returncode == 3:
-        return None, skipped_row(contestant, task, Path(corpus).stem, "unsupported_task")
+        return None, skipped_row(contestant, task, label, "unsupported_task")
     if p.returncode != 0 or not out.exists():
-        return None, skipped_row(contestant, task, Path(corpus).stem, "failed")
+        return None, skipped_row(contestant, task, label, "failed")
     d = json.loads(out.read_text())
     return d, None
 
@@ -369,8 +406,8 @@ def load_manifest():
     return {k: v for k, v in d.items() if isinstance(v, dict) and "cmd" in v} if isinstance(d, dict) else {}
 
 
-def run_external(args, name, spec, task, corpus, threads, tmpdir):
-    cls = Path(corpus).stem
+def run_external(args, name, spec, task, group, threads, tmpdir):
+    cls, lst, files = group
     if task not in spec.get("tasks", ["tokenize", "extract"]):
         return [skipped_row(name, task, cls, "unsupported_task")]
     tmpl = spec["cmd"] if isinstance(spec["cmd"], list) else shlex.split(spec["cmd"])
@@ -378,7 +415,8 @@ def run_external(args, name, spec, task, corpus, threads, tmpdir):
     if "/" in tmpl[0] and not exe.exists():
         return [skipped_row(name, task, cls, "missing_runner")]
     out = Path(tmpdir) / f"{name}.{task}.{cls}.{threads}.json"
-    sub = {"task": task, "corpus": str(corpus), "out": str(out), "threads": str(threads)}
+    sub = {"task": task, "corpus_list": str(lst), "out": str(out), "threads": str(threads),
+           "corpus": str(files[0]) if len(files) == 1 else "{corpus}"}  # {corpus}: legacy single-file templates
     cmd = [str(exe) if "/" in tmpl[0] else tmpl[0]] + [t.format(**sub) for t in tmpl[1:]]
     try:
         p = subprocess.run(cmd, capture_output=True, cwd=str(ROOT), timeout=args.budget * 8 + 300)
@@ -421,40 +459,94 @@ def compare(rows, equivs):
     return out
 
 
+LABEL_OK = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")
+SYNTH_DIR = ROOT / "bench" / "corpus"
+
+
+def build_groups(a):
+    """-> [(label, [files])]. The label is what reports show as the class, so real file names never appear.
+    --corpus: files under bench/corpus (the synthetic set) are one class each, named by file; everything else, files
+    and directories alike, is ONE stream named `corpus`, read in the order given (directory contents in natural
+    order, so part2 precedes part10; --glob/--recursive narrow directories). --group LABEL PATH... is optional, for
+    when separate classes are wanted."""
+    groups, plain = [], []
+    for c in a.corpus or []:
+        p = Path(c)
+        if p.is_file() and SYNTH_DIR in p.resolve().parents:
+            groups.append((p.stem, [c]))
+        else:
+            plain.append(c)
+    if plain:
+        groups.append(("corpus", plain))
+    for g in a.group or []:
+        groups.append((g[0], g[1:]))
+    if not groups:
+        sys.exit("error: give at least one --corpus FILE or --group LABEL PATH...")
+    out, seen = [], set()
+    for label, paths in groups:
+        if not LABEL_OK.match(label):
+            sys.exit(f"error: bad group label {label!r}: use 1-40 characters from A-Z a-z 0-9 . _ + -")
+        if label in seen:
+            sys.exit(f"error: duplicate group label {label!r}")
+        seen.add(label)
+        files = []
+        for p in map(Path, paths):
+            if p.is_dir():
+                it = p.rglob(a.glob) if a.recursive else p.glob(a.glob)
+                files += sorted((f for f in it if f.is_file() and not f.name.startswith(".")),
+                                key=lambda f: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(f))])
+            elif p.is_file():
+                files.append(p)
+            else:
+                sys.exit(f"error: path not found: {p}")
+        files = [f for f in files if f.stat().st_size > 0]
+        if not files:
+            sys.exit(f"error: group {label!r} has no non-empty files")
+        out.append((label, files))
+    return out
+
+
+def write_list(label, files, tmp):
+    """<label>.list in tmp: UTF-8, one resolved path per line, in stream order."""
+    lst = Path(tmp) / f"{label}.list"
+    lst.write_text("".join(f"{Path(f).resolve()}\n" for f in files), encoding="utf-8")
+    return lst
+
+
 def orchestrate(a):
     import tempfile
-    corpus = [Path(c) for c in a.corpus]
     tasks = a.task
     nthreads = a.threads or os.cpu_count() or 1
     manifest = load_manifest()
     names = a.contestants or [*PY_CONTESTANTS, *manifest]
     rows, equivs = [], []
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
+        corpus = [(label, write_list(label, files, tmp), files) for label, files in a.groups]
         for name in names:
             safe = True if name in PY_CONTESTANTS else bool(manifest.get(name, {}).get("threads_safe", True))
-            tlist = [1] + ([nthreads] if safe and nthreads > 1 else [])
             for task in tasks:
                 for c in corpus:
-                    for th in tlist:
+                    eff = min(nthreads, len(c[2])) if safe else 1  # effective workers for this group
+                    for th in [1] + ([eff] if eff > 1 else []):
                         if name in PY_CONTESTANTS:
                             d, skip = run_child(a, name, task, c, th, tmp)
                             if skip:
                                 rows.append(skip)
-                                print(f"{name} {task} {c.stem} t={th}: skipped ({skip['skip_reason']})", flush=True)
+                                print(f"{name} {task} {c[0]} t={th}: skipped ({skip['skip_reason']})", flush=True)
                                 continue
                             rows.append(d["row"])
-                            equivs.append({"contestant": name, "class": c.stem, "task": task,
+                            equivs.append({"contestant": name, "class": c[0], "task": task,
                                            "prefix_messages": d["equiv"]["prefix_messages"],
                                            "checks": d["equiv"]["checks"]})
                             r = d["row"]
-                            print(f"{name} {task} {c.stem} t={th}: {r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s"
+                            print(f"{name} {task} {c[0]} t={th}: {r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s"
                                   f" n={r['messages']} err={r['errors']}", flush=True)
                         elif name in manifest:
                             for r in run_external(a, name, manifest[name], task, c, th, tmp):
                                 rows.append(r)
                                 st = "skipped (%s)" % r.get("skip_reason") if r.get("skipped") else \
                                     f"{r.get('msgs_per_s', 0):.0f} msg/s"
-                                print(f"{name} {task} {c.stem} t={th}: {st}", flush=True)
+                                print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
     mism = compare(rows, equivs)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rows, indent=1) + "\n")
@@ -467,20 +559,26 @@ def orchestrate(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full"])
-    ap.add_argument("--corpus", nargs="+", required=True)
+    ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
+                    "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")
+    ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS",
+                    help="repeatable: LABEL PATH [PATH ...]; PATH is a file or a directory; all of a group's files "
+                    "form one class named LABEL (e.g. --group adt /data/adt --group vitals /data/vitals/*.hl7)")
+    ap.add_argument("--glob", default="*", help="file pattern inside directories given to --group (default: all files)")
+    ap.add_argument("--recursive", action="store_true", help="descend into subdirectories of --group directories")
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
     ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite python-hl7 hl7apy; plus manifest names)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
+    ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
+    ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--contestant", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
-    missing = [c for c in a.corpus if not Path(c).is_file()]
-    if missing and not a.child:
-        sys.exit(f"error: {len(missing)} corpus file(s) not found, first: {missing[0]}")
     if a.child:
-        a.task, a.corpus = a.task[0], a.corpus[0]
+        a.task, a.corpus = a.task[0], (a.corpus or [None])[0]
         return child_run(a)
+    a.groups = build_groups(a)
     return orchestrate(a)
 
 

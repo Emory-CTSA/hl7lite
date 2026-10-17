@@ -1,6 +1,9 @@
 // cpp-split-baseline: plain string_view split reference (NOT an HL7 library). hl7bench/1 runner.
 // Build: g++ -O2 -std=c++17 -pthread split_baseline.cpp -o split_baseline
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -126,16 +129,28 @@ static std::string jesc(const std::string& s) {
 int main(int argc, char** argv) {
     std::string task, out;
     std::vector<std::string> files;
+    std::string list_path;
+    double budget = 1e300;  // optional --budget SECS: stop after a pass once timed total >= budget
     int threads = (int)std::max(1u, std::thread::hardware_concurrency());
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--task" && i + 1 < argc) task = argv[++i];
         else if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--threads" && i + 1 < argc) threads = std::max(1, atoi(argv[++i]));
+        else if (a == "--budget" && i + 1 < argc) budget = atof(argv[++i]);
+        else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
     }
+    if (!list_path.empty()) {
+        std::ifstream lf(list_path);
+        std::string l;
+        while (std::getline(lf, l)) {
+            while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back();
+            if (!l.empty()) files.push_back(l);
+        }
+    }
     if ((task != "tokenize" && task != "extract") || out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task tokenize|extract --corpus FILE... --out report.json [--threads N]\n");
+        std::fprintf(stderr, "usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]\n");
         return 2;
     }
     bool extract = task == "extract";
@@ -144,57 +159,93 @@ int main(int argc, char** argv) {
     std::string cpu = cpu_model();
     unsigned cores = std::thread::hardware_concurrency();
     std::string rows;
-    for (auto& fn : files) {
-        std::ifstream in(fn, std::ios::binary);
-        if (!in) { std::fprintf(stderr, "cannot open corpus file\n"); return 1; }
-        std::stringstream ss; ss << in.rdbuf();
-        std::string data = ss.str();
-        auto recs = split_records(data);
-        size_t bytes = 0; for (auto& r : recs) bytes += r.second;
-        std::string cls = fn.substr(fn.find_last_of('/') == std::string::npos ? 0 : fn.find_last_of('/') + 1);
-        if (auto p = cls.rfind('.'); p != std::string::npos) cls = cls.substr(0, p);
-        int T = std::min<int>(threads, (int)std::max<size_t>(1, recs.size()));
-        struct Pass { double secs; std::vector<double> lat; Checks c; };
-        auto run_pass = [&](bool keep_lat) {
-            Pass p; std::vector<std::vector<double>> lats(T); std::vector<Checks> cs(T);
-            auto work = [&](int t) {
-                size_t lo = recs.size() * t / T, hi = recs.size() * (t + 1) / T;
-                if (keep_lat) lats[t].reserve(hi - lo);
-                for (size_t k = lo; k < hi; ++k) {
-                    auto t0 = clk::now();
-                    process(sv(data.data() + recs[k].first, recs[k].second), extract, cs[t]);
-                    auto t1 = clk::now();
-                    if (keep_lat) lats[t].push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+    struct Pass { double secs = 0; std::vector<double> lat; Checks c; size_t msgs = 0, bytes = 0; int T = 1; };
+    // One streaming pass: min(threads, files) workers (spawned once per run, reused by every pass) take files
+    // dynamically; each reads (untimed), splits, processes every record (timed), frees, takes the next file.
+    const int nW = std::max(1, std::min<int>(threads, (int)files.size()));
+    std::atomic<size_t> next{0};
+    std::atomic<bool> keep_flag{false}, stop_flag{false};
+    std::vector<Pass> wres(nW);
+    std::mutex mu; std::condition_variable cv_start, cv_done;
+    long gen = 0; int done = 0;
+    auto worker = [&](int w) {
+        long seen = 0;
+        for (;;) {
+            { std::unique_lock<std::mutex> lk(mu); cv_start.wait(lk, [&] { return gen != seen; }); seen = gen; }
+            if (stop_flag) return;
+            bool keep_lat = keep_flag;
+            Pass p; Checks c;
+            for (size_t fi; (fi = next.fetch_add(1)) < files.size(); ) {
+                std::string data;
+                {
+                    std::ifstream in(files[fi], std::ios::binary);
+                    if (!in) { std::fprintf(stderr, "cannot open corpus file\n"); std::exit(1); }
+                    std::stringstream ss; ss << in.rdbuf();
+                    data = ss.str();
                 }
-            };
-            auto s0 = clk::now();
-            if (T == 1) work(0);
-            else { std::vector<std::thread> th; for (int t = 0; t < T; ++t) th.emplace_back(work, t); for (auto& x : th) x.join(); }
-            p.secs = std::chrono::duration<double>(clk::now() - s0).count();
-            for (int t = 0; t < T; ++t) { p.c.seg += cs[t].seg; p.c.obx += cs[t].obx; p.c.val += cs[t].val; p.lat.insert(p.lat.end(), lats[t].begin(), lats[t].end()); }
-            return p;
-        };
-        run_pass(false);  // warm-up
-        std::vector<Pass> passes; double total = 0;
-        while (total < 2.0 || passes.size() < 3) { passes.push_back(run_pass(true)); total += passes.back().secs; }
-        std::vector<size_t> idx(passes.size()); for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
-        std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return passes[a].secs < passes[b].secs; });
-        Pass& m = passes[idx[idx.size() / 2]];
-        std::sort(m.lat.begin(), m.lat.end());
-        auto pct = [&](double q) { return m.lat.empty() ? 0.0 : m.lat[std::min(m.lat.size() - 1, (size_t)(q * m.lat.size()))]; };
-        char buf[1536];
-        std::snprintf(buf, sizeof buf,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"cpp-split-baseline\",\"version\":\"g++-%d.%d -O2\",\"task\":\"%s\",\"class\":\"%s\","
-            "\"messages\":%zu,\"bytes\":%zu,\"passes\":%zu,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,"
-            "\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%ld,\"threads\":%d,\"errors\":0,"
-            "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
-            "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}}",
-            __GNUC__, __GNUC_MINOR__, task.c_str(), jesc(cls).c_str(), recs.size(), bytes, passes.size(), m.secs,
-            recs.size() / m.secs, bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), T, m.c.seg, m.c.obx, m.c.val,
-            jesc(cpu).c_str(), cores, jesc(os).c_str());
-        if (!rows.empty()) rows += ",\n";
-        rows += buf;
-    }
+                auto recs = split_records(data);
+                for (auto& r : recs) p.bytes += r.second;
+                p.msgs += recs.size();
+                if (keep_lat) p.lat.reserve(p.lat.size() + recs.size());
+                double dur = 0;
+                for (auto& r : recs) {
+                    auto t0 = clk::now();
+                    process(sv(data.data() + r.first, r.second), extract, c);
+                    auto t1 = clk::now();
+                    double d = std::chrono::duration<double>(t1 - t0).count();
+                    dur += d;
+                    if (keep_lat) p.lat.push_back(d * 1e6);
+                }
+                p.secs += dur;
+            }
+            p.c = c;
+            wres[w] = std::move(p);
+            { std::lock_guard<std::mutex> lk(mu); ++done; }
+            cv_done.notify_one();
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int w = 0; w < nW; ++w) pool.emplace_back(worker, w);
+    auto run_pass = [&](bool keep_lat) {
+        next = 0; keep_flag = keep_lat;
+        { std::lock_guard<std::mutex> lk(mu); done = 0; ++gen; }
+        cv_start.notify_all();
+        { std::unique_lock<std::mutex> lk(mu); cv_done.wait(lk, [&] { return done == nW; }); }
+        Pass p; p.T = nW;
+        for (auto& w : wres) {
+            p.secs = std::max(p.secs, w.secs);
+            p.msgs += w.msgs; p.bytes += w.bytes;
+            p.c.seg += w.c.seg; p.c.obx += w.c.obx; p.c.val += w.c.val;
+            p.lat.insert(p.lat.end(), w.lat.begin(), w.lat.end());
+            w.lat = std::vector<double>();
+        }
+        return p;
+    };
+    std::string cls = list_path.empty() ? files[0] : list_path;
+    cls = cls.substr(cls.find_last_of('/') == std::string::npos ? 0 : cls.find_last_of('/') + 1);
+    if (auto p = cls.rfind('.'); p != std::string::npos) cls = cls.substr(0, p);
+    run_pass(false);  // warm-up
+    std::vector<Pass> passes; double total = 0;
+    while (passes.empty() || ((total < 2.0 || passes.size() < 3) && total < budget)) { passes.push_back(run_pass(true)); total += passes.back().secs; }
+    std::vector<size_t> idx(passes.size()); for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
+    std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return passes[a].secs < passes[b].secs; });
+    { std::lock_guard<std::mutex> lk(mu); stop_flag = true; ++gen; }
+    cv_start.notify_all();
+    for (auto& t : pool) t.join();
+    Pass& m = passes[idx[idx.size() / 2]];
+    std::sort(m.lat.begin(), m.lat.end());
+    auto pct = [&](double q) { return m.lat.empty() ? 0.0 : m.lat[std::min(m.lat.size() - 1, (size_t)(q * m.lat.size()))]; };
+    char buf[1536];
+    std::snprintf(buf, sizeof buf,
+        "{\"schema\":\"hl7bench/1\",\"contestant\":\"cpp-split-baseline\",\"version\":\"g++-%d.%d -O2\",\"task\":\"%s\",\"class\":\"%s\","
+        "\"messages\":%zu,\"bytes\":%zu,\"passes\":%zu,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,"
+        "\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%ld,\"threads\":%d,\"errors\":0,"
+        "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
+        "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}}",
+        __GNUC__, __GNUC_MINOR__, task.c_str(), jesc(cls).c_str(), m.msgs, m.bytes, passes.size(), m.secs,
+        m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.c.seg, m.c.obx, m.c.val,
+        jesc(cpu).c_str(), cores, jesc(os).c_str());
+    rows = buf;
     std::ofstream o(out);
     o << "[\n" << rows << "\n]\n";
     return 0;

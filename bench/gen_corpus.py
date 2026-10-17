@@ -157,17 +157,42 @@ def gen_file(path: Path, name: str, seed: int, target: int):
     return n, size
 
 
+def split_parts(src: Path, dest: Path, part_bytes: int):
+    """Split src on record boundaries (blank-line separators kept at the end of each part) into dest/part-NNNN.hl7."""
+    import re
+    with open(src, newline="", encoding="ascii") as f:
+        text = f.read()
+    dest.mkdir(parents=True, exist_ok=True)
+    cuts = [m.end() for m in re.finditer(r"\r\n\r\n|\r\n\n|\n\n", text)]
+    start, k, last = 0, 0, 0
+    for c in cuts + [len(text)]:
+        if c - start >= part_bytes or c == len(text):
+            if c > start:
+                k += 1
+                with open(dest / f"part-{k:04d}.hl7", "w", newline="", encoding="ascii") as f:
+                    f.write(text[start:c])
+                start = c
+    return k
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(Path(__file__).parent / "corpus"))
     ap.add_argument("--seed", type=int, default=20260101)
     ap.add_argument("--target-mb", type=float, default=22.0)
     ap.add_argument("--only", nargs="*")
+    ap.add_argument("--part-mb", type=float, default=0.0, help="opt-in: write each class as a directory "
+                    "<out>/<class>/part-0001.hl7 ... of about this many MB each (split on record boundaries)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name in a.only or [*GENS, "mixed"]:
         n, size = gen_file(out / f"{name}.hl7", name, a.seed, int(a.target_mb * 1e6))
+        if a.part_mb > 0:
+            parts = split_parts(out / f"{name}.hl7", out / name, int(a.part_mb * 1e6))
+            (out / f"{name}.hl7").unlink()
+            print(f"{name}: {n} msgs {size / 1e6:.1f} MB in {parts} parts")
+            continue
         print(f"{name}: {n} msgs {size / 1e6:.1f} MB")
 
 
