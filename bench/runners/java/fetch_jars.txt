@@ -1,0 +1,5 @@
+# Jars needed in bench/third_party/hapi/ (run each with curl -fsS -O from that dir; versions are examples, verify transitive deps):
+https://repo1.maven.org/maven2/ca/uhn/hapi/hapi-base/2.3/hapi-base-2.3.jar
+https://repo1.maven.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
+# optional (GenericModelClassFactory does not need structures jars):
+https://repo1.maven.org/maven2/ca/uhn/hapi/hapi-structures-v23/2.3/hapi-structures-v23-2.3.jar

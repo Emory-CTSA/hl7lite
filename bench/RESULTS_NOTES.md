@@ -1,0 +1,38 @@
+# Benchmark contestant notes (external runners, ISS-004 / P0b)
+
+Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
+
+## Built and run
+- `rust-hl7-parser`: crate hl7-parser (Apache-2.0) pinned to **0.2.0**. 0.3.0 does not compile on rustc 1.75
+  (E0716 in parser/subcomponent.rs); transitive pins: thiserror 2.0.12, serde 1.0.210, indexmap 2.5.0, syn 2.x
+  (newer ones need rustc >= 1.77 or edition2024). Parsed with `lenient_segment_separators=true` (accepts \r, \n, \r\n).
+  Locked in `bench/runners/rust/Cargo.lock`. Target dir: `bench/third_party/rust-target`.
+- `go-esequiel378-hl7`: `github.com/esequiel378/hl7` v0.1.0 (MIT, schema-less `ParseGeneric` per record). It declares
+  `go 1.24`; only go 1.22 is installed and the toolchain download host (storage.googleapis.com) is outside the allowed
+  list, so a copy of the module is kept in `bench/third_party/esequiel378-hl7` with only the go.mod `go` line changed
+  to 1.22 (and cmd/, examples/ removed) and used via `replace`. It compiled and passed the fixtures unmodified otherwise.
+  Rejected: lenaten/hl7 forks (last updated 2018/2022), Bugs5382/go-hl7 (needs go 1.26), senojj/hl7 (needs go 1.23).
+  Library cost note: ParseGeneric allocates a 1 MiB bufio.Scanner buffer per message, which dominates small messages.
+- `cpp-split-baseline`: string_view split, g++ -O2. NOT an HL7 library; native lower-bound reference only.
+
+- `java-hapi-hl7v2`: HAPI hapi-base 2.3 + slf4j-api 1.7.36 (jars supplied by the user), generic parser
+  (`GenericModelClassFactory`, validation off), one parser per thread, JDK 21, warm-up pass covers JIT. Records are
+  normalised to `\r` separators at load (outside timing) because HAPI needs `\r`. Checks match the others (29/7/7).
+  SLF4J NOP warning on stderr is harmless.
+
+## Skipped
+- `cpp-cygnus718` (cygnus718/HL7Parser): cloned to `bench/third_party/cygnus718/src` and read; not built. Reasons:
+  Windows/MSVC console app (`_tmain`, stdafx.h, cin menu); no parse API usable from a driver: the `HL7(string)` constructor
+  prints progress to stdout, reads and appends `messageDB.txt` in the CWD (file side effects), locates segments by the
+  first substring "PID"/"PV1"/"OBX" (one segment each, no \r splitting, so segment/OBX counts cannot match), and keeps only
+  the last OBX; fixed-size arrays (OBXfields[19]) are indexed up to 19 (out of bounds). Equivalence checks cannot be met.
+## Equivalence caveats
+- Segment/OBX/value counts agree across the three runners on both fixtures (29/7/7). The fixtures contain no
+  `~`-repeated OBX.5, so repetition counting is untested at this point.
+- `values`: number of `~`-separated tokens of OBX.5; an **empty OBX.5 counts 0** (not 1). Align with the Python runners.
+- `segments`: non-empty segments after splitting on \r/\n; libraries use their own segment parser (rust: lenient separators;
+  go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
+- `extract` touches all fields of PID/PV1/OBR and parses OBX.5 numerically (NM whole value; NA `^` components);
+  other value types add their length. The baseline derives the same via split; libraries via their field/repeat/component API.
+- Record splitting (blank line `\n\n` or `\r\n\r\n`) is done by each runner outside the timed region; timing covers parse+extract
+  per record. Threads partition records evenly; `threads` in rows is min(requested, messages).

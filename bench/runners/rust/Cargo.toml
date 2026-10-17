@@ -1,0 +1,10 @@
+[package]
+name = "hl7bench-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hl7-parser = "0.2"
+
+[profile.release]
+opt-level = 3

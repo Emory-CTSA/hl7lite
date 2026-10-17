@@ -1,0 +1,28 @@
+{
+ "runners": [
+  {
+   "name": "cpp-split-baseline",
+   "version": "g++ -O2, non-library baseline",
+   "build": "g++ -O2 -std=c++17 -pthread bench/runners/cpp/split_baseline.cpp -o bench/runners/cpp/build/split_baseline",
+   "cmd": "bench/runners/cpp/build/split_baseline --task {task} --corpus {corpus} --out {out} --threads {threads}"
+  },
+  {
+   "name": "go-esequiel378-hl7",
+   "version": "esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22)",
+   "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache go build -o build/hl7bench-go .",
+   "cmd": "bench/runners/go/build/hl7bench-go --task {task} --corpus {corpus} --out {out} --threads {threads}"
+  },
+  {
+   "name": "rust-hl7-parser",
+   "version": "hl7-parser 0.2.0",
+   "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
+   "cmd": "bench/third_party/rust-target/release/hl7bench-rust --task {task} --corpus {corpus} --out {out} --threads {threads}"
+  },
+  {
+   "name": "java-hapi-hl7v2",
+   "version": "hapi-base 2.3 generic parser, JDK 21",
+   "build": "javac -cp 'bench/third_party/hapi/*' -d bench/runners/java/build bench/runners/java/Runner.java",
+   "cmd": "java -cp 'bench/runners/java/build:bench/third_party/hapi/*' Runner --task {task} --corpus {corpus} --out {out} --threads {threads}"
+  }
+ ]
+}
