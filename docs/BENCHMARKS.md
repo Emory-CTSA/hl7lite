@@ -18,7 +18,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 
 ## Caveats
 
-- `msgs_subset` rows: python-hl7 and hl7apy are too slow for the full file, so they run a time-budget prefix of the messages (the row notes give the message count). Their MB/s and msgs/s are rates over that prefix; their checks are not comparable with full-file counts.
+- `msgs_subset` rows: a contestant that cannot finish a pass within the per-pass time budget (`--budget`) runs a time-budget prefix of the stream (the row notes give the message count): python-hl7, hl7apy and HAPI on the synthetic corpus, and on a large stream any contestant. Their MB/s and msgs/s are rates over that prefix, so rows of different contestants cover different parts of the stream and are comparable only if the data is homogeneous (MB/s is the safer rate); their checks are not comparable with full-stream counts.
 - Parallelism changed: synthetic reports in docs/BENCHMARKS.md were produced before the file-level parallelism change (multi-thread rows then used record-level parallelism within one file); multi-thread rows from now on use whole files per worker (`threads` = effective workers, min(N, files)).
 - `values` is now defined lexically for every runner (0 if OBX.5 is empty, else 1 + the number of `~` and `^` characters) and rows carry `prefix_checks`; reports produced before that change count `values` per runner (externals: `~` tokens; Python: components), so their `values` disagreements on waveform and mixed are an artifact of the old definitions and clear on a re-run.
 - Peak RSS includes the in-memory corpus; for threads > 1 it is the parent plus the largest worker, so it is not a per-parser memory cost.
@@ -410,7 +410,7 @@ Disagreements:
 
 `values` is defined lexically in `bench/SPEC.md` (0 if OBX.5 is empty, else 1 + count of `~` and `^`). A disagreement is a real difference, or a runner that has not yet adopted the definition.
 
-### Prefix checks (first 100 records, all contestants)
+### Prefix checks (first 100 records or 1,048,576 bytes of the stream, whichever comes first, all contestants)
 
 Subset contestants (time-budget prefix): `hl7apy`, `hl7lite`, `python-hl7`.
 

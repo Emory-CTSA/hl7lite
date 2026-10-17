@@ -529,6 +529,20 @@ def test_recursive_default_end_to_end(tmp_path):
     assert fok[0]["messages"] == n    # only top.hl7 at the top level
 
 
+def test_summary_wording_follows_the_data_source(tmp_path):
+    """frugal: verifies ISS-004. Explicit report paths are described as user-supplied data (with a Streams table);
+    --synthetic or the no-argument default keeps the synthetic wording."""
+    rep = RUN.parent / "results" / "python.json"          # committed synthetic report, used as a stand-in
+    user, syn = tmp_path / "u.md", tmp_path / "s.md"
+    for out, extra in ((user, []), (syn, ["--synthetic"])):
+        p = subprocess.run([sys.executable, "-I", str(SUMMARIZE), str(rep), "--out", str(out), *extra],
+                           capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr[-300:]
+    u, s = user.read_text(), syn.read_text()
+    assert "User-supplied data" in u and "## Streams" in u and "Synthetic data only" not in u
+    assert "Synthetic data only" in s and "## Streams" not in s
+
+
 def test_external_command_gets_the_budget(monkeypatch, tmp_path):
     """frugal: verifies ISS-004. run_external substitutes {budget} so external runners obey the same per-pass deadline
     as the Python children (without it they ran unbounded and hit the orchestrator timeout)."""
