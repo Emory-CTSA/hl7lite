@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
-            "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "machine",
+            "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "msgs_subset")
 CHECK_KEYS = ("segments", "obx", "values")
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
@@ -46,6 +46,21 @@ def load_records(path):
 
 # ---------------------------------------------------------------- contestants
 # each fn(msg: str) -> (segments, obx, values|None); raises on parse failure (counted, never printed).
+def _leaves(v):
+    """Flatten nested str/list OBX.5 structure into leaf strings (empty OBX.5 -> none)."""
+    if isinstance(v, str):
+        return [v] if v else []
+    out = []
+    stack = [v]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, str):
+            out.append(x)
+        else:
+            stack.extend(reversed(x))
+    return out
+
+
 def _num(tokens, typ):
     acc = 0.0
     if typ in NUMERIC:
@@ -72,9 +87,8 @@ def _make_hl7lite(task):
         for o in h.obrs:
             _ = o["obr"][4]
             for obx in o["obx"]:
-                v = obx[5]
-                toks = [v] if isinstance(v, str) else v
-                nvals += (1 if v else 0) if isinstance(v, str) else len(v)
+                toks = _leaves(obx[5])
+                nvals += len(toks)
                 _num(toks, obx[2])
         return len(parsed), len(h.all.get("OBX", ())), nvals
 
@@ -87,9 +101,8 @@ def _make_hl7lite(task):
         for o in h.obrs:
             _ = o["obr"][4]
             for obx in o["obx"]:
-                v = obx[5]
-                toks = [v] if isinstance(v, str) else v
-                nvals += (1 if v else 0) if isinstance(v, str) else len(v)
+                toks = _leaves(obx[5])
+                nvals += len(toks)
                 if obx[2] in NUMERIC and toks:
                     try:
                         _ACC[0] += float(_np.array(toks, dtype=_np.float64).sum())
@@ -115,15 +128,15 @@ def _make_python_hl7(task):
         return len(msg), sum(1 for s in msg if str(s[0]) == "OBX"), None
 
     def _tokens(field):
+        # Field -> repetitions -> components; one leaf per component (lexical `~`/`^` count + 1)
+        if len(field) == 1 and isinstance(field[0], str):
+            return [field[0]] if field[0] else []
         out = []
-        for item in field:
-            if isinstance(item, str):
-                out.append(item)
-                continue
-            for c in item:
-                out.append(c if isinstance(c, str) else (str(c[0]) if len(c) else ""))
-        if len(out) == 1 and not out[0]:
-            return []
+        for rep in field:
+            if isinstance(rep, str):
+                out.append(rep)
+            else:
+                out.extend(c if isinstance(c, str) else (str(c[0]) if len(c) else "") for c in rep)
         return out
 
     def extract(m):
@@ -310,7 +323,7 @@ def stream_pass(paths, pool, deadline):
 
 
 def child_run(a):
-    """Run one (contestant, task, class, threads) over a stream of files; write {row, equiv} to a.out."""
+    """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out."""
     global _FN
     fn = MAKERS[a.contestant](a.task)
     if fn is None:
@@ -318,14 +331,14 @@ def child_run(a):
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
     _FN = fn
     workers = max(1, min(a.threads, len(paths)))
-    # prefix equivalence check: first EQUIV_PREFIX records of the stream in file order (untimed, in the parent)
+    # prefix checks: first EQUIV_PREFIX records of the stream in file order (untimed, in the parent)
     head = []
     for recs, _ in iter_stream(paths):
         head += recs[:EQUIV_PREFIX - len(head)]
         if len(head) >= EQUIV_PREFIX:
             break
     eq = _work(head, 0, len(head))
-    equiv = {"prefix_messages": len(head), "checks": dict(zip(CHECK_KEYS, eq[:3]))}
+    prefix = {k: (v if (k != "values" or a.task == "extract") else None) for k, v in zip(CHECK_KEYS, eq[:3])}
     del head
 
     pool = _new_pool(workers) if workers > 1 else None  # once per run, reused by every pass
@@ -361,9 +374,10 @@ def child_run(a):
         "msgs_per_s": round(n / w, 2), "mb_per_s": round(nbytes / 1e6 / w, 3), "p50_us": round(p50, 2),
         "p99_us": round(p99, 2), "peak_rss_kb": rss, "threads": workers, "errors": errs,
         "checks": {"segments": seg, "obx": obx, "values": vals if a.task == "extract" else None},
+        "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset,
     }
-    Path(a.out).write_text(json.dumps({"row": row, "equiv": equiv}))
+    Path(a.out).write_text(json.dumps({"row": row}))
 
 
 # ---------------------------------------------------------------- orchestrator
@@ -435,8 +449,10 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
     return rows or [skipped_row(name, task, cls, "bad_output")]
 
 
-def compare(rows, equivs):
-    """Mismatch records (counts only): same class/task, same message set => checks must agree."""
+def compare(rows, equivs=None):
+    """Mismatch records (counts only). Full-stream checks: same class/task/message set must agree. prefix_checks (first
+    EQUIV_PREFIX records) are compared across ALL contestants per class/task, subset rows included; a row without
+    the field, or a check without a value, is not compared."""
     out = []
     groups = {}
     for r in rows:
@@ -448,14 +464,21 @@ def compare(rows, equivs):
             vals = {r["contestant"]: r["checks"].get(key) for r in rs if r["checks"].get(key) is not None}
             if len(set(vals.values())) > 1:
                 out.append({"scope": "full", "class": cls, "task": task, "check": key, "values": vals})
-    eg = {}
-    for e in equivs:
-        eg.setdefault((e["class"], e["task"], e["prefix_messages"]), []).append(e)
-    for (cls, task, n), es in eg.items():
+    pg = {}
+    for r in rows:
+        if r.get("skipped") or not isinstance(r.get("prefix_checks"), dict):
+            continue
+        pg.setdefault((r["class"], r["task"]), []).append(r)
+    for (cls, task), rs in pg.items():
         for key in CHECK_KEYS:
-            vals = {e["contestant"]: e["checks"].get(key) for e in es if e["checks"].get(key) is not None}
-            if len(set(vals.values())) > 1:
-                out.append({"scope": f"prefix{n}", "class": cls, "task": task, "check": key, "values": vals})
+            per = {}
+            for r in rs:
+                v = r["prefix_checks"].get(key)
+                if v is not None:
+                    per.setdefault(r["contestant"], set()).add(v)
+            if len({v for vs in per.values() for v in vs}) > 1:
+                out.append({"scope": f"prefix{EQUIV_PREFIX}", "class": cls, "task": task, "check": key,
+                            "values": {c: (min(vs) if len(vs) == 1 else sorted(vs)) for c, vs in per.items()}})
     return out
 
 
@@ -513,20 +536,41 @@ def write_list(label, files, tmp):
     return lst
 
 
+def effective_workers(nthreads, nfiles, safe=True):
+    """workers a group actually uses: min(N, files); 1 for a contestant that is not thread-safe"""
+    return min(nthreads, nfiles) if safe else 1
+
+
+def print_plan(a):
+    """--plan: numbers only (no file names, no file contents, nothing written, nothing run)."""
+    nthreads = a.threads or os.cpu_count() or 1
+    manifest = load_manifest()
+    names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    print(f"plan: tasks={','.join(a.task)} threads_requested={nthreads} budget={a.budget:g}s out={a.out or '(not given)'}")
+    for label, files in a.groups:
+        mb = sum(f.stat().st_size for f in files) / 1e6
+        print(f"group {label}: files={len(files)} size={mb:.1f}MB first_index=0 last_index={len(files) - 1}")
+        for name in names:
+            safe = True if name in PY_CONTESTANTS else bool(manifest.get(name, {}).get("threads_safe", True))
+            eff = effective_workers(nthreads, len(files), safe)
+            print(f"  {name}: threads={sorted({1, eff})}")
+    return 0
+
+
 def orchestrate(a):
     import tempfile
     tasks = a.task
     nthreads = a.threads or os.cpu_count() or 1
     manifest = load_manifest()
     names = a.contestants or [*PY_CONTESTANTS, *manifest]
-    rows, equivs = [], []
+    rows = []
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
         corpus = [(label, write_list(label, files, tmp), files) for label, files in a.groups]
         for name in names:
             safe = True if name in PY_CONTESTANTS else bool(manifest.get(name, {}).get("threads_safe", True))
             for task in tasks:
                 for c in corpus:
-                    eff = min(nthreads, len(c[2])) if safe else 1  # effective workers for this group
+                    eff = effective_workers(nthreads, len(c[2]), safe)
                     for th in [1] + ([eff] if eff > 1 else []):
                         if name in PY_CONTESTANTS:
                             d, skip = run_child(a, name, task, c, th, tmp)
@@ -535,9 +579,6 @@ def orchestrate(a):
                                 print(f"{name} {task} {c[0]} t={th}: skipped ({skip['skip_reason']})", flush=True)
                                 continue
                             rows.append(d["row"])
-                            equivs.append({"contestant": name, "class": c[0], "task": task,
-                                           "prefix_messages": d["equiv"]["prefix_messages"],
-                                           "checks": d["equiv"]["checks"]})
                             r = d["row"]
                             print(f"{name} {task} {c[0]} t={th}: {r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s"
                                   f" n={r['messages']} err={r['errors']}", flush=True)
@@ -547,11 +588,13 @@ def orchestrate(a):
                                 st = "skipped (%s)" % r.get("skip_reason") if r.get("skipped") else \
                                     f"{r.get('msgs_per_s', 0):.0f} msg/s"
                                 print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
-    mism = compare(rows, equivs)
+    mism = compare(rows)
+    pcs = [{"contestant": r["contestant"], "class": r["class"], "task": r["task"], "threads": r["threads"],
+            "prefix_checks": r["prefix_checks"]} for r in rows if not r.get("skipped") and r.get("prefix_checks")]
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rows, indent=1) + "\n")
     eq_path = Path(a.out).with_suffix(".equiv.json")
-    eq_path.write_text(json.dumps({"mismatches": mism, "prefix_checks": equivs}, indent=1) + "\n")
+    eq_path.write_text(json.dumps({"mismatches": mism, "prefix_checks": pcs}, indent=1) + "\n")
     print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {len(mism)} (see {eq_path.name})")
     return 0
 
@@ -566,7 +609,9 @@ def main(argv=None):
                     "form one class named LABEL (e.g. --group adt /data/adt --group vitals /data/vitals/*.hl7)")
     ap.add_argument("--glob", default="*", help="file pattern inside directories given to --group (default: all files)")
     ap.add_argument("--recursive", action="store_true", help="descend into subdirectories of --group directories")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=None, help="report path (required unless --plan)")
+    ap.add_argument("--plan", action="store_true",
+                    help="print the run plan (counts, sizes, contestants, threads; no file names) and exit; runs nothing")
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
     ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite python-hl7 hl7apy; plus manifest names)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
@@ -578,8 +623,10 @@ def main(argv=None):
     if a.child:
         a.task, a.corpus = a.task[0], (a.corpus or [None])[0]
         return child_run(a)
+    if not a.out and not a.plan:
+        ap.error("--out is required")
     a.groups = build_groups(a)
-    return orchestrate(a)
+    return print_plan(a) if a.plan else orchestrate(a)
 
 
 if __name__ == "__main__":

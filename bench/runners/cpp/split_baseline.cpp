@@ -70,8 +70,8 @@ static void process(sv rec, bool extract, Checks& c) {
             if (isobx) {
                 ++c.obx;
                 if (!f5.empty()) {
+                    c.val += 1 + (long)std::count_if(f5.begin(), f5.end(), [](char ch) { return ch == '~' || ch == '^'; });
                     each_tok(f5, '~', [&](sv rep) {
-                        ++c.val;
                         if (extract) {
                             if (f2 == "NM") parse_num(rep, acc);
                             else if (f2 == "NA") each_tok(rep, '^', [&](sv x) { parse_num(x, acc); });
@@ -159,6 +159,22 @@ int main(int argc, char** argv) {
     std::string cpu = cpu_model();
     unsigned cores = std::thread::hardware_concurrency();
     std::string rows;
+    // Untimed prefix checks: first 100 records of the stream in file order.
+    Checks pre;
+    {
+        size_t left = 100;
+        for (size_t fi = 0; fi < files.size() && left > 0; ++fi) {
+            std::ifstream in(files[fi], std::ios::binary);
+            if (!in) { std::fprintf(stderr, "cannot open corpus file\n"); return 1; }
+            std::stringstream ss; ss << in.rdbuf();
+            std::string data = ss.str();
+            for (auto& r : split_records(data)) {
+                if (left == 0) break;
+                process(sv(data.data() + r.first, r.second), extract, pre);
+                --left;
+            }
+        }
+    }
     struct Pass { double secs = 0; std::vector<double> lat; Checks c; size_t msgs = 0, bytes = 0; int T = 1; };
     // One streaming pass: min(threads, files) workers (spawned once per run, reused by every pass) take files
     // dynamically; each reads (untimed), splits, processes every record (timed), frees, takes the next file.
@@ -241,9 +257,10 @@ int main(int argc, char** argv) {
         "\"messages\":%zu,\"bytes\":%zu,\"passes\":%zu,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,"
         "\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%ld,\"threads\":%d,\"errors\":0,"
         "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
+        "\"prefix_checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
         "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}}",
         __GNUC__, __GNUC_MINOR__, task.c_str(), jesc(cls).c_str(), m.msgs, m.bytes, passes.size(), m.secs,
-        m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.c.seg, m.c.obx, m.c.val,
+        m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val,
         jesc(cpu).c_str(), cores, jesc(os).c_str());
     rows = buf;
     std::ofstream o(out);

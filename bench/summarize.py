@@ -71,6 +71,44 @@ def error_section(ok):
     return L + [""]
 
 
+def prefix_section(ok, sub, prefix_mism):
+    """prefix_checks (first 100 records of the stream) compared across ALL contestants per class and task, subset
+    contestants included. Rows without the field are not compared."""
+    L = ["### Prefix checks (first 100 records, all contestants)", ""]
+    grp = defaultdict(lambda: defaultdict(set))  # (task, class, check) -> contestant -> values
+    for r in ok:
+        for ck, v in (r.get("prefix_checks") or {}).items():
+            if v is not None and ck in CHECKS:
+                grp[(r["task"], r["class"], ck)][r["contestant"]].add(v)
+    L.append("Subset contestants (time-budget prefix): " + (", ".join(f"`{c}`" for c in sub) or "none") + ".")
+    if not grp:
+        return L + ["", "No row carries `prefix_checks`; nothing compared."
+                    + (f" `.equiv.json` lists {prefix_mism} mismatches." if prefix_mism is not None else ""), ""]
+    keys = sorted(grp, key=lambda k: (TASKS.index(k[0]) if k[0] in TASKS else 99, k[1], CHECKS.index(k[2])))
+    bad = [k for k in keys if len({v for vs in grp[k].values() for v in vs}) > 1]
+    cells = defaultdict(list)
+    for k in keys:
+        cells[(k[0], k[1])].append(k)
+    L += ["", f"{len(cells) - len({(k[0], k[1]) for k in bad})} of {len(cells)} (task, class) pairs agree on every check "
+          f"across all contestants that report them.", "",
+          "| task | class | contestants | segments | obx | values | verdict |", "|---|---|--:|--:|--:|--:|---|"]
+    for (task, cls), ks in cells.items():
+        n = len({c for k in ks for c in grp[k]})
+        cols = {k[2]: "/".join(str(x) for x in sorted({v for vs in grp[k].values() for v in vs})) for k in ks}
+        ok_ = not any(k in bad for k in ks)
+        L.append(f"| {task} | {cls} | {n} | {cols.get('segments', '-')} | {cols.get('obx', '-')} | "
+                 f"{cols.get('values', '-')} | {'agree' if ok_ else 'DISAGREE'} |")
+    L += ["", "Prefix disagreements:", ""]
+    if bad:
+        L += ["| task | class | check | per-contestant counts |", "|---|---|---|---|"]
+        for t, c, k in bad:
+            L.append(f"| {t} | {c} | {k} | " + ", ".join(f"{n}={'/'.join(str(x) for x in sorted(v))}"
+                                                         for n, v in sorted(grp[(t, c, k)].items())) + " |")
+    else:
+        L.append("none")
+    return L + [""]
+
+
 def cross_section(ok, prefix_mism):
     full = [r for r in ok if not r.get("msgs_subset")]
     sub = sorted({r["contestant"] for r in ok if r.get("msgs_subset")})
@@ -112,19 +150,11 @@ def cross_section(ok, prefix_mism):
         for t, c, k, vs in dis:
             L.append(f"| {t} | {c} | {k} | " + ", ".join(f"{n}={'/'.join(str(x) for x in v)}" for n, v in vs.items()) + " |")
         if any(k == "values" for _, _, k, _ in dis):
-            L += ["", "`values` disagreements are a counting-unit difference in the harness, not a library result "
-                  "(confirmed from the runner sources): the externals count `~`-separated OBX.5 tokens (an empty OBX.5 "
-                  "counts 0, see `bench/RESULTS_NOTES.md`), while the Python runners (hl7lite, python-hl7, hl7apy) count "
-                  "every component of OBX.5, so a waveform OBX.5 with many `^`-separated samples counts once in the "
-                  "externals and once per sample in Python. All four externals and the Python runners parse each numeric "
-                  "sample to a float, so the work compared is similar; only the reported count differs. The counts are "
-                  "not adjusted; the segments and obx checks are unaffected. Follow-up: add a `samples` check to "
-                  "`bench/SPEC.md` so the unit is explicit."]
+            L += ["", "`values` is defined lexically in `bench/SPEC.md` (0 if OBX.5 is empty, else 1 + count of `~` and `^`). "
+                  "A disagreement is a real difference, or a runner that has not yet adopted the definition."]
     else:
         L.append("none")
-    L += ["", "Prefix-subset contestants (" + (", ".join(f"`{c}`" for c in sub) or "none") + "): checked on the first "
-          "messages of each file against hl7lite, see the `prefix_checks` in `bench/results/python.equiv.json`. "
-          + (f"Result: {prefix_mism} mismatches." if prefix_mism is not None else "Result: file not available."), ""]
+    L += [""] + prefix_section(ok, sub, prefix_mism)
     return L
 
 
@@ -162,7 +192,7 @@ def main():
          "p50/p99 are per-message latencies in that pass. Each run is a fresh process.",
          "- Python contestants parallelise with processes (fork, `threads` = worker processes); the GIL prevents "
          "thread-level scaling. Speedup is the MB/s ratio against hl7lite at the same thread count.",
-         "- Equivalence checks per file: segment count, OBX count, OBX.5 value-token count (an empty OBX.5 counts 0). "
+         "- Equivalence checks per file: segment count, OBX count, `values` (lexical: 0 for an empty OBX.5, else 1 + number of `~` and `^`). "
          "Mismatches are listed below, never hidden.", "",
          "Tasks: " + "; ".join(f"`{t}` = {d}" for t, d in TASK_DOC.items()) + ".", "",
          "## Caveats", "",
@@ -172,6 +202,10 @@ def main():
          "- Parallelism changed: synthetic reports in docs/BENCHMARKS.md were produced before the file-level "
          "parallelism change (multi-thread rows then used record-level parallelism within one file); multi-thread "
          "rows from now on use whole files per worker (`threads` = effective workers, min(N, files)).",
+         "- `values` is now defined lexically for every runner (0 if OBX.5 is empty, else 1 + the number of `~` and `^` "
+         "characters) and rows carry `prefix_checks`; reports produced before that change count `values` per runner "
+         "(externals: `~` tokens; Python: components), so their `values` disagreements on waveform and mixed are an "
+         "artifact of the old definitions and clear on a re-run.",
          "- Peak RSS includes the in-memory corpus; for threads > 1 it is the parent plus the largest worker, so it is "
          "not a per-parser memory cost.",
          "- HAPI (`java-hapi-hl7v2`): generic parser (no profile-specific model), warm JVM (the warm-up pass covers JIT), "

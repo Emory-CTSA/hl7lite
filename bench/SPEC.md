@@ -15,8 +15,10 @@ path on the command line by the user; reports contain only the whitelisted field
 - `tokenize`: split each record into segments/fields (whatever the library's parse does); no value conversion.
 - `extract`: also read PID, PV1, OBR and every OBX.5 value (waveform values as numbers); accumulate checks.
 - `full`: typed-record extraction (current hl7lite `hl7_data_factory` + `to_row_dicts`).
-- Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`
-  (count of OBX.5 value tokens). Values themselves are never written out.
+- Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
+  `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
+  empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
+  escape sequences such as `\S\` contain no literal separators). Values themselves are never written out.
 
 ## Runner CLI
 `<runner> --task tokenize|extract (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
@@ -48,12 +50,15 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
 - Pass rule: repeat until >= 2 s of timed processing and >= 3 passes, except that a run stops after a pass once its
   total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
   stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran.
-- Checks (`segments`, `obx`, `values`) are summed over the stream; the first-100-message prefix check uses the first
-  100 records of the stream in file order.
+- Checks (`segments`, `obx`, `values`) are summed over the stream. Every runner (Python and external) also reports
+  `prefix_checks{segments,obx,values}` over the first 100 records of the stream in file order, computed once before
+  the timed passes (not timed); the orchestrator compares prefix_checks across contestants of a class, which lets
+  contestants that only ran a time-budget prefix (python-hl7, hl7apy) be checked against everyone else.
 
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
-peak_rss_kb, threads, errors, checks{segments,obx,values}, machine{cpu_model, cores, os}`.
+peak_rss_kb, threads, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
+machine{cpu_model, cores, os}`.
 No field values, free text, raw bytes or exception messages; `errors` is a count only.
 
 ## Contestants

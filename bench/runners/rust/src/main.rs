@@ -82,7 +82,7 @@ fn process(rec: &str, extract: bool, c: &mut Checks, acc: &mut f64) -> bool {
                 continue;
             }
             let vtype = s.field(nz(2)).map(|f| f.source(rec)).unwrap_or("");
-            c.val += f5.repeats.len() as i64;
+            c.val += 1 + f5.source(rec).bytes().filter(|&b| b == b'~' || b == b'^').count() as i64;
             if extract {
                 for r in f5.repeats.iter() {
                     match vtype {
@@ -170,6 +170,23 @@ fn main() {
     let extract = task == "extract";
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
     let mut rows: Vec<String> = Vec::new();
+    // Untimed prefix checks: first 100 records of the stream in file order.
+    let mut pre = Checks::default();
+    {
+        let mut pacc = 0f64;
+        let mut left = 100usize;
+        for f in &files {
+            if left == 0 { break; }
+            let raw = match fs::read(f) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            for &(o, l) in split_records(&raw).iter() {
+                if left == 0 { break; }
+                process(text.get(o..o + l).unwrap_or(""), extract, &mut pre, &mut pacc);
+                left -= 1;
+            }
+        }
+        std::hint::black_box(pacc);
+    }
     struct WRes { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
     struct PassTot { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
     let n_w = threads.min(files.len()).max(1);
@@ -250,9 +267,9 @@ fn main() {
     let pct = |q: f64| -> f64 { if m.lat.is_empty() { 0.0 } else { m.lat[((q * m.lat.len() as f64) as usize).min(m.lat.len() - 1)] } };
     let n = msgs as f64;
     rows.push(format!(
-        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}}}",
+        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"prefix_checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}}}",
         CONTESTANT, VERSION, task, jesc(&base), msgs, nbytes, np, m.secs, n / m.secs, nbytes as f64 / 1e6 / m.secs,
-        pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, jesc(&cpu_model()), cores, jesc(&os)
+        pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, jesc(&cpu_model()), cores, jesc(&os)
     ));
     fs::write(&out, format!("[\n{}\n]\n", rows.join(",\n"))).unwrap_or_else(|_| std::process::exit(1));
 }

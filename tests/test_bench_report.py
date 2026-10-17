@@ -96,6 +96,8 @@ def test_report_whitelist_schema(run):
             assert isinstance(r[k], (int, float)) and r[k] >= 0, k
         assert set(r["checks"]) == set(run_bench.CHECK_KEYS)
         assert all(v is None or isinstance(v, int) for v in r["checks"].values())
+        assert set(r["prefix_checks"]) == set(run_bench.CHECK_KEYS)
+        assert all(v is None or (isinstance(v, int) and v >= 0) for v in r["prefix_checks"].values())
         assert set(r["machine"]) == {"cpu_model", "cores", "os"}
         for k in ("contestant", "version", "task", "class"):
             assert SAFE.match(r[k]), k
@@ -125,6 +127,9 @@ def test_equivalence_checks_exposed(run):
     assert set(eq) == {"mismatches", "prefix_checks"}
     for m in eq["mismatches"]:
         assert set(m) <= {"scope", "class", "task", "check", "values"}
+    for e in eq["prefix_checks"]:
+        assert set(e) == {"contestant", "class", "task", "threads", "prefix_checks"}
+        assert set(e["prefix_checks"]) == set(run_bench.CHECK_KEYS)
 
 
 SUMMARIZE = RUN.parent / "summarize.py"
@@ -375,3 +380,77 @@ def test_pool_built_once_per_run_not_per_file(tmp_path, monkeypatch):
                                            label="g", threads=4, budget=1.0, out=str(out)))
     row = json.loads(out.read_text())["row"]
     assert built == [4] and row["threads"] == 4 and row["passes"] >= 1
+
+
+# ---------------------------------------------------------------- values unit (lexical), prefix_checks, --plan
+def _lexical_values(rec: str) -> int:
+    n = 0
+    for seg in rec.split("\r"):
+        if seg.startswith("OBX|"):
+            v = seg.split("|")[5]
+            n += 0 if v == "" else 1 + v.count("~") + v.count("^")
+    return n
+
+
+REPEAT_CONTESTANTS = ["hl7lite", "python-hl7", "hl7apy"]
+
+
+@pytest.mark.parametrize("name", REPEAT_CONTESTANTS)
+def test_values_unit_is_lexical_on_repeats_fixture(name):
+    """frugal: verifies ISS-004. `extract` values == 1 + (~ plus ^) per non-empty OBX.5 (SPEC), per record."""
+    pytest.importorskip({"hl7lite": "hl7lite", "python-hl7": "hl7", "hl7apy": "hl7apy"}[name])
+    recs = run_bench.load_records(FIX / "repeats.hl7")
+    assert len(recs) >= 6
+    fn = run_bench.MAKERS[name]("extract")
+    got = [fn(m)[2] for m in recs]
+    assert got == [_lexical_values(m) for m in recs]
+    assert sum(got) > 300  # waveform-like list included
+
+
+def test_prefix_checks_in_row_and_compared_across_contestants(tmp_path):
+    """frugal: verifies ISS-004. Rows carry prefix_checks; compare() flags a disagreement, ignores absent fields."""
+    rows = [{"contestant": c, "class": "k", "task": "extract", "messages": 5, "checks": {"segments": 1, "obx": 1,
+             "values": 1}, "prefix_checks": pc} for c, pc in
+            [("a", {"segments": 10, "obx": 4, "values": 9}), ("b", {"segments": 10, "obx": 4, "values": 9}),
+             ("c", {"segments": 10, "obx": 4, "values": 7}), ("d", None)]]
+    rows[3].pop("prefix_checks")
+    mm = run_bench.compare(rows)
+    assert [(m["scope"], m["check"], m["values"]) for m in mm] == [("prefix100", "values", {"a": 9, "b": 9, "c": 7})]
+    rows[2]["prefix_checks"]["values"] = None
+    assert run_bench.compare(rows) == []
+
+
+def test_summarize_reports_prefix_agreement_and_disagreement(tmp_path):
+    """frugal: verifies ISS-004. summarize states per class/task whether prefix checks agree, with numbers."""
+    def row(c, vals, sub=False):
+        return {"schema": "hl7bench/1", "contestant": c, "version": "1", "task": "extract", "class": "k", "messages": 5,
+                "bytes": 9, "passes": 3, "seconds": 1.0, "msgs_per_s": 5.0, "mb_per_s": 1.0, "p50_us": 1.0, "p99_us": 2.0,
+                "peak_rss_kb": 1024, "threads": 1, "errors": 0, "msgs_subset": sub,
+                "checks": {"segments": 1, "obx": 1, "values": 1},
+                "prefix_checks": {"segments": 10, "obx": 4, "values": vals},
+                "machine": {"cpu_model": "x", "cores": 1, "os": "y"}}
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps([row("hl7lite", 9), row("python-hl7", 9, True), row("rust", 7)]))
+    p = subprocess.run([sys.executable, "-I", str(SUMMARIZE), str(rep)], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-300:]
+    md = (tmp_path / "r.md").read_text()
+    assert "Prefix checks" in md and "DISAGREE" in md
+    assert "hl7lite=9" in md and "python-hl7=9" in md and "rust=7" in md
+
+
+def test_plan_prints_numbers_only_and_writes_nothing(tmp_path):
+    """frugal: verifies ISS-004. --plan: no file names, no output written, exit 0, counts/sizes/threads shown."""
+    d = tmp_path / "d"
+    d.mkdir()
+    for k in range(5):
+        (d / f"PLANSECRET_{k}.hl7").write_text(_msg(k, "FIELDMARK") + "\n\n")
+    out = tmp_path / "planned.json"
+    p = subprocess.run([sys.executable, "-I", str(RUN), "--group", "g", str(d), "--out", str(out), "--threads", "3",
+                        "--contestants", "hl7lite", "python-hl7", "--plan"], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr[-300:]
+    assert "PLANSECRET" not in p.stdout + p.stderr and "FIELDMARK" not in p.stdout + p.stderr
+    assert "group g: files=5" in p.stdout and "last_index=4" in p.stdout and "MB" in p.stdout
+    assert "hl7lite: threads=[1, 3]" in p.stdout and "python-hl7: threads=[1, 3]" in p.stdout
+    assert str(out) in p.stdout
+    assert not out.exists() and not out.with_suffix(".equiv.json").exists()
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["d"]

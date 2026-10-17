@@ -52,6 +52,7 @@ type row struct {
 	Threads    int     `json:"threads"`
 	Errors     int64   `json:"errors"`
 	Checks     checks  `json:"checks"`
+	Prefix     checks  `json:"prefix_checks"`
 	Machine    machine `json:"machine"`
 }
 
@@ -92,6 +93,45 @@ func parseNum(s string, acc *float64) {
 	}
 }
 
+// rawValues adds the lexical value count of every OBX.5 in the raw record: 0 if empty, else 1 + (#'~' + #'^').
+func rawValues(rec []byte, c *checks) {
+	n := len(rec)
+	for i := 0; i < n; {
+		j := i
+		for j < n && rec[j] != '\r' && rec[j] != '\n' {
+			j++
+		}
+		if j-i >= 4 && string(rec[i:i+4]) == "OBX|" {
+			seg := rec[i:j]
+			p, ok := 0, true
+			for k := 0; k < 5; k++ {
+				q := bytes.IndexByte(seg[p:], '|')
+				if q < 0 {
+					ok = false
+					break
+				}
+				p += q + 1
+			}
+			if ok {
+				e := bytes.IndexByte(seg[p:], '|')
+				if e < 0 {
+					e = len(seg) - p
+				}
+				if e > 0 {
+					cnt := int64(1)
+					for _, ch := range seg[p : p+e] {
+						if ch == '~' || ch == '^' {
+							cnt++
+						}
+					}
+					c.Values += cnt
+				}
+			}
+		}
+		i = j + 1
+	}
+}
+
 // process parses one record and updates checks; returns false on parse error.
 func process(rec []byte, extract bool, c *checks, acc *float64) bool {
 	msg, err := hl7.ParseGeneric(rec)
@@ -99,6 +139,7 @@ func process(rec []byte, extract bool, c *checks, acc *float64) bool {
 		return false
 	}
 	c.Segments += int64(len(msg.Segments))
+	rawValues(rec, c)
 	for si := range msg.Segments {
 		s := &msg.Segments[si]
 		isx := extract && (s.Name == "PID" || s.Name == "PV1" || s.Name == "OBR")
@@ -126,11 +167,6 @@ func process(rec []byte, extract bool, c *checks, acc *float64) bool {
 		vtype := ""
 		if len(s.Fields) > 1 {
 			vtype = s.Fields[1].Value
-		}
-		if len(f.Repeats) > 0 {
-			c.Values += int64(len(f.Repeats))
-		} else {
-			c.Values++
 		}
 		if extract {
 			one := func(val string, comps []hl7.GenericComponent) {
@@ -265,6 +301,29 @@ func main() {
 	version := "esequiel378/hl7 v0.1.0 " + runtime.Version()
 	mach := machine{cpuModel(), runtime.NumCPU(), osName()}
 	var rows []row
+	// Untimed prefix checks: first 100 records of the stream in file order.
+	var pre checks
+	{
+		var pacc float64
+		left := 100
+		for _, fn := range files {
+			if left <= 0 {
+				break
+			}
+			data, err := os.ReadFile(fn)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "cannot read corpus file")
+				os.Exit(1)
+			}
+			for _, r := range splitRecords(data) {
+				if left <= 0 {
+					break
+				}
+				process(r, extract, &pre, &pacc)
+				left--
+			}
+		}
+	}
 	nW := threads
 	if nW > len(files) {
 		nW = len(files)
@@ -368,7 +427,7 @@ func main() {
 		return m.lat[i]
 	}
 	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
-		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, mach})
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

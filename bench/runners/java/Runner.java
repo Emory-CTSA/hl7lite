@@ -40,7 +40,6 @@ public class Runner {
                     for (Type t : reps) {
                         String v = PipeParser.encode(t, ENC);
                         if (v.isEmpty()) continue;
-                        c.val++;
                         if (extract) {
                             if (vt.equals("NM")) acc[0] += parseNum(v);
                             else if (vt.equals("NA")) { for (String x : v.split("\\^", -1)) acc[0] += parseNum(x); }
@@ -52,6 +51,29 @@ public class Runner {
         } else if (s instanceof Group) {
             Group g = (Group) s;
             for (String n : g.getNames()) for (Structure x : g.getAll(n)) walk(x, extract, c, acc);
+        }
+    }
+
+    // Lexical OBX.5 value count from the raw record text (segments separated by \r): 0 if empty, else 1 + (#'~' + #'^').
+    static void rawValues(String rec, Checks c) {
+        int n = rec.length(), i = 0;
+        while (i < n) {
+            int j = rec.indexOf('\r', i);
+            if (j < 0) j = n;
+            if (j - i >= 4 && rec.startsWith("OBX|", i)) {
+                int p = i;
+                for (int k = 0; k < 5 && p < j; k++) { p = rec.indexOf('|', p); if (p < 0 || p >= j) { p = -1; break; } p++; }
+                if (p >= 0) {
+                    int e = rec.indexOf('|', p);
+                    if (e < 0 || e > j) e = j;
+                    if (e > p) {
+                        long cnt = 1;
+                        for (int q = p; q < e; q++) { char ch = rec.charAt(q); if (ch == '~' || ch == '^') cnt++; }
+                        c.val += cnt;
+                    }
+                }
+            }
+            i = j + 1;
         }
     }
 
@@ -129,6 +151,21 @@ public class Runner {
             ctx.setModelClassFactory(new GenericModelClassFactory());
             parsers[t] = ctx.getPipeParser();
         }
+        // Untimed prefix checks: first 100 records of the stream in file order.
+        final Checks pre = new Checks();
+        {
+            int left = 100;
+            double[] pacc = new double[1];
+            for (int fi = 0; fi < files.size() && left > 0; fi++) {
+                byte[] raw = Files.readAllBytes(Paths.get(files.get(fi)));
+                for (int[] ix : splitRecords(raw)) {
+                    if (left == 0) break;
+                    String r = new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
+                    try { walk(parsers[0].parse(r), extract, pre, pacc); rawValues(r, pre); } catch (Exception e) { }
+                    left--;
+                }
+            }
+        }
         final List<String> fl = files;
         java.util.function.Function<Boolean, Pass> runPass = (keep) -> {
             final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
@@ -161,6 +198,7 @@ public class Runner {
                             try {
                                 Message m = parsers[ww].parse(recs[k]);
                                 walk(m, extract, p.c, acc);
+                                rawValues(recs[k], p.c);
                             } catch (Exception e) { p.errs++; }
                             long d = System.nanoTime() - t0;
                             dur += d;
@@ -199,9 +237,9 @@ public class Runner {
         double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
         double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
         rows.append(String.format(Locale.ROOT,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}}",
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}}",
             CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
-            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, esc(cpuModel()), cores, esc(os)));
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os)));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

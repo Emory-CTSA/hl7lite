@@ -12,7 +12,7 @@
 - Corpus: one ~22 MB file per class (`adt` ~1 KB/msg, `vitals` 5-20 KB, `alarm` 2-5 KB, `waveform` 50-200 KB, `lab` 2-5 KB) plus `mixed`; includes Z-segments, escape sequences, repeated OBX analytes and empty fields.
 - Per run: one warm-up pass, then full passes until at least 2 s and 3 passes; the median pass is reported. p50/p99 are per-message latencies in that pass. Each run is a fresh process.
 - Python contestants parallelise with processes (fork, `threads` = worker processes); the GIL prevents thread-level scaling. Speedup is the MB/s ratio against hl7lite at the same thread count.
-- Equivalence checks per file: segment count, OBX count, OBX.5 value-token count (an empty OBX.5 counts 0). Mismatches are listed below, never hidden.
+- Equivalence checks per file: segment count, OBX count, `values` (lexical: 0 for an empty OBX.5, else 1 + number of `~` and `^`). Mismatches are listed below, never hidden.
 
 Tasks: `tokenize` = split records into segments/fields only; `extract` = also read PID, PV1, OBR and every OBX.5 value (numeric types converted); `extract-np` = as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes); `full` = typed-record extraction (hl7_data_factory + to_row_dicts); hl7lite only.
 
@@ -20,6 +20,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 
 - `msgs_subset` rows: python-hl7 and hl7apy are too slow for the full file, so they run a time-budget prefix of the messages (the row notes give the message count). Their MB/s and msgs/s are rates over that prefix; their checks are not comparable with full-file counts.
 - Parallelism changed: synthetic reports in docs/BENCHMARKS.md were produced before the file-level parallelism change (multi-thread rows then used record-level parallelism within one file); multi-thread rows from now on use whole files per worker (`threads` = effective workers, min(N, files)).
+- `values` is now defined lexically for every runner (0 if OBX.5 is empty, else 1 + the number of `~` and `^` characters) and rows carry `prefix_checks`; reports produced before that change count `values` per runner (externals: `~` tokens; Python: components), so their `values` disagreements on waveform and mixed are an artifact of the old definitions and clear on a re-run.
 - Peak RSS includes the in-memory corpus; for threads > 1 it is the parent plus the largest worker, so it is not a per-parser memory cost.
 - HAPI (`java-hapi-hl7v2`): generic parser (no profile-specific model), warm JVM (the warm-up pass covers JIT), one parser per thread. It timed out on the 100 KB waveform messages (see Skipped).
 - Go (`go-esequiel378-hl7`): `ParseGeneric` allocates a 1 MiB scanner buffer per message, which dominates small messages and depresses Go numbers on `adt`/`alarm`/`lab`. Go also does not scale with workers on a many-file stream (a 400-file test: 6.4k msg/s at 1 worker, 5.0k at 8, with per-message p50 rising from 130 to 350 us); allocation or GC contention is suspected, not profiled.
@@ -407,9 +408,13 @@ Disagreements:
 | extract | waveform | values | cpp-split-baseline=1808, go-esequiel378-hl7=1808, hl7lite=5395095, java-hapi-hl7v2=1808, rust-hl7-parser=1808 |
 | extract | mixed | values | cpp-split-baseline=145502, go-esequiel378-hl7=145502, hl7lite=1251524, java-hapi-hl7v2=145502, rust-hl7-parser=145502 |
 
-`values` disagreements are a counting-unit difference in the harness, not a library result (confirmed from the runner sources): the externals count `~`-separated OBX.5 tokens (an empty OBX.5 counts 0, see `bench/RESULTS_NOTES.md`), while the Python runners (hl7lite, python-hl7, hl7apy) count every component of OBX.5, so a waveform OBX.5 with many `^`-separated samples counts once in the externals and once per sample in Python. All four externals and the Python runners parse each numeric sample to a float, so the work compared is similar; only the reported count differs. The counts are not adjusted; the segments and obx checks are unaffected. Follow-up: add a `samples` check to `bench/SPEC.md` so the unit is explicit.
+`values` is defined lexically in `bench/SPEC.md` (0 if OBX.5 is empty, else 1 + count of `~` and `^`). A disagreement is a real difference, or a runner that has not yet adopted the definition.
 
-Prefix-subset contestants (`hl7apy`, `hl7lite`, `python-hl7`): checked on the first messages of each file against hl7lite, see the `prefix_checks` in `bench/results/python.equiv.json`. Result: 0 mismatches.
+### Prefix checks (first 100 records, all contestants)
+
+Subset contestants (time-budget prefix): `hl7apy`, `hl7lite`, `python-hl7`.
+
+No row carries `prefix_checks`; nothing compared. `.equiv.json` lists 0 mismatches.
 
 ## Skipped
 

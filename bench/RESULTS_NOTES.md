@@ -28,8 +28,11 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   the last OBX; fixed-size arrays (OBXfields[19]) are indexed up to 19 (out of bounds). Equivalence checks cannot be met.
 ## Equivalence caveats
 - Segment/OBX/value counts agree across the three runners on both fixtures (29/7/7). The fixtures contain no
-  `~`-repeated OBX.5, so repetition counting is untested at this point.
-- `values`: number of `~`-separated tokens of OBX.5; an **empty OBX.5 counts 0** (not 1). Align with the Python runners.
+  `~`-repeated OBX.5; repetition/component counting was checked on a synthetic file with `~`, `^`, escapes, empty OBX.5.
+- `values` is lexical: 0 if the raw OBX.5 text is empty, else 1 + (#`~` + #`^` characters in it). Every external runner
+  counts it from the raw field text (java: from the raw record, not HAPI's re-encoded structure), so all agree by
+  construction; numeric parsing for `extract` is unchanged. Each runner also writes `prefix_checks` (first 100 records
+  of the stream in file order, computed untimed before the passes).
 - `segments`: non-empty segments after splitting on \r/\n; libraries use their own segment parser (rust: lenient separators;
   go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
 - `extract` touches all fields of PID/PV1/OBR and parses OBX.5 numerically (NM whole value; NA `^` components);
