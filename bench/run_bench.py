@@ -30,7 +30,8 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
 CHECK_KEYS = ("segments", "obx", "values")
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
-EQUIV_PREFIX = 100
+EQUIV_PREFIX = 100  # prefix bound: records ...
+EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
 MSG_SEP = re.compile(r"\r\n\r\n|\r\n\n|\n\n")
 NUMERIC = ("NM", "NA", "SN")
 
@@ -263,6 +264,24 @@ def iter_stream(paths):
         yield recs, sum(len(r) for r in recs)
 
 
+def take_prefix(record_lists):
+    """Deterministic equivalence prefix over an iterable of per-file record lists, in stream order: records until
+    EQUIV_PREFIX records or cumulative len(record) >= EQUIV_PREFIX_BYTES (that record included); >= 1 record if any."""
+    head, nbytes = [], 0
+    for recs in record_lists:
+        for r in recs:
+            head.append(r)
+            nbytes += len(r)
+            if len(head) >= EQUIV_PREFIX or nbytes >= EQUIV_PREFIX_BYTES:
+                return head
+    return head
+
+
+def select_prefix(paths):
+    """take_prefix over the files at `paths`; files are read lazily, only until the bound is met."""
+    return take_prefix(recs for recs, _ in iter_stream(paths))
+
+
 def read_list(path):
     return [ln for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln]
 
@@ -331,12 +350,8 @@ def child_run(a):
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
     _FN = fn
     workers = max(1, min(a.threads, len(paths)))
-    # prefix checks: first EQUIV_PREFIX records of the stream in file order (untimed, in the parent)
-    head = []
-    for recs, _ in iter_stream(paths):
-        head += recs[:EQUIV_PREFIX - len(head)]
-        if len(head) >= EQUIV_PREFIX:
-            break
+    # prefix checks: deterministic bounded prefix of the stream in file order (untimed, in the parent)
+    head = select_prefix(paths)
     eq = _work(head, 0, len(head))
     prefix = {k: (v if (k != "values" or a.task == "extract") else None) for k, v in zip(CHECK_KEYS, eq[:3])}
     del head
@@ -469,8 +484,8 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
 
 
 def compare(rows, equivs=None):
-    """Mismatch records (counts only). Full-stream checks: same class/task/message set must agree. prefix_checks (first
-    EQUIV_PREFIX records) are compared across ALL contestants per class/task, subset rows included; a row without
+    """Mismatch records (counts only). Full-stream checks: same class/task/message set must agree. prefix_checks (bounded prefix:
+    EQUIV_PREFIX records or EQUIV_PREFIX_BYTES bytes; scope id prefix<EQUIV_PREFIX>) are compared across ALL contestants per class/task, subset rows included; a row without
     the field, or a check without a value, is not compared."""
     out = []
     groups = {}

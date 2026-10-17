@@ -742,3 +742,75 @@ def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     assert p.returncode == 0, p.stderr[-300:]
     new = json.loads(out.read_text())
     assert len(new) == 1 and not new[0].get("skipped") and new[0]["threads"] == 1 and new[0]["stream_files"] == 3
+
+
+# ---------------------------------------------------------------- bounded prefix (EQUIV_PREFIX / EQUIV_PREFIX_BYTES)
+def expected_prefix(records):
+    """Reusable by runner tests: (segments, obx, values) expected for the equivalence prefix of `records` (the whole
+    stream, in order), computed from raw text (selection per SPEC.md, independent of run_bench; values lexical)."""
+    head, nbytes = [], 0
+    for r in records:
+        head.append(r)
+        nbytes += len(r)
+        if len(head) >= 100 or nbytes >= 1048576:
+            break
+    seg = sum(1 for r in head for s in r.split("\r") if s)
+    obx = sum(1 for r in head for s in r.split("\r") if s.startswith("OBX|"))
+    return seg, obx, sum(_lexical_values(r) for r in head)
+
+
+def _sel(*lists):
+    return run_bench.take_prefix(iter(lists))
+
+
+def test_prefix_constants():
+    assert (run_bench.EQUIV_PREFIX, run_bench.EQUIV_PREFIX_BYTES) == (100, 1048576)
+    import summarize
+    assert (summarize.EQUIV_PREFIX, summarize.EQUIV_PREFIX_BYTES) == (100, 1048576)
+
+
+def test_take_prefix_selection():
+    assert len(_sel(["x" * 50] * 300)) == 100
+    assert len(_sel(["x" * 600_000] * 5)) == 2  # 1.2 MB crosses the limit; the crossing record is included
+    assert len(_sel(["x" * 5_000_000])) == 1
+    assert len(_sel(["x" * 1_048_575, "y"])) == 2 and len(_sel(["x" * 1_048_576, "y"])) == 1  # >= limit
+    assert _sel() == [] and _sel([]) == []
+    assert len(_sel(["a"] * 60, [], ["b"] * 60, ["c"] * 60)) == 100  # spans files, in order
+    assert _sel(["a"] * 60, ["b"] * 60)[-1] == "b"
+    assert _sel(["x" * 600_000], ["y" * 600_000], ["z"]) == ["x" * 600_000, "y" * 600_000]
+
+
+def test_select_prefix_reads_files_lazily_and_in_order(tmp_path):
+    paths = []
+    for k in range(3):
+        f = tmp_path / f"f{k}.hl7"
+        f.write_text("\n\n".join(_msg(k * 100 + i) for i in range(40)) + "\n\n")
+        paths.append(f)
+    got = run_bench.select_prefix(paths)
+    assert got == (run_bench.load_records(paths[0]) + run_bench.load_records(paths[1])
+                   + run_bench.load_records(paths[2]))[:100]
+
+
+def test_hl7lite_prefix_checks_hit_byte_bound(tmp_path):
+    pytest.importorskip("hl7lite")
+    recs = []
+    for i in range(8):  # ~300 KB each: the byte bound (4 records) is hit long before 100 records
+        wave = "~".join("^".join(str(i + j + k) for k in range(8)) for j in range(8000))
+        recs.append("\r".join([
+            f"MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20000101120000-0500||ORU^R01|BIG{i}|P|2.3",
+            "PID|1|MRN1|MRN1||TESTPATIENT^SYNTHETIC||19000101|M", "PV1|1|I|LOC", "OBR|1||OBS1|1^SYNTH",
+            "OBX|1|NM|C1^SYNTH^L||72|u||N|||F", f"OBX|2|ST|W^SYNTH^L||{wave}|u||N|||F",
+            "OBX|3|ST|C3^SYNTH^L||a^b|u||N|||F"]))
+    assert all(len(r) > 300_000 for r in recs) and sum(map(len, recs[:3])) < 1048576
+    d = tmp_path / "big"
+    d.mkdir()
+    (d / "a.hl7").write_text("\n\n".join(recs[:5]) + "\n\n")
+    (d / "b.hl7").write_text("\n\n".join(recs[5:]) + "\n\n")
+    exp = expected_prefix(recs)
+    assert exp == expected_prefix(recs[:4])  # 4 records reach 1 MiB
+    assert exp[0] == 4 * 7
+    assert exp[1] == 12 and exp[2] > 0
+    rows = _rows(tmp_path, d, 1)
+    pc = rows[1]["prefix_checks"]
+    assert (pc["segments"], pc["obx"], pc["values"]) == exp
+    assert rows[1]["checks"]["obx"] == 24  # full stream is larger than the prefix

@@ -170,11 +170,12 @@ fn main() {
     let extract = task == "extract";
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
     let mut rows: Vec<String> = Vec::new();
-    // Untimed prefix checks: first 100 records of the stream in file order.
+    // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
     let mut pre = Checks::default();
     {
         let mut pacc = 0f64;
         let mut left = 100usize;
+        let mut pbytes = 0usize;
         for f in &files {
             if left == 0 { break; }
             let raw = match fs::read(f) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
@@ -183,6 +184,8 @@ fn main() {
                 if left == 0 { break; }
                 process(text.get(o..o + l).unwrap_or(""), extract, &mut pre, &mut pacc);
                 left -= 1;
+                pbytes += l;
+                if pbytes >= 1_048_576 { left = 0; }
             }
         }
         std::hint::black_box(pacc);

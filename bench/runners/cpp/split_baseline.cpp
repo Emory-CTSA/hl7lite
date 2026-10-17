@@ -159,10 +159,10 @@ int main(int argc, char** argv) {
     std::string cpu = cpu_model();
     unsigned cores = std::thread::hardware_concurrency();
     std::string rows;
-    // Untimed prefix checks: first 100 records of the stream in file order.
+    // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
     Checks pre;
     {
-        size_t left = 100;
+        size_t left = 100, pbytes = 0;
         for (size_t fi = 0; fi < files.size() && left > 0; ++fi) {
             std::ifstream in(files[fi], std::ios::binary);
             if (!in) { std::fprintf(stderr, "cannot open corpus file\n"); return 1; }
@@ -172,6 +172,8 @@ int main(int argc, char** argv) {
                 if (left == 0) break;
                 process(sv(data.data() + r.first, r.second), extract, pre);
                 --left;
+                pbytes += r.second;
+                if (pbytes >= 1048576) left = 0;
             }
         }
     }

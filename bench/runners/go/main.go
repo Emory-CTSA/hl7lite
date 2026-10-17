@@ -303,11 +303,12 @@ func main() {
 	version := "esequiel378/hl7 v0.1.0 " + runtime.Version()
 	mach := machine{cpuModel(), runtime.NumCPU(), osName()}
 	var rows []row
-	// Untimed prefix checks: first 100 records of the stream in file order.
+	// Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
 	var pre checks
 	{
 		var pacc float64
 		left := 100
+		pbytes := 0
 		for _, fn := range files {
 			if left <= 0 {
 				break
@@ -323,6 +324,10 @@ func main() {
 				}
 				process(r, extract, &pre, &pacc)
 				left--
+				pbytes += len(r)
+				if pbytes >= 1048576 {
+					left = 0
+				}
 			}
 		}
 	}

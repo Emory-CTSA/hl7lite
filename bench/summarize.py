@@ -71,10 +71,15 @@ def error_section(ok):
     return L + [""]
 
 
+EQUIV_PREFIX = 100  # keep in sync with run_bench.EQUIV_PREFIX / EQUIV_PREFIX_BYTES (a test asserts it)
+EQUIV_PREFIX_BYTES = 1048576
+PREFIX_TEXT = (f"first {EQUIV_PREFIX} records or {EQUIV_PREFIX_BYTES:,} bytes of the stream, whichever comes first")
+
+
 def prefix_section(ok, sub, prefix_mism):
-    """prefix_checks (first 100 records of the stream) compared across ALL contestants per class and task, subset
+    """prefix_checks (bounded stream prefix, see PREFIX_TEXT) compared across ALL contestants per class and task, subset
     contestants included. Rows without the field are not compared."""
-    L = ["### Prefix checks (first 100 records, all contestants)", ""]
+    L = [f"### Prefix checks ({PREFIX_TEXT}, all contestants)", ""]
     grp = defaultdict(lambda: defaultdict(set))  # (task, class, check) -> contestant -> values
     for r in ok:
         for ck, v in (r.get("prefix_checks") or {}).items():

@@ -151,10 +151,11 @@ public class Runner {
             ctx.setModelClassFactory(new GenericModelClassFactory());
             parsers[t] = ctx.getPipeParser();
         }
-        // Untimed prefix checks: first 100 records of the stream in file order.
+        // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
         final Checks pre = new Checks();
         {
             int left = 100;
+            long pbytes = 0;
             double[] pacc = new double[1];
             for (int fi = 0; fi < files.size() && left > 0; fi++) {
                 byte[] raw = Files.readAllBytes(Paths.get(files.get(fi)));
@@ -163,6 +164,8 @@ public class Runner {
                     String r = new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
                     try { walk(parsers[0].parse(r), extract, pre, pacc); rawValues(r, pre); } catch (Exception e) { }
                     left--;
+                    pbytes += ix[1];
+                    if (pbytes >= 1048576L) left = 0;
                 }
             }
         }

@@ -53,8 +53,12 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
   stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran.
 - Checks (`segments`, `obx`, `values`) are summed over the stream. Every runner (Python and external) also reports
-  `prefix_checks{segments,obx,values}` over the first 100 records of the stream in file order, computed once before
-  the timed passes (not timed); the orchestrator compares prefix_checks across contestants of a class, which lets
+  `prefix_checks{segments,obx,values}` over the prefix of the stream in file order, computed once before the timed
+  passes (not timed). The prefix is deterministic and bounded so a slow library cannot spend minutes on it: the
+  first records of the stream until there are 100 records or their cumulative size reaches 1,048,576 bytes (sum of
+  each record's length in bytes, separators excluded), whichever comes first; the record that reaches the byte
+  limit is included and at least one record is always taken. Every runner selects the same records. The
+  orchestrator compares prefix_checks across contestants of a class, which lets
   contestants that only ran a time-budget prefix (python-hl7, hl7apy) be checked against everyone else.
 
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)

@@ -31,8 +31,8 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   `~`-repeated OBX.5; repetition/component counting was checked on a synthetic file with `~`, `^`, escapes, empty OBX.5.
 - `values` is lexical: 0 if the raw OBX.5 text is empty, else 1 + (#`~` + #`^` characters in it). Every external runner
   counts it from the raw field text (java: from the raw record, not HAPI's re-encoded structure), so all agree by
-  construction; numeric parsing for `extract` is unchanged. Each runner also writes `prefix_checks` (first 100 records
-  of the stream in file order, computed untimed before the passes).
+  construction; numeric parsing for `extract` is unchanged. Each runner also writes `prefix_checks` (first records of
+  the stream until 100 records or 1,048,576 record bytes, per SPEC.md; computed untimed before the passes).
 - `segments`: non-empty segments after splitting on \r/\n; libraries use their own segment parser (rust: lenient separators;
   go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
 - `extract` touches all fields of PID/PV1/OBR and parses OBX.5 numerically (NM whole value; NA `^` components);
