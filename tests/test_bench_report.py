@@ -479,6 +479,56 @@ def test_skipped_row_detail_passes_the_whitelist():
     assert SAFE.match(r["skip_detail"])
 
 
+def _nested(tmp_path):
+    """root/{a.hl7, sub/b.hl7, sub/deeper/c.hl7, sub/skip.txt, .hidden/h.hl7, sub/.dot.hl7}"""
+    root = tmp_path / "root"
+    for rel in ("a.hl7", "sub/b.hl7", "sub/deeper/c.hl7", "sub/skip.txt", ".hidden/h.hl7", "sub/.dot.hl7"):
+        f = root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("MSH|^~\\&|A\r")
+    return root
+
+
+def _groups(root, glob="*", recursive=True):
+    import argparse
+    a = argparse.Namespace(corpus=[str(root)], group=None, glob=glob, recursive=recursive)
+    (_, files), = run_bench.build_groups(a)
+    return [str(f.relative_to(root)) for f in files]
+
+
+def test_directories_are_searched_recursively_by_default(tmp_path):
+    """frugal: verifies ISS-004. Subdirectories are included, dot files/dirs are not, and --glob works at any depth."""
+    root = _nested(tmp_path)
+    assert _groups(root) == ["a.hl7", "sub/b.hl7", "sub/deeper/c.hl7", "sub/skip.txt"]
+    assert _groups(root, glob="*.hl7") == ["a.hl7", "sub/b.hl7", "sub/deeper/c.hl7"]
+    assert _groups(root, glob="c.hl7") == ["sub/deeper/c.hl7"]
+
+
+def test_no_recursive_reads_only_the_top_level(tmp_path):
+    """frugal: verifies ISS-004. --no-recursive limits a directory to its own files."""
+    assert _groups(_nested(tmp_path), recursive=False) == ["a.hl7"]
+
+
+def test_recursive_default_end_to_end(tmp_path):
+    """frugal: verifies ISS-004. A nested tree is one stream: messages are the sum over all matching files."""
+    root = tmp_path / "tree"
+    (root / "x" / "y").mkdir(parents=True)
+    (root / "top.hl7").write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    (root / "x" / "mid.hl7").write_bytes((FIX / "corpus_lf.hl7").read_bytes())
+    (root / "x" / "y" / "low.hl7").write_bytes((FIX / "corpus_crlf.hl7").read_bytes())
+    (root / "x" / "ignore.log").write_text("not hl7\n\n")
+    out = tmp_path / "r.json"
+    p = _bench(["--corpus", str(root), "--glob", "*.hl7", "--out", str(out)])
+    assert p.returncode == 0, p.stderr[-300:]
+    ok = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    n = len(run_bench.load_records(FIX / "corpus_lf.hl7"))
+    assert ok[0]["messages"] == 2 * n + len(run_bench.load_records(FIX / "corpus_crlf.hl7"))
+    flat = _bench(["--corpus", str(root), "--glob", "*.hl7", "--no-recursive", "--out", str(tmp_path / "f.json")])
+    assert flat.returncode == 0, flat.stderr[-300:]
+    fok = [r for r in json.loads((tmp_path / "f.json").read_text()) if not r.get("skipped")]
+    assert fok[0]["messages"] == n    # only top.hl7 at the top level
+
+
 def test_preflight_names_modules_only():
     """frugal: verifies ISS-004. preflight reports the failing module per contestant, ignores external runners."""
     def imp(mod):

@@ -27,7 +27,9 @@ Threads default to hardware concurrency for runners that support it; also run th
 
 Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside
 `bench/corpus` (the synthetic set) form ONE stream, read in the order given (directory contents in natural order;
-`--glob`, `--recursive`) and reported as class `corpus`; file names never appear in reports.
+recursively searched; `--glob` matches file names at any depth, `--no-recursive` limits to the top level; dot files
+and directories are skipped; stream order is the natural order of the full path) and reported as class `corpus`;
+file names never appear in reports.
 `--group LABEL PATH...` (repeatable) makes separate classes (for example `--group adt DIR1 --group mixed DIR2`);
 reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
 

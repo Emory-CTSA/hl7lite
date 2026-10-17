@@ -508,7 +508,8 @@ def build_groups(a):
     """-> [(label, [files])]. The label is what reports show as the class, so real file names never appear.
     --corpus: files under bench/corpus (the synthetic set) are one class each, named by file; everything else, files
     and directories alike, is ONE stream named `corpus`, read in the order given (directory contents in natural
-    order, so part2 precedes part10; --glob/--recursive narrow directories). --group LABEL PATH... is optional, for
+    order, so part2 precedes part10; directories are searched recursively, --glob narrows the file names and
+    --no-recursive limits to the top level; dot files and dot directories are skipped). --group LABEL PATH... is optional, for
     when separate classes are wanted."""
     groups, plain = [], []
     for c in a.corpus or []:
@@ -534,8 +535,9 @@ def build_groups(a):
         for p in map(Path, paths):
             if p.is_dir():
                 it = p.rglob(a.glob) if a.recursive else p.glob(a.glob)
-                files += sorted((f for f in it if f.is_file() and not f.name.startswith(".")),
-                                key=lambda f: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(f))])
+                keep = [f for f in it if f.is_file()
+                        and not any(part.startswith(".") for part in f.relative_to(p).parts)]  # skip dot files/dirs
+                files += sorted(keep, key=lambda f: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(f))])
             elif p.is_file():
                 files.append(p)
             else:
@@ -654,7 +656,9 @@ def main(argv=None):
                     help="repeatable: LABEL PATH [PATH ...]; PATH is a file or a directory; all of a group's files "
                     "form one class named LABEL (e.g. --group adt /data/adt --group vitals /data/vitals/*.hl7)")
     ap.add_argument("--glob", default="*", help="file pattern inside directories given to --group (default: all files)")
-    ap.add_argument("--recursive", action="store_true", help="descend into subdirectories of --group directories")
+    ap.add_argument("--recursive", action=argparse.BooleanOptionalAction, default=True,
+                    help="directories are searched recursively for files matching --glob (default); "
+                    "--no-recursive reads only the top level")
     ap.add_argument("--out", default=None, help="report path (required unless --plan)")
     ap.add_argument("--plan", action="store_true",
                     help="print the run plan (counts, sizes, contestants, threads; no file names) and exit; runs nothing")
