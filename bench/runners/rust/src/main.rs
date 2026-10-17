@@ -2,7 +2,7 @@
 use hl7_parser::ParsedMessage;
 use std::fs;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::time::Instant;
 
@@ -188,7 +188,13 @@ fn main() {
         std::hint::black_box(pacc);
     }
     struct WRes { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
-    struct PassTot { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize }
+    struct PassTot { secs: f64, lat: Vec<f64>, c: Checks, errs: i64, msgs: usize, bytes: usize, cut: bool }
+    // Per-pass wall deadline (pass start + budget), as ns since t_base; u64::MAX = unlimited.
+    let t_base = Instant::now();
+    let deadline_ns = AtomicU64::new(u64::MAX);
+    let cut = AtomicBool::new(false);
+    let any_done = AtomicBool::new(false);
+    let expired = || any_done.load(Ordering::Relaxed) && (t_base.elapsed().as_nanos() as u64) > deadline_ns.load(Ordering::Relaxed);
     let n_w = threads.min(files.len()).max(1);
     let next = AtomicUsize::new(0);
     let keep = AtomicBool::new(false);
@@ -199,6 +205,7 @@ fn main() {
     let base = std::path::Path::new(if list_path.is_empty() { &files[0] } else { &list_path })
         .file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut passes: Vec<PassTot> = Vec::new();
+    let mut subset = false;
     std::thread::scope(|sc| {
         for _ in 0..n_w {
             sc.spawn(|| loop {
@@ -208,23 +215,27 @@ fn main() {
                 let mut w = WRes { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0 };
                 let mut acc = 0f64;
                 loop {
+                    if cut.load(Ordering::Relaxed) { break; }
+                    if expired() { cut.store(true, Ordering::SeqCst); break; }
                     let fi = next.fetch_add(1, Ordering::SeqCst);
                     if fi >= files.len() { break; }
                     let raw = match fs::read(&files[fi]) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
                     let recs = split_records(&raw);
                     let text = String::from_utf8_lossy(&raw).into_owned(); // ASCII corpora: offsets identical
                     drop(raw);
-                    w.bytes += recs.iter().map(|r| r.1).sum::<usize>();
-                    w.msgs += recs.len();
                     if kp { w.lat.reserve(recs.len()); }
                     let mut dur = 0f64;
                     for &(o, l) in &recs {
+                        if cut.load(Ordering::Relaxed) || expired() { cut.store(true, Ordering::SeqCst); break; }
+                        w.bytes += l;
+                        w.msgs += 1;
                         let r = text.get(o..o + l).unwrap_or("");
                         let t0 = Instant::now();
                         if !process(r, extract, &mut w.c, &mut acc) { w.errs += 1; }
                         let d = t0.elapsed().as_secs_f64();
                         dur += d;
                         if kp { w.lat.push(d * 1e6); }
+                        if !any_done.load(Ordering::Relaxed) { any_done.store(true, Ordering::Relaxed); }
                     }
                     w.secs += dur;
                 }
@@ -235,24 +246,34 @@ fn main() {
         }
         let run_pass = |kp: bool| -> PassTot {
             next.store(0, Ordering::SeqCst);
+            cut.store(false, Ordering::SeqCst);
+            any_done.store(false, Ordering::SeqCst);
+            deadline_ns.store(
+                if budget.is_finite() && budget < 1e9 { t_base.elapsed().as_nanos() as u64 + (budget * 1e9) as u64 } else { u64::MAX },
+                Ordering::SeqCst);
             keep.store(kp, Ordering::SeqCst);
             start_b.wait();
             end_b.wait();
-            let mut t = PassTot { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0 };
+            let mut t = PassTot { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0, cut: false };
+            t.cut = false;
             for w in results.lock().unwrap().drain(..) {
                 t.secs = t.secs.max(w.secs);
                 t.lat.extend(w.lat);
                 t.c.seg += w.c.seg; t.c.obx += w.c.obx; t.c.val += w.c.val;
                 t.errs += w.errs; t.msgs += w.msgs; t.bytes += w.bytes;
             }
+            t.cut = cut.load(Ordering::SeqCst);
             t
         };
         run_pass(false);
         let mut total = 0.0;
-        while passes.is_empty() || ((total < 2.0 || passes.len() < 3) && total < budget) {
+        loop {
             let p = run_pass(true);
             total += p.secs;
+            let was_cut = p.cut;
             passes.push(p);
+            if was_cut { subset = true; break; }
+            if total >= budget || (passes.len() >= 3 && total >= 2.0) { break; }
         }
         stop.store(true, Ordering::SeqCst);
         start_b.wait();
@@ -267,9 +288,10 @@ fn main() {
     let pct = |q: f64| -> f64 { if m.lat.is_empty() { 0.0 } else { m.lat[((q * m.lat.len() as f64) as usize).min(m.lat.len() - 1)] } };
     let n = msgs as f64;
     rows.push(format!(
-        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"prefix_checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}}}",
+        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"prefix_checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}{}}}",
         CONTESTANT, VERSION, task, jesc(&base), msgs, nbytes, np, m.secs, n / m.secs, nbytes as f64 / 1e6 / m.secs,
-        pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, jesc(&cpu_model()), cores, jesc(&os)
+        pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, jesc(&cpu_model()), cores, jesc(&os),
+        if subset { ",\"msgs_subset\":true" } else { "" }
     ));
     fs::write(&out, format!("[\n{}\n]\n", rows.join(",\n"))).unwrap_or_else(|_| std::process::exit(1));
 }

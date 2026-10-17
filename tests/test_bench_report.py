@@ -16,7 +16,7 @@ import run_bench  # noqa: E402
 
 SAFE = re.compile(r"^[A-Za-z0-9._+ -]{0,200}$")
 SAFE_MACHINE = re.compile(r"^[A-Za-z0-9._+ ()@:/,-]{0,200}$")
-INT_KEYS = ("messages", "bytes", "passes", "peak_rss_kb", "threads", "errors")
+INT_KEYS = ("messages", "bytes", "passes", "peak_rss_kb", "threads", "errors", "stream_files", "stream_bytes")
 NUM_KEYS = ("seconds", "msgs_per_s", "mb_per_s", "p50_us", "p99_us")
 
 
@@ -529,6 +529,25 @@ def test_recursive_default_end_to_end(tmp_path):
     assert fok[0]["messages"] == n    # only top.hl7 at the top level
 
 
+def test_external_command_gets_the_budget(monkeypatch, tmp_path):
+    """frugal: verifies ISS-004. run_external substitutes {budget} so external runners obey the same per-pass deadline
+    as the Python children (without it they ran unbounded and hit the orchestrator timeout)."""
+    import argparse
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+    monkeypatch.setattr(run_bench.subprocess, "run", fake_run)
+    lst = tmp_path / "g.list"
+    lst.write_text("x\n")
+    rows = run_bench.run_external(argparse.Namespace(budget=7.5), "x", {"cmd": "tool --budget {budget} --task {task}"},
+                                  "tokenize", ("g", lst, [Path("x")]), 1, tmp_path)
+    assert seen["cmd"] == ["tool", "--budget", "7.5", "--task", "tokenize"]
+    assert rows[0]["skip_reason"] == "failed" and rows[0]["skip_detail"] == "rc 1"
+
+
 def test_preflight_names_modules_only():
     """frugal: verifies ISS-004. preflight reports the failing module per contestant, ignores external runners."""
     def imp(mod):
@@ -551,3 +570,175 @@ def test_wrong_environment_stops_before_any_run(tmp_path):
                        capture_output=True, text=True, env=env, timeout=120)
     assert p.returncode != 0 and "Wrong Python environment" in p.stderr and "lz4" in p.stderr
     assert "conda activate aecg" in p.stderr and not out.exists()
+
+
+# ---------------------------------------------------------------- --rerun-from
+def _ok(c, t, label, th, ident=(4, 1000)):
+    r = {"schema": "hl7bench/1", "contestant": c, "task": t, "class": label, "threads": th, "messages": 5, "bytes": 9,
+         "msgs_per_s": 1.0, "mb_per_s": 1.0, "errors": 0, "checks": {"segments": 1, "obx": 1, "values": 1},
+         "prefix_checks": {"segments": 1, "obx": 1, "values": 1}, "stream_files": ident[0], "stream_bytes": ident[1]}
+    return r
+
+
+def _sk(c, t, label, reason="timeout", th=None):
+    r = run_bench.skipped_row(c, t, label, reason)
+    if th is not None:
+        r["threads"] = th
+    return r
+
+
+@pytest.fixture
+def rr(tmp_path, monkeypatch):
+    """4-file group g (real fixtures), fake runners recording (contestant, threads); manifest has cpp-split-baseline."""
+    d = tmp_path / "g"
+    d.mkdir()
+    for k in range(4):
+        (d / f"f{k}.hl7").write_text(_msg(k) + "\n\n")
+    calls = []
+    monkeypatch.setattr(run_bench, "load_manifest", lambda: {"cpp-split-baseline": {"cmd": ["x"]}})
+    monkeypatch.setattr(run_bench, "preflight", lambda names: [])
+
+    def child(args, name, task, group, th, tmp):
+        calls.append((name, task, group[0], th))
+        return {"row": _ok(name, task, group[0], th)}, None
+
+    def ext(args, name, spec, task, group, th, tmp):
+        calls.append((name, task, group[0], th))
+        return [{k: v for k, v in _ok(name, task, group[0], th).items() if k != "threads"}]  # runner omitted threads
+
+    monkeypatch.setattr(run_bench, "run_child", child)
+    monkeypatch.setattr(run_bench, "run_external", ext)
+    ident = run_bench._identity(sorted(d.iterdir()))
+
+    def go(report_rows, *extra, out=None, expect_exit=0):
+        rep = tmp_path / "old.json"
+        rep.write_text(json.dumps(report_rows))
+        calls.clear()
+        argv = ["--group", "g", str(d), "--task", "tokenize", "--threads", "3", "--rerun-from", str(rep),
+                "--out", str(out or rep), *extra]
+        if expect_exit:
+            with pytest.raises(SystemExit) as e:
+                run_bench.main(argv)
+            return e.value.code, list(calls), rep
+        assert run_bench.main(argv) == 0
+        return json.loads(Path(out or rep).read_text()), list(calls), rep
+
+    go.ident, go.dir = ident, d
+    return go
+
+
+def _full(ident, skip=()):
+    rows = [_ok(c, "tokenize", "g", th, ident) for c in ("hl7lite", "python-hl7", "hl7apy", "cpp-split-baseline")
+            for th in (1, 3)]
+    return [r for r in rows if (r["contestant"], r["threads"]) not in skip]
+
+
+def test_rerun_only_the_timed_out_combo(rr):
+    """(a) skipped/timeout with threads: only that combo runs; old ok rows are untouched; output is merged."""
+    old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
+    rows, calls, _ = rr(old, "--contestants", "hl7lite", "python-hl7", "hl7apy", "cpp-split-baseline")
+    assert calls == [("hl7lite", "tokenize", "g", 3)]
+    assert len(rows) == 8 and not any(r.get("skipped") for r in rows)
+    assert rows[:-1] == [r for r in old if not r.get("skipped")]
+    assert rows[-1]["contestant"] == "hl7lite" and rows[-1]["threads"] == 3 and rows[-1]["stream_files"] == 4
+
+
+def test_rerun_skip_without_threads_targets_missing_thread_counts(rr):
+    """(b) a legacy skipped row (no threads) reruns only thread counts without a successful row; external rows get threads."""
+    old = _full(rr.ident, skip={("cpp-split-baseline", 3)}) + [_sk("cpp-split-baseline", "tokenize", "g")]
+    rows, calls, _ = rr(old, "--contestants", "cpp-split-baseline", "hl7lite")
+    assert calls == [("cpp-split-baseline", "tokenize", "g", 3)]
+    assert rows[-1]["threads"] == 3 and not any(r.get("skipped") for r in rows)
+    old = [r for r in _full(rr.ident, skip={("cpp-split-baseline", 1), ("cpp-split-baseline", 3)})] \
+        + [_sk("cpp-split-baseline", "tokenize", "g")]
+    _, calls, _ = rr(old, "--contestants", "cpp-split-baseline")
+    assert calls == [("cpp-split-baseline", "tokenize", "g", 1), ("cpp-split-baseline", "tokenize", "g", 3)]
+
+
+def test_rerun_other_reasons_kept_unless_listed(rr):
+    """(c) a failed row is kept and not rerun by default; listed in --rerun-reasons it is rerun and replaced."""
+    old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "failed", 3)]
+    rows, calls, _ = rr(old, "--contestants", "hl7lite")
+    assert calls == [] and rows == old
+    rows, calls, _ = rr(old, "--contestants", "hl7lite", "--rerun-reasons", "failed", "timeout")
+    assert calls == [("hl7lite", "tokenize", "g", 3)] and not any(r.get("skipped") for r in rows)
+
+
+def test_rerun_again_skipped_replaces_old_skip(rr, monkeypatch):
+    """A target that times out again yields one new skipped row (with threads), replacing the old one."""
+    monkeypatch.setattr(run_bench, "run_child", lambda a, n, t, g, th, tmp: (None, _sk(n, t, g[0], "timeout")))
+    old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
+    rows, _, _ = rr(old, "--contestants", "hl7lite")
+    sk = [r for r in rows if r.get("skipped")]
+    assert len(sk) == 1 and sk[0]["threads"] == 3 and sk[0]["stream_bytes"] == rr.ident[1]
+    assert set(sk[0]) <= set(run_bench.ROW_KEYS)
+
+
+def test_rerun_refuses_changed_stream_unless_forced(rr, capsys):
+    """(d) differing stream_files/stream_bytes is refused (counts only); --force-rerun allows it."""
+    old = _full((9, 5), skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
+    code, calls, rep = rr(old, "--contestants", "hl7lite", expect_exit=1)
+    assert "mismatch" in str(code) and "f0.hl7" not in str(code) and calls == []
+    rows, calls, _ = rr(old, "--contestants", "hl7lite", "--force-rerun")
+    assert calls == [("hl7lite", "tokenize", "g", 3)]
+
+
+def test_rerun_without_old_identity_runs_and_says_so(rr, capsys):
+    old = [{k: v for k, v in r.items() if not k.startswith("stream_")} for r in _full(rr.ident, skip={("hl7lite", 3)})]
+    old.append(_sk("hl7lite", "tokenize", "g", "timeout"))
+    _, calls, _ = rr(old, "--contestants", "hl7lite")
+    assert calls == [("hl7lite", "tokenize", "g", 3)]
+    assert "cannot be verified" in capsys.readouterr().out
+
+
+def test_rerun_missing_label_errors(rr):
+    """(e) a skipped class with no matching group is an error."""
+    old = _full(rr.ident) + [_sk("hl7lite", "tokenize", "other", "timeout", 1)]
+    code, calls, _ = rr(old, "--contestants", "hl7lite", expect_exit=1)
+    assert "no matching" in str(code) and calls == []
+
+
+def test_rerun_plan_lists_targets_writes_nothing_hides_names(rr, capsys):
+    """(f) --plan with --rerun-from: targets and kept count, nothing run or written, no file names."""
+    old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
+    out = rr.dir.parent / "never.json"
+    rep = rr.dir.parent / "old.json"
+    rep.write_text(json.dumps(old))
+    before = rep.read_text()
+    assert run_bench.main(["--group", "g", str(rr.dir), "--task", "tokenize", "--threads", "3", "--rerun-from", str(rep),
+                           "--contestants", "hl7lite", "--plan", "--out", str(out)]) == 0
+    o = capsys.readouterr().out
+    assert "targets=1" in o and "kept_old_rows=7" in o and "hl7lite tokenize g threads=3" in o
+    assert "f0.hl7" not in o and str(rr.dir) not in o
+    assert not out.exists() and rep.read_text() == before
+    assert sorted(x.name for x in rr.dir.parent.iterdir()) == ["g", "old.json"]
+
+
+def test_rerun_rewrites_equiv_json(rr):
+    """(g) the merged report's .equiv.json is recomputed over the merged rows (a stale mismatch disappears)."""
+    old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
+    rep = rr.dir.parent / "old.json"
+    rep.with_suffix(".equiv.json").write_text(json.dumps({"mismatches": [{"stale": 1}], "prefix_checks": []}))
+    rr(old, "--contestants", "hl7lite")
+    eq = json.loads(rep.with_suffix(".equiv.json").read_text())
+    assert eq["mismatches"] == [] and len(eq["prefix_checks"]) == 8
+
+
+def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
+    """Real hl7lite run: rows (incl. a rerun merge) carry threads, stream_files, stream_bytes as ints."""
+    d = _tiny_dir(tmp_path, 3)
+    out = tmp_path / "r.json"
+    p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
+                        "hl7lite", "--budget", "1", "--threads", "1", "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    r = json.loads(out.read_text())[0]
+    assert r["stream_files"] == 3 and r["stream_bytes"] == sum(f.stat().st_size for f in d.iterdir())
+    rows = json.loads(out.read_text())
+    out.write_text(json.dumps([_sk("hl7lite", "tokenize", "g", "timeout", 1)]))
+    p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
+                        "hl7lite", "--budget", "1", "--threads", "1", "--rerun-from", str(out), "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    new = json.loads(out.read_text())
+    assert len(new) == 1 and not new[0].get("skipped") and new[0]["threads"] == 1 and new[0]["stream_files"] == 3

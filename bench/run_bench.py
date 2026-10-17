@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
-            "skipped", "skip_reason", "skip_detail", "msgs_subset")
+            "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes")
 CHECK_KEYS = ("segments", "obx", "values")
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
@@ -448,6 +448,7 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
         return [skipped_row(name, task, cls, "missing_runner")]
     out = Path(tmpdir) / f"{name}.{task}.{cls}.{threads}.json"
     sub = {"task": task, "corpus_list": str(lst), "out": str(out), "threads": str(threads),
+           "budget": f"{args.budget:g}",  # per-pass wall deadline; templates pass it as `--budget {budget}`
            "corpus": str(files[0]) if len(files) == 1 else "{corpus}"}  # {corpus}: legacy single-file templates
     cmd = [str(exe) if "/" in tmpl[0] else tmpl[0]] + [t.format(**sub) for t in tmpl[1:]]
     try:
@@ -597,47 +598,129 @@ def preflight(names, import_module=None):
     return bad
 
 
-def orchestrate(a):
-    import tempfile
-    tasks = a.task
+def planned_matrix(a, names, manifest):
+    """Every (contestant, task, label, threads) a normal run would execute, in run order."""
     nthreads = a.threads or os.cpu_count() or 1
+    out = []
+    for name in names:
+        safe = True if name in PY_CONTESTANTS else bool(manifest.get(name, {}).get("threads_safe", True))
+        for task in a.task:
+            for label, files in a.groups:
+                eff = effective_workers(nthreads, len(files), safe)
+                out += [(name, task, label, th) for th in [1] + ([eff] if eff > 1 else [])]
+    return out
+
+
+def _identity(files):
+    return len(files), sum(Path(f).stat().st_size for f in files)
+
+
+def load_report(path):
+    try:
+        rows = json.loads(Path(path).read_text())
+    except Exception:
+        sys.exit("error: --rerun-from: cannot read the report as JSON")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        sys.exit("error: --rerun-from: report is not a JSON list of rows")
+    return rows
+
+
+def select_rerun(a, old, matrix):
+    """-> (targets, kept_rows). Targets: planned combos with an old skipped row (reason in a.rerun_reasons; exact thread
+    count if the row has one, else any) and no old successful row for the exact combo. Kept rows: old rows minus the
+    skipped rows a target replaces."""
+    reasons = set(a.rerun_reasons)
+    ok = {(r.get("contestant"), r.get("task"), r.get("class"), r.get("threads")) for r in old if not r.get("skipped")}
+    skips = [r for r in old if r.get("skipped") and r.get("skip_reason") in reasons]
+    labels = {l for l, _ in a.groups}
+    tasks = set(a.task)
+    names = {m[0] for m in matrix}
+    miss = {r.get("class") for r in skips if r.get("contestant") in names and r.get("task") in tasks} - labels
+    if miss:
+        sys.exit(f"error: the report has {len(miss)} skipped class label(s) with no matching --corpus/--group; "
+                 "give the same groups again")
+    targets, replaced = [], set()
+    for t in matrix:
+        if t in ok or (t[0], t[1], t[2], t[3]) in ok:
+            continue
+        for i, r in enumerate(skips):
+            if (r.get("contestant"), r.get("task"), r.get("class")) == t[:3] and r.get("threads") in (None, t[3]):
+                if t not in targets:
+                    targets.append(t)
+                replaced.add(i)
+    drop = {id(skips[i]) for i in replaced}
+    return targets, [r for r in old if id(r) not in drop]
+
+
+def check_identity(a, old, targets):
+    """Refuse (unless --force-rerun) when a target label's stream differs from the old rows'; counts only."""
+    ident = {l: _identity(f) for l, f in a.groups}
+    unknown = False
+    for label in sorted({t[2] for t in targets}):
+        have = [(r["stream_files"], r["stream_bytes"]) for r in old
+                if r.get("class") == label and "stream_files" in r and "stream_bytes" in r]
+        if not have:
+            unknown = True
+        elif any(h != ident[label] for h in have):
+            msg = (f"stream identity mismatch for a rerun group: report has {sorted(set(have))[0][0]} files/"
+                   f"{sorted(set(have))[0][1]} bytes, given groups have {ident[label][0]} files/{ident[label][1]} bytes")
+            if not a.force_rerun:
+                sys.exit(f"error: {msg}; pass --force-rerun to run anyway")
+            print(f"warning: {msg} (--force-rerun)")
+    if unknown:
+        print("note: old rows lack stream_files/stream_bytes; the stream identity cannot be verified")
+
+
+def print_rerun_plan(a, targets, kept):
+    print(f"rerun plan: targets={len(targets)} kept_old_rows={len(kept)} reasons={','.join(a.rerun_reasons)} "
+          f"out={a.out or '(not given)'}")
+    for name, task, label, th in targets:
+        print(f"  {name} {task} {label} threads={th}")
+    return 0
+
+
+def run_one(a, manifest, name, task, c, th, tmp):
+    """-> new rows (all stamped with threads and the stream identity)."""
+    if name in PY_CONTESTANTS:
+        d, skip = run_child(a, name, task, c, th, tmp)
+        rows = [skip] if skip else [d["row"]]
+    else:
+        rows = run_external(a, name, manifest[name], task, c, th, tmp)
+    n, b = _identity(c[2])
+    for r in rows:
+        r.setdefault("threads", th)
+        r["stream_files"], r["stream_bytes"] = n, b
+        if r.get("skipped"):
+            st = "skipped (%s%s)" % (r.get("skip_reason"), ": " + r["skip_detail"] if r.get("skip_detail") else "")
+        elif name in PY_CONTESTANTS:
+            st = f"{r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s n={r['messages']} err={r['errors']}"
+        else:
+            st = f"{r.get('msgs_per_s', 0):.0f} msg/s"
+        print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
+    return rows
+
+
+def orchestrate(a, targets=None, kept=()):
+    import tempfile
     manifest = load_manifest()
     names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    if targets is not None:
+        names = [n for n in names if any(t[0] == n for t in targets)]
     bad = preflight(names)
     if bad:
         env = os.environ.get("CONDA_DEFAULT_ENV") or "none"
         sys.exit("error: cannot import for " + ", ".join(f"{n} ({d})" for n, d in bad)
                  + f". Wrong Python environment? python={sys.executable} conda_env={env}. The project uses the conda "
                    "env `aecg`: run `conda activate aecg`, or pick other contestants with --contestants.")
-    rows = []
+    plan = targets if targets is not None else planned_matrix(a, names, manifest)
+    new = []
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
-        corpus = [(label, write_list(label, files, tmp), files) for label, files in a.groups]
-        for name in names:
-            safe = True if name in PY_CONTESTANTS else bool(manifest.get(name, {}).get("threads_safe", True))
-            for task in tasks:
-                for c in corpus:
-                    eff = effective_workers(nthreads, len(c[2]), safe)
-                    for th in [1] + ([eff] if eff > 1 else []):
-                        if name in PY_CONTESTANTS:
-                            d, skip = run_child(a, name, task, c, th, tmp)
-                            if skip:
-                                rows.append(skip)
-                                print(f"{name} {task} {c[0]} t={th}: skipped ({skip['skip_reason']}"
-                                      f"{': ' + skip['skip_detail'] if skip.get('skip_detail') else ''})", flush=True)
-                                continue
-                            rows.append(d["row"])
-                            r = d["row"]
-                            print(f"{name} {task} {c[0]} t={th}: {r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s"
-                                  f" n={r['messages']} err={r['errors']}", flush=True)
-                        elif name in manifest:
-                            for r in run_external(a, name, manifest[name], task, c, th, tmp):
-                                rows.append(r)
-                                st = "skipped (%s%s)" % (r.get("skip_reason"), ": " + r["skip_detail"] if r.get("skip_detail")
-                                                         else "") if r.get("skipped") else \
-                                    f"{r.get('msgs_per_s', 0):.0f} msg/s"
-                                print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
+        corpus = {label: (label, write_list(label, files, tmp), files) for label, files in a.groups}
+        for name, task, label, th in plan:
+            new += run_one(a, manifest, name, task, corpus[label], th, tmp)
+    rows = list(kept) + new
     mism = compare(rows)
-    pcs = [{"contestant": r["contestant"], "class": r["class"], "task": r["task"], "threads": r["threads"],
+    pcs = [{"contestant": r["contestant"], "class": r["class"], "task": r["task"], "threads": r.get("threads"),
             "prefix_checks": r["prefix_checks"]} for r in rows if not r.get("skipped") and r.get("prefix_checks")]
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rows, indent=1) + "\n")
@@ -645,6 +728,19 @@ def orchestrate(a):
     eq_path.write_text(json.dumps({"mismatches": mism, "prefix_checks": pcs}, indent=1) + "\n")
     print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {len(mism)} (see {eq_path.name})")
     return 0
+
+
+def rerun(a):
+    manifest = load_manifest()
+    names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    old = load_report(a.rerun_from)
+    targets, kept = select_rerun(a, old, planned_matrix(a, names, manifest))
+    if a.plan:
+        return print_rerun_plan(a, targets, kept)
+    if not targets:
+        print("rerun: no targets; report rewritten unchanged")
+    check_identity(a, old, targets)
+    return orchestrate(a, targets, kept)
 
 
 def main(argv=None):
@@ -662,6 +758,13 @@ def main(argv=None):
     ap.add_argument("--out", default=None, help="report path (required unless --plan)")
     ap.add_argument("--plan", action="store_true",
                     help="print the run plan (counts, sizes, contestants, threads; no file names) and exit; runs nothing")
+    ap.add_argument("--rerun-from", dest="rerun_from", metavar="REPORT.json",
+                    help="re-run only the combinations this report skipped for --rerun-reasons (give the same "
+                    "--corpus/--group again) and merge into --out (may equal REPORT.json); with --plan, list the targets")
+    ap.add_argument("--rerun-reasons", dest="rerun_reasons", nargs="+", default=["timeout"], choices=SKIP_REASONS,
+                    metavar="R", help="skip reasons to rerun (default: timeout; one of %s)" % ", ".join(SKIP_REASONS))
+    ap.add_argument("--force-rerun", dest="force_rerun", action="store_true",
+                    help="rerun even if the stream's file count/bytes differ from the old report's")
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
     ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite python-hl7 hl7apy; plus manifest names)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
@@ -676,6 +779,8 @@ def main(argv=None):
     if not a.out and not a.plan:
         ap.error("--out is required")
     a.groups = build_groups(a)
+    if a.rerun_from:
+        return rerun(a)
     return print_plan(a) if a.plan else orchestrate(a)
 
 

@@ -54,6 +54,7 @@ type row struct {
 	Checks     checks  `json:"checks"`
 	Prefix     checks  `json:"prefix_checks"`
 	Machine    machine `json:"machine"`
+MsgsSubset bool    `json:"msgs_subset,omitempty"`
 }
 
 func splitRecords(d []byte) [][]byte {
@@ -245,6 +246,7 @@ type pass struct {
 	msgs  int
 	bytes int64
 	T     int
+cut   bool
 }
 
 func main() {
@@ -329,6 +331,11 @@ func main() {
 		nW = len(files)
 	}
 	var nextFile int64
+	var cutFlag, anyDone int32
+	var deadline time.Time // per-pass wall deadline (pass start + budget); zero = unlimited
+	expired := func() bool {
+		return !deadline.IsZero() && atomic.LoadInt32(&anyDone) != 0 && time.Now().After(deadline)
+	}
 	starts := make([]chan bool, nW)
 	resCh := make(chan pass, nW)
 	for w := 0; w < nW; w++ {
@@ -338,7 +345,11 @@ func main() {
 				var p pass
 				var acc float64
 				var cs checks
-				for {
+				for atomic.LoadInt32(&cutFlag) == 0 {
+					if expired() {
+						atomic.StoreInt32(&cutFlag, 1)
+						break
+					}
 					fi := int(atomic.AddInt64(&nextFile, 1)) - 1
 					if fi >= len(files) {
 						break
@@ -349,12 +360,14 @@ func main() {
 						os.Exit(1)
 					}
 					recs := splitRecords(data)
-					for _, r := range recs {
-						p.bytes += int64(len(r))
-					}
-					p.msgs += len(recs)
 					var dur time.Duration
 					for _, r := range recs {
+						if atomic.LoadInt32(&cutFlag) != 0 || expired() {
+							atomic.StoreInt32(&cutFlag, 1)
+							break
+						}
+						p.bytes += int64(len(r))
+						p.msgs++
 						t0 := time.Now()
 						if !process(r, extract, &cs, &acc) {
 							p.errs++
@@ -363,6 +376,9 @@ func main() {
 						dur += d
 						if keep {
 							p.lat = append(p.lat, float64(d.Nanoseconds())/1000.0)
+						}
+						if atomic.LoadInt32(&anyDone) == 0 {
+							atomic.StoreInt32(&anyDone, 1)
 						}
 					}
 					p.secs += dur.Seconds()
@@ -376,6 +392,13 @@ func main() {
 	}
 	runPass := func(keep bool) pass {
 		atomic.StoreInt64(&nextFile, 0)
+		atomic.StoreInt32(&cutFlag, 0)
+		atomic.StoreInt32(&anyDone, 0)
+		if math.IsInf(budget, 1) || budget > 1e9 {
+			deadline = time.Time{}
+		} else {
+			deadline = time.Now().Add(time.Duration(budget * float64(time.Second)))
+		}
 		for _, s := range starts {
 			s <- keep
 		}
@@ -394,6 +417,7 @@ func main() {
 			tot.bytes += r.bytes
 			tot.lat = append(tot.lat, r.lat...)
 		}
+		tot.cut = atomic.LoadInt32(&cutFlag) != 0
 		return tot
 	}
 	cls := files[0]
@@ -404,10 +428,18 @@ func main() {
 	runPass(false)
 	var passes []pass
 	total := 0.0
-	for len(passes) == 0 || ((total < 2.0 || len(passes) < 3) && total < budget) {
+	subset := false
+	for {
 		p := runPass(true)
 		total += p.secs
 		passes = append(passes, p)
+		if p.cut {
+			subset = true
+			break
+		}
+		if total >= budget || (len(passes) >= 3 && total >= 2.0) {
+			break
+		}
 	}
 	idx := make([]int, len(passes))
 	for i := range idx {
@@ -427,7 +459,7 @@ func main() {
 		return m.lat[i]
 	}
 	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
-		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach})
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach, subset})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

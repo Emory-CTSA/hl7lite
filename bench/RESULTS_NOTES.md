@@ -43,7 +43,7 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   counter; each worker reads its file (untimed), splits, processes every record (timed), drops it, takes the next. No
   parallelism inside a file; N=1 reads strictly one file at a time. Pass time = max over workers of summed timed
   processing (reads and startup excluded), so uneven file sizes understate idle time. Peak RSS ~ workers x one file
-  (+ retained per-message latencies). Optional `--budget SECS` stops after a pass once timed total >= budget (>= 1 pass).
+  (+ retained per-message latencies). Optional `--budget SECS` (the manifest passes it) follows the Python child: per-pass wall deadline (pass start + budget, warm-up too; reads count) cuts the pass at record granularity (>= 1 record always processed); a cut pass ends the run and sets `msgs_subset`, with messages/bytes/checks/latencies covering processed records only; otherwise stop when total >= budget or (>= 3 passes and >= 2 s).
   `threads` in rows = min(N, files). Checked 1 file (threads 1), 50 and 400 tiny copies: messages/checks identical for N=1,4,8.
 - Record splitting (blank line `\n\n` or `\r\n\r\n`) is done by each runner outside the timed region; timing covers parse+extract
   per record.

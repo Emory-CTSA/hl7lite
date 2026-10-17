@@ -175,12 +175,14 @@ int main(int argc, char** argv) {
             }
         }
     }
-    struct Pass { double secs = 0; std::vector<double> lat; Checks c; size_t msgs = 0, bytes = 0; int T = 1; };
+    struct Pass { double secs = 0; std::vector<double> lat; Checks c; size_t msgs = 0, bytes = 0; int T = 1; bool cut = false; };
     // One streaming pass: min(threads, files) workers (spawned once per run, reused by every pass) take files
     // dynamically; each reads (untimed), splits, processes every record (timed), frees, takes the next file.
     const int nW = std::max(1, std::min<int>(threads, (int)files.size()));
     std::atomic<size_t> next{0};
-    std::atomic<bool> keep_flag{false}, stop_flag{false};
+    std::atomic<bool> keep_flag{false}, stop_flag{false}, cut_flag{false}, any_done{false};
+    clk::time_point deadline;  // per-pass wall deadline (pass start + budget); set before each pass starts
+    auto expired = [&] { return any_done.load(std::memory_order_relaxed) && clk::now() > deadline; };
     std::vector<Pass> wres(nW);
     std::mutex mu; std::condition_variable cv_start, cv_done;
     long gen = 0; int done = 0;
@@ -191,7 +193,8 @@ int main(int argc, char** argv) {
             if (stop_flag) return;
             bool keep_lat = keep_flag;
             Pass p; Checks c;
-            for (size_t fi; (fi = next.fetch_add(1)) < files.size(); ) {
+            for (size_t fi; !cut_flag && (fi = next.fetch_add(1)) < files.size(); ) {
+                if (expired()) { cut_flag = true; break; }
                 std::string data;
                 {
                     std::ifstream in(files[fi], std::ios::binary);
@@ -200,17 +203,18 @@ int main(int argc, char** argv) {
                     data = ss.str();
                 }
                 auto recs = split_records(data);
-                for (auto& r : recs) p.bytes += r.second;
-                p.msgs += recs.size();
                 if (keep_lat) p.lat.reserve(p.lat.size() + recs.size());
                 double dur = 0;
                 for (auto& r : recs) {
+                    if (cut_flag || expired()) { cut_flag = true; break; }
+                    p.bytes += r.second; ++p.msgs;
                     auto t0 = clk::now();
                     process(sv(data.data() + r.first, r.second), extract, c);
                     auto t1 = clk::now();
                     double d = std::chrono::duration<double>(t1 - t0).count();
                     dur += d;
                     if (keep_lat) p.lat.push_back(d * 1e6);
+                    if (!any_done.load(std::memory_order_relaxed)) any_done = true;
                 }
                 p.secs += dur;
             }
@@ -223,11 +227,16 @@ int main(int argc, char** argv) {
     std::vector<std::thread> pool;
     for (int w = 0; w < nW; ++w) pool.emplace_back(worker, w);
     auto run_pass = [&](bool keep_lat) {
-        next = 0; keep_flag = keep_lat;
+        next = 0; keep_flag = keep_lat; cut_flag = false; any_done = false;
+        {
+            auto now = clk::now();
+            deadline = budget >= 1e9 ? clk::time_point::max()
+                                     : now + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(budget));
+        }
         { std::lock_guard<std::mutex> lk(mu); done = 0; ++gen; }
         cv_start.notify_all();
         { std::unique_lock<std::mutex> lk(mu); cv_done.wait(lk, [&] { return done == nW; }); }
-        Pass p; p.T = nW;
+        Pass p; p.T = nW; p.cut = cut_flag;
         for (auto& w : wres) {
             p.secs = std::max(p.secs, w.secs);
             p.msgs += w.msgs; p.bytes += w.bytes;
@@ -242,7 +251,12 @@ int main(int argc, char** argv) {
     if (auto p = cls.rfind('.'); p != std::string::npos) cls = cls.substr(0, p);
     run_pass(false);  // warm-up
     std::vector<Pass> passes; double total = 0;
-    while (passes.empty() || ((total < 2.0 || passes.size() < 3) && total < budget)) { passes.push_back(run_pass(true)); total += passes.back().secs; }
+    bool subset = false;
+    for (;;) {
+        passes.push_back(run_pass(true)); total += passes.back().secs;
+        if (passes.back().cut) { subset = true; break; }
+        if (total >= budget || (passes.size() >= 3 && total >= 2.0)) break;
+    }
     std::vector<size_t> idx(passes.size()); for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
     std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return passes[a].secs < passes[b].secs; });
     { std::lock_guard<std::mutex> lk(mu); stop_flag = true; ++gen; }
@@ -258,10 +272,10 @@ int main(int argc, char** argv) {
         "\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%ld,\"threads\":%d,\"errors\":0,"
         "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
         "\"prefix_checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
-        "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}}",
+        "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}%s}",
         __GNUC__, __GNUC_MINOR__, task.c_str(), jesc(cls).c_str(), m.msgs, m.bytes, passes.size(), m.secs,
         m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val,
-        jesc(cpu).c_str(), cores, jesc(os).c_str());
+        jesc(cpu).c_str(), cores, jesc(os).c_str(), subset ? ",\"msgs_subset\":true" : "");
     rows = buf;
     std::ofstream o(out);
     o << "[\n" << rows << "\n]\n";

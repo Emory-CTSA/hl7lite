@@ -107,7 +107,7 @@ public class Runner {
 
     static String esc(String s) { return s.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("[\\p{Cntrl}]", ""); }
 
-    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs, bytes; int msgs, T = 1; }
+    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs, bytes; int msgs, T = 1; boolean cut; }
 
     public static void main(String[] a) throws Exception {
         String task = "", out = "";
@@ -167,8 +167,18 @@ public class Runner {
             }
         }
         final List<String> fl = files;
+        // Per-pass wall deadline (pass start + budget); unlimited when no/huge budget. Always process >= 1 record.
+        final long[] dl = new long[1];
+        final boolean[] limited = new boolean[1];
+        final java.util.concurrent.atomic.AtomicBoolean cutFlag = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicBoolean anyDone = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.function.BooleanSupplier expired = () -> limited[0] && anyDone.get() && System.nanoTime() - dl[0] > 0;
+        final double budgetF = budget;
         java.util.function.Function<Boolean, Pass> runPass = (keep) -> {
             final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+            cutFlag.set(false); anyDone.set(false);
+            limited[0] = !Double.isInfinite(budgetF) && budgetF < 1e9;
+            dl[0] = System.nanoTime() + (limited[0] ? (long) (budgetF * 1e9) : 0L);
             final Pass[] res = new Pass[Tmax];
             List<Future<?>> fs = new ArrayList<>();
             for (int w = 0; w < Tmax; w++) {
@@ -179,7 +189,8 @@ public class Runner {
                     int nl = 0;
                     double[] acc = new double[1];
                     long dur = 0;
-                    for (int fi; (fi = next.getAndIncrement()) < fl.size(); ) {
+                    for (int fi; !cutFlag.get() && (fi = next.getAndIncrement()) < fl.size(); ) {
+                        if (expired.getAsBoolean()) { cutFlag.set(true); break; }
                         byte[] raw;
                         try { raw = Files.readAllBytes(Paths.get(fl.get(fi))); } catch (IOException e) { System.err.println("cannot read corpus file"); System.exit(1); return; }
                         List<int[]> idx = splitRecords(raw);
@@ -188,12 +199,13 @@ public class Runner {
                         for (int k = 0; k < recs.length; k++) {
                             String r = new String(raw, idx.get(k)[0], idx.get(k)[1], StandardCharsets.ISO_8859_1);
                             recs[k] = r.replace("\r\n", "\r").replace('\n', '\r');
-                            p.bytes += idx.get(k)[1];
                         }
                         raw = null;
-                        p.msgs += recs.length;
                         if (keep && nl + recs.length > lat.length) lat = Arrays.copyOf(lat, Math.max(lat.length * 2, nl + recs.length));
                         for (int k = 0; k < recs.length; k++) {
+                            if (cutFlag.get() || expired.getAsBoolean()) { cutFlag.set(true); break; }
+                            p.bytes += idx.get(k)[1];
+                            p.msgs++;
                             long t0 = System.nanoTime();
                             try {
                                 Message m = parsers[ww].parse(recs[k]);
@@ -203,6 +215,7 @@ public class Runner {
                             long d = System.nanoTime() - t0;
                             dur += d;
                             if (keep) lat[nl++] = d / 1000.0;
+                            if (!anyDone.get()) anyDone.set(true);
                         }
                     }
                     if (acc[0] == 0.123456789) System.err.print("");
@@ -214,6 +227,7 @@ public class Runner {
             for (Future<?> f : fs) { try { f.get(); } catch (Exception e) { throw new RuntimeException(e); } }
             Pass tot = new Pass();
             tot.T = Tmax;
+            tot.cut = cutFlag.get();
             int n = 0; for (Pass p : res) n += p.lat.length;
             tot.lat = new double[n];
             int o = 0;
@@ -228,7 +242,12 @@ public class Runner {
         runPass.apply(false);
         List<Pass> passes = new ArrayList<>();
         double total = 0;
-        while (passes.isEmpty() || ((total < 2.0 || passes.size() < 3) && total < budget)) { Pass p = runPass.apply(true); total += p.secs; passes.add(p); }
+        boolean subset = false;
+        while (true) {
+            Pass p = runPass.apply(true); total += p.secs; passes.add(p);
+            if (p.cut) { subset = true; break; }
+            if (total >= budget || (passes.size() >= 3 && total >= 2.0)) break;
+        }
         ex.shutdown();
         List<Pass> sorted = new ArrayList<>(passes);
         sorted.sort(Comparator.comparingDouble(p -> p.secs));
@@ -237,9 +256,9 @@ public class Runner {
         double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
         double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
         rows.append(String.format(Locale.ROOT,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}}",
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s}",
             CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
-            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os)));
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os), subset ? ",\"msgs_subset\":true" : ""));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

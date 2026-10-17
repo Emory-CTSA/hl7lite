@@ -59,9 +59,18 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
 
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
-peak_rss_kb, threads, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
+peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
 machine{cpu_model, cores, os}`.
 No field values, free text, raw bytes or exception messages; `errors` is a count only.
+
+## Rerun
+`run_bench.py <same --corpus/--group> --rerun-from REPORT.json [--rerun-reasons R ...] --out OUT.json [--force-rerun]`
+re-runs only combinations the old report skipped (reasons default `timeout`; choices are the skip reasons). A target is a
+planned (contestant, task, label, threads) with an old skipped row for (contestant, task, class) whose `threads` equals it
+(or is absent) and no old successful row for the exact combination. OUT (may equal REPORT) = old rows minus the replaced
+skipped rows, plus the new rows; `.equiv.json` is recomputed over the merged rows. Rows carry `threads`, `stream_files`
+and `stream_bytes`; a rerun refuses (unless `--force-rerun`) if these differ from the groups given, and notes when old
+rows lack them. A skipped class label with no matching group is an error. `--plan` lists targets and the kept-row count.
 
 ## Contestants
 hl7lite (current Python+Cython), python-hl7, hl7apy, HAPI HL7v2 (Java 21, warm JVM), Rust `hl7-parser`, a Go parser,
