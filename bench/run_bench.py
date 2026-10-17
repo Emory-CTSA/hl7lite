@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
-            "skipped", "skip_reason", "msgs_subset")
+            "skipped", "skip_reason", "skip_detail", "msgs_subset")
 CHECK_KEYS = ("segments", "obx", "values")
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
@@ -381,8 +381,26 @@ def child_run(a):
 
 
 # ---------------------------------------------------------------- orchestrator
-def skipped_row(name, task, cls, reason):
-    return {"schema": SCHEMA, "contestant": name, "task": task, "class": cls, "skipped": True, "skip_reason": reason}
+def skipped_row(name, task, cls, reason, detail=None):
+    r = {"schema": SCHEMA, "contestant": name, "task": task, "class": cls, "skipped": True, "skip_reason": reason}
+    if detail:
+        r["skip_detail"] = detail
+    return r
+
+
+_EXC_CLASS = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt))(?::|$)")
+
+
+def failure_detail(p):
+    """PHI-safe reason a runner process failed: exit code or signal, plus the exception CLASS name when the last stderr
+    line is a Python traceback line. Never copies any other stderr text or any exception message."""
+    rc = p.returncode
+    if rc < 0:
+        return f"signal {-rc}"
+    detail = f"rc {rc}"
+    lines = [ln for ln in (p.stderr or b"").decode("latin-1", "replace").splitlines() if ln.strip()]
+    m = _EXC_CLASS.match(lines[-1]) if lines else None
+    return f"{detail} {m.group(1)[:50]}" if m else detail
 
 
 def clean_row(r):
@@ -402,7 +420,7 @@ def run_child(args, contestant, task, group, threads, tmpdir):
     if p.returncode == 3:
         return None, skipped_row(contestant, task, label, "unsupported_task")
     if p.returncode != 0 or not out.exists():
-        return None, skipped_row(contestant, task, label, "failed")
+        return None, skipped_row(contestant, task, label, "failed", failure_detail(p) if p.returncode != 0 else "no output")
     d = json.loads(out.read_text())
     return d, None
 
@@ -439,7 +457,7 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
     except subprocess.TimeoutExpired:
         return [skipped_row(name, task, cls, "timeout")]
     if p.returncode != 0 or not out.exists():
-        return [skipped_row(name, task, cls, "failed")]
+        return [skipped_row(name, task, cls, "failed", f"rc {p.returncode}" if p.returncode >= 0 else f"signal {-p.returncode}")]
     try:
         rows = json.loads(out.read_text())
         rows = [clean_row(r) for r in (rows if isinstance(rows, list) else [rows])]
@@ -576,7 +594,8 @@ def orchestrate(a):
                             d, skip = run_child(a, name, task, c, th, tmp)
                             if skip:
                                 rows.append(skip)
-                                print(f"{name} {task} {c[0]} t={th}: skipped ({skip['skip_reason']})", flush=True)
+                                print(f"{name} {task} {c[0]} t={th}: skipped ({skip['skip_reason']}"
+                                      f"{': ' + skip['skip_detail'] if skip.get('skip_detail') else ''})", flush=True)
                                 continue
                             rows.append(d["row"])
                             r = d["row"]
@@ -585,7 +604,8 @@ def orchestrate(a):
                         elif name in manifest:
                             for r in run_external(a, name, manifest[name], task, c, th, tmp):
                                 rows.append(r)
-                                st = "skipped (%s)" % r.get("skip_reason") if r.get("skipped") else \
+                                st = "skipped (%s%s)" % (r.get("skip_reason"), ": " + r["skip_detail"] if r.get("skip_detail")
+                                                         else "") if r.get("skipped") else \
                                     f"{r.get('msgs_per_s', 0):.0f} msg/s"
                                 print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
     mism = compare(rows)

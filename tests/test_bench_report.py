@@ -454,3 +454,26 @@ def test_plan_prints_numbers_only_and_writes_nothing(tmp_path):
     assert str(out) in p.stdout
     assert not out.exists() and not out.with_suffix(".equiv.json").exists()
     assert sorted(x.name for x in tmp_path.iterdir()) == ["d"]
+
+
+@pytest.mark.parametrize("rc,stderr,expect", [
+    (1, b"Traceback (most recent call last):\n  File x\nMemoryError\n", "rc 1 MemoryError"),
+    (1, b"Traceback...\nValueError: PATIENT^SECRET^12345 is not a number\n", "rc 1 ValueError"),
+    (1, b"Traceback...\nmodule.CustomError: SECRETTEXT\n", "rc 1 module.CustomError"),
+    (2, b"MSH|^~\\&|SECRET|FAC|PID|123\n", "rc 2"),                       # last line is data, not an exception class
+    (1, b"Traceback...\nSECRET Error: leaked words\n", "rc 1"),            # not a bare class token
+    (-9, b"MSH|SECRET\n", "signal 9"),                                    # killed (for example by the OOM killer)
+    (0, b"", "rc 0")])
+def test_failure_detail_is_phi_safe(rc, stderr, expect):
+    """frugal: verifies ISS-004. A failed runner reports exit code/signal and at most an exception CLASS name."""
+    p = subprocess.CompletedProcess(args=[], returncode=rc, stdout=b"", stderr=stderr)
+    d = run_bench.failure_detail(p)
+    assert d == expect
+    assert "SECRET" not in d and SAFE.match(d)
+
+
+def test_skipped_row_detail_passes_the_whitelist():
+    """frugal: verifies ISS-004. skip_detail is a whitelisted row key and survives clean_row."""
+    r = run_bench.skipped_row("c", "extract", "adt", "failed", "rc 1 MemoryError")
+    assert "skip_detail" in run_bench.ROW_KEYS and run_bench.clean_row(r)["skip_detail"] == "rc 1 MemoryError"
+    assert SAFE.match(r["skip_detail"])

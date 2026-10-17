@@ -233,7 +233,8 @@ def main():
     if skipped:
         agg = defaultdict(set)
         for r in skipped:
-            agg[(r["contestant"], r["task"], r.get("skip_reason", "?"))].add(r.get("class", "?"))
+            why = r.get("skip_reason", "?") + (f" ({r['skip_detail']})" if r.get("skip_detail") else "")
+            agg[(r["contestant"], r["task"], why)].add(r.get("class", "?"))
         L += ["| contestant | task | reason | classes |", "|---|---|---|---|"]
         for (c, t, why), cls in sorted(agg.items()):
             L.append(f"| {c} | {t} | {why} | {', '.join(sorted(cls))} |")
