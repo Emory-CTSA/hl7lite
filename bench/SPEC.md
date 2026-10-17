@@ -64,8 +64,30 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
 peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
-machine{cpu_model, cores, os}`.
+error_positions, machine{cpu_model, cores, os}`.
 No field values, free text, raw bytes or exception messages; `errors` is a count only.
+
+## Error locator
+Rows with `errors > 0` also carry `error_positions`: a list of at most 20 entries `[file_index, record_index, bytes,
+segments]`, all integers, so the user can find and inspect the failing records offline.
+- `file_index`: 0-based position of the file in the group's stream order (the same natural-order expansion that
+  `build_groups` produces for the same paths and `--glob`/`--no-recursive` flags). `record_index`: 0-based position of
+  the record within that file, after the standard blank-line record split. `bytes`: the record's length in bytes
+  (separators excluded). `segments`: number of non-empty pieces of the record split on `\r` and `\n`.
+- Taken from the first measured pass only (not warm-up, not later passes), sorted by (file_index, record_index), cut
+  at 20; `errors` keeps the total count. A runner that cannot fail on a record (the C++ split baseline) omits the
+  field. Positions are numbers only: never names, text or exception messages.
+- `summarize.py` lists them per (contestant, task, class, threads) and cross-references records that fail in more
+  than one contestant (same class, file_index, record_index), with their bytes and segments.
+- `bench/inspect_record.py` (same group arguments and file-selection flags as `run_bench.py`, plus `--file-index N
+  --record-index M`) prints a structural, PHI-safe description of one record: size, segment count, a histogram of
+  segment names (names matching `[A-Z][A-Z0-9]{2}`, anything else counted as `other`), longest segment length,
+  maximum fields per segment, whether it starts with `MSH`, MSH-1/MSH-2 (printed only if printable ASCII punctuation, MSH-2 at most 8 characters;
+  else `non-standard (length N)`/`absent`) and MSH-9 (printed only if it matches `^[A-Z0-9]{3}(\^[A-Z0-9]{3})?(\^[A-Z0-9_]{3,8})?$`, else
+  `other`/`absent`), counts of control and non-ASCII bytes, and whether
+  other `MSH` markers occur inside the record. With `--out PATH` it also writes the raw record to PATH for the
+  user to examine privately (never to stdout; the path is the user's choice and is git-ignored under `bench/results/phi_*`
+  if they follow that naming). It is for the user to run; no agent or test may run it on non-synthetic data.
 
 ## Rerun
 `run_bench.py <same --corpus/--group> --rerun-from REPORT.json [--rerun-reasons R ...] --out OUT.json [--force-rerun]`

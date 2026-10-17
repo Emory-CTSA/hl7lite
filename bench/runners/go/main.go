@@ -55,6 +55,7 @@ type row struct {
 	Prefix     checks  `json:"prefix_checks"`
 	Machine    machine `json:"machine"`
 MsgsSubset bool    `json:"msgs_subset,omitempty"`
+	ErrPos     [][4]int `json:"error_positions,omitempty"`
 }
 
 func splitRecords(d []byte) [][]byte {
@@ -247,6 +248,17 @@ type pass struct {
 	bytes int64
 	T     int
 cut   bool
+	ep    [][4]int
+}
+
+func segCount(b []byte) int {
+	n := 0
+	for _, s := range bytes.FieldsFunc(b, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		if len(s) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func main() {
@@ -366,7 +378,7 @@ func main() {
 					}
 					recs := splitRecords(data)
 					var dur time.Duration
-					for _, r := range recs {
+					for ri, r := range recs {
 						if atomic.LoadInt32(&cutFlag) != 0 || expired() {
 							atomic.StoreInt32(&cutFlag, 1)
 							break
@@ -376,6 +388,9 @@ func main() {
 						t0 := time.Now()
 						if !process(r, extract, &cs, &acc) {
 							p.errs++
+							if keep && len(p.ep) < 20 {
+								p.ep = append(p.ep, [4]int{fi, ri, len(r), segCount(r)})
+							}
 						}
 						d := time.Since(t0)
 						dur += d
@@ -418,6 +433,7 @@ func main() {
 			tot.c.Obx += r.c.Obx
 			tot.c.Values += r.c.Values
 			tot.errs += r.errs
+			tot.ep = append(tot.ep, r.ep...)
 			tot.msgs += r.msgs
 			tot.bytes += r.bytes
 			tot.lat = append(tot.lat, r.lat...)
@@ -451,7 +467,20 @@ func main() {
 		idx[i] = i
 	}
 	sort.Slice(idx, func(a, b int) bool { return passes[idx[a]].secs < passes[idx[b]].secs })
+	ep := passes[0].ep
+	sort.Slice(ep, func(a, b int) bool {
+		if ep[a][0] != ep[b][0] {
+			return ep[a][0] < ep[b][0]
+		}
+		return ep[a][1] < ep[b][1]
+	})
+	if len(ep) > 20 {
+		ep = ep[:20]
+	}
 	m := passes[idx[len(idx)/2]]
+	if m.errs == 0 {
+		ep = nil
+	}
 	sort.Float64s(m.lat)
 	pct := func(q float64) float64 {
 		if len(m.lat) == 0 {
@@ -464,7 +493,7 @@ func main() {
 		return m.lat[i]
 	}
 	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
-		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach, subset})
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach, subset, ep})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

@@ -47,3 +47,22 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   `threads` in rows = min(N, files). Checked 1 file (threads 1), 50 and 400 tiny copies: messages/checks identical for N=1,4,8.
 - Record splitting (blank line `\n\n` or `\r\n\r\n`) is done by each runner outside the timed region; timing covers parse+extract
   per record.
+
+## Error locator (runners)
+Rust, Go and Java rows with `errors > 0` carry `error_positions` `[file_index, record_index, bytes, segments]` (SPEC.md
+"Error locator"): first measured pass only, per-worker lists capped at 20 then merged, sorted, cut at 20. `errors` is still the
+median pass's count (equal to the total when the count is stable across passes). The C++ split baseline never fails
+(`errors` is a literal 0) and omits the field. Rust: records that are not valid UTF-8 are decoded lossily per record.
+Synthetic probe (one malformed record between two good ones, tokenize), what each library rejects:
+
+| malformed form | Rust hl7-parser | Go esequiel378 | Java HAPI generic |
+|---|---|---|---|
+| first segment not MSH | reject | accept | reject |
+| truncated `MSH\|^~` / `MSH\|^~\&\|` | reject | accept | reject |
+| bad encoding chars `MSH\|^\|&\|` | reject | accept | reject |
+| missing encoding field `MSH\|\|A` | accept | accept | reject |
+| `MSHX^~\&` (no `\|` after MSH) | reject | accept | reject |
+| lowercase `msh\|` | reject | accept | reject |
+| empty segment (`\r\r`) | accept | reject | reject |
+| bare `\n` segment separators | accept | accept | accept (normalised to `\r`) |
+| NUL/0xFF byte inside MSH | accept | accept | reject |

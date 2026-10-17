@@ -107,7 +107,16 @@ public class Runner {
 
     static String esc(String s) { return s.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("[\\p{Cntrl}]", ""); }
 
-    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs, bytes; int msgs, T = 1; boolean cut; }
+    static final class Pass { double secs; double[] lat; Checks c = new Checks(); long errs, bytes; int msgs, T = 1; boolean cut; List<int[]> ep = new ArrayList<>(); }
+
+    static int segCount(String r) {
+        int n = 0, i = 0, L = r.length();
+        while (i < L) {
+            while (i < L && (r.charAt(i) == '\r' || r.charAt(i) == '\n')) i++;
+            if (i < L) { n++; while (i < L && r.charAt(i) != '\r' && r.charAt(i) != '\n') i++; }
+        }
+        return n;
+    }
 
     public static void main(String[] a) throws Exception {
         String task = "", out = "";
@@ -214,7 +223,10 @@ public class Runner {
                                 Message m = parsers[ww].parse(recs[k]);
                                 walk(m, extract, p.c, acc);
                                 rawValues(recs[k], p.c);
-                            } catch (Exception e) { p.errs++; }
+                            } catch (Exception e) {
+                                p.errs++;
+                                if (keep && p.ep.size() < 20) p.ep.add(new int[]{fi, k, idx.get(k)[1], segCount(recs[k])});
+                            }
                             long d = System.nanoTime() - t0;
                             dur += d;
                             if (keep) lat[nl++] = d / 1000.0;
@@ -238,7 +250,7 @@ public class Runner {
                 tot.secs = Math.max(tot.secs, p.secs);
                 System.arraycopy(p.lat, 0, tot.lat, o, p.lat.length); o += p.lat.length;
                 tot.c.seg += p.c.seg; tot.c.obx += p.c.obx; tot.c.val += p.c.val;
-                tot.errs += p.errs; tot.bytes += p.bytes; tot.msgs += p.msgs;
+                tot.ep.addAll(p.ep); tot.errs += p.errs; tot.bytes += p.bytes; tot.msgs += p.msgs;
             }
             return tot;
         };
@@ -255,13 +267,24 @@ public class Runner {
         List<Pass> sorted = new ArrayList<>(passes);
         sorted.sort(Comparator.comparingDouble(p -> p.secs));
         Pass m = sorted.get(sorted.size() / 2);
+        List<int[]> epl = new ArrayList<>(passes.get(0).ep);
+        epl.sort((x, y) -> x[0] != y[0] ? Integer.compare(x[0], y[0]) : Integer.compare(x[1], y[1]));
+        StringBuilder eps = new StringBuilder();
+        if (m.errs > 0 && !epl.isEmpty()) {
+            eps.append(",\"error_positions\":[");
+            for (int q = 0; q < Math.min(20, epl.size()); q++) {
+                int[] e = epl.get(q);
+                eps.append(q > 0 ? "," : "").append('[').append(e[0]).append(',').append(e[1]).append(',').append(e[2]).append(',').append(e[3]).append(']');
+            }
+            eps.append(']');
+        }
         Arrays.sort(m.lat);
         double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
         double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
         rows.append(String.format(Locale.ROOT,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s}",
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s%s}",
             CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
-            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os), subset ? ",\"msgs_subset\":true" : ""));
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os), eps.toString(), subset ? ",\"msgs_subset\":true" : ""));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -71,6 +71,44 @@ def error_section(ok):
     return L + [""]
 
 
+def _positions(r):
+    """well-formed [file_index, record_index, bytes, segments] entries of a row (anything else is ignored)"""
+    v = r.get("error_positions")
+    return [tuple(e) for e in v if isinstance(e, list) and len(e) == 4
+            and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in e)] if isinstance(v, list) else []
+
+
+def failing_section(ok):
+    bad = sorted((r for r in ok if r.get("errors")), key=lambda r: (r["contestant"], r["task"], r["class"], r["threads"]))
+    L = ["## Failing records", ""]
+    if not bad:
+        return L + ["none", ""]
+    multi = defaultdict(dict)  # (class, file, record) -> {contestant: (bytes, segments)}
+    for r in bad:
+        pos = _positions(r)
+        head = f"{r['contestant']} / {r['task']} / {r['class']} / {r['threads']} threads: "
+        if not pos:
+            L.append(f"- {head}{r['errors']} errors, no positions recorded (older report or runner without locator)")
+            continue
+        n = f"first {len(pos)} of {r['errors']}" if len(pos) < r["errors"] else f"all {r['errors']}"
+        L.append(f"- {head}{n}")
+        L += [f"  - file {f} record {i} ({b} bytes, {sg} {'segment' if sg == 1 else 'segments'})" for f, i, b, sg in pos]
+        for f, i, b, sg in pos:
+            multi[(r["class"], f, i)][r["contestant"]] = (b, sg)
+    L += ["", "### Records failing in more than one contestant", ""]
+    shared = sorted((k, v) for k, v in multi.items() if len(v) > 1)
+    if shared:
+        for (cls, f, i), v in shared:
+            b, sg = next(iter(v.values()))
+            L.append(f"- {cls} file {f} record {i} ({b} bytes, {sg} {'segment' if sg == 1 else 'segments'}): {', '.join(sorted(v))}")
+    else:
+        L.append("none")
+    L += ["", "`file` is the 0-based index in the natural-order file list of that class's paths (same `--corpus`/`--group`/"
+          "`--glob`/`--no-recursive` flags); `record` is the 0-based index within the file. Positions come from the first "
+          "measured pass, at most 20 per row. `bench/inspect_record.py` shows a record's structure.", ""]
+    return L
+
+
 EQUIV_PREFIX = 100  # keep in sync with run_bench.EQUIV_PREFIX / EQUIV_PREFIX_BYTES (a test asserts it)
 EQUIV_PREFIX_BYTES = 1048576
 PREFIX_TEXT = (f"first {EQUIV_PREFIX} records or {EQUIV_PREFIX_BYTES:,} bytes of the stream, whichever comes first")
@@ -262,6 +300,7 @@ def main():
             if crow:
                 L += [f"### {task} / {cls}", ""] + table(crow) + [""]
     L += error_section(ok)
+    L += failing_section(ok)
     L += cross_section(ok, mism if have_eq else None)
     L += ["## Skipped", ""]
     if skipped:

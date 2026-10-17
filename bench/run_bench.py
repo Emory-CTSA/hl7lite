@@ -26,8 +26,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
-            "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes")
+            "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions")
 CHECK_KEYS = ("segments", "obx", "values")
+MAX_ERROR_POSITIONS = 20
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
 EQUIV_PREFIX = 100  # prefix bound: records ...
@@ -235,7 +236,8 @@ def machine_info():
 _FN = None  # inherited by forked workers
 
 
-def _work(recs, a, b, deadline=None):
+def _work(recs, a, b, deadline=None, fail=None):
+    """Process recs[a:b]; `fail`, if a list, receives the index of every record that raised."""
     fn = _FN
     seg = obx = vals = errs = 0
     times = array("d")
@@ -252,6 +254,8 @@ def _work(recs, a, b, deadline=None):
             vals += v or 0
         except Exception:
             errs += 1
+            if fail is not None:
+                fail.append(i)
         times.append(pc() - t0)
         done = i + 1
     return seg, obx, vals, errs, times, done - a
@@ -286,21 +290,29 @@ def read_list(path):
     return [ln for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln]
 
 
+def _seg_count(rec):
+    return sum(1 for p in re.split(r"[\r\n]", rec) if p)
+
+
 def _file_job(job):
     """Handle one whole file: read (untimed), split, process every record (timed), free. job = (path, deadline,
-    force). -> (pid, busy, seg, obx, vals, errs, times, done, nbytes, complete). Runs in a pool worker or in-process."""
-    path, deadline, force = job
+    force, file_index). -> (pid, busy, seg, obx, vals, errs, times, done, nbytes, complete, positions) where positions
+    = [(file_index, record_index, bytes, segments)] of the first failing records (<= 20, untimed). Runs in a pool
+    worker or in-process."""
+    path, deadline, force, fidx = job
     pid = os.getpid()
     if not force and time.perf_counter() > deadline:
-        return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False
+        return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, []
     recs = load_records(path)
     n = len(recs)
+    fail = []
     t0 = time.perf_counter()
-    seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline)
+    seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail)
     busy = time.perf_counter() - t0
+    pos = [(fidx, i, len(recs[i]), _seg_count(recs[i])) for i in fail[:MAX_ERROR_POSITIONS]]
     nbytes = sum(len(r) for r in recs) if done == n else sum(len(r) for r in recs[:done])
     del recs
-    return pid, busy, seg, obx, vals, errs, times, done, nbytes, done == n
+    return pid, busy, seg, obx, vals, errs, times, done, nbytes, done == n, pos
 
 
 def _new_pool(workers):
@@ -310,16 +322,19 @@ def _new_pool(workers):
 
 
 def stream_pass(paths, pool, deadline):
-    """One pass over the stream. -> (wall, seg, obx, vals, errs, times, msgs, bytes, complete). Files are handed out
+    """One pass over the stream. -> (wall, seg, obx, vals, errs, times, msgs, bytes, complete, positions;
+    positions sorted by (file_index, record_index), cut at 20). Files are handed out
     dynamically in stream order (one at a time without a pool). wall = max over workers of their summed busy time
     (reads and startup excluded); stops at `deadline` (perf_counter), reporting complete=False."""
     seg = obx = vals = errs = msgs = nbytes = 0
     times = array("d")
     busy = {}
     complete = True
+    pos = []
 
     def add(r):
         nonlocal seg, obx, vals, errs, msgs, nbytes, complete
+        pos.extend(r[10])
         busy[r[0]] = busy.get(r[0], 0.0) + r[1]
         seg += r[2]
         obx += r[3]
@@ -331,14 +346,16 @@ def stream_pass(paths, pool, deadline):
         complete = complete and r[9]
 
     if pool is None:
-        for p in paths:
-            add(_file_job((p, deadline, msgs == 0)))
+        for fi, p in enumerate(paths):
+            add(_file_job((p, deadline, msgs == 0, fi)))
             if not complete:
                 break
     else:
-        for r in pool.imap_unordered(_file_job, [(p, deadline, False) for p in paths], 1):
+        for r in pool.imap_unordered(_file_job, [(p, deadline, False, fi) for fi, p in enumerate(paths)], 1):
             add(r)
-    return max(busy.values(), default=0.0), seg, obx, vals, errs, times, msgs, nbytes, complete
+    pos.sort()
+    return (max(busy.values(), default=0.0), seg, obx, vals, errs, times, msgs, nbytes, complete,
+            pos[:MAX_ERROR_POSITIONS])
 
 
 def child_run(a):
@@ -374,8 +391,9 @@ def child_run(a):
         if pool is not None:
             pool.terminate()
             pool.join()
+    first_pos = results[0][9]  # positions come from the first measured pass only
     results.sort(key=lambda x: x[0])
-    w, seg, obx, vals, errs, times, n, nbytes, _ = results[len(results) // 2]
+    w, seg, obx, vals, errs, times, n, nbytes = results[len(results) // 2][:8]
     del results
     times = sorted(times)
     p50 = times[len(times) // 2] * 1e6
@@ -392,6 +410,8 @@ def child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset,
     }
+    if errs:
+        row["error_positions"] = [list(p) for p in first_pos]
     Path(a.out).write_text(json.dumps({"row": row}))
 
 
@@ -418,8 +438,26 @@ def failure_detail(p):
     return f"{detail} {m.group(1)[:50]}" if m else detail
 
 
+def _is_count(x):
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+
+
+def clean_positions(v):
+    """error_positions: keep only well-formed [file_index, record_index, bytes, segments] entries (4 non-negative
+    ints), at most MAX_ERROR_POSITIONS; a non-list value yields []."""
+    if not isinstance(v, list):
+        return []
+    ok = [list(e) for e in v if isinstance(e, (list, tuple)) and len(e) == 4 and all(_is_count(x) for x in e)]
+    return ok[:MAX_ERROR_POSITIONS]
+
+
 def clean_row(r):
-    return {k: r[k] for k in ROW_KEYS if k in r} if isinstance(r, dict) else None
+    if not isinstance(r, dict):
+        return None
+    out = {k: r[k] for k in ROW_KEYS if k in r}
+    if "error_positions" in out:
+        out["error_positions"] = clean_positions(out["error_positions"])
+    return out
 
 
 def run_child(args, contestant, task, group, threads, tmpdir):

@@ -99,6 +99,10 @@ def test_report_whitelist_schema(run):
         assert set(r["prefix_checks"]) == set(run_bench.CHECK_KEYS)
         assert all(v is None or (isinstance(v, int) and v >= 0) for v in r["prefix_checks"].values())
         assert set(r["machine"]) == {"cpu_model", "cores", "os"}
+        if "error_positions" in r:
+            assert r["errors"] > 0 and len(r["error_positions"]) <= 20
+            assert all(len(e) == 4 and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in e)
+                       for e in r["error_positions"])
         for k in ("contestant", "version", "task", "class"):
             assert SAFE.match(r[k]), k
         assert all(isinstance(v, str) and SAFE_MACHINE.match(v) or isinstance(v, int) for v in r["machine"].values())
@@ -828,3 +832,210 @@ def test_hl7lite_prefix_checks_hit_byte_bound(tmp_path):
     pc = rows[1]["prefix_checks"]
     assert (pc["segments"], pc["obx"], pc["values"]) == exp
     assert rows[1]["checks"]["obx"] == 24  # full stream is larger than the prefix
+
+
+# ---------------------------------------------------------------- error locator, inspect_record
+INSPECT = RUN.parent / "inspect_record.py"
+GOOD = "MSH|^~\\&|A|B|C|D|20240101||ORU^R01|{i}|P|2.3\rPID|1||X{i}\rPV1|1|I\rOBR|1|2|3|4|5\rOBX|1|NM|X||{i}"
+NOPV1 = "MSH|^~\\&|A|B|C|D|20240101||ORU^R01|{i}|P|2.3\rPID|1||X{i}\rOBR|1|2|3|4|5\rOBX|1|NM|X||{i}"
+NOMSH = "PID|1||X{i}\rPV1|1|I\rOBR|1|2|3|4|5"
+
+
+def _stream(tmp_path, spec):
+    """spec: list of files, each a list of templates; -> (dir, expected [(file, rec, bytes, segs)] for non-GOOD)."""
+    d = tmp_path / "st"
+    d.mkdir()
+    exp = []
+    for fi, recs in enumerate(spec):
+        texts = []
+        for ri, t in enumerate(recs):
+            r = t.format(i=fi * 100 + ri)
+            texts.append(r)
+            if t is not GOOD:
+                exp.append((fi, ri, len(r), len([x for x in r.split("\r") if x])))
+        (d / f"f{fi:02d}.hl7").write_bytes(("\n\n".join(texts) + "\n\n").encode("latin-1"))
+    return d, exp
+
+
+def _child(tmp_path, d, threads, task="extract", contestant="hl7lite"):
+    import argparse
+    lst = run_bench.write_list("g", sorted(d.glob("*.hl7")), tmp_path)
+    out = tmp_path / f"c{threads}.json"
+    run_bench.child_run(argparse.Namespace(contestant=contestant, task=task, corpus=None, corpus_list=str(lst),
+                                           label="g", threads=threads, budget=1.0, out=str(out)))
+    return json.loads(out.read_text())["row"]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_error_positions_exact_and_order_independent(tmp_path, threads):
+    """frugal: verifies ISS-004. Positions are (file, record, bytes, segments), sorted, whatever the file finish order."""
+    spec = [[GOOD] * 400 + [NOPV1], [GOOD, NOMSH, GOOD], [GOOD], [NOPV1, GOOD, NOMSH], [GOOD] * 3]
+    d, exp = _stream(tmp_path, spec)
+    row = _child(tmp_path, d, threads)
+    assert row["errors"] == len(exp) == 4
+    assert row["error_positions"] == [list(e) for e in exp]
+
+
+def test_error_positions_cap_20_and_total_errors_kept(tmp_path):
+    spec = [[NOPV1] * 15, [GOOD, NOPV1] * 10, [NOPV1] * 5]
+    d, exp = _stream(tmp_path, spec)
+    row = _child(tmp_path, d, 4)
+    assert row["errors"] == 30 and len(exp) == 30
+    assert row["error_positions"] == [list(e) for e in exp[:20]]
+
+
+def test_error_positions_from_first_pass_only(tmp_path, monkeypatch):
+    """frugal: verifies ISS-004. Later passes (and the warm-up) never contribute positions."""
+    d, exp = _stream(tmp_path, [[GOOD, NOPV1, GOOD]])
+    calls = []
+    real = run_bench.stream_pass
+
+    def sp(*a, **k):
+        r = real(*a, **k)
+        calls.append(r[9])
+        # make every later call report different (wrong) positions
+        return r[:9] + ([[9, 9, 9, 9]] if len(calls) > 2 else r[9],)
+    monkeypatch.setattr(run_bench, "stream_pass", sp)
+    row = _child(tmp_path, d, 1)
+    assert row["passes"] >= 3 and row["error_positions"] == [list(e) for e in exp]
+
+
+def test_no_positions_without_errors_and_clean_row_validates(tmp_path):
+    d, _ = _stream(tmp_path, [[GOOD, GOOD]])
+    assert "error_positions" not in _child(tmp_path, d, 1)
+    r = run_bench.clean_row({"error_positions": [[1, 2, 3, 4], [1, 2, 3], "x", [1, -2, 3, 4], [1, True, 3, 4], [1.5, 2, 3, 4]]})
+    assert r["error_positions"] == [[1, 2, 3, 4]]
+    assert run_bench.clean_row({"error_positions": "junk"})["error_positions"] == []
+    assert len(run_bench.clean_row({"error_positions": [[1, 2, 3, 4]] * 30})["error_positions"]) == 20
+
+
+@pytest.mark.parametrize("name", ["python-hl7", "hl7apy"])
+def test_other_python_contestants_carry_positions(tmp_path, name):
+    d, exp = _stream(tmp_path, [[GOOD, NOMSH], [GOOD]])
+    row = _child(tmp_path, d, 1, task="tokenize", contestant=name)
+    if row["errors"]:
+        assert set(map(tuple, row["error_positions"])) <= set(exp)
+
+
+def _srow(c, cls, errs, pos, task="extract", threads=1):
+    r = {"schema": "hl7bench/1", "contestant": c, "version": "1", "task": task, "class": cls, "messages": 100,
+         "bytes": 1000, "passes": 3, "seconds": 1.0, "msgs_per_s": 100.0, "mb_per_s": 1.0, "p50_us": 1.0, "p99_us": 2.0,
+         "peak_rss_kb": 1000, "threads": threads, "errors": errs, "checks": {"segments": 1, "obx": 1, "values": 1},
+         "prefix_checks": {"segments": 1, "obx": 1, "values": 1},
+         "machine": {"cpu_model": "x", "cores": 1, "os": "x"}}
+    if pos is not None:
+        r["error_positions"] = pos
+    return r
+
+
+def test_summarize_failing_records_and_cross_contestant(tmp_path):
+    rows = [_srow("hl7lite", "corpus", 2, [[0, 3, 120, 5], [2, 7, 88, 4]]),
+            _srow("python-hl7", "corpus", 1, [[2, 7, 88, 4]]),
+            _srow("hl7apy", "corpus", 4, None),
+            _srow("hl7lite", "other", 1, [[2, 7, 11, 1]])]
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps(rows))
+    p = subprocess.run([sys.executable, "-I", str(SUMMARIZE), str(rep)], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-300:]
+    md = (tmp_path / "r.md").read_text()
+    assert "## Failing records" in md and "### Records failing in more than one contestant" in md
+    assert "file 0 record 3 (120 bytes, 5 segments)" in md
+    assert "hl7apy / extract / corpus / 1 threads: 4 errors, no positions recorded" in md
+    shared = md.split("### Records failing in more than one contestant")[1].split("\n\n")[1]
+    assert shared.strip() == "- corpus file 2 record 7 (88 bytes, 4 segments): hl7lite, python-hl7"
+    assert "inspect_record.py" in md and "natural-order" in md
+
+
+def _inspect(*args):
+    return subprocess.run([sys.executable, "-I", str(INSPECT), *map(str, args)], capture_output=True, text=True)
+
+
+def test_inspect_record_structure_ranges_and_out_rules(tmp_path):
+    rec = ("MSH|^~\\&|A|B\rPID|1|a|b|c\rMSH|^~\\&\rZZ9|1\rPV1|1\rpid|x\rOBX|1\x01\x02|\xe9\xe9|\r\rOBX|2")
+    d = tmp_path / "ins"
+    d.mkdir()
+    (d / "a.hl7").write_bytes(b"MSH|^~\\&|ONLY\r\rPID|1\n\n" + rec.encode("latin-1") + b"\n\n")
+    base = ["--corpus", d, "--file-index", 0]
+    p = _inspect(*base, "--record-index", 1)
+    assert p.returncode == 0, p.stderr
+    lines = p.stdout.splitlines()
+    assert "bytes: %d" % len(rec) in lines and "segments: 8" in lines
+    assert "starts with MSH: yes" in lines and "first segment name: MSH" in lines
+    assert "embedded MSH segment markers after the first: 1" in lines
+    assert "control bytes (excluding CR/LF): 2" in lines and "non-ASCII bytes: 2" in lines
+    assert "  MSH: 2, 4" in lines and "  OBX: 2, 4" in lines and "  PID: 1, 5" in lines and "  other: 1, 2" in lines
+    assert "  ZZ9: 1, 2" in lines
+    # range and group errors
+    for bad in (["--record-index", 5], ["--record-index", -1]):
+        q = _inspect(*base, *bad)
+        assert q.returncode != 0 and "out of range" in q.stderr
+    q = _inspect("--corpus", d, "--file-index", 3, "--record-index", 0)
+    assert q.returncode != 0 and "out of range" in q.stderr
+    q = _inspect("--group", "a", d, "--group", "b", d, "--file-index", 0, "--record-index", 0)
+    assert q.returncode != 0 and "--label" in q.stderr
+    assert _inspect("--group", "a", d, "--group", "b", d, "--label", "b", "--file-index", 0, "--record-index", 0).returncode == 0
+    # --out: refused in the repo unless bench/results/phi_*, mode 600 elsewhere
+    repo = RUN.parent.parent
+    for bad in (repo / "x_out.hl7", repo / "bench" / "phi_x.hl7", repo / "bench" / "results" / "out.hl7"):
+        q = _inspect(*base, "--record-index", 1, "--out", bad)
+        assert q.returncode != 0 and not bad.exists()
+    out = tmp_path / "raw.hl7"
+    out.write_bytes(b"old" * 1000)
+    out.chmod(0o644)
+    q = _inspect(*base, "--record-index", 1, "--out", out)
+    assert q.returncode == 0 and out.read_bytes() == rec.encode("latin-1")
+    assert (out.stat().st_mode & 0o777) == 0o600
+
+
+def test_leak_markers_only_in_out_file(tmp_path):
+    """frugal: verifies ISS-004. Unique markers in every field never reach report, summary or inspect stdout/stderr."""
+    mk = "LEAKMARK{n}Q"
+    m = lambda n: mk.format(n=n)  # noqa: E731
+    recs = ["MSH|^~\\&|" + "|".join(m(k) for k in range(3, 9)) + "|ORU^R01|" + "|".join(m(k) for k in range(10, 13)) + "\rPID|" + "|".join(m(k) for k in range(13, 19)),
+            "MSH|" + m(30) + "|" + m(31) + "|" + m(32) + "|" + m(33) + "|" + m(34) + "|" + m(35) + "|" + m(36) + "|" + m(37) + "|" + m(38) + "^" + m(39) + "\rPID|" + m(40),
+            "MSH|^~\\&|" + m(41) + "|x|x|x|x||" + m(42) + "^" + m(43) + "|1|P|2.3\rPID|1",
+            "ZLEAK" + m(20) + "|" + m(21) + "\rPID|" + m(22)]
+    d = tmp_path / "lk"
+    d.mkdir()
+    (d / "a.hl7").write_bytes(("\n\n".join(recs) + "\n\n").encode())
+    rep = tmp_path / "rep.json"
+    p = subprocess.run([sys.executable, str(RUN), "--task", "tokenize", "extract", "--corpus", str(d), "--out", str(rep),
+                        "--threads", "1", "--budget", "1", "--contestants", "hl7lite", "python-hl7", "hl7apy"],
+                       capture_output=True, text=True, errors="replace", timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    blobs = [p.stdout, p.stderr, rep.read_text()]
+    s = subprocess.run([sys.executable, "-I", str(SUMMARIZE), str(rep)], capture_output=True, text=True)
+    blobs += [s.stdout, s.stderr, (tmp_path / "rep.md").read_text()]
+    out = tmp_path / "raw.hl7"
+    for ri in (0, 1, 2, 3):
+        q = _inspect("--corpus", d, "--file-index", 0, "--record-index", ri, "--out", out)
+        assert q.returncode == 0
+        blobs += [q.stdout, q.stderr]
+    assert "error_positions" in rep.read_text()
+    assert not any("LEAKMARK" in b or "ZLEAK" in b for b in blobs)
+    assert b"LEAKMARK" in out.read_bytes()
+
+
+def _msh_out(tmp_path, rec, name="m"):
+    d = tmp_path / name
+    d.mkdir()
+    (d / "a.hl7").write_bytes(rec.encode("latin-1") + b"\n\n")
+    p = _inspect("--corpus", d, "--file-index", 0, "--record-index", 0)
+    assert p.returncode == 0, p.stderr
+    ls = p.stdout.splitlines()
+    return [x.split(": ", 1)[1] for x in ls if x.startswith(("MSH-1 ", "MSH-2 ", "MSH-9 "))]
+
+
+@pytest.mark.parametrize("rec,expect", [
+    ("MSH|^~\\&|A|B|C|D|T||ORU^R01^ORU_R01|1", ["'|'", "'^~\\\\&'", "ORU^R01^ORU_R01"]),
+    ("MSH#!@$%#A#B#C#D#T##ADT^A01#1", ["'#'", "'!@$%'", "ADT^A01"]),
+    ("MSH|abcd|A|B|C|D|T||oru^r01|1", ["'|'", "non-standard (length 4)", "other"]),
+    ("MSH|^~\\&|A|B|C|D|T||ORU^R01^TOOLONGSUFFIX|1", ["'|'", "'^~\\\\&'", "other"]),
+    ("MSH|^~\\&|A|B|C|D|T", ["'|'", "'^~\\\\&'", "absent"]),
+    ("MSH", ["absent", "absent", "absent"]),
+    ("MSH|", ["'|'", "absent", "absent"]),
+    ("MSH|^~\\&&&&&&&&&|A", ["'|'", "non-standard (length 12)", "absent"]),
+    ("PID|1\rMSH|^~\\&", ["n/a (no MSH first)"] * 3),
+])
+def test_inspect_msh_lines(tmp_path, rec, expect):
+    assert _msh_out(tmp_path, rec) == expect
