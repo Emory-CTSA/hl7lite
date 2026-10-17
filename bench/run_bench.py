@@ -575,12 +575,38 @@ def print_plan(a):
     return 0
 
 
+PY_IMPORTS = {"hl7lite": ("numpy", "lz4", "hl7lite.hl7_tokenizer", "hl7lite.hl7_ds"), "python-hl7": ("hl7",),
+              "hl7apy": ("hl7apy",)}
+
+
+def preflight(names, import_module=None):
+    """-> [(contestant, 'ErrorClass module')] for requested Python contestants that cannot be imported here (a wrong
+    Python environment is the usual cause). Module names only, never message text."""
+    import importlib
+    imp = import_module or importlib.import_module
+    bad = []
+    for n in names:
+        for mod in PY_IMPORTS.get(n, ()):
+            try:
+                imp(mod)
+            except Exception as e:  # ImportError and anything raised while importing
+                bad.append((n, f"{type(e).__name__} {getattr(e, 'name', None) or mod}"))
+                break
+    return bad
+
+
 def orchestrate(a):
     import tempfile
     tasks = a.task
     nthreads = a.threads or os.cpu_count() or 1
     manifest = load_manifest()
     names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    bad = preflight(names)
+    if bad:
+        env = os.environ.get("CONDA_DEFAULT_ENV") or "none"
+        sys.exit("error: cannot import for " + ", ".join(f"{n} ({d})" for n, d in bad)
+                 + f". Wrong Python environment? python={sys.executable} conda_env={env}. The project uses the conda "
+                   "env `aecg`: run `conda activate aecg`, or pick other contestants with --contestants.")
     rows = []
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
         corpus = [(label, write_list(label, files, tmp), files) for label, files in a.groups]

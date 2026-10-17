@@ -477,3 +477,27 @@ def test_skipped_row_detail_passes_the_whitelist():
     r = run_bench.skipped_row("c", "extract", "adt", "failed", "rc 1 MemoryError")
     assert "skip_detail" in run_bench.ROW_KEYS and run_bench.clean_row(r)["skip_detail"] == "rc 1 MemoryError"
     assert SAFE.match(r["skip_detail"])
+
+
+def test_preflight_names_modules_only():
+    """frugal: verifies ISS-004. preflight reports the failing module per contestant, ignores external runners."""
+    def imp(mod):
+        if mod == "lz4":
+            raise ModuleNotFoundError("No module named 'lz4' SECRETTEXT", name="lz4")
+    assert run_bench.preflight(["hl7lite", "python-hl7", "rust-hl7-parser"], imp) == [("hl7lite", "ModuleNotFoundError lz4")]
+    assert run_bench.preflight(["python-hl7", "hl7apy"], imp) == []
+
+
+def test_wrong_environment_stops_before_any_run(tmp_path):
+    """frugal: verifies ISS-004. A missing dependency fails fast with an environment hint and writes nothing."""
+    import os
+    fake = tmp_path / "shadow"
+    (fake / "lz4").mkdir(parents=True)
+    (fake / "lz4" / "__init__.py").write_text("raise ImportError('simulated missing dependency')\n")
+    out = tmp_path / "r.json"
+    env = {**os.environ, "PYTHONPATH": str(fake)}
+    p = subprocess.run([sys.executable, str(RUN), "--corpus", str(FIX / "corpus_lf.hl7"), "--contestants", "hl7lite",
+                        "--task", "tokenize", "--threads", "1", "--out", str(out)],
+                       capture_output=True, text=True, env=env, timeout=120)
+    assert p.returncode != 0 and "Wrong Python environment" in p.stderr and "lz4" in p.stderr
+    assert "conda activate aecg" in p.stderr and not out.exists()
