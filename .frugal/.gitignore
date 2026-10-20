@@ -8,3 +8,9 @@ sandbox.cache
 /runs/
 /backfill/
 *.tmp*
+plan-gate.cache
+usage-live.cache
+gate.json
+baseline.json
+testmap.sqlite
+/usage/turns.jsonl

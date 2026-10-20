@@ -57,3 +57,4 @@ bench/corpus/
 bench/third_party/
 # reports from user-supplied (possibly PHI) corpora: numbers only, but never committed by accident
 bench/results/phi_*
+.venv
