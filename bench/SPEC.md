@@ -61,6 +61,24 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   orchestrator compares prefix_checks across contestants of a class, which lets
   contestants that only ran a time-budget prefix (python-hl7, hl7apy) be checked against everyone else.
 
+### Record splitting (canonical; every runner, Python and external, must implement exactly this)
+A file's bytes are read raw (latin-1 for Python; no decoding or normalisation; a UTF-8 BOM is not removed) and split:
+1. Separator = a run of two or more line terminators, a line terminator being `\n` or `\r\n`. So `\n\n`, `\r\n\r\n`,
+   `\r\n\n`, `\n\r\n` and any longer run all separate records (regex `(?:\r?\n){2,}`). A lone `\r`, `\r\r` or a single
+   newline is NOT a separator.
+2. Each piece between separators is trimmed of leading and trailing `\r` and `\n` bytes and nothing else (spaces and
+   other whitespace stay).
+3. A piece that is empty after trimming is not a record and does not count in `record_index`. Every other piece is a
+   record, including junk such as a piece of spaces; a trailing piece with no final separator is a record; an empty
+   file has no records; a record never spans files.
+4. `record_index` = 0-based position among the records of that file; `bytes` = length in bytes of the trimmed record;
+   `segments` = number of non-empty pieces of the record split on `\r` and `\n`. `messages`, the checks, the
+   prefix selection and the error positions all use these records.
+
+`errors` is the number of failing records in the pass the row reports (the median pass); `error_positions` comes from
+the first measured pass. For a fixed stream without a time cut they agree. A row with `errors > 0` whose first pass
+recorded no failure (a time-cut pass) omits `error_positions` (never an empty list).
+
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
 peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},

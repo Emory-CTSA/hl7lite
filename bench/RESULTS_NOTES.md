@@ -45,14 +45,19 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   processing (reads and startup excluded), so uneven file sizes understate idle time. Peak RSS ~ workers x one file
   (+ retained per-message latencies). Optional `--budget SECS` (the manifest passes it) follows the Python child: per-pass wall deadline (pass start + budget, warm-up too; reads count) cuts the pass at record granularity (>= 1 record always processed); a cut pass ends the run and sets `msgs_subset`, with messages/bytes/checks/latencies covering processed records only; otherwise stop when total >= budget or (>= 3 passes and >= 2 s).
   `threads` in rows = min(N, files). Checked 1 file (threads 1), 50 and 400 tiny copies: messages/checks identical for N=1,4,8.
-- Record splitting (blank line `\n\n` or `\r\n\r\n`) is done by each runner outside the timed region; timing covers parse+extract
-  per record.
+- Record splitting is done by each runner outside the timed region (timing covers parse+extract per record) and follows
+  SPEC.md "Record splitting (canonical)" exactly: separator = run of >= 2 line terminators (`\n`/`\r\n`, regex
+  `(?:\r?\n){2,}`), each piece trimmed of leading/trailing `\r`/`\n` only, pieces empty after trimming dropped, everything
+  else (spaces-only, `\xa0`, BOM, trailing piece without separator) kept. Same scan in all four runners (rust, go, java,
+  cpp); `record_index`, `bytes`, the prefix selection and the record handed to the library all use these records. Java
+  normalises to `\r` only after `bytes` is taken. (Earlier versions kept a trailing `\r` after `\r\n\n`, treated 3+
+  newline runs differently and kept junk pieces; rows from before this change are not comparable on messages/bytes.)
 
 ## Error locator (runners)
 Rust, Go and Java rows with `errors > 0` carry `error_positions` `[file_index, record_index, bytes, segments]` (SPEC.md
 "Error locator"): first measured pass only, per-worker lists capped at 20 then merged, sorted, cut at 20. `errors` is still the
 median pass's count (equal to the total when the count is stable across passes). The C++ split baseline never fails
-(`errors` is a literal 0) and omits the field. Rust: records that are not valid UTF-8 are decoded lossily per record.
+(`errors` is a literal 0) and omits the field. Rust: records that are not valid UTF-8 are decoded lossily per record (also in the untimed prefix). Positions follow the canonical split above; verified against an independent regex reference on synthetic separator/junk streams (threads 1 and 4, out-of-order file completion).
 Synthetic probe (one malformed record between two good ones, tokenize), what each library rejects:
 
 | malformed form | Rust hl7-parser | Go esequiel378 | Java HAPI generic |

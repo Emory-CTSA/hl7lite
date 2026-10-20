@@ -33,7 +33,7 @@ SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_out
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
 EQUIV_PREFIX = 100  # prefix bound: records ...
 EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
-MSG_SEP = re.compile(r"\r\n\r\n|\r\n\n|\n\n")
+MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # canonical record separator (SPEC.md "Record splitting")
 NUMERIC = ("NM", "NA", "SN")
 
 _ACC = [0.0]  # keeps numeric work observable
@@ -43,7 +43,12 @@ _ACC = [0.0]  # keeps numeric work observable
 def load_records(path):
     with open(path, "r", newline="", encoding="latin-1") as f:
         text = f.read()
-    return [r for r in MSG_SEP.split(text) if r.strip()]
+    out = []
+    for piece in MSG_SEP.split(text):
+        piece = piece.strip("\r\n")  # only CR/LF are trimmed; a piece of other whitespace is still a record
+        if piece:
+            out.append(piece)
+    return out
 
 
 # ---------------------------------------------------------------- contestants
@@ -87,7 +92,7 @@ def _make_hl7lite(task):
         _ = (h.pid[3] if len(h.pid) > 3 else None, h.pv1[3] if len(h.pv1) > 3 else None)
         nvals = 0
         for o in h.obrs:
-            _ = o["obr"][4]
+            _ = o["obr"][4] if len(o["obr"]) > 4 else None
             for obx in o["obx"]:
                 toks = _leaves(obx[5])
                 nvals += len(toks)
@@ -101,7 +106,7 @@ def _make_hl7lite(task):
         _ = (h.pid[3] if len(h.pid) > 3 else None, h.pv1[3] if len(h.pv1) > 3 else None)
         nvals = 0
         for o in h.obrs:
-            _ = o["obr"][4]
+            _ = o["obr"][4] if len(o["obr"]) > 4 else None
             for obx in o["obx"]:
                 toks = _leaves(obx[5])
                 nvals += len(toks)
@@ -152,9 +157,9 @@ def _make_python_hl7(task):
                 nvals += len(toks)
                 _num(toks, str(s[2]))
             elif n == "PID" or n == "PV1":
-                _ = s[3]
+                _ = s[3] if len(s) > 3 else None
             elif n == "OBR":
-                _ = s[4]
+                _ = s[4] if len(s) > 4 else None
         return len(msg), nobx, nvals
 
     return {"tokenize": tok, "extract": extract}.get(task)
@@ -281,13 +286,15 @@ def take_prefix(record_lists):
     return head
 
 
+# frugal: REQ-032
 def select_prefix(paths):
     """take_prefix over the files at `paths`; files are read lazily, only until the bound is met."""
     return take_prefix(recs for recs, _ in iter_stream(paths))
 
 
 def read_list(path):
-    return [ln for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln]
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        return [ln for ln in f.read().split("\n") if ln]
 
 
 def _seg_count(rec):
@@ -321,6 +328,7 @@ def _new_pool(workers):
     return mp.get_context("fork").Pool(workers)
 
 
+# frugal: REQ-032
 def stream_pass(paths, pool, deadline):
     """One pass over the stream. -> (wall, seg, obx, vals, errs, times, msgs, bytes, complete, positions;
     positions sorted by (file_index, record_index), cut at 20). Files are handed out
@@ -358,6 +366,7 @@ def stream_pass(paths, pool, deadline):
             pos[:MAX_ERROR_POSITIONS])
 
 
+# frugal: REQ-032
 def child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out."""
     global _FN
@@ -410,7 +419,7 @@ def child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset,
     }
-    if errs:
+    if errs and first_pos:
         row["error_positions"] = [list(p) for p in first_pos]
     Path(a.out).write_text(json.dumps({"row": row}))
 
@@ -426,6 +435,7 @@ def skipped_row(name, task, cls, reason, detail=None):
 _EXC_CLASS = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt))(?::|$)")
 
 
+# frugal: REQ-030
 def failure_detail(p):
     """PHI-safe reason a runner process failed: exit code or signal, plus the exception CLASS name when the last stderr
     line is a Python traceback line. Never copies any other stderr text or any exception message."""
@@ -451,12 +461,15 @@ def clean_positions(v):
     return ok[:MAX_ERROR_POSITIONS]
 
 
+# frugal: REQ-030
 def clean_row(r):
     if not isinstance(r, dict):
         return None
     out = {k: r[k] for k in ROW_KEYS if k in r}
     if "error_positions" in out:
         out["error_positions"] = clean_positions(out["error_positions"])
+        if not out["error_positions"]:
+            del out["error_positions"]  # never an empty list
     return out
 
 
@@ -491,6 +504,7 @@ def load_manifest():
     return {k: v for k, v in d.items() if isinstance(v, dict) and "cmd" in v} if isinstance(d, dict) else {}
 
 
+# frugal: REQ-032
 def run_external(args, name, spec, task, group, threads, tmpdir):
     cls, lst, files = group
     if task not in spec.get("tasks", ["tokenize", "extract"]):
@@ -753,6 +767,7 @@ def run_one(a, manifest, name, task, c, th, tmp):
     return rows
 
 
+# frugal: REQ-032
 def orchestrate(a, targets=None, kept=()):
     import tempfile
     manifest = load_manifest()

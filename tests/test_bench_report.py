@@ -73,6 +73,7 @@ def run(corpus, tmp_path_factory):
     return p, out
 
 
+# frugal: verifies REQ-032
 def test_runs_and_covers_python_contestants(run):
     p, out = run
     assert p.returncode == 0
@@ -82,6 +83,7 @@ def test_runs_and_covers_python_contestants(run):
     assert {r["threads"] for r in rows if not r.get("skipped")} == {1}
 
 
+# frugal: verifies REQ-030
 def test_report_whitelist_schema(run):
     _, out = run
     for r in json.loads(out.read_text()):
@@ -108,6 +110,8 @@ def test_report_whitelist_schema(run):
         assert all(isinstance(v, str) and SAFE_MACHINE.match(v) or isinstance(v, int) for v in r["machine"].values())
 
 
+# frugal: verifies REQ-031
+# frugal: verifies REQ-030
 def test_canary_markers_never_leak(run, corpus):
     p, out = run
     _, text = corpus
@@ -119,12 +123,14 @@ def test_canary_markers_never_leak(run, corpus):
         assert not any(mk in b for mk in markers)
 
 
+# frugal: verifies REQ-030
 def test_errors_are_counts_only(run):
     _, out = run
     rows = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
     assert any(r["errors"] > 0 for r in rows)  # malformed input exercised the error path
 
 
+# frugal: verifies REQ-032
 def test_equivalence_checks_exposed(run):
     _, out = run
     eq = json.loads(out.with_suffix(".equiv.json").read_text())
@@ -289,6 +295,8 @@ def test_records_never_span_files_and_missing_trailing_blank_line(tmp_path):
     assert p.returncode == 0 and ok[0]["messages"] == 4 and ok[0]["errors"] == 0
 
 
+# frugal: verifies REQ-031
+# frugal: verifies REQ-030
 def test_report_and_stdout_never_contain_file_or_marker_names(tmp_path):
     """frugal: verifies ISS-004. File names and field markers stay out of rows, equivalence file, stdout, stderr."""
     d = tmp_path / "d"
@@ -348,6 +356,7 @@ def _rows(tmp_path, d, threads, name="r.json"):
     return {r["threads"]: r for r in json.loads(out.read_text()) if not r.get("skipped")}
 
 
+# frugal: verifies REQ-032
 def test_file_level_parallelism_same_results_and_effective_threads(tmp_path):
     """frugal: verifies ISS-004. 50 tiny files: threads 1 and 4 agree on messages/checks; (c) t4 not far below t1."""
     by = _rows(tmp_path, _tiny_dir(tmp_path), 4)
@@ -371,6 +380,7 @@ def test_single_file_group_has_only_threads_1_row(tmp_path):
     assert [(r["threads"], r.get("skipped")) for r in rows] == [(1, None)]
 
 
+# frugal: verifies REQ-032
 def test_pool_built_once_per_run_not_per_file(tmp_path, monkeypatch):
     """frugal: verifies ISS-004. child_run builds one pool for all passes and files (warm-up included)."""
     import argparse
@@ -411,6 +421,7 @@ def test_values_unit_is_lexical_on_repeats_fixture(name):
     assert sum(got) > 300  # waveform-like list included
 
 
+# frugal: verifies REQ-032
 def test_prefix_checks_in_row_and_compared_across_contestants(tmp_path):
     """frugal: verifies ISS-004. Rows carry prefix_checks; compare() flags a disagreement, ignores absent fields."""
     rows = [{"contestant": c, "class": "k", "task": "extract", "messages": 5, "checks": {"segments": 1, "obx": 1,
@@ -442,6 +453,7 @@ def test_summarize_reports_prefix_agreement_and_disagreement(tmp_path):
     assert "hl7lite=9" in md and "python-hl7=9" in md and "rust=7" in md
 
 
+# frugal: verifies REQ-030
 def test_plan_prints_numbers_only_and_writes_nothing(tmp_path):
     """frugal: verifies ISS-004. --plan: no file names, no output written, exit 0, counts/sizes/threads shown."""
     d = tmp_path / "d"
@@ -468,6 +480,7 @@ def test_plan_prints_numbers_only_and_writes_nothing(tmp_path):
     (1, b"Traceback...\nSECRET Error: leaked words\n", "rc 1"),            # not a bare class token
     (-9, b"MSH|SECRET\n", "signal 9"),                                    # killed (for example by the OOM killer)
     (0, b"", "rc 0")])
+# frugal: verifies REQ-030
 def test_failure_detail_is_phi_safe(rc, stderr, expect):
     """frugal: verifies ISS-004. A failed runner reports exit code/signal and at most an exception CLASS name."""
     p = subprocess.CompletedProcess(args=[], returncode=rc, stdout=b"", stderr=stderr)
@@ -476,6 +489,7 @@ def test_failure_detail_is_phi_safe(rc, stderr, expect):
     assert "SECRET" not in d and SAFE.match(d)
 
 
+# frugal: verifies REQ-030
 def test_skipped_row_detail_passes_the_whitelist():
     """frugal: verifies ISS-004. skip_detail is a whitelisted row key and survives clean_row."""
     r = run_bench.skipped_row("c", "extract", "adt", "failed", "rc 1 MemoryError")
@@ -547,6 +561,7 @@ def test_summary_wording_follows_the_data_source(tmp_path):
     assert "Synthetic data only" in s and "## Streams" not in s
 
 
+# frugal: verifies REQ-032
 def test_external_command_gets_the_budget(monkeypatch, tmp_path):
     """frugal: verifies ISS-004. run_external substitutes {budget} so external runners obey the same per-pass deadline
     as the Python children (without it they ran unbounded and hit the orchestrator timeout)."""
@@ -566,6 +581,7 @@ def test_external_command_gets_the_budget(monkeypatch, tmp_path):
     assert rows[0]["skip_reason"] == "failed" and rows[0]["skip_detail"] == "rc 1"
 
 
+# frugal: verifies REQ-030
 def test_preflight_names_modules_only():
     """frugal: verifies ISS-004. preflight reports the failing module per contestant, ignores external runners."""
     def imp(mod):
@@ -742,6 +758,7 @@ def test_rerun_rewrites_equiv_json(rr):
     assert eq["mismatches"] == [] and len(eq["prefix_checks"]) == 8
 
 
+# frugal: verifies REQ-032
 def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     """Real hl7lite run: rows (incl. a rerun merge) carry threads, stream_files, stream_bytes as ints."""
     d = _tiny_dir(tmp_path, 3)
@@ -787,6 +804,7 @@ def test_prefix_constants():
     assert (summarize.EQUIV_PREFIX, summarize.EQUIV_PREFIX_BYTES) == (100, 1048576)
 
 
+# frugal: verifies REQ-032
 def test_take_prefix_selection():
     assert len(_sel(["x" * 50] * 300)) == 100
     assert len(_sel(["x" * 600_000] * 5)) == 2  # 1.2 MB crosses the limit; the crossing record is included
@@ -867,6 +885,7 @@ def _child(tmp_path, d, threads, task="extract", contestant="hl7lite"):
 
 
 @pytest.mark.parametrize("threads", [1, 4])
+# frugal: verifies REQ-032
 def test_error_positions_exact_and_order_independent(tmp_path, threads):
     """frugal: verifies ISS-004. Positions are (file, record, bytes, segments), sorted, whatever the file finish order."""
     spec = [[GOOD] * 400 + [NOPV1], [GOOD, NOMSH, GOOD], [GOOD], [NOPV1, GOOD, NOMSH], [GOOD] * 3]
@@ -876,6 +895,7 @@ def test_error_positions_exact_and_order_independent(tmp_path, threads):
     assert row["error_positions"] == [list(e) for e in exp]
 
 
+# frugal: verifies REQ-032
 def test_error_positions_cap_20_and_total_errors_kept(tmp_path):
     spec = [[NOPV1] * 15, [GOOD, NOPV1] * 10, [NOPV1] * 5]
     d, exp = _stream(tmp_path, spec)
@@ -884,6 +904,7 @@ def test_error_positions_cap_20_and_total_errors_kept(tmp_path):
     assert row["error_positions"] == [list(e) for e in exp[:20]]
 
 
+# frugal: verifies REQ-032
 def test_error_positions_from_first_pass_only(tmp_path, monkeypatch):
     """frugal: verifies ISS-004. Later passes (and the warm-up) never contribute positions."""
     d, exp = _stream(tmp_path, [[GOOD, NOPV1, GOOD]])
@@ -900,12 +921,13 @@ def test_error_positions_from_first_pass_only(tmp_path, monkeypatch):
     assert row["passes"] >= 3 and row["error_positions"] == [list(e) for e in exp]
 
 
+# frugal: verifies REQ-030
 def test_no_positions_without_errors_and_clean_row_validates(tmp_path):
     d, _ = _stream(tmp_path, [[GOOD, GOOD]])
     assert "error_positions" not in _child(tmp_path, d, 1)
     r = run_bench.clean_row({"error_positions": [[1, 2, 3, 4], [1, 2, 3], "x", [1, -2, 3, 4], [1, True, 3, 4], [1.5, 2, 3, 4]]})
     assert r["error_positions"] == [[1, 2, 3, 4]]
-    assert run_bench.clean_row({"error_positions": "junk"})["error_positions"] == []
+    assert "error_positions" not in run_bench.clean_row({"error_positions": "junk"})
     assert len(run_bench.clean_row({"error_positions": [[1, 2, 3, 4]] * 30})["error_positions"]) == 20
 
 
@@ -928,6 +950,7 @@ def _srow(c, cls, errs, pos, task="extract", threads=1):
     return r
 
 
+# frugal: verifies REQ-030
 def test_summarize_failing_records_and_cross_contestant(tmp_path):
     rows = [_srow("hl7lite", "corpus", 2, [[0, 3, 120, 5], [2, 7, 88, 4]]),
             _srow("python-hl7", "corpus", 1, [[2, 7, 88, 4]]),
@@ -950,6 +973,7 @@ def _inspect(*args):
     return subprocess.run([sys.executable, "-I", str(INSPECT), *map(str, args)], capture_output=True, text=True)
 
 
+# frugal: verifies REQ-030
 def test_inspect_record_structure_ranges_and_out_rules(tmp_path):
     rec = ("MSH|^~\\&|A|B\rPID|1|a|b|c\rMSH|^~\\&\rZZ9|1\rPV1|1\rpid|x\rOBX|1\x01\x02|\xe9\xe9|\r\rOBX|2")
     d = tmp_path / "ins"
@@ -987,6 +1011,8 @@ def test_inspect_record_structure_ranges_and_out_rules(tmp_path):
     assert (out.stat().st_mode & 0o777) == 0o600
 
 
+# frugal: verifies REQ-031
+# frugal: verifies REQ-030
 def test_leak_markers_only_in_out_file(tmp_path):
     """frugal: verifies ISS-004. Unique markers in every field never reach report, summary or inspect stdout/stderr."""
     mk = "LEAKMARK{n}Q"
@@ -1037,5 +1063,31 @@ def _msh_out(tmp_path, rec, name="m"):
     ("MSH|^~\\&&&&&&&&&|A", ["'|'", "non-standard (length 12)", "absent"]),
     ("PID|1\rMSH|^~\\&", ["n/a (no MSH first)"] * 3),
 ])
+# frugal: verifies REQ-030
 def test_inspect_msh_lines(tmp_path, rec, expect):
     assert _msh_out(tmp_path, rec) == expect
+
+
+SHORT = ["MSH|^~\\&|A|B|C|D|T||ORU^R01|1|P|2.3\rPID|1\rPV1|1|I\rOBR|1|2\rOBX|1|NM|X||1",
+         "MSH|^~\\&|A|B|C|D|T||ORU^R01|1|P|2.3\rPID|1|2\rPV1|1\rOBR|1|2|3\rOBX|1|NM|X||1"]
+
+
+@pytest.mark.parametrize("name", ["hl7lite", "python-hl7", "hl7apy"])
+@pytest.mark.parametrize("task", ["tokenize", "extract"])
+@pytest.mark.parametrize("rec", SHORT)
+# frugal: verifies REQ-032
+def test_short_pid_pv1_obr_are_accepted(name, task, rec):
+    """frugal: verifies ISS-004. Valid records with short PID/PV1/OBR must not error in any Python runner."""
+    assert run_bench.MAKERS[name](task)(rec)[0] == 5
+
+
+# frugal: verifies REQ-032
+def test_canonical_record_splitting_and_list_reading(tmp_path):
+    f = tmp_path / "a.hl7"
+    f.write_bytes(b"\n\nA\r\n\r\nB\r\n\nC\n\r\nD\r\rE\nF\n\n\n\n   \n\n\xa0\n\nG\r")
+    assert run_bench.load_records(f) == ["A", "B", "C", "D\r\rE\nF", "   ", "\xa0", "G"]
+    (tmp_path / "e.hl7").write_bytes(b"")
+    assert run_bench.load_records(tmp_path / "e.hl7") == []
+    lst = tmp_path / "l.txt"
+    lst.write_bytes(b"/x/a b\n\n/y/c\x0bd\n")
+    assert run_bench.read_list(lst) == ["/x/a b", "/y/c\x0bd"]

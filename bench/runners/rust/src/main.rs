@@ -16,33 +16,45 @@ struct Checks {
     val: i64,
 }
 
+// Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
 fn split_records(d: &[u8]) -> Vec<(usize, usize)> {
     let mut v = Vec::new();
     let n = d.len();
+    let emit = |v: &mut Vec<(usize, usize)>, mut s: usize, mut e: usize| {
+        while s < e && (d[s] == b'\r' || d[s] == b'\n') {
+            s += 1;
+        }
+        while e > s && (d[e - 1] == b'\r' || d[e - 1] == b'\n') {
+            e -= 1;
+        }
+        if e > s {
+            v.push((s, e - s));
+        }
+    };
     let (mut start, mut i) = (0usize, 0usize);
     while i < n {
-        let mut sep = 0;
-        if d[i] == b'\n' && i + 1 < n && d[i + 1] == b'\n' {
-            sep = 2;
-        } else if d[i] == b'\r' && i + 3 < n && d[i + 1] == b'\n' && d[i + 2] == b'\r' && d[i + 3] == b'\n' {
-            sep = 4;
-        }
-        if sep > 0 {
-            if i > start {
-                v.push((start, i - start));
+        if d[i] == b'\n' || (d[i] == b'\r' && i + 1 < n && d[i + 1] == b'\n') {
+            let (mut j, mut cnt) = (i, 0);
+            loop {
+                if j < n && d[j] == b'\n' {
+                    j += 1;
+                } else if j + 1 < n && d[j] == b'\r' && d[j + 1] == b'\n' {
+                    j += 2;
+                } else {
+                    break;
+                }
+                cnt += 1;
             }
-            i += sep;
-            while i < n && (d[i] == b'\n' || d[i] == b'\r') {
-                i += 1;
+            if cnt >= 2 {
+                emit(&mut v, start, i);
+                start = j;
             }
-            start = i;
+            i = j;
         } else {
             i += 1;
         }
     }
-    if n > start {
-        v.push((start, n - start));
-    }
+    emit(&mut v, start, n);
     v
 }
 
@@ -183,10 +195,9 @@ fn main() {
         for f in &files {
             if left == 0 { break; }
             let raw = match fs::read(f) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
-            let text = String::from_utf8_lossy(&raw).into_owned();
             for &(o, l) in split_records(&raw).iter() {
                 if left == 0 { break; }
-                process(text.get(o..o + l).unwrap_or(""), extract, &mut pre, &mut pacc);
+                process(&String::from_utf8_lossy(&raw[o..o + l]), extract, &mut pre, &mut pacc);
                 left -= 1;
                 pbytes += l;
                 if pbytes >= 1_048_576 { left = 0; }

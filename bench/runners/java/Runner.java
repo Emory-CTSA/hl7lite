@@ -77,22 +77,31 @@ public class Runner {
         }
     }
 
+    // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
     static List<int[]> splitRecords(byte[] d) {
         List<int[]> v = new ArrayList<>();
         int n = d.length, start = 0, i = 0;
         while (i < n) {
-            int sep = 0;
-            if (d[i] == '\n' && i + 1 < n && d[i + 1] == '\n') sep = 2;
-            else if (d[i] == '\r' && i + 3 < n && d[i + 1] == '\n' && d[i + 2] == '\r' && d[i + 3] == '\n') sep = 4;
-            if (sep > 0) {
-                if (i > start) v.add(new int[]{start, i - start});
-                i += sep;
-                while (i < n && (d[i] == '\n' || d[i] == '\r')) i++;
-                start = i;
+            if (d[i] == '\n' || (d[i] == '\r' && i + 1 < n && d[i + 1] == '\n')) {
+                int j = i, cnt = 0;
+                while (true) {
+                    if (j < n && d[j] == '\n') j++;
+                    else if (j + 1 < n && d[j] == '\r' && d[j + 1] == '\n') j += 2;
+                    else break;
+                    cnt++;
+                }
+                if (cnt >= 2) { emitRec(v, d, start, i); start = j; }
+                i = j;
             } else i++;
         }
-        if (n > start) v.add(new int[]{start, n - start});
+        emitRec(v, d, start, n);
         return v;
+    }
+
+    static void emitRec(List<int[]> v, byte[] d, int s, int e) {
+        while (s < e && (d[s] == '\r' || d[s] == '\n')) s++;
+        while (e > s && (d[e - 1] == '\r' || d[e - 1] == '\n')) e--;
+        if (e > s) v.add(new int[]{s, e - s});
     }
 
     static long peakRss() {

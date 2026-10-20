@@ -86,21 +86,29 @@ static void process(sv rec, bool extract, Checks& c) {
     g_sink = g_sink + acc;
 }
 
+// Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
 static std::vector<std::pair<size_t, size_t>> split_records(const std::string& d) {
     std::vector<std::pair<size_t, size_t>> v;
     size_t n = d.size(), start = 0, i = 0;
+    auto emit = [&](size_t s, size_t e) {
+        while (s < e && (d[s] == '\r' || d[s] == '\n')) ++s;
+        while (e > s && (d[e - 1] == '\r' || d[e - 1] == '\n')) --e;
+        if (e > s) v.emplace_back(s, e - s);
+    };
     while (i < n) {
-        size_t seplen = 0;
-        if (d[i] == '\n' && i + 1 < n && d[i + 1] == '\n') seplen = 2;
-        else if (d[i] == '\r' && i + 3 < n + 0 && d[i + 1] == '\n' && d[i + 2] == '\r' && d[i + 3] == '\n') seplen = 4;
-        if (seplen) {
-            if (i > start) v.emplace_back(start, i - start);
-            i += seplen;
-            while (i < n && (d[i] == '\n' || d[i] == '\r')) ++i;  // extra blank lines
-            start = i;
+        if (d[i] == '\n' || (d[i] == '\r' && i + 1 < n && d[i + 1] == '\n')) {
+            size_t j = i, cnt = 0;
+            for (;;) {
+                if (j < n && d[j] == '\n') ++j;
+                else if (j + 1 < n && d[j] == '\r' && d[j + 1] == '\n') j += 2;
+                else break;
+                ++cnt;
+            }
+            if (cnt >= 2) { emit(start, i); start = j; }
+            i = j;
         } else ++i;
     }
-    if (n > start) v.emplace_back(start, n - start);
+    emit(start, n);
     return v;
 }
 

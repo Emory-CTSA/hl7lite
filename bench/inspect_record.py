@@ -54,6 +54,7 @@ def msh_lines(segs):
     return [l1, l2, l9]
 
 
+# frugal: REQ-030
 def describe(rec):
     """-> list of output lines (numbers and 3-letter segment names only)."""
     raw = rec.encode("latin-1")

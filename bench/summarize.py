@@ -201,6 +201,7 @@ def cross_section(ok, prefix_mism):
     return L
 
 
+# frugal: REQ-030
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("reports", nargs="*")

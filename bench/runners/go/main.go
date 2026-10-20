@@ -58,32 +58,44 @@ MsgsSubset bool    `json:"msgs_subset,omitempty"`
 	ErrPos     [][4]int `json:"error_positions,omitempty"`
 }
 
+// Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
 func splitRecords(d []byte) [][]byte {
 	var v [][]byte
 	n, start, i := len(d), 0, 0
-	for i < n {
-		sep := 0
-		if d[i] == '\n' && i+1 < n && d[i+1] == '\n' {
-			sep = 2
-		} else if d[i] == '\r' && i+3 < n && d[i+1] == '\n' && d[i+2] == '\r' && d[i+3] == '\n' {
-			sep = 4
+	emit := func(s, e int) {
+		for s < e && (d[s] == '\r' || d[s] == '\n') {
+			s++
 		}
-		if sep > 0 {
-			if i > start {
-				v = append(v, d[start:i])
+		for e > s && (d[e-1] == '\r' || d[e-1] == '\n') {
+			e--
+		}
+		if e > s {
+			v = append(v, d[s:e])
+		}
+	}
+	for i < n {
+		if d[i] == '\n' || (d[i] == '\r' && i+1 < n && d[i+1] == '\n') {
+			j, cnt := i, 0
+			for {
+				if j < n && d[j] == '\n' {
+					j++
+				} else if j+1 < n && d[j] == '\r' && d[j+1] == '\n' {
+					j += 2
+				} else {
+					break
+				}
+				cnt++
 			}
-			i += sep
-			for i < n && (d[i] == '\n' || d[i] == '\r') {
-				i++
+			if cnt >= 2 {
+				emit(start, i)
+				start = j
 			}
-			start = i
+			i = j
 		} else {
 			i++
 		}
 	}
-	if n > start {
-		v = append(v, d[start:])
-	}
+	emit(start, n)
 	return v
 }
 
