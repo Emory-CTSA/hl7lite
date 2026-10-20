@@ -209,3 +209,174 @@ TEST_CASE("fuzz canary in every field never reaches a status or quarantine recor
   CHECK(oks > 0);
   CHECK(quarantined > 0);
 }
+
+// ---- SIMD delimiter scan vs the scalar reference (DES-017) ----
+namespace {
+
+using hl7core::detail::MessageAccess;
+using hl7core::detail::Scan;
+
+constexpr Scan kAllScans[] = {Scan::sse2, Scan::avx2};
+
+template <class T, class U>
+bool same_span(T a, U b) {
+  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+}
+
+// Parses an exact-size heap copy of `s` with every scan path available in this build and requires the same status
+// and the same raw index arrays as the scalar reference. Returns the number of paths compared.
+int compare_scans(const string& s) {
+  std::unique_ptr<char[]> exact(new char[s.size() ? s.size() : 1]);
+  if (!s.empty()) std::memcpy(exact.get(), s.data(), s.size());
+  const string_view in(exact.get(), s.size());
+  Message ref, got;
+  const Status rs = detail::parse_as(Scan::scalar, in, ref);
+  int compared = 0;
+  for (Scan k : kAllScans) {
+    if (!detail::scan_available(k)) continue;
+    const Status gs = detail::parse_as(k, in, got);
+    REQUIRE(gs.code == rs.code);
+    REQUIRE(gs.pos == rs.pos);
+    REQUIRE(same_span(MessageAccess::seg_begin(got), MessageAccess::seg_begin(ref)));
+    REQUIRE(same_span(MessageAccess::seg_end(got), MessageAccess::seg_end(ref)));
+    REQUIRE(same_span(MessageAccess::seg_term(got), MessageAccess::seg_term(ref)));
+    REQUIRE(same_span(MessageAccess::first(got), MessageAccess::first(ref)));
+    REQUIRE(same_span(MessageAccess::field_begin(got), MessageAccess::field_begin(ref)));
+    REQUIRE(got.body() == ref.body());
+    ++compared;
+  }
+  return compared;
+}
+
+}  // namespace
+
+// frugal: verifies DES-017
+TEST_CASE("vector scan index equals the scalar reference on samples and fixtures") {
+  int compared = 0;
+  for (const string& s : seeds()) compared += compare_scans(s);
+  for (const char* f : testutil::kFixtureFiles) {
+    for (const string& r : testutil::fixture_records(f)) compared += compare_scans(r);
+  }
+  CHECK(detail::scan_available(Scan::scalar));
+  if (detail::scan_available(Scan::sse2)) CHECK(compared > 0);
+}
+
+// frugal: verifies DES-017
+TEST_CASE("vector scan index equals the scalar reference on seeded fuzz mutations") {
+  const std::vector<string> pool = seeds();
+  std::mt19937_64 rng(0x5CA11ULL);
+  for (int it = 0; it < kFuzzIterations; ++it) {
+    string s = pool[rng() % pool.size()];
+    mutate(s, rng, pool);
+    compare_scans(s);
+  }
+}
+
+// frugal: verifies DES-017
+TEST_CASE("vector scan index equals the scalar reference on edge shapes around the vector widths") {
+  const string head = "MSH|^~\\&|";
+  const char alpha[] = {'a', '|', '\r', '\n', 'b', '|'};
+  std::mt19937_64 rng(77);
+  // every length 0..130 over uniform and mixed fillers
+  for (std::size_t len = 0; len <= 130; ++len) {
+    for (char fill : {'a', '|', '\r', '\n'}) compare_scans(head + string(len, fill));
+    compare_scans(head + string(len, '\r') + "PID|1");
+    string alt;
+    for (std::size_t i = 0; i < len; ++i) alt += (i & 1) ? '\n' : '\r';
+    compare_scans(head + alt + "x");
+    compare_scans(head + alt);
+    string rnd;
+    for (std::size_t i = 0; i < len; ++i) rnd += alpha[rng() % sizeof alpha];
+    compare_scans(head + rnd);
+    compare_scans(head + rnd + "\r");
+  }
+  // one delimiter at every offset across several vectors (and a lone terminator run crossing each boundary)
+  for (std::size_t at = 0; at < 140; ++at) {
+    for (char d : {'|', '\r', '\n'}) {
+      string s = head + string(140, 'a');
+      s[head.size() + at] = d;
+      compare_scans(s);
+      compare_scans(s + "PID|x");
+    }
+    for (std::size_t run = 1; run <= 40; run += 3) {
+      string s = head + string(at, 'a');
+      for (std::size_t i = 0; i < run; ++i) s += (rng() & 1) ? '\r' : '\n';
+      s += "PID|1|2";
+      compare_scans(s);
+      compare_scans(s + string(run, '\r'));
+    }
+  }
+  // BOM and MLLP framing at several lengths
+  for (std::size_t len = 0; len < 100; ++len) {
+    const string body = head + string(len, 'x') + "\rPID|a|b\r";
+    compare_scans("\xEF\xBB\xBF" + body);
+    compare_scans("\x0B" + body + "\x1C\x0D");
+    compare_scans("\xEF\xBB\xBF\x0B" + body + "\x1C");
+  }
+}
+
+// frugal: verifies DES-017
+TEST_CASE("inline accessors, MSH flag and segment tags match a naive reference on fuzzed messages") {
+  std::vector<string> pool = seeds();
+  pool.push_back(string("MSH|^~\\&|a\rMSH|b|c\rMSH\rMSHX|1\rOBX\0|1|2\rOBX|1\rPID\r|x\rOB\rO", 55));
+  pool.push_back("MSH|^~\\&\rMSH|^~\\&|1\rOBX|1|NM|x||1~2^3\rOBXY|\rPV1|1\rOBR||\rZ");
+  std::mt19937_64 rng(0xACCE55ULL);
+  const string_view names[] = {"OBX", "PID", "PV1", "OBR", "MSH", "OB", "Z"};
+  std::size_t msh_later = 0, checked = 0;
+  Message m;
+  for (int it = 0; it < 6000; ++it) {
+    string s = pool[rng() % pool.size()];
+    if (it % 3) mutate(s, rng, pool);
+    if (!parse(s, m).ok()) continue;
+    ++checked;
+    const string_view body = m.body();
+    const char fs = m.separators().field;
+    std::size_t p = 0, i = 0;
+    while (p < body.size()) {
+      std::size_t q = body.find_first_of("\r\n", p);
+      if (q == string_view::npos) q = body.size();
+      const string_view seg = body.substr(p, q - p);
+      std::vector<string_view> toks;  // tokens after the name
+      std::size_t a = seg.find(fs);
+      const string_view name = seg.substr(0, a);
+      while (a != string_view::npos) {
+        const std::size_t b = seg.find(fs, a + 1);
+        toks.push_back(seg.substr(a + 1, b == string_view::npos ? string_view::npos : b - a - 1));
+        a = b;
+      }
+      const bool msh = name == "MSH" && !toks.empty();
+      if (i > 0 && name == "MSH") ++msh_later;
+      REQUIRE(i < m.segment_count());
+      REQUIRE(m.segment(i) == seg);
+      REQUIRE(m.segment_name(i) == name);
+      REQUIRE(m.field_count(i) == toks.size() + (msh ? 1 : 0));
+      REQUIRE(m.field(i, 0).empty());
+      for (std::size_t n = 1; n <= toks.size() + 3; ++n) {
+        string_view want;
+        if (msh) want = n == 1 ? string_view(&fs, 1) : (n - 2 < toks.size() ? toks[n - 2] : string_view{});
+        else want = n - 1 < toks.size() ? toks[n - 1] : string_view{};
+        REQUIRE(m.field(i, n) == want);
+      }
+      std::uint32_t want_tag = 0;
+      for (std::size_t j = 0; j < name.size() && j < 4; ++j) want_tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(name[j])) << (8 * j);
+      REQUIRE(m.tag(i) == want_tag);
+      REQUIRE(m.is_segment(i, segment_tag("OBX")) == (name == "OBX"));
+      REQUIRE(m.is_segment(i, segment_tag("MSH")) == (name == "MSH"));
+      for (string_view nm : names) {
+        std::uint32_t t = 0;
+        for (std::size_t j = 0; j < nm.size(); ++j) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(nm[j])) << (8 * j);
+        REQUIRE(m.is_segment(i, t) == (name == nm));
+      }
+      p = q;
+      while (p < body.size() && (body[p] == '\r' || body[p] == '\n')) ++p;
+      ++i;
+    }
+    REQUIRE(i == m.segment_count());
+    REQUIRE(m.segment(i).empty());
+    REQUIRE(m.field_count(i) == 0);
+    REQUIRE(m.tag(i) == 0);
+    REQUIRE_FALSE(m.is_segment(i, segment_tag("OBX")));
+  }
+  CHECK(checked > 1000);
+  CHECK(msh_later > 100);
+}

@@ -1,7 +1,12 @@
 #include "hl7core/message.hpp"
 
+#include <bit>
 #include <cstring>
 #include <limits>
+
+#if defined(HL7CORE_HAVE_SSE2) || defined(HL7CORE_HAVE_AVX2)
+#include <immintrin.h>
+#endif
 
 namespace hl7core {
 
@@ -25,46 +30,20 @@ void Message::clear() {
   seg_term_.clear();
   first_.clear();
   field_begin_.clear();
+  tag_.clear();
 }
 
-bool Message::is_msh(std::size_t i) const {
-  return seg_end_[i] - seg_begin_[i] >= 3 && std::memcmp(body_.data() + seg_begin_[i], "MSH", 3) == 0 &&
-         (tokens(i) == 0 ? seg_end_[i] - seg_begin_[i] == 3 : field_begin_[first_[i]] - seg_begin_[i] == 4);
-}
-
-std::string_view Message::segment(std::size_t i) const {
-  if (i >= seg_begin_.size()) return {};
-  return body_.substr(seg_begin_[i], seg_end_[i] - seg_begin_[i]);
-}
-
-std::string_view Message::segment_name(std::size_t i) const {
-  if (i >= seg_begin_.size()) return {};
-  const std::uint32_t e = tokens(i) ? field_begin_[first_[i]] - 1 : seg_end_[i];
-  return body_.substr(seg_begin_[i], e - seg_begin_[i]);
-}
-
-std::string_view Message::token(std::size_t i, std::size_t j) const {
-  const std::size_t g = first_[i] + j;
-  const std::uint32_t b = field_begin_[g];
-  const std::uint32_t e = j + 1 < tokens(i) ? field_begin_[g + 1] - 1 : seg_end_[i];
-  return body_.substr(b, e - b);
-}
-
-std::size_t Message::field_count(std::size_t i) const {
-  if (i >= seg_begin_.size()) return 0;
-  const std::size_t t = tokens(i);
-  return t && is_msh(i) ? t + 1 : t;
-}
-
-std::string_view Message::field(std::size_t i, std::size_t n) const {
-  if (i >= seg_begin_.size() || n == 0) return {};
-  const std::size_t t = tokens(i);
-  if (is_msh(i)) {
-    if (t == 0) return {};
-    if (n == 1) return body_.substr(seg_begin_[i] + 3, 1);
-    return n - 2 < t ? token(i, n - 2) : std::string_view{};
+// frugal: DES-017
+void Message::build_tags() {
+  const std::size_t nseg = seg_begin_.size();
+  tag_.resize(nseg);
+  const char* const base = body_.data();
+  for (std::size_t i = 0; i < nseg; ++i) {
+    const std::uint32_t len = name_len(i) < 4 ? name_len(i) : 4;
+    std::uint32_t t = 0;
+    for (std::uint32_t j = 0; j < len; ++j) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(base[seg_begin_[i] + j])) << (8 * j);
+    tag_[i] = t;
   }
-  return n - 1 < t ? token(i, n - 1) : std::string_view{};
 }
 
 void Message::emit(std::string& out) const {
@@ -83,7 +62,43 @@ static bool is_alnum(unsigned char c) {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
-Status parse(std::string_view in, Message& m) {
+namespace {
+
+// Scan kernels. masks() sets bit j of mf for a field separator and bit j of mt for CR/LF at p[j]; kW bytes are read.
+struct ScalarScan { static constexpr std::size_t kW = 0; };
+#ifdef HL7CORE_HAVE_SSE2
+struct Sse2Scan {
+  static constexpr std::size_t kW = 16;
+  static constexpr std::uint32_t kMask = 0xFFFFu;
+  static void masks(const char* p, char fs, std::uint32_t& mf, std::uint32_t& mt) {
+    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+    mf = static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(fs))));
+    mt = static_cast<std::uint32_t>(_mm_movemask_epi8(
+        _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8('\r')), _mm_cmpeq_epi8(v, _mm_set1_epi8('\n')))));
+  }
+};
+#endif
+#ifdef HL7CORE_HAVE_AVX2
+struct Avx2Scan {
+  static constexpr std::size_t kW = 32;
+  static constexpr std::uint32_t kMask = 0xFFFFFFFFu;
+  static void masks(const char* p, char fs, std::uint32_t& mf, std::uint32_t& mt) {
+    const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+    mf = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8(fs))));
+    mt = static_cast<std::uint32_t>(_mm256_movemask_epi8(
+        _mm256_or_si256(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\r')), _mm256_cmpeq_epi8(v, _mm256_set1_epi8('\n')))));
+  }
+};
+#endif
+
+}  // namespace
+
+// Indexes the body: every field separator byte starts a token (the separator is never CR/LF); segments are the maximal
+// runs of non-CR/LF bytes and terminators the runs between them. Pass 1 counts (so the arrays are sized exactly),
+// pass 2 writes through raw pointers. Vector blocks never read past the buffer; the tail is scalar.
+// frugal: DES-017
+template <class V>
+Status Message::parse_impl(std::string_view in, Message& m) {
   m.clear();
   if (in.size() > std::numeric_limits<std::uint32_t>::max()) return {Err::too_large, 0};
   std::size_t b = 0, e = in.size();
@@ -103,10 +118,10 @@ Status parse(std::string_view in, Message& m) {
   if (fs == '\r' || fs == '\n') return fail(Err::msh_too_short, 3);
   if (is_alnum(static_cast<unsigned char>(fs))) return fail(Err::not_msh, 3);
 
-  std::size_t k = 4;
-  while (k < body.size() && body[k] != fs && body[k] != '\r' && body[k] != '\n') ++k;
-  const std::string_view enc = body.substr(4, k - 4);
-  if (enc.size() < 3) return fail(Err::msh_too_short, k);
+  std::size_t ek = 4;
+  while (ek < body.size() && body[ek] != fs && body[ek] != '\r' && body[ek] != '\n') ++ek;
+  const std::string_view enc = body.substr(4, ek - 4);
+  if (enc.size() < 3) return fail(Err::msh_too_short, ek);
   if (enc.size() > 5) return fail(Err::bad_separators, 4 + 5);
   Separators s;
   s.field = fs;
@@ -126,26 +141,145 @@ Status parse(std::string_view in, Message& m) {
 
   m.body_ = body;
   m.seps_ = s;
-  const char* base = body.data();
+  const char* const base = body.data();
   const std::size_t n = body.size();
-  std::size_t p = 0;
-  while (p < n) {  // p is the first byte of a segment (never CR/LF)
-    m.seg_begin_.push_back(static_cast<std::uint32_t>(p));
-    m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
-    std::size_t q = p;
-    for (; q < n; ++q) {
-      const char c = base[q];
-      if (c == fs) m.field_begin_.push_back(static_cast<std::uint32_t>(q + 1));
-      else if (c == '\r' || c == '\n') break;
+
+  if constexpr (V::kW == 0) {  // reference implementation: one byte at a time, push_back per entry
+    std::size_t p = 0;
+    while (p < n) {  // p is the first byte of a segment (never CR/LF)
+      m.seg_begin_.push_back(static_cast<std::uint32_t>(p));
+      m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
+      std::size_t q = p;
+      for (; q < n; ++q) {
+        const char c = base[q];
+        if (c == fs) m.field_begin_.push_back(static_cast<std::uint32_t>(q + 1));
+        else if (c == '\r' || c == '\n') break;
+      }
+      m.seg_end_.push_back(static_cast<std::uint32_t>(q));
+      std::size_t r = q;
+      while (r < n && (base[r] == '\r' || base[r] == '\n')) ++r;
+      m.seg_term_.push_back(static_cast<std::uint32_t>(r - q));
+      p = r;
     }
-    m.seg_end_.push_back(static_cast<std::uint32_t>(q));
-    std::size_t r = q;
-    while (r < n && (base[r] == '\r' || base[r] == '\n')) ++r;
-    m.seg_term_.push_back(static_cast<std::uint32_t>(r - q));
-    p = r;
+    m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
+    m.build_tags();
+    return {};
   }
-  m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
+
+  std::size_t nf = 0, nseg = 1;
+  std::size_t i = 0;
+  std::uint32_t carry = 0;  // previous byte was CR/LF
+  if constexpr (V::kW != 0) {
+    for (; i + V::kW <= n; i += V::kW) {
+      std::uint32_t mf, mt;
+      V::masks(base + i, fs, mf, mt);
+      nf += static_cast<std::size_t>(std::popcount(mf));
+      const std::uint32_t prev = (mt << 1) | carry;
+      nseg += static_cast<std::size_t>(std::popcount(~mt & prev & V::kMask));
+      carry = (mt >> (V::kW - 1)) & 1u;
+    }
+  }
+  bool pt = carry != 0;
+  for (std::size_t q = i; q < n; ++q) {
+    const char c = base[q];
+    const bool t = c == '\r' || c == '\n';
+    nf += c == fs;
+    nseg += !t && pt;
+    pt = t;
+  }
+
+  m.seg_begin_.resize(nseg);
+  m.seg_end_.resize(nseg);
+  m.seg_term_.resize(nseg);
+  m.first_.resize(nseg + 1);
+  m.field_begin_.resize(nf);
+  std::uint32_t* const sb = m.seg_begin_.data();
+  std::uint32_t* const se = m.seg_end_.data();
+  std::uint32_t* const st = m.seg_term_.data();
+  std::uint32_t* const fi = m.first_.data();
+  std::uint32_t* const fb = m.field_begin_.data();
+  std::uint32_t* f = fb;
+  std::size_t k = 0, ke = 0;  // current segment, ends written
+  sb[0] = 0;
+  fi[0] = 0;
+  carry = 0;
+  i = 0;
+  if constexpr (V::kW != 0) {
+    for (; i + V::kW <= n; i += V::kW) {
+      std::uint32_t mf, mt;
+      V::masks(base + i, fs, mf, mt);
+      const std::uint32_t prev = (mt << 1) | carry;
+      std::uint32_t ends = mt & ~prev & V::kMask, begs = ~mt & prev & V::kMask;
+      const std::size_t before = static_cast<std::size_t>(f - fb);
+      while (ends) {
+        se[ke++] = static_cast<std::uint32_t>(i + static_cast<std::size_t>(std::countr_zero(ends)));
+        ends &= ends - 1;
+      }
+      while (begs) {
+        const unsigned bit = static_cast<unsigned>(std::countr_zero(begs));
+        begs &= begs - 1;
+        const std::uint32_t pos = static_cast<std::uint32_t>(i + bit);
+        ++k;
+        sb[k] = pos;
+        fi[k] = static_cast<std::uint32_t>(before + static_cast<std::size_t>(std::popcount(mf & ((1u << bit) - 1u))));
+        st[k - 1] = pos - se[k - 1];
+      }
+      while (mf) {
+        *f++ = static_cast<std::uint32_t>(i + static_cast<std::size_t>(std::countr_zero(mf)) + 1);
+        mf &= mf - 1;
+      }
+      carry = (mt >> (V::kW - 1)) & 1u;
+    }
+  }
+  pt = carry != 0;
+  for (std::size_t q = i; q < n; ++q) {
+    const char c = base[q];
+    const bool t = c == '\r' || c == '\n';
+    if (t && !pt) {
+      se[ke++] = static_cast<std::uint32_t>(q);
+    } else if (!t && pt) {
+      ++k;
+      sb[k] = static_cast<std::uint32_t>(q);
+      fi[k] = static_cast<std::uint32_t>(f - fb);
+      st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
+    }
+    if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
+    pt = t;
+  }
+  if (pt) {
+    st[k] = static_cast<std::uint32_t>(n) - se[k];
+  } else {
+    se[ke++] = static_cast<std::uint32_t>(n);
+    st[k] = 0;
+  }
+  fi[nseg] = static_cast<std::uint32_t>(nf);
+  m.build_tags();
   return {};
+}
+
+namespace detail {
+Status parse_as(Scan kind, std::string_view in, Message& m) {
+  switch (kind) {
+#ifdef HL7CORE_HAVE_AVX2
+    case Scan::avx2: return Message::parse_impl<Avx2Scan>(in, m);
+#endif
+#ifdef HL7CORE_HAVE_SSE2
+    case Scan::sse2: return Message::parse_impl<Sse2Scan>(in, m);
+#endif
+    default: return Message::parse_impl<ScalarScan>(in, m);
+  }
+}
+}  // namespace detail
+
+// frugal: DES-017
+Status parse(std::string_view in, Message& m) {
+#if defined(HL7CORE_HAVE_AVX2)
+  return Message::parse_impl<Avx2Scan>(in, m);
+#elif defined(HL7CORE_HAVE_SSE2)
+  return Message::parse_impl<Sse2Scan>(in, m);
+#else
+  return Message::parse_impl<ScalarScan>(in, m);
+#endif
 }
 
 }  // namespace hl7core

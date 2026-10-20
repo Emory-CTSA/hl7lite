@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -221,4 +222,55 @@ TEST_CASE("text for_each_number walks repetitions and components and counts bad 
   c = for_each_number("1#2*3", custom, [&](double v) { got.push_back(v); });
   CHECK(got == std::vector<double>{1, 2, 3});
   CHECK(c.bad == 0);
+}
+
+// frugal: verifies DES-017
+TEST_CASE("text fused number scan equals split-then-parse on seeded token streams and straddling separators") {
+  std::mt19937_64 rng(0xF05EDULL);
+  const char* pieces[] = {"0", "-0", "+0", "1.5", ".5", "5.", "-.5", "+.5", ".", "-", "+", "+-1", "1.2.3", "1e5", "1E-5",
+                          "1e", "e5", "1e400", "123456789012345", "1234567890123456", "12345678901234567890", "000123",
+                          "0.000000000000000000000001", "inf", "nan", "1 ", " 1", "12abc", "4.35", "-12.25", "99999999999999.9"};
+  const Separators dflt;
+  Separators weird_dot, weird_minus, weird_plus, custom;
+  weird_dot.comp = '.';
+  weird_minus.rep = '-';
+  weird_plus.comp = '+';
+  custom.rep = '*';
+  custom.comp = '#';
+  const Separators* seps[] = {&dflt, &weird_dot, &weird_minus, &weird_plus, &custom};
+  constexpr int kStrings = 60000;
+  std::size_t parsed_total = 0, bad_total = 0;
+  for (int it = 0; it < kStrings; ++it) {
+    const Separators& s = *seps[rng() % 5];
+    string text;
+    const int n = static_cast<int>(rng() % 12);
+    for (int k = 0; k < n; ++k) {
+      switch (rng() % 6) {
+        case 0: text.push_back(s.rep); break;
+        case 1: text.push_back(s.comp); break;
+        case 2: text += pieces[rng() % (sizeof pieces / sizeof *pieces)]; break;
+        case 3: text += std::to_string(static_cast<std::int64_t>(rng()) >> (rng() % 63)); break;
+        case 4: text += std::to_string(rng() % 1000) + "." + std::to_string(rng() % 100000); break;
+        default: text.push_back("0123456789.+-eE ~^*#x"[rng() % 21]); break;
+      }
+      if (rng() % 3 == 0) text.push_back(rng() % 2 ? s.rep : s.comp);
+    }
+    // exact-size copy so any over-read is an ASan error
+    std::unique_ptr<char[]> exact(new char[text.size() ? text.size() : 1]);
+    if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
+    const std::string_view sv(exact.get(), text.size());
+    std::vector<double> a, b;
+    const NumberCount ca = for_each_number(sv, s, [&](double v) { a.push_back(v); });
+    const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
+    REQUIRE(ca.parsed == cb.parsed);
+    REQUIRE(ca.bad == cb.bad);
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      REQUIRE(std::memcmp(&a[i], &b[i], sizeof(double)) == 0);  // bit-identical, including the sign of zero
+    }
+    parsed_total += ca.parsed;
+    bad_total += ca.bad;
+  }
+  CHECK(parsed_total > 50000);
+  CHECK(bad_total > 5000);
 }

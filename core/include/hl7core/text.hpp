@@ -153,10 +153,14 @@ struct NumberCount {
   std::size_t bad = 0;     // non-empty tokens that did not parse
 };
 
-// Walks OBX.5-style text: repetitions, then components; empty tokens are skipped; f(double) per parsed token.
+namespace detail {
+inline bool is_number_char(char c) { return (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-'; }
+
+// Split first, then parse each token (the straightforward definition; used when a separator is itself a number
+// character, and as the behavioural reference for the fused scan).
 // frugal: DES-016
 template <class F>
-inline NumberCount for_each_number(std::string_view obx5, const Separators& seps, F&& f) {
+inline NumberCount for_each_number_split(std::string_view obx5, const Separators& seps, F&& f) {
   NumberCount c;
   for_each_split(obx5, seps.rep, [&](std::string_view rep) {
     for_each_split(rep, seps.comp, [&](std::string_view tok) {
@@ -170,6 +174,68 @@ inline NumberCount for_each_number(std::string_view obx5, const Separators& seps
       }
     });
   });
+  return c;
+}
+}  // namespace detail
+
+// Walks OBX.5-style text: repetitions, then components; empty tokens are skipped; f(double) per parsed token.
+// One pass: digits are accumulated straight to the next repetition or component separator (or the end); a token that
+// is not plain [+-]digits[.digits] with at most 15 digits (exponents, junk, long mantissas) is cut at its separator
+// and handed whole to parse_double, so accept/reject and values are exactly those of for_each_number_split.
+// frugal: DES-017
+// frugal: DES-016
+template <class F>
+inline NumberCount for_each_number(std::string_view obx5, const Separators& seps, F&& f) {
+  const char rep = seps.rep, comp = seps.comp;
+  if (detail::is_number_char(rep) || detail::is_number_char(comp)) return detail::for_each_number_split(obx5, seps, f);
+  NumberCount c;
+  const char* p = obx5.data();
+  const char* const end = p + obx5.size();
+  while (p != end) {
+    char ch = *p;
+    if (ch == rep || ch == comp) {  // empty token
+      ++p;
+      continue;
+    }
+    const char* const t = p;
+    bool neg = false;
+    if (ch == '-') { neg = true; ++p; }
+    else if (ch == '+') ++p;
+    std::uint64_t m = 0;
+    int nd = 0, frac = 0;
+    bool dot = false;
+    for (; p != end; ++p) {
+      const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+      if (d <= 9) {
+        m = m * 10 + d;
+        ++nd;
+        frac += dot;
+      } else if (*p == '.' && !dot) {
+        dot = true;
+      } else {
+        break;
+      }
+    }
+    if (p == end || *p == rep || *p == comp) {
+      if (nd > 0 && nd <= 15) {
+        const double r = frac ? static_cast<double>(m) / detail::kPow10[frac] : static_cast<double>(m);
+        f(neg ? -r : r);
+        ++c.parsed;
+        if (p != end) ++p;
+        continue;
+      }
+    } else {
+      while (p != end && *p != rep && *p != comp) ++p;
+    }
+    double v;
+    if (parse_double(std::string_view(t, static_cast<std::size_t>(p - t)), v)) {
+      f(v);
+      ++c.parsed;
+    } else {
+      ++c.bad;
+    }
+    if (p != end) ++p;
+  }
   return c;
 }
 

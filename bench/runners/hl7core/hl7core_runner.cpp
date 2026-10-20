@@ -1,4 +1,5 @@
 // hl7core hl7bench/1 runner: parses each record with the hl7core library; CLI, threading and report are harness.hpp.
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -7,6 +8,10 @@
 #include "hl7core/corpus.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
+
+#if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
+#include <immintrin.h>
+#endif
 
 #ifndef HL7CORE_RUNNER_FLAGS
 #define HL7CORE_RUNNER_FLAGS ""
@@ -18,6 +23,31 @@ using sv = std::string_view;
 static volatile double g_sink;
 
 namespace {
+
+// Number of '~' and '^' bytes (the lexical value count of bench/SPEC.md). Vector blocks, scalar tail; never reads past v.
+// frugal: DES-017
+long count_rep_comp(sv v) {
+    const char* p = v.data();
+    const std::size_t n = v.size();
+    std::size_t i = 0;
+    long c = 0;
+#if defined(HL7CORE_HAVE_AVX2)
+    const __m256i r = _mm256_set1_epi8('~'), k = _mm256_set1_epi8('^');
+    for (; i + 32 <= n; i += 32) {
+        const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + i));
+        c += __builtin_popcount(static_cast<unsigned>(
+            _mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, r), _mm256_cmpeq_epi8(x, k)))));
+    }
+#elif defined(HL7CORE_HAVE_SSE2)
+    const __m128i r = _mm_set1_epi8('~'), k = _mm_set1_epi8('^');
+    for (; i + 16 <= n; i += 16) {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i));
+        c += __builtin_popcount(static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(x, r), _mm_cmpeq_epi8(x, k)))));
+    }
+#endif
+    for (; i < n; ++i) c += (p[i] == '~' || p[i] == '^');
+    return c;
+}
 
 struct Hl7coreRunner {
     static const char* name() { return "hl7core"; }
@@ -36,6 +66,9 @@ struct Hl7coreRunner {
         }
     };
 
+    static constexpr std::uint32_t kObx = hl7core::segment_tag("OBX"), kPid = hl7core::segment_tag("PID"),
+                                   kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR");
+
     // A record that fails to parse is an error (false, checks untouched); the rest of the stream still runs.
     // frugal: REQ-034
     // frugal: REQ-015
@@ -46,13 +79,12 @@ struct Hl7coreRunner {
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
         for (std::size_t i = 0; i < n; ++i) {
-            const sv name = m.segment_name(i);
-            if (name == "OBX") {
+            if (m.is_segment(i, kObx)) {
                 ++obx;
                 const sv v = m.field(i, 5);
                 if (!v.empty()) {
                     val += 1;
-                    for (char ch : v) val += (ch == '~' || ch == '^');
+                    val += count_rep_comp(v);
                     if (extract) {
                         const sv type = m.field(i, 2);
                         if (type == "NM" || type == "NA") {
@@ -62,7 +94,7 @@ struct Hl7coreRunner {
                         }
                     }
                 }
-            } else if (extract && (name == "PID" || name == "PV1" || name == "OBR")) {
+            } else if (extract && (m.is_segment(i, kPid) || m.is_segment(i, kPv1) || m.is_segment(i, kObr))) {
                 const std::size_t fc = m.field_count(i);
                 for (std::size_t f = 1; f <= fc; ++f) acc += (double)m.field(i, f).size();
             }
