@@ -568,6 +568,7 @@ def compare(rows, equivs=None):
     return out
 
 
+DEFAULT_GLOB = "*.hl7"  # files a directory contributes unless --glob says otherwise (shared with the other bench CLIs)
 LABEL_OK = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")
 SYNTH_DIR = ROOT / "bench" / "corpus"
 
@@ -576,8 +577,8 @@ def build_groups(a):
     """-> [(label, [files])]. The label is what reports show as the class, so real file names never appear.
     --corpus: files under bench/corpus (the synthetic set) are one class each, named by file; everything else, files
     and directories alike, is ONE stream named `corpus`, read in the order given (directory contents in natural
-    order, so part2 precedes part10; directories are searched recursively, --glob narrows the file names and
-    --no-recursive limits to the top level; dot files and dot directories are skipped). --group LABEL PATH... is optional, for
+    order, so part2 precedes part10; directories are searched recursively for names matching --glob (default *.hl7;
+    files named explicitly are not filtered) and --no-recursive limits to the top level; dot files and dot directories are skipped). --group LABEL PATH... is optional, for
     when separate classes are wanted."""
     groups, plain = [], []
     for c in a.corpus or []:
@@ -693,30 +694,59 @@ def load_report(path):
 
 
 def select_rerun(a, old, matrix):
-    """-> (targets, kept_rows). Targets: planned combos with an old skipped row (reason in a.rerun_reasons; exact thread
-    count if the row has one, else any) and no old successful row for the exact combo. Kept rows: old rows minus the
-    skipped rows a target replaces."""
+    """-> (targets, kept_rows). Targets: planned combos with no old successful row for the exact combo that are either
+    missing (no old row at all, e.g. the run was interrupted) or have an old skipped row whose reason is in
+    a.rerun_reasons (exact thread count if the row has one, else any). A combo skipped for another reason is kept.
+    Kept rows: old rows minus the skipped rows a target replaces."""
     reasons = set(a.rerun_reasons)
     ok = {(r.get("contestant"), r.get("task"), r.get("class"), r.get("threads")) for r in old if not r.get("skipped")}
-    skips = [r for r in old if r.get("skipped") and r.get("skip_reason") in reasons]
+    skips = [r for r in old if r.get("skipped")]
+    listed = [r for r in skips if r.get("skip_reason") in reasons]
     labels = {l for l, _ in a.groups}
     tasks = set(a.task)
     names = {m[0] for m in matrix}
-    miss = {r.get("class") for r in skips if r.get("contestant") in names and r.get("task") in tasks} - labels
+    miss = {r.get("class") for r in listed if r.get("contestant") in names and r.get("task") in tasks} - labels
     if miss:
         sys.exit(f"error: the report has {len(miss)} skipped class label(s) with no matching --corpus/--group; "
                  "give the same groups again")
     targets, replaced = [], set()
     for t in matrix:
-        if t in ok or (t[0], t[1], t[2], t[3]) in ok:
+        if t in ok:
             continue
-        for i, r in enumerate(skips):
-            if (r.get("contestant"), r.get("task"), r.get("class")) == t[:3] and r.get("threads") in (None, t[3]):
-                if t not in targets:
-                    targets.append(t)
-                replaced.add(i)
-    drop = {id(skips[i]) for i in replaced}
-    return targets, [r for r in old if id(r) not in drop]
+        mine = [r for r in skips if (r.get("contestant"), r.get("task"), r.get("class")) == t[:3]
+                and r.get("threads") in (None, t[3])]
+        take = [r for r in mine if r.get("skip_reason") in reasons]
+        if mine and not take:
+            continue
+        targets.append(t)
+        replaced.update(id(r) for r in take)
+    return targets, [r for r in old if id(r) not in replaced]
+
+
+def superseded(row, target, reasons):
+    """True if `row` is an old skipped row (listed reason) that a finished rerun of `target` replaces."""
+    return bool(row.get("skipped") and row.get("skip_reason") in reasons
+                and (row.get("contestant"), row.get("task"), row.get("class")) == target[:3]
+                and row.get("threads") in (None, target[3]))
+
+
+def write_report(a, rows):
+    """Atomically write the report and its .equiv.json (temp file, fsync, rename), so the files on disk are always
+    valid and complete up to the last finished combination."""
+    mism = compare(rows)
+    pcs = [{"contestant": r["contestant"], "class": r["class"], "task": r["task"], "threads": r.get("threads"),
+            "prefix_checks": r["prefix_checks"]} for r in rows if not r.get("skipped") and r.get("prefix_checks")]
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    eq_path = out.with_suffix(".equiv.json")
+    for path, doc in ((out, rows), (eq_path, {"mismatches": mism, "prefix_checks": pcs})):
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "w") as f:
+            f.write(json.dumps(doc, indent=1) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    return len(mism), eq_path
 
 
 def check_identity(a, old, targets):
@@ -768,7 +798,7 @@ def run_one(a, manifest, name, task, c, th, tmp):
 
 
 # frugal: REQ-032
-def orchestrate(a, targets=None, kept=()):
+def orchestrate(a, targets=None, old=()):
     import tempfile
     manifest = load_manifest()
     names = a.contestants or [*PY_CONTESTANTS, *manifest]
@@ -781,20 +811,16 @@ def orchestrate(a, targets=None, kept=()):
                  + f". Wrong Python environment? python={sys.executable} conda_env={env}. The project uses the conda "
                    "env `aecg`: run `conda activate aecg`, or pick other contestants with --contestants.")
     plan = targets if targets is not None else planned_matrix(a, names, manifest)
-    new = []
+    reasons = set(a.rerun_reasons)
+    rows = list(old)                 # a rerun starts from the original rows; a fresh run from none
+    n_mism, eq_path = write_report(a, rows)       # fail fast on an unwritable path; a copy of `old` if --out differs
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
         corpus = {label: (label, write_list(label, files, tmp), files) for label, files in a.groups}
-        for name, task, label, th in plan:
-            new += run_one(a, manifest, name, task, corpus[label], th, tmp)
-    rows = list(kept) + new
-    mism = compare(rows)
-    pcs = [{"contestant": r["contestant"], "class": r["class"], "task": r["task"], "threads": r.get("threads"),
-            "prefix_checks": r["prefix_checks"]} for r in rows if not r.get("skipped") and r.get("prefix_checks")]
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(rows, indent=1) + "\n")
-    eq_path = Path(a.out).with_suffix(".equiv.json")
-    eq_path.write_text(json.dumps({"mismatches": mism, "prefix_checks": pcs}, indent=1) + "\n")
-    print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {len(mism)} (see {eq_path.name})")
+        for t in plan:
+            new = run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp)
+            rows = [r for r in rows if not superseded(r, t, reasons)] + new
+            n_mism, eq_path = write_report(a, rows)   # one flushed write per (contestant, task, class, threads)
+    print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {n_mism} (see {eq_path.name})")
     return 0
 
 
@@ -808,7 +834,7 @@ def rerun(a):
     if not targets:
         print("rerun: no targets; report rewritten unchanged")
     check_identity(a, old, targets)
-    return orchestrate(a, targets, kept)
+    return orchestrate(a, targets, old)
 
 
 def main(argv=None):
@@ -819,7 +845,8 @@ def main(argv=None):
     ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS",
                     help="repeatable: LABEL PATH [PATH ...]; PATH is a file or a directory; all of a group's files "
                     "form one class named LABEL (e.g. --group adt /data/adt --group vitals /data/vitals/*.hl7)")
-    ap.add_argument("--glob", default="*", help="file pattern inside directories given to --group (default: all files)")
+    ap.add_argument("--glob", default=DEFAULT_GLOB, help="file pattern inside directories (default: %s; case-sensitive; "
+                    "use '*' for all files; files named explicitly are always used)" % DEFAULT_GLOB)
     ap.add_argument("--recursive", action=argparse.BooleanOptionalAction, default=True,
                     help="directories are searched recursively for files matching --glob (default); "
                     "--no-recursive reads only the top level")
@@ -827,8 +854,10 @@ def main(argv=None):
     ap.add_argument("--plan", action="store_true",
                     help="print the run plan (counts, sizes, contestants, threads; no file names) and exit; runs nothing")
     ap.add_argument("--rerun-from", dest="rerun_from", metavar="REPORT.json",
-                    help="re-run only the combinations this report skipped for --rerun-reasons (give the same "
-                    "--corpus/--group again) and merge into --out (may equal REPORT.json); with --plan, list the targets")
+                    help="read this report and run only what it lacks: combinations with no row (e.g. an interrupted "
+                    "run) and those skipped for --rerun-reasons (give the same --corpus/--group again); the "
+                    "results are appended and --out (may equal REPORT.json) is rewritten after each one; with "
+                    "--plan, list the targets")
     ap.add_argument("--rerun-reasons", dest="rerun_reasons", nargs="+", default=["timeout"], choices=SKIP_REASONS,
                     metavar="R", help="skip reasons to rerun (default: timeout; one of %s)" % ", ".join(SKIP_REASONS))
     ap.add_argument("--force-rerun", dest="force_rerun", action="store_true",

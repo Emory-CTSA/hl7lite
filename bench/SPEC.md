@@ -27,7 +27,8 @@ Threads default to hardware concurrency for runners that support it; also run th
 
 Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside
 `bench/corpus` (the synthetic set) form ONE stream, read in the order given (directory contents in natural order;
-recursively searched; `--glob` matches file names at any depth, `--no-recursive` limits to the top level; dot files
+recursively searched; `--glob` (default `*.hl7`, case-sensitive; `*` takes every file; files named explicitly are never filtered) matches
+file names at any depth, `--no-recursive` limits to the top level; dot files
 and directories are skipped; stream order is the natural order of the full path) and reported as class `corpus`;
 file names never appear in reports.
 `--group LABEL PATH...` (repeatable) makes separate classes (for example `--group adt DIR1 --group mixed DIR2`);
@@ -98,7 +99,7 @@ segments]`, all integers, so the user can find and inspect the failing records o
 - `summarize.py` lists them per (contestant, task, class, threads) and cross-references records that fail in more
   than one contestant (same class, file_index, record_index), with their bytes and segments.
 - `bench/inspect_record.py` (same group arguments and file-selection flags as `run_bench.py`, plus `--file-index N
-  --record-index M`) prints a structural, PHI-safe description of one record: size, segment count, a histogram of
+  --record-index M`) prints the file's path (`--hide-file` omits it) and a structural, PHI-safe description of one record: size, segment count, a histogram of
   segment names (names matching `[A-Z][A-Z0-9]{2}`, anything else counted as `other`), longest segment length,
   maximum fields per segment, whether it starts with `MSH`, MSH-1/MSH-2 (printed only if printable ASCII punctuation, MSH-2 at most 8 characters;
   else `non-standard (length N)`/`absent`) and MSH-9 (printed only if it matches `^[A-Z0-9]{3}(\^[A-Z0-9]{3})?(\^[A-Z0-9_]{3,8})?$`, else
@@ -107,12 +108,25 @@ segments]`, all integers, so the user can find and inspect the failing records o
   user to examine privately (never to stdout; the path is the user's choice and is git-ignored under `bench/results/phi_*`
   if they follow that naming). It is for the user to run; no agent or test may run it on non-synthetic data.
 
+`bench/extract_records.py --report REPORT.json <same group arguments> --out bench/results/phi_NAME.hl7` writes the
+unique failing records of a report (deduplicated by class, file_index, record_index over all rows) to `--out` (mode 600,
+each record followed by a blank line) and `--out`.index.json (mode 600, private: file path, position, bytes, segments,
+contestants that failed, index in `--out`; the only place a file path is written). It refuses a changed stream (unless `--force`), skips any position whose length or segment
+count differs from the report (exit 1, counted), and prints counts only. Each row keeps at most 20 positions, so the
+unique set can be smaller than the total error count. User-run only; never on non-synthetic data by an agent or test.
+
 ## Rerun
 `run_bench.py <same --corpus/--group> --rerun-from REPORT.json [--rerun-reasons R ...] --out OUT.json [--force-rerun]`
-re-runs only combinations the old report skipped (reasons default `timeout`; choices are the skip reasons). A target is a
-planned (contestant, task, label, threads) with an old skipped row for (contestant, task, class) whose `threads` equals it
-(or is absent) and no old successful row for the exact combination. OUT (may equal REPORT) = old rows minus the replaced
-skipped rows, plus the new rows; `.equiv.json` is recomputed over the merged rows. Rows carry `threads`, `stream_files`
+reads the old report and runs only what it lacks. A target is a planned (contestant, task, label, threads) with no old
+successful row for the exact combination that is either missing (no old row at all, as after an interrupted run) or has
+an old skipped row for (contestant, task, class) whose `threads` equals it (or is absent) and whose reason is in
+`--rerun-reasons` (default `timeout`; choices are the skip reasons). A combination skipped for another reason is kept.
+OUT (may equal REPORT) starts as the old rows; each finished target replaces the skipped rows it supersedes and appends
+its new rows. `.equiv.json` is recomputed over the current rows.
+
+Writes are incremental for every run, rerun or not: OUT and `.equiv.json` are written (temp file, fsync, atomic rename)
+before the first run and after each (contestant, task, class, threads) finishes, so the files on disk are always valid
+JSON holding every finished combination. Rows carry `threads`, `stream_files`
 and `stream_bytes`; a rerun refuses (unless `--force-rerun`) if these differ from the groups given, and notes when old
 rows lack them. A skipped class label with no matching group is an error. `--plan` lists targets and the kept-row count.
 

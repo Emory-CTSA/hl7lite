@@ -5,8 +5,9 @@ Takes the same group arguments as run_bench.py so file/record indexes match the 
 
   python bench/inspect_record.py --corpus DIR --file-index 3 --record-index 17 [--out bench/results/phi_rec.hl7]
 
-Prints counts only (size, segment histogram for names matching [A-Z][A-Z0-9]{2}, field maxima, byte classes);
-never field values or free text. --out writes the raw record (mode 600) for private examination, never to stdout.
+Prints the file's path (--hide-file to omit it), then counts only (size, segment histogram for names matching
+[A-Z][A-Z0-9]{2}, field maxima, byte classes); never field values or free text. --out writes the raw record
+(mode 600) for private examination, never to stdout.
 """
 import argparse
 import os
@@ -94,11 +95,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpus", nargs="*")
     ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS")
-    ap.add_argument("--glob", default="*")
+    ap.add_argument("--glob", default=run_bench.DEFAULT_GLOB, help="file pattern inside directories (default: %s)" % run_bench.DEFAULT_GLOB)
     ap.add_argument("--recursive", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--label", help="which group (optional if only one)")
     ap.add_argument("--file-index", type=int, required=True)
     ap.add_argument("--record-index", type=int, required=True)
+    ap.add_argument("--hide-file", action="store_true", help="do not print the file's path (default: printed)")
     ap.add_argument("--out", help="write the raw record here (mode 600); inside the repo only bench/results/phi_*")
     a = ap.parse_args(argv)
     if a.out:
@@ -123,6 +125,8 @@ def main(argv=None):
         sys.exit(f"error: record index {a.record_index} out of range (file has {len(recs)} records)")
     rec = recs[a.record_index]
     print(f"group {label} file {a.file_index} record {a.record_index}")
+    if not a.hide_file:
+        print(f"file name: {files[a.file_index]}")
     print("\n".join(describe(rec)))
     if a.out:
         write_private(a.out, rec)

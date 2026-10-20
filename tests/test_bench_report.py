@@ -759,6 +759,57 @@ def test_rerun_rewrites_equiv_json(rr):
 
 
 # frugal: verifies REQ-032
+def test_report_is_written_after_every_combination(rr, monkeypatch):
+    """OUT and .equiv.json exist before the first run and grow by one finished combination at a time; no temp files stay."""
+    out = rr.dir.parent / "o.json"
+    seen, orig = [], run_bench.run_child
+
+    def spy(*args):
+        seen.append(len(json.loads(out.read_text())))
+        return orig(*args)
+
+    monkeypatch.setattr(run_bench, "run_child", spy)
+    rows, calls, _ = rr([], "--contestants", "hl7lite", out=out)
+    assert seen == [0, 1] and len(rows) == 2 and len(calls) == 2
+    assert out.with_suffix(".equiv.json").is_file()
+    assert sorted(p.name for p in rr.dir.parent.iterdir()) == ["g", "o.equiv.json", "o.json", "old.json"]
+
+
+# frugal: verifies REQ-032
+def test_rerun_appends_combinations_with_no_row(rr):
+    """A planned combination absent from the old report (no skipped row either) is run and appended; the old file stays."""
+    old = _full(rr.ident, skip={("hl7lite", 3), ("python-hl7", 1)})
+    out = rr.dir.parent / "merged.json"
+    rows, calls, rep = rr(old, "--contestants", "hl7lite", "python-hl7", out=out)
+    assert sorted(calls) == [("hl7lite", "tokenize", "g", 3), ("python-hl7", "tokenize", "g", 1)]
+    assert rows[:len(old)] == old and len(rows) == len(old) + 2 and not any(r.get("skipped") for r in rows)
+    assert json.loads(rep.read_text()) == old
+
+
+# frugal: verifies REQ-032
+def test_interrupted_run_keeps_finished_rows_and_rerun_completes_it(rr, monkeypatch):
+    """A run killed after one combination leaves that row on disk; --rerun-from on it runs only the missing combination."""
+    out = rr.dir.parent / "o.json"
+    n = []
+
+    def dies(args, name, task, group, th, tmp):
+        n.append(th)
+        if len(n) == 2:
+            raise KeyboardInterrupt
+        return {"row": _ok(name, task, group[0], th)}, None
+
+    fake = run_bench.run_child
+    monkeypatch.setattr(run_bench, "run_child", dies)
+    with pytest.raises(KeyboardInterrupt):
+        rr([], "--contestants", "hl7lite", out=out)
+    part = json.loads(out.read_text())
+    assert len(part) == 1 and part[0]["threads"] == 1
+    monkeypatch.setattr(run_bench, "run_child", fake)
+    rows, calls, _ = rr(part, "--contestants", "hl7lite")
+    assert calls == [("hl7lite", "tokenize", "g", 3)] and len(rows) == 2
+
+
+# frugal: verifies REQ-032
 def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     """Real hl7lite run: rows (incl. a rerun merge) carry threads, stream_files, stream_bytes as ints."""
     d = _tiny_dir(tmp_path, 3)
@@ -1011,6 +1062,20 @@ def test_inspect_record_structure_ranges_and_out_rules(tmp_path):
     assert (out.stat().st_mode & 0o777) == 0o600
 
 
+# frugal: verifies REQ-030
+def test_inspect_record_prints_the_file_name_for_the_index_unless_hidden(tmp_path):
+    d = tmp_path / "two"
+    (d / "sub").mkdir(parents=True)
+    (d / "a.hl7").write_bytes(b"MSH|^~\\&|A\rPID|1\n\n")
+    (d / "sub" / "b.hl7").write_bytes(b"MSH|^~\\&|B\rPID|2\n\n")
+    base = ["--corpus", d, "--record-index", 0]
+    p = _inspect(*base, "--file-index", 1)
+    assert p.returncode == 0 and f"file name: {d / 'sub' / 'b.hl7'}" in p.stdout.splitlines()
+    assert f"file name: {d / 'a.hl7'}" in _inspect(*base, "--file-index", 0).stdout.splitlines()
+    q = _inspect(*base, "--file-index", 1, "--hide-file")
+    assert q.returncode == 0 and "file name" not in q.stdout and "b.hl7" not in q.stdout
+
+
 # frugal: verifies REQ-031
 # frugal: verifies REQ-030
 def test_leak_markers_only_in_out_file(tmp_path):
@@ -1091,3 +1156,25 @@ def test_canonical_record_splitting_and_list_reading(tmp_path):
     lst = tmp_path / "l.txt"
     lst.write_bytes(b"/x/a b\n\n/y/c\x0bd\n")
     assert run_bench.read_list(lst) == ["/x/a b", "/y/c\x0bd"]
+
+
+# frugal: verifies REQ-030
+def test_default_glob_takes_only_hl7_files_from_directories_in_every_cli(tmp_path, capsys):
+    """run_bench, inspect_record and extract_records share the *.hl7 default, so file indexes agree; '*' and explicit files override."""
+    d = tmp_path / "mix"
+    (d / "sub").mkdir(parents=True)
+    (d / "a.txt").write_bytes(b"not hl7\n\n")
+    (d / "b.hl7").write_bytes(b"MSH|^~\\&|B\rPID|1\n\n")
+    (d / "sub" / "c.json").write_bytes(b"{}\n")
+    (d / "sub" / "d.hl7").write_bytes(b"MSH|^~\\&|D\rPID|1\n\n")
+    assert run_bench.main(["--group", "g", str(d), "--plan"]) == 0
+    assert "group g: files=2 " in capsys.readouterr().out
+    assert run_bench.main(["--group", "g", str(d), "--glob", "*", "--plan"]) == 0
+    assert "group g: files=4 " in capsys.readouterr().out
+    p = _inspect("--group", "g", d, "--file-index", 1, "--record-index", 0)
+    assert p.returncode == 0 and f"file name: {d / 'sub' / 'd.hl7'}" in p.stdout.splitlines()
+    assert _inspect("--group", "g", d, "--file-index", 2, "--record-index", 0).returncode != 0   # only 2 files
+    q = _inspect("--group", "g", d, "--glob", "*", "--file-index", 0, "--record-index", 0)
+    assert f"file name: {d / 'a.txt'}" in q.stdout.splitlines()
+    assert f"file name: {d / 'a.txt'}" in _inspect("--corpus", d / "a.txt", "--file-index", 0,
+                                                    "--record-index", 0).stdout.splitlines()
