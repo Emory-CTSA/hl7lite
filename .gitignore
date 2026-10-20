@@ -58,3 +58,9 @@ bench/third_party/
 # reports from user-supplied (possibly PHI) corpora: numbers only, but never committed by accident
 bench/results/phi_*
 .venv
+
+# python binding build output
+bindings/python/build/
+*.egg-info/
+_skbuild/
+__pycache__/

@@ -9,3 +9,7 @@ dependencies:
   - lz4-python>=4.0
   - pytest>=7.0
   - cython>=3.0
+  - scikit-build-core>=0.10
+  - pybind11>=2.12
+  - cmake>=3.25
+  - ninja

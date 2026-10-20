@@ -1,0 +1,13 @@
+schema_version: 1
+kind: waveform_segment
+record_version: 1
+fields:   # one row per waveform OBX
+  - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
+  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC"}
+  - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBX-14 observation time, UTC"}
+  - {name: channel, type: string, nullable: true, doc: "OBX-3 channel name"}
+  - {name: channel_id, type: string, nullable: true, doc: "OBX-3 channel id"}
+  - {name: channel_type, type: string, nullable: true, doc: "channel type tag"}
+  - {name: sample_period_ms, type: float32, nullable: true, unit: ms, doc: "sampling period"}
+  - {name: nsamp, type: int32, doc: "number of samples in the segment"}
+  - {name: samples, type: "list<float64>", doc: "decoded sample values"}

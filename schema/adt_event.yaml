@@ -1,0 +1,6 @@
+schema_version: 1
+kind: adt_event
+record_version: 1
+fields:
+  - {name: event_code, type: string, doc: "EVN-1 / MSH-9 trigger event, e.g. A01"}
+  - {name: event_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "EVN-2 event time, UTC"}

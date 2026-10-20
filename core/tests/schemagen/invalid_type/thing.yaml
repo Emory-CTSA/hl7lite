@@ -1,0 +1,5 @@
+schema_version: 1
+kind: thing
+record_version: 1
+fields:
+  - {name: x, type: int128}

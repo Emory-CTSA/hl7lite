@@ -1,0 +1,6 @@
+schema_version: 1
+kind: thing
+record_version: 1
+fields:
+  - {name: x, type: int32}
+  - {name: x, type: int64}

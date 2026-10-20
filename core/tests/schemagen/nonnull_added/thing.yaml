@@ -1,0 +1,11 @@
+schema_version: 1
+kind: thing
+record_version: 2
+fields:
+  - {name: x, type: int32}
+  - {name: y, type: string, nullable: true}
+  - {name: tags, type: "list<bytes>"}
+  - {name: flag, type: bool, nullable: true}
+  - {name: small, type: int8}
+  - {name: ratio, type: float32}
+  - {name: z, type: float64}

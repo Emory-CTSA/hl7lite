@@ -1,0 +1,5 @@
+schema_version: 1
+kind: other
+record_version: 1
+fields:
+  - {name: v, type: timestamp_ns}

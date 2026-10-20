@@ -47,3 +47,10 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 - Parquet schema/row column mismatch (`pat_fn` vs `first_name`) is not caught because tests build their own DataFrame.
 - Suggested regression tests: EVN stored for ADT (exists, failing); OBX before OBR; `Signal` with unknown OBR type; custom MSH separators; `lz4` in declared deps (import check).
 - No CI configuration or coverage tooling found in the repo.
+
+## C++ and binding tests
+
+- Configure and build: `cmake --preset dev`, `cmake --build build`; run `ctest --test-dir build`. The `asan` preset builds with sanitizers.
+- Binding: `pip install -e bindings/python --no-build-isolation`, then `pytest bindings/python/tests`.
+- ctest test names equal the Catch2 `TEST_CASE` names, so `frugal test` can select them.
+- Regenerate the committed schema outputs with the `schemagen_regen` target, then rebuild and rerun the digest tests.

@@ -1,0 +1,10 @@
+adt_event 1 cdc9fba1974a7767
+alarm 1 b0ccb9bda2f814fa
+lab_result 1 1b90d0fb1e291e32
+numeric_sample 1 771a4d8bca0ad11f
+waveform_segment 1 dc59f4c734e1b0c1
+adt_event 42 38ae2841f87290b1
+alarm 42 add5d2d8d9027cca
+lab_result 42 24e2ae3b575f5a19
+numeric_sample 42 107807f72be3ee43
+waveform_segment 42 51fab69946ca097a

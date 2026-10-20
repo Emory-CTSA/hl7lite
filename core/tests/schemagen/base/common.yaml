@@ -1,0 +1,6 @@
+schema_version: 1
+primary_key: [id]
+common:
+  - {name: id, type: int64}
+trailer:
+  - {name: extras, type: extras}

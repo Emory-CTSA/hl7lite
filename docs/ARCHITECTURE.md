@@ -109,3 +109,12 @@ Orchestration scripts (`convert_hl7aecg.py`, per README) live outside this repo.
 - Actually required: **>=3.10**. `hl7_datatypes.convert_field` uses `match`/`case` (3.10); `string_utils` annotations `tuple[str, set[str] | None]` and `io_utils/parquet_io` `list[str]` evaluate at def time (3.10 for `X | None`); `zoneinfo` is 3.9+.
 - Built/tested in this checkout with CPython 3.12 (`*.cpython-312-*.so`).
 - Runtime deps declared: pandas>=2.0, numpy, wfdb, fastparquet, matplotlib (not imported in reviewed modules). Imported but **undeclared**: `lz4` (`string_utils`). `pytest` only in `dev`.
+
+## hl7core (v2 core)
+
+C++ core of the v2 rewrite; the legacy Python package above is unchanged.
+
+- Layout: `schema/*.yaml` (logical schema, one file per record kind) -> `core/tools/schemagen` -> `schema/generated/` (committed: C header, C++ row structs and column tables, schema.json, SQL/Parquet/HDF5 mappings). `core/` holds the library (`include/hl7core`, `src`), tests (`tests`, `tests/c`) and tools. `bindings/python` is the pybind11 module `hl7core`.
+- Data flow: input -> (parser, P2) -> handlers (P4) -> `RecordBatch` (struct of arrays per kind) -> writers (P5) or the C ABI / Python binding (zero-copy views of the batch buffers).
+- C ABI (`hl7core_c.h`, `hl7c_*`): opaque `hl7c_batch`, `hl7c_span` buffers (validity, data, offsets), `hl7c_status {code, position}` errors with no input text; the batch owns all memory until `hl7c_batch_free`.
+- Not done yet: parser (P2), profiles (P3), handlers (P4), writers (P5). Today the batch is filled only by fixtures and tests.

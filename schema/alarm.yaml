@@ -1,0 +1,13 @@
+schema_version: 1
+kind: alarm
+record_version: 1
+fields:
+  - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
+  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC"}
+  - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBX-14 observation time, UTC"}
+  - {name: code, type: string, nullable: true, doc: "alarm code"}
+  - {name: channel_id, type: string, nullable: true, doc: "OBX-3 channel id"}
+  - {name: value_text, type: string, nullable: true, doc: "OBX-5 as received"}
+  - {name: unit, type: string, nullable: true, doc: "OBX-6"}
+  - {name: ref_range, type: string, nullable: true, doc: "OBX-7"}
+  - {name: abnormal_flag, type: string, nullable: true, doc: "OBX-8"}

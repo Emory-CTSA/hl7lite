@@ -1,0 +1,203 @@
+#include <bit>
+#include <catch2/catch_test_macros.hpp>
+#include <span>
+#include <vector>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+#include "hl7core/batch.hpp"
+#include "hl7core/canonical.hpp"
+
+using namespace hl7core;
+
+namespace {
+
+constexpr ColumnDesc kNulls[] = {
+    {"v", HL7C_T_INT64, HL7C_T_INT64, true},   // nullable
+    {"w", HL7C_T_INT64, HL7C_T_INT64, false},  // not nullable
+};
+
+constexpr ColumnDesc kAll[] = {
+    {"b", HL7C_T_BOOL, HL7C_T_BOOL, true},
+    {"i8", HL7C_T_INT8, HL7C_T_INT8, false},
+    {"i16", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"i32", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"i64", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"f32", HL7C_T_FLOAT32, HL7C_T_FLOAT32, false},
+    {"f64", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true},
+    {"s", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"by", HL7C_T_BYTES, HL7C_T_BYTES, false},
+    {"ts", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"lf", HL7C_T_LIST, HL7C_T_FLOAT64, false},
+    {"ls", HL7C_T_LIST, HL7C_T_STRING, true},
+    {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
+std::string canon(const RecordBatch& b) {
+  std::string s;
+  write_canonical(b, s);
+  return s;
+}
+
+}  // namespace
+
+// frugal: verifies DES-013
+// frugal: verifies REQ-022
+TEST_CASE("nulls are tracked by validity, never by sentinel values", "[batch][null]") {
+  RecordBatch b{std::span<const ColumnDesc>(kNulls)};
+  const auto lo = std::numeric_limits<std::int64_t>::min();
+  const auto hi = std::numeric_limits<std::int64_t>::max();
+  // INT64_MIN and 0 are legal values; the middle row is a real null.
+  b.append_int(0, lo); b.append_int(1, lo); b.end_row();
+  b.append_null(0);    b.append_int(1, 0);  b.end_row();
+  b.append_int(0, 0);  b.append_int(1, hi); b.end_row();
+  b.append_int(0, hi); b.append_int(1, -1); b.end_row();
+
+  const Column& v = b.column(0);
+  REQUIRE(v.validity.size() == 1);
+  CHECK(v.validity[0] == 0b1101);      // row 1 is the only null
+  CHECK(b.column(1).validity.empty()); // non-nullable column has no bitmap
+  std::int64_t raw[4];
+  std::memcpy(raw, v.data.data(), sizeof raw);
+  CHECK(raw[0] == lo);  // present value equal to the would-be sentinel
+  CHECK(raw[1] == 0);   // null slot is zero filler, not a marker
+  CHECK(raw[2] == 0);   // present zero looks identical in data; only validity tells them apart
+  CHECK(canon(b).find("{\"v\":-9223372036854775808,\"w\":-9223372036854775808}") == 0);
+  CHECK(canon(b).find("{\"v\":null,\"w\":0}") != std::string::npos);
+  CHECK(canon(b).find("{\"v\":0,\"w\":9223372036854775807}") != std::string::npos);
+}
+
+TEST_CASE("validity bitmap spans bytes", "[batch][null]") {
+  RecordBatch b{std::span<const ColumnDesc>(kNulls)};
+  for (int i = 0; i < 19; ++i) {
+    if (i % 3 == 0) b.append_null(0); else b.append_int(0, i);
+    b.append_int(1, i);
+    b.end_row();
+  }
+  const auto& val = b.column(0).validity;
+  REQUIRE(val.size() == 3);
+  for (int i = 0; i < 19; ++i) CHECK(((val[static_cast<std::size_t>(i) / 8] >> (i % 8)) & 1) == (i % 3 != 0));
+}
+
+// frugal: verifies DES-012
+TEST_CASE("every type and edge value has an exact canonical form", "[batch][canonical]") {
+  RecordBatch b{std::span<const ColumnDesc>(kAll)};
+  const double nan_payload = std::bit_cast<double>(0xfff8000000000001ULL);
+  // row 0: edge values
+  b.append_int(0, 1);
+  b.append_int(1, -128);
+  b.append_int(2, 32767);
+  b.append_int(3, INT32_MIN);
+  b.append_int(4, INT64_MIN);
+  b.append_f64(5, -0.0);
+  b.append_f64(6, nan_payload);
+  b.append_bytes(7, "A\"\\\n\xc3\xa9\xf0\x9f\x98\x80");  // quote, backslash, newline, e-acute, U+1F600
+  b.append_bytes(8, std::string_view("\x00\xff", 2));
+  b.append_int(9, INT64_MAX);
+  b.end_list(10);                 // empty list
+  b.list_push_bytes(11, "");      // list with one empty string
+  b.list_push_bytes(11, "z");
+  b.end_list(11);
+  b.list_push_extra(12, "ZXX", 1, 2, 3, 4, 5, std::string_view("\x01\xab", 2));
+  b.end_list(12);
+  b.end_row();
+  // row 1: nulls and infinities
+  b.append_null(0);
+  b.append_int(1, 127);
+  b.append_null(2);
+  b.append_int(3, INT32_MAX);
+  b.append_int(4, 0);
+  b.append_f64(5, std::numeric_limits<double>::infinity());
+  b.append_null(6);
+  b.append_null(7);
+  b.append_bytes(8, "");
+  b.append_null(9);
+  b.list_push_f64(10, 1.5);
+  b.list_push_f64(10, -std::numeric_limits<double>::infinity());
+  b.end_list(10);
+  b.append_null(11);
+  b.end_list(12);
+  b.end_row();
+
+  const std::string expect =
+      "{\"b\":true,\"i8\":-128,\"i16\":32767,\"i32\":-2147483648,\"i64\":-9223372036854775808,"
+      "\"f32\":\"8000000000000000\",\"f64\":\"7ff8000000000000\","
+      "\"s\":\"A\\\"\\\\\\u000a\\u00e9\\ud83d\\ude00\",\"by\":\"00ff\",\"ts\":9223372036854775807,"
+      "\"lf\":[],\"ls\":[\"\",\"z\"],"
+      "\"ex\":[{\"segment\":\"ZXX\",\"set_id\":1,\"field\":2,\"repetition\":3,\"component\":4,\"subcomponent\":5,"
+      "\"raw\":\"01ab\"}]}\n"
+      "{\"b\":null,\"i8\":127,\"i16\":null,\"i32\":2147483647,\"i64\":0,"
+      "\"f32\":\"7ff0000000000000\",\"f64\":null,\"s\":null,\"by\":\"\",\"ts\":null,"
+      "\"lf\":[\"3ff8000000000000\",\"fff0000000000000\"],\"ls\":null,\"ex\":[]}\n";
+  CHECK(canon(b) == expect);
+
+  // layout: string offsets are rows+1 into one arena; list offsets index the item column
+  const Column& s = b.column(7);
+  CHECK(s.offsets == std::vector<std::int64_t>{0, 10, 10});
+  CHECK(b.column(10).offsets == std::vector<std::int64_t>{0, 0, 2});
+  CHECK(b.column(10).children[0].length == 2);
+  CHECK(b.column(11).offsets == std::vector<std::int64_t>{0, 2, 2});
+  CHECK(b.column(12).offsets == std::vector<std::int64_t>{0, 1, 1});
+  CHECK(b.column(12).children.size() == 7);
+  CHECK(b.column(7).desc.nullable);
+}
+
+TEST_CASE("float32 values widen exactly and NaN canonicalizes", "[batch][canonical]") {
+  constexpr ColumnDesc c[] = {{"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, false}};
+  RecordBatch b{std::span<const ColumnDesc>(c)};
+  b.append_f64(0, 1.0); b.end_row();
+  b.append_f64(0, std::numeric_limits<double>::quiet_NaN()); b.end_row();
+  b.append_f64(0, 1e300); b.end_row();  // out of float range -> inf, not undefined behaviour
+  CHECK(canon(b) == "{\"f\":\"3ff0000000000000\"}\n{\"f\":\"7ff8000000000000\"}\n{\"f\":\"7ff0000000000000\"}\n");
+}
+
+TEST_CASE("misuse is rejected without echoing input", "[batch][errors]") {
+  RecordBatch b{std::span<const ColumnDesc>(kAll)};
+  CHECK_THROWS_AS(b.append_null(1), std::logic_error);                    // non-nullable
+  CHECK_THROWS_AS(b.append_bytes(7, "\xff\xfe"), std::logic_error);       // invalid UTF-8
+  CHECK_THROWS_AS(b.append_bytes(7, "\xed\xa0\x80"), std::logic_error);   // surrogate
+  CHECK_THROWS_AS(b.append_bytes(7, "\xc0\x80"), std::logic_error);       // overlong
+  CHECK_NOTHROW(b.append_bytes(8, "\xff\xfe"));                           // bytes are not validated
+  CHECK_THROWS_AS(b.append_int(1, 128), std::logic_error);                // int8 range
+  CHECK_THROWS_AS(b.append_int(0, 2), std::logic_error);                  // bool range
+  CHECK_THROWS_AS(b.append_f64(4, 1.0), std::logic_error);                // not a float column
+  CHECK_THROWS_AS(b.append_int(7, 1), std::logic_error);                  // not an int column
+  CHECK_THROWS_AS(b.list_push_f64(7, 1.0), std::logic_error);             // not a list
+  CHECK_THROWS_AS(b.append_int(99, 1), std::out_of_range);
+  try { b.append_int(1, 128); } catch (const std::logic_error& e) {
+    CHECK(std::string(e.what()).find("column 1") != std::string::npos);
+  }
+  CHECK_THROWS_AS(RecordBatch(-1), std::out_of_range);
+  CHECK_THROWS_AS(RecordBatch(int{HL7C_KIND_COUNT}), std::out_of_range);
+
+  RecordBatch c{std::span<const ColumnDesc>(kNulls)};
+  c.append_int(0, 1);
+  CHECK_THROWS_AS(c.end_row(), std::logic_error);  // column 1 missing
+}
+
+TEST_CASE("utf8 validation", "[batch][utf8]") {
+  CHECK(valid_utf8(""));
+  CHECK(valid_utf8("plain"));
+  CHECK(valid_utf8("\xf4\x8f\xbf\xbf"));    // U+10FFFF
+  CHECK_FALSE(valid_utf8("\xf4\x90\x80\x80"));  // above U+10FFFF
+  CHECK_FALSE(valid_utf8("\xe6\x97"));      // truncated
+  CHECK_FALSE(valid_utf8("\x80"));          // lone continuation
+}
+
+TEST_CASE("generated tables agree with the row structs and batches", "[batch][schema]") {
+  REQUIRE(HL7C_KIND_COUNT == 5);
+  for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
+    RecordBatch b(k);
+    CHECK(b.column_count() == schema::kinds[k].column_count);
+    CHECK(b.kind() == k);
+    CHECK(b.rows() == 0);
+    CHECK(std::string(schema::kinds[k].columns[schema::kinds[k].column_count - 1].name) == "extras");
+  }
+  schema::AdtEventRow row;  // row structs compile; nullable columns are optional
+  row.event_code = "A01";
+  row.event_time_ns = 5;
+  CHECK_FALSE(row.msg_time_ns.has_value());
+}

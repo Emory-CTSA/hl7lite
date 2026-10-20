@@ -81,3 +81,11 @@ Rationale is taken from code comments where stated; otherwise marked *(inferred)
 - Vitals identity uses only `obrs[0]`.
 - `matplotlib` declared but unused; `lz4` used but undeclared; `requires-python` understates the true minimum.
 - Escape sequences (`\F\`, `\S\`...) are not decoded.
+
+## Schema, batch and canonical form (hl7core)
+
+- Generated files (`schema/generated/`) are committed so consumers need no generator; `schemagen_regen` rebuilds them and a check mode rejects breaking changes.
+- Timestamps are int64 nanoseconds since the UTC epoch, with a separate nullable source offset.
+- Missing values are tracked by validity bitmaps (bit set = present), never sentinels. Offsets are int64, one arena per string/bytes column; the common schema has a non-null `seq` and primary key [control_id, seq]; kinds are ordered alphabetically.
+- Canonical form (DES-012): JSON lines in schema order; every code point outside 0x20..0x7e is `\uXXXX` (surrogate pairs above the BMP) plus `\"` and `\\`; floats (float32 widened) are quoted 16-hex IEEE bits, NaN -> 7ff8000000000000, -0 kept; bytes lowercase hex; FNV-1a 64 digest.
+- Three-way digest proof: the C++ reference writer, the plain-C writer over the C ABI and the Python binding produce byte-identical canonical text for seeded fixtures, compared against committed digests.

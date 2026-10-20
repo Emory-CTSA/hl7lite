@@ -1,0 +1,428 @@
+// schemagen: reads schema/*.yaml, validates it and writes the committed outputs (DES-011, REQ-024).
+//   schemagen --schema-dir DIR --out DIR
+//   schemagen --check-compat OLD.json NEWDIR      (exit 1 on a breaking change)
+// Output is deterministic: stable order, no timestamps.
+#include <yaml-cpp/yaml.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+struct TypeInfo {
+  const char *name, *enum_name, *cpp, *pg, *cql, *parquet, *parquet_logical, *hdf5;
+};
+// Scalar logical types and their mappings. `extras` and `list<>` are handled separately.
+const TypeInfo kTypes[] = {
+    {"bool", "HL7C_T_BOOL", "bool", "BOOLEAN", "boolean", "BOOLEAN", "", "H5T_STD_U8LE"},
+    {"int8", "HL7C_T_INT8", "int8_t", "SMALLINT", "tinyint", "INT32", "INT(8,true)", "H5T_STD_I8LE"},
+    {"int16", "HL7C_T_INT16", "int16_t", "SMALLINT", "smallint", "INT32", "INT(16,true)", "H5T_STD_I16LE"},
+    {"int32", "HL7C_T_INT32", "int32_t", "INTEGER", "int", "INT32", "", "H5T_STD_I32LE"},
+    {"int64", "HL7C_T_INT64", "int64_t", "BIGINT", "bigint", "INT64", "", "H5T_STD_I64LE"},
+    {"float32", "HL7C_T_FLOAT32", "float", "REAL", "float", "FLOAT", "", "H5T_IEEE_F32LE"},
+    {"float64", "HL7C_T_FLOAT64", "double", "DOUBLE PRECISION", "double", "DOUBLE", "", "H5T_IEEE_F64LE"},
+    {"string", "HL7C_T_STRING", "std::string", "TEXT", "text", "BYTE_ARRAY", "STRING", "H5T_C_S1(UTF-8,variable)"},
+    {"bytes", "HL7C_T_BYTES", "std::vector<uint8_t>", "BYTEA", "blob", "BYTE_ARRAY", "", "vlen(H5T_STD_U8LE)"},
+    {"timestamp_ns", "HL7C_T_TIMESTAMP_NS", "int64_t", "BIGINT", "bigint", "INT64", "TIMESTAMP(NANOS,UTC)",
+     "H5T_STD_I64LE"},
+};
+
+const TypeInfo* scalar(const std::string& n) {
+  for (const auto& t : kTypes)
+    if (n == t.name) return &t;
+  return nullptr;
+}
+
+struct Field {
+  std::string name, type, doc, unit;
+  bool nullable = false;
+  std::string elem;  // list<T>: T, else empty
+  bool is_list() const { return !elem.empty(); }
+  bool is_extras() const { return type == "extras"; }
+};
+struct Kind {
+  std::string name;
+  int record_version = 0;
+  std::vector<Field> cols;
+};
+struct Schema {
+  int version = 0;
+  std::vector<std::string> pk;
+  std::vector<Kind> kinds;
+};
+
+// The fixed Extra struct (DES-010), flattened into child columns by the batch.
+const Field kExtra[] = {
+    {"segment", "string", "", "", false, ""}, {"set_id", "int32", "", "", false, ""},
+    {"field", "int32", "", "", false, ""},    {"repetition", "int32", "", "", false, ""},
+    {"component", "int32", "", "", false, ""}, {"subcomponent", "int32", "", "", false, ""},
+    {"raw", "bytes", "", "", false, ""},
+};
+
+[[noreturn]] void fail(const std::string& file, const std::string& msg) {
+  throw std::runtime_error(file + ": " + msg);
+}
+
+bool valid_name(const std::string& s) {
+  if (s.empty() || !std::islower(static_cast<unsigned char>(s[0]))) return false;
+  for (char c : s)
+    if (!(std::islower(static_cast<unsigned char>(c)) || std::isdigit(static_cast<unsigned char>(c)) || c == '_'))
+      return false;
+  return true;
+}
+
+void check_keys(const YAML::Node& n, const std::set<std::string>& allowed, const std::string& file) {
+  for (auto it = n.begin(); it != n.end(); ++it) {
+    auto k = it->first.as<std::string>();
+    if (!allowed.count(k)) fail(file, "unknown key '" + k + "'");
+  }
+}
+
+Field parse_field(const YAML::Node& n, const std::string& file) {
+  if (!n.IsMap()) fail(file, "field entry is not a map");
+  check_keys(n, {"name", "type", "nullable", "doc", "unit"}, file);
+  Field f;
+  if (!n["name"] || !n["type"]) fail(file, "field needs name and type");
+  f.name = n["name"].as<std::string>();
+  f.type = n["type"].as<std::string>();
+  f.nullable = n["nullable"] ? n["nullable"].as<bool>() : false;
+  f.doc = n["doc"] ? n["doc"].as<std::string>() : "";
+  f.unit = n["unit"] ? n["unit"].as<std::string>() : "";
+  if (!valid_name(f.name)) fail(file, "bad column name '" + f.name + "'");
+  if (f.type.rfind("list<", 0) == 0 && f.type.back() == '>') {
+    f.elem = f.type.substr(5, f.type.size() - 6);
+    if (!scalar(f.elem)) fail(file, "column '" + f.name + "': list element must be a scalar type");
+  } else if (f.type == "extras") {
+    if (f.nullable) fail(file, "column '" + f.name + "': extras cannot be nullable (empty list means none)");
+  } else if (!scalar(f.type)) {
+    fail(file, "column '" + f.name + "': unknown type '" + f.type + "'");
+  }
+  return f;
+}
+
+int parse_version(const YAML::Node& n, const char* key, const std::string& file) {
+  if (!n[key]) fail(file, std::string("missing ") + key);
+  int v = n[key].as<int>();
+  if (v < 1) fail(file, std::string(key) + " must be >= 1");
+  return v;
+}
+
+void validate_kind(const Kind& k, const std::string& file) {
+  std::set<std::string> seen;
+  for (size_t i = 0; i < k.cols.size(); ++i) {
+    const Field& f = k.cols[i];
+    if (!seen.insert(f.name).second) fail(file, "duplicate column '" + f.name + "' in " + k.name);
+    if (f.is_extras() && i + 1 != k.cols.size()) fail(file, "extras must be the last column of " + k.name);
+  }
+}
+
+// frugal: DES-011
+// frugal: REQ-024
+Schema load(const fs::path& dir) {
+  Schema s;
+  const std::string cf = (dir / "common.yaml").string();
+  if (!fs::exists(cf)) fail(cf, "missing");
+  YAML::Node common = YAML::LoadFile(cf);
+  check_keys(common, {"schema_version", "primary_key", "common", "trailer"}, cf);
+  s.version = parse_version(common, "schema_version", cf);
+  if (common["primary_key"])
+    for (const auto& n : common["primary_key"]) s.pk.push_back(n.as<std::string>());
+  std::vector<Field> head, tail;
+  if (common["common"])
+    for (const auto& n : common["common"]) head.push_back(parse_field(n, cf));
+  if (common["trailer"])
+    for (const auto& n : common["trailer"]) tail.push_back(parse_field(n, cf));
+
+  std::vector<fs::path> files;
+  for (const auto& e : fs::directory_iterator(dir))
+    if (e.path().extension() == ".yaml" && e.path().filename() != "common.yaml") files.push_back(e.path());
+  std::sort(files.begin(), files.end());
+  for (const auto& p : files) {
+    const std::string f = p.string();
+    YAML::Node n = YAML::LoadFile(f);
+    check_keys(n, {"schema_version", "kind", "record_version", "fields"}, f);
+    if (parse_version(n, "schema_version", f) != s.version) fail(f, "schema_version differs from common.yaml");
+    Kind k;
+    if (!n["kind"]) fail(f, "missing kind");
+    k.name = n["kind"].as<std::string>();
+    if (!valid_name(k.name)) fail(f, "bad kind name");
+    k.record_version = parse_version(n, "record_version", f);
+    k.cols = head;
+    if (n["fields"])
+      for (const auto& fn : n["fields"]) k.cols.push_back(parse_field(fn, f));
+    k.cols.insert(k.cols.end(), tail.begin(), tail.end());
+    validate_kind(k, f);
+    s.kinds.push_back(std::move(k));
+  }
+  std::sort(s.kinds.begin(), s.kinds.end(), [](const Kind& a, const Kind& b) { return a.name < b.name; });
+  for (size_t i = 1; i < s.kinds.size(); ++i)
+    if (s.kinds[i].name == s.kinds[i - 1].name) fail(cf, "duplicate kind '" + s.kinds[i].name + "'");
+  if (s.kinds.empty()) fail(cf, "no kinds");
+  for (const auto& k : s.kinds)
+    for (const auto& pk : s.pk) {
+      auto it = std::find_if(k.cols.begin(), k.cols.end(), [&](const Field& f) { return f.name == pk; });
+      if (it == k.cols.end() || it->nullable || it->is_list() || it->is_extras())
+        fail(cf, "primary_key column '" + pk + "' must be a non-nullable scalar in " + k.name);
+    }
+  return s;
+}
+
+// ---- emit helpers ----------------------------------------------------------------------------
+std::string upper(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return s;
+}
+std::string camel(const std::string& s) {
+  std::string r;
+  bool up = true;
+  for (char c : s) {
+    if (c == '_') {
+      up = true;
+    } else {
+      r += up ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+      up = false;
+    }
+  }
+  return r;
+}
+std::string jstr(const std::string& s) {
+  std::string r = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') {
+      r += '\\';
+      r += c;
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      char b[8];
+      std::snprintf(b, sizeof b, "\\u%04x", c);
+      r += b;
+    } else {
+      r += c;
+    }
+  }
+  return r + "\"";
+}
+std::string enum_of(const Field& f) { return f.is_list() ? "HL7C_T_LIST" : f.is_extras() ? "HL7C_T_EXTRAS" : scalar(f.type)->enum_name; }
+std::string elem_enum_of(const Field& f) { return f.is_list() ? scalar(f.elem)->enum_name : enum_of(f); }
+
+std::string cpp_scalar(const Field& f) {
+  if (f.is_extras()) return "std::vector<Extra>";
+  if (f.is_list()) return std::string("std::vector<") + scalar(f.elem)->cpp + ">";
+  return scalar(f.type)->cpp;
+}
+
+std::string physical_json(const Field& f) {
+  std::ostringstream o;
+  if (f.is_extras()) {
+    o << "{\"encoding\":\"list_of_struct\",\"parquet\":\"LIST<STRUCT<extra_fields>>\",\"hdf5\":\"vlen(compound(extra_fields))\"}";
+    return o.str();
+  }
+  const TypeInfo* t = scalar(f.is_list() ? f.elem : f.type);
+  o << "{\"encoding\":" << jstr(f.is_list() ? "list" : "scalar") << ",\"parquet\":" << jstr(t->parquet)
+    << ",\"parquet_logical\":" << jstr(t->parquet_logical) << ",\"hdf5\":" << jstr(t->hdf5) << "}";
+  return o.str();
+}
+
+std::string col_json(const Field& f, const char* indent) {
+  std::ostringstream o;
+  o << indent << "{\"name\":" << jstr(f.name) << ",\"type\":" << jstr(f.type)
+    << ",\"nullable\":" << (f.nullable ? "true" : "false") << ",\"doc\":" << jstr(f.doc)
+    << ",\"unit\":" << jstr(f.unit) << ",\"physical\":" << physical_json(f) << "}";
+  return o.str();
+}
+
+std::string emit_json(const Schema& s) {
+  std::ostringstream o;
+  o << "{\n  \"schema_version\": " << s.version << ",\n  \"primary_key\": [";
+  for (size_t i = 0; i < s.pk.size(); ++i) o << (i ? "," : "") << jstr(s.pk[i]);
+  o << "],\n  \"extra_fields\": [\n";
+  for (size_t i = 0; i < std::size(kExtra); ++i) o << col_json(kExtra[i], "    ") << (i + 1 < std::size(kExtra) ? ",\n" : "\n");
+  o << "  ],\n  \"kinds\": [\n";
+  for (size_t k = 0; k < s.kinds.size(); ++k) {
+    const Kind& kd = s.kinds[k];
+    o << "    {\"name\": " << jstr(kd.name) << ", \"record_version\": " << kd.record_version << ", \"columns\": [\n";
+    for (size_t i = 0; i < kd.cols.size(); ++i) o << col_json(kd.cols[i], "      ") << (i + 1 < kd.cols.size() ? ",\n" : "\n");
+    o << "    ]}" << (k + 1 < s.kinds.size() ? ",\n" : "\n");
+  }
+  o << "  ]\n}\n";
+  return o.str();
+}
+
+std::string emit_c_header(const Schema& s) {
+  std::ostringstream o;
+  o << "/* Generated by schemagen from the schema YAML files. Do not edit. */\n"
+       "#ifndef HL7CORE_SCHEMA_H\n#define HL7CORE_SCHEMA_H\n\n"
+       "#define HL7C_SCHEMA_VERSION "
+    << s.version << "\n\n/* Logical column types. LIST: elem_type gives the element. EXTRAS: list of the fixed Extra struct. */\n"
+       "typedef enum hl7c_type {\n";
+  int n = 0;
+  for (const auto& t : kTypes) o << "  " << t.enum_name << " = " << n++ << ",\n";
+  o << "  HL7C_T_LIST = " << n << ",\n  HL7C_T_EXTRAS = " << n + 1 << "\n} hl7c_type;\n\ntypedef enum hl7c_kind {\n";
+  for (size_t i = 0; i < s.kinds.size(); ++i) o << "  HL7C_KIND_" << upper(s.kinds[i].name) << " = " << i << ",\n";
+  o << "  HL7C_KIND_COUNT = " << s.kinds.size() << "\n} hl7c_kind;\n\n#endif\n";
+  return o.str();
+}
+
+std::string emit_records(const Schema& s, const std::string& json) {
+  std::ostringstream o;
+  o << "// Generated by schemagen from schema/*.yaml. Do not edit.\n#pragma once\n\n"
+       "#include <cstddef>\n#include <cstdint>\n#include <optional>\n#include <string>\n#include <vector>\n\n"
+       "#include \"hl7core_schema.h\"\n\nnamespace hl7core::schema {\n\n"
+       "inline constexpr int schema_version = "
+    << s.version
+    << ";\n\n// elem == type except for LIST, where it is the element type.\n"
+       "struct ColumnDesc {\n  const char* name;\n  hl7c_type type;\n  hl7c_type elem;\n  bool nullable;\n};\n\n"
+       "struct KindDesc {\n  const char* name;\n  int record_version;\n  const ColumnDesc* columns;\n  std::size_t column_count;\n};\n\n"
+       "// The fixed Extra struct, stored as child columns of an EXTRAS column (DES-010).\n"
+       "inline constexpr ColumnDesc extra_columns[] = {\n";
+  for (const auto& f : kExtra) o << "    {\"" << f.name << "\", " << enum_of(f) << ", " << enum_of(f) << ", false},\n";
+  o << "};\n\nstruct Extra {\n";
+  for (const auto& f : kExtra) o << "  " << scalar(f.type)->cpp << " " << f.name << ";\n";
+  o << "};\n\n";
+  for (const auto& k : s.kinds) {
+    o << "inline constexpr ColumnDesc " << k.name << "_columns[] = {\n";
+    for (const auto& f : k.cols)
+      o << "    {\"" << f.name << "\", " << enum_of(f) << ", " << elem_enum_of(f) << ", " << (f.nullable ? "true" : "false") << "},\n";
+    o << "};\n\n";
+  }
+  o << "inline constexpr KindDesc kinds[] = {\n";
+  for (const auto& k : s.kinds)
+    o << "    {\"" << k.name << "\", " << k.record_version << ", " << k.name << "_columns, sizeof " << k.name
+      << "_columns / sizeof " << k.name << "_columns[0]},\n";
+  o << "};\n\n";
+  for (const auto& k : s.kinds) {
+    o << "struct " << camel(k.name) << "Row {\n";
+    for (const auto& f : k.cols) {
+      std::string t = cpp_scalar(f);
+      o << "  " << (f.nullable ? "std::optional<" + t + ">" : t) << " " << f.name << "{};\n";
+    }
+    o << "};\n\n";
+  }
+  o << "// The same text as schema/generated/schema.json, for the C ABI (hl7c_schema_json).\n"
+       "inline constexpr char schema_json[] = R\"hl7json(" << json << ")hl7json\";\n\n}  // namespace hl7core::schema\n";
+  return o.str();
+}
+
+std::string emit_postgres(const Schema& s) {
+  std::ostringstream o;
+  o << "-- Generated by schemagen from schema/*.yaml. Do not edit.\n"
+       "-- timestamp_ns columns are BIGINT nanoseconds since the UTC epoch; extras is JSONB (raw bytes as hex).\n";
+  for (const auto& k : s.kinds) {
+    o << "\nCREATE TABLE " << k.name << " (\n";
+    for (const auto& f : k.cols) {
+      std::string t = f.is_extras() ? "JSONB" : std::string(scalar(f.is_list() ? f.elem : f.type)->pg) + (f.is_list() ? "[]" : "");
+      o << "  " << f.name << " " << t << (f.nullable ? "" : " NOT NULL") << ",\n";
+    }
+    o << "  PRIMARY KEY (";
+    for (size_t i = 0; i < s.pk.size(); ++i) o << (i ? ", " : "") << s.pk[i];
+    o << ")\n);\n";
+  }
+  return o.str();
+}
+
+std::string emit_cql(const Schema& s) {
+  std::ostringstream o;
+  o << "-- Generated by schemagen from schema/*.yaml. Do not edit.\n"
+       "-- timestamp_ns columns are bigint nanoseconds since the UTC epoch.\n";
+  for (const auto& k : s.kinds) {
+    o << "\nCREATE TABLE " << k.name << " (\n";
+    for (const auto& f : k.cols) {
+      std::string t = f.is_extras() ? "list<frozen<tuple<text,int,int,int,int,int,blob>>>"
+                      : f.is_list() ? std::string("list<") + scalar(f.elem)->cql + ">"
+                                    : scalar(f.type)->cql;
+      o << "  " << f.name << " " << t << ",\n";
+    }
+    o << "  PRIMARY KEY (";
+    for (size_t i = 0; i < s.pk.size(); ++i) o << (i ? ", " : "") << s.pk[i];
+    o << ")\n);\n";
+  }
+  return o.str();
+}
+
+void write_file(const fs::path& p, const std::string& text) {
+  std::ofstream f(p, std::ios::binary);
+  f << text;
+  if (!f) fail(p.string(), "cannot write");
+}
+
+// ---- compatibility check ---------------------------------------------------------------------
+int check_compat(const std::string& old_json, const fs::path& new_dir) {
+  YAML::Node old = YAML::LoadFile(old_json);  // JSON is a YAML subset
+  Schema nw = load(new_dir);
+  std::vector<std::string> bad;
+  if (nw.version < old["schema_version"].as<int>()) bad.push_back("schema_version decreased");
+
+  std::map<std::string, const Kind*> nk;
+  for (const auto& k : nw.kinds) nk[k.name] = &k;
+  for (const auto& ok : old["kinds"]) {
+    const std::string kn = ok["name"].as<std::string>();
+    auto it = nk.find(kn);
+    if (it == nk.end()) {
+      bad.push_back("kind removed: " + kn);
+      continue;
+    }
+    const Kind& k = *it->second;
+    std::map<std::string, const Field*> nc;
+    for (const auto& f : k.cols) nc[f.name] = &f;
+    std::set<std::string> oldnames;
+    for (const auto& oc : ok["columns"]) {
+      const std::string cn = oc["name"].as<std::string>();
+      oldnames.insert(cn);
+      auto ci = nc.find(cn);
+      if (ci == nc.end()) {
+        bad.push_back(kn + "." + cn + ": removed or renamed");
+        continue;
+      }
+      if (ci->second->type != oc["type"].as<std::string>()) bad.push_back(kn + "." + cn + ": type changed");
+      if (oc["nullable"].as<bool>() && !ci->second->nullable) bad.push_back(kn + "." + cn + ": made non-nullable");
+    }
+    bool added = false;
+    for (const auto& f : k.cols)
+      if (!oldnames.count(f.name)) {
+        added = true;
+        if (!f.nullable) bad.push_back(kn + "." + f.name + ": new column must be nullable");
+      }
+    int orv = ok["record_version"].as<int>();
+    if (k.record_version < orv) bad.push_back(kn + ": record_version decreased");
+    if (added && k.record_version <= orv) bad.push_back(kn + ": columns added but record_version not increased");
+  }
+  for (const auto& b : bad) std::fprintf(stderr, "incompatible: %s\n", b.c_str());
+  if (bad.empty()) std::puts("compatible");
+  return bad.empty() ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::vector<std::string> a(argv + 1, argv + argc);
+  try {
+    if (a.size() == 3 && a[0] == "--check-compat") return check_compat(a[1], a[2]);
+    if (a.size() == 4 && a[0] == "--schema-dir" && a[2] == "--out") {
+      Schema s = load(a[1]);
+      fs::path out = a[3];
+      fs::create_directories(out);
+      std::string json = emit_json(s);
+      write_file(out / "schema.json", json);
+      write_file(out / "hl7core_schema.h", emit_c_header(s));
+      write_file(out / "records.hpp", emit_records(s, json));
+      write_file(out / "postgres.sql", emit_postgres(s));
+      write_file(out / "cql.cql", emit_cql(s));
+      return 0;
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "schemagen: %s\n", e.what());
+    return 1;
+  }
+  std::fputs("usage: schemagen --schema-dir DIR --out DIR | --check-compat OLD.json NEWDIR\n", stderr);
+  return 2;
+}

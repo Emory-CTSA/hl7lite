@@ -1,0 +1,21 @@
+# For one (kind, seed): the plain-C program and the C++ reference must write byte-identical canonical text,
+# and both digests must equal the committed one.
+#   -DC_EXE -DREF_EXE -DKIND -DSEED -DDIGEST -DWORK
+file(MAKE_DIRECTORY ${WORK})
+set(c_out ${WORK}/${KIND}_${SEED}.c.jsonl)
+set(ref_out ${WORK}/${KIND}_${SEED}.cpp.jsonl)
+execute_process(COMMAND ${C_EXE} ${KIND} ${SEED} ${c_out} RESULT_VARIABLE rc1 OUTPUT_VARIABLE o1 ERROR_VARIABLE e1)
+execute_process(COMMAND ${REF_EXE} ${KIND} ${SEED} ${ref_out} RESULT_VARIABLE rc2 OUTPUT_VARIABLE o2 ERROR_VARIABLE e2)
+if(NOT rc1 EQUAL 0 OR NOT rc2 EQUAL 0)
+    message(FATAL_ERROR "writer failed: C rc=${rc1} ${e1} / C++ rc=${rc2} ${e2}")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${c_out} ${ref_out} RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "${KIND} seed ${SEED}: C and C++ canonical text differ (${c_out} vs ${ref_out})")
+endif()
+string(STRIP "${o1}" o1)
+string(STRIP "${o2}" o2)
+set(want "${KIND} ${SEED} ${DIGEST}")
+if(NOT o1 STREQUAL want OR NOT o2 STREQUAL want)
+    message(FATAL_ERROR "digest mismatch: want '${want}', C '${o1}', C++ '${o2}'")
+endif()

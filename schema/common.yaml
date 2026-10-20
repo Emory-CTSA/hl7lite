@@ -1,0 +1,27 @@
+# Shared columns for every record kind (DES-011, REQ-022). Columns are listed in table order:
+# `common`, then the kind's own fields, then `trailer`. Missing values are nulls (validity bit), never sentinels.
+schema_version: 1
+primary_key: [control_id, seq]   # used by the Postgres and CQL DDL; must be non-nullable
+common:
+  - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7 message time, UTC"}
+  - {name: msg_tz_offset_min, type: int16, nullable: true, unit: min, doc: "source UTC offset of msg_time_ns"}
+  - {name: control_id, type: string, doc: "MSH-10 message control id"}
+  - {name: seq, type: int32, doc: "row ordinal within the message, 0-based"}
+  - {name: hl7_type, type: string, doc: "MSH-9, e.g. ORU^R01"}
+  - {name: profile, type: string, nullable: true, doc: "profile that parsed the message"}
+  - {name: deployment, type: string, nullable: true, doc: "deployment or site tag"}
+  - {name: source_app, type: string, nullable: true, doc: "MSH-3 sending application"}
+  - {name: hospital, type: string, nullable: true, doc: "MSH-4 sending facility"}
+  - {name: bed_unit, type: string, nullable: true, doc: "PV1-3 point of care"}
+  - {name: bed_id, type: string, nullable: true, doc: "PV1-3 bed"}
+  - {name: bed_raw, type: string, nullable: true, doc: "PV1-3 as received"}
+  - {name: patient_class, type: string, nullable: true, doc: "PV1-2"}
+  - {name: patient_id, type: string, nullable: true, doc: "PID-3 identifier"}
+  - {name: visit_id, type: string, nullable: true, doc: "PV1-19 visit number"}
+  - {name: given_name, type: string, nullable: true, doc: "PID-5 given name"}
+  - {name: family_name, type: string, nullable: true, doc: "PID-5 family name"}
+  - {name: middle_initial, type: string, nullable: true, doc: "PID-5 middle name or initial"}
+  - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
+  - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
+trailer:
+  - {name: extras, type: extras, doc: "unmapped fields and segments, retained positionally (DES-010)"}

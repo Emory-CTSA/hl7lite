@@ -1,0 +1,28 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "hl7core"
+version = "0.1.0"
+description = "Python binding for the hl7core C++ record core (DES-014)"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.scikit-build]
+cmake.source-dir = "../.."
+cmake.build-type = "Release"
+wheel.packages = ["hl7core"]
+build-dir = "build/{wheel_tag}"
+editable.mode = "redirect"
+
+[tool.scikit-build.cmake.define]
+HL7CORE_BUILD_PYTHON = "ON"
+HL7CORE_BUILD_TESTS = "OFF"
+HL7CORE_BUILD_SCHEMAGEN = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
