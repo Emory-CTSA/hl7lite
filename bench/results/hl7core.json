@@ -1,0 +1,422 @@
+[
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 53,
+  "seconds": 0.037234,
+  "msgs_per_s": 539432.78,
+  "mb_per_s": 589.81,
+  "p50_us": 1.657,
+  "p99_us": 4.962,
+  "peak_rss_kb": 34028,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 41,
+  "seconds": 0.050662,
+  "msgs_per_s": 51360.23,
+  "mb_per_s": 434.26,
+  "p50_us": 18.203,
+  "p99_us": 50.495,
+  "peak_rss_kb": 26008,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "alarm",
+  "messages": 8250,
+  "bytes": 21984854,
+  "passes": 42,
+  "seconds": 0.047382,
+  "msgs_per_s": 174117.65,
+  "mb_per_s": 463.99,
+  "p50_us": 5.148,
+  "p99_us": 16.982,
+  "peak_rss_kb": 27992,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 221044,
+   "obx": 159159,
+   "values": 158851
+  },
+  "prefix_checks": {
+   "segments": 2765,
+   "obx": 2008,
+   "values": 2001
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22001352
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 69,
+  "seconds": 0.02775,
+  "msgs_per_s": 10990.94,
+  "mb_per_s": 794.64,
+  "p50_us": 86.53,
+  "p99_us": 190.776,
+  "peak_rss_kb": 25304,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 41,
+  "seconds": 0.048722,
+  "msgs_per_s": 181295.21,
+  "mb_per_s": 451.21,
+  "p50_us": 5.147,
+  "p99_us": 13.947,
+  "peak_rss_kb": 28156,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "tokenize",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 47,
+  "seconds": 0.041613,
+  "msgs_per_s": 166100.29,
+  "mb_per_s": 529.06,
+  "p50_us": 2.231,
+  "p99_us": 54.243,
+  "peak_rss_kb": 27980,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 48,
+  "seconds": 0.041169,
+  "msgs_per_s": 487866.18,
+  "mb_per_s": 533.43,
+  "p50_us": 1.83,
+  "p99_us": 4.352,
+  "peak_rss_kb": 33260,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 34,
+  "seconds": 0.056771,
+  "msgs_per_s": 45832.87,
+  "mb_per_s": 387.52,
+  "p50_us": 20.131,
+  "p99_us": 54.559,
+  "peak_rss_kb": 25904,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "alarm",
+  "messages": 8250,
+  "bytes": 21984854,
+  "passes": 35,
+  "seconds": 0.057401,
+  "msgs_per_s": 143726.87,
+  "mb_per_s": 383.01,
+  "p50_us": 6.459,
+  "p99_us": 17.508,
+  "peak_rss_kb": 27644,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 221044,
+   "obx": 159159,
+   "values": 158851
+  },
+  "prefix_checks": {
+   "segments": 2765,
+   "obx": 2008,
+   "values": 2001
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22001352
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 18,
+  "seconds": 0.113497,
+  "msgs_per_s": 2687.31,
+  "mb_per_s": 194.29,
+  "p50_us": 362.505,
+  "p99_us": 691.931,
+  "peak_rss_kb": 25260,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 32,
+  "seconds": 0.060802,
+  "msgs_per_s": 145275.63,
+  "mb_per_s": 361.57,
+  "p50_us": 6.367,
+  "p99_us": 15.822,
+  "peak_rss_kb": 27568,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-13.3 -O3 -march=x86-64-v3",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 30,
+  "seconds": 0.068024,
+  "msgs_per_s": 101610.67,
+  "mb_per_s": 323.65,
+  "p50_us": 2.759,
+  "p99_us": 83.326,
+  "peak_rss_kb": 27056,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ }
+]

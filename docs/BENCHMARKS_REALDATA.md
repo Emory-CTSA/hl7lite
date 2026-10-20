@@ -104,3 +104,21 @@ hl7lite itself, messages per second and per-message latency (single thread): tok
 - Peak RSS is not a per-parser memory cost (it includes the file and, for 8 threads, the parent).
 - Single machine, WSL2, one run per row (passes within a run are medians, runs are not repeated); treat differences under
   about 10 percent as noise.
+
+## hl7core on real data (to run by the data owner)
+
+Run on your own streams; nothing leaves your machine and reports are numbers only.
+
+```
+cmake --preset release && cmake --build build/release --target hl7core_runner
+python bench/run_bench.py --plan --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
+python bench/run_bench.py --task tokenize extract --budget 600 --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite --out bench/results/phi_core.json
+python bench/summarize.py bench/results/phi_core.json
+```
+
+Compare against hl7lite extract at 1 thread (25.3 MB/s on ADT, 27.1 MB/s on mixed). The REQ-034 bars (5x) are about 126 MB/s on ADT and 135 MB/s on mixed.
+
+| group | hl7core extract MB/s | hl7lite extract MB/s | ratio |
+|---|---|---|---|
+| adt | to be filled from the user's run | | |
+| mixed | to be filled from the user's run | | |

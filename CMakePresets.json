@@ -20,6 +20,16 @@
       }
     },
     {
+      "name": "release",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HL7CORE_BUILD_BENCH": "ON",
+        "HL7CORE_BUILD_TESTS": "OFF"
+      }
+    },
+    {
       "name": "asan",
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/asan",

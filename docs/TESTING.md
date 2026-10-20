@@ -54,3 +54,9 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 - Binding: `pip install -e bindings/python --no-build-isolation`, then `pytest bindings/python/tests`.
 - ctest test names equal the Catch2 `TEST_CASE` names, so `frugal test` can select them.
 - Regenerate the committed schema outputs with the `schemagen_regen` target, then rebuild and rerun the digest tests.
+
+## hl7core tests (P2)
+
+- `message_test.cpp` (parse/emit round trip, numbering, errors), `text_test.cpp` (components, escapes, numeric decode), `corpus_test.cpp` (record splitting), `fuzz_test.cpp` (`kFuzzIterations` = 20000 parse/emit iterations; about 1 s dev, 5.7 s under ASan). Shared helpers: `test_util.hpp`.
+- Benchmark runner: `cmake --preset release && cmake --build build/release --target hl7core_runner`. Conformance against the malformed-form matrix: `frugal test tests/test_bench_conformance.py` (hl7core is in `ALL`/`EXT`/`EXPECT`; the runner lists there are hard-coded, not manifest-driven).
+- Benchmark: `python bench/run_bench.py --task tokenize extract --contestants hl7core hl7lite ...` (see `bench/SPEC.md`), then `python bench/summarize.py FILE`.

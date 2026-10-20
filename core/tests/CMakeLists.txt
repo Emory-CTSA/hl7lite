@@ -2,9 +2,11 @@ find_package(Catch2 3 REQUIRED)
 
 set(DIGESTS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/digests.txt)
 
-add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp)
+add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp
+               message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp)
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c Catch2::Catch2WithMain)
-target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}")
+target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
+                           HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
 include(Catch)
 catch_discover_tests(hl7core_tests)   # one ctest entry per TEST_CASE, named as in the source (frugal selects by name)
 

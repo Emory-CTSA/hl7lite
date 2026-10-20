@@ -18,13 +18,13 @@ sys.path.insert(0, str(RUNBENCH))
 import run_bench  # noqa: E402
 
 PY = ["hl7lite", "python-hl7", "hl7apy"]
-EXT = ["rust-hl7-parser", "go-esequiel378-hl7", "java-hapi-hl7v2", "cpp-split-baseline"]
+EXT = ["rust-hl7-parser", "go-esequiel378-hl7", "java-hapi-hl7v2", "cpp-split-baseline", "hl7core"]
 ALL = PY + EXT
 TASKS = ["tokenize", "extract"]
 BUDGET = 0.2
 VERSIONS = {"hl7lite": "current", "python-hl7": "0.4.5", "hl7apy": "1.3.5", "rust-hl7-parser": "hl7-parser 0.2.0",
             "go-esequiel378-hl7": "esequiel378/hl7 v0.1.0", "java-hapi-hl7v2": "hapi-base 2.3",
-            "cpp-split-baseline": "baseline"}
+            "cpp-split-baseline": "baseline", "hl7core": "hl7core P2"}
 REDERIVE = "expectation table is per library version; if a version changed, re-derive EXPECT (see module docstring)"
 MANIFEST = {r["name"]: r for r in json.loads((RUNBENCH / "runners" / "manifest.json").read_text())["runners"]}
 
@@ -74,6 +74,8 @@ EXPECT = {
     ("java-hapi-hl7v2", "extract"): frozenset(_MSHFORMS | {"bad_enc", "short_enc", "no_enc"}),
     ("cpp-split-baseline", "tokenize"): frozenset(),
     ("cpp-split-baseline", "extract"): frozenset(),
+    ("hl7core", "tokenize"): frozenset(_MSHFORMS | {"bad_enc", "no_enc"}),
+    ("hl7core", "extract"): frozenset(_MSHFORMS | {"bad_enc", "no_enc"}),
 }
 
 

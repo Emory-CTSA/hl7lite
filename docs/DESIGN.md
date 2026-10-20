@@ -89,3 +89,20 @@ Rationale is taken from code comments where stated; otherwise marked *(inferred)
 - Missing values are tracked by validity bitmaps (bit set = present), never sentinels. Offsets are int64, one arena per string/bytes column; the common schema has a non-null `seq` and primary key [control_id, seq]; kinds are ordered alphabetically.
 - Canonical form (DES-012): JSON lines in schema order; every code point outside 0x20..0x7e is `\uXXXX` (surrogate pairs above the BMP) plus `\"` and `\\`; floats (float32 widened) are quoted 16-hex IEEE bits, NaN -> 7ff8000000000000, -0 kept; bytes lowercase hex; FNV-1a 64 digest.
 - Three-way digest proof: the C++ reference writer, the plain-C writer over the C ABI and the Python binding produce byte-identical canonical text for seeded fixtures, compared against committed digests.
+
+## Message index, lazy decoding and numeric fast path (hl7core)
+
+- DES-015: `parse` is a pure function filling flat uint32 offset arrays in a caller-owned `Message`, reusing capacity (no steady-state allocation, safe per thread). A segment terminator is stored as the CR/LF run length, so empty segments never appear and `emit` is byte-exact. HL7 numbering: MSH-1 is the separator, MSH-2 the encoding characters (whole); other segments count from the first token after the name. BOM and MLLP framing are stripped.
+- DES-016: only segments and fields are indexed eagerly; repetitions, components, subcomponents and escapes are decoded on demand. `for_each_number` walks OBX.5 repetitions/components with an exact-in-double fast path (at most 15 significant digits, bounded exponent) and `std::from_chars` otherwise. Samples are double (list<float64>). Scalar byte-class loops plus memchr; no hand-written SIMD, since REQ-034 was met without it.
+- REQ-034 result (1 thread, extract, MB/s, synthetic; `bench/results/hl7core.json` merged into `docs/BENCHMARKS.md`). Real-data confirmation is the data owner's run (`docs/BENCHMARKS_REALDATA.md`).
+
+| class | hl7core | hl7lite | x hl7lite (bar) | best third party | x third party (bar) | RSS MB hl7core vs hl7lite |
+|---|---|---|---|---|---|---|
+| adt | 533.4 | 33.75 | 15.8 (5) | 17.81 Rust | 30.0 (2) | 32 vs 150 |
+| vitals | 387.5 | 22.84 | 17.0 | 21.91 Go | 17.7 | 25 vs 149 |
+| alarm | 383.0 | 27.62 | 13.9 | 16.54 Go | 23.2 | 27 vs 149 |
+| lab | 361.6 | 20.19 | 17.9 | 13.71 Go | 26.4 | 27 vs 149 |
+| mixed | 323.6 | 23.42 | 13.8 | 17.26 Go | 18.8 | 26 vs 149 |
+| waveform | 194.3 | 23.82 | 8.2 (4) | 56.50 Go | 3.4 (2) | 25 vs 149 |
+
+Memory bar: at least 3x lower RSS, achieved about 6x. All bars met with no optimization round; the runner has 0 errors and its checks equal the baseline on every class.
