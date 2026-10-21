@@ -274,3 +274,99 @@ TEST_CASE("text fused number scan equals split-then-parse on seeded token stream
   CHECK(parsed_total > 50000);
   CHECK(bad_total > 5000);
 }
+
+// Runs for_each_number on an exact-size heap copy (an over-read is an ASan error) and requires the same counts and
+// bit-identical values as the split-then-parse reference, which itself goes through parse_double / from_chars.
+static std::size_t number_scan_matches_reference(const string& text, const Separators& s) {
+  std::unique_ptr<char[]> exact(new char[text.size() ? text.size() : 1]);
+  if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
+  const string_view sv(exact.get(), text.size());
+  std::vector<double> a, b;
+  const NumberCount ca = for_each_number(sv, s, [&](double v) { a.push_back(v); });
+  const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
+  REQUIRE(ca.parsed == cb.parsed);
+  REQUIRE(ca.bad == cb.bad);
+  REQUIRE(a.size() == b.size());
+  for (std::size_t i = 0; i < a.size(); ++i) REQUIRE(std::memcmp(&a[i], &b[i], sizeof(double)) == 0);
+  return ca.parsed;
+}
+
+// frugal: verifies DES-018
+TEST_CASE("text swar number scan equals the reference for every token length, sign, shape and buffer position") {
+  const Separators s;
+  std::mt19937_64 rng(0x5A12ULL);
+  std::size_t parsed = 0;
+  // one token alone, then padded so it sits at every offset of a 16-byte window and at the very end of the buffer
+  const char* shapes[] = {"", "-", "+", ".", "-.", "5.", ".5", "-.5", "+.5", "0", "00", "000000000", "1e5", "1E+5",
+                          "1e", "9e22", "inf", "nan", "12x", "x12", "1 2", "--1", "+-1", "1-", "1+1", "007", "-007"};
+  for (const char* t : shapes) {
+    for (std::size_t pre = 0; pre < 20; ++pre) {
+      for (std::size_t post = 0; post < 20; ++post) {
+        string text;
+        for (std::size_t i = 0; i < pre; ++i) text += (i % 2) ? "12^" : "-7~";
+        text += t;
+        for (std::size_t i = 0; i < post; ++i) text += (i % 2) ? "^34" : "~5";
+        parsed += number_scan_matches_reference(text, s);
+      }
+    }
+  }
+  // digit runs of length 0..24 with and without sign, fraction digits 0..24, several neighbours, ends of the buffer
+  for (std::size_t len = 0; len <= 24; ++len) {
+    for (const char* sign : {"", "-", "+"}) {
+      string digits;
+      for (std::size_t i = 0; i < len; ++i) digits.push_back(static_cast<char>('0' + rng() % 10));
+      for (std::size_t frac = 0; frac <= 24; frac += (frac < 4 ? 1 : 5)) {
+        string tok = sign + digits;
+        if (frac) {
+          tok += '.';
+          for (std::size_t i = 0; i < frac; ++i) tok.push_back(static_cast<char>('0' + rng() % 10));
+        }
+        for (const string& text : {tok, tok + "^" + tok, "1^" + tok + "^2^3^4", string("~~") + tok + "^^", tok + "~" + tok + "~" + tok,
+                                   "123^456^789^" + tok, "5^" + tok + "~" + string(20, '1')}) {
+          parsed += number_scan_matches_reference(text, s);
+        }
+      }
+    }
+  }
+  // 15- and 16-digit mantissas (the exact-fast-path boundary), also as part of long integer runs
+  for (const char* t : {"123456789012345", "1234567890123456", "999999999999999", "9999999999999999", "0.12345678901234",
+                        "0.123456789012345", "-12345678.1234567", "12345678.12345678"}) {
+    parsed += number_scan_matches_reference(string(t) + "^1^2^3^4^5^6", s);
+    parsed += number_scan_matches_reference("1^2^3^4^5^6^" + string(t), s);
+  }
+  CHECK(parsed > 20000);
+}
+
+// frugal: verifies DES-018
+TEST_CASE("text swar number scan equals the reference on long seeded integer-heavy streams") {
+  std::mt19937_64 rng(0xB10C5ULL);
+  const Separators dflt;
+  Separators custom;
+  custom.rep = '*';
+  custom.comp = '#';
+  std::size_t parsed = 0;
+  for (int it = 0; it < 30000; ++it) {
+    const Separators& s = (it % 4 == 0) ? custom : dflt;
+    string text;
+    const int n = 1 + static_cast<int>(rng() % 40);
+    for (int k = 0; k < n; ++k) {
+      const unsigned r = static_cast<unsigned>(rng() % 20);
+      if (r < 14) {  // plain integers of 1..9 digits, mostly signed like a waveform
+        if (rng() % 3 == 0) text.push_back('-');
+        else if (rng() % 20 == 0) text.push_back('+');
+        for (std::size_t d = 0, nd = 1 + rng() % 9; d < nd; ++d) text.push_back(static_cast<char>('0' + rng() % 10));
+      } else if (r < 16) {
+        text += std::to_string(rng() % 1000) + "." + std::to_string(rng() % 1000);
+      } else if (r < 18) {
+        text += "1e" + std::to_string(rng() % 30);
+      } else if (r == 18) {
+        text.push_back("x.+-e "[rng() % 6]);
+      }  // else empty token
+      text.push_back(rng() % 2 ? s.rep : s.comp);
+      if (rng() % 15 == 0) text.push_back(rng() % 2 ? s.rep : s.comp);
+    }
+    if (rng() % 3 == 0 && !text.empty()) text.pop_back();  // token (or separator) flush against the end of the buffer
+    parsed += number_scan_matches_reference(text, s);
+  }
+  CHECK(parsed > 100000);
+}

@@ -266,3 +266,38 @@ TEST_CASE("parse_batch yields every good message and quarantines the bad ones in
   parse_batch(base, r2, m, [](std::size_t, const Message&) {}, [&](const Quarantine& x) { off = x.offset; });
   CHECK(off == kNoOffset);
 }
+
+// frugal: verifies DES-018
+TEST_CASE("message for_each_field yields exactly the field() views in order for every segment, MSH numbering included") {
+  std::vector<string> pool = testutil::samples();
+  for (const char* f : testutil::kFixtureFiles) {
+    std::size_t taken = 0;
+    for (string& r : testutil::fixture_records(f)) {
+      if (taken++ < 25) pool.push_back(std::move(r));
+    }
+  }
+  pool.push_back("MSH|^~\\&|a\rMSH|b|c\rMSH|\rPID\r|x\rOBX||\rOBX|1|NM|x||1~2^3\rPV1|1|\r\rZ|");
+  pool.push_back("MSH|^~\\&|\rMSH|^~\\&\rPID|||||");
+  std::size_t segments = 0, fields = 0;
+  for (const string& s : pool) {
+    Message m;
+    if (!parse(s, m).ok()) continue;
+    for (std::size_t i = 0; i < m.segment_count(); ++i) {
+      std::size_t next = 1;
+      m.for_each_field(i, [&](std::size_t n, string_view v) {
+        REQUIRE(n == next);
+        REQUIRE(v.data() == m.field(i, n).data());
+        REQUIRE(v == m.field(i, n));
+        ++next;
+      });
+      REQUIRE(next == m.field_count(i) + 1);
+      ++segments;
+      fields += m.field_count(i);
+    }
+    bool called = false;
+    m.for_each_field(m.segment_count(), [&](std::size_t, string_view) { called = true; });
+    CHECK_FALSE(called);
+  }
+  CHECK(segments > 100);
+  CHECK(fields > 1000);
+}

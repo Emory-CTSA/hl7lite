@@ -242,6 +242,7 @@ int compare_scans(const string& s) {
     REQUIRE(same_span(MessageAccess::seg_term(got), MessageAccess::seg_term(ref)));
     REQUIRE(same_span(MessageAccess::first(got), MessageAccess::first(ref)));
     REQUIRE(same_span(MessageAccess::field_begin(got), MessageAccess::field_begin(ref)));
+    REQUIRE(same_span(MessageAccess::tags(got), MessageAccess::tags(ref)));  // tags too
     REQUIRE(got.body() == ref.body());
     ++compared;
   }
@@ -315,6 +316,54 @@ TEST_CASE("vector scan index equals the scalar reference on edge shapes around t
   }
 }
 
+// frugal: verifies DES-018
+TEST_CASE("vector scan index equals the scalar reference for every field and terminator density per block") {
+  const string head = "MSH|^~\\&|";
+  // block-aligned body: the head is padded so the pattern starts on a 32-byte boundary of the buffer
+  const std::size_t pad = (32 - head.size() % 32) % 32;
+  std::mt19937_64 rng(0xDE515ULL);
+  for (std::size_t blocks = 1; blocks <= 3; ++blocks) {
+    const std::size_t n = 32 * blocks;
+    for (char mark : {'|', '\r', '\n'}) {
+      for (std::size_t cnt = 0; cnt <= 32; ++cnt) {
+        for (int shape = 0; shape < 6; ++shape) {
+          string body(n, 'a');
+          for (std::size_t i = 0; i < cnt; ++i) {
+            std::size_t at = 0;
+            switch (shape) {
+              case 0: at = i; break;                              // first cnt of block 0
+              case 1: at = n - 1 - i; break;                      // last cnt of the final block
+              case 2: at = (32 * i) / (cnt ? cnt : 1); break;     // spread over the first block
+              case 3: at = 2 * i; break;                          // alternating, crossing blocks when cnt > 16
+              case 4: at = 32 - cnt / 2 + i; break;               // a run straddling the first boundary
+              default: at = rng() % n; break;                     // random
+            }
+            if (at < n) body[at] = mark;
+          }
+          compare_scans(head + string(pad, 'a') + body);
+          compare_scans(head + string(pad, 'a') + body + "\rPID|1|2");
+        }
+      }
+    }
+    // every single-bit position in a block, for both mark kinds at once (one terminator and one separator)
+    for (std::size_t x = 0; x < n; ++x) {
+      for (std::size_t y : {std::size_t{0}, std::size_t{1}, n / 2, n - 1}) {
+        string body(n, 'a');
+        body[x] = '|';
+        body[y] = (y & 1) ? '\n' : '\r';
+        compare_scans(head + string(pad, 'a') + body);
+      }
+    }
+  }
+  // every field count 0..40 inside one segment and every terminator-run length around boundaries
+  for (std::size_t cnt = 0; cnt <= 40; ++cnt) {
+    string s = head;
+    for (std::size_t i = 0; i < cnt; ++i) s += "|x";
+    compare_scans(s);
+    compare_scans(s + "\r" + s);
+  }
+}
+
 // frugal: verifies DES-017
 TEST_CASE("inline accessors, MSH flag and segment tags match a naive reference on fuzzed messages") {
   std::vector<string> pool = seeds();
@@ -379,4 +428,18 @@ TEST_CASE("inline accessors, MSH flag and segment tags match a naive reference o
   }
   CHECK(checked > 1000);
   CHECK(msh_later > 100);
+}
+
+// frugal: verifies DES-017
+TEST_CASE("vector scan segment tags equal the scalar reference for short, empty and truncated names at any offset") {
+  const string head = "MSH|^~\\&|";
+  const char* const names[] = {"", "A", "AB", "ABC", "ABCD", "ABCDE", "OBX", "Z\xFF\x80"};
+  for (const char* nm : names) {
+    for (std::size_t pad = 0; pad < 70; ++pad) {
+      for (const char* tail : {"", "|", "\r", "|x", "\r\n", "\rZ"}) {
+        compare_scans(head + string(pad, 'a') + "\r" + nm + tail);
+        compare_scans(head + string(pad, '|') + "\r" + nm + tail);
+      }
+    }
+  }
 }

@@ -95,8 +95,7 @@ struct Hl7coreRunner {
                     }
                 }
             } else if (extract && (m.is_segment(i, kPid) || m.is_segment(i, kPv1) || m.is_segment(i, kObr))) {
-                const std::size_t fc = m.field_count(i);
-                for (std::size_t f = 1; f <= fc; ++f) acc += (double)m.field(i, f).size();
+                m.for_each_field(i, [&](std::size_t, sv v) { acc += (double)v.size(); });
             }
         }
         c.seg += (long)n; c.obx += obx; c.val += val;

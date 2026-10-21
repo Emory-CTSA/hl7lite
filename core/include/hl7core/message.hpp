@@ -109,6 +109,27 @@ class Message {
     return n - 1 < t ? token(i, n - 1) : std::string_view{};
   }
 
+  // Calls f(n, view) for fields n = 1..field_count(i) in order, with the numbering of field(); one running offset instead
+  // of a lookup per field. Nothing is called for an out-of-range i or a segment without a field separator.
+  // frugal: DES-018
+  template <class F>
+  void for_each_field(std::size_t i, F&& f) const {
+    if (i >= seg_begin_.size()) return;
+    const std::size_t t = tokens(i);
+    if (t == 0) return;
+    std::size_t n = 1;
+    if (is_msh(i)) {
+      f(n++, body_.substr(seg_begin_[i] + 3, 1));  // MSH-1; token 0 is then MSH-2
+    }
+    const std::uint32_t* fb = field_begin_.data() + first_[i];
+    const char* const base = body_.data();
+    for (std::size_t j = 0; j < t; ++j) {
+      const std::uint32_t b = fb[j];
+      const std::uint32_t e = j + 1 < t ? fb[j + 1] - 1 : seg_end_[i];
+      f(n++, std::string_view(base + b, e - b));
+    }
+  }
+
   // Rebuilds the body from the index alone (names, field slices joined by the field separator, recorded terminator
   // runs). Equal to body() unless the index is wrong. Appends to out.
   void emit(std::string& out) const;
