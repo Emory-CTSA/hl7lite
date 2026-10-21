@@ -79,7 +79,8 @@ struct Hl7coreRunner {
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
         for (std::size_t i = 0; i < n; ++i) {
-            if (m.is_segment(i, kObx)) {
+            const std::uint32_t tg = m.tag(i);
+            if (tg == kObx && m.is_segment(i, kObx)) {
                 ++obx;
                 const sv v = m.field(i, 5);
                 if (!v.empty()) {
@@ -94,7 +95,7 @@ struct Hl7coreRunner {
                         }
                     }
                 }
-            } else if (extract && (m.is_segment(i, kPid) || m.is_segment(i, kPv1) || m.is_segment(i, kObr))) {
+            } else if (extract && (tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
                 m.for_each_field(i, [&](std::size_t, sv v) { acc += (double)v.size(); });
             }
         }

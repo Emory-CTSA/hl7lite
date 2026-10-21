@@ -30,20 +30,6 @@ void Message::clear() {
   seg_term_.clear();
   first_.clear();
   field_begin_.clear();
-  tag_.clear();
-}
-
-// frugal: DES-017
-void Message::build_tags() {
-  const std::size_t nseg = seg_begin_.size();
-  tag_.resize(nseg);
-  const char* const base = body_.data();
-  for (std::size_t i = 0; i < nseg; ++i) {
-    const std::uint32_t len = name_len(i) < 4 ? name_len(i) : 4;
-    std::uint32_t t = 0;
-    for (std::uint32_t j = 0; j < len; ++j) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(base[seg_begin_[i] + j])) << (8 * j);
-    tag_[i] = t;
-  }
 }
 
 void Message::emit(std::string& out) const {
@@ -94,9 +80,10 @@ struct Avx2Scan {
 }  // namespace
 
 // Indexes the body: every field separator byte starts a token (the separator is never CR/LF); segments are the maximal
-// runs of non-CR/LF bytes and terminators the runs between them. Pass 1 counts (so the arrays are sized exactly),
-// pass 2 writes through raw pointers. Vector blocks never read past the buffer; the tail is scalar.
-// frugal: DES-017
+// runs of non-CR/LF bytes and terminators the runs between them. One pass writes through raw pointers into
+// uninitialised, reused storage: capacity is checked once per vector block (a block adds at most kW tokens and kW/2
+// segment entries). Vector blocks never read past the buffer; the tail is scalar.
+// frugal: DES-019
 template <class V>
 Status Message::parse_impl(std::string_view in, Message& m) {
   m.clear();
@@ -162,50 +149,41 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       p = r;
     }
     m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
-    m.build_tags();
     return {};
-  }
-
-  std::size_t nf = 0, nseg = 1;
-  std::size_t i = 0;
-  std::uint32_t carry = 0;  // previous byte was CR/LF
-  if constexpr (V::kW != 0) {
+  } else {
+    constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
+    std::uint32_t *sb = nullptr, *se = nullptr, *st = nullptr, *fi = nullptr, *fb = nullptr, *f = nullptr;
+    std::size_t scap = 0, fcap = 0;
+    std::size_t k = 0, ke = 0;  // current segment, ends written
+    // Makes room for `fneed` tokens and `sneed` segment entries, keeping what is written so far.
+    const auto grow = [&](std::size_t fneed, std::size_t sneed) {
+      const std::size_t nf_now = static_cast<std::size_t>(f - fb);
+      const std::size_t keep = f ? k + 2 : 0;
+      if (fneed > fcap) m.field_begin_.reserve(fneed, nf_now);
+      if (sneed > scap) {
+        m.seg_begin_.reserve(sneed, keep);
+        m.seg_end_.reserve(sneed, keep);
+        m.seg_term_.reserve(sneed, keep);
+        m.first_.reserve(sneed, keep);
+      }
+      sb = m.seg_begin_.data();
+      se = m.seg_end_.data();
+      st = m.seg_term_.data();
+      fi = m.first_.data();
+      fb = m.field_begin_.data();
+      f = fb + nf_now;
+      fcap = m.field_begin_.capacity();
+      scap = m.seg_begin_.capacity();
+    };
+    grow(n / 16 + 2 * V::kW, n / 32 + 2 * kSegSlack);
+    sb[0] = 0;
+    fi[0] = 0;
+    std::size_t i = 0;
+    std::uint32_t carry = 0;  // previous byte was CR/LF
     for (; i + V::kW <= n; i += V::kW) {
-      std::uint32_t mf, mt;
-      V::masks(base + i, fs, mf, mt);
-      nf += static_cast<std::size_t>(std::popcount(mf));
-      const std::uint32_t prev = (mt << 1) | carry;
-      nseg += static_cast<std::size_t>(std::popcount(~mt & prev & V::kMask));
-      carry = (mt >> (V::kW - 1)) & 1u;
-    }
-  }
-  bool pt = carry != 0;
-  for (std::size_t q = i; q < n; ++q) {
-    const char c = base[q];
-    const bool t = c == '\r' || c == '\n';
-    nf += c == fs;
-    nseg += !t && pt;
-    pt = t;
-  }
-
-  m.seg_begin_.resize(nseg);
-  m.seg_end_.resize(nseg);
-  m.seg_term_.resize(nseg);
-  m.first_.resize(nseg + 1);
-  m.field_begin_.resize(nf);
-  std::uint32_t* const sb = m.seg_begin_.data();
-  std::uint32_t* const se = m.seg_end_.data();
-  std::uint32_t* const st = m.seg_term_.data();
-  std::uint32_t* const fi = m.first_.data();
-  std::uint32_t* const fb = m.field_begin_.data();
-  std::uint32_t* f = fb;
-  std::size_t k = 0, ke = 0;  // current segment, ends written
-  sb[0] = 0;
-  fi[0] = 0;
-  carry = 0;
-  i = 0;
-  if constexpr (V::kW != 0) {
-    for (; i + V::kW <= n; i += V::kW) {
+      if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
+        grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
+      }
       std::uint32_t mf, mt;
       V::masks(base + i, fs, mf, mt);
       const std::uint32_t prev = (mt << 1) | carry;
@@ -230,31 +208,39 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       }
       carry = (mt >> (V::kW - 1)) & 1u;
     }
-  }
-  pt = carry != 0;
-  for (std::size_t q = i; q < n; ++q) {
-    const char c = base[q];
-    const bool t = c == '\r' || c == '\n';
-    if (t && !pt) {
-      se[ke++] = static_cast<std::uint32_t>(q);
-    } else if (!t && pt) {
-      ++k;
-      sb[k] = static_cast<std::uint32_t>(q);
-      fi[k] = static_cast<std::uint32_t>(f - fb);
-      st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
+    if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
+      grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
     }
-    if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
-    pt = t;
+    bool pt = carry != 0;
+    for (std::size_t q = i; q < n; ++q) {
+      const char c = base[q];
+      const bool t = c == '\r' || c == '\n';
+      if (t && !pt) {
+        se[ke++] = static_cast<std::uint32_t>(q);
+      } else if (!t && pt) {
+        ++k;
+        sb[k] = static_cast<std::uint32_t>(q);
+        fi[k] = static_cast<std::uint32_t>(f - fb);
+        st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
+      }
+      if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
+      pt = t;
+    }
+    if (pt) {
+      st[k] = static_cast<std::uint32_t>(n) - se[k];
+    } else {
+      se[ke++] = static_cast<std::uint32_t>(n);
+      st[k] = 0;
+    }
+    const std::size_t nseg = k + 1, nf = static_cast<std::size_t>(f - fb);
+    fi[nseg] = static_cast<std::uint32_t>(nf);
+    m.seg_begin_.set_size(nseg);
+    m.seg_end_.set_size(nseg);
+    m.seg_term_.set_size(nseg);
+    m.first_.set_size(nseg + 1);
+    m.field_begin_.set_size(nf);
+    return {};
   }
-  if (pt) {
-    st[k] = static_cast<std::uint32_t>(n) - se[k];
-  } else {
-    se[ke++] = static_cast<std::uint32_t>(n);
-    st[k] = 0;
-  }
-  fi[nseg] = static_cast<std::uint32_t>(nf);
-  m.build_tags();
-  return {};
 }
 
 namespace detail {

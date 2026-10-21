@@ -30,6 +30,15 @@
       }
     },
     {
+      "name": "test-avx2",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/avx2",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HL7CORE_BUILD_TESTS": "ON"
+      }
+    },
+    {
       "name": "asan",
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/asan",

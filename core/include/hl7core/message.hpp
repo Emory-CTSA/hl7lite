@@ -10,6 +10,8 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,6 +51,59 @@ inline const char* status_name(Status s) { return status_name(s.code); }
 
 class Message;
 namespace detail {
+// Index array with uninitialised storage: capacity is grown geometrically and kept across clear(), so a parse writes
+// its offsets without first zero-filling them (DES-019). Copyable (deep copy of the used prefix).
+// frugal: DES-019
+class IndexBuf {
+ public:
+  IndexBuf() = default;
+  IndexBuf(const IndexBuf& o) { assign(o); }
+  IndexBuf& operator=(const IndexBuf& o) {
+    if (this != &o) assign(o);
+    return *this;
+  }
+  IndexBuf(IndexBuf&& o) noexcept : p_(std::move(o.p_)), size_(o.size_), cap_(o.cap_) { o.size_ = o.cap_ = 0; }
+  IndexBuf& operator=(IndexBuf&& o) noexcept {
+    p_ = std::move(o.p_);
+    size_ = o.size_;
+    cap_ = o.cap_;
+    o.size_ = o.cap_ = 0;
+    return *this;
+  }
+  std::uint32_t* data() { return p_.get(); }
+  const std::uint32_t* data() const { return p_.get(); }
+  std::size_t size() const { return size_; }
+  std::size_t capacity() const { return cap_; }
+  std::uint32_t operator[](std::size_t i) const { return p_[i]; }
+  void clear() { size_ = 0; }
+  void set_size(std::size_t n) { size_ = n; }  // n <= capacity(); elements [size, n) must have been written
+  // Capacity >= n, keeping the first `keep` elements (default-initialised, never zeroed, new storage).
+  void reserve(std::size_t n, std::size_t keep) {
+    if (n <= cap_) return;
+    std::size_t c = cap_ + cap_ / 2;
+    if (c < n) c = n;
+    std::unique_ptr<std::uint32_t[]> q(new std::uint32_t[c]);
+    if (keep) std::memcpy(q.get(), p_.get(), keep * sizeof(std::uint32_t));
+    p_ = std::move(q);
+    cap_ = c;
+  }
+  void push_back(std::uint32_t v) {
+    if (size_ == cap_) reserve(size_ + 1, size_);
+    p_[size_++] = v;
+  }
+  operator std::span<const std::uint32_t>() const { return {p_.get(), size_}; }
+
+ private:
+  void assign(const IndexBuf& o) {
+    size_ = 0;
+    reserve(o.size_, 0);
+    if (o.size_) std::memcpy(p_.get(), o.p_.get(), o.size_ * sizeof(std::uint32_t));
+    size_ = o.size_;
+  }
+  std::unique_ptr<std::uint32_t[]> p_;
+  std::size_t size_ = 0, cap_ = 0;
+};
+
 enum class Scan { scalar, sse2, avx2 };
 Status parse_as(Scan, std::string_view, Message&);
 // True when this build contains the given scan path (scalar always).
@@ -84,12 +139,16 @@ class Message {
     if (i >= seg_begin_.size()) return {};
     return body_.substr(seg_begin_[i], name_len(i));
   }
-  // First four bytes of the segment name packed little-endian (zero padded), computed once at parse; 0 when i is out of
-  // range. Compare against segment_tag("OBX"); is_segment() also checks the name length, so it is exact.
-  // frugal: DES-017
-  std::uint32_t tag(std::size_t i) const { return i < tag_.size() ? tag_[i] : 0; }
+  // First four bytes of the segment name packed little-endian (zero padded), computed on demand with one masked load;
+  // 0 when i is out of range. Compare against segment_tag("OBX"); is_segment() also checks the name length, so it is
+  // exact. Call tag() once per segment when testing several names.
+  // frugal: DES-019
+  std::uint32_t tag(std::size_t i) const { return i < seg_begin_.size() ? tag_of(i, name_len(i)) : 0; }
+  // frugal: DES-019
   bool is_segment(std::size_t i, std::uint32_t t) const {
-    return i < tag_.size() && tag_[i] == t && name_len(i) == tag_len(t);
+    if (i >= seg_begin_.size()) return false;
+    const std::uint32_t nl = name_len(i);
+    return nl == tag_len(t) && tag_of(i, nl) == t;
   }
   // HL7 numbering: MSH-1 is the separator byte, MSH-2 the encoding characters (whole); for every other segment field
   // 1 is the first token after the name. Out-of-range i or n gives an empty view (n = 0 is always empty).
@@ -155,14 +214,26 @@ class Message {
   }
   static constexpr std::uint32_t tag_len(std::uint32_t t) { return t ? (32 - std::countl_zero(t) + 7) / 8 : 0; }
   static constexpr std::uint32_t kMshTag = 'M' | ('S' << 8) | ('H' << 16);
-  void build_tags();
+  // frugal: DES-019
+  std::uint32_t tag_of(std::size_t i, std::uint32_t nl) const {
+    static_assert(std::endian::native == std::endian::little, "tag packing assumes little endian");
+    const std::uint32_t len = nl < 4 ? nl : 4;
+    const std::size_t b = seg_begin_[i];
+    if (b + 4 <= body_.size()) {
+      std::uint32_t w;
+      std::memcpy(&w, body_.data() + b, 4);
+      return len >= 4 ? w : w & ((1u << (8 * len)) - 1u);
+    }
+    std::uint32_t t = 0;
+    for (std::uint32_t j = 0; j < len; ++j) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(body_[b + j])) << (8 * j);
+    return t;
+  }
 
   std::string_view body_;
   Separators seps_;
-  std::vector<std::uint32_t> seg_begin_, seg_end_, seg_term_;  // start, end (terminator excluded), terminator run length
-  std::vector<std::uint32_t> first_;                           // segment_count()+1 prefix into field_begin_
-  std::vector<std::uint32_t> field_begin_;                     // start offset of each token (after the separator)
-  std::vector<std::uint32_t> tag_;                             // per segment: first 4 name bytes, see tag()
+  detail::IndexBuf seg_begin_, seg_end_, seg_term_;  // start, end (terminator excluded), terminator run length
+  detail::IndexBuf first_;                           // segment_count()+1 prefix into field_begin_
+  detail::IndexBuf field_begin_;                     // start offset of each token (after the separator)
 };
 
 // Packs up to four ASCII characters the way Message::tag() does: segment_tag("OBX").
@@ -183,7 +254,6 @@ struct MessageAccess {
   static std::span<const std::uint32_t> seg_term(const Message& m) { return m.seg_term_; }
   static std::span<const std::uint32_t> first(const Message& m) { return m.first_; }
   static std::span<const std::uint32_t> field_begin(const Message& m) { return m.field_begin_; }
-  static std::span<const std::uint32_t> tags(const Message& m) { return m.tag_; }
 };
 }  // namespace detail
 

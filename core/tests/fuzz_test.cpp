@@ -242,7 +242,7 @@ int compare_scans(const string& s) {
     REQUIRE(same_span(MessageAccess::seg_term(got), MessageAccess::seg_term(ref)));
     REQUIRE(same_span(MessageAccess::first(got), MessageAccess::first(ref)));
     REQUIRE(same_span(MessageAccess::field_begin(got), MessageAccess::field_begin(ref)));
-    REQUIRE(same_span(MessageAccess::tags(got), MessageAccess::tags(ref)));  // tags too
+    for (std::size_t i = 0; i < got.segment_count(); ++i) REQUIRE(got.tag(i) == ref.tag(i));  // tags too
     REQUIRE(got.body() == ref.body());
     ++compared;
   }
@@ -439,6 +439,148 @@ TEST_CASE("vector scan segment tags equal the scalar reference for short, empty 
       for (const char* tail : {"", "|", "\r", "|x", "\r\n", "\rZ"}) {
         compare_scans(head + string(pad, 'a') + "\r" + nm + tail);
         compare_scans(head + string(pad, '|') + "\r" + nm + tail);
+      }
+    }
+  }
+}
+
+// ---- single pass, reused storage, framing and lazy tags (DES-019) ----
+namespace {
+
+bool same_index(const Message& a, const Message& b) {
+  return a.body() == b.body() && same_span(MessageAccess::seg_begin(a), MessageAccess::seg_begin(b)) &&
+         same_span(MessageAccess::seg_end(a), MessageAccess::seg_end(b)) &&
+         same_span(MessageAccess::seg_term(a), MessageAccess::seg_term(b)) &&
+         same_span(MessageAccess::first(a), MessageAccess::first(b)) &&
+         same_span(MessageAccess::field_begin(a), MessageAccess::field_begin(b));
+}
+
+// Reference tag: the byte loop with the name-length rule.
+std::uint32_t ref_tag(string_view name) {
+  std::uint32_t t = 0;
+  for (std::size_t j = 0; j < name.size() && j < 4; ++j) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(name[j])) << (8 * j);
+  return t;
+}
+
+}  // namespace
+
+// frugal: verifies DES-019
+TEST_CASE("single-pass index equals the scalar reference for lengths 0..200 and capacity growth") {
+  const string head = "MSH|^~\\&|";
+  for (std::size_t len = 0; len <= 200; ++len) {
+    compare_scans(head + string(len, '|') + "\r");
+    compare_scans(head + string(len, '\r') + "x|");
+    string mix;
+    for (std::size_t i = 0; i < len; ++i) mix += (i % 3 == 0) ? '|' : (i % 3 == 1 ? 'a' : '\r');
+    compare_scans(head + mix);
+  }
+  // far beyond the initial capacity estimate: many tokens, many one-byte segments, long terminator runs
+  compare_scans(head + string(20000, '|'));
+  string segs = head;
+  for (int i = 0; i < 5000; ++i) segs += "a|\r";
+  compare_scans(segs);
+  compare_scans(head + string(9000, '\r') + "A");
+  string nl = head;
+  for (int i = 0; i < 4000; ++i) nl += "|\n\n";
+  compare_scans(nl);
+}
+
+// frugal: verifies DES-019
+TEST_CASE("single-pass index equals the scalar reference on seeded fuzz mutations (second seed)") {
+  const std::vector<string> pool = seeds();
+  std::mt19937_64 rng(0xD0E5019ULL);
+  for (int it = 0; it < kFuzzIterations / 4; ++it) {
+    string s = pool[rng() % pool.size()];
+    mutate(s, rng, pool);
+    compare_scans(s);
+  }
+}
+
+// frugal: verifies DES-019
+TEST_CASE("one Message reused across large, small and large parses carries no stale data") {
+  const string head = "MSH|^~\\&|";
+  string big = head, mid = head + "PID|1|2|3\rOBX|1|NM|x||5\r", small = head + "A";
+  for (int i = 0; i < 3000; ++i) big += "OBX|" + std::to_string(i) + "|NM|a^b||1.5\r\n";
+  const string order[] = {big, small, mid, big, mid, small, string(head) + string(500, '|'), small, big};
+  for (Scan k : {Scan::scalar, Scan::sse2, Scan::avx2}) {
+    if (!detail::scan_available(k)) continue;
+    Message reused;
+    for (const string& s : order) {
+      Message fresh;
+      REQUIRE(detail::parse_as(k, s, reused).ok());
+      REQUIRE(detail::parse_as(k, s, fresh).ok());
+      REQUIRE(same_index(reused, fresh));
+      REQUIRE(reused.segment_count() == fresh.segment_count());
+      for (std::size_t i = 0; i < fresh.segment_count(); ++i) {
+        REQUIRE(reused.tag(i) == fresh.tag(i));
+        REQUIRE(reused.field_count(i) == fresh.field_count(i));
+      }
+    }
+    Message copy = reused;  // copies stay valid and independent of the source
+    REQUIRE(detail::parse_as(k, small, reused).ok());
+    REQUIRE(copy.segment_count() == 3000);
+    Message moved = std::move(copy);
+    REQUIRE(moved.segment_count() == 3000);
+  }
+  // an error leaves an empty index, and the next parse is clean
+  Message m;
+  REQUIRE(parse(big, m).ok());
+  REQUIRE_FALSE(parse("PID|1", m).ok());
+  CHECK(m.segment_count() == 0);
+  REQUIRE(parse(small, m).ok());
+  CHECK(m.segment_count() == 1);
+}
+
+// frugal: verifies DES-019
+TEST_CASE("MLLP framing combinations strip identically on every scan path") {
+  const string core = "MSH|^~\\&|A\rPID|1\r";
+  const string cases[] = {
+      "\x0B" + core + "\x1C\x0D", "\x0B" + core + "\x1C", "\x0B" + core, core + "\x1C\x0D", core + "\x1C", core + "\x0D",
+      "\x0B" + core.substr(0, 9),                         // truncated frame
+      "\x0B\x1C\x0D", "\x1C\x0D", "\x1C", "\x0B", "\x0B\x0B" + core, core + "\x1C\x0D\x1C\x0D", core + "\x1C\x1C",
+      "\xEF\xBB\xBF\x0B" + core + "\x1C\x0D", "\xEF\xBB\xBF" + core + "\x1C", "MSH\x1C", "MSH\x1C\x0D", "MSH", "MSH|",
+      "MSH|^~\\&\x1C\x0D", "MSH|^~\\&|\x1C", "MSH|^~\\\x1C"};
+  for (const string& c : cases) compare_scans(c);
+  Message m;  // the Message views its buffer: keep named strings alive
+  const string framed = "\x0B" + core + "\x1C\x0D", unframed = core + "\x1C\x0D", twice = core + "\x1C\x0D\x1C\x0D",
+               plain_cr = core + "\x0D";
+  REQUIRE(parse(framed, m).ok());
+  CHECK(m.body() == core);
+  REQUIRE(parse(unframed, m).ok());  // unframed input ending in FS CR is stripped too
+  CHECK(m.body() == core);
+  REQUIRE(parse(twice, m).ok());  // stripped once only
+  CHECK(m.body() == core + "\x1C\x0D");
+  REQUIRE(parse(plain_cr, m).ok());
+  CHECK(m.body() == plain_cr);
+  CHECK(parse("MSH\x1C", m).code == Err::msh_too_short);
+  CHECK(parse("MSH\x1C", m).pos == 3);
+}
+
+// frugal: verifies DES-019
+TEST_CASE("lazy segment tag equals the byte-loop computation for names 0..6 at every offset, no over-read") {
+  const string head = "MSH|^~\\&|x\r";
+  for (std::size_t len = 0; len <= 6; ++len) {
+    for (std::size_t pad = 0; pad < 10; ++pad) {
+      for (const char* tail : {"", "|f", "|", "\r", "\r\n"}) {
+        string name;
+        for (std::size_t j = 0; j < len; ++j) name += static_cast<char>('A' + j);
+        if (len == 3 && pad == 1) name = string("O\0X", 3);  // a NUL inside the name: the length rule still decides
+        const string s = head + string(pad, 'z') + (pad ? "\r" : "") + name + tail;
+        std::unique_ptr<char[]> exact(new char[s.size()]);  // exact size: an over-read trips ASan
+        std::memcpy(exact.get(), s.data(), s.size());
+        Message m;
+        REQUIRE(parse(string_view(exact.get(), s.size()), m).ok());
+        for (std::size_t i = 0; i < m.segment_count(); ++i) {
+          const string_view nm = m.segment_name(i);
+          REQUIRE(m.tag(i) == ref_tag(nm));
+          REQUIRE(m.is_segment(i, ref_tag(nm)) == (nm.size() <= 4));
+        }
+        REQUIRE(m.tag(m.segment_count()) == 0);
+        REQUIRE_FALSE(m.is_segment(m.segment_count(), 0));
+        if (len == 3) {
+          const std::size_t last = m.segment_count() - 1;
+          if (name == "ABC" && string_view(tail).empty()) REQUIRE(m.is_segment(last, segment_tag("ABC")));
+        }
       }
     }
   }

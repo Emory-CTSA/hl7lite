@@ -40,7 +40,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 15,429 | 16.87 | 177.7 | 6,466.9 | 427 | 0.10x |  |
 | hl7apy | 1.3.5 | 1 | 69 | 0.07 | 13,544.1 | 28,699.3 | 60 | 0.002x | first 654 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 365 | 0.40 | 17,121.4 | 54,731.5 | 103 | 0.002x | first 87 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 1,052,582 | 1,150.89 | 0.9 | 1.7 | 41 | 31.61x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 1,314,523 | 1,437.29 | 0.7 | 3.9 | 45 | 39.47x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 10,713 | 11.71 | 85.3 | 196.2 | 869 | 0.32x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 48,004 | 52.49 | 92.7 | 233.1 | 1,342 | 0.31x |  |
 | python-hl7 | 0.4.5 | 1 | 1,878 | 2.06 | 494.2 | 1,132.7 | 60 | 0.057x |  |
@@ -60,7 +60,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 5,784 | 48.91 | 650.1 | 10,087.8 | 176 | 0.36x |  |
 | hl7apy | 1.3.5 | 1 | 5 | 0.04 | 174,649.1 | 342,908.5 | 59 | 0.002x | first 53 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 20 | 0.19 | 312,034.2 | 475,825.4 | 113 | 0.001x | first 10 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 120,536 | 1,019.14 | 7.9 | 19.0 | 26 | 39.54x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 138,156 | 1,168.12 | 6.9 | 17.5 | 27 | 45.32x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 472 | 3.99 | 1,262.2 | 7,586.1 | 874 | 0.15x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 1,899 | 16.06 | 1,295.9 | 18,582.1 | 1,711 | 0.12x |  |
 | python-hl7 | 0.4.5 | 1 | 135 | 1.15 | 7,129.0 | 17,906.1 | 59 | 0.045x | first 1232 msgs only (time budget) |
@@ -80,7 +80,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 11,353 | 30.25 | 222.1 | 8,028.1 | 210 | 0.17x |  |
 | hl7apy | 1.3.5 | 1 | 25 | 0.07 | 38,095.8 | 82,571.1 | 60 | 0.002x | first 248 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 121 | 0.32 | 50,496.8 | 148,918.3 | 108 | 0.002x | first 31 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 354,754 | 945.36 | 2.7 | 6.9 | 30 | 28.84x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 402,085 | 1,071.49 | 2.3 | 6.8 | 31 | 32.68x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 1,548 | 4.13 | 309.9 | 8,657.0 | 1,101 | 0.13x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 6,377 | 16.99 | 324.6 | 12,932.8 | 1,544 | 0.098x |  |
 | python-hl7 | 0.4.5 | 1 | 561 | 1.50 | 1,680.2 | 4,765.1 | 59 | 0.046x | first 6060 msgs only (time budget) |
@@ -100,7 +100,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 4,318 | 312.21 | 1,120.6 | 9,474.0 | 137 | 0.55x |  |
 | hl7apy | 1.3.5 | 1 | 1 | 0.04 | 2,286,471.9 | 2,502,505.9 | 102 | 0.000x | first 10 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 2 | 0.16 | 2,606,612.4 | 3,505,044.7 | 191 | 0.000x | first 10 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 52,669 | 3,807.96 | 17.9 | 50.1 | 25 | 33.17x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 69,614 | 5,033.01 | 13.5 | 41.7 | 26 | 43.84x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 6 | 0.46 | 1,115,857.2 | 2,023,412.4 | 3,984 | 0.001x |  |
 | python-hl7 | 0.4.5 | 1 | 17 | 1.23 | 56,069.6 | 108,283.3 | 59 | 0.011x | first 178 msgs only (time budget) |
 | python-hl7 | 0.4.5 | 8 | 94 | 6.32 | 75,222.9 | 151,599.9 | 107 | 0.011x | first 25 msgs only (time budget) |
@@ -119,7 +119,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 11,393 | 28.36 | 251.2 | 7,274.1 | 280 | 0.22x |  |
 | hl7apy | 1.3.5 | 1 | 16 | 0.04 | 60,206.4 | 130,860.8 | 60 | 0.002x | first 162 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 71 | 0.17 | 101,487.8 | 148,085.5 | 110 | 0.001x | first 21 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 357,462 | 889.67 | 2.6 | 7.2 | 30 | 35.62x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 414,440 | 1,031.47 | 2.3 | 6.7 | 31 | 41.30x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 3,205 | 7.98 | 301.3 | 668.4 | 1,079 | 0.32x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 12,985 | 32.32 | 348.2 | 4,602.2 | 1,804 | 0.25x |  |
 | python-hl7 | 0.4.5 | 1 | 445 | 1.11 | 2,104.2 | 5,343.3 | 59 | 0.044x | first 4051 msgs only (time budget) |
@@ -139,7 +139,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 11,412 | 36.35 | 223.4 | 6,145.1 | 181 | 0.21x |  |
 | hl7apy | 1.3.5 | 1 | 12 | 0.05 | 20,660.8 | 1,291,846.1 | 77 | 0.001x | first 122 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 79 | 0.21 | 38,811.7 | 285,475.5 | 143 | 0.001x | first 23 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 358,091 | 1,140.58 | 1.1 | 15.4 | 30 | 31.77x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 418,995 | 1,334.57 | 0.9 | 12.5 | 31 | 37.17x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 87 | 0.28 | 101.5 | 2,383.6 | 1,043 | 0.008x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 463 | 1.48 | 152.2 | 9,345.3 | 3,581 | 0.009x |  |
 | python-hl7 | 0.4.5 | 1 | 420 | 1.32 | 601.1 | 17,326.9 | 59 | 0.037x | first 4338 msgs only (time budget) |
@@ -161,7 +161,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 15,873 | 17.36 | 187.9 | 4,742.7 | 433 | 0.12x |  |
 | hl7apy | 1.3.5 | 1 | 70 | 0.08 | 13,369.9 | 28,153.7 | 60 | 0.002x | first 701 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 304 | 0.33 | 20,962.8 | 66,881.2 | 103 | 0.002x | first 88 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 1,008,083 | 1,102.23 | 0.9 | 3.4 | 41 | 32.66x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 1,233,064 | 1,348.22 | 0.7 | 1.5 | 44 | 39.95x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 10,168 | 11.12 | 90.5 | 199.2 | 980 | 0.33x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 48,438 | 52.96 | 95.7 | 357.8 | 1,570 | 0.35x |  |
 | python-hl7 | 0.4.5 | 1 | 1,933 | 2.12 | 489.8 | 1,128.1 | 60 | 0.063x | first 19504 msgs only (time budget) |
@@ -181,7 +181,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 6,455 | 54.58 | 753.9 | 6,320.5 | 193 | 0.44x |  |
 | hl7apy | 1.3.5 | 1 | 5 | 0.04 | 200,775.4 | 381,183.3 | 59 | 0.002x | first 52 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 16 | 0.15 | 492,788.6 | 580,094.4 | 113 | 0.001x | first 10 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 105,343 | 890.68 | 9.1 | 22.8 | 26 | 39.01x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 117,721 | 995.34 | 8.0 | 19.2 | 26 | 43.59x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 957 | 8.09 | 990.3 | 2,584.0 | 918 | 0.35x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 4,341 | 36.70 | 1,171.7 | 7,528.6 | 1,627 | 0.29x |  |
 | python-hl7 | 0.4.5 | 1 | 134 | 1.14 | 7,224.2 | 17,988.1 | 59 | 0.050x | first 1341 msgs only (time budget) |
@@ -201,7 +201,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 10,926 | 29.12 | 229.9 | 7,781.6 | 250 | 0.21x |  |
 | hl7apy | 1.3.5 | 1 | 24 | 0.06 | 41,216.8 | 89,722.1 | 59 | 0.002x | first 238 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 108 | 0.29 | 56,112.7 | 157,924.4 | 109 | 0.002x | first 31 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 314,515 | 838.13 | 3.0 | 7.7 | 30 | 30.34x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 348,827 | 929.56 | 2.7 | 7.9 | 30 | 33.65x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 3,284 | 8.75 | 285.0 | 753.3 | 837 | 0.32x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 16,976 | 45.24 | 289.3 | 4,503.0 | 1,352 | 0.32x |  |
 | python-hl7 | 0.4.5 | 1 | 571 | 1.52 | 1,680.2 | 4,733.2 | 59 | 0.055x | first 5914 msgs only (time budget) |
@@ -221,7 +221,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 2,516 | 181.92 | 2,003.8 | 12,814.8 | 117 | 1.47x |  |
 | hl7apy | 1.3.5 | 1 | 0 | 0.03 | 2,914,779.7 | 3,344,504.9 | 101 | 0.001x | first 10 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 2 | 0.11 | 3,668,070.0 | 5,388,609.5 | 190 | 0.001x | first 10 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 6,994 | 505.69 | 141.5 | 235.3 | 25 | 21.23x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 7,165 | 518.01 | 137.9 | 228.4 | 25 | 21.75x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 8 | 0.55 | 908,748.8 | 1,786,541.9 | 3,762 | 0.004x |  |
 | python-hl7 | 0.4.5 | 1 | 16 | 1.13 | 60,122.1 | 119,000.0 | 59 | 0.048x | first 166 msgs only (time budget) |
 | python-hl7 | 0.4.5 | 8 | 78 | 5.33 | 75,614.1 | 232,479.7 | 107 | 0.043x | first 22 msgs only (time budget) |
@@ -240,7 +240,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 10,615 | 26.42 | 259.2 | 7,759.6 | 331 | 0.31x |  |
 | hl7apy | 1.3.5 | 1 | 15 | 0.04 | 64,370.3 | 119,854.1 | 60 | 0.002x | first 157 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 47 | 0.11 | 153,571.0 | 235,593.1 | 110 | 0.001x | first 19 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 313,005 | 779.02 | 3.0 | 7.6 | 30 | 38.59x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 351,339 | 874.42 | 2.7 | 7.5 | 30 | 43.31x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 3,119 | 7.76 | 315.5 | 573.8 | 844 | 0.38x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 14,217 | 35.38 | 388.3 | 1,277.1 | 1,554 | 0.42x |  |
 | python-hl7 | 0.4.5 | 1 | 461 | 1.15 | 2,087.4 | 5,515.5 | 59 | 0.057x | first 4332 msgs only (time budget) |
@@ -260,7 +260,7 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 8 | 9,989 | 31.82 | 218.8 | 7,826.5 | 202 | 0.30x |  |
 | hl7apy | 1.3.5 | 1 | 10 | 0.03 | 20,691.7 | 2,196,493.8 | 74 | 0.001x | first 88 msgs only (time budget) |
 | hl7apy | 1.3.5 | 8 | 57 | 0.15 | 42,924.7 | 297,595.6 | 139 | 0.001x | first 17 msgs only (time budget) |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 235,905 | 751.40 | 1.2 | 36.1 | 28 | 32.09x |  |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 | 1 | 258,047 | 821.92 | 1.0 | 40.5 | 29 | 35.10x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 88 | 0.28 | 126.5 | 10,319.0 | 970 | 0.012x |  |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 8 | 464 | 1.48 | 164.5 | 10,640.5 | 3,439 | 0.014x |  |
 | python-hl7 | 0.4.5 | 1 | 417 | 1.30 | 585.2 | 14,752.7 | 59 | 0.056x | first 4181 msgs only (time budget) |
