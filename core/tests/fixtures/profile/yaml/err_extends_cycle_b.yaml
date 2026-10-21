@@ -1,0 +1,3 @@
+# Failing fixture: b extends a.
+name: b
+extends: [err_extends_cycle_a]

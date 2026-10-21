@@ -1,0 +1,14 @@
+# GE Unity patient-info OBX codes (legacy `_pid_codes['GEUnityIS']`, REQ-018). The legacy key is 9 characters and
+# matches `OBR.21[:9]`, so this is parity (a prefix test on `GEUnityIS`). No sample OBR.21 of this vendor is listed in
+# the legacy comments.
+# Flag for the owner, not changed: the legacy values look swapped against the comment block of
+# hl7_extractor_obx.py (lines 101-104 list 3185 as a first name and 2901 as a last name), but the table has
+# first_name 2901 and last_name 3185. The table values are kept.
+name: vendor_ge_unity
+vendors:
+  - id: ge_unity
+    match: {field: OBR.21, starts_with: "GEUnityIS"}
+    codes:
+      mrn: "CAPSULE:1929"
+      first_name: "CAPSULE:2901"
+      last_name: "CAPSULE:3185"

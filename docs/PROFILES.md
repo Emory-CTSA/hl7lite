@@ -1,0 +1,517 @@
+# Profiles: compiled format and recipe language
+
+A profile holds the vendor and site rules for one institution as data: how a field such as PV1.3 is split into
+named values, which table maps a unit to a canonical name, which code table a vendor uses, and which message kind an
+OBR.4 value means. Profiles are authored in YAML in layers (base, vendor, site, overlay), compiled offline into one
+canonical JSON file, and loaded by the core with `load_profile()` (`core/include/hl7core/profile.hpp`). The core has
+no YAML or JSON dependency; `core/src/json.cpp` is a strict RFC 8259 reader (duplicate keys, lone surrogates,
+invalid UTF-8, trailing commas and nesting beyond 64 levels are errors).
+
+This document specifies the compiled file (`profile_format: 1`) and the recipe language that its rules use, then the
+YAML authoring form and layering that the `hl7core-profile` tool compiles into it, and the coding tables a profile can
+pin. A worked example is `core/tests/fixtures/profile/site_a.json` (compiled) and `site_a.yaml` (authored, layered on
+`base.yaml` and `vendor/alpha.yaml`).
+
+Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables), [Recipe sets](#recipe-sets),
+[Rules](#rules), [Predicates](#predicates-when), [Templates](#templates), [Transforms](#transforms),
+[then and post](#then-and-post), [Hooks](#hooks), [Vendors](#vendors), [Dispatch](#dispatch),
+[Examples](#examples), [Errors](#errors-and-validation), [Resolver](#running-a-profile),
+[Authoring in YAML](#authoring-in-yaml), [Layers and merge](#layers-and-merge), [The hl7core-profile tool](#the-hl7core-profile-tool),
+[Coding tables](#coding-tables), [The Emory profile](#the-emory-profile), [Verifying your own data](#verifying-your-own-data),
+[Differences from the legacy code](#differences-from-the-legacy-code).
+
+## Conventions
+
+- Unknown keys are rejected everywhere, so a misspelt key never silently does nothing. Where a `note` key is allowed
+  (rules and `then` steps) it is ignored.
+- Lists keep their order and the order is meaning: rules are tried top to bottom, `take` assigns in key order, `then`
+  steps run in sequence.
+- Every value a rule produces is a string. A missing value is the empty string (the legacy `missing_values[str]`).
+- Names you choose (tables, recipe sets, outputs, rule ids) are plain text. Output names must match
+  `[A-Za-z_][A-Za-z0-9_]*` and must not be one of `components text all any not test of` or `c<number>`.
+- Regular expressions are ECMAScript, run with `std::regex`, and limited to an RE2-compatible subset (see
+  [Errors](#errors-and-validation)). They search (unanchored): write `^` and `$` to anchor. `\d` is ASCII.
+
+## Top level
+
+```json
+{
+  "profile_format": 1,
+  "name": "site_a",
+  "layers": ["base", "vendor/alpha", "site/a"],
+  "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
+  "hooks": ["swap_hook"],
+  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "examples": [], "coding": []
+}
+```
+
+| key | type | meaning |
+|---|---|---|
+| `profile_format` | integer, required | must be `1`; any other value is `bad_format` |
+| `name` | string, required | the profile's name |
+| `layers` | array of strings | informational: the layers merged into this file, in order (base first) |
+| `tz` | object | time-zone policy, see below; consumed by `TimeParser` (`core/include/hl7core/time.hpp`) |
+| `hooks` | array of strings | hook names the profile needs; each must be registered by the embedding program |
+| `tables` | object | [tables](#tables) |
+| `recipes` | object | [recipe sets](#recipe-sets) keyed by name; by convention `pv1_3`, `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6` |
+| `vendors` | array | [vendor layers](#vendors) with per-vendor code tables |
+| `dispatch` | array | [kind dispatch](#dispatch) rules |
+| `examples` | array | [executable examples](#examples) |
+| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; `load_coding()` opens and verifies the files |
+
+`tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
+(integer, -1439..1439, for hosts without tzdata). Real UTC offsets are multiples of 15 minutes (`-0500`, `+0530`,
+`+0545`), so an explicit offset in a timestamp is used as is when it is on that grid. `repair` is an array of
+`{"snap_offset_minutes": 1..7}` rules (several rules: the widest wins): an off-grid offset within that many minutes of the
+nearest 15-minute multiple is snapped to it (`-0359` becomes `-0400`, `+0544` becomes `+0545` with 1); any other off-grid
+offset, or one that would snap to 24 h, is `bad_offset`. Without a `repair` block the tolerance is 0, so every off-grid
+offset is `bad_offset`. The tolerance is limited to 7 so the nearest grid point is unique.
+
+`TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` to int64 UTC nanoseconds plus the applied offset
+in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `nonexistent_local`, `ambiguous_local`, `no_zone`, ...), never an
+exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
+there is no `tz`. No process-global `TZ` is touched, so profiles with different zones coexist in one process, and one
+`TimeParser` is safe to share across threads. The zone's transitions are copied out of the system tzdb once, in the
+constructor (libstdc++'s lazy `get_info` cache races under TSan); a host without tzdata should use `fixed_offset_minutes`.
+
+## Tables
+
+```json
+"tables": { "units": { "4TN": ["NORTH", "NORTH-4TN"], "ICU": ["AGH", "AGH-ICU"] } }
+```
+
+A table maps a key to an array of strings (a row). Rows may have different lengths. Tables are inline and small; large
+coding tables belong in `coding`. A table can be the subject of a lookup transform (`table_lookup`) or a membership
+test (`in_table`, which looks at the keys).
+
+## Recipe sets
+
+```json
+"pv1_3": { "outputs": ["hospital", "unit", "bed"], "max_components": 11, "rules": [], "post": [] }
+```
+
+| key | meaning |
+|---|---|
+| `outputs` | required, non-empty: the output names, unique; the order is the order results report them |
+| `max_components` | optional, 1..64 (default 64): the largest `$n` a template may use where a rule does not fix the count |
+| `rules` | ordered rules, see [Rules](#rules) |
+| `post` | `then` steps applied after the winning rule's own `then` steps (a common canonicalisation stage) |
+
+The input of a recipe set is one field's text. It is split on the message's component separator (without decoding
+escapes) into components numbered from 1. More than 64 components gives the result code `input_too_wide`.
+
+## Rules
+
+```json
+{"id": "epic", "when": {"components": 11, "c11": "DEPID"},
+ "take": {"hospital": "$4", "unit": "$9", "bed": "$3"},
+ "hook": "name", "then": [ ... ]}
+```
+
+| key | meaning |
+|---|---|
+| `id` | required, unique in the set; reported as the rule that fired |
+| `when` | [predicate](#predicates-when); absent or `{}` always holds |
+| `take` | object output name -> [template](#templates); assigned in key order, a template may read the outputs assigned before it |
+| `hook` | name of a [hook](#hooks) run after `take` and before `then` |
+| `then` | ordered [rewrite steps](#then-and-post) |
+| `fail` | `true`: an explicit error rule; the result is `rule_failed` (use for the shapes the legacy code rejected). Excludes `take`, `hook` and `then` |
+
+A rule needs `take`, `hook` or `fail`. The first rule whose `when` holds fires; later rules are not looked at. No rule
+matching is the result code `no_match`. A rule whose `when` is identical to an earlier rule's can never fire and is
+rejected as `shadowed_rule`.
+
+## Predicates (`when`)
+
+A `when` is an object; its keys all have to hold (all-of). Keys:
+
+| key | holds when |
+|---|---|
+| `components` | the component count equals the integer, or one of the integers in the array (1..64) |
+| `c<N>` (`c1` ... `c64`) | the string test holds for component N (a component beyond the count reads as the empty string) |
+| `text` | the string test holds for the whole input text |
+| `test` | an object `{ "of": <template>, <string test> }` (or an array of them): the test holds for the template's value, e.g. `{"of": "{unit} \| take_before(' ')", "in_table": "hospitals"}` |
+| `<output name>` | the string test holds for the current value of that output; only inside `then` and `post`, where outputs exist |
+| `all` | array of predicates, every one holds |
+| `any` | array of predicates, at least one holds |
+| `not` | the predicate does not hold |
+
+A **string test** is a plain string (equality) or an object whose keys all have to hold:
+
+| key | holds when the subject |
+|---|---|
+| `equals` | equals the string |
+| `starts_with`, `ends_with`, `contains` | has that prefix, suffix or substring |
+| `regex` | matches the regular expression somewhere (search) |
+| `one_of` | equals one of the strings in the array |
+| `in_table` | is a key of the named table |
+| `icase` | boolean, default false: ASCII case-insensitive `equals`, `starts_with`, `ends_with`, `contains`, `one_of`, `regex` |
+
+Regex captures: a successful positive `regex` test (not under `not`) saves its groups for `%n` in the rule's templates.
+The last regex that matched provides them.
+
+## Templates
+
+A template is a string: a head, then optional transforms separated by `|`.
+
+```
+"MHPICUL1%1"                     head only
+"$2 | trim | upper | prefix('X')"    head, then three transforms
+```
+
+Head forms:
+
+| form | value |
+|---|---|
+| `$n` | component n of the input (1-based; all following digits belong to n); `$0` is the whole text; beyond the count it is empty |
+| `{name}` | the current value of an output; in `take` only an output assigned earlier in the same `take`, in `then`/`post` any output |
+| `%n` | capture group n (one digit) of the last matching regex predicate of the rule or step; `%0` is the whole match |
+| other text | literal |
+
+Escapes by doubling: `$$` is `$`, `{{` is `{`, `}}` is `}`, `%%` is `%`, `||` is `|`. Blanks just before the first
+transform `|` are dropped. In a transform's argument list, quoted arguments use single quotes (`\'` and `\\` are
+escapes inside them; other backslashes are kept as written, so regex escapes need no doubling) and the `|` inside
+quotes is literal.
+
+## Transforms
+
+Applied left to right to the value built so far. The vocabulary is fixed; an unknown name is `unknown_transform`.
+
+| transform | effect |
+|---|---|
+| `trim` | remove leading and trailing whitespace |
+| `upper`, `lower` | ASCII case |
+| `prefix(t)`, `suffix(t)` | add text; `t` is a quoted head (it may use `$n`, `{name}`, `%n`) |
+| `replace('a', 'b')` | replace every literal occurrence of `a` (non-empty) |
+| `regex_rewrite('re', 'repl')` | `std::regex_replace` on every match; `repl` uses `$1`, `$&` (ECMAScript format) |
+| `zero_pad(w)` | left-pad with `0` to width w (1..256) when shorter; any text |
+| `int_pad(w)` | if the value is all decimal digits, drop leading zeros and left-pad with `0` to width w (`6` -> `06`, `0042` -> `042`); other values unchanged |
+| `take_before('s')` | keep the text before the first `s`; unchanged when absent |
+| `take_after('s')` | keep the text after the first `s`; empty when absent |
+| `table_lookup('table', 'default', col)` | the value as a key: column `col` (default 0) of its row; otherwise the default (a quoted head, default empty) |
+| `recipe('set', 'output', 'default')` | run another recipe set with the value as its input and take its output; with a default, a failure of that set gives the default; without one, the failure fails the calling rule (`rule_failed`) |
+
+`recipe()` calls may nest but not recurse (`recipe_cycle`).
+
+## then and post
+
+A `then` list rewrites outputs after `take`: each step is `{"when": predicate, "set": {output: template}}`, run in
+order, and every step whose `when` holds applies (unlike rules, there is no first-match). A step sees the effect of
+the earlier ones, and inside one `set` the assignments also run in key order. Output predicates work here:
+
+```json
+"then": [
+  {"when": {"unit": "PACU", "hospital": "Alpha General Hospital"}, "set": {"bed": "AG{bed}"}},
+  {"when": {"unit": "NLIC"}, "set": {"unit": "NLICU", "bed": "NL{bed}"}}
+]
+```
+
+`post` on the recipe set has the same form and runs after the winning rule's `then`. It is where a canonicalisation
+that every shape shares lives (the unit and hospital tables, the "likely ADT" test). `post` does not run when no rule
+fired or the rule failed.
+
+## Hooks
+
+Logic the language cannot express is a C++ function registered by name in a `HookRegistry` (plain function pointer
+`bool(*)(HookArgs&)`). A rule names it with `hook`; it runs after `take` and before `then`, receives the split
+components, the whole text and the outputs so far (`HookOutputs::get/set/index_of`), and returns false to fail the rule
+(`hook_failed`). The profile lists the names it needs in `hooks`; loading fails with `unknown_hook` for any name the
+embedding program did not pass in `LoadOptions::known_hooks`.
+
+## Vendors
+
+A vendor layer carries a per-vendor code table (the shape of the legacy `_pid_codes`) selected by message content:
+
+```json
+{"id": "vendor_a", "match": {"field": "OBR.21", "starts_with": "AlphaDev"},
+ "codes": {"mrn": "SCH:101", "visit": "SCH:102"}}
+{"id": "vendor_default", "default": true, "codes": {"mrn": "SCH:1"}}
+```
+
+`match` is `{"field": "SEG.n", <string test>}` over the whole text of the first segment SEG in the message (up to
+four upper-case characters). `Resolver::vendor_for(message)` returns the first vendor whose `match` holds, else the
+vendor marked `default`, else null; `Vendor::code(role)` returns the code for a role (empty if none). Roles are free
+text (`mrn`, `visit`, `first_name`, ...).
+
+## Dispatch
+
+`dispatch` maps message content to a kind name: `{"id", "field": "OBR.4", "when": predicate, "kind": "waveform"}`.
+The predicate sees the field's components (`components`, `cN`, `text`, `test`; no outputs). `Resolver::kind_for(message)`
+returns the kind of the first rule that holds, or an empty view.
+
+## Examples
+
+`examples` are executable tests carried with the profile: `{"id"?, "set", "in", "code"?, "rule"?, "out"?}` where `in`
+is the input text, `code` the expected result code (default `ok`), `rule` the expected rule id, and `out` expected
+output values. `check_examples(profile, hooks)` runs them and lists the ones that differ.
+
+## Errors and validation
+
+`load_profile` returns a `ProfileError {code, path}` and never throws. The path is JSON-pointer-like
+(`/recipes/[0]/rules/2/take/[1]`): fixed words are schema keys, numbers are array indexes and `[i]` is the member index
+of an object member whose name you chose. Neither the code nor the path ever contains text from the profile. One code
+per defect class:
+
+| code | defect |
+|---|---|
+| `json_syntax` | not valid JSON (`offset` and `json_error` say where and why) |
+| `wrong_type`, `missing_key`, `unknown_key`, `bad_value` | structural |
+| `bad_format` | `profile_format` is not 1 |
+| `reserved_name` | an output name that is a predicate keyword |
+| `unknown_table`, `unknown_recipe`, `unknown_hook`, `unknown_transform` | a reference to something that does not exist |
+| `duplicate_id` | the same rule, vendor, dispatch or example id twice, or an output declared twice |
+| `shadowed_rule` | a rule whose `when` equals an earlier rule's |
+| `bad_regex` | not valid ECMAScript, or outside the subset: no backreferences (`\1`, `\k`), no lookahead or lookbehind, no named groups, no inline flags; only `(?:...)` is allowed after `(?` |
+| `undefined_output` | a reference to an output that is not declared, or not yet produced (`take` reading a later output, `when` of a rule reading any output) |
+| `component_range` | `$n` beyond the component count the rule's `when` declares (or `max_components`) |
+| `bad_capture` | `%n` with no regex group n in the rule's `when` |
+| `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
+| `recipe_cycle` | `recipe()` calls that recurse |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by `load_coding()`, not `load_profile()` (see [Coding tables](#coding-tables)) |
+
+## Running a profile
+
+```cpp
+LoadOptions opt; opt.known_hooks = hooks.names();
+LoadResult lr = load_profile(json, opt);          // lr.profile is shared_ptr<const Profile>, immutable
+Resolver r(lr.profile, hooks);                    // one per thread; memo of 4096 inputs per recipe set
+const Result& res = r.resolve("pv1_3", field_text, msg.separators());
+if (res.ok()) use(res.get("unit"));               // res.code, res.rule_id: codes and ids only
+```
+
+`resolve` memoizes by input text in a bounded per-set table (FIFO eviction): a hit allocates nothing and returns a
+reference that stays valid until the next `resolve` on that Resolver. Memoized and unmemoized results are identical.
+The `Profile` is immutable and shared by all threads; each thread owns its `Resolver`.
+
+## Authoring in YAML
+
+A profile is authored in YAML with the same structure and key names as the compiled JSON above, plus `extends`. The
+compile tool merges the layers, writes canonical JSON and runs `load_profile` on it, so every validator class above is
+enforced. Differences from the compiled form:
+
+- `profile_format` defaults to 1 and `layers` is computed (an authored `layers` is ignored).
+- `extends: [layer, ...]` names the layers this file builds on (see [Layers and merge](#layers-and-merge)).
+- `name` and every section are optional in a layer; the merged result needs `name`.
+- Duplicate keys and explicit tags other than `!!str` are errors.
+
+**Quote what YAML would coerce.** YAML 1.1 and 1.2 readers turn some plain scalars into non-strings, and different
+readers disagree. The tool therefore rejects (class `unquoted_coercible_scalar`) any plain scalar in a string position
+that is: empty or `~`; `null`, `true`, `false`, `yes`, `no`, `on`, `off`, `y`, `n` in any case; an integer or float
+in any form (`0123`, `10001`, `1e3`, `.5`, `1_000`, `1,000`, `0x1F`, `0o17`, `0b101`, `.inf`, `.nan`); a sexagesimal
+(`1:30`); a date or timestamp (`2001-12-14`). String positions are every table key and value, test operand
+(`equals`, `one_of`, ...), template, vendor code, example input and output, id and name. Quote it (`"NO"`, `"0123"`).
+Plain scalars that are not coercible (`4G`, `T4??-01`, `EUH-4G`, `4107-01`) need no quotes. Numeric positions
+(`profile_format`, `components`, `max_components`, `snap_offset_minutes`, `fixed_offset_minutes`) take a plain decimal
+integer without leading zeros (`bad_scalar_type` otherwise; a quoted number there is a `wrong_type` from the loader);
+boolean positions (`fail`, `default`, `icase`) take plain `true` or `false`.
+
+```yaml
+name: site_a
+extends: [base, vendor/alpha]
+tz: {zone: America/New_York}
+tables:
+  units:
+    "4G": [NORTH, NORTH-4G]
+    "NO": [x, y]            # quoted: a plain NO would be read as false
+recipes:
+  pid_3:
+    rules:
+      - {op: replace, id: plain, when: {components: [1, 5]}, take: {mrn: "$1"}}
+```
+
+## Layers and merge
+
+`extends` names layer files, resolved as `NAME.yaml` (name segments of letters, digits, `_ - .` separated by `/`, no `..`)
+first in the extending file's directory, then in `--profiles DIR` if given, else in the root file's directory and its
+parent (`profiles/` for `profiles/site/x.yaml`). A missing layer is `unknown_extends`, a cycle `extends_cycle` (path
+`/extends` or `/extends/N`). Layers are applied depth first in `extends` order and the file itself last, so later wins; a
+layer reached twice (a diamond) is applied once, at its first position. The compiled `layers` records the applied names:
+each extended layer as written in `extends`, the root by its `name`.
+
+Merge semantics, per section:
+
+| section | rule |
+|---|---|
+| `name`, `profile_format`, `tz`, unknown keys | the later layer's value replaces (a `tz` replaces as a whole) |
+| `hooks` | union, in order of first appearance |
+| `tables` | merge by table name, then by key: a later key replaces the whole row, new keys are added |
+| `recipes` | by set name; within a set `outputs`, `max_components` and `post` are replaced when given; `rules` merge by rule `id` through ops (below) |
+| `vendors`, `dispatch`, `examples` | merge by `id`: an entry whose id exists replaces it in place, a new id is appended; entries accept the same `op`s |
+| `coding` | appended; a second entry with the same `id` is an overlay of the earlier table |
+
+A rule list item in a later layer is either a plain rule or carries `op`:
+
+| op | effect |
+|---|---|
+| (none) or `append` | rules: add at the end (an id that already exists is `duplicate_id` from the loader). vendors, dispatch, examples: replace the entry with that id, else add at the end |
+| `replace` | the item (with the same `id`) replaces the existing entry in place |
+| `disable` | the entry with that `id` is removed; only `id` and `note` are allowed in the item |
+| `insert_before` | the item (with its own `id`) goes in front of the entry named by `before: ID` |
+
+Ops run in list order, so an item can target one inserted earlier in the same list. `op` and `before` never reach the
+compiled file. A target that no earlier layer defines is `missing_rule_target`; an unknown `op`, a missing `id` or
+`before`, or a `before` on another op is `bad_merge_op`. Paths point at the item (`/recipes/[0]/rules/2`) and the
+error names the layer file.
+
+## The hl7core-profile tool
+
+Built with `-DHL7CORE_BUILD_PROFILE_TOOL=ON` (needs yaml-cpp; ON in the `dev` preset, OFF by default; the core library never
+links yaml-cpp). The logic is in the static library `hl7core_profile_yaml`, which the CLI and the tests share.
+
+```
+hl7core-profile check FILE.yaml [--profiles DIR] [--hook NAME]...
+hl7core-profile compile FILE.yaml -o OUT.json [--profiles DIR] [--hook NAME]...
+hl7core-profile examples FILE.(yaml|json) [--profiles DIR] [--hook NAME]...
+hl7core-profile resolve PROFILE.(yaml|json) --set RECIPE_SET LIST.txt [--out CSV] [--show] [--first N]
+hl7core-profile table compile|overlay-compile SRC.csv -o OUT.h7ct [--version N] [--force]
+hl7core-profile table verify FILE.h7ct [--expect-sha256 HEX] [--expect-version N]
+```
+
+Exit codes: 0 ok, 1 a defect was found, 2 usage or I/O error. Errors print `error: CLASS path=... file=...`, with
+classes and index paths only.
+
+- `check`: compile to memory, run the loader (every class in [Errors](#errors-and-validation)), verify the pinned coding
+  tables, run the profile's examples. `compile` does the same and then writes canonical JSON (compact, object keys sorted
+  bytewise except `take` and `set`, whose order is meaning; no timestamps; a failing compile writes nothing).
+- YAML-layer classes: `yaml_syntax` (detail has line and column), `duplicate_key`, `unsupported_tag`,
+  `unquoted_coercible_scalar`, `bad_scalar_type`, `wrong_type`, `unknown_extends`, `extends_cycle`, `missing_rule_target`,
+  `bad_merge_op`, `unreadable_file`; then the loader's classes, `coding_*`, and `example_mismatch` (REQ-039).
+- Hooks are C++ functions registered by the embedding program. The tool has none: `--hook NAME` only makes a name valid.
+  A profile that names a hook then validates but its examples are skipped (`check`, `compile`) or cannot run (`examples`
+  exits 2: `hook_unbound`).
+- `examples` runs every example through the Resolver and reports only the example id and what differed
+  (`FAIL example ID: code|rule|output differs`), never input text; exit 1 on any difference.
+- `resolve` is the user-run real-data parity tool: one input per line (a trailing CR is dropped). Default output is
+  counts (`lines= resolved= no_match= error=`) and the first N line numbers (default 10) of the no-match and error lines.
+  `--show` prints per line the number, code, rule, outputs and the input; `--out CSV` writes `line,code,rule,<outputs>` to a
+  file for comparison with another implementation. Both put resolved values (and with `--show` inputs) where you asked for
+  them; the console summary alone contains neither.
+
+## Coding tables
+
+Large code tables (LOINC scale) are not inline `tables`: they are coding tables (REQ-038), immutable, versioned lookup
+files that a profile pins by id, version and SHA-256. The mechanism is complete; the shipped HL7 value-coding table
+(`profiles/coding/hl7_value_coding.csv`, header `system*,code*,standard_code,name,type,unit`) has no data rows yet.
+
+**Source.** A UTF-8 CSV with RFC 4180 quoting (quoted cells may hold commas, `""` and line breaks) and a header row.
+Key columns carry a trailing `*` in the header, must come first, and together form the composite key. Cells are strings.
+Rows must be strictly sorted by the key, column by column, comparing bytes; an unsorted row or a repeated key is an error
+that names the record number (the header is record 1) and nothing else. Other errors: `bad_header`, `bad_quote`,
+`bad_row_width`, `too_large`. Blank lines are skipped and a leading byte order mark is ignored.
+
+**File (`.h7ct`, format 1, little-endian).** 128-byte header: `"H7CT"`, format_version u32, table version u32, column count
+u32, key column count u32, reserved u32, row count u64, body size u64, SHA-256 of the body (32 bytes), zero padding.
+Body: column-name offsets (u32 each, padded to 8), the row index (rows x columns u32 offsets, padded to 8), then the
+arena of strings stored as u32 length plus bytes. Offsets are relative to the arena, so lookups need no allocation and
+the file is mapped read-only; every offset is bounds checked. Compiling the same source and version always gives the
+same bytes.
+
+**Reading (`hl7core/coding.hpp`, no dependencies).** `CodingTable::open(path, expect)` maps the file, checks magic,
+format and layout against the file size and, when given a pin (`CodingExpect`), the table version and the body hash
+(recomputed once). `lookup({k1, k2})` is a binary search returning `optional<CodingRow>` of string views (no heap
+allocation); a key of the wrong length is not found. `CodingSet` chains a base with overlay tables, newest first: an overlay
+adds rows and overrides base rows by key (nothing deletes one); the columns must match the base. The base file is never
+opened for writing.
+
+**Pin workflow.** A table is never edited in place; a new release is a new file.
+
+1. Edit the sorted CSV source (or write an overlay source with the same header).
+2. `hl7core-profile table compile SRC.csv -o coding/NAME.vN.h7ct --version N` (refuses to overwrite an existing file unless
+   `--force`; the output is made read-only). It prints the version and SHA-256. `table overlay-compile` is the same
+   command for an overlay source.
+3. Pin it in the profile (quote the version and the hash):
+   `coding: [{id: hl7_value_coding, version: "1", sha256: "...", file: coding/hl7_value_coding.v1.h7ct}]`. A second entry
+   with the same `id` is an overlay chained over the first.
+4. `hl7core-profile check` (or `load_coding(profile, dirs, out)` at run time) opens each pin that has a `file`, found in the first
+   of `dirs` that holds it, and fails with `coding_missing` (no file, or not a table), `coding_version_mismatch` (the pin's
+   decimal release number differs) or `coding_hash_mismatch` (hash differs, or the file is damaged), path `/coding/N`. A pin
+   without a `file` is a placeholder: stored, not checked, not loaded.
+5. `hl7core-profile table verify FILE [--expect-sha256 HEX]` recomputes the hash of any file.
+
+A new release means a new file name (for example `.v2.h7ct`), a new pin, and the old file stays untouched for anyone
+still pinned to it.
+
+## The Emory profile
+
+`profiles/site/emory.yaml` extends `base`, `vendor/default`, `vendor/ge_carescape`, `vendor/ge_unity`, `vendor/philips_iic`,
+`emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
+YAML and requires the identical file; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
+profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with no C++ hook.
+
+| file | content |
+|---|---|
+| `tools/convert_emory.py` | one-off converter, kept for provenance: `emory/bed_location_mappings.json` -> `profiles/site/emory_tables.yaml` (tables `bed_wildcard_to_unit`, `unit_to_canonical`, `hospital_to_canonical` with the identity rows the legacy loader adds, and the derived `canonical_hospitals`; all keys and values quoted; the `comments` block is not carried over) |
+| `profiles/site/emory.yaml` | recipe sets `pv1_3` (all shapes plus `post` = `_canonicalize_location_id`), `bed_wildcard` (`_bed_id_to_wildcard`), `unit_from_bed` (`_lookup_unit_from_bed`), `unit_from_bed_strict`, `bed_str` (the string form), and the OBR.4 / MSH.9 `dispatch` |
+| `profiles/base.yaml` | the neutral field shapes `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6`; a missing value is the empty string |
+| `profiles/vendor/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
+| `tools/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `tests/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/site/emory_examples.yaml` |
+
+`pv1_3` outputs are `hospital`, `unit`, `bed` (the legacy tuple) and `adt`, a scratch flag (the legacy `likely_adt`).
+PV1.3 shapes by component count: 11 Epic (last component `DEPID`), 9 neuron (first component starting `100`, or holding
+`CART` or `4TN`), 4 or 5 sjjc, 2 euh, 1 string; anything else is `rule_failed`. Where the legacy code raised
+(`ValueError`, `IndexError`, `AttributeError`) the result is `rule_failed` (never `ok`).
+
+Vendor layers: `Resolver::vendor_for(message)` returns the first vendor whose `OBR.21` `match` holds, else `default`;
+`Vendor::code(role)` gives the code for a role (`mrn`, `account`, `visit`, `first_name`, `last_name`, `middle_initial`,
+`name`; a role the legacy table left empty has no entry and reads as the empty string). `kind_for(message)` gives
+`vitals` (OBR.4.1 `182777000`), `alarm` (`196616`), `waveform` (`69121`), `adt` (MSH.9 `ADT`), else `unknown`.
+The HL7 value-coding table stays empty by decision; `channel_to_type` is not ported.
+
+Deliberate deviations from the legacy vendor lookup (R-21: the legacy keys were looked up with `OBR.21[:9]` and two never
+matched; these are fixes, not parity):
+
+1. `GECarescap` (10 characters, never equal to a 9-character prefix): the profile matches `starts_with GECarescape`
+   (real values: `GECarescapeC_5.4.0.33_...`), so CARESCAPE messages now get the CARESCAPE codes instead of the default ones.
+2. `PhillipsI` (doubled l): the profile matches `starts_with PhilipsL_` (real IIC values: `PhilipsL_5.4.1.16_IntelliVue
+   Information Center (IIC) ...`). Other Philips sources (`PhilipsDataExport_...`) keep the default codes, as before.
+3. `GEUnityIS` matched in the legacy code and still does (`starts_with GEUnityIS`); its first_name/last_name codes are kept as
+   in the table although they look swapped against the comment block of `hl7_extractor_obx.py`.
+
+`vendor.json` records, per sample OBR.21, the legacy lookup, the intended table, and whether they differ on purpose
+(`deliberate`); the replay requires the intended table everywhere and the legacy table wherever the legacy key matched.
+
+## Verifying your own data
+
+`tools/profile_parity.py` compares the profile with the legacy Python on PV1.3 values from your own data. Run it where
+`hl7lite` imports (the `aecg` conda environment) and with a built `hl7core-profile` (flag `--tool`, environment variable
+`HL7CORE_PROFILE`, default `build/core/tools/profile/hl7core-profile`):
+
+```
+python tools/profile_parity.py LIST.txt            # counts and line numbers only
+python tools/profile_parity.py LIST.txt --show     # also the text and both results of the first 20 disagreements
+```
+
+`LIST.txt` has one PV1.3 value per line, components separated by `^`. For each line the script runs the legacy
+`extract_bed_id` and `hl7core-profile resolve profiles/site/emory.profile.json --set pv1_3 LIST.txt --out CSV` and
+compares `(hospital, unit, bed)` exactly. It prints `agree= differ= both_error= one_error= lines=` (`both_error`: both
+sides reject the line; `one_error`: exactly one does) and the first 20 line numbers that disagree; line text and values
+appear only with `--show`. Exit code 0 when everything agrees, 1 otherwise, 2 on a usage or tool failure. A synthetic list
+(`tests/fixtures/profile/parity_list.txt`) exercises the script in ctest (`profile_parity_script_*`; skipped when no
+interpreter importing `hl7lite` is found: set `-DHL7CORE_PARITY_PYTHON=/path/to/aecg/bin/python` at configure time).
+
+## Differences from the legacy code
+
+Everything below is outside the parity claim: either a deliberate fix or something the declarative form cannot reproduce.
+The goldens avoid these inputs or record them as errors.
+
+- **Regular expressions.** Profiles use ECMAScript through `std::regex`: `$` matches only at the end of the text (Python's
+  also matches before a trailing newline) and `\d`, `[A-Z]`, `isalpha`, `isdigit` and `lower()` are ASCII only (Python's are
+  Unicode aware). Location strings do not contain newlines or non-ASCII letters; the goldens are ASCII.
+- **CV and ICU beds shorter than 4 characters.** For a hospital-suffix location (`ICU^^CV1^Emory ... Hospital`, and the
+  9-component form that starts `100`) the legacy `_canonicalize_bed_id_sj` reads `bed_id[3]`, which raises `IndexError` for a
+  bed of 2 or 3 characters starting `CV` or equal to `ICU`. The profile reproduces this as `rule_failed` (rule
+  `hospital_short_bed`), except for a `PACU` unit at the two known hospitals, whose bed gets its `JC` or `SJ` prefix first.
+- **4107/4108 zero padding.** The legacy rewrite `^(410\d)-(\d\d)$` -> `int(..):02d` maps every match to itself, so it is
+  not ported: `EUHM^4107-6` stays `4107-6` as in the legacy code (the stale comment suggests otherwise).
+- **Missing value.** A missing value is the empty string, like `missing_values[str]`.
+- **PID.3 and OBX.3 string versus list.** The recipe sees a component count only. A one-component PID.3 is read as the legacy
+  string form (`""` and `I` are missing); the legacy one-element list form would keep `I`. A one-component OBX.3 is read
+  as the legacy one-element list (code `NO_SCHEME:x`); the legacy plain-string form raised `ValueError`. PID.18 that is not 1
+  or 5 components gives the empty string (the legacy code logs a warning and returns missing).
+- **Not ported (P4 handler).** The PV1.19 visit fallback, the OBX loop of `extract_pid_from_obx` and `channel_to_type`.
+- **Dispatch.** The legacy `hl7_data_factory` required `MSH.9` `ORU` for the OBR.4 kinds; a dispatch rule reads one field,
+  so an OBR.4 value is mapped to its kind in any message that has an OBR. An unlisted message is `unknown` (the legacy code
+  raised `ValueError`).
+- **Vendors.** The three R-21 items above.
+- **Exceptions.** Any legacy exception (`ValueError`, `IndexError`, `AttributeError` on a `None` unit) is `rule_failed`; the
+  profile never throws and has no error text.

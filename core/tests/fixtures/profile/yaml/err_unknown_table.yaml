@@ -1,0 +1,7 @@
+# Failing fixture: a table_lookup of a table that does not exist.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1 | table_lookup('nope', '')"}}

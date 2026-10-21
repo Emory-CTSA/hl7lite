@@ -1,0 +1,40 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "tables": {
+  "t1": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "recipes": {
+  "r": {
+   "outputs": [
+    "o"
+   ],
+   "rules": [
+    {
+     "id": "a",
+     "when": {
+      "components": 2,
+      "c1": "x"
+     },
+     "take": {
+      "o": "$1"
+     }
+    },
+    {
+     "id": "b",
+     "when": {
+      "c1": "x",
+      "components": 2
+     },
+     "take": {
+      "o": "$2"
+     }
+    }
+   ]
+  }
+ }
+}

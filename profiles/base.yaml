@@ -1,0 +1,65 @@
+# Base profile layer: neutral defaults shared by every institution. No site or vendor content (the Emory and vendor
+# layers come later). Layers extend it with `extends: [base]`; see docs/PROFILES.md.
+name: base
+
+# Times without an offset are read in UTC unless a site layer names its zone.
+tz: {zone: UTC}
+
+# Coding tables are pinned by id, version (the table's release number) and SHA-256 of its body (REQ-038). The file is
+# immutable: a new release is a new file plus a new pin here. `hl7core-profile table verify FILE` prints the values.
+# The HL7 value-coding table ships empty; institutions add or override codes only through an overlay table.
+coding:
+  - id: hl7_value_coding
+    version: "1"
+    sha256: "0367a41e3a668e7d72dcf380f09876dbe01117bbb64523efee92250c7faff65e"
+    file: coding/hl7_value_coding.v1.h7ct
+
+# Neutral field shapes (standard HL7 v2 structure only).
+recipes:
+  pid_3:
+    outputs: [mrn]
+    rules:
+      - {id: missing, when: {components: 1, c1: {one_of: ["", "I"]}}, take: {mrn: ""}}
+      - {id: plain, when: {components: [1, 5]}, take: {mrn: "$1"}}
+      - {id: bad, fail: true}
+  # PID.5: a string or one component is the last name; 2 or 7 components give last, first (legacy extract_pid).
+  pid_5:
+    outputs: [last_name, first_name]
+    rules:
+      - {id: one, when: {components: 1}, take: {last_name: "$1", first_name: ""}}
+      - {id: two_or_seven, when: {components: [2, 7]}, take: {last_name: "$1", first_name: "$2"}}
+      - {id: bad, fail: true}
+  # OBX.3 (legacy extract_signal_name): `code^name^scheme`; without a scheme the code is NO_SCHEME:code; a name that is
+  # empty in the 3-component form (`27^^CAPSULE`) becomes the code.
+  obx_3:
+    outputs: [name, code]
+    rules:
+      - {id: one, when: {components: 1}, take: {name: "$1", code: "NO_SCHEME:$1"}}
+      - {id: two, when: {components: 2}, take: {name: "$2", code: "NO_SCHEME:$1"}}
+      - id: three
+        when: {components: 3}
+        take: {code: "$3:$1", name: "$2"}
+        then: [{when: {name: ""}, set: {name: "{code}"}}]
+      - {id: bad, fail: true}
+  pid_18:
+    outputs: [visit]
+    rules:
+      - {id: plain, when: {components: [1, 5]}, take: {visit: "$1"}}
+      - {id: lenient, take: {visit: ""}}
+  obx_6:
+    outputs: [uom]
+    rules:
+      - {id: one, when: {components: 1}, take: {uom: "$1"}}
+      - {id: three, when: {components: 3}, take: {uom: "$2"}}
+      - {id: bad, fail: true}
+
+examples:
+  - {id: pid3_plain, set: pid_3, in: "12345^^^^MRN", out: {mrn: "12345"}}
+  - {id: pid3_missing, set: pid_3, in: "I", rule: missing, out: {mrn: ""}}
+  - {id: pid3_too_wide, set: pid_3, in: "a^b^c^d^e^f", code: rule_failed, rule: bad}
+  - {id: pid18_plain, set: pid_18, in: "V001", out: {visit: "V001"}}
+  - {id: obx6_coded, set: obx_6, in: "^mmHg^UCUM", out: {uom: mmHg}}
+  - {id: pid5_two, set: pid_5, in: "DOE^JANE", out: {last_name: DOE, first_name: JANE}}
+  - {id: pid5_bad, set: pid_5, in: "a^b^c", code: rule_failed, rule: bad}
+  - {id: obx3_capsule, set: obx_3, in: "27^^CAPSULE", out: {name: "CAPSULE:27", code: "CAPSULE:27"}}
+  - {id: obx3_mdc, set: obx_3, in: "67933^MDC_ATTR_PT_NAME_GIVEN^MDC", out: {name: MDC_ATTR_PT_NAME_GIVEN, code: "MDC:67933"}}

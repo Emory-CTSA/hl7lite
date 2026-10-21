@@ -1,0 +1,9 @@
+# Failing fixture: an unquoted NO in a table value (YAML 1.1 reads it as false).
+name: t
+tables:
+  yn: {a: [NO]}
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1"}}

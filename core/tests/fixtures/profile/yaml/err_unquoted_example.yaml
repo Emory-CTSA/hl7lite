@@ -1,0 +1,9 @@
+# Failing fixture: an unquoted number as an example input.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1"}}
+examples:
+  - {id: e1, set: r, in: 10001, out: {o: "10001"}}

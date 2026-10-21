@@ -1,0 +1,13 @@
+# GE CARESCAPE patient-info OBX codes (legacy `_pid_codes['GECarescap']`, REQ-018).
+# Deliberate fix of R-21: the legacy key `GECarescap` has 10 characters but was looked up with `OBR.21[:9]`, so it
+# never matched and CARESCAPE messages fell back to the default codes. Real OBR.21 values start `GECarescapeC_...`
+# (comments in hl7_extractor_obx.py), so the match here is a prefix test on `GECarescape`.
+name: vendor_ge_carescape
+vendors:
+  - id: ge_carescape
+    match: {field: OBR.21, starts_with: "GECarescape"}
+    codes:
+      mrn: "CAPSULE:50101"
+      account: "CAPSULE:50112"
+      visit: "CAPSULE:50113"
+      name: "CAPSULE:50102"

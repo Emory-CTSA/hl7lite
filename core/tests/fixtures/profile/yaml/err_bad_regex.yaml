@@ -1,0 +1,7 @@
+# Failing fixture: a backreference is outside the RE2 subset.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, when: {c1: {regex: '(a)\1'}}, take: {o: "$1"}}

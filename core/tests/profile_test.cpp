@@ -1,0 +1,334 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "hl7core/profile.hpp"
+
+using namespace hl7core;
+using std::string;
+
+namespace {
+
+string read_profile_fixture(const char* name) {
+  std::ifstream f(string(HL7CORE_PROFILE_FIXTURES_DIR) + "/" + name, std::ios::binary);
+  return string(std::istreambuf_iterator<char>(f), {});
+}
+
+LoadOptions hooks(std::vector<string> h = {"swap_hook"}) {
+  LoadOptions o;
+  o.known_hooks = std::move(h);
+  return o;
+}
+
+// One recipe set `r` (output o by default) with the given rules; extra is appended at top level (starts with ',').
+string rules_doc(const string& rules, const string& outputs = R"(["o"])", const string& extra = "") {
+  return R"({"profile_format":1,"name":"t","tables":{"t":{"k":["v","w"]}},"recipes":{"r":{"outputs":)" + outputs +
+         R"(,"rules":[)" + rules + "]}}" + extra + "}";
+}
+string top(const string& extra) { return R"({"profile_format":1,"name":"t")" + extra + "}"; }
+
+string take(const string& tmpl) { return R"({"id":"a","take":{"o":")" + tmpl + R"("}})"; }
+
+}  // namespace
+
+// frugal: verifies DES-020
+// frugal: verifies REQ-018
+TEST_CASE("profile loads the valid fixture and exposes its compiled content") {
+  const string text = read_profile_fixture("site_a.json");
+  REQUIRE(!text.empty());
+  const LoadResult r = load_profile(text, hooks());
+  INFO(profile_err_name(r.error.code) << " " << r.error.path);
+  REQUIRE(r.ok());
+  const Profile& p = *r.profile;
+  CHECK(p.format == kProfileFormat);
+  CHECK(p.name == "site_a");
+  CHECK(p.layers == std::vector<string>{"base", "vendor/alpha", "site/a"});
+  REQUIRE(p.has_tz);
+  CHECK(p.tz.zone == "America/New_York");
+  CHECK(!p.tz.fixed);
+  REQUIRE(p.tz.repair.size() == 1);
+  CHECK(p.tz.repair[0].snap_offset_minutes == 1);
+  CHECK(p.tables.size() == 4);
+  REQUIRE(p.table("units") != nullptr);
+  const auto* row = p.table("units")->find("4TN");
+  REQUIRE(row != nullptr);
+  CHECK(*row == std::vector<string>{"NORTH", "NORTH-4TN"});
+  CHECK(p.table("units")->find("nope") == nullptr);
+  CHECK(p.recipes.size() == 8);
+  const RecipeSet* pv = p.recipe("pv1_3");
+  REQUIRE(pv != nullptr);
+  CHECK(pv->outputs == std::vector<string>{"hospital", "unit", "bed", "adt"});
+  CHECK(pv->max_components == 11);
+  CHECK(pv->rules.front().id == "empty");
+  CHECK(pv->rules.back().id == "bad_shape");
+  CHECK(pv->rules.back().fail);
+  CHECK(pv->post.size() == 5);
+  CHECK(pv->call_depth == 1);
+  CHECK(p.recipe("bed_wildcard")->call_depth == 0);
+  CHECK(p.max_call_depth() == 1);
+  CHECK(p.vendors.size() == 3);
+  CHECK(p.vendors[0].code("mrn") == "SCH:101");
+  CHECK(p.vendors[0].code("nothing").empty());
+  CHECK(p.vendors[2].is_default);
+  CHECK(p.dispatch.size() == 4);
+  CHECK(p.dispatch[0].kind == "waveform");
+  CHECK(p.examples.size() == 21);
+  CHECK(p.hooks == std::vector<string>{"swap_hook"});
+  REQUIRE(p.coding.size() == 1);
+  CHECK(p.coding[0].id == "hl7-values");
+}
+
+// frugal: verifies REQ-019
+TEST_CASE("profile loader rejects an unknown hook against the registered names") {
+  const string text = read_profile_fixture("site_a.json");
+  const LoadResult r = load_profile(text, hooks({"other_hook"}));
+  CHECK(!r.ok());
+  CHECK(r.error.code == ProfileErr::unknown_hook);
+  CHECK(r.error.path == "/hooks/0");
+  CHECK(!load_profile(text).ok());  // no known hooks at all
+}
+
+namespace {
+struct FixtureCase {
+  const char* file;
+  ProfileErr code;
+  const char* path;
+};
+}  // namespace
+
+// frugal: verifies REQ-019
+// frugal: verifies REQ-020
+TEST_CASE("profile validator fixtures each fail with their own code and path") {
+  const FixtureCase cases[] = {
+      {"err_unknown_table.json", ProfileErr::unknown_table, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_duplicate_id.json", ProfileErr::duplicate_id, "/recipes/[0]/rules/1/id"},
+      {"err_shadowed_rule.json", ProfileErr::shadowed_rule, "/recipes/[0]/rules/1"},
+      {"err_bad_regex.json", ProfileErr::bad_regex, "/recipes/[0]/rules/0/when/c1/regex"},
+      {"err_unknown_transform.json", ProfileErr::unknown_transform, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_unknown_hook.json", ProfileErr::unknown_hook, "/recipes/[0]/rules/0/hook"},
+      {"err_undefined_output.json", ProfileErr::undefined_output, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_component_range.json", ProfileErr::component_range, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_wrong_type.json", ProfileErr::wrong_type, "/recipes/[0]/max_components"},
+      {"err_unknown_key.json", ProfileErr::unknown_key, "/recipes/[0]/rules/0/[2]"},
+      {"err_bad_format.json", ProfileErr::bad_format, "/profile_format"},
+      {"err_bad_capture.json", ProfileErr::bad_capture, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_recipe_cycle.json", ProfileErr::recipe_cycle, "/recipes/[1]"},
+      {"err_unknown_recipe.json", ProfileErr::unknown_recipe, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_bad_template.json", ProfileErr::bad_template, "/recipes/[0]/rules/0/take/[0]"},
+      {"err_bad_predicate.json", ProfileErr::bad_predicate, "/recipes/[0]/rules/0/when/all"},
+      {"err_reserved_name.json", ProfileErr::reserved_name, "/recipes/[0]/outputs/0"},
+      {"err_bad_snap.json", ProfileErr::bad_value, "/tz/repair/0/snap_offset_minutes"},
+  };
+  for (const auto& c : cases) {
+    const string text = read_profile_fixture(c.file);
+    INFO(c.file);
+    REQUIRE(!text.empty());
+    const LoadResult r = load_profile(text, hooks());
+    CHECK(!r.ok());
+    CHECK(string(profile_err_name(r.error.code)) == profile_err_name(c.code));
+    CHECK(r.error.path == c.path);
+  }
+}
+
+namespace {
+struct DocCase {
+  string doc;
+  ProfileErr code;
+};
+}  // namespace
+
+// frugal: verifies REQ-019
+TEST_CASE("profile validator classifies template transform and predicate defects") {
+  const string wild = R"({"id":"a","when":{"c1":{"regex":"^(x)(y)$"}},"take":{"o":"%2"}})";
+  const std::vector<DocCase> cases = {
+      // templates
+      {rules_doc(take("$")), ProfileErr::bad_template},
+      {rules_doc(take("{abc")), ProfileErr::bad_template},
+      {rules_doc(take("{a b}")), ProfileErr::bad_template},
+      {rules_doc(take("}")), ProfileErr::bad_template},
+      {rules_doc(take("%")), ProfileErr::bad_template},
+      {rules_doc(take("%1")), ProfileErr::bad_capture},
+      {rules_doc(wild), ProfileErr::ok},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"^(x)$"}},"take":{"o":"%2"}})"), ProfileErr::bad_capture},
+      {rules_doc(take("$65")), ProfileErr::component_range},
+      {rules_doc(take("{o}")), ProfileErr::undefined_output},
+      {rules_doc(R"({"id":"a","take":{"zz":"x"}})"), ProfileErr::undefined_output},
+      {rules_doc(take("$1 | upper(1)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | ")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | upper(")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | prefix('x)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | nope")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | replace('', 'x')")), ProfileErr::bad_value},
+      {rules_doc(take("$1 | zero_pad(0)")), ProfileErr::bad_value},
+      {rules_doc(take("$1 | zero_pad(300)")), ProfileErr::bad_value},
+      {rules_doc(take("$1 | zero_pad('3')")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | int_pad(x)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | take_before('')")), ProfileErr::bad_value},
+      {rules_doc(take("$1 | table_lookup('t', '', 5000)")), ProfileErr::bad_value},
+      {rules_doc(take("$1 | table_lookup('t', '', 1) | trim")), ProfileErr::ok},
+      {rules_doc(take("$1 | regex_rewrite('(', 'x')")), ProfileErr::bad_regex},
+      {rules_doc(take("$1 | prefix('{nope}')")), ProfileErr::undefined_output},
+      // regex subset
+      {rules_doc(R"j({"id":"a","when":{"c1":{"regex":"(?=a)"}},"take":{"o":"x"}})j"), ProfileErr::bad_regex},
+      {rules_doc(R"j({"id":"a","when":{"c1":{"regex":"(?!a)"}},"take":{"o":"x"}})j"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"(?<=a)b"}},"take":{"o":"x"}})"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"(?<!a)b"}},"take":{"o":"x"}})"), ProfileErr::bad_regex},
+      {rules_doc(R"j({"id":"a","when":{"c1":{"regex":"(?<n>a)"}},"take":{"o":"x"}})j"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"(a)\\1"}},"take":{"o":"x"}})"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"(a"}},"take":{"o":"x"}})"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"[a"}},"take":{"o":"x"}})"), ProfileErr::bad_regex},
+      {rules_doc(R"({"id":"a","when":{"c1":{"regex":"^[A-Z]\\d{3}(?:-01)?$"}},"take":{"o":"x"}})"), ProfileErr::ok},
+      // predicates
+      {rules_doc(R"({"id":"a","when":{"c0":"x"},"take":{"o":"x"}})"), ProfileErr::bad_predicate},
+      {rules_doc(R"({"id":"a","when":{"c65":"x"},"take":{"o":"x"}})"), ProfileErr::bad_predicate},
+      {rules_doc(R"({"id":"a","when":{"components":0},"take":{"o":"x"}})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","when":{"components":65},"take":{"o":"x"}})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","when":{"components":[]},"take":{"o":"x"}})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","when":{"components":"2"},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"c1":{}},"take":{"o":"x"}})"), ProfileErr::bad_predicate},
+      {rules_doc(R"({"id":"a","when":{"c1":{"bogus":"x"}},"take":{"o":"x"}})"), ProfileErr::unknown_key},
+      {rules_doc(R"({"id":"a","when":{"c1":5},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"c1":{"icase":"yes","equals":"a"}},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"c1":{"in_table":"nope"}},"take":{"o":"x"}})"), ProfileErr::unknown_table},
+      {rules_doc(R"({"id":"a","when":{"c1":{"in_table":"t"}},"take":{"o":"x"}})"), ProfileErr::ok},
+      {rules_doc(R"({"id":"a","when":{"c1":{"one_of":[1]}},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"zzz":"x"},"take":{"o":"x"}})"), ProfileErr::undefined_output},
+      {rules_doc(R"({"id":"a","when":{"o":"x"},"take":{"o":"x"}})"), ProfileErr::undefined_output},  // not yet produced
+      {rules_doc(R"({"id":"a","when":{"not":[]},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"any":{}},"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","when":{"any":[]},"take":{"o":"x"}})"), ProfileErr::bad_predicate},
+      {rules_doc(R"({"id":"a","when":{"test":{"equals":"a"}},"take":{"o":"x"}})"), ProfileErr::missing_key},
+      {rules_doc(R"({"id":"a","when":{"test":{"of":"{o}","equals":"a"}},"take":{"o":"x"}})"), ProfileErr::undefined_output},
+      // rules
+      {rules_doc(R"({"id":"a"})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","fail":true,"take":{"o":"x"}})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"","take":{"o":"x"}})"), ProfileErr::bad_value},
+      {rules_doc(R"({"take":{"o":"x"}})"), ProfileErr::missing_key},
+      {rules_doc(R"({"id":["a"],"take":{"o":"x"}})"), ProfileErr::wrong_type},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"hook":""})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"when":{"o":"x"}}]})"), ProfileErr::missing_key},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"set":{}}]})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"set":{"o":"{o}!"},"bogus":1}]})"), ProfileErr::unknown_key},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"when":{"o":"x"},"set":{"o":"{o}!"}}]})"), ProfileErr::ok},
+      // recipe sets
+      {rules_doc(take("x"), "[]"), ProfileErr::bad_value},
+      {rules_doc(take("x"), R"(["o","o"])"), ProfileErr::duplicate_id},
+      {rules_doc(take("x"), R"(["o","c3"])"), ProfileErr::reserved_name},
+      {rules_doc(take("x"), R"(["o","not"])"), ProfileErr::reserved_name},
+      {rules_doc(take("x"), R"(["a-b"])"), ProfileErr::bad_value},
+      {top(R"(,"recipes":{"r":{"outputs":["o"],"max_components":0,"rules":[]}})"), ProfileErr::bad_value},
+      {top(R"(,"recipes":{"r":{"outputs":["o"],"max_components":65,"rules":[]}})"), ProfileErr::bad_value},
+      {top(R"(,"recipes":{"r":{"rules":[]}})"), ProfileErr::missing_key},
+      {top(R"(,"recipes":{"":{"outputs":["o"],"rules":[]}})"), ProfileErr::bad_value},
+      // tz
+      {top(R"(,"tz":{"zone":"X/Y","fixed_offset_minutes":0})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{"fixed_offset_minutes":1440})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{"fixed_offset_minutes":-300})"), ProfileErr::ok},
+      {top(R"(,"tz":{"zone":"X/Y","repair":[{"snap_offset_minutes":60}]})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{"zone":"X/Y","repair":[{"snap_offset_minutes":0}]})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{"zone":"X/Y","repair":[{"snap_offset_minutes":8}]})"), ProfileErr::bad_value},
+      {top(R"(,"tz":{"zone":"X/Y","repair":[{"snap_offset_minutes":7}]})"), ProfileErr::ok},
+      {top(R"(,"tz":{"zone":"X/Y","repair":[{}]})"), ProfileErr::missing_key},
+      // vendors, dispatch, examples, coding, tables
+      {top(R"(,"vendors":[{"id":"v","default":true},{"id":"v","default":true}])"), ProfileErr::duplicate_id},
+      {top(R"(,"vendors":[{"id":"v","match":{"starts_with":"x"}}])"), ProfileErr::missing_key},
+      {top(R"(,"vendors":[{"id":"v","match":{"field":"OBR21","starts_with":"x"}}])"), ProfileErr::bad_value},
+      {top(R"(,"vendors":[{"id":"v","match":{"field":"obr.1","starts_with":"x"}}])"), ProfileErr::bad_value},
+      {top(R"(,"vendors":[{"id":"v","match":{"field":"OBR.21"}}])"), ProfileErr::bad_predicate},
+      {top(R"(,"vendors":[{"id":"v"}])"), ProfileErr::missing_key},
+      {top(R"(,"vendors":[{"id":"v","match":{"field":"OBR.21","starts_with":"x"},"codes":{"r":1}}])"), ProfileErr::wrong_type},
+      {top(R"(,"dispatch":[{"id":"d","field":"OBR.4","when":{"o":"x"},"kind":"k"}])"), ProfileErr::undefined_output},
+      {top(R"(,"dispatch":[{"id":"d","field":"OBR","kind":"k"}])"), ProfileErr::bad_value},
+      {top(R"(,"dispatch":[{"id":"d","field":"OBR.4","kind":"k"},{"id":"d","field":"OBR.4","kind":"k"}])"),
+       ProfileErr::duplicate_id},
+      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"nope","in":"x"}])"), ProfileErr::unknown_recipe},
+      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","out":{"zz":"x"}}])"),
+       ProfileErr::undefined_output},
+      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","code":"bogus"}])"), ProfileErr::bad_value},
+      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"","out":{"o":"x"}}])"), ProfileErr::ok},
+      {top(R"(,"coding":[{"id":"c","version":"1","sha256":"abc"}])"), ProfileErr::bad_value},
+      {top(R"(,"tables":{"t":{"k":"v"}})"), ProfileErr::wrong_type},
+      {top(R"(,"tables":{"t":{"k":[1]}})"), ProfileErr::wrong_type},
+      {top(R"(,"tables":{"t":{"k":[]}})"), ProfileErr::ok},
+      // document
+      {R"({"name":"t"})", ProfileErr::missing_key},
+      {R"({"profile_format":"1","name":"t"})", ProfileErr::wrong_type},
+      {R"({"profile_format":1})", ProfileErr::missing_key},
+      {R"({"profile_format":1,"name":""})", ProfileErr::bad_value},
+      {R"([])", ProfileErr::wrong_type},
+      {top(R"(,"extra":1)"), ProfileErr::unknown_key},
+      {top(R"(,"layers":[""])"), ProfileErr::bad_value},
+      {top(R"(,"hooks":["swap_hook"])"), ProfileErr::ok},
+  };
+  for (const auto& c : cases) {
+    const LoadResult r = load_profile(c.doc, hooks());
+    INFO(c.doc);
+    INFO("got " << profile_err_name(r.error.code) << " at " << r.error.path);
+    CHECK(string(profile_err_name(r.error.code)) == profile_err_name(c.code));
+    CHECK(r.ok() == (c.code == ProfileErr::ok));
+  }
+}
+
+// frugal: verifies REQ-019
+TEST_CASE("profile loader reports JSON syntax errors with the reader code and offset") {
+  const LoadResult r = load_profile(R"({"profile_format": 1, "name": })");
+  CHECK(!r.ok());
+  CHECK(r.error.code == ProfileErr::json_syntax);
+  CHECK(string(r.error.json_error) == "unexpected_char");
+  CHECK(r.error.offset == 30);
+  CHECK(r.error.path.empty());
+  const LoadResult dup = load_profile(R"({"profile_format":1,"profile_format":1})");
+  CHECK(dup.error.code == ProfileErr::json_syntax);
+  CHECK(string(dup.error.json_error) == "duplicate_key");
+}
+
+// frugal: verifies REQ-019
+TEST_CASE("profile regex subset rejects backreferences lookaround named groups and flags") {
+  for (const char* ok : {"^[A-Z]\\d{3}(-01)?$", "(?:a|b)+", "[\\1]", "\\d\\w\\s\\b", "a{1,2}?", "^$", "\\\\1"})
+    CHECK(regex_in_subset(ok));
+  for (const char* bad : {"(a)\\1", "(a)\\k<n>", "(?=x)", "(?!x)", "(?<=x)", "(?<!x)", "(?<n>x)", "(?P<n>x)", "(?i)x",
+                          "a\\"})
+    CHECK(!regex_in_subset(bad));
+}
+
+// frugal: verifies REQ-036
+TEST_CASE("profile errors never carry text from the profile") {
+  const string canary = "ZQ9canary7PHI";
+  const string c = canary;
+  const std::vector<string> docs = {
+      rules_doc(take("$1 | table_lookup('" + c + "', '')")),
+      rules_doc(take("$1 | " + c + "()")),
+      rules_doc(R"({"id":"a","take":{"o":"x"},"hook":")" + c + R"("})"),
+      rules_doc(take("{" + c + "}")),
+      rules_doc(R"({"id":"a","when":{"c1":{"regex":"(()" + c + R"("}},"take":{"o":"x"}})"),
+      rules_doc(R"({"id":"a","take":{"o":"x"},")" + c + R"(":1})"),
+      rules_doc(R"({"id":")" + c + R"(","take":{"o":"x"}},{"id":")" + c + R"(","when":{"components":2},"take":{"o":"x"}})"),
+      rules_doc(take("$1 | recipe('" + c + "', 'o')")),
+      rules_doc(take("x"), R"(["bad )" + c + R"( name"])"),
+      rules_doc(R"({"id":[")" + c + R"("],"take":{"o":"x"}})"),
+      rules_doc(R"({"id":"a","when":{")" + c + R"(":"x"},"take":{"o":"x"}})"),
+      rules_doc(R"({"id":"a","when":{"c1":{")" + c + R"(":"x"}},"take":{"o":"x"}})"),
+      rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":")" + c + R"(","in":"x"}])"),
+      rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","code":")" + c + R"("}])"),
+      top(R"(,")" + c + R"(":1)"),
+      top(R"(,"tables":{")" + c + R"(":{"k":"v"}})"),
+      top(R"(,"vendors":[{"id":"v","match":{"field":")" + c + R"(","starts_with":"x"}}])"),
+      top(R"(,"coding":[{"id":"c","version":"1","sha256":")" + c + R"("}])"),
+      R"({"profile_format":1,"name":)" + c + "}",
+      R"({"profile_format":1,"name":")" + c + R"(","name":"dup"})",
+      R"({"profile_format":")" + c + R"(","name":"t"})",
+  };
+  for (const auto& d : docs) {
+    const LoadResult r = load_profile(d, hooks());
+    INFO(d);
+    REQUIRE(!r.ok());
+    CHECK(r.error.path.find(canary) == string::npos);
+    CHECK(string(profile_err_name(r.error.code)).find(canary) == string::npos);
+    CHECK(string(r.error.json_error).find(canary) == string::npos);
+  }
+}

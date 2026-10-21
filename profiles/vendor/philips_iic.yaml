@@ -1,0 +1,15 @@
+# Philips IntelliVue Information Center (IIC) patient-info OBX codes (legacy `_pid_codes['PhillipsI']`, REQ-018).
+# Deliberate fix of R-21: the legacy key `PhillipsI` has a doubled l and is not a prefix of any real value, so it
+# never matched. Real IIC OBR.21 values start `PhilipsL_` (`PhilipsL_5.4.1.16_IntelliVue Information Center (IIC) iX
+# (HSOI)_Philips Medical Systems`). Other Philips sources (`PhilipsDataExport_...`, the MX monitors) stay on the
+# default codes, as they did.
+name: vendor_philips_iic
+vendors:
+  - id: philips_iic
+    match: {field: OBR.21, starts_with: "PhilipsL_"}
+    codes:
+      mrn: "CAPSULE:1929"
+      visit: "CAPSULE:6544"
+      first_name: "CAPSULE:8338"
+      last_name: "CAPSULE:8340"
+      name: "CAPSULE:1930"

@@ -1,0 +1,31 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "tables": {
+  "t1": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "recipes": {
+  "r": {
+   "outputs": [
+    "o"
+   ],
+   "rules": [
+    {
+     "id": "a",
+     "when": {
+      "c1": {
+       "regex": "^(a)\\1$"
+      }
+     },
+     "take": {
+      "o": "$1"
+     }
+    }
+   ]
+  }
+ }
+}

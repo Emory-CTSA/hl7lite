@@ -1,0 +1,12 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "tz": {
+  "zone": "America/New_York",
+  "repair": [
+   {
+    "snap_offset_minutes": 8
+   }
+  ]
+ }
+}

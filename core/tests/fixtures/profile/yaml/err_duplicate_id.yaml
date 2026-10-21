@@ -1,0 +1,8 @@
+# Failing fixture: two rules with the same id.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, when: {components: 1}, take: {o: "$1"}}
+      - {id: a, when: {components: 2}, take: {o: "$2"}}

@@ -1,0 +1,10 @@
+# Failing fixture: an example whose expected output is wrong.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$2"}}
+examples:
+  - {id: right, set: r, in: "p^q", out: {o: q}}
+  - {id: wrong, set: r, in: "p^q", out: {o: p}}

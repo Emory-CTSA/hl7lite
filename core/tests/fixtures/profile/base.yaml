@@ -1,0 +1,33 @@
+# Test fixture (REQ-019, DES-020): shared base layer. Synthetic data only.
+# Deliberately incomplete or wrong in places; site_a.yaml fixes them through merge ops.
+name: base
+tz: {zone: UTC}
+tables:
+  canon_hospitals: {NORTH: [NORTH], SOUTHM: [SOUTHM], AGH: [AGH], BSH: [BSH]}
+  units: {4TN: [NORTH, NORTH-4TN], 4G: [WRONG, WRONG-4G], ICU: [AGH, AGH-ICU]}
+recipes:
+  pid_3:
+    outputs: [mrn]
+    rules:
+      - {id: missing, when: {components: 1, c1: {one_of: ["", I]}}, take: {mrn: ""}}
+      - {id: plain, when: {components: [1, 3]}, take: {mrn: "$1"}}
+      - {id: bad, fail: true}
+  pid_5:
+    outputs: [last, first]
+    rules:
+      - {id: one, when: {components: 1}, take: {last: "$1", first: ""}}
+      - {id: junk, when: {components: 3}, fail: true}
+      - {id: two_or_seven, when: {components: [2, 7]}, take: {last: "$1", first: "$2"}}
+  pid_18: {outputs: [visit], rules: [{id: plain, when: {components: [1, 5]}, take: {visit: "$1"}}]}
+  obx_3:
+    outputs: [name, code]
+    rules:
+      - {id: one, when: {components: 1}, take: {code: "NO_SCHEME:$1", name: "$1"}}
+      - {id: two, when: {components: 2}, take: {code: "NO_SCHEME:$1", name: "$2"}}
+      -
+        id: three
+        when: {components: 3}
+        take: {code: "$3:$1", name: "$2"}
+        then: [{when: {name: ""}, set: {name: "{code}"}}]
+      - {id: bad, fail: true}
+  obx_6: {outputs: [uom], rules: [{id: one, when: {components: 1}, take: {uom: "$1"}}, {id: bad, fail: true}]}

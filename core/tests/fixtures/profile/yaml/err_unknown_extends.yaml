@@ -1,0 +1,8 @@
+# Failing fixture: extends names a layer that does not exist.
+name: t
+extends: [no_such_layer]
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1"}}

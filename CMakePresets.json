@@ -16,7 +16,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "HL7CORE_BUILD_SCHEMAGEN": "ON"
+        "HL7CORE_BUILD_SCHEMAGEN": "ON",
+        "HL7CORE_BUILD_PROFILE_TOOL": "ON"
       }
     },
     {
@@ -44,6 +45,14 @@
       "binaryDir": "${sourceDir}/build/asan",
       "cacheVariables": {
         "HL7CORE_ENABLE_ASAN": "ON"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "HL7CORE_ENABLE_TSAN": "ON"
       }
     }
   ]

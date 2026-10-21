@@ -1,0 +1,32 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "recipes": {
+  "p": {
+   "outputs": [
+    "o"
+   ],
+   "rules": [
+    {
+     "id": "a",
+     "take": {
+      "o": "$1 | recipe('q', 'o')"
+     }
+    }
+   ]
+  },
+  "q": {
+   "outputs": [
+    "o"
+   ],
+   "rules": [
+    {
+     "id": "a",
+     "take": {
+      "o": "$1 | recipe('p', 'o')"
+     }
+    }
+   ]
+  }
+ }
+}

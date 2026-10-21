@@ -1,0 +1,7 @@
+# Failing fixture: a hook that is not registered.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1"}, hook: no_such_hook}

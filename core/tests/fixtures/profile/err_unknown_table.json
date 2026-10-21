@@ -1,0 +1,26 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "tables": {
+  "t1": {
+   "a": [
+    "x"
+   ]
+  }
+ },
+ "recipes": {
+  "r": {
+   "outputs": [
+    "o"
+   ],
+   "rules": [
+    {
+     "id": "a",
+     "take": {
+      "o": "$1 | table_lookup('nope', '')"
+     }
+    }
+   ]
+  }
+ }
+}

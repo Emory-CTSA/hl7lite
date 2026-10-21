@@ -1,0 +1,7 @@
+# Failing fixture: an op that targets a rule id the earlier layers do not have.
+name: t
+extends: [base_ok]
+recipes:
+  r:
+    rules:
+      - {op: replace, id: no_such_rule, take: {o: "$3"}}

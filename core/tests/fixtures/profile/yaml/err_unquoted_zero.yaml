@@ -1,0 +1,9 @@
+# Failing fixture: an unquoted code with a leading zero as a table key.
+name: t
+tables:
+  codes: {0123: [x]}
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1"}}

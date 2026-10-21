@@ -15,9 +15,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # ── Build options ─────────────────────────────────────────────────────────────
 option(HL7CORE_BUILD_TESTS     "Build tests (needs Catch2 3)"                         ON)
 option(HL7CORE_BUILD_SCHEMAGEN "Build the schema generator (needs yaml-cpp)"           OFF)
+option(HL7CORE_BUILD_PROFILE_TOOL "Build hl7core-profile, the profile and coding-table compiler (needs yaml-cpp)" OFF)
 option(HL7CORE_BUILD_PYTHON    "Build the pybind11 module (bindings/python)"            OFF)
 option(HL7CORE_BUILD_BENCH     "Build the benchmark runner (bench/runners/hl7core)"    OFF)
 option(HL7CORE_ENABLE_ASAN    "Enable AddressSanitizer + UBSan"                       OFF)
+option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes ASan)"   OFF)
 
 # ── Compiler flags (as rapids) ────────────────────────────────────────────────
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -38,6 +40,13 @@ if(HL7CORE_ENABLE_ASAN)
     # -fno-sanitize-recover=all makes a UBSan finding fail the run.
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined -fno-sanitize-recover=all)
+endif()
+if(HL7CORE_ENABLE_TSAN)
+    if(HL7CORE_ENABLE_ASAN)
+        message(FATAL_ERROR "HL7CORE_ENABLE_TSAN and HL7CORE_ENABLE_ASAN are separate builds")
+    endif()
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
 
 if(HL7CORE_BUILD_TESTS)

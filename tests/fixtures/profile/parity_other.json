@@ -1,0 +1,1 @@
+{"profile_format":1,"name":"parity_other","recipes":{"pv1_3":{"outputs":["hospital","unit","bed"],"rules":[{"id":"naive","take":{"hospital":"$1","unit":"$2","bed":"$3"}}]}}}

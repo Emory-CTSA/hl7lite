@@ -1,0 +1,13 @@
+# Default patient-info OBX codes: the legacy `_pid_codes['defaultcodes']` table of hl7_extractor_obx.py (REQ-018).
+# Used when no vendor layer's `match` on OBR.21 holds. A role without a code (legacy value '') is omitted: the code
+# lookup returns the empty string for it, which is what the legacy table held.
+name: vendor_default
+vendors:
+  - id: default
+    default: true
+    codes:
+      mrn: "CAPSULE:3426"
+      visit: "CAPSULE:9569"
+      first_name: "MDC:67933"
+      last_name: "MDC:67932"
+      middle_initial: "MDC:67935"

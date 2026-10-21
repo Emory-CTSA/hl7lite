@@ -1,0 +1,8 @@
+# Valid base layer for the merge-op failure fixtures.
+name: base_ok
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, when: {components: 1}, take: {o: "$1"}}
+      - {id: b, when: {components: 2}, take: {o: "$2"}}

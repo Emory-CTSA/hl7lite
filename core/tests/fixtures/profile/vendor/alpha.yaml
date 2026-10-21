@@ -1,0 +1,11 @@
+# Test fixture: vendor layer with a wrong vendor_a (replaced by id in site_a.yaml).
+name: alpha
+vendors:
+  - {id: vendor_a, match: {field: OBR.21, starts_with: AlphaDev}, codes: {mrn: "SCH:999"}}
+  -
+    id: vendor_b
+    match: {field: OBR.21, starts_with: BetaDev}
+    codes: {mrn: "SCH:201", first_name: "SCH:202", last_name: "SCH:203"}
+dispatch:
+  - {id: wave, field: OBR.4, when: {c2: MDC_OBS_WAVE_CTS}, kind: waveform}
+  - {id: vitals, field: OBR.4, when: {c2: "monitoring of patient"}, kind: vitals}

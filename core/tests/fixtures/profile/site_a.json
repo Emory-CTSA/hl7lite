@@ -1,0 +1,238 @@
+{
+  "profile_format": 1,
+  "name": "site_a",
+  "layers": ["base", "vendor/alpha", "site/a"],
+  "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
+  "hooks": ["swap_hook"],
+  "tables": {
+    "canon_hospitals": {"NORTH": ["NORTH"], "SOUTHM": ["SOUTHM"], "AGH": ["AGH"], "BSH": ["BSH"]},
+    "hospital_to_canonical": {
+      "Alpha General Hospital": ["AGH"], "Beta Saint Hospital": ["BSH"], "10001": ["NORTH"],
+      "NORTH": ["NORTH"], "SOUTHM": ["SOUTHM"]
+    },
+    "units": {
+      "4TN": ["NORTH", "NORTH-4TN"], "4G": ["NORTH", "NORTH-4G"], "ICU": ["AGH", "AGH-ICU"],
+      "PACU": ["AGH", "AGH-PACU"], "PICU": ["SOUTHM", "SOUTHM-PICU"], "NLICU": ["SOUTHM", "SOUTHM-NLICU"],
+      "41ICU": ["SOUTHM", "SOUTHM-41ICU"], "AGH_ED": ["AGH", "AGH-ED"], "CVICU": ["AGH", "AGH-CVICU"],
+      "CVPODS": ["AGH", "AGH-CVPODS"], "NORTH-ANES-CART": ["NORTH", "NORTH-ANES-CART"]
+    },
+    "wild_units": {
+      "T4??-01": ["4TN"], "T4??": ["4TN"], "PA??-01": ["PACU"], "NICU1-??": ["NICU"], "EDH??": ["AGH_ED"],
+      "4107-??": ["41ICU"], "NICU2??": ["NICU"]
+    }
+  },
+  "recipes": {
+    "bed_wildcard": {
+      "outputs": ["wild"],
+      "rules": [
+        {"id": "edh_prefix", "when": {"c1": {"regex": "^((?:ER|PA)[A-Za-z]*)\\d{2}(-?)01$"}}, "take": {"wild": "%1??%201"}},
+        {"id": "edh_bad", "when": {"c1": {"regex": "^(?:ER|PA)"}}, "fail": true},
+        {"id": "room_wild", "when": {"c1": {"regex": "^([A-Za-z]\\d)\\d{2}(-01)?$"}}, "take": {"wild": "%1??%2"}},
+        {"id": "room_bad", "when": {"c1": {"regex": "^[A-Za-z]\\d.."}}, "fail": true},
+        {"id": "ems", "when": {"c1": {"starts_with": "EMS"}}, "take": {"wild": "EMS?"}},
+        {"id": "nicu_ab", "when": {"c1": {"regex": "^NICU.*[AB]$"}},
+         "take": {"wild": "$0 | regex_rewrite('\\d[A-Za-z]$', '??')"}},
+        {"id": "nicu_dash", "when": {"c1": {"regex": "^NICU.*-0[12]$"}},
+         "take": {"wild": "$0 | regex_rewrite('\\d{2}$', '??')"}},
+        {"id": "other", "take": {"wild": "$0 | regex_rewrite('\\d{1,2}$', '??')"}}
+      ]
+    },
+    "pv1_3": {
+      "outputs": ["hospital", "unit", "bed", "adt"],
+      "max_components": 11,
+      "rules": [
+        {"id": "empty", "when": {"components": 1, "c1": ""}, "fail": true},
+        {"id": "epic", "when": {"components": 11, "c11": "DEPID"},
+         "take": {"hospital": "$4", "unit": "$9", "bed": "$3"}},
+        {"id": "epic_bad", "when": {"components": 11}, "fail": true},
+        {"id": "hundred9", "when": {"components": 9, "c1": {"starts_with": "100"}},
+         "take": {"hospital": "$4", "unit": "$1", "bed": "$3"},
+         "then": [
+           {"when": {"unit": "10007004", "bed": {"starts_with": "cv", "icase": true}}, "set": {"unit": "CVPODS"}},
+           {"when": {"unit": "10007004"}, "set": {"unit": "CVICU"}}
+         ]},
+        {"id": "str_wh_test", "when": {"components": 1, "c1": "WH-TEST"},
+         "take": {"hospital": "", "unit": "$1", "bed": "$1"}},
+        {"id": "str_digit_unit",
+         "when": {"any": [{"components": 1},
+                          {"components": 9, "any": [{"c1": {"contains": "CART"}}, {"c1": {"contains": "4TN"}}]}],
+                  "c1": {"regex": "^([^-]+)-(\\d\\d[^-]*)-([^-]+)$"}},
+         "take": {"hospital": "%1", "bed": "%2-%3",
+                  "unit": "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '')"}},
+        {"id": "str_three",
+         "when": {"any": [{"components": 1},
+                          {"components": 9, "any": [{"c1": {"contains": "CART"}}, {"c1": {"contains": "4TN"}}]}],
+                  "c1": {"regex": "^([^-]+)-([^-]+)-([^-]+)$"}},
+         "take": {"hospital": "%1", "unit": "%2", "bed": "%3"},
+         "then": [{"when": {"bed": {"regex": "^[A-Z]\\d{3}$"}}, "set": {"bed": "{bed}-01"}}]},
+        {"id": "str_cart4",
+         "when": {"any": [{"components": 1},
+                          {"components": 9, "any": [{"c1": {"contains": "CART"}}, {"c1": {"contains": "4TN"}}]}],
+                  "c1": {"regex": "^(([^-]+)-[^-]+-CART)(?:-.*)?$"}},
+         "take": {"hospital": "%2", "unit": "%1", "bed": "$1"}},
+        {"id": "str_bad",
+         "when": {"any": [{"components": 1},
+                          {"components": 9, "any": [{"c1": {"contains": "CART"}}, {"c1": {"contains": "4TN"}}]}]},
+         "fail": true},
+        {"id": "nine_bad", "when": {"components": 9}, "fail": true},
+        {"id": "hosp_suffix", "when": {"components": [4, 5], "c4": {"ends_with": "Hospital"}},
+         "take": {"hospital": "$4", "unit": "$1", "bed": "$3"},
+         "then": [
+           {"when": {"unit": "PACU", "hospital": "Alpha General Hospital"}, "set": {"bed": "AG{bed}"}},
+           {"when": {"unit": "PACU", "hospital": "Beta Saint Hospital"}, "set": {"bed": "BS{bed}"}},
+           {"when": {"unit": "ED"},
+            "set": {"unit": "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '{hospital}_ED')"}},
+           {"when": {"all": [{"bed": {"regex": "^(?:CV.|ICU)[^ ]"}}, {"not": {"bed": {"regex": "-..$"}}},
+                             {"bed": {"regex": "[A-Z]+(\\d{3})$"}}]},
+            "set": {"bed": "%1-01"}},
+           {"when": {"all": [{"bed": {"regex": "^(?:CV.|ICU)[^ ]"}}, {"not": {"bed": {"regex": "-..$"}}}]},
+            "set": {"bed": "{bed}-01"}}
+         ]},
+        {"id": "sj_100", "when": {"components": [4, 5], "c1": {"starts_with": "100"}},
+         "take": {"hospital": "$4", "unit": "$1", "bed": "$3"},
+         "then": [
+           {"when": {"unit": "10007004", "bed": {"starts_with": "cv", "icase": true}}, "set": {"unit": "CVPODS"}},
+           {"when": {"unit": "10007004"}, "set": {"unit": "CVICU"}}
+         ]},
+        {"id": "sj_plain", "when": {"components": [4, 5]}, "take": {"hospital": "", "unit": "$1", "bed": "$2"}},
+        {"id": "picu2", "when": {"components": 2, "c1": {"in_table": "canon_hospitals"}, "c2": {"regex": "^PICU L(..)$"}},
+         "take": {"hospital": "$1", "unit": "PICU", "bed": "MHPICUL1%1"}},
+        {"id": "picu", "when": {"components": 2, "c1": {"in_table": "canon_hospitals"}, "c2": {"regex": "^PICU L(.*)$"}},
+         "take": {"hospital": "$1", "unit": "PICU", "bed": "MHPICUL%1"}},
+        {"id": "icu41_fix",
+         "when": {"components": 2, "c1": {"in_table": "canon_hospitals"}, "c2": {"regex": "^(410[78])-(\\d{1,2})$"}},
+         "take": {"hospital": "$1", "unit": "41ICU", "bed": "%2 | int_pad(2) | prefix('%1-')"}},
+        {"id": "icu41",
+         "when": {"components": 2, "c1": {"in_table": "canon_hospitals"},
+                  "any": [{"c2": {"starts_with": "4107"}}, {"c2": {"starts_with": "4108"}}]},
+         "take": {"hospital": "$1", "unit": "41ICU", "bed": "$2"}},
+        {"id": "hosp_other", "when": {"components": 2, "c1": {"in_table": "canon_hospitals"}},
+         "take": {"hospital": "$1", "bed": "$2",
+                  "unit": "$2 | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '')"},
+         "then": [
+           {"when": {"unit": "", "bed": {"contains": "-"}}, "set": {"unit": "{bed} | take_before('-')"}},
+           {"when": {"unit": ""}, "set": {"unit": "{bed} | take_before(' ')"}}
+         ]},
+        {"id": "unit_bed", "when": {"components": 2}, "take": {"hospital": "", "unit": "$1", "bed": "$2"},
+         "then": [
+           {"when": {"unit": "NLIC"}, "set": {"unit": "NLICU", "bed": "NL{bed}"}},
+           {"when": {"unit": "POHA"}, "set": {"unit": "EHPOHA", "bed": "{unit}{bed}"}},
+           {"when": {"unit": "NLPACU"}, "set": {"bed": "{unit}{bed}"}},
+           {"when": {"bed": {"regex": "^[A-Z]\\d{3}$"}}, "set": {"bed": "{bed}-01"}}
+         ]},
+        {"id": "bad_shape", "fail": true}
+      ],
+      "post": [
+        {"when": {"any": [{"test": {"of": "{unit} | take_before(' ')", "in_table": "canon_hospitals"}},
+                          {"unit": {"starts_with": "V "}}]},
+         "set": {"adt": "1"}},
+        {"when": {"unit": ""},
+         "set": {"unit": "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '')"}},
+        {"when": {"adt": "1"}, "set": {"hospital": "{hospital} | table_lookup('hospital_to_canonical', '')"}},
+        {"when": {"not": {"adt": "1"}},
+         "set": {"hospital": "{unit} | table_lookup('units', '', 0)", "unit": "{unit} | table_lookup('units', '', 1)"}},
+        {"when": {"not": {"adt": "1"}, "unit": ""},
+         "set": {"hospital": "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '') | table_lookup('units', '', 0)",
+                 "unit": "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('wild_units', '') | table_lookup('units', '', 1)"}}
+      ]
+    },
+    "pid_3": {
+      "outputs": ["mrn"],
+      "rules": [
+        {"id": "missing", "when": {"components": 1, "c1": {"one_of": ["", "I"]}}, "take": {"mrn": ""}},
+        {"id": "plain", "when": {"components": [1, 5]}, "take": {"mrn": "$1"}},
+        {"id": "bad", "fail": true}
+      ]
+    },
+    "pid_5": {
+      "outputs": ["last", "first"],
+      "rules": [
+        {"id": "one", "when": {"components": 1}, "take": {"last": "$1", "first": ""}},
+        {"id": "two_or_seven", "when": {"components": [2, 7]}, "take": {"last": "$1", "first": "$2"}}
+      ]
+    },
+    "pid_18": {
+      "outputs": ["visit"],
+      "rules": [
+        {"id": "plain", "when": {"components": [1, 5]}, "take": {"visit": "$1"}},
+        {"id": "lenient", "take": {"visit": ""}}
+      ]
+    },
+    "obx_3": {
+      "outputs": ["name", "code"],
+      "rules": [
+        {"id": "one", "when": {"components": 1}, "take": {"code": "NO_SCHEME:$1", "name": "$1"}},
+        {"id": "two", "when": {"components": 2}, "take": {"code": "NO_SCHEME:$1", "name": "$2"}},
+        {"id": "three", "when": {"components": 3}, "take": {"code": "$3:$1", "name": "$2"},
+         "then": [{"when": {"name": ""}, "set": {"name": "{code}"}}]},
+        {"id": "bad", "fail": true}
+      ]
+    },
+    "obx_6": {
+      "outputs": ["uom"],
+      "rules": [
+        {"id": "one", "when": {"components": 1}, "take": {"uom": "$1"}},
+        {"id": "three", "when": {"components": 3}, "take": {"uom": "$2"}},
+        {"id": "bad", "fail": true}
+      ]
+    },
+    "hooked": {
+      "outputs": ["a", "b"],
+      "rules": [
+        {"id": "swap", "when": {"components": 2}, "take": {"a": "$1"}, "hook": "swap_hook",
+         "then": [{"when": {"a": "Z"}, "set": {"b": "{b}{a}"}}]}
+      ]
+    }
+  },
+  "vendors": [
+    {"id": "vendor_a", "match": {"field": "OBR.21", "starts_with": "AlphaDev"},
+     "codes": {"mrn": "SCH:101", "visit": "SCH:102", "name": "SCH:103"}},
+    {"id": "vendor_b", "match": {"field": "OBR.21", "starts_with": "BetaDev"},
+     "codes": {"mrn": "SCH:201", "first_name": "SCH:202", "last_name": "SCH:203"}},
+    {"id": "vendor_default", "default": true, "codes": {"mrn": "SCH:1", "first_name": "SCH:2", "last_name": "SCH:3"}}
+  ],
+  "dispatch": [
+    {"id": "wave", "field": "OBR.4", "when": {"c2": "MDC_OBS_WAVE_CTS"}, "kind": "waveform"},
+    {"id": "vitals", "field": "OBR.4", "when": {"c2": "monitoring of patient"}, "kind": "vitals"},
+    {"id": "alarm", "field": "OBR.4", "when": {"c2": "MDC_EVT_ALARM"}, "kind": "alarm"},
+    {"id": "adt", "field": "MSH.9", "when": {"c1": "ADT"}, "kind": "adt"}
+  ],
+  "examples": [
+    {"id": "epic", "set": "pv1_3", "in": "10001021^NORTH B462^B462-01^10001^R^^^^NORTH 4G^^DEPID",
+     "rule": "epic", "out": {"hospital": "NORTH", "unit": "NORTH 4G", "bed": "B462-01"}},
+    {"id": "icu_suffix", "set": "pv1_3", "in": "ICU^^ICU7^Alpha General Hospital",
+     "out": {"hospital": "AGH", "unit": "AGH-ICU", "bed": "ICU7-01"}},
+    {"id": "pacu_prefix", "set": "pv1_3", "in": "PACU^^12^Alpha General Hospital",
+     "out": {"hospital": "AGH", "unit": "AGH-PACU", "bed": "AG12"}},
+    {"id": "ed_wildcard", "set": "pv1_3", "in": "ED^^EDH2^Alpha General Hospital",
+     "out": {"hospital": "AGH", "unit": "AGH-ED", "bed": "EDH2"}},
+    {"id": "cv_disambig", "set": "pv1_3", "in": "10007004^X^CV12^NORTH",
+     "out": {"hospital": "AGH", "unit": "AGH-CVPODS", "bed": "CV12"}},
+    {"id": "picu_two_digits", "set": "pv1_3", "in": "SOUTHM^PICU L10",
+     "out": {"hospital": "SOUTHM", "unit": "SOUTHM-PICU", "bed": "MHPICUL110"}},
+    {"id": "icu41_pad", "set": "pv1_3", "in": "SOUTHM^4107-6",
+     "out": {"hospital": "SOUTHM", "unit": "SOUTHM-41ICU", "bed": "4107-06"}},
+    {"id": "nlic", "set": "pv1_3", "in": "NLIC^2035",
+     "out": {"hospital": "SOUTHM", "unit": "SOUTHM-NLICU", "bed": "NL2035"}},
+    {"id": "euh_bed", "set": "pv1_3", "in": "4G^G505", "out": {"hospital": "NORTH", "unit": "NORTH-4G", "bed": "G505-01"}},
+    {"id": "str_three", "set": "pv1_3", "in": "NORTH-4TN-T434",
+     "out": {"hospital": "NORTH", "unit": "NORTH-4TN", "bed": "T434-01"}},
+    {"id": "str_digit_unit", "set": "pv1_3", "in": "SOUTHM-4107-01",
+     "out": {"hospital": "SOUTHM", "unit": "SOUTHM-41ICU", "bed": "4107-01"}},
+    {"id": "cart9", "set": "pv1_3", "in": "NORTH-ANES-CART-AD^^^^^^^^MON", "rule": "str_cart4",
+     "out": {"hospital": "NORTH", "unit": "NORTH-ANES-CART", "bed": "NORTH-ANES-CART-AD"}},
+    {"id": "bad_count", "set": "pv1_3", "in": "a^b^c", "code": "rule_failed", "rule": "bad_shape"},
+    {"id": "no_rule", "set": "pid_5", "in": "a^b^c", "code": "no_match"},
+    {"id": "wild_room", "set": "bed_wildcard", "in": "T434-01", "out": {"wild": "T4??-01"}},
+    {"id": "wild_pa", "set": "bed_wildcard", "in": "PA05-01", "out": {"wild": "PA??-01"}},
+    {"id": "wild_nicu", "set": "bed_wildcard", "in": "NICU1-02", "out": {"wild": "NICU1-??"}},
+    {"id": "wild_bad", "set": "bed_wildcard", "in": "ER12", "code": "rule_failed", "rule": "edh_bad"},
+    {"id": "obx3_three", "set": "obx_3", "in": "27^^CAPSULE", "out": {"code": "CAPSULE:27", "name": "CAPSULE:27"}},
+    {"id": "obx6_three", "set": "obx_6", "in": "^mmHg^UCUM", "out": {"uom": "mmHg"}},
+    {"id": "hook_swap", "set": "hooked", "in": "x^Z", "out": {"a": "Z", "b": "xZ"}}
+  ],
+  "coding": [
+    {"id": "hl7-values", "version": "2026.1",
+     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+  ]
+}

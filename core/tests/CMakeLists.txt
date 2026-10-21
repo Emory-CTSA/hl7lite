@@ -2,11 +2,17 @@ find_package(Catch2 3 REQUIRED)
 
 set(DIGESTS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/digests.txt)
 
+find_package(Threads REQUIRED)
 add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp
-               message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp)
-target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c Catch2::Catch2WithMain)
+               message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp
+               json_test.cpp profile_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp)
+target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
-                           HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
+                           HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
+                           HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
+                           HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
+                           HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/profile"
+                           HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core")
 include(Catch)
 catch_discover_tests(hl7core_tests)   # one ctest entry per TEST_CASE, named as in the source (frugal selects by name)
 
@@ -66,4 +72,35 @@ if(HL7CORE_BUILD_SCHEMAGEN)
     sg_case(compat_tightened_fails MODE compat VARIANT tightened RC 1 TEXT "made non-nullable")
     sg_case(compat_nonnull_added_fails MODE compat VARIANT nonnull_added RC 1 TEXT "must be nullable")
     sg_case(compat_no_version_bump_fails MODE compat VARIANT no_bump RC 1 TEXT "record_version not increased")
+endif()
+
+# hl7core-profile library and CLI tests: only with the tool (they need yaml-cpp through it)
+if(HL7CORE_BUILD_PROFILE_TOOL)
+    add_executable(hl7core_profile_tests profile_tool_test.cpp)
+    target_link_libraries(hl7core_profile_tests PRIVATE hl7core_profile_yaml Catch2::Catch2WithMain)
+    target_compile_definitions(hl7core_profile_tests PRIVATE
+                               HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
+                               HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
+                               HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/profile")
+    catch_discover_tests(hl7core_profile_tests)
+
+    # tools/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
+    # Set HL7CORE_PARITY_PYTHON to the aecg python; by default the first python3 on PATH is tried.
+    set(HL7CORE_PARITY_PYTHON "" CACHE FILEPATH "python that imports hl7lite (aecg env) for the profile_parity ctest")
+    if(NOT HL7CORE_PARITY_PYTHON)
+        find_program(HL7CORE_PARITY_PYTHON_FOUND NAMES python3 python)
+        set(parity_python "${HL7CORE_PARITY_PYTHON_FOUND}")
+    else()
+        set(parity_python "${HL7CORE_PARITY_PYTHON}")
+    endif()
+    foreach(mode agree detect)
+        add_test(NAME profile_parity_script_${mode}
+            COMMAND ${CMAKE_COMMAND} -DPYTHON=${parity_python} -DMODE=${mode}
+                    -DSCRIPT=${PROJECT_SOURCE_DIR}/tools/profile_parity.py -DTOOL=$<TARGET_FILE:hl7core-profile>
+                    -DLIST=${PROJECT_SOURCE_DIR}/tests/fixtures/profile/parity_list.txt
+                    -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json
+                    -DOTHER_PROFILE=${PROJECT_SOURCE_DIR}/tests/fixtures/profile/parity_other.json
+                    -DROOT=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/profile_parity.cmake)
+        set_tests_properties(profile_parity_script_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+    endforeach()
 endif()

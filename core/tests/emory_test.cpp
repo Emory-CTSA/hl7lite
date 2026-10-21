@@ -1,0 +1,167 @@
+// The Emory profile through the dependency-free path: the committed compiled JSON, load_profile(), a Resolver. No YAML
+// anywhere (REQ-021, REQ-018). The goldens were generated from the legacy Python by tools/gen_profile_goldens.py.
+#include <catch2/catch_test_macros.hpp>
+
+#include <atomic>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "golden_replay.hpp"
+#include "hl7core/message.hpp"
+#include "hl7core/profile.hpp"
+#include "hl7core/recipe.hpp"
+
+using namespace hl7core;
+using std::string;
+namespace fs = std::filesystem;
+
+namespace {
+
+const string kProfiles = HL7CORE_PROFILES_DIR;
+const string kGolden = HL7CORE_GOLDEN_DIR;
+const string kCore = HL7CORE_CORE_DIR;
+
+std::shared_ptr<const Profile> emory() {
+  const string text = golden::slurp(kProfiles + "/site/emory.profile.json");
+  REQUIRE(!text.empty());
+  const LoadResult lr = load_profile(text);
+  REQUIRE(lr.ok());
+  return lr.profile;
+}
+
+}  // namespace
+
+// frugal: verifies REQ-021
+// frugal: verifies DES-020
+TEST_CASE("emory: the committed compiled profile reproduces every legacy golden exactly", "[emory]") {
+  const auto p = emory();
+  std::size_t total = 0, ok = 0, err = 0;
+  for (const char* f : {"location.json", "wildcard.json", "pid.json", "obx.json"}) {
+    const golden::Replay r = golden::replay(p, golden::slurp(kGolden + "/" + f));
+    INFO(f);
+    for (const string& s : r.samples) INFO(s);
+    CHECK(r.total > 0);
+    CHECK(r.bad == 0);
+    total += r.total;
+    ok += r.expect_ok;
+    err += r.expect_err;
+  }
+  std::printf("emory goldens (compiled JSON): %zu cases, %zu values, %zu errors, all equal\n", total, ok, err);
+  CHECK(total > 30000);
+}
+
+// frugal: verifies REQ-021
+// frugal: verifies REQ-018
+TEST_CASE("emory: vendor code tables select by OBR.21 and equal the legacy tables (R-21 fixes aside)", "[emory]") {
+  const auto p = emory();
+  std::vector<string> fails;
+  const std::size_t n = golden::check_vendors(p, golden::slurp(kGolden + "/vendor.json"), fails);
+  for (const string& s : fails) INFO(s);
+  CHECK(n >= 20);
+  CHECK(fails.empty());
+
+  // the three R-21 cases, spelled out: these differ from the legacy lookup on purpose
+  Resolver r(p, HookRegistry{});
+  Message m;
+  auto id = [&](const string& obr21) {
+    const string msg = golden::obr_message("1^x^y", obr21);
+    REQUIRE(parse(msg, m).ok());
+    const Vendor* v = r.vendor_for(m);
+    return v ? v->id : string("none");
+  };
+  CHECK(id("GECarescapeC_5.4.0.33_Carescape Connect_GE Healthcare") == "ge_carescape");
+  CHECK(id("PhilipsL_5.4.1.16_IntelliVue Information Center (IIC) iX (HSOI)_Philips Medical Systems") == "philips_iic");
+  CHECK(id("PhilipsDataExport_5.3.19.21_IntelliVue MX750_Philips Medical Systems") == "default");
+  CHECK(id("GEUnityIS_1") == "ge_unity");
+  CHECK(id("DatexA_5.3.20.34_CARESCAPE B850_Datex") == "default");
+}
+
+// frugal: verifies DES-020
+// frugal: verifies REQ-021
+TEST_CASE("emory: OBR.4 and message type dispatch to a kind", "[emory]") {
+  const auto p = emory();
+  Resolver r(p, HookRegistry{});
+  Message m;
+  auto kind = [&](const string& text) {
+    REQUIRE(parse(text, m).ok());
+    return string(r.kind_for(m));
+  };
+  CHECK(kind(golden::obr_message("182777000^monitoring of patient^SCT", "")) == "vitals");
+  CHECK(kind(golden::obr_message("196616^MDC_EVT_ALARM^MDC", "")) == "alarm");
+  CHECK(kind(golden::obr_message("69121^MDC_OBS_WAVE_CTS^MDC", "")) == "waveform");
+  CHECK(kind(golden::obr_message("1^other^X", "")) == "unknown");
+  CHECK(kind("MSH|^~\\&|A|B|C|D|20240101||ADT^A01|1|P|2.3\rPID|1\r") == "adt");
+  CHECK(kind("MSH|^~\\&|A|B|C|D|20240101||ORM^O01|1|P|2.3\rPID|1\r") == "unknown");
+}
+
+// frugal: verifies REQ-033
+// frugal: verifies REQ-021
+TEST_CASE("emory: one shared Profile gives identical results from several threads", "[emory][threads]") {
+  const auto p = emory();
+  const string text = golden::slurp(kGolden + "/location.json");
+  constexpr std::size_t kThreads = 4;
+  std::vector<golden::Replay> res(kThreads);
+  std::vector<std::thread> th;
+  for (std::size_t t = 0; t < kThreads; ++t)
+    th.emplace_back([&, t] { res[t] = golden::replay(p, text, 1, 0); });  // every thread replays ALL cases on its own Resolver
+  for (auto& t : th) t.join();
+  for (std::size_t t = 0; t < kThreads; ++t) {
+    CHECK(res[t].bad == 0);
+    CHECK(res[t].total == res[0].total);
+    CHECK(res[t].expect_ok == res[0].expect_ok);
+  }
+  CHECK(res[0].total > 20000);
+}
+
+namespace {
+
+bool word_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+bool has_word(const string& text, const string& w) {
+  for (std::size_t p = text.find(w); p != string::npos; p = text.find(w, p + 1)) {
+    const bool left = p == 0 || !word_char(text[p - 1]);
+    const bool right = p + w.size() >= text.size() || !word_char(text[p + w.size()]);
+    if (left && right) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+// frugal: verifies REQ-018
+TEST_CASE("emory: no site or vendor literal appears in core/include or core/src", "[emory][req018]") {
+  const auto p = emory();
+  std::set<string> words = {"Emory", "CARESCAPE", "Carescape", "Philips", "Datex", "GECarescape", "GEUnityIS", "PhilipsL_",
+                            "CAPSULE", "DEPID", "NLICU", "EHPOHA", "CVPODS", "CVICU"};
+  // hospital codes and names of the Emory tables, and every vendor match operand
+  for (const char* t : {"canonical_hospitals", "hospital_to_canonical"}) {
+    const Table* tb = p->table(t);
+    REQUIRE(tb != nullptr);
+    for (const auto& row : tb->rows) words.insert(row.first);
+  }
+  for (const auto& row : p->table("unit_to_canonical")->rows)
+    if (row.second.size() == 2 && row.second[1].size() >= 5) words.insert(row.second[1]);
+  for (const Vendor& v : p->vendors)
+    for (const Matcher& m : v.match) words.insert(m.text);
+  REQUIRE(words.size() > 40);
+
+  std::size_t files = 0;
+  std::vector<string> hits;
+  for (const char* dir : {"/include", "/src"}) {
+    for (const auto& e : fs::recursive_directory_iterator(kCore + dir)) {
+      if (!e.is_regular_file()) continue;
+      const string text = golden::slurp(e.path().string());
+      ++files;
+      for (const string& w : words)
+        if (has_word(text, w)) hits.push_back(e.path().filename().string() + ": " + w);
+    }
+  }
+  CHECK(files > 10);
+  for (const string& h : hits) INFO(h);
+  CHECK(hits.empty());
+}

@@ -36,6 +36,32 @@ pytest tests/unit/test_tokenizer.py -k level      # subset
 
 Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseline observed on 2026-10-16 in an environment lacking `lz4` and `fastparquet`: 107 passed, 3 failed (`test_evn_stored_for_adt` real defect; `test_import_string_utils`, `test_import_io_utils` environment), plus collection errors for `test_string_utils.py` and `test_parquet_roundtrip.py` from the missing packages.
 
+## Tiers (REQ-042)
+
+| Tier | Command | Typical time |
+|---|---|---|
+| Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
+| Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests pass `--budget 0.3`, use small corpora and make no throughput claims | bench files (7): about 130 s |
+| Slow correctness | `pytest -m slow` (overrides the default; run before a release) | bench files: about 90 s (3 tests) |
+| Benchmarks | `python bench/run_bench.py ...`, the ledger and `bench/summarize.py` only; real-data runs are the data owner's | hours |
+
+A test slower than about 10 s carries `@pytest.mark.slow`. Tests that assert pass counts or a throughput ratio keep
+their own budget (they test budget behaviour). `frugal test` picks the marker setting up from `pyproject.toml`, so
+slow tests show as `deselected` in its log. Times measured 2026-10-21 on WSL2 with the aecg env.
+
+## Benchmark run tiers (REQ-041; contract in `bench/SPEC.md`)
+
+```
+python bench/run_bench.py --corpus bench/corpus/*.hl7                  # ledger run: measured contestants + frozen ones with no current row
+python bench/run_bench.py --corpus bench/corpus/*.hl7 --refresh python-hl7   # rerun one frozen contestant
+python bench/run_bench.py --corpus bench/corpus/*.hl7 --all            # everything, frozen included
+python bench/run_bench.py ... --parallel 1 --cap-bytes 500000 --min-passes 1    # sequential, smaller cap, one pass
+pytest tests/test_bench_runtime.py                                     # run-time reduction tests, fake runners, a few seconds
+```
+
+Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic, 50 MB real), so their rows carry
+`capped_bytes` and are prefix rates. The correctness tests use tiny budgets and never assert throughput.
+
 ## Gaps
 
 - `tests/test_bed_id.py` runs code at import (`sys.argv`, `sys.exit(1)`, reads a file) and is collected by `pytest tests`, breaking the run; it needs `BEDS.tsv` data that is not in `tests/`. Convert to a parametrised test with synthetic PV1.3 strings.
@@ -62,3 +88,12 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 - DES-019 tests (`fuzz_test.cpp`): single-pass index vs scalar reference (lengths 0..200, capacity growth, second fuzz seed), Message reuse large/small/large with copy and move, MLLP framing combinations, lazy tag vs byte loop for names 0..6 at every offset on exact-size buffers. Test matrix before finishing a change to the scan: `build/scalar` (`-DHL7CORE_FORCE_SCALAR=ON`), `build/sse2` (`-DHL7CORE_MARCH=x86-64`, Debug), `build/avx2` (`cmake --preset test-avx2`, Release, -march=x86-64-v3, no schemagen so fewer tests), `build/asan-avx2` (asan+ubsan, -mavx2 -mpopcnt) and `build/asan` (SSE2). Sanitizer builds are for testing only, never for benchmarking.
 - Benchmark runner: `cmake --preset release && cmake --build build/release --target hl7core_runner`. Conformance against the malformed-form matrix: `frugal test tests/test_bench_conformance.py` (hl7core is in `ALL`/`EXT`/`EXPECT`; the runner lists there are hard-coded, not manifest-driven).
 - Benchmark: `python bench/run_bench.py --task tokenize extract --contestants hl7core hl7lite ...` (see `bench/SPEC.md`), then `python bench/summarize.py FILE`.
+
+## Profile tool and coding tables (P3: S3, S3b)
+
+- `core/tests/coding_test.cpp` (always built, REQ-038): SHA-256 NIST vectors, CSV compile and mmap lookup round trip, unsorted and duplicate keys rejected by row number, hash/version mismatch, damaged files, `load_coding` pins and overlay chains, overlay add/override with the base file bytes unchanged, empty table, and a large synthetic table (200,000 rows; `HL7CORE_BIG=1` for 1,000,000) whose lookups must allocate nothing (the counting `operator new` of `recipe_test.cpp`). It prints the ns per lookup (no timing assertion); Debug builds are far slower than Release.
+- `core/tests/profile_tool_test.cpp` (only with `-DHL7CORE_BUILD_PROFILE_TOOL=ON`, ON in the `dev` preset; executable `hl7core_profile_tests`, ctest names equal test names): the YAML coercion check, `site_a.yaml` (layers `base`, `vendor/alpha`) compiling to a document equal to `site_a.json`, every merge op and its defects, one failing fixture per class under `core/tests/fixtures/profile/yaml/`, examples (a wrong example fails and the output names only its id), CLI exit codes, `resolve` counts, `table compile/verify`, coding pins, and the shipped `profiles/base.yaml` with its empty table.
+- `core/tests/time_test.cpp` (DES-022, REQ-020/033): `time.json` (5336 synthetic timestamps through the legacy `fix_time` + `parse_time_python`, regenerated by `python tools/gen_profile_goldens.py` in the `aecg` env) replayed with exact equality on UTC ns and offset; cases tagged `diff` are the documented differences (`short` under 14 digits, `leap_second` :60/:61, wider `repair` snap to the 15-minute grid, `bad_offset` for legacy-accepted off-grid offsets beyond the tolerance such as `-0302`/`+0010`/`+2359`; 5336 cases: 4578 agree, 270 `leap_second`, 341 `repair`, 141 `bad_offset`, 6 `short`) and are checked against the stated code or repaired value; `time_zones.json` (Kolkata, London, Lord_Howe, UTC via the same pandas calls); two zones interleaved; repair as profile data; fixed offset, UTC default, unknown zone as values; an 8-thread stress test (one shared `Profile` and `TimeParser`, a `Resolver` per thread). Known libstdc++ 13 defect: offset-less local times before 1884 get a wrong LMT offset (New_York -3:03:58, should be -4:56:02), so those cases (66) must parse but their value is not compared.
+- ThreadSanitizer: `cmake --preset tsan && setarch x86_64 -R cmake --build build/tsan && setarch x86_64 -R ctest --test-dir build/tsan` (build/tsan, Debug, `HL7CORE_ENABLE_TSAN`; mutually exclusive with ASan; testing only, never for benchmarks). `setarch -R` (no ASLR) is needed on kernels with `vm.mmap_rnd_bits` above 28 (WSL2 6.x), where TSan aborts with "unexpected memory mapping"; it must wrap the build too because ctest discovery runs the test binary then. `TimeParser` copies the zone's transitions out of tzdb in its constructor because libstdc++'s lazy per-zone cache is reported as a race when `get_info` runs from several threads. The tests replace global `operator new` (`recipe_test.cpp`), including the nothrow forms libstdc++'s tzdb uses.
+- Regenerate the shipped table after editing its CSV: `build/core/tools/profile/hl7core-profile table compile profiles/coding/hl7_value_coding.csv -o profiles/coding/hl7_value_coding.v1.h7ct --force` (a changed table is a new version and a new file, not an edit: see docs/PROFILES.md), then update the pin in `profiles/base.yaml`; the test `shipped base profile` compares the source and the compiled file.
+- Release and sanitizer builds that should also run the tool tests are configured with `-DHL7CORE_BUILD_PROFILE_TOOL=ON`.

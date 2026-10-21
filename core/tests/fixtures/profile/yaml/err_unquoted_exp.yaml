@@ -1,0 +1,7 @@
+# Failing fixture: an unquoted 1e3 as an equals value.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, when: {c1: 1e3}, take: {o: "$1"}}

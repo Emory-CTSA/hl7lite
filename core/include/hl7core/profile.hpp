@@ -1,0 +1,266 @@
+// Compiled profile: the immutable, thread-shareable rule data for one institution (REQ-033).
+//
+// A profile is authored in YAML in layers, compiled offline into one canonical JSON file (docs/PROFILES.md specifies
+// it field by field) and loaded here by load_profile() with the strict reader in json.hpp. Loading validates the
+// document completely (REQ-019): every failure is a ProfileError value, a stable code plus a JSON-pointer-like path.
+// Neither ever carries text from the profile: path segments are fixed schema words or indexes, and an author-chosen
+// name (a table, recipe set, output or rule id) appears as its member index "[i]" (REQ-036).
+//
+// The structs below are the compiled form that the recipe engine (recipe.hpp) executes; they are plain data and
+// are not meant to be built by hand.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <regex>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace hl7core {
+
+inline constexpr int kProfileFormat = 1;          // the `profile_format` value this build reads
+inline constexpr std::size_t kMaxComponents = 64;  // widest field the recipe engine splits (and `components` may name)
+inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+
+// One code per validation class (REQ-019) plus the structural failures that precede them.
+enum class ProfileErr : std::uint8_t {
+  ok,
+  json_syntax,         // not valid JSON (offset is set)
+  wrong_type,          // a value of the wrong JSON type
+  missing_key,         // a required key is absent
+  unknown_key,         // a key the format does not define
+  bad_format,          // profile_format is not kProfileFormat
+  bad_value,           // right type, unacceptable value (range, empty, malformed name)
+  reserved_name,       // an output name that collides with a predicate keyword
+  unknown_table,       // a table reference with no such table
+  unknown_recipe,      // a recipe-set reference with no such set
+  duplicate_id,        // two rules, vendors, dispatch rules or examples with the same id
+  shadowed_rule,       // a rule whose `when` is identical to an earlier rule's
+  bad_regex,           // not valid ECMAScript, or outside the RE2-compatible subset
+  unknown_transform,   // a transform name outside the fixed vocabulary
+  unknown_hook,        // a hook not in LoadOptions::known_hooks
+  undefined_output,    // a reference to an output that is not declared or not yet produced
+  component_range,     // $n beyond the rule's declared component count
+  bad_capture,         // %n with no regex group n in the rule's `when`
+  bad_template,        // template syntax error, or a transform with wrong arguments
+  bad_predicate,       // a `when` clause that is not well formed
+  recipe_cycle,        // recipe() calls that recurse
+  // Coding-table pins (REQ-038), reported by load_coding() (coding.hpp), never by load_profile().
+  coding_missing,           // a pinned table file cannot be found or opened (or is not a .h7ct file)
+  coding_hash_mismatch,     // the file's body hash differs from the pin, or the file is damaged
+  coding_version_mismatch,  // the file's table version differs from the pin
+};
+
+// Fixed ASCII name (static storage, never profile text).
+const char* profile_err_name(ProfileErr e);
+
+// frugal: REQ-036
+struct ProfileError {
+  ProfileErr code = ProfileErr::ok;
+  std::string path;         // e.g. "/recipes/[0]/rules/2/take/[1]"; empty at the document root
+  std::size_t offset = 0;   // byte offset, only for json_syntax
+  const char* json_error = "";  // json_syntax only: the reader's code name (static text)
+  bool ok() const { return code == ProfileErr::ok; }
+};
+
+// ---- compiled rule data ------------------------------------------------------------------------------------------
+
+// One string test. All matchers in a Term must hold.
+struct Matcher {
+  enum class Op : std::uint8_t { equals, starts_with, ends_with, contains, regex, one_of, in_table };
+  Op op = Op::equals;
+  bool icase = false;
+  std::string text;                // equals / starts_with / ends_with / contains operand, or regex source
+  std::vector<std::string> list;   // one_of operands
+  std::regex re;                   // regex
+  std::uint32_t table = kNone;     // in_table
+};
+
+// Piece of a template head.
+struct Part {
+  enum class Kind : std::uint8_t { literal, component, output, capture };
+  Kind kind = Kind::literal;
+  std::uint32_t n = 0;  // component number ($n, 0 = whole text), output index, or capture group
+  std::string text;     // literal
+};
+
+struct Step {
+  enum class Op : std::uint8_t {
+    trim, upper, lower, prefix, suffix, replace, regex_rewrite, zero_pad, int_pad, take_before, take_after,
+    table_lookup, recipe
+  };
+  Op op = Op::trim;
+  std::string a, b;                 // replace: from, to | regex_rewrite: replacement | take_*: separator
+  std::vector<Part> arg;            // prefix/suffix operand; table_lookup/recipe default (a template head)
+  bool has_default = false;         // table_lookup always; recipe only when a default was given (lenient)
+  std::uint32_t n = 0;              // zero_pad/int_pad width, table_lookup column
+  std::uint32_t ref = kNone;        // table_lookup: table; recipe: recipe set
+  std::uint32_t out = kNone;        // recipe: output index in the called set
+  std::regex re;                    // regex_rewrite
+};
+
+// A template: head parts concatenated, then transforms applied left to right.
+struct Template {
+  std::vector<Part> head;
+  std::vector<Step> steps;
+};
+
+struct Term {
+  enum class Src : std::uint8_t { component, text, output, expr };
+  Src src = Src::text;
+  std::uint32_t index = 0;        // component number (1-based) or output index
+  Template expr;                  // Src::expr: the subject text
+  std::vector<Matcher> tests;
+};
+
+// A predicate tree. `and_`: every kid; `or_`: any kid; `not_`: its one kid fails; `count`: component count is one of
+// `counts`; `term`: the term holds. An empty and_ is true.
+struct Cond {
+  enum class Type : std::uint8_t { and_, or_, not_, count, term };
+  Type type = Type::and_;
+  std::vector<std::uint32_t> counts;
+  Term term;
+  std::vector<Cond> kids;
+};
+
+struct Assign {
+  std::uint32_t out = kNone;
+  Template value;
+};
+
+// `when` -> `set` rewrite, applied in order after a rule's take (and in the set's `post` list).
+struct ThenStep {
+  Cond when;
+  std::vector<Assign> set;
+};
+
+struct Rule {
+  std::string id;
+  Cond when;
+  bool fail = false;           // matching ends in Code::rule_failed (an explicit error rule)
+  std::vector<Assign> take;
+  std::string hook;            // optional hook name, run after take and before then
+  std::vector<ThenStep> then;
+};
+
+struct RecipeSet {
+  std::string name;
+  std::vector<std::string> outputs;   // declared output names, index = position
+  std::uint32_t max_components = 0;   // upper bound for $n where a rule declares no component count
+  std::vector<Rule> rules;
+  std::vector<ThenStep> post;         // applied after the winning rule's own then
+  std::vector<std::uint32_t> calls;   // recipe sets called by recipe() (load-time cycle check, frame depth)
+  std::uint32_t call_depth = 0;       // longest recipe() chain below this set (0 = calls nothing)
+  std::uint32_t output_index(std::string_view n) const {
+    for (std::size_t i = 0; i < outputs.size(); ++i)
+      if (outputs[i] == n) return static_cast<std::uint32_t>(i);
+    return kNone;
+  }
+};
+
+// Sorted by key; lookup is a binary search. Values are the arrays of strings from the compiled file.
+struct Table {
+  std::string name;
+  std::vector<std::pair<std::string, std::vector<std::string>>> rows;
+  const std::vector<std::string>* find(std::string_view key) const;
+};
+
+struct FieldRef {  // "OBR.21": a segment name of up to four characters and a field number
+  std::uint32_t tag = 0;  // segment_tag packing (little-endian bytes)
+  std::uint32_t field = 0;
+};
+
+// Per-vendor code table (the legacy _pid_codes shape: role -> code), selected per message by `match`.
+struct Vendor {
+  std::string id;
+  FieldRef field;
+  std::vector<Matcher> match;
+  bool is_default = false;  // used when no vendor's match holds
+  std::vector<std::pair<std::string, std::string>> codes;  // role -> code
+  std::string_view code(std::string_view role) const {  // empty when the role has no code
+    for (const auto& c : codes)
+      if (c.first == role) return c.second;
+    return {};
+  }
+};
+
+struct DispatchRule {  // kind_for: first rule whose condition holds on its field wins
+  std::string id;
+  FieldRef field;
+  Cond when;
+  std::string kind;
+};
+
+struct Example {
+  std::string id;
+  std::uint32_t set = kNone;
+  std::string input;
+  std::string expect_code = "ok";                          // Code name expected from the resolver
+  std::string expect_rule;                                 // optional rule id
+  std::vector<std::pair<std::uint32_t, std::string>> out;  // output index -> expected value
+};
+
+struct RepairRule {
+  int snap_offset_minutes = 0;
+};
+
+struct TzSpec {
+  std::string zone;                 // IANA name (empty when a fixed offset is given)
+  bool fixed = false;
+  int fixed_offset_minutes = 0;
+  std::vector<RepairRule> repair;
+};
+
+// A pinned coding table (REQ-038): load_coding() in coding.hpp opens `file` and checks version and hash.
+struct CodingRef {
+  std::string id, version, sha256, file;
+};
+
+// Immutable once loaded: every method is const, so one Profile is shared by all threads.
+// frugal: DES-020
+// frugal: REQ-033
+struct Profile {
+  int format = kProfileFormat;
+  std::string name;
+  std::vector<std::string> layers;  // informational: the layer names that were merged into this file
+  bool has_tz = false;
+  TzSpec tz;
+  std::vector<Table> tables;
+  std::vector<RecipeSet> recipes;
+  std::vector<Vendor> vendors;
+  std::vector<DispatchRule> dispatch;
+  std::vector<std::string> hooks;   // hook names the profile needs (each is also checked against known_hooks)
+  std::vector<Example> examples;
+  std::vector<CodingRef> coding;
+
+  // Index of the named table / recipe set, or kNone.
+  std::uint32_t table_index(std::string_view n) const;
+  std::uint32_t recipe_index(std::string_view n) const;
+  const Table* table(std::string_view n) const;
+  const RecipeSet* recipe(std::string_view n) const;
+  std::uint32_t max_call_depth() const;  // frames a Resolver needs below the top-level call
+};
+
+struct LoadOptions {
+  std::vector<std::string> known_hooks;  // hook names the embedding program registers; others are rejected
+};
+
+struct LoadResult {
+  std::shared_ptr<const Profile> profile;  // set on success
+  ProfileError error;                      // set on failure
+  bool ok() const { return profile != nullptr; }
+};
+
+// Parses and validates compiled profile JSON. Never throws.
+// frugal: DES-020
+// frugal: REQ-019
+LoadResult load_profile(std::string_view json, const LoadOptions& opt = {});
+
+// RE2-compatible subset check used by the loader: no backreferences, no lookahead or lookbehind, no named groups,
+// no inline flags. Does not compile the pattern.
+bool regex_in_subset(std::string_view pattern);
+
+}  // namespace hl7core

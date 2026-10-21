@@ -1,0 +1,13 @@
+{
+ "profile_format": 1,
+ "name": "t",
+ "recipes": {
+  "r": {
+   "outputs": [
+    "o"
+   ],
+   "max_components": "eleven",
+   "rules": []
+  }
+ }
+}
