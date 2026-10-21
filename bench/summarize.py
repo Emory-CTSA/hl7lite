@@ -1,13 +1,18 @@
 #!/usr/bin/env python
-"""Write docs/BENCHMARKS.md from hl7bench report JSON(s) (schema hl7bench/1).
+"""Write the benchmark Markdown from the results ledger or from hl7bench report JSON(s) (schema hl7bench/1).
 
-  python bench/summarize.py [report.json ...] [--out docs/BENCHMARKS.md]
-Default inputs: bench/results/python.json and bench/results/external.json (fixtures, logs are never read). Only
-whitelisted numeric fields are read; the report never contains message content. For each report, the sibling
+  python bench/summarize.py                      # bench/results/ledger.jsonl (current rows) -> docs/BENCHMARKS.md
+  python bench/summarize.py --real [--out F]     # bench/results/phi_ledger.jsonl -> stdout (or F)
+  python bench/summarize.py --ledger PATH [--out F]   # PATH -> <ledger stem>.md beside it (or F)
+  python bench/summarize.py report.json ... [--out F]  # explicit reports -> <first report>.md (or F)
+HL7BENCH_RESULTS_DIR replaces bench/results. Only whitelisted numeric fields are read; nothing contains message
+content. Ledger input: only current (latest per key) rows; equivalence and prefix mismatches are recomputed from the
+rows (run_bench.compare); `partial` rows are tabulated but never compared. For explicit report paths, the sibling
 `<name>.equiv.json` is consulted for one number: the length of its `mismatches` list (prefix checks of subset rows).
 """
 import argparse
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -16,7 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
 TASKS = ["tokenize", "extract", "extract-np", "full"]
 BASE = "hl7lite"
-DEFAULTS = [ROOT / "bench" / "results" / "python.json", ROOT / "bench" / "results" / "external.json"]
 CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
@@ -36,21 +40,34 @@ def fmt(x, nd=0):
     return f"{x:,.{nd}f}"
 
 
-def table(rows):
+def not_comparable(r):
+    """ledger rows kept out of full-stream equivalence totals: a corpus_note or an unverified corpus"""
+    return bool(r.get("corpus_note")) or r.get("corpus_verified") is False
+
+
+def table(rows, foot=None):
     base = {r["threads"]: r for r in rows if r["contestant"] == BASE}
     out = ["| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | notes |",
            "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
     for r in sorted(rows, key=lambda r: (r["contestant"] != BASE, r["contestant"], r["threads"])):
         b = base.get(r["threads"])
-        sp = "1.0x" if r is b else (f"{r['mb_per_s'] / b['mb_per_s']:.{3 if r['mb_per_s'] / b['mb_per_s'] < 0.1 else 2}f}x" if b and b["mb_per_s"] else "-")
+        sp = "1.0x" if r is b else (f"{r['mb_per_s'] / b['mb_per_s']:.{3 if r['mb_per_s'] / b['mb_per_s'] < 0.1 else 2}f}x" if b and b.get("mb_per_s") and r.get("mb_per_s") is not None else "-")
         notes = []
         if r.get("msgs_subset"):
             notes.append(f"first {r['messages']} msgs only (time budget)")
         if r.get("errors"):
             notes.append(f"{r['errors']} errors")
-        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {fmt(r['msgs_per_s'])} | "
-                   f"{fmt(r['mb_per_s'], 2)} | {fmt(r['p50_us'], 1)} | {fmt(r['p99_us'], 1)} | "
-                   f"{fmt(r['peak_rss_kb'] / 1024, 0)} | {sp} | {'; '.join(notes)} |")
+        if r.get("partial"):
+            notes.append("partial (rescued from a summary)")
+        if r.get("parallel"):
+            notes.append(f"contended ({r['parallel']} runs overlapped)")
+        if r.get("capped_bytes"):
+            notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
+        if foot is not None and r.get("corpus_note"):
+            notes.append(f"corpus note [{foot.setdefault(r['corpus_note'], len(foot) + 1)}]")
+        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {fmt(r.get('msgs_per_s'))} | "
+                   f"{fmt(r.get('mb_per_s'), 2)} | {fmt(r.get('p50_us'), 1)} | {fmt(r.get('p99_us'), 1)} | "
+                   f"{fmt(r['peak_rss_kb'] / 1024 if r.get('peak_rss_kb') is not None else None, 0)} | {sp} | {'; '.join(notes)} |")
     return out
 
 
@@ -123,7 +140,7 @@ def prefix_section(ok, sub, prefix_mism):
         for ck, v in (r.get("prefix_checks") or {}).items():
             if v is not None and ck in CHECKS:
                 grp[(r["task"], r["class"], ck)][r["contestant"]].add(v)
-    L.append("Subset contestants (time-budget prefix): " + (", ".join(f"`{c}`" for c in sub) or "none") + ".")
+    L.append("Subset and capped contestants (time-budget or size-capped prefix): " + (", ".join(f"`{c}`" for c in sub) or "none") + ".")
     if not grp:
         return L + ["", "No row carries `prefix_checks`; nothing compared."
                     + (f" `.equiv.json` lists {prefix_mism} mismatches." if prefix_mism is not None else ""), ""]
@@ -153,10 +170,10 @@ def prefix_section(ok, sub, prefix_mism):
 
 
 def cross_section(ok, prefix_mism):
-    full = [r for r in ok if not r.get("msgs_subset")]
-    sub = sorted({r["contestant"] for r in ok if r.get("msgs_subset")})
+    full = [r for r in ok if not r.get("msgs_subset") and not r.get("capped_bytes")]
+    sub = sorted({r["contestant"] for r in ok if r.get("msgs_subset") or r.get("capped_bytes")})
     L = ["## Cross-contestant equivalence", "",
-         "Compared per class and task on full-file rows only (rows flagged `msgs_subset` excluded; rows with errors "
+         "Compared per class and task on full-file rows only (rows flagged `msgs_subset` or capped excluded; rows with errors "
          "excluded because their counts are partial). Checks with no value (`-`) are not compared. Each contestant's "
          "own rows (all thread counts) must also agree with themselves.", ""]
     agree, dis = [], []
@@ -201,29 +218,94 @@ def cross_section(ok, prefix_mism):
     return L
 
 
+def results_dir():
+    return Path(os.environ.get("HL7BENCH_RESULTS_DIR") or ROOT / "bench" / "results")
+
+
+# frugal: REQ-040
+def load_ledger_rows(path):
+    """current (latest per key) rows of a ledger; a torn last line is ignored by ledger.read"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ledger
+    return newest_only(ledger.current(ledger.read(path)))
+
+
+# frugal: REQ-040
+def newest_only(rows):
+    """Per (class, contestant) keep only the newest harness_version, then the newest corpus_id (by max ts) among those
+    rows (a capped contestant has its own slice, hence its own corpus_id). Older rows are history: not rendered, not
+    compared. The superseded count is attached to the returned list as `.superseded`."""
+    def hv(r):
+        return r.get("harness_version") or 0
+    # rows of run 20261021T162735Z carry a slice file name as class (".cap<N>.t<T>"; fixed in run_one): artifacts, not data
+    n_in = len(rows)
+    rows = [r for r in rows if ".cap" not in (r.get("class") or "")]
+    def k(r):
+        return r.get("class"), r.get("contestant")
+    best = {}
+    for r in rows:
+        best[k(r)] = max(best.get(k(r), 0), hv(r))
+    cand = [r for r in rows if hv(r) == best[k(r)]]
+    newest = {}
+    for r in cand:
+        t = r.get("ts") or ""
+        if k(r) not in newest or t >= newest[k(r)][0]:
+            newest[k(r)] = (t, r.get("corpus_id"))
+    kept = KeptRows(r for r in cand if r.get("corpus_id") == newest[k(r)][1])
+    kept.superseded = n_in - len(kept)
+    return kept
+
+
+class KeptRows(list):
+    superseded = 0
+
+
+# frugal: REQ-040
+# frugal: DES-023
 # frugal: REQ-030
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("reports", nargs="*")
     ap.add_argument("--synthetic", action="store_true",
                     help="describe the data as the synthetic corpus even when report paths are given")
+    ap.add_argument("--real", action="store_true", help="read phi_ledger.jsonl (user-supplied data); print to stdout")
+    ap.add_argument("--ledger", default=None, help="read this ledger (output beside it as <stem>.md unless --out)")
     ap.add_argument("--out", default=None,
-                    help="default: docs/BENCHMARKS.md for the default reports, else <first report>.md beside it")
+                    help="default: docs/BENCHMARKS.md for the default ledger, stdout for --real, <ledger stem>.md for "
+                    "--ledger, <first report>.md for explicit reports")
     a = ap.parse_args()
+    if a.reports and (a.real or a.ledger):
+        ap.error("report paths cannot be combined with --real/--ledger")
     docs_md = ROOT / "docs" / "BENCHMARKS.md"
-    out = Path(a.out) if a.out else (Path(a.reports[0]).with_suffix(".md") if a.reports else docs_md)
-    paths = [Path(p) for p in a.reports] or [p for p in DEFAULTS if p.exists()]
-    rows, mism, have_eq = [], 0, False
-    for p in paths:
-        rows += json.loads(p.read_text())
-        eq = p.with_suffix(".equiv.json")
-        if eq.exists():
-            have_eq = True
-            mism += len(json.loads(eq.read_text()).get("mismatches", []))
+    from_ledger = not a.reports
+    lpath = None
+    if from_ledger:
+        lpath = Path(a.ledger) if a.ledger else results_dir() / ("phi_ledger.jsonl" if a.real else "ledger.jsonl")
+        out = Path(a.out) if a.out else (lpath.with_suffix(".md") if a.ledger else (None if a.real else docs_md))
+        paths = [lpath]
+        rows, mism, have_eq = load_ledger_rows(lpath), 0, False
+    else:
+        out = Path(a.out) if a.out else Path(a.reports[0]).with_suffix(".md")
+        paths = [Path(p) for p in a.reports]
+        rows, mism, have_eq = [], 0, False
+        for p in paths:
+            rows += json.loads(p.read_text())
+            eq = p.with_suffix(".equiv.json")
+            if eq.exists():
+                have_eq = True
+                mism += len(json.loads(eq.read_text()).get("mismatches", []))
     ok = [r for r in rows if not r.get("skipped")]
     skipped = [r for r in rows if r.get("skipped")]
-    mach = ok[0]["machine"] if ok else {}
-    synthetic = a.synthetic or not a.reports   # explicit report paths are user-supplied data unless --synthetic
+    full_ok = [r for r in ok if not r.get("partial")]   # partial rows: tabulated, never compared
+    cmp_ok = [r for r in full_ok if not not_comparable(r)] if from_ledger else full_ok
+    foot = {}
+    mach = next((r["machine"] for r in (full_ok or ok) if r.get("machine")), {})
+    if from_ledger:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from run_bench import compare
+        mism = len(compare(cmp_ok))
+    # explicit report paths are user-supplied data unless --synthetic; a ledger is user-supplied if named phi_* or --real
+    synthetic = a.synthetic or (not (a.real or lpath.name.startswith("phi_")) if from_ledger else False)
     srcs = ", ".join(f"`{p.name}`" for p in paths)
     if synthetic:
         head = ("**Synthetic data only.** Every number below comes from the seeded synthetic corpus produced by "
@@ -254,6 +336,9 @@ def main():
                            else f"| {cls} | - | - | {s['msgs']:,} |")
         streams += ["", "The message count is exact only if some contestant processed the whole stream (a row without a "
                     "`first N msgs only` note); otherwise it is a lower bound.", ""]
+    sup = getattr(rows, "superseded", 0)
+    if sup:
+        head += f"\n\n{sup} superseded legacy rows not shown."
     L = ["# hl7lite parser benchmarks (hl7bench)", "", head, "",
          "## Machine", "",
          f"- CPU: {mach.get('cpu_model', '?')} ({mach.get('cores', '?')} logical cores)",
@@ -300,10 +385,14 @@ def main():
         for cls in class_order(trows):
             crow = [r for r in trows if r["class"] == cls]
             if crow:
-                L += [f"### {task} / {cls}", ""] + table(crow) + [""]
-    L += error_section(ok)
-    L += failing_section(ok)
-    L += cross_section(ok, mism if have_eq else None)
+                L += [f"### {task} / {cls}", ""] + table(crow, foot) + [""]
+    if foot:
+        L += ["## Corpus notes", ""] + [f"[{i}] {n.replace('|', '/')}" for n, i in foot.items()]
+        L += ["", "Rows with a corpus note, or from an unverified corpus, are shown but excluded from the "
+              "equivalence totals below.", ""]
+    L += error_section(full_ok)
+    L += failing_section(full_ok)
+    L += cross_section(cmp_ok, mism if have_eq else None)
     L += ["## Skipped", ""]
     if skipped:
         agg = defaultdict(set)
@@ -318,10 +407,15 @@ def main():
     else:
         L.append("None.")
     L.append("")
+    if out is None:
+        sys.stdout.write("\n".join(L) + "\n")
+        return
     if out.resolve() == docs_md.resolve() and not ok:
         sys.exit(f"refusing to overwrite {docs_md.name} with a report that has no successful rows")
     out.write_text("\n".join(L))
-    print(f"wrote {out}: {len(ok)} rows, {len(skipped)} skipped, {mism} sidecar equivalence mismatches")
+    what = "equivalence mismatches" if from_ledger else "sidecar equivalence mismatches"
+    print(f"wrote {out}: {len(ok)} rows, {len(skipped)} skipped, {mism} {what}"
+          + (f", {sup} superseded legacy rows not shown" if sup else ""))
 
 
 if __name__ == "__main__":

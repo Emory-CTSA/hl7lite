@@ -50,7 +50,7 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   time from uneven file sizes, so rows note `threads` as effective workers only.
 - Per-message latencies are timed per record and kept in a compact array (float64); `messages` and `bytes` are
   totals over the whole stream; `passes`, median pass, p50/p99 as before. Warm-up pass first.
-- Pass rule: repeat until >= 2 s of timed processing and >= 3 passes, except that a run stops after a pass once its
+- Pass rule: repeat until >= 2 s of timed processing and >= `--min-passes` (default 3) passes, except that a run stops after a pass once its
   total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
   stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran.
 - Checks (`segments`, `obx`, `values`) are summed over the stream. Every runner (Python and external) also reports
@@ -129,6 +129,60 @@ before the first run and after each (contestant, task, class, threads) finishes,
 JSON holding every finished combination. Rows carry `threads`, `stream_files`
 and `stream_bytes`; a rerun refuses (unless `--force-rerun`) if these differ from the groups given, and notes when old
 rows lack them. A skipped class label with no matching group is an error. `--plan` lists targets and the kept-row count.
+
+## Results ledger
+`bench/results/ledger.jsonl` (every group under `bench/corpus`) or `bench/results/phi_ledger.jsonl` (real data; git-ignored,
+numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger PATH` picks a file; `--no-ledger` (needs
+`--out`) writes none. A run with no `--out` uses the default ledger; `--out` alone keeps the report-only behaviour.
+- One JSON line per finished combination, appended and fsynced after each (contestant, task, class, threads) finishes,
+  skipped rows included. Fields: the report whitelist above plus the provenance keys `run_id` (UTC stamp + 8 hex, one per
+  invocation), `ts`, `git_commit`, `git_dirty`, `harness_version`, `corpus_id` (hash of class label, stream files, stream
+  bytes), `capped_bytes`, `warmup_skipped`, `source` (`run`, `import:<file>`, `md_rescue`), `corpus_verified`, and
+  optionally `supersedes`, `partial`. Any other key is a ValueError. Rows are never edited or deleted; a torn last line is
+  ignored on read.
+- Supersession is derived: the current row per (corpus_id, contestant, task, class, threads, host) is the latest one;
+  earlier rows are history. Host is `cpu_model|cores`.
+- `harness_version` (`bench/ledger.py`) is bumped when comparability changes (record split rule, `values` definition,
+  parallel model, pass rule); rows compare only with equal `harness_version` and `corpus_id`.
+- `--resume` skips planned combinations with a current non-skipped row (a current skipped row is retried only if its reason
+  is in `--rerun-reasons`) and prints `resume: N combinations already current, M to run`. `--refresh C [C ...]` runs
+  those contestants' combinations regardless of existing rows (only them, unless `--resume` is also given); the new rows
+  supersede by recency. `--rerun-from` keeps working on JSON reports.
+- `summarize.py` with no arguments renders the current rows of `ledger.jsonl` into `docs/BENCHMARKS.md`; `--real` reads
+  `phi_ledger.jsonl` and prints to stdout (or `--out`); `--ledger PATH` writes `<stem>.md` beside it. Equivalence and prefix
+  mismatches are recomputed from the rows (`partial` rows are shown but never compared). `.equiv.json` sidecars exist
+  only for explicit `--out` reports and explicit report paths given to `summarize.py`.
+
+## Run-time reductions (REQ-041; the orchestrator does this, external runners are unchanged)
+- **Tiers.** Each contestant has a `tier` (`PY_META` in `run_bench.py`, the manifest entry for externals): `measured`
+  (hl7core, hl7lite: always run) or `frozen` (python-hl7, hl7apy, HAPI, Go, Rust, the split baseline). With a ledger a
+  frozen combination runs only when it has no current non-skipped row for its key (the `--resume` key rule); `--all`
+  runs every planned combination; `--refresh NAMES` and `--resume` keep their meaning above (and exclude `--all`).
+  Printed: `tier: measured M, frozen F to run, G skipped (current)`. Without a ledger (`--out` alone) everything runs.
+  Default `--task` is `tokenize extract`; `extract-np` and `full` run only when named (`full` is hl7lite-only, frozen).
+- **Caps.** Contestants with `capped: true` (python-hl7, hl7apy, HAPI; optional `max_bytes_synth`/`max_bytes_real`) get a
+  stream the orchestrator builds: a synthetic class (one file under `bench/corpus`) is cut to a record-aligned slice
+  file (first records joined by `\n\n`, up to and including the record that makes the cumulative record bytes >=
+  `CAP_SYNTH_BYTES` = 2,000,000); real data is the first files in natural order until the cumulative file bytes >=
+  `CAP_REAL_BYTES` = 50,000,000 and the file count >= the row's thread count. `--cap-bytes N` overrides both. A stream
+  the cap does not shorten is unchanged. The row's `stream_files`/`stream_bytes` describe the slice (so its `corpus_id`
+  differs from the full stream's and it never supersedes a full row) and `capped_bytes` holds the cap. A capped row is
+  treated like a `msgs_subset` row: totals are not compared, `prefix_checks` are (the prefix, 100 records or 1 MiB,
+  is the same for a slice and the full stream when the cap is at least that large). Rates are prefix rates, comparable
+  with full-stream rates only over homogeneous data.
+- **Warm-up.** Python contestants with `warmup: false` (python-hl7, hl7apy) run no separate warm-up pass
+  (`--no-warmup`). A warm-up pass cut by the budget is the single measured pass (`passes` 1, `msgs_subset`). The ledger
+  field `warmup_skipped` is true when no separate warm-up pass ran. HAPI keeps its warm-up (JIT).
+- **Pass minimum.** `--min-passes N` (default 3) sets the rule above (`passes >= N` and >= 2 s timed) for the Python
+  child and the Java runner; the orchestrator passes 1 for `slow` contestants (python-hl7, hl7apy, HAPI). Only manifest
+  entries with `supports_min_passes: true` (Java) are given the flag.
+- **Parallel frozen phase.** With a ledger, single-thread rows of frozen contestants run `--parallel N` at a time (default 1 =
+  sequential, because overlapped runs contend for memory bandwidth, cache and turbo clocks and read slower; rows run
+  with N > 1 carry `parallel: N` and are shown as contended), each child pinned to one core with `os.sched_setaffinity` (cores round-robin
+  from `os.sched_getaffinity(0)`, one per worker slot). The parent is the only report/ledger writer. Then the measured
+  phase (measured contestants and every multi-thread row) runs alone, sequentially, unpinned.
+- **Progress.** Each result line ends with ` [elapsed 3.2s, total 1m 5s]` (log only, never in a row); the run ends with
+  `wall time: ...` and, with a ledger, the number of rows appended.
 
 ## Contestants
 hl7lite (current Python+Cython), python-hl7, hl7apy, HAPI HL7v2 (Java 21, warm JVM), Rust `hl7-parser`, a Go parser,

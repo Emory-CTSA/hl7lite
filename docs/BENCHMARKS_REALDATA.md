@@ -8,12 +8,15 @@ are in `docs/BENCHMARKS.md`; the harness contract is `bench/SPEC.md`.
 ## Setup
 
 - Machine: 11th Gen Intel i7-11850H, 8 logical cores, Linux 6.18 (WSL2), glibc 2.39.
-- Streams (files `*.hl7` only; one stream per class, files read one at a time, one file per worker):
+- Streams (one stream per class, files read one at a time, one file per worker). Two stream identities appear in the
+  results (stream identity recorded in the reports; see Provenance):
 
 | class | files | size | messages | avg size | notes |
 |---|--:|--:|--:|--:|---|
-| adt | 88,598 | 10,486 MB | 3,398,853 | 3.1 KB | ADT only |
-| mixed | 1,440 | 10,006 MB | 845,057 | 11.8 KB | waveform, alarm and vitals; 20,191,624 segments, 15,980,464 OBX, 1,220,428,909 OBX.5 values |
+| adt, `*.hl7` only (clean) | 88,596 | 10,484 MB | 3,398,802 | 3.1 KB | hl7core rows |
+| mixed, `*.hl7` only (clean) | 1,438 | 10,006 MB | 845,055 | 11.8 KB | hl7core rows; waveform, alarm and vitals |
+| adt, earlier stream | 88,598 | 10,486 MB | 3,398,853 | 3.1 KB | competitor rows (`phi_all.2`) |
+| mixed, earlier stream | 1,440 | 10,006 MB | 845,057 | 11.8 KB | competitor rows; 20,191,624 segments, 15,980,464 OBX, 1,220,428,909 OBX.5 values |
 
 - Contestants: hl7lite 0.1.0 (Python plus Cython), python-hl7 0.4.5, hl7apy 1.3.5, HAPI HL7v2 (Java 21, generic parser,
   validation off, warm JVM), Rust `hl7-parser` 0.2.0, Go `esequiel378/hl7` 0.1.0, and `cpp-split-baseline` (g++ 13.3 -O2).
@@ -21,8 +24,13 @@ are in `docs/BENCHMARKS.md`; the harness contract is `bench/SPEC.md`.
 - Tasks: `tokenize` (split into segments and fields) and `extract` (also PID, PV1, OBR and every OBX.5 value, numeric values
   converted); `extract-np` is hl7lite only. Each row is one fresh process: a warm-up pass, then passes until at least 2 s
   and 3 passes, median reported, with a 60 s per-pass wall budget.
-- Provenance: an earlier run on these directories also read non-`.hl7` files as records. Its error counts and totals were
-  contaminated and are superseded by this run (directory default is now `--glob '*.hl7'`).
+- Provenance (corrected 2026-10-21): the directory default became `--glob '*.hl7'` after non-`.hl7` files were found among the
+  streams. The reports record two stream identities: 88,596 adt files and 1,438 mixed files (the `.hl7`-only stream, used by
+  the hl7core runs) and 88,598 and 1,440 (two extra files per class, probably the non-`.hl7` ones, used by `phi_all.2`, the
+  7-contestant run from which every competitor row in this document comes). The competitor and hl7lite rows are therefore
+  NOT from the clean stream. The size difference is 0.014% (adt) and 0.002% (mixed) of bytes, so the rates and ratios here
+  are unlikely to move, but this is unverified until the competitor rows are rerun on the `.hl7`-only stream. Clean-stream
+  rows exist only for hl7core. A clean rerun of hl7lite and the capped competitors is pending (benchmark plan, step S5).
 
 ## Findings
 
@@ -112,9 +120,17 @@ Run on your own streams; nothing leaves your machine and reports are numbers onl
 ```
 cmake --preset release && cmake --build build/release --target hl7core_runner
 python bench/run_bench.py --plan --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
-python bench/run_bench.py --task tokenize extract --budget 600 --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite --out bench/results/phi_core.json
-python bench/summarize.py bench/results/phi_core.json
+python bench/run_bench.py --task tokenize extract --budget 600 --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
+python bench/summarize.py --real --out bench/results/phi_summary.md
 ```
+
+Rows append to `bench/results/phi_ledger.jsonl` (git-ignored; numbers only). A rerun supersedes older rows for the same
+stream; `--resume` runs only missing combinations and `--refresh CONTESTANT...` reruns chosen ones. Slow contestants
+(hl7apy, python-hl7, HAPI) run a prefix of at least 50 MB and at least one file per thread; their rows carry `capped_bytes`.
+`bench/import_reports.py --verified` marks rows from a stream you have checked as the clean `.hl7`-only one; `--note`
+records a near match (for example `near: +2 files`). The older real-data reports were imported (`corpus_verified` false
+except the clean-stream hl7core rows) and archived in `bench/results/phi_archive.tar.gz` (git-ignored). A clean rerun of
+the competitors on the `.hl7`-only stream, with `--contestants hl7lite python-hl7 hl7apy java-hapi-hl7v2 rust-hl7-parser go-esequiel378-hl7 cpp-split-baseline`, will supersede the near rows.
 
 Compare against hl7lite extract at 1 thread (25.3 MB/s on ADT, 27.1 MB/s on mixed). The REQ-034 bars (5x) are about 126 MB/s on ADT and 135 MB/s on mixed.
 

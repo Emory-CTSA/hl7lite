@@ -39,3 +39,11 @@ def oru_file(tmp_path):
     f = tmp_path / "sample.hl7"
     f.write_text(ORU_WAVEFORM_MSG)
     return str(f)
+
+
+# frugal: verifies REQ-042
+def pytest_collection_modifyitems(items):
+    """The two hl7core runs on the 'tricky' stream take > 10 s (the runner has its own minimum timed work)."""
+    for it in items:
+        if it.nodeid.startswith("tests/test_bench_conformance.py::test_canonical_messages_bytes_and_positions[tricky-hl7core-"):
+            it.add_marker(pytest.mark.slow)

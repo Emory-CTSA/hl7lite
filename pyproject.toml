@@ -43,4 +43,5 @@ include = ["hl7lite*", "io_utils*", "emory*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v"
+addopts = "-v -m 'not slow'"
+markers = ["slow: takes more than about 10 seconds; excluded by default, run with -m slow"]

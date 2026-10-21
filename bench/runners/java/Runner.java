@@ -132,6 +132,7 @@ public class Runner {
         List<String> files = new ArrayList<>();
         String listPath = "";
         double budget = Double.POSITIVE_INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
+        int minPasses = 3; // optional --min-passes N: the early-stop rule is passes >= N and timed total >= 2.0 s
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
@@ -139,6 +140,7 @@ public class Runner {
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
                 case "--budget": budget = Double.parseDouble(a[++i]); break;
+                case "--min-passes": minPasses = Math.max(1, Integer.parseInt(a[++i])); break;
                 case "--corpus-list": listPath = a[++i]; break;
                 case "--corpus": while (i + 1 < a.length && !a[i + 1].startsWith("-")) files.add(a[++i]); break;
                 default:
@@ -270,7 +272,7 @@ public class Runner {
         while (true) {
             Pass p = runPass.apply(true); total += p.secs; passes.add(p);
             if (p.cut) { subset = true; break; }
-            if (total >= budget || (passes.size() >= 3 && total >= 2.0)) break;
+            if (total >= budget || (passes.size() >= minPasses && total >= 2.0)) break;
         }
         ex.shutdown();
         List<Pass> sorted = new ArrayList<>(passes);

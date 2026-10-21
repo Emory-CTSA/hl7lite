@@ -18,6 +18,7 @@ import shlex
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from array import array
 from pathlib import Path
@@ -26,11 +27,23 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
-            "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions")
+            "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
+            "capped_bytes", "warmup_skipped")
 CHECK_KEYS = ("segments", "obx", "values")
 MAX_ERROR_POSITIONS = 20
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
 PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
+# Per-contestant run policy (REQ-041). tier: measured (always run) | frozen (run only when no current ledger row);
+# capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
+# caps below); warmup: false = no separate warm-up pass; slow: min-passes 1. External runners carry the same keys in
+# bench/runners/manifest.json. A contestant without them is measured, uncapped, warm-up on, not slow.
+PY_META = {"hl7lite": {"tier": "measured"},
+           "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True},
+           # hl7apy runs about 0.02-0.06 MB/s: 300 KB keeps a synthetic pass near 15 s (2 MB took about 100 s)
+           "hl7apy": {"tier": "frozen", "capped": True, "warmup": False, "slow": True, "max_bytes_synth": 300_000}}
+CAP_SYNTH_BYTES = 2_000_000    # capped contestant, synthetic class: first records up to this many record bytes
+CAP_REAL_BYTES = 50_000_000    # capped contestant, real data: first files up to this many file bytes (and >= threads files)
+DEFAULT_MIN_PASSES = 3
 EQUIV_PREFIX = 100  # prefix bound: records ...
 EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
 MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # canonical record separator (SPEC.md "Record splitting")
@@ -249,7 +262,7 @@ def _work(recs, a, b, deadline=None, fail=None):
     pc = time.perf_counter
     done = a
     for i in range(a, b):
-        if deadline is not None and (i - a) % 16 == 0 and pc() > deadline:
+        if deadline is not None and pc() > deadline:  # every record: one slow record must not overshoot the budget
             break
         t0 = pc()
         try:
@@ -367,8 +380,11 @@ def stream_pass(paths, pool, deadline):
 
 
 # frugal: REQ-032
+# frugal: REQ-041
 def child_run(a):
-    """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out."""
+    """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
+    warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
+    passes >= min_passes and >= 2 s of timed processing."""
     global _FN
     fn = MAKERS[a.contestant](a.task)
     if fn is None:
@@ -383,19 +399,24 @@ def child_run(a):
     del head
 
     pool = _new_pool(workers) if workers > 1 else None  # once per run, reused by every pass
+    min_passes = getattr(a, "min_passes", DEFAULT_MIN_PASSES)
+    warm_skipped = bool(getattr(a, "no_warmup", False))
     try:
-        stream_pass(paths, pool, time.perf_counter() + a.budget)  # warm-up
         results, passes, total, subset = [], 0, 0.0, False
-        while True:
+        if not warm_skipped:
+            w = stream_pass(paths, pool, time.perf_counter() + a.budget)  # warm-up
+            if not w[8]:  # cut by the budget: it is the only measured pass, no second one
+                results, passes, total, subset, warm_skipped = [w], 1, w[0], True, True
+        done = bool(results)
+        while not done:
             r = stream_pass(paths, pool, time.perf_counter() + a.budget)
             results.append(r)
             total += r[0]
             passes += 1
             if not r[8]:
-                subset = True
-                break
-            if total >= a.budget or (passes >= 3 and total >= 2.0):
-                break
+                subset, done = True, True
+            elif total >= a.budget or (passes >= min_passes and total >= 2.0):
+                done = True
     finally:
         if pool is not None:
             pool.terminate()
@@ -417,7 +438,7 @@ def child_run(a):
         "p99_us": round(p99, 2), "peak_rss_kb": rss, "threads": workers, "errors": errs,
         "checks": {"segments": seg, "obx": obx, "values": vals if a.task == "extract" else None},
         "prefix_checks": prefix,
-        "machine": machine_info(), "msgs_subset": subset,
+        "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
     if errs and first_pos:
         row["error_positions"] = [list(p) for p in first_pos]
@@ -473,14 +494,45 @@ def clean_row(r):
     return out
 
 
+_PIN = threading.local()  # core the current worker thread pins its children to (parallel frozen phase), else None
+
+
+def contestant_meta(name, manifest=None):
+    """Run policy of a contestant (PY_META or its manifest entry) with defaults filled in."""
+    m = {"tier": "measured", "capped": False, "warmup": True, "slow": False}
+    m.update(PY_META.get(name) or (manifest or {}).get(name) or {})
+    m["capped"] = bool(m["capped"] or "max_bytes_synth" in m or "max_bytes_real" in m)
+    return m
+
+
+def _pin_to(core):
+    def pin():
+        os.sched_setaffinity(0, {core})
+    return pin
+
+
+def _launch(cmd, core=None, **kw):
+    """subprocess.run, with the child pinned to one core (os.sched_setaffinity in the child before exec). The core is the
+    argument, else the one the current worker thread holds (_PIN), else none."""
+    core = core if core is not None else getattr(_PIN, "core", None)
+    if core is not None and hasattr(os, "sched_setaffinity"):
+        kw["preexec_fn"] = _pin_to(core)
+    return subprocess.run(cmd, **kw)
+
+
+# frugal: REQ-041
 def run_child(args, contestant, task, group, threads, tmpdir):
     label, lst, _ = group
     out = Path(tmpdir) / f"{contestant}.{task}.{label}.{threads}.json"
+    meta = contestant_meta(contestant)
     cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--contestant", contestant, "--task", task,
            "--corpus-list", str(lst), "--label", label, "--threads", str(threads), "--budget", str(args.budget),
+           "--min-passes", str(1 if meta["slow"] else getattr(args, "min_passes", DEFAULT_MIN_PASSES)),
            "--out", str(out)]
+    if not meta["warmup"]:
+        cmd.append("--no-warmup")
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=args.budget * 4 + 300)
+        p = _launch(cmd, capture_output=True, timeout=args.budget * 4 + 300)
     except subprocess.TimeoutExpired:
         return None, skipped_row(contestant, task, label, "timeout")
     if p.returncode == 3:
@@ -505,6 +557,7 @@ def load_manifest():
 
 
 # frugal: REQ-032
+# frugal: REQ-041
 def run_external(args, name, spec, task, group, threads, tmpdir):
     cls, lst, files = group
     if task not in spec.get("tasks", ["tokenize", "extract"]):
@@ -518,8 +571,10 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
            "budget": f"{args.budget:g}",  # per-pass wall deadline; templates pass it as `--budget {budget}`
            "corpus": str(files[0]) if len(files) == 1 else "{corpus}"}  # {corpus}: legacy single-file templates
     cmd = [str(exe) if "/" in tmpl[0] else tmpl[0]] + [t.format(**sub) for t in tmpl[1:]]
+    if spec.get("supports_min_passes"):  # only runners that implement the flag are given it
+        cmd += ["--min-passes", str(1 if spec.get("slow") else getattr(args, "min_passes", DEFAULT_MIN_PASSES))]
     try:
-        p = subprocess.run(cmd, capture_output=True, cwd=str(ROOT), timeout=args.budget * 8 + 300)
+        p = _launch(cmd, capture_output=True, cwd=str(ROOT), timeout=args.budget * 8 + 300)
     except FileNotFoundError:
         return [skipped_row(name, task, cls, "missing_runner")]
     except subprocess.TimeoutExpired:
@@ -544,7 +599,9 @@ def compare(rows, equivs=None):
     for r in rows:
         if r.get("skipped") or not r.get("checks"):
             continue
-        groups.setdefault((r["class"], r["task"], r["messages"], r.get("msgs_subset", False)), []).append(r)
+        # capped rows (a prefix of the stream) are treated like subset rows: totals are not comparable
+        sub = bool(r.get("msgs_subset") or r.get("capped_bytes"))
+        groups.setdefault((r["class"], r["task"], r["messages"], sub), []).append(r)
     for (cls, task, n, _), rs in groups.items():
         for key in CHECK_KEYS:
             vals = {r["contestant"]: r["checks"].get(key) for r in rs if r["checks"].get(key) is not None}
@@ -554,6 +611,8 @@ def compare(rows, equivs=None):
     for r in rows:
         if r.get("skipped") or not isinstance(r.get("prefix_checks"), dict):
             continue
+        if r.get("capped_bytes") and r["capped_bytes"] < EQUIV_PREFIX_BYTES:
+            continue  # its stream is shorter than the prefix window, so its prefix counts are not comparable
         pg.setdefault((r["class"], r["task"]), []).append(r)
     for (cls, task), rs in pg.items():
         for key in CHECK_KEYS:
@@ -623,6 +682,77 @@ def write_list(label, files, tmp):
     lst = Path(tmp) / f"{label}.list"
     lst.write_text("".join(f"{Path(f).resolve()}\n" for f in files), encoding="utf-8")
     return lst
+
+
+def is_synth(files):
+    return all(SYNTH_DIR in Path(f).resolve().parents for f in files)
+
+
+# frugal: REQ-041
+def make_slice(path, cap, dest):
+    """Record-aligned slice of one file: its first records (canonical split), joined with the canonical `\\n\\n`
+    separator, up to and including the first record that makes the cumulative record bytes >= cap. Written to `dest`
+    (deterministic: the same input gives the same bytes). -> dest, or None when that takes every record (nothing to cut:
+    use the original file)."""
+    recs = load_records(path)
+    out, n = [], 0
+    for r in recs:
+        out.append(r)
+        n += len(r)
+        if n >= cap:
+            break
+    if len(out) >= len(recs):
+        return None
+    Path(dest).write_bytes(("\n\n".join(out) + "\n\n").encode("latin-1"))
+    return Path(dest)
+
+
+# frugal: REQ-041
+def prefix_files(files, cap, min_files):
+    """The first files in stream order until cumulative file bytes >= cap AND at least `min_files` files; None when that
+    takes every file."""
+    out, n = [], 0
+    for f in files:
+        out.append(f)
+        n += Path(f).stat().st_size
+        if n >= cap and len(out) >= min_files:
+            break
+    return out if len(out) < len(files) else None
+
+
+def cap_for(meta, synth, a):
+    """Cap in bytes for a capped contestant (--cap-bytes, else its own max_bytes_*, else the global default), else None."""
+    if not meta["capped"]:
+        return None
+    if getattr(a, "cap_bytes", None):
+        return a.cap_bytes
+    return meta.get("max_bytes_synth" if synth else "max_bytes_real") or (CAP_SYNTH_BYTES if synth else CAP_REAL_BYTES)
+
+
+_SLICES, _SLICE_LOCK = {}, threading.Lock()
+
+
+# frugal: REQ-041
+def stream_for(a, manifest, name, group, threads, tmp):
+    """-> (group, capped_bytes). For a capped contestant the orchestrator, not the runner, makes the stream: a slice file
+    of a single synthetic file, or the first files of a real stream (>= `threads` of them). A stream the cap does not
+    shorten is returned unchanged with capped_bytes None. Cached per (run dir, class, cap, threads)."""
+    meta = contestant_meta(name, manifest)
+    label, _, files = group
+    one_synth = len(files) == 1 and is_synth(files)
+    cap = cap_for(meta, is_synth(files), a)
+    if not cap:
+        return group, None
+    key = (str(tmp), label, cap, 0 if one_synth else threads)
+    with _SLICE_LOCK:
+        if key not in _SLICES:
+            if one_synth:
+                sl = make_slice(files[0], cap, Path(tmp) / f"{label}.cap{cap}.hl7")
+                sel = [sl] if sl else None
+            else:
+                sel = prefix_files(files, cap, threads)
+            _SLICES[key] = ((label, write_list(f"{label}.cap{cap}.t{threads}", sel, tmp), sel), cap) if sel else (group, None)
+        return _SLICES[key]
 
 
 def effective_workers(nthreads, nfiles, safe=True):
@@ -777,7 +907,9 @@ def print_rerun_plan(a, targets, kept):
 
 
 def run_one(a, manifest, name, task, c, th, tmp):
-    """-> new rows (all stamped with threads and the stream identity)."""
+    """-> new rows (all stamped with threads and the stream identity; capped_bytes when the stream was capped)."""
+    t_start = time.perf_counter()
+    c, cap = stream_for(a, manifest, name, c, th, tmp)
     if name in PY_CONTESTANTS:
         d, skip = run_child(a, name, task, c, th, tmp)
         rows = [skip] if skip else [d["row"]]
@@ -786,18 +918,163 @@ def run_one(a, manifest, name, task, c, th, tmp):
     n, b = _identity(c[2])
     for r in rows:
         r.setdefault("threads", th)
+        r["class"] = c[0]  # a capped slice's list file name must not leak into the class label
         r["stream_files"], r["stream_bytes"] = n, b
+        if cap:
+            r["capped_bytes"] = cap
         if r.get("skipped"):
             st = "skipped (%s%s)" % (r.get("skip_reason"), ": " + r["skip_detail"] if r.get("skip_detail") else "")
         elif name in PY_CONTESTANTS:
             st = f"{r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s n={r['messages']} err={r['errors']}"
         else:
             st = f"{r.get('msgs_per_s', 0):.0f} msg/s"
-        print(f"{name} {task} {c[0]} t={th}: {st}", flush=True)
+        print(f"{name} {task} {c[0]} t={th}: {st}" + progress_suffix(time.perf_counter() - t_start), flush=True)
     return rows
 
 
+def fmt_total(sec):
+    return f"{int(sec // 60)}m {int(sec % 60)}s"
+
+
+_T0 = [time.perf_counter()]  # start of the current orchestrate() call
+
+
+# frugal: REQ-041
+def progress_suffix(elapsed, now=None):
+    """` [elapsed 3.2s, total 1m 5s]`: log lines only, never part of a row. total = time since orchestrate() started."""
+    total = (time.perf_counter() if now is None else now) - _T0[0]
+    return f" [elapsed {elapsed:.1f}s, total {fmt_total(total)}]"
+
+
+LEDGER_NAME, PHI_LEDGER_NAME = "ledger.jsonl", "phi_ledger.jsonl"
+
+
+def results_dir():
+    """bench/results, or the directory in HL7BENCH_RESULTS_DIR (tests point it into tmp_path)."""
+    return Path(os.environ.get("HL7BENCH_RESULTS_DIR") or ROOT / "bench" / "results")
+
+
+# frugal: DES-023
+def default_ledger(groups):
+    """ledger.jsonl when every file is under bench/corpus (the synthetic set), else phi_ledger.jsonl (real data)."""
+    synth = all(SYNTH_DIR in Path(f).resolve().parents for _, files in groups for f in files)
+    return results_dir() / (LEDGER_NAME if synth else PHI_LEDGER_NAME)
+
+
+def _git(*cmd):
+    try:
+        p = subprocess.run(["git", *cmd], capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+        return p.stdout.strip() if p.returncode == 0 else None
+    except Exception:
+        return None
+
+
+# frugal: REQ-040
+def ledger_context(a, mach=None):
+    """Per-invocation provenance (run_id, git commit/dirty, host) for ledger rows."""
+    import secrets
+    from datetime import datetime, timezone
+    commit = _git("rev-parse", "HEAD")
+    dirty = _git("status", "--porcelain", "--untracked-files=no")
+    return {"path": Path(a.ledger), "mach": mach or machine_info(), "commit": commit or "unknown",
+            "dirty": True if dirty is None else bool(dirty),
+            "run_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)}
+
+
+# frugal: REQ-040
+def append_ledger(ctx, rows):
+    """Append finished rows (skipped ones too) with provenance. clean_row drops everything but whitelisted fields."""
+    import ledger
+    from datetime import datetime, timezone
+    for r in rows:
+        par = r.get("parallel") if isinstance(r, dict) else None
+        r = clean_row(r)
+        if par and par > 1:
+            r["parallel"] = par  # measured while that many runs overlapped: contended timing
+        r["machine"] = ctx["mach"]  # one host key per invocation, also for skipped rows and external runners
+        r.update(run_id=ctx["run_id"], ts=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 git_commit=ctx["commit"], git_dirty=ctx["dirty"], harness_version=ledger.HARNESS_VERSION,
+                 corpus_id=ledger.corpus_id(r.get("class"), r.get("stream_files"), r.get("stream_bytes")),
+                 capped_bytes=r.get("capped_bytes"), warmup_skipped=r.get("warmup_skipped"), source="run",
+                 corpus_verified=True)
+        ledger.append(ctx["path"], r)
+
+
+# frugal: REQ-040
+def filter_plan(a, plan, groups, ctx, cid_of=None):
+    """--resume / --refresh over a planned matrix -> (plan to run, count already current). --refresh NAMES forces those
+    contestants' combinations (only them unless --resume also given); --resume drops combinations with a CURRENT
+    non-skipped ledger row for (corpus_id, contestant, task, class, threads, host), or a skipped one whose reason is not
+    in --rerun-reasons. cid_of(t) = the corpus_id of the stream combination t runs (default: the full class stream)."""
+    import ledger
+    forced = set(a.refresh or ())
+    if not a.resume:
+        return [t for t in plan if t[0] in forced], 0
+    cur = {ledger.key(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    cid = {label: ledger.corpus_id(label, *_identity(files)) for label, files in groups}
+    host = ledger.host({"machine": ctx["mach"]})
+    reasons = set(a.rerun_reasons)
+    todo = []
+    for t in plan:
+        r = cur.get(((cid_of(t) if cid_of else cid[t[2]]), t[0], t[1], t[2], t[3], host))
+        done = r is not None and not (r.get("skipped") and r.get("skip_reason") in reasons)
+        if t[0] in forced or not done:
+            todo.append(t)
+    return todo, len(plan) - len(todo)
+
+
+# frugal: REQ-041
+def tier_filter(plan, manifest, ctx, cid_of):
+    """Ledger tiers -> (plan to run, count skipped as current). Measured contestants always run; a frozen contestant's
+    combination runs only when it has no current non-skipped ledger row for its key (the --resume key rule)."""
+    import ledger
+    cur = {ledger.key(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    host = ledger.host({"machine": ctx["mach"]})
+    todo = []
+    for t in plan:
+        if contestant_meta(t[0], manifest)["tier"] == "frozen":
+            r = cur.get((cid_of(t), t[0], t[1], t[2], t[3], host))
+            if r is not None and not r.get("skipped"):
+                continue
+        todo.append(t)
+    return todo, len(plan) - len(todo)
+
+
+def split_phases(plan, manifest):
+    """-> (frozen single-thread combinations, the rest), each in plan order. The rest is the measured phase: measured
+    contestants and every multi-thread row."""
+    par = [t for t in plan if t[3] == 1 and contestant_meta(t[0], manifest)["tier"] == "frozen"]
+    return par, [t for t in plan if t not in par]
+
+
+# frugal: REQ-041
+def run_parallel(a, manifest, items, corpus, tmp, workers, on_done):
+    """Run `items` up to `workers` at a time in threads of this process (each child is a subprocess), every worker slot
+    pinned to its own core (round-robin over os.sched_getaffinity). Results go to on_done(t, rows) in the calling thread
+    only, in completion order, so the parent stays the single ledger/report writer."""
+    import queue
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    cores = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else [None]
+    free = queue.Queue()
+    for i in range(workers):
+        free.put(cores[i % len(cores)])
+
+    def work(t):
+        core = free.get()
+        _PIN.core = core
+        try:
+            return t, run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp)
+        finally:
+            _PIN.core = None
+            free.put(core)
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for f in as_completed([ex.submit(work, t) for t in items]):
+            on_done(*f.result())
+
+
 # frugal: REQ-032
+# frugal: REQ-041
 def orchestrate(a, targets=None, old=()):
     import tempfile
     manifest = load_manifest()
@@ -812,15 +1089,61 @@ def orchestrate(a, targets=None, old=()):
                    "env `aecg`: run `conda activate aecg`, or pick other contestants with --contestants.")
     plan = targets if targets is not None else planned_matrix(a, names, manifest)
     reasons = set(a.rerun_reasons)
+    ctx = ledger_context(a) if a.ledger else None
+    _T0[0] = t_start = time.perf_counter()
     rows = list(old)                 # a rerun starts from the original rows; a fresh run from none
-    n_mism, eq_path = write_report(a, rows)       # fail fast on an unwritable path; a copy of `old` if --out differs
+    n_mism, eq_path = write_report(a, rows) if a.out else (0, None)   # fail fast on an unwritable path
+    appended = 0
     with tempfile.TemporaryDirectory(prefix="hl7bench-") as tmp:
         corpus = {label: (label, write_list(label, files, tmp), files) for label, files in a.groups}
-        for t in plan:
-            new = run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp)
+        if targets is None and ctx:
+            import ledger
+
+            def cid_of(t):  # corpus_id of the stream this combination runs (the capped slice for a capped contestant)
+                g, _ = stream_for(a, manifest, t[0], corpus[t[2]], t[3], tmp)
+                return ledger.corpus_id(t[2], *_identity(g[2]))
+
+            skipped_cur = 0
+            if a.resume or a.refresh:
+                plan, skipped_cur = filter_plan(a, plan, a.groups, ctx, cid_of)
+                if a.resume:
+                    print(f"resume: {skipped_cur} combinations already current, {len(plan)} to run", flush=True)
+            elif not getattr(a, "all", False):
+                plan, skipped_cur = tier_filter(plan, manifest, ctx, cid_of)
+            nfrozen = sum(contestant_meta(t[0], manifest)["tier"] == "frozen" for t in plan)
+            print(f"tier: measured {len(plan) - nfrozen}, frozen {nfrozen} to run, {skipped_cur} skipped (current)",
+                  flush=True)
+
+        def record(t, new):
+            nonlocal rows, n_mism, eq_path, appended
             rows = [r for r in rows if not superseded(r, t, reasons)] + new
-            n_mism, eq_path = write_report(a, rows)   # one flushed write per (contestant, task, class, threads)
-    print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {n_mism} (see {eq_path.name})")
+            if a.out:
+                n_mism, eq_path = write_report(a, rows)   # one flushed write per (contestant, task, class, threads)
+            if ctx:
+                append_ledger(ctx, new)
+                appended += len(new)
+
+        first, rest = [], plan
+        if ctx and targets is None:
+            first, rest = split_phases(plan, manifest)
+            workers = min(getattr(a, "parallel", None) or 1, len(first))   # overlapped runs contend: opt in only
+            if workers < 2:      # nothing to overlap: plan order, sequential, unpinned
+                first, rest = [], plan
+        if first:
+            print(f"parallel phase: {len(first)} frozen single-thread combinations, {workers} at a time, "
+                  "each pinned to a core", flush=True)
+            def record_contended(t, new):
+                for r in new:
+                    r["parallel"] = workers
+                record(t, new)
+            run_parallel(a, manifest, first, corpus, tmp, workers, record_contended)
+        for t in rest:
+            record(t, run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp))
+    if a.out:
+        print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {n_mism} (see {eq_path.name})")
+    if ctx:
+        print(f"ledger {ctx['path'].name}: appended {appended} rows for {len(plan)} combinations (run {ctx['run_id']})")
+    print(f"wall time: {fmt_total(time.perf_counter() - t_start)}", flush=True)
     return 0
 
 
@@ -839,6 +1162,8 @@ def rerun(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # default tasks: tokenize, extract. `extract-np` and `full` run only when named (`full` is hl7lite-only: frozen-only,
+    # i.e. it never runs in a default or tiered run)
     ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full"])
     ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
                     "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")
@@ -850,7 +1175,29 @@ def main(argv=None):
     ap.add_argument("--recursive", action=argparse.BooleanOptionalAction, default=True,
                     help="directories are searched recursively for files matching --glob (default); "
                     "--no-recursive reads only the top level")
-    ap.add_argument("--out", default=None, help="report path (required unless --plan)")
+    ap.add_argument("--out", default=None, help="JSON report path (+ .equiv.json); required with --no-ledger; optional "
+                    "when a ledger is used")
+    ap.add_argument("--ledger", default=None, metavar="PATH", help="append every finished combination to this JSONL "
+                    "ledger (default with no --out: bench/results/ledger.jsonl when every group is under bench/corpus, "
+                    "else bench/results/phi_ledger.jsonl; HL7BENCH_RESULTS_DIR overrides the directory). --out "
+                    "without --ledger keeps the report-only behaviour")
+    ap.add_argument("--no-ledger", dest="no_ledger", action="store_true", help="do not write a ledger (needs --out)")
+    ap.add_argument("--resume", action="store_true", help="skip planned combinations that already have a current "
+                    "non-skipped ledger row (skipped ones are retried if their reason is in --rerun-reasons)")
+    ap.add_argument("--refresh", nargs="+", metavar="CONTESTANT", help="run these contestants' planned combinations "
+                    "regardless of existing rows (only them, unless --resume is also given); new rows supersede")
+    ap.add_argument("--all", action="store_true", help="with a ledger: run every planned combination, frozen contestants "
+                    "included (default: measured contestants, plus frozen ones with no current ledger row)")
+    ap.add_argument("--cap-bytes", dest="cap_bytes", type=int, default=None, metavar="N",
+                    help="size cap for capped contestants (default %d synthetic, %d real data)" % (CAP_SYNTH_BYTES, CAP_REAL_BYTES))
+    ap.add_argument("--min-passes", dest="min_passes", type=int, default=DEFAULT_MIN_PASSES, metavar="N",
+                    help="pass rule: stop once passes >= N and >= 2 s timed (default %d; slow contestants always use 1)"
+                    % DEFAULT_MIN_PASSES)
+    ap.add_argument("--parallel", type=int, default=None, metavar="N",
+                    help="with a ledger: frozen single-thread rows run N at a time, each pinned to a core (default "
+                    "1 = sequential; N > 1 gives contended timings, rows are flagged `parallel`); measured and "
+                    "multi-thread rows then run alone")
+    ap.add_argument("--no-warmup", dest="no_warmup", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--plan", action="store_true",
                     help="print the run plan (counts, sizes, contestants, threads; no file names) and exit; runs nothing")
     ap.add_argument("--rerun-from", dest="rerun_from", metavar="REPORT.json",
@@ -873,9 +1220,28 @@ def main(argv=None):
     if a.child:
         a.task, a.corpus = a.task[0], (a.corpus or [None])[0]
         return child_run(a)
-    if not a.out and not a.plan:
-        ap.error("--out is required")
+    if a.all and (a.resume or a.refresh):
+        ap.error("--all excludes --resume/--refresh")
+    if (a.parallel is not None and a.parallel < 1) or a.min_passes < 1 or (a.cap_bytes is not None and a.cap_bytes < 1):
+        ap.error("--parallel, --min-passes and --cap-bytes must be >= 1")
+    if a.no_ledger and a.ledger:
+        ap.error("--no-ledger and --ledger are exclusive")
+    if not a.out and not a.plan and a.no_ledger:
+        ap.error("--out is required with --no-ledger")
+    if (a.resume or a.refresh) and (a.no_ledger or (a.out and not a.ledger)):
+        ap.error("--resume/--refresh need a ledger (give --ledger, or omit --out)")
+    if a.rerun_from and not a.out and not a.plan:
+        ap.error("--rerun-from needs --out")
     a.groups = build_groups(a)
+    if a.refresh:
+        known = set(PY_CONTESTANTS) | set(load_manifest())
+        bad = [n for n in a.refresh if n not in known]
+        if bad:
+            ap.error("--refresh: unknown contestant " + ", ".join(bad))
+    if not a.no_ledger and not a.plan and (a.ledger or not a.out):
+        a.ledger = a.ledger or str(default_ledger(a.groups))
+    else:
+        a.ledger = None
     if a.rerun_from:
         return rerun(a)
     return print_plan(a) if a.plan else orchestrate(a)
