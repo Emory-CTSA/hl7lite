@@ -51,6 +51,21 @@ hl7lite/parse_time_tz.*.so
 hl7lite/sanitize_unicode.*.so
 .claude/settings.local.json
 .claude/.frugal-install.local.json
+# personal or runtime state, not project tooling
+.claude/settings.json
+opencode.json
+.claude/scheduled_tasks.json
+.claude/loop.md
+.claude/launch.json
+.claude/routines
+.claude/workflows
+.claude/commands
+.claude/output-styles
+.frugal/usage/
+# editor and tool config that some sandboxes mask with device nodes
+.vscode
+.mcp.json
+.gitmodules
 
 # hl7bench: generated corpus and third-party checkouts
 bench/corpus/

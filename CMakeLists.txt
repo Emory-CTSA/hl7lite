@@ -17,6 +17,7 @@ option(HL7CORE_BUILD_TESTS     "Build tests (needs Catch2 3)"                   
 option(HL7CORE_BUILD_SCHEMAGEN "Build the schema generator (needs yaml-cpp)"           OFF)
 option(HL7CORE_BUILD_PROFILE_TOOL "Build hl7core-profile, the profile and coding-table compiler (needs yaml-cpp)" OFF)
 option(HL7CORE_BUILD_PYTHON    "Build the pybind11 module (bindings/python)"            OFF)
+option(HL7CORE_BUILD_MICROBENCH "Build the SIMD micro-benchmarks (core/bench, target hl7core_simd_bench)" OFF)
 option(HL7CORE_BUILD_BENCH     "Build the benchmark runner (bench/runners/hl7core)"    OFF)
 option(HL7CORE_ENABLE_ASAN    "Enable AddressSanitizer + UBSan"                       OFF)
 option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes ASan)"   OFF)

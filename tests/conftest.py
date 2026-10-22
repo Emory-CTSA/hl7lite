@@ -41,7 +41,20 @@ def oru_file(tmp_path):
     return str(f)
 
 
-# frugal: verifies REQ-042
+_deselected = []
+
+
+def pytest_deselected(items):
+    _deselected.extend(items)
+
+
+# frugal: REQ-042
+def pytest_sessionfinish(session, exitstatus):
+    # Naming only slow tests while 'not slow' is the default leaves nothing to run; that is not a failure.
+    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and _deselected:
+        session.exitstatus = pytest.ExitCode.OK
+
+
 def pytest_collection_modifyitems(items):
     """The two hl7core runs on the 'tricky' stream take > 10 s (the runner has its own minimum timed work)."""
     for it in items:
