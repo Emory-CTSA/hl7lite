@@ -16,6 +16,11 @@
 #ifndef HL7CORE_RUNNER_FLAGS
 #define HL7CORE_RUNNER_FLAGS ""
 #endif
+// -DHL7CORE_RUNNER_BULK=1: numeric OBX.5 through decode_numbers (array, no callback) instead of for_each_number,
+// for the A/B comparison of the bulk API (plan dynamic-dazzling-rivest S2/S6). Same values and checks.
+#ifndef HL7CORE_RUNNER_BULK
+#define HL7CORE_RUNNER_BULK 0
+#endif
 
 using hl7bench::Checks;
 using sv = std::string_view;
@@ -52,9 +57,13 @@ long count_rep_comp(sv v) {
 struct Hl7coreRunner {
     static const char* name() { return "hl7core"; }
     static std::string version() {
-        return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS;
+        return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
+               (HL7CORE_RUNNER_BULK ? " bulk" : "");
     }
-    struct State { hl7core::Message msg; };  // one Message per worker, capacity reused across records
+    struct State {  // one per worker, capacities reused across records
+        hl7core::Message msg;
+        std::vector<double> nums;  // HL7CORE_RUNNER_BULK: decode_numbers output
+    };
     struct File {
         hl7core::MappedFile map;
         bool open(const char* path) { return map.open(path); }
@@ -84,12 +93,21 @@ struct Hl7coreRunner {
                 ++obx;
                 const sv v = m.field(i, 5);
                 if (!v.empty()) {
-                    val += 1;
-                    val += count_rep_comp(v);
+                    const long seps = count_rep_comp(v);
+                    val += 1 + seps;
                     if (extract) {
                         const sv type = m.field(i, 2);
                         if (type == "NM" || type == "NA") {
-                            hl7core::for_each_number(v, m.separators(), [&](double d) { acc += d; });
+                            if constexpr (HL7CORE_RUNNER_BULK) {
+                                // at most seps + 1 tokens when the separators are '~' and '^'; any rest is counted,
+                                // not stored
+                                if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
+                                hl7core::NumberCount nc;
+                                const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
+                                for (std::size_t j = 0; j < k; ++j) acc += st.nums[j];
+                            } else {
+                                hl7core::for_each_number(v, m.separators(), [&](double d) { acc += d; });
+                            }
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
                         }

@@ -1,9 +1,12 @@
 // Parity net for the number decode (plan dynamic-dazzling-rivest, S1): for_each_number must equal split-then-parse
 // (detail::for_each_number_split on parse_double): same doubles in the same order (bit patterns, so -0.0 and rounding
-// are compared exactly), same parsed and bad counts. Every later SIMD variant has to pass these cases unchanged.
-// Each input is copied into an exact-size heap buffer, so a read past the last byte is an ASan finding.
+// are compared exactly), same parsed and bad counts. Every window variant (scalar, w16, w32) and the bulk API
+// decode_numbers (full capacity, and capacity limits: stored prefix plus whole-text counts) is checked the same way.
+// Each input is copied into an exact-size heap buffer, and each bulk output array is exact-size too, so a read past
+// the last input byte or a write past capacity is an ASan finding.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -57,25 +60,78 @@ string show(string_view s) {
   return o;
 }
 
-// Runs the library and the reference on `text` (copied to an exact-size heap buffer) and records any difference.
+// One explicit window variant of number_walk_as through the callback sink.
+template <detail::NumWin W>
+Result run_win(string_view s, const Separators& sp) {
+  Result r;
+  auto f = [&](double v) { r.bits.push_back(bits_of(v)); };
+  detail::CallSink<decltype(f)> sink{f};
+  r.c = detail::number_walk_as<W>(s, sp, sink);
+  return r;
+}
+
+// decode_numbers (or an explicit variant's array sink) into an exact-size heap array of `cap` doubles (an overrun is
+// an ASan finding); returns the stored values and the counts, with `stored` checked against min(parsed, cap).
+template <class Decode>
+Result run_bulk(string_view s, const Separators& sp, std::size_t cap, bool& stored_ok, Decode&& decode) {
+  const std::unique_ptr<double[]> out(new double[cap ? cap : 1]);
+  Result r;
+  const std::size_t stored = decode(s, sp, out.get(), cap, r.c);
+  stored_ok = stored == std::min(r.c.parsed, cap);
+  for (std::size_t i = 0; i < stored; ++i) r.bits.push_back(bits_of(out[i]));
+  return r;
+}
+
+template <detail::NumWin W>
+std::size_t decode_win(string_view s, const Separators& sp, double* out, std::size_t cap, NumberCount& c) {
+  detail::ArraySink sink{out, cap};
+  c = detail::number_walk_as<W>(s, sp, sink);
+  return sink.n;
+}
+
+// Runs the library, every window variant and the bulk API (full and limited capacity) against the reference on
+// `text` (copied to an exact-size heap buffer) and records any difference.
 void check_case(const string& text, const Separators& sp, Tally& t) {
   const std::size_t n = text.size();
   const std::unique_ptr<char[]> buf(new char[n ? n : 1]);  // exact size: no slack for an over-read
   if (n) std::memcpy(buf.get(), text.data(), n);
   const string_view sv(buf.get(), n);
-  const Result got = run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return for_each_number(s, x, f); });
   const Result ref = run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return detail::for_each_number_split(s, x, f); });
   ++t.cases;
   t.tokens_ok += ref.c.parsed;
   t.tokens_bad += ref.c.bad;
-  if (got.bits != ref.bits || got.c.parsed != ref.c.parsed || got.c.bad != ref.c.bad) {
+  const auto differs = [&](const Result& got, const char* name) {
+    if (got.bits == ref.bits && got.c.parsed == ref.c.parsed && got.c.bad == ref.c.bad) return;
     ++t.mismatches;
     if (t.samples.size() < 5) {
-      t.samples.push_back("text=[" + show(text) + "] rep=" + sp.rep + " comp=" + sp.comp + " got " +
+      t.samples.push_back(string(name) + " text=[" + show(text) + "] rep=" + sp.rep + " comp=" + sp.comp + " got " +
                           std::to_string(got.c.parsed) + "/" + std::to_string(got.c.bad) + " ref " +
                           std::to_string(ref.c.parsed) + "/" + std::to_string(ref.c.bad));
     }
+  };
+  differs(run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return for_each_number(s, x, f); }), "for_each_number");
+  differs(run_win<detail::NumWin::scalar>(sv, sp), "scalar");
+  differs(run_win<detail::NumWin::w16>(sv, sp), "w16");
+  differs(run_win<detail::NumWin::w32>(sv, sp), "w32");
+  bool ok = true;
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_numbers), "decode_numbers");
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w16>), "bulk_w16");
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w32>), "bulk_w32");
+  // Capacity limits: the stored prefix equals the reference prefix, the counts still cover the whole text.
+  const std::size_t caps[] = {0, 1, ref.c.parsed / 2, ref.c.parsed ? ref.c.parsed - 1 : 0, ref.c.parsed + 3};
+  for (const std::size_t cap : caps) {
+    for (int v = 0; v < 2; ++v) {
+      bool sok = true;
+      Result got = v ? run_bulk(sv, sp, cap, sok, decode_win<detail::NumWin::w16>) : run_bulk(sv, sp, cap, sok, decode_numbers);
+      const std::size_t k = std::min(cap, ref.bits.size());
+      const bool prefix = got.bits.size() == k && std::equal(got.bits.begin(), got.bits.end(), ref.bits.begin());
+      if (!sok || !prefix) got.bits.push_back(~0ull);  // force a mismatch
+      else got.bits = ref.bits;                         // prefix matched: compare the counts only
+      ok = ok && sok;
+      differs(got, v ? "bulk_w16_cap" : "decode_numbers_cap");
+    }
   }
+  if (!ok) ++t.mismatches;
 }
 
 void report(const char* name, const Tally& t) {
@@ -147,6 +203,8 @@ string random_token(std::mt19937_64& g) {
 // frugal: verifies DES-018
 // frugal: verifies REQ-043
 // frugal: verifies REQ-045
+// frugal: verifies REQ-044
+// frugal: verifies DES-024
 TEST_CASE("simd parity: curated tokens at every window offset") {
   std::vector<string> toks = {"",    "0",      "1",         "9",        "12",       "123",       "1234",     "12345",
                               "123456", "1234567", "12345678", "123456789", "-1",       "-12345678", "+1",      "+123",
@@ -181,6 +239,8 @@ TEST_CASE("simd parity: curated tokens at every window offset") {
 // frugal: verifies DES-018
 // frugal: verifies REQ-043
 // frugal: verifies REQ-045
+// frugal: verifies REQ-044
+// frugal: verifies DES-024
 TEST_CASE("simd parity: uniform-length runs") {
   std::mt19937_64 g(0xC0FFEE01u);
   Tally t;
@@ -203,11 +263,75 @@ TEST_CASE("simd parity: uniform-length runs") {
   report("uniform_runs", t);
 }
 
+// Fields made of runs of one shape each (uniform length 1..10, optional sign, fixed-fraction decimal, junk), the shape
+// changing mid-field after 1..40 tokens: every shape-specialized path must hand over to the next one or to the
+// general path at the change, with the same values as the reference.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-024
+TEST_CASE("simd parity: shape changes mid-field") {
+  std::mt19937_64 g(0x5A4E0003u);
+  Tally t;
+  for (unsigned f = 0; f < 20000; ++f) {
+    const Separators& sp = kSepPairs[g() % (sizeof kSepPairs / sizeof *kSepPairs)];
+    string s;
+    for (unsigned runs = 1 + g() % 5; runs; --runs) {
+      const unsigned kind = g() % 6, L = 1 + g() % 10, n = 1 + g() % 40, frac = 1 + g() % 3;
+      for (unsigned i = 0; i < n; ++i) {
+        if (!s.empty()) s.push_back(g() % 4 ? sp.rep : sp.comp);
+        switch (kind) {
+          case 0: s += digits(g, L, L > 1); break;                                   // uniform unsigned
+          case 1: s += "-" + digits(g, L, L > 1); break;                             // uniform negative
+          case 2: s += (g() % 2 ? "-" : "") + digits(g, L, L > 1); break;            // mixed sign, uniform digits
+          case 3: s += digits(g, 1 + L % 4, true) + "." + digits(g, frac); break;    // fixed-fraction decimal
+          case 4: s += (g() % 3 ? "+" : "") + digits(g, 1 + g() % L, false); break;  // varying length, '+'
+          default: s += random_token(g); break;                                      // anything
+        }
+      }
+    }
+    check_case(s, sp, t);
+  }
+  report("shape_changes", t);
+}
+
+// A uniform run (length L, optional sign) with one deviating token at index d around the group, sniff and window
+// boundaries (3..5, 7..9, 15..17, 31..33), then the run going on: the deviation must hand over exactly there.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-024
+TEST_CASE("simd parity: deviating token at sniff boundaries") {
+  std::mt19937_64 g(0xB0DA0004u);
+  Tally t;
+  const char* devs[] = {"1.5", "-", "123456789", "12a", "", "+7", "-0", "99999", "1e3", "7"};
+  const unsigned at[] = {0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33};
+  for (const Separators& sp : kSepPairs) {
+    for (unsigned L = 1; L <= 8; ++L) {
+      for (const unsigned d : at) {
+        for (const char* dv : devs) {
+          for (unsigned sign = 0; sign < 2; ++sign) {
+            string s;
+            for (unsigned i = 0; i < 48; ++i) {
+              if (i) s.push_back(i % 5 ? sp.rep : sp.comp);
+              if (i == d) s += dv;
+              else s += (sign ? "-" : "") + digits(g, L, L > 1);
+            }
+            check_case(s, sp, t);
+            check_case(s.substr(0, s.size() / 2), sp, t);  // ends mid-run at the buffer end
+          }
+        }
+      }
+    }
+  }
+  report("boundary_deviation", t);
+}
+
 // Randomized fields: random token kinds joined by random separators (either one, runs of them, leading and trailing).
 // frugal: verifies REQ-034
 // frugal: verifies DES-018
 // frugal: verifies REQ-043
 // frugal: verifies REQ-045
+// frugal: verifies REQ-044
+// frugal: verifies DES-024
 TEST_CASE("simd parity: randomized fields") {
   std::mt19937_64 g(0x5EEDF00Du);
   Tally t;
@@ -235,6 +359,8 @@ TEST_CASE("simd parity: randomized fields") {
 // frugal: verifies DES-018
 // frugal: verifies REQ-043
 // frugal: verifies REQ-045
+// frugal: verifies REQ-044
+// frugal: verifies DES-024
 TEST_CASE("simd parity: number characters as separators") {
   std::mt19937_64 g(0xABCD0002u);
   Tally t;

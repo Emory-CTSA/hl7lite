@@ -7,7 +7,15 @@
   "impl_component": {},
   "class_rules": {
     "all": [],
-    "none": [],
+    "none": [
+      "AGENTS.md",
+      "bench/results/summary.md",
+      "bench/results/summary_realdata.md",
+      "core/bench/simd_bench.cpp",
+      "core/include/hl7core/text.hpp",
+      "core/tests/simd_parity_test.cpp",
+      ".frugal/impact.json"
+    ],
     "select": []
   },
   "component_ctest": {},

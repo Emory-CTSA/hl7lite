@@ -8,7 +8,7 @@
 // Cycles are TSC reference cycles (constant rate), not core cycles: under turbo they differ; ns/token is the
 // primary figure. To add a variant, append a {name, function} entry to the kXxxVariants list of that benchmark.
 // Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_simd_bench). Usage: hl7core_simd_bench [--filter=SUBSTR]
-//   [--warm-mb=N] [--cold-mb=N] [--reps=N] [--no-cold]. Row: bench/regime/variant, tokens/pass, warm ns cyc MB/s, cold.
+//   [--warm-mb=N] [--cold-mb=N] [--reps=N] [--no-cold] (a trailing $ anchors the filter at the row end). Row: bench/regime/variant, tokens/pass, warm ns cyc MB/s, cold.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -119,7 +119,16 @@ struct Data {
   string_view view(const Unit& u) const { return string_view(buf.data() + u.off, u.len); }
 };
 
-bool selected(const string& id) { return g_opt.filter.empty() || id.find(g_opt.filter) != string::npos; }
+// --filter=S: rows whose id contains S; a trailing '$' anchors S at the end of the id (e.g. "/w32$").
+bool selected(const string& id) {
+  const string& f = g_opt.filter;
+  if (f.empty()) return true;
+  if (f.back() == '$') {
+    const size_t n = f.size() - 1;
+    return id.size() >= n && id.compare(id.size() - n, n, f, 0, n) == 0;
+  }
+  return id.find(f) != string::npos;
+}
 
 // Prints one row. `tokens` and `bytes` are per pass for the warm and cold buffer.
 void row(const string& id, const Timing& w, double w_tok, double w_bytes, const Timing* c, double c_tok) {
@@ -156,8 +165,40 @@ struct NumVariant {
   const char* name;
   NumFn fn;
 };
+// One explicit window variant through the callback (the for_each_number path).
+template <detail::NumWin W>
+size_t walk_sum(string_view s, const Separators& sp, double& sum) {
+  double acc = 0;
+  auto f = [&](double v) { acc += v; };
+  detail::CallSink<decltype(f)> sink{f};
+  const NumberCount c = detail::number_walk_as<W>(s, sp, sink);
+  sum += acc;
+  return c.parsed + c.bad;
+}
+// The same variant through the bulk array sink (the decode_numbers path), then a sum over the array.
+template <detail::NumWin W>
+size_t bulk_sum(string_view s, const Separators& sp, double& sum) {
+  static std::vector<double> buf;
+  if (buf.size() < s.size() / 2 + 1) buf.resize(s.size() / 2 + 1);
+  detail::ArraySink sink{buf.data(), buf.size()};
+  const NumberCount c = detail::number_walk_as<W>(s, sp, sink);
+  double a[4] = {0, 0, 0, 0};  // 4 accumulators: an array consumer is not bound by one add chain
+  size_t i = 0;
+  for (; i + 4 <= sink.n; i += 4)
+    for (int j = 0; j < 4; ++j) a[j] += buf[i + static_cast<size_t>(j)];
+  for (; i < sink.n; ++i) a[0] += buf[i];
+  sum += (a[0] + a[1]) + (a[2] + a[3]);
+  return c.parsed + c.bad;
+}
+
 // Extension point: add the SIMD variants here (each must return parsed + bad and add every double to sum).
+// w16 = the 16-byte SSE2 window (the pre-S2 path), w32 = 32-byte AVX2 window with shape dispatch (equal-length
+// stride, batched mask walk, per token; S2); bulk_* = the same through decode_numbers' array sink. Dropped S2
+// variants and their numbers: docs/DESIGN.md (DES-024 notes).
 const NumVariant kNumberVariants[] = {
+    {"w16", walk_sum<detail::NumWin::w16>},
+    {"w32", walk_sum<detail::NumWin::w32>},
+    {"bulk_w32", bulk_sum<detail::NumWin::w32>},
     {"current", [](string_view s, const Separators& sp, double& sum) -> size_t {
        double acc = 0;
        const NumberCount c = for_each_number(s, sp, [&](double v) { acc += v; });
@@ -190,6 +231,27 @@ std::vector<NumRegime> number_regimes() {
   v.push_back({"int_signed1-5", false, [](Rng& r, string& o) {
                  if (r.below(2)) o.push_back('-');
                  add_digits(r, r.range(1, 5), o, true);
+               }});
+  v.push_back({"int_neg_L4", false, [](Rng& r, string& o) {  // uniform signed: '-' + 3 digits (4 bytes)
+                 o.push_back('-');
+                 add_digits(r, 3, o, true);
+               }});
+  v.push_back({"int_shape_chg", false, [k = 0u](Rng& r, string& o) mutable {  // L2 and L6 runs of 24 tokens
+                 add_digits(r, (k++ / 24) % 2 ? 6 : 2, o, true);
+               }});
+  // blocks of 8..64 tokens of one shape, cycling int L2, decimal d.dd, signed -ddd, int L6
+  v.push_back({"mixed_shapes", false, [left = 0u, shape = 0u](Rng& r, string& o) mutable {
+                 if (!left) {
+                   left = r.range(8, 64);
+                   shape = (shape + 1) % 4;
+                 }
+                 --left;
+                 switch (shape) {
+                   case 0: add_digits(r, 2, o, true); break;
+                   case 1: add_digits(r, 1, o, true); o.push_back('.'); add_digits(r, 2, o, false); break;
+                   case 2: o.push_back('-'); add_digits(r, 3, o, true); break;
+                   default: add_digits(r, 6, o, true); break;
+                 }
                }});
   v.push_back({"dec_fixed2", false, [](Rng& r, string& o) {
                  add_digits(r, r.range(1, 4), o, true);

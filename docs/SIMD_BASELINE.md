@@ -52,6 +52,39 @@ and `^` (component) behave the same, so only `~` is listed.
   S5 decides from these numbers.
 - Time parsing is 36-80 ns per timestamp, about one per message: end-to-end negligible, as the plan expected.
 
+## S2 results (DES-024: 32-byte window, shape dispatch, batched integer conversion)
+
+ns/token, separator `~`, warm 4 MB, mean of two runs on a host with load about 1.1 (pairs within 3%). Before = HEAD
+`for_each_number`, after = S2, both through the S1 bench source (so the code around the call is identical); the SSE2
+columns are the same source built with `-march=x86-64` (16-byte window only). The S2 bench (`--filter=number`, rows
+`w16`, `w32`, `bulk_w32`, `current`, `split_ref`) also has the new regimes below, where before = its `w16` row.
+
+| Regime | AVX2 before | after | change | SSE2 before | after | change |
+|---|---|---|---|---|---|---|
+| int_L1 | 6.09 | 2.51 | -59% | 7.03 | 6.43 | -9% |
+| int_L2 | 6.36 | 2.97 | -53% | 6.61 | 6.80 | +3% |
+| int_L3 | 6.54 | 2.97 | -55% | 6.75 | 6.92 | +2% |
+| int_L4 | 6.15 | 4.46 | -28% | 6.61 | 6.71 | +2% |
+| int_L5 | 8.83 | 4.44 | -50% | 9.03 | 9.24 | +2% |
+| int_L6 | 8.88 | 4.44 | -50% | 9.07 | 9.23 | +2% |
+| int_L7 | 8.72 | 4.26 | -51% | 8.97 | 9.06 | +1% |
+| int_L8 | 10.69 | 6.62 | -38% | 10.88 | 10.89 | +0% |
+| int_mixed1-5 | 12.52 | 5.05 | -60% | 13.04 | 12.93 | -1% |
+| int_signed1-5 | 16.27 | 5.25 | -68% | 16.66 | 17.16 | +3% |
+| dec_fixed2 | 22.87 | 21.09 | -8% | 23.18 | 22.48 | -3% |
+| dec_varfrac | 33.14 | 32.09 | -3% | 33.91 | 33.28 | -2% |
+| dec_sig3-12 | 43.03 | 42.05 | -2% | 44.13 | 44.22 | +0% |
+| short_fields | 20.34 | 19.81 | -3% | 21.29 | 20.35 | -4% |
+| int_neg_L4 (`-ddd`, new) | 8.27 (w16) | 4.46 | -46% | | | |
+| int_shape_chg (L2/L6 runs of 24, new) | 8.56 (w16) | 4.00 | -53% | | | |
+| mixed_shapes (8-64 token blocks: L2, d.dd, -ddd, L6; new) | 9.33 (w16) | 6.99 | -25% | | | |
+
+- `bulk_w32` (`decode_numbers` into an array, then a 4-accumulator sum) is 3-10% slower than the callback in this bench
+  (the sum is a second pass); its value is the API (column writes, no callback), not speed here.
+- The integer floor is now about 6 TSC cycles/token on L1-L3 with a serial `acc += v` consumer (4-cycle add chain).
+- SSE2-only builds: -9% to +3%, near the noise band; the 16-byte path's code is unchanged apart from inlining.
+- Dropped variants and their numbers: `docs/DESIGN.md`, DES-024.
+
 ## Bench fixes found while taking the baseline
 - `make_time_data` retried forever on regimes the parser rejects (12-digit, 8-digit timestamps: `too_short`), which spun at 100% CPU
   after the `ts14_frac_offset` row. Those regimes are removed and the generator aborts after too many rejects.
