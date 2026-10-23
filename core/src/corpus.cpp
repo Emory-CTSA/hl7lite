@@ -1,5 +1,13 @@
 #include "hl7core/corpus.hpp"
 
+#include <bit>
+#include <cstdint>
+
+#include "hl7core/message.hpp"  // HL7CORE_HAVE_AVX2
+#if defined(HL7CORE_HAVE_AVX2)
+#include <immintrin.h>
+#endif
+
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -10,6 +18,60 @@
 
 namespace hl7core {
 
+#ifdef HL7CORE_HAVE_AVX2
+namespace {
+// Boundary search on masks (S5-R, AVX2 builds): the first LF at k >= scan that is followed by LF or CR LF (the start of a terminator chain of at least two
+// terminators), or n. LF and CR bits of two adjacent 32-byte blocks give m2 = ml & (ml >> 1 | (mc >> 1 & ml >> 2)) for the first block, so a boundary needs
+// no per-LF call and no per-LF mispredict. kJump LF-free blocks in a row (a long segment, e.g. a waveform) hand the rest to memchr, which runs at 32 bytes a
+// cycle; the fast loop has no call inside, so its state stays in registers (a call there doubled the time on short segments).
+// frugal: DES-032
+constexpr std::size_t kW = 32;
+constexpr unsigned kJump = 8;
+inline void lf_cr_masks(const char* p, std::uint64_t& ml, std::uint64_t& mc) {
+  const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  ml = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\n'))));
+  mc = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\r'))));
+}
+// Position of a boundary LF; n + 1 asks for a memchr jump (i = the next block); n when the blocks ran out (i = where the scalar tail starts).
+inline std::size_t scan_blocks(const char* base, std::size_t n, std::size_t& i) {
+  std::uint64_t l0, c0, l1, c1;
+  lf_cr_masks(base + i, l0, c0);
+  lf_cr_masks(base + i + kW, l1, c1);
+  unsigned zeros = 0;
+  for (;;) {
+    const std::uint64_t ml = l0 | (l1 << kW), mc = c0 | (c1 << kW);
+    const std::uint64_t m2 = ml & ((ml >> 1) | ((mc >> 1) & (ml >> 2))) & ((std::uint64_t{1} << kW) - 1);
+    if (m2) return i + static_cast<std::size_t>(std::countr_zero(m2));
+    zeros = (zeros + 1) & (0u - static_cast<unsigned>(l0 == 0));  // branch-free: the LF density of real segments is data dependent
+    i += kW;
+    if (i + 2 * kW > n) return n;
+    // one combined test: written as `zeros >= kJump && !l1`, GCC evaluated !l1 first (a branch on the LF density of the block, mispredicted) and the time doubled
+    if (static_cast<unsigned>(zeros >= kJump) & static_cast<unsigned>(l1 == 0)) return n + 1;
+    l0 = l1;
+    c0 = c1;
+    lf_cr_masks(base + i + kW, l1, c1);
+  }
+}
+inline std::size_t find_boundary(const char* base, std::size_t n, std::size_t scan) {
+  std::size_t i = scan;
+  while (i + 2 * kW <= n) {
+    const std::size_t r = scan_blocks(base, n, i);
+    if (r < n) return r;
+    if (r == n) break;
+    const void* q = std::memchr(base + i + kW, '\n', n - i - kW);
+    if (!q) return n;
+    i = static_cast<std::size_t>(static_cast<const char*>(q) - base);
+  }
+  for (; i < n; ++i) {
+    if (base[i] != '\n') continue;
+    if (i + 1 < n && base[i + 1] == '\n') return i;
+    if (i + 2 < n && base[i + 1] == '\r' && base[i + 2] == '\n') return i;
+  }
+  return n;
+}
+}  // namespace
+#endif
+
 // frugal: REQ-016
 bool RecordSplitter::next(std::string_view& rec) {
   const char* const base = data_.data();
@@ -17,6 +79,26 @@ bool RecordSplitter::next(std::string_view& rec) {
   while (pos_ < n) {
     const std::size_t start = pos_;
     std::size_t piece_end = n, resume = n;
+#ifdef HL7CORE_HAVE_AVX2
+    const std::size_t k = find_boundary(base, n, start);
+    if (k < n) {
+      // chain of terminators beginning at this LF (a preceding CR belongs to it)
+      const std::size_t run_start = (k > start && base[k - 1] == '\r') ? k - 1 : k;
+      std::size_t e = k + 1;
+      std::size_t terms = 1;
+      for (;;) {
+        if (e < n && base[e] == '\n') { ++e; ++terms; }
+        else if (e + 1 < n && base[e] == '\r' && base[e + 1] == '\n') { e += 2; ++terms; }
+        else break;
+      }
+      piece_end = run_start;
+      resume = e;
+      const std::size_t len = e - run_start;
+      if (terms == 2 && len == 2) ++counts_.lf_lf;
+      else if (terms == 2 && len == 4) ++counts_.crlf_crlf;
+      else ++counts_.other;
+    }
+#else
     std::size_t scan = start;
     while (scan < n) {
       const void* q = std::memchr(base + scan, '\n', n - scan);
@@ -42,6 +124,7 @@ bool RecordSplitter::next(std::string_view& rec) {
       }
       scan = k + 1;
     }
+#endif
     pos_ = resume;
     std::size_t b = start, e = piece_end;
     while (b < e && (base[b] == '\r' || base[b] == '\n')) ++b;

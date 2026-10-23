@@ -1,5 +1,7 @@
 #include "hl7core/time.hpp"
 
+#include <cstring>
+
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -22,6 +24,9 @@ const char* time_err_name(TimeErr e) {
   return "?";
 }
 
+namespace {
+inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d);
+}
 // frugal: REQ-020
 TimeParser::TimeParser(const Profile& p) {
   for (const RepairRule& r : p.tz.repair)
@@ -46,7 +51,20 @@ TimeParser::TimeParser(const Profile& p) {
   } catch (const std::exception&) {
     spans_.clear();
   }
-  if (spans_.empty()) setup_ = TimeErr::no_zone;
+  if (spans_.empty()) {
+    setup_ = TimeErr::no_zone;
+  } else {  // per-year index: the first span whose local end is after January 1st of each year (1757 .. 2262)
+    year_base_ = 1757;
+    for (int y = year_base_; y <= 2263; ++y) {
+      const std::int64_t local0 = days_from_civil(y, 1, 1) * 86400;
+      std::size_t lo = 0, hi = spans_.size() - 1;
+      while (lo < hi) {
+        const std::size_t mid = (lo + hi) / 2;
+        if (spans_[mid].end + spans_[mid].offset > local0) hi = mid; else lo = mid + 1;
+      }
+      year_first_.push_back(static_cast<std::uint32_t>(lo));
+    }
+  }
 }
 
 namespace {
@@ -79,7 +97,9 @@ constexpr std::int64_t kMaxSecs = 9223372035;  // keeps secs * 1e9 + frac inside
 
 // frugal: REQ-020
 // frugal: REQ-036
-TimeValue TimeParser::parse(std::string_view s) const {
+// frugal: DES-033
+template <unsigned Mode>
+TimeValue TimeParser::parse_impl(std::string_view s) const {
   TimeValue out;
   auto fail = [&out](TimeErr e) {
     out.err = e;
@@ -90,10 +110,35 @@ TimeValue TimeParser::parse(std::string_view s) const {
   const std::size_t n = s.size();
   const bool has_off = n >= 5 && (s[n - 5] == '+' || s[n - 5] == '-');
   const std::size_t blen = has_off ? n - 5 : n;
-  std::size_t k = 0;
-  while (k < blen && k < 15 && static_cast<unsigned>(s[k] - '0') <= 9) ++k;
-  if (k < 14) return fail(k == blen ? TimeErr::too_short : TimeErr::bad_char);
-  if (k > 14) return fail(TimeErr::bad_char);
+  bool fast = false;
+  int year = 0, mon = 0, day = 0, hh = 0, mm = 0, ss = 0;
+  bool dok = true;
+  const char* b = s.data();
+  if constexpr ((Mode & 1u) != 0) {
+    if (blen >= 14) {
+      std::uint64_t w0, w1;
+      std::memcpy(&w0, b, 8);
+      std::memcpy(&w1, b + 6, 8);
+      const std::uint64_t x0 = w0 ^ 0x3030303030303030ull, x1 = w1 ^ 0x3030303030303030ull;
+      const std::uint64_t bad = ((((x0 & 0x7F7F7F7F7F7F7F7Full) + 0x7676767676767676ull) | x0) | (((x1 & 0x7F7F7F7F7F7F7F7Full) + 0x7676767676767676ull) | x1)) & 0x8080808080808080ull;
+      if (!bad && !(blen > 14 && static_cast<unsigned>(b[14] - '0') <= 9)) {
+        const std::uint64_t t0 = (x0 * 10 + (x0 >> 8)), t1 = (x1 * 10 + (x1 >> 8));  // byte 2i: the pair of digits 2i, 2i+1
+        year = static_cast<int>(t0 & 0xFF) * 100 + static_cast<int>((t0 >> 16) & 0xFF);
+        mon = static_cast<int>((t0 >> 32) & 0xFF);
+        day = static_cast<int>((t0 >> 48) & 0xFF);
+        hh = static_cast<int>((t1 >> 16) & 0xFF);
+        mm = static_cast<int>((t1 >> 32) & 0xFF);
+        ss = static_cast<int>((t1 >> 48) & 0xFF);
+        fast = true;
+      }
+    }
+  }
+  if (!fast) {
+    std::size_t k = 0;
+    while (k < blen && k < 15 && static_cast<unsigned>(s[k] - '0') <= 9) ++k;
+    if (k < 14) return fail(k == blen ? TimeErr::too_short : TimeErr::bad_char);
+    if (k > 14) return fail(TimeErr::bad_char);
+  }
   std::int64_t frac_ns = 0;
   if (blen > 14) {
     if (s[14] != '.' || blen == 15 || blen > 24) return fail(TimeErr::bad_char);  // 1..9 fraction digits
@@ -105,10 +150,14 @@ TimeValue TimeParser::parse(std::string_view s) const {
       scale /= 10;
     }
   }
-  bool dok = true;
-  const char* b = s.data();
-  const int year = digits(b, 4, dok), mon = digits(b + 4, 2, dok), day = digits(b + 6, 2, dok);
-  const int hh = digits(b + 8, 2, dok), mm = digits(b + 10, 2, dok), ss = digits(b + 12, 2, dok);
+  if (!fast) {
+    year = digits(b, 4, dok);
+    mon = digits(b + 4, 2, dok);
+    day = digits(b + 6, 2, dok);
+    hh = digits(b + 8, 2, dok);
+    mm = digits(b + 10, 2, dok);
+    ss = digits(b + 12, 2, dok);
+  }
   static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   if (year < 1 || mon < 1 || mon > 12 || day < 1 || day > kDays[mon - 1] + (mon == 2 && leap(year) ? 1 : 0))
     return fail(TimeErr::bad_date);
@@ -135,6 +184,13 @@ TimeValue TimeParser::parse(std::string_view s) const {
     // First span whose local end is after the time (local ends increase), then that span and its successor are the
     // only candidates: both contain it in a fold, neither in a gap.
     std::size_t lo = 0, hi = spans_.size() - 1;
+    if constexpr ((Mode & 2u) != 0) {  // the answer lies between the first spans of this year and of the next one
+      const int yi = year - year_base_;
+      if (yi >= 0 && static_cast<std::size_t>(yi) + 1 < year_first_.size()) {
+        lo = year_first_[static_cast<std::size_t>(yi)];
+        hi = year_first_[static_cast<std::size_t>(yi) + 1];
+      }
+    }
     while (lo < hi) {
       const std::size_t mid = (lo + hi) / 2;
       if (spans_[mid].end + spans_[mid].offset > local_secs) hi = mid; else lo = mid + 1;
@@ -155,5 +211,10 @@ TimeValue TimeParser::parse(std::string_view s) const {
   out.offset_minutes = off_sec / 60;
   return out;
 }
+
+// frugal: REQ-020
+// frugal: REQ-036
+TimeValue TimeParser::parse(std::string_view s) const { return parse_impl<3>(s); }
+TimeValue TimeParser::parse_reference(std::string_view s) const { return parse_impl<0>(s); }
 
 }  // namespace hl7core

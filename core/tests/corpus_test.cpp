@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <random>
 #include <regex>
 #include <string>
@@ -169,4 +171,92 @@ TEST_CASE("corpus MappedFile maps a file, reads an empty one and fails on a miss
   CHECK(split(e.view()).empty());
   CHECK_FALSE(e.open("/nonexistent/hl7core/none.hl7"));
   unlink(tmpl.data());
+}
+
+// RecordSplitter on masks (S5-R): records (pointer and size) and the three counters equal the original memchr-per-LF algorithm, kept here as the reference,
+// on random terminator soup of every length up to 300 and long inputs (long segments take the memchr jump), in exact-size buffers.
+// frugal: verifies REQ-016
+namespace {
+struct RefSplitter {  // the algorithm of RecordSplitter before the mask scan
+  string_view data_;
+  std::size_t pos_ = 0;
+  SeparatorCounts counts_;
+  bool next(string_view& rec) {
+    const char* const base = data_.data();
+    const std::size_t n = data_.size();
+    while (pos_ < n) {
+      const std::size_t start = pos_;
+      std::size_t piece_end = n, resume = n, scan = start;
+      while (scan < n) {
+        const void* q = std::memchr(base + scan, '\n', n - scan);
+        if (!q) break;
+        const std::size_t k = static_cast<std::size_t>(static_cast<const char*>(q) - base);
+        const std::size_t run_start = (k > start && base[k - 1] == '\r') ? k - 1 : k;
+        std::size_t e = k + 1, terms = 1;
+        for (;;) {
+          if (e < n && base[e] == '\n') { ++e; ++terms; }
+          else if (e + 1 < n && base[e] == '\r' && base[e + 1] == '\n') { e += 2; ++terms; }
+          else break;
+        }
+        if (terms >= 2) {
+          piece_end = run_start;
+          resume = e;
+          const std::size_t len = e - run_start;
+          if (terms == 2 && len == 2) ++counts_.lf_lf;
+          else if (terms == 2 && len == 4) ++counts_.crlf_crlf;
+          else ++counts_.other;
+          break;
+        }
+        scan = k + 1;
+      }
+      pos_ = resume;
+      std::size_t b = start, e = piece_end;
+      while (b < e && (base[b] == '\r' || base[b] == '\n')) ++b;
+      while (e > b && (base[e - 1] == '\r' || base[e - 1] == '\n')) --e;
+      if (e > b) {
+        rec = string_view(base + b, e - b);
+        return true;
+      }
+    }
+    return false;
+  }
+};
+void same_as_reference(string_view text) {
+  RefSplitter a{text};
+  RecordSplitter b(text);
+  string_view ra, rb;
+  for (;;) {
+    const bool x = a.next(ra), y = b.next(rb);
+    REQUIRE(x == y);
+    if (!x) break;
+    REQUIRE(ra.data() == rb.data());
+    REQUIRE(ra.size() == rb.size());
+  }
+  REQUIRE(a.counts_.lf_lf == b.counts().lf_lf);
+  REQUIRE(a.counts_.crlf_crlf == b.counts().crlf_crlf);
+  REQUIRE(a.counts_.other == b.counts().other);
+}
+}  // namespace
+
+TEST_CASE("corpus split equals the memchr form on terminator soup of every length, density and terminator mix") {
+  std::mt19937_64 g(0x7EC0);
+  for (unsigned round = 0; round < 80000; ++round) {
+    const std::size_t n = round % 5 ? g() % 300 : 300 + g() % 6000;
+    const unsigned dens = 2 + g() % (round % 7 ? 8 : 300);
+    const auto buf = std::make_unique<char[]>(n ? n : 1);
+    for (std::size_t i = 0; i < n; ++i) {
+      const unsigned x = g() % dens;
+      buf[i] = x == 0 ? '\n' : x == 1 ? '\r' : 'a';
+    }
+    same_as_reference(string_view(buf.get(), n));
+  }
+  // an LF-LF, CRLF-CRLF and odd chain placed at every position of a 200-byte text (block edges at 31/32, 63/64, ...)
+  for (const char* chain : {"\n\n", "\r\n\r\n", "\n\r\n", "\r\n\n", "\n\n\n", "\r\n\r\n\r\n", "\n\r\r\n"})
+    for (std::size_t at = 0; at + 8 < 200; ++at) {
+      string t(200, 'a');
+      t.replace(at, std::strlen(chain), chain);
+      const auto buf = std::make_unique<char[]>(t.size());
+      std::memcpy(buf.get(), t.data(), t.size());
+      same_as_reference(string_view(buf.get(), t.size()));
+    }
 }

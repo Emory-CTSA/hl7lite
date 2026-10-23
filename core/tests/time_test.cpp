@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -261,4 +263,67 @@ TEST_CASE("time: threads share one immutable Profile with a time parser and per-
   for (auto& th : ts) th.join();
   CHECK(bad == 0);
   CHECK(checked > 10000);
+}
+
+// parse() (SWAR digits, per-year span index) against parse_reference() (byte-at-a-time digits, binary search over all spans): the same error, the same
+// UTC nanoseconds and offset on random timestamps (valid and corrupted), and on local times of several zones across 1700-2300 including every
+// transition (S5-T).
+// frugal: verifies REQ-020
+namespace {
+void put2(string& o, unsigned v) {
+  o.push_back(static_cast<char>('0' + v / 10 % 10));
+  o.push_back(static_cast<char>('0' + v % 10));
+}
+}  // namespace
+TEST_CASE("time parse equals the scalar reference on random timestamps, corrupted ones and local times of several zones") {
+  std::mt19937_64 g(0x71E5);
+  for (const char* zone : {"America/New_York", "Europe/London", "Australia/Lord_Howe", "Asia/Kolkata", "America/Sao_Paulo", "Pacific/Chatham", "UTC", ""}) {
+    const string tz = *zone ? string("{\"zone\":\"") + zone + "\"}" : string();
+    const TimeParser tp(*with_tz(tz));
+    for (unsigned round = 0; round < 120000; ++round) {
+      const unsigned yr = g() % 4 ? 1900 + g() % 200 : 1700 + g() % 601;
+      string t = std::to_string(yr);
+      if (t.size() < 4) t.insert(0, 4 - t.size(), '0');
+      put2(t, g() % 14);
+      put2(t, g() % 33);
+      put2(t, g() % 25);
+      put2(t, g() % 61);
+      put2(t, g() % 61);
+      if (g() % 3 == 0) {
+        t.push_back('.');
+        for (unsigned i = g() % 11; i; --i) t.push_back(static_cast<char>('0' + g() % 10));
+      }
+      if (g() % 3 == 0) {
+        static const char* offs[] = {"-0500", "-0400", "+0000", "+0100", "+0530", "-0800", "+0505", "-2400", "+0775"};
+        t += offs[g() % 9];
+      }
+      if (g() % 6 == 0 && !t.empty()) t[g() % t.size()] = "x -+.9a"[g() % 7];
+      if (g() % 10 == 0) t.resize(g() % (t.size() + 1));
+      if (g() % 12 == 0) t.push_back(static_cast<char>('0' + g() % 10));
+      const auto buf = std::make_unique<char[]>(t.size() ? t.size() : 1);
+      if (!t.empty()) std::memcpy(buf.get(), t.data(), t.size());
+      const std::string_view sv(buf.get(), t.size());
+      const TimeValue a = tp.parse(sv), b = tp.parse_reference(sv);
+      REQUIRE(a.err == b.err);
+      REQUIRE(a.utc_ns == b.utc_ns);
+      REQUIRE(a.offset_minutes == b.offset_minutes);
+    }
+  }
+  // New York 1880-2100: every third day of every month at all 24 hours and minutes 0, 30 and 59 (the transitions of several centuries)
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  for (int y = 1880; y <= 2100; ++y)
+    for (unsigned mo = 1; mo <= 12; ++mo)
+      for (unsigned d = 1; d <= 28; d += 3)
+        for (unsigned h = 0; h < 24; ++h)
+          for (unsigned mi : {0u, 30u, 59u}) {
+            string t = std::to_string(y);
+            put2(t, mo);
+            put2(t, d);
+            put2(t, h);
+            put2(t, mi);
+            put2(t, 0);
+            const TimeValue a = ny.parse(t), b = ny.parse_reference(t);
+            REQUIRE(a.err == b.err);
+            REQUIRE(a.utc_ns == b.utc_ns);
+          }
 }

@@ -62,6 +62,9 @@ class TimeParser {
   explicit TimeParser(const Profile& p);
 
   TimeValue parse(std::string_view s) const;  // no allocation, no locks
+  // The scalar form of parse(): same results, byte-at-a-time digits and a binary search over all spans. The oracle of the differential tests and the
+  // baseline of the benchmark.
+  TimeValue parse_reference(std::string_view s) const;
   TimeErr setup_error() const { return setup_; }
 
  private:
@@ -69,7 +72,10 @@ class TimeParser {
     std::int64_t begin, end;
     int offset;
   };
+  template <unsigned Mode> TimeValue parse_impl(std::string_view s) const;  // Mode bit 0: SWAR digits, bit 1: per-year span index (parse() uses both)
   std::vector<Span> spans_;  // empty: fixed offset (fixed_min_)
+  std::vector<std::uint32_t> year_first_;  // per local year from year_base_: the first span whose local end is after January 1st 00:00
+  int year_base_ = 0;
   int fixed_min_ = 0;
   TimeErr setup_ = TimeErr::ok;
   int snap_ = 0;  // offset repair tolerance in minutes (0..7)

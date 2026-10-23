@@ -1104,6 +1104,68 @@ handler that never unescapes the waveform field gains nothing from it there. DES
 handlers that skip numeric fields on waveform-heavy traffic. Reported to the owner rather than decided: options are to keep as is, to make the flag opt-out (a template/parse parameter) for waveform-only pipelines,
 or to compute it lazily (a memchr on first `has_escape()` call, no parse cost, the same cost when asked).
 
+## S5: record splitting, field splitting and time parsing (ISS-032, ISS-056 .. ISS-059)
+Three independent prototypes measured as bench variants first (pinned, minimum of five, `--cpu=2`, `setarch -R`, `--no-cold`; new rows and group shortcuts `split/`, `record/`, `time/` in `hl7core_simd_bench`),
+then promoted; "before" is the previous form kept as a row (`memchr`: `detail::split_memchr` and the old `RecordSplitter` algorithm copied into the bench; `reference`: `TimeParser::parse_reference`).
+Differential tests (persisted): `text_test.cpp` (`for_each_split` against `split_memchr`, pointer and size, lengths 0..140 and long views with 1-in-400 separators, exact-size buffers),
+`corpus_test.cpp` (`RecordSplitter` against the old algorithm kept in the test: 80,000 random terminator soups of length 0..6300 plus an LF-LF / CRLF-CRLF / odd chain at every position of a 200-byte text,
+records and all three counters), `time_test.cpp` (`parse` against `parse_reference`: 120,000 random and corrupted timestamps per zone for eight zones and a New York sweep of 1880-2100). Matrix: see the end of this section.
+
+**What was built.**
+- *F, `for_each_split` (`text.hpp`, `detail::split_mask`):* a separator mask per block (32 bytes AVX2, 16 SSE2), the pieces emitted with `tzcnt`/`blsr` and no call per piece; the last block is an overlapping load of the final
+  bytes (bits already handled masked off), views of 8-15 bytes use two overlapping 8-byte loads in one register, shorter ones a byte loop, so no byte outside the view is read; a block without a separator hands the rest of the piece to
+  `memchr` (long pieces). Used by the repetition, component and subcomponent walks.
+- *R, `RecordSplitter::next` (`corpus.cpp`, AVX2 builds only):* the boundary search on masks: the first LF followed by LF or CR LF, found from the LF and CR bits of two adjacent 32-byte blocks
+  (`m2 = ml & (ml >> 1 | (mc >> 1 & ml >> 2))`), so a boundary costs no per-LF `memchr` call and mispredict; eight LF-free blocks in a row (a long segment, e.g. waveform) hand the rest to `memchr`. The chain length, counters
+  and trimming are the old code. SSE2-only builds keep the old algorithm (below).
+- *T, `TimeParser::parse` (`time.cpp`):* (T1) the 14 digits validated and converted with SWAR on two overlapping 8-byte words (one validity test for both, pair multiplies for year, month, day, hour, minute, second)
+  instead of the `k` loop and six `digits()` loops; any failure falls to the old loops, so error codes and their precedence are unchanged. (T2) A per-year index (`year_first_`, built in the constructor) bounds the span
+  search for local times to the spans between the first span of the year and of the next one (a binary search over 1-5 entries instead of ~600); immutable, so `parse` stays const and thread-safe. `parse_reference` is the previous form
+  (the oracle of the differential test and the baseline row).
+
+**`for_each_split`, cycles per piece** (minimum of five pinned runs; `memchr` = the form before S5, `current` = shipped)
+
+| regime | AVX2 before | AVX2 after | ratio | SSE2 before | SSE2 after | ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| huge1000-4000_c2-4 | 88.9 | 93.2 | 1.05 | 86.8 | 93.7 | 1.08 |
+| len5-60_c2-11 | 29.2 | 19.6 | 0.67 | 29.0 | 21.4 | 0.74 |
+| long30-60_c2-4 | 28.6 | 21.1 | 0.74 | 28.0 | 28.1 | 1.00 |
+| short5-30_c1-3 | 33.2 | 33.1 | 1.00 | 32.6 | 33.3 | 1.02 |
+| tiny2-8_c3-8 | 29.1 | 17.9 | 0.62 | 28.8 | 17.5 | 0.61 |
+| tiny5-20_c2-6 | 32.9 | 23.9 | 0.73 | 33.1 | 24.8 | 0.75 |
+
+**`RecordSplitter::next`, cycles per record** (minimum of five pinned runs; `memchr` = the form before S5, `current` = shipped)
+
+| regime | AVX2 before | AVX2 after | ratio | SSE2 before | SSE2 after | ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| adt_crlf | 945.0 | 360.5 | 0.38 | 945.0 | 958.1 | 1.01 |
+| adt_lf | 934.5 | 351.7 | 0.38 | 934.5 | 936.6 | 1.00 |
+| mixed_eol | 939.9 | 387.9 | 0.41 | 939.9 | 976.9 | 1.04 |
+| tiny_lf | 538.6 | 100.9 | 0.19 | 553.5 | 542.6 | 0.98 |
+| wave_crlf | 533.9 | 514.7 | 0.96 | 533.9 | 551.1 | 1.03 |
+| wave_lf | 558.2 | 521.5 | 0.93 | 568.8 | 579.0 | 1.02 |
+
+**`TimeParser::parse`, cycles per timestamp** (minimum of five pinned runs; `reference` = the form before S5, `current` = shipped)
+
+| regime | AVX2 before | AVX2 after | ratio | SSE2 before | SSE2 after | ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| ts14_frac9_offset | 140.8 | 113.4 | 0.81 | 137.3 | 113.8 | 0.83 |
+| ts14_frac_offset | 128.6 | 107.3 | 0.83 | 126.6 | 109.3 | 0.86 |
+| ts14_local_NY | 210.9 | 77.4 | 0.37 | 203.2 | 76.4 | 0.38 |
+| ts14_local_dst | 209.0 | 92.7 | 0.44 | 199.9 | 92.1 | 0.46 |
+| ts14_offset | 94.7 | 73.3 | 0.77 | 96.5 | 74.7 | 0.77 |
+
+**Reading.**
+- *Field split:* -25..-39% (AVX2) on pieces of 2-60 bytes and 1-8 components, equal on fields of 1-3 pieces; **loses 5% (AVX2) and 8% (SSE2) on pieces of 1,000-4,000 bytes** (the `memchr` handoff costs a block compare and a call per piece;
+  `memchr` itself runs at 32 bytes a cycle). SSE2 `long30-60` equals `memchr`. Recorded as the one losing regime of the promoted forms (the SSE2 +8% is just above the 7.5% bound); long pieces are not a shape of HL7 text fields.
+- *Record split:* AVX2 builds -62% (ADT, CRLF, mixed terminators), -81% (segments of 1-6 bytes), waveform (one 4 KB segment per message) -4..-7%. SSE2-only builds keep the old form: with 16-byte blocks the same scan loses 6-11% on waveform
+  records (the shipped `memchr` runs AVX2 code regardless of `-march`) and gains 35% on ADT, so no single form wins everywhere there.
+- *Time parse:* -17..-23% for offset timestamps and fractions, **-56..-63% for local times** (the span search was a third of the cost); error and value behaviour identical (differential tests).
+- *Found on the way:* the jump test written as `zeros >= kJump && !l1` was compiled with `!l1` first, a branch on the LF density of the block, mispredicted at every other block (record ADT 656 cycles against 361 with the single combined
+  `(zeros >= kJump) & (l1 == 0)`); the memchr jump inside the scanning loop doubled the time on short segments through spills (the loop and the jump are separate functions in the prototype's winning form). A prototype of the
+  same loop with `kJump`-block tracking written as a branch on `l0 | l1` was 2x slower than the branch-free counter.
+- *Not built:* an SSE2 record splitter (above), a SWAR fraction and offset parse (T3: the fraction loop is 9 cycles for 9 digits; the remainder of the 73 cycles is `days_from_civil` and the offset logic).
+
 ## Bench fixes found while taking the baseline
 - `make_time_data` retried forever on regimes the parser rejects (12-digit, 8-digit timestamps: `too_short`), which spun at 100% CPU
   after the `ts14_frac_offset` row. Those regimes are removed and the generator aborts after too many rejects.

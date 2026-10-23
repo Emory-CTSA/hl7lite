@@ -1,78 +1,58 @@
-# Plan: S3c (SSE2 16-byte window, validity first) then S4 (escape flag in the parse scan) — ISS-039/REQ-043, ISS-031/REQ-046/DES-025
+# Plan: S5 prototypes — record splitting, field splitting, time parsing (ISS-032, REQ-016/REQ-043/REQ-020/REQ-036)
 
-Supersedes the S3a plan (done: tiny fields, ISS-038/048-051 `implemented`, matrix 209/209/196/209/209/209). Order from you: S3c, then S4.
-Rules unchanged: keep a variant only if it beats noise (3%, worst 7.5%) and loses on no regime (CON-009); bit-identical to the scalar reference; six-preset
-matrix; benchmarks pinned (`--cpu=2`, `setarch -R`, min of 5), cycles per token (S3c) and per byte/message (S4); nothing committed.
+Supersedes the S3c/S4 plan (done and committed as 9e1a677; matrix 213/213/200/213/213/213). S5 is "prototypes, keep only winners": three independent
+targets, each measured as bench variants first, promoted into the library only on a win. Rules unchanged: beat noise (3%, worst 7.5%) and lose on no regime
+(CON-009); results bit-identical to the current functions; six-preset matrix; pinned benchmarks (`--cpu=2`, `setarch -R`, min of 5); nothing committed
+without your request.
 
----------------------------------------------------------------------------------------------------------------------------------------
-## S3c — SSE2 16-byte window with a whole-window validity test (ISS-039)
+## Baselines (SIMD_BASELINE, to be re-taken pinned: cycles)
+- `RecordSplitter::next`: ADT 943 per record (~1.1 KB, ~20 segments, 0.85 cycle/byte), waveform 686 per record (~4.4 KB, one long segment, 0.15 cycle/byte).
+  It is `memchr('\n')` per segment plus a scalar terminator-chain check, ~45 cycles per segment.
+- `for_each_split` (memchr per piece): 28.5 cycles per field for 5-60 byte pieces of 2-11 components, 32 for tiny 5-20 byte pieces (about 10 of it is the call per piece).
+- `TimeParser::parse`: 92 (14 digits + offset), 200 (14 digits, local America/New_York), 126 (with fraction). Cost centres read from `time.cpp`: the validation loop `k`
+  and six `digits()` loops (two passes over the same 14 bytes), `days_from_civil`, and for local time a binary search over ~240 tzdb spans (~10 iterations).
 
-### Context
-`number_walk`'s 16-byte window (`#if HL7CORE_NUMBER_WINDOW`, text.hpp ~L872-920) finds the separators of 16 bytes with SSE2, then validates **each token**
-with `swar_int` (per-token validity, branch per token, break on the first failure). It is the whole fast path of an SSE2-only build (`sse2` preset,
-`-march=x86-64`) and, in AVX2 builds, the path for windows the 32-byte window does not take (fewer than 32 bytes left, the `w16` row of the bench). The 32-byte
-window already tests the *whole* window at once (digits | separators | signs at token starts, a digit after every sign, no 9-byte token) and then converts
-without per-token validity. T0 measured the per-token validity at 3.8-8.5 cycles; the S2 notes expected -30..-40% on mixed and signed integers for the SSE2
-build (-9..+3% so far).
+## Candidates per target (each kept or dropped on its own numbers; all outputs identical to today's)
+**R — RecordSplitter (core/src/corpus.cpp).** A record boundary is a terminator run (CR/LF bytes) with at least two LFs; counts (`lf_lf`, `crlf_crlf`, `other`)
+and the trimmed record views must stay identical.
+- R1: block scan with SSE2/AVX2 LF mask `ml` per 32 bytes; blocks without an LF are skipped (long segments, as cheap as `memchr`'s speed allows); in blocks with LFs
+  `m2 = ml & (ml>>1 | (mc>>1 & ml>>2))` finds LF-LF and LF-CR-LF with the shifts carried over a 2-byte overlap (64-byte step reading 66 bytes, scalar tail), the run extent
+  and the counters scalar once per boundary.
+- R2: the same but `memchr` for the LF search in blocks the mask scan finds empty for a whole 256 bytes (hybrid for the waveform regime where `memchr` runs at 32 B/cycle).
+  Keep the hybrid only if the plain R1 loses on the waveform rows.
+**F — `for_each_split` (text.hpp).** A mask walk: separator mask per 32 (AVX2) or 16 (SSE2) bytes, pieces emitted with `tzcnt`/`blsr` and no call per piece, `memchr`/scalar
+for the last block; empty pieces included, an empty view gives one empty piece, same callback order. Compare with the current form on 5-20 and 30-60 byte pieces and 2-11
+components (the existing `split/*` rows) and on very long pieces (must not lose to `memchr`). Used by `for_each_repetition/component/subcomponent` and the recipe code.
+**T — `TimeParser::parse` (core/src/time.cpp).**
+- T1: validate and convert the 14 digits with SWAR on two overlapping 8-byte words (one validity test, pair/quad multiplies for year, month, day, hh, mm, ss), replacing the `k` loop
+  and the six `digits()` loops; the error codes (`too_short`, `bad_char`, `bad_date`, `bad_time`, ...) and their precedence stay exactly as they are (checked by differential tests).
+- T2: local-time span lookup without the binary search: a per-year index of the first span (built in the constructor, immutable, so `parse` stays const and thread-safe), then a
+  linear check of the 1-4 spans of that year; gap/fold/`ambiguous_local`/`nonexistent_local` logic unchanged. (A cached "last span" was rejected: mutable state in a const
+  method, and tsan.)
+- T3 (only if the above leave it): the fraction loop and offset snapping as table lookups.
 
-### Design (D-c)
-New `detail::number_window16<Sink>` beside `number_window32` (same contract: converts the complete tokens of the window, moves `p` past the last separator,
-returns false with `p` at the first offending token): 16-bit masks from `cmpeq`/`sub`+`min_epu8`/`movemask` (SSE2 only, no new instruction set), `bad` =
-`~(mdig|msep|sg) | ((sg<<1)&~mdig) | run9 | ((sg<<1)&run8)` restricted to the bytes up to the last separator (16-bit run tests), empty tokens skipped, then per token
-`swar_value((w ^ 0x30..) << (8*(8-len)))` with the sign set by an or into bit 63 (`-0` gives -0.0) and **no per-token validity**; token loads use the
-`end`-bounded form of `number_window32` (8 bytes at the token, or the 8 ending at `end`), so the `end - p >= 16` gate stays. Counters: `tok_w16` as now.
-Added next to the old window as `NumWin::w16v` so both are measured on the same build; the loser is removed.
+## Steps (each ends with matrix, `frugal index`, `annotate check`, `status`; no commit unless you ask)
+- **P0 baselines:** pinned min-of-5 of `record/*`, `split/*`, `time/*` (existing rows; `--filter=` group shortcuts for `split/`, `record/`, `time/` so each takes seconds) plus
+  added rows: split with 1-3 pieces per field and with long (> 1 KB) pieces; record with many tiny segments and with CR-only/odd terminators (`other` counter); time with 2-9 fraction
+  digits, local times near DST transitions. Cycles per piece / per record / per timestamp and per byte.
+- **P1 prototypes in the bench** (`kSplitVariants`, `kRecordVariants`, `kTimeVariants`): R1, R2, F, T1 as standalone functions on the bench's inputs, checked against `current` on every
+  generated unit before timing (abort on a difference). T2 needs the span table: prototyped inside `TimeParser` as a private alternative path selected for the A/B and removed after.
+- **P2 decide and promote winners** into the library; losers removed with their numbers recorded in SIMD_BASELINE.
+- **P3 tests (persisted):** `corpus_test.cpp`: the new splitter against the old one kept in the test as the reference, random inputs over `\r \n` and a letter alphabet (every length 0..300,
+  every start offset, runs of 1-5 terminators, CR-only), all fixtures, counters equal; `text_test.cpp`: `for_each_split` against a naive reference for every separator position pattern on exact-size
+  buffers (asan: no read outside); `time_test.cpp`: differential test of the new `parse` against the old one kept as a reference over random timestamps (all error classes: short, bad chars, bad date,
+  bad time, bad offset, fractions of 0-10 digits), the full 1900-2100 range of local times with DST gaps and folds for several zones, offsets that snap.
+- **P4 docs/items:** SIMD_BASELINE S5 section (tables with winners and dropped variants), DESIGN entries for the winners, ISS-032 `implemented` with the parts that stayed as is stated.
 
-### Steps (each ends with matrix, `frugal index`, `annotate check`, `status`; no commit)
-- **C0 baseline:** a second release build with `-DHL7CORE_MARCH=x86-64` (`build/release_sse2`, scratch) next to `build/release`; `hl7core_simd_bench --filter=number/` rows
-  `w16` for every regime (L1..L8, mixed 1-5, signed 1-5, `int_chg8-64`, `int_L3_f4-8`, `int_L6_f4-8`, `short_fields`, decimals, `fld_L*_n*`) on both builds,
-  cycles/token and cycles/field; recorded in SIMD_BASELINE.
-- **C1 kernel + parity:** `number_window16`, `NumWin::w16v` (bench variants `w16v`, `bulk_w16v`), wired into `number_walk` and `decode_numbers`; `simd_parity_test.cpp`
-  gets `w16v` in `check_case` (callback and bulk, caps, every shape/offset already generated there), exact-size buffers under asan.
-- **C2 measure/decide:** keep `w16v` (and delete the old inline window) only if it beats noise on the sse2 build's integer regimes and loses on no regime on either
-  build; otherwise remove it and record the numbers. Docs: SIMD_BASELINE S3c section, DES entry, ISS-039 `implemented` (or its outcome).
-
----------------------------------------------------------------------------------------------------------------------------------------
-## S4 — escape flag in the parse scan (ISS-031, REQ-046, DES-025)
-
-### Context
-`Message::parse_impl<V>` (core/src/message.cpp) scans the body in `V::kW`-byte blocks (`Sse2Scan` 16, `Avx2Scan` 32) with `masks()` giving the field-separator and
-CR/LF masks, plus a scalar tail and a scalar reference (`ScalarScan`). `unescape` (text.hpp) memchr-searches every field it is given for the escape character.
-REQ-046: `Message::has_escape()` set by the scan, so a handler can skip `unescape` and its memchr for the whole message when false; accepted when it equals a
-scalar search for every message of the corpora (non-default escape characters included) and the tokenize overhead is measured. DES-025: one extra compare and
-movemask per block ORed into a per-message accumulator; kept only if the tokenize overhead is below the saving in handler loops.
-
-### Design (D-4)
-- **Semantics (to confirm):** `has_escape()` is true iff `seps.esc` occurs in the body **outside the encoding-characters field** (bytes 4..ek of MSH): that field
-  contains the escape character by construction, so a plain search would always be true. Documented in message.hpp.
-- **Scan:** `masks()` gains the escape compare (`cmpeq` + `movemask`: 2 uops per block); the per-block value is ORed into one accumulator; blocks that overlap the
-  encoding field (`i < ek`) mask off the bits below `ek` (a predictable branch, first block only); the scalar tail compares `c == esc`; the scalar reference does
-  the same. `Message::clear()` resets the flag; copies/moves carry it. If the extra work shows in the per-block cost, the alternative measured against it is
-  `memchr` over `body[ek..)` after the scan (candidate B).
-- **Handler loop:** the benchmark's handler-like loop unescapes every text field (OBX.5 of non-numeric types, PID names, NTE) with `unescape`, once unguarded
-  and once behind `if (!m.has_escape())`; the saving per message is reported next to the tokenize overhead.
-
-### Steps
-- **E0 baseline:** micro-bench group `escape/` in `simd_bench.cpp` (`--filter=escape/` skips the other groups' self-checks): `parse` cost per message and per byte for the
-  fixtures (ADT, ORU with waveform, a text-heavy NTE message, a message with escapes) on avx2 and sse2 builds, and the unguarded handler loop.
-- **E1 implementation:** `has_escape_` in `Message` (message.hpp), the three scan paths in message.cpp, the accessor with its comment.
-- **E2 tests (persisted):** `message_test.cpp`: `has_escape()` equals `body.find(esc, ek) != npos` for every fixture and corpus message, for messages with the escape
-  character placed at every position 0..80 of a long body (block and header edges, CRLF and LF), for non-default escape characters (`MSH|!@#$`-style, 5-character
-  encoding field), and for all three scan kernels (`parse_as`); a message with no escape; an escape only in MSH.2.
-- **E3 measure:** tokenize overhead = parse with and without the flag (the same bench source against a library built with the flag compiled out by a temporary macro,
-  removed afterwards), pinned min of 5, per message and per byte; handler loop saving; the runner's tokenize-only mode on a synthetic corpus as the end-to-end check.
-- **E4 docs/items:** SIMD_BASELINE S4 section, DES-025 reworded to what was built (semantics, mask of the encoding field), ISS-031/REQ-046 `implemented` (or the outcome if
-  the overhead exceeds the saving: reported to you, not decided silently).
-
----------------------------------------------------------------------------------------------------------------------------------------
-## Items (proposal `s3c-s4-items.json`: dry run, your confirmation, `--apply`; approvals via your permission prompt)
-ISS-039 and ISS-031 already exist and are the parents. New: DES (S3c validity-first 16-byte window, implements REQ-043); tasks part_of REQ-043 / REQ-046 for the
-steps above (S3c: C0 baseline rows, C1 kernel + parity, C2 measure + docs; S4: E1 implementation + tests, E3 bench + docs). DES-025 gets reworded (not new).
+## Items (proposal `s5-items.json`: dry run, your confirmation, `--apply`; approvals via your permission prompt)
+ISS-032 is the parent. New tasks: S5-P0/P1 baselines and prototypes (part_of REQ-043), S5-R record splitter (part_of REQ-016), S5-F field split (part_of REQ-043), S5-T time parse
+(part_of REQ-020); DES items are created only for the winners that are promoted (after the numbers), not up front.
 
 ## Risks
-S3c may land inside noise on the AVX2 build (the 16-byte window is a fallback there) and only win on the SSE2 build — then it stays only if the SSE2 gain is real and
-nothing loses; the `end - p >= 16` gate keeps tails on the same path as today. S4: the encoding-field mask must not cost the common block; `has_escape()` must also
-be right for a body whose first block is shorter than the header (small messages); per-block cost of two more uops is the thing measured.
+R1 and F may not beat `memchr` on long lines (then the hybrid, or nothing: `memchr` is hard to beat at 32 B/cycle); the block scan reads up to 2 bytes past a 64-byte step, so the tail must
+fall to the scalar path exactly (exact-size buffers under asan); T1's gain is bounded by the ~25 cycles of `days_from_civil` and offset logic; layout noise of up to 14% was seen on separately
+instantiated bench variants, so decisions use `perf stat` instruction counts as a cross-check for any row within +-8%.
 
 ## Verification
-`tools/test_matrix.sh` (six presets); parity and message tests under asan/asan-avx2; `frugal test --changed`; benchmark rows pinned, min of 5, on both the avx2 and the sse2 release builds.
+`tools/test_matrix.sh` (six presets); the differential tests under asan/asan-avx2; `frugal test --changed`; benchmark rows pinned, min of 5, on the avx2 and sse2 release builds; end-to-end
+effect is S6.

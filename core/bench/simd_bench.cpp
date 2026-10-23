@@ -393,9 +393,17 @@ struct SplitVariant {
   const char* name;
   SplitFn fn;  // returns the piece count, adds a checksum of the pieces
 };
-// Extension point: add window-walk variants here.
+// for_each_split: split_memchr is the previous form (one memchr per piece), current is the shipped one (S5-F: separator masks).
 const SplitVariant kSplitVariants[] = {
     {"memchr", [](string_view s, char sep, std::uint64_t& acc) -> size_t {
+       size_t n = 0;
+       detail::split_memchr(s, sep, [&](string_view p) {
+         ++n;
+         acc += p.size() + (p.empty() ? 0u : static_cast<unsigned char>(p[0]));
+       });
+       return n;
+     }},
+    {"current", [](string_view s, char sep, std::uint64_t& acc) -> size_t {
        size_t n = 0;
        for_each_split(s, sep, [&](string_view p) {
          ++n;
@@ -413,6 +421,9 @@ const SplitRegime kSplitRegimes[] = {
     {"len5-60_c2-11", 5, 60, 2, 11},
     {"tiny5-20_c2-6", 5, 20, 2, 6},
     {"long30-60_c2-4", 30, 60, 2, 4},
+    {"short5-30_c1-3", 5, 30, 1, 3},     // fields of 1-3 pieces
+    {"huge1000-4000_c2-4", 1000, 4000, 2, 4},  // very long pieces: memchr territory
+    {"tiny2-8_c3-8", 2, 8, 3, 8},        // many empty or one-byte pieces
 };
 
 Data make_split_data(const SplitRegime& rg, size_t bytes) {
@@ -468,8 +479,61 @@ struct RecVariant {
   const char* name;
   RecFn fn;
 };
+
+// The RecordSplitter algorithm before S5-R (one memchr per LF, scalar chain test): the baseline row "memchr".
+struct RefSplitter {
+  string_view data_;
+  size_t pos_ = 0;
+  explicit RefSplitter(string_view d) : data_(d) {}
+  bool next(string_view& rec) {
+    const char* const base = data_.data();
+    const size_t n = data_.size();
+    while (pos_ < n) {
+      const size_t start = pos_;
+      size_t piece_end = n, resume = n, scan = start;
+      while (scan < n) {
+        const void* q = std::memchr(base + scan, '\n', n - scan);
+        if (!q) break;
+        const size_t k = static_cast<size_t>(static_cast<const char*>(q) - base);
+        const size_t run_start = (k > start && base[k - 1] == '\r') ? k - 1 : k;
+        size_t e = k + 1, terms = 1;
+        for (;;) {
+          if (e < n && base[e] == '\n') { ++e; ++terms; }
+          else if (e + 1 < n && base[e] == '\r' && base[e + 1] == '\n') { e += 2; ++terms; }
+          else break;
+        }
+        if (terms >= 2) {
+          piece_end = run_start;
+          resume = e;
+          break;
+        }
+        scan = k + 1;
+      }
+      pos_ = resume;
+      size_t b = start, e = piece_end;
+      while (b < e && (base[b] == '\r' || base[b] == '\n')) ++b;
+      while (e > b && (base[e - 1] == '\r' || base[e - 1] == '\n')) --e;
+      if (e > b) {
+        rec = string_view(base + b, e - b);
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
 // Extension point: add a SIMD splitter here.
 const RecVariant kRecordVariants[] = {
+    {"memchr", [](string_view data, std::uint64_t& acc) -> size_t {
+       RefSplitter sp(data);
+       string_view rec;
+       size_t n = 0;
+       while (sp.next(rec)) {
+         ++n;
+         acc += rec.size();
+       }
+       return n;
+     }},
     {"current", [](string_view data, std::uint64_t& acc) -> size_t {
        RecordSplitter sp(data);
        string_view rec;
@@ -486,9 +550,13 @@ struct RecRegime {
   const char* name;
   const char* eol;      // segment terminator
   bool wave;            // one 4 KB segment per message
+  unsigned seg_lo = 0, seg_hi = 0;  // segment length range override (0: the default 20-90)
+  bool mixed = false;   // random terminator per segment
 };
 const RecRegime kRecordRegimes[] = {
     {"adt_lf", "\n", false}, {"adt_crlf", "\r\n", false}, {"wave_lf", "\n", true}, {"wave_crlf", "\r\n", true},
+    {"tiny_lf", "\n", false, 1, 6},          // 15-25 segments of 1-6 bytes per message
+    {"mixed_eol", "\n", false, 0, 0, true},  // random LF / CRLF per segment and per blank line (the `other` counter)
 };
 
 // A temp file mapped through MappedFile (unlinked at once); the buffer is the file's bytes.
@@ -505,14 +573,14 @@ string make_record_text(const RecRegime& rg, size_t bytes) {
   while (t.size() < bytes) {
     const unsigned segs = rg.wave ? 6 : r.range(15, 25);
     for (unsigned s = 0; s < segs; ++s) {
-      const unsigned len = rg.wave && s == segs - 1 ? 4096 : r.range(20, 90);
+      const unsigned len = rg.wave && s == segs - 1 ? 4096 : rg.seg_lo ? r.range(rg.seg_lo, rg.seg_hi) : r.range(20, 90);
       const char* tags[] = {"MSH", "PID", "PV1", "OBR", "OBX", "NTE"};
       t += tags[s % 6];
       t.push_back('|');
       for (unsigned i = 0; i < len; ++i) t.push_back(r.below(12) == 0 ? '|' : static_cast<char>('A' + r.below(26)));
-      t += eol;
+      t += rg.mixed ? (r.below(2) ? "\n" : "\r\n") : eol;
     }
-    t += eol;  // blank line: message boundary
+    t += rg.mixed ? (r.below(2) ? "\n" : "\r\n") : eol;  // blank line: message boundary
   }
   return t;
 }
@@ -618,6 +686,7 @@ struct TimeVariant {
 };
 // Extension point: add the SIMD digit parse here (needs a way to select it; today only the library parser exists).
 const TimeVariant kTimeVariants[] = {
+    {"reference", [](const TimeParser& tp, string_view s) -> std::int64_t { return tp.parse_reference(s).utc_ns; }},
     {"current", [](const TimeParser& tp, string_view s) -> std::int64_t { return tp.parse(s).utc_ns; }},
 };
 
@@ -627,6 +696,8 @@ struct TimeRegime {
 };
 const TimeRegime kTimeRegimes[] = {
     {"ts14_offset", 0}, {"ts14_local_NY", 1}, {"ts14_frac_offset", 2},
+    {"ts14_frac9_offset", 5},   // 9 fraction digits + offset
+    {"ts14_local_dst", 6},      // local times within 3 days of a NY transition (gaps and folds are rejected, as in real data)
 };
 
 void put2(string& o, unsigned v) {
@@ -636,18 +707,24 @@ void put2(string& o, unsigned v) {
 
 string make_ts(Rng& r, int kind) {
   string s = std::to_string(1990 + r.below(41));
-  put2(s, r.range(1, 12));
-  put2(s, r.range(1, 28));
+  if (kind == 6) {  // second Sunday of March (8-14) or first Sunday of November (1-7), +-3 days
+    const bool mar = r.below(2) == 0;
+    put2(s, mar ? 3 : 11);
+    put2(s, mar ? r.range(5, 17) : r.range(1, 10));
+  } else {
+    put2(s, r.range(1, 12));
+    put2(s, r.range(1, 28));
+  }
   if (kind == 4) return s;
   put2(s, r.range(0, 23));
   put2(s, r.range(0, 59));
   if (kind == 3) return s;
   put2(s, r.range(0, 59));
-  if (kind == 2) {
+  if (kind == 2 || kind == 5) {
     s.push_back('.');
-    for (unsigned i = r.range(1, 4); i; --i) s.push_back(static_cast<char>('0' + r.below(10)));
+    for (unsigned i = kind == 5 ? 9 : r.range(1, 4); i; --i) s.push_back(static_cast<char>('0' + r.below(10)));
   }
-  if (kind == 0 || kind == 2) {
+  if (kind == 0 || kind == 2 || kind == 5) {
     static const char* offs[] = {"-0500", "-0400", "+0000", "+0100", "+0530", "-0800"};
     s += offs[r.below(6)];
   }
@@ -2024,6 +2101,18 @@ int main(int argc, char** argv) {
   }
   std::printf("hl7core_simd_bench cpu=%d warm=%zuMB cold=%zuMB reps=%s tsc=%.0f MHz (cycles are TSC ref cycles)\n", g_opt.cpu, g_opt.warm_mb,
                g_opt.cold_mb, g_opt.reps ? std::to_string(g_opt.reps).c_str() : "11/9", tsc_mhz());
+  if (g_opt.filter.rfind("split/", 0) == 0) {
+    bench_split();
+    return 0;
+  }
+  if (g_opt.filter.rfind("record/", 0) == 0) {
+    bench_record();
+    return 0;
+  }
+  if (g_opt.filter.rfind("time/", 0) == 0) {
+    bench_time();
+    return 0;
+  }
   if (g_opt.filter.rfind("escape/", 0) == 0) {
     bench_escape();
     return 0;

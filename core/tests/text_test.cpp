@@ -370,3 +370,32 @@ TEST_CASE("text swar number scan equals the reference on long seeded integer-hea
   }
   CHECK(parsed > 100000);
 }
+
+// for_each_split (REQ-016 neighbours, DES-016): the mask-walk form gives exactly the pieces of the one-memchr-per-piece form, byte for byte
+// (pointer and size), for every length 0..140 and long views with few separators, in exact-size buffers (a read past the view is an ASan finding).
+// frugal: verifies DES-016
+TEST_CASE("text for_each_split equals the memchr form for every length, density and separator position") {
+  std::mt19937_64 g(0x5917);
+  for (unsigned round = 0; round < 60000; ++round) {
+    const std::size_t n = round % 4 ? round % 141 : 141 + g() % 3000;
+    const unsigned dens = 1 + g() % (round % 8 ? 12 : 400);  // now and then almost no separators: the memchr skip
+    const auto buf = std::make_unique<char[]>(n ? n : 1);
+    for (std::size_t i = 0; i < n; ++i) buf[i] = g() % dens == 0 ? '^' : 'a';
+    const std::string_view sv(buf.get(), n);
+    std::vector<std::pair<const char*, std::size_t>> want, got;
+    detail::split_memchr(sv, '^', [&](std::string_view p) { want.emplace_back(p.data(), p.size()); });
+    for_each_split(sv, '^', [&](std::string_view p) { got.emplace_back(p.data(), p.size()); });
+    REQUIRE(want == got);
+  }
+  // all separators, no separators, empty view, a separator only at the first and at the last byte, for every length up to 100
+  for (std::size_t n = 0; n <= 100; ++n)
+    for (const int shape : {0, 1, 2, 3}) {
+      const auto buf = std::make_unique<char[]>(n ? n : 1);
+      for (std::size_t i = 0; i < n; ++i) buf[i] = shape == 0 ? '^' : shape == 1 ? 'a' : (shape == 2 ? i == 0 : i + 1 == n) ? '^' : 'a';
+      const std::string_view sv(buf.get(), n);
+      std::vector<std::pair<const char*, std::size_t>> want, got;
+      detail::split_memchr(sv, '^', [&](std::string_view p) { want.emplace_back(p.data(), p.size()); });
+      for_each_split(sv, '^', [&](std::string_view p) { got.emplace_back(p.data(), p.size()); });
+      REQUIRE(want == got);
+    }
+}
