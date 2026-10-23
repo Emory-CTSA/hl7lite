@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -33,9 +34,11 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define HL7CORE_HOT inline __attribute__((always_inline))
 #define HL7CORE_LAMBDA_HOT __attribute__((always_inline))
+#define HL7CORE_NOINLINE inline __attribute__((noinline))
 #else
 #define HL7CORE_HOT inline
 #define HL7CORE_LAMBDA_HOT
+#define HL7CORE_NOINLINE inline
 #endif
 
 namespace hl7core {
@@ -179,11 +182,76 @@ struct NumberCount {
   std::size_t bad = 0;     // non-empty tokens that did not parse
 };
 
+// Shape counters of the number decode (for_each_number, decode_numbers): which kernel took how many tokens, how often
+// a shape was sniffed, locked and lost. Counted only when the build defines HL7CORE_NUMBER_STATS=1 (every counting
+// site expands to nothing otherwise, so the default build pays nothing); per thread, cumulative until reset. Every
+// non-empty token is counted once, in exactly one tok_* field (the sum equals parsed + bad). Counts only, no text.
+// frugal: REQ-049
+// frugal: DES-026
+struct NumberStats {
+  std::uint64_t tok_split = 0;      // split-then-parse path (a separator is a number character)
+  std::uint64_t tok_general = 0;    // general per-token path (decimals, junk, short fields, tails)
+  std::uint64_t tok_w16 = 0;        // 16-byte window, per token
+  std::uint64_t tok_single32 = 0;   // 32-byte window, per token (empty tokens or 9-byte tokens in the window)
+  std::uint64_t tok_walk = 0;       // 32-byte window, batched separator-mask walk
+  std::uint64_t tok_stride[9] = {}; // 32-byte window, equal-length stride groups, by length L (sign included)
+  std::uint64_t tok_lock[9] = {};   // shape-locked group kernel, 4 tokens per group, by L
+  std::uint64_t tok_lock8[5] = {};  // shape-locked narrow kernel, 8 tokens per group, by L (L <= 4)
+  std::uint64_t windows32 = 0, windows16 = 0;  // window tests
+  std::uint64_t groups = 0;         // locked groups converted (field tails included)
+  std::uint64_t sniffs = 0;         // lock attempts
+  std::uint64_t locks = 0;          // sniffs that took at least one group
+  std::uint64_t lock_fails = 0;     // locks left at a group that failed the layout test (re-sniffed after it)
+  std::uint64_t sniff_backoffs = 0; // failed sniffs that paused sniffing
+  std::uint64_t backoffs = 0;       // windows that failed at once and sent general tokens (9..72) to the general path
+  std::uint64_t ints_lock_tok = 0;  // decode_ints: tokens converted by the typed locked kernels
+  std::uint64_t ints_window_tok = 0;  // decode_ints: tokens converted by the typed 32-byte window
+  std::uint64_t ints_window_fails = 0;  // decode_ints: windows the typed path could not take (bad byte, empty token, 9+ digits, value out of range)
+  std::uint64_t ints_scalar_tok = 0;  // decode_ints: tokens converted by the scalar tier (also those that were bad)
+  std::uint64_t floats_window_tok = 0;  // decode_floats: tokens converted by the float 32-byte window
+  std::uint64_t floats_window_fails = 0;  // decode_floats: windows the float path could not take (bad byte, empty token, 9+ byte token, second dot, mantissa above 2^24)
+  std::uint64_t floats_scalar_tok = 0;  // decode_floats: tokens converted by the scalar tier (also those that were bad)
+  std::uint64_t floats_lock_tok = 0;  // decode_floats: tokens converted by the shape-locked decimal kernels
+  std::uint64_t floats_sniffs = 0, floats_locks = 0, floats_layout_exits = 0;  // lock attempts, attempts that took a block, locks left on a layout failure
+  std::uint64_t ints_sniffs = 0, ints_locks = 0, ints_layout_exits = 0, ints_range_blocks = 0;  // lock attempts, attempts that took a block, locks left on a layout failure, blocks redone token by token (a value out of range)
+  NumberStats& operator+=(const NumberStats& o) {  // merges another thread's counters
+    tok_split += o.tok_split, tok_general += o.tok_general, tok_w16 += o.tok_w16, tok_single32 += o.tok_single32;
+    tok_walk += o.tok_walk;
+    for (unsigned i = 0; i < 9; ++i) tok_stride[i] += o.tok_stride[i], tok_lock[i] += o.tok_lock[i];
+    for (unsigned i = 0; i < 5; ++i) tok_lock8[i] += o.tok_lock8[i];
+    windows32 += o.windows32, windows16 += o.windows16, groups += o.groups, sniffs += o.sniffs, locks += o.locks;
+    lock_fails += o.lock_fails, sniff_backoffs += o.sniff_backoffs, backoffs += o.backoffs;
+    ints_lock_tok += o.ints_lock_tok, ints_window_tok += o.ints_window_tok, ints_window_fails += o.ints_window_fails, ints_scalar_tok += o.ints_scalar_tok, ints_sniffs += o.ints_sniffs, ints_locks += o.ints_locks;
+    ints_layout_exits += o.ints_layout_exits, ints_range_blocks += o.ints_range_blocks;
+    floats_window_tok += o.floats_window_tok, floats_window_fails += o.floats_window_fails, floats_scalar_tok += o.floats_scalar_tok;
+    floats_lock_tok += o.floats_lock_tok, floats_sniffs += o.floats_sniffs, floats_locks += o.floats_locks, floats_layout_exits += o.floats_layout_exits;
+    return *this;
+  }
+};
+inline constexpr bool kNumberStats =
+#if defined(HL7CORE_NUMBER_STATS) && HL7CORE_NUMBER_STATS
+    true;
+#else
+    false;
+#endif
+// This thread's counters (all zero unless kNumberStats).
+// frugal: REQ-049
+inline NumberStats& number_stats() {
+  thread_local NumberStats s;
+  return s;
+}
+inline void number_stats_reset() { number_stats() = NumberStats{}; }
+#if defined(HL7CORE_NUMBER_STATS) && HL7CORE_NUMBER_STATS
+#define HL7CORE_NSTAT(field, n) (::hl7core::number_stats().field += static_cast<std::uint64_t>(n))
+#else
+#define HL7CORE_NSTAT(field, n) ((void)0)
+#endif
+
 namespace detail {
 // True when the first n bytes (1 <= n <= 8) at p are all ASCII digits; v receives their value (first byte most
 // significant). Reads 8 bytes at p (the caller guarantees they exist). Little-endian only (the caller guards).
 // frugal: DES-018
-inline bool swar_int(const char* p, unsigned n, std::uint64_t& v) {
+HL7CORE_HOT bool swar_int(const char* p, unsigned n, std::uint64_t& v) {
   if (n <= 4) {  // 32-bit lanes: two multiplies instead of three
     std::uint32_t w4;
     std::memcpy(&w4, p, 4);
@@ -219,6 +287,7 @@ inline NumberCount for_each_number_split(std::string_view obx5, const Separators
   for_each_split(obx5, seps.rep, [&](std::string_view rep) {
     for_each_split(rep, seps.comp, [&](std::string_view tok) {
       if (tok.empty()) return;
+      HL7CORE_NSTAT(tok_split, 1);
       double v;
       if (parse_double(tok, v)) {
         f(v);
@@ -257,8 +326,9 @@ HL7CORE_HOT std::uint64_t swar_value(std::uint64_t y) {
   return ((y & 0x0000FFFF0000FFFFull) * 42949672960001ull) >> 32;
 }
 
-// Separator window: none, 16-byte (SSE2), 32-byte (AVX2, batched conversion) then 16-byte.
-enum class NumWin { scalar, w16, w32 };
+// Separator window: none, 16-byte (SSE2), 32-byte (AVX2, batched conversion) then 16-byte; lock4 = w32 plus the
+// shape-locked group kernel (4 tokens per group), lock8 = lock4 with the narrow 8-token kernel for L <= 4 (S2b).
+enum class NumWin { scalar, w16, w32, lock4, lock8 };
 
 #if HL7CORE_NUMBER_WINDOW32
 // Sign masks for the 16 combinations of 4 lanes (bit i of the index: lane i negative).
@@ -334,20 +404,25 @@ HL7CORE_HOT void stride_groups(const char* p, unsigned n, Sink& sink) {  // n: a
   }
 }
 // Separator masks of a 32-byte window of equal L-byte tokens: bits L, 2L+1, 3L+2, ...
-inline constexpr std::uint32_t kStrideMask[9] = {
-#define HL7CORE_SM(L)                                                                                             \
-  [] { std::uint32_t m = 0; for (unsigned b = (L); b < 32; b += (L) + 1) m |= 1u << b; return m; }()
-    0, HL7CORE_SM(1), HL7CORE_SM(2), HL7CORE_SM(3), HL7CORE_SM(4), HL7CORE_SM(5), HL7CORE_SM(6), HL7CORE_SM(7),
-    HL7CORE_SM(8)
-#undef HL7CORE_SM
-};
+constexpr std::uint32_t stride_mask(unsigned L) {
+  std::uint32_t m = 0;
+  for (unsigned b = L; b < 32; b += L + 1) m |= 1u << b;
+  return m;
+}
+inline constexpr std::uint32_t kStrideMask[9] = {0,
+                                                 stride_mask(1), stride_mask(2), stride_mask(3), stride_mask(4),
+                                                 stride_mask(5), stride_mask(6), stride_mask(7), stride_mask(8)};
 
+// lockL (S2b, shape-locked variants): when not null and the window starts with 3+ equal-length plain-integer tokens
+// that fill it at the stride positions, *lockL receives that length and the window returns true without taking
+// anything (the caller tries the lock at p, and on failure calls the window again with lockL null).
 template <class Sink>
 HL7CORE_HOT bool number_window32(const char*& p, const char* end, __m256i vrep, __m256i vcomp, Sink& sink,
-                                 NumberCount& c) {
+                                 NumberCount& c, unsigned* lockL = nullptr) {
   const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
   const std::uint32_t msep = static_cast<std::uint32_t>(
       _mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
+  HL7CORE_NSTAT(windows32, 1);
   if (!msep) return false;
   const __m256i d = _mm256_sub_epi8(x, _mm256_set1_epi8('0'));
   const std::uint32_t mdig =
@@ -385,17 +460,23 @@ HL7CORE_HOT bool number_window32(const char*& p, const char* end, __m256i vrep, 
                                                static_cast<long long>(y[1]), static_cast<long long>(y[0])));
     };
     const unsigned na = static_cast<unsigned>(std::popcount(m));
+    const unsigned L = static_cast<unsigned>(std::countr_zero(m));  // first token length (p is at a token start)
+    const std::uint32_t lim = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);  // up to the (cut) last
+    const bool stride = L <= 8 && m == (kStrideMask[L] & lim);  // every token taken has length L
+    if (lockL && stride && na >= 3) {  // S2b sniff: 3+ equal plain-integer tokens; the lock's first group test confirms
+      *lockL = L;
+      return true;  // nothing taken: the caller locks at p
+    }
     if (na < 4) {
       emit4(sink, group(), na);
       c.parsed += na;
+      HL7CORE_NSTAT(tok_walk, na);
       p += last + 1;
       return !bad;
     }
     const unsigned n = na & ~3u;  // whole groups only; the rest start the next window
     c.parsed += n;
-    const unsigned L = static_cast<unsigned>(std::countr_zero(m));  // first token length (p is at a token start)
-    const std::uint32_t lim = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);  // up to the (cut) last
-    if (L <= 8 && m == (kStrideMask[L] & lim)) {
+    if (stride) {
       switch (L) {
         case 1: stride_groups<1>(p, n, sink); break;
         case 2: stride_groups<2>(p, n, sink); break;
@@ -407,8 +488,10 @@ HL7CORE_HOT bool number_window32(const char*& p, const char* end, __m256i vrep, 
         default: stride_groups<8>(p, n, sink); break;
       }
       s = n * (L + 1);
+      HL7CORE_NSTAT(tok_stride[L], n);
     } else {
       for (unsigned g = 0; g < n; g += 4) emit4(sink, group(), 4);
+      HL7CORE_NSTAT(tok_walk, n);
     }
     p += s;  // just past the separator of the last token taken
     if (n < na) return true;  // stopped at a group boundary: the next window goes on from there
@@ -442,8 +525,408 @@ HL7CORE_HOT bool number_window32(const char*& p, const char* end, __m256i vrep, 
     s = e + 1;
   }
   c.parsed += k;
+  HL7CORE_NSTAT(tok_single32, k);
   p += last + 1;
   return !bad;
+}
+
+// Shape-locked group kernels (S2b). A locked shape is "T tokens of L bytes (sign included), each followed by the
+// separator": stride S = L + 1, group G = T * S bytes, a fixed sign byte ('-', '+' or none) at every token start and
+// one fixed separator byte. Token positions are then constants, so a group is read as one or two 256-bit vectors, each
+// built from two 16-byte loads at constant offsets (base), checked against the layout with one subtract/min/compare
+// per vector (lo/rng: digit '0'+0..9, separator and sign exact, bytes past the group unchecked), and turned into token
+// lanes with one vpshufb per vector (the token at the top of its lane, zeros below), then reduced as batch_to_double
+// does. T = 4: 64-bit lanes, any L (L8 needs two vectors: its second token straddles the 16-byte half). T = 8 (narrow,
+// L <= 4): 32-bit lanes, two reduction steps give 8 int32 (lock_ints), converted by two cvtdq2pd.
+// frugal: DES-026
+// frugal: REQ-043
+struct LockGeo {
+  unsigned L = 0, T = 0, S = 0, G = 0, nv = 0;
+  unsigned base[2][2] = {};          // [vector][half]: offset of the 16-byte load in the group
+  unsigned need = 0;                 // bytes from the group start that the loads touch
+  unsigned char cls[2][32] = {};     // per vector byte: 0 digit, 1 separator, 2 token start, 3 unchecked
+  unsigned char shuf[2][32] = {};    // vpshufb control per vector (0x80: zero); the two results are or-ed
+  unsigned char sgn[32] = {};        // vpshufb control broadcasting each lane's first token byte (its sign) over the lane
+};
+// K > 0: a decimal shape with the dot at byte K of the token (1 <= K <= L - 2, sign counted): layout class 4 at the dot, and the lane
+// controls skip the dot byte, so a lane holds the token's other L - 1 bytes at its top.
+constexpr LockGeo lock_geo(unsigned L, unsigned T, unsigned K = 0) {
+  LockGeo g;
+  g.L = L;
+  g.T = T;
+  g.S = L + 1;
+  g.G = T * g.S;
+  if (T == 4 && L <= 7) {
+    g.nv = 1;
+    g.base[0][1] = 2 * g.S;
+  } else if (T == 4) {  // L8: tokens 1 and 3 come from loads 2 bytes later
+    g.nv = 2;
+    g.base[0][1] = 18;
+    g.base[1][0] = 2;
+    g.base[1][1] = 20;
+  } else if (L <= 3) {
+    g.nv = 1;
+    g.base[0][1] = 4 * g.S;
+  } else {  // narrow L4: tokens 3 and 7 come from loads 4 bytes later
+    g.nv = 2;
+    g.base[0][1] = 20;
+    g.base[1][0] = 4;
+    g.base[1][1] = 24;
+  }
+  for (unsigned v = 0; v < g.nv; ++v)
+    for (unsigned h = 0; h < 2; ++h) {
+      if (g.base[v][h] + 16 > g.need) g.need = g.base[v][h] + 16;
+      for (unsigned j = 0; j < 16; ++j) {
+        const unsigned a = g.base[v][h] + j, pos = a % g.S;
+        g.cls[v][16 * h + j] = static_cast<unsigned char>(a >= g.G ? 3 : pos == L ? 1 : pos == 0 ? 2 : (K && pos == K) ? 4 : 0);
+      }
+    }
+  const unsigned W = 16 / (T / 2);  // lane bytes
+  for (unsigned v = 0; v < 2; ++v)
+    for (unsigned b = 0; b < 32; ++b) g.shuf[v][b] = 0x80;
+  for (unsigned h = 0; h < 2; ++h)
+    for (unsigned i = 0; i < T / 2; ++i) {
+      const unsigned t0 = (h * (T / 2) + i) * g.S;  // token start in the group
+      unsigned v = 0;
+      while (v + 1 < g.nv && !(g.base[v][h] <= t0 && t0 + L <= g.base[v][h] + 16)) ++v;
+      const unsigned nb = K ? L - 1 : L;  // bytes of the token that reach the lane
+      for (unsigned k = W - nb; k < W; ++k) {
+        const unsigned idx = k - (W - nb);
+        g.shuf[v][16 * h + i * W + k] = static_cast<unsigned char>(t0 + idx + (K && idx >= K ? 1 : 0) - g.base[v][h]);
+      }
+      for (unsigned k = 0; k < W; ++k) g.sgn[16 * h + i * W + k] = static_cast<unsigned char>(i * W + (W - nb));
+    }
+  return g;
+}
+template <unsigned L, unsigned T>
+inline constexpr LockGeo kLockGeo = lock_geo(L, T);
+// The decimal shapes of token length L (4 tokens per vector, 64-bit lanes): index K = dot position, 1..L-2.
+template <unsigned L>
+struct LockGeoDots {
+  LockGeo g[9];
+};
+template <unsigned L>
+constexpr LockGeoDots<L> make_lock_geo_dots() {
+  LockGeoDots<L> d{};
+  for (unsigned K = 1; K + 2 <= L; ++K) d.g[K] = lock_geo(L, 4, K);
+  return d;
+}
+template <unsigned L>
+inline constexpr LockGeoDots<L> kLockGeoDots = make_lock_geo_dots<L>();
+// Byte classes of 64 bytes of L-byte tokens and separators from a token start (0 digit, 1 separator, 2 token start):
+// the pattern a field tail is padded with.
+struct LockFill {
+  unsigned char pos[64] = {};
+};
+constexpr LockFill lock_fill(unsigned L) {
+  LockFill f;
+  for (unsigned i = 0; i < 64; ++i) f.pos[i] = static_cast<unsigned char>(i % (L + 1) == L ? 1 : i % (L + 1) == 0 ? 2 : 0);
+  return f;
+}
+template <unsigned L>
+inline constexpr LockFill kLockFill = lock_fill(L);
+
+// Layout test vectors of one locked shape (built once per lock: the separator and sign are runtime bytes).
+struct LockVec {
+  __m256i lo[2], rng[2];
+  __m256d neg;  // sign bit of each double when the shape is negative
+};
+template <unsigned L, unsigned T>
+HL7CORE_HOT LockVec lock_vec(char sep, char sg) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  LockVec lv;
+  const __m256i st = _mm256_set1_epi8(sg ? sg : '0'), strng = _mm256_set1_epi8(sg ? 0 : 9);
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3));
+    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
+                               _mm256_and_si256(mt, st));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), _mm256_and_si256(mt, strng));
+  }
+  lv.neg = _mm256_castsi256_pd(_mm256_set1_epi64x(sg == '-' ? static_cast<long long>(1ull << 63) : 0));
+  return lv;
+}
+template <unsigned L, unsigned T>
+HL7CORE_HOT void lock_load(const char* q, __m256i* x) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  for (unsigned v = 0; v < g.nv; ++v)
+    x[v] = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q + g.base[v][0]))),
+                                   _mm_loadu_si128(reinterpret_cast<const __m128i*>(q + g.base[v][1])), 1);
+}
+// 0xFF per byte that fits the layout.
+template <unsigned L, unsigned T>
+HL7CORE_HOT __m256i lock_ok(const __m256i* x, const LockVec& lv) {
+  __m256i u = _mm256_sub_epi8(x[0], lv.lo[0]);
+  __m256i ok = _mm256_cmpeq_epi8(_mm256_min_epu8(u, lv.rng[0]), u);
+  if constexpr (kLockGeo<L, T>.nv == 2) {
+    u = _mm256_sub_epi8(x[1], lv.lo[1]);
+    ok = _mm256_and_si256(ok, _mm256_cmpeq_epi8(_mm256_min_epu8(u, lv.rng[1]), u));
+  }
+  return ok;
+}
+// Token values of a checked group: T = 8: 8 int32 (lane i: token i); T = 4: 64-bit lanes, the value in the low
+// dword (L > 4) or the high dword (L <= 4).
+template <unsigned L, unsigned T>
+HL7CORE_HOT __m256i lock_ints(const __m256i* x) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[0])));
+  if constexpr (g.nv == 2)
+    t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[1]))));
+  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9, sign and zero bytes 0
+  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+  t = _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+  if constexpr (T == 4 && L > 4) t = _mm256_add_epi64(_mm256_mul_epu32(t, _mm256_set1_epi64x(10000)), _mm256_srli_epi64(t, 32));
+  return t;
+}
+// Converts a checked group and sends its first k (1..T) tokens.
+template <unsigned L, unsigned T, class Sink>
+HL7CORE_HOT void lock_emit(const __m256i* x, const LockVec& lv, Sink& sink, unsigned k) {
+  const __m256i t = lock_ints<L, T>(x);
+  if constexpr (T == 8) {
+    const __m256d d0 = _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(t)), lv.neg);
+    const __m256d d1 = _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_extracti128_si256(t, 1)), lv.neg);
+    if (k > 4) {
+      emit4(sink, d0, 4);
+      emit4(sink, d1, k - 4);
+    } else {
+      emit4(sink, d0, k);
+    }
+  } else {
+    const __m256i idx = L > 4 ? _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6) : _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
+    emit4(sink, _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(_mm256_permutevar8x32_epi32(t, idx))), lv.neg), k);
+  }
+}
+
+// Runs locked groups from q (a token start) while they fit the layout: two groups per step, then single groups; a
+// field tail shorter than the loads (fewer than `need` bytes) that still has the shape is copied to a local buffer
+// pre-filled with the layout ("0..0" tokens and separators), converted as whole groups and truncated to its token
+// count. Every load is inside [q, end) or the buffer. Returns where it stopped; st: 0 the field is done (q == end),
+// 1 the group at q failed the layout test, 2 the tail at q does not have the shape.
+// frugal: DES-026
+// frugal: REQ-043
+// frugal: REQ-045
+template <unsigned L, unsigned T, class Sink>
+HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& lv, char sep, char sg, Sink& sink,
+                                 std::size_t& parsed, int& st) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  constexpr std::ptrdiff_t G = g.G, need = g.need;
+  while (end - q >= G + need) {
+    __m256i a[2], b[2];
+    lock_load<L, T>(q, a);
+    lock_load<L, T>(q + G, b);
+    if (_mm256_movemask_epi8(_mm256_and_si256(lock_ok<L, T>(a, lv), lock_ok<L, T>(b, lv))) != -1) break;
+    lock_emit<L, T>(a, lv, sink, T);
+    lock_emit<L, T>(b, lv, sink, T);
+    q += 2 * G;
+    parsed += 2 * T;
+    HL7CORE_NSTAT(groups, 2);
+  }
+  while (end - q >= need) {
+    __m256i a[2];
+    lock_load<L, T>(q, a);
+    if (_mm256_movemask_epi8(lock_ok<L, T>(a, lv)) != -1) {
+      st = 1;
+      return q;
+    }
+    lock_emit<L, T>(a, lv, sink, T);
+    q += G;
+    parsed += T;
+    HL7CORE_NSTAT(groups, 1);
+  }
+  const unsigned r = static_cast<unsigned>(end - q);
+  if (r == 0) {
+    st = 0;
+    return q;
+  }
+  if ((r + 1) % g.S) {
+    st = 2;
+    return q;
+  }
+  constexpr unsigned kMaxTok = static_cast<unsigned>(need) / g.S;                    // r < need
+  constexpr unsigned kFill = (kMaxTok - 1) / T * g.G + static_cast<unsigned>(need);  // bytes the tail loads touch
+  static_assert(kFill <= 64 && need <= 64);
+  // buf[32..96): the layout pattern, then the tail bytes over its start: the 32 bytes ending at `end` (in bounds: the
+  // sniff saw 32 bytes at or after the field start), plus the 32 at q first when the tail is longer than 32
+  alignas(32) char buf[96];
+  const __m256i vst = _mm256_set1_epi8(sg ? sg : '0'), vsep = _mm256_set1_epi8(sep), vdig = _mm256_set1_epi8('0');
+  for (unsigned h = 0; h < 2; ++h) {
+    const __m256i pos = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(kLockFill<L>.pos + 32 * h));
+    const __m256i ms = _mm256_cmpeq_epi8(pos, _mm256_set1_epi8(1)), mt = _mm256_cmpeq_epi8(pos, _mm256_set1_epi8(2));
+    _mm256_store_si256(reinterpret_cast<__m256i*>(buf + 32 + 32 * h), _mm256_blendv_epi8(_mm256_blendv_epi8(vdig, vsep, ms), vst, mt));
+  }
+  if (r > 32) _mm256_storeu_si256(reinterpret_cast<__m256i*>(buf + 32), _mm256_loadu_si256(reinterpret_cast<const __m256i*>(q)));
+  _mm256_storeu_si256(reinterpret_cast<__m256i*>(buf + r), _mm256_loadu_si256(reinterpret_cast<const __m256i*>(end - 32)));
+  const unsigned k = (r + 1) / g.S;
+  for (unsigned j = 0; j < k; j += T) {
+    __m256i a[2];
+    lock_load<L, T>(buf + 32 + j * g.S, a);
+    if (_mm256_movemask_epi8(lock_ok<L, T>(a, lv)) != -1) {
+      st = 1;
+      return q + j * g.S;
+    }
+    const unsigned n = k - j < T ? k - j : T;
+    lock_emit<L, T>(a, lv, sink, n);
+    parsed += n;
+    HL7CORE_NSTAT(groups, 1);
+  }
+  st = 0;
+  return end;
+}
+
+// Lock at p (a token start, end - p >= 32, lock_sniff found L): the first token's sign byte and separator complete the
+// shape, the first group's layout test confirms it (4..8 tokens agree), then lock_run goes on. Returns as
+// number_lock32.
+// frugal: DES-026
+// frugal: REQ-043
+template <unsigned L, unsigned T, class Sink>
+HL7CORE_HOT int lock_go(const char*& p, const char* end, char sg, Sink& sink, NumberCount& c) {
+  const char sep = p[L];
+  const LockVec lv = lock_vec<L, T>(sep, sg);
+  std::size_t parsed = 0;
+  int st = 0;
+  const char* const q = lock_run<L, T>(p, end, lv, sep, sg, sink, parsed, st);
+  if (q == p) return -1;
+  c.parsed += parsed;
+  if constexpr (T == 8) HL7CORE_NSTAT(tok_lock8[L], parsed);
+  else HL7CORE_NSTAT(tok_lock[L], parsed);
+  HL7CORE_NSTAT(locks, 1);
+  if (st == 1) HL7CORE_NSTAT(lock_fails, 1);
+  p = q;
+  return st ? 1 : 0;
+}
+// Lock at p with the length L that number_window32 sniffed. Returns -1 (no lock, p unchanged), 0 (field done), 1
+// (lock left at p: the window/general path goes on from there).
+// frugal: DES-026
+template <bool Narrow, class Sink>
+HL7CORE_HOT int number_lock(const char*& p, const char* end, unsigned L, Sink& sink, NumberCount& c) {
+  HL7CORE_NSTAT(sniffs, 1);
+  const char sg = (*p == '-' || *p == '+') ? *p : 0;
+  if (sg && L == 1) return -1;
+  constexpr unsigned T = Narrow ? 8 : 4;
+  switch (L) {
+    case 1: return lock_go<1, T>(p, end, sg, sink, c);
+    case 2: return lock_go<2, T>(p, end, sg, sink, c);
+    case 3: return lock_go<3, T>(p, end, sg, sink, c);
+    case 4: return lock_go<4, T>(p, end, sg, sink, c);
+    case 5: return lock_go<5, 4>(p, end, sg, sink, c);
+    case 6: return lock_go<6, 4>(p, end, sg, sink, c);
+    case 7: return lock_go<7, 4>(p, end, sg, sink, c);
+    default: return lock_go<8, 4>(p, end, sg, sink, c);
+  }
+}
+// The array sink's lock runs out of line on a copy of the sink (measured: inlined, the bulk rows were 15-30% slower;
+// out of line with the caller's own sink, the window path lost 6% because the sink then lives in memory). The
+// callback sink inlines the lock (out of line, its captured state would escape into the call: same 6%).
+template <bool Narrow>
+HL7CORE_NOINLINE int number_lock32(const char*& p, const char* end, unsigned L, ArraySink& sink, NumberCount& c) {
+  return number_lock<Narrow>(p, end, L, sink, c);
+}
+#endif
+
+#if HL7CORE_NUMBER_WINDOW
+// Separator masks of 16 bytes of equal L-byte tokens from a token start: bits L, 2L+1, 3L+2, ...
+constexpr std::uint32_t stride_mask16(unsigned L) {
+  std::uint32_t m = 0;
+  for (unsigned b = L; b < 16; b += L + 1) m |= 1u << b;
+  return m;
+}
+inline constexpr std::uint32_t kStrideMask16[9] = {0,
+                                                   stride_mask16(1), stride_mask16(2), stride_mask16(3), stride_mask16(4),
+                                                   stride_mask16(5), stride_mask16(6), stride_mask16(7), stride_mask16(8)};
+// 16-byte window with a whole-window validity test (S3c, SSE2 only), for windows whose tokens differ in length or sign; equal-length windows keep the
+// per-token validity loop (see below). Like number_window32: the bytes up to the last separator must be digits |
+// separators | signs at token starts, a digit after every sign, no token of 9+ bytes (sign and digits fit the 8-byte token word); the complete
+// tokens are then converted by swar_value without a per-token validity test, the sign or-ed into bit 63 (so "-0" gives -0.0). Returns 0 when
+// the whole prefix was taken (p is past the last separator), 1 when it stopped at an offending token (p is at that token, the tokens before it
+// were converted), 2 when the window has no separator (nothing taken). Token loads read 8 bytes at the token, or the 8 bytes ending at `end`.
+// frugal: DES-030
+// frugal: REQ-043
+template <class Sink>
+HL7CORE_HOT int number_window16(const char*& p, const char* end, __m128i vrep, __m128i vcomp, Sink& sink, NumberCount& c) {
+  const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  const std::uint32_t msep = static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(x, vrep), _mm_cmpeq_epi8(x, vcomp))));
+  HL7CORE_NSTAT(windows16, 1);
+  if (!msep) return 2;
+  {  // Equal-length tokens (separators exactly every L + 1 bytes): per-token validity predicts well and the window test would only add its fixed cost.
+    const unsigned L0 = static_cast<unsigned>(std::countr_zero(msep));
+    const std::uint32_t lim = static_cast<std::uint32_t>((std::uint64_t{2} << (31u - static_cast<unsigned>(std::countl_zero(msep)))) - 1);
+    if (L0 - 1 < 8 && msep == (kStrideMask16[L0] & lim)) {
+      std::uint32_t mk = msep;
+      const char* st = p;
+      unsigned k = 0;
+      while (mk) {
+        const char* const e = p + std::countr_zero(mk);
+        mk &= mk - 1;
+        std::size_t len = static_cast<std::size_t>(e - st);
+        const char c0 = *st;
+        const std::size_t sign = (c0 == '-') | (c0 == '+');
+        const char* const s0 = st + sign;
+        len -= sign;
+        std::uint64_t val;
+        if (len - 1 < 8 && end - s0 >= 8 && swar_int(s0, static_cast<unsigned>(len), val)) {
+          const double r = static_cast<double>(val);
+          sink.one(c0 == '-' ? -r : r);
+          ++k;
+          st = e + 1;
+        } else {
+          c.parsed += k;
+          HL7CORE_NSTAT(tok_w16, k);
+          p = st;
+          return 1;
+        }
+      }
+      c.parsed += k;
+      HL7CORE_NSTAT(tok_w16, k);
+      p = st;
+      return 0;
+    }
+  }
+  const __m128i d = _mm_sub_epi8(x, _mm_set1_epi8('0'));
+  const std::uint32_t mdig = static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(d, _mm_set1_epi8(9)), d)));
+  const std::uint32_t mneg = static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8('-'))));
+  const std::uint32_t msg = mneg | static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8('+'))));
+  unsigned last = 31u - static_cast<unsigned>(std::countl_zero(msep));
+  const std::uint32_t wm = (2u << last) - 1;           // bytes 0..last
+  const std::uint32_t sg = msg & ((msep << 1) | 1u);   // signs at token starts
+  std::uint32_t run8 = mdig & (mdig >> 1);             // runs of 2+ digits
+  run8 &= run8 >> 2;                                   // 4+
+  run8 &= run8 >> 4;                                   // 8+ (bit i: i..i+7)
+  const std::uint32_t run9 = run8 & (mdig >> 8);       // 9+
+  const std::uint32_t bad = (~(mdig | msep | sg) | ((sg << 1) & ~mdig) | run9 | ((sg << 1) & run8)) & wm;
+  std::uint32_t m = msep;
+  if (bad) {  // keep the tokens that end before the first offending byte; the caller parses the next one
+    m &= (1u << std::countr_zero(bad)) - 1;
+    if (!m) return 1;
+    last = 31u - static_cast<unsigned>(std::countl_zero(m));
+  }
+  unsigned s = 0, k = 0;
+  while (m) {
+    const unsigned e = static_cast<unsigned>(std::countr_zero(m));
+    m &= m - 1;
+    if (e == s) {  // empty token
+      ++s;
+      continue;
+    }
+    const unsigned sgn = (msg >> s) & 1u, neg = (mneg >> s) & 1u;
+    const char* const q = p + s + sgn;
+    const unsigned len = e - s - sgn;  // 1..8 by the window test
+    std::uint64_t w;
+    if (end - q >= 8) {
+      std::memcpy(&w, q, 8);
+    } else {
+      std::memcpy(&w, end - 8, 8);
+      w >>= 8 * static_cast<unsigned>(q - (end - 8));
+    }
+    const std::uint64_t y = (w ^ 0x3030303030303030ull) << (8 * (8 - len));
+    sink.one(std::bit_cast<double>(std::bit_cast<std::uint64_t>(static_cast<double>(swar_value(y))) | (static_cast<std::uint64_t>(neg) << 63)));
+    ++k;
+    s = e + 1;
+  }
+  c.parsed += k;
+  HL7CORE_NSTAT(tok_w16, k);
+  p += last + 1;
+  return bad ? 1 : 0;
 }
 #endif
 
@@ -463,13 +946,45 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
 #if HL7CORE_NUMBER_WINDOW32
   [[maybe_unused]] const __m256i vrep32 = _mm256_set1_epi8(rep), vcomp32 = _mm256_set1_epi8(comp);
   [[maybe_unused]] unsigned backoff = 9;
+  [[maybe_unused]] unsigned snooze = 0, wait = 1;  // lock variants: windows without a lock attempt; next pause
 #endif
   while (p != end) {
 #if HL7CORE_NUMBER_WINDOW32
-    if constexpr (Win == NumWin::w32) {
+    if constexpr (Win == NumWin::w32 || Win == NumWin::lock4 || Win == NumWin::lock8) {
       if (!cool && end - p >= 32) {
-        const char* const p0 = p;
-        if (number_window32(p, end, vrep32, vcomp32, sink, c)) {
+        const char* p0 = p;
+        bool ok;
+        if constexpr (Win != NumWin::w32) {
+          // Shape lock (S2b): the window's own stride test is the sniff (no extra work on other windows); the lock
+          // runs out of line. A lock attempt that fails at once (equal lengths but mixed signs or separators) pauses
+          // the attempts for 1, 2, 4 .. 16 windows; a lock that ran resets the pause.
+          unsigned L = 0;
+          ok = number_window32(p, end, vrep32, vcomp32, sink, c, snooze ? nullptr : &L);
+          if (snooze) --snooze;
+          if (L) {
+            int r;
+            if constexpr (std::is_same_v<Sink, ArraySink>) {
+              ArraySink loc = sink;
+              r = number_lock32<Win == NumWin::lock8>(p, end, L, loc, c);
+              sink.n = loc.n;
+            } else {
+              r = number_lock<Win == NumWin::lock8>(p, end, L, sink, c);
+            }
+            if (r < 0) {
+              HL7CORE_NSTAT(sniff_backoffs, 1);
+              snooze = wait;
+              if (wait < 16) wait *= 2;
+            } else {
+              wait = 1;
+              if (r != 1 || end - p < 32) continue;
+            }
+            p0 = p;
+            ok = number_window32(p, end, vrep32, vcomp32, sink, c);
+          }
+        } else {
+          ok = number_window32(p, end, vrep32, vcomp32, sink, c);
+        }
+        if (ok) {
           backoff = 9;
           continue;
         }
@@ -481,6 +996,7 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
           backoff = 9;
           cool = 1;
         } else {
+          HL7CORE_NSTAT(backoffs, 1);
           cool = backoff;
           if (backoff < 72) backoff *= 2;
         }
@@ -492,46 +1008,9 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
      if (cool) {
       --cool;
      } else if (end - p >= 16) {
-      // Window: locate every separator in 16 bytes at once, then convert each complete plain-integer token (optional
-      // sign, 1..8 digits) with SWAR; the token walk follows the mask (blsr/tzcnt), not the digit parse, so the
-      // conversions overlap. A token that is anything else is parsed by the general code below, then the window restarts.
-      const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-      std::uint32_t mask = static_cast<std::uint32_t>(
-          _mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, vrep), _mm_cmpeq_epi8(v, vcomp))));
-      if (mask) {
-        const char* const nxt = p + (32 - std::countl_zero(mask));  // just past the last separator in the window
-        const char* st = p;
-        bool plain = true;
-        while (mask) {
-          const char* const e = p + std::countr_zero(mask);
-          mask &= mask - 1;
-          std::size_t len = static_cast<std::size_t>(e - st);
-          if (len == 0) {  // empty token
-            ++st;
-            continue;
-          }
-          const char c0 = *st;
-          const std::size_t sign = (c0 == '-') | (c0 == '+');
-          const char* const s0 = st + sign;
-          len -= sign;
-          std::uint64_t val;
-          if (len - 1 < 8 && end - s0 >= 8 && detail::swar_int(s0, static_cast<unsigned>(len), val)) {
-            const double r = static_cast<double>(val);
-            sink.one(c0 == '-' ? -r : r);
-            ++c.parsed;
-            st = e + 1;
-          } else {
-            plain = false;
-            break;
-          }
-        }
-        p = st;
-        if (plain) {
-          p = nxt;
-          continue;
-        }
-        cool = 8;
-      }
+      const int r = number_window16(p, end, vrep, vcomp, sink, c);  // 0: the window was taken, 1: stopped at an offending token, 2: no separator
+      if (r == 0) continue;
+      if (r == 1) cool = 8;
      }
     }
 #endif
@@ -541,6 +1020,7 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
       continue;
     }
     const char* const t = p;
+    HL7CORE_NSTAT(tok_general, 1);
     bool neg = false;
     if (ch == '-') { neg = true; ++p; }
     else if (ch == '+') ++p;
@@ -583,7 +1063,7 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
 }
 
 #if HL7CORE_NUMBER_WINDOW32
-inline constexpr NumWin kNumWinMax = NumWin::w32, kNumWin = NumWin::w32;
+inline constexpr NumWin kNumWinMax = NumWin::lock8, kNumWin = NumWin::lock8;
 #elif HL7CORE_NUMBER_WINDOW
 inline constexpr NumWin kNumWinMax = NumWin::w16, kNumWin = NumWin::w16;
 #else
@@ -631,6 +1111,978 @@ inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps,
   detail::ArraySink sink{out, cap};
   c = detail::number_walk_as<detail::kNumWin>(obx5, seps, sink);
   return sink.n;
+}
+
+// ---- decode_ints: typed integer decode (REQ-048, DES-028; plan velvety-petting-dream) ---------------------------------
+// Tokens are split on rep and comp as in for_each_number (empty tokens are skipped). A token that is a plain integer
+// ([+-]digits, any number of digits, leading zeros allowed) and fits I is stored; every other non-empty token (decimal, exponent,
+// junk, sign only, out of range, negative for an unsigned I other than -0) is counted in `bad`. `parsed` counts the integers
+// that fit, also those past capacity; the return value is how many were stored (min(parsed, cap)). Nothing at or past
+// out + cap is written; vector stores of the locked kernels need 16 free slots and are not used when fewer are left.
+using IntCount = NumberCount;
+
+namespace detail {
+template <class I>
+inline constexpr bool kIntType = std::is_same_v<I, std::int16_t> || std::is_same_v<I, std::uint16_t> ||
+                                 std::is_same_v<I, std::int32_t> || std::is_same_v<I, std::uint32_t>;
+
+// True when all 8 bytes are digit values 0..9 (the swar_int test on an already xor-ed word).
+HL7CORE_HOT bool digits_ok8(std::uint64_t x) {
+  return ((((x & 0x7F7F7F7F7F7F7F7Full) + 0x7676767676767676ull) | x) & 0x8080808080808080ull) == 0;
+}
+// The value of a range-checked sign and magnitude as I; false when it does not fit.
+template <class I>
+HL7CORE_HOT bool int_fit(bool neg, std::uint64_t m, I& v) {
+  const std::int64_t sv = neg ? -static_cast<std::int64_t>(m) : static_cast<std::int64_t>(m);
+  if (sv < static_cast<std::int64_t>(std::numeric_limits<I>::min()) || sv > static_cast<std::int64_t>(std::numeric_limits<I>::max())) return false;
+  v = static_cast<I>(sv);
+  return true;
+}
+// Scalar tier: the token [t, t + n) (n >= 1, no separator inside, hi = end of the text) to I. False when it is not a plain
+// integer or does not fit. 1-10 digits: one branch-free SWAR conversion with a validity test (8-byte loads at the token, or the 8
+// bytes ending at its end for the head of 9-10 digits; the text must have 8 readable bytes at the token start, else the byte loop
+// below runs); more digits (leading zeros), or a token near the end of the text: the byte loop, which detects overflow without wrapping.
+// frugal: REQ-048
+template <class I>
+HL7CORE_HOT bool int_token(const char* t, std::size_t n, I& v, const char* hi) {
+  const char* p = t;
+  const char* const e = t + n;
+  bool neg = false;
+  if (*p == '-' || *p == '+') {
+    neg = *p == '-';
+    ++p;
+  }
+  const std::size_t nd = static_cast<std::size_t>(e - p);
+  if (nd - 1 < 10) {  // 1..10 digits (nd == 0 wraps to a large value)
+    std::uint64_t w;
+    if (nd <= 8 && hi - p >= 8) {
+      std::memcpy(&w, p, 8);
+      const std::uint64_t x = (w ^ 0x3030303030303030ull) << (8 * (8 - nd));
+      if (!digits_ok8(x)) return false;
+      return int_fit<I>(neg, swar_value(x), v);
+    }
+    if (nd > 8) {  // head of 1-2 digits, then the last 8 digits (inside the token)
+      const unsigned d0 = static_cast<unsigned char>(p[0]) - static_cast<unsigned>('0');
+      const unsigned d1 = static_cast<unsigned char>(p[1]) - static_cast<unsigned>('0');
+      std::memcpy(&w, e - 8, 8);
+      const std::uint64_t x = w ^ 0x3030303030303030ull;
+      if (d0 > 9 || (nd == 10 && d1 > 9) || !digits_ok8(x)) return false;
+      const std::uint64_t head = nd == 10 ? d0 * 10 + d1 : d0;
+      return int_fit<I>(neg, head * 100000000ull + swar_value(x), v);
+    }
+  }
+  if (p == e) return false;
+  std::uint64_t m = 0;
+  bool over = false;  // once the magnitude reaches 2^40 it exceeds every supported type however many zeros follow
+  for (; p != e; ++p) {
+    const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+    if (d > 9) return false;
+    if (m < (std::uint64_t{1} << 40)) m = m * 10 + d;
+    else over = true;
+  }
+  if (over) return false;
+  return int_fit<I>(neg, m, v);
+}
+
+#if HL7CORE_NUMBER_WINDOW32
+// Typed locked kernels. A locked shape (see lock_geo) holds T tokens of L bytes per vector; here 8 tokens become 8 int32. L <= 4:
+// lock_ints<L, 8> (32-bit lanes, two reduction steps). L >= 5: two registers of 4 tokens, each reduced in 32-bit lanes to
+// (high 4 digits, low 4 digits) dwords, combined by packus_epi32 + madd_epi16(10000, 1) + permute4x64 (no 64-bit lanes).
+// frugal: DES-028
+// Fixed-width tokens whose first byte is '+' or '-' per token (Mode 2 below): the layout test accepts either sign, one vpshufb
+// broadcasts each token's sign byte over its lane, a compare with '-' gives the lane mask and the value is negated by (v ^ m) - m.
+struct LockPm {
+  __m256i lo[2], rng[2], nstart[2];
+};
+template <unsigned L, unsigned T>
+inline LockPm lock_pm_vec(char sep) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  LockPm lv{};
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3));
+    lv.lo[v] = _mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep)));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
+    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
+  }
+  return lv;
+}
+// 0xFF per byte that fits the layout (digits and separators exact, token-start bytes '+' or '-').
+template <unsigned L, unsigned T>
+HL7CORE_HOT __m256i lock_pm_ok(const __m256i* x, const LockPm& lv) {
+  constexpr unsigned nv = kLockGeo<L, T>.nv;
+  __m256i ok = _mm256_set1_epi8(-1);
+  for (unsigned v = 0; v < nv; ++v) {
+    const __m256i u = _mm256_sub_epi8(x[v], lv.lo[v]);
+    const __m256i base = _mm256_cmpeq_epi8(_mm256_min_epu8(u, lv.rng[v]), u);
+    const __m256i sg = _mm256_or_si256(_mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('+')));
+    ok = _mm256_and_si256(ok, _mm256_and_si256(base, _mm256_or_si256(sg, lv.nstart[v])));
+  }
+  return ok;
+}
+template <unsigned L, unsigned T>
+struct SignCtl {
+  unsigned char b[32];
+};
+template <unsigned L, unsigned T>
+constexpr SignCtl<L, T> make_sign_ctl() {  // per lane slot: the byte holding the token's first byte (its sign), broadcast over the slot
+  SignCtl<L, T> c{};
+  constexpr unsigned W = T == 8 ? 4 : 8;
+  for (unsigned h = 0; h < 2; ++h)
+    for (unsigned j = 0; j < 16 / W; ++j)
+      for (unsigned k = 0; k < W; ++k) c.b[16 * h + j * W + k] = static_cast<unsigned char>(j * W + (W - L));
+  return c;
+}
+template <unsigned L, unsigned T>
+inline constexpr SignCtl<L, T> kSignCtl = make_sign_ctl<L, T>();
+
+// Tokens into lanes (vpshufb), the per-token '-' mask when Pm (sm: dword masks for T = 8, qword masks for T = 4), then the two
+// 32-bit-lane reduction steps: T = 8 gives 8 int32 magnitudes, T = 4 gives (high 4 digits, low 4 digits) dwords per 64-bit lane.
+template <unsigned L, unsigned T, bool Pm>
+HL7CORE_HOT __m256i ints_reduce(const __m256i* x, __m256i& sm) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[0])));
+  if constexpr (g.nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[1]))));
+  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(kSignCtl<L, T>.b))), _mm256_set1_epi8('-'));
+  else sm = _mm256_setzero_si256();
+  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
+  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+}
+// The 8 tokens at q (S = L + 1 bytes apart) as 8 int32 in token order, sign applied. Mode 0: unsigned digits; 1: every token starts
+// with the same sign byte (lv tests it; neg: it is '-'); 2: every token starts with '+' or '-' (pv tests it, a per-token mask negates).
+// False when the layout test fails for any byte the loads cover.
+// frugal: DES-028
+// frugal: REQ-048
+template <unsigned L, int Mode>
+HL7CORE_HOT bool ints_conv8(const char* q, const LockVec& lv, const LockPm& pv, bool neg, __m256i& v) {
+  constexpr unsigned S = L + 1, T = L <= 4 ? 8 : 4;
+  constexpr bool Pm = Mode == 2;
+  if constexpr (T == 8) {
+    __m256i x[2], sm;
+    lock_load<L, 8>(q, x);
+    if constexpr (Pm) {
+      if (_mm256_movemask_epi8(lock_pm_ok<L, 8>(x, pv)) != -1) return false;
+    } else {
+      if (_mm256_movemask_epi8(lock_ok<L, 8>(x, lv)) != -1) return false;
+    }
+    v = ints_reduce<L, 8, Pm>(x, sm);
+    if constexpr (Pm) v = _mm256_sub_epi32(_mm256_xor_si256(v, sm), sm);
+  } else {
+    __m256i a[2], b[2], sx, sy;
+    lock_load<L, 4>(q, a);
+    lock_load<L, 4>(q + 4 * S, b);
+    if constexpr (Pm) {
+      if (_mm256_movemask_epi8(_mm256_and_si256(lock_pm_ok<L, 4>(a, pv), lock_pm_ok<L, 4>(b, pv))) != -1) return false;
+    } else {
+      if (_mm256_movemask_epi8(_mm256_and_si256(lock_ok<L, 4>(a, lv), lock_ok<L, 4>(b, lv))) != -1) return false;
+    }
+    const __m256i X = ints_reduce<L, 4, Pm>(a, sx), Y = ints_reduce<L, 4, Pm>(b, sy);
+    v = _mm256_madd_epi16(_mm256_packus_epi32(X, Y), _mm256_set1_epi32(0x00012710));
+    if constexpr (Pm) {
+      const __m256i m = _mm256_packs_epi32(sx, sy);  // the same token order as v (before the final permute)
+      v = _mm256_sub_epi32(_mm256_xor_si256(v, m), m);
+    }
+    v = _mm256_permute4x64_epi64(v, 0xD8);
+  }
+  if constexpr (Mode == 1) {
+    if (neg) v = _mm256_sub_epi32(_mm256_setzero_si256(), v);
+  }
+  return true;
+}
+// Range test and packed store of 16 values (v0 = tokens 0-7, v1 = 8-15) for a 16-bit I. False when a value does not fit.
+template <class I>
+HL7CORE_HOT bool ints_store16(I* out, __m256i v0, __m256i v1) {
+  const __m256i c65535 = _mm256_set1_epi32(65535);
+  __m256i in0, in1;
+  if constexpr (std::is_signed_v<I>) {
+    const __m256i c = _mm256_set1_epi32(32768);
+    const __m256i w0 = _mm256_add_epi32(v0, c), w1 = _mm256_add_epi32(v1, c);
+    in0 = _mm256_cmpeq_epi32(_mm256_min_epu32(w0, c65535), w0);
+    in1 = _mm256_cmpeq_epi32(_mm256_min_epu32(w1, c65535), w1);
+  } else {  // negative values are huge as unsigned: not in range (the lock excludes '-' for unsigned types anyway)
+    in0 = _mm256_cmpeq_epi32(_mm256_min_epu32(v0, c65535), v0);
+    in1 = _mm256_cmpeq_epi32(_mm256_min_epu32(v1, c65535), v1);
+  }
+  if (_mm256_movemask_epi8(_mm256_and_si256(in0, in1)) != -1) return false;
+  const __m256i pk = std::is_signed_v<I> ? _mm256_packs_epi32(v0, v1) : _mm256_packus_epi32(v0, v1);
+  _mm256_storeu_si256(reinterpret_cast<__m256i*>(out), _mm256_permute4x64_epi64(pk, 0xD8));
+  return true;
+}
+// Runs blocks of 16 locked tokens from q (a token start) while the layout holds and room remains. Returns where it stopped:
+// q at a token start (a layout failure, or fewer than a block of input or output left); the scalar tier goes on from there.
+// A block whose layout holds but has a value out of range is converted token by token (the offsets are known): the stored
+// values stay dense and the others are counted bad.
+// frugal: DES-028
+// frugal: REQ-048
+template <class I, unsigned L, int Mode>
+HL7CORE_HOT const char* ints_lock_run(const char* q, const char* end, char sep, char sg, I* out, std::size_t cap, std::size_t& j, IntCount& c) {
+  constexpr unsigned S = L + 1, T = L <= 4 ? 8 : 4;
+  constexpr std::ptrdiff_t blk = 16 * S + static_cast<std::ptrdiff_t>(kLockGeo<L, T>.need);
+  const LockVec lv = lock_vec<L, T>(sep, Mode == 1 ? sg : '\0');
+  LockPm pv{};
+  if constexpr (Mode == 2) pv = lock_pm_vec<L, T>(sep);
+  const bool neg = sg == '-';
+  while (end - q >= blk && cap - j >= 16) {
+    __m256i v0, v1;
+    if (!(ints_conv8<L, Mode>(q, lv, pv, neg, v0) && ints_conv8<L, Mode>(q + 8 * S, lv, pv, neg, v1))) {
+      HL7CORE_NSTAT(ints_layout_exits, 1);
+      return q;
+    }
+    bool fits = true;
+    if constexpr (sizeof(I) == 2) {
+      fits = ints_store16<I>(out + j, v0, v1);
+    } else {
+      if constexpr (Mode == 2 && !std::is_signed_v<I>) fits = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_or_si256(v0, v1))) == 0;  // uint32: only -0
+      if (fits) {
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + j), v0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + j + 8), v1);
+      }
+    }
+    if (!fits) {
+      HL7CORE_NSTAT(ints_range_blocks, 1);
+      HL7CORE_NSTAT(ints_scalar_tok, 16);  // converted token by token (the layout holds, so the offsets are known)
+      for (unsigned t = 0; t < 16; ++t) {
+        I v;
+        if (int_token<I>(q + t * S, L, v, end)) {
+          ++c.parsed;
+          out[j++] = v;
+        } else {
+          ++c.bad;
+        }
+      }
+      q += 16 * S;
+      continue;
+    }
+    j += 16;
+    c.parsed += 16;
+    HL7CORE_NSTAT(ints_lock_tok, 16);
+    q += 16 * S;
+  }
+  return q;
+}
+template <class I, int Mode>
+HL7CORE_HOT const char* ints_lock_len(unsigned L, const char* p, const char* end, char sep, char sg, I* out, std::size_t cap, std::size_t& j, IntCount& c) {
+  switch (L) {
+    case 1: return ints_lock_run<I, 1, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 2: return ints_lock_run<I, 2, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 3: return ints_lock_run<I, 3, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 4: return ints_lock_run<I, 4, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 5: return ints_lock_run<I, 5, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 6: return ints_lock_run<I, 6, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 7: return ints_lock_run<I, 7, Mode>(p, end, sep, sg, out, cap, j, c);
+    default: return ints_lock_run<I, 8, Mode>(p, end, sep, sg, out, cap, j, c);
+  }
+}
+// Lock attempt at p (a token start, not a separator): the first token's length and sign byte give the shape, the first block's
+// layout test confirms it. A signed first token tries a constant sign (Mode 1) and, when the first block fails, a '+'/'-' per token
+// (Mode 2: fixed-width fields); pm_hint remembers which of the two worked last and is tried first. Returns false when nothing was
+// taken (p unchanged).
+template <class I>
+HL7CORE_HOT bool ints_lock(const char*& p, const char* end, char rep, char comp, I* out, std::size_t cap, std::size_t& j, IntCount& c, bool& pm_hint) {
+  if (end - p < 64 || cap - j < 16) return false;
+  HL7CORE_NSTAT(ints_sniffs, 1);
+  const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  const unsigned m = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(rep)), _mm_cmpeq_epi8(v, _mm_set1_epi8(comp)))));
+  if (!m) return false;
+  const unsigned L = static_cast<unsigned>(std::countr_zero(m));
+  if (L == 0 || L > 8) return false;
+  const char sep = p[L];
+  const char sg = (*p == '-' || *p == '+') ? *p : 0;
+  if (sg && L == 1) return false;
+  const char* q = p;
+  if (!sg) {
+    q = ints_lock_len<I, 0>(L, p, end, sep, sg, out, cap, j, c);
+  } else {
+    // a constant '-' cannot fit an unsigned type (only -0 does), so unsigned types go straight to the per-token sign shape
+    const bool const_ok = std::is_signed_v<I> || sg == '+';
+    if (const_ok && !pm_hint) q = ints_lock_len<I, 1>(L, p, end, sep, sg, out, cap, j, c);
+    if (q == p) {
+      q = ints_lock_len<I, 2>(L, p, end, sep, sg, out, cap, j, c);
+      if (q != p) pm_hint = true;
+    }
+    if (q == p && const_ok && pm_hint) {
+      q = ints_lock_len<I, 1>(L, p, end, sep, sg, out, cap, j, c);
+      if (q != p) pm_hint = false;
+    }
+  }
+  if (q == p) return false;
+  HL7CORE_NSTAT(ints_locks, 1);
+  p = q;
+  return true;
+}
+// Typed 32-byte window for fields that do not lock (mixed lengths, per-token signs). As number_window32: one separator mask, one
+// validity test for the whole prefix up to the last separator (digits | separators | signs at token starts, a digit after every
+// sign, no 9+ digit run, no sign + 8 digits, no empty token); the complete tokens are then converted 8 per vector (each token's 8
+// bytes shifted to the top of a word, two registers of 4 reduced in 32-bit lanes, packus + madd, sign by (v ^ m) - m from the sign
+// bits) and stored as one or two full vectors (scratch past the last value, inside cap: the caller has 16 free slots). Nothing is
+// stored and 0 returned when the window is not usable or a value does not fit I; p moves past the last separator otherwise.
+// frugal: DES-028
+// frugal: REQ-048
+template <class I>
+HL7CORE_HOT unsigned ints_window(const char*& p, __m256i vrep, __m256i vcomp, I* out, std::size_t& j, IntCount& c) {
+  const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  const std::uint32_t msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
+  if (!msep || (msep & ((msep << 1) | 1u))) return 0;  // no separator, or an empty token
+  const __m256i d = _mm256_sub_epi8(x, _mm256_set1_epi8('0'));
+  const std::uint32_t mdig = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_min_epu8(d, _mm256_set1_epi8(9)), d)));
+  const std::uint32_t mneg = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('-'))));
+  const std::uint32_t msg = mneg | static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('+'))));
+  const unsigned last = 31u - static_cast<unsigned>(std::countl_zero(msep));
+  const std::uint32_t wm = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
+  const std::uint32_t sg = msg & ((msep << 1) | 1u);  // signs at token starts
+  std::uint32_t run8 = mdig & (mdig >> 1);
+  run8 &= run8 >> 2;
+  run8 &= run8 >> 4;  // bit i: digits i..i+7
+  const std::uint32_t run9 = run8 & (mdig >> 8);
+  if ((((~(mdig | msep | sg)) | ((sg << 1) & ~mdig) | run9 | ((sg << 1) & run8)) & wm) != 0) return 0;
+  const unsigned na = static_cast<unsigned>(std::popcount(msep));  // 1..16
+  const unsigned ng = (na + 7) / 8;
+  __m256i v[2];
+  std::uint32_t m = msep;
+  unsigned s = 0;
+  for (unsigned g = 0; g < ng; ++g) {
+    std::uint64_t y[8];
+    unsigned nb = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+      const unsigned e = static_cast<unsigned>(std::countr_zero(m));  // 32 for the padding lanes: their values are never stored
+      m &= m - 1;
+      std::uint64_t w;
+      std::memcpy(&w, p + (s & 31u), 8);
+      y[i] = w << ((8 * (8 - (e - s))) & 63u);
+      nb |= ((mneg >> (s & 31u)) & 1u) << i;
+      s = e + 1;
+    }
+    const auto red = [](std::uint64_t a, std::uint64_t b, std::uint64_t cc, std::uint64_t dd) {
+      __m256i t = _mm256_set_epi64x(static_cast<long long>(dd), static_cast<long long>(cc), static_cast<long long>(b), static_cast<long long>(a));
+      t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; the sign byte and the zero fill become 0
+      t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+      return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+    };
+    const __m256i X = red(y[0], y[1], y[2], y[3]), Y = red(y[4], y[5], y[6], y[7]);
+    __m256i vm = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(X, Y), _mm256_set1_epi32(0x00012710)), 0xD8);
+    const __m256i lane = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
+    const __m256i ng_mask = _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_set1_epi32(static_cast<int>(nb)), lane), lane);
+    v[g] = _mm256_sub_epi32(_mm256_xor_si256(vm, ng_mask), ng_mask);
+  }
+  if (ng == 1) v[1] = v[0];
+  // range: only the lanes that hold tokens count
+  const __m256i idx = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+  const __m256i live0 = _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(na < 8 ? na : 8)), idx);
+  const __m256i live1 = _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(na > 8 ? na - 8 : 0)), idx);
+  __m256i out0 = _mm256_setzero_si256(), out1 = out0;  // lanes that do not fit
+  if constexpr (sizeof(I) == 2) {
+    const __m256i c65535 = _mm256_set1_epi32(65535);
+    if constexpr (std::is_signed_v<I>) {
+      const __m256i c = _mm256_set1_epi32(32768);
+      const __m256i w0 = _mm256_add_epi32(v[0], c), w1 = _mm256_add_epi32(v[1], c);
+      out0 = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_min_epu32(w0, c65535), w0), _mm256_set1_epi32(-1));
+      out1 = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_min_epu32(w1, c65535), w1), _mm256_set1_epi32(-1));
+    } else {
+      out0 = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_min_epu32(v[0], c65535), v[0]), _mm256_set1_epi32(-1));
+      out1 = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_min_epu32(v[1], c65535), v[1]), _mm256_set1_epi32(-1));
+    }
+  } else if constexpr (!std::is_signed_v<I>) {  // uint32: only -0 may be negative
+    out0 = _mm256_cmpgt_epi32(_mm256_setzero_si256(), v[0]);
+    out1 = _mm256_cmpgt_epi32(_mm256_setzero_si256(), v[1]);
+  }
+  if (_mm256_movemask_epi8(_mm256_or_si256(_mm256_and_si256(out0, live0), _mm256_and_si256(out1, live1))) != 0) return 0;
+  if constexpr (sizeof(I) == 2) {
+    const __m256i pk = std::is_signed_v<I> ? _mm256_packs_epi32(v[0], v[1]) : _mm256_packus_epi32(v[0], v[1]);
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + j), _mm256_permute4x64_epi64(pk, 0xD8));
+  } else {
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + j), v[0]);
+    if (ng == 2) _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + j + 8), v[1]);
+  }
+  j += na;
+  c.parsed += na;
+  p += last + 1;
+  return na;
+}
+#endif
+}  // namespace detail
+
+namespace detail {
+// Tiny fields (under 16 bytes, S3a): one fused pass per token, no vector setup. A field under 16 bytes holds at most 15 digits, which cannot
+// overflow a uint64_t, so the magnitude needs no overflow guard; int_fit does the range test. Same results as the general loop.
+// frugal: REQ-050
+// frugal: DES-027
+template <class I>
+HL7CORE_HOT std::size_t ints_tiny(const char* p, const char* end, char rep, char comp, I* out, std::size_t cap, IntCount& c) {
+  std::size_t j = 0;
+  while (p != end) {
+    if (*p == rep || *p == comp) {  // empty token
+      ++p;
+      continue;
+    }
+    bool neg = false;
+    if (*p == '-') {
+      neg = true;
+      ++p;
+    } else if (*p == '+') {
+      ++p;
+    }
+    const char* const d0 = p;
+    std::uint64_t m = 0;
+    for (; p != end; ++p) {
+      const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+      if (d > 9) break;
+      m = m * 10 + d;
+    }
+    HL7CORE_NSTAT(ints_scalar_tok, 1);
+    I v;
+    if ((p == end || *p == rep || *p == comp)) {
+      if (p != d0 && int_fit<I>(neg, m, v)) {
+        ++c.parsed;
+        if (j < cap) out[j++] = v;
+      } else {
+        ++c.bad;
+      }
+    } else {  // junk inside the token: bad, skip to its end
+      while (p != end && *p != rep && *p != comp) ++p;
+      ++c.bad;
+    }
+    if (p != end) ++p;
+  }
+  return j;
+}
+}  // namespace detail
+
+// Typed integer decode of OBX.5-style text into out[0..cap): see the comment above. I is int16_t, uint16_t, int32_t or uint32_t.
+// c receives the counts of the whole text; the result is the number of values stored.
+// frugal: REQ-048
+// frugal: DES-028
+namespace detail {
+template <class I>
+inline std::size_t decode_ints_impl(std::string_view obx5, const Separators& seps, I* out, std::size_t cap, IntCount& c) {
+  c = IntCount{};
+  const char* p = obx5.data();
+  const char* const end = p + obx5.size();
+  const char rep = seps.rep, comp = seps.comp;
+  std::size_t j = 0;
+#if HL7CORE_NUMBER_WINDOW32
+  const bool lockable = !detail::is_number_char(rep) && !detail::is_number_char(comp);
+  unsigned skip = 0, wait = 1;  // scalar tokens before the next lock attempt; the pause after a failed attempt doubles up to 64
+  unsigned cool = 0, backoff = 9;  // the same for the typed window
+  bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
+  const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
+#endif
+  while (p != end) {
+    if (*p == rep || *p == comp) {  // empty token
+      ++p;
+      continue;
+    }
+#if HL7CORE_NUMBER_WINDOW32
+    if (lockable) {
+      if (skip) {
+        --skip;
+      } else if (detail::ints_lock<I>(p, end, rep, comp, out, cap, j, c, pm_hint)) {
+        wait = 1;
+        skip = 1;  // one scalar token, then sniff again at the next token start
+        continue;
+      } else {
+        skip = wait;
+        if (wait < 64) wait *= 2;
+      }
+      if (cool) {
+        --cool;
+      } else if (end - p >= 40 && cap - j >= 16) {
+        const unsigned n = detail::ints_window<I>(p, vrep, vcomp, out, j, c);
+        if (n) {
+          HL7CORE_NSTAT(ints_window_tok, n);
+          backoff = 9;
+          continue;
+        }
+        HL7CORE_NSTAT(ints_window_fails, 1);
+        cool = backoff;  // the scalar tier takes the next tokens before the window is tried again (9, 18 .. 72)
+        if (backoff < 72) backoff *= 2;
+      }
+    }
+#endif
+    const char* const t = p;
+#if HL7CORE_NUMBER_WINDOW32
+    if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
+      const __m128i v16 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+      const unsigned m16 = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vrep)), _mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vcomp)))));
+      if (m16) p += std::countr_zero(m16);
+    }
+#endif
+    while (p != end && *p != rep && *p != comp) ++p;
+    I v;
+    HL7CORE_NSTAT(ints_scalar_tok, 1);
+    if (detail::int_token<I>(t, static_cast<std::size_t>(p - t), v, end)) {
+      ++c.parsed;
+      if (j < cap) out[j++] = v;
+    } else {
+      ++c.bad;
+    }
+    if (p != end) ++p;
+  }
+  return j;
+}
+}  // namespace detail
+
+template <class I>
+inline std::size_t decode_ints(std::string_view obx5, const Separators& seps, I* out, std::size_t cap, IntCount& c) {
+  static_assert(detail::kIntType<I>, "decode_ints: I must be int16_t, uint16_t, int32_t or uint32_t");
+  if (obx5.size() < 16) {  // S3a: no window or lock fits a field this short
+    c = IntCount{};
+    return detail::ints_tiny<I>(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
+  }
+  return detail::decode_ints_impl<I>(obx5, seps, out, cap, c);
+}
+
+// Float decimal decode (S3b, REQ-051). A token is [+-]digits[.digits] (or anything std::from_chars<float> accepts after one optional
+// '+', whole token consumed, finite). Kernels convert only tokens of at most 8 digits whose mantissa is at most 2^24: both the
+// mantissa and 10^f (f <= 7 here) are exact floats, so one float division is the correctly rounded float of the decimal, bit for bit
+// what from_chars returns. Anything else (more digits, a larger mantissa, exponent, second dot, junk) is declined by the kernels and
+// decided by from_chars in the scalar tier, so accept/reject and every bit pattern equal the reference.
+namespace detail {
+inline constexpr float kPow10f[11] = {1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f, 1e6f, 1e7f, 1e8f, 1e9f, 1e10f};
+
+HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v) {
+  const char* b = t;
+  const char* const e = t + n;
+  if (*b == '+') {
+    ++b;
+    if (b == e || !((*b >= '0' && *b <= '9') || *b == '.')) return false;
+  }
+  float r = 0;
+  const auto res = std::from_chars(b, e, r);
+  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return false;
+  v = r;
+  return true;
+}
+// Scalar tier: the token [t, t + n) (n >= 1, no separator inside) to float; false when it is not a number. A byte loop for the plain
+// decimals of at most 8 digits with a mantissa up to 2^24 (measured faster than a SWAR conversion with dot removal and than
+// from_chars, docs/SIMD_BASELINE.md S3b), from_chars for the rest. Reads only inside the token.
+// frugal: REQ-051
+// frugal: DES-029
+HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v) {
+  const char* p = t;
+  const char* const e = t + n;
+  bool neg = false;
+  if (*p == '-') {
+    neg = true;
+    ++p;
+  } else if (*p == '+') {
+    ++p;
+    if (p == e || !((*p >= '0' && *p <= '9') || *p == '.')) return false;
+  }
+  std::uint32_t m = 0;
+  unsigned nd = 0, fr = 0;
+  bool dot = false;
+  for (; p != e; ++p) {
+    const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+    if (d <= 9) {
+      m = m * 10 + d;
+      ++nd;
+      fr += dot;
+    } else if (*p == '.' && !dot) {
+      dot = true;
+    } else {
+      break;
+    }
+  }
+  if (p == e && nd - 1 < 8 && m <= (1u << 24)) {  // nd == 0 wraps to a large value
+    const float r = static_cast<float>(m) / kPow10f[fr];
+    v = neg ? -r : r;
+    return true;
+  }
+  return float_slow(t, n, v);
+}
+
+#if HL7CORE_NUMBER_WINDOW32
+// Float 32-byte window (D1). Like ints_window, plus a '.' between two digits in a token (one per token): the whole prefix up to the last
+// separator must be digits | separators | signs at token starts | such dots, a digit after every sign, no token of 9+ bytes (sign, digits
+// and dot together fit the 8-byte token word), no empty token. The complete tokens are converted 8 per group: each token's 8 bytes are
+// shifted to the top of a word (the only per-token scalar work), then in 4-token registers the dot byte and the bytes after it are found
+// with byte compares and shifts (no per-token dot logic): V = the digits with the dot read as a 0 digit, F = the fraction digits alone,
+// f = their count; the mantissa is m = (V - F) / 10 + F (V - F is a multiple of 10: exact division by multiplying with the inverse of 5)
+// when there is a dot, V otherwise. Two registers of 4 reduce in 32-bit lanes (as ints_window), then float(m) / 10^f (a permute of the
+// eight powers by f) and the sign by xor. Declines (nothing stored, 0 returned) when the window is not usable, a token has a second dot
+// or a mantissa exceeds 2^24 (the scalar tier then decides). p moves past the last separator otherwise.
+// frugal: DES-029
+// frugal: REQ-051
+HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vcomp, float* out, std::size_t& j, NumberCount& c) {
+  const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  const std::uint32_t msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
+  if (!msep || (msep & ((msep << 1) | 1u))) return 0;  // no separator, or an empty token
+  const __m256i d = _mm256_sub_epi8(x, _mm256_set1_epi8('0'));
+  const std::uint32_t mdig = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_min_epu8(d, _mm256_set1_epi8(9)), d)));
+  const std::uint32_t msg = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x, _mm256_set1_epi8('+')))));
+  const std::uint32_t mdot = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('.'))));
+  const unsigned last = 31u - static_cast<unsigned>(std::countl_zero(msep));
+  const std::uint32_t wm = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
+  const std::uint32_t sg = msg & ((msep << 1) | 1u);  // signs at token starts
+  std::uint32_t r8 = ~msep & (~msep >> 1);
+  r8 &= r8 >> 2;
+  r8 &= r8 >> 4;  // bit i: bytes i..i+7 are not separators
+  const std::uint32_t run9 = r8 & (~msep >> 8);  // a token of 9+ bytes
+  if ((((~(mdig | msep | sg | mdot)) | ((sg << 1) & ~mdig) | (mdot & ~((mdig << 1) & (mdig >> 1))) | run9) & wm) != 0) return 0;
+  const unsigned na = static_cast<unsigned>(std::popcount(msep));  // 1..16
+  const unsigned ng = (na + 7) / 8;
+  const __m256i zero = _mm256_setzero_si256();
+  const __m256i qidx = _mm256_setr_epi64x(0, 1, 2, 3);
+  const __m256 pow = _mm256_setr_ps(1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f, 1e6f, 1e7f);
+  __m256 v[2];
+  __m256i bad = zero;  // a second dot in a token, or a mantissa above 2^24
+  std::uint32_t m = msep;
+  unsigned s = 0;
+  for (unsigned g = 0; g < ng; ++g) {
+    std::uint64_t y[8];
+    for (unsigned i = 0; i < 8; ++i) {
+      const unsigned e = static_cast<unsigned>(std::countr_zero(m));  // 32 for the padding lanes: zeroed below
+      m &= m - 1;
+      std::uint64_t w;
+      std::memcpy(&w, p + (s & 31u), 8);
+      y[i] = w << ((8 * (8 - (e - s))) & 63u);
+      s = e + 1;
+    }
+    const unsigned live = na - 8 * g < 8 ? na - 8 * g : 8;
+    __m256i Xv[2], Xf[2], Fq[2];
+    for (unsigned h = 0; h < 2; ++h) {
+      __m256i Z = _mm256_set_epi64x(static_cast<long long>(y[4 * h + 3]), static_cast<long long>(y[4 * h + 2]), static_cast<long long>(y[4 * h + 1]), static_cast<long long>(y[4 * h]));
+      const unsigned lh = live > 4 * h ? (live - 4 * h < 4 ? live - 4 * h : 4) : 0;
+      Z = _mm256_and_si256(Z, _mm256_cmpgt_epi64(_mm256_set1_epi64x(lh), qidx));  // padding tokens become 0
+      const __m256i M = _mm256_cmpeq_epi8(Z, _mm256_set1_epi8('.'));
+      __m256i P = _mm256_or_si256(M, _mm256_slli_epi64(M, 8));
+      P = _mm256_or_si256(P, _mm256_slli_epi64(P, 16));
+      P = _mm256_or_si256(P, _mm256_slli_epi64(P, 32));  // the dot byte and every byte after it
+      const __m256i frac = _mm256_andnot_si256(M, P);   // the bytes after the dot
+      const __m256i one = _mm256_set1_epi8(1);
+      const __m256i f = _mm256_sad_epu8(_mm256_and_si256(frac, one), zero);
+      bad = _mm256_or_si256(bad, _mm256_cmpgt_epi64(_mm256_sad_epu8(_mm256_and_si256(M, one), zero), _mm256_set1_epi64x(1)));
+      const __m256i neg = _mm256_andnot_si256(_mm256_cmpeq_epi64(_mm256_cmpeq_epi8(Z, _mm256_set1_epi8('-')), zero), _mm256_set1_epi64x(256));
+      Fq[h] = _mm256_slli_epi64(_mm256_or_si256(f, neg), 32);  // (f | neg << 8) in the low-digits dword: it rides the value pipeline
+      const __m256i dg = _mm256_subs_epu8(Z, _mm256_set1_epi8('0'));  // digits 0..9; sign, dot and zero fill become 0
+      Xv[h] = _mm256_madd_epi16(_mm256_maddubs_epi16(dg, _mm256_set1_epi16(0x010A)), _mm256_set1_epi32(0x00010064));
+      Xf[h] = _mm256_madd_epi16(_mm256_maddubs_epi16(_mm256_and_si256(dg, frac), _mm256_set1_epi16(0x010A)), _mm256_set1_epi32(0x00010064));
+    }
+    const __m256i c1 = _mm256_set1_epi32(0x00012710);
+    const __m256i V = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(Xv[0], Xv[1]), c1), 0xD8);
+    const __m256i F = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(Xf[0], Xf[1]), c1), 0xD8);
+    const __m256i L = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(Fq[0], Fq[1]), c1), 0xD8);
+    const __m256i fl = _mm256_and_si256(L, _mm256_set1_epi32(255)), ng_bit = _mm256_srli_epi32(L, 8);
+    const __m256i cut = _mm256_add_epi32(_mm256_mullo_epi32(_mm256_srli_epi32(_mm256_sub_epi32(V, F), 1), _mm256_set1_epi32(static_cast<int>(0xCCCCCCCDu))), F);
+    const __m256i mant = _mm256_blendv_epi8(V, cut, _mm256_cmpgt_epi32(fl, zero));
+    bad = _mm256_or_si256(bad, _mm256_cmpgt_epi32(mant, _mm256_set1_epi32(1 << 24)));
+    v[g] = _mm256_xor_ps(_mm256_div_ps(_mm256_cvtepi32_ps(mant), _mm256_permutevar8x32_ps(pow, fl)), _mm256_castsi256_ps(_mm256_slli_epi32(ng_bit, 31)));
+  }
+  if (_mm256_movemask_epi8(bad) != 0) return 0;
+  _mm256_storeu_ps(out + j, v[0]);
+  if (ng == 2) _mm256_storeu_ps(out + j + 8, v[1]);
+  j += na;
+  c.parsed += na;
+  p += last + 1;
+  return na;
+}
+// Shape-locked decimals (D2): fixed-width tokens [sign]digits '.' digits (L <= 8 bytes, the dot at byte K of every token). The layout
+// test is lock_ok's with the dot as an exact byte, the lane controls skip the dot (LockGeo K), so each lane holds the digits and the
+// mantissa comes out of the integer reduction (at most 7 digits: always below 2^24, no range check); then float(m) / 10^(L-1-K) with a
+// splat divisor (the same exact division as the window) and the sign by xor. Blocks of 16 tokens, two 8-token conversions.
+// frugal: DES-029
+// frugal: REQ-051
+inline LockVec lock_vec_dot(const LockGeo& g, char sep, char sg) {
+  LockVec lv;
+  const __m256i st = _mm256_set1_epi8(sg ? sg : '0'), strng = _mm256_set1_epi8(sg ? 0 : 9);
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
+                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
+    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
+                               _mm256_or_si256(_mm256_and_si256(mt, st), _mm256_and_si256(mp, _mm256_set1_epi8('.'))));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), _mm256_and_si256(mt, strng));
+  }
+  lv.neg = _mm256_castsi256_pd(_mm256_set1_epi64x(0));
+  return lv;
+}
+inline LockPm lock_pm_vec_dot(const LockGeo& g, char sep) {
+  LockPm lv{};
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
+                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
+    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
+                               _mm256_and_si256(mp, _mm256_set1_epi8('.')));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
+    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
+  }
+  return lv;
+}
+// Tokens into 64-bit lanes (the dot skipped by the control), the per-token '-' mask when Pm, then the two reduction steps.
+template <unsigned L, bool Pm>
+HL7CORE_HOT __m256i floats_reduce(const __m256i* x, const LockGeo& gd, __m256i& sm) {
+  constexpr unsigned nv = kLockGeo<L, 4>.nv;
+  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[0])));
+  if constexpr (nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[1]))));
+  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.sgn))), _mm256_set1_epi8('-'));
+  else sm = _mm256_setzero_si256();
+  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
+  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+}
+// The 8 tokens at q as 8 floats in token order. Mode 0: unsigned; 1: one sign byte at every token start (sbit: its sign bit); 2: '+' or '-'
+// per token. False when the layout test fails for any byte the loads cover.
+template <unsigned L, int Mode>
+HL7CORE_HOT bool floats_conv8(const char* q, const LockGeo& gd, const LockVec& lv, const LockPm& pv, __m256 dv, __m256 sbit, __m256& r) {
+  constexpr unsigned S = L + 1;
+  constexpr bool Pm = Mode == 2;
+  __m256i a[2], b[2], sx, sy;
+  lock_load<L, 4>(q, a);
+  lock_load<L, 4>(q + 4 * S, b);
+  if constexpr (Pm) {
+    if (_mm256_movemask_epi8(_mm256_and_si256(lock_pm_ok<L, 4>(a, pv), lock_pm_ok<L, 4>(b, pv))) != -1) return false;
+  } else {
+    if (_mm256_movemask_epi8(_mm256_and_si256(lock_ok<L, 4>(a, lv), lock_ok<L, 4>(b, lv))) != -1) return false;
+  }
+  const __m256i X = floats_reduce<L, Pm>(a, gd, sx), Y = floats_reduce<L, Pm>(b, gd, sy);
+  const __m256i v = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(X, Y), _mm256_set1_epi32(0x00012710)), 0xD8);
+  r = _mm256_div_ps(_mm256_cvtepi32_ps(v), dv);
+  if constexpr (Pm) {
+    const __m256i m = _mm256_permute4x64_epi64(_mm256_packs_epi32(sx, sy), 0xD8);  // the same token order as v
+    r = _mm256_xor_ps(r, _mm256_and_ps(_mm256_castsi256_ps(m), _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u)))));
+  } else if constexpr (Mode == 1) {
+    r = _mm256_xor_ps(r, sbit);
+  }
+  return true;
+}
+template <unsigned L, int Mode>
+HL7CORE_HOT const char* floats_lock_run(const char* q, const char* end, char sep, char sg, unsigned K, float* out, std::size_t cap, std::size_t& j,
+                                        NumberCount& c) {
+  constexpr unsigned S = L + 1;
+  constexpr std::ptrdiff_t blk = 16 * S + static_cast<std::ptrdiff_t>(kLockGeo<L, 4>.need);
+  const LockGeo& gd = kLockGeoDots<L>.g[K];
+  const LockVec lv = lock_vec_dot(gd, sep, Mode == 1 ? sg : '\0');
+  LockPm pv{};
+  if constexpr (Mode == 2) pv = lock_pm_vec_dot(gd, sep);
+  const __m256 dv = _mm256_set1_ps(kPow10f[L - 1 - K]);  // fraction digits: the token minus the dot and everything up to it
+  const __m256 sbit = _mm256_castsi256_ps(_mm256_set1_epi32(Mode == 1 && sg == '-' ? static_cast<int>(0x80000000u) : 0));
+  while (end - q >= blk && cap - j >= 16) {
+    __m256 r0, r1;
+    if (!(floats_conv8<L, Mode>(q, gd, lv, pv, dv, sbit, r0) && floats_conv8<L, Mode>(q + 8 * S, gd, lv, pv, dv, sbit, r1))) {
+      HL7CORE_NSTAT(floats_layout_exits, 1);
+      return q;
+    }
+    _mm256_storeu_ps(out + j, r0);
+    _mm256_storeu_ps(out + j + 8, r1);
+    j += 16;
+    c.parsed += 16;
+    HL7CORE_NSTAT(floats_lock_tok, 16);
+    q += 16 * S;
+  }
+  return q;
+}
+template <int Mode>
+HL7CORE_HOT const char* floats_lock_len(unsigned L, unsigned K, const char* p, const char* end, char sep, char sg, float* out, std::size_t cap, std::size_t& j,
+                                        NumberCount& c) {
+  switch (L) {
+    case 3: return floats_lock_run<3, Mode>(p, end, sep, sg, K, out, cap, j, c);
+    case 4: return floats_lock_run<4, Mode>(p, end, sep, sg, K, out, cap, j, c);
+    case 5: return floats_lock_run<5, Mode>(p, end, sep, sg, K, out, cap, j, c);
+    case 6: return floats_lock_run<6, Mode>(p, end, sep, sg, K, out, cap, j, c);
+    case 7: return floats_lock_run<7, Mode>(p, end, sep, sg, K, out, cap, j, c);
+    default: return floats_lock_run<8, Mode>(p, end, sep, sg, K, out, cap, j, c);
+  }
+}
+// Lock attempt at p (a token start, not a separator): the first token's length, dot position and sign byte give the shape, the first
+// block's layout test confirms it. A signed first token tries a constant sign first, then '+'/'-' per token (pm_hint remembers which worked
+// last). Returns false when nothing was taken (p unchanged).
+HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, char comp, float* out, std::size_t cap, std::size_t& j, NumberCount& c, bool& pm_hint) {
+  if (end - p < 64 || cap - j < 16) return false;
+  HL7CORE_NSTAT(floats_sniffs, 1);
+  const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  const unsigned m = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(rep)), _mm_cmpeq_epi8(v, _mm_set1_epi8(comp)))));
+  if (!m) return false;
+  const unsigned L = static_cast<unsigned>(std::countr_zero(m));
+  if (L < 3 || L > 8) return false;
+  const unsigned md = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8('.')))) & ((1u << L) - 1);
+  if (std::popcount(md) != 1) return false;
+  const unsigned K = static_cast<unsigned>(std::countr_zero(md));
+  const char sep = p[L];
+  const char sg = (*p == '-' || *p == '+') ? *p : 0;
+  if (K < 1 || K + 2 > L || (sg && K < 2)) return false;
+  const char* q = p;
+  if (!sg) {
+    q = floats_lock_len<0>(L, K, p, end, sep, sg, out, cap, j, c);
+  } else {
+    if (!pm_hint) q = floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c);
+    if (q == p) {
+      q = floats_lock_len<2>(L, K, p, end, sep, sg, out, cap, j, c);
+      if (q != p) pm_hint = true;
+    }
+    if (q == p && pm_hint) {
+      q = floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c);
+      if (q != p) pm_hint = false;
+    }
+  }
+  if (q == p) return false;
+  HL7CORE_NSTAT(floats_locks, 1);
+  p = q;
+  return true;
+}
+#endif
+}  // namespace detail
+
+// Decimal and integer tokens of OBX.5-style text as float into out[0..cap): tokens are split on rep and comp (empty ones skipped); a
+// token that is a number (see above) is stored, every other non-empty token counts in `bad`. c receives the counts of the whole text
+// (parsed also past capacity); the result is the number stored, min(parsed, cap). Nothing at or past out + cap is written; the window's
+// 8-lane stores need 16 free slots and are not used when fewer are left.
+// frugal: REQ-051
+// frugal: DES-029
+namespace detail {
+// Tiny fields (under 16 bytes, S3a): one fused pass per token, no vector setup; at most 15 digits, so the mantissa cannot overflow a uint64_t.
+// A plain decimal of at most 8 digits with m <= 2^24 is converted at once, everything else is float_slow's (from_chars) to decide.
+// frugal: REQ-050
+// frugal: DES-027
+HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, char comp, float* out, std::size_t cap, NumberCount& c) {
+  std::size_t j = 0;
+  while (p != end) {
+    if (*p == rep || *p == comp) {  // empty token
+      ++p;
+      continue;
+    }
+    const char* const t = p;
+    bool neg = false;
+    if (*p == '-') {
+      neg = true;
+      ++p;
+    } else if (*p == '+') {
+      ++p;
+    }
+    std::uint64_t m = 0;
+    unsigned nd = 0, fr = 0;
+    bool dot = false;
+    for (; p != end; ++p) {
+      const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+      if (d <= 9) {
+        m = m * 10 + d;
+        ++nd;
+        fr += dot;
+      } else if (*p == '.' && !dot) {
+        dot = true;
+      } else {
+        break;
+      }
+    }
+    HL7CORE_NSTAT(floats_scalar_tok, 1);
+    float v;
+    bool ok;
+    if ((p == end || *p == rep || *p == comp) && nd - 1 < 8 && m <= (1u << 24)) {  // nd == 0 wraps to a large value
+      const float r = static_cast<float>(static_cast<std::uint32_t>(m)) / kPow10f[fr];
+      v = neg ? -r : r;
+      ok = true;
+    } else {
+      while (p != end && *p != rep && *p != comp) ++p;
+      ok = float_slow(t, static_cast<std::size_t>(p - t), v);
+    }
+    if (ok) {
+      ++c.parsed;
+      if (j < cap) out[j++] = v;
+    } else {
+      ++c.bad;
+    }
+    if (p != end) ++p;
+  }
+  return j;
+}
+}  // namespace detail
+
+namespace detail {
+// UseWindow false: the scalar tier only, with the 16-byte token-end search (benchmark baseline).
+template <bool UseWindow>
+inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c) {
+  c = NumberCount{};
+  const char* p = obx5.data();
+  const char* const end = p + obx5.size();
+  const char rep = seps.rep, comp = seps.comp;
+  std::size_t j = 0;
+#if HL7CORE_NUMBER_WINDOW32
+  const bool lockable = !detail::is_number_char(rep) && !detail::is_number_char(comp);
+  unsigned skip = 0, wait = 1;  // scalar tokens before the next lock attempt; the pause after a failed attempt doubles up to 256
+  unsigned cool = 0, backoff = 9;  // the same for the window (9 .. 288)
+  bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
+  const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
+#endif
+  while (p != end) {
+    if (*p == rep || *p == comp) {  // empty token
+      ++p;
+      continue;
+    }
+#if HL7CORE_NUMBER_WINDOW32
+    if (UseWindow && lockable) {
+      if (!skip && detail::floats_lock(p, end, rep, comp, out, cap, j, c, pm_hint)) {
+        wait = 1;
+        skip = 1;  // one scalar token, then sniff again at the next token start
+        continue;
+      } else if (!skip) {
+        skip = wait;
+        if (wait < 256) wait *= 2;
+      }
+      if (!cool && end - p >= 40 && cap - j >= 16) {
+        const unsigned n = detail::floats_window(p, vrep, vcomp, out, j, c);
+        if (n) {
+          HL7CORE_NSTAT(floats_window_tok, n);
+          backoff = 9;
+          continue;
+        }
+        HL7CORE_NSTAT(floats_window_fails, 1);
+        cool = backoff;
+        if (backoff < 288) backoff *= 2;
+      }
+    }
+#endif
+    // The scalar tier takes a burst of tokens before the kernels are tried again (until the lock or window pause runs out), in a
+    // tight loop without the per-token pause bookkeeping (measured: the bookkeeping cost the declined regimes 4-18%).
+    unsigned burst = 1;
+#if HL7CORE_NUMBER_WINDOW32
+    if (UseWindow && lockable) {
+      burst = skip;
+      if (cool && cool < burst) burst = cool;
+      if (!burst) burst = 1;
+    }
+#endif
+    unsigned done = 0;
+    do {
+      const char* const t = p;
+#if HL7CORE_NUMBER_WINDOW32
+      if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
+        const __m128i v16 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+        const unsigned m16 = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vrep)), _mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vcomp)))));
+        if (m16) p += std::countr_zero(m16);
+      }
+#endif
+      while (p != end && *p != rep && *p != comp) ++p;
+      float v;
+      HL7CORE_NSTAT(floats_scalar_tok, 1);
+      if (detail::float_token(t, static_cast<std::size_t>(p - t), v)) {
+        ++c.parsed;
+        if (j < cap) out[j++] = v;
+      } else {
+        ++c.bad;
+      }
+      if (p != end) ++p;
+      ++done;
+      while (p != end && (*p == rep || *p == comp)) ++p;  // empty tokens
+    } while (done < burst && p != end);
+#if HL7CORE_NUMBER_WINDOW32
+    skip -= skip < done ? skip : done;
+    cool -= cool < done ? cool : done;
+#endif
+  }
+  return j;
+}
+}  // namespace detail
+
+inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c) {
+  if (obx5.size() < 16) {  // S3a: no window or lock fits
+    c = NumberCount{};
+    return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
+  }
+  return detail::decode_floats_impl<true>(obx5, seps, out, cap, c);
 }
 
 }  // namespace hl7core

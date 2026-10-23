@@ -193,6 +193,13 @@ class Message {
   // runs). Equal to body() unless the index is wrong. Appends to out.
   void emit(std::string& out) const;
 
+  // True when the escape character (separators().esc) occurs in the body outside the encoding-characters field (MSH-2, which holds it by
+  // definition). Set by the parse scan, equal to a search of body() from the end of MSH-2. A handler can skip unescape() and its memchr for the
+  // whole message when it is false.
+  // frugal: REQ-046
+  // frugal: DES-025
+  bool has_escape() const { return has_escape_; }
+
   void clear();
 
  private:
@@ -234,6 +241,7 @@ class Message {
   detail::IndexBuf seg_begin_, seg_end_, seg_term_;  // start, end (terminator excluded), terminator run length
   detail::IndexBuf first_;                           // segment_count()+1 prefix into field_begin_
   detail::IndexBuf field_begin_;                     // start offset of each token (after the separator)
+  bool has_escape_ = false;                          // the escape character occurs outside MSH-2
 };
 
 // Packs up to four ASCII characters the way Message::tag() does: segment_tag("OBX").

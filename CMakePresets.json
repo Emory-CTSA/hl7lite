@@ -41,11 +41,35 @@
       }
     },
     {
+      "name": "scalar",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/scalar",
+      "cacheVariables": {
+        "HL7CORE_FORCE_SCALAR": "ON"
+      }
+    },
+    {
+      "name": "sse2",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/sse2",
+      "cacheVariables": {
+        "HL7CORE_MARCH": "x86-64"
+      }
+    },
+    {
       "name": "asan",
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/asan",
       "cacheVariables": {
         "HL7CORE_ENABLE_ASAN": "ON"
+      }
+    },
+    {
+      "name": "asan-avx2",
+      "inherits": "asan",
+      "binaryDir": "${sourceDir}/build/asan-avx2",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-march=x86-64-v3 -O1"
       }
     },
     {

@@ -1,6 +1,6 @@
 // Parity net for the number decode (plan dynamic-dazzling-rivest, S1): for_each_number must equal split-then-parse
 // (detail::for_each_number_split on parse_double): same doubles in the same order (bit patterns, so -0.0 and rounding
-// are compared exactly), same parsed and bad counts. Every window variant (scalar, w16, w32) and the bulk API
+// are compared exactly), same parsed and bad counts. Every window variant (scalar, w16, w32, lock4, lock8) and the bulk API
 // decode_numbers (full capacity, and capacity limits: stored prefix plus whole-text counts) is checked the same way.
 // Each input is copied into an exact-size heap buffer, and each bulk output array is exact-size too, so a read past
 // the last input byte or a write past capacity is an ASan finding.
@@ -90,12 +90,14 @@ std::size_t decode_win(string_view s, const Separators& sp, double* out, std::si
 }
 
 // Runs the library, every window variant and the bulk API (full and limited capacity) against the reference on
-// `text` (copied to an exact-size heap buffer) and records any difference.
-void check_case(const string& text, const Separators& sp, Tally& t) {
+// `text` (copied to an exact-size heap buffer, after `off` leading bytes: the text ends exactly at the allocation end,
+// starting at a chosen alignment) and records any difference.
+void check_case(const string& text, const Separators& sp, Tally& t, std::size_t off = 0) {
   const std::size_t n = text.size();
-  const std::unique_ptr<char[]> buf(new char[n ? n : 1]);  // exact size: no slack for an over-read
-  if (n) std::memcpy(buf.get(), text.data(), n);
-  const string_view sv(buf.get(), n);
+  const std::unique_ptr<char[]> buf(new char[off + n ? off + n : 1]);  // exact size: no slack for an over-read
+  std::memset(buf.get(), '7', off);  // digits before the field: must not change any result (off 0: ASan left redzone)
+  if (n) std::memcpy(buf.get() + off, text.data(), n);
+  const string_view sv(buf.get() + off, n);
   const Result ref = run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return detail::for_each_number_split(s, x, f); });
   ++t.cases;
   t.tokens_ok += ref.c.parsed;
@@ -113,10 +115,14 @@ void check_case(const string& text, const Separators& sp, Tally& t) {
   differs(run_win<detail::NumWin::scalar>(sv, sp), "scalar");
   differs(run_win<detail::NumWin::w16>(sv, sp), "w16");
   differs(run_win<detail::NumWin::w32>(sv, sp), "w32");
+  differs(run_win<detail::NumWin::lock4>(sv, sp), "lock4");
+  differs(run_win<detail::NumWin::lock8>(sv, sp), "lock8");
   bool ok = true;
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_numbers), "decode_numbers");
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w16>), "bulk_w16");
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w32>), "bulk_w32");
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::lock4>), "bulk_lock4");
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::lock8>), "bulk_lock8");
   // Capacity limits: the stored prefix equals the reference prefix, the counts still cover the whole text.
   const std::size_t caps[] = {0, 1, ref.c.parsed / 2, ref.c.parsed ? ref.c.parsed - 1 : 0, ref.c.parsed + 3};
   for (const std::size_t cap : caps) {
@@ -323,6 +329,102 @@ TEST_CASE("simd parity: deviating token at sniff boundaries") {
     }
   }
   report("boundary_deviation", t);
+}
+
+// Shape-locked kernels (S2b): uniform runs of every length L 1..8 (sign included), no sign, '-' or '+' at every token
+// start, one separator per field (so the lock engages), 1..80 tokens (every tail size), cut to every byte length up to
+// 80 (ending mid-token) and placed at every start offset 0..31 of an exact-size buffer.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-026
+TEST_CASE("simd parity: locked uniform runs, tails and offsets") {
+  std::mt19937_64 g(0x10C40001u);
+  Tally t;
+  const char signs[] = {0, '-', '+'};
+  for (const Separators& sp : kSepPairs) {
+    for (unsigned L = 1; L <= 8; ++L) {
+      for (const char sg : signs) {
+        if (sg && L == 1) continue;
+        for (const char sep : {sp.rep, sp.comp}) {
+          string s;
+          for (unsigned i = 0; i < 80; ++i) {
+            if (i) s.push_back(sep);
+            if (sg) s.push_back(sg);
+            s += digits(g, sg ? L - 1 : L, L > 2);
+          }
+          for (unsigned n = 1; n <= 80; ++n) check_case(s.substr(0, n * (L + 1) - 1), sp, t);  // n whole tokens
+          for (unsigned len = 1; len <= 80; ++len) check_case(s.substr(0, len), sp, t, len % 32);
+          for (unsigned off = 0; off < 32; ++off) check_case(s.substr(0, 40 + off), sp, t, off);
+        }
+      }
+    }
+  }
+  report("locked_runs", t);
+}
+
+// A locked run (L 1..8, no sign or '-', one separator) with one deviating token at every index 0..40 (group and sniff
+// boundaries of 4- and 8-token groups), then the run going on: the lock must hand over exactly there and re-lock.
+// Deviations: decimal, lone sign, 9+ digits, junk, empty token, other sign, -0, other length, the other separator.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-026
+TEST_CASE("simd parity: locked run with a deviating token at every index") {
+  std::mt19937_64 g(0x10C40002u);
+  Tally t;
+  const char* devs[] = {"1.5", "-", "+", "123456789", "1234567890123", "12a4", "", "+7", "-0", "7", "99999", "-1234567"};
+  for (const Separators& sp : kSepPairs) {
+    for (unsigned L = 1; L <= 8; ++L) {
+      for (unsigned sign = 0; sign < 2; ++sign) {
+        if (sign && L == 1) continue;
+        for (unsigned d = 0; d <= 40; ++d) {
+          for (unsigned k = 0; k <= sizeof devs / sizeof *devs; ++k) {  // k == size: the other separator before d
+            string s;
+            for (unsigned i = 0; i < 72; ++i) {
+              if (i) s.push_back(k == sizeof devs / sizeof *devs && i == d ? sp.comp : sp.rep);
+              if (i == d && k < sizeof devs / sizeof *devs) s += devs[k];
+              else s += (sign ? "-" : "") + digits(g, sign ? L - 1 : L, L > 2);
+            }
+            check_case(s, sp, t);
+          }
+        }
+      }
+    }
+  }
+  report("locked_deviation", t);
+}
+
+// Fields whose shape changes several times: blocks of 1..40 tokens of one locked shape (L 1..8, no sign / '-' / '+')
+// or of a non-lockable kind (mixed lengths, decimals, junk), one separator per field.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-026
+TEST_CASE("simd parity: locked shapes changing mid-field") {
+  std::mt19937_64 g(0x10C40003u);
+  Tally t;
+  for (unsigned f = 0; f < 20000; ++f) {
+    const Separators& sp = kSepPairs[g() % (sizeof kSepPairs / sizeof *kSepPairs)];
+    const char sep = g() % 2 ? sp.rep : sp.comp;
+    string s;
+    for (unsigned blocks = 2 + g() % 6; blocks; --blocks) {
+      const unsigned kind = g() % 8, L = 1 + g() % 8, n = 1 + g() % 40;
+      const char sg = kind == 1 && L > 1 ? '-' : kind == 2 && L > 1 ? '+' : 0;
+      for (unsigned i = 0; i < n; ++i) {
+        if (!s.empty()) s.push_back(sep);
+        if (kind <= 4) {  // locked shapes, the most common
+          if (sg) s.push_back(sg);
+          s += digits(g, sg ? L - 1 : L, L > 2);
+        } else if (kind == 5) {
+          s += digits(g, 1 + g() % 8, true);
+        } else if (kind == 6) {
+          s += digits(g, 1 + g() % 3, true) + "." + digits(g, 2);
+        } else {
+          s += random_token(g);
+        }
+      }
+    }
+    check_case(s, sp, t, g() % 32);
+  }
+  report("locked_shape_changes", t);
 }
 
 // Randomized fields: random token kinds joined by random separators (either one, runs of them, leading and trailing).

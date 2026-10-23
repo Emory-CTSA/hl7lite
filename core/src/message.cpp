@@ -30,6 +30,7 @@ void Message::clear() {
   seg_term_.clear();
   first_.clear();
   field_begin_.clear();
+  has_escape_ = false;
 }
 
 void Message::emit(std::string& out) const {
@@ -50,7 +51,9 @@ static bool is_alnum(unsigned char c) {
 
 namespace {
 
-// Scan kernels. masks() sets bit j of mf for a field separator and bit j of mt for CR/LF at p[j]; kW bytes are read.
+// Scan kernels. masks() sets bit j of mf for a field separator and bit j of mt for CR/LF at p[j]; kW bytes are read. The escape character is
+// collected separately: acc_step() ORs the bytes equal to it into a vector accumulator (a compare and an or per block, one movemask at the end),
+// esc_mask() gives the first block's bits (the encoding-characters field lies inside it and is masked off).
 struct ScalarScan { static constexpr std::size_t kW = 0; };
 #ifdef HL7CORE_HAVE_SSE2
 struct Sse2Scan {
@@ -61,6 +64,16 @@ struct Sse2Scan {
     mf = static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(fs))));
     mt = static_cast<std::uint32_t>(_mm_movemask_epi8(
         _mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8('\r')), _mm_cmpeq_epi8(v, _mm_set1_epi8('\n')))));
+  }
+  using Acc = __m128i;
+  static Acc acc_zero() { return _mm_setzero_si128(); }
+  static Acc broadcast(char c) { return _mm_set1_epi8(c); }
+  static Acc acc_step(const char* p, Acc vesc, Acc a) {
+    return _mm_or_si128(a, _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)), vesc));
+  }
+  static bool acc_any(Acc a) { return _mm_movemask_epi8(a) != 0; }
+  static std::uint32_t esc_mask(const char* p, char esc) {
+    return static_cast<std::uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)), _mm_set1_epi8(esc))));
   }
 };
 #endif
@@ -74,13 +87,25 @@ struct Avx2Scan {
     mt = static_cast<std::uint32_t>(_mm256_movemask_epi8(
         _mm256_or_si256(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\r')), _mm256_cmpeq_epi8(v, _mm256_set1_epi8('\n')))));
   }
+  using Acc = __m256i;
+  static Acc acc_zero() { return _mm256_setzero_si256(); }
+  static Acc broadcast(char c) { return _mm256_set1_epi8(c); }
+  static Acc acc_step(const char* p, Acc vesc, Acc a) {
+    return _mm256_or_si256(a, _mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)), vesc));
+  }
+  static bool acc_any(Acc a) { return _mm256_movemask_epi8(a) != 0; }
+  static std::uint32_t esc_mask(const char* p, char esc) {
+    return static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)), _mm256_set1_epi8(esc))));
+  }
 };
 #endif
 
 }  // namespace
 
 // Indexes the body: every field separator byte starts a token (the separator is never CR/LF); segments are the maximal
-// runs of non-CR/LF bytes and terminators the runs between them. One pass writes through raw pointers into
+// runs of non-CR/LF bytes and terminators the runs between them; the same pass reports whether the escape character occurs outside the
+// encoding-characters field (has_escape(); that field lies inside the first block, whose escape bits are masked, and the scalar tail compares
+// q >= ek). One pass writes through raw pointers into
 // uninitialised, reused storage: capacity is checked once per vector block (a block adds at most kW tokens and kW/2
 // segment entries). Vector blocks never read past the buffer; the tail is scalar.
 // frugal: DES-019
@@ -128,6 +153,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
 
   m.body_ = body;
   m.seps_ = s;
+  const char esc = s.esc;
   const char* const base = body.data();
   const std::size_t n = body.size();
 
@@ -149,6 +175,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       p = r;
     }
     m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
+    m.has_escape_ = body.find(esc, ek) != std::string_view::npos;
     return {};
   } else {
     constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
@@ -180,12 +207,17 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     fi[0] = 0;
     std::size_t i = 0;
     std::uint32_t carry = 0;  // previous byte was CR/LF
+    const auto vesc = V::broadcast(esc);
+    auto vacc = V::acc_zero();
+    std::uint32_t esc_first = 0;  // escape bits of the first block outside the encoding field (ek <= 9 < kW)
     for (; i + V::kW <= n; i += V::kW) {
       if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
         grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
       }
       std::uint32_t mf, mt;
       V::masks(base + i, fs, mf, mt);
+      if (i == 0) esc_first = V::esc_mask(base, esc) & ~((1u << ek) - 1u);
+      else vacc = V::acc_step(base + i, vesc, vacc);
       const std::uint32_t prev = (mt << 1) | carry;
       std::uint32_t ends = mt & ~prev & V::kMask, begs = ~mt & prev & V::kMask;
       const std::size_t before = static_cast<std::size_t>(f - fb);
@@ -224,6 +256,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
         st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
       }
       if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
+      if (c == esc && q >= ek) esc_first = 1;
       pt = t;
     }
     if (pt) {
@@ -239,6 +272,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     m.seg_term_.set_size(nseg);
     m.first_.set_size(nseg + 1);
     m.field_begin_.set_size(nf);
+    m.has_escape_ = esc_first != 0 || V::acc_any(vacc);
     return {};
   }
 }

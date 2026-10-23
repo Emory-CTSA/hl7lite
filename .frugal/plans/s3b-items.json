@@ -1,0 +1,22 @@
+[
+  {"ref": "$1", "type": "req", "title": "decode_floats decodes integers and decimals to float, bit-identical to from_chars<float>",
+   "body": "decode_floats(obx5, seps, float* out, cap, NumberCount&) stores [+-]digits[.digits] tokens as floats, returns min(parsed, cap), counts the whole text and writes nothing at or past out + cap. A kernel never rejects a valid token: it declines (digit count above 8, value above 2^24, second dot, junk) and the scalar tier (from_chars<float>) decides, so accept/reject and every bit pattern equal the reference. Double decimal output stays on the existing scalar path (deferred).\n\nAcceptance: parity test against from_chars<float> over shapes, window offsets, invalid dots, 2^24 boundary values, f up to 10, caps with canary, exact-size buffers; division identity m / 10^f for m <= 2^24; kept only on a win beyond noise (CON-009); passes on all six matrix presets.",
+   "needs": ["impl", "test"],
+   "links": {"part_of": ["CAP-001"]}},
+  {"ref": "$2", "type": "design", "title": "Float decimal kernels: dot removal in the token word or shuffle, exact vdivps by 10^f, two-stage validation",
+   "body": "Reuses the typed 32-bit-lane reduction of decode_ints (8 int32 per register, no 64-bit lanes). Window: per-token dot position from the dot mask, dot byte removed in the shifted token word, per-lane divisor by fraction length. Lock: dot position K table-driven per (L, K), vpshufb control skips the dot, splat divisor. Division by an exact power of ten (f <= 10) of an exact mantissa (m <= 2^24) is one correctly rounded float division, equal to strtof. Validation: structural before conversion (layout, one dot between digits, at most 8 digits) and a per-lane m <= 2^24 compare after; a failing block goes token by token to the scalar tier. Rationale for the integer kernels' checks is recorded alongside (DES-028).",
+   "links": {"implements": ["$1", "REQ-043"], "part_of": ["CAP-001"]}},
+  {"ref": "$3", "type": "issue", "title": "S3b-B0: float decimal benchmark rows and scalar baseline", "tags": ["task"],
+   "body": "Regimes: fixed width, signed ECG-style, variable integer part, variable fraction, mixed, over-limit (8+ digits, 2^24). Cycles per token and per digit, uniform and mixed tables.",
+   "links": {"part_of": ["$1"]}},
+  {"ref": "$4", "type": "issue", "title": "S3b-B1: decimal window for decode_floats with parity tests", "tags": ["task"],
+   "links": {"part_of": ["$1"], "depends_on": ["$3"]}},
+  {"ref": "$5", "type": "issue", "title": "S3b-B2: locked fixed-width decimals for decode_floats", "tags": ["task"],
+   "links": {"part_of": ["$1"], "depends_on": ["$4"]}},
+  {"ref": "$6", "type": "issue", "title": "S3b-B3: baseline tables and validation rationale for integer and float kernels", "tags": ["task"],
+   "body": "docs/SIMD_BASELINE.md tables and dropped variants; docs/DESIGN.md DES-028 validation rationale and the new float design entry.",
+   "links": {"part_of": ["$1"], "depends_on": ["$5"]}},
+  {"ref": "$7", "type": "issue", "title": "Deferred: SIMD decimal output as double, and int64 integer output", "tags": ["feature"],
+   "body": "Left off by decision while float and 8-digit integer kernels are built. Double needs mantissas to 15 digits (64-bit lane reduction or a two-half combine) and vdivpd; int64 needs 9-18 digit tokens. Existing double decimals stay on the scalar byte loop.",
+   "links": {"part_of": ["REQ-043"]}}
+]

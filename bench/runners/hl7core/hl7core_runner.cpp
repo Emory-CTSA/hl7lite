@@ -1,5 +1,7 @@
 // hl7core hl7bench/1 runner: parses each record with the hl7core library; CLI, threading and report are harness.hpp.
 #include <cstdint>
+#include <cstdio>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +23,9 @@
 #ifndef HL7CORE_RUNNER_BULK
 #define HL7CORE_RUNNER_BULK 0
 #endif
+// --number-stats: after the run, print the number-decode shape counters (REQ-049) summed over all threads and all
+// passes (prefix checks, warm-up and measured passes): counts only, never field text. Needs a build with
+// -DHL7CORE_RUNNER_NUMBER_STATS=ON (HL7CORE_NUMBER_STATS=1 for this runner); the default build has no counters.
 
 using hl7bench::Checks;
 using sv = std::string_view;
@@ -28,6 +33,51 @@ using sv = std::string_view;
 static volatile double g_sink;
 
 namespace {
+
+std::mutex g_stats_mu;
+hl7core::NumberStats g_stats;  // threads add theirs when their State ends (the thread's counters are still alive)
+
+// Prints the counters as `name value` lines (and the token total, which equals the parsed + bad tokens).
+// frugal: REQ-049
+void print_number_stats() {
+    if constexpr (!hl7core::kNumberStats) {
+        std::printf("number_stats: not compiled in (configure with -DHL7CORE_RUNNER_NUMBER_STATS=ON)\n");
+        return;
+    }
+    const hl7core::NumberStats& s = g_stats;
+    unsigned long long tok = s.tok_split + s.tok_general + s.tok_w16 + s.tok_single32 + s.tok_walk;
+    const auto line = [](const char* name, unsigned long long v) { std::printf("number_stats %-16s %llu\n", name, v); };
+    line("tok_split", s.tok_split);
+    line("tok_general", s.tok_general);
+    line("tok_w16", s.tok_w16);
+    line("tok_single32", s.tok_single32);
+    line("tok_walk", s.tok_walk);
+    char name[32];
+    for (unsigned L = 1; L <= 8; ++L) {
+        std::snprintf(name, sizeof name, "tok_stride_L%u", L);
+        line(name, s.tok_stride[L]);
+        tok += s.tok_stride[L];
+    }
+    for (unsigned L = 1; L <= 8; ++L) {
+        std::snprintf(name, sizeof name, "tok_lock_L%u", L);
+        line(name, s.tok_lock[L]);
+        tok += s.tok_lock[L];
+    }
+    for (unsigned L = 1; L <= 4; ++L) {
+        std::snprintf(name, sizeof name, "tok_lock8_L%u", L);
+        line(name, s.tok_lock8[L]);
+        tok += s.tok_lock8[L];
+    }
+    line("tokens", tok);
+    line("windows32", s.windows32);
+    line("windows16", s.windows16);
+    line("groups", s.groups);
+    line("sniffs", s.sniffs);
+    line("locks", s.locks);
+    line("lock_fails", s.lock_fails);
+    line("sniff_backoffs", s.sniff_backoffs);
+    line("backoffs", s.backoffs);
+}
 
 // Number of '~' and '^' bytes (the lexical value count of bench/SPEC.md). Vector blocks, scalar tail; never reads past v.
 // frugal: DES-017
@@ -63,6 +113,16 @@ struct Hl7coreRunner {
     struct State {  // one per worker, capacities reused across records
         hl7core::Message msg;
         std::vector<double> nums;  // HL7CORE_RUNNER_BULK: decode_numbers output
+        State() = default;
+        State(const State&) = delete;
+        State& operator=(const State&) = delete;
+        ~State() {  // ends on its worker thread: hand this thread's number-decode counters to the total
+            if constexpr (hl7core::kNumberStats) {
+                std::lock_guard<std::mutex> lk(g_stats_mu);
+                g_stats += hl7core::number_stats();
+                hl7core::number_stats_reset();
+            }
+        }
     };
     struct File {
         hl7core::MappedFile map;
@@ -125,4 +185,10 @@ struct Hl7coreRunner {
 
 }  // namespace
 
-int main(int argc, char** argv) { return hl7bench::run<Hl7coreRunner>(argc, argv); }
+int main(int argc, char** argv) {
+    bool stats = false;
+    for (int i = 1; i < argc; ++i) stats = stats || std::string_view(argv[i]) == "--number-stats";  // the harness ignores it
+    const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
+    if (stats && rc == 0) print_number_stats();
+    return rc;
+}

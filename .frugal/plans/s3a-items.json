@@ -1,0 +1,12 @@
+[
+  {"ref": "$1", "type": "issue", "title": "S3a-C0: tiny-field benchmark rows and report (cycles per field and per token, double/ints/floats)", "tags": ["task"],
+   "body": "Rows tiny/<setup>/<api>/<variant> over independent exact-size fields: 1-digit, 3-digit, signed, decimals, 2-3 token fields, 15-byte multi-token, bad tokens; callback, bulk double, decode_ints int16/int32, decode_floats; fixed cost per field from the N-token sweep; tools/tiny_report.py.",
+   "links": {"part_of": ["REQ-050"], "depends_on": ["ISS-037", "ISS-040"]}},
+  {"ref": "$2", "type": "issue", "title": "S3a-C1/C2: fixed per-field cost attribution and tiny-field kernels (bounded loads, single token path)", "tags": ["task"],
+   "body": "Profile the ~20 cycles per field and the bulk +15-20; build only what the numbers support: inlined fast entry for size < 16, bounded overlapping loads (no read outside the field), single-token fast path, SWAR integer value with validity; window on a padded copy measured once and dropped if it loses.",
+   "links": {"part_of": ["REQ-050"], "depends_on": ["$1"]}},
+  {"ref": "$3", "type": "issue", "title": "S3a-C4: parity tests for tiny fields (every length 1..40 at every offset, exact-size buffers) and tok_tiny counter", "tags": ["task"],
+   "links": {"part_of": ["REQ-050"], "depends_on": ["$2"]}},
+  {"ref": "$4", "type": "issue", "title": "S3a-C5: baseline tables and DES-027 reword to what was built, dropped variants with numbers", "tags": ["task"],
+   "links": {"part_of": ["REQ-050"], "depends_on": ["$3"]}}
+]

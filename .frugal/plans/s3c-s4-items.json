@@ -1,0 +1,14 @@
+[
+  {"ref": "$1", "type": "design", "title": "SSE2 16-byte number window with a whole-window validity test: no per-token validity, branch-free sign",
+   "body": "number_window16 beside number_window32: 16-bit masks (digits | separators | signs at token starts, a digit after every sign, no 9-byte token) for the bytes up to the last separator, then swar_value per token without validity and the sign or-ed into bit 63. SSE2 only. Added as NumWin::w16v next to the old window and kept only if it beats noise on the sse2 build's integer regimes and loses on no regime on either build.",
+   "links": {"implements": ["REQ-043"], "part_of": ["CAP-001"]}},
+  {"ref": "$2", "type": "issue", "title": "S3c-C0: SSE2 baseline build and w16 rows for every regime (sse2 and avx2 release builds)", "tags": ["task"],
+   "links": {"part_of": ["REQ-043"], "depends_on": ["ISS-038"]}},
+  {"ref": "$3", "type": "issue", "title": "S3c-C1/C2: number_window16 kernel, NumWin::w16v, parity tests, measurement, keep-or-drop and docs", "tags": ["task"],
+   "links": {"part_of": ["REQ-043"], "depends_on": ["$2"]}},
+  {"ref": "$4", "type": "issue", "title": "S4-E0/E1/E2: Message::has_escape() in the three scan paths (outside the encoding-characters field) and persisted tests", "tags": ["task"],
+   "body": "has_escape() is true iff the escape character occurs in the body outside MSH.2. Vector blocks OR a cmpeq of the escape character, the first blocks mask off the encoding field, the scalar tail and the scalar reference compare. Tests: equality with body.find(esc, ek) for fixtures, corpus messages, an escape at every position 0..80, non-default escape characters, all three scan kernels.",
+   "links": {"part_of": ["REQ-046"], "depends_on": ["ISS-038"]}},
+  {"ref": "$5", "type": "issue", "title": "S4-E3/E4: tokenize overhead and handler-loop saving measured, DES-025 reworded, docs", "tags": ["task"],
+   "links": {"part_of": ["REQ-046"], "depends_on": ["$4"]}}
+]

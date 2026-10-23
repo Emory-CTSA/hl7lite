@@ -1,0 +1,320 @@
+// decode_floats (REQ-051, DES-029): decimal and integer text to float against an independent reference (split on rep/comp, skip empty
+// tokens, a token is [+-](digits[.digits]|.digits)[e[+-]digits] converted by strtof, non-finite = bad). Every stored value must equal
+// the reference bit for bit. Inputs go into exact-size heap buffers and outputs into exact-size arrays (a read past the input or a write
+// past the capacity is an ASan finding); a canary array checks that nothing past `cap` is touched with a larger buffer.
+// Covered: boundaries around 2^24, junk, dots in every position, 9+ byte tokens, uniform fixed-shape arrays (every integer/fraction
+// length), mixed shapes at every window offset, capacity limits, number characters as separators, and the division identity
+// float(m) / 10^f == strtof(decimal) over dense and random mantissas.
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "hl7core/text.hpp"
+
+using namespace hl7core;
+using std::string;
+using std::string_view;
+
+namespace {
+
+struct Ref {
+  std::vector<float> v;
+  NumberCount c;
+};
+
+bool is_dig(char ch) { return ch >= '0' && ch <= '9'; }
+
+// strtof on a token that matches the grammar [+-](digits[.digits]|.digits)[e[+-]digits]; non-finite results are not numbers.
+bool ref_float(string_view t, float& v) {
+  std::size_t i = 0, nd = 0;
+  if (t[0] == '+' || t[0] == '-') ++i;
+  while (i < t.size() && is_dig(t[i])) ++i, ++nd;
+  if (i < t.size() && t[i] == '.') {
+    ++i;
+    while (i < t.size() && is_dig(t[i])) ++i, ++nd;
+  }
+  if (nd == 0) return false;
+  if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+    ++i;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
+    std::size_t ne = 0;
+    while (i < t.size() && is_dig(t[i])) ++i, ++ne;
+    if (!ne) return false;
+  }
+  if (i != t.size()) return false;
+  const string z(t);
+  errno = 0;
+  const float f = std::strtof(z.c_str(), nullptr);
+  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return false;  // overflow and underflow to zero are out of range (as from_chars)
+  v = f;
+  return true;
+}
+
+Ref reference(string_view s, const Separators& sp) {
+  Ref r;
+  std::size_t i = 0;
+  while (i < s.size()) {
+    if (s[i] == sp.rep || s[i] == sp.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i;
+    while (e < s.size() && s[e] != sp.rep && s[e] != sp.comp) ++e;
+    float v;
+    if (ref_float(s.substr(i, e - i), v)) {
+      r.v.push_back(v);
+      ++r.c.parsed;
+    } else {
+      ++r.c.bad;
+    }
+    i = e;
+  }
+  return r;
+}
+
+std::uint32_t bits(float f) {
+  std::uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+
+// frugal: verifies REQ-051
+// Runs decode_floats on an exact-size copy of `s` with an exact-size output of `cap` floats and compares with the reference.
+void check(string_view s, const Separators& sp, std::size_t cap, const char* what) {
+  const auto in = std::make_unique<char[]>(s.size() ? s.size() : 1);
+  if (!s.empty()) std::memcpy(in.get(), s.data(), s.size());
+  const Ref ref = reference(string_view(in.get(), s.size()), sp);
+  const auto out = std::make_unique<float[]>(cap ? cap : 1);
+  NumberCount c;
+  const std::size_t n = decode_floats(string_view(in.get(), s.size()), sp, out.get(), cap, c);
+  const std::size_t want = std::min(cap, ref.v.size());
+  bool same = n == want && c.parsed == ref.c.parsed && c.bad == ref.c.bad;
+  for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(ref.v[k]);
+  if (!same) {
+    std::fprintf(stderr, "decode_floats mismatch (%s): len %zu cap %zu stored %zu/%zu parsed %zu/%zu bad %zu/%zu\n", what, s.size(), cap, n, want,
+                 c.parsed, ref.c.parsed, c.bad, ref.c.bad);
+    for (std::size_t k = 0; k < n && k < want; ++k)
+      if (bits(out[k]) != bits(ref.v[k])) {
+        std::fprintf(stderr, "  value %zu: got %.9g (%08x) want %.9g (%08x)\n", k, out[k], bits(out[k]), ref.v[k], bits(ref.v[k]));
+        break;
+      }
+    std::fprintf(stderr, "  input: %.200s\n", string(s).c_str());
+  }
+  REQUIRE(same);
+}
+void check(string_view s, const char* what) {
+  const Separators sp;
+  const std::size_t n = reference(s, sp).v.size();
+  check(s, sp, n + 3, what);
+  check(s, sp, n, what);
+}
+
+constexpr const char* kSeps = "~^";
+std::mt19937_64 rng(0xF10A7);
+
+// a integer digits (no leading zero unless a == 1), a '.' and b fraction digits when b > 0 (b == 0 and dot: "12.")
+string number(unsigned a, unsigned b, bool dot = true) {
+  string s;
+  for (unsigned k = 0; k < a; ++k) s.push_back(static_cast<char>('0' + (k == 0 && a > 1 ? 1 + rng() % 9 : rng() % 10)));
+  if (b || (dot && a == 0)) s.push_back('.');
+  for (unsigned k = 0; k < b; ++k) s.push_back(static_cast<char>('0' + rng() % 10));
+  return s;
+}
+// n tokens of a.b shape; sg: 0 none, '-', '+', 'P' random +/-, 'H' half '-'
+string uniform(unsigned a, unsigned b, unsigned n, char sg, char sep) {
+  string s;
+  for (unsigned i = 0; i < n; ++i) {
+    if (i) s.push_back(sep);
+    if (sg == 'P') s.push_back(rng() % 2 ? '-' : '+');
+    else if (sg == 'H') {
+      if (rng() % 2) s.push_back('-');
+    } else if (sg) {
+      s.push_back(sg);
+    }
+    s += number(a, b);
+  }
+  return s;
+}
+// a random token of any supported family
+string any_token() {
+  string s;
+  switch (rng() % 12) {
+    case 0: case 1: case 2: s = number(1 + rng() % 5, 1 + rng() % 3); break;
+    case 3: s = number(1 + rng() % 7, 0); break;
+    case 4: s = number(1 + rng() % 4, 2); break;
+    case 5: s = number(1 + rng() % 3, 1 + rng() % 7); break;
+    case 6: s = number(1 + rng() % 12, rng() % 6); break;                       // 9+ bytes now and then
+    case 7: s = number(0, 1 + rng() % 4); break;                                // ".5": the window declines, the scalar tier accepts
+    case 8: s = number(1 + rng() % 4, 0) + "."; break;                          // "5."
+    case 9: s = number(1, 2) + "." + number(1, 1, false); break;                // two dots
+    case 10: s = "x" + number(1, 2); break;                                      // junk
+    default: s = number(1 + rng() % 8, 1 + rng() % 3) + "e" + std::to_string(rng() % 7); break;  // exponent
+  }
+  if (rng() % 3 == 0) s.insert(s.begin(), rng() % 2 ? '-' : '+');
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("decode_floats: boundaries, junk and scalar tier", "[floats]") {
+  std::vector<string> toks = {"0", "-0", "+0", "0.0", "-0.0", "+0.0", "1.5", "-1.5", "+1.5", ".5", "-.5", "+.5", "5.", "-5.", "1.", "0.", ".",
+                              "-.", "+.", "-", "+", "1.2.3", "1..2", "..5", "--5", "+-5", "-+5", "5-", "5+", "1 2", "abc", "inf", "-inf", "nan",
+                              "1e3", "1E3", "2.5e-3", "1e", "1e+", "e5", "1e50", "-1e50", "0x10", "007", "0.007", "-007.50",
+                              "16777215", "16777216", "16777217", "16777218", "-16777217", "33554432", "1.6777215", "1.6777216", "1.6777217",
+                              "0.16777216", "0.16777217", "167772.15", "167772.16", "167772.17", "99999999", "9999999.9", "99999.999",
+                              "123456789", "1234567.89", "12345.6789", "0.000000001", "0.00000001", "0.0000001", "000000000000000000012.5",
+                              "3.4028235e38", "3.5e38", "0.1", "0.2", "0.3", "0.7", "1.1", "2.675", "8.1", "9.995", "0.000001", "100000.5"};
+  string all;
+  for (const string& t : toks) {
+    check(t, "single token");
+    all += t + (all.size() % 2 ? '~' : '^');
+  }
+  check(all, "all boundary tokens");
+  check("", "empty");
+  check("~", "one separator");
+  check("~~^^~", "only separators");
+  check("1.5~~~2.5^^^3.5~", "empty tokens");
+}
+
+TEST_CASE("decode_floats: locked-style uniform arrays, every shape and tail", "[floats]") {
+  for (const char sep : string(kSeps))
+    for (const char sg : {'\0', '-', '+', 'P', 'H'})
+      for (unsigned a = 1; a <= 7; ++a)
+        for (unsigned b = 0; b <= 7; ++b)
+          for (const unsigned n : {1u, 3u, 7u, 8u, 15u, 16u, 17u, 33u, 100u}) {
+            const string s = uniform(a, b, n, sg, sep);
+            check(s, "uniform");
+            check(s + sep, "uniform, trailing separator");
+          }
+}
+
+TEST_CASE("decode_floats: mixed shapes at every window offset", "[floats]") {
+  for (const char sep : string(kSeps))
+    for (unsigned pre = 0; pre <= 40; ++pre) {
+      string s(pre, '7');
+      s.push_back(sep);
+      for (unsigned i = 0; i < 40; ++i) {
+        if (i) s.push_back(sep);
+        s += number(1 + rng() % 4, 1 + rng() % 3);
+      }
+      check(s, "offset");
+    }
+}
+
+TEST_CASE("decode_floats: random token soup", "[floats]") {
+  for (unsigned round = 0; round < 3000; ++round) {
+    string s;
+    const unsigned n = 1 + rng() % 90;
+    for (unsigned i = 0; i < n; ++i) {
+      s += any_token();
+      if (i + 1 < n || rng() % 2) s.push_back(kSeps[rng() % 2]);
+      if (rng() % 11 == 0) s.push_back(kSeps[rng() % 2]);  // an empty token
+    }
+    check(s, "soup");
+  }
+}
+
+TEST_CASE("decode_floats: one bad token inside a decimal run", "[floats]") {
+  for (const char* bad : {"1.2.3", "x.5", "5.x", "..", "1e", "12345.6789", "123456789", ".", "-", "1,5", "16777217", "0.16777217"})
+    for (unsigned at = 0; at < 70; at += 3) {
+      string s;
+      for (unsigned i = 0; i < 70; ++i) {
+        if (i) s.push_back('~');
+        s += i == at ? string(bad) : number(2, 2);
+      }
+      check(s, "bad token");
+    }
+}
+
+TEST_CASE("decode_floats: capacity limits", "[floats]") {
+  const string s = uniform(2, 2, 100, 'H', '~');
+  const Separators sp;
+  for (const std::size_t cap : {0u, 1u, 7u, 8u, 9u, 15u, 16u, 17u, 31u, 32u, 33u, 99u, 100u, 101u}) check(s, sp, cap, "cap");
+  // nothing at or past out + cap is written even when the window could store 16
+  std::vector<float> out(64, 12345.f);
+  NumberCount c;
+  const std::size_t n = decode_floats(s, sp, out.data(), 20, c);
+  REQUIRE(n == 20);
+  REQUIRE(c.parsed == 100);
+  for (std::size_t k = 20; k < out.size(); ++k) REQUIRE(out[k] == 12345.f);
+}
+
+TEST_CASE("decode_floats: number characters as separators", "[floats]") {
+  for (const char c : {'.', '+', '-', '5'}) {
+    Separators sp;
+    sp.rep = c;
+    const string s = "1.5~2.5^3" + string(1, c) + "4.25" + string(1, c) + "-1" + string(1, c) + "+2.5" + string(1, c);
+    check(s, sp, 16, "number-character separator");
+  }
+}
+
+TEST_CASE("decode_floats: float(m) / 10^f equals the decimal's correctly rounded float", "[floats]") {
+  // m up to 2^24 with 0..7 fraction digits, as text; a block of 64 tokens so the window path converts them
+  const auto run = [](const std::vector<std::uint32_t>& ms, unsigned f) {
+    for (std::size_t base = 0; base < ms.size(); base += 64) {
+      string s;
+      for (std::size_t i = base; i < ms.size() && i < base + 64; ++i) {
+        string d = std::to_string(ms[i]);
+        if (f) {
+          if (d.size() <= f) d.insert(0, f + 1 - d.size(), '0');
+          d.insert(d.size() - f, ".");
+        }
+        if (d.size() > 8) d.erase(0, 0);  // longer tokens exercise the decline path; still compared bit for bit
+        if (i != base) s.push_back('~');
+        s += d;
+      }
+      check(s, Separators{}, 64, "division identity");
+    }
+  };
+  for (unsigned f = 0; f <= 7; ++f) {
+    std::vector<std::uint32_t> ms;
+    for (std::uint32_t m = 0; m < 20000; ++m) ms.push_back(m);
+    for (std::uint32_t m = (1u << 24) - 3000; m <= (1u << 24) + 3000; ++m) ms.push_back(m);
+    for (unsigned k = 0; k < 30000; ++k) ms.push_back(static_cast<std::uint32_t>(rng() % ((1u << 24) + 1)));
+    run(ms, f);
+  }
+}
+
+TEST_CASE("decode_floats: corrupted tokens inside locked decimal runs", "[floats]") {
+  // fixed-width runs (every dot position of widths 3..8, no sign / '-' / per-token sign) with one token replaced at a time
+  const std::vector<string> bad = {"x", "", "1", "12", "1.2.3", "..", "-", "9999999.9", "1e5", "ab.cd", "0", "-0.0", "+0.0", "5.", ".5"};
+  for (unsigned L = 3; L <= 8; ++L)
+    for (unsigned K = 1; K + 2 <= L; ++K)
+      for (const char sg : {'\0', '-', 'P'}) {
+        const unsigned a = K, b = L - 1 - K;  // digits before and after the dot (sign excluded)
+        const unsigned a2 = sg ? a - 1 : a;
+        if (a2 < 1) continue;
+        for (unsigned at : {0u, 1u, 15u, 16u, 17u, 31u, 40u, 63u, 64u}) {
+          std::vector<string> toks;
+          for (unsigned i = 0; i < 70; ++i) {
+            string t = number(a2, b);
+            if (sg == 'P') t.insert(t.begin(), rng() % 2 ? '-' : '+');
+            else if (sg) t.insert(t.begin(), sg);
+            toks.push_back(t);
+          }
+          for (const string& x : bad) {
+            auto v = toks;
+            v[at] = x;
+            string s;
+            for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "~" : "") + v[i];
+            check(s, "locked decimal run with a bad token");
+          }
+          // a different length mid-way, and a flipped sign
+          auto v = toks;
+          v[at] = toks[at].substr(1);
+          string s;
+          for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "~" : "") + v[i];
+          check(s, "locked decimal run, shorter token");
+        }
+      }
+}

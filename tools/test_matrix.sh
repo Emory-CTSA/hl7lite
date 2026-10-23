@@ -1,0 +1,31 @@
+#!/bin/sh
+# Builds and tests hl7core for every preset of the SIMD/sanitizer matrix; one result line per preset.
+# usage: tools/test_matrix.sh [preset ...]   (default: scalar sse2 test-avx2 asan asan-avx2 tsan)
+# Sanitizer presets run under `setarch -R` (no ASLR) when it is available: on kernels with a high vm.mmap_rnd_bits (WSL2
+# 6.x) ASan/TSan abort with "unexpected memory mapping"; the wrapper covers the build too (ctest discovery runs the binary).
+cd "$(dirname "$0")/.." || exit 2
+presets=${*:-scalar sse2 test-avx2 asan asan-avx2 tsan}
+status=0
+for p in $presets; do
+  case $p in
+    test-avx2) dir=build/avx2 ;;
+    *) dir=build/$p ;;
+  esac
+  wrap=""
+  case $p in
+    asan*|tsan*) command -v setarch >/dev/null 2>&1 && wrap="setarch $(uname -m) -R" ;;
+  esac
+  log=$(mktemp)
+  if ! { cmake --preset "$p" && $wrap cmake --build "$dir"; } >"$log" 2>&1; then
+    echo "$p: FAIL build (log $log)"
+    status=1
+    continue
+  fi
+  summary=$($wrap ctest --test-dir "$dir" -j 4 2>&1 | grep 'tests passed')
+  case $summary in
+    100%*) echo "$p: PASS ${summary#*out of }" ;;
+    *) echo "$p: FAIL ${summary:-ctest did not finish}"; status=1 ;;
+  esac
+  rm -f "$log"
+done
+exit $status

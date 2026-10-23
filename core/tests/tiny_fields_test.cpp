@@ -1,0 +1,225 @@
+// Tiny fields (REQ-050, DES-027): numeric fields under 16 bytes through for_each_number / decode_numbers (double), decode_ints (int16, uint16,
+// int32, uint32) and decode_floats, against independent references (split on rep/comp, skip empty tokens, per-token parse). Every input
+// goes into an exact-size heap buffer, so a read past the field is an ASan finding in the asan presets. Exhaustive: every string of
+// length 1..5 over a 10-character alphabet (digits, signs, dot, both separators, junk, exponent); random strings of length 6..15 over the same
+// alphabet; plus typical fields (98.6, -0.85, 142, 12~34, ...) at every length from 1 to 40 with the field placed at every offset of a longer text.
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "hl7core/text.hpp"
+
+using namespace hl7core;
+using std::string;
+using std::string_view;
+
+namespace {
+
+const Separators kSp;
+
+std::vector<string_view> tokens(string_view s) {
+  std::vector<string_view> v;
+  std::size_t i = 0;
+  while (i < s.size()) {
+    if (s[i] == kSp.rep || s[i] == kSp.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i;
+    while (e < s.size() && s[e] != kSp.rep && s[e] != kSp.comp) ++e;
+    v.push_back(s.substr(i, e - i));
+    i = e;
+  }
+  return v;
+}
+
+bool dig(char c) { return c >= '0' && c <= '9'; }
+
+// [+-]digits{1,} that fits I
+template <class I>
+bool ref_int(string_view t, I& v) {
+  bool neg = false;
+  if (t[0] == '-' || t[0] == '+') {
+    neg = t[0] == '-';
+    t.remove_prefix(1);
+    if (t.empty()) return false;
+  }
+  unsigned long long m = 0;
+  for (const char c : t) {
+    if (!dig(c)) return false;
+    if (m < (1ull << 50)) m = m * 10 + static_cast<unsigned>(c - '0');
+  }
+  const long long x = neg ? -static_cast<long long>(m) : static_cast<long long>(m);
+  if (x < static_cast<long long>(std::numeric_limits<I>::min()) || x > static_cast<long long>(std::numeric_limits<I>::max())) return false;
+  v = static_cast<I>(x);
+  return true;
+}
+
+// [+-](digits[.digits]|.digits)[e[+-]digits] by strtof; non-finite is not a number
+bool ref_float(string_view t, float& v) {
+  std::size_t i = 0, nd = 0;
+  if (t[0] == '+' || t[0] == '-') ++i;
+  while (i < t.size() && dig(t[i])) ++i, ++nd;
+  if (i < t.size() && t[i] == '.') {
+    ++i;
+    while (i < t.size() && dig(t[i])) ++i, ++nd;
+  }
+  if (!nd) return false;
+  if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+    ++i;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
+    std::size_t ne = 0;
+    while (i < t.size() && dig(t[i])) ++i, ++ne;
+    if (!ne) return false;
+  }
+  if (i != t.size()) return false;
+  const string z(t);
+  errno = 0;
+  const float f = std::strtof(z.c_str(), nullptr);
+  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return false;  // overflow and underflow to zero are out of range (as from_chars)
+  v = f;
+  return true;
+}
+
+std::uint64_t bits(double d) {
+  std::uint64_t u;
+  std::memcpy(&u, &d, 8);
+  return u;
+}
+std::uint32_t bits(float f) {
+  std::uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+
+template <class T>
+void fail(const char* api, string_view s, const char* what, std::size_t got, std::size_t want, T extra = T{}) {
+  std::fprintf(stderr, "tiny field mismatch (%s, %s): '%.40s' len %zu got %zu want %zu\n", api, what, string(s).c_str(), s.size(), got, want);
+  (void)extra;
+}
+
+// frugal: verifies REQ-050
+// One field through every API on an exact-size copy; capacities: all, and 1 (stored prefix and whole-text counts).
+void check_field(string_view in) {
+  const auto buf = std::make_unique<char[]>(in.size());
+  std::memcpy(buf.get(), in.data(), in.size());
+  const string_view s(buf.get(), in.size());
+  const std::vector<string_view> tk = tokens(s);
+
+  for (const std::size_t cap : {std::size_t{16}, std::size_t{1}}) {
+    {  // double: for_each_number_split is the reference
+      std::vector<double> want;
+      std::size_t bad = 0;
+      for (const string_view t : tk) {
+        double v;
+        if (parse_double(t, v)) want.push_back(v);
+        else ++bad;
+      }
+      std::vector<double> cb;
+      const NumberCount c1 = for_each_number(s, kSp, [&](double v) { cb.push_back(v); });
+      const auto out = std::make_unique<double[]>(cap);
+      NumberCount c2;
+      const std::size_t n = decode_numbers(s, kSp, out.get(), cap, c2);
+      bool same = c1.parsed == want.size() && c1.bad == bad && cb.size() == want.size() && c2.parsed == want.size() && c2.bad == bad &&
+                  n == std::min(cap, want.size());
+      for (std::size_t k = 0; same && k < want.size(); ++k) same = bits(cb[k]) == bits(want[k]);
+      for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(want[k]);
+      if (!same) fail<int>("double", s, "values or counts", n, want.size());
+      REQUIRE(same);
+    }
+    {  // float
+      std::vector<float> want;
+      std::size_t bad = 0;
+      for (const string_view t : tk) {
+        float v;
+        if (ref_float(t, v)) want.push_back(v);
+        else ++bad;
+      }
+      const auto out = std::make_unique<float[]>(cap);
+      NumberCount c;
+      const std::size_t n = decode_floats(s, kSp, out.get(), cap, c);
+      bool same = c.parsed == want.size() && c.bad == bad && n == std::min(cap, want.size());
+      for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(want[k]);
+      if (!same) fail<int>("float", s, "values or counts", n, want.size());
+      REQUIRE(same);
+    }
+  }
+  const auto ints = [&](auto tag) {
+    using I = decltype(tag);
+    std::vector<I> want;
+    std::size_t bad = 0;
+    for (const string_view t : tk) {
+      I v;
+      if (ref_int<I>(t, v)) want.push_back(v);
+      else ++bad;
+    }
+    for (const std::size_t cap : {std::size_t{16}, std::size_t{1}}) {
+      const auto out = std::make_unique<I[]>(cap);
+      IntCount c;
+      const std::size_t n = decode_ints<I>(s, kSp, out.get(), cap, c);
+      bool same = c.parsed == want.size() && c.bad == bad && n == std::min(cap, want.size());
+      for (std::size_t k = 0; same && k < n; ++k) same = out[k] == want[k];
+      if (!same) fail<int>("int", s, "values or counts", n, want.size());
+      REQUIRE(same);
+    }
+  };
+  ints(std::int16_t{});
+  ints(std::uint16_t{});
+  ints(std::int32_t{});
+  ints(std::uint32_t{});
+}
+
+constexpr const char kAlpha[] = {'0', '1', '9', '-', '+', '.', '~', '^', 'x', 'e'};
+
+}  // namespace
+
+TEST_CASE("tiny fields: every string of length 1..5 over the alphabet", "[tiny]") {
+  string s;
+  for (unsigned len = 1; len <= 5; ++len) {
+    std::size_t total = 1;
+    for (unsigned i = 0; i < len; ++i) total *= sizeof kAlpha;
+    for (std::size_t k = 0; k < total; ++k) {
+      s.assign(len, '0');
+      std::size_t x = k;
+      for (unsigned i = 0; i < len; ++i, x /= sizeof kAlpha) s[i] = kAlpha[x % sizeof kAlpha];
+      check_field(s);
+    }
+  }
+}
+
+TEST_CASE("tiny fields: random strings of length 6..15", "[tiny]") {
+  std::mt19937_64 g(0x71A7F1E1D);
+  for (unsigned round = 0; round < 60000; ++round) {
+    const unsigned len = 6 + g() % 10;
+    string s(len, '0');
+    // mostly digits so that real tokens form, with separators, dots and signs sprinkled in
+    for (char& c : s) c = g() % 3 ? static_cast<char>('0' + g() % 10) : kAlpha[g() % sizeof kAlpha];
+    check_field(s);
+  }
+}
+
+TEST_CASE("tiny fields: typical fields at every length and offset", "[tiny]") {
+  const std::vector<string> fields = {"7", "142", "-12", "98.6", "-0.85", "12.345", "123456", "1234567.8", "16777216", "16777217", "99999999.9",
+                                     "12~34", "1.5^2.5", "7~8~9", "1~2~3~4~5~6~7~8", "-1~+2~-3~+4~-5", "0.1~0.2~0.3~0.4", "abc", "1e5", "1.2.3",
+                                     "12~", "~12", "~~12~~", "-", "+", ".", "0", "-0", "-0.0"};
+  for (const string& f : fields) check_field(f);
+  // the field as the head of a longer text at every length 1..40 (the longer text takes the window and lock paths for 16+ bytes)
+  for (const string& f : fields)
+    for (unsigned len = 1; len <= 40; ++len) {
+      string s;
+      while (s.size() < len) s += (s.empty() ? "" : "~") + f;
+      s.resize(len);
+      check_field(s);
+    }
+}

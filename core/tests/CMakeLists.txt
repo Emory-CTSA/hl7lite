@@ -5,7 +5,7 @@ set(DIGESTS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/digests.txt)
 find_package(Threads REQUIRED)
 add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp
                message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp
-               json_test.cpp profile_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp)
+               json_test.cpp profile_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp decode_ints_test.cpp decode_floats_test.cpp tiny_fields_test.cpp)
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
                            HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
@@ -15,6 +15,12 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
                            HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core")
 include(Catch)
 catch_discover_tests(hl7core_tests)   # one ctest entry per TEST_CASE, named as in the source (frugal selects by name)
+
+# Shape counters (REQ-049): their own binary, because HL7CORE_NUMBER_STATS changes text.hpp's inline code.
+add_executable(hl7core_number_stats_test number_stats_test.cpp)
+target_link_libraries(hl7core_number_stats_test PRIVATE hl7core Catch2::Catch2WithMain)
+target_compile_definitions(hl7core_number_stats_test PRIVATE HL7CORE_NUMBER_STATS=1)
+catch_discover_tests(hl7core_number_stats_test)
 
 # Plain C11 consumer + C++ reference writer, compared byte for byte per (kind, seed) in digests.txt.
 add_executable(c_abi_test c/c_abi_test.c)

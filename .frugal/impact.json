@@ -14,7 +14,12 @@
       "core/bench/simd_bench.cpp",
       "core/include/hl7core/text.hpp",
       "core/tests/simd_parity_test.cpp",
-      ".frugal/impact.json"
+      ".frugal/impact.json",
+      "CMakePresets.json",
+      "tools/test_matrix.sh",
+      "docs/TESTING.md",
+      ".frugal/items",
+      ".frugal/plans"
     ],
     "select": []
   },

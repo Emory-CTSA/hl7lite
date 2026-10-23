@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -300,4 +301,103 @@ TEST_CASE("message for_each_field yields exactly the field() views in order for 
   }
   CHECK(segments > 100);
   CHECK(fields > 1000);
+}
+
+// has_escape() (REQ-046, DES-025): the escape character occurs outside the encoding-characters field (MSH-2).
+namespace {
+// Independent reference: the first byte at or after index 4 that is the field separator or CR/LF ends MSH-2; search the rest for the escape character.
+bool ref_has_escape(string_view body) {
+  const char fs = body[3];
+  std::size_t ek = 4;
+  while (ek < body.size() && body[ek] != fs && body[ek] != '\r' && body[ek] != '\n') ++ek;
+  const char esc = body[4 + 2];  // MSH-2 is comp, rep, esc, ...
+  return body.find(esc, ek) != string_view::npos;
+}
+// parse with every scan kernel this build has (and the default entry point); each must agree with the reference
+void check_escape(const string& text, const char* what) {
+  const auto buf = std::make_unique<char[]>(text.size());
+  std::memcpy(buf.get(), text.data(), text.size());
+  const string_view in(buf.get(), text.size());
+  Message m;
+  for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+    if (!detail::scan_available(k)) continue;
+    const Status st = detail::parse_as(k, in, m);
+    if (!st.ok()) return;  // not a message
+    const bool want = ref_has_escape(m.body());
+    if (m.has_escape() != want) {
+      INFO(what << ": scan " << static_cast<int>(k) << " size " << text.size() << " want " << want);
+    }
+    REQUIRE(m.has_escape() == want);
+  }
+  if (parse(in, m).ok()) REQUIRE(m.has_escape() == ref_has_escape(m.body()));
+}
+}  // namespace
+
+// frugal: verifies REQ-046
+TEST_CASE("has_escape equals a search past MSH-2 for every fixture record and sample, in every scan kernel") {
+  std::size_t checked = 0, with = 0;
+  for (const char* name : testutil::kFixtureFiles)
+    for (const string& rec : testutil::fixture_records(name)) {
+      check_escape(rec, name);
+      Message m;
+      if (parse(rec, m).ok()) {
+        ++checked;
+        with += m.has_escape();
+      }
+    }
+  for (const string& s : testutil::samples()) check_escape(s, "sample");
+  CHECK(checked > 10);
+  INFO("messages with an escape: " << with << " of " << checked);
+}
+
+// frugal: verifies REQ-046
+TEST_CASE("has_escape: an escape at every position of the body, CR LF and CRLF, small and block-sized messages") {
+  for (const char* term : {"\r", "\n", "\r\n"}) {
+    const string head = string("MSH|^~\\&|SND|FAC") + term + "PID|1||X1" + term + "OBX|1|ST|T||";
+    for (std::size_t len = 0; len <= 140; ++len) {
+      string base = head + string(len, 'x');
+      check_escape(base, "no escape");  // MSH-2 alone: false
+      for (std::size_t at = head.size() - 12; at < base.size(); ++at) {
+        string s = base;
+        s[at] = '\\';
+        check_escape(s, "one escape");
+      }
+    }
+  }
+}
+
+// frugal: verifies REQ-046
+TEST_CASE("has_escape: non-default escape characters and encoding fields of 3, 4 and 5 characters") {
+  struct Enc { const char* enc; char esc; };
+  for (const Enc e : {Enc{"^~!&", '!'}, Enc{"#*~@&", '~'}, Enc{"^~\\", '\\'}, Enc{"^~\\&\\", '\\'}, Enc{"^~\\&#", '\\'}, Enc{"@!#$%", '#'}}) {
+    for (const char fs : {'|', '+'}) {
+      const string hdr = string("MSH") + fs + e.enc + fs + "A" + fs + "B";
+      for (std::size_t pad : {0u, 3u, 14u, 15u, 16u, 17u, 31u, 32u, 33u, 70u}) {
+        const string plain = hdr + string(pad, 'y');
+        check_escape(plain, "no escape in the body");
+        for (std::size_t at = hdr.size() - 1; at < plain.size(); ++at) {
+          string s = plain;
+          s[at] = e.esc;
+          check_escape(s, "escape in the body");
+        }
+      }
+    }
+  }
+}
+
+// frugal: verifies REQ-046
+TEST_CASE("has_escape: false for an escape only in MSH-2, true after it, reset by clear and by the next parse") {
+  Message m;
+  REQUIRE(parse(string("MSH|^~\\&|A|B"), m).ok());
+  CHECK_FALSE(m.has_escape());
+  REQUIRE(parse(string("MSH|^~\\&|A|B\rOBX|1|ST|x||a\\F\\b"), m).ok());
+  CHECK(m.has_escape());
+  REQUIRE(parse(string("MSH|^~\\&|A|B"), m).ok());
+  CHECK_FALSE(m.has_escape());  // a later parse into the same Message starts clean
+  REQUIRE(parse(string("MSH|^~\\&|A|\\"), m).ok());
+  CHECK(m.has_escape());
+  m.clear();
+  CHECK_FALSE(m.has_escape());
+  REQUIRE(parse(string("MSH|^~\\&\\|A|B"), m).ok());  // the escape character twice in MSH-2 (a fifth encoding character)
+  CHECK_FALSE(m.has_escape());
 }
