@@ -5,6 +5,7 @@
 #include <initializer_list>
 #include <string>
 
+#include "hl7core/engine.hpp"
 #include "hl7core/json.hpp"
 
 namespace hl7core {
@@ -265,6 +266,7 @@ class Loader {
   bool recipe_bodies(Value v);
   bool vendors(Value v);
   bool dispatch(Value v);
+  bool value_rules(Value v);
   bool examples(Value v);
   bool coding(Value v);
   bool check_hook(std::string_view name);
@@ -1276,6 +1278,105 @@ bool Loader::dispatch(Value v) {
   return ok;
 }
 
+// frugal: REQ-055
+bool Loader::value_rules(Value v) {
+  if (!want(v, Kind::array)) return false;
+  std::size_t i = 0;
+  bool ok = true;
+  v.each([&](Value e) {
+    if (!ok) return;
+    Seg s(*this, i++);
+    if (!want(e, Kind::object) || !check_keys(e, {"id", "engine", "fields", "tests"})) {
+      ok = false;
+      return;
+    }
+    ValueRule r;
+    std::string engine;
+    if (!req_string(e, "id", r.id) || !req_string(e, "engine", engine)) {
+      ok = false;
+      return;
+    }
+    for (const auto& o : p_.value_rules)
+      if (o.id == r.id) {
+        Seg s2(*this, "id");
+        ok = fail(ProfileErr::duplicate_id);
+        return;
+      }
+    {
+      Seg s2(*this, "engine");
+      const EngineId id = engine_from_name(engine);   // an engine that is unknown or not instantiated (i64) is a load error
+      if (id == EngineId::none || !engine_instantiated(id)) {
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+      r.engine = static_cast<std::uint8_t>(id);
+    }
+    if (const Value fl = e.find("fields")) {
+      Seg s2(*this, "fields");
+      std::vector<std::string> names;
+      if (!string_list(fl, names)) {
+        ok = false;
+        return;
+      }
+      for (const auto& n : names) {
+        FieldRef f;
+        if (!field_ref(n, f)) {
+          ok = false;
+          return;
+        }
+        r.fields.push_back(f);
+      }
+    }
+    if (r.fields.empty()) r.fields.push_back(FieldRef{segment_tag("OBX"), 5});
+    const Value ts = e.find("tests");
+    if (!ts) {
+      Seg s2(*this, "tests");
+      ok = fail(ProfileErr::missing_key);
+      return;
+    }
+    Seg s2(*this, "tests");
+    if (!want(ts, Kind::array)) {
+      ok = false;
+      return;
+    }
+    std::size_t k = 0;
+    ts.each([&](Value te) {
+      if (!ok) return;
+      Seg s3(*this, k++);
+      ValueTest t;
+      std::string field;
+      if (!want(te, Kind::object) || !check_keys(te, {"field", "when"}) || !req_string(te, "field", field)) {
+        ok = false;
+        return;
+      }
+      {
+        Seg s4(*this, "field");
+        if (!field_ref(field, t.field)) {
+          ok = false;
+          return;
+        }
+      }
+      if (const Value w = te.find("when")) {
+        Seg s4(*this, "when");
+        Ctx c;
+        CondInfo info;
+        if (!cond(w, c, t.when, info, false)) {
+          ok = false;
+          return;
+        }
+      }
+      r.tests.push_back(std::move(t));
+    });
+    if (!ok) return;
+    if (r.tests.empty()) {
+      ok = fail(ProfileErr::bad_value);
+      return;
+    }
+    p_.value_rules.push_back(std::move(r));
+  });
+  return ok;
+}
+
 bool Loader::examples(Value v) {
   if (!want(v, Kind::array)) return false;
   std::size_t i = 0;
@@ -1420,8 +1521,8 @@ bool Loader::cycles() {
 
 bool Loader::run(Value root) {
   if (!want(root, Kind::object)) return false;
-  if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "hooks",
-                         "examples", "coding"}))
+  if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "value_rules",
+                         "hooks", "examples", "coding"}))
     return false;
   {
     Seg s(*this, "profile_format");
@@ -1456,6 +1557,7 @@ bool Loader::run(Value root) {
     if (!recipe_bodies(rc)) return false;
   }
   return sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) &&
+         sect("value_rules", &Loader::value_rules) &&
          sect("examples", &Loader::examples) && sect("coding", &Loader::coding) && cycles();
 }
 

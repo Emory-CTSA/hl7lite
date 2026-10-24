@@ -108,8 +108,8 @@ TEST_CASE("time: parity with legacy fix_time + parse_time_python, documented dif
 TEST_CASE("time: each documented difference from the legacy parser", "[time]") {
   const auto p = emory();
   const TimeParser tp(*p);
-  // short: legacy accepted 11..13 digit forms
-  for (const char* s : {"20240101120", "2024010112000", "202401011200-0400", "20240101"})
+  // short: legacy accepted 11..13 digit forms; odd digit counts stay too_short (even ones below 14 are the S1d short forms)
+  for (const char* s : {"20240101120", "2024010112000", "2024010112000-0400", "202", "2", "", "20240", "2024010"})
     CHECK(tp.parse(s).err == TimeErr::too_short);
   // leap seconds: legacy rolled :60/:61 into the next minute
   CHECK(tp.parse("20240101235960").err == TimeErr::bad_time);
@@ -212,7 +212,7 @@ TEST_CASE("time: fixed offset, UTC default, unknown zone are values not exceptio
   CHECK(bad.parse("20240715120000").err == TimeErr::no_zone);
   CHECK(bad.parse("20240715120000+0000").ok());  // explicit offset needs no zone
   // 0 on every error path
-  for (const char* s : {"", "x", "20240101", "2024010112000a", "20240230120000", "20240101240000", "20240101120000+2400",
+  for (const char* s : {"", "x", "2024010", "2024010112000a", "20240230120000", "20240101240000", "20240101120000+2400",
                         "21000101000000.1234567890", "99990101000000+0000"}) {
     const TimeValue v = none.parse(s);
     CHECK(!v.ok());
@@ -326,4 +326,59 @@ TEST_CASE("time parse equals the scalar reference on random timestamps, corrupte
             REQUIRE(a.err == b.err);
             REQUIRE(a.utc_ns == b.utc_ns);
           }
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: DT and short DTM precisions take start-of-period defaults", "[time][short]") {
+  const auto utc = with_tz(R"({"zone":"UTC"})");
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const TimeParser u(*utc), n(*ny);
+  constexpr std::int64_t S = 1000000000;
+  struct C { const char* in; std::int64_t utc_s; const char* full; };
+  const C cases[] = {
+      {"2024", 1704067200, "20240101000000"},          {"202403", 1709251200, "20240301000000"},
+      {"20240101", 1704067200, "20240101000000"},      {"20240229", 1709164800, "20240229000000"},
+      {"2024010112", 1704110400, "20240101120000"},    {"202401011230", 1704112200, "20240101123000"},
+      {"20240101-0400", 1704081600, "20240101000000-0400"}, {"202401011230+0100", 1704108600, "20240101123000+0100"},
+  };
+  for (const C& c : cases) {
+    INFO(c.in);
+    const TimeValue v = u.parse(c.in);
+    REQUIRE(v.ok());
+    CHECK(v.utc_ns == c.utc_s * S);
+    for (const TimeParser* tp : {&u, &n}) {  // short form == the full form with zeros, in every zone and by both parse paths
+      const TimeValue f = tp->parse(c.full), a = tp->parse(c.in), r = tp->parse_reference(c.in);
+      CHECK(a.err == f.err);
+      CHECK(a.utc_ns == f.utc_ns);
+      CHECK(a.offset_minutes == f.offset_minutes);
+      CHECK(r.err == a.err);
+      CHECK(r.utc_ns == a.utc_ns);
+    }
+  }
+  CHECK(n.parse("20240101").utc_ns == 1704085200 * S);  // 00:00 EST
+  CHECK(n.parse("20240101").offset_minutes == -300);
+  CHECK(n.parse("20240701").offset_minutes == -240);    // EDT
+  CHECK(n.parse("2024031002").err == TimeErr::nonexistent_local);
+  CHECK(n.parse("2024110301").err == TimeErr::ambiguous_local);
+  // errors keep their classes; odd digit counts and TM stay unsupported; no fraction on a short form
+  CHECK(u.parse("20241301").err == TimeErr::bad_date);
+  CHECK(u.parse("202400").err == TimeErr::bad_date);
+  CHECK(u.parse("20230229").err == TimeErr::bad_date);
+  CHECK(u.parse("2024010124").err == TimeErr::bad_time);
+  CHECK(u.parse("202401011260").err == TimeErr::bad_time);
+  CHECK(u.parse("2024010a").err == TimeErr::bad_char);
+  CHECK(u.parse("20240101.5").err == TimeErr::bad_char);
+  CHECK(u.parse("20240101-04").err == TimeErr::bad_char);
+  CHECK(u.parse("20240101-0302").err == TimeErr::bad_offset);
+  for (const char* s : {"", "1", "12", "123", "20240", "2024010", "202401011", "20240101123", "2024010112300"})
+    CHECK(u.parse(s).err == TimeErr::too_short);
+  // TM (time of day) has no epoch; a 4- or 6-digit TM is indistinguishable from YYYY / YYYYMM and reads as a date (documented in ENGINES.md)
+  // the two paths agree on every prefix of a full timestamp and on a corrupted byte at each position
+  const std::string full = "20240315123456.789-0400";
+  for (std::size_t k = 0; k <= full.size(); ++k)
+    for (const TimeParser* tp : {&u, &n}) {
+      const std::string p = full.substr(0, k);
+      CHECK(tp->parse(p).err == tp->parse_reference(p).err);
+      CHECK(tp->parse(p).utc_ns == tp->parse_reference(p).utc_ns);
+    }
 }

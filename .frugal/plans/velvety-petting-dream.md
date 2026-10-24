@@ -1,58 +1,132 @@
-# Plan: S5 prototypes — record splitting, field splitting, time parsing (ISS-032, REQ-016/REQ-043/REQ-020/REQ-036)
+# Plan: value engines (parity first), an engine router with per-version plan tables, and the new engines
 
-Supersedes the S3c/S4 plan (done and committed as 9e1a677; matrix 213/213/200/213/213/213). S5 is "prototypes, keep only winners": three independent
-targets, each measured as bench variants first, promoted into the library only on a win. Rules unchanged: beat noise (3%, worst 7.5%) and lose on no regime
-(CON-009); results bit-identical to the current functions; six-preset matrix; pinned benchmarks (`--cpu=2`, `setarch -R`, min of 5); nothing committed
-without your request.
+Revised 2026-10-24 for the router design discussion (`docs/ROUTER_DESIGN_DISCUSSION.md`, written, awaiting your review). Replaces the earlier
+texts of this file. Done: items S0, S1 digit statistics, S1b statistics by message type, S1c structure extractor + first-generation tables,
+S1d engine interface + adapters (code and unit tests), S1e first part (`value_rules`, `Resolver::engine_for`, OBX.2 mapping). Nothing is committed.
 
-## Baselines (SIMD_BASELINE, to be re-taken pinned: cycles)
-- `RecordSplitter::next`: ADT 943 per record (~1.1 KB, ~20 segments, 0.85 cycle/byte), waveform 686 per record (~4.4 KB, one long segment, 0.15 cycle/byte).
-  It is `memchr('\n')` per segment plus a scalar terminator-chain check, ~45 cycles per segment.
-- `for_each_split` (memchr per piece): 28.5 cycles per field for 5-60 byte pieces of 2-11 components, 32 for tiny 5-20 byte pieces (about 10 of it is the call per piece).
-- `TimeParser::parse`: 92 (14 digits + offset), 200 (14 digits, local America/New_York), 126 (with fraction). Cost centres read from `time.cpp`: the validation loop `k`
-  and six `digits()` loops (two passes over the same 14 bytes), `days_from_civil`, and for local time a binary search over ~240 tzdb spans (~10 iterations).
+## Rulings in force
+1. **Default value type:** OBX.5 NM/NA are **float32**, decoded directly (no double detour, no narrowing). int16/int32/int64/double stay as engines the router can select; all conversion code is kept; int16 is not a default output.
+2. **Timestamps** are int64 UTC epoch nanoseconds; the `dt` engine outputs epoch time.
+3. **int64 and double are selected by reviewed `value_rules`, never defaulted;** no int64 function until you approve. The data: all 53,717 rounded decimals come from one OBX.3 code, the 15 integers beyond int32 from two (a double holds them exactly); ORU^R40 and ~620 other codes are clean.
+4. **Float32 range:** an integer beyond int32 or a decimal of more than 8 digits is counted `too_wide` and raises `Err::value_too_wide`; a token of at most 8 digits with mantissa above 2^24 (or an integer above 2^24 within int32) is rounded to nearest and counted `rounded`.
+5. A field mixing integer and decimal tokens is float32 as a whole. 6. Schema: `numeric_sample.value` float32; waveform samples `list<float32>`; typed appenders; wide columns decided at S5.
+7. Float is the default number engine; the double engine stays, reachable only through the router; AVX2 evaluation; mixed-separator dispatch; runner fixed.
+8. **OBX.5 is typed by OBX.2** of its segment through the common type-to-plan table; ST/CWE are not decoded.
+9. Engines share one standardized interface and are easy to add (D13).
+10. Router tables come from HAPI (D14-D15); policy decides which types/components are parsed. **Nested dates in XCN/XPN/XAD are parsed by default; XTN/XON identifier NM and CWE/CNE DTM components are not.**
+11. The router is an opt-in extraction layer: `parse()`, tokenizer and index never call it; extract wiring waits for S5.
+12. **New engines added to the plan:** `dec`, `tod`, `code`, `cmp`, `date32`, `b64` (D16). **First focus: completeness and function parity of i16, i32, u16, u32, float, double and dt, including optimization status** (phase P1).
+13. Value bit widths are your decision; the tools report what the data/standard needs (D17).
 
-## Candidates per target (each kept or dropped on its own numbers; all outputs identical to today's)
-**R — RecordSplitter (core/src/corpus.cpp).** A record boundary is a terminator run (CR/LF bytes) with at least two LFs; counts (`lf_lf`, `crlf_crlf`, `other`)
-and the trimmed record views must stay identical.
-- R1: block scan with SSE2/AVX2 LF mask `ml` per 32 bytes; blocks without an LF are skipped (long segments, as cheap as `memchr`'s speed allows); in blocks with LFs
-  `m2 = ml & (ml>>1 | (mc>>1 & ml>>2))` finds LF-LF and LF-CR-LF with the shifts carried over a 2-byte overlap (64-byte step reading 66 bytes, scalar tail), the run extent
-  and the counters scalar once per boundary.
-- R2: the same but `memchr` for the LF search in blocks the mask scan finds empty for a whole 256 bytes (hybrid for the waveform regime where `memchr` runs at 32 B/cycle).
-  Keep the hybrid only if the plain R1 loses on the waveform rows.
-**F — `for_each_split` (text.hpp).** A mask walk: separator mask per 32 (AVX2) or 16 (SSE2) bytes, pieces emitted with `tzcnt`/`blsr` and no call per piece, `memchr`/scalar
-for the last block; empty pieces included, an empty view gives one empty piece, same callback order. Compare with the current form on 5-20 and 30-60 byte pieces and 2-11
-components (the existing `split/*` rows) and on very long pieces (must not lose to `memchr`). Used by `for_each_repetition/component/subcomponent` and the recipe code.
-**T — `TimeParser::parse` (core/src/time.cpp).**
-- T1: validate and convert the 14 digits with SWAR on two overlapping 8-byte words (one validity test, pair/quad multiplies for year, month, day, hh, mm, ss), replacing the `k` loop
-  and the six `digits()` loops; the error codes (`too_short`, `bad_char`, `bad_date`, `bad_time`, ...) and their precedence stay exactly as they are (checked by differential tests).
-- T2: local-time span lookup without the binary search: a per-year index of the first span (built in the constructor, immutable, so `parse` stays const and thread-safe), then a
-  linear check of the 1-4 spans of that year; gap/fold/`ambiguous_local`/`nonexistent_local` logic unchanged. (A cached "last span" was rejected: mutable state in a const
-  method, and tsan.)
-- T3 (only if the above leave it): the fraction loop and offset snapping as table lookups.
+## Component architecture (task 6; D18)
+Six components with one-way dependencies; each is its own directory/target, tested alone:
+1. **Structure extraction and table generation** (`tools/hapi/`): HAPI extractor -> `schema/hl7_structures/*.yaml` (types, lengths, constraints); `schema/engine_policy.yaml`; generators -> `core/include/hl7core/generated/*` and the runtime table file. Python, development time only.
+2. **Routing table and router** (`core/include/hl7core/router.hpp`, `routing_tables.hpp`, `router.cpp`): generated per-version tables, runtime builder/loader, `engine_for`/`engine_plan`, slicer, `value_rules`. Depends on 5 (engine ids) and the profile loader; never on 3/4.
+3. **Common engines and kernels** (`core/include/hl7core/engines/`, `kernels/`): the engine concept and registry (`engine.hpp`), one header per engine family (ints, floats, doubles, time, dec, tod, code, cmp, date32, b64), shared SIMD/SWAR primitives (`kernels/delims.hpp`, `swar.hpp`, locks, windows). Today these live in a 2,000-line `text.hpp`; splitting it is the last, gated step (inlining sensitivity).
+4. **HL7 reader, tokenizer, extractor, parser/converter:** corpus reader, `Message` index (unchanged, never calls the router), extract layer (handlers, batch builders) that calls the router and engines, converters to columns (S5).
+5. **Engine ids and names:** one generated file (from one list) read by the C++ registry, the generators, the profile loader and the tools, so ids cannot drift (today the list is duplicated in `engine.hpp` and `gen_field_engines.py`).
+6. **Tester, statistics, benchmarks:** `tests/`, the digit-statistics tool (separated from the timing runner), `bench/` runners and the e2e scripts; they consume 2/3/4 through public headers only.
 
-## Steps (each ends with matrix, `frugal index`, `annotate check`, `status`; no commit unless you ask)
-- **P0 baselines:** pinned min-of-5 of `record/*`, `split/*`, `time/*` (existing rows; `--filter=` group shortcuts for `split/`, `record/`, `time/` so each takes seconds) plus
-  added rows: split with 1-3 pieces per field and with long (> 1 KB) pieces; record with many tiny segments and with CR-only/odd terminators (`other` counter); time with 2-9 fraction
-  digits, local times near DST transitions. Cycles per piece / per record / per timestamp and per byte.
-- **P1 prototypes in the bench** (`kSplitVariants`, `kRecordVariants`, `kTimeVariants`): R1, R2, F, T1 as standalone functions on the bench's inputs, checked against `current` on every
-  generated unit before timing (abort on a difference). T2 needs the span table: prototyped inside `TimeParser` as a private alternative path selected for the A/B and removed after.
-- **P2 decide and promote winners** into the library; losers removed with their numbers recorded in SIMD_BASELINE.
-- **P3 tests (persisted):** `corpus_test.cpp`: the new splitter against the old one kept in the test as the reference, random inputs over `\r \n` and a letter alphabet (every length 0..300,
-  every start offset, runs of 1-5 terminators, CR-only), all fixtures, counters equal; `text_test.cpp`: `for_each_split` against a naive reference for every separator position pattern on exact-size
-  buffers (asan: no read outside); `time_test.cpp`: differential test of the new `parse` against the old one kept as a reference over random timestamps (all error classes: short, bad chars, bad date,
-  bad time, bad offset, fractions of 0-10 digits), the full 1900-2100 range of local times with DST gaps and folds for several zones, offsets that snap.
-- **P4 docs/items:** SIMD_BASELINE S5 section (tables with winners and dropped variants), DESIGN entries for the winners, ISS-032 `implemented` with the parts that stayed as is stated.
+## Design
+**D1. Value API.** `for_each_number(f(float))`, `decode_numbers(float*)`, `decode_floats` are the float32 engine; `decode_ints<int16_t|int32_t|uint16_t|uint32_t>` serve the router and plain integer fields; double and int64 forms only through the router (D4, D11). Sinks typed by `ValueKind`. No per-token type switching, no narrowing.
+**D2. Float32 range rules.** `ValueCount` carries `too_wide` and `rounded`. `rounded`: token of at most 8 digits with mantissa above 2^24, or an integer above 2^24 within int32, stored as nearest float (`from_chars<float>` semantics) and counted. `too_wide`: integer beyond int32 or decimal of more than 8 digits, counted, not stored, call sets `Err::value_too_wide` (position of the first; no input text echoed). `bad` stays for non-numbers. Exponent forms: from_chars<float> only for at most 7 significant digits, else too_wide (open question 1).
+**D3. int32 scalar code:** `int_token<I>`, `ints_tiny<I>`, `floats_tiny` accumulate in `uint32_t` (at most 9 digits cannot overflow; 10-digit tokens one overflow test), `int_fit` compares in 32 bits; 8-byte SWAR words stay 64-bit (listed for your approval).
+**D4. Doubles kept, reachable only through the router.** Float takes the names `for_each_number`/`decode_numbers`/`decode_floats`; the old ones become `for_each_number_f64` and `decode_numbers(double*)`, `[[deprecated]]`, forwarding to untouched code; `-Werror=deprecated-declarations` except the double-parity test and the router; ctest `no_double_number_api`. Inventory of remaining 64-bit/double code listed for approval: `parse_double`/`kPow10[]`, the double engine (`number_walk`, windows, strides, locks, `batch_to_double`), 8-byte `swar_int`/`swar_value`, `batch.hpp` `append_int`/`append_f64`/`list_push_*`, time `utc_ns`/`days_from_civil`.
+**D5. Batch / schema:** `append_f32`/`list_push_f32` (and `i32`) write directly into column bytes; `append_f64` into a float32 column throws; other columns unchanged; columns for `i16`/`i64`/`f64` only when a rule needs them (S5, open question 4); fixtures, `schema/*.yaml`, canonical form and digests regenerate.
+**D6. Parity** (see D16 for the audited matrix): each row below passes the same tests on every engine that claims it and loses nowhere: scalar tier; tiny (< 16 bytes); 16-byte window; 32-byte window; stride kernels or proof the locks subsume them (1.6% of waveform tokens); locks incl. integer shapes (K = 0), the narrow 8-token kernel, sign modes, sniff/backoff/re-sniff, padded tails; counters (REQ-049) and `--number-stats`; number-character separators; bulk and callback sinks; reads inside the buffer (REQ-045); bench variants. Judged on the real shape too (`dec_embed_*` regimes, real-data lock/window hit rates).
+**D7. AVX2 evaluation:** kernels written once, templated on width (128/256); x86-64-v2 and v3 trees plus 128-bit forms in v3; decision per kernel recorded with cycles per token per regime; not measurable here: frequency/`vzeroupper`, other CPUs; AVX-512 out of scope; runtime dispatch (REQ-047) re-assessed from the numbers.
+**D8. int16 direct in 16-bit lanes: DEFERRED** unless a rule uses int16 (then `maddubs` pairs, `mullo_epi16`, exact range check; kept only if bit-identical and not slower).
+**D9. Mixed separators dispatch by case:** forms S (short-circuit), B (branch-free), entry sniff choosing B only for mixed fields; must not lose a `tiny/*` row (13.4 cycles for `t1d1` is the callback reference); must fix `t8d1m` (callback 227 vs 118, bulk 259).
+**D10. Runner:** float API, `--checksum` over float bit patterns, `LEGACY_LIB` guard, bulk fix at the cause (target bulk >= callback).
+**D11. Router levels** (detail in the discussion doc, section 3): 0 `value_rules` (profile; tests on MSH.9/3/4/21, OBX.2/3; first match; engine named; uninstantiated engine is a load error); 1 OBX.5 by OBX.2 through the plan table; 2 generated per-version tables. Done: `value_rules`, `Resolver::engine_for`, OBX.2 mapping, tests. To change (R7, decided): a rule **references a whole plan** (by plan name from the policy file, e.g. `plan: nm_f64`), not an engine; `engine_for` returns a plan (D15). Rules may name only plans built from instantiated engines; the profile loader checks plan names against the generated plan list. Extra plans for rules (`nm_f64`, `nm_i64`, ...) are declared in `engine_policy.yaml`. Until P4 the current `engine` key keeps working (single-stream plan of that engine).
+**Layering (R8):** `Separators` moves to a base header (`separators.hpp`) used by the tokenizer and the slicer; the router (component 2) maps `(version, tag, field) -> plan` and slices a `string_view`; rule evaluation (reads message fields) and the plan executor (calls engines) live in the extract layer (component 4), so 2 never depends on 3/4.
+**D12. Structure source = HAPI** (checkout `~/src/hapi-hl7v2`, v2.6.0-2): 2.1-2.8.1 done; 2.7.1/2.8.2 not in HAPI. Extractor extension in D17.
+**D13. Engine interface and registry** (`engine.hpp`): ids/kinds, `ValueCount`, `Engine` concept (`decode`, `reference`, optional `for_each`), `EngineList` with `visit_engine`/`engine_ops`; adapters wrap existing code. Done for I16, I32, F32, F64, Dt; to add: U16, U32 adapters and the new engines (D16). Engine ids come from one generated list (component 5), **built in P1.2 before the U16/U32 adapters (R2)**: the generator reserves id 7 for `dec`, so the list is append-only with `dec` fixed at its id, U16/U32 take the next ids, and any change bumps the runtime file version.
+**D14. Per-version routing tables (replaces the first-generation tables).** Bitmap + rank design from the discussion (5.4):
+`VersionTable` per HL7 version selected once per message; perfect hash over tags that have a parsed field -> `SegEnt{tag u32, fs u16, fmask 96 bits}`; field entry = one plan id (`uint8_t`) at `fs + rank(fmask, n)`; identical blocks deduplicated across versions; widths: data type id u8, row/entry indexes u16, component number u8, segment index u16; fields beyond 96 = none. Mask layout (R10): `uint64_t lo; uint32_t hi; uint8_t hi_base` (set bits in `lo`), so a lookup needs at most one popcount and one add; SegEnt 20 B. Built-in tables: **Python emits the built bytes** (no `constexpr` perfect-hash build, R9); one C++ runtime builder handles site tables (conformance profile XML, Z-segments), and a test asserts it reproduces the generated bytes from the same YAML, so the two paths cannot diverge. Field override list (R4): `engine_policy.yaml` also holds `(segment, field[, versions]) -> plan | none` with a reason each, for fields whose HAPI type is wrong for extraction (money in NM-typed PV1.46-49 and old IN1/FT1 -> `dec` plan; NM identifiers MSH.12 in 2.1/2.2, OBX.4, PV1.19 -> none); a field entry is still one plan id. Plans apply per repetition (`~`). OBX.2 type names are packed like `segment_tag` and looked up in a small per-version type hash (R11); runtime file format bumps to `H7FE2`, SHA-256 trailer kept. Generator asserts every width.
+**D15. Plans and slicing.** Type-to-plan table (about 25 entries per version) from `schema/engine_policy.yaml`; `PlanEntry{comp, sub, engine}`; stream plans (`comp = 0`) for NM/NA/MA/NR; sliced plans for SN, CQ, MO, TS, CP, XCN/XPN/XAD dates; nesting limited to component + subcomponent; each entry has its own engine. Slicer: Method A (one forward pass with delimiter masks, early exit), Method B (component-1 prefix fast path), Method C (segment delimiter bitmap) only if measured worthwhile; scalar state machine is the oracle. Falls back to scalar when the field has an escape (`has_escape`). Uses the message's actual separators (including the sub-component separator). Output (R6): `(rep, entry, slice)` records to a sink or a caller-sized buffer that reports overflow, not a fixed list, so repeated XCN/XAD fields (PV1.7) work; the executor groups slices by engine.
+**D16. Engine catalogue and parity.** Audited matrix (rows = kernels/features of D6, columns = i16, i32, u16, u32, f32, f64, dt) is generated into `docs/ENGINE_PARITY.md` and checked by a test that fails when a claimed cell has no test/bench. Known status (to be verified by P1.1): **f64** has every kernel and both sinks; **f32** has tiny, 32-byte window, locks (incl. narrow conv8) and the array sink, lacks the 16-byte window, stride kernels and the callback sink; **i16/i32/u16/u32** (`decode_ints`) have tiny, 32-byte window, locks, array sink only; unsigned has no adapter; **dt** parses one token (14-digit SWAR fast path, short forms scalar, no field-level multi-token decode, no counters beyond `TimeErr`). New engines after parity: `dec` (exact scaled integer), `tod` (ns since midnight), `code` (dictionary index via the pinned coding tables), `cmp` (SN comparator enum + numbers), `date32` (days since epoch), `b64` (base64). Per engine: concept implementation, scalar oracle, SIMD/SWAR path only where a benchmark pays (CON-009), conformance test, bench rows.
+**D17. Extractor extension and width analysis.** The extractor also records per field the HAPI length, required, repetitions and HL7 table number (`new Integer(125)`: needed by `code`), per data type its components and any length/constraint HAPI exposes, and flags the withdrawn `NULLDT`/`None` types. Known limits: lengths are 0 in 2.7+ segment classes (HL7 dropped max length) and primitive classes carry no length, so the widths report combines HAPI lengths (2.1-2.6), the standard's primitive limits (NM 16, SI 4, DT 8, TM 16, DTM 24) recorded in the policy file with their source, and the real-data digit statistics. `tools/hl7_widths.py` prints, per type and field, the digits/bytes needed and the narrowest integer or float format that holds it, **as information; the bit width is your decision.**
+**D18. Component factoring:** as in the component architecture above; refactor of `text.hpp` into `kernels/` and `engines/` happens only after parity (P1) is green and with the timing gate (inlining changes can cost 30%+, seen once at 13 to 21 cycles).
 
-## Items (proposal `s5-items.json`: dry run, your confirmation, `--apply`; approvals via your permission prompt)
-ISS-032 is the parent. New tasks: S5-P0/P1 baselines and prototypes (part_of REQ-043), S5-R record splitter (part_of REQ-016), S5-F field split (part_of REQ-043), S5-T time parse
-(part_of REQ-020); DES items are created only for the winners that are promoted (after the numbers), not up front.
+## Steps (each ends with the matrix, `frugal index`, `annotate check`, `status`; commits only on your word; items proposed first: dry run -> your confirmation -> `--apply` -> your approval prompts)
+Order: P0; then P1 and P2 in parallel; P3 after both; then P4, P5, P6, P7, P8, P9. Machine needed quiet only for measuring steps (marked M).
 
-## Risks
-R1 and F may not beat `memchr` on long lines (then the hybrid, or nothing: `memchr` is hard to beat at 32 B/cycle); the block scan reads up to 2 bytes past a 64-byte step, so the tail must
-fall to the scalar path exactly (exact-size buffers under asan); T1's gain is bounded by the ~25 cycles of `days_from_civil` and offset logic; layout noise of up to 14% was seen on separately
-instantiated bench variants, so decisions use `perf stat` instruction counts as a cross-check for any row within +-8%.
+**P0 items and docs.** (a) `docs/ROUTER_DESIGN_DISCUSSION.md` written (your review pending). (b) Items: reword REQ-055/056/057, DES-039/040/041 to D14-D18; add REQ/DES for the new engines (`dec`, `tod`, `code`, `cmp`, `date32`, `b64`), the parity matrix, the widths report, component factoring; tasks for P1-P8; dry run -> your confirmation. (c) Record the engine-id single-source decision.
+**P1 parity first (D6, D16).**
+ P1.1 audit: generate the parity matrix from the code, tests and bench rows; mark each cell done / missing / not applicable with the optimization status (scalar, SWAR, SSE2, AVX2, benchmarked). No code change.
+ P1.2 fill: single generated engine-id file first (R2); U16/U32 adapters; f32 16-byte window, stride kernels (or prove locks subsume them), callback sink; ints callback sink and the missing windows; dt field-level multi-token decode with `ValueCount`, counters, optimized short forms; tail/exact-buffer behavior for all; D3 32-bit scalar code; D2 `too_wide`/`rounded` with boundary tests (16777216/16777217, 8 vs 9 digits, integers above 2^24, 2147483647/2147483648, 32767/32768, 65535/65536, 4294967295/4294967296).
+ P1.3 (M) measure every engine on the same regimes (`engine/<name>/<regime>`, `dec_embed_*`, tiny rows) and decide per kernel what to keep (CON-009); AVX2 vs 128-bit (D7). Gate: no regime loses beyond noise (3%, worst 7.5%) except where float is the intended difference.
+ P1.4 merge the float engine behind the old names, deprecate the double names (D4), `no_double_number_api`.
+**P2 HAPI extractor and widths (D17).** Extend `tools/gen_hl7_structures.py` (lengths, required, reps, table numbers, type constraints, NULLDT flags); regenerate YAML and its HASHES; spot-check/drift tests; `tools/hl7_widths.py` report; you read it and decide the widths.
+**P3 policy and generator (D14, D15).** `schema/engine_policy.yaml` (types -> plans, nested composites, exclusions with reasons); rewrite `tools/gen_field_engines.py` to emit per-version tables, the type-to-plan table, the single engine-id file and the runtime file; golden tests (known fields per version: PID-7, PV1-44, PV1-47, OBX-2, MSH-7 2.3 vs 2.8, CP.1, XCN.19, SN, CQ, TS); dedup and width assertions; `render_field_tables.py` extended (plans, all versions).
+**P4 router and slicer.** C++ builder/loader (built-in and site), `engine_plan`, slicer A/B (+C if measured), escape fallback, separators; tests against the scalar oracle (random fields, repetitions, empty components, missing delimiters, escapes); statistics tool switches to the table and counts `undecoded_obx` (R14); check whether `Separators` needs the v2.7+ truncation character (R13); `Separators` moves to a base header (R8); (M) `engine_plan` benchmark per field class and a popcount check in the scalar build. Gate: router off = no change; router on >= 0.98.
+**P5 new engines** in the order you choose (proposed: `dec`, `tod`, `code`, `cmp`, `date32`, `b64`), each through the D16 recipe.
+**P6 batch/schema (S5, D5):** float32 columns; wide columns decided here; wire the extract path to `engine_plan` (decision: extract wiring stays here).
+**P7 separator dispatch (S6, D9).** **P8 runner and e2e (S7, D10)** with tables in SIMD_BASELINE and DESIGN entries.
+**P9 factoring (D18):** split `text.hpp`, directories and targets as in the component architecture, behind the full gate.
+
+## Open questions (asked where concrete)
+1. Exponent forms in OBX.5 (P1.2). 2. `source_offset` and other int64 non-value columns (P6). 3. Where `Err::value_too_wide` surfaces in `parse_batch` (P1.2/P6). 4. Schema for messages a rule routes to `f64`/`i64` (P6). 5. TM: `tod` engine or undecoded (P5). 6. Segment-level "any parsed field" mask in D14 (P3). 7. XTN/XON dedicated integer-component engine later? (P5) 8. HAPI source for 2.7.1/2.8.2 (P2). 9. The parsing-test exceptions you saw: test names and exception text (unreproduced). 10. Task numbering in your last message skipped 5; is something missing? (P0)
+
+## Gaps found in review (added to the steps above)
+1. **Engine ids duplicated** (C++ registry vs generator): fixed by one generated id file (component 5, P3).
+2. **Site tables and Z-segments need a runtime builder;** a constexpr-only table cannot take a conformance profile: D14 uses one builder for both, runtime format `H7FE2`.
+3. **HAPI lengths vanish in 2.7+ and primitives carry none:** the widths report cannot be HAPI-only (D17).
+4. **Escapes:** delimiter slicing is wrong on fields with escaped delimiters: fall back to scalar on `has_escape` (D15).
+5. **Separators:** slicing must use the message's own separators, including the sub-component separator; verify `Separators` carries it (P4).
+6. **Unsigned adapters, f32/int callback sinks, dt multi-token decode** are missing, so "parity" is not yet true (P1.2).
+7. **Per-slice call overhead:** the plan executor must group slices by engine and call `visit_engine` once per group, aggregating `ValueCount` (P4).
+8. **Redundancy removed:** first-generation `field_engines.hpp`/`field_types.hpp` and the per-field binary search are replaced by D14 at P3/P4; D8 stays deferred; the old S0b/S1e-b texts are gone.
+9. **`value_rules` engine names** must come from the same id file, or a new engine cannot be named in a profile (P3).
+10. **Nested-component CP.1 (MO) and DR** are slice plans, not a fourth table level (settled).
+
+## Review 2 (2026-10-24): findings. Status: R1 and R3 fixed in code; R2, R4, R6-R11, R14, R15 and R7 (rules reference a whole plan) folded into D11/D13-D15, P1.2, P4 above; R12/R13 recorded (R12 in the doc); doc corrections applied; R5 matrix rerun at P0.
+**Live code issues**
+- R1 bug: `tools/gen_field_engines.py:17` `COMPONENT["MO"] = (1, "f32")` overrides `TYPE_ENGINE["MO"] = "dec"`, so MO fields decode as float32 today, against "money is not float32". Also `CP -> (1, dec)` points at CP.1, which is an MO (`amount&currency`); the number is CP.1.1. No runtime effect yet (`dec` = 7 maps to none), but the MO row is live. Fix: MO -> (1, dec) and CP -> (1.1, dec) in P3 policy; until then MO -> none. Regression test: `test_engine_rows` asserts no MO/CP row is f32.
+- R2 engine-id collision: the generator reserves `dec = 7`, and `engine.hpp` count is 7. Adding U16/U32 in P1.2 would take id 7 and collide with the generator's `dec`. The `.h7fe` file stores ids, so the id order is part of the file format. Fix: move the single id file (component 5) from P3 to **P1.2, before the adapters**. Ids are append-only, and changing them bumps the file version.
+- R3 comment drift: `core/include/hl7core/router.hpp:1` calls the tables "level 1" and `value_rules` "level 2". The doc and D11 have 0 = rules, 1 = OBX.5, 2 = tables. Fix: one comment line.
+- R4 policy gap, money: the 570,343 PV1 values beyond float32 are in **NM-typed** fields (PV1.46-49), and older IN1/FT1 versions use NM before CP. A per-type plan cannot route them to `dec`. Fix: add a **field override list** to `engine_policy.yaml`: `(segment, field[, versions]) -> plan | none`, each with a reason. It also covers OBX.5 (by OBX.2) and NM identifiers in old versions (MSH.12 NM in 2.1/2.2, OBX.4, PV1.19). The field entry is still one plan id.
+- R5: the background matrix waiter never exited because `pgrep -f` matched its own command line; I stopped it. The last full matrix (`matrix5.out`, Oct 23, 195 tests) predates the runner, report and test edits. Rerun the matrix at P0.
+
+**Design and plan gaps**
+- R6 repetitions: Method A resets at `~`, but the doc's "flat list of about 8 slices" cannot hold repeated XCN/XAD fields (for example PV1.7 with several doctors). Fix: the slicer emits `(rep, entry, slice)` to a sink, or fills a caller-sized buffer and reports the overflow. The executor then groups by engine (gap 7).
+- R7 `value_rules` × plans: a rule names one engine, but a plan has entries with different engines (for example CQ, or SN with f64). Proposed: a rule replaces the engine of the **numeric** entries of the resolved plan, keeping its slices; time and text entries are untouched. Alternative: a rule names a plan. This needs your choice.
+- R8 layering: the slicer needs `Separators` (in `message.hpp`, component 4), rule tests read message fields (`Resolver`, component 4), and the plan executor calls engines (component 3). Fix: move `Separators` to a base header; the router (2) maps `(version, tag, field) -> plan` and slices a `string_view`; rule evaluation and the executor live in the extract layer (4).
+- R9 constexpr builder: building a perfect hash in `constexpr` risks compile-time step limits, and it is not needed. Fix: Python emits the built bytes for the built-in tables. One C++ runtime builder handles site tables, and a test asserts that builder reproduces the generated bytes, so the two paths still cannot diverge.
+- R10 rank cost: a 96-bit mask held as `fmask[3]` needs up to 3 popcounts. Fix: `uint64_t lo; uint32_t hi; uint8_t hi_base` gives at most 1 popcount + 1 add, 18 B padded to 20.
+- R11 OBX.2 lookup: the type-name-to-plan lookup on OBX.5 is string compares today. Fix: pack OBX.2 like `segment_tag` and use a small per-version type hash.
+- R12 DT data: 3.3M DT fields carry 14 digits, so `date32` would count them bad. `dt` stays the DT default; `date32` is selectable only.
+- R13 truncation character: v2.7+ adds MSH-2 char 5 (`#`), which `Separators` lacks. Check whether escape handling or slicing must know it (P4).
+- R14 counters: the new `undecoded_obx` counter (doc 3) has no step. Add it to P4 next to the statistics-tool switch.
+- R15 wording: Steps line "P0 -> P1 -> P2 (parallel with P1 after P0)" contradicts itself. It should read "P0; then P1 and P2 in parallel; P3 after both; ...".
+
+**Doc edits proposed (`docs/ROUTER_DESIGN_DISCUSSION.md`)**
+- §3: the test path is `core/tests/router_test.cpp`.
+- §5.2: the 4,127-row table is about **50 KB** (12-byte rows), not 66 KB.
+- §5.4: sizes recomputed. A SegEnt is 20 B, so v2.5.1 is about 3.5 KB (120 segments, 479 field bytes, hash) and all versions about 35 KB before dedup, not 12 KB / 120 KB. Note R10. Note that the perfect-hash probe compares the tag.
+- §5.5: replace the CP example engine `f32` with `dec` (CP.1.1). Add the field override list (R4) and the repetition semantics (plans apply per repetition).
+- §6: the output is `(rep, entry, slice)`, not a flat list of 8 (R6).
+- §7: `date32` note (R12); U16/U32 need new ids (R2).
+- §9: add R7 (rules × plans) and R4 (money in NM fields) as open questions.
+
+## Critical areas and estimates (all *estimates*, none measured; each has a gate)
+| area | estimate | gate |
+|---|---|---|
+| router table lookup, text field | one bit test, no memory read | extract off = on within noise |
+| router, parsed primitive field | 2 popcounts + 2 byte reads, about 2-4 ns | `engine_plan` benchmark |
+| slicer, component 1 | cheaper than today's whole-field tokenize | same |
+| slicer, late component (XCN.19) | 70-100 cycles (25-35 ns) | same |
+| ADT message with 5 sliced fields | +0.1-0.3 us on 2.4 us tokenize, only when extracted | extract >= 0.98 router on |
+| one version's table in memory | about 3.5 KB (v2.5.1); all versions about 35 KB before dedup | size assert in generator |
+| table build at load (runtime builder) | microseconds per version | startup test |
+| f32 parity work | adds kernels already proven in f64; risk is inlining growth (13 -> 21 cycles seen once) | `tiny/*`, `number/*` rows |
+| dt multi-token decode and short forms | 14-digit fast path must not slow | existing `time` rows |
+| `text.hpp` split (P9) | risk of 30%+ from inlining changes | full timing gate |
+Likely critical areas: (1) P1.2 kernels (inlining and register pressure), (2) slicer on long composites (XCN/PPN), (3) the runtime builder shared by built-in and site tables, (4) generator correctness for versions with withdrawn/renamed types, (5) real-data validation that the new plans do not change counted `bad` on OBX.5.
+
+## Gates and risks
+Waveform extract >= 2.0x and mixed >= 1.2x over "before" (0e77a78); vitals/lab/adt/alarm >= 0.98, also with the router on; tiny callback rows no worse than 9e1a677; `decode_ints` rows and the S5 forms unchanged; parse/tokenize rows unchanged by the router and the adapters; canonical digests change with the schema; HAPI source/licence (MPL 1.1/GPL: only factual structure committed).
 
 ## Verification
-`tools/test_matrix.sh` (six presets); the differential tests under asan/asan-avx2; `frugal test --changed`; benchmark rows pinned, min of 5, on the avx2 and sse2 release builds; end-to-end
-effect is S6.
+Matrix (scalar, sse2, avx2, asan, asan-avx2, tsan), `frugal test --changed`; parity tests for every engine against its scalar oracle; the generated parity matrix check; generic engine conformance over `EngineList`; `no_double_number_api`; router, builder and slicer tests; structure-generator spot-check and drift tests; digit-stats and field-type tests; pinned benchmark tables before/after; e2e before/after on synthetic corpora; real-data commands (stats, e2e).

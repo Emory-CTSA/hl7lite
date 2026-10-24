@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# End-to-end before/after of the number and parse work (S6, ISS-033): the hl7core runner on the same corpus, one thread, pinned,
+# for the library as of REF (default 0e77a78: before the SIMD work) and for the working tree (callback form, bulk form, escape flag off).
+# usage: tools/e2e_bench.sh [corpus arguments] [--cpu N] [--repeat N] [--before REF] [--out DIR] [--stats-only] [--profile XML]...
+#   corpus arguments are those of bench/run_bench.py (one expansion code, tools/e2e_lists.py):
+#     --corpus PATH ...            files and/or directories; bench/corpus files are one class each, everything else is ONE class `corpus`
+#     --group LABEL PATH ...       a class named LABEL (repeatable), e.g. --group adt DIR1 --group mixed DIR2
+#     --glob PATTERN               names taken from directories (default *.hl7, case-sensitive; files named explicitly are not filtered)
+#     --recursive | --no-recursive directories are searched recursively by default; dot files and directories are skipped
+#   no corpus argument: the synthetic set bench/corpus/{adt,vitals,alarm,lab,waveform,mixed}.hl7 (python bench/gen_corpus.py makes it)
+#   --profile XML : HL7 conformance profile (repeatable, site profile first): its field data types label the digit statistics (tools/hl7_field_types.py); without it the generated HL7 structure tables
+#   --stats-only : only the digit statistics (how many integer digits and significant figures the numbers need): no before tree, no timing
+# Prints markdown tables of numbers only (rates, counts, checksums, class labels); reports and lists stay in DIR (default: a temp directory).
+set -e
+cd "$(dirname "$0")/.."
+cpu=2; repeat=3; ref=0e77a78; out=; stats_only=0
+profiles=()
+lister=()   # corpus arguments, passed through to tools/e2e_lists.py
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cpu) cpu=$2; shift ;;
+    --repeat) repeat=$2; shift ;;
+    --before) ref=$2; shift ;;
+    --out) out=$2; shift ;;
+    --stats-only) stats_only=1 ;;
+    --profile) profiles+=("$2"); shift ;;
+    *) lister+=("$1") ;;
+  esac
+  shift
+done
+[ -n "$out" ] || out=$(mktemp -d)
+mkdir -p "$out/lists" "$out/reports"
+runner=bench/runners/hl7core/hl7core_runner
+
+build() {  # build DIR SRC [extra cmake flags...]: configure once, build the runner
+  dir=$1; src=$2; shift 2
+  log=$out/build_$(basename "$dir").log
+  [ -f "$dir/build.ninja" ] || cmake -S "$src" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DHL7CORE_BUILD_BENCH=ON -DHL7CORE_BUILD_TESTS=OFF "$@" >"$log" 2>&1
+  cmake --build "$dir" --target hl7core_runner >>"$log" 2>&1 || { grep -E "error|FAILED" "$log" | head -n 10 >&2; echo "build of $dir failed (log: $log)" >&2; exit 1; }
+}
+if [ "$stats_only" = 1 ]; then
+  build build/e2e_after . -DCMAKE_CXX_FLAGS=
+else
+# before: the library of REF exported to build/e2e_before_src with today's runner source on top (guarded for the older library)
+  if [ ! -d build/e2e_before_src ]; then
+    mkdir -p build/e2e_before_src
+    git archive "$ref" | tar -x -C build/e2e_before_src
+  fi
+  cp bench/runners/hl7core/hl7core_runner.cpp build/e2e_before_src/bench/runners/hl7core/hl7core_runner.cpp
+  cp bench/runners/cpp/harness.hpp build/e2e_before_src/bench/runners/cpp/harness.hpp
+  build build/e2e_before build/e2e_before_src -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_LEGACY_LIB=1
+  build build/e2e_after . -DCMAKE_CXX_FLAGS=
+  build build/e2e_bulk . -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_BULK=1
+  build build/e2e_stats . -DHL7CORE_RUNNER_NUMBER_STATS=ON
+  
+fi
+types=()
+if [ ${#profiles[@]} -gt 0 ]; then
+  python3 tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
+  types=(--field-types "$out/field_types.tsv")
+fi
+classes=$(python3 tools/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1
+
+pin="taskset -c $cpu setarch $(uname -m) -R"
+for c in $classes; do
+  l=$out/lists/$c.list
+  build/e2e_after/$runner --digit-stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
+  [ "$stats_only" = 1 ] && continue
+  for v in before after bulk; do   # the checksum of every decoded number must be identical
+    $pin build/e2e_$v/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_$v.txt"
+  done
+  $pin build/e2e_stats/$runner --task extract --corpus-list "$l" --out "$out/reports/${c}_stats.json" --threads 1 --number-stats > "$out/reports/${c}_stats.txt"
+  for t in tokenize extract; do
+    r=1
+    while [ $r -le "$repeat" ]; do
+      for v in before after bulk; do
+        $pin build/e2e_$v/$runner --task $t --corpus-list "$l" --out "$out/reports/${c}_${t}_${v}_$r.json" --threads 1
+      done
+      [ $t = tokenize ] && $pin build/e2e_after/$runner --task tokenize --corpus-list "$l" --no-escape-flag --out "$out/reports/${c}_${t}_noesc_$r.json" --threads 1
+      r=$((r + 1))
+    done
+  done
+done
+python3 tools/e2e_report.py "$out"

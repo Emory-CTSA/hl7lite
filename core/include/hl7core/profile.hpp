@@ -194,6 +194,21 @@ struct DispatchRule {  // kind_for: first rule whose condition holds on its fiel
   std::string kind;
 };
 
+// value_rules (D11, REQ-055): the engine that decodes `fields` (default OBX.5) of a message when every test holds; first rule wins.
+// A test on a field of the same segment as the decoded field is evaluated on that segment (OBX.2, OBX.3), others on the first
+// segment with that tag (MSH.9). `engine` is an EngineId value (engine.hpp), already checked to be instantiated.
+struct ValueTest {
+  FieldRef field;
+  Cond when;
+};
+
+struct ValueRule {
+  std::string id;
+  std::uint8_t engine = 0;
+  std::vector<FieldRef> fields;
+  std::vector<ValueTest> tests;
+};
+
 struct Example {
   std::string id;
   std::uint32_t set = kNone;
@@ -232,6 +247,7 @@ struct Profile {
   std::vector<RecipeSet> recipes;
   std::vector<Vendor> vendors;
   std::vector<DispatchRule> dispatch;
+  std::vector<ValueRule> value_rules;
   std::vector<std::string> hooks;   // hook names the profile needs (each is also checked against known_hooks)
   std::vector<Example> examples;
   std::vector<CodingRef> coding;

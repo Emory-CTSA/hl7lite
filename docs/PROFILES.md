@@ -41,7 +41,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
   "layers": ["base", "vendor/alpha", "site/a"],
   "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
   "hooks": ["swap_hook"],
-  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "examples": [], "coding": []
+  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "value_rules": [], "examples": [], "coding": []
 }
 ```
 
@@ -67,7 +67,7 @@ nearest 15-minute multiple is snapped to it (`-0359` becomes `-0400`, `+0544` be
 offset, or one that would snap to 24 h, is `bad_offset`. Without a `repair` block the tolerance is 0, so every off-grid
 offset is `bad_offset`. The tolerance is limited to 7 so the nearest grid point is unique.
 
-`TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` to int64 UTC nanoseconds plus the applied offset
+`TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
 in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `nonexistent_local`, `ambiguous_local`, `no_zone`, ...), never an
 exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
 there is no `tz`. No process-global `TZ` is touched, so profiles with different zones coexist in one process, and one
@@ -238,6 +238,16 @@ text (`mrn`, `visit`, `first_name`, ...).
 `dispatch` maps message content to a kind name: `{"id", "field": "OBR.4", "when": predicate, "kind": "waveform"}`.
 The predicate sees the field's components (`components`, `cN`, `text`, `test`; no outputs). `Resolver::kind_for(message)`
 returns the kind of the first rule that holds, or an empty view.
+
+## Value rules
+
+`value_rules` choose the value engine (`f32`, `f64`, `i16`, `i32`, `dt`; ENGINES.md) for fields of a message, overriding the router's
+level-1 answer (OBX.2 for OBX.5, else the generated table by HL7 version): `{"id", "engine": "f64", "fields": ["OBX.5"],
+"tests": [{"field": "MSH.9", "when": predicate}, {"field": "OBX.3", "when": predicate}]}`. `fields` defaults to OBX.5; every test
+must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), any other reads the first
+segment with that tag (MSH.9). `Resolver::engine_for(message, segment, field)` returns the engine of the first rule that holds, else
+the level-1 engine. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
+reviewed approval of that use. No rules means no evaluation; `parse()` never calls the router.
 
 ## Examples
 

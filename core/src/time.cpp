@@ -111,7 +111,8 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
   const bool has_off = n >= 5 && (s[n - 5] == '+' || s[n - 5] == '-');
   const std::size_t blen = has_off ? n - 5 : n;
   bool fast = false;
-  int year = 0, mon = 0, day = 0, hh = 0, mm = 0, ss = 0;
+  int year = 0, mon = 1, day = 1, hh = 0, mm = 0, ss = 0;  // short forms (DT, YYYY, YYYYMM, ..HH, ..HHMM): start of the period
+  std::size_t nd = 14;  // digits present
   bool dok = true;
   const char* b = s.data();
   if constexpr ((Mode & 1u) != 0) {
@@ -136,8 +137,13 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
   if (!fast) {
     std::size_t k = 0;
     while (k < blen && k < 15 && static_cast<unsigned>(s[k] - '0') <= 9) ++k;
-    if (k < 14) return fail(k == blen ? TimeErr::too_short : TimeErr::bad_char);
-    if (k > 14) return fail(TimeErr::bad_char);
+    if (k < 14) {
+      if (k != blen) return fail(TimeErr::bad_char);
+      if (k < 4 || (k & 1u) != 0) return fail(TimeErr::too_short);  // only YYYY, YYYYMM, YYYYMMDD, YYYYMMDDHH, YYYYMMDDHHMM
+      nd = k;
+    } else if (k > 14) {
+      return fail(TimeErr::bad_char);
+    }
   }
   std::int64_t frac_ns = 0;
   if (blen > 14) {
@@ -152,11 +158,11 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
   }
   if (!fast) {
     year = digits(b, 4, dok);
-    mon = digits(b + 4, 2, dok);
-    day = digits(b + 6, 2, dok);
-    hh = digits(b + 8, 2, dok);
-    mm = digits(b + 10, 2, dok);
-    ss = digits(b + 12, 2, dok);
+    if (nd >= 6) mon = digits(b + 4, 2, dok);
+    if (nd >= 8) day = digits(b + 6, 2, dok);
+    if (nd >= 10) hh = digits(b + 8, 2, dok);
+    if (nd >= 12) mm = digits(b + 10, 2, dok);
+    if (nd >= 14) ss = digits(b + 12, 2, dok);
   }
   static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   if (year < 1 || mon < 1 || mon > 12 || day < 1 || day > kDays[mon - 1] + (mon == 2 && leap(year) ? 1 : 0))

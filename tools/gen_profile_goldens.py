@@ -450,6 +450,11 @@ def time_case(s, zone=NY):
     kind, ns = legacy_time(s)
     run_len = len(re.match(r"\d*", s).group(0))
     c = {"in": s}
+    # S1d: 4, 6, 8, 10 and 12 digits (YYYY .. YYYYMMDDHHMM) are DT / short DTM: the start of the period; odd lengths stay errors
+    if run_len in (4, 6, 8, 10, 12):
+        full = time_case(s[:run_len] + "0101000000"[run_len - 4:] + s[run_len:], zone)
+        full["in"] = s
+        return full
     if kind == "error":
         c["error"] = True
         code = gap_or_fold(s, zone)

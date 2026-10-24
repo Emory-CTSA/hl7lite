@@ -401,3 +401,27 @@ TEST_CASE("has_escape: false for an escape only in MSH-2, true after it, reset b
   REQUIRE(parse(string("MSH|^~\\&\\|A|B"), m).ok());  // the escape character twice in MSH-2 (a fifth encoding character)
   CHECK_FALSE(m.has_escape());
 }
+
+// frugal: verifies REQ-046
+TEST_CASE("has_escape opt-out: escape_flag = false parses the same index and reports true in every scan kernel") {
+  ParseOptions off;
+  off.escape_flag = false;
+  for (const char* name : testutil::kFixtureFiles)
+    for (const string& rec : testutil::fixture_records(name)) {
+      Message a, b;
+      for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+        if (!detail::scan_available(k)) continue;
+        const Status sa = detail::parse_as(k, rec, a), sb = detail::parse_as(k, rec, b, off);
+        REQUIRE(sa.ok() == sb.ok());
+        if (!sa.ok()) continue;
+        REQUIRE(b.has_escape());  // "may contain": nothing was scanned for
+        REQUIRE(emitted(a) == emitted(b));
+        REQUIRE(a.segment_count() == b.segment_count());
+      }
+    }
+  Message m;
+  REQUIRE(parse(string("MSH|^~\\&|A|B"), m, off).ok());
+  CHECK(m.has_escape());
+  REQUIRE(parse(string("MSH|^~\\&|A|B"), m).ok());
+  CHECK_FALSE(m.has_escape());
+}

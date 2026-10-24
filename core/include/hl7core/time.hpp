@@ -8,7 +8,10 @@
 // tzdb. Errors are values (REQ-036): a failed parse returns a code and utc_ns 0, nothing throws and nothing allocates.
 //
 // Differences from the legacy parse_time_python/fix_time (tests/fixtures/profile/time.json lists each case):
-//  - fewer than 14 digits is `too_short` (legacy accepted some 11..13 digit forms);
+//  - 14 digits is the full form; DT (8 digits) and the short DTM precisions YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM are
+//    accepted with the missing parts at the start of the period (00:00 of the day, January, the 1st) in the profile zone
+//    (an explicit offset still applies; no fraction). Any other digit count below 14 (1..3, 5, 7, 9, 11, 13) is `too_short`.
+//    TM (time of day) has no epoch and stays unsupported (`too_short`);
 //  - repair snaps any offset within tolerance of a 15-minute multiple, legacy repaired only -0359/-0401/-0459/-0501;
 //  - an offset off the 15-minute grid beyond the tolerance (-0302, +0010, +2359) is `bad_offset`, legacy accepted it;
 //  - seconds 60 and 61 are `bad_time` (legacy rolled them into the next minute).
@@ -31,7 +34,7 @@ namespace hl7core {
 
 enum class TimeErr : std::uint8_t {
   ok = 0,
-  too_short,          // fewer than 14 leading digits
+  too_short,          // a digit count that is neither 14 nor 4, 6, 8, 10, 12 (the short forms)
   bad_char,           // anything but digits, one '.' plus 1..9 digits, and a trailing +/-HHMM
   bad_date,           // year 0, month, or day out of range (leap years honoured)
   bad_time,           // hour > 23, minute > 59 or second > 59

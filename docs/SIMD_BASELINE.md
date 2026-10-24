@@ -1098,11 +1098,10 @@ message carries escapes (the generator puts them in 15% of text fields), so the 
 Every approach pays one pass over the bytes: a waveform record is 70 KB in about 2,200 blocks of 32 bytes at roughly 10 cycles per block of scan work, so one more cycle per block is the 8-10%. The memchr form
 costs the same on messages without an escape and less when an escape comes early (not measured separately).
 
-**Reading and open decision.** The flag costs the small-message corpora nothing measurable (adt +2.3%, the rest within noise) and 7.7% (1,736 cycles per record) on the waveform corpus, where a numeric OBX.5 of 70 KB is
-the whole message. For a handler that unescapes every text field it pays back on waveform records only when most of them have no escape (saving 2,957 per record on average here against the 1,736 cost); a
-handler that never unescapes the waveform field gains nothing from it there. DES-025 asks for the overhead to be below the saving: it is, on these corpora, for handlers that unescape every field; it is not for
-handlers that skip numeric fields on waveform-heavy traffic. Reported to the owner rather than decided: options are to keep as is, to make the flag opt-out (a template/parse parameter) for waveform-only pipelines,
-or to compute it lazily (a memchr on first `has_escape()` call, no parse cost, the same cost when asked).
+**Opt-out (decided: `ParseOptions::escape_flag`).** `parse(buf, m, ParseOptions{false})` (also `parse_batch(..., opts)`) skips the escape scan entirely: `has_escape()` then reports true ("may contain"), so a handler that guards
+`unescape()` with it still unescapes; the default stays on (REQ-046). Measured parse cycles per record, flag on against off (`escape/<corpus>/parse` and `parse_noflag`, minimum of five): adt 1486 / 1483, vitals 11579 / 11364, alarm 3303 / 3346,
+lab 3577 / 3554, mixed 3863 / 3906, **waveform 24797 / 22755 (the flag costs 9%, 2,042 cycles per 70 KB record)**. Waveform-only pipelines opt out; the opt-out path is a separate instantiation (`parse_impl<V, false>`), so it carries no per-block cost.
+Tests: `has_escape opt-out` in `message_test.cpp` (same index and `emit` as the default parse in every scan kernel, `has_escape()` true).
 
 ## S5: record splitting, field splitting and time parsing (ISS-032, ISS-056 .. ISS-059)
 Three independent prototypes measured as bench variants first (pinned, minimum of five, `--cpu=2`, `setarch -R`, `--no-cold`; new rows and group shortcuts `split/`, `record/`, `time/` in `hl7core_simd_bench`),
@@ -1165,6 +1164,126 @@ records and all three counters), `time_test.cpp` (`parse` against `parse_referen
   `(zeros >= kJump) & (l1 == 0)`); the memchr jump inside the scanning loop doubled the time on short segments through spills (the loop and the jump are separate functions in the prototype's winning form). A prototype of the
   same loop with `kJump`-block tracking written as a branch on `l0 | l1` was 2x slower than the branch-free counter.
 - *Not built:* an SSE2 record splitter (above), a SWAR fraction and offset parse (T3: the fraction loop is 9 cycles for 9 digits; the remainder of the 73 cycles is `days_from_civil` and the offset logic).
+
+## S6: end-to-end before/after in the runner (ISS-033)
+`tools/e2e_bench.sh` builds `hl7core_runner` for the library as of 0e77a78 (before the SIMD work: `git archive` into `build/e2e_before_src`, today's runner source on top with `-DHL7CORE_RUNNER_LEGACY_LIB=1`)
+and for the working tree (callback form, bulk form with `-DHL7CORE_RUNNER_BULK=1`, a stats build with `-DHL7CORE_RUNNER_NUMBER_STATS=ON`), and runs each on the generated corpora (`bench/corpus/*.hl7`, 22 MB each) at one thread,
+pinned (`taskset -c 2`, `setarch -R`), the runner's own pass rule (warm-up, then >= 2 s and >= 3 passes, median pass), three runs per cell, median of the three. `noesc` is the tokenize task with `--no-escape-flag`
+(`ParseOptions{false}`). Every variant's `segments`/`obx`/`values` equal `before`'s, and a `--checksum` pass hashes the bit pattern of every decoded number (FNV-1a, stream order) per build: all agree. Reports and tables carry numbers only.
+Machine: i7-11850H, 2.5 GHz TSC; `tools/e2e_report.py` prints the tables below.
+
+**tokenize: MB/s and microseconds per message, one thread** (median of 3 runs of the runner's median pass)
+
+| class | messages | MB/s before | after | ratio | bulk | ratio | noesc | ratio | us/msg before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adt | 20085 | 1452 | 1437 | 0.99 | 1468 | 1.01 | 1483 | 1.02 | 0.75 | 0.76 |
+| vitals | 2602 | 1215 | 1219 | 1.00 | 1200 | 0.99 | 1220 | 1.00 | 6.96 | 6.94 |
+| alarm | 8250 | 1109 | 1124 | 1.01 | 1098 | 0.99 | 1114 | 1.00 | 2.40 | 2.37 |
+| lab | 8833 | 1069 | 1068 | 1.00 | 1076 | 1.01 | 1072 | 1.00 | 2.33 | 2.33 |
+| waveform | 305 | 5102 | 4793 | 0.94 | 4772 | 0.94 | 5045 | 0.99 | 14.17 | 15.08 |
+| mixed | 6912 | 1322 | 1326 | 1.00 | 1319 | 1.00 | 1328 | 1.00 | 2.41 | 2.40 |
+
+**extract: MB/s and microseconds per message, one thread** (median of 3 runs of the runner's median pass)
+
+| class | messages | MB/s before | after | ratio | bulk | ratio | noesc | ratio | us/msg before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adt | 20085 | 1382 | 1363 | 0.99 | 1360 | 0.98 | - | - | 0.79 | 0.80 |
+| vitals | 2602 | 1047 | 1041 | 0.99 | 985 | 0.94 | - | - | 8.08 | 8.12 |
+| alarm | 8250 | 971 | 961 | 0.99 | 949 | 0.98 | - | - | 2.75 | 2.77 |
+| lab | 8833 | 924 | 917 | 0.99 | 878 | 0.95 | - | - | 2.69 | 2.72 |
+| waveform | 305 | 521 | 1074 | 2.06 | 803 | 1.54 | - | - | 138.84 | 67.33 |
+| mixed | 6912 | 836 | 1004 | 1.20 | 921 | 1.10 | - | - | 3.81 | 3.17 |
+
+**Equivalence** (segments / obx / values of every variant against before, and the checksum of the decoded numbers)
+
+| class | tokenize checks | extract checks | numbers decoded | checksum |
+|---|---|---|---:|---|
+| adt | agree | agree | 0 | agree |
+| vitals | agree | agree | 268645 | agree |
+| alarm | agree | agree | 0 | agree |
+| lab | agree | agree | 238534 | agree |
+| waveform | agree | agree | 5395063 | agree |
+| mixed | agree | agree | 1237254 | agree |
+
+**Number-decode shapes** (tokens by kernel, share of all decoded tokens; `--number-stats` of the extract task, all passes)
+
+| class | tokens | general | 16-byte window | 32-byte window | stride | lock | lock8 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| adt | 0 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| vitals | 25532020 | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| alarm | 0 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| lab | 19800994 | 100.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| waveform | 523601172 | 0.0% | 0.0% | 32.2% | 1.6% | 0.0% | 66.1% |
+| mixed | 106447532 | 10.6% | 0.0% | 28.9% | 1.4% | 0.0% | 59.0% |
+
+**Reading.**
+- *extract, waveform:* **2.06x** (521 -> 1074 MB/s, 139 -> 67 us per 70 KB message); *mixed* 1.20x. These are the classes whose OBX.5 are long integer runs: 66% / 59% of the waveform / mixed tokens go through the
+  shape-locked 8-token kernel (`lock8`), 32% / 29% through the 32-byte window, 1.6% / 1.4% through the stride kernel, and 0% / 10.6% (mixed) through the general path. Sixteen-byte window and per-token kernels are not reached on these data.
+- *extract, vitals, lab:* **flat (0.99)**: 100% of their tokens are decimals and take the general scalar path. SIMD decimals exist only for float output (`decode_floats`); double decimals are the deferred gap (ISS-047, REQ-043 text).
+  *adt, alarm* have no numeric OBX.5.
+- *tokenize:* flat (+-2%) on five classes; **waveform 0.94 with the escape flag on and 0.99 with it off** (the flag costs 6% of tokenize on 70 KB records, as the micro-benchmark said, 9% of parse). Splitting records and fields is outside these timed
+  sections (the runner reads and splits before timing), so the S5 gains (record boundary masks, field split, time parse) do not show here.
+- *bulk form* (`decode_numbers`, the runner sums the array afterwards): **slower than the callback end to end** (waveform 803 against 1074 MB/s, vitals 0.94, lab 0.95): the micro-benchmark rows for the bulk sink were 10-20% behind the callback
+  already; here it adds an array pass and an `acc` loop over 12,000 doubles per message. The callback form stays the runner's default.
+- *Not measured:* multiple threads (the runner supports `--threads`; the script runs one thread by design), `extract` of `full` task, and a real-data corpus: that run is yours.
+
+**Real-data command** (numbers only; nothing but class "real", rates, counts and checksums is printed or written beside the lists):
+```
+tools/e2e_bench.sh --group adt DIR_ADT --group mixed DIR_MIXED --cpu 2 --out OUT
+```
+The corpus arguments are those of `bench/run_bench.py` (`--corpus`, `--group LABEL PATH...`, `--glob`, `--recursive`/`--no-recursive`); the labels are the classes in every table and no file name or path is printed. The script writes the list files to `OUT/lists/<label>.list`, builds the before/after trees if needed (the first call builds four, about 4 minutes), runs 3 repeats of each variant, and
+prints the same four tables. Run it on a quiet machine; `--repeat 5` narrows the noise further.
+
+## Open decisions investigated after S6
+- *Why double and not float.* The contract is inherited: the legacy Python path produced Python floats (doubles) and kept them as `list<float64>` samples (DES-016); REQ-044 then wrote "doubles" into the bulk API. Nothing in the C++ library consumes
+  `for_each_number` or `decode_numbers` (only the runner and benchmarks); the batch has float32 columns (narrowed from double, `append_f64`). Float output halves the store traffic and doubles the lanes of a divide, but is not bit-identical to the legacy doubles
+  for decimals (0.1 widened from float is not the double 0.1), so switching the default is a precision decision, not a speed one. The synthetic corpora fit float exactly (waveform 1-3 digits, vitals up to 5, lab up to 4); real data is unknown.
+- *Typed output is not automatically faster end to end.* Kernel rows say so (typed `decode_ints` 0.9-1.9 cycles per token against 3.2-5.3 for the double lock paths), but in the runner's waveform extract `decode_ints<int16_t>` ran at 899 MB/s against 1077 for the
+  double callback (the synthetic waveform mixes 1-3 digit tokens, so most of its tokens go to the typed window, not the typed lock, and the double path has stride and lock8 kernels tuned for exactly this mix). Experiment only; not kept.
+- *Double decimals (ISS-047).* Would reuse the float machinery: mantissa below 10^8 fits an int32 lane, `cvtepi32_pd` and `vdivpd` by 10^f are correctly rounded, so the result equals `parse_double`'s fast path bit for bit; estimated 3.5-5 cycles per token locked and 25-35 in the window
+  against 57-108 today. It cannot help what the synthetic vitals and lab corpora contain (one value per OBX.5, fields under 16 bytes: 100% of their numeric tokens are scalar-tier tiny fields); it pays only for long fields of decimals.
+  Decision rule: run `tools/e2e_bench.sh` on real data; build it if `--number-stats` shows a large general-path share in fields of 32 bytes or more (a counter for that does not exist yet).
+- *SSE2 record splitter.* Not built. Four thresholds of the 16-byte hybrid all lose 6-17% on waveform records (glibc's `memchr` already runs AVX2 code in an SSE2-compiled program), and `CMakeLists.txt` names x86-64-v3 the portable floor.
+- *Long pieces in `for_each_split`* (+5% AVX2, +8% SSE2 at 1,000-4,000 bytes): an adaptive start (memchr from the first byte when the previous piece was a block or longer) made it worse (+10% there, and 30-60 byte pieces 0.83 instead of 0.74). Accepted as is.
+- *Mixed `~`/`^` in one field* (`decode_numbers`, about one mispredict per two tokens): a branch-free separator test for the bulk instantiation only halves the 8-token mixed row (259 -> 128 cycles per field) but costs 5-18% on short single-token bulk rows. Not adopted.
+- *A regression found on the way:* `for_each_number` with a callback on fields under 16 bytes was 13 cycles per field at 9e1a677 and 21 at 339f560 (and the mixed-separator row 118 -> 227): S5's mask-walk `for_each_split` grew `for_each_number_split`, which `number_walk_as` inlines, and the larger function was
+  compiled worse. Keeping that reference path out of line and cold recovers most of it (callback 15.9, bulk 22 -> 16 cycles per field; mixed-separator callback row still 227); the runner TU was not affected (vitals and lab extract flat in S6).
+
+## Types-S1: digit statistics, how many digits the values need (REQ-052, ISS-060)
+`hl7core_runner --digit-stats --corpus-list LIST` (and `tools/e2e_bench.sh --stats-only`, which also prints the tables via `tools/e2e_report.py`) makes one untimed pass over the numeric OBX.5 tokens (value types NM and NA) and prints counts only: token kinds
+(integer, decimal, exponent, junk), negatives, how many tokens fit int16, int32 and float exactly (at most 8 digits and a mantissa up to 16,777,216), integers beyond int32, decimals beyond float, histograms of integer digits, fraction digits and significant figures
+(leading zeros stripped, trailing zeros as written), and the tokens per OBX.5 field. Digit strings are compared as text against the limits, so the tool uses no 64-bit value type; it prints no field text, identifier or value. It exists so that the int64 / double decision (REQ-052) is taken
+from your data, not from the synthetic corpora below.
+
+**Real data (owner's run of 2026-10-23, counts only).** adt: 3.4M records, 78.7M segments, no OBX at all. mixed: 845k records, 15.98M OBX; OBX.5 NM/NA holds 1.212G tokens, 99.3% of them in NA waveform fields (1.02M fields of 256+ tokens): 91.8% decimal, 28% negative, at most 4 integer digits, 6 fraction digits, 8 significant figures. NM (vitals, one value per field): 65.5% integer, at most 10 integer digits. Everything fits int16 except 15 NM integers of 10 digits (beyond int32) and 53,717 NA decimals of 8 digits with a mantissa above 2^24 (float32 rounds them: owner decision, rounded and counted, not an error). No int64 or double is needed for OBX.5 NM/NA. Outside OBX.5: 14-digit timestamps (TS, int64 by ruling), identifiers and phone numbers, and money amounts (PV1 charges, up to dddddd.dd, which float32 cannot hold; a decimal/cents representation is a later item). ST (1.65M numeric-looking tokens) and CWE are not decoded. Tool: `--digit-stats [--field-types FILE]`; `tools/hl7_field_types.py` builds FILE from HL7 conformance profile XML (`tools/e2e_bench.sh --profile XML`); the report adds value-type rows, fields-by-needed-type counts (int16 / int32 / float / rounded / error, mixed, junk) and records affected, and the share of beyond-int32 integers that fit uint32.
+
+**Digit statistics** (numeric OBX.5 tokens of types NM and NA; counts only; digits without leading zeros; the last bucket is 21 or more)
+
+| class | tokens | integer | decimal | exponent | junk | negative | fits int16 | fits int32 | float exact | integer beyond int32 | decimal beyond float |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adt | 0 | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0 | 0 |
+| vitals | 268645 | 69.92% | 30.08% | 0.00% | 0.00% | 0.00% | 69.92% | 69.92% | 100.00% | 0 | 0 |
+| alarm | 0 | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0 | 0 |
+| lab | 238534 | 0.00% | 100.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 100.00% | 0 | 0 |
+| waveform | 5395063 | 100.00% | 0.00% | 0.00% | 0.00% | 49.82% | 100.00% | 100.00% | 100.00% | 0 | 0 |
+| mixed | 1237254 | 95.33% | 4.67% | 0.00% | 0.00% | 44.51% | 95.33% | 95.33% | 100.00% | 0 | 0 |
+
+| class | integer digits p50 / p99 / p99.9 / max | fraction digits p50 / p99 / max | significant figures p50 / p99 / p99.9 / max | fields with 1 / 2-15 / 16-255 / 256+ tokens |
+|---|---|---|---|---|
+| adt | 0 / 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| vitals | 2 / 3 / 3 / 3 | 0 / 2 / 2 | 2 / 5 / 5 / 5 | 268645 / 0 / 0 / 0 |
+| alarm | 0 / 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| lab | 2 / 3 / 3 / 3 | 1 / 1 / 1 | 3 / 4 / 4 / 4 | 238534 / 0 / 0 / 0 |
+| waveform | 3 / 3 / 3 / 3 | 0 / 0 / 0 | 3 / 3 / 3 / 3 | 0 / 0 / 0 / 1808 |
+| mixed | 3 / 3 / 3 / 3 | 0 / 2 / 2 | 3 / 4 / 5 / 5 | 130870 / 0 / 0 / 374 |
+
+
+Synthetic corpora: every numeric token fits int16 and float exactly (integer digits at most 3, significant figures at most 5, no exponent, no junk, nothing beyond int32 or float); waveform and mixed fields hold 100-1,800 tokens (one waveform class has 256 or more tokens in every numeric field), vitals and lab fields hold one.
+These corpora are generated; they say nothing about real data, and the real-data run (your side) is what decides whether any value kind wider than int16 / int32 / float32 is ever needed:
+```
+tools/e2e_bench.sh --stats-only --group adt DIR_ADT --group mixed DIR_MIXED --out OUT
+```
+The corpus arguments are those of `bench/run_bench.py` (same expansion code): `--corpus PATH...`, `--group LABEL PATH...` (repeatable; the label is the class in the tables), `--glob` (default `*.hl7`), `--recursive` (default) or `--no-recursive`; directories are searched recursively, dot files and directories skipped.
 
 ## Bench fixes found while taking the baseline
 - `make_time_data` retried forever on regimes the parser rejects (12-digit, 8-digit timestamps: `too_short`), which spun at 100% CPU

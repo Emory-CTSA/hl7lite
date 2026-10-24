@@ -1,6 +1,11 @@
 // hl7core hl7bench/1 runner: parses each record with the hl7core library; CLI, threading and report are harness.hpp.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -8,7 +13,9 @@
 
 #include "../cpp/harness.hpp"
 #include "hl7core/corpus.hpp"
+#include "hl7core/generated/field_types.hpp"
 #include "hl7core/message.hpp"
+#include "hl7core/router.hpp"
 #include "hl7core/text.hpp"
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
@@ -17,6 +24,11 @@
 
 #ifndef HL7CORE_RUNNER_FLAGS
 #define HL7CORE_RUNNER_FLAGS ""
+#endif
+// -DHL7CORE_RUNNER_LEGACY_LIB=1: this runner source against a library older than the number-shape counters and ParseOptions (the "before" tree of
+// tools/e2e_bench.sh); --number-stats and --no-escape-flag are then no-ops.
+#ifndef HL7CORE_RUNNER_LEGACY_LIB
+#define HL7CORE_RUNNER_LEGACY_LIB 0
 #endif
 // -DHL7CORE_RUNNER_BULK=1: numeric OBX.5 through decode_numbers (array, no callback) instead of for_each_number,
 // for the A/B comparison of the bulk API (plan dynamic-dazzling-rivest S2/S6). Same values and checks.
@@ -35,11 +47,18 @@ static volatile double g_sink;
 namespace {
 
 std::mutex g_stats_mu;
+#if !HL7CORE_RUNNER_LEGACY_LIB
 hl7core::NumberStats g_stats;  // threads add theirs when their State ends (the thread's counters are still alive)
+#endif
+bool g_escape_flag = true;     // --no-escape-flag: parse without the escape scan (ParseOptions)
 
 // Prints the counters as `name value` lines (and the token total, which equals the parsed + bad tokens).
 // frugal: REQ-049
 void print_number_stats() {
+#if HL7CORE_RUNNER_LEGACY_LIB
+    std::printf("number_stats: not available in the legacy library\n");
+    return;
+#else
     if constexpr (!hl7core::kNumberStats) {
         std::printf("number_stats: not compiled in (configure with -DHL7CORE_RUNNER_NUMBER_STATS=ON)\n");
         return;
@@ -77,6 +96,7 @@ void print_number_stats() {
     line("lock_fails", s.lock_fails);
     line("sniff_backoffs", s.sniff_backoffs);
     line("backoffs", s.backoffs);
+#endif
 }
 
 // Number of '~' and '^' bytes (the lexical value count of bench/SPEC.md). Vector blocks, scalar tail; never reads past v.
@@ -117,11 +137,13 @@ struct Hl7coreRunner {
         State(const State&) = delete;
         State& operator=(const State&) = delete;
         ~State() {  // ends on its worker thread: hand this thread's number-decode counters to the total
+#if !HL7CORE_RUNNER_LEGACY_LIB
             if constexpr (hl7core::kNumberStats) {
                 std::lock_guard<std::mutex> lk(g_stats_mu);
                 g_stats += hl7core::number_stats();
                 hl7core::number_stats_reset();
             }
+#endif
         }
     };
     struct File {
@@ -143,7 +165,11 @@ struct Hl7coreRunner {
     // frugal: REQ-015
     static bool process(State& st, sv rec, bool extract, Checks& c) {
         const hl7core::Message& m = st.msg;
+#if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
+#else
+        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+#endif
         double acc = 0;
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
@@ -158,16 +184,18 @@ struct Hl7coreRunner {
                     if (extract) {
                         const sv type = m.field(i, 2);
                         if (type == "NM" || type == "NA") {
-                            if constexpr (HL7CORE_RUNNER_BULK) {
+#if HL7CORE_RUNNER_BULK
+                            {
                                 // at most seps + 1 tokens when the separators are '~' and '^'; any rest is counted,
                                 // not stored
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
                                 hl7core::NumberCount nc;
                                 const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
                                 for (std::size_t j = 0; j < k; ++j) acc += st.nums[j];
-                            } else {
-                                hl7core::for_each_number(v, m.separators(), [&](double d) { acc += d; });
                             }
+#else
+                            hl7core::for_each_number(v, m.separators(), [&](double d) { acc += d; });
+#endif
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
                         }
@@ -185,9 +213,397 @@ struct Hl7coreRunner {
 
 }  // namespace
 
+std::vector<std::string> corpus_files(int argc, char** argv) {
+    std::vector<std::string> files;
+    std::string list_path;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
+        else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
+    }
+    if (!list_path.empty()) {
+        std::ifstream lf(list_path);
+        std::string l;
+        while (std::getline(lf, l)) {
+            while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back();
+            if (!l.empty()) files.push_back(l);
+        }
+    }
+    return files;
+}
+
+// --checksum: one untimed pass over the corpus (--corpus FILE... | --corpus-list LIST) that hashes the bit pattern of every number the extract task decodes (FNV-1a over
+// the doubles, in stream order) and prints `checksum <hex> values <n>`: the end-to-end proof that two builds decode the same values. Numbers only.
+int checksum_mode(int argc, char** argv) {
+    const std::vector<std::string> files = corpus_files(argc, argv);
+    std::uint64_t h = 1469598103934665603ull, n = 0;
+    hl7core::Message msg;
+    for (const std::string& path : files) {
+        Hl7coreRunner::File f;
+        if (!f.open(path.c_str())) continue;
+        std::vector<sv> recs;
+        f.records(recs);
+        for (const sv rec : recs) {
+            if (!hl7core::parse(rec, msg).ok()) continue;
+            for (std::size_t i = 0; i < msg.segment_count(); ++i) {
+                if (!msg.is_segment(i, Hl7coreRunner::kObx)) continue;
+                const sv type = msg.field(i, 2), v = msg.field(i, 5);
+                if (v.empty() || (type != "NM" && type != "NA")) continue;
+                hl7core::for_each_number(v, msg.separators(), [&](double d) {
+                    std::uint64_t u;
+                    std::memcpy(&u, &d, 8);
+                    h = (h ^ u) * 1099511628211ull;
+                    ++n;
+                });
+            }
+        }
+    }
+    std::printf("checksum %016llx values %llu\n", static_cast<unsigned long long>(h), static_cast<unsigned long long>(n));
+    return 0;
+}
+
+// --digit-stats [--field-types FILE]: one untimed pass that prints how many integer digits and significant figures the numeric tokens need, to decide whether int16 / int32 / float32
+// suffice or int64 / double are warranted (numbers only: counts, never text, identifiers or values). Digit strings are compared as text against the limits, so the
+// tool uses no 64-bit value type. Lines: `digits <category> <name> <count>`. Categories (separate table rows):
+//   obx5         tokens of OBX.5 in OBX segments of type NM or NA (what the benchmark decodes); obx5_len_1 / _2_15 / _16_255 / _256plus: the same by OBX.5 length in bytes
+//   engine_<name> 1 in a type_ / obx5_type_ category: the engine that parses it
+//   obx5_type_<T> OBX.5 by its value type (OBX.2: NM, NA, ST, CWE, ...; `none` = empty, `other` = not a 2-3 letter code)
+//   type_<T>     every field except OBX.5 that the router sends to an engine (engine.hpp; fields with engine none are tokenized text and not tallied), by its HL7 data type from the lookup table field_type() (`?` = field not listed); --field-types FILE replaces the generated table (tools/hl7_field_types.py: from conformance profile XML)
+//   other        tokens of every other routed (parsed) field of every segment, with other_<SEG> per segment ID (fixed 3-character codes; anything else is `other_x`)
+//   read         what was read: files, records, parse failures, segments, OBX by type code (fixed 2-3 letter codes; anything else `other`)
+// Tokens are the pieces between repetition, component and sub-component separators. Per category: kinds integer (no dot), decimal (one dot), exponent, junk (not a number, for
+// `other` the text fields: counted, not otherwise tallied); sign: negative; digit counts without leading zeros: int_<k> (0..20, 21 = 21 or more), frac_<k>, sig_<k>;
+// fits: i16 (-32768..32767), u16 (0..65535), i32, float_exact (at most 8 digits and mantissa <= 16777216); too-wide: int_beyond_i32, dec_beyond_float;
+// field shape: field_tokens_1, _2_15, _16_255, _256plus (non-empty tokens per field that holds at least one number).
+// --digit-stats also splits the OBX.5 NM/NA fields that hold a number by site/message keys (categories by_msh9, by_msh3, by_msh4, by_obx3; lines `digits <cat> <key>:<metric> <n>`,
+// metrics fields, fields_rounded, fields_error, fields_mixed, tokens_int64 (integers beyond int32), tokens_double (decimals beyond float)). MSH-9 is printed as is (first two
+// components, characters outside A-Z a-z 0-9 ^ _ - replaced by `_`); MSH-3, MSH-4 and OBX.3 are printed only as the FNV-1a 64-bit hash of the field bytes (16 hex digits;
+// tools/hash_code.py CODE), raw text only with HL7CORE_DIGIT_EXAMPLES=raw (then sanitized text replaces the hash). Bound: keys are ranked by events (rounded+error+mixed+int64+double
+// tokens), then fields; the top N = max(8, 4*ceil(sqrt(distinct keys))) are printed and the rest summed into key `other`; `distinct` is printed too.
+namespace {
+constexpr int kDigitMax = 21;
+struct Tally {
+    unsigned long long tokens = 0, kind[4] = {}, neg = 0, i16 = 0, u16 = 0, i32 = 0, fexact = 0, int_wide = 0, dec_wide = 0, ftok[4] = {};
+    unsigned long long hi[kDigitMax + 1] = {}, hf[kDigitMax + 1] = {}, hs[kDigitMax + 1] = {};
+    unsigned long long u32_wide = 0;  // integers beyond int32 that fit uint32 (non-negative, at most 4294967295)
+    // fields that hold at least one number, by the type their numbers need (exclusive, in this order): error (an integer beyond int32), rounded (a decimal beyond
+    // float: rounded to nearest, counted), float (a decimal), int32 (integers, one beyond int16), int16 (integers within int16); mixed (integer and decimal tokens)
+    // and junk (a token that is not a number) are counted on top
+    unsigned long long f_int16 = 0, f_int32 = 0, f_float = 0, f_round = 0, f_error = 0, f_mixed = 0, f_junk = 0;
+    unsigned long long recs = 0, recs_error = 0, recs_round = 0;  // obx5 only: records with such a field
+    // tokens in those fields, by the same classes; and in mixed fields the integer tokens, the decimal tokens and the integers that are zero
+    unsigned long long t_int16 = 0, t_int32 = 0, t_float = 0, t_round = 0, t_error = 0, mixed_int = 0, mixed_dec = 0, mixed_zero = 0;
+    struct FieldFlags { bool any_int = false, any_dec = false, all_i16 = true, wide_int = false, wide_dec = false, junk = false; unsigned long long n_int = 0, n_dec = 0, n_zero = 0; };
+    std::string ex_int, ex_dec;  // first integer beyond int32 / decimal beyond float seen, digits masked as d unless HL7CORE_DIGIT_EXAMPLES=raw
+
+    static std::string shown(std::string_view t) {
+        std::string r(t.substr(0, 40));
+        const char* raw = std::getenv("HL7CORE_DIGIT_EXAMPLES");
+        if (!(raw && std::string_view(raw) == "raw"))
+            for (char& c : r) if (c >= '0' && c <= '9') c = 'd';
+        return r;
+    }
+
+    static bool le(std::string_view a, const char* lim) {  // digit string a (no leading zeros) <= lim, as numbers
+        const std::size_t n = std::strlen(lim);
+        if (a.size() != n) return a.size() < n;
+        return a.compare(lim) <= 0;
+    }
+    // returns true when the token is a number
+    bool token(std::string_view t, FieldFlags& ff) {
+        ++tokens;
+        std::size_t p = 0;
+        bool negative = false;
+        if (t[0] == '-' || t[0] == '+') negative = t[0] == '-', ++p;
+        std::string ip, fp;
+        while (p < t.size() && t[p] >= '0' && t[p] <= '9') ip.push_back(t[p++]);
+        bool dot = false;
+        if (p < t.size() && t[p] == '.') {
+            dot = true;
+            ++p;
+            while (p < t.size() && t[p] >= '0' && t[p] <= '9') fp.push_back(t[p++]);
+        }
+        bool exp = false;
+        if (p < t.size() && (t[p] == 'e' || t[p] == 'E')) {  // exponent: e or E, optional sign, at least one digit, nothing after
+            std::size_t q = p + 1;
+            if (q < t.size() && (t[q] == '+' || t[q] == '-')) ++q;
+            const std::size_t d0 = q;
+            while (q < t.size() && t[q] >= '0' && t[q] <= '9') ++q;
+            if (q > d0 && q == t.size()) exp = true, p = t.size();
+        }
+        if ((ip.empty() && fp.empty()) || p != t.size()) { ++kind[3]; ff.junk = true; return false; }
+        ++kind[exp ? 2 : dot ? 1 : 0];
+        neg += negative;
+        const std::string all = ip + fp;
+        std::size_t z = 0;
+        while (z < all.size() && all[z] == '0') ++z;
+        const std::string mant = all.substr(z);  // significant digits, trailing zeros as written
+        std::size_t iz = 0;
+        while (iz < ip.size() && ip[iz] == '0') ++iz;
+        const std::size_t idig = ip.size() - iz;
+        const int sig = static_cast<int>(mant.empty() ? 1 : mant.size());
+        ++hi[std::min<std::size_t>(idig, kDigitMax)];
+        ++hf[std::min<std::size_t>(fp.size(), kDigitMax)];
+        ++hs[std::min<std::size_t>(static_cast<std::size_t>(sig), kDigitMax)];
+        const bool is_int = !dot && !exp;
+        const std::string_view m = mant.empty() ? std::string_view("0") : std::string_view(mant);
+        if (is_int) {
+            const bool f16 = negative ? le(m, "32768") : le(m, "32767");
+            i16 += f16;
+            ff.any_int = true;
+            ++ff.n_int;
+            ff.n_zero += mant.empty();
+            ff.all_i16 = ff.all_i16 && f16;
+            u16 += !negative && le(m, "65535");
+            const bool fit = negative ? le(m, "2147483648") : le(m, "2147483647");
+            i32 += fit;
+            int_wide += !fit;
+            ff.wide_int = ff.wide_int || !fit;
+            u32_wide += !fit && !negative && le(m, "4294967295");
+            if (!fit && ex_int.empty()) ex_int = shown(t);
+        }
+        const bool fe = mant.size() <= 8 && le(m, "16777216");
+        fexact += fe;
+        if (!is_int) { dec_wide += !fe; ff.any_dec = true; ++ff.n_dec; ff.wide_dec = ff.wide_dec || !fe; }
+        if (!is_int && !fe && ex_dec.empty()) ex_dec = shown(t);
+        return true;
+    }
+    // one field: every non-empty token between the separators; counts the field's shape when it holds a number
+    FieldFlags field(std::string_view v, const hl7core::Separators& sp) {
+        unsigned long long nt = 0, nn = 0;
+        FieldFlags ff;
+        hl7core::for_each_split(v, sp.rep, [&](std::string_view rep) {
+            hl7core::for_each_split(rep, sp.comp, [&](std::string_view comp) {
+                hl7core::for_each_split(comp, sp.sub, [&](std::string_view t) {
+                    if (t.empty()) return;
+                    ++nt;
+                    nn += token(t, ff);
+                });
+            });
+        });
+        if (nn) {
+            ++ftok[nt <= 1 ? 0 : nt <= 15 ? 1 : nt <= 255 ? 2 : 3];
+            if (ff.wide_int) ++f_error, t_error += nn;
+            else if (ff.wide_dec) ++f_round, t_round += nn;
+            else if (ff.any_dec) ++f_float, t_float += nn;
+            else if (!ff.all_i16) ++f_int32, t_int32 += nn;
+            else ++f_int16, t_int16 += nn;
+            if (ff.any_int && ff.any_dec) { ++f_mixed; mixed_int += ff.n_int; mixed_dec += ff.n_dec; mixed_zero += ff.n_zero; }
+            f_junk += ff.junk;
+        }
+        return ff;
+    }
+    void print(const char* cat) const {
+        const auto line = [cat](const char* name, unsigned long long x) { std::printf("digits %s %s %llu\n", cat, name, x); };
+        line("tokens", tokens);
+        line("kind_integer", kind[0]); line("kind_decimal", kind[1]); line("kind_exponent", kind[2]); line("kind_junk", kind[3]);
+        line("negative", neg); line("fits_i16", i16); line("fits_u16", u16); line("fits_i32", i32); line("float_exact", fexact);
+        line("int_beyond_i32", int_wide); line("dec_beyond_float", dec_wide); line("int_beyond_i32_fits_u32", u32_wide);
+        line("fields_int16", f_int16); line("fields_int32", f_int32); line("fields_float", f_float); line("fields_rounded", f_round); line("fields_error", f_error);
+        line("fields_mixed", f_mixed); line("fields_junk", f_junk);
+        line("tokens_in_int16_fields", t_int16); line("tokens_in_int32_fields", t_int32); line("tokens_in_float_fields", t_float); line("tokens_in_rounded_fields", t_round);
+        line("tokens_in_error_fields", t_error); line("mixed_field_integer_tokens", mixed_int); line("mixed_field_decimal_tokens", mixed_dec); line("mixed_field_zero_tokens", mixed_zero);
+        if (recs) { line("records_with_field", recs); line("records_error", recs_error); line("records_rounded", recs_round); }
+        if (!ex_int.empty()) std::printf("digits %s example_int64 %s\n", cat, ex_int.c_str());
+        if (!ex_dec.empty()) std::printf("digits %s example_double %s\n", cat, ex_dec.c_str());
+        line("field_tokens_1", ftok[0]); line("field_tokens_2_15", ftok[1]); line("field_tokens_16_255", ftok[2]); line("field_tokens_256plus", ftok[3]);
+        char name[32];
+        for (int k = 0; k <= kDigitMax; ++k) {
+            std::snprintf(name, sizeof name, "int_%d", k); line(name, hi[k]);
+            std::snprintf(name, sizeof name, "frac_%d", k); line(name, hf[k]);
+            std::snprintf(name, sizeof name, "sig_%d", k); line(name, hs[k]);
+        }
+    }
+};
+
+std::string fnv1a_hex(std::string_view t) {
+    unsigned long long h = 14695981039346656037ULL;
+    for (const char c : t) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
+    char b[17];
+    std::snprintf(b, sizeof b, "%016llx", h);
+    return b;
+}
+bool raw_examples() { const char* r = std::getenv("HL7CORE_DIGIT_EXAMPLES"); return r && std::string_view(r) == "raw"; }
+std::string safe_text(std::string_view t) {
+    std::string r(t.substr(0, 40));
+    for (char& c : r) if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '^' || c == '_' || c == '-')) c = '_';
+    return r.empty() ? std::string("empty") : r;
+}
+// MSH-9 as is: the first two components
+std::string msh9_key(std::string_view v, char comp) {
+    const std::size_t a = v.find(comp), b = a == std::string_view::npos ? a : v.find(comp, a + 1);
+    return safe_text(v.substr(0, b));
+}
+std::string hashed_key(std::string_view v) { return raw_examples() ? safe_text(v) : fnv1a_hex(v); }
+
+struct KeyCount { unsigned long long fields = 0, rounded = 0, error = 0, mixed = 0, t64 = 0, tdbl = 0;
+    unsigned long long events() const { return rounded + error + mixed + t64 + tdbl; } };
+struct KeySplit {
+    std::map<std::string, KeyCount> m;
+    void add(const std::string& key, const Tally::FieldFlags& ff, unsigned long long t64, unsigned long long tdbl) {
+        if (!ff.any_int && !ff.any_dec) return;
+        KeyCount& k = m[key];
+        ++k.fields; k.error += ff.wide_int; k.rounded += !ff.wide_int && ff.wide_dec; k.mixed += ff.any_int && ff.any_dec; k.t64 += t64; k.tdbl += tdbl;
+    }
+    void print(const char* cat) const {
+        std::vector<std::pair<std::string, KeyCount>> v(m.begin(), m.end());
+        std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.events() != b.second.events() ? a.second.events() > b.second.events() : a.second.fields > b.second.fields; });
+        std::size_t root = 1;
+        while (root * root < v.size()) ++root;
+        const std::size_t top = std::max<std::size_t>(8, 4 * root);
+        KeyCount other;
+        const auto out = [cat](const std::string& key, const KeyCount& k) {
+            std::printf("digits %s %s:fields %llu\ndigits %s %s:fields_rounded %llu\ndigits %s %s:fields_error %llu\ndigits %s %s:fields_mixed %llu\ndigits %s %s:tokens_int64 %llu\ndigits %s %s:tokens_double %llu\n",
+                        cat, key.c_str(), k.fields, cat, key.c_str(), k.rounded, cat, key.c_str(), k.error, cat, key.c_str(), k.mixed, cat, key.c_str(), k.t64, cat, key.c_str(), k.tdbl);
+        };
+        std::printf("digits %s distinct %zu\n", cat, v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            if (i < top) { out(v[i].first, v[i].second); continue; }
+            other.fields += v[i].second.fields; other.rounded += v[i].second.rounded; other.error += v[i].second.error; other.mixed += v[i].second.mixed; other.t64 += v[i].second.t64; other.tdbl += v[i].second.tdbl;
+        }
+        if (v.size() > top) out("other", other);
+    }
+};
+
+// Data type of a field outside OBX.5 (OBX.5 takes OBX.2): from --field-types FILE when given, else the generated structure tables; `?` = not listed.
+std::map<std::string, std::vector<std::string>> g_field_types;  // --field-types FILE: replaces the table below
+
+// Loads `SEG<TAB>N<TAB>TYPE` lines (tools/hl7_field_types.py makes them from conformance profile XML). False when the file cannot be read.
+bool load_field_types(const char* path) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string l;
+    while (std::getline(in, l)) {
+        const std::size_t a = l.find('\t'), b = l.find('\t', a + 1);
+        if (a == std::string::npos || b == std::string::npos) continue;
+        const std::size_t n = static_cast<std::size_t>(std::strtoul(l.c_str() + a + 1, nullptr, 10));
+        if (n == 0 || n > 4096) continue;
+        std::vector<std::string>& v = g_field_types[l.substr(0, a)];
+        if (v.size() <= n) v.resize(n + 1);
+        v[n] = l.substr(b + 1);
+    }
+    return true;
+}
+
+const char* field_type(std::string_view seg, std::size_t n, unsigned vi) {
+    if (!g_field_types.empty()) {
+        const auto f = g_field_types.find(std::string(seg));
+        if (f == g_field_types.end() || n >= f->second.size() || f->second[n].empty()) return "?";
+        return f->second[n].c_str();
+    }
+    // the generated HAPI structure tables (tools/gen_field_engines.py), for the HL7 version of the message (MSH-12; 2.5.1 when absent)
+    std::uint32_t tag = 0;
+    for (std::size_t k = 0; k < seg.size() && k < 4; ++k) tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(seg[k])) << (8 * k);
+    const auto* b = hl7core::generated::kFieldTypes;
+    const auto* e = b + sizeof hl7core::generated::kFieldTypes / sizeof *b;
+    const auto* lo = std::lower_bound(b, e, std::pair<std::uint32_t, std::uint32_t>(tag, static_cast<std::uint32_t>(n)),
+                                      [](const hl7core::generated::FieldTypeRow& r, const std::pair<std::uint32_t, std::uint32_t>& k) { return r.tag != k.first ? r.tag < k.first : r.field < k.second; });
+    for (; lo != e && lo->tag == tag && lo->field == n; ++lo)
+        if (lo->versions & (1u << vi)) return hl7core::generated::kFieldTypeNames[lo->type];
+    return "?";
+}
+}  // namespace
+
+int digit_stats_mode(int argc, char** argv) {
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string_view(argv[i]) == "--field-types") {
+            if (!load_field_types(argv[i + 1])) { std::fprintf(stderr, "cannot read the field-type table\n"); return 2; }
+            if (g_field_types.empty()) { std::fprintf(stderr, "the field-type table has no usable line (SEG<TAB>N<TAB>TYPE)\n"); return 2; }
+        }
+    const std::vector<std::string> files = corpus_files(argc, argv);
+    Tally obx5, other, obx5_len[4];  // obx5_len: OBX.5 by field length in bytes: 1, 2-15, 16-255, 256+
+    std::map<std::string, Tally> by_seg, by_type, by_obx5_type;
+    std::map<std::string, std::string> type_engine;  // table row -> the engine that parses its fields
+    KeySplit by_msh9, by_msh3, by_msh4, by_obx3;
+    unsigned long long nfiles = 0, nfail = 0, nrec = 0, npfail = 0, nseg = 0, nobx = 0, nobx_num = 0, nobx_empty = 0, nobx_other = 0;
+    std::map<std::string, unsigned long long> types, pfail;
+    const auto upper = [](std::string_view s, std::size_t lo, std::size_t hi, bool digits) {
+        if (s.size() < lo || s.size() > hi) return false;
+        for (std::size_t k = 0; k < s.size(); ++k) {
+            const char c = s[k];
+            if (!((c >= 'A' && c <= 'Z') || (digits && k > 0 && c >= '0' && c <= '9'))) return false;
+        }
+        return true;
+    };
+    hl7core::Message msg;
+    for (const std::string& path : files) {
+        Hl7coreRunner::File f;
+        if (!f.open(path.c_str())) { ++nfail; continue; }
+        ++nfiles;
+        std::vector<sv> recs;
+        f.records(recs);
+        for (const sv rec : recs) {
+            ++nrec;
+            const hl7core::Status st = hl7core::parse(rec, msg);
+            if (!st.ok()) { ++npfail; ++pfail[hl7core::status_name(st)]; continue; }
+            nseg += msg.segment_count();
+            const hl7core::Separators& sp = msg.separators();
+            bool rec_error = false, rec_round = false;
+            const unsigned ver = hl7core::router_version_index(msg.segment_count() ? msg.field(0, 12) : sv());
+            const std::string k9 = msg.segment_count() && msg.segment_name(0) == "MSH" ? msh9_key(msg.field(0, 9), sp.comp) : "none";
+            const std::string k3 = hashed_key(msg.segment_count() ? msg.field(0, 3) : sv()), k4 = hashed_key(msg.segment_count() ? msg.field(0, 4) : sv());
+            const unsigned long long fields_before = obx5.f_int16 + obx5.f_int32 + obx5.f_float + obx5.f_round + obx5.f_error;
+            for (std::size_t i = 0; i < msg.segment_count(); ++i) {
+                const bool is_obx = msg.is_segment(i, Hl7coreRunner::kObx);
+                bool numeric_type = false;
+                std::string obx5_type;
+                if (is_obx) {
+                    const sv type = msg.field(i, 2);
+                    ++nobx;
+                    numeric_type = type == "NM" || type == "NA";
+                    obx5_type = type.empty() ? "none" : upper(type, 2, 3, false) ? std::string(type) : std::string("other");
+                    if (numeric_type) { ++nobx_num; nobx_empty += msg.field(i, 5).empty(); }
+                    else { ++nobx_other; ++types[upper(type, 2, 3, false) ? std::string(type) : std::string("other")]; }
+                }
+                const sv name = msg.segment_name(i);
+                Tally& seg = by_seg[upper(name, 3, 3, true) ? std::string(name) : std::string("x")];
+                const bool msh = name == "MSH";
+                msg.for_each_field(i, [&](std::size_t n, sv v) {
+                    if (v.empty() || (msh && n <= 2)) return;  // MSH-1 and MSH-2 are the separators
+                    // only fields the router sends to an engine are parsed; the rest are tokenized text and are not tallied
+                    const hl7core::EngineId eng = is_obx && n == 5 ? hl7core::obx_engine(obx5_type) : hl7core::field_engine(ver, msg.tag(i), n);
+                    if (eng == hl7core::EngineId::none) return;
+                    if (is_obx && n == 5) { by_obx5_type[obx5_type].field(v, sp); type_engine["obx5_type_" + obx5_type] = hl7core::engine_name(eng); }
+                    if (is_obx && n == 5 && numeric_type) { const unsigned long long w0 = obx5.int_wide, d0 = obx5.dec_wide; const Tally::FieldFlags ff = obx5.field(v, sp); const unsigned long long w = obx5.int_wide - w0, d = obx5.dec_wide - d0; by_msh9.add(k9, ff, w, d); by_msh3.add(k3, ff, w, d); by_msh4.add(k4, ff, w, d); by_obx3.add(hashed_key(msg.field(i, 3)), ff, w, d); rec_error = rec_error || ff.wide_int; rec_round = rec_round || (!ff.wide_int && ff.wide_dec); obx5_len[v.size() <= 1 ? 0 : v.size() <= 15 ? 1 : v.size() <= 255 ? 2 : 3].field(v, sp); return; }
+                    other.field(v, sp);
+                    seg.field(v, sp);
+                    if (!(is_obx && n == 5)) { const char* ty = field_type(name, n, ver); by_type[ty].field(v, sp); type_engine[std::string("type_") + ty] = hl7core::engine_name(eng); }
+                });
+            }
+            const unsigned long long fields_after = obx5.f_int16 + obx5.f_int32 + obx5.f_float + obx5.f_round + obx5.f_error;
+            obx5.recs += fields_after > fields_before;
+            obx5.recs_error += rec_error;
+            obx5.recs_round += rec_round;
+        }
+    }
+    const auto line = [](const char* name, unsigned long long v) { std::printf("digits read %s %llu\n", name, v); };
+    line("types_from_file_segments", g_field_types.size());  // 0 = the generated structure table was used
+    line("files", nfiles); line("files_unreadable", nfail); line("records", nrec); line("parse_failed", npfail); line("segments", nseg);
+    line("obx_segments", nobx); line("obx_numeric_type", nobx_num); line("obx_numeric_empty", nobx_empty); line("obx_other_type", nobx_other);
+    for (const auto& kv : pfail) { const std::string n = "parse_fail_" + kv.first; line(n.c_str(), kv.second); }
+    for (const auto& kv : types) { const std::string n = "obx_type_" + kv.first; line(n.c_str(), kv.second); }
+    obx5.print("obx5");
+    for (int k = 0; k < 4; ++k) { static const char* const nm[4] = {"obx5_len_1", "obx5_len_2_15", "obx5_len_16_255", "obx5_len_256plus"}; if (obx5_len[k].tokens) obx5_len[k].print(nm[k]); }
+    other.print("other");
+    for (const auto& kv : by_obx5_type) if (kv.second.tokens) kv.second.print(("obx5_type_" + kv.first).c_str());
+    for (const auto& kv : by_type) if (kv.second.tokens) kv.second.print(("type_" + kv.first).c_str());
+    by_msh9.print("by_msh9"); by_msh3.print("by_msh3"); by_msh4.print("by_msh4"); by_obx3.print("by_obx3");
+    for (const auto& kv : by_seg) if (kv.second.tokens) kv.second.print(("other_" + kv.first).c_str());
+    for (const auto& kv : type_engine) std::printf("digits %s engine_%s 1\n", kv.first.c_str(), kv.second.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    bool stats = false;
-    for (int i = 1; i < argc; ++i) stats = stats || std::string_view(argv[i]) == "--number-stats";  // the harness ignores it
+    bool stats = false, checksum = false, digit_stats = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        stats = stats || a == "--number-stats";  // the harness ignores it
+        checksum = checksum || a == "--checksum";
+        digit_stats = digit_stats || a == "--digit-stats";
+        if (a == "--no-escape-flag") g_escape_flag = false;
+    }
+    if (checksum) return checksum_mode(argc, argv);
+    if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
     if (stats && rc == 0) print_number_stats();
     return rc;

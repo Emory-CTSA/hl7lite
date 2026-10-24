@@ -1,4 +1,5 @@
 #include "hl7core/recipe.hpp"
+#include "hl7core/router.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -401,6 +402,41 @@ std::string_view Resolver::kind_for(const Message& m) {
     }
   }
   return {};
+}
+
+// frugal: DES-041
+// frugal: REQ-055
+EngineId Resolver::engine_for(const Message& m, std::size_t seg, std::uint32_t field) {
+  const std::uint32_t tag = m.tag(seg);
+  Frame& f = frames_[0];
+  for (const ValueRule& r : prof_->value_rules) {
+    bool named = false;
+    for (const FieldRef& fr : r.fields) named = named || (fr.tag == tag && fr.field == field);
+    if (!named) continue;
+    bool all = true;
+    for (const ValueTest& t : r.tests) {
+      std::size_t at = m.segment_count();
+      if (t.field.tag == tag) {
+        at = seg;
+      } else {
+        for (std::size_t i = 0; i < m.segment_count(); ++i)
+          if (m.is_segment(i, t.field.tag)) {
+            at = i;
+            break;
+          }
+      }
+      if (at == m.segment_count()) {
+        all = false;
+        break;
+      }
+      split(f, m.field(at, t.field.field), m.separators().comp);
+      all = f.ncomp <= kMaxComponents && eval(t.when, f, false);
+      if (!all) break;
+    }
+    if (all) return static_cast<EngineId>(r.engine);
+  }
+  if (tag == segment_tag("OBX") && field == 5) return obx_engine(m.field(seg, 2));
+  return field_engine(router_version_index(m.field(0, 12)), tag, field);
 }
 
 // frugal: DES-020

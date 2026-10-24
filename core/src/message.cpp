@@ -109,7 +109,7 @@ struct Avx2Scan {
 // uninitialised, reused storage: capacity is checked once per vector block (a block adds at most kW tokens and kW/2
 // segment entries). Vector blocks never read past the buffer; the tail is scalar.
 // frugal: DES-019
-template <class V>
+template <class V, bool Esc>
 Status Message::parse_impl(std::string_view in, Message& m) {
   m.clear();
   if (in.size() > std::numeric_limits<std::uint32_t>::max()) return {Err::too_large, 0};
@@ -175,7 +175,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       p = r;
     }
     m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
-    m.has_escape_ = body.find(esc, ek) != std::string_view::npos;
+    m.has_escape_ = !Esc || body.find(esc, ek) != std::string_view::npos;
     return {};
   } else {
     constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
@@ -216,8 +216,10 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       }
       std::uint32_t mf, mt;
       V::masks(base + i, fs, mf, mt);
-      if (i == 0) esc_first = V::esc_mask(base, esc) & ~((1u << ek) - 1u);
-      else vacc = V::acc_step(base + i, vesc, vacc);
+      if constexpr (Esc) {
+        if (i == 0) esc_first = V::esc_mask(base, esc) & ~((1u << ek) - 1u);
+        else vacc = V::acc_step(base + i, vesc, vacc);
+      }
       const std::uint32_t prev = (mt << 1) | carry;
       std::uint32_t ends = mt & ~prev & V::kMask, begs = ~mt & prev & V::kMask;
       const std::size_t before = static_cast<std::size_t>(f - fb);
@@ -256,7 +258,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
         st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
       }
       if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
-      if (c == esc && q >= ek) esc_first = 1;
+      if (Esc && c == esc && q >= ek) esc_first = 1;
       pt = t;
     }
     if (pt) {
@@ -272,34 +274,37 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     m.seg_term_.set_size(nseg);
     m.first_.set_size(nseg + 1);
     m.field_begin_.set_size(nf);
-    m.has_escape_ = esc_first != 0 || V::acc_any(vacc);
+    m.has_escape_ = !Esc || esc_first != 0 || V::acc_any(vacc);
     return {};
   }
 }
 
 namespace detail {
-Status parse_as(Scan kind, std::string_view in, Message& m) {
+Status parse_as(Scan kind, std::string_view in, Message& m, ParseOptions opts) {
+  const bool esc = opts.escape_flag;
   switch (kind) {
 #ifdef HL7CORE_HAVE_AVX2
-    case Scan::avx2: return Message::parse_impl<Avx2Scan>(in, m);
+    case Scan::avx2: return esc ? Message::parse_impl<Avx2Scan, true>(in, m) : Message::parse_impl<Avx2Scan, false>(in, m);
 #endif
 #ifdef HL7CORE_HAVE_SSE2
-    case Scan::sse2: return Message::parse_impl<Sse2Scan>(in, m);
+    case Scan::sse2: return esc ? Message::parse_impl<Sse2Scan, true>(in, m) : Message::parse_impl<Sse2Scan, false>(in, m);
 #endif
-    default: return Message::parse_impl<ScalarScan>(in, m);
+    default: return esc ? Message::parse_impl<ScalarScan, true>(in, m) : Message::parse_impl<ScalarScan, false>(in, m);
   }
 }
+Status parse_as(Scan kind, std::string_view in, Message& m) { return parse_as(kind, in, m, ParseOptions{}); }
 }  // namespace detail
 
 // frugal: DES-017
-Status parse(std::string_view in, Message& m) {
+Status parse(std::string_view in, Message& m, ParseOptions opts) {
 #if defined(HL7CORE_HAVE_AVX2)
-  return Message::parse_impl<Avx2Scan>(in, m);
+  return detail::parse_as(detail::Scan::avx2, in, m, opts);
 #elif defined(HL7CORE_HAVE_SSE2)
-  return Message::parse_impl<Sse2Scan>(in, m);
+  return detail::parse_as(detail::Scan::sse2, in, m, opts);
 #else
-  return Message::parse_impl<ScalarScan>(in, m);
+  return detail::parse_as(detail::Scan::scalar, in, m, opts);
 #endif
 }
+Status parse(std::string_view in, Message& m) { return parse(in, m, ParseOptions{}); }
 
 }  // namespace hl7core

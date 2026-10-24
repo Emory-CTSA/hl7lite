@@ -1,0 +1,281 @@
+// Engine conformance (D13, S1d): one generic test instantiated over Engines (engine.hpp). For every engine, every token of a shared
+// pool (valid, boundary, decimal, exponent, date, junk, empty) is checked reference vs decode, alone and in fields: tiny (< 16 bytes)
+// and long, uniform arrays of every length, `~ ^ &` separators, empty and bad tokens, capacity limits. Inputs and outputs live in
+// exact-size heap buffers (a read past the input or a write past the capacity is an ASan finding); a canary array checks that nothing
+// at or past `cap` is touched. Adding an engine to Engines adds it here with no edit (docs/ENGINES.md).
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "hl7core/engine.hpp"
+#include "hl7core/profile.hpp"
+
+using namespace hl7core;
+using std::string;
+using std::string_view;
+
+namespace {
+
+const std::vector<string>& pool() {
+  static const std::vector<string> p = {
+      // integers and boundaries
+      "0", "1", "-1", "+7", "-0", "007", "12", "123", "1234", "32767", "32768", "-32768", "-32769", "65535", "99999", "2147483647",
+      "2147483648", "-2147483648", "-2147483649", "4294967295", "12345678901", "0000000000000000001",
+      // decimals, exponents, float boundaries
+      "1.5", "-2.25", ".5", "5.", "+.5", "0.000001", "3.14159265", "16777216", "16777217", "1.00000001", "123456789.5", "1e3", "-1.5E-2", "1e", "1e+",
+      "1e39", "1e400", "9007199254740993", "0.1", "100.0",
+      // junk
+      "", "-", "+", ".", "--1", "1-", "1 2", " 1", "abc", "1a", "0x10", "nan", "inf", "1,5", "1/2",
+      // timestamps
+      "2024", "202401", "20240101", "2024010112", "202401011230", "20240101123045", "20240101123045.5", "20240101123045.123456789",
+      "20240101123045-0400", "20240101123045.25+0100", "20240101-0400", "19700101", "1969123123", "20240229", "20230229", "20241301", "2024010124",
+      "20240310", "2024031002", "2024110101", "2024010", "202401011", "20240101123", "2024010112300", "20240101123045.", "99991231235959",
+      "10000101000000", "00000101000000",
+  };
+  return p;
+}
+
+struct Buf {  // exact-size heap copy
+  std::unique_ptr<char[]> d;
+  size_t n;
+  explicit Buf(string_view s) : d(new char[s.empty() ? 1 : s.size()]), n(s.size()) {
+    if (!s.empty()) std::memcpy(d.get(), s.data(), s.size());
+  }
+  string_view view() const { return {d.get(), n}; }
+};
+
+template <class T>
+struct Expected {
+  std::vector<T> v;
+  ValueCount c;
+  std::uint8_t first_err = 0;
+  size_t first_pos = 0;
+};
+
+// The oracle: split on rep/comp, skip empty tokens, reference() each token.
+template <class E>
+Expected<typename E::value_type> expect(const E& e, string_view s, const Separators& sp) {
+  Expected<typename E::value_type> x;
+  size_t i = 0;
+  while (i < s.size()) {
+    if (s[i] == sp.rep || s[i] == sp.comp) {
+      ++i;
+      continue;
+    }
+    size_t t = i;
+    while (t < s.size() && s[t] != sp.rep && s[t] != sp.comp) ++t;
+    const auto r = e.reference(s.substr(i, t - i));
+    if (r.verdict == Verdict::ok) {
+      x.v.push_back(r.value);
+      ++x.c.parsed;
+      if (r.rounded) ++x.c.rounded;
+    } else if (r.verdict == Verdict::too_wide) {
+      ++x.c.too_wide;
+    } else {
+      if (x.c.bad == 0) x.first_err = r.err_class, x.first_pos = i;
+      ++x.c.bad;
+    }
+    i = t;
+  }
+  return x;
+}
+
+// Returns an empty string when decode agrees with the oracle, else what differed.
+template <class E>
+string check(const E& e, string_view s, const Separators& sp, size_t cap) {
+  using T = typename E::value_type;
+  const Buf in(s);
+  const auto x = expect(e, in.view(), sp);
+  const size_t slack = 17;  // canary region past cap
+  std::vector<T> out(cap + slack);
+  std::memset(out.data(), 0xA5, out.size() * sizeof(T));
+  const std::vector<T> orig = out;
+  // exact-size output: the array decode may only write [0, cap)
+  std::unique_ptr<T[]> exact(new T[cap ? cap : 1]);
+  const ValueCount c = e.decode(in.view(), sp, exact.get(), cap);
+  std::copy(exact.get(), exact.get() + cap, out.begin());
+  const size_t stored = std::min(cap, x.v.size());
+  char msg[200];
+  if (c.parsed != x.c.parsed || c.bad != x.c.bad || c.too_wide != x.c.too_wide || c.rounded != x.c.rounded) {
+    std::snprintf(msg, sizeof msg, "counts parsed %zu/%zu bad %zu/%zu wide %zu/%zu rounded %zu/%zu (len %zu cap %zu)", c.parsed, x.c.parsed, c.bad,
+                  x.c.bad, c.too_wide, x.c.too_wide, c.rounded, x.c.rounded, s.size(), cap);
+    return msg;
+  }
+  for (size_t k = 0; k < stored; ++k)
+    if (std::memcmp(&exact[k], &x.v[k], sizeof(T)) != 0) {
+      std::snprintf(msg, sizeof msg, "value %zu differs (len %zu cap %zu)", k, s.size(), cap);
+      return msg;
+    }
+  if (E::kCaps.reports_bad_pos && x.c.bad > 0 && (c.first_bad_pos != x.first_pos || c.err_class != x.first_err)) {
+    std::snprintf(msg, sizeof msg, "first bad pos %zu/%zu err %u/%u", c.first_bad_pos, x.first_pos, c.err_class, x.first_err);
+    return msg;
+  }
+  // canary: decode into a larger buffer; [0, stored) must be right and nothing at or past cap may change
+  std::vector<T> big(cap + slack);
+  std::memset(big.data(), 0xA5, big.size() * sizeof(T));
+  const ValueCount c2 = e.decode(in.view(), sp, big.data(), cap);
+  if (!(c2 == c)) return "counts differ between exact and larger buffer";
+  for (size_t k = cap; k < big.size(); ++k)
+    if (std::memcmp(&big[k], &orig[cap], sizeof(T)) != 0) {
+      std::snprintf(msg, sizeof msg, "write past cap at %zu (len %zu cap %zu)", k, s.size(), cap);
+      return msg;
+    }
+  return {};
+}
+
+template <class E>
+void check_all_caps(const E& e, string_view s, const Separators& sp, std::vector<string>& fails) {
+  const size_t n = expect(e, s, sp).v.size();
+  for (size_t cap : {size_t{0}, size_t{1}, n ? n - 1 : 0, n, n + 1, n + 20}) {
+    const string m = check(e, s, sp, cap);
+    if (!m.empty() && fails.size() < 8) fails.push_back(string(E::kCaps.name) + ": [" + string(s.substr(0, 60)) + "] " + m);
+  }
+}
+
+template <class E>
+void conformance(const E& e, std::vector<string>& fails) {
+  const std::vector<string>& p = pool();
+  // separator sets: the standard ones, and ones that are number characters
+  const Separators std_sp{};
+  Separators odd = std_sp;
+  odd.rep = '.';
+  odd.comp = '-';
+  const string seps[] = {"~", "^", "&", "~^", "^~&"};
+  // 1. every token alone, each separator-wrapped form (tiny fields)
+  for (const string& t : p) {
+    for (const string& w : {t, "~" + t, t + "^", "^" + t + "~", t + "&" + t}) check_all_caps(e, w, std_sp, fails);
+    // number characters as separators, tiny (< 16 bytes) and long fields
+    check_all_caps(e, t + string(16, '.'), odd, fails);
+    check_all_caps(e, t + "." + t, odd, fails);   // tiny: the '.' is the separator, not a decimal point
+    check_all_caps(e, string(1, '-') + t + string(15, '-'), odd, fails);
+  }
+  // 2. uniform arrays of every length with each separator (locked shapes, tiny to long fields)
+  for (const string& t : p) {
+    if (t.empty()) continue;
+    for (const string& sep : seps)
+      for (size_t n : {2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64}) {
+        string f = t;
+        for (size_t k = 1; k < n; ++k) f += sep[k % sep.size()] + t;
+        check_all_caps(e, f, std_sp, fails);
+      }
+  }
+  // 3. a corrupted token inside a uniform array, at every position
+  for (const char* t : {"123", "4.5", "20240101123045", "20240101"}) {
+    const string tok = t;
+    for (size_t n : {8, 20}) {
+      for (size_t at = 0; at < n; ++at) {
+        for (const char* bad : {"x", "", "1e", "99999999999999999999", "20241301"}) {
+          string f;
+          for (size_t k = 0; k < n; ++k) f += (k ? "~" : "") + (k == at ? string(bad) : tok);
+          check_all_caps(e, f, std_sp, fails);
+        }
+      }
+    }
+  }
+  // 4. random token soup, short and long, every separator
+  std::mt19937 rng(1234 + static_cast<unsigned>(E::kId));
+  for (int it = 0; it < 1500; ++it) {
+    string f;
+    const size_t ntok = 1 + rng() % (it % 3 ? 6 : 40);
+    for (size_t k = 0; k < ntok; ++k) {
+      if (k) f += "~^&"[rng() % 3];
+      f += p[rng() % p.size()];
+    }
+    check_all_caps(e, f, std_sp, fails);
+  }
+  // 5. empty, only separators
+  for (const char* f : {"", "~", "^~^", "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"}) check_all_caps(e, f, std_sp, fails);
+}
+
+}  // namespace
+
+TEST_CASE("engines: registry, ids and names", "[engine]") {
+  CHECK(string(engine_name(EngineId::f32)) == "f32");
+  CHECK(engine_from_name("dt") == EngineId::dt);
+  CHECK(engine_from_name("i64") == EngineId::i64);
+  CHECK(engine_from_name("nope") == EngineId::none);
+  for (size_t i = 1; i < kEngineIdCount; ++i) CHECK(engine_from_name(engine_name(static_cast<EngineId>(i))) == static_cast<EngineId>(i));
+  CHECK(!engine_instantiated(EngineId::i64));
+  CHECK(!engine_instantiated(EngineId::none));
+  CHECK(engine_ops(EngineId::i64) == nullptr);
+  size_t n = 0;
+  Engines::for_each_type([&](auto t) {
+    using E = typename decltype(t)::type;
+    ++n;
+    CHECK(engine_instantiated(E::kId));
+    CHECK(string(E::kCaps.name) == engine_name(E::kId));
+    CHECK(E::kCaps.elem_bytes == sizeof(typename E::value_type));
+    const EngineOps* o = engine_ops(E::kId);
+    REQUIRE(o != nullptr);
+    CHECK(o->id == E::kId);
+    CHECK(o->caps.elem_bytes == E::kCaps.elem_bytes);
+  });
+  CHECK(n == Engines::size);
+}
+
+TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[engine]") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  const TimeParser tp(*lr.profile);
+  const Engines::Set set{EngineContext(tp)};
+  const Separators sp{};
+  const string_view field = "12~20240101123045^7.5";
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::f32, EngineId::f64, EngineId::dt}) {
+    const EngineOps* o = engine_ops(id);
+    REQUIRE(o != nullptr);
+    alignas(8) unsigned char raw[8 * 8] = {};
+    alignas(8) unsigned char raw2[8 * 8] = {};
+    const ValueCount a = o->decode(set.erased(id), field, sp, raw, 8);
+    const ValueCount b = Engines::visit(set, id, [&](const auto& e) {
+      using T = typename std::decay_t<decltype(e)>::value_type;
+      return e.decode(field, sp, reinterpret_cast<T*>(raw2), 8);
+    });
+    CHECK(a == b);
+    CHECK(std::memcmp(raw, raw2, sizeof raw) == 0);
+    CHECK(a.parsed + a.bad == 3);
+  }
+  CHECK(Engines::visit(set, EngineId::i64, [](const auto&) { return 7; }) == 0);  // not instantiated -> R{}
+  unsigned char v[8] = {};
+  CHECK(engine_ops(EngineId::dt)->reference(set.erased(EngineId::dt), "20240101", v) == Verdict::ok);
+  std::int64_t ns;
+  std::memcpy(&ns, v, 8);
+  CHECK(ns == 1704085200LL * 1000000000);
+  CHECK(engine_ops(EngineId::dt)->reference(set.erased(EngineId::dt), "x", v) == Verdict::bad);
+}
+
+TEST_CASE("engines: generic conformance over every registered engine", "[engine]") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  const TimeParser tp(*lr.profile);
+  const Engines::Set set{EngineContext(tp)};
+  Engines::for_each_type([&](auto t) {
+    using E = typename decltype(t)::type;
+    INFO(E::kCaps.name);
+    static_assert(Engine<E>);
+    std::vector<string> fails;
+    conformance(set.template get<E>(), fails);
+    for (const string& f : fails) std::fprintf(stderr, "  %s\n", f.c_str());
+    CHECK(fails.empty());
+  });
+}
+
+TEST_CASE("engines: dt floor-divides to coarser units", "[engine]") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
+  REQUIRE(lr.ok());
+  const TimeParser tp(*lr.profile);
+  const DtEngine<1000000000> sec(tp);
+  const DtEngine<1000000> ms(tp);
+  CHECK(sec.reference("20240101123045.9").value == 1704112245);
+  CHECK(ms.reference("20240101123045.9").value == 1704112245900);
+  CHECK(sec.reference("19691231235959.5").value == -1);  // floor, not truncation
+  std::int64_t out[2];
+  CHECK(sec.decode("19691231235959.5~20240101", Separators{}, out, 2).parsed == 2);
+  CHECK(out[0] == -1);
+}

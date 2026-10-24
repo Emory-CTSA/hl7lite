@@ -374,8 +374,10 @@ inline bool is_number_char(char c) { return (c >= '0' && c <= '9') || c == '.' |
 // Split first, then parse each token (the straightforward definition; used when a separator is itself a number
 // character, and as the behavioural reference for the fused scan).
 // frugal: DES-016
+// Out of line and cold: the reference path is rare (a separator that is a number character), and inlined into number_walk_as it grew the function enough that the
+// callback form on fields under 16 bytes went from 13 to 21 cycles per field (compiler inlining, not logic; measured in tiny/t1d1/cb after S5 added for_each_split's mask walk).
 template <class F>
-inline NumberCount for_each_number_split(std::string_view obx5, const Separators& seps, F&& f) {
+__attribute__((noinline, cold)) NumberCount for_each_number_split(std::string_view obx5, const Separators& seps, F&& f) {
   NumberCount c;
   for_each_split(obx5, seps.rep, [&](std::string_view rep) {
     for_each_split(rep, seps.comp, [&](std::string_view tok) {
@@ -2055,7 +2057,7 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
         m = m * 10 + d;
         ++nd;
         fr += dot;
-      } else if (*p == '.' && !dot) {
+      } else if (*p == '.' && !dot && *p != rep && *p != comp) {
         dot = true;
       } else {
         break;

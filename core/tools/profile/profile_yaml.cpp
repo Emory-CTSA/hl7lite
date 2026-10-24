@@ -109,6 +109,7 @@ class Conv {
       if (key == "recipes") return map(v, true, [&](const std::string&, const YAML::Node& s) { return recipe_set(s); });
       if (key == "vendors") return seq(v, [&](const YAML::Node& n) { return vendor(n); });
       if (key == "dispatch") return seq(v, [&](const YAML::Node& n) { return dispatch(n); });
+      if (key == "value_rules") return seq(v, [&](const YAML::Node& n) { return value_rule(n); });
       if (key == "examples") return seq(v, [&](const YAML::Node& n) { return example(n); });
       if (key == "coding")
         return seq(v, [&](const YAML::Node& n) {
@@ -308,6 +309,17 @@ class Conv {
     });
   }
 
+  Val value_rule(const YAML::Node& n) {
+    return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
+      if (key == "fields") return seq(v, [&](const YAML::Node& x) { return str(x); });
+      if (key == "tests")
+        return seq(v, [&](const YAML::Node& x) {
+          return map(x, false, [&](const std::string& k2, const YAML::Node& y) -> Val { return k2 == "when" ? pred(y) : str(y); });
+        });
+      return str(v);
+    });
+  }
+
   Val example(const YAML::Node& n) {
     return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
       if (key == "out") return map(v, true, [&](const std::string&, const YAML::Node& x) { return str(x); });
@@ -482,8 +494,8 @@ void merge_layer(Val& acc, Val&& layer, const std::string& file) {
           }
         }
       }
-    } else if (key == "vendors" || key == "dispatch" || key == "examples") {
-      if (v.k != Val::K::seq) wrong(key == "vendors" ? "/vendors" : key == "dispatch" ? "/dispatch" : "/examples");
+    } else if (key == "vendors" || key == "dispatch" || key == "value_rules" || key == "examples") {
+      if (v.k != Val::K::seq) wrong(key == "vendors" ? "/vendors" : key == "dispatch" ? "/dispatch" : key == "value_rules" ? "/value_rules" : "/examples");
       Val* l = acc.get(key);
       if (!l) {
         acc.set(key, Val::array());

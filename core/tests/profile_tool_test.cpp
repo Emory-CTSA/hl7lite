@@ -12,6 +12,7 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/coding.hpp"
+#include "hl7core/engine.hpp"
 #include "hl7core/json.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
@@ -165,7 +166,9 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
           "      - {id: c, take: {o: \"c\"}}\n"
           "vendors:\n  - {id: v1, match: {field: OBR.21, starts_with: A}, codes: {mrn: \"1\"}}\n"
           "  - {id: v2, default: true, codes: {mrn: \"2\"}}\n"
-          "dispatch:\n  - {id: d1, field: OBR.4, when: {c2: W}, kind: waveform}\n");
+          "dispatch:\n  - {id: d1, field: OBR.4, when: {c2: W}, kind: waveform}\n"
+          "value_rules:\n  - {id: w1, engine: f64, tests: [{field: MSH.9, when: {c1: ORU}}, {field: OBX.3, when: {c1: BIG}}]}\n"
+          "  - {id: w2, engine: i16, fields: [OBX.5, PV1.2], tests: [{field: MSH.4, when: {c1: X}}]}\n");
   t.write("mid.yaml",
           "name: mid\nextends: [base]\ntables:\n  u: {b: [2y], c: [3y]}\n"
           "recipes:\n  r:\n    rules:\n"
@@ -182,7 +185,8 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
           "      - {op: insert_before, before: z, id: pre_z, when: {components: 4}, take: {o: \"p\"}}\n"
           "vendors:\n  - {id: v2, default: true, codes: {mrn: \"22\"}}\n  - {id: v3, match: {field: PID.1, equals: \"B\"}, codes: {mrn: \"3\"}}\n"
           "  - {op: insert_before, before: v1, id: v0, match: {field: OBR.21, starts_with: Z}, codes: {mrn: \"0\"}}\n"
-          "dispatch:\n  - {id: d1, field: OBR.4, when: {c2: W2}, kind: wave2}\n  - {op: disable, id: d1}\n");
+          "dispatch:\n  - {id: d1, field: OBR.4, when: {c2: W2}, kind: wave2}\n  - {op: disable, id: d1}\n"
+          "value_rules:\n  - {id: w1, engine: i32, tests: [{field: MSH.9, when: {c1: ADT}}]}\n  - {op: disable, id: w2}\n");
   Options opt;
   opt.extra_known_hooks = {"h1", "h2"};
   Compiled c;
@@ -213,6 +217,9 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
   CHECK(p.vendors[2].code("mrn") == "22");
   CHECK(p.vendors[3].id == "v3");
   CHECK(p.dispatch.empty());  // d1 replaced then disabled
+  REQUIRE(p.value_rules.size() == 1);   // w1 replaced by the site layer, w2 disabled
+  CHECK(p.value_rules[0].engine == static_cast<std::uint8_t>(EngineId::i32));
+  CHECK(p.value_rules[0].tests.size() == 1);
 }
 
 // frugal: verifies REQ-018

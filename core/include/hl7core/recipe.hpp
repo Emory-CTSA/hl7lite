@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "hl7core/engine.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 
@@ -118,6 +119,11 @@ class Resolver {
   // The kind name of the first dispatch rule whose condition holds on its field of this message; empty if none.
   // frugal: DES-020
   std::string_view kind_for(const Message& m);
+  // The value engine for `field` of segment `seg` of this message (router, REQ-055): the first profile value_rule that names the
+  // field and whose tests hold, else OBX.2's engine for OBX.5, else the generated table for the message's HL7 version (MSH-12).
+  // Never called by parse(); no value_rules means no rule evaluation.
+  // frugal: DES-041
+  EngineId engine_for(const Message& m, std::size_t seg, std::uint32_t field);
   // The vendor layer selected by message content (its `match`), else the default vendor, else nullptr.
   const Vendor* vendor_for(const Message& m);
 

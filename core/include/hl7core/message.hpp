@@ -50,6 +50,12 @@ const char* status_name(Err e);
 inline const char* status_name(Status s) { return status_name(s.code); }
 
 class Message;
+// Parse options. escape_flag = false skips the escape scan (about 8% of the parse time on long, mostly numeric messages such as waveforms);
+// Message::has_escape() then reports true, so a handler that guards unescape() with it still unescapes.
+struct ParseOptions {
+  bool escape_flag = true;
+};
+
 namespace detail {
 // Index array with uninitialised storage: capacity is grown geometrically and kept across clear(), so a parse writes
 // its offsets without first zero-filling them (DES-019). Copyable (deep copy of the used prefix).
@@ -106,6 +112,7 @@ class IndexBuf {
 
 enum class Scan { scalar, sse2, avx2 };
 Status parse_as(Scan, std::string_view, Message&);
+Status parse_as(Scan, std::string_view, Message&, ParseOptions);
 // True when this build contains the given scan path (scalar always).
 constexpr bool scan_available(Scan k) {
   switch (k) {
@@ -195,7 +202,7 @@ class Message {
 
   // True when the escape character (separators().esc) occurs in the body outside the encoding-characters field (MSH-2, which holds it by
   // definition). Set by the parse scan, equal to a search of body() from the end of MSH-2. A handler can skip unescape() and its memchr for the
-  // whole message when it is false.
+  // whole message when it is false. After a parse with ParseOptions::escape_flag = false it is always true ("may contain": nothing was scanned for).
   // frugal: REQ-046
   // frugal: DES-025
   bool has_escape() const { return has_escape_; }
@@ -204,9 +211,11 @@ class Message {
 
  private:
   friend Status parse(std::string_view, Message&);
+  friend Status parse(std::string_view, Message&, ParseOptions);
   friend Status detail::parse_as(detail::Scan, std::string_view, Message&);
+  friend Status detail::parse_as(detail::Scan, std::string_view, Message&, ParseOptions);
   friend struct detail::MessageAccess;
-  template <class V> static Status parse_impl(std::string_view, Message&);
+  template <class V, bool Esc> static Status parse_impl(std::string_view, Message&);
   std::size_t tokens(std::size_t i) const { return first_[i + 1] - first_[i]; }
   // The segment is named exactly "MSH" (any segment, not only the first): fixed at parse in the tag.
   bool is_msh(std::size_t i) const { return is_segment(i, kMshTag); }
@@ -273,6 +282,7 @@ struct MessageAccess {
 // frugal: REQ-014
 // frugal: REQ-036
 Status parse(std::string_view buf, Message& out);
+Status parse(std::string_view buf, Message& out, ParseOptions opts);
 
 // A message that failed to parse; no input bytes are held.
 // frugal: REQ-036
@@ -289,10 +299,10 @@ inline constexpr std::size_t kNoOffset = static_cast<std::size_t>(-1);
 // frugal: REQ-015
 template <class OnOk, class OnError>
 void parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&& on_ok,
-                 OnError&& on_error) {
+                 OnError&& on_error, ParseOptions opts = {}) {
   const auto b = reinterpret_cast<std::uintptr_t>(base.data());
   for (std::size_t i = 0; i < records.size(); ++i) {
-    const Status s = parse(records[i], m);
+    const Status s = parse(records[i], m, opts);
     if (s.ok()) {
       on_ok(i, static_cast<const Message&>(m));
       continue;

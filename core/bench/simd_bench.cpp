@@ -280,6 +280,29 @@ std::vector<NumRegime> number_regimes() {
                  o.push_back('.');
                  add_digits(r, r.range(1, 4), o, false);
                }});
+  // real waveform fields hold integer tokens among the decimals (63% of NA fields in the owner's data): d.ddd tokens, signed, with P% integer tokens of 1-3 digits;
+  // dec_embed_zero10: the integer tokens are all "0"
+  for (const unsigned P : {2u, 10u, 40u})
+    v.push_back({"dec_embed_int" + std::to_string(P), false, [P](Rng& r, string& o) {
+                   if (r.below(4) == 0) o.push_back('-');
+                   if (r.below(100) < P) {
+                     add_digits(r, r.range(1, 3), o, true);
+                   } else {
+                     add_digits(r, 1, o, true);
+                     o.push_back('.');
+                     add_digits(r, 3, o, false);
+                   }
+                 }});
+  v.push_back({"dec_embed_zero10", false, [](Rng& r, string& o) {
+                 if (r.below(100) < 10) {
+                   o.push_back('0');
+                 } else {
+                   if (r.below(4) == 0) o.push_back('-');
+                   add_digits(r, 1, o, true);
+                   o.push_back('.');
+                   add_digits(r, 3, o, false);
+                 }
+               }});
   v.push_back({"dec_sig3-12", false, [](Rng& r, string& o) {
                  if (r.below(4) == 0) o.push_back('-');
                  const unsigned sig = r.range(3, 12), dot = r.range(1, sig - 1);
@@ -673,6 +696,18 @@ void bench_escape() {
       row(id, tw, static_cast<double>(recs.size()), static_cast<double>(bytes), nullptr, 0);
     };
     run("parse", [](const Message& x) { return x.segment_count(); });
+    {  // the opt-out: no escape scan
+      const string id = string("escape/") + name + "/parse_noflag";
+      if (selected(id)) {
+        const Timing tw = measure([&] {
+          std::uint64_t acc = 0;
+          for (const string_view r : recs)
+            if (parse(r, m, ParseOptions{false}).ok()) acc += m.segment_count();
+          g_sink_u = acc;
+        }, g_opt.reps ? g_opt.reps : 11);
+        row(id, tw, static_cast<double>(recs.size()), static_cast<double>(bytes), nullptr, 0);
+      }
+    }
     run("unesc_all", [](const Message& x) { return unescape_fields(x); });
     run("unesc_guarded", [](const Message& x) { return x.has_escape() ? unescape_fields(x) : 0; });
   }
