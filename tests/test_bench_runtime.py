@@ -466,7 +466,7 @@ def test_parallel_workers_take_distinct_cores_round_robin(monkeypatch):
     run_bench.run_parallel(None, {}, items, {"g": "g"}, "tmp", 2, lambda t, rows: got.append(t))
     assert sorted(got) == sorted(items)
     assert set(seen) <= set(cores) and len(set(seen)) == min(2, len(cores))
-    assert run_bench._PIN.core is None
+    assert getattr(run_bench._PIN, "core", None) is None   # the main thread never pinned (attribute absent when this test runs alone)
 
 
 # ---------------------------------------------------------------- progress

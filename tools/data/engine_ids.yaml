@@ -1,0 +1,4 @@
+# Engine ids: the single source (REQ-060). Append-only: an id's position is its number, stored in the runtime table file
+# (profiles/field_engines/*.h7fe) and generated into core/include/hl7core/generated/engine_ids.hpp. Never reorder or reuse a name.
+# `dec` holds 7 since the first generator reserved it; it is declared and not built until the dec engine exists.
+engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32]

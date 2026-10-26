@@ -63,7 +63,8 @@ inline EngineId field_engine(unsigned version_index, std::uint32_t tag, std::uin
   for (; lo != e && lo->tag == tag && lo->field == field; ++lo) {
     if (!(lo->versions & bit)) continue;
     if (component) *component = lo->component;
-    return lo->engine < kEngineIdCount ? static_cast<EngineId>(lo->engine) : EngineId::none;   // 7 = dec: reserved, not built
+    const EngineId id = lo->engine < kEngineIdCount ? static_cast<EngineId>(lo->engine) : EngineId::none;
+    return engine_instantiated(id) ? id : EngineId::none;   // dec (7) is reserved, not built
   }
   return EngineId::none;
 }

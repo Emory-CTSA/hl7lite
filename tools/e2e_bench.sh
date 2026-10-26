@@ -81,4 +81,4 @@ for c in $classes; do
     done
   done
 done
-python3 tools/e2e_report.py "$out"
+if [ "$stats_only" = 1 ]; then python3 tools/e2e_report.py "$out" --stats-only; else python3 tools/e2e_report.py "$out"; fi

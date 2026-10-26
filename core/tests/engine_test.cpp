@@ -31,6 +31,9 @@ const std::vector<string>& pool() {
       // decimals, exponents, float boundaries
       "1.5", "-2.25", ".5", "5.", "+.5", "0.000001", "3.14159265", "16777216", "16777217", "1.00000001", "123456789.5", "1e3", "-1.5E-2", "1e", "1e+",
       "1e39", "1e400", "9007199254740993", "0.1", "100.0",
+      // float32 range rules (REQ-059)
+      "16777215", "-16777217", "12345678.0", "1234567.8", "20.123456", "0.000012345678", "1.234567e5", "1.2345678e5", "0.16777217",
+      "99999999999999999999999",
       // junk
       "", "-", "+", ".", "--1", "1-", "1 2", " 1", "abc", "1a", "0x10", "nan", "inf", "1,5", "1/2",
       // timestamps
@@ -227,7 +230,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   const Engines::Set set{EngineContext(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
-  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::f32, EngineId::f64, EngineId::dt}) {
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt}) {
     const EngineOps* o = engine_ops(id);
     REQUIRE(o != nullptr);
     alignas(8) unsigned char raw[8 * 8] = {};
@@ -239,7 +242,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
     });
     CHECK(a == b);
     CHECK(std::memcmp(raw, raw2, sizeof raw) == 0);
-    CHECK(a.parsed + a.bad == 3);
+    CHECK(a.parsed + a.bad + a.too_wide == 3);  // f32: the 14-digit timestamp is too_wide
   }
   CHECK(Engines::visit(set, EngineId::i64, [](const auto&) { return 7; }) == 0);  // not instantiated -> R{}
   unsigned char v[8] = {};
@@ -250,6 +253,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   CHECK(engine_ops(EngineId::dt)->reference(set.erased(EngineId::dt), "x", v) == Verdict::bad);
 }
 
+// frugal: verifies REQ-059 (f32 too_wide / rounded vs reference)
 TEST_CASE("engines: generic conformance over every registered engine", "[engine]") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());

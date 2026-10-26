@@ -468,10 +468,37 @@ struct KeySplit {
 // Per-location digit statistics (frugal: REQ-063): key `SEG-n`, `SEG-n-c` (the component the engine table names) or `OBX-5@TYPE`; numbers only.
 // The key set is bounded by the generated engine tables (and the 2-3 letter OBX.2 codes), so it needs no cap.
 struct LocStat {
-    unsigned long long tokens = 0, longest = 0, max_int = 0, max_frac = 0, ints = 0, decs = 0, negs = 0, exps = 0, bad = 0;
+    unsigned long long tokens = 0, longest = 0, max_int = 0, max_frac = 0, max_sig = 0, sig_over7 = 0, ints = 0, decs = 0, negs = 0, exps = 0, bad = 0;   // sig: significant digits as in the all-field statistics (leading zeros dropped); 7 = what float32 holds exactly
+    // date/time locations (engine dt): shape of the token instead of number metrics: digits [. fraction] [+-ZZZZ]
+    bool time = false;
+    unsigned long long tdig[7] = {}, tfrac = 0, toff = 0, tbad = 0;   // tdig: tokens with 4, 6, 8, 10, 12, 14 leading digits, other
+    void time_token(std::string_view t) {
+        std::size_t p = 0;
+        while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
+        const std::size_t nd = p;
+        std::size_t fl = 0;
+        if (p < t.size() && t[p] == '.') {
+            const std::size_t f0 = ++p;
+            while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
+            fl = p - f0;
+        }
+        const bool off = p + 5 == t.size() && (t[p] == '+' || t[p] == '-');
+        if (off) {
+            for (std::size_t q = p + 1; q < t.size(); ++q) if (t[q] < '0' || t[q] > '9') { ++tbad; return; }
+            p = t.size();
+        }
+        if (nd == 0 || p != t.size()) { ++tbad; return; }
+        static const unsigned shapes[] = {4, 6, 8, 10, 12, 14};
+        std::size_t k = 6;
+        for (std::size_t i = 0; i < 6; ++i) if (nd == shapes[i]) k = i;
+        ++tdig[k];
+        tfrac = std::max<unsigned long long>(tfrac, fl);
+        toff += off;
+    }
     void token(std::string_view t) {
         ++tokens;
         longest = std::max<unsigned long long>(longest, t.size());
+        if (time) { time_token(t); return; }
         std::size_t p = 0;
         const bool neg = t[0] == '-';
         if (t[0] == '-' || t[0] == '+') ++p;
@@ -481,10 +508,10 @@ struct LocStat {
         while (iz < p && t[iz] == '0') ++iz;
         const std::size_t idig = p - iz, ilen = p - i0;
         bool dot = false;
-        std::size_t flen = 0;
+        std::size_t flen = 0, f0 = p;
         if (p < t.size() && t[p] == '.') {
             dot = true;
-            const std::size_t f0 = ++p;
+            f0 = ++p;
             while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
             flen = p - f0;
         }
@@ -499,6 +526,14 @@ struct LocStat {
         if ((ilen == 0 && flen == 0) || p != t.size()) { ++bad; return; }
         max_int = std::max<unsigned long long>(max_int, idig);
         max_frac = std::max<unsigned long long>(max_frac, flen);
+        {
+            std::size_t lead = 0;   // leading zeros across the integer and fraction digits
+            while (lead < ilen && t[i0 + lead] == '0') ++lead;
+            if (lead == ilen) while (lead - ilen < flen && t[f0 + (lead - ilen)] == '0') ++lead;
+            const unsigned long long sig = ilen + flen > lead ? ilen + flen - lead : 1;
+            max_sig = std::max(max_sig, sig);
+            sig_over7 += sig > 7;
+        }
         negs += neg;
         if (exp) ++exps; else if (dot) ++decs; else ++ints;
     }
@@ -514,7 +549,13 @@ struct LocStat {
         });
     }
     void print(const std::string& loc) const {
-        const std::pair<const char*, unsigned long long> kv[] = {{"tokens", tokens}, {"longest_token", longest}, {"max_int_digits", max_int}, {"max_frac_digits", max_frac},
+        if (time) {
+            const std::pair<const char*, unsigned long long> tv[] = {{"tokens", tokens}, {"longest_token", longest}, {"time_digits_4", tdig[0]}, {"time_digits_6", tdig[1]}, {"time_digits_8", tdig[2]},
+                {"time_digits_10", tdig[3]}, {"time_digits_12", tdig[4]}, {"time_digits_14", tdig[5]}, {"time_digits_other", tdig[6]}, {"time_max_frac_digits", tfrac}, {"time_offset_tokens", toff}, {"time_bad_tokens", tbad}};
+            for (const auto& x : tv) std::printf("digits loc_%s %s %llu\n", loc.c_str(), x.first, x.second);
+            return;
+        }
+        const std::pair<const char*, unsigned long long> kv[] = {{"tokens", tokens}, {"longest_token", longest}, {"max_int_digits", max_int}, {"max_frac_digits", max_frac}, {"max_sig_digits", max_sig}, {"sig_over_7_tokens", sig_over7},
             {"int_tokens", ints}, {"decimal_tokens", decs}, {"negative_tokens", negs}, {"exponent_tokens", exps}, {"bad_tokens", bad}};
         for (const auto& x : kv) std::printf("digits loc_%s %s %llu\n", loc.c_str(), x.first, x.second);
     }
@@ -622,8 +663,9 @@ int digit_stats_mode(int argc, char** argv) {
                     if (eng == hl7core::EngineId::none) return;
                     {
                         const std::string sg = upper(name, 3, 3, true) ? std::string(name) : std::string("x");
-                        if (is_obx && n == 5) by_loc["OBX-5@" + obx5_type].field(v, sp, 0);
-                        else by_loc[sg + "-" + std::to_string(n) + (loc_comp ? "-" + std::to_string(loc_comp) : std::string())].field(v, sp, loc_comp);
+                        LocStat& ls = is_obx && n == 5 ? by_loc["OBX-5@" + obx5_type] : by_loc[sg + "-" + std::to_string(n) + (loc_comp ? "-" + std::to_string(loc_comp) : std::string())];
+                        ls.time = eng == hl7core::EngineId::dt;
+                        ls.field(v, sp, is_obx && n == 5 ? 0 : loc_comp);
                     }
                     if (is_obx && n == 5) { by_obx5_type[obx5_type].field(v, sp); type_engine["obx5_type_" + obx5_type] = hl7core::engine_name(eng); }
                     if (is_obx && n == 5 && numeric_type) { const unsigned long long w0 = obx5.int_wide, d0 = obx5.dec_wide; const Tally::FieldFlags ff = obx5.field(v, sp); const unsigned long long w = obx5.int_wide - w0, d = obx5.dec_wide - d0; by_msh9.add(k9, ff, w, d); by_msh3.add(k3, ff, w, d); by_msh4.add(k4, ff, w, d); by_obx3.add(hashed_key(msg.field(i, 3)), ff, w, d); rec_error = rec_error || ff.wide_int; rec_round = rec_round || (!ff.wide_int && ff.wide_dec); obx5_len[v.size() <= 1 ? 0 : v.size() <= 15 ? 1 : v.size() <= 255 ? 2 : 3].field(v, sp); return; }

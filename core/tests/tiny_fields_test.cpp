@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "hl7core/engine.hpp"
 #include "hl7core/text.hpp"
 
 using namespace hl7core;
@@ -63,32 +64,6 @@ bool ref_int(string_view t, I& v) {
   const long long x = neg ? -static_cast<long long>(m) : static_cast<long long>(m);
   if (x < static_cast<long long>(std::numeric_limits<I>::min()) || x > static_cast<long long>(std::numeric_limits<I>::max())) return false;
   v = static_cast<I>(x);
-  return true;
-}
-
-// [+-](digits[.digits]|.digits)[e[+-]digits] by strtof; non-finite is not a number
-bool ref_float(string_view t, float& v) {
-  std::size_t i = 0, nd = 0;
-  if (t[0] == '+' || t[0] == '-') ++i;
-  while (i < t.size() && dig(t[i])) ++i, ++nd;
-  if (i < t.size() && t[i] == '.') {
-    ++i;
-    while (i < t.size() && dig(t[i])) ++i, ++nd;
-  }
-  if (!nd) return false;
-  if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
-    ++i;
-    if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
-    std::size_t ne = 0;
-    while (i < t.size() && dig(t[i])) ++i, ++ne;
-    if (!ne) return false;
-  }
-  if (i != t.size()) return false;
-  const string z(t);
-  errno = 0;
-  const float f = std::strtof(z.c_str(), nullptr);
-  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return false;  // overflow and underflow to zero are out of range (as from_chars)
-  v = f;
   return true;
 }
 
@@ -140,16 +115,17 @@ void check_field(string_view in) {
     }
     {  // float
       std::vector<float> want;
-      std::size_t bad = 0;
+      std::size_t bad = 0, wide = 0;   // D2 range rules: detail::ref_f32 is the reference (REQ-059); too_wide tokens are counted, not stored
       for (const string_view t : tk) {
-        float v;
-        if (ref_float(t, v)) want.push_back(v);
+        const auto r = detail::ref_f32(t);
+        if (r.verdict == Verdict::ok) want.push_back(r.value);
+        else if (r.verdict == Verdict::too_wide) ++wide;
         else ++bad;
       }
       const auto out = std::make_unique<float[]>(cap);
       NumberCount c;
       const std::size_t n = decode_floats(s, kSp, out.get(), cap, c);
-      bool same = c.parsed == want.size() && c.bad == bad && n == std::min(cap, want.size());
+      bool same = c.parsed == want.size() && c.bad == bad && c.too_wide == wide && n == std::min(cap, want.size());
       for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(want[k]);
       if (!same) fail<int>("float", s, "values or counts", n, want.size());
       REQUIRE(same);

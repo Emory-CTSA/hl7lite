@@ -34,30 +34,52 @@ struct Ref {
 
 bool is_dig(char ch) { return ch >= '0' && ch <= '9'; }
 
-// strtof on a token that matches the grammar [+-](digits[.digits]|.digits)[e[+-]digits]; non-finite results are not numbers.
-bool ref_float(string_view t, float& v) {
+// Verdicts of ref_float (D2 range rules, REQ-059): kBad, kOk, kRounded (stored, nearest float), kWide (valid, not stored).
+enum RefVerdict { kBad, kOk, kRounded, kWide };
+
+// strtof on a token that matches the grammar [+-](digits[.digits]|.digits)[e[+-]digits]; non-finite results are not numbers. Range rules
+// from the significant digits (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form > 7 = wide; integer beyond int32
+// = wide, > 2^24 = rounded; decimal > 8 = wide, digit-string mantissa > 2^24 = rounded.
+RefVerdict ref_float(string_view t, float& v) {
   std::size_t i = 0, nd = 0;
-  if (t[0] == '+' || t[0] == '-') ++i;
-  while (i < t.size() && is_dig(t[i])) ++i, ++nd;
+  string ds;
+  bool neg = false, dot = false, ex = false;
+  if (t[0] == '+' || t[0] == '-') neg = t[0] == '-', ++i;
+  while (i < t.size() && is_dig(t[i])) ds += t[i++], ++nd;
   if (i < t.size() && t[i] == '.') {
+    dot = true;
     ++i;
-    while (i < t.size() && is_dig(t[i])) ++i, ++nd;
+    while (i < t.size() && is_dig(t[i])) ds += t[i++], ++nd;
   }
-  if (nd == 0) return false;
+  if (nd == 0) return kBad;
   if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+    ex = true;
     ++i;
     if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
     std::size_t ne = 0;
     while (i < t.size() && is_dig(t[i])) ++i, ++ne;
-    if (!ne) return false;
+    if (!ne) return kBad;
   }
-  if (i != t.size()) return false;
+  if (i != t.size()) return kBad;
+  const std::size_t z0 = ds.find_first_not_of('0');
+  const string sg = z0 == string::npos ? "0" : ds.substr(z0);
+  const unsigned long long mag = sg.size() <= 18 ? std::stoull(sg) : ~0ull;
+  bool round = false;
+  if (ex) {
+    if (sg.size() > 7) return kWide;
+  } else if (dot) {
+    if (sg.size() > 8) return kWide;
+    round = mag > (1ull << 24);
+  } else {
+    if (mag > (neg ? 2147483648ull : 2147483647ull)) return kWide;
+    round = mag > (1ull << 24);
+  }
   const string z(t);
   errno = 0;
   const float f = std::strtof(z.c_str(), nullptr);
-  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return false;  // overflow and underflow to zero are out of range (as from_chars)
+  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return kBad;  // overflow and underflow to zero are out of range (as from_chars)
   v = f;
-  return true;
+  return round ? kRounded : kOk;
 }
 
 Ref reference(string_view s, const Separators& sp) {
@@ -71,9 +93,13 @@ Ref reference(string_view s, const Separators& sp) {
     std::size_t e = i;
     while (e < s.size() && s[e] != sp.rep && s[e] != sp.comp) ++e;
     float v;
-    if (ref_float(s.substr(i, e - i), v)) {
+    const RefVerdict rv = ref_float(s.substr(i, e - i), v);
+    if (rv == kOk || rv == kRounded) {
       r.v.push_back(v);
       ++r.c.parsed;
+      r.c.rounded += rv == kRounded;
+    } else if (rv == kWide) {
+      ++r.c.too_wide;
     } else {
       ++r.c.bad;
     }
@@ -98,11 +124,11 @@ void check(string_view s, const Separators& sp, std::size_t cap, const char* wha
   NumberCount c;
   const std::size_t n = decode_floats(string_view(in.get(), s.size()), sp, out.get(), cap, c);
   const std::size_t want = std::min(cap, ref.v.size());
-  bool same = n == want && c.parsed == ref.c.parsed && c.bad == ref.c.bad;
+  bool same = n == want && c.parsed == ref.c.parsed && c.bad == ref.c.bad && c.too_wide == ref.c.too_wide && c.rounded == ref.c.rounded;
   for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(ref.v[k]);
   if (!same) {
-    std::fprintf(stderr, "decode_floats mismatch (%s): len %zu cap %zu stored %zu/%zu parsed %zu/%zu bad %zu/%zu\n", what, s.size(), cap, n, want,
-                 c.parsed, ref.c.parsed, c.bad, ref.c.bad);
+    std::fprintf(stderr, "decode_floats mismatch (%s): len %zu cap %zu stored %zu/%zu parsed %zu/%zu bad %zu/%zu wide %zu/%zu rounded %zu/%zu\n", what,
+                 s.size(), cap, n, want, c.parsed, ref.c.parsed, c.bad, ref.c.bad, c.too_wide, ref.c.too_wide, c.rounded, ref.c.rounded);
     for (std::size_t k = 0; k < n && k < want; ++k)
       if (bits(out[k]) != bits(ref.v[k])) {
         std::fprintf(stderr, "  value %zu: got %.9g (%08x) want %.9g (%08x)\n", k, out[k], bits(out[k]), ref.v[k], bits(ref.v[k]));
@@ -184,6 +210,62 @@ TEST_CASE("decode_floats: boundaries, junk and scalar tier", "[floats]") {
   check("~", "one separator");
   check("~~^^~", "only separators");
   check("1.5~~~2.5^^^3.5~", "empty tokens");
+}
+
+// frugal: verifies REQ-059
+// D2 range rules with hard-coded expectations (not the reference): token -> verdict, alone (tiny field), inside a window-sized field and
+// inside a long uniform run (locks); the counters add up and a too_wide token is not stored.
+TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][range]") {
+  struct T {
+    const char* s;
+    RefVerdict want;
+  };
+  const T toks[] = {{"16777215", kOk},       {"16777216", kOk},        {"16777217", kRounded},   {"-16777217", kRounded},
+                    {"2147483647", kRounded}, {"2147483648", kWide},    {"-2147483648", kRounded}, {"-2147483649", kWide},
+                    {"99999999999999999999999", kWide}, {"0000000000000000001", kOk},
+                    {"12345678.0", kWide},   {"1234567.8", kOk},       {"20.123456", kRounded},  {"0.000012345678", kOk},
+                    {"0.16777216", kOk},     {"0.16777217", kRounded}, {"123456789.5", kWide},   {"1.00000001", kWide},
+                    {"1.234567e5", kOk},     {"1.2345678e5", kWide},   {"1e3", kOk},             {"+5.", kOk},
+                    {".5", kOk},             {"+0", kOk},              {"-0.0", kOk},            {"1.5x", kBad},
+                    {"1e", kBad},            {"-", kBad},              {"1e400", kBad}};
+  for (const T& t : toks) {
+    float v = 0;
+    REQUIRE(ref_float(t.s, v) == t.want);  // the test reference itself
+    const auto run = [&](const string& s, std::size_t copies) {
+      NumberCount c;
+      std::vector<float> out(copies + 64);
+      const std::size_t n = decode_floats(s, Separators{}, out.data(), out.size(), c);
+      CAPTURE(t.s, s.size());
+      REQUIRE(c.bad == (t.want == kBad ? copies : 0));
+      REQUIRE(c.too_wide == (t.want == kWide ? copies : 0));
+      REQUIRE(c.rounded == (t.want == kRounded ? copies : 0));
+      REQUIRE(c.parsed == (t.want == kOk || t.want == kRounded ? copies : 0));
+      REQUIRE(c.parsed + c.bad + c.too_wide == copies);
+      REQUIRE(n == c.parsed);
+      if (t.want == kOk || t.want == kRounded)
+        for (std::size_t k = 0; k < n; ++k) REQUIRE(bits(out[k]) == bits(v));
+    };
+    run(t.s, 1);
+    string many;
+    for (unsigned i = 0; i < 40; ++i) many += (i ? "~" : "") + string(t.s);
+    run(many, 40);
+    // a mixed field: the token between decimals the kernels take, at several offsets
+    for (unsigned pre = 0; pre < 20; ++pre) {
+      string s;
+      for (unsigned i = 0; i < pre; ++i) s += "12.5~";
+      s += t.s;
+      for (unsigned i = 0; i < 40; ++i) s += "~3.25";
+      NumberCount c;
+      std::vector<float> out(pre + 64);
+      decode_floats(s, Separators{}, out.data(), out.size(), c);
+      CAPTURE(t.s, pre);
+      REQUIRE(c.bad == (t.want == kBad ? 1u : 0u));
+      REQUIRE(c.too_wide == (t.want == kWide ? 1u : 0u));
+      REQUIRE(c.rounded == (t.want == kRounded ? 1u : 0u));
+      REQUIRE(c.parsed + c.bad + c.too_wide == pre + 41);
+      check(s, "range token in a mixed field");
+    }
+  }
 }
 
 TEST_CASE("decode_floats: locked-style uniform arrays, every shape and tail", "[floats]") {

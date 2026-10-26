@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown tables from the reports of tools/e2e_bench.sh (numbers only: class names, rates, counts, checksums).
 
-usage: tools/e2e_report.py DIR
+usage: tools/e2e_report.py DIR [--stats-only]   (--stats-only: the digit statistics only, ignoring any timing reports left in DIR)
 Per task and class: MB/s (median over the repeats of the runner's median pass) of before, after, bulk, noesc and the ratio against before;
 the equivalence checks (segments, obx, values) of every variant against before, and the checksum of the decoded numbers; the number-shape counters
 of the stats build per class (share of tokens by kernel).
@@ -72,7 +72,7 @@ def digits_table(d, classes):
                 st.setdefault(m[1], {})[m[2]] = m[3]
         stats[c] = st
     src = {c: stats[c].get("read", {}).get("types_from_file_segments", 0) for c in classes}
-    print("**Field types:** " + ("generated HL7 structure tables, HAPI, by the message MSH-12 version (no --profile): fields it does not list are `? (not in table)`" if not any(src.values()) else
+    print("**Field types:** " + ("generated HL7 structure tables (hl7spec YAML), by the message MSH-12 version (no --profile): fields it does not list are `? (not in table)`" if not any(src.values()) else
           "from the conformance profile (" + ", ".join(f"{c}: {n} segments" for c, n in src.items()) + ")") + "\n")
     print("**What was read**\n")
     print("| class | files (unreadable) | records | parse failed | segments | OBX | OBX NM/NA | NM/NA with empty value | OBX of other types (top codes) |")
@@ -141,18 +141,26 @@ METRICS = ["fields", "fields_rounded", "fields_error", "fields_mixed", "tokens_i
 
 
 def loc_tables(stats, classes):  # frugal: REQ-063
-    """Digit statistics per location (`loc_` categories): the top N by tokens, N = max(8, 4 * ceil(sqrt(locations))) like the split tables' top-N rule."""
+    """Statistics per location (`loc_` categories): number locations and date/time locations (engine dt) in separate tables, each the top N by
+    tokens, N = max(8, 4 * ceil(sqrt(locations))) like the split tables' top-N rule."""
+    num_cols = ("tokens", "longest_token", "max_int_digits", "max_frac_digits", "max_sig_digits", "sig_over_7_tokens", "int_tokens", "decimal_tokens", "negative_tokens", "exponent_tokens", "bad_tokens")
+    time_cols = ("tokens", "longest_token", "time_digits_4", "time_digits_6", "time_digits_8", "time_digits_10", "time_digits_12", "time_digits_14", "time_digits_other",
+                 "time_max_frac_digits", "time_offset_tokens", "time_bad_tokens")
     for c in classes:
-        locs = {cat[4:]: st for cat, st in stats[c].items() if cat.startswith("loc_")}
-        if not locs:
-            continue
-        top = max(8, 4 * (math.isqrt(len(locs) - 1) + 1))
-        print(f"**Digit statistics by location, {c}** (top {min(top, len(locs))} of {len(locs)} locations by tokens; digits without leading zeros)\n")
-        print("| location | tokens | longest token | max int digits | max frac digits | integer | decimal | negative | exponent | bad |")
-        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-        for loc, st in sorted(locs.items(), key=lambda kv: (-kv[1].get("tokens", 0), kv[0]))[:top]:
-            print(f"| {loc} | " + " | ".join(str(st.get(k, 0)) for k in ("tokens", "longest_token", "max_int_digits", "max_frac_digits", "int_tokens", "decimal_tokens", "negative_tokens", "exponent_tokens", "bad_tokens")) + " |")
-        print()
+        allocs = {cat[4:]: st for cat, st in stats[c].items() if cat.startswith("loc_")}
+        for kind, cols, head in (("number", num_cols, "| location | tokens | longest token | max int digits | max frac digits | max significant digits | tokens over 7 significant | integer | decimal | negative | exponent | bad |"),
+                                 ("date/time", time_cols, "| location | tokens | longest token | 4 digits | 6 | 8 | 10 | 12 | 14 | other | max fraction digits | with offset | bad |")):
+            locs = {k: st for k, st in allocs.items() if ("time_digits_4" in st) == (kind == "date/time")}
+            if not locs:
+                continue
+            top = max(8, 4 * (math.isqrt(len(locs) - 1) + 1))
+            print(f"**{kind.capitalize()} statistics by location, {c}** (top {min(top, len(locs))} of {len(locs)} locations by tokens" +
+                  ("; digits without leading zeros; the longest token counts every character, sign and point included; float32 holds 7 significant digits exactly" if kind == "number" else "; leading digit count, then optional fraction and offset") + ")\n")
+            print(head)
+            print("|---|" + "---:|" * len(cols))
+            for loc, st in sorted(locs.items(), key=lambda kv: (-kv[1].get("tokens", 0), kv[0]))[:top]:
+                print(f"| {loc} | " + " | ".join(str(st.get(k, 0)) for k in cols) + " |")
+            print()
 
 
 def split_tables(stats, classes):
@@ -177,16 +185,17 @@ def split_tables(stats, classes):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--stats-only"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    d = sys.argv[1]
+    d = args[0]
     found = lambda pat, rx: sorted({m[1] for f in glob.glob(os.path.join(d, "reports", pat)) for m in [re.match(rx, os.path.basename(f))] if m})
     order = lambda labels: [c for c in CLASSES if c in labels] + [c for c in sorted(labels) if c not in CLASSES]
     classes = order(found("*_tokenize_before_*.json", r"(.+)_tokenize_before_\d+\.json$"))
     digit_classes = order(found("*_digits.txt", r"(.+)_digits\.txt$"))
     if digit_classes:
         digits_table(d, digit_classes)
-    if not classes:
+    if not classes or "--stats-only" in sys.argv:   # --stats-only: the digit statistics only (leftover timing reports in DIR are ignored)
         return
     for t in ("tokenize", "extract"):
         print(f"**{t}: MB/s and microseconds per message, one thread** (median of {len(rows(d, classes[0], t, 'before'))} runs of the runner's median pass)\n")
@@ -206,7 +215,7 @@ def main():
             a, ar = cell("after")
             b, br = cell("bulk")
             n, nr = cell("noesc")
-            print(f"| {c} | {r['before'][0]['messages']} | {mb['before']:.0f} | {a} | {ar} | {b} | {br} | {n} | {nr} | {us['before']:.2f} | {us['after']:.2f} |")
+            print(f"| {c} | {r['before'][0]['messages']} | {mb['before']:.0f} | {a} | {ar} | {b} | {br} | {n} | {nr} | {us['before']:.2f} | {'-' if us['after'] is None else format(us['after'], '.2f')} |")
         print()
     print("**Equivalence** (segments / obx / values of every variant against before, and the checksum of the decoded numbers)\n")
     print("| class | tokenize checks | extract checks | numbers decoded | checksum |")
@@ -214,13 +223,20 @@ def main():
     for c in classes:
         res = []
         for t in ("tokenize", "extract"):
-            base = rows(d, c, t, "before")[0]["checks"]
-            same = all(x["checks"] == base for v in VARIANTS for x in rows(d, c, t, v))
+            before = rows(d, c, t, "before")
+            if not before:
+                res.append("no data")
+                continue
+            same = all(x["checks"] == before[0]["checks"] for v in VARIANTS for x in rows(d, c, t, v))
             res.append("agree" if same else "DISAGREE")
         cs = {}
         for v in ("before", "after", "bulk"):
-            m = re.search(r"checksum (\w+) values (\d+)", open(os.path.join(d, "reports", f"{c}_checksum_{v}.txt")).read())
-            cs[v] = m.groups()
+            f = os.path.join(d, "reports", f"{c}_checksum_{v}.txt")
+            m = re.search(r"checksum (\w+) values (\d+)", open(f).read()) if os.path.exists(f) else None
+            cs[v] = m.groups() if m else None
+        if None in cs.values():
+            print(f"| {c} | {res[0]} | {res[1]} | - | no data |")
+            continue
         agree = len(set(cs.values())) == 1
         print(f"| {c} | {res[0]} | {res[1]} | {cs['before'][1]} | {'agree' if agree else 'DISAGREE ' + str(cs)} |")
     print("\n**Number-decode shapes** (tokens by kernel, share of all decoded tokens; `--number-stats` of the extract task, all passes)\n")
@@ -228,7 +244,7 @@ def main():
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for c in classes:
         st = {}
-        for line in open(os.path.join(d, "reports", f"{c}_stats.txt")):
+        for line in (open(sf) if os.path.exists(sf := os.path.join(d, "reports", f"{c}_stats.txt")) else []):
             m = re.match(r"number_stats\s+(\S+)\s+(\d+)", line)
             if m:
                 st[m[1]] = int(m[2])

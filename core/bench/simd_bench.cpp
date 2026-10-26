@@ -38,6 +38,7 @@
 #endif
 
 #include "hl7core/corpus.hpp"
+#include "hl7core/engine.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
@@ -1912,13 +1913,13 @@ void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& col
     NumberCount c;
     const std::size_t m = detail::decode_floats_impl<Window>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c);
     std::vector<float> ref;
+    std::size_t wide = 0;   // tokens the D2 range rules refuse (ref_f32 is the reference: from_chars bits for the rest)
     for (const Unit& u : d.units) {
-      float v = 0;
-      const char* t = d.buf.data() + u.off;
-      const char* e = t + u.len;
-      if (std::from_chars(*t == '+' ? t + 1 : t, e, v).ec == std::errc()) ref.push_back(v);
+      const auto r = detail::ref_f32(string_view(d.buf.data() + u.off, u.len));
+      if (r.verdict == Verdict::ok) ref.push_back(r.value);
+      else if (r.verdict == Verdict::too_wide) ++wide;
     }
-    bool same = m == ref.size() && c.parsed == ref.size() && c.bad == d.units.size() - ref.size();
+    bool same = m == ref.size() && c.parsed == ref.size() && c.too_wide == wide && c.bad == d.units.size() - ref.size() - wide;
     for (std::size_t i = 0; same && i < m; ++i) same = std::bit_cast<std::uint32_t>(out[i]) == std::bit_cast<std::uint32_t>(ref[i]);
     if (!same) {
       std::fprintf(stderr, "%s: decode_floats differs from from_chars (stored %zu/%zu)\n", id.c_str(), m, ref.size());

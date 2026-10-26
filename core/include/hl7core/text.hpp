@@ -273,6 +273,8 @@ inline bool parse_double(std::string_view t, double& v) {
 struct NumberCount {
   std::size_t parsed = 0;  // tokens that parsed as numbers (f was called for each)
   std::size_t bad = 0;     // non-empty tokens that did not parse
+  std::size_t too_wide = 0;  // decode_floats only: valid numbers outside the float32 rules (not stored, not in parsed)
+  std::size_t rounded = 0;   // decode_floats only: stored, but as the nearest float (counted in parsed too)
 };
 
 // Shape counters of the number decode (for_each_number, decode_numbers): which kernel took how many tokens, how often
@@ -1736,16 +1738,59 @@ inline std::size_t decode_ints(std::string_view obx5, const Separators& seps, I*
 namespace detail {
 inline constexpr float kPow10f[11] = {1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f, 1e6f, 1e7f, 1e8f, 1e9f, 1e10f};
 
-HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v) {
-  const char* b = t;
+// D2 range rules (ruling 4), decided here only, so the kernels stay as they are. Grammar [+-](digits[.digits]|.digits)[e[+-]digits], else
+// `bad`. Significant digits = the integer and fraction digits with leading zeros dropped (a zero counts 1). Exponent form: more than 7
+// significant digits -> too_wide. Integer (no dot): beyond int32 -> too_wide, magnitude above 2^24 -> rounded. Decimal: more than 8
+// significant digits -> too_wide, digit-string mantissa above 2^24 -> rounded. A rounded token is stored (counted in parsed by the caller
+// and in c.rounded here); a too_wide or bad token is not stored (counted here). Returns true when v was written.
+// frugal: REQ-059
+HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v, NumberCount& c) {
+  const char* p = t;
   const char* const e = t + n;
-  if (*b == '+') {
-    ++b;
-    if (b == e || !((*b >= '0' && *b <= '9') || *b == '.')) return false;
+  bool neg = false;
+  if (p != e && (*p == '-' || *p == '+')) neg = *p++ == '-';
+  const char* const b = p;  // from_chars starts here (it takes '-' itself, not '+')
+  std::uint64_t mant = 0;
+  unsigned sig = 0, nd = 0;
+  bool dot = false, ex = false;
+  for (; p != e; ++p) {
+    const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+    if (d <= 9) {
+      ++nd;
+      if (sig || d) {
+        ++sig;
+        if (sig <= 18) mant = mant * 10 + d;
+      }
+    } else if (*p == '.' && !dot) {
+      dot = true;
+    } else {
+      break;
+    }
+  }
+  if (nd == 0) return ++c.bad, false;
+  if (p != e && (*p == 'e' || *p == 'E')) {
+    ex = true;
+    ++p;
+    if (p != e && (*p == '+' || *p == '-')) ++p;
+    const char* const d0 = p;
+    while (p != e && *p >= '0' && *p <= '9') ++p;
+    if (p == d0) return ++c.bad, false;
+  }
+  if (p != e) return ++c.bad, false;
+  bool round = false;
+  if (ex) {
+    if (sig > 7) return ++c.too_wide, false;
+  } else if (dot) {
+    if (sig > 8) return ++c.too_wide, false;
+    round = mant > (1u << 24);
+  } else {
+    if (sig > 10 || mant > (neg ? 2147483648ull : 2147483647ull)) return ++c.too_wide, false;
+    round = mant > (1u << 24);
   }
   float r = 0;
-  const auto res = std::from_chars(b, e, r);
-  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return false;
+  const auto res = std::from_chars(neg ? t : b, e, r);
+  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return ++c.bad, false;
+  c.rounded += round;
   v = r;
   return true;
 }
@@ -1754,7 +1799,7 @@ HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v) {
 // from_chars, docs/SIMD_BASELINE.md S3b), from_chars for the rest. Reads only inside the token.
 // frugal: REQ-051
 // frugal: DES-029
-HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v) {
+HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v, NumberCount& c) {
   const char* p = t;
   const char* const e = t + n;
   bool neg = false;
@@ -1763,7 +1808,7 @@ HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v) {
     ++p;
   } else if (*p == '+') {
     ++p;
-    if (p == e || !((*p >= '0' && *p <= '9') || *p == '.')) return false;
+    if (p == e || !((*p >= '0' && *p <= '9') || *p == '.')) return ++c.bad, false;
   }
   std::uint32_t m = 0;
   unsigned nd = 0, fr = 0;
@@ -1785,7 +1830,7 @@ HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v) {
     v = neg ? -r : r;
     return true;
   }
-  return float_slow(t, n, v);
+  return float_slow(t, n, v, c);
 }
 
 #if HL7CORE_NUMBER_WINDOW32
@@ -2023,7 +2068,10 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
 }  // namespace detail
 
 // Decimal and integer tokens of OBX.5-style text as float into out[0..cap): tokens are split on rep and comp (empty ones skipped); a
-// token that is a number (see above) is stored, every other non-empty token counts in `bad`. c receives the counts of the whole text
+// token that is a number (see above) is stored, every other non-empty token counts in `bad`. D2 range rules (float_slow): a number beyond
+// the float32 rules counts in c.too_wide and is NOT stored (the later tokens shift down, so the output is shorter than the token count:
+// the caller must treat c.too_wide > 0 as an error); a stored token that is only the nearest float counts in c.rounded (and parsed).
+// c receives the counts of the whole text
 // (parsed also past capacity); the result is the number stored, min(parsed, cap). Nothing at or past out + cap is written; the window's
 // 8-lane stores need 16 free slots and are not used when fewer are left.
 // frugal: REQ-051
@@ -2072,13 +2120,11 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
       ok = true;
     } else {
       while (p != end && *p != rep && *p != comp) ++p;
-      ok = float_slow(t, static_cast<std::size_t>(p - t), v);
+      ok = float_slow(t, static_cast<std::size_t>(p - t), v, c);  // counts bad / too_wide / rounded itself
     }
     if (ok) {
       ++c.parsed;
       if (j < cap) out[j++] = v;
-    } else {
-      ++c.bad;
     }
     if (p != end) ++p;
   }
@@ -2153,11 +2199,9 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
       while (p != end && *p != rep && *p != comp) ++p;
       float v;
       HL7CORE_NSTAT(floats_scalar_tok, 1);
-      if (detail::float_token(t, static_cast<std::size_t>(p - t), v)) {
+      if (detail::float_token(t, static_cast<std::size_t>(p - t), v, c)) {  // counts bad / too_wide / rounded itself
         ++c.parsed;
         if (j < cap) out[j++] = v;
-      } else {
-        ++c.bad;
       }
       if (p != end) ++p;
       ++done;

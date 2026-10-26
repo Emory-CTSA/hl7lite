@@ -5,7 +5,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 | id | value_type | wraps | notes |
 |---|---|---|---|
-| `i16`, `i32` | `int16_t`, `int32_t` | `decode_ints<I>` | out-of-range integers are `bad` |
+| `i16`, `i32`, `u16`, `u32` | `int16_t`, `int32_t`, `uint16_t`, `uint32_t` | `decode_ints<I>` | out-of-range integers are `bad` |
 | `f32` | `float` | `decode_floats` | `too_wide`/`rounded` stay 0 until the D2 range rules (S2) |
 | `f64` | `double` | `decode_numbers(double*)` | router only (D4) |
 | `dt` | `int64_t` UTC ns | `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division |
@@ -24,7 +24,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 1. Write the type in `engine.hpp` (header-only, thin: call the existing decoder, map its counters to `ValueCount`, no logic
    of its own beyond that). Stateless engines ignore the context; others keep a pointer to what they need (see `DtEngine`).
-2. Add the id to `EngineId` and `kEngineNames` (and the `ValueKind`), bump `kEngineIdCount`.
+2. Append the name to `tools/data/engine_ids.yaml` (append-only; ids are stored in table files), run `tools/gen_engine_ids.py` (it writes `generated/engine_ids.hpp`: `EngineId`, `kEngineNames`, `kEngineIdCount`), and add the `ValueKind`.
 3. Append the type to `Engines` (the only list). `static_assert(Engine<E>)` and the distinct-id check run at compile time.
 4. Run `engines: generic conformance over every registered engine` (ctest). It needs no edit: it takes every token of the
    pool in `core/tests/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of

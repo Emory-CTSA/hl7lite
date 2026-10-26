@@ -141,13 +141,13 @@ cells:
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:decode_numbers", "test:simd parity: randomized fields", "bench:{\"bulk_w32\""]}
     dt: {status: done, opt: [scalar, benchmarked], evidence: ["sym:DtEngine", "test:engines: generic conformance over every registered engine", "bench:ts14_offset"]}
   callback:
-    i16: &miss_cb {status: missing, note: "array sink only; no for_each_ints"}
-    u16: *miss_cb
-    i32: *miss_cb
-    u32: *miss_cb
-    f32: {status: missing, note: "array sink only; no for_each_floats"}
+    i16: &na_cb {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044); a callback form only if a caller needs it (P1.3 timing check then)"}
+    u16: *na_cb
+    i32: *na_cb
+    u32: *na_cb
+    f32: *na_cb
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:for_each_number", "test:simd parity: randomized fields", "bench:{\"w32\""]}
-    dt: {status: missing, note: "DtEngine::decode fills an array; no per-value callback"}
+    dt: *na_cb
   inside:
     i16: &in_i {status: done, opt: [], evidence: ["test:decode_ints: capacity limits and no write past capacity", "test:tiny fields: random strings of length 6..15"], note: "exact-size ASan inputs; symbols carry no 'frugal: REQ-045' marker (REQ-045 lists only f64 symbols)"}
     u16: *in_i

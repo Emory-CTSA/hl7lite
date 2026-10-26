@@ -19,7 +19,7 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 | Counters (REQ-049) and --number-stats | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | n.a. |
 | Number-character separators | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | UNVERIFIED |
 | Bulk (array) sink | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done scalar,benchmarked |
-| Callback sink | MISSING | MISSING | MISSING | MISSING | MISSING | done AVX2,benchmarked | MISSING |
+| Callback sink | n.a. | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. |
 | Reads inside the buffer (REQ-045) | done | done | done | done | done | done | UNVERIFIED |
 | Bench rows | done benchmarked | PARTIAL benchmarked | done benchmarked | PARTIAL benchmarked | done benchmarked | done benchmarked | done benchmarked |
 | Engine adapter (engine.hpp) | done | MISSING | done | MISSING | done | done | done |
@@ -29,32 +29,27 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 ### i16
 - 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
 - Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Callback sink: missing - array sink only; no for_each_ints
 
 ### u16
 - Engine adapter (engine.hpp): missing - no U16 in engine.hpp; Engines = EngineList<I16, I32, F32, F64, Dt>
 - 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
 - Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Callback sink: missing - array sink only; no for_each_ints
 - Bench rows: partial - prod_u16 row exists; no tiny/ row
 
 ### i32
 - 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
 - Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Callback sink: missing - array sink only; no for_each_ints
 
 ### u32
 - Engine adapter (engine.hpp): missing - no U32 in engine.hpp
 - 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
 - Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Callback sink: missing - array sink only; no for_each_ints
 - Bench rows: partial - prod_u32 row exists; no tiny/ row
 
 ### f32
 - Locks, integer shapes (K = 0): missing - floats_lock requires exactly one dot (K >= 1); integer-shaped arrays are never locked
 - 16-byte window: missing - decode_floats has only floats_window (32-byte)
 - Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Callback sink: missing - array sink only; no for_each_floats
 
 ### f64
 - Locks, decimal shapes (K > 0): missing - number_lock / lock_geo are built with K = 0 only; kLockGeoDots is used by floats_lock_run alone
@@ -63,4 +58,3 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 ### dt
 - Number-character separators: unverified - DtEngine::decode splits on rep/comp; no test feeds a number character as separator to dt
 - Reads inside the buffer (REQ-045): unverified - parse_impl SWAR loads 8 bytes at b and b + 6; no exact-size-buffer test of TimeParser found
-- Callback sink: missing - DtEngine::decode fills an array; no per-value callback

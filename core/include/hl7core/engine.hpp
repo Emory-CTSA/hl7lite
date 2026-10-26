@@ -30,17 +30,17 @@
 #include <tuple>
 #include <type_traits>
 
+#include "hl7core/generated/engine_ids.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
 
 namespace hl7core {
 
-enum class EngineId : std::uint8_t { none = 0, i16, i32, i64, f32, f64, dt };
-enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns };
+// EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
+enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32 };
 enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 
-inline constexpr std::size_t kEngineIdCount = 7;
 
 // Result of one decode call. Fields an engine cannot produce stay 0. first_bad_pos is a byte offset into the field (never
 // input text), meaningful only when bad > 0 and the engine's caps.reports_bad_pos is set. err_class: dt only, the TimeErr
@@ -131,18 +131,25 @@ inline EngineResult<I> ref_int(std::string_view t) {
 inline bool ref_is_dig(char c) { return c >= '0' && c <= '9'; }
 
 // [+-](digits[.digits]|.digits)[e[+-]digits] converted by strtof; non-finite and range errors are bad (the decode_floats grammar).
+// D2 rules (REQ-059), from the digit string (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form > 7 significant
+// digits = too_wide; integer beyond int32 = too_wide, magnitude > 2^24 = rounded; decimal > 8 significant digits = too_wide, mantissa > 2^24 = rounded.
+// frugal: REQ-059
 inline EngineResult<float> ref_f32(std::string_view t) {
   EngineResult<float> r;
   if (t.empty()) return r;
   std::size_t i = 0, nd = 0;
-  if (t[0] == '+' || t[0] == '-') ++i;
-  while (i < t.size() && ref_is_dig(t[i])) ++i, ++nd;
+  std::string ds;
+  bool neg = false, dot = false, ex = false;
+  if (t[0] == '+' || t[0] == '-') neg = t[0] == '-', ++i;
+  while (i < t.size() && ref_is_dig(t[i])) ds.push_back(t[i++]), ++nd;
   if (i < t.size() && t[i] == '.') {
+    dot = true;
     ++i;
-    while (i < t.size() && ref_is_dig(t[i])) ++i, ++nd;
+    while (i < t.size() && ref_is_dig(t[i])) ds.push_back(t[i++]), ++nd;
   }
   if (nd == 0) return r;
   if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+    ex = true;
     ++i;
     if (i < t.size() && (t[i] == '+' || t[i] == '-')) ++i;
     std::size_t ne = 0;
@@ -150,12 +157,27 @@ inline EngineResult<float> ref_f32(std::string_view t) {
     if (!ne) return r;
   }
   if (i != t.size()) return r;
+  const std::size_t z0 = ds.find_first_not_of('0');
+  const std::string sg = z0 == std::string::npos ? std::string("0") : ds.substr(z0);  // significant digits
+  const unsigned long long mag = sg.size() <= 18 ? std::stoull(sg) : ~0ull;
+  bool round = false;
+  if (ex) {
+    if (sg.size() > 7) r.verdict = Verdict::too_wide;
+  } else if (dot) {
+    if (sg.size() > 8) r.verdict = Verdict::too_wide;
+    round = mag > (1ull << 24);
+  } else {
+    if (mag > (neg ? 2147483648ull : 2147483647ull)) r.verdict = Verdict::too_wide;
+    round = mag > (1ull << 24);
+  }
+  if (r.verdict == Verdict::too_wide) return r;
   const std::string z(t);
   errno = 0;
   const float f = std::strtof(z.c_str(), nullptr);
   if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return r;
   r.value = f;
   r.verdict = Verdict::ok;
+  r.rounded = round;
   return r;
 }
 
@@ -163,13 +185,13 @@ inline EngineResult<float> ref_f32(std::string_view t) {
 
 // ---- adapters ---------------------------------------------------------------------------------------------------------
 
-// int16_t / int32_t: wraps decode_ints. Out-of-range integers are `bad` (the int engines keep their exact ranges).
+// int16_t / uint16_t / int32_t / uint32_t: wraps decode_ints. Out-of-range integers are `bad` (the int engines keep their exact ranges).
 template <class I, EngineId Id, ValueKind Kind>
 class IntEngine {
  public:
   using value_type = I;
   static constexpr EngineId kId = Id;
-  static constexpr EngineCaps kCaps{Id == EngineId::i16 ? "i16" : "i32", Kind, sizeof(I), false, false, detail::kBuildTier};
+  static constexpr EngineCaps kCaps{kEngineNames[static_cast<std::size_t>(Id)], Kind, sizeof(I), false, false, detail::kBuildTier};
   IntEngine() = default;
   explicit IntEngine(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, I* out, std::size_t cap) const {
@@ -181,8 +203,12 @@ class IntEngine {
 };
 using I16 = IntEngine<std::int16_t, EngineId::i16, ValueKind::i16>;
 using I32 = IntEngine<std::int32_t, EngineId::i32, ValueKind::i32>;
+using U16 = IntEngine<std::uint16_t, EngineId::u16, ValueKind::u16>;
+using U32 = IntEngine<std::uint32_t, EngineId::u32, ValueKind::u32>;
 
-// float32: wraps the CURRENT float path (decode_floats). too_wide / rounded stay 0 until the D2 range rules land (S2).
+// float32: wraps decode_floats with the D2 range rules (REQ-059). A too_wide token is not stored (later tokens shift down); the caller
+// must treat too_wide > 0 as an error.
+// frugal: REQ-059
 class F32 {
  public:
   using value_type = float;
@@ -193,7 +219,7 @@ class F32 {
   ValueCount decode(std::string_view field, const Separators& seps, float* out, std::size_t cap) const {
     NumberCount c;
     decode_floats(field, seps, out, cap, c);
-    return ValueCount{c.parsed, c.bad, 0, 0, 0, 0};
+    return ValueCount{c.parsed, c.bad, c.too_wide, c.rounded, 0, 0};
   }
   EngineResult<float> reference(std::string_view token) const { return detail::ref_f32(token); }
 };
@@ -283,8 +309,6 @@ class DtEngine {
 using Dt = DtEngine<1>;
 
 // ---- id <-> name -----------------------------------------------------------------------------------------------------
-
-inline constexpr std::array<const char*, kEngineIdCount> kEngineNames{"none", "i16", "i32", "i64", "f32", "f64", "dt"};
 
 inline const char* engine_name(EngineId id) {
   const auto i = static_cast<std::size_t>(id);
@@ -381,12 +405,12 @@ struct EngineList {
   }
 };
 
-// The registered engines (I64 is not instantiated).
-using Engines = EngineList<I16, I32, F32, F64, Dt>;
+// The registered engines (i64 and dec are declared and not instantiated).
+using Engines = EngineList<I16, I32, U16, U32, F32, F64, Dt>;
 
 inline const EngineOps* engine_ops(EngineId id) { return Engines::ops(id); }
 inline bool engine_instantiated(EngineId id) { return Engines::has(id); }
 
-static_assert(Engine<I16> && Engine<I32> && Engine<F32> && Engine<F64> && Engine<Dt>);
+static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt>);
 
 }  // namespace hl7core
