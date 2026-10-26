@@ -1743,8 +1743,20 @@ inline constexpr float kPow10f[11] = {1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f, 1e6f, 
 // significant digits -> too_wide. Integer (no dot): beyond int32 -> too_wide, magnitude above 2^24 -> rounded. Decimal: more than 8
 // significant digits -> too_wide, digit-string mantissa above 2^24 -> rounded. A rounded token is stored (counted in parsed by the caller
 // and in c.rounded here); a too_wide or bad token is not stored (counted here). Returns true when v was written.
+// Status of one scalar token: ok / rounded (both stored) / too_wide / bad (neither stored); the callers count them, so the noinline
+// helpers take no NumberCount.
+enum FloatStatus : unsigned { fs_ok = 0, fs_rounded = 1, fs_too_wide = 2, fs_bad = 3 };
+// A plain 1..8 digit decimal/integer (no sign beyond '-'/'+') whose mantissa is above 2^24: rounded, decided by the caller; from_chars
+// converts (it takes '-' itself, not '+'). frugal: REQ-059
+HL7CORE_NOINLINE unsigned float_round(const char* t, std::size_t n, float& v) {
+  const char* const b = t + (*t == '+');
+  float r = 0;
+  std::from_chars(*t == '-' ? t : b, t + n, r);
+  v = r;
+  return fs_rounded;
+}
 // frugal: REQ-059
-HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v, NumberCount& c) {
+HL7CORE_NOINLINE unsigned float_slow(const char* t, std::size_t n, float& v) {
   const char* p = t;
   const char* const e = t + n;
   bool neg = false;
@@ -1767,39 +1779,38 @@ HL7CORE_NOINLINE bool float_slow(const char* t, std::size_t n, float& v, NumberC
       break;
     }
   }
-  if (nd == 0) return ++c.bad, false;
+  if (nd == 0) return fs_bad;
   if (p != e && (*p == 'e' || *p == 'E')) {
     ex = true;
     ++p;
     if (p != e && (*p == '+' || *p == '-')) ++p;
     const char* const d0 = p;
     while (p != e && *p >= '0' && *p <= '9') ++p;
-    if (p == d0) return ++c.bad, false;
+    if (p == d0) return fs_bad;
   }
-  if (p != e) return ++c.bad, false;
+  if (p != e) return fs_bad;
   bool round = false;
   if (ex) {
-    if (sig > 7) return ++c.too_wide, false;
+    if (sig > 7) return fs_too_wide;
   } else if (dot) {
-    if (sig > 8) return ++c.too_wide, false;
+    if (sig > 8) return fs_too_wide;
     round = mant > (1u << 24);
   } else {
-    if (sig > 10 || mant > (neg ? 2147483648ull : 2147483647ull)) return ++c.too_wide, false;
+    if (sig > 10 || mant > (neg ? 2147483648ull : 2147483647ull)) return fs_too_wide;
     round = mant > (1u << 24);
   }
   float r = 0;
   const auto res = std::from_chars(neg ? t : b, e, r);
-  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return ++c.bad, false;
-  c.rounded += round;
+  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return fs_bad;
   v = r;
-  return true;
+  return round ? fs_rounded : fs_ok;
 }
 // Scalar tier: the token [t, t + n) (n >= 1, no separator inside) to float; false when it is not a number. A byte loop for the plain
 // decimals of at most 8 digits with a mantissa up to 2^24 (measured faster than a SWAR conversion with dot removal and than
 // from_chars, docs/SIMD_BASELINE.md S3b), from_chars for the rest. Reads only inside the token.
 // frugal: REQ-051
 // frugal: DES-029
-HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v, NumberCount& c) {
+HL7CORE_HOT unsigned float_token(const char* t, std::size_t n, float& v) {
   const char* p = t;
   const char* const e = t + n;
   bool neg = false;
@@ -1808,7 +1819,7 @@ HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v, NumberCount
     ++p;
   } else if (*p == '+') {
     ++p;
-    if (p == e || !((*p >= '0' && *p <= '9') || *p == '.')) return ++c.bad, false;
+    if (p == e || !((*p >= '0' && *p <= '9') || *p == '.')) return fs_bad;
   }
   std::uint32_t m = 0;
   unsigned nd = 0, fr = 0;
@@ -1825,12 +1836,15 @@ HL7CORE_HOT bool float_token(const char* t, std::size_t n, float& v, NumberCount
       break;
     }
   }
-  if (p == e && nd - 1 < 8 && m <= (1u << 24)) {  // nd == 0 wraps to a large value
-    const float r = static_cast<float>(m) / kPow10f[fr];
-    v = neg ? -r : r;
-    return true;
+  if (p == e && nd - 1 < 8) {  // nd == 0 wraps to a large value
+    if (m <= (1u << 24)) {
+      const float r = static_cast<float>(m) / kPow10f[fr];
+      v = neg ? -r : r;
+      return fs_ok;
+    }
+    return float_round(t, n, v);  // 1..8 plain digits, mantissa above 2^24: the rounded case is already decided
   }
-  return float_slow(t, n, v, c);
+  return float_slow(t, n, v);
 }
 
 #if HL7CORE_NUMBER_WINDOW32
@@ -2113,18 +2127,22 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
     }
     HL7CORE_NSTAT(floats_scalar_tok, 1);
     float v;
-    bool ok;
+    unsigned st;
     if ((p == end || *p == rep || *p == comp) && nd - 1 < 8 && m <= (1u << 24)) {  // nd == 0 wraps to a large value
       const float r = static_cast<float>(static_cast<std::uint32_t>(m)) / kPow10f[fr];
       v = neg ? -r : r;
-      ok = true;
+      st = fs_ok;
     } else {
       while (p != end && *p != rep && *p != comp) ++p;
-      ok = float_slow(t, static_cast<std::size_t>(p - t), v, c);  // counts bad / too_wide / rounded itself
+      st = float_slow(t, static_cast<std::size_t>(p - t), v);
     }
-    if (ok) {
+    if (st < fs_too_wide) {
       ++c.parsed;
+      c.rounded += st;
       if (j < cap) out[j++] = v;
+    } else {
+      c.too_wide += st == fs_too_wide;
+      c.bad += st == fs_bad;
     }
     if (p != end) ++p;
   }
@@ -2199,9 +2217,14 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
       while (p != end && *p != rep && *p != comp) ++p;
       float v;
       HL7CORE_NSTAT(floats_scalar_tok, 1);
-      if (detail::float_token(t, static_cast<std::size_t>(p - t), v, c)) {  // counts bad / too_wide / rounded itself
+      const unsigned st = detail::float_token(t, static_cast<std::size_t>(p - t), v);
+      if (st < fs_too_wide) {
         ++c.parsed;
+        c.rounded += st;
         if (j < cap) out[j++] = v;
+      } else {
+        c.too_wide += st == fs_too_wide;
+        c.bad += st == fs_bad;
       }
       if (p != end) ++p;
       ++done;

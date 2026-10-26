@@ -227,7 +227,8 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
                     {"0.16777216", kOk},     {"0.16777217", kRounded}, {"123456789.5", kWide},   {"1.00000001", kWide},
                     {"1.234567e5", kOk},     {"1.2345678e5", kWide},   {"1e3", kOk},             {"+5.", kOk},
                     {".5", kOk},             {"+0", kOk},              {"-0.0", kOk},            {"1.5x", kBad},
-                    {"1e", kBad},            {"-", kBad},              {"1e400", kBad}};
+                    {"1e", kBad},            {"-", kBad},              {"1e400", kBad},
+                    {"+16777217", kRounded}, {"-20.123456", kRounded}, {"+20.123456", kRounded}, {"+99999999", kRounded}, {"-.99999999", kRounded}};   // float_round: sign and '+' forms
   for (const T& t : toks) {
     float v = 0;
     REQUIRE(ref_float(t.s, v) == t.want);  // the test reference itself
