@@ -465,6 +465,61 @@ struct KeySplit {
     }
 };
 
+// Per-location digit statistics (frugal: REQ-063): key `SEG-n`, `SEG-n-c` (the component the engine table names) or `OBX-5@TYPE`; numbers only.
+// The key set is bounded by the generated engine tables (and the 2-3 letter OBX.2 codes), so it needs no cap.
+struct LocStat {
+    unsigned long long tokens = 0, longest = 0, max_int = 0, max_frac = 0, ints = 0, decs = 0, negs = 0, exps = 0, bad = 0;
+    void token(std::string_view t) {
+        ++tokens;
+        longest = std::max<unsigned long long>(longest, t.size());
+        std::size_t p = 0;
+        const bool neg = t[0] == '-';
+        if (t[0] == '-' || t[0] == '+') ++p;
+        const std::size_t i0 = p;
+        while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
+        std::size_t iz = i0;
+        while (iz < p && t[iz] == '0') ++iz;
+        const std::size_t idig = p - iz, ilen = p - i0;
+        bool dot = false;
+        std::size_t flen = 0;
+        if (p < t.size() && t[p] == '.') {
+            dot = true;
+            const std::size_t f0 = ++p;
+            while (p < t.size() && t[p] >= '0' && t[p] <= '9') ++p;
+            flen = p - f0;
+        }
+        bool exp = false;
+        if (p < t.size() && (t[p] == 'e' || t[p] == 'E')) {
+            std::size_t q = p + 1;
+            if (q < t.size() && (t[q] == '+' || t[q] == '-')) ++q;
+            const std::size_t d0 = q;
+            while (q < t.size() && t[q] >= '0' && t[q] <= '9') ++q;
+            if (q > d0 && q == t.size()) exp = true, p = t.size();
+        }
+        if ((ilen == 0 && flen == 0) || p != t.size()) { ++bad; return; }
+        max_int = std::max<unsigned long long>(max_int, idig);
+        max_frac = std::max<unsigned long long>(max_frac, flen);
+        negs += neg;
+        if (exp) ++exps; else if (dot) ++decs; else ++ints;
+    }
+    // every non-empty token of the field, or only those of component `comp` (1-based; 0 = all) of each repetition
+    void field(std::string_view v, const hl7core::Separators& sp, unsigned comp) {
+        hl7core::for_each_split(v, sp.rep, [&](std::string_view rep) {
+            unsigned ci = 0;
+            hl7core::for_each_split(rep, sp.comp, [&](std::string_view c) {
+                ++ci;
+                if (comp && ci != comp) return;
+                hl7core::for_each_split(c, sp.sub, [&](std::string_view t) { if (!t.empty()) token(t); });
+            });
+        });
+    }
+    void print(const std::string& loc) const {
+        const std::pair<const char*, unsigned long long> kv[] = {{"tokens", tokens}, {"longest_token", longest}, {"max_int_digits", max_int}, {"max_frac_digits", max_frac},
+            {"int_tokens", ints}, {"decimal_tokens", decs}, {"negative_tokens", negs}, {"exponent_tokens", exps}, {"bad_tokens", bad}};
+        for (const auto& x : kv) std::printf("digits loc_%s %s %llu\n", loc.c_str(), x.first, x.second);
+    }
+};
+
 // Data type of a field outside OBX.5 (OBX.5 takes OBX.2): from --field-types FILE when given, else the generated structure tables; `?` = not listed.
 std::map<std::string, std::vector<std::string>> g_field_types;  // --field-types FILE: replaces the table below
 
@@ -513,6 +568,7 @@ int digit_stats_mode(int argc, char** argv) {
     const std::vector<std::string> files = corpus_files(argc, argv);
     Tally obx5, other, obx5_len[4];  // obx5_len: OBX.5 by field length in bytes: 1, 2-15, 16-255, 256+
     std::map<std::string, Tally> by_seg, by_type, by_obx5_type;
+    std::map<std::string, LocStat> by_loc;  // frugal: REQ-063
     std::map<std::string, std::string> type_engine;  // table row -> the engine that parses its fields
     KeySplit by_msh9, by_msh3, by_msh4, by_obx3;
     unsigned long long nfiles = 0, nfail = 0, nrec = 0, npfail = 0, nseg = 0, nobx = 0, nobx_num = 0, nobx_empty = 0, nobx_other = 0;
@@ -561,8 +617,14 @@ int digit_stats_mode(int argc, char** argv) {
                 msg.for_each_field(i, [&](std::size_t n, sv v) {
                     if (v.empty() || (msh && n <= 2)) return;  // MSH-1 and MSH-2 are the separators
                     // only fields the router sends to an engine are parsed; the rest are tokenized text and are not tallied
-                    const hl7core::EngineId eng = is_obx && n == 5 ? hl7core::obx_engine(obx5_type) : hl7core::field_engine(ver, msg.tag(i), n);
+                    unsigned loc_comp = 0;
+                    const hl7core::EngineId eng = is_obx && n == 5 ? hl7core::obx_engine(obx5_type) : hl7core::field_engine(ver, msg.tag(i), n, &loc_comp);
                     if (eng == hl7core::EngineId::none) return;
+                    {
+                        const std::string sg = upper(name, 3, 3, true) ? std::string(name) : std::string("x");
+                        if (is_obx && n == 5) by_loc["OBX-5@" + obx5_type].field(v, sp, 0);
+                        else by_loc[sg + "-" + std::to_string(n) + (loc_comp ? "-" + std::to_string(loc_comp) : std::string())].field(v, sp, loc_comp);
+                    }
                     if (is_obx && n == 5) { by_obx5_type[obx5_type].field(v, sp); type_engine["obx5_type_" + obx5_type] = hl7core::engine_name(eng); }
                     if (is_obx && n == 5 && numeric_type) { const unsigned long long w0 = obx5.int_wide, d0 = obx5.dec_wide; const Tally::FieldFlags ff = obx5.field(v, sp); const unsigned long long w = obx5.int_wide - w0, d = obx5.dec_wide - d0; by_msh9.add(k9, ff, w, d); by_msh3.add(k3, ff, w, d); by_msh4.add(k4, ff, w, d); by_obx3.add(hashed_key(msg.field(i, 3)), ff, w, d); rec_error = rec_error || ff.wide_int; rec_round = rec_round || (!ff.wide_int && ff.wide_dec); obx5_len[v.size() <= 1 ? 0 : v.size() <= 15 ? 1 : v.size() <= 255 ? 2 : 3].field(v, sp); return; }
                     other.field(v, sp);
@@ -587,6 +649,7 @@ int digit_stats_mode(int argc, char** argv) {
     other.print("other");
     for (const auto& kv : by_obx5_type) if (kv.second.tokens) kv.second.print(("obx5_type_" + kv.first).c_str());
     for (const auto& kv : by_type) if (kv.second.tokens) kv.second.print(("type_" + kv.first).c_str());
+    for (const auto& kv : by_loc) if (kv.second.tokens) kv.second.print(kv.first);
     by_msh9.print("by_msh9"); by_msh3.print("by_msh3"); by_msh4.print("by_msh4"); by_obx3.print("by_obx3");
     for (const auto& kv : by_seg) if (kv.second.tokens) kv.second.print(("other_" + kv.first).c_str());
     for (const auto& kv : type_engine) std::printf("digits %s engine_%s 1\n", kv.first.c_str(), kv.second.c_str());

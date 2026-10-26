@@ -138,7 +138,7 @@ miss-probe only for segments with no parsed field (they are absent from the hash
 
 ### 5.5 Plans per type, not per field (recommended)
 Which composites have parsed parts is policy, not derivable from each version's component lists (CWE/CNE gain DTM components in 2.7;
-XTN/XON have identifier-like NM). So the generator reads a small hand-written policy file (for example `schema/engine_policy.yaml`) and
+XTN/XON have identifier-like NM). So the generator reads a small hand-written policy file (for example `tools/data/engine_policy.yaml`) and
 builds a **type-to-plan table** of about 25 entries per version:
 
 ```cpp

@@ -8,6 +8,7 @@ of the stats build per class (share of tokens by kernel).
 """
 import glob
 import json
+import math
 import os
 import re
 import statistics
@@ -82,7 +83,7 @@ def digits_table(d, classes):
         pf = ", ".join(f"{k[len('parse_fail_'):]} {v}" for k, v in st.items() if k.startswith("parse_fail_"))
         print(f"| {c} | {st.get('files', 0)} ({st.get('files_unreadable', 0)}) | {st.get('records', 0)} | {st.get('parse_failed', 0)}{' (' + pf + ')' if pf else ''} | {st.get('segments', 0)} | "
               f"{st.get('obx_segments', 0)} | {st.get('obx_numeric_type', 0)} | {st.get('obx_numeric_empty', 0)} | {', '.join(f'{k} {v}' for v, k in codes) or '-'} |")
-    rows = [(c, cat) for c in classes for cat in sorted(stats[c], key=cat_order) if cat != "read" and not cat.startswith("by_")]
+    rows = [(c, cat) for c in classes for cat in sorted(stats[c], key=cat_order) if cat != "read" and not cat.startswith(("by_", "loc_"))]
     print("\n| class | scope | value type | tokens (numbers) | integer | decimal | exponent | junk | negative | integers fitting int16 | integers fitting int32 | float exact | integer beyond int32 (of which fit uint32) | decimal beyond float (rounded) | example needing int64 | example needing double |")
     print("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|")
     for c, cat in rows:
@@ -130,12 +131,28 @@ def digits_table(d, classes):
         print(f"| {c} | {scope} | {vt} | {pct(hi, .5)} / {pct(hi, .99)} / {pct(hi, .999)} / {mx(hi)} | {pct(hf, .5)} / {pct(hf, .99)} / {mx(hf)} | "
               f"{pct(hs, .5)} / {pct(hs, .99)} / {pct(hs, .999)} / {mx(hs)} | {f[0]} / {f[1]} / {f[2]} / {f[3]} |")
     print()
+    loc_tables(stats, classes)
     split_tables(stats, classes)
 
 
 SPLITS = [("by_msh9", "MSH-9 (message code^trigger)"), ("by_msh3", "MSH-3 (FNV-1a hash; tools/hash_code.py)"),
           ("by_msh4", "MSH-4 (FNV-1a hash)"), ("by_obx3", "OBX.3 (FNV-1a hash)")]
 METRICS = ["fields", "fields_rounded", "fields_error", "fields_mixed", "tokens_int64", "tokens_double"]
+
+
+def loc_tables(stats, classes):  # frugal: REQ-063
+    """Digit statistics per location (`loc_` categories): the top N by tokens, N = max(8, 4 * ceil(sqrt(locations))) like the split tables' top-N rule."""
+    for c in classes:
+        locs = {cat[4:]: st for cat, st in stats[c].items() if cat.startswith("loc_")}
+        if not locs:
+            continue
+        top = max(8, 4 * (math.isqrt(len(locs) - 1) + 1))
+        print(f"**Digit statistics by location, {c}** (top {min(top, len(locs))} of {len(locs)} locations by tokens; digits without leading zeros)\n")
+        print("| location | tokens | longest token | max int digits | max frac digits | integer | decimal | negative | exponent | bad |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for loc, st in sorted(locs.items(), key=lambda kv: (-kv[1].get("tokens", 0), kv[0]))[:top]:
+            print(f"| {loc} | " + " | ".join(str(st.get(k, 0)) for k in ("tokens", "longest_token", "max_int_digits", "max_frac_digits", "int_tokens", "decimal_tokens", "negative_tokens", "exponent_tokens", "bad_tokens")) + " |")
+        print()
 
 
 def split_tables(stats, classes):
