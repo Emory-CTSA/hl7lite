@@ -73,7 +73,20 @@ def test_lock_text_pins_every_file_of_every_version(sdir):
 
 
 def test_renderer_runs_on_the_mini_spec(sdir, tmp_path):  # frugal: verifies REQ-055
-    out = tmp_path / "t.md"
-    subprocess.run([sys.executable, str(ROOT / "tools" / "render_field_tables.py"), "--spec", str(sdir), "--version", "v251", "--out", str(out)], check=True, cwd=ROOT, capture_output=True)
+    out, plans = tmp_path / "t.md", tmp_path / "p.md"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "render_field_tables.py"), "--spec", str(sdir), "--version", "v251", "--out", str(out), "--plans-out", str(plans)],
+                   check=True, cwd=ROOT, capture_output=True)
     text = out.read_text()
     assert "| PV1 | 47 | NM | f32 |" in text and "| PID | 7 | TS | dt | 1 |" in text
+    p = plans.read_text()   # the plan tables: every version, plans with their state, overrides with reasons, exclusions
+    assert "| PV1 | 47 | NM → nm_f64 (v23-v291) |" in p and "| PID | 7 | TS → ts_c1 (v23-v251); DTM → dt_whole (v291) |" in p
+    assert "unbuilt: pending engine tod" in p and "| nm_f64 |" in p and "money in NM fields" in p and "names are PHI" in p
+
+
+def test_plans_follow_the_policy_on_the_plain_mini_spec(sdir):  # frugal: verifies REQ-064
+    b = G.Builder(sdir, G.load_policy())
+    plan = lambda v, s, n: {(a, c): p for a, c, _, _, p in b.fields(v)}[(s, n)]
+    assert [plan(v, "PID", 7) for v in ("v23", "v251", "v291")] == ["ts_c1", "ts_c1", "dt_whole"]   # TS is a composite in this mini 2.3
+    assert [plan(v, "PV1", 47) for v in ("v23", "v251", "v291")] == ["nm_f64"] * 3                  # money in an NM field: double, by override
+    assert [plan("v251", "OBX", n) for n in (2, 3, 5)] == ["code_hl7", "none", "none"] and plan("v251", "MSH", 12) == "none"
+    assert plan("v251", "FT1", 22) == "cp_f64" and plan("v23", "FT1", 22) == "nm_f32" and plan("v251", "PID", 1) == "si_u16"

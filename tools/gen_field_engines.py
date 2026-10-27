@@ -137,6 +137,354 @@ def table_bytes(versions, rows):
     return b + hashlib.sha256(b).digest()
 
 
+# ---- D14 per-version routing tables (REQ-064, DES-044): policy -> plans -> perfect-hash blocks -> H7FE2 bytes ----------------------------------
+# File "H7FE2\0\0\0" (little endian, offsets from the file start):
+#   header 48 B: magic[8], u16 nver, u16 nplan, u16 nentry, u16 0, u32 plans_off, entries_off, pool_off, pool_len, vers_off, blocks_off, body_len, 0
+#   plans   nplan x 20 B: name[16] NUL padded, u16 first entry, u8 entry count, u8 flags (bit0 unbuilt: the router returns none, bit1 narrowing)
+#   entries nentry x 4 B: PlanEntry {u8 comp, u8 sub, u8 engine id (255 = engine not in engine_ids.yaml), u8 target index}
+#   pool    plan-id bytes: one run per (version, segment), identical runs stored once; a field entry is pool[fs + rank]
+#   vers    nver x 32 B: name[16], u32 seg_off, u16 seg_m, u16 seg_nb, u32 typ_off, u16 typ_m, u16 typ_nb
+#   blocks  deduplicated: SegEnt[m] (20 B: u32 tag, u16 fs, u8 hi_base, u8 0, u64 lo, u32 hi) then u16 disp[nb];
+#           TypeEnt[m] (5 B: u32 packed type name, u8 plan id) then u16 disp[nb]
+#   trailer SHA-256 of everything before it
+# Field n (1-based) is parsed when bit n-1 is set: lo holds fields 1..64, hi fields 65..96 (more are none); rank = popcount of the lower bits of
+# lo, or hi_base + popcount of the lower bits of hi. Lookup of a tag (also a type name): b = mix(key ^ 0x5BD1E995) % nb; d = disp[b];
+# slot = mix((key + d * 0x9E3779B1) & 0xFFFFFFFF) % m; the entry is present when its key equals the probed key.
+POLICY = ROOT / "tools/data/engine_policy.yaml"
+MAGIC2 = b"H7FE2\0\0\0"
+SEGENT, TYPEENT, PLANREC, PENTRY, VERREC, HDR = 20, 5, 20, 4, 32, 48
+UNBUILT_ID = 255
+MAX_FIELD = 96
+MAX_VERSION_TABLE = 16384   # bytes of one version's SegEnt + displacement block (v2.5.1 is about 3 KB)
+M32 = 0xFFFFFFFF
+
+
+class PolicyError(ValueError):
+    pass
+
+
+class WidthError(OverflowError):
+    pass
+
+
+def fit(value, bits, what):  # frugal: REQ-064
+    """The generator asserts every width it writes: value must fit `bits` unsigned bits."""
+    if not 0 <= value < (1 << bits):
+        raise WidthError(f"{what} = {value} does not fit {bits} bits")
+    return value
+
+
+def _is_unbuilt(entries, unbuilt, engines):
+    return any(e["engine"] in unbuilt or e["engine"] not in engines for e in entries)
+
+
+def check_policy(raw, engines=None):  # frugal: REQ-064
+    """Validate a parsed engine_policy.yaml and return the normalised policy; raises PolicyError (WidthError for a width)."""
+    engines = list(engines or ENGINES)
+    bad = lambda msg: (_ for _ in ()).throw(PolicyError(msg))
+    if raw.get("format") != 1:
+        bad("format must be 1")
+    unbuilt, targets = list(raw.get("unbuilt_engines") or []), list(raw.get("targets") or [])
+    if targets[:1] != ["none"] or len(set(targets)) != len(targets):
+        bad("targets: first is none, names distinct")
+    plans = {}
+    for name, p in (raw.get("plans") or {}).items():
+        if not isinstance(name, str) or not 0 < len(name) <= 13:
+            bad(f"plan name {name!r}: 1 to 13 characters (room for the .<mask> suffix of a reduced plan)")
+        entries = []
+        for e in p.get("entries") or []:
+            if e["engine"] not in engines and e["engine"] not in unbuilt:
+                bad(f"plan {name}: unknown engine id {e['engine']!r} (not in engine_ids.yaml or unbuilt_engines)")
+            if e["target"] not in targets:
+                bad(f"plan {name}: unknown target {e['target']!r}")
+            fit(e["comp"], 8, f"plan {name} comp")
+            fit(e["sub"], 8, f"plan {name} sub")
+            if e["comp"] == 0 and e["sub"] != 0:
+                bad(f"plan {name}: a stream entry (comp 0) has no subcomponent")
+            entries.append({"comp": e["comp"], "sub": e["sub"], "engine": e["engine"], "target": e["target"], "dt": tuple(e.get("dt") or ())})
+        fit(len(entries), 8, f"plan {name} entry count")
+        plans[name] = {"entries": entries, "narrowing": bool(p.get("narrowing")), "unbuilt": _is_unbuilt(entries, unbuilt, engines)}
+    if list(plans)[:1] != ["none"] or plans["none"]["entries"]:
+        bad("plans: the first plan is none, with no entries")
+    fit(len(plans) - 1, 8, "plan count")
+    known = lambda n, where: n in plans or bad(f"{where}: unknown plan {n!r}")
+    types = {}
+    for t, v in (raw.get("types") or {}).items():
+        if not t.isascii() or not 0 < len(t) <= 4:
+            bad(f"type {t!r}: 1 to 4 ASCII characters (packed into a u32)")
+        base, prim = (v["plan"], v.get("primitive")) if isinstance(v, dict) else (v, None)
+        for n in (base, prim):
+            if n is not None:
+                known(n, f"type {t}")
+                plans[n]["narrowing"] and bad(f"type {t}: plan {n} narrows; narrowing needs an approved override entry")
+        types[t] = (base, prim)
+    tb = raw.get("tables") or {}
+    for n in [tb.get("tristate_plan")] + list((tb.get("coded_types") or {}).values()):
+        known(n, "tables")
+    ov, rows = {}, []
+    for i, o in enumerate(raw.get("overrides") or []):
+        where = f"override #{i + 1} ({o.get('seg')} {o.get('fields')})"
+        known(o.get("plan"), where)
+        if not str(o.get("reason") or "").strip():
+            bad(f"{where}: a reason is required")
+        if plans[o["plan"]]["narrowing"] and not str(o.get("approved") or "").strip():
+            bad(f"{where}: plan {o['plan']} narrows; an `approved` entry is required")
+        vs = o.get("versions") or VERSION_ORDER
+        if not set(vs) <= set(VERSION_ORDER):
+            bad(f"{where}: unknown version in {vs}")
+        if not o.get("fields") or not all(isinstance(n, int) and n > 0 for n in o["fields"]):
+            bad(f"{where}: fields must be positive integers")
+        for n in o["fields"]:
+            for v in vs:
+                if (o["seg"], n, v) in ov:
+                    bad(f"{where}: {o['seg']}-{n} is overridden twice for {v}")
+                ov[(o["seg"], n, v)] = (o["plan"], tuple(o.get("dt") or ()))
+        rows.append(o)
+    for i, x in enumerate(raw.get("exclusions") or []):
+        if not str(x.get("reason") or "").strip():
+            bad(f"exclusion #{i + 1}: a reason is required")
+        for t in x.get("types") or []:
+            if types.get(t, ("none",))[0] != "none":
+                bad(f"exclusion #{i + 1}: type {t} is excluded but mapped to a plan")
+        for part in x.get("parts") or []:
+            named = [types[part["type"]][0]] if part["type"] in types else []
+            named += [tb["coded_types"][part["type"]]] if part["type"] in (tb.get("coded_types") or {}) else []
+            for n in named:
+                hit = sorted({e["comp"] for e in plans[n]["entries"]} & set(part["components"]))
+                hit and bad(f"exclusion #{i + 1}: plan {n} of {part['type']} parses excluded component(s) {hit}")
+    return {"plans": plans, "targets": targets, "unbuilt": unbuilt, "engines": engines, "types": types, "tables": tb, "ov": ov, "overrides": rows,
+            "exclusions": list(raw.get("exclusions") or [])}
+
+
+def load_policy(path=POLICY, engines=None):  # frugal: REQ-064
+    data = Path(path).read_bytes()
+    p = check_policy(yaml.safe_load(data), engines)
+    p["sha"] = hashlib.sha256(data).hexdigest()
+    return p
+
+
+@functools.lru_cache(maxsize=None)
+def datatypes(sdir, v):
+    return yaml.load((dirs(sdir)[v] / "datatypes.yaml").read_text(), Loader=LOADER)["datatypes"]
+
+
+@functools.lru_cache(maxsize=None)
+def tables(sdir, v):
+    return yaml.load((dirs(sdir)[v] / "tables.yaml").read_text(), Loader=LOADER)["tables"]
+
+
+class Builder:  # frugal: REQ-064
+    """Resolves (version, segment, field) and (version, type) to plan names from the policy and the spec; reduced plans are added as they are met."""
+
+    def __init__(self, sdir, pol):
+        self.sdir, self.pol = sdir, pol
+        self.versions = [v for v in VERSION_ORDER if v in dirs(sdir)]
+        self.plans = dict(pol["plans"])
+
+    def shape(self, v, t, plan):
+        """`plan` for type `t` in version `v`: entries whose component the version's datatypes does not have (or has with another type) are dropped."""
+        p = self.plans[plan]
+        comps = [e for e in p["entries"] if e["comp"]]
+        if not comps:
+            return plan
+        td = datatypes(self.sdir, v).get(t)
+        if td is None or td.get("kind") == "withdrawn":
+            return "none" if not [e for e in p["entries"] if not e["comp"]] else plan
+        have = {int(c["seq"]): c["dt"] for c in td.get("components") or [] if str(c["seq"]).isdigit()}
+        keep = [i for i, e in enumerate(p["entries"]) if not e["comp"] or (e["comp"] in have and (not e["dt"] or have[e["comp"]] in e["dt"]))]
+        if len(keep) == len(p["entries"]):
+            return plan
+        if not keep:
+            return "none"
+        name = f"{plan}.{sum(1 << i for i in keep):x}"
+        if name not in self.plans:
+            ents = [p["entries"][i] for i in keep]
+            self.plans[name] = {"entries": ents, "narrowing": p["narrowing"], "unbuilt": _is_unbuilt(ents, self.pol["unbuilt"], self.pol["engines"])}
+        return name
+
+    def type_plan(self, v, t):
+        ent = self.pol["types"].get(t)
+        if not ent:
+            return "none"
+        td = datatypes(self.sdir, v).get(t)
+        if td and td.get("kind") == "withdrawn":
+            return "none"
+        base, prim = ent
+        return self.shape(v, t, prim if prim and td and td.get("kind") == "primitive" else base)
+
+    def field_plan(self, v, seg, n, dt, table=None):
+        if (seg, n) == ("OBX", 5):
+            return "none"   # typed by OBX.2 through the type table
+        o = self.pol["ov"].get((seg, n, v))
+        if o and (not o[1] or dt in o[1]):
+            return o[0]
+        tb, tn = self.pol["tables"], (str(table).zfill(4) if table else None)
+        if tn and dt in tb.get("coded_types", {}) and tables(self.sdir, v).get(tn, {}).get("kind") == tb["closed_kind"]:
+            return self.shape(v, dt, tb["tristate_plan"] if tn in tb["tristate_tables"] else tb["coded_types"][dt])
+        return self.type_plan(v, dt)
+
+    def fields(self, v):
+        """(segment, field, data type, table, plan name) of every numbered field of version `v`."""
+        sg = segments(self.sdir, v)
+        for seg in sorted(sg):
+            for f in sg[seg]["fields"]:
+                if str(f["seq"]).isdigit():
+                    yield seg, int(f["seq"]), f["dt"], f.get("table"), self.field_plan(v, seg, int(f["seq"]), f["dt"], f.get("table"))
+
+
+def mix32(x):
+    x = (x * 0x9E3779B1) & M32
+    x ^= x >> 15
+    x = (x * 0x85EBCA77) & M32
+    return x ^ (x >> 13)
+
+
+def _bucket(key, nb):
+    return mix32(key ^ 0x5BD1E995) % nb
+
+
+def _slot(key, d, m):
+    return mix32((key + d * 0x9E3779B1) & M32) % m
+
+
+def phf(keys):  # frugal: DES-044
+    """Hash-and-displace perfect hash of distinct non-zero u32 keys: (m slots, nb buckets, disp[nb], {key: slot}). Smallest m from len(keys) up."""
+    n = len(keys)
+    assert len(set(keys)) == n and 0 not in keys, "perfect hash keys: distinct and non-zero"
+    if n == 0:
+        return 0, 0, [], {}
+    nb = max(1, (n + 1) // 2)
+    for m in range(n, 2 * n + 8):
+        buckets = [[] for _ in range(nb)]
+        for k in keys:
+            buckets[_bucket(k, nb)].append(k)
+        disp, used, pos, ok = [0] * nb, set(), {}, True
+        for i in sorted(range(nb), key=lambda i: (-len(buckets[i]), i)):
+            if not buckets[i]:
+                continue
+            for d in range(1 << 16):
+                s = [_slot(k, d, m) for k in buckets[i]]
+                if len(set(s)) == len(s) and not used.intersection(s):
+                    disp[i] = d
+                    used.update(s)
+                    pos.update(zip(buckets[i], s))
+                    break
+            else:
+                ok = False
+                break
+        if ok:
+            return m, nb, disp, pos
+    raise PolicyError("no perfect hash found")
+
+
+def build_tables(sdir, pol):  # frugal: REQ-064
+    """Bytes of the H7FE2 file for the versions present in `sdir`, plus the facts the header and the docs need."""
+    b = Builder(sdir, pol)
+    pool, pool_at = bytearray(), {}
+    per_ver, dropped = [], 0
+
+    def pool_off(run):
+        if run not in pool_at:
+            pool_at[run] = len(pool)
+            pool.extend(run)
+        return pool_at[run]
+
+    for v in b.versions:
+        segs, types = {}, {}
+        for seg, n, _, _, name in b.fields(v):
+            if name == "none":
+                continue
+            assert seg.isascii() and len(seg) <= 4, f"segment tag {seg!r} does not fit a u32"
+            if n > MAX_FIELD:
+                dropped += 1
+            else:
+                segs.setdefault(seg, {})[n] = name
+        for t in sorted(pol["types"]):
+            if (name := b.type_plan(v, t)) != "none":
+                types[t] = name
+        per_ver.append((v, segs, types))
+    ids = {n: i for i, n in enumerate(b.plans)}   # reduced plans were added while resolving
+    fit(len(ids) - 1, 8, "plan count with reduced plans")
+    blocks, block_at, vers = [], {}, []
+
+    def add_block(data):
+        if data not in block_at:
+            block_at[data] = len(blocks)
+            blocks.append(data)
+        return block_at[data]
+
+    for v, segs, types in per_ver:
+        keys = [tag(s) for s in segs]
+        m, nb, disp, pos = phf(keys)
+        slots = [bytes(SEGENT)] * m
+        for seg, fl in segs.items():
+            lo = hi = 0
+            for n in fl:
+                if n <= 64:
+                    lo |= 1 << (n - 1)
+                else:
+                    hi |= 1 << (n - 65)
+            fs = pool_off(bytes(ids[fl[n]] for n in sorted(fl)))
+            fit(fs + len(fl) - 1, 16, f"{v} {seg} field-run end in the pool")
+            slots[pos[tag(seg)]] = struct.pack("<IHBBQI", tag(seg), fs, bin(lo).count("1"), 0, lo, hi)
+        sblk = b"".join(slots) + b"".join(struct.pack("<H", fit(d, 16, "displacement")) for d in disp)
+        assert len(sblk) <= MAX_VERSION_TABLE, f"{v}: segment table {len(sblk)} B exceeds {MAX_VERSION_TABLE}"
+        tk = [tag(t) for t in types]
+        tm, tnb, tdisp, tpos = phf(tk)
+        tslots = [bytes(TYPEENT)] * tm
+        for t, name in types.items():
+            tslots[tpos[tag(t)]] = struct.pack("<IB", tag(t), ids[name])
+        tblk = b"".join(tslots) + b"".join(struct.pack("<H", d) for d in tdisp)
+        vers.append((v, add_block(sblk), m, nb, add_block(tblk), tm, tnb))
+    fit(len(pool) - 1, 16, "pool size")
+    names = list(b.plans)
+    assert all(n.isascii() and len(n) <= 16 for n in names), "plan names: ASCII, at most 16 bytes"
+    entry_bytes, plan_recs = [], []
+    for name in names:
+        p = b.plans[name]
+        first = len(entry_bytes)
+        for e in p["entries"]:
+            eng = e["engine"]
+            entry_bytes.append(struct.pack("<BBBB", e["comp"], e["sub"], pol["engines"].index(eng) if eng in pol["engines"] else UNBUILT_ID, pol["targets"].index(e["target"])))
+        plan_recs.append(name.encode().ljust(16, b"\0") + struct.pack("<HBB", fit(first, 16, "first entry"), len(p["entries"]), int(p["unbuilt"]) | (int(p["narrowing"]) << 1)))
+    fit(len(entry_bytes), 16, "entry count")
+    plans_off = HDR
+    entries_off = plans_off + PLANREC * len(names)
+    pool_off_ = entries_off + PENTRY * len(entry_bytes)
+    vers_off = pool_off_ + len(pool)
+    blocks_off = vers_off + VERREC * len(vers)
+    at, cur = [], blocks_off
+    for blk in blocks:
+        at.append(cur)
+        cur += len(blk)
+    body_len = fit(cur, 32, "file size")
+    ver_recs = b"".join(v.encode().ljust(16, b"\0") + struct.pack("<IHHIHH", at[si], m, nb, at[ti], tm, tnb) for v, si, m, nb, ti, tm, tnb in vers)
+    body = (MAGIC2 + struct.pack("<HHHHIIIIIIII", len(vers), len(names), len(entry_bytes), 0, plans_off, entries_off, pool_off_, len(pool), vers_off, blocks_off, body_len, 0)
+            + b"".join(plan_recs) + b"".join(entry_bytes) + bytes(pool) + ver_recs + b"".join(blocks))
+    assert len(body) == body_len and len(body) >= HDR
+    return {"file": body + hashlib.sha256(body).digest(), "versions": b.versions, "plans": names, "targets": pol["targets"], "dropped_over_96": dropped,
+            "sizes": {"pool": len(pool), "blocks": len(blocks), "version_blocks": 2 * len(vers), "entries": len(entry_bytes)}, "builder": b}
+
+
+def write_routing_header(path, t, pol):  # frugal: DES-044
+    f = t["file"]
+    rows = ["    " + ", ".join(f"0x{x:02x}" for x in f[i:i + 24]) + "," for i in range(0, len(f), 24)]
+    q = lambda xs: ", ".join(f'"{x}"' for x in xs)
+    o = ["// generated by tools/gen_field_engines.py from the hl7spec YAML (schema/hl7_spec.lock) and tools/data/engine_policy.yaml; do not edit",
+         f"// policy sha256 {pol['sha']}", "// kRoutingFile is the H7FE2 runtime file (same bytes as profiles/field_engines/field_engines.v2.h7fe); layout: tools/gen_field_engines.py",
+         "#pragma once", "#include <cstddef>", "#include <cstdint>", "", "namespace hl7core::generated {", "",
+         f"inline constexpr std::size_t kRoutingSegEntBytes = {SEGENT}, kRoutingTypeEntBytes = {TYPEENT}, kRoutingPlanRecBytes = {PLANREC}, kRoutingPlanEntryBytes = {PENTRY};",
+         f"inline constexpr std::size_t kRoutingVersionCount = {len(t['versions'])}, kRoutingPlanCount = {len(t['plans'])}, kRoutingMaxField = {MAX_FIELD};",
+         f"inline constexpr std::uint8_t kRoutingUnbuiltEngine = {UNBUILT_ID};",
+         f"inline constexpr const char* kRoutingVersions[] = {{{q(t['versions'])}}};",
+         f"inline constexpr const char* kRoutingPlanNames[] = {{{q(t['plans'])}}};",
+         f"inline constexpr const char* kRoutingTargets[] = {{{q(t['targets'])}}};",
+         f"inline constexpr std::size_t kRoutingFileSize = {len(f)};",
+         f"inline constexpr std::uint8_t kRoutingFile[{len(f)}] = {{"] + rows + ["};", "", "}  // namespace hl7core::generated", ""]
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join(o))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spec", help="hl7spec YAML directory (default: $HL7SPEC_YAML, third_party/hl7spec/yaml, ~/src/hl7spec/yaml)")
@@ -144,6 +492,9 @@ def main():
     ap.add_argument("--header", default="core/include/hl7core/generated/field_engines.hpp")
     ap.add_argument("--types-header", default="core/include/hl7core/generated/field_types.hpp")
     ap.add_argument("--table", default="profiles/field_engines/field_engines.v1.h7fe")
+    ap.add_argument("--policy", default=str(POLICY))
+    ap.add_argument("--routing-header", default="core/include/hl7core/generated/routing_tables.hpp")
+    ap.add_argument("--routing-table", default="profiles/field_engines/field_engines.v2.h7fe")
     a = ap.parse_args()
     sdir = find_spec(a.spec)
     if not sdir:
@@ -157,6 +508,11 @@ def main():
     t.parent.mkdir(parents=True, exist_ok=True)
     t.write_bytes(table_bytes(versions, rows))
     print(f"{len(versions)} versions, {len(rows)} rows")
+    pol = load_policy(a.policy)
+    rt = build_tables(sdir, pol)
+    write_routing_header(a.routing_header, rt, pol)
+    Path(a.routing_table).write_bytes(rt["file"])
+    print(f"routing: {len(rt['file'])} B, {len(rt['plans'])} plans, pool {rt['sizes']['pool']} B, {rt['sizes']['blocks']} blocks for {rt['sizes']['version_blocks']} slots, {rt['dropped_over_96']} fields over 96")
 
 
 if __name__ == "__main__":

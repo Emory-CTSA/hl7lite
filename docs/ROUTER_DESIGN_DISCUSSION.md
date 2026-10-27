@@ -147,8 +147,10 @@ struct PlanEntry { uint8_t comp;   // 0 = stream every token of the field; c = c
                    uint8_t engine; };
 struct Plan { uint8_t n; PlanEntry e[kMax]; };    // kMax set by the generator (the longest plan)
 ```
-Examples: NM `{0,0,f32}`; CQ `{1,0,f32}`; TS `{1,0,dt}`; SN `{2,0,f32}`,`{4,0,f32}`; CP `{1,1,dec}`,`{3,0,f32}`,`{4,0,f32}`
-(component 1 is an MO, whose amount is subcomponent 1 and is money, so `dec`, not float32); XCN (nested dates) `{17,1,dt}`,`{17,2,dt}`,`{19,1,dt}`,`{20,1,dt}`.
+Examples: NM `{0,0,f32}`; CQ `{1,0,f32}`; TS `{1,0,dt}`; SN `{1,0,cmp}`,`{2,0,f32}`,`{4,0,f32}`; CP `{1,1,f64}`,`{3,0,f32}`,`{4,0,f32}`
+(component 1 is an MO, whose amount is subcomponent 1 and is money: **double**, not float32 and not `dec`, decision 3 of 2026-10-27); XCN (nested dates) `{17,1,dt}`,`{17,2,dt}`,`{19,1,dt}`,`{20,1,dt}`.
+The entry also carries the stored target (D20), so the generated struct is `{comp, sub, engine, target}` (4 bytes). Plans whose engine is not built (`dec`, `i64`, `tod`, `code`, `cmp`, `date32`, `b64`) are
+accepted by the generator and flagged unbuilt; the router returns none for them. The policy is `tools/data/engine_policy.yaml`, the tables are listed in `docs/FIELD_PLANS.md`.
 Policy is written in terms of types (`XCN: {17: DR, 19: TS, 20: TS}`, `DR: {1: TS, 2: TS}`, `TS: {1: DTM}`); the generator flattens it and asserts
 depth <= component + subcomponent. Each entry has its own engine; there is **no** rule that subcomponents of a component share an engine
 (that was a simplification for a packed bitmask and is withdrawn).
@@ -160,8 +162,9 @@ row, with no regeneration of per-field rows. Cost: one extra read from a table o
 
 Type is not always enough: the 570,343 PV1 values beyond float32 sit in NM-typed fields (PV1.46-49) and old IN1/FT1 versions use NM for
 money, while some NM fields are identifiers (MSH.12 in 2.1/2.2, OBX.4, PV1.19). The policy file therefore also holds a **field override
-list**, `(segment, field[, versions]) -> plan | none` with a reason each; the field entry is still one plan id. Plans apply to each
-repetition (`~`) of the field.
+list**, `(segment, field[, versions]) -> plan | none` with a reason each; the field entry is still one plan id. Money fields (PV1.26/32/33/46-49,
+2.2 FT1/IN1/DG1, NM of length 20) go to the **double** plan `nm_f64`; small-integer NM fields go to `nm_i16`/`nm_i32` only through an override entry with an `approved`
+note. Plans apply to each repetition (`~`) of the field.
 
 ### 5.6 Nesting
 Text has at most two levels under the field (component `^`, subcomponent `&`). HAPI type definitions can nest three deep (XCN -> DR ->
@@ -211,7 +214,7 @@ Candidates added to the plan:
 
 | engine | for | notes |
 |---|---|---|
-| `dec` | MO/CP amounts, PV1 charges | exact scaled integer (mantissa + scale), not float32; 570,343 PV1 values would round as float32 |
+| `dec` | (deferred) | exact scaled integer (mantissa + scale); **not approved** (decision 3, 2026-10-27): MO/CP amounts and PV1 charges use the double plan; `dec` stays reserved id 7, unbuilt |
 | `tod` | TM | nanoseconds since midnight; no epoch meaning (open question 5) |
 | `code` | ID, IS, CE/CWE coded values | text to `uint32_t` dictionary index through the pinned coding tables (REQ-038); the one non-numeric engine |
 | `cmp` | SN | comparator enum (`<`, `>`, `=`, `<=` ...) plus the numbers |

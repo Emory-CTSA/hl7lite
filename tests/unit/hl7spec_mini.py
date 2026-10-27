@@ -7,7 +7,7 @@ def _f(seq, name, dt, ln=None, opt="O", reps=1, table=None):
     return {"seq": seq, "name": name, "dt": dt, "len": ln, "opt": opt, "repeats": reps, "table": table}
 
 
-def _segments(ver):
+def _segments(ver, ext=False):
     ts = {"2.3": "TS", "2.5.1": "TS", "2.9.1": "DTM"}[ver]
     tl = None if ver == "2.9.1" else 26
     cp = {"2.3": "NM", "2.5.1": "CP", "2.9.1": "CP"}[ver]
@@ -24,10 +24,19 @@ def _segments(ver):
     }
     if ver == "2.9.1":
         segs["ZZZ"] = [_f(1, "Untyped", "", None)]
+    if ext:   # fields for the plan tests: composites with nested dates, small integers, closed tables, one segment of every plan type
+        segs["PV1"] += [_f(2, "Patient Class", "IS", 1, table="0004"), _f(7, "Attending Doctor", "XCN", 250, reps="*")]
+        segs["PV1"].sort(key=lambda f: f["seq"])
+        segs["PID"] += [_f(5, "Patient Name", "XPN", 250), _f(8, "Sex", "IS", 1, table="0001"), _f(11, "Address", "XAD", 250), _f(24, "Multiple Birth", "ID", 1, table="0136"),
+                        _f(25, "Birth Order", "NM", 2)]
+        segs["PID"].sort(key=lambda f: f["seq"])
+        segs["ZZS"] = [_f(1, "Comparator", "SN", 36), _f(2, "Quantity", "CQ", 50), _f(3, "Money", "MO", 20), _f(4, "Price", "CP", 50), _f(5, "Time", "TM", 16),
+                       _f(6, "Waveform", "NA", 65536), _f(7, "Date", "DT", 8), _f(8, "Coded", obx3, 250, table="0125"), _f(9, "Range", "DR" if ver != "2.9.1" else "DTM", 53),
+                       _f(10, "Seq", "SI", 4), _f(11, "Plain", "ST", 20)]
     return {name: {"name": name, "fields": fields} for name, fields in segs.items()}
 
 
-def _datatypes(ver):
+def _datatypes(ver, ext=False):
     nm = {"kind": "primitive", "max_length": 16}
     si = {"kind": "primitive", "max_length": 4}
     if ver == "2.9.1":
@@ -48,20 +57,38 @@ def _datatypes(ver):
         d["TS"] = {"kind": "withdrawn"}
     else:
         d["TS"] = {"kind": "composite", "components": [comp(1, "DTM", 24), comp(2, "ID", 1)]}
+    if ext:
+        d["TS"] = {"kind": "primitive", "max_length": 26} if ver == "2.3" else d["TS"]   # a plain string through 2.4
+        new = ver == "2.9.1"
+        dts = "DTM" if new else "TS"
+        pad = lambda n, dt: [comp(i, dt.get(i, "ST")) for i in range(1, n + 1)]
+        d["XCN"] = {"kind": "composite", "components": pad({"2.3": 11, "2.5.1": 23, "2.9.1": 24}[ver], {17: "" if new else "DR", 19: dts, 20: dts})}
+        d["XPN"] = {"kind": "composite", "components": pad({"2.3": 8, "2.5.1": 14, "2.9.1": 15}[ver], {10: "" if new else "DR", 12: dts, 13: dts})}
+        d["XAD"] = {"kind": "composite", "components": pad({"2.3": 10, "2.5.1": 14, "2.9.1": 14}[ver], {12: "" if new else "DR", 13: dts, 14: dts})}
+        d["SN"] = {"kind": "composite", "components": [comp(1, "ST"), comp(2, "NM"), comp(3, "ST"), comp(4, "NM")]}
+        d["IS"] = {"kind": "primitive"}
+        if new:
+            d["CWE"] = {"kind": "composite", "components": [comp(n, "ST") for n in range(1, 10)]}
+            d["CE"] = {"kind": "withdrawn"}
+        else:
+            d["DR"] = {"kind": "composite", "components": [comp(1, "TS"), comp(2, "TS")]}
+            d["CE"] = {"kind": "composite", "components": [comp(n, "ST") for n in range(1, 7)]}
     return d
 
 
 def _tables():
     t = lambda name, kind, codes: {"name": name, "kind": kind, "values": [{"code": c, "description": c} for c in codes]}
-    return {"0125": t("Value type", "hl7", ["NM", "ST", "CWE", "TS"]), "0136": t("Yes/no indicator", "hl7", ["Y", "N"]), "0001": t("Administrative Sex", "user", ["F", "M"])}
+    return {"0125": t("Value type", "hl7", ["NM", "ST", "CWE", "TS"]), "0136": t("Yes/no indicator", "hl7", ["Y", "N"]), "0001": t("Administrative Sex", "user", ["F", "M"]),
+            "0004": t("Patient class", "user", ["I", "O"])}
 
 
-def make(root):
-    """Write the mini spec under `root` (a Path) and return it; the layout is the hl7spec one: <root>/<version>/{segments,datatypes,tables}.yaml."""
+def make(root, extended=False):
+    """Write the mini spec under `root` (a Path) and return it; the layout is the hl7spec one: <root>/<version>/{segments,datatypes,tables}.yaml.
+    `extended` adds the composites, tables and fields the routing-plan tests need (the report tests use the plain one)."""
     for ver in ("2.3", "2.5.1", "2.9.1"):
         d = root / ver
         d.mkdir(parents=True)
-        (d / "segments.yaml").write_text(yaml.safe_dump({"version": ver, "segments": _segments(ver)}, sort_keys=False))
-        (d / "datatypes.yaml").write_text(yaml.safe_dump({"version": ver, "datatypes": _datatypes(ver)}, sort_keys=False))
+        (d / "segments.yaml").write_text(yaml.safe_dump({"version": ver, "segments": _segments(ver, extended)}, sort_keys=False))
+        (d / "datatypes.yaml").write_text(yaml.safe_dump({"version": ver, "datatypes": _datatypes(ver, extended)}, sort_keys=False))
         (d / "tables.yaml").write_text(yaml.safe_dump({"version": ver, "tables": _tables()}, sort_keys=False))
     return root
