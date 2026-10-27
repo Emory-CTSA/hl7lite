@@ -393,6 +393,60 @@ TEST_CASE("simd parity: locked run with a deviating token at every index") {
   report("locked_deviation", t);
 }
 
+// Per-token sign shapes (REQ-059): fixed-width tokens whose first byte is '+' or '-' chosen per token (L 2..8, sign included), 1..80
+// tokens (every tail size), cut to every byte length (ending mid-token) at every start offset, each token position replaced once by a
+// deviation (no sign, 9+ digits, decimal, junk, empty, other length, other separator), and blocks of a pm shape between other shapes.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies REQ-059
+// frugal: verifies DES-026
+TEST_CASE("simd parity: locked per-token sign shapes") {
+  std::mt19937_64 g(0x10C40004u);
+  Tally t;
+  const auto pm_tok = [&](unsigned L) { return string(1, g() % 2 ? '-' : '+') + digits(g, L - 1, L > 2); };
+  for (const Separators& sp : kSepPairs) {
+    for (unsigned L = 2; L <= 8; ++L) {
+      for (const char sep : {sp.rep, sp.comp}) {
+        string s;
+        for (unsigned i = 0; i < 80; ++i) {
+          if (i) s.push_back(sep);
+          s += pm_tok(L);
+        }
+        for (unsigned n = 1; n <= 80; ++n) check_case(s.substr(0, n * (L + 1) - 1), sp, t);
+        for (unsigned len = 1; len <= 80; ++len) check_case(s.substr(0, len), sp, t, len % 32);
+        for (unsigned off = 0; off < 32; ++off) check_case(s.substr(0, 40 + off), sp, t, off);
+      }
+      const char* devs[] = {"7", "12", "1.5", "-", "+", "123456789", "12a4", "", "-0", "--1", "+-1"};
+      for (unsigned d = 0; d <= 40; d += 1 + d / 12) {
+        for (unsigned k = 0; k <= sizeof devs / sizeof *devs; ++k) {  // k == size: a token of another length
+          string s;
+          for (unsigned i = 0; i < 72; ++i) {
+            if (i) s.push_back(sp.rep);
+            if (i == d) s += k < sizeof devs / sizeof *devs ? string(devs[k]) : pm_tok(L == 8 ? 5 : L + 1);
+            else s += pm_tok(L);
+          }
+          check_case(s, sp, t);
+        }
+      }
+    }
+  }
+  for (unsigned f = 0; f < 6000; ++f) {  // pm blocks between locked shapes of other kinds and non-lockable tokens
+    const Separators& sp = kSepPairs[g() % (sizeof kSepPairs / sizeof *kSepPairs)];
+    string s;
+    for (unsigned blocks = 2 + g() % 6; blocks; --blocks) {
+      const unsigned kind = g() % 4, L = 2 + g() % 7, n = 1 + g() % 40;
+      for (unsigned i = 0; i < n; ++i) {
+        if (!s.empty()) s.push_back(sp.rep);
+        if (kind <= 1) s += pm_tok(L);
+        else if (kind == 2) s += (g() % 2 ? "-" : "") + digits(g, L - 1, true);
+        else s += random_token(g);
+      }
+    }
+    check_case(s, sp, t, g() % 32);
+  }
+  report("locked_pm", t);
+}
+
 // Fields whose shape changes several times: blocks of 1..40 tokens of one locked shape (L 1..8, no sign / '-' / '+')
 // or of a non-lockable kind (mixed lengths, decimals, junk), one separator per field.
 // frugal: verifies REQ-043

@@ -1,6 +1,6 @@
 # Engine parity matrix source (ISS-071, plan D6/D16, REQ-058). Rendered by tools/gen_engine_parity.py -> docs/ENGINE_PARITY.md.
 # status: done | partial | missing | n.a. | unverified. done/partial need evidence; n.a. and unverified carry a note.
-# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in core/bench/simd_bench.cpp or floats_bench.cpp).
+# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in core/bench/simd_bench.cpp, floats_bench.cpp, ints_bench.cpp or doubles_bench.cpp).
 # opt: scalar SWAR SSE2 AVX2 benchmarked. p12: order a gap is needed in plan step P1.2 (1 = first).
 columns: [i16, u16, i32, u32, f32, f64, dt]
 rows:
@@ -37,18 +37,18 @@ cells:
     f64: {status: done, opt: [scalar, benchmarked], evidence: ["sym:parse_double", "test:simd parity: randomized fields", "bench:split_ref"]}
     dt: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:parse_reference", "test:time: parity with legacy fix_time", "bench:ts14_offset"]}
   tiny:
-    i16: &tiny_i {status: done, opt: [scalar, benchmarked], evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet"]}
-    u16: *tiny_i
-    i32: *tiny_i
-    u32: *tiny_i
+    i16: &tiny_i {status: done, opt: [scalar, benchmarked], evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/i16/"]}
+    u16: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/u16/"]}
+    i32: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/i32/"]}
+    u32: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/u32/"]}
     f32: {status: done, opt: [scalar, benchmarked], evidence: ["sym:floats_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:b + \"f32\""]}
     f64: {status: done, opt: [scalar, benchmarked], evidence: ["sym:number_walk", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:b + \"cb\""]}
     dt: *na
   w16:
-    i16: &miss_w16 {status: missing, note: "decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)"}
-    u16: *miss_w16
-    i32: *miss_w16
-    u32: *miss_w16
+    i16: &na_w16 {status: n.a., note: "not worth it (ISS-072, SSE2 build, docs/SIMD_BASELINE.md 2026-10-26 integer section): a 16-byte SSE2 window (kept in no tree) was bit-identical and won on variable rows (long/*/real -47..-55%, var -45..-54%, mid/var -22..-33%, uniform dN/p0 -8..-23%) but lost long/i32/wide +20% and long/u32/wide +15% (6..10-digit values; 5 more variants did not remove it) and moved tiny/* and short4/* rows -25..+30% with code layout alone; CON-009: a kernel is kept only if no row loses. AVX2 builds take these fields with the 32-byte window."}
+    u16: *na_w16
+    i32: *na_w16
+    u32: *na_w16
     f32: {status: n.a., note: "not worth it (ISS-072, SSE2 build, docs/SIMD_BASELINE.md 2026-10-26): a 16-byte SWAR window (kept in no tree) won 5-17% on variable-length rows (long/wave -8%, long/f7 -12%, long/wide9 -12%, fix/i4f3/p100 -17%) but lost 15-38% on short uniform rows (long/d1 +30%, int/i2/p0 +38%, short4/f1 +20%, fix/i1f1/p0 +15%, mixrun/i1f2/p0 +17%): about 19 cycles per token whatever the shape (no pshufb/maddubs/BMI in SSE2) against 14 for the scalar byte loop; sampling-and-backoff variants did not remove the loss; CON-009. AVX2 builds: no row gained from it."}
     f64: {status: done, opt: [SSE2, benchmarked], evidence: ["sym:number_window16", "test:simd parity: curated tokens at every window offset", "bench:{\"w16\""]}
     dt: *na
@@ -61,10 +61,10 @@ cells:
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:number_window32", "test:simd parity: curated tokens at every window offset", "bench:{\"w32\""]}
     dt: *na
   stride:
-    i16: &miss_stride {status: missing, note: "no stride kernel and no proof that the locks subsume it"}
-    u16: *miss_stride
-    i32: *miss_stride
-    u32: *miss_stride
+    i16: &na_stride {status: n.a., note: "locks subsume it (ISS-072, ints_bench): the locks take every equal-length run of 16+ tokens at 1.3-2.6 cycles per token (long/*/dN/p0 and p100, AVX2), the 32-byte window the rest (9-19); a stride kernel is window-class (about 8 cycles per token), so it cannot beat the locks where they engage; not built"}
+    u16: *na_stride
+    i32: *na_stride
+    u32: *na_stride
     f32: {status: n.a., note: "locks subsume it (ISS-072): the f32 locks (K = 0 and K > 0) take every equal-shape run of 16+ tokens at 2-4 cycles per token, the 32-byte window the rest; the real waveform data sends 1.6% of tokens through the double stride kernel, so a stride kernel could save at most 1.6% x (window ~20 - stride ~8 cycles) = 0.2 cycles per token, under 1% of long/wave (37) and below the 3% noise gate; not built"}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:stride_groups", "test:simd parity: uniform-length runs", "bench:{\"w32\""]}
     dt: *na
@@ -82,7 +82,7 @@ cells:
     i32: *na_int
     u32: *na_int
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_lock", "test:decode_floats: locked-style uniform arrays, every shape and tail", "bench:prod_f32"]}
-    f64: {status: missing, note: "number_lock / lock_geo are built with K = 0 only; kLockGeoDots is used by floats_lock_run alone"}
+    f64: {status: n.a., note: "exceptional-path engine (reviewed value_rules only, D4); build if a rule makes it hot. Measured 2026-10-26 (doubles_bench, AVX2): fixed decimals 23-39 cycles per token against f32's locked 2.5-4.2 (8-11x), wave/real 57 against 40, var/p0 74 against 28; not a reuse of number_lock: the f64 walk has no dot-aware sniff (number_window32 takes plain integers, so decimal fields never reach number_lock), kLockFill has no dot class and both sinks need it; floats_lock is its own loop. Owner decision pending."}
     dt: *na
   narrow8:
     i16: &n8_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_conv8", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i16"]}
@@ -98,7 +98,7 @@ cells:
     i32: {<<: *sign_i, evidence: ["sym:lock_pm_ok", "test:number stats: decode_ints locks a per-token sign shape", "bench:prod_i32"]}
     u32: {status: n.a., note: unsigned}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:lock_pm_vec_dot", "test:decode_floats: locked-style uniform arrays, every shape and tail", "bench:prod_f32"]}
-    f64: {status: partial, opt: [AVX2, benchmarked], note: "constant sign ('-' or '+') only; no +/- per-token mode (no pm_hint, no LockPm use)", evidence: ["sym:lock_vec", "test:simd parity: locked shapes changing mid-field", "bench:{\"lock4\""]}
+    f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:lock_pm_ok", "sym:number_lock_pm", "test:simd parity: locked per-token sign shapes", "bench:pm/i"]}
     dt: *na
   sniff:
     i16: &sniff_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_window_fails", "test:decode_ints: corrupted tokens inside locked arrays", "bench:prod_i16"]}
@@ -157,10 +157,10 @@ cells:
     f64: {status: done, opt: [], evidence: ["sym:number_walk", "test:simd parity: curated tokens at every window offset"]}
     dt: {status: unverified, note: "parse_impl SWAR loads 8 bytes at b and b + 6; no exact-size-buffer test of TimeParser found"}
   bench:
-    i16: {status: done, opt: [benchmarked], evidence: ["bench:prod_i16", "bench:b + \"i16\""]}
-    u16: {status: partial, opt: [benchmarked], note: "prod_u16 row exists; no tiny/ row", evidence: ["bench:prod_u16"]}
-    i32: {status: done, opt: [benchmarked], evidence: ["bench:prod_i32", "bench:b + \"i32\""]}
-    u32: {status: partial, opt: [benchmarked], note: "prod_u32 row exists; no tiny/ row", evidence: ["bench:prod_u32"]}
+    i16: {status: done, opt: [benchmarked], evidence: ["bench:prod_i16", "bench:b + \"i16\"", "bench:tiny/i16/"]}
+    u16: {status: done, opt: [benchmarked], evidence: ["bench:prod_u16", "bench:tiny/u16/"]}
+    i32: {status: done, opt: [benchmarked], evidence: ["bench:prod_i32", "bench:b + \"i32\"", "bench:tiny/i32/"]}
+    u32: {status: done, opt: [benchmarked], evidence: ["bench:prod_u32", "bench:tiny/u32/"]}
     f32: {status: done, opt: [benchmarked], evidence: ["bench:prod_f32", "bench:prod_f32_scalar", "bench:b + \"f32\""]}
     f64: {status: done, opt: [benchmarked], evidence: ["bench:{\"w16\"", "bench:{\"w32\"", "bench:{\"lock8\"", "bench:dec_embed_int", "bench:b + \"cb\""]}
     dt: {status: done, opt: [benchmarked], evidence: ["bench:ts14_offset", "bench:ts14_local_NY"]}

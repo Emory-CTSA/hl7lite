@@ -776,9 +776,93 @@ HL7CORE_HOT __m256i lock_ints(const __m256i* x) {
   if constexpr (T == 4 && L > 4) t = _mm256_add_epi64(_mm256_mul_epu32(t, _mm256_set1_epi64x(10000)), _mm256_srli_epi64(t, 32));
   return t;
 }
-// Converts a checked group and sends its first k (1..T) tokens.
-template <unsigned L, unsigned T, class Sink>
+// Fixed-width tokens whose first byte is '+' or '-' per token (Mode 2 below): the layout test accepts either sign, one vpshufb
+// broadcasts each token's sign byte over its lane, a compare with '-' gives the lane mask and the value is negated by (v ^ m) - m.
+// frugal: DES-028
+struct LockPm {
+  __m256i lo[2], rng[2], nstart[2];
+};
+template <unsigned L, unsigned T>
+inline LockPm lock_pm_vec(char sep) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  LockPm lv{};
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3));
+    lv.lo[v] = _mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep)));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
+    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
+  }
+  return lv;
+}
+// 0xFF per byte that fits the layout (digits and separators exact, token-start bytes '+' or '-').
+template <unsigned L, unsigned T>
+HL7CORE_HOT __m256i lock_pm_ok(const __m256i* x, const LockPm& lv) {
+  constexpr unsigned nv = kLockGeo<L, T>.nv;
+  __m256i ok = _mm256_set1_epi8(-1);
+  for (unsigned v = 0; v < nv; ++v) {
+    const __m256i u = _mm256_sub_epi8(x[v], lv.lo[v]);
+    const __m256i base = _mm256_cmpeq_epi8(_mm256_min_epu8(u, lv.rng[v]), u);
+    const __m256i sg = _mm256_or_si256(_mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('+')));
+    ok = _mm256_and_si256(ok, _mm256_and_si256(base, _mm256_or_si256(sg, lv.nstart[v])));
+  }
+  return ok;
+}
+template <unsigned L, unsigned T>
+struct SignCtl {
+  unsigned char b[32];
+};
+template <unsigned L, unsigned T>
+constexpr SignCtl<L, T> make_sign_ctl() {  // per lane slot: the byte holding the token's first byte (its sign), broadcast over the slot
+  SignCtl<L, T> c{};
+  constexpr unsigned W = T == 8 ? 4 : 8;
+  for (unsigned h = 0; h < 2; ++h)
+    for (unsigned j = 0; j < 16 / W; ++j)
+      for (unsigned k = 0; k < W; ++k) c.b[16 * h + j * W + k] = static_cast<unsigned char>(j * W + (W - L));
+  return c;
+}
+template <unsigned L, unsigned T>
+inline constexpr SignCtl<L, T> kSignCtl = make_sign_ctl<L, T>();
+
+// Tokens into lanes (vpshufb), the per-token '-' mask when Pm (sm: dword masks for T = 8, qword masks for T = 4), then the two
+// 32-bit-lane reduction steps: T = 8 gives 8 int32 magnitudes, T = 4 gives (high 4 digits, low 4 digits) dwords per 64-bit lane.
+template <unsigned L, unsigned T, bool Pm>
+HL7CORE_HOT __m256i ints_reduce(const __m256i* x, __m256i& sm) {
+  constexpr const LockGeo& g = kLockGeo<L, T>;
+  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[0])));
+  if constexpr (g.nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[1]))));
+  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(kSignCtl<L, T>.b))), _mm256_set1_epi8('-'));
+  else sm = _mm256_setzero_si256();
+  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
+  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+}
+
+// Converts a checked group and sends its first k (1..T) tokens. Pm: the tokens carry '+' or '-' each (ints_reduce's lane masks negate).
+template <unsigned L, unsigned T, bool Pm, class Sink>
 HL7CORE_HOT void lock_emit(const __m256i* x, const LockVec& lv, Sink& sink, unsigned k) {
+  if constexpr (Pm) {
+    __m256i sm;
+    __m256i t = ints_reduce<L, T, true>(x, sm);
+    const __m256d sbit = _mm256_castsi256_pd(_mm256_set1_epi64x(static_cast<long long>(1ull << 63)));
+    if constexpr (T == 8) {  // 8 int32 magnitudes in token order, dword masks
+      const __m256i m0 = _mm256_cvtepi32_epi64(_mm256_castsi256_si128(sm)), m1 = _mm256_cvtepi32_epi64(_mm256_extracti128_si256(sm, 1));
+      const __m256d d0 = _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(t)), _mm256_and_pd(_mm256_castsi256_pd(m0), sbit));
+      const __m256d d1 = _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_extracti128_si256(t, 1)), _mm256_and_pd(_mm256_castsi256_pd(m1), sbit));
+      if (k > 4) {
+        emit4(sink, d0, 4);
+        emit4(sink, d1, k - 4);
+      } else {
+        emit4(sink, d0, k);
+      }
+    } else {  // 64-bit lanes (value in the low dword for L > 4, else the high dword), qword masks
+      if constexpr (L > 4) t = _mm256_add_epi64(_mm256_mul_epu32(t, _mm256_set1_epi64x(10000)), _mm256_srli_epi64(t, 32));
+      const __m256i idx = L > 4 ? _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6) : _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
+      emit4(sink, _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(_mm256_permutevar8x32_epi32(t, idx))), _mm256_and_pd(_mm256_castsi256_pd(sm), sbit)), k);
+    }
+    return;
+  }
   const __m256i t = lock_ints<L, T>(x);
   if constexpr (T == 8) {
     const __m256d d0 = _mm256_xor_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(t)), lv.neg);
@@ -803,8 +887,16 @@ HL7CORE_HOT void lock_emit(const __m256i* x, const LockVec& lv, Sink& sink, unsi
 // frugal: DES-026
 // frugal: REQ-043
 // frugal: REQ-045
-template <unsigned L, unsigned T, class Sink>
-HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& lv, char sep, char sg, Sink& sink,
+// Pm: '+' or '-' on every token (pv tests the layout, the sign is per token); otherwise lv holds the constant sign (or none).
+// frugal: REQ-043
+// frugal: REQ-059
+template <unsigned L, unsigned T, bool Pm>
+HL7CORE_HOT __m256i lock_check(const __m256i* x, const LockVec& lv, const LockPm& pv) {
+  if constexpr (Pm) return lock_pm_ok<L, T>(x, pv);
+  else return lock_ok<L, T>(x, lv);
+}
+template <unsigned L, unsigned T, bool Pm, class Sink>
+HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& lv, const LockPm& pv, char sep, char sg, Sink& sink,
                                  std::size_t& parsed, int& st) {
   constexpr const LockGeo& g = kLockGeo<L, T>;
   constexpr std::ptrdiff_t G = g.G, need = g.need;
@@ -812,9 +904,9 @@ HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& 
     __m256i a[2], b[2];
     lock_load<L, T>(q, a);
     lock_load<L, T>(q + G, b);
-    if (_mm256_movemask_epi8(_mm256_and_si256(lock_ok<L, T>(a, lv), lock_ok<L, T>(b, lv))) != -1) break;
-    lock_emit<L, T>(a, lv, sink, T);
-    lock_emit<L, T>(b, lv, sink, T);
+    if (_mm256_movemask_epi8(_mm256_and_si256(lock_check<L, T, Pm>(a, lv, pv), lock_check<L, T, Pm>(b, lv, pv))) != -1) break;
+    lock_emit<L, T, Pm>(a, lv, sink, T);
+    lock_emit<L, T, Pm>(b, lv, sink, T);
     q += 2 * G;
     parsed += 2 * T;
     HL7CORE_NSTAT(groups, 2);
@@ -822,11 +914,11 @@ HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& 
   while (end - q >= need) {
     __m256i a[2];
     lock_load<L, T>(q, a);
-    if (_mm256_movemask_epi8(lock_ok<L, T>(a, lv)) != -1) {
+    if (_mm256_movemask_epi8(lock_check<L, T, Pm>(a, lv, pv)) != -1) {
       st = 1;
       return q;
     }
-    lock_emit<L, T>(a, lv, sink, T);
+    lock_emit<L, T, Pm>(a, lv, sink, T);
     q += G;
     parsed += T;
     HL7CORE_NSTAT(groups, 1);
@@ -858,12 +950,12 @@ HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& 
   for (unsigned j = 0; j < k; j += T) {
     __m256i a[2];
     lock_load<L, T>(buf + 32 + j * g.S, a);
-    if (_mm256_movemask_epi8(lock_ok<L, T>(a, lv)) != -1) {
+    if (_mm256_movemask_epi8(lock_check<L, T, Pm>(a, lv, pv)) != -1) {
       st = 1;
       return q + j * g.S;
     }
     const unsigned n = k - j < T ? k - j : T;
-    lock_emit<L, T>(a, lv, sink, n);
+    lock_emit<L, T, Pm>(a, lv, sink, n);
     parsed += n;
     HL7CORE_NSTAT(groups, 1);
   }
@@ -876,13 +968,16 @@ HL7CORE_HOT const char* lock_run(const char* q, const char* end, const LockVec& 
 // number_lock32.
 // frugal: DES-026
 // frugal: REQ-043
-template <unsigned L, unsigned T, class Sink>
+template <unsigned L, unsigned T, bool Pm, class Sink>
 HL7CORE_HOT int lock_go(const char*& p, const char* end, char sg, Sink& sink, NumberCount& c) {
   const char sep = p[L];
-  const LockVec lv = lock_vec<L, T>(sep, sg);
+  LockVec lv{};
+  LockPm pv{};
+  if constexpr (Pm) pv = lock_pm_vec<L, T>(sep);
+  else lv = lock_vec<L, T>(sep, sg);
   std::size_t parsed = 0;
   int st = 0;
-  const char* const q = lock_run<L, T>(p, end, lv, sep, sg, sink, parsed, st);
+  const char* const q = lock_run<L, T, Pm>(p, end, lv, pv, sep, Pm ? '+' : sg, sink, parsed, st);
   if (q == p) return -1;
   c.parsed += parsed;
   if constexpr (T == 8) HL7CORE_NSTAT(tok_lock8[L], parsed);
@@ -895,22 +990,37 @@ HL7CORE_HOT int lock_go(const char*& p, const char* end, char sg, Sink& sink, Nu
 // Lock at p with the length L that number_window32 sniffed. Returns -1 (no lock, p unchanged), 0 (field done), 1
 // (lock left at p: the window/general path goes on from there).
 // frugal: DES-026
+template <bool Narrow, bool Pm, class Sink>
+HL7CORE_HOT int number_lock_len(const char*& p, const char* end, unsigned L, char sg, Sink& sink, NumberCount& c) {
+  constexpr unsigned T = Narrow ? 8 : 4;
+  switch (L) {
+    case 1: return lock_go<1, T, Pm>(p, end, sg, sink, c);
+    case 2: return lock_go<2, T, Pm>(p, end, sg, sink, c);
+    case 3: return lock_go<3, T, Pm>(p, end, sg, sink, c);
+    case 4: return lock_go<4, T, Pm>(p, end, sg, sink, c);
+    case 5: return lock_go<5, 4, Pm>(p, end, sg, sink, c);
+    case 6: return lock_go<6, 4, Pm>(p, end, sg, sink, c);
+    case 7: return lock_go<7, 4, Pm>(p, end, sg, sink, c);
+    default: return lock_go<8, 4, Pm>(p, end, sg, sink, c);
+  }
+}
+// A signed first token tries the constant sign first, then '+'/'-' per token (fixed-width signed fields; REQ-059 parity with the integer
+// and float32 locks).
+// frugal: REQ-043
+// frugal: REQ-043
+// frugal: REQ-059
+template <bool Narrow, class Sink>
+HL7CORE_NOINLINE int number_lock_pm(const char*& p, const char* end, unsigned L, Sink& sink, NumberCount& c) {
+  return number_lock_len<Narrow, true>(p, end, L, '+', sink, c);
+}
 template <bool Narrow, class Sink>
 HL7CORE_HOT int number_lock(const char*& p, const char* end, unsigned L, Sink& sink, NumberCount& c) {
   HL7CORE_NSTAT(sniffs, 1);
   const char sg = (*p == '-' || *p == '+') ? *p : 0;
   if (sg && L == 1) return -1;
-  constexpr unsigned T = Narrow ? 8 : 4;
-  switch (L) {
-    case 1: return lock_go<1, T>(p, end, sg, sink, c);
-    case 2: return lock_go<2, T>(p, end, sg, sink, c);
-    case 3: return lock_go<3, T>(p, end, sg, sink, c);
-    case 4: return lock_go<4, T>(p, end, sg, sink, c);
-    case 5: return lock_go<5, 4>(p, end, sg, sink, c);
-    case 6: return lock_go<6, 4>(p, end, sg, sink, c);
-    case 7: return lock_go<7, 4>(p, end, sg, sink, c);
-    default: return lock_go<8, 4>(p, end, sg, sink, c);
-  }
+  const int r = number_lock_len<Narrow, false>(p, end, L, sg, sink, c);
+  if (r >= 0 || !sg) return r;
+  return number_lock_pm<Narrow>(p, end, L, sink, c);
 }
 // The array sink's lock runs out of line on a copy of the sink (measured: inlined, the bulk rows were 15-30% slower;
 // out of line with the caller's own sink, the window path lost 6% because the sink then lives in memory). The
@@ -1286,67 +1396,6 @@ HL7CORE_HOT bool int_token(const char* t, std::size_t n, I& v, const char* hi) {
 // lock_ints<L, 8> (32-bit lanes, two reduction steps). L >= 5: two registers of 4 tokens, each reduced in 32-bit lanes to
 // (high 4 digits, low 4 digits) dwords, combined by packus_epi32 + madd_epi16(10000, 1) + permute4x64 (no 64-bit lanes).
 // frugal: DES-028
-// Fixed-width tokens whose first byte is '+' or '-' per token (Mode 2 below): the layout test accepts either sign, one vpshufb
-// broadcasts each token's sign byte over its lane, a compare with '-' gives the lane mask and the value is negated by (v ^ m) - m.
-struct LockPm {
-  __m256i lo[2], rng[2], nstart[2];
-};
-template <unsigned L, unsigned T>
-inline LockPm lock_pm_vec(char sep) {
-  constexpr const LockGeo& g = kLockGeo<L, T>;
-  LockPm lv{};
-  for (unsigned v = 0; v < g.nv; ++v) {
-    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
-    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
-                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3));
-    lv.lo[v] = _mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep)));
-    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
-    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
-  }
-  return lv;
-}
-// 0xFF per byte that fits the layout (digits and separators exact, token-start bytes '+' or '-').
-template <unsigned L, unsigned T>
-HL7CORE_HOT __m256i lock_pm_ok(const __m256i* x, const LockPm& lv) {
-  constexpr unsigned nv = kLockGeo<L, T>.nv;
-  __m256i ok = _mm256_set1_epi8(-1);
-  for (unsigned v = 0; v < nv; ++v) {
-    const __m256i u = _mm256_sub_epi8(x[v], lv.lo[v]);
-    const __m256i base = _mm256_cmpeq_epi8(_mm256_min_epu8(u, lv.rng[v]), u);
-    const __m256i sg = _mm256_or_si256(_mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x[v], _mm256_set1_epi8('+')));
-    ok = _mm256_and_si256(ok, _mm256_and_si256(base, _mm256_or_si256(sg, lv.nstart[v])));
-  }
-  return ok;
-}
-template <unsigned L, unsigned T>
-struct SignCtl {
-  unsigned char b[32];
-};
-template <unsigned L, unsigned T>
-constexpr SignCtl<L, T> make_sign_ctl() {  // per lane slot: the byte holding the token's first byte (its sign), broadcast over the slot
-  SignCtl<L, T> c{};
-  constexpr unsigned W = T == 8 ? 4 : 8;
-  for (unsigned h = 0; h < 2; ++h)
-    for (unsigned j = 0; j < 16 / W; ++j)
-      for (unsigned k = 0; k < W; ++k) c.b[16 * h + j * W + k] = static_cast<unsigned char>(j * W + (W - L));
-  return c;
-}
-template <unsigned L, unsigned T>
-inline constexpr SignCtl<L, T> kSignCtl = make_sign_ctl<L, T>();
-
-// Tokens into lanes (vpshufb), the per-token '-' mask when Pm (sm: dword masks for T = 8, qword masks for T = 4), then the two
-// 32-bit-lane reduction steps: T = 8 gives 8 int32 magnitudes, T = 4 gives (high 4 digits, low 4 digits) dwords per 64-bit lane.
-template <unsigned L, unsigned T, bool Pm>
-HL7CORE_HOT __m256i ints_reduce(const __m256i* x, __m256i& sm) {
-  constexpr const LockGeo& g = kLockGeo<L, T>;
-  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[0])));
-  if constexpr (g.nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.shuf[1]))));
-  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(kSignCtl<L, T>.b))), _mm256_set1_epi8('-'));
-  else sm = _mm256_setzero_si256();
-  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
-  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
-  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
-}
 // The 8 tokens at q (S = L + 1 bytes apart) as 8 int32 in token order, sign applied. Mode 0: unsigned digits; 1: every token starts
 // with the same sign byte (lv tests it; neg: it is '-'); 2: every token starts with '+' or '-' (pv tests it, a per-token mask negates).
 // False when the layout test fails for any byte the loads cover.

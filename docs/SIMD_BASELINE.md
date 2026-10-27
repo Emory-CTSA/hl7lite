@@ -1422,3 +1422,220 @@ Tests: `decode_floats: integer-shape locks (K = 0)...`, `decode_floats: locked s
 | mid6/f3 | 53.29 | 53.14 | -0.3% | 46.23 | 46.29 | +0.1% |
 | mid4/var | 104.82 | 103.88 | -0.9% | 89.24 | 88.84 | -0.4% |
 
+## 2026-10-26: integer engines and double engine parity (ISS-072, REQ-048, REQ-043, REQ-059)
+Harnesses: `hl7core_ints_bench` (`decode_ints<int16_t|uint16_t|int32_t|uint32_t>`, 158 rows, every field checked token by token against `detail::ref_int`
+before timing, timed call out of line) and `hl7core_doubles_bench` (`decode_numbers(double*)` next to `decode_floats` on the same data). Cycles per token
+(TSC reference cycles), minimum of 5 alternated runs x 60 reps, `taskset -c 5 setarch -R`. Rows are `<kind>/<engine>/<shape>`: `tiny` = one token under 16
+bytes (`tNd` = N digits, `u` unsigned, `s` signed ('-' on half; '+' on half for the unsigned engines)); `short4` = 4 tokens joined by `~`, under 16 bytes;
+`mid` = 16..40 bytes; `long` = 300 tokens per field: `dN/pP` = N digits, P% negative, `var` = random 1..5 digits, `run` = the same in runs of about 24, `real` =
+1..4 digits with 30% negative on signed engines, `wide` = 6..10 digits (32-bit engines). Noise: the same code differs by up to 3%; unchanged code moves
+by whole cycles with code layout (see the decisions).
+
+| decision | result |
+|---|---|
+| Integer 16-byte window (SSE2): NOT KEPT | Kernel `ints_window16` (whole-window validity test as `number_window16`, 8-byte token word, `swar_value`, `int_fit`, stops at the first token it cannot take; ~55 lines, SSE2 builds only) was bit-identical and large wins on variable rows (SSE2 builds, `real` -47..-55%, `var/*` -45..-54%, `mid/var` -22..-33%, uniform `dN/p0` -8..-23%, `p50` -22..-27%), but it fails the rule that no row may lose: `long/i32/wide` +20% and `long/u32/wide` +15% (6..10-digit values: windows decline on 9-10 digits), and the `tiny/*`, `short4/*` rows move -25%..+30% in both directions with nothing but code layout (same tiny code; `decode_ints` inlines `ints_tiny` and the loop into one function). Five more variants, none dropping the wide-row loss: backoff after fewer than 2 tokens taken (2..64 scalar tokens); that plus a gate on the last scalar token length (<= 6, then <= 5 bytes); a fixed 8-token cooldown with no other state; the attempt moved out of line with its state in memory (worse: wide +32..+37%, tiny +10..+46%); `decode_ints_impl` out of line to isolate the tiny path (window code disabled: still wide +17%, tiny/u32 +13..+23%, so the loss is the loop's code generation, not the window). AVX2 builds have the 32-byte window and take the same fields: no change there. CON-009: not kept, the kernel is not in the tree. If a rule makes SSE2-only builds on small-integer arrays hot, this is the first thing to retry with a layout-controlled build (`-falign-functions=64 -falign-loops=32` removed all of the f64 layout swings below). |
+| Integer stride kernels: NOT BUILT | The locks take every equal-length run of 16+ tokens at 1.3-2.6 cycles per token (AVX2: `long/*/dN/p0`, `p100`); the 32-byte window takes the rest (9-19 cycles). A stride kernel is a window-class kernel (at best ~8 cycles per token: f32 precedent), so it cannot beat the locks where they engage and does not engage elsewhere. |
+| f64 per-token +/- sign lock (`pm`): KEPT | `decode_numbers` locks fixed-width tokens whose first byte is '+' or '-' per token (the integer engine's `lock_pm_ok` / `ints_reduce<.., true>` in `lock_emit<L, T, true>`; tried after the constant-sign lock fails; out of line `number_lock_pm`). `pm/i2f0` 7.7 -> 2.3, `pm/i3f0` 12.3 -> 3.0 (-70%, -76%; f32 on the same data 2.2 and 3.0). Tests: `simd parity: locked per-token sign shapes`. |
+| f64 decimal-shape locks (K > 0): NOT BUILT | Measured against f32 on the same data (AVX2): fixed decimals 23-39 cycles per token against f32's locked 2.5-4.2 (8-11x), `pm/i1f2` 42 against 3.8 (11x), `wave/real` 57 against 40 (1.4x), `var/p0` 74 against 28. The ratio is far over 1.5x, but the kernel is not a reuse: the f64 walk has no dot-aware sniff (`number_window32` takes plain integers only, so decimal fields never reach `number_lock`), the tail pad (`kLockFill`) has no dot class, and both sinks would need it; f32's decimal lock lives in its own loop (`floats_lock`). The f64 engine is reached only through reviewed value rules (D4). Owner decision: build if a rule makes decimals hot on f64. |
+
+Layout note (f64, AVX2): with the default flags the decimal rows of the new binary read +8..+13% (`fix/i1f1/p100` +13%, `fix/i1f6/p0` +10%) although the path they take (general path, no lock) has the same code; the new lock templates move the walk's alignment. Both binaries built with `-falign-functions=64 -falign-loops=32` agree within 0-3% on every row except the targeted ones (`fix/i1f6/p100` -4.9%, `int/i2/p0` -8.4% are the old binary's slower alignment), so the shift is alignment, not work. CON-009 gate decision for the owner: the default-flags binary does show it.
+
+`hl7core_ints_bench`, baseline (code unchanged by this work: AVX2 = the table's first column) and the SSE2 window experiment (variant A, ungated). Columns: AVX2 build, SSE2 build, SSE2 build with `ints_window16`, delta.
+
+| row | AVX2 | SSE2 | SSE2 + w16 | delta |
+|---|---:|---:|---:|---:|
+| tiny/i16/t1u | 14.01 | 14.01 | 13.01 | -7.1% |
+| tiny/i16/t1s | 29.62 | 29.84 | 29.07 | -2.6% |
+| tiny/i16/t2u | 17.01 | 18.02 | 16.01 | -11.2% |
+| tiny/i16/t2s | 32.23 | 34.89 | 30.44 | -12.8% |
+| tiny/i16/t3u | 20.02 | 20.02 | 19.02 | -5.0% |
+| tiny/i16/t3s | 35.61 | 35.38 | 33.18 | -6.2% |
+| tiny/i16/t4u | 23.02 | 22.02 | 22.02 | +0.0% |
+| tiny/i16/t4s | 37.53 | 37.15 | 34.86 | -6.2% |
+| tiny/i16/t5u | 24.02 | 28.02 | 21.03 | -24.9% |
+| tiny/i16/t5s | 39.95 | 43.83 | 39.11 | -10.8% |
+| tiny/i16/t6u | 25.02 | 30.02 | 24.02 | -20.0% |
+| tiny/i16/t6s | 38.77 | 44.92 | 38.20 | -15.0% |
+| tiny/i16/t8u | 24.49 | 30.02 | 23.83 | -20.6% |
+| tiny/i16/t8s | 40.77 | 45.46 | 38.60 | -15.1% |
+| tiny/i16/t9u | 26.84 | 32.02 | 26.02 | -18.7% |
+| tiny/i16/t9s | 41.59 | 46.93 | 39.28 | -16.3% |
+| tiny/i16/t10u | 28.98 | 34.02 | 28.28 | -16.9% |
+| tiny/i16/t10s | 42.83 | 48.99 | 41.07 | -16.2% |
+| short4/i16/i1 | 12.02 | 11.52 | 11.27 | -2.2% |
+| short4/i16/i2 | 13.87 | 14.04 | 12.81 | -8.8% |
+| short4/i16/i3 | 15.42 | 16.02 | 15.04 | -6.1% |
+| short4/i16/var | 41.05 | 40.91 | 40.14 | -1.9% |
+| mid/i16/i3 | 30.49 | 25.35 | 21.81 | -14.0% |
+| mid/i16/var | 60.48 | 56.70 | 42.07 | -25.8% |
+| long/i16/d1/p0 | 2.32 | 17.10 | 14.69 | -14.1% |
+| long/i16/d1/p50 | 10.39 | 33.46 | 24.61 | -26.4% |
+| long/i16/d1/p100 | 2.05 | 19.12 | 16.38 | -14.3% |
+| long/i16/d2/p0 | 2.04 | 20.19 | 16.13 | -20.1% |
+| long/i16/d2/p50 | 13.07 | 35.41 | 26.32 | -25.7% |
+| long/i16/d2/p100 | 1.71 | 20.16 | 17.35 | -13.9% |
+| long/i16/d3/p0 | 1.67 | 22.16 | 17.15 | -22.6% |
+| long/i16/d3/p50 | 12.94 | 36.73 | 28.04 | -23.7% |
+| long/i16/d3/p100 | 2.29 | 21.15 | 19.09 | -9.7% |
+| long/i16/d4/p0 | 2.10 | 24.14 | 18.87 | -21.8% |
+| long/i16/d4/p50 | 16.08 | 38.51 | 27.94 | -27.4% |
+| long/i16/d4/p100 | 2.39 | 23.15 | 22.66 | -2.1% |
+| long/i16/d5/p0 | 2.23 | 26.22 | 21.74 | -17.1% |
+| long/i16/d5/p50 | 18.96 | 40.51 | 31.78 | -21.6% |
+| long/i16/d5/p100 | 2.61 | 25.16 | 22.67 | -9.9% |
+| long/i16/var/p0 | 12.66 | 45.59 | 21.27 | -53.3% |
+| long/i16/run/p0 | 7.66 | 24.52 | 18.73 | -23.6% |
+| long/i16/var/p50 | 13.60 | 54.43 | 30.02 | -44.8% |
+| long/i16/run/p50 | 14.39 | 38.47 | 29.41 | -23.6% |
+| long/i16/var/p100 | 15.14 | 44.72 | 22.39 | -49.9% |
+| long/i16/run/p100 | 9.21 | 22.98 | 20.19 | -12.1% |
+| long/i16/real | 12.44 | 48.53 | 25.15 | -48.2% |
+| tiny/u16/t1u | 14.01 | 13.01 | 14.01 | +7.7% |
+| tiny/u16/t1s | 14.01 | 13.01 | 14.01 | +7.7% |
+| tiny/u16/t2u | 16.01 | 16.01 | 17.01 | +6.2% |
+| tiny/u16/t2s | 16.01 | 16.01 | 17.01 | +6.2% |
+| tiny/u16/t3u | 19.02 | 19.02 | 22.02 | +15.8% |
+| tiny/u16/t3s | 19.02 | 19.02 | 22.01 | +15.7% |
+| tiny/u16/t4u | 22.02 | 22.02 | 23.02 | +4.5% |
+| tiny/u16/t4s | 22.02 | 22.02 | 23.02 | +4.5% |
+| tiny/u16/t5u | 23.01 | 23.02 | 22.02 | -4.3% |
+| tiny/u16/t5s | 23.02 | 23.02 | 22.02 | -4.3% |
+| tiny/u16/t6u | 25.02 | 24.02 | 23.02 | -4.2% |
+| tiny/u16/t6s | 25.02 | 24.02 | 25.02 | +4.2% |
+| tiny/u16/t8u | 24.30 | 23.18 | 25.02 | +7.9% |
+| tiny/u16/t8s | 24.30 | 23.18 | 24.07 | +3.8% |
+| tiny/u16/t9u | 26.58 | 26.89 | 25.69 | -4.5% |
+| tiny/u16/t9s | 26.60 | 26.92 | 25.69 | -4.6% |
+| tiny/u16/t10u | 28.69 | 27.53 | 27.98 | +1.6% |
+| tiny/u16/t10s | 28.72 | 27.59 | 28.02 | +1.6% |
+| short4/u16/i1 | 11.76 | 11.76 | 12.26 | +4.3% |
+| short4/u16/i2 | 13.57 | 13.02 | 13.28 | +2.0% |
+| short4/u16/i3 | 15.12 | 14.68 | 15.28 | +4.1% |
+| short4/u16/var | 29.99 | 29.66 | 29.85 | +0.6% |
+| mid/u16/i3 | 31.15 | 21.52 | 21.53 | +0.0% |
+| mid/u16/var | 59.58 | 52.93 | 35.44 | -33.0% |
+| long/u16/d1/p0 | 2.28 | 16.94 | 14.28 | -15.7% |
+| long/u16/d2/p0 | 2.11 | 18.15 | 15.90 | -12.4% |
+| long/u16/d3/p0 | 1.60 | 18.40 | 16.90 | -8.2% |
+| long/u16/d4/p0 | 2.02 | 20.16 | 18.36 | -8.9% |
+| long/u16/d5/p0 | 2.10 | 21.30 | 21.76 | +2.2% |
+| long/u16/var/p0 | 12.69 | 43.33 | 20.82 | -52.0% |
+| long/u16/run/p0 | 7.33 | 20.06 | 18.19 | -9.3% |
+| long/u16/real | 12.46 | 41.23 | 19.09 | -53.7% |
+| tiny/i32/t1u | 16.01 | 16.01 | 16.01 | +0.0% |
+| tiny/i32/t1s | 29.74 | 30.76 | 30.71 | -0.2% |
+| tiny/i32/t2u | 18.02 | 20.02 | 20.02 | +0.0% |
+| tiny/i32/t2s | 32.85 | 37.10 | 37.09 | -0.0% |
+| tiny/i32/t3u | 21.02 | 22.02 | 22.02 | +0.0% |
+| tiny/i32/t3s | 37.16 | 36.81 | 37.33 | +1.4% |
+| tiny/i32/t4u | 24.02 | 24.02 | 24.02 | +0.0% |
+| tiny/i32/t4s | 37.89 | 39.04 | 39.09 | +0.1% |
+| tiny/i32/t5u | 24.02 | 30.02 | 30.02 | +0.0% |
+| tiny/i32/t5s | 41.72 | 44.61 | 44.56 | -0.1% |
+| tiny/i32/t6u | 26.03 | 32.02 | 32.02 | +0.0% |
+| tiny/i32/t6s | 42.51 | 46.91 | 46.61 | -0.6% |
+| tiny/i32/t8u | 26.66 | 32.02 | 32.02 | +0.0% |
+| tiny/i32/t8s | 41.66 | 47.27 | 47.30 | +0.1% |
+| tiny/i32/t9u | 28.36 | 34.02 | 34.02 | +0.0% |
+| tiny/i32/t9s | 43.08 | 49.40 | 49.78 | +0.8% |
+| tiny/i32/t10u | 30.24 | 36.03 | 36.03 | +0.0% |
+| tiny/i32/t10s | 44.89 | 51.21 | 51.38 | +0.3% |
+| short4/i32/i1 | 11.78 | 12.02 | 11.77 | -2.1% |
+| short4/i32/i2 | 13.48 | 14.54 | 14.55 | +0.1% |
+| short4/i32/i3 | 15.63 | 16.53 | 16.52 | -0.1% |
+| short4/i32/var | 40.33 | 41.27 | 41.29 | +0.0% |
+| mid/i32/i3 | 28.56 | 26.52 | 20.98 | -20.9% |
+| mid/i32/var | 55.86 | 55.78 | 43.32 | -22.3% |
+| long/i32/d1/p0 | 1.82 | 18.15 | 14.91 | -17.9% |
+| long/i32/d1/p50 | 9.15 | 33.55 | 25.58 | -23.8% |
+| long/i32/d1/p100 | 1.70 | 19.13 | 16.85 | -11.9% |
+| long/i32/d2/p0 | 1.68 | 20.18 | 16.52 | -18.1% |
+| long/i32/d2/p50 | 11.16 | 35.63 | 27.06 | -24.1% |
+| long/i32/d2/p100 | 1.32 | 20.16 | 17.76 | -11.9% |
+| long/i32/d3/p0 | 1.31 | 22.21 | 17.46 | -21.4% |
+| long/i32/d3/p50 | 10.56 | 37.34 | 29.05 | -22.2% |
+| long/i32/d3/p100 | 1.77 | 21.18 | 19.40 | -8.4% |
+| long/i32/d4/p0 | 1.70 | 24.17 | 18.84 | -22.1% |
+| long/i32/d4/p50 | 13.11 | 39.39 | 30.32 | -23.0% |
+| long/i32/d4/p100 | 1.79 | 24.16 | 22.60 | -6.5% |
+| long/i32/d5/p0 | 1.72 | 26.18 | 22.54 | -13.9% |
+| long/i32/d5/p50 | 15.35 | 41.45 | 32.17 | -22.4% |
+| long/i32/d5/p100 | 1.96 | 26.17 | 22.60 | -13.6% |
+| long/i32/var/p0 | 10.56 | 46.52 | 21.28 | -54.3% |
+| long/i32/run/p0 | 6.30 | 25.63 | 19.39 | -24.3% |
+| long/i32/var/p50 | 11.15 | 55.58 | 31.52 | -43.3% |
+| long/i32/run/p50 | 11.98 | 38.53 | 31.84 | -17.4% |
+| long/i32/var/p100 | 12.32 | 45.10 | 22.64 | -49.8% |
+| long/i32/run/p100 | 7.73 | 23.60 | 20.38 | -13.6% |
+| long/i32/real | 10.43 | 50.03 | 26.50 | -47.0% |
+| long/i32/wide | 51.99 | 66.38 | 79.93 | +20.4% |
+| tiny/u32/t1u | 15.01 | 15.01 | 17.01 | +13.3% |
+| tiny/u32/t1s | 15.01 | 15.01 | 17.01 | +13.3% |
+| tiny/u32/t2u | 18.02 | 18.02 | 21.02 | +16.6% |
+| tiny/u32/t2s | 18.02 | 18.02 | 21.02 | +16.6% |
+| tiny/u32/t3u | 21.02 | 21.02 | 23.02 | +9.5% |
+| tiny/u32/t3s | 21.02 | 21.02 | 23.02 | +9.5% |
+| tiny/u32/t4u | 24.02 | 24.02 | 29.02 | +20.8% |
+| tiny/u32/t4s | 24.02 | 24.02 | 29.02 | +20.8% |
+| tiny/u32/t5u | 23.02 | 25.03 | 33.02 | +31.9% |
+| tiny/u32/t5s | 23.02 | 24.02 | 31.02 | +29.1% |
+| tiny/u32/t6u | 26.02 | 26.02 | 29.02 | +11.5% |
+| tiny/u32/t6s | 26.02 | 26.02 | 29.02 | +11.5% |
+| tiny/u32/t8u | 25.25 | 28.07 | 33.02 | +17.6% |
+| tiny/u32/t8s | 25.26 | 27.83 | 33.02 | +18.6% |
+| tiny/u32/t9u | 27.03 | 28.10 | 35.02 | +24.6% |
+| tiny/u32/t9s | 27.05 | 28.10 | 35.03 | +24.7% |
+| tiny/u32/t10u | 29.48 | 29.30 | 37.03 | +26.4% |
+| tiny/u32/t10s | 29.50 | 29.29 | 37.03 | +26.4% |
+| short4/u32/i1 | 11.76 | 12.51 | 12.51 | +0.0% |
+| short4/u32/i2 | 12.90 | 13.54 | 14.76 | +9.0% |
+| short4/u32/i3 | 15.11 | 15.57 | 16.76 | +7.6% |
+| short4/u32/var | 31.97 | 30.54 | 30.27 | -0.9% |
+| mid/u32/i3 | 31.42 | 22.53 | 22.03 | -2.2% |
+| mid/u32/var | 56.05 | 53.49 | 35.87 | -32.9% |
+| long/u32/d1/p0 | 1.91 | 17.08 | 13.93 | -18.4% |
+| long/u32/d2/p0 | 1.72 | 18.15 | 15.65 | -13.8% |
+| long/u32/d3/p0 | 1.33 | 19.43 | 16.52 | -15.0% |
+| long/u32/d4/p0 | 1.76 | 21.18 | 17.90 | -15.5% |
+| long/u32/d5/p0 | 1.79 | 21.27 | 21.38 | +0.5% |
+| long/u32/var/p0 | 11.81 | 44.25 | 21.02 | -52.5% |
+| long/u32/run/p0 | 7.28 | 21.52 | 18.43 | -14.4% |
+| long/u32/real | 12.04 | 42.35 | 19.28 | -54.5% |
+| long/u32/wide | 51.11 | 64.58 | 74.94 | +16.0% |
+
+`hl7core_doubles_bench`, AVX2, code before and after the `pm` lock (both built with `-falign-functions=64 -falign-loops=32`). Columns: f64 before, f64 after, delta, f32 (the same data, after).
+
+| row | f64 before | f64 after | delta | f32 |
+|---|---:|---:|---:|---:|
+| fix/i1f1/p0 | 23.31 | 23.34 | +0.1% | 2.36 |
+| fix/i1f1/p50 | 37.43 | 37.41 | -0.1% | 16.84 |
+| fix/i1f1/p100 | 24.30 | 24.29 | -0.0% | 2.84 |
+| fix/i2f2/p0 | 29.29 | 29.30 | +0.0% | 2.50 |
+| fix/i2f2/p50 | 44.19 | 43.67 | -1.2% | 24.53 |
+| fix/i2f2/p100 | 30.38 | 30.28 | -0.3% | 3.02 |
+| fix/i3f3/p0 | 35.22 | 35.24 | +0.1% | 2.93 |
+| fix/i3f3/p50 | 48.45 | 48.49 | +0.1% | 35.49 |
+| fix/i3f3/p100 | 36.30 | 36.26 | -0.1% | 4.16 |
+| fix/i4f3/p0 | 38.24 | 38.24 | +0.0% | 4.10 |
+| fix/i4f3/p50 | 51.20 | 51.24 | +0.1% | 53.05 |
+| fix/i4f3/p100 | 39.27 | 38.30 | -2.5% | 38.64 |
+| fix/i1f6/p0 | 38.29 | 38.30 | +0.0% | 4.07 |
+| fix/i1f6/p50 | 50.89 | 51.10 | +0.4% | 52.97 |
+| fix/i1f6/p100 | 40.28 | 38.32 | -4.9% | 40.92 |
+| int/i1/p0 | 2.04 | 2.01 | -1.5% | 2.39 |
+| int/i2/p0 | 2.25 | 2.06 | -8.4% | 2.08 |
+| int/i3/p0 | 2.06 | 2.09 | +1.5% | 1.73 |
+| int/i4/p0 | 2.17 | 2.15 | -0.9% | 2.30 |
+| pm/i2f0 | 7.88 | 2.30 | -70.8% | 2.15 |
+| pm/i3f0 | 12.54 | 2.99 | -76.2% | 2.99 |
+| pm/i1f2 | 42.42 | 42.69 | +0.6% | 3.70 |
+| pm/i2f3 | 47.04 | 47.06 | +0.0% | 4.13 |
+| var/p0 | 75.63 | 75.47 | -0.2% | 27.61 |
+| var/p50 | 88.60 | 88.55 | -0.1% | 76.76 |
+| var/p100 | 75.88 | 75.32 | -0.7% | 77.65 |
+| wave/real | 56.85 | 57.11 | +0.5% | 39.77 |
+
+SSE2 builds of `hl7core_doubles_bench`: unchanged code (the lock is AVX2 only), every row within 0.8% of the previous binary (f64 21-36 cycles on fixed decimals, f32 21-39: SSE2 f32 has no locks either).
+
+Finding for the owner (not changed here): signed tiny integer tokens cost 13-15 cycles more than unsigned ones on every engine (`tiny/i16/t3s` 35.6 against `t3u` 20.0, AVX2): `ints_tiny` branches on the sign byte and the random sign mispredicts. Plan: branch-free sign (`neg = *p == '-'; p += (*p == '-') | (*p == '+')`), `core/include/hl7core/text.hpp` `ints_tiny` and `int_token`, measured on the `tiny/*/t*s` rows.
+

@@ -7,13 +7,13 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 |---|---|---|---|---|---|---|---|
 | Scalar tier | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,SWAR,benchmarked |
 | Tiny fields (<16 bytes) | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | n.a. |
-| 16-byte window | MISSING | MISSING | MISSING | MISSING | n.a. | done SSE2,benchmarked | n.a. |
+| 16-byte window | n.a. | n.a. | n.a. | n.a. | n.a. | done SSE2,benchmarked | n.a. |
 | 32-byte window | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
-| Stride kernels (or proof locks subsume) | MISSING | MISSING | MISSING | MISSING | n.a. | done AVX2,benchmarked | n.a. |
+| Stride kernels (or proof locks subsume) | n.a. | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. |
 | Locks, integer shapes (K = 0) | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
-| Locks, decimal shapes (K > 0) | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | MISSING | n.a. |
+| Locks, decimal shapes (K > 0) | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. | n.a. |
 | Narrow 8-token kernel | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
-| Sign modes (none, constant, +/- per token) | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | PARTIAL AVX2,benchmarked | n.a. |
+| Sign modes (none, constant, +/- per token) | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Sniff / backoff / re-sniff | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Padded tails | done AVX2 | done AVX2 | done AVX2 | done AVX2 | done AVX2 | done AVX2 | n.a. |
 | Counters (REQ-049) and --number-stats | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | n.a. |
@@ -21,37 +21,28 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 | Bulk (array) sink | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done scalar,benchmarked |
 | Callback sink | n.a. | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. |
 | Reads inside the buffer (REQ-045) | done | done | done | done | done | done | UNVERIFIED |
-| Bench rows | done benchmarked | PARTIAL benchmarked | done benchmarked | PARTIAL benchmarked | done benchmarked | done benchmarked | done benchmarked |
+| Bench rows | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked |
 | Engine adapter (engine.hpp) | done | MISSING | done | MISSING | done | done | done |
 
 ## Gaps per engine (order of need in P1.2)
 
 ### i16
-- 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
-- Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
+- none
 
 ### u16
 - Engine adapter (engine.hpp): missing - no U16 in engine.hpp; Engines = EngineList<I16, I32, F32, F64, Dt>
-- 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
-- Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Bench rows: partial - prod_u16 row exists; no tiny/ row
 
 ### i32
-- 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
-- Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
+- none
 
 ### u32
 - Engine adapter (engine.hpp): missing - no U32 in engine.hpp
-- 16-byte window: missing - decode_ints has only the 32-byte ints_window (a 16-byte compare only finds the token end)
-- Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
-- Bench rows: partial - prod_u32 row exists; no tiny/ row
 
 ### f32
 - none
 
 ### f64
-- Locks, decimal shapes (K > 0): missing - number_lock / lock_geo are built with K = 0 only; kLockGeoDots is used by floats_lock_run alone
-- Sign modes (none, constant, +/- per token): partial - constant sign ('-' or '+') only; no +/- per-token mode (no pm_hint, no LockPm use)
+- none
 
 ### dt
 - Number-character separators: unverified - DtEngine::decode splits on rep/comp; no test feeds a number character as separator to dt
