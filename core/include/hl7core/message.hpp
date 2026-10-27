@@ -298,7 +298,8 @@ struct BatchReport {
   std::size_t records = 0, parsed = 0, quarantined = 0;
   std::size_t too_wide = 0, rounded = 0, bad = 0;   // summed over the values reported by the callbacks
   std::size_t undecoded = 0;                        // plan entries / extra tokens the extract layer could not store (no column for the target, P6b)
-  bool error = false;                               // too_wide > 0
+  std::size_t escaped_names = 0;                    // segment names with invalid UTF-8 stored with `\xNN` escapes (extras child; per store call)
+  bool error = false;                            // too_wide > 0
   std::size_t first_too_wide_index = kNoIndex;      // batch position of the first message with a too_wide value
   std::uint32_t first_too_wide_pos = 0;             // byte offset of its field in that record (field start: ValueCount holds no token position)
   static constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);

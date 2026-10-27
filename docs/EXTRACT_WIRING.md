@@ -46,8 +46,9 @@
   message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are stored once, in the
   first row. No `row_tag` segment: one row. Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
   Segments after an OBX (NTE, ...) are not attached to that OBX's row; they sit in row 0.
-- Known gap: the extras `segment` child is a UTF-8-validated string column, so `list_push_extra` throws on a segment name that is not valid
-  UTF-8 (changing it to bytes changes the schema and canonical digests; not done).
+- Invalid-UTF-8 segment names: the extras `segment` child stays a UTF-8-validated string column (no schema/digest change), so each byte of a
+  name that starts no valid UTF-8 sequence is stored as `\xNN` (uppercase hex) and `BatchReport::escaped_names` counts the segment (per store
+  call; row mode may count a segment once per call). A literal backslash is not escaped, so a valid name spelling `\xFF` is indistinguishable.
 - Money (PV1-47 etc., `nm_f64`, target double): typed when the binding has a float64 column; with float32/no double column it is stored as text.
   No double column is added to any kind.
 - SN (`sn_cmp`): a cmp group (u8, f32, f32) takes SN.1/2/4; with only a float32 column, SN.2 fills it, the comparator and SN.4 are text.

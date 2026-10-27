@@ -407,6 +407,25 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
   }
 }
 
+// frugal: verifies REQ-055
+TEST_CASE("store: a segment name with an invalid UTF-8 byte is stored escaped as \\xNN; no throw, raw field text intact") {
+  for (const char* ver : {"2.3", "2.6"}) {
+    INFO(ver);
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+    const string text = msg(ver, string("Z\xFF") + "Z|a^b|c");
+    Stored s;
+    REQUIRE_NOTHROW(s = store(r, text, kF32X, {{kObx, 5, 0, 1}}, b));
+    const auto e1 = at(s.ex, "Z\\xFFZ", 1, 1);
+    REQUIRE(e1.size() == 1);
+    CHECK(e1[0].raw == "a^b");
+    const auto e2 = at(s.ex, "Z\\xFFZ", 1, 2);
+    REQUIRE(e2.size() == 1);
+    CHECK(e2[0].raw == "c");
+    CHECK(r.rep.escaped_names == 1);
+  }
+}
+
 // frugal: verifies REQ-064
 TEST_CASE("store: money with a double column is typed and not duplicated; SN keeps what has no column; CQ units stay text") {
   for (const char* ver : {"2.3", "2.6"}) {

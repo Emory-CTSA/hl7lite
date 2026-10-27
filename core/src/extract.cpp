@@ -418,7 +418,29 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   const std::uint32_t tag = m.tag(i);
   const std::int32_t set_id = sets_[i];
   const char* const base = m.body().data();
-  const std::string_view name = m.segment_name(i);
+  std::string_view name = m.segment_name(i);
+  // The extras `segment` child is a UTF-8-validated string column: each invalid byte of the name becomes `\xNN` (uppercase hex).
+  // A literal backslash is not escaped (names are 3 ASCII chars in practice), so a valid name that spells `\xFF` is indistinguishable.
+  std::string esc;
+  if (extras && !valid_utf8(name)) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::size_t k = 0;
+    while (k < name.size()) {   // copy valid sequences, escape bytes that start no valid sequence
+      std::size_t len = 1;
+      while (len < 4 && k + len <= name.size() && !valid_utf8(name.substr(k, len))) ++len;
+      if (len < 4 && k + len <= name.size()) {
+        esc.append(name.substr(k, len));
+        k += len;
+      } else {
+        const auto c = static_cast<unsigned char>(name[k++]);
+        esc += "\\x";
+        esc += hex[c >> 4];
+        esc += hex[c & 15];
+      }
+    }
+    name = esc;
+    ++rep.escaped_names;
+  }
   m.for_each_field(i, [&](std::size_t n, std::string_view f) {
     if (f.empty()) return;
     const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
