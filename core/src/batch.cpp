@@ -59,16 +59,11 @@ bool int_fits(hl7c_type t, std::int64_t v) {
     case HL7C_T_INT8: return v >= INT8_MIN && v <= INT8_MAX;
     case HL7C_T_INT16: return v >= INT16_MIN && v <= INT16_MAX;
     case HL7C_T_INT32: return v >= INT32_MIN && v <= INT32_MAX;
+    case HL7C_T_UINT8: return v >= 0 && v <= UINT8_MAX;
+    case HL7C_T_UINT16: return v >= 0 && v <= UINT16_MAX;
     case HL7C_T_INT64: case HL7C_T_TIMESTAMP_NS: return true;
     default: return false;
   }
-}
-
-float narrow(double v) {  // out-of-range finite doubles become inf (a plain cast would be undefined)
-  if (v != v) return static_cast<float>(v);
-  if (v > FLT_MAX) return std::numeric_limits<float>::infinity();
-  if (v < -FLT_MAX) return -std::numeric_limits<float>::infinity();
-  return static_cast<float>(v);
 }
 
 void put_null(Column& c, std::size_t idx) {
@@ -90,17 +85,32 @@ void put_int(Column& c, std::size_t idx, std::int64_t v) {
     case HL7C_T_INT8: store<std::int8_t>(c, static_cast<std::int8_t>(v)); break;
     case HL7C_T_INT16: store<std::int16_t>(c, static_cast<std::int16_t>(v)); break;
     case HL7C_T_INT32: store<std::int32_t>(c, static_cast<std::int32_t>(v)); break;
+    case HL7C_T_UINT8: store<std::uint8_t>(c, static_cast<std::uint8_t>(v)); break;
+    case HL7C_T_UINT16: store<std::uint16_t>(c, static_cast<std::uint16_t>(v)); break;
     default: store<std::int64_t>(c, v); break;
   }
   ++c.length;
 }
 
 void put_f64(Column& c, std::size_t idx, double v) {
-  if (c.desc.type != HL7C_T_FLOAT64 && c.desc.type != HL7C_T_FLOAT32) bad("not a float column", idx);
+  if (c.desc.type == HL7C_T_FLOAT32) bad("float64 value into a float32 column (use append_f32)", idx);
+  if (c.desc.type != HL7C_T_FLOAT64) bad("not a float column", idx);
   push_validity(c, true);
-  if (c.desc.type == HL7C_T_FLOAT64) store<double>(c, v);
-  else store<float>(c, narrow(v));
+  store<double>(c, v);
   ++c.length;
+}
+
+// Typed value straight into the column bytes; the column type must be exactly `want`.
+template <class T>
+void put_typed(Column& c, std::size_t idx, hl7c_type want, T v) {
+  if (c.desc.type != want) bad("column type does not match the typed appender", idx);
+  push_validity(c, true);
+  store<T>(c, v);
+  ++c.length;
+}
+
+void need(const Column& c, std::size_t idx, hl7c_type want) {
+  if (c.desc.type != want) bad("column type does not match the composite appender", idx);
 }
 
 void put_bytes(Column& c, std::size_t idx, std::string_view v) {
@@ -145,6 +155,68 @@ void RecordBatch::append_int(std::size_t c, std::int64_t v) { put_int(cols_.at(c
 void RecordBatch::append_f64(std::size_t c, double v) { put_f64(cols_.at(c), c, v); }
 void RecordBatch::append_bytes(std::size_t c, std::string_view v) { put_bytes(cols_.at(c), c, v); }
 
+void RecordBatch::append_i16(std::size_t c, std::int16_t v) { put_typed(cols_.at(c), c, HL7C_T_INT16, v); }
+void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT16, v); }
+void RecordBatch::append_i32(std::size_t c, std::int32_t v) { put_typed(cols_.at(c), c, HL7C_T_INT32, v); }
+void RecordBatch::append_f32(std::size_t c, float v) { put_typed(cols_.at(c), c, HL7C_T_FLOAT32, v); }
+void RecordBatch::append_u8(std::size_t c, std::uint8_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT8, v); }
+
+// frugal: REQ-062
+void RecordBatch::append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t precision, std::int16_t zone_min) {
+  Column& a = cols_.at(c);
+  Column& b = cols_.at(c + 1);
+  Column& z = cols_.at(c + 2);
+  need(a, c, HL7C_T_TIMESTAMP_NS), need(b, c + 1, HL7C_T_UINT8), need(z, c + 2, HL7C_T_INT16);
+  if (zone_min < -1440 || zone_min > 1440) bad("zone minutes out of range", c + 2);
+  put_typed(a, c, HL7C_T_TIMESTAMP_NS, utc_ns);
+  put_typed(b, c + 1, HL7C_T_UINT8, precision);
+  put_typed(z, c + 2, HL7C_T_INT16, zone_min);
+}
+
+// frugal: REQ-062
+void RecordBatch::append_tod(std::size_t c, std::int64_t ns, std::uint8_t precision, std::int16_t zone_min) {
+  Column& a = cols_.at(c);
+  Column& b = cols_.at(c + 1);
+  Column& z = cols_.at(c + 2);
+  need(a, c, HL7C_T_INT64), need(b, c + 1, HL7C_T_UINT8), need(z, c + 2, HL7C_T_INT16);
+  if (ns < 0 || ns >= 86'400'000'000'000LL) bad("time of day out of range", c);
+  if (zone_min < -1440 || zone_min > 1440) bad("zone minutes out of range", c + 2);
+  put_typed(a, c, HL7C_T_INT64, ns);
+  put_typed(b, c + 1, HL7C_T_UINT8, precision);
+  put_typed(z, c + 2, HL7C_T_INT16, zone_min);
+}
+
+// frugal: REQ-062
+void RecordBatch::append_code(std::size_t c, std::uint32_t index, std::string_view raw) {
+  Column& a = cols_.at(c);
+  Column& r = cols_.at(c + 1);
+  if (a.desc.type != HL7C_T_UINT8 && a.desc.type != HL7C_T_UINT16) bad("code index column is not uint8/uint16", c);
+  need(r, c + 1, HL7C_T_STRING);
+  if (index > (a.desc.type == HL7C_T_UINT8 ? UINT8_MAX : UINT16_MAX)) bad("code index does not fit the column type", c);
+  if (index == 1 && raw.empty() && !r.desc.nullable) bad("code index 1 needs the raw text", c + 1);
+  if (index == 1) put_bytes(r, c + 1, raw);
+  else if (r.desc.nullable) put_null(r, c + 1);
+  else put_bytes(r, c + 1, {});
+  put_int(a, c, index);
+}
+
+void RecordBatch::append_tri(std::size_t c, std::uint8_t v) {
+  if (v > 2) bad("tri-state value above 2", c);
+  put_typed(cols_.at(c), c, HL7C_T_UINT8, v);
+}
+
+// frugal: REQ-062
+void RecordBatch::append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<float> n2) {
+  Column& a = cols_.at(c);
+  Column& x = cols_.at(c + 1);
+  Column& y = cols_.at(c + 2);
+  need(a, c, HL7C_T_UINT8), need(x, c + 1, HL7C_T_FLOAT32), need(y, c + 2, HL7C_T_FLOAT32);
+  if ((!n1 && !x.desc.nullable) || (!n2 && !y.desc.nullable)) bad("absent number in a non-nullable column", c + 1);
+  put_typed(a, c, HL7C_T_UINT8, op);
+  if (n1) put_typed(x, c + 1, HL7C_T_FLOAT32, *n1); else put_null(x, c + 1);
+  if (n2) put_typed(y, c + 2, HL7C_T_FLOAT32, *n2); else put_null(y, c + 2);
+}
+
 void RecordBatch::list_push_int(std::size_t c, std::int64_t v) {
   Column& col = cols_.at(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
@@ -154,6 +226,21 @@ void RecordBatch::list_push_f64(std::size_t c, double v) {
   Column& col = cols_.at(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_f64(col.children[0], c, v);
+}
+void RecordBatch::list_push_f32(std::size_t c, float v) {
+  Column& col = cols_.at(c);
+  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
+  put_typed(col.children[0], c, HL7C_T_FLOAT32, v);
+}
+void RecordBatch::list_push_i32(std::size_t c, std::int32_t v) {
+  Column& col = cols_.at(c);
+  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
+  put_typed(col.children[0], c, HL7C_T_INT32, v);
+}
+void RecordBatch::list_push_i16(std::size_t c, std::int16_t v) {
+  Column& col = cols_.at(c);
+  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
+  put_typed(col.children[0], c, HL7C_T_INT16, v);
 }
 void RecordBatch::list_push_bytes(std::size_t c, std::string_view v) {
   Column& col = cols_.at(c);

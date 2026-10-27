@@ -67,6 +67,8 @@ static void write_scalar(buf_t* b, const col_t* c, int64_t i) {
     case HL7C_T_BOOL: puts_(b, base[i] ? "true" : "false"); break;
     case HL7C_T_INT8: { int8_t v; memcpy(&v, base + i, 1); put_i64(b, v); break; }
     case HL7C_T_INT16: { int16_t v; memcpy(&v, base + i * 2, 2); put_i64(b, v); break; }
+    case HL7C_T_UINT8: put_i64(b, base[i]); break;
+    case HL7C_T_UINT16: { uint16_t v; memcpy(&v, base + i * 2, 2); put_i64(b, v); break; }
     case HL7C_T_INT32: { int32_t v; memcpy(&v, base + i * 4, 4); put_i64(b, v); break; }
     case HL7C_T_INT64: case HL7C_T_TIMESTAMP_NS: { int64_t v; memcpy(&v, base + i * 8, 8); put_i64(b, v); break; }
     case HL7C_T_FLOAT32: case HL7C_T_FLOAT64: {

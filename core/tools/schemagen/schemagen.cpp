@@ -36,7 +36,11 @@ const TypeInfo kTypes[] = {
     {"bytes", "HL7C_T_BYTES", "std::vector<uint8_t>", "BYTEA", "blob", "BYTE_ARRAY", "", "vlen(H5T_STD_U8LE)"},
     {"timestamp_ns", "HL7C_T_TIMESTAMP_NS", "int64_t", "BIGINT", "bigint", "INT64", "TIMESTAMP(NANOS,UTC)",
      "H5T_STD_I64LE"},
+    // Added after the first ten, which keep their enum values (LIST and EXTRAS follow them, so the later scalars come last).
+    {"uint8", "HL7C_T_UINT8", "uint8_t", "SMALLINT", "smallint", "INT32", "INT(8,false)", "H5T_STD_U8LE"},
+    {"uint16", "HL7C_T_UINT16", "uint16_t", "INTEGER", "int", "INT32", "INT(16,false)", "H5T_STD_U16LE"},
 };
+constexpr std::size_t kTypesBeforeList = 10;
 
 const TypeInfo* scalar(const std::string& n) {
   for (const auto& t : kTypes)
@@ -266,8 +270,12 @@ std::string emit_c_header(const Schema& s) {
     << s.version << "\n\n/* Logical column types. LIST: elem_type gives the element. EXTRAS: list of the fixed Extra struct. */\n"
        "typedef enum hl7c_type {\n";
   int n = 0;
-  for (const auto& t : kTypes) o << "  " << t.enum_name << " = " << n++ << ",\n";
-  o << "  HL7C_T_LIST = " << n << ",\n  HL7C_T_EXTRAS = " << n + 1 << "\n} hl7c_type;\n\ntypedef enum hl7c_kind {\n";
+  for (std::size_t i = 0; i < kTypesBeforeList; ++i) o << "  " << kTypes[i].enum_name << " = " << n++ << ",\n";
+  o << "  HL7C_T_LIST = " << n << ",\n  HL7C_T_EXTRAS = " << n + 1 << ",\n";
+  n += 2;
+  for (std::size_t i = kTypesBeforeList; i < std::size(kTypes); ++i)
+    o << "  " << kTypes[i].enum_name << " = " << n++ << (i + 1 < std::size(kTypes) ? ",\n" : "\n");
+  o << "} hl7c_type;\n\ntypedef enum hl7c_kind {\n";
   for (size_t i = 0; i < s.kinds.size(); ++i) o << "  HL7C_KIND_" << upper(s.kinds[i].name) << " = " << i << ",\n";
   o << "  HL7C_KIND_COUNT = " << s.kinds.size() << "\n} hl7c_kind;\n\n#endif\n";
   return o.str();

@@ -328,6 +328,19 @@ def test_plan_naming_an_unknown_engine_id_is_rejected():  # frugal: verifies REQ
         G.check_policy(r)
 
 
+def test_built_plan_with_a_target_without_a_column_is_rejected():  # frugal: verifies REQ-062
+    r = raw()
+    r["plans"]["nm_f32"]["entries"][0]["target"] = "date32"     # in `targets`, but no schema column
+    with pytest.raises(G.PolicyError, match="no schema column"):
+        G.check_policy(r)
+    r = raw()                                                   # an unbuilt plan may keep such a target
+    r["plans"]["nm_dec"]["entries"][0]["target"] = "dec"
+    assert G.check_policy(r)["plans"]["nm_dec"]["unbuilt"]
+    hpp = (Path(__file__).resolve().parents[2] / "core/include/hl7core/batch.hpp").read_text()
+    for t in G.COLUMN_TARGETS:                                  # the C++ table names the same targets
+        assert f'(t == "{t}")' in hpp
+
+
 @pytest.mark.parametrize("edit,match", [
     (lambda r: r["overrides"][0].pop("reason"), "reason is required"),
     (lambda r: r["overrides"].append(dict(r["overrides"][0])), "overridden twice"),

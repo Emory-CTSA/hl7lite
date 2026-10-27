@@ -68,7 +68,7 @@
       {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "lab_result", "record_version": 1, "columns": [
+    {"name": "lab_result", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -99,7 +99,7 @@
       {"name":"code_system","type":"string","nullable":true,"doc":"OBX-3 coding system","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"name","type":"string","nullable":true,"doc":"OBX-3 name","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2 value type","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"value_num","type":"float64","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"value_num","type":"float32","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"unit","type":"string","nullable":true,"doc":"OBX-6","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -108,7 +108,7 @@
       {"name":"notes","type":"list<string>","nullable":false,"doc":"linked NTE comments","unit":"","physical":{"encoding":"list","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "numeric_sample", "record_version": 1, "columns": [
+    {"name": "numeric_sample", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -136,14 +136,14 @@
       {"name":"channel_id","type":"string","nullable":true,"doc":"OBX-3 channel id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"channel_type","type":"string","nullable":true,"doc":"channel type tag","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2 value type","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"value","type":"float64","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"value","type":"float32","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"unit","type":"string","nullable":true,"doc":"OBX-6","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "waveform_segment", "record_version": 1, "columns": [
+    {"name": "waveform_segment", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -172,7 +172,7 @@
       {"name":"channel_type","type":"string","nullable":true,"doc":"channel type tag","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"sample_period_ms","type":"float32","nullable":true,"doc":"sampling period","unit":"ms","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"nsamp","type":"int32","nullable":false,"doc":"number of samples in the segment","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
-      {"name":"samples","type":"list<float64>","nullable":false,"doc":"decoded sample values","unit":"","physical":{"encoding":"list","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"samples","type":"list<float32>","nullable":false,"doc":"decoded sample values","unit":"","physical":{"encoding":"list","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]}
   ]

@@ -5,7 +5,9 @@
 #include <initializer_list>
 #include <string>
 
+#include "hl7core/batch.hpp"
 #include "hl7core/engine.hpp"
+#include "hl7core/generated/routing_tables.hpp"
 #include "hl7core/json.hpp"
 #include "hl7core/router.hpp"
 
@@ -1317,6 +1319,14 @@ bool Loader::value_rules(Value v) {
       if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) {
         ok = fail(ProfileErr::bad_value);
         return;
+      }
+      // a plan whose target has no schema column cannot be stored (REQ-062)
+      // frugal: REQ-062
+      for (const PlanEntry& pe : rt.plan(static_cast<unsigned>(pid))) {
+        if (pe.target >= std::size(generated::kRoutingTargets) || target_columns(generated::kRoutingTargets[pe.target]).n == 0) {
+          ok = fail(ProfileErr::bad_value);
+          return;
+        }
       }
       r.plan_id = static_cast<std::uint8_t>(pid);
       r.engine = static_cast<std::uint8_t>(rt.plan(static_cast<unsigned>(pid)).single_engine());

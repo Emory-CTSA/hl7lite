@@ -139,7 +139,7 @@ inline constexpr ColumnDesc lab_result_columns[] = {
     {"code_system", HL7C_T_STRING, HL7C_T_STRING, true},
     {"name", HL7C_T_STRING, HL7C_T_STRING, true},
     {"value_type", HL7C_T_STRING, HL7C_T_STRING, true},
-    {"value_num", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true},
+    {"value_num", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
     {"value_text", HL7C_T_STRING, HL7C_T_STRING, true},
     {"unit", HL7C_T_STRING, HL7C_T_STRING, true},
     {"ref_range", HL7C_T_STRING, HL7C_T_STRING, true},
@@ -177,7 +177,7 @@ inline constexpr ColumnDesc numeric_sample_columns[] = {
     {"channel_id", HL7C_T_STRING, HL7C_T_STRING, true},
     {"channel_type", HL7C_T_STRING, HL7C_T_STRING, true},
     {"value_type", HL7C_T_STRING, HL7C_T_STRING, true},
-    {"value", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true},
+    {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
     {"value_text", HL7C_T_STRING, HL7C_T_STRING, true},
     {"unit", HL7C_T_STRING, HL7C_T_STRING, true},
     {"ref_range", HL7C_T_STRING, HL7C_T_STRING, true},
@@ -214,16 +214,16 @@ inline constexpr ColumnDesc waveform_segment_columns[] = {
     {"channel_type", HL7C_T_STRING, HL7C_T_STRING, true},
     {"sample_period_ms", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
     {"nsamp", HL7C_T_INT32, HL7C_T_INT32, false},
-    {"samples", HL7C_T_LIST, HL7C_T_FLOAT64, false},
+    {"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false},
     {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
 };
 
 inline constexpr KindDesc kinds[] = {
     {"adt_event", 1, adt_event_columns, sizeof adt_event_columns / sizeof adt_event_columns[0]},
     {"alarm", 1, alarm_columns, sizeof alarm_columns / sizeof alarm_columns[0]},
-    {"lab_result", 1, lab_result_columns, sizeof lab_result_columns / sizeof lab_result_columns[0]},
-    {"numeric_sample", 1, numeric_sample_columns, sizeof numeric_sample_columns / sizeof numeric_sample_columns[0]},
-    {"waveform_segment", 1, waveform_segment_columns, sizeof waveform_segment_columns / sizeof waveform_segment_columns[0]},
+    {"lab_result", 2, lab_result_columns, sizeof lab_result_columns / sizeof lab_result_columns[0]},
+    {"numeric_sample", 2, numeric_sample_columns, sizeof numeric_sample_columns / sizeof numeric_sample_columns[0]},
+    {"waveform_segment", 2, waveform_segment_columns, sizeof waveform_segment_columns / sizeof waveform_segment_columns[0]},
 };
 
 struct AdtEventRow {
@@ -316,7 +316,7 @@ struct LabResultRow {
   std::optional<std::string> code_system{};
   std::optional<std::string> name{};
   std::optional<std::string> value_type{};
-  std::optional<double> value_num{};
+  std::optional<float> value_num{};
   std::optional<std::string> value_text{};
   std::optional<std::string> unit{};
   std::optional<std::string> ref_range{};
@@ -354,7 +354,7 @@ struct NumericSampleRow {
   std::optional<std::string> channel_id{};
   std::optional<std::string> channel_type{};
   std::optional<std::string> value_type{};
-  std::optional<double> value{};
+  std::optional<float> value{};
   std::optional<std::string> value_text{};
   std::optional<std::string> unit{};
   std::optional<std::string> ref_range{};
@@ -391,7 +391,7 @@ struct WaveformSegmentRow {
   std::optional<std::string> channel_type{};
   std::optional<float> sample_period_ms{};
   int32_t nsamp{};
-  std::vector<double> samples{};
+  std::vector<float> samples{};
   std::vector<Extra> extras{};
 };
 
@@ -466,7 +466,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "lab_result", "record_version": 1, "columns": [
+    {"name": "lab_result", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -497,7 +497,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"code_system","type":"string","nullable":true,"doc":"OBX-3 coding system","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"name","type":"string","nullable":true,"doc":"OBX-3 name","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2 value type","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"value_num","type":"float64","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"value_num","type":"float32","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"unit","type":"string","nullable":true,"doc":"OBX-6","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -506,7 +506,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"notes","type":"list<string>","nullable":false,"doc":"linked NTE comments","unit":"","physical":{"encoding":"list","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "numeric_sample", "record_version": 1, "columns": [
+    {"name": "numeric_sample", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -534,14 +534,14 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"channel_id","type":"string","nullable":true,"doc":"OBX-3 channel id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"channel_type","type":"string","nullable":true,"doc":"channel type tag","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2 value type","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"value","type":"float64","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"value","type":"float32","nullable":true,"doc":"OBX-5 numeric value","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"unit","type":"string","nullable":true,"doc":"OBX-6","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]},
-    {"name": "waveform_segment", "record_version": 1, "columns": [
+    {"name": "waveform_segment", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -570,7 +570,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"channel_type","type":"string","nullable":true,"doc":"channel type tag","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"sample_period_ms","type":"float32","nullable":true,"doc":"sampling period","unit":"ms","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"nsamp","type":"int32","nullable":false,"doc":"number of samples in the segment","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
-      {"name":"samples","type":"list<float64>","nullable":false,"doc":"decoded sample values","unit":"","physical":{"encoding":"list","parquet":"DOUBLE","parquet_logical":"","hdf5":"H5T_IEEE_F64LE"}},
+      {"name":"samples","type":"list<float32>","nullable":false,"doc":"decoded sample values","unit":"","physical":{"encoding":"list","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]}
   ]

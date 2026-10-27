@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "hl7core/separators.hpp"
@@ -288,23 +289,58 @@ struct Quarantine {
 };
 inline constexpr std::size_t kNoOffset = static_cast<std::size_t>(-1);
 
+// Outcome of one parse_batch. Parsing never stops for a value problem: a float32 token beyond the D2 range rules is stored as the nearest
+// float, counted `too_wide`, and sets `error` (decision 2026-10-27, REQ-066); the caller decides what that means. parse() itself decodes no
+// numbers, so the value counters are fed by the extract callback (on_ok with a third BatchReport& parameter calls add_values() with the
+// ValueCount it got from the engine). Only integers and positions are held: no input text.
+// frugal: REQ-066
+struct BatchReport {
+  std::size_t records = 0, parsed = 0, quarantined = 0;
+  std::size_t too_wide = 0, rounded = 0, bad = 0;   // summed over the values reported by the callbacks
+  bool error = false;                               // too_wide > 0
+  std::size_t first_too_wide_index = kNoIndex;      // batch position of the first message with a too_wide value
+  std::uint32_t first_too_wide_pos = 0;             // byte offset of its field in that record (field start: ValueCount holds no token position)
+  static constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
+  void add_values(std::size_t record_index, std::uint32_t field_pos, std::size_t rounded_n, std::size_t too_wide_n, std::size_t bad_n) {
+    rounded += rounded_n;
+    bad += bad_n;
+    if (!too_wide_n) return;
+    if (!error) {
+      error = true;
+      first_too_wide_index = record_index;
+      first_too_wide_pos = field_pos;
+    }
+    too_wide += too_wide_n;
+  }
+};
+
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad
-// record never stops the batch. `base` is only used to compute Quarantine::offset.
+// record never stops the batch. `base` is only used to compute Quarantine::offset. on_ok may take a third
+// BatchReport& parameter to report decoded-value counters (REQ-066); the report is returned.
 // frugal: REQ-015
+// frugal: REQ-066
 template <class OnOk, class OnError>
-void parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&& on_ok,
-                 OnError&& on_error, ParseOptions opts = {}) {
+BatchReport parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&& on_ok,
+                        OnError&& on_error, ParseOptions opts = {}) {
+  BatchReport rep;
+  rep.records = records.size();
   const auto b = reinterpret_cast<std::uintptr_t>(base.data());
   for (std::size_t i = 0; i < records.size(); ++i) {
     const Status s = parse(records[i], m, opts);
     if (s.ok()) {
-      on_ok(i, static_cast<const Message&>(m));
+      ++rep.parsed;
+      if constexpr (std::is_invocable_v<OnOk&, std::size_t, const Message&, BatchReport&>)
+        on_ok(i, static_cast<const Message&>(m), rep);
+      else
+        on_ok(i, static_cast<const Message&>(m));
       continue;
     }
+    ++rep.quarantined;
     const auto r = reinterpret_cast<std::uintptr_t>(records[i].data());
     const bool inside = r >= b && r - b <= base.size();
     on_error(Quarantine{i, inside ? static_cast<std::size_t>(r - b) : kNoOffset, records[i].size(), s});
   }
+  return rep;
 }
 
 }  // namespace hl7core

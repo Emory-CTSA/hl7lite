@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -311,4 +312,51 @@ TEST_CASE("engines: dt floor-divides to coarser units", "[engine]") {
   std::int64_t out[2];
   CHECK(sec.decode("19691231235959.5~20240101", Separators{}, out, 2).parsed == 2);
   CHECK(out[0] == -1);
+}
+
+// A batch whose OBX.5 NM values are decoded by the extract callback: parse_batch reports the counters and the first too_wide (REQ-066).
+// frugal: verifies REQ-066
+TEST_CASE("parse_batch reports too_wide count and the batch error flag; parsing continues") {
+  const string good = "MSH|^~\\&|A|B\rOBX|1|NM|X||12.5\rOBX|2|NM|Y||16777217\r";
+  const string wide = "MSH|^~\\&|A|B\rOBX|1|NM|X||1\rOBX|2|NM|Y||123456789012345678901234567890\rOBX|3|NM|Z||7\r";
+  const string junk = "MSH|^~";   // quarantined, the batch goes on
+  const std::vector<string_view> recs{good, wide, junk, good};
+  Message m;
+  std::size_t decoded = 0;
+  std::vector<float> got;
+  auto run = [&](std::span<const string_view> r) {
+    return parse_batch(string_view(), r, m,
+        [&](std::size_t i, const Message& mm, BatchReport& rep) {
+          for (std::size_t s = 0; s < mm.segment_count(); ++s) {
+            if (!mm.is_segment(s, segment_tag("OBX"))) continue;
+            const string_view f = mm.field(s, 5);
+            float out[4];
+            const ValueCount c = F32{}.decode(f, mm.separators(), out, 4);
+            decoded += c.parsed;
+            got.push_back(out[0]);
+            rep.add_values(i, static_cast<std::uint32_t>(f.data() - r[i].data()), c.rounded, c.too_wide, c.bad);
+          }
+        },
+        [](const Quarantine&) {});
+  };
+  BatchReport r = run(recs);
+  CHECK(r.records == 4);
+  CHECK(r.parsed == 3);
+  CHECK(r.quarantined == 1);
+  CHECK(decoded == 2 + 3 + 2);                 // every OBX.5 of every parsed record, the wide one included (stored as the nearest float)
+  CHECK(r.too_wide == 1);
+  CHECK(r.rounded == 2);                       // 16777217 in both good records
+  CHECK(r.bad == 0);
+  CHECK(r.error);
+  CHECK(r.first_too_wide_index == 1);
+  CHECK(recs[1].substr(r.first_too_wide_pos, 6) == "123456");   // the field of the first too_wide value
+  const std::vector<string_view> clean{good, good};
+  r = run(clean);
+  CHECK(r.too_wide == 0);
+  CHECK_FALSE(r.error);
+  CHECK(r.first_too_wide_index == BatchReport::kNoIndex);
+  CHECK(r.parsed == 2);
+  // plain two-argument callbacks still compile and the report counts records
+  const BatchReport r2 = parse_batch(string_view(), std::span<const string_view>(clean), m, [](std::size_t, const Message&) {}, [](const Quarantine&) {});
+  CHECK((r2.parsed == 2 && !r2.error));
 }

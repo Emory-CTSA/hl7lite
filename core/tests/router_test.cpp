@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "hl7core/batch.hpp"
+#include "hl7core/generated/routing_tables.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
@@ -386,4 +388,23 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   REQUIRE(parse(text, m).ok());
   CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "sn_cmp");      // SN: comparator through cmp, the numbers through f32
   CHECK(r.engine_for(m, 3, 5) == EngineId::none);                                    // a three-entry plan has no single engine
+}
+
+// frugal: verifies REQ-062
+TEST_CASE("every built plan's targets have a schema column, so a value_rule can name any of them") {
+  const RoutingTable& t = RoutingTable::builtin();
+  const string when = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
+  int built = 0;
+  for (unsigned id = 1; id < t.plan_count(); ++id) {
+    const PlanRef p = t.plan(id);
+    const ProfileErr e = load_err("[{\"id\":\"a\",\"plan\":\"" + string(t.plan_name(id)) + "\"," + when + "}]");
+    if (p.none()) {   // unbuilt: rejected for its engine
+      CHECK(e == ProfileErr::bad_value);
+      continue;
+    }
+    ++built;
+    for (const PlanEntry& pe : p) CHECK(target_columns(generated::kRoutingTargets[pe.target]).n > 0);
+    CHECK(e == ProfileErr::ok);
+  }
+  CHECK(built > 10);
 }

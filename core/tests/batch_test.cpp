@@ -92,7 +92,7 @@ TEST_CASE("every type and edge value has an exact canonical form", "[batch][cano
   b.append_int(2, 32767);
   b.append_int(3, INT32_MIN);
   b.append_int(4, INT64_MIN);
-  b.append_f64(5, -0.0);
+  b.append_f32(5, -0.0f);
   b.append_f64(6, nan_payload);
   b.append_bytes(7, "A\"\\\n\xc3\xa9\xf0\x9f\x98\x80");  // quote, backslash, newline, e-acute, U+1F600
   b.append_bytes(8, std::string_view("\x00\xff", 2));
@@ -110,7 +110,7 @@ TEST_CASE("every type and edge value has an exact canonical form", "[batch][cano
   b.append_null(2);
   b.append_int(3, INT32_MAX);
   b.append_int(4, 0);
-  b.append_f64(5, std::numeric_limits<double>::infinity());
+  b.append_f32(5, std::numeric_limits<float>::infinity());
   b.append_null(6);
   b.append_null(7);
   b.append_bytes(8, "");
@@ -148,10 +148,84 @@ TEST_CASE("every type and edge value has an exact canonical form", "[batch][cano
 TEST_CASE("float32 values widen exactly and NaN canonicalizes", "[batch][canonical]") {
   constexpr ColumnDesc c[] = {{"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, false}};
   RecordBatch b{std::span<const ColumnDesc>(c)};
-  b.append_f64(0, 1.0); b.end_row();
-  b.append_f64(0, std::numeric_limits<double>::quiet_NaN()); b.end_row();
-  b.append_f64(0, 1e300); b.end_row();  // out of float range -> inf, not undefined behaviour
+  b.append_f32(0, 1.0f); b.end_row();
+  b.append_f32(0, std::numeric_limits<float>::quiet_NaN()); b.end_row();
+  b.append_f32(0, std::numeric_limits<float>::infinity()); b.end_row();
   CHECK(canon(b) == "{\"f\":\"3ff0000000000000\"}\n{\"f\":\"7ff8000000000000\"}\n{\"f\":\"7ff0000000000000\"}\n");
+  CHECK_THROWS_AS(b.append_f64(0, 1.0), std::logic_error);   // a narrowing is a bug (REQ-054)
+}
+
+// frugal: verifies REQ-054
+// frugal: verifies REQ-062
+TEST_CASE("typed appenders write the value into the column bytes", "[batch][typed]") {
+  constexpr ColumnDesc cols[] = {
+      {"i16", HL7C_T_INT16, HL7C_T_INT16, false},  {"u16", HL7C_T_UINT16, HL7C_T_UINT16, false},
+      {"i32", HL7C_T_INT32, HL7C_T_INT32, false},  {"f32", HL7C_T_FLOAT32, HL7C_T_FLOAT32, false},
+      {"dt", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, false}, {"dt_prec", HL7C_T_UINT8, HL7C_T_UINT8, false},
+      {"dt_zone", HL7C_T_INT16, HL7C_T_INT16, false},
+      {"tod", HL7C_T_INT64, HL7C_T_INT64, false},  {"tod_prec", HL7C_T_UINT8, HL7C_T_UINT8, false},
+      {"tod_zone", HL7C_T_INT16, HL7C_T_INT16, false},
+      {"code", HL7C_T_UINT8, HL7C_T_UINT8, false}, {"code_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+      {"tri", HL7C_T_UINT8, HL7C_T_UINT8, false},
+      {"cmp", HL7C_T_UINT8, HL7C_T_UINT8, false}, {"cmp_n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+      {"cmp_n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+      {"lf", HL7C_T_LIST, HL7C_T_FLOAT32, false},  {"li", HL7C_T_LIST, HL7C_T_INT32, false},
+  };
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  b.append_i16(0, -32768); b.append_u16(1, 65535); b.append_i32(2, -2147483647 - 1); b.append_f32(3, 0.5f);
+  b.append_dt(4, 1'700'000'000'000'000'000LL, 14, -300);
+  b.append_tod(7, 3'600'000'000'000LL, 6, 60);
+  b.append_code(10, 1, "XYZ");
+  b.append_tri(12, 2);
+  b.append_cmp(13, 1, 5.0f, std::nullopt);
+  b.list_push_f32(16, 1.5f); b.list_push_f32(16, -2.0f); b.end_list(16);
+  b.list_push_i32(17, 7); b.end_list(17);
+  b.end_row();
+  b.append_i16(0, 1); b.append_u16(1, 0); b.append_i32(2, 0); b.append_f32(3, 0.0f);
+  b.append_dt(4, 0, 4, 0);
+  b.append_tod(7, 0, 2, 0);
+  b.append_code(10, 7);   // table entry: no raw text
+  b.append_tri(12, 0);
+  b.append_cmp(13, 0, 1.0f, 2.0f);
+  b.end_list(16); b.end_list(17);
+  b.end_row();
+  auto at = [&](std::size_t c, auto v) {
+    std::memcpy(&v, b.column(c).data.data(), sizeof v);
+    return v;
+  };
+  CHECK(at(0, std::int16_t{}) == -32768);
+  CHECK(at(1, std::uint16_t{}) == 65535);
+  CHECK(at(2, std::int32_t{}) == INT32_MIN);
+  CHECK(at(3, float{}) == 0.5f);
+  CHECK(at(4, std::int64_t{}) == 1'700'000'000'000'000'000LL);
+  CHECK(at(5, std::uint8_t{}) == 14);
+  CHECK(at(6, std::int16_t{}) == -300);
+  CHECK(at(10, std::uint8_t{}) == 1);
+  CHECK(b.column(11).offsets == std::vector<std::int64_t>{0, 3, 3});
+  CHECK(b.column(11).validity[0] == 1);   // row 0 has raw text, row 1 is null
+  CHECK(b.column(14).validity[0] == 3);   // cmp_n1 present in both rows; n2 absent in row 0
+  CHECK(b.column(15).validity[0] == 2);
+  CHECK(b.column(16).children[0].data.size() == 8);
+  // type and range misuse throws without echoing input
+  CHECK_THROWS_AS(b.append_i16(1, 0), std::logic_error);          // column is uint16
+  CHECK_THROWS_AS(b.append_f32(2, 0.f), std::logic_error);        // column is int32
+  CHECK_THROWS_AS(b.list_push_f32(17, 0.f), std::logic_error);    // list<int32>
+  CHECK_THROWS_AS(b.append_dt(3, 0, 4, 0), std::logic_error);     // not a dt column group
+  CHECK_THROWS_AS(b.append_dt(4, 0, 4, 1441), std::logic_error);  // zone range
+  CHECK_THROWS_AS(b.append_tod(7, 86'400'000'000'000LL, 2, 0), std::logic_error);
+  CHECK_THROWS_AS(b.append_code(10, 256), std::logic_error);      // uint8 column
+  CHECK_THROWS_AS(b.append_tri(12, 3), std::logic_error);
+  CHECK_THROWS_AS(b.append_dt(16, 0, 4, 0), std::out_of_range);   // group runs past the last column
+}
+
+// frugal: verifies REQ-062
+TEST_CASE("a plan target without a column is rejected; every built plan target has one", "[batch][targets]") {
+  for (const char* t : {"none", "date32", "b64", "dec", "nonsense"}) CHECK(target_columns(t).n == 0);
+  for (const char* t : {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list"})
+    CHECK(target_columns(t).n > 0);
+  CHECK(target_columns("dt").n == 3);
+  CHECK(target_columns("float_list").type[0] == HL7C_T_LIST);
+  CHECK(target_columns("float_list").elem == HL7C_T_FLOAT32);
 }
 
 TEST_CASE("misuse is rejected without echoing input", "[batch][errors]") {

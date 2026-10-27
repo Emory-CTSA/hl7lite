@@ -57,9 +57,11 @@ TEST_CASE("fixtures cover the edge cases", "[fixtures]") {
 
 TEST_CASE("fixture NaN payloads all canonicalize", "[fixtures]") {
   // Non-canonical NaN bit patterns exist in the stored data but never in the canonical text.
+  // No generated kind has a float64 column since REQ-054, so the check runs over a custom table.
+  constexpr ColumnDesc kF64[] = {{"d", HL7C_T_FLOAT64, HL7C_T_FLOAT64, false}, {"l", HL7C_T_LIST, HL7C_T_FLOAT64, false}};
   bool found_payload = false;
-  for (int k = 0; k < HL7C_KIND_COUNT && !found_payload; ++k) {
-    const RecordBatch b = fixture_batch(k, 1);
+  for (int k = 0; k < 1 && !found_payload; ++k) {
+    const RecordBatch b = fixture_batch(std::span<const ColumnDesc>(kF64), 1);
     for (std::size_t c = 0; c < b.column_count(); ++c) {
       const Column& col = b.column(c);
       const Column& v = col.desc.type == HL7C_T_LIST ? col.children[0] : col;

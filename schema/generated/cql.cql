@@ -93,7 +93,7 @@ CREATE TABLE lab_result (
   code_system text,
   name text,
   value_type text,
-  value_num double,
+  value_num float,
   value_text text,
   unit text,
   ref_range text,
@@ -132,7 +132,7 @@ CREATE TABLE numeric_sample (
   channel_id text,
   channel_type text,
   value_type text,
-  value double,
+  value float,
   value_text text,
   unit text,
   ref_range text,
@@ -170,7 +170,7 @@ CREATE TABLE waveform_segment (
   channel_type text,
   sample_period_ms float,
   nsamp int,
-  samples list<double>,
+  samples list<float>,
   extras list<frozen<tuple<text,int,int,int,int,int,blob>>>,
   PRIMARY KEY (control_id, seq)
 );

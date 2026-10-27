@@ -31,12 +31,15 @@ std::int64_t gen_int(Rng& r, hl7c_type t) {
   if (t == HL7C_T_BOOL) return static_cast<std::int64_t>(r.below(2));
   int bits = static_cast<int>(fixed_width(t)) * 8;
   std::uint64_t pick = r.next();
-  std::int64_t lo = bits == 64 ? std::numeric_limits<std::int64_t>::min() : -(std::int64_t{1} << (bits - 1));
-  std::int64_t hi = bits == 64 ? std::numeric_limits<std::int64_t>::max() : (std::int64_t{1} << (bits - 1)) - 1;
+  const bool uns = t == HL7C_T_UINT8 || t == HL7C_T_UINT16;
+  std::int64_t lo = uns ? 0 : bits == 64 ? std::numeric_limits<std::int64_t>::min() : -(std::int64_t{1} << (bits - 1));
+  std::int64_t hi = uns ? (std::int64_t{1} << bits) - 1
+                        : bits == 64 ? std::numeric_limits<std::int64_t>::max() : (std::int64_t{1} << (bits - 1)) - 1;
   if (pick % 2 == 0) {
-    const std::int64_t edges[] = {lo, hi, 0, -1, 1};
+    const std::int64_t edges[] = {lo, hi, 0, uns ? 2 : -1, 1};
     return edges[(pick >> 8) % 5];
   }
+  if (uns) return static_cast<std::int64_t>(r.next() >> (64 - bits));
   std::uint64_t x = r.next() << (64 - bits);  // keep the low `bits` bits, sign-extended
   return static_cast<std::int64_t>(x) >> (64 - bits);
 }
@@ -67,7 +70,8 @@ std::string_view gen_string(Rng& r) { return kStrings[r.below(std::size(kStrings
 
 void add_scalar(RecordBatch& b, std::size_t ci, Rng& r, hl7c_type t) {
   switch (t) {
-    case HL7C_T_FLOAT32: case HL7C_T_FLOAT64: b.append_f64(ci, gen_float(r, t == HL7C_T_FLOAT32)); break;
+    case HL7C_T_FLOAT32: b.append_f32(ci, static_cast<float>(gen_float(r, true))); break;
+    case HL7C_T_FLOAT64: b.append_f64(ci, gen_float(r, false)); break;
     case HL7C_T_STRING: b.append_bytes(ci, gen_string(r)); break;
     case HL7C_T_BYTES: b.append_bytes(ci, gen_bytes(r)); break;
     default: b.append_int(ci, gen_int(r, t)); break;
@@ -76,7 +80,8 @@ void add_scalar(RecordBatch& b, std::size_t ci, Rng& r, hl7c_type t) {
 
 void add_item(RecordBatch& b, std::size_t ci, Rng& r, hl7c_type t) {
   switch (t) {
-    case HL7C_T_FLOAT32: case HL7C_T_FLOAT64: b.list_push_f64(ci, gen_float(r, t == HL7C_T_FLOAT32)); break;
+    case HL7C_T_FLOAT32: b.list_push_f32(ci, static_cast<float>(gen_float(r, true))); break;
+    case HL7C_T_FLOAT64: b.list_push_f64(ci, gen_float(r, false)); break;
     case HL7C_T_STRING: b.list_push_bytes(ci, gen_string(r)); break;
     case HL7C_T_BYTES: b.list_push_bytes(ci, gen_bytes(r)); break;
     default: b.list_push_int(ci, gen_int(r, t)); break;

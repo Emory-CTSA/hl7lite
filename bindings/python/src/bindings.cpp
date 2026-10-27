@@ -34,6 +34,8 @@ py::dtype dtype_for(int32_t type) {
     case HL7C_T_BOOL: return py::dtype("uint8");
     case HL7C_T_INT8: return py::dtype("int8");
     case HL7C_T_INT16: return py::dtype("int16");
+    case HL7C_T_UINT8: return py::dtype("uint8");
+    case HL7C_T_UINT16: return py::dtype("uint16");
     case HL7C_T_INT32: return py::dtype("int32");
     case HL7C_T_INT64:
     case HL7C_T_TIMESTAMP_NS: return py::dtype("int64");

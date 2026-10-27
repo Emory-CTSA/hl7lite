@@ -93,7 +93,7 @@ CREATE TABLE lab_result (
   code_system TEXT,
   name TEXT,
   value_type TEXT,
-  value_num DOUBLE PRECISION,
+  value_num REAL,
   value_text TEXT,
   unit TEXT,
   ref_range TEXT,
@@ -132,7 +132,7 @@ CREATE TABLE numeric_sample (
   channel_id TEXT,
   channel_type TEXT,
   value_type TEXT,
-  value DOUBLE PRECISION,
+  value REAL,
   value_text TEXT,
   unit TEXT,
   ref_range TEXT,
@@ -170,7 +170,7 @@ CREATE TABLE waveform_segment (
   channel_type TEXT,
   sample_period_ms REAL,
   nsamp INTEGER NOT NULL,
-  samples DOUBLE PRECISION[] NOT NULL,
+  samples REAL[] NOT NULL,
   extras JSONB NOT NULL,
   PRIMARY KEY (control_id, seq)
 );

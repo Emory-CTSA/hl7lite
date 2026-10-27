@@ -154,6 +154,8 @@ POLICY = ROOT / "tools/data/engine_policy.yaml"
 MAGIC2 = b"H7FE2\0\0\0"
 SEGENT, TYPEENT, PLANREC, PENTRY, VERREC, HDR = 20, 5, 20, 4, 32, 48
 UNBUILT_ID = 255
+# Targets that have a schema column (core/include/hl7core/batch.hpp target_columns; docs/BATCH_TARGETS.md). none/date32/b64/dec have none.
+COLUMN_TARGETS = {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list"}
 MAX_FIELD = 96
 MAX_VERSION_TABLE = 16384   # bytes of one version's SegEnt + displacement block (v2.5.1 is about 3 KB)
 M32 = 0xFFFFFFFF
@@ -204,6 +206,9 @@ def check_policy(raw, engines=None):  # frugal: REQ-064
             entries.append({"comp": e["comp"], "sub": e["sub"], "engine": e["engine"], "target": e["target"], "dt": tuple(e.get("dt") or ())})
         fit(len(entries), 8, f"plan {name} entry count")
         plans[name] = {"entries": entries, "narrowing": bool(p.get("narrowing")), "unbuilt": _is_unbuilt(entries, unbuilt, engines)}
+        for e in entries:   # a built plan whose target has no schema column cannot be stored (REQ-062; mirrors batch.hpp target_columns)
+            if not plans[name]["unbuilt"] and e["target"] != "none" and e["target"] not in COLUMN_TARGETS:
+                bad(f"plan {name}: target {e['target']!r} has no schema column (add one in batch.hpp target_columns first)")
     if list(plans)[:1] != ["none"] or plans["none"]["entries"]:
         bad("plans: the first plan is none, with no entries")
     fit(len(plans) - 1, 8, "plan count")

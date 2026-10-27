@@ -1,6 +1,6 @@
 schema_version: 1
 kind: waveform_segment
-record_version: 1
+record_version: 2   # 2: samples list<float64> -> list<float32> (REQ-054)
 fields:   # one row per waveform OBX
   - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
   - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC"}
@@ -10,4 +10,4 @@ fields:   # one row per waveform OBX
   - {name: channel_type, type: string, nullable: true, doc: "channel type tag"}
   - {name: sample_period_ms, type: float32, nullable: true, unit: ms, doc: "sampling period"}
   - {name: nsamp, type: int32, doc: "number of samples in the segment"}
-  - {name: samples, type: "list<float64>", doc: "decoded sample values"}
+  - {name: samples, type: "list<float32>", doc: "decoded sample values"}

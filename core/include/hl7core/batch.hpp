@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -25,14 +26,43 @@ using schema::ColumnDesc;
 
 constexpr std::size_t fixed_width(hl7c_type t) {
   switch (t) {
-    case HL7C_T_BOOL: case HL7C_T_INT8: return 1;
-    case HL7C_T_INT16: return 2;
+    case HL7C_T_BOOL: case HL7C_T_INT8: case HL7C_T_UINT8: return 1;
+    case HL7C_T_INT16: case HL7C_T_UINT16: return 2;
     case HL7C_T_INT32: case HL7C_T_FLOAT32: return 4;
     case HL7C_T_INT64: case HL7C_T_FLOAT64: case HL7C_T_TIMESTAMP_NS: return 8;
     default: return 0;  // string, bytes, list, extras
   }
 }
 constexpr bool is_varlen(hl7c_type t) { return t == HL7C_T_STRING || t == HL7C_T_BYTES; }
+
+// Stored form of a plan target (DES-043, REQ-062): the consecutive columns a value of that target occupies, starting at the column the
+// appender is given. n == 0: the target has no column (none, date32, b64, dec, unknown names) and a plan using it is a load error.
+//   dt  : timestamp_ns, uint8 precision (digits given), int16 zone minutes      tod : int64 ns since midnight, uint8, int16
+//   code: uint8 (uint16 for tables over 255 values) index, string raw text (set only for index 1)
+//   tristate: uint8 (0 false, 1 true, 2 unknown)        cmp: uint8 comparator, float32, float32
+//   float_list: list<float32>. Scalars: one column of the matching type.
+struct TargetColumns {
+  std::uint8_t n = 0;
+  hl7c_type type[3] = {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL};
+  hl7c_type elem = HL7C_T_BOOL;   // element type when type[0] is a list
+};
+// frugal: REQ-062
+constexpr TargetColumns target_columns(std::string_view t) {
+  using C = TargetColumns;
+  if (t == "int16") return C{1, {HL7C_T_INT16, {}, {}}, HL7C_T_INT16};
+  if (t == "int32") return C{1, {HL7C_T_INT32, {}, {}}, HL7C_T_INT32};
+  if (t == "int64") return C{1, {HL7C_T_INT64, {}, {}}, HL7C_T_INT64};
+  if (t == "uint16") return C{1, {HL7C_T_UINT16, {}, {}}, HL7C_T_UINT16};
+  if (t == "float") return C{1, {HL7C_T_FLOAT32, {}, {}}, HL7C_T_FLOAT32};
+  if (t == "double") return C{1, {HL7C_T_FLOAT64, {}, {}}, HL7C_T_FLOAT64};
+  if (t == "dt") return C{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_TIMESTAMP_NS};
+  if (t == "tod") return C{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_INT64};
+  if (t == "code") return C{2, {HL7C_T_UINT8, HL7C_T_STRING, {}}, HL7C_T_UINT8};
+  if (t == "tristate") return C{1, {HL7C_T_UINT8, {}, {}}, HL7C_T_UINT8};
+  if (t == "cmp") return C{3, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_FLOAT32}, HL7C_T_UINT8};
+  if (t == "float_list") return C{1, {HL7C_T_LIST, {}, {}}, HL7C_T_FLOAT32};
+  return C{};
+}
 
 struct Column {
   ColumnDesc desc{};
@@ -87,12 +117,32 @@ class RecordBatch {
 
   // One value per column per row, in any column order, then end_row().
   void append_null(std::size_t c);                        // nullable columns only
-  void append_int(std::size_t c, std::int64_t v);         // bool, int8..int64, timestamp_ns (range checked)
-  void append_f64(std::size_t c, double v);               // float32 (narrowed), float64
+  void append_int(std::size_t c, std::int64_t v);         // bool, int8..int64, uint8/uint16, timestamp_ns (range checked)
+  void append_f64(std::size_t c, double v);               // float64 only; a float32 column throws (a narrowing is a bug, REQ-054)
   void append_bytes(std::size_t c, std::string_view v);   // string (UTF-8 validated), bytes
+  // Typed appenders (REQ-054, REQ-062): the value goes straight into the column bytes; the column type must match exactly.
+  // frugal: REQ-054
+  void append_i16(std::size_t c, std::int16_t v);
+  void append_u16(std::size_t c, std::uint16_t v);
+  void append_i32(std::size_t c, std::int32_t v);
+  void append_f32(std::size_t c, float v);
+  void append_u8(std::size_t c, std::uint8_t v);
+  // Composite targets write the consecutive columns of target_columns(): c, c+1, c+2. All column types are checked before anything
+  // is written. A null value is append_null on each of the columns.
+  void append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t precision, std::int16_t zone_min);   // zone: +-1440
+  void append_tod(std::size_t c, std::int64_t ns_since_midnight, std::uint8_t precision, std::int16_t zone_min);
+  // index 0 absent, 1 not in table (raw is stored in c+1; otherwise c+1 gets null, or "" when it is not nullable), 2.. a table entry.
+  // Column c is uint8 or uint16 and the index must fit.
+  void append_code(std::size_t c, std::uint32_t index, std::string_view raw = {});
+  void append_tri(std::size_t c, std::uint8_t v);          // 0 false, 1 true, 2 unknown
+  // c: uint8 comparator; c+1, c+2: float32 numbers, null (nullable columns) when nullopt.
+  void append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<float> n2);
   // Lists and extras: push items, then end_list(c) closes the row's value (an empty list is end_list alone).
   void list_push_int(std::size_t c, std::int64_t v);
-  void list_push_f64(std::size_t c, double v);
+  void list_push_f64(std::size_t c, double v);   // list<float64> only
+  void list_push_f32(std::size_t c, float v);
+  void list_push_i32(std::size_t c, std::int32_t v);
+  void list_push_i16(std::size_t c, std::int16_t v);
   void list_push_bytes(std::size_t c, std::string_view v);
   void list_push_extra(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                        std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,

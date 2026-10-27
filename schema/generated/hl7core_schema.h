@@ -17,7 +17,9 @@ typedef enum hl7c_type {
   HL7C_T_BYTES = 8,
   HL7C_T_TIMESTAMP_NS = 9,
   HL7C_T_LIST = 10,
-  HL7C_T_EXTRAS = 11
+  HL7C_T_EXTRAS = 11,
+  HL7C_T_UINT8 = 12,
+  HL7C_T_UINT16 = 13
 } hl7c_type;
 
 typedef enum hl7c_kind {
