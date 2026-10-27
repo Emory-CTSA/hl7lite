@@ -1,0 +1,53 @@
+# Extract wiring (P6b; REQ-055, REQ-064, REQ-066, ISS-084, DES-041)
+
+## Survey: the extract flow today (before this step)
+- C++ has no message -> batch converter. `RecordBatch` is filled only by `fixtures.cpp` and tests; the Python package (`hl7lite/`) does the
+  real extraction (not touched). The C++ "extract" is the bench runner task (`bench/runners/hl7core/hl7core_runner.cpp`, `process()`):
+  `parse()`, then per OBX `OBX.2 == NM|NA` -> `decode_numbers(float*)` summed; PID/PV1/OBR fields only summed by size.
+- Numbers: OBX.5 NM and NA (waveform samples) are decoded by the same bulk call; the type test is a string compare, not the router.
+- Timestamps: `TimeParser` / `decode_times` (time.hpp) are called only by profile recipes/hooks (`Resolver::resolve`, text outputs) and tests.
+- MSH.9 partition key: `Resolver::kind_for(msg)` evaluates dispatch rules on the MSH.9 text; nothing is decoded into a code column.
+- Router users before this step: `Resolver::plan_for/engine_for` (value_rules, then OBX.2, then table), `digit_stats_mode` (`obx5_plan`,
+  `engine_plan`), profile loader (`value_rules` plan names; a target without a column is a load error, `profile.cpp`).
+- Counters: `BatchReport::add_values` existed but nothing in the library called it; callers did.
+
+## Wiring (opt-in; `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`)
+- `PlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
+  message's); `plan(msg, seg, field)` = OBX.5 by OBX.2 (`obx5(type)`) else `engine_plan`; both cached per version in small direct-mapped
+  tables so the perfect-hash modulos run once per distinct type/segment. A `Resolver::plan_for` plan (value_rules) goes to `put` unchanged.
+- `put(plan, field, msg, batch, col, ncols, record, pos, report)`: slices by the plan (`slice_field`, message separators, escape
+  fallback), decodes each entry with its own engine (`engine_ops`; dt/tod keep precision and zone), appends with the typed appenders
+  (`append_f32/f64/i16/i32/u16/dt/tod/cmp`, `list_push_f32`), and feeds `BatchReport::add_values` (rounded, too_wide + first position, bad).
+- parse(), tokenizer and index never include it. The runner has `--router` (own function `process_router`); router off is the old code.
+- Value rules: a rule names a whole plan (`nm_f64`, `cq_f32`, ...); the caller passes `Resolver::plan_for(...)` to `put`.
+
+## Behavior when the plan has no place to go (P6c, user rule: everything is stored; undecoded as text, decoded in its typed form)
+- A binding is `ncols` consecutive batch columns; plan entries take column groups in order, each group must match `target_columns()` types.
+- Opt-in: pass an `ExtraCtx{extras column, segment, set_id, field}` to `put()`, or call `store_message(msg, batch, binding)`. Without it
+  `put()` keeps the P6b behavior (undecoded values only counted, nothing stored). parse(), tokenizer and index never call either.
+- Undecoded values are appended to the batch's `extras` column (no new column, no schema/digest change) as
+  `{segment, set_id, field, repetition, component, subcomponent, raw}` with the raw slice text, byte-identical. Decoded values are not duplicated.
+  Positions: field = HL7 number (MSH-aware); set_id = 1-based occurrence of the segment name in the message; repetition = 1-based `~` index;
+  component/subcomponent = 1-based, subcomponent 0 = the whole component; a whole field is repetition 0, component 0, subcomponent 0.
+- What goes to text: an entry whose target group is missing or mismatched, or whose target has no decoder here (`code`, `tristate`,
+  `int64`, `date32`, `b64`, `dec`); a token the engine rejects (`bad` is still counted, `undecoded` is not); further repetitions of a scalar
+  target; parts of a planned field the plan names no entry for (CQ units, SN separator, TS.2, ...); every field with no plan (ST/TX/FT/CWE,
+  names, ids, Z-segments, segments outside the kinds), whole. Escapes are stored raw (not unescaped). Empty fields store nothing.
+- `BatchReport::undecoded` counts the values appended to extras (decoded-in-full and rejected tokens excluded).
+- `store_message`: walks every segment and non-empty field once (MSH-1 and MSH-2 included). The first non-empty occurrence of a bound field
+  with a plan goes through `put()` into its binding; any other field (unbound, no plan, a repeat of a used binding) is one whole extra. Bindings
+  with no occurrence get null (empty list). It closes the extras list; the caller fills its other columns and ends the row. One binding is
+  one value per row: a message with several OBX needs a row per OBX (the bindings then repeat), or the later ones go whole to extras.
+- Money (PV1-47 etc., `nm_f64`, target double): typed when the binding has a float64 column; with float32/no double column it is stored as text.
+  No double column is added to any kind.
+- SN (`sn_cmp`): a cmp group (u8, f32, f32) takes SN.1/2/4; with only a float32 column, SN.2 fills it, the comparator and SN.4 are text.
+- CQ -> CQ.1 as float32 (units are text). TS -> TS.1 (`ts_c1`) into the dt group (UTC ns, digits given, zone applied; no zone = profile zone).
+- Scalar groups must be nullable (missing/bad -> null).
+- The runner's `process_router` keeps summing only (no batch, no extras).
+- `too_wide`: stored as the nearest float, counted, `BatchReport::error` set with record index and field offset (REQ-066).
+- Shipped kinds (numeric_sample.value, waveform_segment.samples) already fit `nm_f32`/`na_f32`; dt/tod/code/cmp columns are added to a kind
+  only when a kind needs them. Not wired: MSH.9 partition key (needs a table choice for `code`), OBX.3/OBX.6 dictionaries.
+
+## Gate (M): not measured (machine was not quiet). Needs a quiet machine pinned to core 5.
+Run `--task extract` per synthetic class with and without `--router`, against the build of the commit before P6b; checksums
+(`--checksum`, with and without `--router`) were identical on all six classes.

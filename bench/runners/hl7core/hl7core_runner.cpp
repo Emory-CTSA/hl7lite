@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -17,7 +18,9 @@
 #include "hl7core/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
 #include "hl7core/generated/field_types.hpp"
+#include "hl7core/extract.hpp"
 #include "hl7core/router.hpp"
+#include "hl7core/slicer.hpp"
 #endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
@@ -63,6 +66,7 @@ bool g_escape_flag = true;     // --no-escape-flag: parse without the escape sca
 enum class NumMode { f32, f64, f64_bulk };
 NumMode g_mode = HL7CORE_RUNNER_LEGACY_LIB ? NumMode::f64 : NumMode::f32;
 bool g_cast_f32 = false;       // --checksum --f64: hash (float)double
+bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
 // longer than the decode of a locked token).
@@ -194,6 +198,9 @@ struct Hl7coreRunner {
         hl7core::Message msg;
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
+#if !HL7CORE_RUNNER_LEGACY_LIB
+        std::unique_ptr<hl7core::PlanExtractor> ex;   // --router only: version selected once per message, then plan lookups
+#endif
         State() = default;
         State(const State&) = delete;
         State& operator=(const State&) = delete;
@@ -229,6 +236,7 @@ struct Hl7coreRunner {
 #if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
 #else
+        if (g_router) return process_router(st, rec, extract, c);   // a separate function: the router-off loop below is the old code
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
 #endif
         double acc = 0;
@@ -276,6 +284,76 @@ struct Hl7coreRunner {
         g_sink = g_sink + acc;
         return true;
     }
+
+#if !HL7CORE_RUNNER_LEGACY_LIB
+    // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (PlanExtractor: version selected once per message, plan
+    // lookups cached) instead of the NM/NA test. A single f32 stream plan decodes as above; other non-empty plans are sliced (a sliced
+    // field's slice sizes stand for its decode); no plan = repetition sizes, as for text. FNV checksums equal router off on NM/NA data.
+    // frugal: REQ-055
+    static bool process_router(State& st, sv rec, bool extract, Checks& c) {
+        const hl7core::Message& m = st.msg;
+        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        double acc = 0;
+        long obx = 0, val = 0;
+        const std::size_t n = m.segment_count();
+        if (extract) {
+            if (!st.ex) st.ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
+            st.ex->begin(m);
+        }
+        const hl7core::PlanExtractor::Routed* memo = nullptr;
+        std::uint16_t memo_w = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint32_t tg = m.tag(i);
+            if (tg == kObx && m.is_segment(i, kObx)) {
+                ++obx;
+                const sv v = m.field(i, 5);
+                if (!v.empty()) {
+                    const long seps = count_rep_comp(v);
+                    val += 1 + seps;
+                    if (extract) {
+                        // caller-side memo of the previous OBX's two-letter type (valid for this message: begin() above)
+                        const sv ty = m.field(i, 2);
+                        std::uint16_t w = 0;
+                        if (ty.size() == 2) std::memcpy(&w, ty.data(), 2);
+                        if (!memo || w != memo_w || ty.size() != 2) {
+                            memo = &st.ex->obx5(ty);
+                            memo_w = ty.size() == 2 ? w : 0;
+                        }
+                        const auto& routed = *memo;
+                        const hl7core::PlanRef& plan = routed.plan;
+                        if (routed.f32_stream) {
+                            if (g_mode == NumMode::f32) {
+                                if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
+                                hl7core::NumberCount nc;
+                                const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
+                                acc += sum_array(st.nums.data(), k);
+                            } else if (g_mode == NumMode::f64_bulk) {
+                                if (st.nums64.size() < static_cast<std::size_t>(seps) + 1) st.nums64.resize(seps + 1);
+                                hl7core::NumberCount nc;
+                                const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums64.data(), st.nums64.size(), nc);
+                                acc += sum_array(st.nums64.data(), k);
+                            } else {
+                                RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
+                            }
+                        } else if (plan.n) {
+                            hl7core::slice_field(v, plan, m.separators(), m.has_escape(), [&](std::uint32_t, std::uint8_t, sv t) {
+                                acc += (double)t.size();
+                                return true;
+                            });
+                        } else {
+                            hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
+                        }
+                    }
+                }
+            } else if (extract && (tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
+                m.for_each_field(i, [&](std::size_t, sv v) { acc += (double)v.size(); });
+            }
+        }
+        c.seg += (long)n; c.obx += obx; c.val += val;
+        g_sink = g_sink + acc;
+        return true;
+    }
+#endif
 };
 
 }  // namespace
@@ -307,6 +385,9 @@ int checksum_mode(int argc, char** argv) {
     std::uint64_t h = 1469598103934665603ull, n = 0;
     hl7core::Message msg;
     std::vector<float> fl;
+#if !HL7CORE_RUNNER_LEGACY_LIB
+    hl7core::PlanExtractor ex{hl7core::EngineContext{}};
+#endif
     hl7core::NumberCount tc;  // f32: summed counters of the bulk decode
     for (const std::string& path : files) {
         Hl7coreRunner::File f;
@@ -315,10 +396,20 @@ int checksum_mode(int argc, char** argv) {
         f.records(recs);
         for (const sv rec : recs) {
             if (!hl7core::parse(rec, msg).ok()) continue;
+#if !HL7CORE_RUNNER_LEGACY_LIB
+            if (g_router) ex.begin(msg);
+#endif
             for (std::size_t i = 0; i < msg.segment_count(); ++i) {
                 if (!msg.is_segment(i, Hl7coreRunner::kObx)) continue;
                 const sv type = msg.field(i, 2), v = msg.field(i, 5);
-                if (v.empty() || (type != "NM" && type != "NA")) continue;
+                bool numeric = type == "NM" || type == "NA";
+#if !HL7CORE_RUNNER_LEGACY_LIB
+                if (g_router) {
+                    const hl7core::PlanRef& plan = ex.plan(msg, i, 5);
+                    numeric = plan.n == 1 && plan.e[0].comp == 0 && plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f32);
+                }
+#endif
+                if (v.empty() || !numeric) continue;
                 const auto mix = [&](std::uint64_t u) {
                     h = (h ^ u) * 1099511628211ull;
                     ++n;
@@ -826,6 +917,7 @@ int main(int argc, char** argv) {
         if (a == "--f64") g_mode = NumMode::f64;
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
         if (a == "--cast-f32") g_cast_f32 = true;
+        if (a == "--router") g_router = true;
     }
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;

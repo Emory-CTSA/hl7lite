@@ -29,6 +29,24 @@ S1d engine interface + adapters (code and unit tests), S1e first part (`value_ru
 8. **`too_wide` (changes D2/ruling 4/REQ-059):** the token is stored as the nearest float32 (output stays aligned with the tokens) and counted `too_wide`; `parse_batch` keeps parsing and reports the count plus a per-batch error flag (position of the first, no text echoed); the caller decides. **Exponent forms are `bad`.**
 9. **Columns:** `source_offset` and other non-value columns int64; a double column is added only when a rule needs it. P5 order: `tod`, `code`, `cmp`, `dec`, `date32`, `b64`; XTN/XON integer engine: no. Open questions 1-5, 7, 9, 10 closed by these answers. Untracked `AGENTS.md` and `bench/results/summary*.md` stay untracked.
 
+## P6c: store everything (user, 2026-10-27, mid-P6b; replaces the P6b "not decoded, nothing stored, counted undecoded" defaults)
+**Rule:** nothing is dropped. A value that is decoded goes to its typed column; a value that is not decoded goes in as text. Decoded values are not duplicated as text.
+**Where the text goes:** the existing `extras` column (every kind has it, DES-010: `{segment, set_id, field, repetition, component, subcomponent, raw}`, `RecordBatch::list_push_extra`). No new schema column, no digest change.
+**What counts as undecoded (each stores its raw slice text with its position):**
+1. A plan entry with no column group, a mismatched group, or an engine with no decoder here (`code`, `tristate`, `int64`, `date32`, `b64`, `dec`; money `nm_f64` when there is no double column).
+2. A token the engine rejects (`bad`): kept as raw text; the `bad` counter still counts it.
+3. Extra repetitions of a scalar target, and SN parts with no column (the comparator, SN.4): raw text for that component only.
+4. Every field with no plan (ST/TX/FT/CWE, names, ids, Z-segments, segments outside the kinds): the whole field, component = 0.
+**Changes:**
+- `PlanExtractor::put` gains an `ExtraCtx{extras column, segment, set_id, field, repetition}` (optional) and calls `list_push_extra` for items 1-3; `BatchReport::undecoded` stays a count of values that went to text (rename not needed).
+- New `PlanExtractor::store_message(msg, batch, binding)` walks every segment and field once: planned fields go through `put`; unplanned fields go to extras whole. It never calls `parse()`/tokenizer internals differently and stays opt-in.
+- A field decoded in full and `ok` stores nothing extra. A partly decoded field stores only the undecoded slices.
+- `docs/EXTRACT_WIRING.md` "Behavior when the plan has no place to go" is rewritten; the runner `process_router` keeps summing only (no batch).
+**Tests (core/tests/extract_test.cpp, hand-made 2.3 and 2.6 messages, no PHI):** a message with every case above; assert (a) each decoded value is in its typed column and absent from extras, (b) each undecoded slice is in extras with the right segment/field/rep/component and byte-identical text, (c) a round trip: typed values + extras rebuild every non-empty field of the message (count of stored values == count of non-empty tokens), (d) bad token, money without a double column, comparator-less SN, second repetition, Z-segment, text field.
+**Cost / gates:** extras appends only on the undecoded path; the speed gate stays unmeasured until a quiet core-5 run (user: machine was not quiet). `store_message` on text-heavy messages is a new cost; measure it separately then.
+**Open points (my defaults, tell me if wrong):** unplanned fields in segments that map to no kind go to extras of the batch the caller passes; empty fields store nothing; escapes are stored raw (undecoded), not unescaped.
+**Sequencing:** P6b (current tree) is not committed yet, waiting for the matrix (running). Plan: finish P6c on the same tree, then run the matrix and commit P6b+P6c together, or commit P6b first if you prefer two commits.
+
 ## Component architecture (task 6; D18)
 Six components with one-way dependencies; each is its own directory/target, tested alone:
 1. **Table generation** (`tools/`): the generators read the hl7spec YAML directly (D12); `tools/data/engine_policy.yaml`; generators -> `core/include/hl7core/generated/*` and the runtime table file. Python, development time only. The HAPI extractor (`tools/gen_hl7_structures.py`) and `schema/hl7_structures/*.yaml` stay in the repo, unused by the generator.

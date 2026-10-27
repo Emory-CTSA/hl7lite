@@ -1,0 +1,192 @@
+// Extract layer (component 4, P6b; REQ-055, REQ-064, REQ-066, ISS-084): turns a field of a parsed Message into batch values through the
+// router's plans. Opt-in: parse(), the tokenizer and the index never include or call it; a caller that does not use PlanExtractor gets
+// exactly the old behavior. See docs/EXTRACT_WIRING.md.
+//
+// Flow: begin(msg) selects the message's HL7 version once (MSH-12); plan(msg, seg, field) is the router answer (OBX.5 by OBX.2, else the
+// generated table; a Resolver with value_rules can be asked instead: Resolver::plan_for); put() slices the field by the plan, decodes each
+// entry with its own engine (engine.hpp) and appends the result with the typed appenders (batch.hpp), counting into the BatchReport.
+//
+// Column rule: a binding is `ncols` consecutive batch columns starting at `col`. Plan entries take column groups in order
+// (target_columns(): float -> 1 column, dt -> 3, cmp -> 3, float_list -> 1 list, ...). An entry whose group does not exist or does not
+// match the column types is NOT decoded: it is counted `undecoded` (one per field occurrence) and nothing is stored. The same holds for
+// targets with no decoder here: code and tristate (no dictionary is chosen by the plan), date32, b64, dec, int64. A cmp entry takes the
+// next two float entries (SN.2, SN.4) as its numbers; without a cmp group those floats fill float groups as ordinary entries. Scalar
+// groups must be nullable (a value that is missing, empty or bad is stored as null); a group of a non-nullable column is ineligible.
+// Columns of the binding left over after the plan get null (empty list).
+// Tokens beyond the first one of a scalar target (repetitions) are counted `undecoded` and dropped, unless an ExtraCtx is passed (P6c):
+// then everything not decoded is stored as raw text in the extras column (see put(), store_message()); a token the engine rejects is
+// kept as text too (and still counted `bad`, not `undecoded`). Decoded values are never duplicated as text. Escapes are stored raw.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "hl7core/batch.hpp"
+#include "hl7core/engine.hpp"
+#include "hl7core/message.hpp"
+#include "hl7core/recipe.hpp"
+#include "hl7core/router.hpp"
+#include "hl7core/slicer.hpp"
+#include "hl7core/time.hpp"
+
+namespace hl7core {
+
+// frugal: REQ-055
+// frugal: REQ-064
+// frugal: REQ-066
+class PlanExtractor {
+ public:
+  // The time parser (profile zone) outlives the extractor.
+  explicit PlanExtractor(const EngineContext& ctx) : rt_(&RoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
+  PlanExtractor(const PlanExtractor&) = delete;
+  PlanExtractor& operator=(const PlanExtractor&) = delete;
+
+  // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
+  // one comparison).
+  void begin(const Message& m) {
+    const std::string_view v = m.segment_count() ? m.field(0, 12) : std::string_view();
+    bool same = v.size() == last_n_;   // last_n_ > 8: nothing cached
+    for (std::size_t i = 0; same && i < v.size(); ++i) same = v[i] == last_[i];
+    if (!same) {
+      const unsigned nv = rt_->version_index(v);
+      if (!have_ver_ || nv != ver_) clear_caches();
+      ver_ = nv;
+      have_ver_ = true;
+      if (v.size() <= sizeof last_) {
+        last_n_ = static_cast<unsigned char>(v.size());
+        std::memcpy(last_, v.data(), v.size());
+      } else {
+        last_n_ = 255;
+      }
+    }
+  }
+  unsigned version() const { return ver_; }
+
+  // The router answer for `field` of segment `seg` of the message passed to begin(). Empty plan = leave the field as text.
+  // The perfect-hash probes (two modulos each) are cached per version in small direct-mapped tables: the OBX.2 type -> plan, and the
+  // segment tag -> segment entry (one probe per segment kind, then a popcount per field).
+  // frugal: ISS-084
+  // The reference stays valid until the next begin() that changes the version.
+  const PlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
+    const std::uint32_t tag = m.tag(seg);
+    if (tag == kObxTag && field == 5) return obx5(m.field(seg, 2)).plan;
+    return other(tag, field);
+  }
+  // OBX.5 by the OBX.2 text the caller already has (what the hot loop of an extractor uses): the plan, and whether it is the single
+  // float32 stream plan (the NM default) so that a loop tests one byte.
+  struct Routed {
+    std::uint32_t key = 0;   // cache key of the type text, 0 = empty slot
+    bool f32_stream = false;
+    PlanRef plan;
+  };
+  const Routed& obx5(std::string_view ty) {
+    if (ty.size() == 2) {   // the usual case: a two-letter type already in the table (an empty slot has key 0 and no plan)
+      std::uint16_t w;
+      std::memcpy(&w, ty.data(), 2);
+      const Routed& s = types_[(w ^ (w >> 8)) & (kSlots - 1)];
+      if (s.key == w) return s;
+    }
+    return obx5_slow(ty);
+  }
+
+ private:
+  [[gnu::noinline]] const Routed& obx5_slow(std::string_view ty) {
+    const std::uint32_t k = type_key(ty);
+    Routed& s = types_[(k ^ (k >> 8)) & (kSlots - 1)];
+    if (s.key != k || k == 0) {
+      s.key = k;
+      s.plan = k ? rt_->plan(rt_->type_plan_id(ver_, ty)) : PlanRef{};
+      s.f32_stream = s.plan.n == 1 && s.plan.e[0].comp == 0 && s.plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32);
+    }
+    return s;
+  }
+
+ public:
+  // Decodes `field` per `plan` into columns [col, col + ncols) of `b` (exactly one value per column; the caller ends the row).
+  // `record` is the batch position of the message, `pos` the byte offset of the field (reported with the first too_wide, REQ-066).
+  // Returns the number of plan entries stored.
+  // With `x` (P6c, store everything) every value the plan does not decode is also appended to the extras column x->col of `b`: the raw
+  // slice text with its position (segment, set_id, field, repetition, component, subcomponent; see ExtraCtx). Without `x` such values
+  // are only counted (the P6b behavior). The caller closes the extras list (b.end_list(x->col)) once per row.
+  struct ExtraCtx {
+    std::size_t col = 0;            // the extras column of the batch
+    std::string_view segment;       // segment name
+    std::int32_t set_id = 0;        // 1-based occurrence of this segment name in the message
+    std::int32_t field = 0;         // HL7 field number (MSH-aware, as Message::field)
+  };
+  std::size_t put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+                  std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr);
+
+  // Whole-message store (opt-in, REQ-055): `items` bind (segment tag, field) to `ncols` consecutive columns from `col`; `extras_col` is
+  // the batch's extras column. The first non-empty occurrence of a bound field whose plan is non-empty goes through put(); every other
+  // non-empty field (unbound, no plan, or a repeat of an already used binding) is stored whole in extras (component 0). Bindings with no
+  // occurrence get null (empty list). The caller fills its other columns and calls end_row().
+  struct StoreBinding {
+    struct Item {
+      std::uint32_t tag = 0;
+      unsigned field = 0;
+      std::size_t col = 0, ncols = 0;
+    };
+    std::vector<Item> items;
+    std::size_t extras_col = 0;
+  };
+  struct StoreResult {
+    std::size_t typed = 0;    // plan entries stored in typed columns
+    std::size_t extras = 0;   // extras appended
+  };
+  StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0);
+
+ private:
+  const PlanRef& other(std::uint32_t tag, unsigned field) {
+    SegSlot& s = segs_[(tag ^ (tag >> 8) ^ (tag >> 16)) & (kSlots - 1)];
+    if (s.tag != tag || tag == 0) {
+      s.tag = tag;
+      s.ent = rt_->seg_entry(ver_, tag);
+    }
+    scratch_ = rt_->plan(rt_->entry_plan_id(s.ent, field));
+    return scratch_;
+  }
+  static constexpr std::uint32_t kObxTag = segment_tag("OBX");
+  static constexpr unsigned kSlots = 16;
+  struct SegSlot {
+    std::uint32_t tag = 0;
+    const std::uint8_t* ent = nullptr;
+  };
+  // routing_key() without the byte loop for the usual 2 to 4 character names; 0 for an empty or longer one. Reads only inside `s`.
+  static std::uint32_t type_key(std::string_view s) {
+    std::uint32_t k = 0;
+    switch (s.size()) {
+      case 2: { std::uint16_t w; std::memcpy(&w, s.data(), 2); return w; }
+      case 3: { std::uint16_t w; std::memcpy(&w, s.data(), 2); return w | (static_cast<std::uint32_t>(static_cast<unsigned char>(s[2])) << 16); }
+      case 4: std::memcpy(&k, s.data(), 4); return k;
+      case 1: return static_cast<unsigned char>(s[0]);
+      default: return 0;
+    }
+  }
+  void clear_caches() {
+    for (Routed& s : types_) s = Routed{};
+    for (SegSlot& s : segs_) s = SegSlot{};
+  }
+  const RoutingTable* rt_;
+  Routed types_[kSlots];
+  SegSlot segs_[kSlots];
+  PlanRef scratch_;
+  EngineContext ctx_;
+  Engines::Set set_;
+  unsigned ver_ = 0;
+  bool have_ver_ = false;
+  unsigned char last_n_ = 255;
+  char last_[8] = {};
+  std::vector<std::uint64_t> buf_;
+  std::vector<float> list_;
+  std::size_t pushed_ = 0;   // extras appended so far (store_message reads the delta)
+  std::vector<unsigned char> done_;
+  std::vector<std::pair<std::uint32_t, std::int32_t>> seen_;
+};
+
+}  // namespace hl7core
