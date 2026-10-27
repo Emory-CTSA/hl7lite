@@ -1,6 +1,6 @@
 # Engine parity matrix source (ISS-071, plan D6/D16, REQ-058). Rendered by tools/gen_engine_parity.py -> docs/ENGINE_PARITY.md.
 # status: done | partial | missing | n.a. | unverified. done/partial need evidence; n.a. and unverified carry a note.
-# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in core/bench/simd_bench.cpp).
+# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in core/bench/simd_bench.cpp or floats_bench.cpp).
 # opt: scalar SWAR SSE2 AVX2 benchmarked. p12: order a gap is needed in plan step P1.2 (1 = first).
 columns: [i16, u16, i32, u32, f32, f64, dt]
 rows:
@@ -49,7 +49,7 @@ cells:
     u16: *miss_w16
     i32: *miss_w16
     u32: *miss_w16
-    f32: {status: missing, note: "decode_floats has only floats_window (32-byte)"}
+    f32: {status: n.a., note: "not worth it (ISS-072, SSE2 build, docs/SIMD_BASELINE.md 2026-10-26): a 16-byte SWAR window (kept in no tree) won 5-17% on variable-length rows (long/wave -8%, long/f7 -12%, long/wide9 -12%, fix/i4f3/p100 -17%) but lost 15-38% on short uniform rows (long/d1 +30%, int/i2/p0 +38%, short4/f1 +20%, fix/i1f1/p0 +15%, mixrun/i1f2/p0 +17%): about 19 cycles per token whatever the shape (no pshufb/maddubs/BMI in SSE2) against 14 for the scalar byte loop; sampling-and-backoff variants did not remove the loss; CON-009. AVX2 builds: no row gained from it."}
     f64: {status: done, opt: [SSE2, benchmarked], evidence: ["sym:number_window16", "test:simd parity: curated tokens at every window offset", "bench:{\"w16\""]}
     dt: *na
   w32:
@@ -65,7 +65,7 @@ cells:
     u16: *miss_stride
     i32: *miss_stride
     u32: *miss_stride
-    f32: *miss_stride
+    f32: {status: n.a., note: "locks subsume it (ISS-072): the f32 locks (K = 0 and K > 0) take every equal-shape run of 16+ tokens at 2-4 cycles per token, the 32-byte window the rest; the real waveform data sends 1.6% of tokens through the double stride kernel, so a stride kernel could save at most 1.6% x (window ~20 - stride ~8 cycles) = 0.2 cycles per token, under 1% of long/wave (37) and below the 3% noise gate; not built"}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:stride_groups", "test:simd parity: uniform-length runs", "bench:{\"w32\""]}
     dt: *na
   locks:
@@ -73,7 +73,7 @@ cells:
     u16: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u16"]}
     i32: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i32"]}
     u32: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u32"]}
-    f32: {status: missing, note: "floats_lock requires exactly one dot (K >= 1); integer-shaped arrays are never locked"}
+    f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_ilock_run", "test:decode_floats: integer-shape locks (K = 0)", "test:decode_floats: locked shapes changing mid-field", "bench:int/i"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:number_lock", "test:simd parity: locked uniform runs, tails and offsets", "bench:{\"lock4\""]}
     dt: *na
   dlocks:

@@ -7,10 +7,10 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 |---|---|---|---|---|---|---|---|
 | Scalar tier | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,SWAR,benchmarked |
 | Tiny fields (<16 bytes) | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | done scalar,benchmarked | n.a. |
-| 16-byte window | MISSING | MISSING | MISSING | MISSING | MISSING | done SSE2,benchmarked | n.a. |
+| 16-byte window | MISSING | MISSING | MISSING | MISSING | n.a. | done SSE2,benchmarked | n.a. |
 | 32-byte window | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
-| Stride kernels (or proof locks subsume) | MISSING | MISSING | MISSING | MISSING | MISSING | done AVX2,benchmarked | n.a. |
-| Locks, integer shapes (K = 0) | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | MISSING | done AVX2,benchmarked | n.a. |
+| Stride kernels (or proof locks subsume) | MISSING | MISSING | MISSING | MISSING | n.a. | done AVX2,benchmarked | n.a. |
+| Locks, integer shapes (K = 0) | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Locks, decimal shapes (K > 0) | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | MISSING | n.a. |
 | Narrow 8-token kernel | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Sign modes (none, constant, +/- per token) | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | PARTIAL AVX2,benchmarked | n.a. |
@@ -47,9 +47,7 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 - Bench rows: partial - prod_u32 row exists; no tiny/ row
 
 ### f32
-- Locks, integer shapes (K = 0): missing - floats_lock requires exactly one dot (K >= 1); integer-shaped arrays are never locked
-- 16-byte window: missing - decode_floats has only floats_window (32-byte)
-- Stride kernels (or proof locks subsume): missing - no stride kernel and no proof that the locks subsume it
+- none
 
 ### f64
 - Locks, decimal shapes (K > 0): missing - number_lock / lock_geo are built with K = 0 only; kLockGeoDots is used by floats_lock_run alone

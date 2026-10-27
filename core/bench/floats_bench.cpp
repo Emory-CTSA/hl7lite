@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <sched.h>
@@ -65,7 +66,9 @@ Row make(const char* id, unsigned tokens, unsigned nfields, std::uint64_t seed, 
     const std::size_t off = row.buf.size();
     for (unsigned t = 0; t < tokens; ++t) {
       if (t) row.buf.push_back('~');
-      const std::string s = g(r);
+      std::string s;
+      if constexpr (std::is_invocable_v<G&, Rng&, unsigned>) s = g(r, t);
+      else s = g(r);
       row.buf.insert(row.buf.end(), s.begin(), s.end());
     }
     row.fields.emplace_back(off, row.buf.size() - off);
@@ -113,6 +116,12 @@ void check(const Row& row) {
   }
 }
 
+// The timed call goes through an out-of-line function (as a caller in another translation unit does): inlining decode_floats into the
+// timing loop lets the compiler keep the counters in registers and makes the rows depend on whether the kernels happen to be inlined.
+__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCount& c) {
+  return hl7core::decode_floats(f, seps, out, 1024, c);
+}
+
 // frugal: REQ-059
 double run(const Row& row, int reps) {
   const hl7core::Separators seps;
@@ -122,7 +131,7 @@ double run(const Row& row, int reps) {
   for (int k = -2; k < reps; ++k) {
     hl7core::NumberCount c;
     const std::uint64_t t0 = __rdtsc();
-    for (const auto& [off, len] : row.fields) sink += hl7core::decode_floats(std::string_view(row.buf.data() + off, len), seps, out, 1024, c);
+    for (const auto& [off, len] : row.fields) sink += decode_one(std::string_view(row.buf.data() + off, len), seps, out, c);
     const std::uint64_t t1 = __rdtsc();
     if (k >= 0) best = std::min(best, static_cast<double>(t1 - t0));
   }
@@ -163,6 +172,67 @@ std::vector<Row> rows() {
     const unsigned ni = 1 + r.below(4);
     const unsigned nf = 1 + r.below(std::min(6u, 7 - ni));
     return gen(r, ni, nf, kMix);
+  }));
+  // Long-field rows (ISS-072): 300 tokens per field, '~' separated.
+  auto add = [&](const std::string& id, auto&& g) {
+    names.push_back(id);
+    v.push_back(make(names.back().c_str(), 300, 100, seed++, g));
+  };
+  const char* const pct[] = {"p0", "p50", "p100"};
+  const Sign pcs[] = {kNone, kMix, kNeg};
+  for (unsigned ni = 1; ni <= 4; ++ni)  // integer-only
+    for (unsigned k = 0; k < 3; ++k)
+      add("int/i" + std::to_string(ni) + "/" + pct[k], [=](Rng& r) { return gen(r, ni, 0, pcs[k]); });
+  for (unsigned ni = 1; ni <= 4; ++ni)  // fixed-fraction decimals
+    for (unsigned nf = 1; nf <= 6; ++nf) {
+      if (ni + nf > 7) continue;
+      for (unsigned k = 0; k < 3; ++k)
+        add("fix/i" + std::to_string(ni) + "f" + std::to_string(nf) + "/" + pct[k], [=](Rng& r) { return gen(r, ni, nf, pcs[k]); });
+    }
+  struct Mx { unsigned ni, nf; };
+  for (const Mx m : {Mx{1, 2}, Mx{2, 3}, Mx{3, 1}, Mx{1, 6}})  // mixed integers and decimals: each field draws its integer share
+    for (unsigned k = 0; k < 2; ++k) {
+      const std::string id = "mix/i" + std::to_string(m.ni) + "f" + std::to_string(m.nf) + "/" + pct[k];
+      add(id, [=, share = 0u](Rng& r, unsigned t) mutable {
+        if (t == 0) share = r.below(101);
+        return gen(r, m.ni, r.below(100) < share ? m.nf : 0, pcs[k]);
+      });
+      add("mixrun/i" + std::to_string(m.ni) + "f" + std::to_string(m.nf) + "/" + pct[k], [=, dec = false](Rng& r, unsigned t) mutable {
+        if (t == 0 || r.below(24) == 0) dec = r.below(2);  // runs of about 24 tokens of one kind
+        return gen(r, m.ni, dec ? m.nf : 0, pcs[k]);
+      });
+    }
+  for (unsigned k = 0; k < 3; ++k)  // variable-length decimals, no run structure
+    add(std::string("var/") + pct[k], [=](Rng& r) {
+      const unsigned ni = 1 + r.below(4);
+      return gen(r, ni, 1 + r.below(std::min(6u, 7 - ni)), pcs[k]);
+    });
+  // Realistic waveform mix: 92% decimals, 28% negative, up to 4 integer and 6 fraction digits; a field keeps one (integers, fraction)
+  // shape for runs of about 64 tokens (80% of the runs), else every token is drawn on its own.
+  add("wave/real", [s = std::pair<unsigned, unsigned>{1, 1}, left = 0u, rnd = false](Rng& r, unsigned t) mutable {
+    if (t == 0) left = 0;
+    if (!left) {
+      left = 1 + r.below(127);
+      rnd = r.below(5) == 0;
+      const unsigned ni = 1 + r.below(4);
+      s = {ni, 1 + r.below(std::min(6u, 7 - ni))};
+    }
+    --left;
+    unsigned ni = s.first, nf = s.second;
+    if (rnd) {
+      ni = 1 + r.below(4);
+      nf = 1 + r.below(std::min(6u, 7 - ni));
+    }
+    if (r.below(100) < 8) nf = 0;
+    return gen(r, ni, nf, r.below(100) < 28 ? kNeg : kNone);
+  });
+  // Mid fields (16..40 bytes: above the tiny path, below the 32-byte window).
+  names.push_back("mid6/f3");
+  v.push_back(make(names.back().c_str(), 6, 4096, seed++, [](Rng& r) { return gen(r, 2, 1, kMix); }));
+  names.push_back("mid4/var");
+  v.push_back(make(names.back().c_str(), 4, 4096, seed++, [](Rng& r) {
+    const unsigned ni = 1 + r.below(4);
+    return gen(r, ni, 1 + r.below(std::min(6u, 7 - ni)), kMix);
   }));
   return v;
 }

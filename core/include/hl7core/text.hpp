@@ -2042,9 +2042,82 @@ HL7CORE_HOT const char* floats_lock_len(unsigned L, unsigned K, const char* p, c
     default: return floats_lock_run<8, Mode>(p, end, sep, sg, K, out, cap, j, c);
   }
 }
+// Shape-locked integers (K = 0): fixed-width tokens [sign]digits of at most 7 digits (the mantissa is below 2^24, so float(m) is exact and
+// no range check is needed; 8 unsigned digits are not locked). The layout test and the reduction are the integer engine's (ints_reduce);
+// the sign goes on the float by xor (so "-0" is -0.0f, as the scalar tier). Mode as floats_conv8.
+// frugal: REQ-059
+// frugal: DES-029
+template <unsigned L, int Mode>
+HL7CORE_HOT bool floats_iconv8(const char* q, const LockVec& lv, const LockPm& pv, __m256 sbit, __m256& r) {
+  constexpr unsigned S = L + 1, T = L <= 4 ? 8 : 4;
+  constexpr bool Pm = Mode == 2;
+  const __m256 sgn = _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u)));
+  if constexpr (T == 8) {
+    __m256i x[2], sm;
+    lock_load<L, 8>(q, x);
+    if constexpr (Pm) {
+      if (_mm256_movemask_epi8(lock_pm_ok<L, 8>(x, pv)) != -1) return false;
+    } else {
+      if (_mm256_movemask_epi8(lock_ok<L, 8>(x, lv)) != -1) return false;
+    }
+    r = _mm256_cvtepi32_ps(ints_reduce<L, 8, Pm>(x, sm));
+    if constexpr (Pm) r = _mm256_xor_ps(r, _mm256_and_ps(_mm256_castsi256_ps(sm), sgn));
+  } else {
+    __m256i a[2], b[2], sx, sy;
+    lock_load<L, 4>(q, a);
+    lock_load<L, 4>(q + 4 * S, b);
+    if constexpr (Pm) {
+      if (_mm256_movemask_epi8(_mm256_and_si256(lock_pm_ok<L, 4>(a, pv), lock_pm_ok<L, 4>(b, pv))) != -1) return false;
+    } else {
+      if (_mm256_movemask_epi8(_mm256_and_si256(lock_ok<L, 4>(a, lv), lock_ok<L, 4>(b, lv))) != -1) return false;
+    }
+    const __m256i X = ints_reduce<L, 4, Pm>(a, sx), Y = ints_reduce<L, 4, Pm>(b, sy);
+    r = _mm256_cvtepi32_ps(_mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(X, Y), _mm256_set1_epi32(0x00012710)), 0xD8));
+    if constexpr (Pm) r = _mm256_xor_ps(r, _mm256_and_ps(_mm256_castsi256_ps(_mm256_permute4x64_epi64(_mm256_packs_epi32(sx, sy), 0xD8)), sgn));
+  }
+  if constexpr (Mode == 1) r = _mm256_xor_ps(r, sbit);
+  return true;
+}
+template <unsigned L, int Mode>
+HL7CORE_HOT const char* floats_ilock_run(const char* q, const char* end, char sep, char sg, float* out, std::size_t cap, std::size_t& j, NumberCount& c) {
+  constexpr unsigned S = L + 1, T = L <= 4 ? 8 : 4;
+  constexpr std::ptrdiff_t blk = 16 * S + static_cast<std::ptrdiff_t>(kLockGeo<L, T>.need);
+  const LockVec lv = lock_vec<L, T>(sep, Mode == 1 ? sg : '\0');
+  LockPm pv{};
+  if constexpr (Mode == 2) pv = lock_pm_vec<L, T>(sep);
+  const __m256 sbit = _mm256_castsi256_ps(_mm256_set1_epi32(Mode == 1 && sg == '-' ? static_cast<int>(0x80000000u) : 0));
+  while (end - q >= blk && cap - j >= 16) {
+    __m256 r0, r1;
+    if (!(floats_iconv8<L, Mode>(q, lv, pv, sbit, r0) && floats_iconv8<L, Mode>(q + 8 * S, lv, pv, sbit, r1))) {
+      HL7CORE_NSTAT(floats_layout_exits, 1);
+      return q;
+    }
+    _mm256_storeu_ps(out + j, r0);
+    _mm256_storeu_ps(out + j + 8, r1);
+    j += 16;
+    c.parsed += 16;
+    HL7CORE_NSTAT(floats_lock_tok, 16);
+    q += 16 * S;
+  }
+  return q;
+}
+template <int Mode>
+HL7CORE_HOT const char* floats_ilock_len(unsigned L, const char* p, const char* end, char sep, char sg, float* out, std::size_t cap, std::size_t& j,
+                                         NumberCount& c) {
+  switch (L) {
+    case 1: return floats_ilock_run<1, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 2: return floats_ilock_run<2, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 3: return floats_ilock_run<3, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 4: return floats_ilock_run<4, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 5: return floats_ilock_run<5, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 6: return floats_ilock_run<6, Mode>(p, end, sep, sg, out, cap, j, c);
+    case 7: return floats_ilock_run<7, Mode>(p, end, sep, sg, out, cap, j, c);
+    default: return floats_ilock_run<8, Mode>(p, end, sep, sg, out, cap, j, c);
+  }
+}
 // Lock attempt at p (a token start, not a separator): the first token's length, dot position and sign byte give the shape, the first
 // block's layout test confirms it. A signed first token tries a constant sign first, then '+'/'-' per token (pm_hint remembers which worked
-// last). Returns false when nothing was taken (p unchanged).
+// last). A first token without a dot locks as an integer shape (K = 0). Returns false when nothing was taken (p unchanged).
 HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, char comp, float* out, std::size_t cap, std::size_t& j, NumberCount& c, bool& pm_hint) {
   if (end - p < 64 || cap - j < 16) return false;
   HL7CORE_NSTAT(floats_sniffs, 1);
@@ -2052,24 +2125,24 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
   const unsigned m = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(rep)), _mm_cmpeq_epi8(v, _mm_set1_epi8(comp)))));
   if (!m) return false;
   const unsigned L = static_cast<unsigned>(std::countr_zero(m));
-  if (L < 3 || L > 8) return false;
+  if (L == 0 || L > 8) return false;
   const unsigned md = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8('.')))) & ((1u << L) - 1);
-  if (std::popcount(md) != 1) return false;
-  const unsigned K = static_cast<unsigned>(std::countr_zero(md));
+  if (std::popcount(md) > 1) return false;
+  const unsigned K = md ? static_cast<unsigned>(std::countr_zero(md)) : 0;  // 0: an integer shape
   const char sep = p[L];
   const char sg = (*p == '-' || *p == '+') ? *p : 0;
-  if (K < 1 || K + 2 > L || (sg && K < 2)) return false;
+  if (K ? (L < 3 || K + 2 > L || (sg && K < 2)) : ((sg && L < 2) || (!sg && L > 7))) return false;
   const char* q = p;
   if (!sg) {
-    q = floats_lock_len<0>(L, K, p, end, sep, sg, out, cap, j, c);
+    q = K ? floats_lock_len<0>(L, K, p, end, sep, sg, out, cap, j, c) : floats_ilock_len<0>(L, p, end, sep, sg, out, cap, j, c);
   } else {
-    if (!pm_hint) q = floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c);
+    if (!pm_hint) q = K ? floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c) : floats_ilock_len<1>(L, p, end, sep, sg, out, cap, j, c);
     if (q == p) {
-      q = floats_lock_len<2>(L, K, p, end, sep, sg, out, cap, j, c);
+      q = K ? floats_lock_len<2>(L, K, p, end, sep, sg, out, cap, j, c) : floats_ilock_len<2>(L, p, end, sep, sg, out, cap, j, c);
       if (q != p) pm_hint = true;
     }
     if (q == p && pm_hint) {
-      q = floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c);
+      q = K ? floats_lock_len<1>(L, K, p, end, sep, sg, out, cap, j, c) : floats_ilock_len<1>(L, p, end, sep, sg, out, cap, j, c);
       if (q != p) pm_hint = false;
     }
   }

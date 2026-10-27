@@ -401,3 +401,56 @@ TEST_CASE("decode_floats: corrupted tokens inside locked decimal runs", "[floats
         }
       }
 }
+
+// frugal: verifies REQ-059
+TEST_CASE("decode_floats: integer-shape locks (K = 0), every length, sign mode and tail", "[floats][lock]") {
+  // fixed-width integer arrays: digits 1..8 (8 unsigned digits can exceed 2^24: the lock must not take them), no sign / '-' / '+' / per-token
+  // sign, leading zeros, -0, runs long enough to lock (>= 64 bytes), ending at every tail length
+  for (const char sep : string(kSeps))
+    for (const char sg : {'\0', '-', '+', 'P', 'H'})
+      for (unsigned a = 1; a <= 9; ++a)
+        for (const unsigned n : {15u, 16u, 17u, 31u, 32u, 33u, 50u, 97u}) {
+          string s;
+          for (unsigned i = 0; i < n; ++i) {
+            if (i) s.push_back(sep);
+            if (sg == 'P') s.push_back(rng() % 2 ? '-' : '+');
+            else if (sg == 'H') {
+              if (rng() % 2) s.push_back('-');
+            } else if (sg) {
+              s.push_back(sg);
+            }
+            string d;
+            for (unsigned k = 0; k < a; ++k) d.push_back(static_cast<char>('0' + (rng() % 5 == 0 ? 0 : rng() % 10)));
+            s += d;
+          }
+          check(s, "integer array");
+          check(s + sep, "integer array, trailing separator");
+        }
+  string zeros;  // "-0" and "0" arrays: the sign of zero is part of the value
+  for (unsigned i = 0; i < 80; ++i) zeros += (i ? "~" : "") + string(i % 2 ? "-0" : "+0");
+  check(zeros, "signed zeros");
+  string big;  // 8-digit integers around 2^24
+  for (unsigned i = 0; i < 80; ++i) big += (i ? "~" : "") + std::to_string(16777210 + i % 12);
+  check(big, "integers around 2^24");
+}
+
+// frugal: verifies REQ-059
+TEST_CASE("decode_floats: locked shapes changing mid-field (integers and decimals)", "[floats][lock]") {
+  for (unsigned round = 0; round < 1500; ++round) {
+    string s;
+    const char sep = kSeps[rng() % 2];
+    const unsigned runs = 1 + rng() % 6;
+    for (unsigned r = 0; r < runs; ++r) {
+      const unsigned a = 1 + rng() % 5, b = rng() % 4 == 0 ? 0 : 1 + rng() % 3;
+      const char sg = "\0\0-+PH"[rng() % 6];
+      const unsigned n = 1 + rng() % 50;
+      if (!s.empty()) s.push_back(sep);
+      s += uniform(a, b, n, sg, sep);
+    }
+    check(s, "shape changes");
+    if (rng() % 4 == 0) {  // the same with a random capacity
+      const Separators sp;
+      check(s, sp, rng() % 80, "shape changes, capacity");
+    }
+  }
+}

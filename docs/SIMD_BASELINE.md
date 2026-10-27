@@ -1288,3 +1288,137 @@ The corpus arguments are those of `bench/run_bench.py` (same expansion code): `-
 ## Bench fixes found while taking the baseline
 - `make_time_data` retried forever on regimes the parser rejects (12-digit, 8-digit timestamps: `too_short`), which spun at 100% CPU
   after the `ts14_frac_offset` row. Those regimes are removed and the generator aborts after too many rejects.
+
+## 2026-10-26: float32 engine parity (ISS-072, REQ-059): integer-shape locks, 16-byte window, stride
+Harness `hl7core_floats_bench` (f32 only; every field checked against `detail::ref_f32` before timing; the timed call goes through an out-of-line
+`decode_one`, so the rows do not depend on whether the compiler inlines `decode_floats` into the timing loop: with it inlined the same source gave
+13 -> 21 cycles on `tiny/*` from unrelated code growth). Cycles per token (TSC reference cycles), minimum of 7 runs x 100 reps, `taskset -c 5 setarch -R`,
+binaries alternated, "before" = HEAD `text.hpp` built with the same harness. Long rows: 300 tokens per field, `~` separated, 100 fields; `int/iN/pP` =
+integer-only N digits, P% negative; `fix/iNfM/pP` = fixed N.M digits; `mix` = per field a random share of integers (N digits) and decimals (N.M) drawn
+token by token, `mixrun` = the same in runs of about 24; `var` = random lengths; `wave/real` = runs of one shape (80%) or random shapes, 8% integers, 28% negative;
+`mid*` = fields of 16..40 bytes. Noise: the same code measured twice differs by up to 3% (worst 6% on `mixrun/i2f3/p0`, SSE2 table: code unchanged there).
+
+| decision | result |
+|---|---|
+| f32 integer-shape locks (K = 0): KEPT | AVX2: integer rows 11-22 -> 1.7-2.5 cycles/token (-79% .. -89%: `long/d1`, `int/i*/p0`, `int/i*/p100`); no row slower than +2.5% (those are locked rows at 2.9 cycles, 0.07 cycles); sign-mixed integers (`p50`) and mixed fields stay on the 32-byte window as before (a lock needs one length). SSE2 builds have no locks: unchanged. |
+| f32 16-byte window (SSE2): NOT KEPT | SWAR kernel `floats_window16` (whole-window validity test as `floats_window`, per-token word with sign and dot removed, `swar_value`, float(m) / 10^f; declines/stops at a second dot or a mantissa above 2^24) was bit-identical but costs ~19 cycles per token in any shape (no pshufb/maddubs/BMI in SSE2; 156 cycles per 8-token call measured alone). Variable-length rows won 5-17% (`long/wave` -8%, `wave/real` -8%, `long/f7` -12%, `long/wide9` -12%, `fix/i4f3/p100` -17%, `var/p0` -6%, `p50` rows -20..-40%); short uniform rows lost 15-38% (`long/d1` +30%, `int/i2/p0` +38%, `short4/f1` +20%, `fix/i1f1/p0` +15%, `mixrun/i1f2/p0` +17%), and four variants (never gated; gate on the last two scalar token lengths; stay-scalar for 32 tokens after a uniform window; three uniform windows then 512 scalar tokens) kept losses of +16..+30% on those rows (the 3 sampling windows per 300-token field alone cost ~1260 cycles). AVX2 builds (tails and 16..39-byte fields, `mid6/f3`, `mid4/var`): no gain. CON-009: not kept; the kernel is not in the tree. |
+| f32 stride kernels: NOT BUILT | The locks take every equal-shape run of 16+ tokens (2-4 cycles per token), the window the rest. On the real waveform data the double stride kernel carries 1.6% of the tokens (section above); a f32 stride kernel could save at most 1.6% x (window ~20 - stride ~8) = 0.2 cycles per token, under 1% of `long/wave` (37 cycles) and below the 3% gate. |
+
+Not changed: `decode_floats` structure, sniff/backoff (`floats_lock` sniffs a first token without a dot as an integer shape: length 1..7 unsigned, 2..8 signed;
+8 unsigned digits can exceed 2^24 and stay with the window), counters (the lock adds `parsed` 16 per block like the decimal lock; `floats_lock_tok`,
+`floats_layout_exits` are shared). Integer locks go through `ints_reduce` (the integer engine's reduction) and apply the sign by xor on the float, so `-0` is -0.0f.
+Tests: `decode_floats: integer-shape locks (K = 0)...`, `decode_floats: locked shapes changing mid-field...` (core/tests/decode_floats_test.cpp).
+
+| row | AVX2 before | AVX2 after | delta | SSE2 before | SSE2 after | delta |
+|---|---:|---:|---:|---:|---:|---:|
+| tiny/1 | 36.03 | 36.04 | +0.0% | 34.60 | 34.78 | +0.5% |
+| tiny/-12 | 23.02 | 23.02 | +0.0% | 21.02 | 21.02 | +0.0% |
+| tiny/123 | 41.04 | 41.80 | +1.9% | 40.77 | 40.33 | -1.1% |
+| tiny/1.5 | 41.59 | 41.47 | -0.3% | 40.15 | 40.36 | +0.5% |
+| tiny/12.25 | 46.66 | 46.53 | -0.3% | 46.06 | 45.81 | -0.5% |
+| tiny/-123456 | 32.04 | 32.04 | +0.0% | 29.54 | 29.54 | +0.0% |
+| tiny/123456.7 | 56.45 | 53.68 | -4.9% | 52.35 | 52.51 | +0.3% |
+| tiny/7 | 31.14 | 30.85 | -0.9% | 29.64 | 29.02 | -2.1% |
+| short4/i1 | 29.83 | 29.90 | +0.2% | 30.89 | 30.80 | -0.3% |
+| short4/i2 | 33.46 | 33.48 | +0.1% | 32.13 | 32.16 | +0.1% |
+| short4/f1 | 56.14 | 55.23 | -1.6% | 39.95 | 39.97 | +0.1% |
+| long/d1 | 11.43 | 2.38 | -79.2% | 14.12 | 14.12 | +0.0% |
+| long/i3 | 16.29 | 16.39 | +0.6% | 38.67 | 38.78 | +0.3% |
+| long/f3 | 20.72 | 20.75 | +0.1% | 43.20 | 43.17 | -0.1% |
+| long/f7 | 49.15 | 49.14 | -0.0% | 57.98 | 57.88 | -0.2% |
+| long/f8big | 112.41 | 112.59 | +0.2% | 122.51 | 122.27 | -0.2% |
+| long/i8big | 107.04 | 107.01 | -0.0% | 109.50 | 109.63 | +0.1% |
+| long/f8small | 94.40 | 94.17 | -0.2% | 97.20 | 97.19 | -0.0% |
+| long/i8small | 103.97 | 104.92 | +0.9% | 106.09 | 106.07 | -0.0% |
+| long/wide9 | 89.34 | 89.59 | +0.3% | 104.19 | 103.30 | -0.9% |
+| long/wide10i | 91.72 | 91.56 | -0.2% | 102.22 | 102.31 | +0.1% |
+| long/wave | 77.07 | 77.23 | +0.2% | 84.74 | 84.69 | -0.1% |
+| int/i1/p0 | 11.41 | 2.37 | -79.2% | 14.12 | 14.12 | +0.0% |
+| int/i1/p50 | 14.53 | 14.55 | +0.1% | 31.02 | 30.96 | -0.2% |
+| int/i1/p100 | 17.59 | 1.96 | -88.9% | 18.11 | 18.11 | +0.0% |
+| int/i2/p0 | 17.68 | 1.92 | -89.1% | 18.14 | 18.14 | +0.0% |
+| int/i2/p50 | 18.29 | 18.13 | -0.9% | 34.47 | 34.52 | +0.1% |
+| int/i2/p100 | 13.49 | 1.79 | -86.7% | 22.12 | 22.12 | +0.0% |
+| int/i3/p0 | 13.61 | 1.69 | -87.6% | 22.14 | 22.13 | -0.0% |
+| int/i3/p50 | 16.31 | 16.42 | +0.7% | 38.74 | 38.53 | -0.5% |
+| int/i3/p100 | 17.98 | 2.21 | -87.7% | 26.13 | 26.13 | +0.0% |
+| int/i4/p0 | 17.97 | 2.19 | -87.8% | 27.13 | 27.14 | +0.0% |
+| int/i4/p50 | 20.53 | 20.56 | +0.1% | 44.91 | 44.66 | -0.6% |
+| int/i4/p100 | 21.48 | 2.33 | -89.2% | 31.13 | 31.13 | +0.0% |
+| fix/i1f1/p0 | 2.34 | 2.33 | -0.4% | 22.13 | 22.13 | +0.0% |
+| fix/i1f1/p50 | 16.57 | 16.59 | +0.1% | 38.60 | 38.53 | -0.2% |
+| fix/i1f1/p100 | 2.72 | 2.76 | +1.5% | 25.12 | 25.12 | +0.0% |
+| fix/i1f2/p0 | 2.65 | 2.64 | -0.4% | 25.21 | 26.14 | +3.7% |
+| fix/i1f2/p50 | 20.74 | 20.72 | -0.1% | 43.47 | 43.42 | -0.1% |
+| fix/i1f2/p100 | 2.60 | 2.65 | +1.9% | 29.13 | 29.13 | +0.0% |
+| fix/i1f3/p0 | 2.50 | 2.51 | +0.4% | 31.22 | 31.21 | -0.0% |
+| fix/i1f3/p50 | 24.44 | 24.46 | +0.1% | 48.62 | 48.82 | +0.4% |
+| fix/i1f3/p100 | 2.91 | 2.97 | +2.1% | 33.20 | 33.21 | +0.0% |
+| fix/i1f4/p0 | 2.85 | 2.86 | +0.4% | 35.16 | 35.16 | +0.0% |
+| fix/i1f4/p50 | 27.07 | 27.10 | +0.1% | 51.96 | 52.56 | +1.2% |
+| fix/i1f4/p100 | 2.94 | 3.00 | +2.0% | 36.17 | 36.17 | +0.0% |
+| fix/i1f5/p0 | 2.87 | 2.86 | -0.3% | 39.16 | 39.16 | +0.0% |
+| fix/i1f5/p50 | 35.26 | 35.19 | -0.2% | 56.54 | 56.60 | +0.1% |
+| fix/i1f5/p100 | 4.07 | 4.12 | +1.2% | 41.16 | 41.16 | +0.0% |
+| fix/i1f6/p0 | 4.01 | 4.00 | -0.2% | 44.23 | 45.14 | +2.1% |
+| fix/i1f6/p50 | 50.26 | 50.29 | +0.1% | 61.80 | 61.79 | -0.0% |
+| fix/i1f6/p100 | 36.02 | 36.03 | +0.0% | 47.14 | 47.14 | +0.0% |
+| fix/i2f1/p0 | 2.65 | 2.65 | +0.0% | 26.92 | 26.13 | -2.9% |
+| fix/i2f1/p50 | 20.72 | 20.73 | +0.0% | 43.14 | 43.28 | +0.3% |
+| fix/i2f1/p100 | 2.61 | 2.66 | +1.9% | 31.12 | 31.12 | +0.0% |
+| fix/i2f2/p0 | 2.50 | 2.50 | +0.0% | 31.15 | 31.15 | +0.0% |
+| fix/i2f2/p50 | 24.38 | 24.46 | +0.3% | 47.59 | 47.75 | +0.3% |
+| fix/i2f2/p100 | 2.88 | 2.94 | +2.1% | 33.14 | 33.14 | +0.0% |
+| fix/i2f3/p0 | 2.83 | 2.84 | +0.4% | 35.15 | 34.25 | -2.6% |
+| fix/i2f3/p50 | 27.06 | 27.07 | +0.0% | 52.11 | 52.45 | +0.7% |
+| fix/i2f3/p100 | 2.94 | 3.00 | +2.0% | 36.15 | 36.15 | +0.0% |
+| fix/i2f4/p0 | 2.84 | 2.86 | +0.7% | 37.19 | 37.15 | -0.1% |
+| fix/i2f4/p50 | 35.28 | 35.25 | -0.1% | 54.85 | 54.63 | -0.4% |
+| fix/i2f4/p100 | 4.07 | 4.12 | +1.2% | 39.20 | 39.21 | +0.0% |
+| fix/i2f5/p0 | 4.02 | 4.01 | -0.2% | 42.17 | 42.17 | +0.0% |
+| fix/i2f5/p50 | 50.15 | 50.30 | +0.3% | 58.80 | 58.74 | -0.1% |
+| fix/i2f5/p100 | 35.80 | 35.87 | +0.2% | 44.17 | 44.17 | +0.0% |
+| fix/i3f1/p0 | 2.50 | 2.50 | +0.0% | 32.19 | 31.21 | -3.0% |
+| fix/i3f1/p50 | 24.45 | 24.46 | +0.0% | 50.00 | 50.13 | +0.3% |
+| fix/i3f1/p100 | 2.89 | 2.94 | +1.7% | 34.15 | 35.08 | +2.7% |
+| fix/i3f2/p0 | 2.82 | 2.82 | +0.0% | 36.15 | 35.98 | -0.5% |
+| fix/i3f2/p50 | 27.04 | 27.04 | +0.0% | 52.73 | 53.00 | +0.5% |
+| fix/i3f2/p100 | 2.95 | 3.00 | +1.7% | 38.14 | 38.14 | +0.0% |
+| fix/i3f3/p0 | 2.87 | 2.86 | -0.3% | 39.17 | 39.16 | -0.0% |
+| fix/i3f3/p50 | 35.18 | 35.21 | +0.1% | 56.03 | 55.54 | -0.9% |
+| fix/i3f3/p100 | 4.07 | 4.13 | +1.5% | 41.16 | 41.16 | +0.0% |
+| fix/i3f4/p0 | 4.00 | 4.00 | +0.0% | 41.16 | 41.16 | +0.0% |
+| fix/i3f4/p50 | 48.98 | 49.22 | +0.5% | 58.42 | 58.01 | -0.7% |
+| fix/i3f4/p100 | 35.77 | 35.77 | +0.0% | 43.15 | 43.16 | +0.0% |
+| fix/i4f1/p0 | 2.81 | 2.82 | +0.4% | 37.20 | 37.15 | -0.1% |
+| fix/i4f1/p50 | 27.11 | 27.05 | -0.2% | 54.02 | 53.98 | -0.1% |
+| fix/i4f1/p100 | 2.94 | 2.98 | +1.4% | 39.13 | 39.14 | +0.0% |
+| fix/i4f2/p0 | 2.88 | 2.88 | +0.0% | 40.14 | 40.14 | +0.0% |
+| fix/i4f2/p50 | 35.28 | 35.22 | -0.2% | 56.12 | 56.21 | +0.2% |
+| fix/i4f2/p100 | 4.07 | 4.17 | +2.5% | 42.14 | 42.14 | +0.0% |
+| fix/i4f3/p0 | 4.01 | 4.00 | -0.2% | 43.15 | 43.15 | +0.0% |
+| fix/i4f3/p50 | 50.01 | 49.93 | -0.2% | 59.32 | 59.30 | -0.0% |
+| fix/i4f3/p100 | 35.74 | 35.76 | +0.1% | 45.16 | 45.16 | +0.0% |
+| mix/i1f2/p0 | 15.54 | 15.50 | -0.3% | 28.98 | 28.89 | -0.3% |
+| mixrun/i1f2/p0 | 14.08 | 13.58 | -3.6% | 20.69 | 20.67 | -0.1% |
+| mix/i1f2/p50 | 17.20 | 17.20 | +0.0% | 43.66 | 42.95 | -1.6% |
+| mixrun/i1f2/p50 | 17.26 | 17.32 | +0.3% | 37.08 | 37.11 | +0.1% |
+| mix/i2f3/p0 | 19.70 | 19.40 | -1.5% | 36.08 | 36.62 | +1.5% |
+| mixrun/i2f3/p0 | 20.14 | 18.85 | -6.4% | 27.85 | 29.48 | +5.9% |
+| mix/i2f3/p50 | 21.47 | 21.49 | +0.1% | 49.96 | 49.98 | +0.0% |
+| mixrun/i2f3/p50 | 22.35 | 22.30 | -0.2% | 44.60 | 44.56 | -0.1% |
+| mix/i3f1/p0 | 18.07 | 17.75 | -1.8% | 38.32 | 37.77 | -1.4% |
+| mixrun/i3f1/p0 | 16.88 | 16.23 | -3.9% | 29.57 | 29.60 | +0.1% |
+| mix/i3f1/p50 | 20.67 | 20.65 | -0.1% | 50.14 | 50.46 | +0.6% |
+| mixrun/i3f1/p50 | 20.41 | 20.43 | +0.1% | 44.51 | 44.72 | +0.5% |
+| mix/i1f6/p0 | 20.81 | 20.26 | -2.6% | 36.26 | 36.11 | -0.4% |
+| mixrun/i1f6/p0 | 22.31 | 21.66 | -2.9% | 31.50 | 31.48 | -0.1% |
+| mix/i1f6/p50 | 50.22 | 50.60 | +0.8% | 54.33 | 54.35 | +0.0% |
+| mixrun/i1f6/p50 | 36.48 | 36.48 | +0.0% | 46.49 | 46.52 | +0.1% |
+| var/p0 | 27.24 | 27.29 | +0.2% | 76.14 | 76.32 | +0.2% |
+| var/p50 | 75.93 | 76.04 | +0.1% | 84.90 | 85.17 | +0.3% |
+| var/p100 | 78.35 | 78.54 | +0.2% | 77.30 | 77.27 | -0.0% |
+| wave/real | 37.05 | 37.17 | +0.3% | 56.98 | 57.09 | +0.2% |
+| mid6/f3 | 53.29 | 53.14 | -0.3% | 46.23 | 46.29 | +0.1% |
+| mid4/var | 104.82 | 103.88 | -0.9% | 89.24 | 88.84 | -0.4% |
+
