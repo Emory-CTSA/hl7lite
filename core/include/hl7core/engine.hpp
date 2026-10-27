@@ -24,21 +24,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 #include "hl7core/generated/engine_ids.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
+#include "hl7core/code.hpp"
+#include "hl7core/cmp.hpp"
 
 namespace hl7core {
 
 // EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
-enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32 };
+enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op };
 enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 
 
@@ -52,12 +56,14 @@ struct ValueCount {
   std::size_t rounded = 0;        // stored as the nearest representable value (float32 mantissa above 2^24)
   std::size_t first_bad_pos = 0;
   std::uint8_t err_class = 0;
+  std::size_t unknown = 0;        // code: tokens not in the table (stored as index 1, also in parsed)
   friend bool operator==(const ValueCount&, const ValueCount&) = default;
 };
 
-enum class Verdict : std::uint8_t { ok, bad, too_wide };
+enum class Verdict : std::uint8_t { ok, bad, too_wide, unknown };
 
-// Outcome of reference(token). `value` is meaningful for Verdict::ok, and for Verdict::too_wide of the f32 engine (nearest float).
+// Outcome of reference(token). `value` is meaningful for Verdict::ok, for Verdict::too_wide of the f32 engine (nearest float) and for
+// Verdict::unknown of the code engine (index 1).
 template <class T>
 struct EngineResult {
   T value{};
@@ -79,6 +85,7 @@ struct EngineCaps {
 // What engines are built from. The time parser must outlive the engines.
 struct EngineContext {
   const TimeParser* time = nullptr;
+  CodeTableView code;  // the dictionary of the code engine (empty: every token is "not in table")
   EngineContext() = default;
   explicit EngineContext(const TimeParser& t) : time(&t) {}
 };
@@ -294,6 +301,205 @@ class DtEngine {
 };
 using Dt = DtEngine<1>;
 
+// tod: HL7 TM -> int64 nanoseconds since midnight (wall clock as written, see time.hpp parse_tod). decode() stores the nanoseconds; the companions
+// (digits given, zone offset) and the TodCount tallies come from decode_tods / decode_full. The offset repair tolerance is the profile's
+// (EngineContext::time), 0 without one. reference() is parse_tod_reference, the scalar oracle of the SWAR parse_tod that decode() uses.
+// frugal: ISS-079
+class Tod {
+ public:
+  using value_type = std::int64_t;
+  static constexpr EngineId kId = EngineId::tod;
+  static constexpr EngineCaps kCaps{"tod", ValueKind::tod_ns, sizeof(std::int64_t), false, true, SimdTier::scalar};
+  Tod() = default;
+  explicit Tod(const EngineContext& c) : snap_(c.time ? c.time->repair_snap_minutes() : 0) {}
+  ValueCount decode(std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap) const {
+    TimeBrief t;
+    decode_tods_brief(snap_, field, seps, TodOut{out, nullptr, nullptr}, cap, t);
+    ValueCount c;
+    c.parsed = t.parsed;
+    c.bad = t.bad;
+    c.first_bad_pos = t.first_bad_pos;
+    c.err_class = static_cast<std::uint8_t>(t.first_err);
+    return c;
+  }
+  // With companions and tallies; null columns are skipped. Returns the number stored.
+  std::size_t decode_full(std::string_view field, const Separators& seps, const TodOut& out, std::size_t cap, TodCount& c) const {
+    return decode_tods(snap_, field, seps, out, cap, c);
+  }
+  TodValue parse(std::string_view token) const { return parse_tod(token, snap_); }
+  EngineResult<std::int64_t> reference(std::string_view token) const {
+    EngineResult<std::int64_t> r;
+    const TodValue v = parse_tod_reference(token, snap_);
+    if (v.ok()) {
+      r.value = v.ns;
+      r.verdict = Verdict::ok;
+    } else {
+      r.err_class = static_cast<std::uint8_t>(v.err);
+    }
+    return r;
+  }
+
+ private:
+  int snap_ = 0;
+};
+
+// code: closed HL7 table value -> dictionary index (code.hpp): 0 absent (no token), 1 not in the table, 2 + position of the code. Every non-empty
+// token is stored (output aligned with the tokens) and counted in `parsed`; a token that is not in the table is index 1 and also counted in
+// `unknown`. Over a tri-state dictionary ([N, Y]) the indexes read 2 = false, 3 = true (Tri). T is the column width: Code16 is the registered
+// engine (`code`), Code8 the u8 column for dictionaries of at most 254 codes (code_width() == 1); Code8 counts a code whose index does not fit as
+// `bad`. The dictionary comes from EngineContext::code or the constructor and must outlive the engine. Lookup: an open-addressing hash of the
+// first 8 bytes and the length, built once at construction; reference() is the linear scan (code_index_reference), the oracle of decode().
+// frugal: ISS-080
+template <class T, ValueKind Kind>
+class CodeEngine {
+ public:
+  using value_type = T;
+  static constexpr EngineId kId = EngineId::code;
+  static constexpr EngineCaps kCaps{"code", Kind, sizeof(T), false, true, SimdTier::scalar};
+  CodeEngine() = default;
+  explicit CodeEngine(const EngineContext& c) : CodeEngine(c.code) {}
+  explicit CodeEngine(const CodeTableView& v) : table_(v) {
+    std::size_t cap = 4;
+    while (cap < 2 * static_cast<std::size_t>(v.count)) cap *= 2;
+    slots_.assign(cap, 0);
+    for (std::size_t i = 0; i < v.count; ++i) {
+      std::size_t h = hash(v.code(i)) & (cap - 1);
+      if (find_in(v.code(i)) != 0) continue;  // a repeated code keeps its first position
+      while (slots_[h] != 0) h = (h + 1) & (cap - 1);
+      slots_[h] = static_cast<std::uint16_t>(i + 1);
+    }
+  }
+  const CodeTableView& table() const { return table_; }
+
+  // The index of one token: 0 empty, 1 unknown, 2 + position (a size_t, before the column width is applied).
+  std::size_t index(std::string_view token) const {
+    if (token.empty()) return kCodeAbsent;
+    const std::size_t f = find_in(token);
+    return f ? kCodeFirst + f - 1 : kCodeUnknown;
+  }
+
+  ValueCount decode(std::string_view field, const Separators& seps, T* out, std::size_t cap) const {
+    ValueCount c;
+    const std::size_t n = field.size();
+    std::size_t i = 0;
+    while (i < n) {
+      if (field[i] == seps.rep || field[i] == seps.comp) {
+        ++i;
+        continue;
+      }
+      std::size_t e = i + 1;
+      while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
+      const std::size_t x = index(field.substr(i, e - i));
+      if (x > std::numeric_limits<T>::max()) {
+        if (c.bad == 0) c.first_bad_pos = i;
+        ++c.bad;
+      } else {
+        if (c.parsed < cap) out[c.parsed] = static_cast<T>(x);
+        ++c.parsed;
+        c.unknown += x == kCodeUnknown;
+      }
+      i = e;
+    }
+    return c;
+  }
+  EngineResult<T> reference(std::string_view token) const {
+    EngineResult<T> r;
+    const std::size_t x = code_index_reference(table_, token);
+    if (x > std::numeric_limits<T>::max()) return r;  // bad: the index does not fit the column
+    r.value = static_cast<T>(x);
+    r.verdict = x == kCodeUnknown ? Verdict::unknown : Verdict::ok;
+    return r;
+  }
+
+ private:
+  // Hash of the first 8 bytes and the length; shorter tokens use overlapping loads (no read outside the token, no variable-length memcpy).
+  static std::uint32_t hash(std::string_view t) {
+    const char* p = t.data();
+    const std::size_t n = t.size();
+    std::uint64_t w;
+    if (n >= 8) {
+      std::memcpy(&w, p, 8);
+    } else if (n >= 4) {
+      std::uint32_t a, b;
+      std::memcpy(&a, p, 4);
+      std::memcpy(&b, p + n - 4, 4);
+      w = a | static_cast<std::uint64_t>(b) << 32;
+    } else if (n >= 2) {
+      std::uint16_t a, b;
+      std::memcpy(&a, p, 2);
+      std::memcpy(&b, p + n - 2, 2);
+      w = a | static_cast<std::uint64_t>(b) << 16;
+    } else {
+      w = n ? static_cast<unsigned char>(p[0]) : 0;
+    }
+    w = (w ^ (static_cast<std::uint64_t>(n) << 58)) * 0x9E3779B97F4A7C15ull;
+    return static_cast<std::uint32_t>(w >> 32);
+  }
+  // slot value of the code equal to `t` (position + 1), 0 when none
+  std::size_t find_in(std::string_view t) const {
+    if (table_.count <= kLinearMax) {  // a handful of codes (Y/N): a scan beats the hash
+      for (std::size_t i = 0; i < table_.count; ++i)
+        if (table_.code(i) == t) return i + 1;
+      return 0;
+    }
+    if (slots_.empty()) return 0;
+    const std::size_t mask = slots_.size() - 1;
+    for (std::size_t h = hash(t) & mask; slots_[h] != 0; h = (h + 1) & mask)
+      if (table_.code(slots_[h] - 1u) == t) return slots_[h];
+    return 0;
+  }
+  static constexpr std::size_t kLinearMax = 4;  // measured crossover (engines_bench code/*): at 2 codes the scan wins, at 25 the hash wins by 2x
+  CodeTableView table_;
+  std::vector<std::uint16_t> slots_;
+};
+using Code16 = CodeEngine<std::uint16_t, ValueKind::code_idx>;
+using Code8 = CodeEngine<std::uint8_t, ValueKind::code_idx>;
+
+// cmp: the SN comparator (SN.1) -> u8 CmpOp (1 < , 2 <=, 3 =, 4 >=, 5 >, 6 <>; cmp.hpp). Tokens are split on seps.rep / seps.comp like the other
+// engines (the plan `sn_cmp` hands it SN.1 alone; the numbers SN.2/SN.4 go to f32 and the whole-field form is decode_sn in cmp.hpp). Empty tokens are
+// skipped (no comparator = CmpOp::none, the column default); a token that is not one of the six texts is `bad`.
+// frugal: ISS-081
+class Cmp {
+ public:
+  using value_type = std::uint8_t;
+  static constexpr EngineId kId = EngineId::cmp;
+  static constexpr EngineCaps kCaps{"cmp", ValueKind::cmp_op, sizeof(std::uint8_t), false, true, SimdTier::scalar};
+  Cmp() = default;
+  explicit Cmp(const EngineContext&) {}
+  ValueCount decode(std::string_view field, const Separators& seps, std::uint8_t* out, std::size_t cap) const {
+    ValueCount c;
+    const std::size_t n = field.size();
+    std::size_t i = 0;
+    while (i < n) {
+      if (field[i] == seps.rep || field[i] == seps.comp) {
+        ++i;
+        continue;
+      }
+      std::size_t e = i + 1;
+      while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
+      const int op = cmp_op(field.substr(i, e - i));
+      if (op < 0) {
+        if (c.bad == 0) c.first_bad_pos = i;
+        ++c.bad;
+      } else {
+        if (c.parsed < cap) out[c.parsed] = static_cast<std::uint8_t>(op);
+        ++c.parsed;
+      }
+      i = e;
+    }
+    return c;
+  }
+  EngineResult<std::uint8_t> reference(std::string_view token) const {
+    EngineResult<std::uint8_t> r;
+    const int op = cmp_op_reference(token);
+    if (op >= 0) {
+      r.value = static_cast<std::uint8_t>(op);
+      r.verdict = Verdict::ok;
+    }
+    return r;
+  }
+};
+
 // ---- id <-> name -----------------------------------------------------------------------------------------------------
 
 inline const char* engine_name(EngineId id) {
@@ -392,11 +598,11 @@ struct EngineList {
 };
 
 // The registered engines (i64 and dec are declared and not instantiated).
-using Engines = EngineList<I16, I32, U16, U32, F32, F64, Dt>;
+using Engines = EngineList<I16, I32, U16, U32, F32, F64, Dt, Tod, Code16, Cmp>;
 
 inline const EngineOps* engine_ops(EngineId id) { return Engines::ops(id); }
 inline bool engine_instantiated(EngineId id) { return Engines::has(id); }
 
-static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt>);
+static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt> && Engine<Tod> && Engine<Code16> && Engine<Code8> && Engine<Cmp>);
 
 }  // namespace hl7core

@@ -19,6 +19,18 @@ def cell_text(c):
     return s
 
 
+def load(path):
+    """The parity spec with the `engines:` section (one block per P5 engine: row id -> cell) merged into `cells`/`columns`."""
+    spec = yaml.safe_load(Path(path).read_text())
+    for col, rows in (spec.get("engines") or {}).items():
+        assert col not in spec["columns"], f"{col}: already a column"
+        assert set(rows) == {r["id"] for r in spec["rows"]}, f"{col}: needs a cell for every row"
+        spec["columns"] = spec["columns"] + [col]
+        for rid, cell in rows.items():
+            spec["cells"][rid][col] = cell
+    return spec
+
+
 def render(spec):
     cols, rows, cells = spec["columns"], spec["rows"], spec["cells"]
     out = ["# Engine parity matrix", "",
@@ -47,7 +59,7 @@ def main():
     ap.add_argument("--spec", default=str(ROOT / "tools/data/engine_parity.yaml"))
     ap.add_argument("--out", default=str(ROOT / "docs/ENGINE_PARITY.md"))
     a = ap.parse_args()
-    spec = yaml.safe_load(Path(a.spec).read_text())
+    spec = load(a.spec)
     Path(a.out).write_text(render(spec))
     print(f"wrote {a.out}")
 

@@ -7,9 +7,9 @@
 # apply (the generator drops an entry the version's datatypes.yaml does not support and names the reduced plan <plan>.<kept entries in hex>).
 format: 1
 
-# Engines that are not instantiated yet. Plans using one are accepted and marked unbuilt: the C++ router returns none for them.
-# Names in engine_ids.yaml keep their id; names not in it (tod, code, cmp, date32, b64) are written as engine 255 (unbuilt).
-unbuilt_engines: [dec, i64, tod, code, cmp, date32, b64]
+# Built since 2026-10-27 (P5): tod, code, cmp. Engines that are not instantiated yet. Plans using one are accepted and marked unbuilt: the C++ router returns none for them.
+# Names in engine_ids.yaml keep their id; names not in it (date32, b64) are written as engine 255 (unbuilt).
+unbuilt_engines: [dec, i64, date32, b64]
 
 # Stored form of a value (D20). Append-only; the schema column type follows it.
 targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec]
@@ -29,7 +29,7 @@ plans:
   dt_whole:   {entries: [{comp: 0, sub: 0, engine: dt, target: dt}]}       # DTM, DT, TS when primitive (<= 2.4)
   ts_c1:      {entries: [{comp: 1, sub: 0, engine: dt, target: dt, dt: [DTM, ""]}]}   # TS composite: TS.1 ("" : the 2.6 spec YAML gives TS.1 no type)
   dr_dates:   {entries: [{comp: 1, sub: 0, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 2, sub: 0, engine: dt, target: dt, dt: [TS, DTM]}]}
-  tod_whole:  {entries: [{comp: 0, sub: 0, engine: tod, target: tod}]}     # pending engine tod (P5)
+  tod_whole:  {entries: [{comp: 0, sub: 0, engine: tod, target: tod}]}     # TM (tod engine, built)
   date32_whole: {entries: [{comp: 0, sub: 0, engine: date32, target: date32}]}   # selectable by rules only; DT stays dt (R12)
   b64_whole:  {entries: [{comp: 0, sub: 0, engine: b64, target: b64}]}     # ED/RP, only if seen
   # coded values (closed HL7 tables)

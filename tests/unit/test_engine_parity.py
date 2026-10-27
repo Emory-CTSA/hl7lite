@@ -4,16 +4,15 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import gen_engine_parity as G  # noqa: E402
 
-SPEC = yaml.safe_load((ROOT / "tools/data/engine_parity.yaml").read_text())
+SPEC = G.load(ROOT / "tools/data/engine_parity.yaml")
 CORE = "\n".join(p.read_text(errors="replace") for p in (ROOT / "core").rglob("*") if p.suffix in (".hpp", ".cpp", ".h"))
 TESTS = "\n".join(p.read_text(errors="replace") for p in (ROOT / "core/tests").glob("*.cpp"))
-BENCH = "\n".join((ROOT / "core/bench" / f).read_text() for f in ("simd_bench.cpp", "floats_bench.cpp", "ints_bench.cpp", "doubles_bench.cpp", "time_bench.cpp"))
+BENCH = "\n".join((ROOT / "core/bench" / f).read_text() for f in ("simd_bench.cpp", "floats_bench.cpp", "ints_bench.cpp", "doubles_bench.cpp", "time_bench.cpp", "engines_bench.cpp"))
 CELLS = [(r["id"], c) for r in SPEC["rows"] for c in SPEC["columns"]]
 
 

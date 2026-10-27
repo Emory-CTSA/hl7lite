@@ -2136,7 +2136,7 @@ HL7CORE_NOINLINE unsigned floats_window_ints(const char*& p, __m256i x, std::uin
   const unsigned ng = (na + 7) / 8;
   const __m256i zero = _mm256_setzero_si256();
   const __m256i qidx = _mm256_setr_epi64x(0, 1, 2, 3);
-  __m256 v[2];
+  __m256 v[2] = {_mm256_setzero_ps(), _mm256_setzero_ps()};
   __m256i bad = zero;  // a mantissa above 2^24
   std::uint32_t m = msep;
   unsigned s = 0;

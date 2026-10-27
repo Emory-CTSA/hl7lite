@@ -19,13 +19,13 @@ A field entry holds one plan id; a plan is a list of (component, subcomponent) -
 | 9 | dt_whole | stream dt → dt | built |
 | 10 | ts_c1 | 1 dt → dt | built |
 | 11 | dr_dates | 1 dt → dt, 2 dt → dt | built |
-| 12 | tod_whole | stream tod → tod | unbuilt: pending engine tod |
+| 12 | tod_whole | stream tod → tod | built |
 | 13 | date32_whole | stream date32 → date32 | unbuilt: pending engine date32 |
 | 14 | b64_whole | stream b64 → b64 | unbuilt: pending engine b64 |
-| 15 | code_hl7 | stream code → code | unbuilt: pending engine code |
-| 16 | code_c1 | 1 code → code | unbuilt: pending engine code |
-| 17 | tristate | stream code → tristate | unbuilt: pending engine code |
-| 18 | sn_cmp | 1 cmp → cmp, 2 f32 → float, 4 f32 → float | unbuilt: pending engine cmp |
+| 15 | code_hl7 | stream code → code | built |
+| 16 | code_c1 | 1 code → code | built |
+| 17 | tristate | stream code → tristate | built |
+| 18 | sn_cmp | 1 cmp → cmp, 2 f32 → float, 4 f32 → float | built |
 | 19 | cq_f32 | 1 f32 → float | built |
 | 20 | mo_f64 | 1 f64 → double | built |
 | 21 | cp_f64 | 1.1 f64 → double, 3 f32 → float, 4 f32 → float | built |

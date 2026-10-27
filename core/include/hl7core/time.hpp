@@ -25,6 +25,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <vector>
 
@@ -70,6 +71,7 @@ class TimeParser {
   // baseline of the benchmark.
   TimeValue parse_reference(std::string_view s) const;
   TimeErr setup_error() const { return setup_; }
+  int repair_snap_minutes() const { return snap_; }  // the offset repair tolerance (0..7), also used by parse_tod
 
  private:
   struct Span {  // one tzdb sys_info: UTC seconds [begin, end) at `offset` seconds
@@ -170,6 +172,193 @@ inline std::size_t decode_times(const TimeParser& tp, std::string_view field, co
 inline std::size_t decode_times_brief(const TimeParser& tp, std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap,
                                       TimeBrief& result) {
   return detail::decode_times_impl<false>(tp, field, seps, out, cap, result);
+}
+
+// ---- tod: HL7 TM (time of day) ------------------------------------------------------------------------------------------------------
+// HH, HHMM, HHMMSS, HHMMSS.f{1,4}, each with an optional +/-ZZZZ. The value is the wall-clock time as written in nanoseconds since midnight
+// (0 .. 86399999900000); there is no date, so nothing is converted to UTC and the profile zone is not applied. Companions, in the dt style:
+// `digits` = digits given (2, 4, 6, or 6 + fraction digits = 7..10) and `offset_minutes` = the zone as given after the same repair as dt
+// (15-minute grid, snap tolerance of the TimeParser), kNoZone when the token has none. Errors reuse TimeErr: bad_char (anything but the
+// grammar, a fraction on anything but HHMMSS, more than 4 fraction digits, more than 6 digits), too_short (0, 1, 3 or 5 digits), bad_time
+// (hour > 23, minute > 59, second > 59), bad_offset (as dt). Errors are values; no allocation, nothing throws.
+// frugal: ISS-079
+inline constexpr std::int16_t kNoZone = -32768;
+struct TodValue {
+  TimeErr err = TimeErr::ok;
+  std::int64_t ns = 0;                      // nanoseconds since midnight; 0 on error
+  std::uint8_t digits = 0;                  // 2, 4, 6, 7..10; 0 on error
+  std::int16_t offset_minutes = kNoZone;  // kNoZone: none given (and on error)
+  bool ok() const { return err == TimeErr::ok; }
+  friend bool operator==(const TodValue&, const TodValue&) = default;
+};
+
+namespace detail {
+inline bool tod_digit(char c) { return static_cast<unsigned>(c - '0') <= 9; }
+// The tail shared by the scalar oracle and the fast path: validated hh/mm/ss and `nd` digits; parses the fraction (s[6..blen)) and the offset.
+// `frac_at` = 6 when the token has bytes 6..blen-1 beyond the HHMMSS digits (checked here).
+inline TodValue tod_finish(std::string_view s, std::size_t blen, bool has_off, std::size_t nd, int hh, int mm, int ss, int snap) {
+  TodValue v;
+  auto fail = [&v](TimeErr e) {
+    v.err = e;
+    v.ns = 0;
+    v.digits = 0;
+    v.offset_minutes = kNoZone;
+    return v;
+  };
+  std::int64_t frac_ns = 0;
+  std::size_t nf = 0;
+  if (blen > nd) {  // a fraction: only after HHMMSS, '.' and 1..4 digits
+    if (nd != 6 || s[6] != '.' || blen < 8 || blen > 11) return fail(TimeErr::bad_char);
+    std::int64_t scale = 100000000;
+    for (std::size_t i = 7; i < blen; ++i) {
+      if (!tod_digit(s[i])) return fail(TimeErr::bad_char);
+      frac_ns += static_cast<std::int64_t>(s[i] - '0') * scale;
+      scale /= 10;
+    }
+    nf = blen - 7;
+  }
+  if (hh > 23 || mm > 59 || ss > 59) return fail(TimeErr::bad_time);
+  int off = kNoZone;
+  if (has_off) {
+    const char* o = s.data() + blen;
+    for (int i = 1; i <= 4; ++i)
+      if (!tod_digit(o[i])) return fail(TimeErr::bad_offset);
+    const int oh = (o[1] - '0') * 10 + (o[2] - '0'), om = (o[3] - '0') * 10 + (o[4] - '0');
+    if (oh > 23 || om > 59) return fail(TimeErr::bad_offset);
+    int mag = oh * 60 + om;  // snap an off-grid offset to the nearest 15-minute point within `snap` minutes (as dt)
+    const int r = mag % 15;
+    if (r != 0) {
+      if ((r <= 7 ? r : 15 - r) > snap) return fail(TimeErr::bad_offset);
+      mag += r <= 7 ? -r : 15 - r;
+      if (mag >= 24 * 60) return fail(TimeErr::bad_offset);
+    }
+    off = o[0] == '-' ? -mag : mag;
+  }
+  v.ns = ((static_cast<std::int64_t>(hh) * 60 + mm) * 60 + ss) * 1000000000 + frac_ns;
+  v.digits = static_cast<std::uint8_t>(nd + nf);
+  v.offset_minutes = static_cast<std::int16_t>(off);
+  return v;
+}
+}  // namespace detail
+
+// The scalar oracle: byte-at-a-time digits.
+inline TodValue parse_tod_reference(std::string_view s, int snap = 0) {
+  const std::size_t n = s.size();
+  const bool has_off = n >= 5 && (s[n - 5] == '+' || s[n - 5] == '-');
+  const std::size_t blen = has_off ? n - 5 : n;
+  std::size_t k = 0;
+  while (k < blen && detail::tod_digit(s[k])) ++k;
+  TodValue bad;
+  if (k == blen && (k > 6 || ((k & 1u) != 0) || k == 0)) bad.err = k > 6 ? TimeErr::bad_char : TimeErr::too_short;
+  else if (k < blen && k != 2 && k != 4 && k != 6) bad.err = TimeErr::bad_char;
+  if (bad.err != TimeErr::ok) return bad;
+  const std::size_t nd = k > 6 ? 6 : k;
+  auto two = [&s](std::size_t i) { return (s[i] - '0') * 10 + (s[i + 1] - '0'); };
+  return detail::tod_finish(s, blen, has_off, nd, two(0), nd >= 4 ? two(2) : 0, nd >= 6 ? two(4) : 0, snap);
+}
+
+// Same results as parse_tod_reference. HHMMSS (the common form) takes a SWAR path: a 4-byte and a 2-byte load, validated and reduced to pairs;
+// any other token, and any invalid digit, goes to the oracle (so error classes cannot differ).
+inline TodValue parse_tod(std::string_view s, int snap = 0) {
+  if (s.size() >= 6) {
+    std::uint32_t w;
+    std::uint16_t w2;
+    std::memcpy(&w, s.data(), 4);
+    std::memcpy(&w2, s.data() + 4, 2);
+    const std::uint32_t x = w ^ 0x30303030u, y = w2 ^ 0x3030u;
+    if (!(((((x & 0x7F7F7F7Fu) + 0x76767676u) | x) & 0x80808080u) | ((((y & 0x7F7Fu) + 0x7676u) | y) & 0x8080u))) {
+      const std::uint32_t t = x * 10 + (x >> 8);  // byte 0: digits 0,1 as a number; byte 2: digits 2,3
+      const int hh = static_cast<int>(t & 0xFF), mm = static_cast<int>((t >> 16) & 0xFF), ss = static_cast<int>((y & 0xFF) * 10 + (y >> 8));
+      if (hh <= 23 && mm <= 59 && ss <= 59) {
+        if (s.size() == 6) {
+          TodValue v;
+          v.ns = ((static_cast<std::int64_t>(hh) * 60 + mm) * 60 + ss) * 1000000000;
+          v.digits = 6;
+          return v;
+        }
+        // a fraction and/or an offset after six valid digits (a seventh digit is the oracle's error)
+        const std::size_t n = s.size();
+        if (!detail::tod_digit(s[6])) {
+          const bool has_off = n >= 11 && (s[n - 5] == '+' || s[n - 5] == '-');
+          return detail::tod_finish(s, has_off ? n - 5 : n, has_off, 6, hh, mm, ss, snap);
+        }
+      }
+    }
+  }
+  return parse_tod_reference(s, snap);
+}
+
+// Counters of one multi-token field (decode_tods), in the style of TimeCount: tallies of accepted tokens, bumped from the token text.
+struct TodCount : TimeBrief {
+  std::uint32_t err[10] = {};       // bad tokens per TimeErr (index = enumerator; [0] stays 0)
+  std::uint32_t digits[3] = {};     // accepted tokens by digit count 2, 4, 6 (a fraction counts under 6)
+  std::uint32_t with_fraction = 0;  // accepted tokens with a '.' fraction
+  std::uint32_t with_offset = 0;    // accepted tokens with a +/-HHMM
+  friend bool operator==(const TodCount&, const TodCount&) = default;
+};
+
+// Output columns of decode_tods: `ns` is required; `digits` and `offset` (kNoZone when absent) may be null.
+struct TodOut {
+  std::int64_t* ns = nullptr;
+  std::uint8_t* digits = nullptr;
+  std::int16_t* offset = nullptr;
+};
+
+namespace detail {
+template <bool Full, class R>
+inline std::size_t decode_tods_impl(int snap, std::string_view field, const Separators& seps, const TodOut& out, std::size_t cap, R& result) {
+  TimeBrief b;
+  [[maybe_unused]] TodCount c;
+  const std::size_t n = field.size();
+  std::size_t i = 0;
+  while (i < n) {
+    if (field[i] == seps.rep || field[i] == seps.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i + 1;
+    while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
+    const TodValue v = parse_tod(field.substr(i, e - i), snap);
+    if (v.ok()) {
+      if (b.parsed < cap) {
+        out.ns[b.parsed] = v.ns;
+        if (out.digits) out.digits[b.parsed] = v.digits;
+        if (out.offset) out.offset[b.parsed] = v.offset_minutes;
+      }
+      ++b.parsed;
+      if constexpr (Full) {
+        ++c.digits[(v.digits >= 6 ? 6 : v.digits) / 2 - 1];
+        c.with_fraction += v.digits > 6;
+        c.with_offset += v.offset_minutes != kNoZone;
+      }
+    } else {
+      if (b.bad == 0) {
+        b.first_bad_pos = i;
+        b.first_err = v.err;
+      }
+      ++b.bad;
+      if constexpr (Full) ++c.err[static_cast<std::size_t>(v.err)];
+    }
+    i = e;
+  }
+  if constexpr (Full) {
+    static_cast<TimeBrief&>(c) = b;
+    result = c;
+  } else {
+    result = b;
+  }
+  return b.parsed < cap ? b.parsed : cap;
+}
+}  // namespace detail
+
+// Whole-field decode (the dt convention): tokens split on seps.rep / seps.comp, empty ones skipped, each parsed by parse_tod; stores up to
+// `cap` values in each non-null column, `result` receives the counts of the whole field (parsed also past the capacity); returns the
+// number stored. `snap` = TimeParser::repair_snap_minutes() (0 without a profile). Reads only inside the field.
+inline std::size_t decode_tods(int snap, std::string_view field, const Separators& seps, const TodOut& out, std::size_t cap, TodCount& result) {
+  return detail::decode_tods_impl<true>(snap, field, seps, out, cap, result);
+}
+inline std::size_t decode_tods_brief(int snap, std::string_view field, const Separators& seps, const TodOut& out, std::size_t cap, TimeBrief& result) {
+  return detail::decode_tods_impl<false>(snap, field, seps, out, cap, result);
 }
 
 }  // namespace hl7core

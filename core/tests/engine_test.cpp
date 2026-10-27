@@ -41,8 +41,24 @@ const std::vector<string>& pool() {
       "20240101123045-0400", "20240101123045.25+0100", "20240101-0400", "19700101", "1969123123", "20240229", "20230229", "20241301", "2024010124",
       "20240310", "2024031002", "2024110101", "2024010", "202401011", "20240101123", "2024010112300", "20240101123045.", "99991231235959",
       "10000101000000", "00000101000000",
+      // times of day (TM): forms, boundaries, offsets, junk
+      "00", "23", "24", "0000", "2359", "2360", "000000", "235959", "235960", "240000", "123456.7", "235959.9999", "235959.99999", "120000.", "1200.5",
+      "12+0100", "1200-0500", "120000.5+0530", "120000+2400", "120000+0160", "120000-0359", "120000+0544", "120000+0100x", "12000", "1",
+      // codes (a dictionary hit, a near miss by case and length, and a repeated one)
+      "F", "M", "O", "N", "Y", "y", "NM", "ST", "nm", "FM", "NNM",
+      // SN comparators and near misses
+      "<", "<=", "=", ">=", ">", "<>", "=<", "=>", "!=", "<<", "<=>", "==",
   };
   return p;
+}
+
+// The dictionary the code engine is conformance-tested with: letters, a few numbers and timestamps that are also in the pool, and one repeated code.
+const std::string_view kCodes[] = {"F", "M", "N", "Y", "NM", "ST", "12", "1.5", "20240101", "-", "Y", "20240101123045"};
+CodeTableView test_codes() { return CodeTableView{kCodes, nullptr, static_cast<std::uint16_t>(sizeof kCodes / sizeof kCodes[0]), 0, false}; }
+EngineContext test_context(const TimeParser& tp) {
+  EngineContext c(tp);
+  c.code = test_codes();
+  return c;
 }
 
 struct Buf {  // exact-size heap copy
@@ -83,6 +99,10 @@ Expected<typename E::value_type> expect(const E& e, string_view s, const Separat
       x.v.push_back(r.value);
       ++x.c.parsed;
       ++x.c.too_wide;
+    } else if (r.verdict == Verdict::unknown) {  // code: not in the table, stored as index 1, also in parsed
+      x.v.push_back(r.value);
+      ++x.c.parsed;
+      ++x.c.unknown;
     } else {
       if (x.c.bad == 0) x.first_err = r.err_class, x.first_pos = i;
       ++x.c.bad;
@@ -108,9 +128,9 @@ string check(const E& e, string_view s, const Separators& sp, size_t cap) {
   std::copy(exact.get(), exact.get() + cap, out.begin());
   const size_t stored = std::min(cap, x.v.size());
   char msg[200];
-  if (c.parsed != x.c.parsed || c.bad != x.c.bad || c.too_wide != x.c.too_wide || c.rounded != x.c.rounded) {
-    std::snprintf(msg, sizeof msg, "counts parsed %zu/%zu bad %zu/%zu wide %zu/%zu rounded %zu/%zu (len %zu cap %zu)", c.parsed, x.c.parsed, c.bad,
-                  x.c.bad, c.too_wide, x.c.too_wide, c.rounded, x.c.rounded, s.size(), cap);
+  if (c.parsed != x.c.parsed || c.bad != x.c.bad || c.too_wide != x.c.too_wide || c.rounded != x.c.rounded || c.unknown != x.c.unknown) {
+    std::snprintf(msg, sizeof msg, "counts parsed %zu/%zu bad %zu/%zu wide %zu/%zu rounded %zu/%zu unknown %zu/%zu (len %zu cap %zu)", c.parsed, x.c.parsed,
+                  c.bad, x.c.bad, c.too_wide, x.c.too_wide, c.rounded, x.c.rounded, c.unknown, x.c.unknown, s.size(), cap);
     return msg;
   }
   for (size_t k = 0; k < stored; ++k)
@@ -229,10 +249,10 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   const TimeParser tp(*lr.profile);
-  const Engines::Set set{EngineContext(tp)};
+  const Engines::Set set{test_context(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
-  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt}) {
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::tod, EngineId::code, EngineId::cmp}) {
     const EngineOps* o = engine_ops(id);
     REQUIRE(o != nullptr);
     alignas(8) unsigned char raw[8 * 8] = {};
@@ -260,7 +280,7 @@ TEST_CASE("engines: generic conformance over every registered engine", "[engine]
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   const TimeParser tp(*lr.profile);
-  const Engines::Set set{EngineContext(tp)};
+  const Engines::Set set{test_context(tp)};
   Engines::for_each_type([&](auto t) {
     using E = typename decltype(t)::type;
     INFO(E::kCaps.name);
@@ -270,6 +290,13 @@ TEST_CASE("engines: generic conformance over every registered engine", "[engine]
     for (const string& f : fails) std::fprintf(stderr, "  %s\n", f.c_str());
     CHECK(fails.empty());
   });
+  // the narrow code column (u8) is the same engine with another element width; not in the registry, so it is run here
+  {
+    std::vector<string> fails;
+    conformance(Code8(test_codes()), fails);
+    for (const string& f : fails) std::fprintf(stderr, "  %s\n", f.c_str());
+    CHECK(fails.empty());
+  }
 }
 
 TEST_CASE("engines: dt floor-divides to coarser units", "[engine]") {

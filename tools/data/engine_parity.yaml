@@ -166,9 +166,71 @@ cells:
     dt: {status: done, opt: [benchmarked], evidence: ["bench:ts14_offset", "bench:ts14_local_NY"]}
   adapter:
     i16: {status: done, evidence: ["sym:I16", "test:engines: generic conformance over every registered engine"]}
-    u16: {status: missing, note: "no U16 in engine.hpp; Engines = EngineList<I16, I32, F32, F64, Dt>"}
+    u16: {status: done, evidence: ["sym:U16", "test:engines: generic conformance over every registered engine"]}
     i32: {status: done, evidence: ["sym:I32", "test:engines: generic conformance over every registered engine"]}
-    u32: {status: missing, note: "no U32 in engine.hpp"}
+    u32: {status: done, evidence: ["sym:U32", "test:engines: generic conformance over every registered engine"]}
     f32: {status: done, evidence: ["sym:F32", "test:engines: generic conformance over every registered engine"]}
     f64: {status: done, evidence: ["sym:F64", "test:engines: generic conformance over every registered engine"]}
     dt: {status: done, evidence: ["sym:DtEngine", "test:engines: generic conformance over every registered engine"]}
+
+# P5 engines (plan D16): one column each, merged into `cells` by tools/gen_engine_parity.py (row id -> cell). Their parsers are token-at-a-time
+# scalar/SWAR code (no number windows, locks or strides: those are number-shape kernels), so those rows are n.a. with the reason.
+_na_kernel: &na_kernel {status: n.a., note: "token-at-a-time parser; the number windows, locks and strides do not apply"}
+engines:
+  tod:
+    scalar: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:parse_tod_reference", "test:tod: the SWAR parse equals the scalar oracle", "bench:tod/"], note: "oracle byte loop; parse_tod takes HHMMSS with optional fraction/offset through two SWAR loads (t6 57 -> 36 cycles per token, t6f 89 -> 71, t6off 67 -> 51, m6 49 -> 27)"}
+    tiny: {status: n.a., note: single-token time parser; no field-level tiers}
+    w16: *na_kernel
+    w32: *na_kernel
+    stride: *na_kernel
+    locks: *na_kernel
+    dlocks: *na_kernel
+    narrow8: *na_kernel
+    sign: *na_kernel
+    sniff: *na_kernel
+    tails: *na_kernel
+    counters: {status: done, opt: [scalar, benchmarked], evidence: ["sym:decode_tods", "test:tod: bulk decode with companions, counters", "bench:tod/"], note: "TodCount: per TimeErr, digit count 2/4/6, fractions, offsets, first bad position"}
+    numsep: {status: done, opt: [scalar], evidence: ["sym:decode_tods", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
+    bulk: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:decode_tods_brief", "test:tod: bulk decode with companions, counters", "bench:tod/"]}
+    callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
+    inside: {status: done, opt: [], evidence: ["sym:parse_tod", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the SWAR loads need six bytes and are guarded by the length"}
+    bench: {status: done, opt: [benchmarked], evidence: ["bench:tod/", "bench:\"ref\", \"eng\", \"full\""]}
+    adapter: {status: done, evidence: ["sym:Tod", "test:engines: generic conformance over every registered engine"]}
+  code:
+    scalar: {status: done, opt: [scalar, benchmarked], evidence: ["sym:code_index_reference", "test:code: absent, not in table, and table positions", "bench:code/"], note: "oracle: linear scan; decode(): open-addressing hash of the first 8 bytes and the length (a scan up to 4 codes); 25 codes 183 -> 62 cycles per token, 441 codes 1595 -> 82, Y/N 60 -> 53"}
+    tiny: {status: n.a., note: single-token lookup; no field-level tiers}
+    w16: *na_kernel
+    w32: *na_kernel
+    stride: *na_kernel
+    locks: *na_kernel
+    dlocks: *na_kernel
+    narrow8: *na_kernel
+    sign: *na_kernel
+    sniff: *na_kernel
+    tails: *na_kernel
+    counters: {status: done, opt: [scalar, benchmarked], evidence: ["sym:CodeEngine", "test:code: absent, not in table, and table positions", "bench:code/"], note: "ValueCount: parsed (every token is stored), unknown (index 1), bad (an index that does not fit the u8 column), first_bad_pos"}
+    numsep: {status: done, opt: [scalar], evidence: ["sym:CodeEngine", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
+    bulk: {status: done, opt: [scalar, benchmarked], evidence: ["sym:CodeEngine", "test:code: u8 column holds 254 codes", "bench:code/"]}
+    callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
+    inside: {status: done, opt: [], evidence: ["sym:CodeEngine", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the hash reads inside the token (overlapping 4- and 2-byte loads)"}
+    bench: {status: done, opt: [benchmarked], evidence: ["bench:code/", "bench:\"ref\", \"eng\""]}
+    adapter: {status: done, evidence: ["sym:Code16", "test:engines: generic conformance over every registered engine"], note: "Code16 is registered; Code8 (u8 column, dictionaries of at most 254 codes) is the same template, conformance-tested in the same test case"}
+  cmp:
+    scalar: {status: done, opt: [scalar, benchmarked], evidence: ["sym:cmp_op_reference", "test:cmp: the six comparators, case by case, and the near misses", "bench:cmp/"], note: "oracle: compare against the six texts; cmp_op switches on length and bytes (tok 49 -> 30 cycles per token, m4 39 -> 31); decode_sn adds the f32 token helper for SN.2/SN.4 (lt5 124, range 141, dec 187 cycles per SN field)"}
+    tiny: {status: n.a., note: single-token lookup; no field-level tiers}
+    w16: *na_kernel
+    w32: *na_kernel
+    stride: *na_kernel
+    locks: *na_kernel
+    dlocks: *na_kernel
+    narrow8: *na_kernel
+    sign: *na_kernel
+    sniff: *na_kernel
+    tails: *na_kernel
+    counters: {status: done, opt: [scalar], evidence: ["sym:SnCount", "test:cmp: SN fields"], note: "ValueCount (parsed, bad, first_bad_pos) for the comparator token; SnCount for whole SN fields: bad per SnErr, accepted per CmpOp, second numbers, other separators, too_wide, rounded"}
+    numsep: {status: done, opt: [scalar], evidence: ["sym:Cmp", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
+    bulk: {status: done, opt: [scalar, benchmarked], evidence: ["sym:decode_sn", "test:cmp: SN fields", "bench:cmp/"]}
+    callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
+    inside: {status: done, opt: [], evidence: ["sym:sn_parse", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the parsers read only inside the token or component (float_token reads only inside the token)"}
+    bench: {status: done, opt: [benchmarked], evidence: ["bench:cmp/", "bench:\"ref\", \"eng\""]}
+    adapter: {status: done, evidence: ["sym:Cmp", "test:engines: generic conformance over every registered engine"]}

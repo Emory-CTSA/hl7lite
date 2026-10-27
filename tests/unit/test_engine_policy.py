@@ -165,13 +165,14 @@ def test_golden_plan_entries(pol, built, rd):  # frugal: verifies REQ-064
 
 
 def test_unbuilt_engines_are_marked_and_accepted(pol, rd):  # frugal: verifies REQ-064
-    for name in ("tod_whole", "code_hl7", "code_c1", "tristate", "sn_cmp", "nm_dec", "nm_i64", "date32_whole", "b64_whole"):
+    for name in ("nm_dec", "nm_i64", "date32_whole", "b64_whole"):
         assert rd.flags(name) & 1, name
-    for name in ("nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "cp_f64", "xcn_dates", "na_f32"):
+    for name in ("sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "cp_f64", "xcn_dates", "na_f32"):
         assert not rd.flags(name) & 1, name
     assert rd.flags("nm_i16") & 2 and not rd.flags("nm_f64") & 2   # narrowing flag
-    tod = next(e for e in rd.entries("tod_whole"))
-    assert tod[2] == G.UNBUILT_ID                                  # an engine without an id
+    assert rd.entries("tod_whole")[0][2] == pol["engines"].index("tod") != G.UNBUILT_ID    # tod is built: a real id
+    assert rd.entries("code_hl7")[0][2] == pol["engines"].index("code") != G.UNBUILT_ID    # code is built too
+    assert rd.entries("date32_whole")[0][2] == G.UNBUILT_ID                                # an engine without an id
     assert rd.entries("nm_dec")[0][2] == pol["engines"].index("dec") and "dec" in pol["unbuilt"]
     assert not any(p["unbuilt"] for n, p in pol["plans"].items() if n in ("nm_f64", "nm_f32", "mo_f64"))
 
@@ -279,7 +280,7 @@ def test_committed_files_match_each_other_and_the_policy():  # frugal: verifies 
 
 # ---- policy validation ---------------------------------------------------------------------------------------------------------------------------
 def test_policy_file_is_valid(pol):  # frugal: verifies REQ-064
-    assert list(pol["plans"])[0] == "none" and len(pol["plans"]) < 64 and pol["unbuilt"] == ["dec", "i64", "tod", "code", "cmp", "date32", "b64"]
+    assert list(pol["plans"])[0] == "none" and len(pol["plans"]) < 64 and pol["unbuilt"] == ["dec", "i64", "date32", "b64"]
     assert all(o["reason"].strip() for o in pol["overrides"]) and all(x["reason"].strip() for x in pol["exclusions"])
     assert {t: pol["types"][t][0] for t in ("NM", "SI", "MO", "CP", "TM", "SN")} == {"NM": "nm_f32", "SI": "si_u16", "MO": "mo_f64", "CP": "cp_f64", "TM": "tod_whole", "SN": "sn_cmp"}
 

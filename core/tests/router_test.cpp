@@ -228,7 +228,7 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   for (const unsigned v : {v23, v25, v251, v26}) {
     CHECK(name(engine_plan(v, segment_tag("PV1"), 47)) == "nm_f64");
     CHECK(name(engine_plan(v, segment_tag("OBX"), 9)) == "nm_f32");
-    CHECK(name(engine_plan(v, segment_tag("OBX"), 2)) == "none");   // code_hl7 is unbuilt
+    CHECK(name(engine_plan(v, segment_tag("OBX"), 2)) == (v == v23 ? "none" : "code_hl7"));   // 2.3 spec: table 0125 has no kind (reported)
     for (const std::uint32_t seg : {segment_tag("MSH"), segment_tag("PID"), segment_tag("OBR")}) CHECK(name(engine_plan(v, seg, 7)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
     CHECK(name(engine_plan(v, segment_tag("PV1"), 44)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
     CHECK(name(obx5_plan(v, "NM")) == "nm_f32");
@@ -243,16 +243,16 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   CHECK(name(obx5_plan(v251, "ST")) == "none");
   CHECK(name(obx5_plan(v251, "TOOLONG")) == "none");
   CHECK(name(obx5_plan(v25, "TS")) == "ts_c1");
-  // plans of unbuilt engines (cmp, tod, code, date32, b64, i64, dec) are flagged and resolve to the empty plan, id kept
-  for (const char* u : {"sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "date32_whole", "b64_whole", "nm_i64", "nm_dec"}) {
+  // plans of unbuilt engines (date32, b64, i64, dec) are flagged and resolve to the empty plan, id kept
+  for (const char* u : {"date32_whole", "b64_whole", "nm_i64", "nm_dec"}) {
     const int id = t.plan_id(u);
     REQUIRE(id > 0);
     CHECK(t.plan_unbuilt(static_cast<unsigned>(id)));
     CHECK(t.plan(static_cast<unsigned>(id)).none());
   }
-  CHECK(name(obx5_plan(v251, "SN")) == "none");
-  CHECK(name(obx5_plan(v251, "TM")) == "none");
-  for (const char* b : {"nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
+  CHECK(name(obx5_plan(v251, "SN")) == "sn_cmp");   // cmp is built (ISS-081): comparator, then the numbers through f32
+  CHECK(name(obx5_plan(v251, "TM")) == "tod_whole");   // tod is built (ISS-079)
+  for (const char* b : {"sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
     const int id = t.plan_id(b);
     REQUIRE(id > 0);
     CHECK(!t.plan_unbuilt(static_cast<unsigned>(id)));
@@ -345,7 +345,8 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\"," + t + "}]") == ProfileErr::ok);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"cq_f32\"," + t + "}]") == ProfileErr::ok);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == ProfileErr::bad_value);   // i64 is not built
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == ProfileErr::bad_value);   // cmp is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == ProfileErr::ok);          // cmp is built (ISS-081)
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_dec\"," + t + "}]") == ProfileErr::bad_value);   // dec is not built
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"none\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f65\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::bad_value);
@@ -383,6 +384,6 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   CHECK(r.plan_for(m, 1, 3).none());                                                 // PID.3 is text
   text = oru("2.5.1", "SN", "SMALL");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.plan_for(m, 3, 5).none());                                                 // SN needs the cmp engine
-  CHECK(r.engine_for(m, 3, 5) == EngineId::none);
+  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "sn_cmp");      // SN: comparator through cmp, the numbers through f32
+  CHECK(r.engine_for(m, 3, 5) == EngineId::none);                                    // a three-entry plan has no single engine
 }

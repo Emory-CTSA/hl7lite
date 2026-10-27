@@ -36,7 +36,8 @@ def _segments(ver, ext=False):
             segs["ZZT"] = [_f(1, "Stamp typed TS", "TS", 26)]   # TS by name even where the 2.6 spec gives TS.1 no type
         segs["ZZS"] = [_f(1, "Comparator", "SN", 36), _f(2, "Quantity", "CQ", 50), _f(3, "Money", "MO", 20), _f(4, "Price", "CP", 50), _f(5, "Time", "TM", 16),
                        _f(6, "Waveform", "NA", 65536), _f(7, "Date", "DT", 8), _f(8, "Coded", obx3, 250, table="0125"), _f(9, "Range", "DR" if ver != "2.9.1" else "DTM", 53),
-                       _f(10, "Seq", "SI", 4), _f(11, "Plain", "ST", 20)]
+                       _f(10, "Seq", "SI", 4), _f(11, "Plain", "ST", 20), _f(12, "Expanded Y/N", "ID", 2, table="0532"), _f(13, "Defects", "ID", 3, table="0999"),
+                       _f(14, "Untagged", "ID", 1, table="0998")]
     return {name: {"name": name, "fields": fields} for name, fields in segs.items()}
 
 
@@ -84,10 +85,17 @@ def _datatypes(ver, ext=False):
     return d
 
 
-def _tables():
+def _tables(ver="2.5.1", ext=False):
     t = lambda name, kind, codes: {"name": name, "kind": kind, "values": [{"code": c, "description": c} for c in codes]}
-    return {"0125": t("Value type", "hl7", ["NM", "ST", "CWE", "TS"]), "0136": t("Yes/no indicator", "hl7", ["Y", "N"]), "0001": t("Administrative Sex", "user", ["F", "M"]),
-            "0004": t("Patient class", "user", ["I", "O"])}
+    d = {"0125": t("Value type", "hl7", ["NM", "ST", "CWE", "TS"]), "0136": t("Yes/no indicator", "hl7", ["Y", "N"]), "0001": t("Administrative Sex", "user", ["F", "M"]),
+         "0004": t("Patient class", "user", ["I", "O"])}
+    if ext:   # code-table tests: a tri-state table with extra values, a table with the spec defects seen in the live files, one without a kind (2.3)
+        d["0532"] = t("Expanded yes/no", "hl7", ["Y", "N", "NA", "ASKU"])
+        d["0999"] = t("Defects", "hl7", ["A", "B C", "D,E", "A", "The", "of-range", "(ED)", "x" * 31, "", "Z9", "<="])
+        d["0998"] = t("Not tagged", None, ["Q", "R"])
+        if ver == "2.5":
+            d["0125"]["values"].append({"code": "NM", "description": "repeat"})   # a repeated code
+    return d
 
 
 def make(root, extended=False):
@@ -98,5 +106,5 @@ def make(root, extended=False):
         d.mkdir(parents=True)
         (d / "segments.yaml").write_text(yaml.safe_dump({"version": ver, "segments": _segments(ver, extended)}, sort_keys=False))
         (d / "datatypes.yaml").write_text(yaml.safe_dump({"version": ver, "datatypes": _datatypes(ver, extended)}, sort_keys=False))
-        (d / "tables.yaml").write_text(yaml.safe_dump({"version": ver, "tables": _tables()}, sort_keys=False))
+        (d / "tables.yaml").write_text(yaml.safe_dump({"version": ver, "tables": _tables(ver, extended)}, sort_keys=False))
     return root

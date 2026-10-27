@@ -6,9 +6,9 @@
 
 namespace hl7core {
 
-enum class EngineId : std::uint8_t { none = 0, i16 = 1, i32 = 2, i64 = 3, f32 = 4, f64 = 5, dt = 6, dec = 7, u16 = 8, u32 = 9 };
+enum class EngineId : std::uint8_t { none = 0, i16 = 1, i32 = 2, i64 = 3, f32 = 4, f64 = 5, dt = 6, dec = 7, u16 = 8, u32 = 9, tod = 10, code = 11, cmp = 12 };
 
-inline constexpr std::size_t kEngineIdCount = 10;
-inline constexpr std::array<const char*, kEngineIdCount> kEngineNames{"none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32"};
+inline constexpr std::size_t kEngineIdCount = 13;
+inline constexpr std::array<const char*, kEngineIdCount> kEngineNames{"none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"};
 
 }  // namespace hl7core

@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import gen_engine_ids as E  # noqa: E402
 import gen_field_engines as G  # noqa: E402
 
-PINNED = ["none", "i16", "i32", "i64", "f32", "f64", "dt", "dec"]   # ids 0-7 are in the committed .h7fe file: append-only
+PINNED = ["none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"]   # ids stored in the committed .h7fe file: append-only
 
 
 def test_header_is_current():  # frugal: verifies REQ-060

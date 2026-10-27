@@ -8,7 +8,7 @@ struct FieldEngineRow { std::uint32_t tag; std::uint16_t field; std::uint8_t eng
 
 inline constexpr const char* kFieldEngineVersions[] = {"v22", "v23", "v231", "v24", "v25", "v251", "v26", "v27", "v271", "v28", "v281", "v282", "v29", "v291"};
 inline constexpr unsigned kFieldEngineVersionCount = 14;
-// engine ids: 0=none, 1=i16, 2=i32, 3=i64, 4=f32, 5=f64, 6=dt, 7=dec, 8=u16, 9=u32
+// engine ids: 0=none, 1=i16, 2=i32, 3=i64, 4=f32, 5=f64, 6=dt, 7=dec, 8=u16, 9=u32, 10=tod, 11=code, 12=cmp
 inline constexpr FieldEngineRow kFieldEngines[959] = {
     {0x00304d43, 1, 2, 0, 0x3ffe},
     {0x00304d43, 6, 6, 0, 0x3ffe},

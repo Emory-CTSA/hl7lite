@@ -80,7 +80,7 @@ def test_renderer_runs_on_the_mini_spec(sdir, tmp_path):  # frugal: verifies REQ
     assert "| PV1 | 47 | NM | f32 |" in text and "| PID | 7 | TS | dt | 1 |" in text
     p = plans.read_text()   # the plan tables: every version, plans with their state, overrides with reasons, exclusions
     assert "| PV1 | 47 | NM → nm_f64 (v23-v291) |" in p and "| PID | 7 | TS → ts_c1 (v23-v251); DTM → dt_whole (v26-v291) |" in p
-    assert "unbuilt: pending engine tod" in p and "| nm_f64 |" in p and "money in NM fields" in p and "names are PHI" in p
+    assert "unbuilt: pending engine date32" in p and "| nm_f64 |" in p and "money in NM fields" in p and "names are PHI" in p
 
 
 def test_plans_follow_the_policy_on_the_plain_mini_spec(sdir):  # frugal: verifies REQ-064

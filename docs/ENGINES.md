@@ -9,7 +9,11 @@ engine per field; everything generic (conformance test, batch builders, reports)
 | `f32` | `float` | `decode_floats` | D2 range rules: an integer beyond int32 or a decimal of more than 8 significant digits is `too_wide`: stored as the nearest float (`from_chars<float>`; beyond the float range +-infinity), counted in `parsed` and `too_wide`, so the output stays aligned with the tokens and the caller decides what `too_wide > 0` means; exponent forms are `bad` (not stored); an integer above 2^24 or a decimal with at most 8 digits and a mantissa above 2^24 is `rounded`: stored as the nearest float and counted |
 | `f64` | `double` | `decode_numbers_f64` (the old `decode_numbers(double*)` / `for_each_number` are deprecated forwarders; `decode_numbers(float*)` is `decode_floats`) | router only (D4) |
 | `dt` | `int64_t` UTC ns | `decode_times_brief` over `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division; `decode_times` adds a `TimeCount` (errors by class, accepted shapes by digit count, fractions, offsets, first bad position); a separator byte is never part of a token |
+| `tod` | `int64_t` ns since midnight | `parse_tod` (SWAR for HHMMSS) over `decode_tods_brief` | TM; see "P5 engines" |
+| `code` | `uint16_t` (`Code16`; `Code8` for `uint8_t`) | `CodeEngine` over a generated dictionary | closed HL7 tables, 0136/0532 tri-state; see "P5 engines" |
+| `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through `decode_sn`; see "P5 engines" |
 | `i64` | `int64_t` | none | declared in `EngineId`/`ValueKind`, not instantiated until approved |
+| `dec`, `date32`, `b64` | | none | `dec` is id 7 and reserved (money is `f64`, decision 3 of 2026-10-27); `date32`, `b64` have no id yet |
 
 ## Interface (the `Engine` concept)
 
@@ -38,11 +42,55 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 - `Engines::visit(set, id, f)`: `f(const E&)` per engine, inlined (a compare chain over a handful of ids). Hot code uses this.
 - `engine_ops(id)`: table of function pointers (`decode`, `reference`) taking `Set::erased(id)`; for generic callers.
-- `engine_name(id)` / `engine_from_name(s)`; `engine_instantiated(id)` is false for `none` and `i64` (a rule naming such
+- `engine_name(id)` / `engine_from_name(s)`; `engine_instantiated(id)` is false for `none`, `i64` and `dec` (a rule naming such
   an engine is a profile load error).
+
+## P5 engines (ISS-079, ISS-080, ISS-081)
+
+Ids are append-only (`tod` 10, `code` 11, `cmp` 12; `dec` stays 7, unbuilt). Their plans in `tools/data/engine_policy.yaml` are built
+(`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `dec`, `i64`, `date32`, `b64`. Scalar oracles and benchmark
+rows (`core/bench/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
+`docs/ENGINE_PARITY.md`; tests are `core/tests/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
+
+**tod** (`time.hpp`, `Tod` in `engine.hpp`). TM -> `int64_t` nanoseconds since midnight (0 .. 86399999900000) of the wall clock as written. Forms:
+`HH`, `HHMM`, `HHMMSS`, `HHMMSS.S` to `HHMMSS.SSSS`, each with an optional `+/-ZZZZ`. There is no date, so nothing is converted to UTC and the
+profile zone is not applied. Companions (the dt convention): `digits` given (u8: 2, 4, 6, or 6 + fraction digits = 7..10) and the zone offset in
+minutes (`int16_t`, `kNoZone` = -32768 when not given), repaired like dt (15-minute grid, snap tolerance of the profile's `TimeParser`, 0 without a
+profile). Errors reuse `TimeErr`: `bad_char` (grammar, a fraction on anything but HHMMSS, more than 4 fraction digits, more than 6 digits),
+`too_short` (0, 1, 3, 5 digits), `bad_time` (hour > 23, minute > 59, second > 59; 24:00 is bad), `bad_offset`. `Tod::decode` stores the nanoseconds
+(`ValueCount`: parsed, bad, first bad position, `err_class`); `Tod::decode_full` / `decode_tods` also fill `digits[]` and `offset[]` (null columns are skipped)
+and a `TodCount` (errors by class, accepted by digit count 2/4/6, fractions, offsets). The oracle is `parse_tod_reference`; `parse_tod` reads HHMMSS
+(with or without fraction/offset) through a 4-byte and a 2-byte SWAR load and falls back to the oracle for every other or invalid token.
+
+**code** (`code.hpp`, `CodeEngine<T>` in `engine.hpp`, `tools/gen_code_tables.py`). Closed HL7 tables (`kind: hl7` in `tables.yaml`) -> dictionary
+index: **0 = absent** (no token; the column default), **1 = not in the table**, **2 + position** of the code in the spec's order for that version. Every
+non-empty token is stored (output aligned with the tokens) and counted in `parsed`; unknown ones are index 1 and also counted in `ValueCount::unknown`.
+Width: `u8` when the dictionary has at most 254 codes (`code_width() == 1`), else `u16`; `Code16` is the registered engine, `Code8` the same template
+for a u8 column (a code whose index does not fit is `bad`). **Tri-state** (0136, 0532): the dictionary is forced to `[N, Y]`, so the same index reads
+2 = false, 3 = true, 1 = anything else (unknown; for 0532 `NA`, `UNK`, `ASKU` ... included), 0 = absent (`Tri`, `tri_of`). The raw text of an unknown
+value belongs in a side column (P6). The dictionary comes from `EngineContext::code` or the constructor: `code_table(version, table)` and
+`code_table_for_field(version, segment_tag, field)` (the routing plan carries no table number, so `gen_code_tables.py` emits the field -> table map for
+the fields the policy sends to a `code` plan). An index is stable within (version, table) only. Lookup: open-addressing hash of the first 8 bytes and
+the length (a scan up to 4 codes); the oracle is the linear scan.
+Generated `generated/code_tables.hpp` (per version, identical dictionaries stored once). **Spec defects**: a "code" with whitespace, a comma,
+semicolon, parenthesis or quote, over 30 characters, empty, or a bare prose word (`The`, `of-range`, `reporting.`; prose parsed into table 0125 in 2.6,
+descriptions as codes in 0209, wrapped text) is dropped from the dictionary and listed in the generator's warnings (`--warnings`); a repeated code keeps its
+first position. The generator never fails on them; `tools/data/code_tables_baseline.yaml` records the counts (the opt-in live test fails when one
+grows; the header repeats the total). In the pinned spec only 14 of the 279 tables of 2.3 carry `kind: hl7`, so 2.3 gets few dictionaries (OBX.2/table
+0125 has none there: reported to hl7spec).
+
+**cmp** (`cmp.hpp`, `Cmp` in `engine.hpp`). The engine decodes one SN.1 comparator token to a `uint8_t` `CmpOp`: 1 `<`, 2 `<=`, 3 `=`, 4 `>=`, 5 `>`,
+6 `<>` (0 = none/absent, the column default; anything else is `bad`). The routing plan `sn_cmp` slices SN and sends SN.2/SN.4 to `f32`. `decode_sn`
+is the same composition in one pass for a caller holding the whole SN: per repetition (split on `~`) the components SN.1 comparator, SN.2 number, SN.3
+separator/suffix (`SnSep`: `-` `+` `/` `.` `:`, else `other`), SN.4 number -> `SnValue{op, sep, flags, num1, num2}` with float32 numbers through the
+f32 token helper (D2: `too_wide` stored as the nearest float and flagged/counted, `rounded` counted, exponent forms bad). A repetition is valid when
+SN.1 is a comparator or empty, SN.2 is present and a number, SN.4 is empty or a number and then SN.3 is present, and there are at most four components
+(`SnErr`: `bad_comparator`, `bad_number`, `no_number`, `no_separator`, `too_many`). A bare number without the leading `^` ("5") is `bad_comparator`
+(SN.1 is the comparator). `SnCount`: parsed, bad (by class, first position), too_wide, rounded, accepted per comparator, with second number, other
+separators. A test pins `decode_sn` to the plan composition (Cmp + F32) on random SN text.
 
 ## `dt` precisions
 
 DTM/TS.1 (14 digits, optional `.f{1,9}`, optional `+/-HHMM`), DT (8 digits = 00:00 of the day in the profile zone) and
 YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM (missing parts are the start of the period; no fraction). Other digit counts are
-`too_short`. TM (time of day) has no epoch and is unsupported; a 4- or 6-digit TM reads as YYYY / YYYYMM.
+`too_short`. TM (time of day) has no epoch and is not a `dt` input (use `tod`); a 4- or 6-digit TM read by `dt` is YYYY / YYYYMM.
