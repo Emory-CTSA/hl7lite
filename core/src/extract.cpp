@@ -132,13 +132,18 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
   std::size_t rounded = 0, too_wide = 0, bad = 0;
   const Separators& seps = m.separators();
   list_.clear();
-  const auto push = [&](std::uint32_t rp1, unsigned comp, unsigned sub, std::string_view t, bool is_bad) {
-    b.list_push_extra(x->col, x->segment, x->set_id, x->field, static_cast<std::int32_t>(rp1), static_cast<std::int32_t>(comp),
-                      static_cast<std::int32_t>(sub), t);
+  // Positions are 0-based; -1 = the whole (repetition: all of them; component / subcomponent: the whole field / component).
+  const auto push = [&](std::int32_t rep0, std::int32_t comp0, std::int32_t sub0, std::string_view t, bool is_bad) {
+    b.list_push_extra(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);
     ++pushed_;
     if (!is_bad) ++undec;   // a rejected token is counted `bad` by the engine, not `undecoded`
   };
-  if (x && plan.n == 0 && !field.empty()) push(0, 0, 0, field, false);   // no plan: the whole field as text
+  // a plan entry's own position (its comp / sub are 1-based, 0 = whole) in repetition rp
+  const auto push_entry = [&](const PlanEntry& e, std::uint32_t rp, std::string_view t, bool is_bad) {
+    if (e.comp == 0) return push(-1, -1, -1, t, is_bad);
+    push(static_cast<std::int32_t>(rp), static_cast<std::int32_t>(e.comp) - 1, e.sub ? static_cast<std::int32_t>(e.sub) - 1 : -1, t, is_bad);
+  };
+  if (x && plan.n == 0 && !field.empty()) push(-1, -1, -1, field, false);   // no plan: the whole field as text
   if ((any || x) && !field.empty()) {
     const auto count = [&](const ValueCount& c) {
       rounded += c.rounded, too_wide += c.too_wide, bad += c.bad;
@@ -187,17 +192,17 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       return ok;
     };
     // Position of `tok` (a piece of `text`, the slice of entry k in repetition rp) in the extras: the entry's own component when it has
-    // one; for a stream entry (comp 0) the whole field is 0/0, a piece of it counts repetitions and components inside the text.
+    // one; for a stream entry (comp 0) the whole field is -1/-1/-1, a piece of it counts repetitions and components inside the text.
     const auto push_tok = [&](unsigned k, std::uint32_t rp, std::string_view text, std::string_view tok, bool is_bad) {
       const PlanEntry& e = plan.e[k];
-      if (e.comp != 0) return push(rp + 1, e.comp, e.sub, tok, is_bad);
-      if (tok.size() == text.size()) return push(0, 0, 0, tok, is_bad);
+      if (e.comp != 0) return push_entry(e, rp, tok, is_bad);
+      if (tok.size() == text.size()) return push(-1, -1, -1, tok, is_bad);
       std::uint32_t reps = 0, comps = 0;
       for (std::size_t i = 0, off = static_cast<std::size_t>(tok.data() - text.data()); i < off; ++i) {
         if (text[i] == seps.rep) ++reps, comps = 0;
         else if (text[i] == seps.comp) ++comps;
       }
-      push(reps + 1, comps + 1, 0, tok, is_bad);
+      push(static_cast<std::int32_t>(reps), static_cast<std::int32_t>(comps), -1, tok, is_bad);
     };
     const auto decode_store = [&](unsigned k, std::uint32_t rp, std::string_view text) {
       Slot& s = slot[k];
@@ -293,8 +298,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         if (x) decode_store(entry, rp, text);
         else decode_one(entry, text);
       } else if (x) {   // an entry with no decoder or no column: its slice is stored as text
-        const PlanEntry& e = plan.e[entry];
-        push(e.comp ? rp + 1 : 0, e.comp, e.sub, text, false);
+        push_entry(plan.e[entry], rp, text, false);
       }
       return true;
     });
@@ -313,7 +317,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
           for (unsigned k = 0; ce > cs && k < plan.n; ++k)
             if (plan.e[k].comp == c) (plan.e[k].sub == 0 ? whole : subs) = true;
           if (ce > cs && !whole && !subs) {
-            push(rp + 1, c, 0, field.substr(cs, ce - cs), false);
+            push(static_cast<std::int32_t>(rp), static_cast<std::int32_t>(c) - 1, -1, field.substr(cs, ce - cs), false);
           } else if (ce > cs && !whole) {   // some subcomponents are planned: the others are text
             std::uint32_t s = 1;
             for (std::size_t ss = cs; ss <= ce; ++s) {
@@ -321,7 +325,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
               while (se < ce && field[se] != seps.sub) ++se;
               bool covered = false;
               for (unsigned k = 0; se > ss && k < plan.n; ++k) covered = covered || (plan.e[k].comp == c && plan.e[k].sub == s);
-              if (se > ss && !covered) push(rp + 1, c, s, field.substr(ss, se - ss), false);
+              if (se > ss && !covered) push(static_cast<std::int32_t>(rp), static_cast<std::int32_t>(c) - 1, static_cast<std::int32_t>(s) - 1, field.substr(ss, se - ss), false);
               ss = se + 1;
             }
           }
@@ -383,8 +387,16 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   StoreResult r;
   const std::size_t before = pushed_;
   done_.assign(sb.items.size(), 0);
+  set_ids(m);
+  for (std::size_t i = 0; i < m.segment_count(); ++i) r.typed += store_segment(m, i, b, sb, rep, record, 0, false, true);
+  finish_row(b, sb);
+  r.extras = pushed_ - before;
+  return r;
+}
+
+void PlanExtractor::set_ids(const Message& m) {
   seen_.clear();
-  const char* const base = m.body().data();
+  sets_.assign(m.segment_count(), 0);
   for (std::size_t i = 0; i < m.segment_count(); ++i) {
     const std::uint32_t tag = m.tag(i);
     std::int32_t set_id = 0;
@@ -394,25 +406,41 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
       seen_.emplace_back(tag, 1);
       set_id = 1;
     }
-    const std::string_view name = m.segment_name(i);
-    m.for_each_field(i, [&](std::size_t n, std::string_view f) {
-      if (f.empty()) return;
-      const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
-      const PlanRef p = plan(m, i, static_cast<unsigned>(n));
-      if (p.n) {
-        for (std::size_t k = 0; k < sb.items.size(); ++k) {
-          const StoreBinding::Item& it = sb.items[k];
-          if (done_[k] || it.tag != tag || it.field != n) continue;
-          done_[k] = 1;
-          r.typed += put(p, f, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(f.data() - base), rep, &x);
-          return;
-        }
-      }
-      b.list_push_extra(sb.extras_col, name, set_id, x.field, 0, 0, 0, f);   // unbound, no plan, or the binding is used
-      ++pushed_;
-      ++rep.undecoded;
-    });
+    sets_[i] = set_id;
   }
+}
+
+// Items bound to row_tag (when row_tag != 0) are the "row items"; row_items selects which kind this call may fill. With !extras a field
+// that no eligible binding takes is skipped (its text is stored elsewhere) and put() runs without ExtraCtx.
+std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                         std::size_t record, std::uint32_t row_tag, bool row_items, bool extras) {
+  std::size_t typed = 0;
+  const std::uint32_t tag = m.tag(i);
+  const std::int32_t set_id = sets_[i];
+  const char* const base = m.body().data();
+  const std::string_view name = m.segment_name(i);
+  m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+    if (f.empty()) return;
+    const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
+    const PlanRef p = plan(m, i, static_cast<unsigned>(n));
+    if (p.n) {
+      for (std::size_t k = 0; k < sb.items.size(); ++k) {
+        const StoreBinding::Item& it = sb.items[k];
+        if (done_[k] || it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+        done_[k] = 1;
+        typed += put(p, f, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(f.data() - base), rep, extras ? &x : nullptr);
+        return;
+      }
+    }
+    if (!extras) return;
+    b.list_push_extra(sb.extras_col, name, set_id, x.field, -1, -1, -1, f);   // unbound, no plan, or the binding is used
+    ++pushed_;
+    ++rep.undecoded;
+  });
+  return typed;
+}
+
+void PlanExtractor::finish_row(RecordBatch& b, const StoreBinding& sb) {
   for (std::size_t k = 0; k < sb.items.size(); ++k) {
     if (done_[k]) continue;
     for (std::size_t c = sb.items[k].col; c < sb.items[k].col + sb.items[k].ncols; ++c) {
@@ -421,6 +449,39 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
     }
   }
   b.end_list(sb.extras_col);
+}
+
+// frugal: REQ-055
+// frugal: REQ-066
+PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
+                                                     BatchReport& rep, std::size_t record, const RowFill& fill) {
+  begin(m);
+  StoreResult r;
+  const std::size_t before = pushed_;
+  set_ids(m);
+  std::vector<std::size_t> rows;
+  for (std::size_t i = 0; i < m.segment_count(); ++i)
+    if (m.tag(i) == row_tag) rows.push_back(i);
+  const std::size_t nrows = rows.empty() ? 1 : rows.size();
+  BatchReport scratch;
+  for (std::size_t j = 0; j < nrows; ++j) {
+    done_.assign(sb.items.size(), 0);
+    // message-level segments: row 0 stores them whole (typed + extras); later rows repeat only the typed values (counters go to a scratch
+    // report, nothing more is written to extras)
+    for (std::size_t i = 0; i < m.segment_count(); ++i) {
+      if (m.tag(i) == row_tag) continue;
+      if (j == 0) {
+        r.typed += store_segment(m, i, b, sb, rep, record, row_tag, false, true);
+      } else {
+        scratch = BatchReport{};
+        store_segment(m, i, b, sb, scratch, record, row_tag, false, false);
+      }
+    }
+    if (!rows.empty()) r.typed += store_segment(m, rows[j], b, sb, rep, record, row_tag, true, true);
+    finish_row(b, sb);
+    if (fill) fill(j, rows.empty() ? kNoSegment : rows[j]);
+    b.end_row();
+  }
   r.extras = pushed_ - before;
   return r;
 }

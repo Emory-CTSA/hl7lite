@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -117,14 +118,16 @@ class PlanExtractor {
     std::size_t col = 0;            // the extras column of the batch
     std::string_view segment;       // segment name
     std::int32_t set_id = 0;        // 1-based occurrence of this segment name in the message
-    std::int32_t field = 0;         // HL7 field number (MSH-aware, as Message::field)
+    std::int32_t field = 0;         // 1-based HL7 field number (MSH-aware: MSH-1 is the field separator, as Message::field)
+    // Stored positions of an extra: repetition, component and subcomponent are 0-BASED; -1 = the whole (repetition -1: the field spans all
+    // repetitions; component -1: the whole field; subcomponent -1: the whole component). A whole field is therefore (-1, -1, -1).
   };
   std::size_t put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                   std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr);
 
   // Whole-message store (opt-in, REQ-055): `items` bind (segment tag, field) to `ncols` consecutive columns from `col`; `extras_col` is
   // the batch's extras column. The first non-empty occurrence of a bound field whose plan is non-empty goes through put(); every other
-  // non-empty field (unbound, no plan, or a repeat of an already used binding) is stored whole in extras (component 0). Bindings with no
+  // non-empty field (unbound, no plan, or a repeat of an already used binding) is stored whole in extras (-1, -1, -1). Bindings with no
   // occurrence get null (empty list). The caller fills its other columns and calls end_row().
   struct StoreBinding {
     struct Item {
@@ -141,7 +144,23 @@ class PlanExtractor {
   };
   StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0);
 
+  // Per-segment row mode (REQ-055, REQ-066): one row per occurrence of the segment `row_tag` (e.g. segment_tag("OBX")). Items of `sb` whose
+  // tag is row_tag are filled from that row's own segment (its typed value; every undecoded part goes to that row's extras). Items of any
+  // other tag are message-level: their typed value is REPEATED in every row; the extras of the non-row segments (and every field with no
+  // binding) are stored once, in the FIRST row (not repeated). With no row_tag segment the message gives one row. THIS FUNCTION ENDS EACH
+  // ROW (end_row); `fill(row, segment_index)` (optional) is called once per row, just before end_row, to fill the caller's other columns
+  // (segment_index = kNoSegment when the message has no row segment). The counters in `rep` count each value once (the repeated message-level
+  // values are not counted again). Nothing is dropped. store_message() stays the one-row-per-message default (caller ends the row).
+  static constexpr std::size_t kNoSegment = static_cast<std::size_t>(-1);
+  using RowFill = std::function<void(std::size_t row, std::size_t segment)>;
+  StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
+                         std::size_t record = 0, const RowFill& fill = {});
+
  private:
+  void set_ids(const Message& m);
+  std::size_t store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
+                            std::uint32_t row_tag, bool row_items, bool extras);
+  void finish_row(RecordBatch& b, const StoreBinding& sb);
   const PlanRef& other(std::uint32_t tag, unsigned field) {
     SegSlot& s = segs_[(tag ^ (tag >> 8) ^ (tag >> 16)) & (kSlots - 1)];
     if (s.tag != tag || tag == 0) {
@@ -186,6 +205,7 @@ class PlanExtractor {
   std::vector<float> list_;
   std::size_t pushed_ = 0;   // extras appended so far (store_message reads the delta)
   std::vector<unsigned char> done_;
+  std::vector<std::int32_t> sets_;   // set_id (1-based occurrence of the segment name) per segment of the message in hand
   std::vector<std::pair<std::uint32_t, std::int32_t>> seen_;
 };
 

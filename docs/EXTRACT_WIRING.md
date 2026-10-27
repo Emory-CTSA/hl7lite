@@ -27,8 +27,10 @@
   `put()` keeps the P6b behavior (undecoded values only counted, nothing stored). parse(), tokenizer and index never call either.
 - Undecoded values are appended to the batch's `extras` column (no new column, no schema/digest change) as
   `{segment, set_id, field, repetition, component, subcomponent, raw}` with the raw slice text, byte-identical. Decoded values are not duplicated.
-  Positions: field = HL7 number (MSH-aware); set_id = 1-based occurrence of the segment name in the message; repetition = 1-based `~` index;
-  component/subcomponent = 1-based, subcomponent 0 = the whole component; a whole field is repetition 0, component 0, subcomponent 0.
+  Positions: field = 1-based HL7 field number (MSH-aware; MSH-1 is the separator); set_id = 1-based occurrence of the segment name in the
+  message; repetition, component and subcomponent are 0-BASED (`~` index, `^` index, `&` index). -1 means "the whole": subcomponent -1 = the
+  whole component, component -1 = the whole field, repetition -1 = the field spans all repetitions. A whole field is (-1, -1, -1); the second
+  repetition of CQ.2 is (1, 1, -1); CQ.2's first subcomponent in the first repetition is (0, 1, 0).
 - What goes to text: an entry whose target group is missing or mismatched, or whose target has no decoder here (`code`, `tristate`,
   `int64`, `date32`, `b64`, `dec`); a token the engine rejects (`bad` is still counted, `undecoded` is not); further repetitions of a scalar
   target; parts of a planned field the plan names no entry for (CQ units, SN separator, TS.2, ...); every field with no plan (ST/TX/FT/CWE,
@@ -37,7 +39,15 @@
 - `store_message`: walks every segment and non-empty field once (MSH-1 and MSH-2 included). The first non-empty occurrence of a bound field
   with a plan goes through `put()` into its binding; any other field (unbound, no plan, a repeat of a used binding) is one whole extra. Bindings
   with no occurrence get null (empty list). It closes the extras list; the caller fills its other columns and ends the row. One binding is
-  one value per row: a message with several OBX needs a row per OBX (the bindings then repeat), or the later ones go whole to extras.
+  one value per row: a message with several OBX needs a row per OBX (see `store_rows`), or the later ones go whole to extras.
+- `store_rows(msg, batch, binding, row_tag, report, record, fill)`: per-segment row mode, one row per occurrence of `row_tag` (e.g. OBX); the
+  function ends each row (`end_row`), `fill(row, segment_index)` is called just before it for the caller's other columns. Items bound to
+  `row_tag` are filled from that row's segment (typed value; its undecoded parts go to that row's extras). Items of other segments are
+  message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are stored once, in the
+  first row. No `row_tag` segment: one row. Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
+  Segments after an OBX (NTE, ...) are not attached to that OBX's row; they sit in row 0.
+- Known gap: the extras `segment` child is a UTF-8-validated string column, so `list_push_extra` throws on a segment name that is not valid
+  UTF-8 (changing it to bytes changes the schema and canonical digests; not done).
 - Money (PV1-47 etc., `nm_f64`, target double): typed when the binding has a float64 column; with float32/no double column it is stored as text.
   No double column is added to any kind.
 - SN (`sn_cmp`): a cmp group (u8, f32, f32) takes SN.1/2/4; with only a float32 column, SN.2 fills it, the comparator and SN.4 are text.

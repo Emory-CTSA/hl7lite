@@ -344,7 +344,7 @@ TEST_CASE("store: whole message, 2.3 and 2.6: decoded values typed and absent fr
     const auto money = at(s.ex, "PV1", 1, 47);
     REQUIRE(money.size() == 1);
     CHECK(money[0].raw == "1234.5");
-    CHECK((money[0].rep == 0 && money[0].comp == 0 && money[0].sub == 0));
+    CHECK((money[0].rep == -1 && money[0].comp == -1 && money[0].sub == -1));
     REQUIRE(at(s.ex, "OBX", 1, 6).size() == 1);
     CHECK(at(s.ex, "OBX", 1, 6)[0].raw == "bpm");
     REQUIRE(at(s.ex, "OBX", 2, 5).size() == 1);
@@ -356,7 +356,7 @@ TEST_CASE("store: whole message, 2.3 and 2.6: decoded values typed and absent fr
     CHECK(at(s.ex, "OBX", 2, 7).empty());   // empty fields store nothing
     // every whole-field extra is byte-identical to the message's field at that position
     for (const Ex& e : s.ex) {
-      if (e.comp != 0) continue;
+      if (e.comp != -1) continue;
       int seen = 0;
       bool found = false;
       for (std::size_t i = 0; i < r.m.segment_count(); ++i) {
@@ -392,8 +392,8 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     CHECK(cell<float>(b, 0, 0) == 5.0f);
     const auto e = at(s.ex, "OBX", 1, 5);
     REQUIRE(e.size() == 2);
-    CHECK((e[0].raw == "x" && e[0].rep == 2 && e[0].comp == 1 && e[0].sub == 0));
-    CHECK((e[1].raw == "7" && e[1].rep == 3 && e[1].comp == 1 && e[1].sub == 0));
+    CHECK((e[0].raw == "x" && e[0].rep == 1 && e[0].comp == 0 && e[0].sub == -1));
+    CHECK((e[1].raw == "7" && e[1].rep == 2 && e[1].comp == 0 && e[1].sub == -1));
     CHECK(r.rep.bad == 1);   // the counter is unchanged by keeping the text
     // a single bad token is the whole field
     RecordBatch c{std::span<const ColumnDesc>(kF32X)};
@@ -402,7 +402,7 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     CHECK_FALSE(valid(c, 0, 0));
     const auto g = at(t.ex, "OBX", 1, 5);
     REQUIRE(g.size() == 1);
-    CHECK((g[0].raw == "12abc" && g[0].rep == 0 && g[0].comp == 0));
+    CHECK((g[0].raw == "12abc" && g[0].rep == -1 && g[0].comp == -1 && g[0].sub == -1));
     CHECK(r2.rep.bad == 1);
   }
 }
@@ -424,10 +424,10 @@ TEST_CASE("store: money with a double column is typed and not duplicated; SN kee
     const auto e = at(sn.ex, "OBX", 1, 5);
     REQUIRE(e.size() == 3);
     for (const Ex& x : e) {   // order of appending is not part of the contract: match by component
-      CHECK(x.rep == 1);
-      CHECK(x.sub == 0);
-      CHECK(x.raw == (x.comp == 1 ? ">=" : x.comp == 3 ? "-" : "3"));
-      CHECK((x.comp == 1 || x.comp == 3 || x.comp == 4));
+      CHECK(x.rep == 0);
+      CHECK(x.sub == -1);
+      CHECK(x.raw == (x.comp == 0 ? ">=" : x.comp == 2 ? "-" : "3"));
+      CHECK((x.comp == 0 || x.comp == 2 || x.comp == 3));
     }
     CHECK((e[0].comp != e[1].comp && e[1].comp != e[2].comp && e[0].comp != e[2].comp));
     // with a cmp group the same field leaves nothing for extras except the separator
@@ -439,7 +439,7 @@ TEST_CASE("store: money with a double column is typed and not duplicated; SN kee
     CHECK(cell<float>(c, 2, 0) == 3.0f);
     const auto k = at(sc.ex, "OBX", 1, 5);
     REQUIRE(k.size() == 1);
-    CHECK((k[0].raw == "-" && k[0].comp == 3));
+    CHECK((k[0].raw == "-" && k[0].rep == 0 && k[0].comp == 2 && k[0].sub == -1));
     // CQ.1 typed, CQ.2 (units) text
     Rig r4;
     RecordBatch q{std::span<const ColumnDesc>(kF32X)};
@@ -447,6 +447,119 @@ TEST_CASE("store: money with a double column is typed and not duplicated; SN kee
     CHECK(cell<float>(q, 0, 0) == 12.5f);
     const auto u = at(cq.ex, "OBX", 1, 5);
     REQUIRE(u.size() == 1);
-    CHECK((u[0].raw == "mg" && u[0].rep == 1 && u[0].comp == 2 && u[0].sub == 0));
+    CHECK((u[0].raw == "mg" && u[0].rep == 0 && u[0].comp == 1 && u[0].sub == -1));
   }
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies REQ-066
+TEST_CASE("store: position convention, repetition/component/subcomponent 0-based, -1 = whole, field and set_id 1-based") {
+  for (const char* ver : {"2.3", "2.6"}) {
+    INFO(ver);
+    Rig r;
+    // CQ in two repetitions: CQ.1 typed (first), later pieces text; "mg&x" has a subcomponent separator inside the unplanned CQ.2
+    RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+    const Stored s = store(r, msg(ver, "OBX|1|CQ|X||12.5^mg&x~3^ml") + "ZXY|1|a^b\r", kF32X, {{kObx, 5, 0, 1}}, b);
+    CHECK(cell<float>(b, 0, 0) == 12.5f);
+    const auto e = at(s.ex, "OBX", 1, 5);
+    bool whole_comp = false, rep1 = false;
+    for (const Ex& x : e) {
+      CHECK(x.field == 5);
+      CHECK(x.set == 1);
+      if (x.raw == "mg&x") {   // repetition 0, component 1 (CQ.2), whole component
+        CHECK((x.rep == 0 && x.comp == 1 && x.sub == -1));
+        whole_comp = true;
+      }
+      if (x.raw == "ml") {   // repetition 1, component 1
+        CHECK((x.rep == 1 && x.comp == 1 && x.sub == -1));
+        rep1 = true;
+      }
+    }
+    CHECK(whole_comp);
+    CHECK(rep1);
+    // a field with no plan is whole: (-1, -1, -1); the segment's set_id counts occurrences, the field is the 1-based HL7 number
+    const auto z = at(s.ex, "ZXY", 1, 2);
+    REQUIRE(z.size() == 1);
+    CHECK((z[0].rep == -1 && z[0].comp == -1 && z[0].sub == -1));
+    const auto z1 = at(s.ex, "ZXY", 1, 1);
+    CHECK(z1.size() == 1);   // ZXY-1 = "1" (the set id field)
+  }
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies REQ-066
+TEST_CASE("store_rows: one row per OBX, typed OBX.5 per row, message-level typed repeated, extras per row, nothing dropped") {
+  for (const char* ver : {"2.3", "2.6"}) {
+    INFO(ver);
+    Rig r;
+    const string text = msg(ver, "OBX|1|NM|X||72.5|bpm") + "OBX|2|ST|X||hello||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a\r";
+    r.load(text);
+    RecordBatch b{std::span<const ColumnDesc>(kAll)};
+    PlanExtractor::StoreBinding sb;
+    sb.items = {{kObx, 5, 0, 1}, {kPv1, 47, 1, 1}, {segment_tag("MSH"), 7, 2, 3}};
+    sb.extras_col = 5;
+    std::vector<std::size_t> segs;
+    const auto res = r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t row, std::size_t seg) {
+      CHECK(row == segs.size());
+      segs.push_back(seg);
+    });
+    REQUIRE(b.rows() == 3);
+    REQUIRE(segs.size() == 3);
+    for (const std::size_t sg : segs) CHECK(r.m.is_segment(sg, kObx));
+    // typed OBX.5 per row (ST has no plan: null, its text is in that row's extras)
+    CHECK((valid(b, 0, 0) && cell<float>(b, 0, 0) == 72.5f));
+    CHECK_FALSE(valid(b, 0, 1));
+    CHECK((valid(b, 0, 2) && cell<float>(b, 0, 2) == 80.0f));
+    // message-level MSH.7 is repeated in every row
+    for (std::size_t row = 0; row < 3; ++row) {
+      CHECK(valid(b, 2, row));
+      CHECK(cell<std::int64_t>(b, 2, row) == 1704164645000000000LL);
+    }
+    CHECK(res.typed == 2 + 1);   // OBX 1, OBX 3 and MSH.7 once (the repeats are not counted)
+    const auto e0 = extras_of(b, 5, 0), e1 = extras_of(b, 5, 1), e2 = extras_of(b, 5, 2);
+    // row 0: message-level extras (unbound segments, money text) plus its own OBX; OBX 2 / 3 do not appear here
+    CHECK(at(e0, "PV1", 1, 47).size() == 1);
+    CHECK(at(e0, "ZXY", 1, 1).size() == 1);
+    REQUIRE(at(e0, "OBX", 1, 6).size() == 1);
+    CHECK(at(e0, "OBX", 2, 5).empty());
+    CHECK(at(e0, "OBX", 3, 6).empty());
+    // row 1: only OBX 2 (set_id 2): the text value
+    REQUIRE(at(e1, "OBX", 2, 5).size() == 1);
+    CHECK(at(e1, "OBX", 2, 5)[0].raw == "hello");
+    CHECK(at(e1, "PV1", 1, 47).empty());
+    for (const Ex& x : e1) CHECK((x.seg == "OBX" && x.set == 2));
+    // row 2: OBX 3, units "mg~x" whole (OBX.6 has no plan)
+    REQUIRE(at(e2, "OBX", 3, 6).size() == 1);
+    CHECK(at(e2, "OBX", 3, 6)[0].raw == "mg~x");
+    for (const Ex& x : e2) CHECK((x.seg == "OBX" && x.set == 3));
+    CHECK(r.rep.undecoded == res.extras);
+    // nothing dropped: every non-empty field of the message is in a typed cell or in some row's extras
+    std::size_t want = 0;
+    for (std::size_t i = 0, o = 0; i < r.m.segment_count(); ++i) {
+      const bool is_obx = r.m.is_segment(i, kObx);
+      o += is_obx;
+      r.m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+        if (f.empty()) return;
+        const bool typed = (is_obx && n == 5 && o != 2) || (r.m.segment_name(i) == "MSH" && n == 7);   // OBX 2 is ST: text
+        want += typed ? ntok(f) : 1;
+      });
+    }
+    CHECK(res.typed + res.extras == want);
+  }
+}
+
+// frugal: verifies REQ-055
+TEST_CASE("store_rows: a message without the row segment gives one row; bindings stay null") {
+  Rig r;
+  r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\r");
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  PlanExtractor::StoreBinding sb;
+  sb.items = {{kObx, 5, 0, 1}};
+  sb.extras_col = 1;
+  std::size_t called = 99;
+  r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t, std::size_t seg) { called = seg; });
+  REQUIRE(b.rows() == 1);
+  CHECK(called == PlanExtractor::kNoSegment);
+  CHECK_FALSE(valid(b, 0, 0));
+  CHECK_FALSE(extras_of(b, 1, 0).empty());
 }
