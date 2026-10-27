@@ -111,14 +111,14 @@ void check_case(const string& text, const Separators& sp, Tally& t, std::size_t 
                           std::to_string(ref.c.parsed) + "/" + std::to_string(ref.c.bad));
     }
   };
-  differs(run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return for_each_number(s, x, f); }), "for_each_number");
+  differs(run(sv, sp, [](string_view s, const Separators& x, auto&& f) { return for_each_number_f64(s, x, f); }), "for_each_number_f64");
   differs(run_win<detail::NumWin::scalar>(sv, sp), "scalar");
   differs(run_win<detail::NumWin::w16>(sv, sp), "w16");
   differs(run_win<detail::NumWin::w32>(sv, sp), "w32");
   differs(run_win<detail::NumWin::lock4>(sv, sp), "lock4");
   differs(run_win<detail::NumWin::lock8>(sv, sp), "lock8");
   bool ok = true;
-  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_numbers), "decode_numbers");
+  differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_numbers_f64), "decode_numbers_f64");
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w16>), "bulk_w16");
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::w32>), "bulk_w32");
   differs(run_bulk(sv, sp, ref.c.parsed, ok, decode_win<detail::NumWin::lock4>), "bulk_lock4");
@@ -128,7 +128,7 @@ void check_case(const string& text, const Separators& sp, Tally& t, std::size_t 
   for (const std::size_t cap : caps) {
     for (int v = 0; v < 2; ++v) {
       bool sok = true;
-      Result got = v ? run_bulk(sv, sp, cap, sok, decode_win<detail::NumWin::w16>) : run_bulk(sv, sp, cap, sok, decode_numbers);
+      Result got = v ? run_bulk(sv, sp, cap, sok, decode_win<detail::NumWin::w16>) : run_bulk(sv, sp, cap, sok, decode_numbers_f64);
       const std::size_t k = std::min(cap, ref.bits.size());
       const bool prefix = got.bits.size() == k && std::equal(got.bits.begin(), got.bits.end(), ref.bits.begin());
       if (!sok || !prefix) got.bits.push_back(~0ull);  // force a mismatch

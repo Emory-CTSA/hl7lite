@@ -1290,6 +1290,8 @@ The corpus arguments are those of `bench/run_bench.py` (same expansion code): `-
   after the `ts14_frac_offset` row. Those regimes are removed and the generator aborts after too many rejects.
 
 ## 2026-10-26: float32 engine parity (ISS-072, REQ-059): integer-shape locks, 16-byte window, stride
+
+> Naming (ISS-074): the 2026-10-26 sections below say `for_each_number` / `decode_numbers` for the double path; these are now `for_each_number_f64` / `decode_numbers_f64` (the old names are deprecated forwarders).
 Harness `hl7core_floats_bench` (f32 only; every field checked against `detail::ref_f32` before timing; the timed call goes through an out-of-line
 `decode_one`, so the rows do not depend on whether the compiler inlines `decode_floats` into the timing loop: with it inlined the same source gave
 13 -> 21 cycles on `tiny/*` from unrelated code growth). Cycles per token (TSC reference cycles), minimum of 7 runs x 100 reps, `taskset -c 5 setarch -R`,

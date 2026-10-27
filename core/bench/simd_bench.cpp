@@ -217,7 +217,7 @@ const NumVariant kNumberVariants[] = {
 #endif
     {"current", [](string_view s, const Separators& sp, double& sum) -> size_t {
        double acc = 0;
-       const NumberCount c = for_each_number(s, sp, [&](double v) { acc += v; });
+       const NumberCount c = for_each_number_f64(s, sp, [&](double v) { acc += v; });
        sum += acc;
        return c.parsed + c.bad;
      }},
@@ -2003,7 +2003,7 @@ std::uint64_t tiny_pass_cb(const Data& d) {
   const Separators sp;
   double sum = 0;
   std::uint64_t n = 0;
-  for (const Unit& u : d.units) n += for_each_number(d.view(u), sp, [&](double v) { sum += v; }).parsed;
+  for (const Unit& u : d.units) n += for_each_number_f64(d.view(u), sp, [&](double v) { sum += v; }).parsed;
   g_sink_d = sum;
   return n;
 }
@@ -2012,7 +2012,7 @@ std::uint64_t tiny_pass_bulk(const Data& d) {
   double out[64];
   std::uint64_t n = 0;
   NumberCount c;
-  for (const Unit& u : d.units) n += decode_numbers(d.view(u), sp, out, 64, c) + c.bad;
+  for (const Unit& u : d.units) n += decode_numbers_f64(d.view(u), sp, out, 64, c) + c.bad;
   g_sink_d = out[0];
   return n;
 }

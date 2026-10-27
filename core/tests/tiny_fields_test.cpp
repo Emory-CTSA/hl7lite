@@ -102,10 +102,10 @@ void check_field(string_view in) {
         else ++bad;
       }
       std::vector<double> cb;
-      const NumberCount c1 = for_each_number(s, kSp, [&](double v) { cb.push_back(v); });
+      const NumberCount c1 = for_each_number_f64(s, kSp, [&](double v) { cb.push_back(v); });
       const auto out = std::make_unique<double[]>(cap);
       NumberCount c2;
-      const std::size_t n = decode_numbers(s, kSp, out.get(), cap, c2);
+      const std::size_t n = decode_numbers_f64(s, kSp, out.get(), cap, c2);
       bool same = c1.parsed == want.size() && c1.bad == bad && cb.size() == want.size() && c2.parsed == want.size() && c2.bad == bad &&
                   n == std::min(cap, want.size());
       for (std::size_t k = 0; same && k < want.size(); ++k) same = bits(cb[k]) == bits(want[k]);

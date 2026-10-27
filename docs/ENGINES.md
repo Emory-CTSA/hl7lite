@@ -6,9 +6,9 @@ engine per field; everything generic (conformance test, batch builders, reports)
 | id | value_type | wraps | notes |
 |---|---|---|---|
 | `i16`, `i32`, `u16`, `u32` | `int16_t`, `int32_t`, `uint16_t`, `uint32_t` | `decode_ints<I>` | out-of-range integers are `bad` |
-| `f32` | `float` | `decode_floats` | `too_wide`/`rounded` stay 0 until the D2 range rules (S2) |
-| `f64` | `double` | `decode_numbers(double*)` | router only (D4) |
-| `dt` | `int64_t` UTC ns | `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division |
+| `f32` | `float` | `decode_floats` | D2 range rules: an integer beyond int32 or a decimal of more than 8 significant digits (7 with an exponent) is `too_wide`: counted, not stored, so the output is shorter than the token count and the caller treats `too_wide > 0` as an error; an integer above 2^24 or a decimal with at most 8 digits and a mantissa above 2^24 is `rounded`: stored as the nearest float and counted |
+| `f64` | `double` | `decode_numbers_f64` (the old `decode_numbers(double*)` / `for_each_number` are deprecated forwarders; `decode_numbers(float*)` is `decode_floats`) | router only (D4) |
+| `dt` | `int64_t` UTC ns | `decode_times_brief` over `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division; `decode_times` adds a `TimeCount` (errors by class, accepted shapes by digit count, fractions, offsets, first bad position); a separator byte is never part of a token |
 | `i64` | `int64_t` | none | declared in `EngineId`/`ValueKind`, not instantiated until approved |
 
 ## Interface (the `Engine` concept)

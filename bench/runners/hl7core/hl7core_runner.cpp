@@ -35,6 +35,15 @@
 #ifndef HL7CORE_RUNNER_BULK
 #define HL7CORE_RUNNER_BULK 0
 #endif
+// The runner measures the double engine (its switch to the float API is plan step P8): the _f64 names, or the old
+// names under the legacy tree (ref 0e77a78 has only those).
+#if HL7CORE_RUNNER_LEGACY_LIB
+#define RUNNER_DECODE_NUMBERS hl7core::decode_numbers
+#define RUNNER_FOR_EACH_NUMBER hl7core::for_each_number
+#else
+#define RUNNER_DECODE_NUMBERS hl7core::decode_numbers_f64
+#define RUNNER_FOR_EACH_NUMBER hl7core::for_each_number_f64
+#endif
 // --number-stats: after the run, print the number-decode shape counters (REQ-049) summed over all threads and all
 // passes (prefix checks, warm-up and measured passes): counts only, never field text. Needs a build with
 // -DHL7CORE_RUNNER_NUMBER_STATS=ON (HL7CORE_NUMBER_STATS=1 for this runner); the default build has no counters.
@@ -191,11 +200,11 @@ struct Hl7coreRunner {
                                 // not stored
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
                                 hl7core::NumberCount nc;
-                                const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
+                                const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums.data(), st.nums.size(), nc);
                                 for (std::size_t j = 0; j < k; ++j) acc += st.nums[j];
                             }
 #else
-                            hl7core::for_each_number(v, m.separators(), [&](double d) { acc += d; });
+                            RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
 #endif
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
@@ -250,7 +259,7 @@ int checksum_mode(int argc, char** argv) {
                 if (!msg.is_segment(i, Hl7coreRunner::kObx)) continue;
                 const sv type = msg.field(i, 2), v = msg.field(i, 5);
                 if (v.empty() || (type != "NM" && type != "NA")) continue;
-                hl7core::for_each_number(v, msg.separators(), [&](double d) {
+                RUNNER_FOR_EACH_NUMBER(v, msg.separators(), [&](double d) {
                     std::uint64_t u;
                     std::memcpy(&u, &d, 8);
                     h = (h ^ u) * 1099511628211ull;

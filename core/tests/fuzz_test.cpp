@@ -126,7 +126,7 @@ void exercise_text(const Message& m, string& scratch) {
         REQUIRE(scratch.size() <= g.size() * 2 + 1);
       }
       double sum = 0;
-      const NumberCount c = for_each_number(g, sp, [&](double v) { sum += v; });
+      const NumberCount c = for_each_number_f64(g, sp, [&](double v) { sum += v; });
       REQUIRE(c.parsed + c.bad <= g.size() + 1);
       for_each_subcomponent(g, sp, [&](string_view) {});
     }

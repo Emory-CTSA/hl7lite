@@ -203,23 +203,23 @@ TEST_CASE("text number fast path agrees with from_chars on a large seeded set") 
 TEST_CASE("text for_each_number walks repetitions and components and counts bad tokens separately") {
   Separators s;
   std::vector<double> got;
-  auto c = for_each_number("1.5^2~~3^^abc~-4e1^+7^", s, [&](double v) { got.push_back(v); });
+  auto c = for_each_number_f64("1.5^2~~3^^abc~-4e1^+7^", s, [&](double v) { got.push_back(v); });
   CHECK(got == std::vector<double>{1.5, 2, 3, -40, 7});
   CHECK(c.parsed == 5);
   CHECK(c.bad == 1);
   got.clear();
-  c = for_each_number("", s, [&](double v) { got.push_back(v); });
+  c = for_each_number_f64("", s, [&](double v) { got.push_back(v); });
   CHECK(got.empty());
   CHECK(c.parsed == 0);
   CHECK(c.bad == 0);
-  c = for_each_number("nan~inf~1e999~x y", s, [&](double) {});
+  c = for_each_number_f64("nan~inf~1e999~x y", s, [&](double) {});
   CHECK(c.parsed == 0);
   CHECK(c.bad == 4);
   Separators custom;
   custom.rep = '*';
   custom.comp = '#';
   got.clear();
-  c = for_each_number("1#2*3", custom, [&](double v) { got.push_back(v); });
+  c = for_each_number_f64("1#2*3", custom, [&](double v) { got.push_back(v); });
   CHECK(got == std::vector<double>{1, 2, 3});
   CHECK(c.bad == 0);
 }
@@ -260,7 +260,7 @@ TEST_CASE("text fused number scan equals split-then-parse on seeded token stream
     if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
     const std::string_view sv(exact.get(), text.size());
     std::vector<double> a, b;
-    const NumberCount ca = for_each_number(sv, s, [&](double v) { a.push_back(v); });
+    const NumberCount ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
     const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
     REQUIRE(ca.parsed == cb.parsed);
     REQUIRE(ca.bad == cb.bad);
@@ -282,7 +282,7 @@ static std::size_t number_scan_matches_reference(const string& text, const Separ
   if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
   const string_view sv(exact.get(), text.size());
   std::vector<double> a, b;
-  const NumberCount ca = for_each_number(sv, s, [&](double v) { a.push_back(v); });
+  const NumberCount ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
   const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
   REQUIRE(ca.parsed == cb.parsed);
   REQUIRE(ca.bad == cb.bad);

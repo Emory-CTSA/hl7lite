@@ -1,6 +1,6 @@
 // Value engines (D13, S1d; plan velvety-petting-dream): the unit the router dispatches to. Each engine is one small
 // header-only type with the same interface (the `Engine` concept below); the adapters here only wrap the existing
-// decoders (decode_ints, decode_floats, decode_numbers(double*), TimeParser) and change no behavior.
+// decoders (decode_ints, decode_floats, decode_numbers_f64, TimeParser) and change no behavior.
 //
 //   value_type                              element type written to the output array
 //   kId, kCaps                              EngineId and EngineCaps (static constexpr)
@@ -224,7 +224,7 @@ class F32 {
   EngineResult<float> reference(std::string_view token) const { return detail::ref_f32(token); }
 };
 
-// double: wraps the existing double engine (decode_numbers(double*)); reached only through the router (D4).
+// double: wraps the existing double engine (decode_numbers_f64); reached only through the router (D4).
 class F64 {
  public:
   using value_type = double;
@@ -234,7 +234,7 @@ class F64 {
   explicit F64(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, double* out, std::size_t cap) const {
     NumberCount c;
-    decode_numbers(field, seps, out, cap, c);
+    decode_numbers_f64(field, seps, out, cap, c);
     return ValueCount{c.parsed, c.bad, 0, 0, 0, 0};
   }
   EngineResult<double> reference(std::string_view token) const {

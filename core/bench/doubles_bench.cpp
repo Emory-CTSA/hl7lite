@@ -78,14 +78,14 @@ struct Cb {};  // f64 through the callback sink (for_each_number) instead of the
 
 // Timed calls go through out-of-line functions (see ints_bench.cpp).
 __attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCount& c) {
-  return hl7core::decode_numbers(f, seps, out, 1024, c);
+  return hl7core::decode_numbers_f64(f, seps, out, 1024, c);
 }
 __attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCount& c) {
   return hl7core::decode_floats(f, seps, out, 1024, c);
 }
 __attribute__((noinline)) std::size_t decode_cb(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCount& c) {
   std::size_t n = 0;
-  c = hl7core::for_each_number(f, seps, [&](double v) { out[n++ & 1023] = v; });
+  c = hl7core::for_each_number_f64(f, seps, [&](double v) { out[n++ & 1023] = v; });
   return n;
 }
 
@@ -100,7 +100,7 @@ void check_t(const Row& row) {
     hl7core::NumberCount c;
     std::size_t n;
     if constexpr (std::is_same_v<T, Cb>) n = decode_cb(fv, seps, out, c);
-    else if constexpr (std::is_same_v<T, double>) n = hl7core::decode_numbers(fv, seps, out, 1024, c);
+    else if constexpr (std::is_same_v<T, double>) n = hl7core::decode_numbers_f64(fv, seps, out, 1024, c);
     else n = hl7core::decode_floats(fv, seps, out, 1024, c);
     std::size_t k = 0;
     bool ok = c.bad == 0;

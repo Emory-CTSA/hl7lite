@@ -91,9 +91,9 @@ TEST_CASE("number stats: token counts sum to parsed + bad") {
         number_stats_reset();
       };
       number_stats_reset();
-      check(for_each_number(s, x, [](double) {}));
+      check(for_each_number_f64(s, x, [](double) {}));
       NumberCount c;
-      decode_numbers(s, x, out.data(), out.size(), c);
+      decode_numbers_f64(s, x, out.data(), out.size(), c);
       check(c);
       check(walk<detail::NumWin::scalar>(s, x));
       check(walk<detail::NumWin::w16>(s, x));
@@ -125,7 +125,7 @@ TEST_CASE("number stats: decode_numbers locks fixed-width decimals") {
     }
     NumberCount c;
     number_stats_reset();
-    decode_numbers(s, sp, out.data(), out.size(), c);
+    decode_numbers_f64(s, sp, out.data(), out.size(), c);
     CHECK(c.parsed == 600);
     CHECK(token_sum(number_stats()) == c.parsed + c.bad);
 #if HL7CORE_NUMBER_WINDOW32
@@ -133,7 +133,7 @@ TEST_CASE("number stats: decode_numbers locks fixed-width decimals") {
     CHECK(number_stats().locks >= 2);  // the deviating token ends the first run; the second is locked again
 #endif
     number_stats_reset();
-    c = for_each_number(s, sp, [](double) {});
+    c = for_each_number_f64(s, sp, [](double) {});
     CHECK(token_sum(number_stats()) == c.parsed + c.bad);
 #if HL7CORE_NUMBER_WINDOW32
     CHECK(number_stats().tok_dlock >= 500);

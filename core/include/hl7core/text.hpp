@@ -1475,7 +1475,7 @@ inline NumberCount number_walk_as(std::string_view obx5, const Separators& seps,
 // frugal: DES-017
 // frugal: DES-016
 template <class F>
-inline NumberCount for_each_number(std::string_view obx5, const Separators& seps, F&& f) {
+inline NumberCount for_each_number_f64(std::string_view obx5, const Separators& seps, F&& f) {
   detail::CallSink<std::remove_reference_t<F>> sink{f};
   return detail::number_walk_as<detail::kNumWin>(obx5, seps, sink);
 }
@@ -1487,8 +1487,8 @@ inline NumberCount for_each_number(std::string_view obx5, const Separators& seps
 // values (vector stores); nothing at or past out + cap is written.
 // frugal: REQ-044
 // frugal: DES-024
-inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps, double* out, std::size_t cap,
-                                  NumberCount& c) {
+inline std::size_t decode_numbers_f64(std::string_view obx5, const Separators& seps, double* out, std::size_t cap,
+                                      NumberCount& c) {
   detail::ArraySink sink{out, cap};
   c = detail::number_walk_as<detail::kNumWin>(obx5, seps, sink);
   return sink.n;
@@ -2503,6 +2503,31 @@ inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, 
     return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
   }
   return detail::decode_floats_impl<true>(obx5, seps, out, cap, c);
+}
+
+// ---- the number API names (ISS-074, DES-034): float32 is the default; the double engine is router-only (EngineId::f64) --
+// decode_numbers(float*) is the default bulk number decode. The double overload and for_each_number are deprecated
+// forwarders to the _f64 functions; they are kept only so out-of-tree callers get a pointed diagnostic, and the build
+// turns the warning into an error (-Werror=deprecated-declarations). A double* never converts to float*, and a float*
+// never converts to double*, so overload resolution is exact by pointer type.
+// frugal: DES-034
+inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps, float* out, std::size_t cap,
+                                  NumberCount& c) {
+  return decode_floats(obx5, seps, out, cap, c);
+}
+
+// frugal: DES-034
+[[deprecated("double path: use decode_numbers(float*) / decode_floats; the double engine is reachable through the router (EngineId::f64) only, plan D4")]]
+inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps, double* out, std::size_t cap,
+                                  NumberCount& c) {
+  return decode_numbers_f64(obx5, seps, out, cap, c);
+}
+
+// frugal: DES-034
+template <class F>
+[[deprecated("double path: use decode_numbers(float*) / decode_floats; the double engine is reachable through the router (EngineId::f64) only, plan D4")]]
+inline NumberCount for_each_number(std::string_view obx5, const Separators& seps, F&& f) {
+  return for_each_number_f64(obx5, seps, static_cast<F&&>(f));
 }
 
 }  // namespace hl7core
