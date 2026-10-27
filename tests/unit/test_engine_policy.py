@@ -134,13 +134,20 @@ def test_reader_agrees_with_policy_for_every_field_and_type(sdir, pol, built, rd
     ("v23", "PID", 11, "none"), ("v251", "PID", 11, "xad_dates"), ("v291", "PID", 11, "xad_dates.c"),
     ("v251", "ZZS", 1, "sn_cmp"), ("v251", "ZZS", 2, "cq_f32"), ("v251", "ZZS", 3, "mo_f64"), ("v251", "ZZS", 4, "cp_f64"), ("v251", "ZZS", 5, "tod_whole"),
     ("v251", "ZZS", 6, "na_f32"), ("v251", "ZZS", 7, "dt_whole"), ("v23", "ZZS", 8, "code_c1"), ("v291", "ZZS", 8, "code_c1"), ("v251", "ZZS", 9, "dr_dates"),
-    ("v291", "ZZS", 9, "dt_whole"), ("v251", "ZZS", 10, "si_u16"), ("v251", "ZZS", 11, "none")])
+    ("v291", "ZZS", 9, "dt_whole"), ("v251", "ZZS", 10, "si_u16"), ("v251", "ZZS", 11, "none"),
+    # 2.5 is its own version; 2.3 and 2.6 are first-class (real data): TS handling, OBX.2 code plan, OBX.9, money in PV1.47
+    ("v25", "PID", 7, "ts_c1"), ("v25", "PV1", 44, "ts_c1"), ("v25", "MSH", 7, "ts_c1"), ("v25", "OBR", 7, "ts_c1"), ("v25", "OBX", 2, "code_hl7"),
+    ("v25", "PV1", 47, "nm_f64"), ("v25", "OBX", 9, "nm_f32"), ("v25", "PV1", 7, "xcn_dates"),
+    ("v23", "OBR", 7, "dt_whole"), ("v23", "OBX", 9, "nm_f32"), ("v23", "PV1", 44, "dt_whole"),
+    ("v26", "MSH", 7, "dt_whole"), ("v26", "PID", 7, "dt_whole"), ("v26", "PV1", 44, "dt_whole"), ("v26", "OBR", 7, "dt_whole"),   # DTM in 2.6
+    ("v26", "ZZT", 1, "ts_c1"),                            # a field typed TS in 2.6: dt by type name although the spec gives TS.1 no type
+    ("v26", "OBX", 2, "code_hl7"), ("v26", "OBX", 9, "nm_f32"), ("v26", "PV1", 47, "nm_f64"), ("v26", "PV1", 7, "xcn_dates"), ("v26", "OBX", 5, "none")])
 def test_golden_fields(rd, v, seg, n, plan):  # frugal: verifies REQ-064
     assert rd.field(v, seg, n) == plan
 
 
 def test_golden_type_table(rd):  # frugal: verifies REQ-064
-    assert [rd.type(v, "TS") for v in ("v23", "v251", "v291")] == ["dt_whole", "ts_c1", "none"]   # TS withdrawn in the 2.9.1 mini spec
+    assert [rd.type(v, "TS") for v in ("v23", "v25", "v251", "v26", "v291")] == ["dt_whole", "ts_c1", "ts_c1", "ts_c1", "none"]  # TS withdrawn in the 2.9.1 mini spec
     assert [rd.type(v, "XCN") for v in ("v23", "v251", "v291")] == ["none", "xcn_dates", "xcn_dates.c"]
     assert rd.type("v251", "NM") == "nm_f32" and rd.type("v251", "MO") == "mo_f64" and rd.type("v251", "CP") == "cp_f64"
     assert rd.type("v251", "ST") == "none" and rd.type("v251", "CWE") == "none"   # OBX.2 ST/CWE: not decoded
@@ -182,9 +189,9 @@ def test_identical_versions_are_stored_once(sdir, pol, built, tmp_path):  # frug
     shutil.copytree(sdir, dup)
     shutil.copytree(sdir / "2.5.1", dup / "2.4")          # a version identical to 2.5.1
     t = G.build_tables(dup, pol)
-    assert t["versions"] == ["v23", "v24", "v251", "v291"]
+    assert t["versions"] == ["v23", "v24", "v25", "v251", "v26", "v291"]
     assert t["sizes"]["pool"] == built["sizes"]["pool"] and t["sizes"]["blocks"] == built["sizes"]["blocks"]   # no new bytes
-    assert t["sizes"]["version_blocks"] == 8 and t["sizes"]["blocks"] < 8
+    assert t["sizes"]["version_blocks"] == 12 and t["sizes"]["blocks"] < 12
     r = Reader(t["file"])
     assert r.vers["v24"][:2] == r.vers["v251"][:2] and r.vers["v24"][3] == r.vers["v251"][3]   # the same block offsets
     assert len(t["file"]) - len(built["file"]) == 32       # one more 32-byte version record
@@ -356,9 +363,12 @@ def test_live_tables_are_current_and_cover_the_listed_cases():  # frugal: verifi
     assert t["file"] == (ROOT / "profiles/field_engines/field_engines.v2.h7fe").read_bytes(), "hl7spec YAML or policy changed: rerun tools/gen_field_engines.py"
     r = Reader(t["file"])
     assert t["dropped_over_96"] == 0 and len(t["plans"]) < 64
-    for v in ("v23", "v24", "v251", "v26", "v28", "v291"):
-        assert r.field(v, "PV1", 47) == "nm_f64" and r.field(v, "OBX", 5) == "none", v
-        assert r.field(v, "OBX", 2) == ("code_hl7" if v != "v23" else "none"), v   # the spec YAML has no table 0125 before 2.4 (reported to hl7spec)
+    for v in ("v23", "v24", "v25", "v251", "v26", "v28", "v291"):
+        assert r.field(v, "PV1", 47) == "nm_f64" and r.field(v, "OBX", 5) == "none" and r.field(v, "OBX", 9) == "nm_f32", v
+        assert r.field(v, "OBX", 2) == ("code_hl7" if v != "v23" else "none"), v   # table 0125 has no kind in the 2.3 spec YAML (reported to hl7spec)
+    for v, p in (("v23", "dt_whole"), ("v24", "dt_whole"), ("v25", "ts_c1"), ("v251", "ts_c1"), ("v26", "dt_whole"), ("v28", "dt_whole")):   # 2.6 types these DTM
+        assert [r.field(v, s, n) for s, n in (("MSH", 7), ("PID", 7), ("PV1", 44), ("OBR", 7))] == [p] * 4, v
+    assert r.type("v26", "TS") == "ts_c1"   # by type name although the 2.6 spec gives TS.1 no type
     assert r.field("v23", "MSH", 7) == "dt_whole" and r.field("v28", "MSH", 7) == "dt_whole" and r.field("v251", "MSH", 7) == "ts_c1"
     assert r.field("v251", "PV1", 7) == "xcn_dates" and r.field("v251", "OBX", 3) == "none"
     assert r.entries("cp_f64")[0][:2] == (1, 1) and r.type("v251", "SN") == "sn_cmp" and r.type("v251", "CQ") == "cq_f32" and r.type("v251", "TS") == "ts_c1"

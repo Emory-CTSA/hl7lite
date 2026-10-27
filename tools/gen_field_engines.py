@@ -25,7 +25,7 @@ TYPE_ENGINE = {"NM": "f32", "NA": "f32", "NR": "f32", "SN": "f32", "MA": "f32", 
 # is built); CP.1 is an MO whose amount is subcomponent 1, so CP needs the plan table (D15), not a component number.
 COMPONENT = {"CQ": (1, "f32"), "MO": (1, "dec"), "TS": (1, "dt"), "CP": (1, "dec")}
 OVERRIDE_NONE = {("OBX", 5)}
-VERSION_ORDER = "v22 v23 v231 v24 v251 v26 v27 v271 v28 v281 v282 v29 v291".split()   # no v21; v25 waits for its hl7spec YAML
+VERSION_ORDER = "v22 v23 v231 v24 v25 v251 v26 v27 v271 v28 v281 v282 v29 v291".split()   # no v21 (dropped)
 
 
 ROOT = Path(__file__).resolve().parents[1]

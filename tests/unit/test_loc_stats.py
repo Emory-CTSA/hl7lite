@@ -53,6 +53,33 @@ def test_component_one_key(tmp_path):  # frugal: verifies REQ-063
     assert t["loc_MSH-7-1"]["tokens"] == "1" and "loc_MSH-7" not in t   # TS: the engine applies to component 1
 
 
+def stats_of(tmp_path, text):
+    f = tmp_path / "v.hl7"
+    f.write_text(text)
+    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    t = {}
+    for line in out.splitlines():
+        _, cat, name, val = line.split(" ", 3)
+        t.setdefault(cat, {})[name] = val
+    return t
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.parametrize("ver,loc,absent", [("2.3", "PID-7", "PID-7-1"), ("2.5", "PID-7-1", "PID-7"), ("2.5.1", "PID-7-1", "PID-7"), ("2.6", "PID-7", "PID-7-1")])
+def test_each_version_has_its_own_location_keys(tmp_path, ver, loc, absent):  # frugal: verifies REQ-063
+    t = stats_of(tmp_path, f"MSH|^~\\&|A|B|C|D|20240101||ADT^A01|1|P|{ver}\rPID|1||x||N||19800101\rOBX|1|NM|a||5|\r")
+    assert t["loc_" + loc]["tokens"] == "1" and "loc_" + absent not in t   # 2.3 TS is a plain string; 2.5/2.5.1 TS.1; 2.6 DTM
+    assert t["loc_OBX-5@NM"]["tokens"] == "1" and t["read"]["undecoded_obx"] == "0"
+
+
+@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+def test_plan_entries_with_subcomponents_and_undecoded_obx(tmp_path):  # frugal: verifies REQ-063
+    t = stats_of(tmp_path, "MSH|^~\\&|A|B|C|D|20240101||ORU^R01|1|P|2.5.1\rPV1|1|I|||||ZQX^N^^^^^^^^^^^^^^^^^^20240101&x\rOBX|1|ST|a||text|\rOBX|2|NM|a||2|\r")
+    assert not any("ZQX" in k for k in t)   # numbers only
+    assert any(k.startswith("loc_PV1-7-") for k in t)   # nested dates of the XCN plan are their own locations
+    assert t["read"]["undecoded_obx"] == "1" and t["loc_OBX-5@NM"]["tokens"] == "1"
+
+
 def test_widths_stats_join(tmp_path):  # frugal: verifies REQ-063
     sdir = hl7spec_mini.make(tmp_path / "spec")   # synthetic spec: the live hl7spec files are still changing
     stats = tmp_path / "s.txt"

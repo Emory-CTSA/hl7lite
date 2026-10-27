@@ -35,7 +35,7 @@ def test_loader_skips_untyped_and_non_numeric_positions(sdir):  # frugal: verifi
 
 
 def test_versions_follow_the_directory(sdir):
-    assert G.compile_tables(sdir)[0] == ["v23", "v251", "v291"]
+    assert G.compile_tables(sdir)[0] == ["v23", "v25", "v251", "v26", "v291"]
 
 
 def test_engine_rows(sdir):  # frugal: verifies REQ-056
@@ -43,8 +43,8 @@ def test_engine_rows(sdir):  # frugal: verifies REQ-056
     d = {k: m for k, m in rows}
     tag = G.tag
     dt, f32 = G.ENGINES.index("dt"), G.ENGINES.index("f32")
-    assert d[(tag("PID"), 7, dt, 1)] == 0b011 and d[(tag("PID"), 7, dt, 0)] == 0b100   # TS component 1 in 2.3 and 2.5.1; the whole field in 2.9.1 (DTM)
-    assert (tag("PV1"), 47, f32, 0) in d and d[(tag("PV1"), 47, f32, 0)] == 0b111
+    assert d[(tag("PID"), 7, dt, 1)] == 0b00111 and d[(tag("PID"), 7, dt, 0)] == 0b11000   # TS component 1 in 2.3, 2.5, 2.5.1; the whole field in 2.6 and 2.9.1 (DTM)
+    assert (tag("PV1"), 47, f32, 0) in d and d[(tag("PV1"), 47, f32, 0)] == 0b11111
     assert not any(t == tag("OBX") and n == 5 for (t, n, _, _), _ in rows)   # typed by OBX.2, never the table
 
 
@@ -79,7 +79,7 @@ def test_renderer_runs_on_the_mini_spec(sdir, tmp_path):  # frugal: verifies REQ
     text = out.read_text()
     assert "| PV1 | 47 | NM | f32 |" in text and "| PID | 7 | TS | dt | 1 |" in text
     p = plans.read_text()   # the plan tables: every version, plans with their state, overrides with reasons, exclusions
-    assert "| PV1 | 47 | NM → nm_f64 (v23-v291) |" in p and "| PID | 7 | TS → ts_c1 (v23-v251); DTM → dt_whole (v291) |" in p
+    assert "| PV1 | 47 | NM → nm_f64 (v23-v291) |" in p and "| PID | 7 | TS → ts_c1 (v23-v251); DTM → dt_whole (v26-v291) |" in p
     assert "unbuilt: pending engine tod" in p and "| nm_f64 |" in p and "money in NM fields" in p and "names are PHI" in p
 
 

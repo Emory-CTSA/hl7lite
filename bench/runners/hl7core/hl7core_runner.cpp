@@ -565,8 +565,8 @@ struct KeySplit {
     }
 };
 
-// Per-location digit statistics (frugal: REQ-063): key `SEG-n`, `SEG-n-c` (the component the engine table names) or `OBX-5@TYPE`; numbers only.
-// The key set is bounded by the generated engine tables (and the 2-3 letter OBX.2 codes), so it needs no cap.
+// Per-location digit statistics (frugal: REQ-063): key `SEG-n`, `SEG-n-c` or `SEG-n-c-s` (one per entry of the field's engine plan, routing tables) or `OBX-5@TYPE`; numbers only.
+// The key set is bounded by the generated routing tables (and the 2-3 letter OBX.2 codes), so it needs no cap.
 struct LocStat {
     unsigned long long tokens = 0, longest = 0, max_int = 0, max_frac = 0, max_sig = 0, sig_over7 = 0, ints = 0, decs = 0, negs = 0, exps = 0, bad = 0;   // sig: significant digits as in the all-field statistics (leading zeros dropped); 7 = what float32 holds exactly
     // date/time locations (engine dt): shape of the token instead of number metrics: digits [. fraction] [+-ZZZZ]
@@ -638,13 +638,14 @@ struct LocStat {
         if (exp) ++exps; else if (dot) ++decs; else ++ints;
     }
     // every non-empty token of the field, or only those of component `comp` (1-based; 0 = all) of each repetition
-    void field(std::string_view v, const hl7core::Separators& sp, unsigned comp) {
+    void field(std::string_view v, const hl7core::Separators& sp, unsigned comp, unsigned sub = 0) {
         hl7core::for_each_split(v, sp.rep, [&](std::string_view rep) {
             unsigned ci = 0;
             hl7core::for_each_split(rep, sp.comp, [&](std::string_view c) {
                 ++ci;
                 if (comp && ci != comp) return;
-                hl7core::for_each_split(c, sp.sub, [&](std::string_view t) { if (!t.empty()) token(t); });
+                unsigned si = 0;
+                hl7core::for_each_split(c, sp.sub, [&](std::string_view t) { ++si; if (!t.empty() && (!sub || si == sub)) token(t); });
             });
         });
     }
@@ -736,7 +737,7 @@ int digit_stats_mode(int argc, char** argv) {
             nseg += msg.segment_count();
             const hl7core::Separators& sp = msg.separators();
             bool rec_error = false, rec_round = false;
-            const unsigned ver = hl7core::router_version_index(msg.segment_count() ? msg.field(0, 12) : sv());
+            const unsigned ver = hl7core::routing_version_index(msg.segment_count() ? msg.field(0, 12) : sv());
             const std::string k9 = msg.segment_count() && msg.segment_name(0) == "MSH" ? msh9_key(msg.field(0, 9), sp.comp) : "none";
             const std::string k3 = hashed_key(msg.segment_count() ? msg.field(0, 3) : sv()), k4 = hashed_key(msg.segment_count() ? msg.field(0, 4) : sv());
             const unsigned long long fields_before = obx5.f_int16 + obx5.f_int32 + obx5.f_float + obx5.f_round + obx5.f_error;
@@ -747,7 +748,7 @@ int digit_stats_mode(int argc, char** argv) {
                 if (is_obx) {
                     const sv type = msg.field(i, 2);
                     ++nobx;
-                    nundecoded_obx += !msg.field(i, 5).empty() && hl7core::obx5_plan(hl7core::routing_version_index(msg.field(0, 12)), type).none();   // R14: OBX.5 left as text (no plan or an unbuilt engine)
+                    nundecoded_obx += !msg.field(i, 5).empty() && hl7core::obx5_plan(ver, type).none();   // R14: OBX.5 left as text (no plan or an unbuilt engine)
                     numeric_type = type == "NM" || type == "NA";
                     obx5_type = type.empty() ? "none" : upper(type, 2, 3, false) ? std::string(type) : std::string("other");
                     if (numeric_type) { ++nobx_num; nobx_empty += msg.field(i, 5).empty(); }
@@ -758,15 +759,24 @@ int digit_stats_mode(int argc, char** argv) {
                 const bool msh = name == "MSH";
                 msg.for_each_field(i, [&](std::size_t n, sv v) {
                     if (v.empty() || (msh && n <= 2)) return;  // MSH-1 and MSH-2 are the separators
-                    // only fields the router sends to an engine are parsed; the rest are tokenized text and are not tallied
-                    unsigned loc_comp = 0;
-                    const hl7core::EngineId eng = is_obx && n == 5 ? hl7core::obx_engine(obx5_type) : hl7core::field_engine(ver, msg.tag(i), n, &loc_comp);
-                    if (eng == hl7core::EngineId::none) return;
+                    // only fields the router sends to an engine plan are parsed; the rest are tokenized text and are not tallied.
+                    // A location is one plan entry: SEG-n (whole field), SEG-n-c (component) or SEG-n-c-s (subcomponent); OBX.5 is one location per OBX.2 type.
+                    const hl7core::PlanRef plan = is_obx && n == 5 ? hl7core::obx5_plan(ver, obx5_type) : hl7core::engine_plan(ver, msg.tag(i), static_cast<unsigned>(n));
+                    if (plan.none()) return;
+                    const hl7core::EngineId eng = plan.e[0].engine < hl7core::kEngineIdCount ? static_cast<hl7core::EngineId>(plan.e[0].engine) : hl7core::EngineId::none;
                     {
                         const std::string sg = upper(name, 3, 3, true) ? std::string(name) : std::string("x");
-                        LocStat& ls = is_obx && n == 5 ? by_loc["OBX-5@" + obx5_type] : by_loc[sg + "-" + std::to_string(n) + (loc_comp ? "-" + std::to_string(loc_comp) : std::string())];
-                        ls.time = eng == hl7core::EngineId::dt;
-                        ls.field(v, sp, is_obx && n == 5 ? 0 : loc_comp);
+                        if (is_obx && n == 5) {
+                            LocStat& ls = by_loc["OBX-5@" + obx5_type];
+                            ls.time = eng == hl7core::EngineId::dt;
+                            ls.field(v, sp, 0);
+                        } else {
+                            for (const hl7core::PlanEntry& pe : plan) {
+                                LocStat& ls = by_loc[sg + "-" + std::to_string(n) + (pe.comp ? "-" + std::to_string(pe.comp) + (pe.sub ? "-" + std::to_string(pe.sub) : std::string()) : std::string())];
+                                ls.time = pe.engine == static_cast<std::uint8_t>(hl7core::EngineId::dt);
+                                ls.field(v, sp, pe.comp, pe.sub);
+                            }
+                        }
                     }
                     if (is_obx && n == 5) { by_obx5_type[obx5_type].field(v, sp); type_engine["obx5_type_" + obx5_type] = hl7core::engine_name(eng); }
                     if (is_obx && n == 5 && numeric_type) { const unsigned long long w0 = obx5.int_wide, d0 = obx5.dec_wide; const Tally::FieldFlags ff = obx5.field(v, sp); const unsigned long long w = obx5.int_wide - w0, d = obx5.dec_wide - d0; by_msh9.add(k9, ff, w, d); by_msh3.add(k3, ff, w, d); by_msh4.add(k4, ff, w, d); by_obx3.add(hashed_key(msg.field(i, 3)), ff, w, d); rec_error = rec_error || ff.wide_int; rec_round = rec_round || (!ff.wide_int && ff.wide_dec); obx5_len[v.size() <= 1 ? 0 : v.size() <= 15 ? 1 : v.size() <= 255 ? 2 : 3].field(v, sp); return; }

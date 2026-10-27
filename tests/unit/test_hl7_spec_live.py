@@ -40,7 +40,10 @@ def fields(v):
 @pytest.mark.parametrize("v,key,t", [
     ("v251", ("PID", 7), "TS"), ("v251", ("PV1", 44), "TS"), ("v251", ("PV1", 47), "NM"), ("v251", ("OBX", 2), "ID"),
     ("v23", ("MSH", 7), "TS"), ("v28", ("MSH", 7), "DTM"), ("v251", ("MSH", 12), "VID"), ("v251", ("OBX", 3), "CE"),
-    ("v28", ("OBX", 3), "CWE"), ("v291", ("PID", 7), "DTM")])
+    ("v28", ("OBX", 3), "CWE"), ("v291", ("PID", 7), "DTM"),
+    ("v25", ("PID", 7), "TS"), ("v25", ("OBR", 7), "TS"), ("v25", ("PV1", 47), "NM"), ("v25", ("OBX", 2), "ID"),
+    ("v23", ("OBX", 9), "NM"), ("v23", ("OBR", 7), "TS"), ("v23", ("PV1", 44), "TS"), ("v26", ("OBX", 9), "NM"), ("v26", ("OBR", 7), "DTM"),
+    ("v26", ("PV1", 44), "DTM"), ("v26", ("PV1", 47), "NM"), ("v26", ("MSH", 7), "DTM")])
 def test_known_fields_live(v, key, t):  # frugal: verifies REQ-056
     assert fields(v)[key] == t
 

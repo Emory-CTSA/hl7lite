@@ -42,14 +42,14 @@ Resolution order for (message, segment, field):
    (ST, TX, FT, CWE ...) give no plan, counted `undecoded_obx`.
 2. **Generated tables** by HL7 version (MSH-12; unknown or empty reads as 2.5.1), segment tag and field number.
 
-Implemented so far: `core/include/hl7core/router.hpp` (`router_version_index`, `obx_engine`, `field_engine`), `value_rules` in the profile
+Implemented so far: `core/include/hl7core/router.hpp` (the first-generation `router_version_index`, `obx_engine` and `field_engine` are removed; use `routing_version_index`, `engine_plan`, `obx5_plan`), `value_rules` in the profile
 loader and YAML tool, `Resolver::engine_for`, `core/tests/router_test.cpp`. These use the first-generation tables described in 5.1.
 
 ## 4. The HAPI source data
 
 > **Superseded as the generator input (2026-10-26).** The generator now reads the hl7spec YAML (`~/src/hl7spec/yaml`, extracted from the HL7
-> PDFs; read directly by the generators, `schema/hl7_spec.lock` pins the commit and file hashes): 13 versions (2.2 to 2.9.1; 2.7.1 and 2.8.2 included; 2.1 dropped;
-> 2.5 waits for its extraction and reads as 2.5.1). It carries lengths, optionality, repetitions, table numbers and codes, so HAPI's
+> PDFs; read directly by the generators, `schema/hl7_spec.lock` pins the commit and file hashes): 14 versions (2.2 to 2.9.1; 2.5, 2.7.1 and 2.8.2 included; 2.1 dropped;
+> a message declaring 2.5 uses the v25 table). It carries lengths, optionality, repetitions, table numbers and codes, so HAPI's
 > missing lengths are no longer a gap. The HAPI extractor and `schema/hl7_structures/` stay in the repo; a test pins the fields where the
 > two sources give different engines. The numbers below are the HAPI measurements, kept as the record of how the design was reached.
 
@@ -120,7 +120,7 @@ struct VersionTable { SegEnt segs[...]; uint16_t hash[...]; };      // (version)
 ```
 Flow:
 ```
-once per message : vt = tables[router_version_index(MSH-12)]
+once per message : vt = tables[routing_version_index(MSH-12)]
 per segment      : s = vt.find(tag); absent -> every field of the segment is text, skip
 per field n      : n >= 96 or !bit(s.fmask, n) -> none      (no further memory read)
                    plan = plans[ ids[s.fs + rank(s, n)] ]
@@ -174,7 +174,7 @@ plan table.
 
 ### 5.7 OBX.5
 No special engine path. OBX.2 supplies a type name, the same type-to-plan table supplies the plan. This also corrects today's
-`obx_engine`, which sends CQ to f32 over the whole field (the units text counts as a bad token); the plan takes CQ component 1 only.
+the removed `obx_engine`, which sent CQ to f32 over the whole field (the units text counts as a bad token); the plan takes CQ component 1 only.
 
 ### 5.8 NA, MA and other variable-length arrays
 Nominal component counts (NA 4, MA 4 or 6) do not describe real waveforms: the data has NA fields with 256+ values, `^` separating samples

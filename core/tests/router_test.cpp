@@ -31,32 +31,19 @@ string oru(const string& version, const string& obx2, const string& obx3 = "X", 
 }  // namespace
 
 // frugal: verifies REQ-055
-TEST_CASE("router level 1: OBX.2 types OBX.5, never the content") {
-  CHECK(obx_engine("NM") == EngineId::f32);
-  CHECK(obx_engine("NA") == EngineId::f32);
-  for (const char* t : {"SN", "NR", "MA", "CQ"}) CHECK(obx_engine(t) == EngineId::f32);
-  for (const char* t : {"DT", "DTM", "TS"}) CHECK(obx_engine(t) == EngineId::dt);
-  for (const char* t : {"ST", "CWE", "CE", "TX", "FT", "ED", "MO", "CP", "", "ZZ", "nm"}) CHECK(obx_engine(t) == EngineId::none);
-}
-
-// frugal: verifies REQ-055
-TEST_CASE("router level 1: generated tables by version, segment and field") {
-  const unsigned v25 = router_version_index("2.5");
-  const unsigned v23 = router_version_index("2.3");
-  CHECK(field_engine(v25, segment_tag("PID"), 7) == EngineId::dt);
-  CHECK(field_engine(v25, segment_tag("PV1"), 44) == EngineId::dt);
-  CHECK(field_engine(v25, segment_tag("PV1"), 47) == EngineId::f32);
-  CHECK(field_engine(v25, segment_tag("OBX"), 5) == EngineId::none);   // typed by OBX.2
-  CHECK(field_engine(v25, segment_tag("OBX"), 2) == EngineId::none);
-  CHECK(field_engine(v23, segment_tag("MSH"), 7) == EngineId::dt);
-  CHECK(field_engine(v25, segment_tag("OBX"), 1) == EngineId::i32);   // SI
-  unsigned comp = 9;
-  CHECK(field_engine(v25, segment_tag("PID"), 7, &comp) == EngineId::dt);
-  CHECK(comp == 1);
-  CHECK(router_version_index("") == router_version_index("2.5.1"));
-  CHECK(router_version_index("9.9") == router_version_index("2.5.1"));
-  CHECK(router_version_index("2.5.1^x") == router_version_index("2.5.1"));
-  CHECK(router_version_index("2.3.1") != router_version_index("2.3"));
+TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as 2.5.1") {
+  const RoutingTable& t = RoutingTable::builtin();
+  const auto at = [&](const char* v) { return t.version_name(t.version_index(v)); };
+  CHECK(at("2.3") == "v23");
+  CHECK(at("2.5") == "v25");
+  CHECK(at("2.5.1") == "v251");
+  CHECK(at("2.5.1^x") == "v251");
+  CHECK(at("2.6") == "v26");
+  CHECK(at("2.3.1") == "v231");
+  CHECK(at("") == "v251");
+  CHECK(at("9.9") == "v251");
+  CHECK(at("2.1") == "v251");   // dropped version
+  CHECK(routing_version_index("2.5") == t.version_index("2.5"));
 }
 
 // frugal: verifies REQ-055
@@ -235,6 +222,17 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   CHECK(name(engine_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
   CHECK(name(engine_plan(v251, segment_tag("PV1"), 47)) == "nm_f64");   // money in an NM field (decision 3)
   CHECK(name(engine_plan(v251, segment_tag("OBX"), 1)) == "si_u16");
+  // 2.5, 2.3 and 2.6 are tables of their own (real data holds 2.3 and 2.6); 2.6 types its timestamps DTM
+  const unsigned v23 = t.version_index("2.3"), v26 = t.version_index("2.6");
+  CHECK((v23 != v251 && v26 != v251 && v25 != v251 && v23 != v26));
+  for (const unsigned v : {v23, v25, v251, v26}) {
+    CHECK(name(engine_plan(v, segment_tag("PV1"), 47)) == "nm_f64");
+    CHECK(name(engine_plan(v, segment_tag("OBX"), 9)) == "nm_f32");
+    CHECK(name(engine_plan(v, segment_tag("OBX"), 2)) == "none");   // code_hl7 is unbuilt
+    for (const std::uint32_t seg : {segment_tag("MSH"), segment_tag("PID"), segment_tag("OBR")}) CHECK(name(engine_plan(v, seg, 7)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
+    CHECK(name(engine_plan(v, segment_tag("PV1"), 44)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
+    CHECK(name(obx5_plan(v, "NM")) == "nm_f32");
+  }
   CHECK(name(engine_plan(v251, segment_tag("OBX"), 5)) == "none");     // typed by OBX.2
   CHECK(name(engine_plan(v251, segment_tag("OBX"), 4)) == "none");     // an identifier typed ST
   CHECK(name(engine_plan(v251, segment_tag("ZZZ"), 1)) == "none");
