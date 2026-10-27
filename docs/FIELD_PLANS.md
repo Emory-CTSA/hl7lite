@@ -96,37 +96,37 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | RXG | 5, 6, 17 | all | NM | nm_f64 | NM(20) give amounts / strength |
 | RXO | 2, 3, 11, 18, 28 | all | NM | nm_f64 | NM(20) requested amounts / strength / interval |
 | SAC | 16, 17, 18, 19, 21, 22, 23, 32, 34, 36, 38 | all | NM | nm_f64 | NM(20) specimen container measures and indexes |
-| OM1 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM2 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM3 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM4 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM5 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM6 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OM7 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RXA | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RXD | 1 | all | NM | nm_i16 | sub-ID counter (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RXG | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| AUT | 8, 9 | all | NM | nm_i16 | number of treatments (NM 2) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| OBR | 37 | all | NM | nm_i16 | number of sample containers (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| SPM | 26 | all | NM | nm_i16 | number of specimen containers (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| PSH | 13, 14 | all | NM | nm_i16 | report counts (NM 2) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| PV2 | 10, 11, 20 | all | NM | nm_i16 | days of stay / number of plans (NM 3, 1) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RDF | 1 | all | NM | nm_i16 | number of columns per row (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| UB2 | 17 | all | NM | nm_i16 | special visit count (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| UB1 | 6, 8, 9, 11 | all | NM | nm_i16 | days (NM 2-3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| GT1 | 15, 28 | all | NM | nm_i16 | priority / household size (NM 2-3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| PES | 6 | all | NM | nm_i16 | sender sequence number (NM 2) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| PID | 25 | all | NM | nm_i16 | birth order (NM 2) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| DG1 | 12 | all | NM | nm_i16 | outlier days (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| DRG | 6 | all | NM | nm_i16 | outlier days (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| IN1 | 33, 34, 39 | all | NM | nm_i16 | days (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| PR1 | 7, 10 | all | NM | nm_i16 | minutes (NM 4) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RXE | 12 | all | NM | nm_i16 | number of refills (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| RXO | 13 | all | NM | nm_i16 | number of refills (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| ABS | 12 | all | NM | nm_i16 | gestation period in weeks (NM 3) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| ARQ | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| SCH | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
-| SPM | 13 | all | NM | nm_i32 | grouped specimen count (NM 6) (approved: pending digit-stats confirmation (decision 2 is conditional); not yet approved by the owner) |
+| OM1 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM2 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM3 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM4 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM5 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM6 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM7 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RXA | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RXD | 1 | all | NM | nm_i16 | sub-ID counter (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RXG | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| AUT | 8, 9 | all | NM | nm_i16 | number of treatments (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OBR | 37 | all | NM | nm_i16 | number of sample containers (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| SPM | 26 | all | NM | nm_i16 | number of specimen containers (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| PSH | 13, 14 | all | NM | nm_i16 | report counts (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| PV2 | 10, 11, 20 | all | NM | nm_i16 | days of stay / number of plans (NM 3, 1) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RDF | 1 | all | NM | nm_i16 | number of columns per row (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| UB2 | 17 | all | NM | nm_i16 | special visit count (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| UB1 | 6, 8, 9, 11 | all | NM | nm_i16 | days (NM 2-3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| GT1 | 15, 28 | all | NM | nm_i16 | priority / household size (NM 2-3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| PES | 6 | all | NM | nm_i16 | sender sequence number (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| PID | 25 | all | NM | nm_i16 | birth order (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| DG1 | 12 | all | NM | nm_i16 | outlier days (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| DRG | 6 | all | NM | nm_i16 | outlier days (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| IN1 | 33, 34, 39 | all | NM | nm_i16 | days (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| PR1 | 7, 10 | all | NM | nm_i16 | minutes (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RXE | 12 | all | NM | nm_i16 | number of refills (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| RXO | 13 | all | NM | nm_i16 | number of refills (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| ABS | 12 | all | NM | nm_i16 | gestation period in weeks (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| ARQ | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| SCH | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| SPM | 13 | all | NM | nm_i32 | grouped specimen count (NM 6) (approved: owner approved 2026-10-27 (Tony Pan)) |
 
 ## Exclusions (not converted)
 

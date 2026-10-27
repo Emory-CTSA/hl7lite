@@ -79,7 +79,9 @@ Expected<typename E::value_type> expect(const E& e, string_view s, const Separat
       x.v.push_back(r.value);
       ++x.c.parsed;
       if (r.rounded) ++x.c.rounded;
-    } else if (r.verdict == Verdict::too_wide) {
+    } else if (r.verdict == Verdict::too_wide) {  // f32: stored as the nearest float, also in parsed
+      x.v.push_back(r.value);
+      ++x.c.parsed;
       ++x.c.too_wide;
     } else {
       if (x.c.bad == 0) x.first_err = r.err_class, x.first_pos = i;
@@ -242,7 +244,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
     });
     CHECK(a == b);
     CHECK(std::memcmp(raw, raw2, sizeof raw) == 0);
-    CHECK(a.parsed + a.bad + a.too_wide == 3);  // f32: the 14-digit timestamp is too_wide
+    CHECK(a.parsed + a.bad == 3);  // f32: the 14-digit timestamp is too_wide (stored, in parsed)
   }
   CHECK(Engines::visit(set, EngineId::i64, [](const auto&) { return 7; }) == 0);  // not instantiated -> R{}
   unsigned char v[8] = {};

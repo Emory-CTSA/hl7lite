@@ -48,7 +48,7 @@ enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 struct ValueCount {
   std::size_t parsed = 0;         // tokens that parsed (stored up to the capacity)
   std::size_t bad = 0;            // non-empty tokens that did not parse
-  std::size_t too_wide = 0;       // valid but not representable (beyond the type's range; engines that count it)
+  std::size_t too_wide = 0;       // valid but outside the type's range rules (f32: stored as the nearest float and also in parsed)
   std::size_t rounded = 0;        // stored as the nearest representable value (float32 mantissa above 2^24)
   std::size_t first_bad_pos = 0;
   std::uint8_t err_class = 0;
@@ -57,7 +57,7 @@ struct ValueCount {
 
 enum class Verdict : std::uint8_t { ok, bad, too_wide };
 
-// Outcome of reference(token). `value` is meaningful for Verdict::ok only.
+// Outcome of reference(token). `value` is meaningful for Verdict::ok, and for Verdict::too_wide of the f32 engine (nearest float).
 template <class T>
 struct EngineResult {
   T value{};
@@ -131,8 +131,9 @@ inline EngineResult<I> ref_int(std::string_view t) {
 inline bool ref_is_dig(char c) { return c >= '0' && c <= '9'; }
 
 // [+-](digits[.digits]|.digits)[e[+-]digits] converted by strtof; non-finite and range errors are bad (the decode_floats grammar).
-// D2 rules (REQ-059), from the digit string (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form > 7 significant
-// digits = too_wide; integer beyond int32 = too_wide, magnitude > 2^24 = rounded; decimal > 8 significant digits = too_wide, mantissa > 2^24 = rounded.
+// D2 rules (REQ-059), from the digit string (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form = bad;
+// integer beyond int32 = too_wide, magnitude > 2^24 = rounded; decimal > 8 significant digits = too_wide, mantissa > 2^24 = rounded.
+// A too_wide token carries its nearest float in `value`.
 // frugal: REQ-059
 inline EngineResult<float> ref_f32(std::string_view t) {
   EngineResult<float> r;
@@ -160,24 +161,23 @@ inline EngineResult<float> ref_f32(std::string_view t) {
   const std::size_t z0 = ds.find_first_not_of('0');
   const std::string sg = z0 == std::string::npos ? std::string("0") : ds.substr(z0);  // significant digits
   const unsigned long long mag = sg.size() <= 18 ? std::stoull(sg) : ~0ull;
-  bool round = false;
-  if (ex) {
-    if (sg.size() > 7) r.verdict = Verdict::too_wide;
-  } else if (dot) {
-    if (sg.size() > 8) r.verdict = Verdict::too_wide;
+  if (ex) return r;  // exponent forms are bad
+  bool round = false, wide = false;
+  if (dot) {
+    wide = sg.size() > 8;
     round = mag > (1ull << 24);
   } else {
-    if (mag > (neg ? 2147483648ull : 2147483647ull)) r.verdict = Verdict::too_wide;
+    wide = mag > (neg ? 2147483648ull : 2147483647ull);
     round = mag > (1ull << 24);
   }
-  if (r.verdict == Verdict::too_wide) return r;
   const std::string z(t);
   errno = 0;
   const float f = std::strtof(z.c_str(), nullptr);
-  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return r;
-  r.value = f;
-  r.verdict = Verdict::ok;
-  r.rounded = round;
+  if (errno == ERANGE && f == 0) return r;
+  if (!std::isfinite(f) && !wide) return r;
+  r.value = f;  // too_wide is stored as the nearest float (+-infinity beyond the float range)
+  r.verdict = wide ? Verdict::too_wide : Verdict::ok;
+  r.rounded = round && !wide;
   return r;
 }
 
@@ -206,8 +206,8 @@ using I32 = IntEngine<std::int32_t, EngineId::i32, ValueKind::i32>;
 using U16 = IntEngine<std::uint16_t, EngineId::u16, ValueKind::u16>;
 using U32 = IntEngine<std::uint32_t, EngineId::u32, ValueKind::u32>;
 
-// float32: wraps decode_floats with the D2 range rules (REQ-059). A too_wide token is not stored (later tokens shift down); the caller
-// must treat too_wide > 0 as an error.
+// float32: wraps decode_floats with the D2 range rules (REQ-059). A too_wide token is stored as the nearest float (also in parsed, output
+// aligned with the tokens); the caller decides what too_wide > 0 means.
 // frugal: REQ-059
 class F32 {
  public:

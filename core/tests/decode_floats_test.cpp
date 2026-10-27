@@ -34,11 +34,11 @@ struct Ref {
 
 bool is_dig(char ch) { return ch >= '0' && ch <= '9'; }
 
-// Verdicts of ref_float (D2 range rules, REQ-059): kBad, kOk, kRounded (stored, nearest float), kWide (valid, not stored).
+// Verdicts of ref_float (D2 range rules, REQ-059): kBad (not stored), kOk, kRounded and kWide (both stored as the nearest float).
 enum RefVerdict { kBad, kOk, kRounded, kWide };
 
 // strtof on a token that matches the grammar [+-](digits[.digits]|.digits)[e[+-]digits]; non-finite results are not numbers. Range rules
-// from the significant digits (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form > 7 = wide; integer beyond int32
+// from the significant digits (integer + fraction digits, leading zeros dropped, "0" = 1): exponent form = bad; integer beyond int32
 // = wide, > 2^24 = rounded; decimal > 8 = wide, digit-string mantissa > 2^24 = rounded.
 RefVerdict ref_float(string_view t, float& v) {
   std::size_t i = 0, nd = 0;
@@ -64,22 +64,21 @@ RefVerdict ref_float(string_view t, float& v) {
   const std::size_t z0 = ds.find_first_not_of('0');
   const string sg = z0 == string::npos ? "0" : ds.substr(z0);
   const unsigned long long mag = sg.size() <= 18 ? std::stoull(sg) : ~0ull;
-  bool round = false;
-  if (ex) {
-    if (sg.size() > 7) return kWide;
-  } else if (dot) {
-    if (sg.size() > 8) return kWide;
+  if (ex) return kBad;  // exponent forms are bad (decision 8)
+  bool round = false, wide = false;
+  if (dot) {
+    wide = sg.size() > 8;
     round = mag > (1ull << 24);
   } else {
-    if (mag > (neg ? 2147483648ull : 2147483647ull)) return kWide;
+    wide = mag > (neg ? 2147483648ull : 2147483647ull);
     round = mag > (1ull << 24);
   }
   const string z(t);
   errno = 0;
   const float f = std::strtof(z.c_str(), nullptr);
-  if (!std::isfinite(f) || (errno == ERANGE && f == 0)) return kBad;  // overflow and underflow to zero are out of range (as from_chars)
-  v = f;
-  return round ? kRounded : kOk;
+  if ((!std::isfinite(f) && !wide) || (errno == ERANGE && f == 0)) return kBad;  // overflow and underflow to zero are out of range (as from_chars)
+  v = f;  // a too_wide token is stored as the nearest float (+-infinity beyond the float range)
+  return wide ? kWide : round ? kRounded : kOk;
 }
 
 Ref reference(string_view s, const Separators& sp) {
@@ -99,6 +98,8 @@ Ref reference(string_view s, const Separators& sp) {
       ++r.c.parsed;
       r.c.rounded += rv == kRounded;
     } else if (rv == kWide) {
+      r.v.push_back(v);
+      ++r.c.parsed;
       ++r.c.too_wide;
     } else {
       ++r.c.bad;
@@ -214,7 +215,7 @@ TEST_CASE("decode_floats: boundaries, junk and scalar tier", "[floats]") {
 
 // frugal: verifies REQ-059
 // D2 range rules with hard-coded expectations (not the reference): token -> verdict, alone (tiny field), inside a window-sized field and
-// inside a long uniform run (locks); the counters add up and a too_wide token is not stored.
+// inside a long uniform run (locks); the counters add up and a too_wide token is stored as the nearest float (parsed + bad == tokens).
 TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][range]") {
   struct T {
     const char* s;
@@ -225,7 +226,9 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
                     {"99999999999999999999999", kWide}, {"0000000000000000001", kOk},
                     {"12345678.0", kWide},   {"1234567.8", kOk},       {"20.123456", kRounded},  {"0.000012345678", kOk},
                     {"0.16777216", kOk},     {"0.16777217", kRounded}, {"123456789.5", kWide},   {"1.00000001", kWide},
-                    {"1.234567e5", kOk},     {"1.2345678e5", kWide},   {"1e3", kOk},             {"+5.", kOk},
+                    {"1.234567e5", kBad},    {"1.2345678e5", kBad},    {"1e3", kBad},            {"+5.", kOk},
+                    {"123456789012345678901234567890", kWide}, {"1000000000000000000000000000000000000000", kWide},
+                    {"-1000000000000000000000000000000000000000", kWide}, {"0.1234567890123456789", kWide},
                     {".5", kOk},             {"+0", kOk},              {"-0.0", kOk},            {"1.5x", kBad},
                     {"1e", kBad},            {"-", kBad},              {"1e400", kBad},
                     {"+16777217", kRounded}, {"-20.123456", kRounded}, {"+20.123456", kRounded}, {"+99999999", kRounded}, {"-.99999999", kRounded}};   // float_round: sign and '+' forms
@@ -240,10 +243,10 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
       REQUIRE(c.bad == (t.want == kBad ? copies : 0));
       REQUIRE(c.too_wide == (t.want == kWide ? copies : 0));
       REQUIRE(c.rounded == (t.want == kRounded ? copies : 0));
-      REQUIRE(c.parsed == (t.want == kOk || t.want == kRounded ? copies : 0));
-      REQUIRE(c.parsed + c.bad + c.too_wide == copies);
+      REQUIRE(c.parsed == (t.want != kBad ? copies : 0));
+      REQUIRE(c.parsed + c.bad == copies);
       REQUIRE(n == c.parsed);
-      if (t.want == kOk || t.want == kRounded)
+      if (t.want != kBad)
         for (std::size_t k = 0; k < n; ++k) REQUIRE(bits(out[k]) == bits(v));
     };
     run(t.s, 1);
@@ -263,7 +266,7 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
       REQUIRE(c.bad == (t.want == kBad ? 1u : 0u));
       REQUIRE(c.too_wide == (t.want == kWide ? 1u : 0u));
       REQUIRE(c.rounded == (t.want == kRounded ? 1u : 0u));
-      REQUIRE(c.parsed + c.bad + c.too_wide == pre + 41);
+      REQUIRE(c.parsed + c.bad == pre + 41);
       check(s, "range token in a mixed field");
     }
   }
@@ -304,6 +307,36 @@ TEST_CASE("decode_floats: random token soup", "[floats]") {
       if (rng() % 11 == 0) s.push_back(kSeps[rng() % 2]);  // an empty token
     }
     check(s, "soup");
+  }
+}
+
+// frugal: verifies REQ-059
+// Waveform-style fields (P8): a sampled sine plus noise as signed integers (runs of equal width of a few tokens, signs flipping every
+// half period), '~' or '^' separated, with the odd empty token, decimal, 8-digit or junk token mixed in; every length, so the lock
+// pauses, the 8-token groups, the integer-only window and the scalar tails all see these shapes. Bit-identical to the reference.
+TEST_CASE("decode_floats: waveform-style sampled integers", "[floats][wave]") {
+  std::normal_distribution<double> noise(0.0, 5.0);
+  for (unsigned round = 0; round < 1500; ++round) {
+    const double amp = 5.0 + static_cast<double>(rng() % 4000) / 10.0, ph = static_cast<double>(rng() % 6283) / 1000.0;
+    const char sep = kSeps[rng() % 2];
+    const unsigned n = 1 + rng() % 400;
+    const unsigned oddity = rng() % 4;  // 0: none, else one token in 40 on average is odd
+    string s;
+    for (unsigned i = 0; i < n; ++i) {
+      string t = std::to_string(static_cast<int>(amp * std::sin(ph + i * 0.05) + noise(rng)));
+      if (oddity && rng() % 40 == 0) {
+        switch (rng() % 5) {
+          case 0: t.clear(); break;                       // empty slot
+          case 1: t = "12.5"; break;                      // a decimal
+          case 2: t = "12345678"; break;                  // 8 digits, above 2^24
+          case 3: t = "-" + t; break;                     // doubled sign: junk
+          default: t = "1e5"; break;                      // exponent form: bad
+        }
+      }
+      s += t;
+      if (i + 1 < n || rng() % 2) s.push_back(sep);
+    }
+    check(s, "waveform");
   }
 }
 

@@ -1684,3 +1684,70 @@ Harnesses: `hl7core_ints_bench`, `hl7core_floats_bench`, new `hl7core_time_bench
 | D3 (uint32 accumulation) `ints_tiny` + 32-bit `int_fit`: NOT KEPT | Worse than the 64-bit loop on 53 of 72 tiny rows (`i16/t1` +20%, `t10` +64..71% for the 64-bit re-sum of 10-digit tokens), gains only `u16/t5..t9` -4..-11%. |
 | D3 `floats_tiny` uint32 mantissa: NOT KEPT | 8 tiny rows: 0 moved beyond 3%. `int_token` D3 not tried (its SWAR paths are 64-bit by design; the byte loop is the rare fallback). |
 | dt `decode_times` / `TimeCount`: KEPT | `parse()` untouched (14-digit SWAR path carries no counters). Tallies are bumped from the token text in the field loop. Single-token fields `count/` - `parse/`: t14 +16, t14off +1, t12 +16, t8 +17 (zeroing + copy-out of the 104-byte struct; a 184-byte first version was zeroed by `rep stos`, +37 cycles, hence 32-bit tallies); 4-token fields +3..+6 per token. `DtEngine::decode` uses `decode_times_brief` (parsed/bad/first bad only): `brief/` vs `parse/` within +-3 on every row (t14 78.4 / 80.6, m14 113.3 / 106.7, mix 130.5 / 131.0, bad 91.4 / 91.3). |
+
+## 2026-10-27: too_wide stored (decision 8), runner on the float API (P8, D10; REQ-059)
+**too_wide stored.** `float_slow` returns the nearest float (`from_chars`, +-inf beyond the range) with status `too_wide`, exponent forms are `bad`; callers count `parsed`, `too_wide` (`st >> 1`) and `rounded` (`st & 1`) for the stored statuses
+(ok 0, rounded 1, too_wide 2), `bad` 3 is the only status not stored. Min of 5 runs, `floats_bench`, core 5, cycles per token before -> after: `long/wide9` 95.3 -> 159.7 and `long/wide10i` 93.3 -> 156.2 (now run `from_chars`; the cost of storing),
+every other `tiny/`, `short4/`, `long/` row within +0..+5% (`tiny/1` 31.2 -> 32.7, `short4/i1` 27.3 -> 28.9, `long/f7` 51.3 -> 52.8, `long/d1` 2.45 -> 2.39). Not kept: a separate `else if (st == too_wide)` store branch or a noinline
+helper for the rare statuses in the callers' loops: `short4/f1` 57.1 -> 65.3..68.4 (register pressure on `j`/`cap`/`out`), 15% on a common row.
+
+**Runner (P8).** `hl7core_runner` default is `decode_numbers(float*)` (bulk, array summed with four accumulators); `--f64` = `for_each_number_f64` callback, `--f64-bulk` = `decode_numbers_f64`; the legacy tree always `--f64`. `--checksum` hashes float bits (default) or
+double bits (`--f64`), `--f64 --cast-f32` hashes `(float)double`; its line carries `rounded/too_wide/bad` of the float decode. `--digit-stats` and its per-location stats are text tallies and unchanged. `tools/e2e_bench.sh --cpu 5 --repeat 5`, synthetic corpora, 1 thread,
+median of 5 of the runner's median pass (MB/s; before = library 0e77a78, double callback):
+
+| extract | before | f64 | ratio | f32 | ratio |
+|---|---:|---:|---:|---:|---:|
+| adt | 1406 | 1407 | 1.00 | 1410 | 1.00 |
+| vitals | 1042 | 996 | 0.96 | 983 | 0.94 |
+| alarm | 966 | 964 | 1.00 | 964 | 1.00 |
+| lab | 931 | 905 | 0.97 | 894 | 0.96 |
+| waveform | 523 | 1074 | 2.05 | 396 | 0.76 |
+| mixed | 852 | 1006 | 1.18 | 754 | 0.88 |
+
+tokenize is flat (0.95 waveform, 0.98..1.02 elsewhere; `noesc` 1.00 on waveform). Checksums agree (before = f64 double bits; f32 = f64 cast to float, 0 rounded / too_wide / bad on all six corpora).
+**Gates FAILED for f32 extract:** waveform 0.76 (needs >= 2.0), mixed 0.88 (>= 1.2), vitals 0.94 and lab 0.96 (>= 0.98). Stopped, not tuned. Cause (stats build): on waveform 198.6M of 199.5M tokens go through the float 32-byte window and
+only 0.8M through the float locks (71,653 sniffs, 32,632 locks, 91,072 layout exits), while the double engine locks 66% of them (`lock8`); `--f64-bulk` runs at 1056 MB/s against 1071 for the callback, so the bulk form itself is not the cause (bulk >= callback holds for the double engine
+with the multi-accumulator sum). The float decode on variable-width signed integers with runs of equal width (`280^285^...^-7^-2^-31`) costs ~26 cycles per token in the window against ~9 for the double locks.
+
+**Bounded attempt to turn the gates green (same day; three designs, new `floats_bench` rows `wavesin/a50|a150|a400`: a sampled sine plus noise as signed integers, 1000 tokens per field, cycles per token, core 5, min of 5).**
+Before everything: the runner's `sum_array` for floats was itself 30% of the f32 waveform time (`cvtss2sd` per element has a false dependency on its destination; 397 -> 548 MB/s with the sum removed): replaced by four SSE accumulators (537 MB/s with the sum kept).
+1. *Lock pause counted in windows* (KEPT): `skip` was counted down by scalar tokens only, and the window path (99% of waveform tokens) never counted it, so after the first failed sniff the locks stayed off (71,653 sniffs in 199M tokens). A window now counts too; the first pause of a field is 32 (was 1, doubling to 256) so fields that never lock pay one sniff per ~190 tokens; `floats_lock` returns at once when less than one 16-token block is left (`end - p < 16 * (L + 1)`). e2e waveform 537 -> 805 MB/s; `wavesin` 15.7 -> 6.9. Without the pause of 32 and the early return the fixed-decimal rows lost 10-15% (`fix/*/p50` +10%, `fix/*/p100` +14%: the sniff and the lock attempts in the field tail).
+2. *Integer-only window* (KEPT; `floats_window_ints`, a separate function so the decimal window keeps its code): a window without a dot skips the dot search, fraction digits, mantissa cut and division. `wavesin/a400` 6.9 -> 5.7, e2e waveform 805 -> 937 (before the pause of 32).
+3. *Eight-token groups in the integer locks* (NOT KEPT): a block whose second 8 tokens fail still emits the first 8, and an 8-token group takes the tail. e2e waveform +12% (818 -> 915), but `int/i2/p0` 1.96 -> 2.12 (+8.2%, over the 7.5% limit).
+`floats_bench` against the tree before the attempt (113 rows, min of 5): worst row `int/i2/p0` +5.6%, 26 rows above +3% (all `fix/*/p50` and neighbours, +4..5%: the one extra sniff per field), none above +7.5%; the `wavesin` rows -53..-66% and `mixrun/i2f3/p0` -54%. Parity: `decode_floats: waveform-style sampled integers` (1500 random sampled fields, both separators, odd tokens mixed in) is bit-identical to the reference on scalar, sse2 and avx2.
+
+**e2e extract after the attempt** (`tools/e2e_bench.sh --cpu 5 --repeat 5`, MB/s, ratio to before):
+
+| extract | before | f64 | ratio | f32 | ratio |
+|---|---:|---:|---:|---:|---:|
+| adt | 1401 | 1407 | 1.00 | 1407 | 1.00 |
+| vitals | 1038 | 1016 | 0.98 | 992 | 0.96 |
+| alarm | 960 | 967 | 1.01 | 969 | 1.01 |
+| lab | 931 | 912 | 0.98 | 896 | 0.96 |
+| waveform | 524 | 1074 | 2.05 | 817 | 1.56 |
+| mixed | 851 | 1016 | 1.19 | 940 | 1.10 |
+
+Gates still RED for f32: waveform 1.56 (>= 2.0), mixed 1.10 (>= 1.2), vitals 0.96 and lab 0.96 (>= 0.98; the double engine itself is at 0.98 there, so part of that gap is the runner and tree, not the float decode). Checksums agree on all six corpora. Stopped after three designs.
+What is left on waveform: about 40% of the tokens still take the window (runs of equal width shorter than 16 tokens, and signs flipping inside a run: the per-token sign lock needs a sign byte on every token, the corpus has unsigned positives next to signed negatives), ~20 cycles per token against ~9 in the locks. Next lever (not built): a lock mode for "digits or one sign byte" per token start with width = digits + sign (a per-lane width, i.e. the window's separator scan feeding an 8-token group), or the double engine's approach of taking the shape from the window's own stride test instead of a separate sniff.
+
+**Last round (two designs, same method; both NOT kept).**
+A. *Mode 3, "a sign byte or a digit at every token start"* (`lock_pm3_ok`, floats integer shapes of 2..7 bytes, tried after mode 0 / instead of mode 2): the layout test and value reduction are the per-token-sign ones with digits allowed at the start. Alone: `wavesin/a400` 7.4 -> 8.1 and e2e waveform 817 -> 795, no gain (the equal-width runs, not the sign, are what end the locks).
+B. *Mode 3 plus 8-token groups in every integer lock*: e2e waveform 902, mixed 946 (+10% / +1%), but `int/i2/p0` 1.96 -> 2.15 (+9.7%, over the 7.5% limit); restricted to mode 3 only it falls back to waveform 822 (the gain comes from the 8-token groups on modes 0/1, not from mode 3). Both reverted; the tree is the state of the previous round.
+e2e extract on that state, rerun (MB/s, ratio to before): waveform 813 (1.55), mixed 928 (1.09), vitals 974 (0.94), lab 874 (0.94), adt 0.99, alarm 0.99; f64 engine: waveform 2.05, mixed 1.18, vitals 0.97, lab 0.98. Gates still red; stats (waveform, all passes): 442M float tokens, 57% in locks (9.0M locks, 17M sniffs, 24.7M layout exits), 43% in the window.
+**Round 4 (quiet machine).**
+- *Ints regression refuted:* `git archive HEAD` into the scratchpad, ints_bench built there with the same flags; alternating HEAD / current / pre-P8 binaries, 7 rounds each: `tiny/i32/t5u` 23.36 / 23.06 / 23.08, `t3u` 20.05 / 20.04 / 20.05, `t5s` 23.06 / 23.07 / 23.07, `t6s` 25.08 / 24.13 / 24.11 (HEAD / current / old). The +4..8% of the previous comparison was drift, not code layout.
+- *vitals / lab:* the runner's float sum had a vector setup and horizontal add per field (one to three values): a scalar loop below 16 values took f32 vitals 957 -> 985 and lab 858 -> 878 MB/s. The f64 engine on the same runner is at 979 / 883, so f32 now equals f64 there and the remaining 0.94-0.96 against `before` is the tree or the runner floor, not the `st >> 1` counting (the f32 and f64 engines are within noise) and not the sniff (single-token fields never reach `floats_lock`).
+- *Design 1, stride window for floats (NOT KEPT):* when a 32-byte integer window holds 3+ tokens of one length (2..7 bytes, sign counted), the lock kernels convert it without a layout test (the double engine's stride window). 90M of 204M window tokens took it (locks fell from 251M to 140M), but waveform stayed at 811 MB/s and `wavesin` at 7.3: the cost is in the window itself (prelude plus a serial 8-step token gather, ~100 cycles per 7-token window, 53% of the extract time in `floats_window` + `floats_window_ints`), not in the conversion. Reverted.
+- Next lever not built: a window whose token gather is vectorised (a separator-position shuffle instead of the eight scalar shift-and-store steps), or a wider window.
+- e2e extract, final state (MB/s, ratio to before; the machine ran ~3% slower than the earlier runs for all variants): waveform 791 (1.53), mixed 921 (1.12), vitals 977 (0.96), lab 866 (0.98), adt 0.99, alarm 1.00; f64: 2.05 / 1.16 / 0.95 / 0.99. waveform and mixed gates remain red.
+
+**Round 5 (window itself, quiet machine).**
+- Profile before: `floats_window_ints` 53% of the waveform instructions (~330 instructions per window call, IPC 2.9, branch misses 0.6%: throughput-bound, not mispredicts).
+- *Shuffle gather in the generic integer window (NOT KEPT):* the eight scalar shift-and-store steps replaced by an end-offset word and two `pshufb`: `wavesin` 7.53 -> 7.68 (no gain, the vector part is the cost).
+- *`floats_window_i4` (KEPT):* a window whose tokens are all at most 4 bytes (sign and up to 4 digits; up to 16 tokens, two groups) uses one 32-bit lane per token: the gather by two `pshufb` from the end-offset word, the digits in two multiply-adds in token order, the sign as a dword mask, no pack or permute and no range check (value <= 9999). Bit-identical (floats_bench checks every row, the waveform-style parity test covers it). `wavesin/a400` 7.52 -> 6.52, `a150` 12.1 -> 10.1, `a50` 7.3 -> 6.0; e2e waveform 791 -> 867 MB/s.
+- *Stride hint (NOT KEPT):* sniff only after a window of equal-length tokens (the double engine's window sniff): `wavesin/a400` 6.5 -> 8.1, waveform 876 -> 849.
+- Wider (64-byte) window not tried.
+- floats_bench against the state before the round (113 rows, min of 5): none above +3% (worst `fix/i2f2/p0` +1.9%); `int/*/p50` -20..-23%, `wavesin/a50` -19%. The generic integer window keeps its scalar gather (with the shuffle gather `int/i4/p50` 16.6 -> 18.3).
+- e2e extract, final (MB/s, ratio to before): waveform 867 (1.69), mixed 942 (1.13), vitals 1001 (0.97), lab 889 (0.98), adt 0.99, alarm 1.01; f64 engine 2.05 / 1.18 / 0.98 / 0.98. Waveform and mixed gates remain red; vitals and lab sit at the f64 engine's level.
+
+**Ints and doubles benches against the pre-P8 binaries** (`build/release` binaries of 10-27 04:56 against a rebuild, same flags, core 5, min of 5, 158 and 31 rows): ints 7 rows above +3% (`tiny/i32/t5u` 24.05 -> 25.96 +7.9%, `tiny/i32/t3u` +4.9%, `long/i32/d2/p0` +4.8%, `tiny/u32/t5u` +4.5%, `tiny/i32/t5s` +4.2%, `tiny/i32/t6s` +4.0%, `long/i32/d3/p0` +3.9%); no integer or double code was edited, so these are the code-layout shifts of a header that grew (the same rows moved 10-15% with unrelated float edits earlier). Doubles: the two timing columns within +4% (`chg/dec` 10.48 -> 10.90 the worst); the third column (not documented in the bench header) has `fix/i2f2/p0` 2.84 -> 3.55 and `pm/i1f2` 3.95 -> 4.67.

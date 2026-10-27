@@ -1,0 +1,6 @@
+[
+  {"ref": "$1", "type": "issue", "tags": ["task"],
+   "title": "f32 extract gates open after P8: waveform 1.69 (gate 2.0), mixed 1.13 (gate 1.2); cut the integer-window prelude and lock sniff count",
+   "body": "Measured 2026-10-27 on the synthetic corpora, core 5, median of 5, ratio to before: waveform 1.69, mixed 1.13, vitals 0.97, lab 0.98 (f64 engine: 2.05, 1.18, 0.98, 0.98). 43% of waveform float tokens still take the integer window at about 20 cycles per token; the window prelude (~15% of instructions) and the lock sniff (~15%) are the remaining cost. Tried and rejected: 8-token lock groups (int/i2/p0 +9.7%), mode-3 sign lock, stride hint (slower), shuffle gather in the generic window (int/i4/p50 +10%). Not tried: 64-byte window, cheaper prelude. Kept: lock pause counted in windows, integer-only window, floats_window_i4. Fix plan: precompute masks and one movemask in the prelude, cut sniff attempts, re-measure with floats_bench and the e2e table; keep only if no row loses beyond 3% (worst 7.5%).",
+   "links": {"part_of": ["REQ-059"], "depends_on": ["ISS-086"]}}
+]

@@ -15,7 +15,7 @@ import statistics
 import sys
 
 CLASSES = ["adt", "vitals", "alarm", "lab", "waveform", "mixed"]  # shown first, in this order; other labels follow alphabetically
-VARIANTS = ["before", "after", "bulk", "noesc"]
+VARIANTS = ["before", "f64", "f32", "noesc"]
 
 
 def rows(d, c, t, v):
@@ -199,23 +199,23 @@ def main():
         return
     for t in ("tokenize", "extract"):
         print(f"**{t}: MB/s and microseconds per message, one thread** (median of {len(rows(d, classes[0], t, 'before'))} runs of the runner's median pass)\n")
-        print("| class | messages | MB/s before | after | ratio | bulk | ratio | noesc | ratio | us/msg before | after |")
+        print("| class | messages | MB/s before | f64 | ratio | f32 | ratio | noesc | ratio | us/msg before | f32 |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for c in classes:
             r = {v: rows(d, c, t, v) for v in VARIANTS}
             if not r["before"]:
                 continue
             mb = {v: statistics.median(x["mb_per_s"] for x in r[v]) if r[v] else None for v in VARIANTS}
-            us = {v: 1e6 / statistics.median(x["msgs_per_s"] for x in r[v]) if r[v] else None for v in ("before", "after")}
+            us = {v: 1e6 / statistics.median(x["msgs_per_s"] for x in r[v]) if r[v] else None for v in ("before", "f32")}
 
             def cell(v):
                 if mb[v] is None:
                     return "-", "-"
                 return f"{mb[v]:.0f}", f"{mb[v] / mb['before']:.2f}"
-            a, ar = cell("after")
-            b, br = cell("bulk")
+            a, ar = cell("f64")
+            b, br = cell("f32")
             n, nr = cell("noesc")
-            print(f"| {c} | {r['before'][0]['messages']} | {mb['before']:.0f} | {a} | {ar} | {b} | {br} | {n} | {nr} | {us['before']:.2f} | {'-' if us['after'] is None else format(us['after'], '.2f')} |")
+            print(f"| {c} | {r['before'][0]['messages']} | {mb['before']:.0f} | {a} | {ar} | {b} | {br} | {n} | {nr} | {us['before']:.2f} | {'-' if us['f32'] is None else format(us['f32'], '.2f')} |")
         print()
     print("**Equivalence** (segments / obx / values of every variant against before, and the checksum of the decoded numbers)\n")
     print("| class | tokenize checks | extract checks | numbers decoded | checksum |")
@@ -229,15 +229,15 @@ def main():
                 continue
             same = all(x["checks"] == before[0]["checks"] for v in VARIANTS for x in rows(d, c, t, v))
             res.append("agree" if same else "DISAGREE")
-        cs = {}
-        for v in ("before", "after", "bulk"):
+        cs = {}   # before = legacy tree (double bits) must equal f64 (double bits); f32 (float bits) must equal f64 cast to float
+        for v in ("before", "f64", "f64cast", "f32"):
             f = os.path.join(d, "reports", f"{c}_checksum_{v}.txt")
             m = re.search(r"checksum (\w+) values (\d+)", open(f).read()) if os.path.exists(f) else None
             cs[v] = m.groups() if m else None
         if None in cs.values():
             print(f"| {c} | {res[0]} | {res[1]} | - | no data |")
             continue
-        agree = len(set(cs.values())) == 1
+        agree = cs["before"] == cs["f64"] and cs["f64cast"] == cs["f32"]
         print(f"| {c} | {res[0]} | {res[1]} | {cs['before'][1]} | {'agree' if agree else 'DISAGREE ' + str(cs)} |")
     print("\n**Number-decode shapes** (tokens by kernel, share of all decoded tokens; `--number-stats` of the extract task, all passes)\n")
     print("| class | tokens | general | 16-byte window | 32-byte window | stride | lock | lock8 |")

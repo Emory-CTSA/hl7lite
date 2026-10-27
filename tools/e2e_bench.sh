@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end before/after of the number and parse work (S6, ISS-033): the hl7core runner on the same corpus, one thread, pinned,
-# for the library as of REF (default 0e77a78: before the SIMD work) and for the working tree (callback form, bulk form, escape flag off).
+# for the library as of REF (default 0e77a78: before the SIMD work, double engine) and for the working tree: f64 (--f64, double callback),
+# f32 (the default: decode_numbers(float*) bulk) and the escape flag off (plan D10).
 # usage: tools/e2e_bench.sh [corpus arguments] [--cpu N] [--repeat N] [--before REF] [--out DIR] [--stats-only] [--profile XML]...
 #   corpus arguments are those of bench/run_bench.py (one expansion code, tools/e2e_lists.py):
 #     --corpus PATH ...            files and/or directories; bench/corpus files are one class each, everything else is ONE class `corpus`
@@ -50,9 +51,7 @@ else
   cp bench/runners/cpp/harness.hpp build/e2e_before_src/bench/runners/cpp/harness.hpp
   build build/e2e_before build/e2e_before_src -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_LEGACY_LIB=1
   build build/e2e_after . -DCMAKE_CXX_FLAGS=
-  build build/e2e_bulk . -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_BULK=1
   build build/e2e_stats . -DHL7CORE_RUNNER_NUMBER_STATS=ON
-  
 fi
 types=()
 if [ ${#profiles[@]} -gt 0 ]; then
@@ -66,16 +65,19 @@ for c in $classes; do
   l=$out/lists/$c.list
   build/e2e_after/$runner --digit-stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
   [ "$stats_only" = 1 ] && continue
-  for v in before after bulk; do   # the checksum of every decoded number must be identical
-    $pin build/e2e_$v/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_$v.txt"
-  done
-  $pin build/e2e_stats/$runner --task extract --corpus-list "$l" --out "$out/reports/${c}_stats.json" --threads 1 --number-stats > "$out/reports/${c}_stats.txt"
+  # checksums of every decoded number: before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
+  $pin build/e2e_before/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_before.txt"
+  $pin build/e2e_after/$runner --checksum --f64 --corpus-list "$l" > "$out/reports/${c}_checksum_f64.txt"
+  $pin build/e2e_after/$runner --checksum --f64 --cast-f32 --corpus-list "$l" > "$out/reports/${c}_checksum_f64cast.txt"
+  $pin build/e2e_after/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_f32.txt"
+  $pin build/e2e_stats/$runner --task extract --corpus-list "$l" --f64 --out "$out/reports/${c}_stats.json" --threads 1 --number-stats > "$out/reports/${c}_stats.txt"
   for t in tokenize extract; do
     r=1
     while [ $r -le "$repeat" ]; do
-      for v in before after bulk; do
-        $pin build/e2e_$v/$runner --task $t --corpus-list "$l" --out "$out/reports/${c}_${t}_${v}_$r.json" --threads 1
-      done
+      # before: legacy tree (double, callback); f64: this tree's double callback (--f64); f32: this tree's default (float bulk)
+      $pin build/e2e_before/$runner --task $t --corpus-list "$l" --out "$out/reports/${c}_${t}_before_$r.json" --threads 1
+      $pin build/e2e_after/$runner --task $t --corpus-list "$l" --f64 --out "$out/reports/${c}_${t}_f64_$r.json" --threads 1
+      $pin build/e2e_after/$runner --task $t --corpus-list "$l" --out "$out/reports/${c}_${t}_f32_$r.json" --threads 1
       [ $t = tokenize ] && $pin build/e2e_after/$runner --task tokenize --corpus-list "$l" --no-escape-flag --out "$out/reports/${c}_${t}_noesc_$r.json" --threads 1
       r=$((r + 1))
     done

@@ -6,6 +6,7 @@
 // Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_floats_bench). Define FB_OLD for a tree without the D2 counters.
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -85,7 +86,7 @@ void check(const Row& row) {
     hl7core::NumberCount c;
     const std::size_t n = hl7core::decode_floats(fv, seps, out, 1024, c);
     std::vector<float> want;
-    std::size_t too_wide = 0, rounded = 0;
+    std::size_t too_wide = 0, rounded = 0, bad = 0;
     for (std::size_t i = 0; i <= fv.size();) {
       std::size_t e = fv.find('~', i);
       if (e == std::string_view::npos) e = fv.size();
@@ -99,14 +100,15 @@ void check(const Row& row) {
 #else
       const auto rr = hl7core::detail::ref_f32(tok);
       if (rr.ok()) want.push_back(rr.value), rounded += rr.rounded;
-      else ++too_wide;
+      else if (rr.verdict == hl7core::Verdict::too_wide) want.push_back(rr.value), ++too_wide;
+      else ++bad;
 #endif
     }
-    bool ok = n == want.size() && c.parsed == want.size() && c.bad == 0;
+    bool ok = n == want.size() && c.parsed == want.size() && c.bad == bad;
 #ifndef FB_OLD
     ok = ok && c.too_wide == too_wide && c.rounded == rounded;
 #else
-    (void)too_wide, (void)rounded;
+    (void)too_wide, (void)rounded, (void)bad;
 #endif
     for (std::size_t i = 0; ok && i < n; ++i) ok = std::memcmp(&out[i], &want[i], sizeof(float)) == 0;
     if (!ok) {
@@ -173,6 +175,18 @@ std::vector<Row> rows() {
     const unsigned nf = 1 + r.below(std::min(6u, 7 - ni));
     return gen(r, ni, nf, kMix);
   }));
+  // Waveform-style rows (P8): a sampled sine plus noise written as signed integers, 1000 tokens per field (the e2e waveform corpus:
+  // amplitude 50..400, step 0.05 rad, noise sigma 5). Widths run in stretches of equal length, signs flip every half period.
+  for (const double amp : {50.0, 150.0, 400.0}) {
+    const std::string id = "wavesin/a" + std::to_string(static_cast<int>(amp));
+    names.push_back(id);
+    v.push_back(make(names.back().c_str(), 1000, 30, seed++, [amp, ph = 0.0](Rng& r, unsigned t) mutable {
+      if (t == 0) ph = r.below(6283) / 1000.0;
+      double noise = 0;
+      for (int i = 0; i < 12; ++i) noise += r.below(1000) / 1000.0;  // sum of 12 uniforms: sigma 1
+      return std::to_string(static_cast<int>(amp * std::sin(ph + t * 0.05) + 5.0 * (noise - 6.0)));
+    }));
+  }
   // Long-field rows (ISS-072): 300 tokens per field, '~' separated.
   auto add = [&](const std::string& id, auto&& g) {
     names.push_back(id);

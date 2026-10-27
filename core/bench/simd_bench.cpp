@@ -1917,9 +1917,9 @@ void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& col
     for (const Unit& u : d.units) {
       const auto r = detail::ref_f32(string_view(d.buf.data() + u.off, u.len));
       if (r.verdict == Verdict::ok) ref.push_back(r.value);
-      else if (r.verdict == Verdict::too_wide) ++wide;
+      else if (r.verdict == Verdict::too_wide) ref.push_back(r.value), ++wide;
     }
-    bool same = m == ref.size() && c.parsed == ref.size() && c.too_wide == wide && c.bad == d.units.size() - ref.size() - wide;
+    bool same = m == ref.size() && c.parsed == ref.size() && c.too_wide == wide && c.bad == d.units.size() - ref.size();
     for (std::size_t i = 0; same && i < m; ++i) same = std::bit_cast<std::uint32_t>(out[i]) == std::bit_cast<std::uint32_t>(ref[i]);
     if (!same) {
       std::fprintf(stderr, "%s: decode_floats differs from from_chars (stored %zu/%zu)\n", id.c_str(), m, ref.size());

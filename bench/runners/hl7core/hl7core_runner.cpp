@@ -13,10 +13,12 @@
 
 #include "../cpp/harness.hpp"
 #include "hl7core/corpus.hpp"
-#include "hl7core/generated/field_types.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/router.hpp"
 #include "hl7core/text.hpp"
+#if !HL7CORE_RUNNER_LEGACY_LIB
+#include "hl7core/generated/field_types.hpp"
+#include "hl7core/router.hpp"
+#endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
 #include <immintrin.h>
@@ -30,13 +32,11 @@
 #ifndef HL7CORE_RUNNER_LEGACY_LIB
 #define HL7CORE_RUNNER_LEGACY_LIB 0
 #endif
-// -DHL7CORE_RUNNER_BULK=1: numeric OBX.5 through decode_numbers (array, no callback) instead of for_each_number,
-// for the A/B comparison of the bulk API (plan dynamic-dazzling-rivest S2/S6). Same values and checks.
-#ifndef HL7CORE_RUNNER_BULK
-#define HL7CORE_RUNNER_BULK 0
-#endif
-// The runner measures the double engine (its switch to the float API is plan step P8): the _f64 names, or the old
-// names under the legacy tree (ref 0e77a78 has only those).
+// Number engine of the extract task (plan D10): by default the float API, decode_numbers(float*) (bulk array, then summed). There is
+// no float callback sink (decided n.a.), so the callback form is the double engine and is named so: `--f64` = for_each_number_f64
+// (callback), `--f64-bulk` = decode_numbers_f64 (array). The legacy tree (ref 0e77a78) has only the double API and always runs `--f64`.
+// `--checksum` hashes the bit pattern of the decoded numbers of the selected engine (float bits for f32, double bits for f64);
+// `--cast-f32` with `--f64` hashes (float)double instead, the cross-check of the two engines.
 #if HL7CORE_RUNNER_LEGACY_LIB
 #define RUNNER_DECODE_NUMBERS hl7core::decode_numbers
 #define RUNNER_FOR_EACH_NUMBER hl7core::for_each_number
@@ -60,6 +60,50 @@ std::mutex g_stats_mu;
 hl7core::NumberStats g_stats;  // threads add theirs when their State ends (the thread's counters are still alive)
 #endif
 bool g_escape_flag = true;     // --no-escape-flag: parse without the escape scan (ParseOptions)
+enum class NumMode { f32, f64, f64_bulk };
+NumMode g_mode = HL7CORE_RUNNER_LEGACY_LIB ? NumMode::f64 : NumMode::f32;
+bool g_cast_f32 = false;       // --checksum --f64: hash (float)double
+
+// Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
+// longer than the decode of a locked token).
+template <class T>
+double sum_array(const T* a, std::size_t n) {
+    double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    std::size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        s0 += a[i];
+        s1 += a[i + 1];
+        s2 += a[i + 2];
+        s3 += a[i + 3];
+    }
+    for (; i < n; ++i) s0 += a[i];
+    return (s0 + s1) + (s2 + s3);
+}
+#if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
+// Floats: four vector accumulators in float (cvtss2sd per element has a false dependency on its destination and serialised the loop:
+// 30% of the f32 waveform extract time). The sum is only a sink that keeps the decode alive.
+double sum_array(const float* a, std::size_t n) {
+    if (n < 16) {  // vitals / lab: one to a few values per field: no vector setup and horizontal sum
+        double s = 0;
+        for (std::size_t i = 0; i < n; ++i) s += a[i];
+        return s;
+    }
+    __m128 s0 = _mm_setzero_ps(), s1 = s0, s2 = s0, s3 = s0;
+    std::size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        s0 = _mm_add_ps(s0, _mm_loadu_ps(a + i));
+        s1 = _mm_add_ps(s1, _mm_loadu_ps(a + i + 4));
+        s2 = _mm_add_ps(s2, _mm_loadu_ps(a + i + 8));
+        s3 = _mm_add_ps(s3, _mm_loadu_ps(a + i + 12));
+    }
+    s0 = _mm_add_ps(_mm_add_ps(s0, s1), _mm_add_ps(s2, s3));
+    alignas(16) float t[4];
+    _mm_store_ps(t, s0);
+    double s = (double(t[0]) + t[1]) + (double(t[2]) + t[3]);
+    for (; i < n; ++i) s += a[i];
+    return s;
+}
+#endif
 
 // Prints the counters as `name value` lines (and the token total, which equals the parsed + bad tokens).
 // frugal: REQ-049
@@ -106,6 +150,12 @@ void print_number_stats() {
     line("lock_fails", s.lock_fails);
     line("sniff_backoffs", s.sniff_backoffs);
     line("backoffs", s.backoffs);
+    line("floats_scalar_tok", s.floats_scalar_tok);  // f32 engine (default mode)
+    line("floats_window_tok", s.floats_window_tok);
+    line("floats_window_fails", s.floats_window_fails);
+    line("floats_lock_tok", s.floats_lock_tok);    line("floats_sniffs", s.floats_sniffs);
+    line("floats_locks", s.floats_locks);
+    line("floats_layout_exits", s.floats_layout_exits);
 #endif
 }
 
@@ -138,11 +188,12 @@ struct Hl7coreRunner {
     static const char* name() { return "hl7core"; }
     static std::string version() {
         return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
-               (HL7CORE_RUNNER_BULK ? " bulk" : "");
+               (g_mode == NumMode::f32 ? " f32" : g_mode == NumMode::f64 ? " f64" : " f64-bulk");
     }
     struct State {  // one per worker, capacities reused across records
         hl7core::Message msg;
-        std::vector<double> nums;  // HL7CORE_RUNNER_BULK: decode_numbers output
+        std::vector<float> nums;      // f32: decode_numbers output
+        std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
         State() = default;
         State(const State&) = delete;
         State& operator=(const State&) = delete;
@@ -194,18 +245,24 @@ struct Hl7coreRunner {
                     if (extract) {
                         const sv type = m.field(i, 2);
                         if (type == "NM" || type == "NA") {
-#if HL7CORE_RUNNER_BULK
-                            {
+#if !HL7CORE_RUNNER_LEGACY_LIB
+                            if (g_mode == NumMode::f32) {
                                 // at most seps + 1 tokens when the separators are '~' and '^'; any rest is counted,
                                 // not stored
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
                                 hl7core::NumberCount nc;
-                                const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums.data(), st.nums.size(), nc);
-                                for (std::size_t j = 0; j < k; ++j) acc += st.nums[j];
-                            }
-#else
-                            RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
+                                const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
+                                acc += sum_array(st.nums.data(), k);
+                            } else if (g_mode == NumMode::f64_bulk) {
+                                if (st.nums64.size() < static_cast<std::size_t>(seps) + 1) st.nums64.resize(seps + 1);
+                                hl7core::NumberCount nc;
+                                const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums64.data(), st.nums64.size(), nc);
+                                acc += sum_array(st.nums64.data(), k);
+                            } else
 #endif
+                            {
+                                RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
+                            }
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
                         }
@@ -243,11 +300,14 @@ std::vector<std::string> corpus_files(int argc, char** argv) {
 }
 
 // --checksum: one untimed pass over the corpus (--corpus FILE... | --corpus-list LIST) that hashes the bit pattern of every number the extract task decodes (FNV-1a over
-// the doubles, in stream order) and prints `checksum <hex> values <n>`: the end-to-end proof that two builds decode the same values. Numbers only.
+// the floats, or the doubles with --f64, in stream order) and prints `checksum <hex> values <n> rounded <r> too_wide <w> bad <b>` (the last three: f32 bulk decode counters,
+// 0 for the double engine): the end-to-end proof that two builds decode the same values. Numbers only.
 int checksum_mode(int argc, char** argv) {
     const std::vector<std::string> files = corpus_files(argc, argv);
     std::uint64_t h = 1469598103934665603ull, n = 0;
     hl7core::Message msg;
+    std::vector<float> fl;
+    hl7core::NumberCount tc;  // f32: summed counters of the bulk decode
     for (const std::string& path : files) {
         Hl7coreRunner::File f;
         if (!f.open(path.c_str())) continue;
@@ -259,16 +319,45 @@ int checksum_mode(int argc, char** argv) {
                 if (!msg.is_segment(i, Hl7coreRunner::kObx)) continue;
                 const sv type = msg.field(i, 2), v = msg.field(i, 5);
                 if (v.empty() || (type != "NM" && type != "NA")) continue;
-                RUNNER_FOR_EACH_NUMBER(v, msg.separators(), [&](double d) {
-                    std::uint64_t u;
-                    std::memcpy(&u, &d, 8);
+                const auto mix = [&](std::uint64_t u) {
                     h = (h ^ u) * 1099511628211ull;
                     ++n;
+                };
+#if !HL7CORE_RUNNER_LEGACY_LIB
+                if (g_mode == NumMode::f32) {  // float bit patterns, from the bulk decode (the extract task's path)
+                    fl.resize(v.size() + 1);
+                    hl7core::NumberCount nc;
+                    const std::size_t k = hl7core::decode_numbers(v, msg.separators(), fl.data(), fl.size(), nc);
+                    for (std::size_t j = 0; j < k; ++j) {
+                        std::uint32_t u;
+                        std::memcpy(&u, &fl[j], 4);
+                        mix(u);
+                    }
+                    tc.parsed += nc.parsed, tc.rounded += nc.rounded, tc.too_wide += nc.too_wide, tc.bad += nc.bad;
+                    continue;
+                }
+#endif
+                RUNNER_FOR_EACH_NUMBER(v, msg.separators(), [&](double d) {
+                    if (g_cast_f32) {
+                        const float f = static_cast<float>(d);
+                        std::uint32_t u;
+                        std::memcpy(&u, &f, 4);
+                        mix(u);
+                    } else {
+                        std::uint64_t u;
+                        std::memcpy(&u, &d, 8);
+                        mix(u);
+                    }
                 });
             }
         }
     }
+#if HL7CORE_RUNNER_LEGACY_LIB
     std::printf("checksum %016llx values %llu\n", static_cast<unsigned long long>(h), static_cast<unsigned long long>(n));
+#else
+    std::printf("checksum %016llx values %llu rounded %zu too_wide %zu bad %zu\n", static_cast<unsigned long long>(h),
+                static_cast<unsigned long long>(n), tc.rounded, tc.too_wide, tc.bad);
+#endif
     return 0;
 }
 
@@ -290,6 +379,7 @@ int checksum_mode(int argc, char** argv) {
 // components, characters outside A-Z a-z 0-9 ^ _ - replaced by `_`); MSH-3, MSH-4 and OBX.3 are printed only as the FNV-1a 64-bit hash of the field bytes (16 hex digits;
 // tools/hash_code.py CODE), raw text only with HL7CORE_DIGIT_EXAMPLES=raw (then sanitized text replaces the hash). Bound: keys are ranked by events (rounded+error+mixed+int64+double
 // tokens), then fields; the top N = max(8, 4*ceil(sqrt(distinct keys))) are printed and the rest summed into key `other`; `distinct` is printed too.
+#if !HL7CORE_RUNNER_LEGACY_LIB  // the legacy library has no router or generated field types: no --digit-stats there
 namespace {
 constexpr int kDigitMax = 21;
 struct Tally {
@@ -622,7 +712,7 @@ int digit_stats_mode(int argc, char** argv) {
     std::map<std::string, LocStat> by_loc;  // frugal: REQ-063
     std::map<std::string, std::string> type_engine;  // table row -> the engine that parses its fields
     KeySplit by_msh9, by_msh3, by_msh4, by_obx3;
-    unsigned long long nfiles = 0, nfail = 0, nrec = 0, npfail = 0, nseg = 0, nobx = 0, nobx_num = 0, nobx_empty = 0, nobx_other = 0;
+    unsigned long long nfiles = 0, nfail = 0, nrec = 0, npfail = 0, nseg = 0, nobx = 0, nobx_num = 0, nobx_empty = 0, nobx_other = 0, nundecoded_obx = 0;
     std::map<std::string, unsigned long long> types, pfail;
     const auto upper = [](std::string_view s, std::size_t lo, std::size_t hi, bool digits) {
         if (s.size() < lo || s.size() > hi) return false;
@@ -657,6 +747,7 @@ int digit_stats_mode(int argc, char** argv) {
                 if (is_obx) {
                     const sv type = msg.field(i, 2);
                     ++nobx;
+                    nundecoded_obx += !msg.field(i, 5).empty() && hl7core::obx5_plan(hl7core::routing_version_index(msg.field(0, 12)), type).none();   // R14: OBX.5 left as text (no plan or an unbuilt engine)
                     numeric_type = type == "NM" || type == "NA";
                     obx5_type = type.empty() ? "none" : upper(type, 2, 3, false) ? std::string(type) : std::string("other");
                     if (numeric_type) { ++nobx_num; nobx_empty += msg.field(i, 5).empty(); }
@@ -693,7 +784,7 @@ int digit_stats_mode(int argc, char** argv) {
     const auto line = [](const char* name, unsigned long long v) { std::printf("digits read %s %llu\n", name, v); };
     line("types_from_file_segments", g_field_types.size());  // 0 = the generated structure table was used
     line("files", nfiles); line("files_unreadable", nfail); line("records", nrec); line("parse_failed", npfail); line("segments", nseg);
-    line("obx_segments", nobx); line("obx_numeric_type", nobx_num); line("obx_numeric_empty", nobx_empty); line("obx_other_type", nobx_other);
+    line("obx_segments", nobx); line("obx_numeric_type", nobx_num); line("obx_numeric_empty", nobx_empty); line("obx_other_type", nobx_other); line("undecoded_obx", nundecoded_obx);
     for (const auto& kv : pfail) { const std::string n = "parse_fail_" + kv.first; line(n.c_str(), kv.second); }
     for (const auto& kv : types) { const std::string n = "obx_type_" + kv.first; line(n.c_str(), kv.second); }
     obx5.print("obx5");
@@ -707,6 +798,12 @@ int digit_stats_mode(int argc, char** argv) {
     for (const auto& kv : type_engine) std::printf("digits %s engine_%s 1\n", kv.first.c_str(), kv.second.c_str());
     return 0;
 }
+#else
+int digit_stats_mode(int, char**) {
+    std::fprintf(stderr, "--digit-stats: not available in the legacy library\n");
+    return 2;
+}
+#endif
 
 int main(int argc, char** argv) {
     bool stats = false, checksum = false, digit_stats = false;
@@ -716,7 +813,13 @@ int main(int argc, char** argv) {
         checksum = checksum || a == "--checksum";
         digit_stats = digit_stats || a == "--digit-stats";
         if (a == "--no-escape-flag") g_escape_flag = false;
+        if (a == "--f64") g_mode = NumMode::f64;
+        if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
+        if (a == "--cast-f32") g_cast_f32 = true;
     }
+#if HL7CORE_RUNNER_LEGACY_LIB
+    g_mode = NumMode::f64;
+#endif
     if (checksum) return checksum_mode(argc, argv);
     if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);

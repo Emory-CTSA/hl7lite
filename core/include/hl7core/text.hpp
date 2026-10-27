@@ -273,7 +273,7 @@ inline bool parse_double(std::string_view t, double& v) {
 struct NumberCount {
   std::size_t parsed = 0;  // tokens that parsed as numbers (f was called for each)
   std::size_t bad = 0;     // non-empty tokens that did not parse
-  std::size_t too_wide = 0;  // decode_floats only: valid numbers outside the float32 rules (not stored, not in parsed)
+  std::size_t too_wide = 0;  // decode_floats only: valid numbers outside the float32 rules (stored as the nearest float, also in parsed)
   std::size_t rounded = 0;   // decode_floats only: stored, but as the nearest float (counted in parsed too)
 };
 
@@ -1968,12 +1968,12 @@ inline std::size_t decode_ints(std::string_view obx5, const Separators& seps, I*
 namespace detail {
 inline constexpr float kPow10f[11] = {1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f, 1e6f, 1e7f, 1e8f, 1e9f, 1e10f};
 
-// D2 range rules (ruling 4), decided here only, so the kernels stay as they are. Grammar [+-](digits[.digits]|.digits)[e[+-]digits], else
-// `bad`. Significant digits = the integer and fraction digits with leading zeros dropped (a zero counts 1). Exponent form: more than 7
-// significant digits -> too_wide. Integer (no dot): beyond int32 -> too_wide, magnitude above 2^24 -> rounded. Decimal: more than 8
-// significant digits -> too_wide, digit-string mantissa above 2^24 -> rounded. A rounded token is stored (counted in parsed by the caller
-// and in c.rounded here); a too_wide or bad token is not stored (counted here). Returns true when v was written.
-// Status of one scalar token: ok / rounded (both stored) / too_wide / bad (neither stored); the callers count them, so the noinline
+// D2 range rules (ruling 4, decision 8 of 2026-10-27), decided here only, so the kernels stay as they are. Grammar
+// [+-](digits[.digits]|.digits), else `bad`; an exponent form is `bad`. Significant digits = the integer and fraction digits with leading
+// zeros dropped (a zero counts 1). Integer (no dot): beyond int32 -> too_wide, magnitude above 2^24 -> rounded. Decimal: more than 8
+// significant digits -> too_wide, digit-string mantissa above 2^24 -> rounded. Rounded and too_wide tokens are stored as the nearest float
+// (from_chars; beyond the float range +-infinity); a bad token is not stored.
+// Status of one scalar token: ok / rounded / too_wide (all stored) / bad (not stored); the callers count them, so the noinline
 // helpers take no NumberCount.
 enum FloatStatus : unsigned { fs_ok = 0, fs_rounded = 1, fs_too_wide = 2, fs_bad = 3 };
 // A plain 1..8 digit decimal/integer (no sign beyond '-'/'+') whose mantissa is above 2^24: rounded, decided by the caller; from_chars
@@ -2018,22 +2018,24 @@ HL7CORE_NOINLINE unsigned float_slow(const char* t, std::size_t n, float& v) {
     while (p != e && *p >= '0' && *p <= '9') ++p;
     if (p == d0) return fs_bad;
   }
-  if (p != e) return fs_bad;
-  bool round = false;
-  if (ex) {
-    if (sig > 7) return fs_too_wide;
-  } else if (dot) {
-    if (sig > 8) return fs_too_wide;
+  if (p != e || ex) return fs_bad;  // exponent forms are `bad` (decision 8, 2026-10-27)
+  bool round = false, wide = false;
+  if (dot) {
+    wide = sig > 8;
     round = mant > (1u << 24);
   } else {
-    if (sig > 10 || mant > (neg ? 2147483648ull : 2147483647ull)) return fs_too_wide;
+    wide = sig > 10 || mant > (neg ? 2147483648ull : 2147483647ull);
     round = mant > (1u << 24);
   }
   float r = 0;
   const auto res = std::from_chars(neg ? t : b, e, r);
-  if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) return fs_bad;
+  if (res.ec == std::errc::result_out_of_range && wide) {  // beyond float range: the nearest float is +-infinity
+    r = neg ? -std::numeric_limits<float>::infinity() : std::numeric_limits<float>::infinity();
+  } else if (res.ec != std::errc() || res.ptr != e || !std::isfinite(r)) {
+    return fs_bad;
+  }
   v = r;
-  return round ? fs_rounded : fs_ok;
+  return wide ? fs_too_wide : round ? fs_rounded : fs_ok;
 }
 // Scalar tier: the token [t, t + n) (n >= 1, no separator inside) to float; false when it is not a number. A byte loop for the plain
 // decimals of at most 8 digits with a mantissa up to 2^24 (measured faster than a SWAR conversion with dot removal and than
@@ -2089,6 +2091,93 @@ HL7CORE_HOT unsigned float_token(const char* t, std::size_t n, float& v) {
 // or a mantissa exceeds 2^24 (the scalar tier then decides). p moves past the last separator otherwise.
 // frugal: DES-029
 // frugal: REQ-051
+// The conversion of floats_window for a window whose tokens are all integers (no dot): no dot search, fraction digits, mantissa cut or
+// division; the window's validity test has passed (msep = separator mask, na = tokens 1..16, last = the last separator's byte). A
+// separate function, so the decimal window keeps its own register allocation (inlined as a branch it cost the decimal rows ~10%).
+// frugal: REQ-059
+// A window of at most 8 integer tokens of at most 4 bytes each (sign and up to 4 digits: a sampled waveform): one 32-bit lane per token,
+// so the gather, the digit reduction and the sign are single vectors and the value comes out of two multiply-adds in token order (at
+// most 9999: exact, no range check). Same bits as floats_window_ints. frugal: REQ-059
+HL7CORE_NOINLINE unsigned floats_window_i4(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCount& c) {
+  std::uint32_t m = msep;
+  unsigned s = 0;
+  const __m256i hi = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(x, 1)), lo = _mm256_broadcastsi128_si256(_mm256_castsi256_si128(x));
+  for (unsigned g = 0; g < (na + 7) / 8; ++g) {
+  std::uint64_t acc = 0;
+  for (unsigned i = 0; i < 8; ++i) {
+    acc |= static_cast<std::uint64_t>(std::countr_zero(m)) << (8 * i);  // 32 for the padding lanes: zeroed below
+    m &= m - 1;
+  }
+  const __m128i E = _mm_cvtsi64_si128(static_cast<long long>(acc));
+  const __m128i Sv = _mm_insert_epi8(_mm_slli_si128(_mm_add_epi8(E, _mm_set1_epi8(1)), 1), static_cast<int>(s), 0);  // token starts: previous end + 1
+  s = static_cast<unsigned>((acc >> 56) & 0xff) + 1;
+  const __m256i EB = _mm256_broadcastsi128_si256(E), SB = _mm256_broadcastsi128_si256(Sv);
+  const __m256i cE = _mm256_setr_epi8(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7);
+  const __m256i j4 = _mm256_setr_epi8(-4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1);
+  const __m256i idx = _mm256_add_epi8(_mm256_shuffle_epi8(EB, cE), j4);                                                      // source offset of each lane byte
+  const __m256i valid = _mm256_cmpgt_epi8(idx, _mm256_sub_epi8(_mm256_shuffle_epi8(SB, cE), _mm256_set1_epi8(1)));           // idx >= token start
+  const __m256i lt16 = _mm256_cmpgt_epi8(_mm256_set1_epi8(16), idx);
+  const __m256i none = _mm256_set1_epi8(-128);
+  const __m256i clo = _mm256_blendv_epi8(none, idx, _mm256_and_si256(valid, lt16));
+  const __m256i chi = _mm256_blendv_epi8(none, _mm256_sub_epi8(idx, _mm256_set1_epi8(16)), _mm256_andnot_si256(lt16, valid));
+  __m256i Z = _mm256_or_si256(_mm256_shuffle_epi8(lo, clo), _mm256_shuffle_epi8(hi, chi));
+  Z = _mm256_and_si256(Z, _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(na - 8 * g)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)));
+  const __m256i neg = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_cmpeq_epi8(Z, _mm256_set1_epi8('-')), _mm256_setzero_si256()), _mm256_set1_epi32(-1));
+  const __m256i dg = _mm256_subs_epu8(Z, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero fill become 0
+  const __m256i V = _mm256_madd_epi16(_mm256_maddubs_epi16(dg, _mm256_set1_epi16(0x010A)), _mm256_set1_epi32(0x00010064));
+  _mm256_storeu_ps(out + j + 8 * g, _mm256_xor_ps(_mm256_cvtepi32_ps(V), _mm256_and_ps(_mm256_castsi256_ps(neg), _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u))))));
+  }
+  j += na;
+  c.parsed += na;
+  p += last + 1;
+  return na;
+}
+HL7CORE_NOINLINE unsigned floats_window_ints(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCount& c) {
+  const unsigned ng = (na + 7) / 8;
+  const __m256i zero = _mm256_setzero_si256();
+  const __m256i qidx = _mm256_setr_epi64x(0, 1, 2, 3);
+  __m256 v[2];
+  __m256i bad = zero;  // a mantissa above 2^24
+  std::uint32_t m = msep;
+  unsigned s = 0;
+  (void)x;
+  for (unsigned g = 0; g < ng; ++g) {
+    std::uint64_t y[8];
+    for (unsigned i = 0; i < 8; ++i) {
+      const unsigned e = static_cast<unsigned>(std::countr_zero(m));  // 32 for the padding lanes: zeroed below
+      m &= m - 1;
+      std::uint64_t w;
+      std::memcpy(&w, p + (s & 31u), 8);
+      y[i] = w << ((8 * (8 - (e - s))) & 63u);
+      s = e + 1;
+    }
+    const unsigned live = na - 8 * g < 8 ? na - 8 * g : 8;
+    __m256i Xi[2], Ni[2];
+    for (unsigned h = 0; h < 2; ++h) {
+      __m256i Z = _mm256_set_epi64x(static_cast<long long>(y[4 * h + 3]), static_cast<long long>(y[4 * h + 2]), static_cast<long long>(y[4 * h + 1]), static_cast<long long>(y[4 * h]));
+      const unsigned lh = live > 4 * h ? (live - 4 * h < 4 ? live - 4 * h : 4) : 0;
+      Z = _mm256_and_si256(Z, _mm256_cmpgt_epi64(_mm256_set1_epi64x(lh), qidx));
+      Ni[h] = _mm256_cmpeq_epi8(Z, _mm256_set1_epi8('-'));
+      const __m256i dg = _mm256_subs_epu8(Z, _mm256_set1_epi8('0'));
+      Xi[h] = _mm256_madd_epi16(_mm256_maddubs_epi16(dg, _mm256_set1_epi16(0x010A)), _mm256_set1_epi32(0x00010064));
+    }
+    const __m256i V = _mm256_permute4x64_epi64(_mm256_madd_epi16(_mm256_packus_epi32(Xi[0], Xi[1]), _mm256_set1_epi32(0x00012710)), 0xD8);
+    // a token is negative when one of its bytes is '-' (its 64-bit lane of Ni is not zero); the mask dwords are taken in the token order
+    // V had before its permute (t0 t1 t4 t5 | t2 t3 t6 t7) and permuted alike
+    const __m256i ones = _mm256_set1_epi32(-1);
+    const __m256i n0 = _mm256_andnot_si256(_mm256_cmpeq_epi64(Ni[0], zero), ones), n1 = _mm256_andnot_si256(_mm256_cmpeq_epi64(Ni[1], zero), ones);
+    const __m256i negm = _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(_mm256_castsi256_ps(n0), _mm256_castsi256_ps(n1), 0x88)), 0xD8);
+    bad = _mm256_or_si256(bad, _mm256_cmpgt_epi32(V, _mm256_set1_epi32(1 << 24)));
+    v[g] = _mm256_xor_ps(_mm256_cvtepi32_ps(V), _mm256_and_ps(_mm256_castsi256_ps(negm), _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u)))));
+  }
+  if (_mm256_movemask_epi8(bad) != 0) return 0;
+  _mm256_storeu_ps(out + j, v[0]);
+  if (ng == 2) _mm256_storeu_ps(out + j + 8, v[1]);
+  j += na;
+  c.parsed += na;
+  p += last + 1;
+  return na;
+}
 HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vcomp, float* out, std::size_t& j, NumberCount& c) {
   const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
   const std::uint32_t msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
@@ -2106,6 +2195,12 @@ HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vc
   const std::uint32_t run9 = r8 & (~msep >> 8);  // a token of 9+ bytes
   if ((((~(mdig | msep | sg | mdot)) | ((sg << 1) & ~mdig) | (mdot & ~((mdig << 1) & (mdig >> 1))) | run9) & wm) != 0) return 0;
   const unsigned na = static_cast<unsigned>(std::popcount(msep));  // 1..16
+  if (!(mdot & wm)) {  // integers only
+    std::uint32_t r4 = ~msep & (~msep >> 1);
+    r4 &= r4 >> 2;  // bit i: bytes i..i+3 are not separators
+    if (!(r4 & (~msep >> 4) & wm)) return floats_window_i4(p, x, msep, na, last, out, j, c);  // every token at most 4 bytes
+    return floats_window_ints(p, x, msep, na, last, out, j, c);
+  }
   const unsigned ng = (na + 7) / 8;
   const __m256i zero = _mm256_setzero_si256();
   const __m256i qidx = _mm256_setr_epi64x(0, 1, 2, 3);
@@ -2316,6 +2411,7 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
   if (!m) return false;
   const unsigned L = static_cast<unsigned>(std::countr_zero(m));
   if (L == 0 || L > 8) return false;
+  if (end - p < 16 * static_cast<std::ptrdiff_t>(L + 1)) return false;  // not even one 16-token block (the kernels need that and more)
   const unsigned md = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8('.')))) & ((1u << L) - 1);
   if (std::popcount(md) > 1) return false;
   const unsigned K = md ? static_cast<unsigned>(std::countr_zero(md)) : 0;  // 0: an integer shape
@@ -2345,9 +2441,10 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
 }  // namespace detail
 
 // Decimal and integer tokens of OBX.5-style text as float into out[0..cap): tokens are split on rep and comp (empty ones skipped); a
-// token that is a number (see above) is stored, every other non-empty token counts in `bad`. D2 range rules (float_slow): a number beyond
-// the float32 rules counts in c.too_wide and is NOT stored (the later tokens shift down, so the output is shorter than the token count:
-// the caller must treat c.too_wide > 0 as an error); a stored token that is only the nearest float counts in c.rounded (and parsed).
+// token that is a number (see above) is stored, every other non-empty token (exponent forms included) counts in `bad` and is not stored.
+// D2 range rules (float_slow): a number beyond the float32 rules is stored as the nearest float (output stays aligned with the tokens) and
+// counts in c.too_wide (and parsed; the caller decides what too_wide > 0 means); a stored token that is only the nearest float counts in
+// c.rounded (and parsed).
 // c receives the counts of the whole text
 // (parsed also past capacity); the result is the number stored, min(parsed, cap). Nothing at or past out + cap is written; the window's
 // 8-lane stores need 16 free slots and are not used when fewer are left.
@@ -2394,13 +2491,13 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
       while (p != end && *p != rep && *p != comp) ++p;
       st = float_slow(t, static_cast<std::size_t>(p - t), v);
     }
-    if (st < fs_too_wide) {
+    if (st < fs_bad) {  // ok, rounded and too_wide are stored
       ++c.parsed;
-      c.rounded += st;
+      c.rounded += st & 1;
+      c.too_wide += st >> 1;
       if (j < cap) out[j++] = v;
     } else {
-      c.too_wide += st == fs_too_wide;
-      c.bad += st == fs_bad;
+      ++c.bad;
     }
     if (p != end) ++p;
   }
@@ -2419,7 +2516,7 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
   std::size_t j = 0;
 #if HL7CORE_NUMBER_WINDOW32
   const bool lockable = !detail::is_number_char(rep) && !detail::is_number_char(comp);
-  unsigned skip = 0, wait = 1;  // scalar tokens before the next lock attempt; the pause after a failed attempt doubles up to 256
+  unsigned skip = 0, wait = 32;  // scalar tokens or windows before the next lock attempt; the pause after a failed attempt doubles up to 256 (1 after a lock)
   unsigned cool = 0, backoff = 9;  // the same for the window (9 .. 288)
   bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
   const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
@@ -2444,6 +2541,9 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
         if (n) {
           HL7CORE_NSTAT(floats_window_tok, n);
           backoff = 9;
+          // a window counts for the lock pause like a scalar token (the pause was only counted down by scalar tokens), where a sniff
+          // could still look (the field tail keeps the scalar-only count)
+          if (skip) --skip;
           continue;
         }
         HL7CORE_NSTAT(floats_window_fails, 1);
@@ -2476,13 +2576,13 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
       float v;
       HL7CORE_NSTAT(floats_scalar_tok, 1);
       const unsigned st = detail::float_token(t, static_cast<std::size_t>(p - t), v);
-      if (st < fs_too_wide) {
+      if (st < fs_bad) {  // ok, rounded and too_wide are stored
         ++c.parsed;
-        c.rounded += st;
+        c.rounded += st & 1;
+        c.too_wide += st >> 1;
         if (j < cap) out[j++] = v;
       } else {
-        c.too_wide += st == fs_too_wide;
-        c.bad += st == fs_bad;
+        ++c.bad;
       }
       if (p != end) ++p;
       ++done;

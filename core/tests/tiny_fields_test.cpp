@@ -115,11 +115,11 @@ void check_field(string_view in) {
     }
     {  // float
       std::vector<float> want;
-      std::size_t bad = 0, wide = 0;   // D2 range rules: detail::ref_f32 is the reference (REQ-059); too_wide tokens are counted, not stored
+      std::size_t bad = 0, wide = 0;   // D2 range rules: detail::ref_f32 is the reference (REQ-059); too_wide tokens are stored (nearest float) and counted
       for (const string_view t : tk) {
         const auto r = detail::ref_f32(t);
         if (r.verdict == Verdict::ok) want.push_back(r.value);
-        else if (r.verdict == Verdict::too_wide) ++wide;
+        else if (r.verdict == Verdict::too_wide) want.push_back(r.value), ++wide;
         else ++bad;
       }
       const auto out = std::make_unique<float[]>(cap);
