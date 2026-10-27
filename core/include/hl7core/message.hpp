@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+#include "hl7core/separators.hpp"
+
 // Delimiter-scan implementations. HL7CORE_FORCE_SCALAR (a compile definition) disables the vector paths; the scalar
 // loop stays reachable as a reference through detail::parse_as either way.
 #if !defined(HL7CORE_FORCE_SCALAR) && (defined(__SSE2__) || defined(_M_X64))
@@ -27,14 +29,6 @@
 #endif
 
 namespace hl7core {
-
-struct Separators {
-  char field = '|';
-  char comp = '^';
-  char rep = '~';
-  char esc = '\\';
-  char sub = '&';
-};
 
 enum class Err : std::uint8_t { ok, empty, not_msh, msh_too_short, bad_separators, too_large };
 

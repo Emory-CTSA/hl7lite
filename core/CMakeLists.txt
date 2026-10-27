@@ -2,7 +2,7 @@
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
 add_library(hl7core src/batch.cpp src/canonical.cpp src/fixtures.cpp src/message.cpp src/corpus.cpp
-            src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp)
+            src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp src/router.cpp)
 target_include_directories(hl7core PUBLIC include ${HL7CORE_GENERATED_DIR})
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
@@ -32,6 +32,8 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_time_bench PRIVATE hl7core)
     add_executable(hl7core_doubles_bench bench/doubles_bench.cpp)
     target_link_libraries(hl7core_doubles_bench PRIVATE hl7core)
+    add_executable(hl7core_router_bench bench/router_bench.cpp)
+    target_link_libraries(hl7core_router_bench PRIVATE hl7core)
 endif()
 if(HL7CORE_BUILD_TESTS)
     add_subdirectory(tests)

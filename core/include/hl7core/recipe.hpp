@@ -26,6 +26,7 @@
 #include "hl7core/engine.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
+#include "hl7core/router.hpp"
 
 namespace hl7core {
 
@@ -123,7 +124,14 @@ class Resolver {
   // field and whose tests hold, else OBX.2's engine for OBX.5, else the generated table for the message's HL7 version (MSH-12).
   // Never called by parse(); no value_rules means no rule evaluation.
   // frugal: DES-041
+  // The legacy single-engine answer: the engine of plan_for() when that plan has exactly one entry, else none.
   EngineId engine_for(const Message& m, std::size_t seg, std::uint32_t field);
+  // The plan (D15) for `field` of segment `seg`: the first value_rule that names the field and whose tests hold (its `plan`, or its
+  // `engine` as a single-stream plan), else the type plan of OBX.2 for OBX.5, else the built-in table of the message's version
+  // (MSH-12). Empty plan = leave the field as text. The reference stays valid for the Resolver's and the table's lifetime.
+  // frugal: DES-041
+  // frugal: REQ-055
+  PlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
   // The vendor layer selected by message content (its `match`), else the default vendor, else nullptr.
   const Vendor* vendor_for(const Message& m);
 
@@ -162,7 +170,10 @@ class Resolver {
   bool apply(const std::vector<Assign>& as, Frame& f, std::size_t depth);
   bool run_then(const std::vector<ThenStep>& steps, Frame& f, std::size_t depth);
 
+  const ValueRule* rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index);
+
   std::shared_ptr<const Profile> prof_;
+  std::vector<PlanEntry> rule_single_;        // [value rule]: the single-stream plan of an `engine` rule
   std::vector<std::vector<HookFn>> hook_fn_;  // [set][rule]
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<Memo> memos_;                   // [set]

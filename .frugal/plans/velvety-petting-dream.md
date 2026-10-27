@@ -119,7 +119,7 @@ Order: P0; then P1 and P2 in parallel; P3 after both; then P4, P5, P6, P7, P8, P
 - R10 rank cost: a 96-bit mask held as `fmask[3]` needs up to 3 popcounts. Fix: `uint64_t lo; uint32_t hi; uint8_t hi_base` gives at most 1 popcount + 1 add, 18 B padded to 20.
 - R11 OBX.2 lookup: the type-name-to-plan lookup on OBX.5 is string compares today. Fix: pack OBX.2 like `segment_tag` and use a small per-version type hash.
 - R12 DT data: 3.3M DT fields carry 14 digits, so `date32` would count them bad. `dt` stays the DT default; `date32` is selectable only.
-- R13 truncation character: v2.7+ adds MSH-2 char 5 (`#`), which `Separators` lacks. Check whether escape handling or slicing must know it (P4).
+- R13 truncation character: v2.7+ adds MSH-2 char 5 (`#`), which `Separators` lacks. Check whether escape handling or slicing must know it (P4). **P4 finding: no.** parse() already accepts a fifth MSH-2 character and ignores it; it only marks a truncated value, is never split on or escaped, so the tokenizer, `has_escape` and the slicer need nothing (a truncated number/date ends in `#` and decodes as `bad`). `Separators` (now `separators.hpp`) stays at five characters; the sixth is not checked for uniqueness against the others (harmless). Recorded in `separators.hpp`.
 - R14 counters: the new `undecoded_obx` counter (doc 3) has no step. Add it to P4 next to the statistics-tool switch.
 - R15 wording: Steps line "P0 -> P1 -> P2 (parallel with P1 after P0)" contradicts itself. It should read "P0; then P1 and P2 in parallel; P3 after both; ...".
 

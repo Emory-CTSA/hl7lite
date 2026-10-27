@@ -7,6 +7,7 @@
 
 #include "hl7core/engine.hpp"
 #include "hl7core/json.hpp"
+#include "hl7core/router.hpp"
 
 namespace hl7core {
 
@@ -1286,13 +1287,19 @@ bool Loader::value_rules(Value v) {
   v.each([&](Value e) {
     if (!ok) return;
     Seg s(*this, i++);
-    if (!want(e, Kind::object) || !check_keys(e, {"id", "engine", "fields", "tests"})) {
+    if (!want(e, Kind::object) || !check_keys(e, {"id", "engine", "plan", "fields", "tests"})) {
       ok = false;
       return;
     }
     ValueRule r;
-    std::string engine;
-    if (!req_string(e, "id", r.id) || !req_string(e, "engine", engine)) {
+    std::string engine, plan;
+    const bool has_plan = static_cast<bool>(e.find("plan"));
+    if (has_plan && e.find("engine")) {   // one key or the other
+      Seg s2(*this, "plan");
+      ok = fail(ProfileErr::bad_value);
+      return;
+    }
+    if (!req_string(e, "id", r.id) || !req_string(e, has_plan ? "plan" : "engine", has_plan ? plan : engine)) {
       ok = false;
       return;
     }
@@ -1302,7 +1309,18 @@ bool Loader::value_rules(Value v) {
         ok = fail(ProfileErr::duplicate_id);
         return;
       }
-    {
+    if (has_plan) {
+      Seg s2(*this, "plan");
+      // a plan that is unknown, is `none`, or uses an engine that is not built (nm_i64, sn_cmp, ...) is a load error
+      const RoutingTable& rt = RoutingTable::builtin();
+      const int pid = rt.plan_id(plan);
+      if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) {
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+      r.plan_id = static_cast<std::uint8_t>(pid);
+      r.engine = static_cast<std::uint8_t>(rt.plan(static_cast<unsigned>(pid)).single_engine());
+    } else {
       Seg s2(*this, "engine");
       const EngineId id = engine_from_name(engine);   // an engine that is unknown or not instantiated (i64) is a load error
       if (id == EngineId::none || !engine_instantiated(id)) {

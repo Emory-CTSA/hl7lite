@@ -202,9 +202,13 @@ struct ValueTest {
   Cond when;
 };
 
+// A rule names a whole plan (`plan`, a name from the generated plan list, D11/R7) or, as before, one engine (`engine`: a
+// single-stream plan of that engine). Exactly one of the two keys. `plan_id` is the built-in table's plan id (255 for an `engine`
+// rule); for a plan rule `engine` is the engine of a single-entry plan, else 0 (none).
 struct ValueRule {
   std::string id;
   std::uint8_t engine = 0;
+  std::uint8_t plan_id = 255;
   std::vector<FieldRef> fields;
   std::vector<ValueTest> tests;
 };

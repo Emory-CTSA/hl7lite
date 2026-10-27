@@ -118,3 +118,273 @@ TEST_CASE("value_rules load errors: unknown or uninstantiated engine, duplicate 
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"}]") == ProfileErr::missing_key);
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\",\"zz\":1," + t + "}]") == ProfileErr::unknown_key);
 }
+
+// ===== D14/D15 plan tables (REQ-064, DES-044) =========================================================================================
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+
+#include "hl7core/generated/routing_tables.hpp"
+
+namespace {
+std::vector<std::uint8_t> read_h7fe() {
+  std::ifstream f(string(HL7CORE_PROFILES_DIR) + "/field_engines/field_engines.v2.h7fe", std::ios::binary);
+  return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+std::span<const std::uint8_t> builtin_bytes() { return {generated::kRoutingFile, generated::kRoutingFileSize}; }
+
+template <class T>
+T rdle(const std::uint8_t* p) {
+  T v;
+  std::memcpy(&v, p, sizeof v);
+  return v;
+}
+
+// Independent reader: linear scans over the slot arrays, no hash, rank by counting bits one at a time.
+struct NaiveFile {
+  const std::uint8_t* b;
+  unsigned nver;
+  NaiveFile(std::span<const std::uint8_t> s) : b(s.data()), nver(rdle<std::uint16_t>(s.data() + 8)) {}
+  string plan_name(unsigned id) const { return string(reinterpret_cast<const char*>(b + rdle<std::uint32_t>(b + 16) + 20 * id)).substr(0, 16); }
+  const std::uint8_t* ver(unsigned v) const { return b + rdle<std::uint32_t>(b + 32) + 32 * v; }
+  string vname(unsigned v) const { return string(reinterpret_cast<const char*>(ver(v))); }
+  std::vector<std::uint32_t> tags(unsigned v) const {
+    std::vector<std::uint32_t> t;
+    for (unsigned i = 0; i < rdle<std::uint16_t>(ver(v) + 20); ++i)
+      if (const auto k = rdle<std::uint32_t>(b + rdle<std::uint32_t>(ver(v) + 16) + 20 * i)) t.push_back(k);
+    return t;
+  }
+  unsigned field(unsigned v, std::uint32_t tag, unsigned n) const {
+    for (unsigned i = 0; i < rdle<std::uint16_t>(ver(v) + 20); ++i) {
+      const std::uint8_t* e = b + rdle<std::uint32_t>(ver(v) + 16) + 20 * i;
+      if (rdle<std::uint32_t>(e) != tag) continue;
+      unsigned rank = 0;
+      bool present = false;
+      for (unsigned f = 1; f <= n; ++f) {
+        const bool set = f <= 64 ? (rdle<std::uint64_t>(e + 8) >> (f - 1) & 1) : (rdle<std::uint32_t>(e + 16) >> (f - 65) & 1);
+        if (f == n) present = set;
+        else rank += set;
+      }
+      return present ? b[rdle<std::uint32_t>(b + 24) + rdle<std::uint16_t>(e + 4) + rank] : 0;
+    }
+    return 0;
+  }
+  unsigned type(unsigned v, std::uint32_t key) const {
+    for (unsigned i = 0; i < rdle<std::uint16_t>(ver(v) + 28); ++i) {
+      const std::uint8_t* e = b + rdle<std::uint32_t>(ver(v) + 24) + 5 * i;
+      if (rdle<std::uint32_t>(e) == key) return e[4];
+    }
+    return 0;
+  }
+};
+}  // namespace
+
+// frugal: verifies REQ-064
+TEST_CASE("routing file: the committed .h7fe equals the compiled-in bytes and loads") {
+  const auto file = read_h7fe();
+  REQUIRE(file.size() == generated::kRoutingFileSize);
+  CHECK(std::memcmp(file.data(), generated::kRoutingFile, file.size()) == 0);
+  RoutingTable t;
+  REQUIRE(RoutingTable::load(file, t) == RoutingErr::ok);
+  CHECK(t.version_count() == generated::kRoutingVersionCount);
+  CHECK(t.plan_count() == generated::kRoutingPlanCount);
+  for (unsigned i = 0; i < t.plan_count(); ++i) CHECK(t.plan_name(i) == generated::kRoutingPlanNames[i]);
+  for (unsigned i = 0; i < t.version_count(); ++i) CHECK(t.version_name(i) == generated::kRoutingVersions[i]);
+}
+
+// frugal: verifies REQ-064
+TEST_CASE("routing: loader and built-in view answer like an independent linear reader for every version, segment, field and type") {
+  const auto file = read_h7fe();
+  RoutingTable loaded;
+  REQUIRE(RoutingTable::load(file, loaded) == RoutingErr::ok);
+  const RoutingTable& bi = RoutingTable::builtin();
+  REQUIRE(!bi.empty());
+  const NaiveFile nf(builtin_bytes());
+  REQUIRE(nf.nver == bi.version_count());
+  static const char* const kTypes[] = {"NM", "NA", "MA", "NR", "SN", "CQ", "MO", "CP", "TS", "DT", "DTM", "DR", "TM", "SI", "XCN", "XPN", "XAD", "ST", "CWE", "ED", "ZZ", ""};
+  std::size_t checked = 0;
+  for (unsigned v = 0; v < nf.nver; ++v) {
+    CHECK(nf.vname(v) == bi.version_name(v));
+    const auto tags = nf.tags(v);
+    CHECK(!tags.empty());
+    for (const std::uint32_t tag : tags)
+      for (unsigned f = 0; f <= kRoutingMaxField + 2; ++f) {
+        const unsigned want = f >= 1 && f <= kRoutingMaxField ? nf.field(v, tag, f) : 0;
+        REQUIRE(bi.field_plan_id(v, tag, f) == want);
+        REQUIRE(loaded.field_plan_id(v, tag, f) == want);
+        ++checked;
+      }
+    for (const char* t : kTypes) {
+      REQUIRE(bi.type_plan_id(v, t) == nf.type(v, routing_key(t)));
+      REQUIRE(loaded.type_plan_id(v, t) == nf.type(v, routing_key(t)));
+    }
+    // tags that no version table holds
+    for (const char* t : {"QQQ", "Z", "ZZZZ", "pid"}) CHECK(bi.field_plan_id(v, routing_key(t), 3) == 0);
+    CHECK(bi.field_plan_id(v, 0, 3) == 0);
+  }
+  CHECK(checked > 10000);
+  CHECK(bi.field_plan_id(99, segment_tag("PID"), 3) == 0);
+}
+
+// frugal: verifies REQ-064
+TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through the type hash") {
+  const RoutingTable& t = RoutingTable::builtin();
+  const unsigned v25 = t.version_index("2.5"), v251 = t.version_index("2.5.1");
+  const auto name = [&](PlanRef p) { return p.none() ? string("none") : string(t.plan_name(p.id)); };
+  CHECK(name(engine_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
+  CHECK(name(engine_plan(v251, segment_tag("PV1"), 47)) == "nm_f64");   // money in an NM field (decision 3)
+  CHECK(name(engine_plan(v251, segment_tag("OBX"), 1)) == "si_u16");
+  CHECK(name(engine_plan(v251, segment_tag("OBX"), 5)) == "none");     // typed by OBX.2
+  CHECK(name(engine_plan(v251, segment_tag("OBX"), 4)) == "none");     // an identifier typed ST
+  CHECK(name(engine_plan(v251, segment_tag("ZZZ"), 1)) == "none");
+  CHECK(name(obx5_plan(v251, "NM")) == "nm_f32");
+  CHECK(name(obx5_plan(v251, "NA")) == "na_f32");
+  CHECK(name(obx5_plan(v251, "CQ")) == "cq_f32");
+  CHECK(name(obx5_plan(v251, "MO")) == "mo_f64");
+  CHECK(name(obx5_plan(v251, "ST")) == "none");
+  CHECK(name(obx5_plan(v251, "TOOLONG")) == "none");
+  CHECK(name(obx5_plan(v25, "TS")) == "ts_c1");
+  // plans of unbuilt engines (cmp, tod, code, date32, b64, i64, dec) are flagged and resolve to the empty plan, id kept
+  for (const char* u : {"sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "date32_whole", "b64_whole", "nm_i64", "nm_dec"}) {
+    const int id = t.plan_id(u);
+    REQUIRE(id > 0);
+    CHECK(t.plan_unbuilt(static_cast<unsigned>(id)));
+    CHECK(t.plan(static_cast<unsigned>(id)).none());
+  }
+  CHECK(name(obx5_plan(v251, "SN")) == "none");
+  CHECK(name(obx5_plan(v251, "TM")) == "none");
+  for (const char* b : {"nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
+    const int id = t.plan_id(b);
+    REQUIRE(id > 0);
+    CHECK(!t.plan_unbuilt(static_cast<unsigned>(id)));
+    CHECK(!t.plan(static_cast<unsigned>(id)).none());
+  }
+  const PlanRef cp = t.plan(static_cast<unsigned>(t.plan_id("cp_f64")));
+  REQUIRE(cp.n == 3);
+  CHECK((cp.e[0].comp == 1 && cp.e[0].sub == 1 && cp.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
+  CHECK(t.plan_narrowing(static_cast<unsigned>(t.plan_id("nm_i16"))));
+  CHECK(t.plan_id("nope") == -1);
+  CHECK(t.version_index("") == t.version_index("2.5.1"));
+  CHECK(t.version_index("9.9") == t.version_index("2.5.1"));
+  CHECK(t.version_index("2.5.1^x") == t.version_index("2.5.1"));
+  CHECK(t.version_index("2.3.1") != t.version_index("2.3"));
+  CHECK(routing_version_index("2.8.2") == t.version_index("2.8.2"));
+}
+
+// frugal: verifies DES-044
+TEST_CASE("routing builder: spec of the built-in table rebuilds the same bytes, and a site table extends it") {
+  const RoutingTable& bi = RoutingTable::builtin();
+  RoutingSpec spec = bi.spec();
+  std::vector<std::uint8_t> out;
+  REQUIRE(build_routing(spec, out) == RoutingErr::ok);
+  REQUIRE(out.size() == generated::kRoutingFileSize);
+  CHECK(std::memcmp(out.data(), generated::kRoutingFile, out.size()) == 0);   // same dedup, same hash search, same SHA as the generator
+
+  // site table: a Z-segment with a float field and a site type, plus a field of PID moved to another plan
+  const std::uint8_t f32 = static_cast<std::uint8_t>(bi.plan_id("nm_f32")), f64 = static_cast<std::uint8_t>(bi.plan_id("nm_f64"));
+  const unsigned v = bi.version_index("2.5.1");
+  spec.versions[v].segs.push_back({routing_key("ZPX"), {{3, f32}, {70, f64}, {96, f32}}});
+  spec.versions[v].types.emplace_back(routing_key("ZNM"), f64);
+  for (auto& s : spec.versions[v].segs)
+    if (s.tag == segment_tag("PID")) s.fields.emplace_back(2, f64);
+  REQUIRE(build_routing(spec, out) == RoutingErr::ok);
+  RoutingTable site;
+  REQUIRE(RoutingTable::load(out, site) == RoutingErr::ok);
+  CHECK(site.field_plan_id(v, routing_key("ZPX"), 3) == f32);
+  CHECK(site.field_plan_id(v, routing_key("ZPX"), 70) == f64);   // across the 64-bit boundary
+  CHECK(site.field_plan_id(v, routing_key("ZPX"), 96) == f32);
+  CHECK(site.field_plan_id(v, routing_key("ZPX"), 4) == 0);
+  CHECK(site.field_plan_id(v, routing_key("ZPX"), 97) == 0);
+  CHECK(site.type_plan_id(v, "ZNM") == f64);
+  CHECK(site.field_plan_id(v, segment_tag("PID"), 2) == f64);
+  CHECK(site.engine_plan(v, segment_tag("PID"), 7).id == bi.field_plan_id(v, segment_tag("PID"), 7));   // the rest unchanged
+  CHECK(bi.field_plan_id(v, routing_key("ZPX"), 3) == 0);                                              // the built-in is untouched
+  for (unsigned o = 0; o < bi.version_count(); ++o)
+    if (o != v) CHECK(site.field_plan_id(o, routing_key("ZPX"), 3) == 0);
+}
+
+// frugal: verifies REQ-064
+TEST_CASE("routing loader rejects a damaged or inconsistent file") {
+  const auto good = read_h7fe();
+  RoutingTable t;
+  CHECK(RoutingTable::load(std::span<const std::uint8_t>(good.data(), 40), t) == RoutingErr::truncated);
+  auto bad = good;
+  bad[0] = 'X';
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_magic);
+  for (const std::size_t at : {std::size_t{60}, good.size() / 2, good.size() - 40, good.size() - 1}) {
+    bad = good;
+    bad[at] ^= 0x40;
+    CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_hash);
+  }
+  bad = good;
+  bad.pop_back();
+  CHECK(RoutingTable::load(bad, t) != RoutingErr::ok);
+  // a consistent file (valid hash) with an impossible structure: build_routing refuses the inputs that would make one
+  RoutingSpec s = RoutingTable::builtin().spec();
+  std::vector<std::uint8_t> out;
+  auto s1 = s;
+  s1.versions[0].segs[0].fields.emplace_back(5, 250);   // plan id out of range
+  CHECK(build_routing(s1, out) == RoutingErr::bad_layout);
+  auto s2 = s;
+  s2.versions[0].segs[0].fields.emplace_back(97, 1);
+  CHECK(build_routing(s2, out) == RoutingErr::bad_layout);
+  auto s3 = s;
+  s3.versions[0].segs.push_back(s3.versions[0].segs[0]);   // repeated tag
+  CHECK(build_routing(s3, out) == RoutingErr::bad_layout);
+  auto s4 = s;
+  s4.plans[1].name = "a_name_longer_than_16_bytes";
+  CHECK(build_routing(s4, out) == RoutingErr::bad_layout);
+  auto s5 = s;
+  s5.plans[0].entries.push_back(PlanEntry{});
+  CHECK(build_routing(s5, out) == RoutingErr::bad_layout);
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies DES-041
+TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream plan; plan_for follows rules, OBX.2, then the version table") {
+  const string t = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\"," + t + "}]") == ProfileErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"cq_f32\"," + t + "}]") == ProfileErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == ProfileErr::bad_value);   // i64 is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == ProfileErr::bad_value);   // cmp is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"none\"," + t + "}]") == ProfileErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f65\"," + t + "}]") == ProfileErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\"," + t + "}]") == ProfileErr::missing_key);
+
+  const auto p = load(R"j([
+    {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]},
+    {"id":"cq","plan":"cq_f32","fields":["OBX.5"],"tests":[{"field":"OBX.3","when":{"c1":"CQX"}}]},
+    {"id":"old","engine":"i32","tests":[{"field":"OBX.3","when":{"c1":"OLD"}}]}])j");
+  HookRegistry h;
+  Resolver r(p, h, 4);
+  Message m;
+  string text = oru("2.5.1", "NM", "BIG");
+  REQUIRE(parse(text, m).ok());
+  PlanRef pl = r.plan_for(m, 3, 5);
+  REQUIRE(pl.n == 1);
+  CHECK((pl.e[0].comp == 0 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
+  CHECK(RoutingTable::builtin().plan_name(pl.id) == "nm_f64");
+  CHECK(r.engine_for(m, 3, 5) == EngineId::f64);
+  text = oru("2.5.1", "NM", "CQX");
+  REQUIRE(parse(text, m).ok());
+  pl = r.plan_for(m, 3, 5);
+  REQUIRE(pl.n == 1);
+  CHECK((pl.e[0].comp == 1 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::f32)));
+  text = oru("2.5.1", "NM", "OLD");
+  REQUIRE(parse(text, m).ok());
+  pl = r.plan_for(m, 3, 5);
+  REQUIRE(pl.n == 1);
+  CHECK((pl.id == 255 && pl.e[0].comp == 0 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::i32) && pl.e[0].target == 2));
+  // no rule: OBX.2 types OBX.5 through the version's type hash, other fields through the field table
+  text = oru("2.5.1", "NM", "SMALL");
+  REQUIRE(parse(text, m).ok());
+  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "nm_f32");
+  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 2, 47).id) == "nm_f64");   // PV1.47 money
+  CHECK(r.plan_for(m, 1, 3).none());                                                 // PID.3 is text
+  text = oru("2.5.1", "SN", "SMALL");
+  REQUIRE(parse(text, m).ok());
+  CHECK(r.plan_for(m, 3, 5).none());                                                 // SN needs the cmp engine
+  CHECK(r.engine_for(m, 3, 5) == EngineId::none);
+}

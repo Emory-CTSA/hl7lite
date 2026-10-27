@@ -65,6 +65,21 @@ bool is_ws(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c
 
 Resolver::Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& hooks, std::size_t memo_entries)
     : prof_(std::move(profile)), cap_(memo_entries) {
+  for (const ValueRule& r : prof_->value_rules) {
+    PlanEntry e;
+    e.engine = r.engine;
+    switch (static_cast<EngineId>(r.engine)) {   // index into kRoutingTargets
+      case EngineId::i16: e.target = 1; break;
+      case EngineId::i32: e.target = 2; break;
+      case EngineId::i64: e.target = 3; break;
+      case EngineId::u16: e.target = 4; break;
+      case EngineId::f32: e.target = 5; break;
+      case EngineId::f64: e.target = 6; break;
+      case EngineId::dt: e.target = 7; break;
+      default: break;
+    }
+    rule_single_.push_back(e);
+  }
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
   memos_.resize(prof_->recipes.size());
@@ -406,7 +421,7 @@ std::string_view Resolver::kind_for(const Message& m) {
 
 // frugal: DES-041
 // frugal: REQ-055
-EngineId Resolver::engine_for(const Message& m, std::size_t seg, std::uint32_t field) {
+const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index) {
   const std::uint32_t tag = m.tag(seg);
   Frame& f = frames_[0];
   for (const ValueRule& r : prof_->value_rules) {
@@ -433,10 +448,31 @@ EngineId Resolver::engine_for(const Message& m, std::size_t seg, std::uint32_t f
       all = f.ncomp <= kMaxComponents && eval(t.when, f, false);
       if (!all) break;
     }
-    if (all) return static_cast<EngineId>(r.engine);
+    if (all) {
+      *index = static_cast<std::size_t>(&r - prof_->value_rules.data());
+      return &r;
+    }
   }
-  if (tag == segment_tag("OBX") && field == 5) return obx_engine(m.field(seg, 2));
-  return field_engine(router_version_index(m.field(0, 12)), tag, field);
+  return nullptr;
+}
+
+// frugal: DES-041
+// frugal: REQ-055
+PlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
+  std::size_t at = 0;
+  if (const ValueRule* r = rule_for(m, seg, field, &at))
+    return r->plan_id != 255 ? RoutingTable::builtin().plan(r->plan_id) : PlanRef{&rule_single_[at], 1, 255};
+  const RoutingTable& rt = RoutingTable::builtin();
+  const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view());
+  const std::uint32_t tag = m.tag(seg);
+  if (tag == segment_tag("OBX") && field == 5) return rt.type_plan(v, m.field(seg, 2));
+  return rt.engine_plan(v, tag, field);
+}
+
+// frugal: DES-041
+// frugal: REQ-055
+EngineId Resolver::engine_for(const Message& m, std::size_t seg, std::uint32_t field) {
+  return plan_for(m, seg, field).single_engine();
 }
 
 // frugal: DES-020
