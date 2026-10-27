@@ -277,9 +277,9 @@ def test_policy_file_is_valid(pol):  # frugal: verifies REQ-064
     assert {t: pol["types"][t][0] for t in ("NM", "SI", "MO", "CP", "TM", "SN")} == {"NM": "nm_f32", "SI": "si_u16", "MO": "mo_f64", "CP": "cp_f64", "TM": "tod_whole", "SN": "sn_cmp"}
 
 
-def test_narrowing_overrides_are_marked_pending(pol):  # frugal: verifies REQ-064
+def test_narrowing_overrides_name_the_owner(pol):  # frugal: verifies REQ-064
     nar = [o for o in pol["overrides"] if o["plan"] in ("nm_i16", "nm_i32")]
-    assert nar and all("pending" in o["approved"] for o in nar)   # decision 2 is conditional on digit stats
+    assert nar and all("owner approved" in o["approved"] and "Tony Pan" in o["approved"] for o in nar)
 
 
 def test_unknown_plan_is_rejected():  # frugal: verifies REQ-064
