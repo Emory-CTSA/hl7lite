@@ -28,6 +28,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 
 namespace hl7core {
@@ -83,5 +84,92 @@ class TimeParser {
   TimeErr setup_ = TimeErr::ok;
   int snap_ = 0;  // offset repair tolerance in minutes (0..7)
 };
+
+// Counts of one multi-token field that every caller needs (decode_times_brief); TimeCount adds the per-class and per-shape tallies.
+// frugal: REQ-059
+struct TimeBrief {
+  std::size_t parsed = 0;           // tokens that parsed (stored up to the capacity)
+  std::size_t bad = 0;              // non-empty tokens that did not parse
+  std::size_t first_bad_pos = 0;    // byte offset in the field of the first bad token; meaningful when bad > 0
+  TimeErr first_err = TimeErr::ok;  // the TimeErr of the first bad token
+  friend bool operator==(const TimeBrief&, const TimeBrief&) = default;
+};
+
+// Counters of one multi-token field (decode_times), in the style of NumberCount. The shape counters tally accepted tokens only and are
+// bumped here, from the token text, never inside TimeParser::parse (its 14-digit SWAR path carries no counters).
+// The per-class and per-shape counters are 32-bit (a field of over 4G tokens cannot occur): the struct stays under 128 bytes, which the
+// compiler zeroes with vector stores; a larger one is zeroed by `rep stos`, +37 cycles per call (time_bench).
+// frugal: REQ-059
+struct TimeCount : TimeBrief {
+  std::uint32_t err[10] = {};       // bad tokens per TimeErr (index = enumerator; [0] stays 0)
+  std::uint32_t digits[6] = {};     // accepted tokens by date/time digit count 4, 6, 8, 10, 12, 14 (index (d - 4) / 2)
+  std::uint32_t with_fraction = 0;  // accepted tokens with a '.' fraction
+  std::uint32_t with_offset = 0;    // accepted tokens with a trailing +/-HHMM
+  friend bool operator==(const TimeCount&, const TimeCount&) = default;
+};
+
+namespace detail {
+// Shared loop of decode_times (Full) and decode_times_brief. The counts live in locals and are copied out at the end: counting through
+// the reference would reload them after every store to `out` (an int64_t store may alias a size_t). frugal: REQ-059
+template <bool Full, class R>
+inline std::size_t decode_times_impl(const TimeParser& tp, std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap,
+                                     R& result) {
+  TimeBrief b;
+  [[maybe_unused]] TimeCount c;  // the tallies (Full only)
+  const std::size_t n = field.size();
+  std::size_t i = 0;
+  while (i < n) {
+    if (field[i] == seps.rep || field[i] == seps.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i + 1;
+    while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
+    const std::string_view tok = field.substr(i, e - i);
+    const TimeValue v = tp.parse(tok);
+    if (v.ok()) {
+      if (b.parsed < cap) out[b.parsed] = v.utc_ns;
+      ++b.parsed;
+      if constexpr (Full) {
+        const std::size_t tn = tok.size();
+        const bool off = tn >= 5 && (tok[tn - 5] == '+' || tok[tn - 5] == '-');
+        const std::size_t blen = off ? tn - 5 : tn;
+        ++c.digits[((blen > 14 ? 14 : blen) - 4) / 2];
+        c.with_fraction += blen > 14;
+        c.with_offset += off;
+      }
+    } else {
+      if (b.bad == 0) {
+        b.first_bad_pos = i;
+        b.first_err = v.err;
+      }
+      ++b.bad;
+      if constexpr (Full) ++c.err[static_cast<std::size_t>(v.err)];
+    }
+    i = e;
+  }
+  if constexpr (Full) {
+    static_cast<TimeBrief&>(c) = b;
+    result = c;
+  } else {
+    result = b;
+  }
+  return b.parsed < cap ? b.parsed : cap;
+}
+}  // namespace detail
+
+// Whole-field decode: the tokens of `field`, split on seps.rep / seps.comp (empty tokens skipped, a separator is never part of a
+// token: a '.', '+', '-' or digit used as a separator cuts the timestamp there), each parsed by tp.parse() to UTC nanoseconds.
+// Stores up to `cap` values in order, `result` receives the counts of the whole field (parsed also past the capacity); the result is the
+// number stored. Reads only inside the field. decode_times_brief is the same without the tallies (what DtEngine::decode needs).
+// frugal: REQ-059
+inline std::size_t decode_times(const TimeParser& tp, std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap,
+                                TimeCount& result) {
+  return detail::decode_times_impl<true>(tp, field, seps, out, cap, result);
+}
+inline std::size_t decode_times_brief(const TimeParser& tp, std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap,
+                                      TimeBrief& result) {
+  return detail::decode_times_impl<false>(tp, field, seps, out, cap, result);
+}
 
 }  // namespace hl7core

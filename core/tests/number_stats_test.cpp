@@ -22,7 +22,7 @@ std::uint64_t token_sum(const NumberStats& s) {
   for (const std::uint64_t v : s.tok_stride) n += v;
   for (const std::uint64_t v : s.tok_lock) n += v;
   for (const std::uint64_t v : s.tok_lock8) n += v;
-  return n;
+  return n + s.tok_dlock;
 }
 
 std::uint64_t lock_sum(const NumberStats& s) {
@@ -105,6 +105,41 @@ TEST_CASE("number stats: token counts sum to parsed + bad") {
   if constexpr (detail::kNumWinMax == detail::NumWin::lock8) CHECK(locked > 0);  // AVX2: uniform runs lock
   std::printf("number_stats tokens=%llu locked=%llu\n", static_cast<unsigned long long>(total),
               static_cast<unsigned long long>(locked));
+}
+
+// Fixed-width decimals lock on AVX2 builds (REQ-043, DES-029): no sign, a constant '-', and a '+'/'-' per token; every token is counted once, in
+// both sinks, and a run that stops (a deviating token) is taken up again.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-049
+TEST_CASE("number stats: decode_numbers locks fixed-width decimals") {
+  std::mt19937_64 g(0x57A75007u);
+  const Separators sp;
+  std::vector<double> out(4096);
+  for (const char mode : {'n', '-', 'P'}) {
+    string s;
+    for (unsigned i = 0; i < 600; ++i) {
+      if (i) s.push_back('~');
+      if (mode == '-') s.push_back('-');
+      else if (mode == 'P') s.push_back(g() % 2 ? '-' : '+');
+      s += i == 300 ? "7" : std::to_string(1 + g() % 9) + "." + std::to_string(100 + g() % 900);
+    }
+    NumberCount c;
+    number_stats_reset();
+    decode_numbers(s, sp, out.data(), out.size(), c);
+    CHECK(c.parsed == 600);
+    CHECK(token_sum(number_stats()) == c.parsed + c.bad);
+#if HL7CORE_NUMBER_WINDOW32
+    CHECK(number_stats().tok_dlock >= 500);
+    CHECK(number_stats().locks >= 2);  // the deviating token ends the first run; the second is locked again
+#endif
+    number_stats_reset();
+    c = for_each_number(s, sp, [](double) {});
+    CHECK(token_sum(number_stats()) == c.parsed + c.bad);
+#if HL7CORE_NUMBER_WINDOW32
+    CHECK(number_stats().tok_dlock >= 500);
+#endif
+  }
+  number_stats_reset();
 }
 
 // decode_ints (REQ-048, REQ-049): every non-empty token is counted once, as a locked-kernel token or a scalar-tier token.

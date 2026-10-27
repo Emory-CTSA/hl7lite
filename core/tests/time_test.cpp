@@ -382,3 +382,183 @@ TEST_CASE("time: DT and short DTM precisions take start-of-period defaults", "[t
       CHECK(tp->parse(p).utc_ns == tp->parse_reference(p).utc_ns);
     }
 }
+
+// ---- field-level decode: counters, number-character separators, reads inside the buffer (ISS-072, REQ-059) ----
+
+namespace {
+// The oracle: split by hand, parse each token with parse_reference.
+struct Manual {
+  std::vector<std::int64_t> vals;
+  std::size_t bad = 0, first_bad_pos = 0;
+  TimeErr first_err = TimeErr::ok;
+};
+Manual manual_decode(const TimeParser& tp, const string& f, const Separators& s) {
+  Manual m;
+  std::size_t i = 0;
+  while (i < f.size()) {
+    if (f[i] == s.rep || f[i] == s.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i;
+    while (e < f.size() && f[e] != s.rep && f[e] != s.comp) ++e;
+    const TimeValue v = tp.parse_reference(std::string_view(f).substr(i, e - i));
+    if (v.ok()) {
+      m.vals.push_back(v.utc_ns);
+    } else {
+      if (m.bad == 0) m.first_bad_pos = i, m.first_err = v.err;
+      ++m.bad;
+    }
+    i = e;
+  }
+  return m;
+}
+// A heap copy of exactly s.size() bytes: an out-of-bounds read of the parser is an ASan report.
+struct Exact {
+  std::unique_ptr<char[]> p;
+  std::size_t n;
+  explicit Exact(const string& s) : p(new char[s.size() ? s.size() : 1]), n(s.size()) { std::memcpy(p.get(), s.data(), n); }
+  std::string_view view() const { return {p.get(), n}; }
+};
+}  // namespace
+
+// frugal: verifies REQ-059
+TEST_CASE("time: decode_times counters", "[time]") {
+  const auto prof = with_tz("");
+  const TimeParser u(*prof);
+  const Separators sp;  // rep '~', comp '^'
+  std::int64_t out[8] = {};
+  TimeCount c;
+  // 4, 6, 8, 10, 12, 14 digits; 14 + fraction; 14 + offset; 14 + fraction + offset; then bad tokens of three classes
+  const string f = "2024~202401^20240102~2024010203~202401020304~20240102030405~20240102030405.5~20240102030405+0100~20240102030405.25-0400~"
+                   "2024010a~20240231~20240102250000~20240102030405.";
+  const std::size_t stored = decode_times(u, f, sp, out, 8, c);
+  CHECK(stored == 8);
+  CHECK(c.parsed == 9);
+  CHECK(c.bad == 4);
+  CHECK(c.first_err == TimeErr::bad_char);
+  CHECK(c.first_bad_pos == f.find("2024010a"));
+  CHECK(c.err[static_cast<int>(TimeErr::bad_char)] == 2);
+  CHECK(c.err[static_cast<int>(TimeErr::bad_date)] == 1);
+  CHECK(c.err[static_cast<int>(TimeErr::bad_time)] == 1);
+  CHECK(c.err[0] == 0);
+  const std::size_t want_digits[6] = {1, 1, 1, 1, 1, 4};
+  for (int k = 0; k < 6; ++k) CHECK(c.digits[k] == want_digits[k]);
+  CHECK(c.with_fraction == 2);
+  CHECK(c.with_offset == 2);
+  // a capacity below the count: counts cover the whole field, nothing is stored past it
+  std::int64_t two[3] = {-1, -1, -1};
+  TimeCount c2;
+  CHECK(decode_times(u, f, sp, two, 2, c2) == 2);
+  CHECK(c2 == c);
+  CHECK(two[0] == out[0]);
+  CHECK(two[1] == out[1]);
+  CHECK(two[2] == -1);
+  // an empty field and a field of separators
+  CHECK(decode_times(u, "", sp, out, 8, c) == 0);
+  CHECK(c == TimeCount{});
+  CHECK(decode_times(u, "~^~", sp, out, 8, c) == 0);
+  CHECK(c == TimeCount{});
+  // the engine reports the same parsed / bad / first bad
+  const Dt e(u);
+  const ValueCount vc = e.decode(f, sp, out, 8);
+  CHECK(vc.parsed == 9);
+  CHECK(vc.bad == 4);
+  CHECK(vc.first_bad_pos == f.find("2024010a"));
+  CHECK(vc.err_class == static_cast<std::uint8_t>(TimeErr::bad_char));
+}
+
+// frugal: verifies REQ-059
+TEST_CASE("time: number characters as separators", "[time]") {
+  // Rule: a separator byte is never part of a token, whatever it is. A digit, '+', '-', '.' or ' ' used as rep/comp cuts the timestamp at
+  // every occurrence (so a fraction, a sign or a digit run is split); the pieces are then parsed on their own. decode_times must equal
+  // splitting by hand and parsing each piece.
+  const auto prof = with_tz("");
+  const TimeParser u(*prof);
+  const std::vector<string> pieces = {"20240315123456", "20240315123456.789-0400", "202403151234+0530", "20240315", "2024", "x", "20240315123456.5",
+                                      "19991231235959-0100"};
+  std::mt19937 rng(12345);
+  for (char sepc : {'0', '1', '5', '9', '+', '-', '.', ' ', '~', '^'}) {
+    for (int which = 0; which < 2; ++which) {
+      Separators sp;
+      (which ? sp.rep : sp.comp) = sepc;
+      for (int trial = 0; trial < 200; ++trial) {
+        string f;
+        const int np = 1 + static_cast<int>(rng() % 5);
+        for (int k = 0; k < np; ++k) {
+          f += pieces[rng() % pieces.size()];
+          if (k + 1 < np) f += (rng() & 1) ? sepc : (which ? sp.comp : sp.rep);
+        }
+        const Manual m = manual_decode(u, f, sp);
+        std::int64_t out[16];
+        TimeCount c;
+        const Exact ex(f);
+        const std::size_t stored = decode_times(u, ex.view(), sp, out, 16, c);
+        INFO("sep '" << sepc << "' field " << f);
+        REQUIRE(c.parsed == m.vals.size());
+        REQUIRE(c.bad == m.bad);
+        REQUIRE(stored == std::min<std::size_t>(m.vals.size(), 16));
+        for (std::size_t k = 0; k < stored; ++k) REQUIRE(out[k] == m.vals[k]);
+        if (m.bad) {
+          REQUIRE(c.first_bad_pos == m.first_bad_pos);
+          REQUIRE(c.first_err == m.first_err);
+        }
+      }
+    }
+  }
+  // pinned examples: '.' cuts the fraction off (the 14 digits parse, the lone "5" is too_short); '-' cuts the offset ("0400" reads as the year 400: out_of_range)
+  Separators dot;
+  dot.rep = '.';
+  std::int64_t out[4];
+  TimeCount c;
+  CHECK(decode_times(u, "20240315123456.5", dot, out, 4, c) == 1);
+  CHECK(c.bad == 1);
+  CHECK(c.first_err == TimeErr::too_short);
+  CHECK(c.first_bad_pos == 15);
+  Separators minus;
+  minus.rep = '-';
+  CHECK(decode_times(u, "20240315123456-0400", minus, out, 4, c) == 1);
+  CHECK(c.bad == 1);
+  CHECK(c.first_err == TimeErr::out_of_range);
+  CHECK(c.with_offset == 0);
+}
+
+// frugal: verifies REQ-059
+TEST_CASE("time: reads stay inside the buffer", "[time]") {
+  // exact-size heap buffers (ASan reports a read past the end) for every accepted length and for truncated and garbage inputs
+  const auto utc = with_tz("");
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const Separators sp;
+  const TimeParser p_utc(*utc), p_ny(*ny);
+  std::vector<string> inputs = {"2024","202403", "20240315", "2024031512", "202403151234", "20240315123456", "20240315123456.1",
+                                "20240315123456.123456789", "20240315123456-0400", "20240315123456.5+0530", "2024-0400", "202403-0400",
+                                "20240315-0400", "2024031512+0100", "202403151234-0400"};
+  const string full = "20240315123456.789-0400";
+  for (std::size_t k = 0; k <= full.size(); ++k) inputs.push_back(full.substr(0, k));
+  std::mt19937 rng(777);
+  const char alpha[] = "0123456789+-.x~^ ";
+  for (int i = 0; i < 3000; ++i) {
+    string s(rng() % 26, '0');
+    for (char& ch : s) ch = alpha[rng() % (sizeof(alpha) - 1)];
+    inputs.push_back(s);
+  }
+  for (const string& s : inputs) {
+    for (const TimeParser* tp : {&p_utc, &p_ny}) {
+      const Exact ex(s);
+      const TimeValue a = tp->parse(ex.view());
+      const TimeValue b = tp->parse_reference(ex.view());
+      CHECK(a.err == b.err);
+      CHECK(a.utc_ns == b.utc_ns);
+      std::int64_t out[4];
+      TimeCount c;
+      (void)decode_times(*tp, ex.view(), sp, out, 4, c);
+    }
+  }
+  // the accepted lengths parse
+  const TimeParser u(*utc);
+  for (const char* s : {"2024", "202403", "20240315", "2024031512", "202403151234", "20240315123456", "20240315123456.5", "20240315123456-0400",
+                        "20240315123456.5-0400"}) {
+    const Exact ex{string(s)};
+    CHECK(u.parse(ex.view()).ok());
+  }
+}

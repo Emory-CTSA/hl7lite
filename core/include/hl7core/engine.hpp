@@ -258,29 +258,15 @@ class DtEngine {
   explicit DtEngine(const EngineContext& c) : tp_(c.time) {}
   explicit DtEngine(const TimeParser& tp) : tp_(&tp) {}
   ValueCount decode(std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap) const {
+    TimeBrief t;
+    const std::size_t stored = decode_times_brief(*tp_, field, seps, out, cap, t);
+    if constexpr (Div != 1)
+      for (std::size_t k = 0; k < stored; ++k) out[k] = scale(out[k]);
     ValueCount c;
-    const std::size_t n = field.size();
-    std::size_t i = 0;
-    while (i < n) {
-      if (field[i] == seps.rep || field[i] == seps.comp) {
-        ++i;
-        continue;
-      }
-      std::size_t e = i + 1;
-      while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
-      const TimeValue v = tp_->parse(field.substr(i, e - i));
-      if (v.ok()) {
-        if (c.parsed < cap) out[c.parsed] = scale(v.utc_ns);
-        ++c.parsed;
-      } else {
-        if (c.bad == 0) {
-          c.first_bad_pos = i;
-          c.err_class = static_cast<std::uint8_t>(v.err);
-        }
-        ++c.bad;
-      }
-      i = e;
-    }
+    c.parsed = t.parsed;
+    c.bad = t.bad;
+    c.first_bad_pos = t.first_bad_pos;
+    c.err_class = static_cast<std::uint8_t>(t.first_err);
     return c;
   }
   EngineResult<std::int64_t> reference(std::string_view token) const {

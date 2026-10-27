@@ -1,19 +1,37 @@
-"""Reports generated from the hl7spec YAML stay current (REQ-056): docs/WIDTHS.md and docs/CONVERSIONS.md."""
+"""The width and conversion reports (REQ-056) on the synthetic spec of hl7spec_mini.py. Their currency against the live hl7spec YAML is checked by the opt-in
+tests/unit/test_hl7_spec_live.py."""
 import subprocess, sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
-import gen_field_engines as G  # noqa: E402
-
-SDIR = G.find_spec()
-pytestmark = pytest.mark.skipif(SDIR is None, reason="hl7spec YAML not found (--spec / HL7SPEC_YAML / third_party/hl7spec)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hl7spec_mini  # noqa: E402
 
 
-@pytest.mark.parametrize("tool,doc", [("hl7_widths.py", "WIDTHS.md"), ("hl7_conversions.py", "CONVERSIONS.md")])
-def test_report_is_current(tmp_path, tool, doc):  # frugal: verifies REQ-056
-    out = tmp_path / doc
-    subprocess.run([sys.executable, str(ROOT / "tools" / tool), "--spec", str(SDIR), "--out", str(out)], check=True, cwd=ROOT, capture_output=True)
-    assert out.read_text() == (ROOT / "docs" / doc).read_text(), f"docs/{doc} is stale: rerun tools/{tool}"
+@pytest.fixture(scope="module")
+def sdir(tmp_path_factory):
+    return hl7spec_mini.make(tmp_path_factory.mktemp("spec"))
+
+
+def run(tool, sdir, out, *extra):
+    subprocess.run([sys.executable, str(ROOT / "tools" / tool), "--spec", str(sdir), "--out", str(out), *extra], check=True, cwd=ROOT, capture_output=True)
+    return out.read_text()
+
+
+def test_widths_report(sdir, tmp_path):  # frugal: verifies REQ-056
+    t = run("hl7_widths.py", sdir, tmp_path / "w.md")
+    assert "| NM |" in t and "| SI |" in t
+    nm = next(l for l in t.splitlines() if l.startswith("| NM |"))
+    assert "16" in nm and "1-16" in nm   # 2.9.1 adds a minimum length
+    assert "| SI | 4 |" in t
+
+
+def test_conversions_report(sdir, tmp_path):  # frugal: verifies REQ-056
+    t = run("hl7_conversions.py", sdir, tmp_path / "c.md", "--version", "v251")
+    row = next(l for l in t.splitlines() if l.startswith("| v251 |"))
+    assert row.startswith("| v251 | ")
+    assert "| PV1 | 44 | TS |" in t and "timestamp: dt" in t           # time field converted
+    assert "| OBX | 2 | ID | 0125 |" in t and "code index u8, 4 values (hl7 table 0125)" in t   # closed table -> code
+    assert "| FT1 | 22 | CP |" in t and "composite price: dec" in t   # money in CP

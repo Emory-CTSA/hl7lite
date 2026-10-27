@@ -11,16 +11,16 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 | 32-byte window | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Stride kernels (or proof locks subsume) | n.a. | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. |
 | Locks, integer shapes (K = 0) | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
-| Locks, decimal shapes (K > 0) | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. | n.a. |
+| Locks, decimal shapes (K > 0) | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Narrow 8-token kernel | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Sign modes (none, constant, +/- per token) | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | n.a. | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Sniff / backoff / re-sniff | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | n.a. |
 | Padded tails | done AVX2 | done AVX2 | done AVX2 | done AVX2 | done AVX2 | done AVX2 | n.a. |
-| Counters (REQ-049) and --number-stats | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | n.a. |
-| Number-character separators | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | UNVERIFIED |
+| Counters (REQ-049) and --number-stats | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar,benchmarked |
+| Number-character separators | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar | done scalar |
 | Bulk (array) sink | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done AVX2,benchmarked | done scalar,benchmarked |
 | Callback sink | n.a. | n.a. | n.a. | n.a. | n.a. | done AVX2,benchmarked | n.a. |
-| Reads inside the buffer (REQ-045) | done | done | done | done | done | done | UNVERIFIED |
+| Reads inside the buffer (REQ-045) | done | done | done | done | done | done | done |
 | Bench rows | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked | done benchmarked |
 | Engine adapter (engine.hpp) | done | MISSING | done | MISSING | done | done | done |
 
@@ -45,5 +45,4 @@ Evidence per cell (symbol, test, bench row) is in the YAML and checked by `tests
 - none
 
 ### dt
-- Number-character separators: unverified - DtEngine::decode splits on rep/comp; no test feeds a number character as separator to dt
-- Reads inside the buffer (REQ-045): unverified - parse_impl SWAR loads 8 bytes at b and b + 6; no exact-size-buffer test of TimeParser found
+- none

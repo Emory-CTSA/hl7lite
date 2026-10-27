@@ -8,8 +8,10 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "build/release/bench/runners/hl7core/hl7core_runner"
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gen_field_engines as G  # noqa: E402
 import hl7_widths as W  # noqa: E402
+import hl7spec_mini  # noqa: E402
 
 SECRET = "ZQXSECRETNAME"
 MSG = "".join([
@@ -52,9 +54,7 @@ def test_component_one_key(tmp_path):  # frugal: verifies REQ-063
 
 
 def test_widths_stats_join(tmp_path):  # frugal: verifies REQ-063
-    sdir = G.find_spec()
-    if sdir is None:
-        pytest.skip("hl7spec YAML not found")
+    sdir = hl7spec_mini.make(tmp_path / "spec")   # synthetic spec: the live hl7spec files are still changing
     stats = tmp_path / "s.txt"
     stats.write_text("\n".join([
         "digits read files 1",

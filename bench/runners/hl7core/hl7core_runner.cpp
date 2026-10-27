@@ -64,13 +64,14 @@ void print_number_stats() {
         return;
     }
     const hl7core::NumberStats& s = g_stats;
-    unsigned long long tok = s.tok_split + s.tok_general + s.tok_w16 + s.tok_single32 + s.tok_walk;
+    unsigned long long tok = s.tok_split + s.tok_general + s.tok_w16 + s.tok_single32 + s.tok_walk + s.tok_dlock;
     const auto line = [](const char* name, unsigned long long v) { std::printf("number_stats %-16s %llu\n", name, v); };
     line("tok_split", s.tok_split);
     line("tok_general", s.tok_general);
     line("tok_w16", s.tok_w16);
     line("tok_single32", s.tok_single32);
     line("tok_walk", s.tok_walk);
+    line("tok_dlock", s.tok_dlock);
     char name[32];
     for (unsigned L = 1; L <= 8; ++L) {
         std::snprintf(name, sizeof name, "tok_stride_L%u", L);

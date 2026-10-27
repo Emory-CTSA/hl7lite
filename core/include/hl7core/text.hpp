@@ -292,6 +292,7 @@ struct NumberStats {
   std::uint64_t tok_stride[9] = {}; // 32-byte window, equal-length stride groups, by length L (sign included)
   std::uint64_t tok_lock[9] = {};   // shape-locked group kernel, 4 tokens per group, by L
   std::uint64_t tok_lock8[5] = {};  // shape-locked narrow kernel, 8 tokens per group, by L (L <= 4)
+  std::uint64_t tok_dlock = 0;      // shape-locked decimal kernel (fixed-width [sign]digits.digits tokens, 4 per group)
   std::uint64_t windows32 = 0, windows16 = 0;  // window tests
   std::uint64_t groups = 0;         // locked groups converted (field tails included)
   std::uint64_t sniffs = 0;         // lock attempts
@@ -311,7 +312,7 @@ struct NumberStats {
   std::uint64_t ints_sniffs = 0, ints_locks = 0, ints_layout_exits = 0, ints_range_blocks = 0;  // lock attempts, attempts that took a block, locks left on a layout failure, blocks redone token by token (a value out of range)
   NumberStats& operator+=(const NumberStats& o) {  // merges another thread's counters
     tok_split += o.tok_split, tok_general += o.tok_general, tok_w16 += o.tok_w16, tok_single32 += o.tok_single32;
-    tok_walk += o.tok_walk;
+    tok_walk += o.tok_walk, tok_dlock += o.tok_dlock;
     for (unsigned i = 0; i < 9; ++i) tok_stride[i] += o.tok_stride[i], tok_lock[i] += o.tok_lock[i];
     for (unsigned i = 0; i < 5; ++i) tok_lock8[i] += o.tok_lock8[i];
     windows32 += o.windows32, windows16 += o.windows16, groups += o.groups, sniffs += o.sniffs, locks += o.locks;
@@ -1029,6 +1030,173 @@ template <bool Narrow>
 HL7CORE_NOINLINE int number_lock32(const char*& p, const char* end, unsigned L, ArraySink& sink, NumberCount& c) {
   return number_lock<Narrow>(p, end, L, sink, c);
 }
+
+// Shape-locked decimals (REQ-043 parity with floats_lock): fixed-width tokens [sign]digits '.' digits (L <= 8 bytes, the dot at byte K of every
+// token, K counting the sign). The layout test is lock_ok's with the dot as an exact byte, the lane controls skip the dot (LockGeo K), so each
+// 64-bit lane holds the digits and the mantissa (at most 7 digits, always exact) comes out of the integer reduction; then double(m) / 10^(L-1-K)
+// (the scalar tier's one correctly rounded division) and the sign by xor (so "-0.0" is -0.0 as the scalar tier). Mode 0: unsigned; 1: one sign
+// byte at every token start; 2: '+' or '-' per token. Groups of 4 tokens, two groups per step, then single groups.
+// frugal: REQ-043
+// frugal: DES-029
+inline LockVec lock_vec_dot(const LockGeo& g, char sep, char sg) {
+  LockVec lv;
+  const __m256i st = _mm256_set1_epi8(sg ? sg : '0'), strng = _mm256_set1_epi8(sg ? 0 : 9);
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
+                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
+    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
+                               _mm256_or_si256(_mm256_and_si256(mt, st), _mm256_and_si256(mp, _mm256_set1_epi8('.'))));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), _mm256_and_si256(mt, strng));
+  }
+  lv.neg = _mm256_castsi256_pd(_mm256_set1_epi64x(0));
+  return lv;
+}
+inline LockPm lock_pm_vec_dot(const LockGeo& g, char sep) {
+  LockPm lv{};
+  for (unsigned v = 0; v < g.nv; ++v) {
+    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
+    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
+                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
+                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
+    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
+                               _mm256_and_si256(mp, _mm256_set1_epi8('.')));
+    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
+    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
+  }
+  return lv;
+}
+// Tokens into 64-bit lanes (the dot skipped by the control), the per-token '-' mask when Pm, then the two reduction steps.
+template <unsigned L, bool Pm>
+HL7CORE_HOT __m256i floats_reduce(const __m256i* x, const LockGeo& gd, __m256i& sm) {
+  constexpr unsigned nv = kLockGeo<L, 4>.nv;
+  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[0])));
+  if constexpr (nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[1]))));
+  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.sgn))), _mm256_set1_epi8('-'));
+  else sm = _mm256_setzero_si256();
+  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
+  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
+  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
+}
+// The 4 tokens of a checked group as 4 doubles to the sink.
+template <unsigned L, int Mode, class Sink>
+HL7CORE_HOT void dlock_emit(const __m256i* x, const LockGeo& gd, __m256d dv, __m256d sbit, Sink& sink) {
+  __m256i sm, t = floats_reduce<L, Mode == 2>(x, gd, sm);
+  if constexpr (L > 5) t = _mm256_add_epi64(_mm256_mul_epu32(t, _mm256_set1_epi64x(10000)), _mm256_srli_epi64(t, 32));  // more than 4 digits
+  const __m256i idx = L > 5 ? _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6) : _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
+  __m256d d = _mm256_div_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(_mm256_permutevar8x32_epi32(t, idx))), dv);
+  if constexpr (Mode == 2) d = _mm256_xor_pd(d, _mm256_and_pd(_mm256_castsi256_pd(sm), _mm256_castsi256_pd(_mm256_set1_epi64x(static_cast<long long>(1ull << 63)))));
+  else if constexpr (Mode == 1) d = _mm256_xor_pd(d, sbit);
+  emit4(sink, d, 4);
+}
+// Runs locked decimal groups from q while they fit the layout; returns where it stopped (a group failed the layout test, or fewer bytes than
+// a group's loads remain: the walk goes on from there). fail: stopped on a layout failure.
+template <unsigned L, int Mode, class Sink>
+HL7CORE_HOT const char* dlock_run(const char* q, const char* end, char sep, char sg, unsigned K, Sink& sink, bool& fail) {
+  constexpr std::ptrdiff_t G = 4 * (L + 1), need = kLockGeo<L, 4>.need;
+  const LockGeo& gd = kLockGeoDots<L>.g[K];
+  const LockVec lv = lock_vec_dot(gd, sep, Mode == 1 ? sg : '\0');
+  LockPm pv{};
+  if constexpr (Mode == 2) pv = lock_pm_vec_dot(gd, sep);
+  const __m256d dv = _mm256_set1_pd(kPow10[L - 1 - K]);  // fraction digits: the token minus the dot and everything up to it
+  const __m256d sbit = _mm256_castsi256_pd(_mm256_set1_epi64x(Mode == 1 && sg == '-' ? static_cast<long long>(1ull << 63) : 0));
+  const auto ok = [&](const __m256i* x) {
+    if constexpr (Mode == 2) return lock_pm_ok<L, 4>(x, pv);
+    else return lock_ok<L, 4>(x, lv);
+  };
+  while (end - q >= 2 * G + need) {
+    __m256i a[2], b[2];
+    lock_load<L, 4>(q, a);
+    lock_load<L, 4>(q + G, b);
+    if (_mm256_movemask_epi8(_mm256_and_si256(ok(a), ok(b))) != -1) break;
+    dlock_emit<L, Mode>(a, gd, dv, sbit, sink);
+    dlock_emit<L, Mode>(b, gd, dv, sbit, sink);
+    q += 2 * G;
+  }
+  while (end - q >= need) {
+    __m256i a[2];
+    lock_load<L, 4>(q, a);
+    if (_mm256_movemask_epi8(ok(a)) != -1) {
+      fail = true;
+      return q;
+    }
+    dlock_emit<L, Mode>(a, gd, dv, sbit, sink);
+    q += G;
+  }
+  return q;
+}
+template <int Mode, class Sink>
+HL7CORE_HOT const char* dlock_len(unsigned L, unsigned K, const char* p, const char* end, char sep, char sg, Sink& sink, bool& fail) {
+  switch (L) {
+    case 3: return dlock_run<3, Mode>(p, end, sep, sg, K, sink, fail);
+    case 4: return dlock_run<4, Mode>(p, end, sep, sg, K, sink, fail);
+    case 5: return dlock_run<5, Mode>(p, end, sep, sg, K, sink, fail);
+    case 6: return dlock_run<6, Mode>(p, end, sep, sg, K, sink, fail);
+    case 7: return dlock_run<7, Mode>(p, end, sep, sg, K, sink, fail);
+    default: return dlock_run<8, Mode>(p, end, sep, sg, K, sink, fail);
+  }
+}
+// Lock attempt at p (a token start, end - p >= 32) whose token is not a plain integer: the first token's length, dot position and sign byte
+// give the shape, the first group's layout test confirms it. A signed first token tries a constant sign first, then '+'/'-' per token. Takes
+// whole groups; the rest (a changed shape, a short tail) goes on from the returned p. False when nothing was taken (p unchanged); the caller
+// treats that as a failed window.
+// frugal: REQ-043
+// frugal: DES-029
+template <class Sink>
+HL7CORE_NOINLINE bool number_dlock(const char*& p, const char* end, char rep, char comp, Sink& sink, NumberCount& c) {
+  HL7CORE_NSTAT(sniffs, 1);
+  // Cheap sniff on the 32 bytes at p: the separators sit exactly every L + 1 bytes and the dots at the same offset K in every token, so a
+  // failing attempt (mixed lengths, no dots) costs a few operations and builds no lock vectors.
+  const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  const unsigned m = static_cast<unsigned>(
+      _mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(v, _mm256_set1_epi8(rep)), _mm256_cmpeq_epi8(v, _mm256_set1_epi8(comp)))));
+  if (!m) return false;
+  const unsigned L = static_cast<unsigned>(std::countr_zero(m));
+  if (L < 3 || L > 8) return false;
+  const std::uint32_t lim = static_cast<std::uint32_t>((std::uint64_t{2} << (31u - static_cast<unsigned>(std::countl_zero(m)))) - 1);  // up to the last separator
+  if (m != (kStrideMask[L] & lim)) return false;
+  const unsigned mdot = static_cast<unsigned>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('.')))) & lim;
+  const unsigned md = mdot & ((1u << L) - 1);
+  if (std::popcount(md) != 1) return false;
+  const unsigned K = static_cast<unsigned>(std::countr_zero(md));
+  if (K == 0 || mdot != (m >> (L - K))) return false;
+  const char sep = p[L];
+  const char sg = (*p == '-' || *p == '+') ? *p : 0;
+  if (K + 2 > L || (sg && K < 2)) return false;
+  bool fail = false;
+  const char* q = p;
+  if (!sg) {
+    q = dlock_len<0>(L, K, p, end, sep, sg, sink, fail);
+  } else {
+    q = dlock_len<1>(L, K, p, end, sep, sg, sink, fail);
+    if (q == p) {
+      fail = false;
+      q = dlock_len<2>(L, K, p, end, sep, sg, sink, fail);
+    }
+  }
+  if (q == p) return false;
+  const std::size_t n = static_cast<std::size_t>(q - p) / (L + 1);
+  c.parsed += n;
+  HL7CORE_NSTAT(tok_dlock, n);
+  HL7CORE_NSTAT(groups, n / 4);
+  HL7CORE_NSTAT(locks, 1);
+  if (fail) HL7CORE_NSTAT(lock_fails, 1);
+  p = q;
+  return true;
+}
+// The array sink runs on a copy (as number_lock32: the caller's sink stays in registers).
+template <class Sink>
+HL7CORE_HOT bool number_dlock_as(const char*& p, const char* end, char rep, char comp, Sink& sink, NumberCount& c) {
+  if constexpr (std::is_same_v<Sink, ArraySink>) {
+    ArraySink loc = sink;
+    const bool r = number_dlock(p, end, rep, comp, loc, c);
+    sink.n = loc.n;
+    return r;
+  } else {
+    return number_dlock(p, end, rep, comp, sink, c);
+  }
+}
 #endif
 
 #if HL7CORE_NUMBER_WINDOW
@@ -1199,6 +1367,12 @@ inline NumberCount number_walk(std::string_view obx5, char rep, char comp, Sink&
         // it too). After a window that made progress, the shape is sniffed again right after that one token; windows
         // that fail at once (decimal data, a shape no kernel takes) back off exponentially (9..72 general tokens),
         // so thrashing costs no more than the general path. Measured: a fixed 9 cost decimals 5% (dec_fixed2).
+        if constexpr (Win != NumWin::w32) {  // a decimal run of fixed-width tokens locks like an integer one (number_dlock)
+          if (p == p0 && number_dlock_as(p, end, rep, comp, sink, c)) {
+            backoff = 9;
+            continue;
+          }
+        }
         if (p != p0) {
           backoff = 9;
           cool = 1;
@@ -1340,10 +1514,27 @@ HL7CORE_HOT bool digits_ok8(std::uint64_t x) {
 // The value of a range-checked sign and magnitude as I; false when it does not fit.
 template <class I>
 HL7CORE_HOT bool int_fit(bool neg, std::uint64_t m, I& v) {
-  const std::int64_t sv = neg ? -static_cast<std::int64_t>(m) : static_cast<std::int64_t>(m);
-  if (sv < static_cast<std::int64_t>(std::numeric_limits<I>::min()) || sv > static_cast<std::int64_t>(std::numeric_limits<I>::max())) return false;
-  v = static_cast<I>(sv);
+  if constexpr (!std::is_signed_v<I>) {
+    const std::int64_t sv = neg ? -static_cast<std::int64_t>(m) : static_cast<std::int64_t>(m);
+    if (sv < 0 || sv > static_cast<std::int64_t>(std::numeric_limits<I>::max())) return false;
+    v = static_cast<I>(sv);
+    return true;
+  }
+  // Branch-free sign: the largest magnitude is max (+ 1 when negative; the negation is a two's complement select).
+  const std::uint64_t n = static_cast<std::uint64_t>(neg);
+  const std::uint64_t mx = static_cast<std::uint64_t>(std::numeric_limits<I>::max());
+  const std::uint64_t lim = std::is_signed_v<I> ? mx + n : mx & (n - 1);
+  if (m > lim) return false;
+  v = static_cast<I>((m ^ (~n + 1)) + n);
   return true;
+}
+// Skips an optional '-'/'+' at p and returns whether it was '-'. Branch-free: a random sign byte mispredicted (13-15 cycles on
+// `tiny/<signed>/tNs`); the digit loads now wait on the sign test, which costs unsigned data 0-5 cycles (docs/SIMD_BASELINE.md).
+template <class I>
+HL7CORE_HOT bool int_sign(const char*& p) {
+  const bool neg = *p == '-';
+  p += static_cast<std::size_t>(neg | (*p == '+'));
+  return neg;
 }
 // Scalar tier: the token [t, t + n) (n >= 1, no separator inside, hi = end of the text) to I. False when it is not a plain
 // integer or does not fit. 1-10 digits: one branch-free SWAR conversion with a validity test (8-byte loads at the token, or the 8
@@ -1354,11 +1545,7 @@ template <class I>
 HL7CORE_HOT bool int_token(const char* t, std::size_t n, I& v, const char* hi) {
   const char* p = t;
   const char* const e = t + n;
-  bool neg = false;
-  if (*p == '-' || *p == '+') {
-    neg = *p == '-';
-    ++p;
-  }
+  const bool neg = int_sign<I>(p);
   const std::size_t nd = static_cast<std::size_t>(e - p);
   if (nd - 1 < 10) {  // 1..10 digits (nd == 0 wraps to a large value)
     std::uint64_t w;
@@ -1662,13 +1849,7 @@ HL7CORE_HOT std::size_t ints_tiny(const char* p, const char* end, char rep, char
       ++p;
       continue;
     }
-    bool neg = false;
-    if (*p == '-') {
-      neg = true;
-      ++p;
-    } else if (*p == '+') {
-      ++p;
-    }
+    const bool neg = int_sign<I>(p);
     const char* const d0 = p;
     std::uint64_t m = 0;
     for (; p != end; ++p) {
@@ -1987,47 +2168,7 @@ HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vc
 // splat divisor (the same exact division as the window) and the sign by xor. Blocks of 16 tokens, two 8-token conversions.
 // frugal: DES-029
 // frugal: REQ-051
-inline LockVec lock_vec_dot(const LockGeo& g, char sep, char sg) {
-  LockVec lv;
-  const __m256i st = _mm256_set1_epi8(sg ? sg : '0'), strng = _mm256_set1_epi8(sg ? 0 : 9);
-  for (unsigned v = 0; v < g.nv; ++v) {
-    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
-    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
-                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
-                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
-    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
-                               _mm256_or_si256(_mm256_and_si256(mt, st), _mm256_and_si256(mp, _mm256_set1_epi8('.'))));
-    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), _mm256_and_si256(mt, strng));
-  }
-  lv.neg = _mm256_castsi256_pd(_mm256_set1_epi64x(0));
-  return lv;
-}
-inline LockPm lock_pm_vec_dot(const LockGeo& g, char sep) {
-  LockPm lv{};
-  for (unsigned v = 0; v < g.nv; ++v) {
-    const __m256i cl = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(g.cls[v]));
-    const __m256i md = _mm256_cmpeq_epi8(cl, _mm256_setzero_si256()), ms = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(1)),
-                  mt = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(2)), ma = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(3)),
-                  mp = _mm256_cmpeq_epi8(cl, _mm256_set1_epi8(4));
-    lv.lo[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8('0')), _mm256_and_si256(ms, _mm256_set1_epi8(sep))),
-                               _mm256_and_si256(mp, _mm256_set1_epi8('.')));
-    lv.rng[v] = _mm256_or_si256(_mm256_or_si256(_mm256_and_si256(md, _mm256_set1_epi8(9)), ma), mt);  // token starts: tested separately
-    lv.nstart[v] = _mm256_andnot_si256(mt, _mm256_set1_epi8(-1));
-  }
-  return lv;
-}
-// Tokens into 64-bit lanes (the dot skipped by the control), the per-token '-' mask when Pm, then the two reduction steps.
-template <unsigned L, bool Pm>
-HL7CORE_HOT __m256i floats_reduce(const __m256i* x, const LockGeo& gd, __m256i& sm) {
-  constexpr unsigned nv = kLockGeo<L, 4>.nv;
-  __m256i t = _mm256_shuffle_epi8(x[0], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[0])));
-  if constexpr (nv == 2) t = _mm256_or_si256(t, _mm256_shuffle_epi8(x[1], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.shuf[1]))));
-  if constexpr (Pm) sm = _mm256_cmpeq_epi8(_mm256_shuffle_epi8(t, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(gd.sgn))), _mm256_set1_epi8('-'));
-  else sm = _mm256_setzero_si256();
-  t = _mm256_subs_epu8(t, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero bytes 0
-  t = _mm256_maddubs_epi16(t, _mm256_set1_epi16(0x010A));
-  return _mm256_madd_epi16(t, _mm256_set1_epi32(0x00010064));
-}
+// (lock_vec_dot, lock_pm_vec_dot and floats_reduce are defined above, with the double engine's decimal locks.)
 // The 8 tokens at q as 8 floats in token order. Mode 0: unsigned; 1: one sign byte at every token start (sbit: its sign bit); 2: '+' or '-'
 // per token. False when the layout test fails for any byte the loads cover.
 template <unsigned L, int Mode>
@@ -2225,13 +2366,8 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
       continue;
     }
     const char* const t = p;
-    bool neg = false;
-    if (*p == '-') {
-      neg = true;
-      ++p;
-    } else if (*p == '+') {
-      ++p;
-    }
+    const bool neg = *p == '-';  // branch-free sign
+    p += static_cast<std::size_t>(neg | (*p == '+'));
     std::uint64_t m = 0;
     unsigned nd = 0, fr = 0;
     bool dot = false;

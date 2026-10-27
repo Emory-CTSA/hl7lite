@@ -447,6 +447,78 @@ TEST_CASE("simd parity: locked per-token sign shapes") {
   report("locked_pm", t);
 }
 
+// Decimal shapes (REQ-043, DES-029): fixed-width tokens [sign]digits '.' digits with the dot at byte K of every token (L 3..8, sign
+// counted, K 0..L-1 so the unlockable dot positions are covered; fraction lengths 0..6), no sign / '-' / '+' / per-token '+'|'-', 1..40
+// tokens (every tail size), cut to every few byte lengths at several start offsets, each token position replaced once by a deviation (second
+// dot, junk, integer, exponent, empty, no digit after the dot, 9+ digits, other length, other separator), uniform runs of the shapes the
+// lock declines (7 fraction digits, dot first or last), and random blocks of decimal shapes between other kinds.
+// frugal: verifies REQ-043
+// frugal: verifies REQ-045
+// frugal: verifies DES-029
+TEST_CASE("simd parity: locked decimal shapes") {
+  std::mt19937_64 g(0x10C40005u);
+  Tally t;
+  const auto tok = [&](unsigned L, unsigned K, int mode) {  // mode 0 none, 1 '-', 2 '+', 3 '+' or '-' per token
+    string s = mode == 1 ? "-" : mode == 2 ? "+" : mode == 3 ? string(1, g() % 2 ? '-' : '+') : "";
+    for (unsigned i = static_cast<unsigned>(s.size()); i < L; ++i) s.push_back(i == K ? '.' : static_cast<char>('0' + g() % 10));
+    return s;
+  };
+  const auto run_of = [&](unsigned L, unsigned K, int mode, char sep, unsigned n) {
+    string s;
+    for (unsigned i = 0; i < n; ++i) {
+      if (i) s.push_back(sep);
+      s += tok(L, K, mode);
+    }
+    return s;
+  };
+  for (const Separators* sp : {&kSepPairs[0], &kSepPairs[3]})
+    for (unsigned L = 3; L <= 8; ++L)
+      for (unsigned K = 0; K < L; ++K)
+        for (int mode = 0; mode < 4; ++mode) {
+          const string s = run_of(L, K, mode, sp->rep, 80);
+          for (unsigned n = 1; n <= 40; ++n) check_case(s.substr(0, n * (L + 1) - 1), *sp, t);
+          for (unsigned len = 1; len <= 80; len += 3) check_case(s.substr(0, len), *sp, t, len % 32);
+          for (unsigned off = 0; off < 32; off += 5) check_case(s.substr(0, 40 + off), *sp, t, off);
+          if (K < 1 || K + 2 > L || (mode && K < 2)) continue;  // the dot positions the lock takes: deviations
+          const char* devs[] = {"7", "1.5", "12.3.4", "1e5", "-", "", "123456789.5", "1.", ".5", "12a.4", "-1.5", "+1.5", "0.0", "-0.0", "1..5"};
+          for (unsigned d = 0; d <= 40; d += 1 + d / 12)
+            for (unsigned k = 0; k <= sizeof devs / sizeof *devs + 1; ++k) {  // k == size: another length; size + 1: another separator
+              string f;
+              for (unsigned i = 0; i < 72; ++i) {
+                if (i) f.push_back(i == d && k == sizeof devs / sizeof *devs + 1 ? sp->comp : sp->rep);
+                if (i == d && k < sizeof devs / sizeof *devs) f += devs[k];
+                else if (i == d && k == sizeof devs / sizeof *devs) f += tok(L == 8 ? 6 : L + 1, K, mode == 3 ? 1 : mode);
+                else f += tok(L, K, mode);
+              }
+              check_case(f, *sp, t);
+            }
+        }
+  for (const char* shape : {"0.1234567", "12.1234567", "1.1234567", "-0.1234567", ".1234567", "1234567.", "0.0000001", "-0.000001", "0000.5", "00.000"}) {
+    string s;
+    for (unsigned i = 0; i < 60; ++i) s += (i ? "~" : "") + string(shape);
+    for (unsigned n : {1u, 3u, 7u, 20u, 60u}) check_case(s.substr(0, n * (string(shape).size() + 1) - 1), kSepPairs[0], t);
+  }
+  for (unsigned f = 0; f < 6000; ++f) {  // decimal blocks between locked shapes of other kinds and non-lockable tokens
+    const Separators& sp = kSepPairs[g() % (sizeof kSepPairs / sizeof *kSepPairs)];
+    const char sep = g() % 2 ? sp.rep : sp.comp;
+    string s;
+    for (unsigned blocks = 2 + g() % 6; blocks; --blocks) {
+      const unsigned kind = g() % 6, L = 4 + g() % 5, n = 1 + g() % 40;
+      const int mode = static_cast<int>(g() % 4);
+      const unsigned K = (mode ? 2 : 1) + g() % (L - (mode ? 3 : 2));  // lockable dot position (1 <= K <= L - 2, K >= 2 behind a sign)
+      for (unsigned i = 0; i < n; ++i) {
+        if (!s.empty()) s.push_back(sep);
+        if (kind <= 2) s += tok(L, K, mode);
+        else if (kind == 3) s += digits(g, 1 + g() % 6, true);
+        else if (kind == 4) s += (g() % 2 ? "-" : "") + digits(g, 1 + g() % 3, true) + "." + digits(g, 1 + g() % 4);
+        else s += random_token(g);
+      }
+    }
+    check_case(s, sp, t, g() % 32);
+  }
+  report("locked_decimals", t);
+}
+
 // Fields whose shape changes several times: blocks of 1..40 tokens of one locked shape (L 1..8, no sign / '-' / '+')
 // or of a non-lockable kind (mixed lengths, decimals, junk), one separator per field.
 // frugal: verifies REQ-043

@@ -1639,3 +1639,46 @@ SSE2 builds of `hl7core_doubles_bench`: unchanged code (the lock is AVX2 only), 
 
 Finding for the owner (not changed here): signed tiny integer tokens cost 13-15 cycles more than unsigned ones on every engine (`tiny/i16/t3s` 35.6 against `t3u` 20.0, AVX2): `ints_tiny` branches on the sign byte and the random sign mispredicts. Plan: branch-free sign (`neg = *p == '-'; p += (*p == '-') | (*p == '+')`), `core/include/hl7core/text.hpp` `ints_tiny` and `int_token`, measured on the `tiny/*/t*s` rows.
 
+## 2026-10-26: double decimal locks and alignment (ISS-072, REQ-043, DES-029)
+Harness `hl7core_doubles_bench` (extended: column 6 = `for_each_number` callback sink; rows `fix/i2f2/pp` constant '+', `mid/*` 24-token fields, `chg/dec` shape changes every 40 tokens). Cycles per token (TSC), minimum of 5 alternated runs x 60 reps, `taskset -c 5 setarch -R`, AVX2 (x86-64-v3, default flags), array sink.
+
+| decision | result |
+|---|---|
+| f64 decimal-shape locks (K > 0): KEPT | `number_dlock` (out of line; array sink on a copy as `number_lock32`; callback sink the same function): reached when the 32-byte integer window fails at once on a token; a 32-byte sniff (separators every L+1 bytes, dots at the same byte K in every token) rejects other data in a few operations; then `dlock_run<L, Mode>` (L 3..8, constant sign / none / `+-` per token): `lock_ok` with the dot as an exact byte, `floats_reduce` (shared with f32, moved up), `double(m) / 10^frac` (the scalar tier's division; mantissa at most 7 digits), sign by xor. Whole groups of 4 only; a changed shape or tail goes on in the walk (re-sniff at once). Counted in `tok_dlock`, `sniffs`, `locks`, `lock_fails`, `groups`. Locked decimal rows -87..-92%, callback sink the same (`fix/i2f2/p0` 30.3 -> 2.8); no unlocked row beyond layout noise (below). Tests: `simd parity: locked decimal shapes` (79k fields: every L 3..8 x dot byte 0..L-1 x 4 sign modes, tails, offsets, deviations, capacity limits, exact-size buffers), `number stats: decode_numbers locks fixed-width decimals`. |
+| Sniff cost on unlockable data | The first version (16-byte sniff, lock vectors built per attempt) cost `wave/real` +5..6.5% and `var/*` +3..4%; the stride/dot pre-check on 32 bytes brought `var/*` to +-0.7% and (aligned builds) `wave/real` to +0.5%. A variant that does not reset the window backoff after a decimal lock was not better (+3.7%): dropped. |
+| Alignment (a): `noinline, aligned(64)` on `decode_numbers`/`decode_ints`/`decode_floats`: DROPPED | Doubles residual `int/i1/p0` +13.5%, `int/i4/p0` +8.3%; ints 83 rows >3% worse, 56 >7.5% (`tiny/u16/t1u` +28.6%: the call is a visible part of 14-cycle rows); floats 9 rows >3%. The always-inline kernels sit in whatever function contains them, so a function attribute cannot align them. |
+| Alignment (b): compile options: NOT SET (owner decision) | With the decimal lock, default flags move unchanged rows: 13 of 31 doubles rows >3% worse than the old binary, 4 >7.5% (`int/i1/p0` +12..17%, `fix/i4f3/p100`, `fix/i1f6/p100` +8%, `wave/real` +6%); ints_bench 4 rows <= +3.7%, floats_bench 0. `-falign-functions=64 -falign-loops=16` makes the doubles rows clean (0 rows >3% worse than the old default binary, 17 better) but moves ints/floats rows both ways even on the OLD code (ints: 11 rows >3% worse, 4 >7.5%, `mid/i32/i3` +9.5%, 31 better; floats 7 rows <= +4.7%). `-falign-functions=64 -falign-loops=32`: ints 15 worse (1 >7.5%), floats 15 worse (5 >7.5%, +10.7%), doubles `int/i1/p0` +6.5%. `-falign-functions=32` (with or without loops=16) is worse on ints (18 rows >7.5%, `tiny/i32/t6u` +23%). No variant loses no row on all three harnesses, so no flag is set; the rule "no row loses" cannot be met by alignment, only the doubles harness alone is made stable by `-falign-functions=64 -falign-loops=16`. |
+
+Doubles harness, old binary (HEAD) against new, default flags (callback column within +-1.5% of the same table):
+
+| row | before | after | delta |
+|---|---:|---:|---:|
+| fix/i1f1/p0 | 23.33 | 2.73 | -88.3% |
+| fix/i1f1/p100 | 25.24 | 2.83 | -88.8% |
+| fix/i2f2/p0 | 30.29 | 2.84 | -90.6% |
+| fix/i2f2/p100 | 30.29 | 3.05 | -89.9% |
+| fix/i2f2/pp | 30.41 | 3.17 | -89.6% |
+| fix/i3f3/p0 | 36.26 | 3.14 | -91.3% |
+| fix/i3f3/p100 | 37.22 | 4.70 | -87.4% |
+| fix/i4f3/p0 | 39.39 | 4.20 | -89.3% |
+| fix/i1f6/p0 | 39.27 | 4.21 | -89.3% |
+| pm/i1f2 | 41.62 | 4.29 | -89.7% |
+| pm/i2f3 | 46.94 | 4.76 | -89.9% |
+| mid/i2f2 (24 tokens) | 32.36 | 11.34 | -65.0% |
+| mid/i1f1 | 26.39 | 9.80 | -62.9% |
+| chg/dec | 26.36 | 4.17 | -84.2% |
+| fix/i{1..4}f*/p50, var/*, wave/real (not lockable) | 37.5-89 | +3.7..+6.9% | layout (aligned build: -3..+0.5%) |
+| int/i1/p0, int/i4/p0 (K = 0 locks, code unchanged) | 2.00, 2.18 | 2.35, 2.34 | +17.5%, +7.3% (layout) |
+
+
+## 2026-10-26: sign fix, D3 and dt counters (ISS-072, REQ-059, REQ-050)
+Cycles per token (TSC reference cycles), minimum of 5 alternated runs x 40 reps, `taskset -c 7 setarch -R`, AVX2 build; "before" = HEAD binary, "after" = this tree.
+Harnesses: `hl7core_ints_bench`, `hl7core_floats_bench`, new `hl7core_time_bench` (`parse/` = split + `TimeParser::parse` only, `brief/` = `decode_times_brief`, `count/` = `decode_times`, each checked against `parse_reference`).
+
+| decision | result |
+|---|---|
+| Branch-free sign in `ints_tiny`/`int_token` (`int_sign`, branch-free `int_fit`): KEPT | Signed tiny rows: `i16/t1s` 29.0 -> 15.0, `t3s` 35.6 -> 18.1, `t5s` 40.1 -> 26.0, `t10s` 43.0 -> 33.0; `i32/t1s` 29.8 -> 17.0, `t3s` 37.2 -> 20.1, `t10s` 45.2 -> 31.6 (signed now equals unsigned). `short4/*/var` -27..-28%, `mid/*/var` -11..-19%, `long/i16/*` -3..-7%. COST: unsigned data pays the sign test on the load chain: `i16/t8u..t10u` +16..23%, `u16/t5..t10` +15..19% (`u32` and `i32` t1..t6 unsigned -4..-12%); same code compiled with the unsigned engines on the old branches moved them +25..35% (`u32`), i.e. the unsigned rows track code layout; a variant that kept the sign byte off the load chain (first byte consumed as digit-or-sign, loop from byte 2) made the loop trip count depend on the sign and mispredicted again (+60..130% on `u*` plus-mix rows). Owner call: signed -25..-49% vs unsigned +0..+23% on some rows. |
+| `floats_tiny` branch-free sign: KEPT; `float_token`: NOT CHANGED | `f32 tiny/1` 36.4 -> 31.4, `tiny/123` 41.6 -> 36.5, `tiny/1.5` 41.8 -> 36.9, `tiny/123456.7` 57.0 -> 50.0 (mixed sign, -7..-14%); `tiny/-12` +5%, `tiny/-123456` +3% (noise/layout). In `float_token` the branch-free form slowed `fix/*` general-path rows, so it keeps the branches. |
+| D3 (uint32 accumulation) `ints_tiny` + 32-bit `int_fit`: NOT KEPT | Worse than the 64-bit loop on 53 of 72 tiny rows (`i16/t1` +20%, `t10` +64..71% for the 64-bit re-sum of 10-digit tokens), gains only `u16/t5..t9` -4..-11%. |
+| D3 `floats_tiny` uint32 mantissa: NOT KEPT | 8 tiny rows: 0 moved beyond 3%. `int_token` D3 not tried (its SWAR paths are 64-bit by design; the byte loop is the rare fallback). |
+| dt `decode_times` / `TimeCount`: KEPT | `parse()` untouched (14-digit SWAR path carries no counters). Tallies are bumped from the token text in the field loop. Single-token fields `count/` - `parse/`: t14 +16, t14off +1, t12 +16, t8 +17 (zeroing + copy-out of the 104-byte struct; a 184-byte first version was zeroed by `rep stos`, +37 cycles, hence 32-bit tallies); 4-token fields +3..+6 per token. `DtEngine::decode` uses `decode_times_brief` (parsed/bad/first bad only): `brief/` vs `parse/` within +-3 on every row (t14 78.4 / 80.6, m14 113.3 / 106.7, mix 130.5 / 131.0, bad 91.4 / 91.3). |
