@@ -1,0 +1,8 @@
+[
+  {"ref": "$tzcore", "type": "issue", "title": "TimeParser: stateful DST resolution (first occurrence until the clock walks back, then standard), gap shifts forward, tz required for site profiles",
+   "body": "Owner decision 2026-10-28. Input parsing uses the profile zone for offset-less times; stored/internal times are int64 epoch ns UTC. Ambiguous fall-back hour: messages assumed in order; keep the first (DST) occurrence until the timestamp walks back, then use the standard-time one. Nonexistent (spring-forward) local time: shift forward by the gap. Profile validator rejects a site profile without tz (zone or fixed_offset_minutes). Replaces the ambiguous_local/nonexistent_local errors.",
+   "tags": ["task"], "links": {"part_of": ["REQ-020"]}},
+  {"ref": "$tzpy", "type": "issue", "title": "hl7lite: same DST resolution in the Python oracle, epoch-ns internal and parquet times, tz applied only at parse and explicit output",
+   "body": "Python parse path (hl7_datatypes parse_time_tz or equivalent) gets the same stateful resolver per stream so engine parity holds; row dicts/patient merge/parquet legacy layout use epoch ns (datetime64[ns,UTC] stays only as the legacy parquet logical type), explicit output (JSON/strings) formats with the profile zone. Closes the tz-naive writer xfail.",
+   "tags": ["task"], "links": {"part_of": ["REQ-020"], "depends_on": ["$tzcore"]}}
+]
