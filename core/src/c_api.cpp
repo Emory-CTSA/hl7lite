@@ -11,6 +11,7 @@
 #include "hl7core/batch.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/fixtures.hpp"
+#include "hl7core/legacy_rows.hpp"
 #include "hl7core/profile.hpp"
 
 // frugal: DES-013
@@ -30,6 +31,11 @@ struct hl7c_extractor {
   hl7core::Message msg;
   hl7core::BatchReport rep;
   std::int64_t records = 0, rows = 0, typed = 0, extras = 0;
+};
+
+// frugal: REQ-068
+struct hl7c_rows {
+  hl7core::LegacyRowBuilder rb;
 };
 
 namespace {
@@ -324,6 +330,102 @@ void hl7c_extractor_reset_report(hl7c_extractor* e) {
   if (!e) return;
   e->rep = hl7core::BatchReport{};
   e->records = e->rows = e->typed = e->extras = 0;
+}
+
+// frugal: REQ-068
+hl7c_status hl7c_rows_create(const char* profile_json, int64_t len, hl7c_rows** out) {
+  if (!out) return err(HL7C_E_ARG, 2);
+  *out = nullptr;
+  if (!profile_json) return err(HL7C_E_ARG, 0);
+  try {
+    const std::string_view js = len < 0 ? std::string_view(profile_json) : std::string_view(profile_json, static_cast<std::size_t>(len));
+    const hl7core::LoadResult lr = hl7core::load_profile(js);
+    if (!lr.ok()) return err(HL7C_E_PROFILE, -1);
+    *out = new hl7c_rows{hl7core::LegacyRowBuilder(lr.profile)};
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
+  }
+  return ok();
+}
+void hl7c_rows_free(hl7c_rows* r) { delete r; }
+
+hl7c_status hl7c_rows_option(hl7c_rows* r, int32_t option, const char* key, const char* value) {
+  if (!r) return err(HL7C_E_ARG, 0);
+  if (!key) return err(HL7C_E_ARG, 2);
+  try {
+    hl7core::LegacyOptions& o = r->rb.options();
+    switch (option) {
+      case HL7C_ROWS_OPT_SIGNAL_TYPE: o.signal_types.emplace_back(key); break;
+      case HL7C_ROWS_OPT_CHANNEL_TYPE:
+        if (!value) return err(HL7C_E_ARG, 3);
+        o.channel_type[key] = value;
+        break;
+      case HL7C_ROWS_OPT_ORU_DEFAULT_TYPE: o.oru_default_type = key; break;
+      case HL7C_ROWS_OPT_WAVEFORM_DEFAULT_TYPE: o.waveform_default_type = key; break;
+      case HL7C_ROWS_OPT_SAMPLE_PERIOD_MARKER: o.sample_period_marker = key; break;
+      case HL7C_ROWS_OPT_WAVEFORM_VALUE_TYPE: o.waveform_value_type = key; break;
+      default: return err(HL7C_E_RANGE, option);
+    }
+  } catch (...) {
+    return err(HL7C_E_NOMEM, -1);
+  }
+  return ok();
+}
+
+const char* hl7c_rows_kind_name(int32_t kind) { return hl7core::legacy_kind_name(kind); }
+
+const char* hl7c_rows_error_name(int32_t error) {
+  if (error < 0 || error > static_cast<int32_t>(hl7core::LegacyErr::profile_field)) return nullptr;
+  return hl7core::legacy_err_name(static_cast<hl7core::LegacyErr>(error));
+}
+
+hl7c_status hl7c_rows_batch_create(int32_t kind, hl7c_batch** out) {
+  if (!out) return err(HL7C_E_ARG, 1);
+  *out = nullptr;
+  if (kind < 0 || kind >= HL7C_ROWS_BATCH_COUNT) return err(HL7C_E_RANGE, kind);
+  try {
+    *out = new hl7c_batch{hl7core::RecordBatch(hl7core::legacy_columns(kind)), {}};
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
+  }
+  return ok();
+}
+
+// frugal: REQ-068
+hl7c_status hl7c_extract_message(hl7c_rows* r, hl7c_batch* const* batches, const char* msg, int64_t len, int32_t* kind,
+                                 int32_t* error, int64_t* rows) {
+  if (!r) return err(HL7C_E_ARG, 0);
+  if (!batches) return err(HL7C_E_ARG, 1);
+  if (!msg || len < 0) return err(HL7C_E_ARG, 2);
+  if (!kind || !error || !rows) return err(HL7C_E_ARG, 4);
+  static_assert(HL7C_ROWS_PAT == hl7core::kLegacyPat && HL7C_ROWS_KIND_COUNT == hl7core::kLegacyKinds);
+  hl7core::RecordBatch* bs[HL7C_ROWS_BATCH_COUNT];
+  for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) {
+    bs[k] = nullptr;
+    if (!batches[k]) {
+      if (k == HL7C_ROWS_PAT) continue;
+      return err(HL7C_E_ARG, 1);
+    }
+    const auto cols = hl7core::legacy_columns(k);
+    const hl7core::RecordBatch& b = batches[k]->b;
+    if (b.column_count() != cols.size() || b.column(0).desc.name != cols[0].name) return err(HL7C_E_BINDING, k);
+    bs[k] = &batches[k]->b;
+  }
+  try {
+    const auto o = r->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), bs);
+    *kind = o.kind;
+    *error = static_cast<int32_t>(o.err);
+    *rows = static_cast<int64_t>(o.rows);
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
+  }
+  return ok();
 }
 
 }  // extern "C"

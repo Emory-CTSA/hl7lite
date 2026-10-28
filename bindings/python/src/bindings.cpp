@@ -64,6 +64,15 @@ struct Extractor {
   ~Extractor() { hl7c_extractor_free(e); }
 };
 
+// frugal: REQ-068
+struct Rows {
+  hl7c_rows* r = nullptr;
+  Rows() = default;
+  Rows(const Rows&) = delete;
+  Rows& operator=(const Rows&) = delete;
+  ~Rows() { hl7c_rows_free(r); }
+};
+
 int32_t type_from(const py::object& t) {
   if (!py::isinstance<py::str>(t)) return t.cast<int32_t>();
   static const std::pair<const char*, int32_t> names[] = {
@@ -219,6 +228,58 @@ PYBIND11_MODULE(_core, m) {
         return d;
       })
       .def("reset_report", [](Extractor& s) { hl7c_extractor_reset_report(s.e); });
+
+  // frugal: REQ-068
+  // Legacy rows (ABI 4): Rows(profile_json); option(name, key, value=""); new_batches() -> [Batch] by kind;
+  // extract(batches, message) -> (kind, error, rows); kind -1 / error 0 as in hl7c_extract_message.
+  py::class_<Rows>(m, "Rows")
+      .def(py::init([](const std::string& profile_json) {
+        auto x = std::make_unique<Rows>();
+        check(hl7c_rows_create(profile_json.data(), static_cast<int64_t>(profile_json.size()), &x->r), "Rows");
+        return x;
+      }), py::arg("profile_json"))
+      .def("option", [](Rows& s, const std::string& name, const std::string& key, const std::string& value) {
+        static const std::pair<const char*, int> opts[] = {
+            {"signal_type", HL7C_ROWS_OPT_SIGNAL_TYPE}, {"channel_type", HL7C_ROWS_OPT_CHANNEL_TYPE},
+            {"oru_default_type", HL7C_ROWS_OPT_ORU_DEFAULT_TYPE}, {"waveform_default_type", HL7C_ROWS_OPT_WAVEFORM_DEFAULT_TYPE},
+            {"sample_period_marker", HL7C_ROWS_OPT_SAMPLE_PERIOD_MARKER}, {"waveform_value_type", HL7C_ROWS_OPT_WAVEFORM_VALUE_TYPE}};
+        for (const auto& o : opts)
+          if (name == o.first) {
+            check(hl7c_rows_option(s.r, o.second, key.c_str(), value.c_str()), "option");
+            return;
+          }
+        throw std::invalid_argument("unknown rows option: " + name);
+      }, py::arg("name"), py::arg("key"), py::arg("value") = "")
+      .def_static("kind_names", [] {
+        py::list l;
+        for (int32_t k = 0; k < HL7C_ROWS_KIND_COUNT; ++k) l.append(hl7c_rows_kind_name(k));
+        return l;
+      })
+      .def_static("error_name", [](int32_t e) {
+        const char* n = hl7c_rows_error_name(e);
+        if (!n) throw std::invalid_argument("unknown rows error");
+        return std::string(n);
+      })
+      .def("new_batches", [](Rows&) {
+        py::list l;
+        for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) {
+          auto b = std::make_unique<Batch>();
+          check(hl7c_rows_batch_create(k, &b->b), "new_batches");
+          l.append(py::cast(std::move(b)));
+        }
+        return l;
+      })
+      .def("extract", [](Rows& s, const py::list& batches, const py::object& text) {
+        if (py::len(batches) != HL7C_ROWS_BATCH_COUNT) throw std::invalid_argument("extract: one batch per kind, then pat_infos");
+        hl7c_batch* bs[HL7C_ROWS_BATCH_COUNT];
+        for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) bs[k] = batches[static_cast<size_t>(k)].cast<Batch&>().b;
+        std::string hold;
+        const auto v = text_view(text, hold);
+        int32_t kind = -1, error = 0;
+        int64_t rows = 0;
+        check(hl7c_extract_message(s.r, bs, v.data(), static_cast<int64_t>(v.size()), &kind, &error, &rows), "extract");
+        return py::make_tuple(kind, error, rows);
+      }, py::arg("batches"), py::arg("message"));
 
   m.def("fixture_batch", [](py::object kind, uint64_t seed) {
     int32_t k = -1;

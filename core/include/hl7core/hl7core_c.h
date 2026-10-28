@@ -31,7 +31,8 @@ extern "C" {
 #define HL7C_API __attribute__((visibility("default")))
 #endif
 
-#define HL7C_ABI_VERSION 3   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options */
+#define HL7C_ABI_VERSION 4   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
+                                4: legacy rows (hl7c_rows_*, hl7c_extract_message) */
 
 typedef enum hl7c_code {
   HL7C_OK = 0,
@@ -138,6 +139,34 @@ HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch*
 HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
 HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
 HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
+
+/* ---- Legacy rows (ABI 4; ISS-107, REQ-068; hl7core/legacy_rows.hpp) ----
+ * The rows of the pure-Python hl7lite extractor (to_row_dicts), one batch per kind (adt, vitals, alarm, waveform), with
+ * the profile's recipes, dispatch and zone. Site content (signal types, channel types, ...) is set with hl7c_rows_option.
+ * hl7c_extract_message appends a message's rows to batches[kind]; *error != 0 means the legacy code raised (or the case
+ * is outside the parity claim) and no row was stored. */
+typedef struct hl7c_rows hl7c_rows;
+#define HL7C_ROWS_KIND_COUNT 4
+#define HL7C_ROWS_PAT 4                         /* batch index of the pat_infos entries (get_pid_loc_mapping) */
+#define HL7C_ROWS_BATCH_COUNT 5
+#define HL7C_ROWS_OPT_SIGNAL_TYPE 1             /* key: an allowed OBR-4.2 value */
+#define HL7C_ROWS_OPT_CHANNEL_TYPE 2            /* key: channel name, value: channel_type */
+#define HL7C_ROWS_OPT_ORU_DEFAULT_TYPE 3        /* key: channel_type of an unmapped vitals/alarm channel */
+#define HL7C_ROWS_OPT_WAVEFORM_DEFAULT_TYPE 4   /* key: channel_type of an unmapped waveform channel */
+#define HL7C_ROWS_OPT_SAMPLE_PERIOD_MARKER 5    /* key: substring of the sample-period OBX name ("" = none) */
+#define HL7C_ROWS_OPT_WAVEFORM_VALUE_TYPE 6     /* key: OBX-2 of the waveform sample OBX */
+HL7C_API hl7c_status hl7c_rows_create(const char* profile_json, int64_t len, hl7c_rows** out); /* len < 0: NUL-terminated */
+HL7C_API void hl7c_rows_free(hl7c_rows* r); /* NULL is a no-op */
+HL7C_API hl7c_status hl7c_rows_option(hl7c_rows* r, int32_t option, const char* key, const char* value);
+HL7C_API const char* hl7c_rows_kind_name(int32_t kind);  /* NULL if out of range */
+HL7C_API const char* hl7c_rows_error_name(int32_t error); /* NULL if out of range */
+/* empty batch in the layout of a kind, or of the pat_infos entries (HL7C_ROWS_PAT) */
+HL7C_API hl7c_status hl7c_rows_batch_create(int32_t kind, hl7c_batch** out);
+/* batches: HL7C_ROWS_BATCH_COUNT batches from hl7c_rows_batch_create, index = kind, then HL7C_ROWS_PAT (may be NULL: no
+ * pat_infos); HL7C_E_BINDING, position = index, for a batch of another layout. kind: -1 or the dispatched kind; error: 0
+ * or a reason; rows: rows appended to batches[kind] (pat_infos: 1 entry, 2 for vitals). */
+HL7C_API hl7c_status hl7c_extract_message(hl7c_rows* r, hl7c_batch* const* batches, const char* msg, int64_t len,
+                                          int32_t* kind, int32_t* error, int64_t* rows);
 
 #ifdef __cplusplus
 }
