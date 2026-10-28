@@ -59,8 +59,12 @@ vector<Rec> naive(string_view f, const vector<PlanEntry>& plan, const Separators
 }
 
 PlanRef ref(const vector<PlanEntry>& v) { return PlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255}; }
+// A plan classified at build time (shape and maxc set), as the router hands it out.
+PlanRef ref_shaped(const vector<PlanEntry>& v) {
+  return PlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255, plan_shape(v.data(), v.size()), plan_maxc(v.data(), v.size())};
+}
 
-enum class How { dispatch, scalar, a, b, escape };
+enum class How { dispatch, shaped, scalar, a, b, escape };
 
 vector<Rec> run(string_view f, const vector<PlanEntry>& plan, const Separators& s, How how) {
   vector<Rec> out;
@@ -70,6 +74,7 @@ vector<Rec> run(string_view f, const vector<PlanEntry>& plan, const Separators& 
   };
   switch (how) {
     case How::dispatch: slice_field(f, ref(plan), s, false, sink); break;
+    case How::shaped: slice_field(f, ref_shaped(plan), s, false, sink); break;
     case How::escape: slice_field(f, ref(plan), s, true, sink); break;
     case How::scalar: detail::slice_scalar(f, ref(plan), s, sink); break;
     case How::a: detail::slice_a(f, ref(plan), s, sink); break;
@@ -95,6 +100,7 @@ void check(string_view f, const vector<PlanEntry>& plan, const Separators& s = {
   };
   REQUIRE(sorted(sc) == want);
   REQUIRE(run(f, plan, s, How::dispatch) == sc);
+  REQUIRE(run(f, plan, s, How::shaped) == sc);   // frugal: verifies ISS-085
   REQUIRE(run(f, plan, s, How::escape) == sc);
   REQUIRE(run(f, plan, s, How::a) == sc);
   if (all_c1(plan)) REQUIRE(run(f, plan, s, How::b) == sc);

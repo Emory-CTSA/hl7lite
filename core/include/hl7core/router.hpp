@@ -32,9 +32,25 @@ inline constexpr unsigned kRoutingMaxField = 96;
 
 // A resolved plan: empty (n == 0) for the none plan and for every plan with an unbuilt engine. `id` is the table's plan id (255: a
 // plan made from a profile `engine` key, see ValueRule).
+// `shape` is the slicer's dispatch (plan_shape): 0 = not classified (slice_field classifies per call).
+enum : std::uint8_t { kShapeUnknown = 0, kShapeC1 = 1, kShapeStream = 2, kShapeMixed = 3, kShapeA = 4 };   // A: no whole-field entry; maxc in PlanRef
+inline std::uint8_t plan_shape(const PlanEntry* e, unsigned n) {
+  bool c1 = true, stream = true, any0 = false;
+  for (unsigned i = 0; i < n; ++i) {
+    c1 = c1 && e[i].comp == 1 && e[i].sub == 0;
+    stream = stream && e[i].comp == 0;
+    any0 = any0 || e[i].comp == 0;
+  }
+  return n == 0 ? kShapeMixed : c1 ? kShapeC1 : stream ? kShapeStream : any0 ? kShapeMixed : kShapeA;
+}
+inline std::uint8_t plan_maxc(const PlanEntry* e, unsigned n) {
+  unsigned m = 0;
+  for (unsigned i = 0; i < n; ++i) m = e[i].comp > m ? e[i].comp : m;
+  return static_cast<std::uint8_t>(m);
+}
 struct PlanRef {
   const PlanEntry* e = nullptr;
-  std::uint8_t n = 0, id = 0;
+  std::uint8_t n = 0, id = 0, shape = kShapeUnknown, maxc = 0;
   bool none() const { return n == 0; }
   const PlanEntry* begin() const { return e; }
   const PlanEntry* end() const { return e + n; }

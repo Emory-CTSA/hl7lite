@@ -158,10 +158,7 @@ void slice_scalar(std::string_view f, PlanRef plan, const Separators& s, Sink&& 
 // frugal: DES-044
 // frugal: REQ-055
 template <class Sink>
-void slice_a(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
-  bool all_c1, live = true;
-  const unsigned maxc = slice_stream_entries(f, plan, sink, all_c1, live);
-  if (maxc == 0 || !live) return;
+__attribute__((noinline)) void slice_a_body(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink, unsigned maxc) {
   SliceMachine<std::remove_reference_t<Sink>> m{f.data(), plan, sink};
   const char* const d = f.data();
   const std::size_t n = f.size();
@@ -188,14 +185,19 @@ void slice_a(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
   if (m.live && m.comp <= maxc) m.finish(n);
 }
 
+template <class Sink>
+void slice_a(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
+  bool all_c1, live = true;
+  const unsigned maxc = slice_stream_entries(f, plan, sink, all_c1, live);
+  if (maxc == 0 || !live) return;
+  slice_a_body(f, plan, s, sink, maxc);
+}
+
 // Method B: every slice is component 1 (sub 0), the text up to the first `^` or `~` of each repetition.
 // frugal: DES-044
 // frugal: REQ-055
 template <class Sink>
-void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
-  bool all_c1, live = true;
-  slice_stream_entries(f, plan, sink, all_c1, live);
-  if (!all_c1 || !live) return;
+__attribute__((noinline)) void slice_b_body(std::string_view f, PlanRef plan, Sink&& sink, const Separators& s) {
   const char* const d = f.data();
   const std::size_t n = f.size();
   std::uint32_t rep = 0;
@@ -227,6 +229,14 @@ void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
   if (want) out(n);
 }
 
+template <class Sink>
+void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
+  bool all_c1, live = true;
+  slice_stream_entries(f, plan, sink, all_c1, live);
+  if (!all_c1 || !live) return;
+  slice_b_body(f, plan, sink, s);
+}
+
 }  // namespace detail
 
 // Slices `field` by `plan` into `sink`. `has_escape` is Message::has_escape(): a message with an escape sequence takes the scalar
@@ -234,12 +244,31 @@ void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
 // frugal: DES-041
 template <class Sink>
 void slice_field(std::string_view field, PlanRef plan, const Separators& seps, bool has_escape, Sink&& sink) {
-  if (plan.n == 0 || field.empty()) return;
   if (has_escape) return detail::slice_scalar(field, plan, seps, sink);
-  bool all_c1 = true;
-  for (unsigned i = 0; i < plan.n; ++i) all_c1 = all_c1 && (plan.e[i].comp == 1 && plan.e[i].sub == 0);
-  if (all_c1) return detail::slice_b(field, plan, seps, sink);
-  detail::slice_a(field, plan, seps, sink);
+  if (plan.shape == kShapeC1) return detail::slice_b_body(field, plan, sink, seps);   // classified at plan build: no entry pass
+  if (plan.shape == kShapeA) return detail::slice_a_body(field, plan, seps, sink, plan.maxc);
+  if (plan.shape == kShapeStream) {
+    if (!field.empty())
+      for (unsigned i = 0; i < plan.n; ++i)
+        if (!sink(0u, static_cast<std::uint8_t>(i), field)) return;
+    return;
+  }
+  // One pass over the entries: stream the whole-field ones, find the highest component and whether the plan is only component 1.
+  bool all_c1 = true, live = true;
+  unsigned maxc = 0;
+  for (unsigned i = 0; i < plan.n; ++i) {
+    const PlanEntry& e = plan.e[i];
+    if (e.comp == 0) {
+      all_c1 = false;
+      if (live) live = sink(0u, static_cast<std::uint8_t>(i), field);
+      continue;
+    }
+    if (e.comp > maxc) maxc = e.comp;
+    all_c1 = all_c1 && e.comp == 1 && e.sub == 0;
+  }
+  if (maxc == 0 || !live) return;
+  if (all_c1) return detail::slice_b_body(field, plan, sink, seps);
+  detail::slice_a_body(field, plan, seps, sink, maxc);
 }
 
 // Into a caller-sized buffer: returns the records written; `*overflow` (if given) is set when more were produced than `cap` holds

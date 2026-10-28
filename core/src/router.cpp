@@ -161,7 +161,7 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
       // an engine this build does not instantiate (or the file marks 255) is an unbuilt plan, whatever the flag says
       if (e.engine >= kEngineIdCount || !engine_instantiated(static_cast<EngineId>(e.engine))) pl.unbuilt = true;
     }
-    pl.ref = pl.unbuilt || cnt == 0 ? PlanRef{nullptr, 0, static_cast<std::uint8_t>(i)} : PlanRef{t.entries_.data() + first, static_cast<std::uint8_t>(cnt), static_cast<std::uint8_t>(i)};
+    pl.ref = pl.unbuilt || cnt == 0 ? PlanRef{nullptr, 0, static_cast<std::uint8_t>(i)} : PlanRef{t.entries_.data() + first, static_cast<std::uint8_t>(cnt), static_cast<std::uint8_t>(i), plan_shape(t.entries_.data() + first, cnt), plan_maxc(t.entries_.data() + first, cnt)};
   }
   for (std::uint64_t i = 0; i < pool_len; ++i)
     if (p[pool_off + i] >= nplan) return RoutingErr::bad_layout;

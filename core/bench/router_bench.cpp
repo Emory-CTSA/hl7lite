@@ -132,7 +132,7 @@ __attribute__((noinline)) std::size_t slice_one(How how, std::string_view f, Pla
   return c.n * 1000003 + c.bytes;
 }
 
-PlanRef ref(const Class& c) { return PlanRef{c.plan.data(), static_cast<std::uint8_t>(c.plan.size()), 255}; }
+PlanRef ref(const Class& c) { return PlanRef{c.plan.data(), static_cast<std::uint8_t>(c.plan.size()), 255, plan_shape(c.plan.data(), c.plan.size()), plan_maxc(c.plan.data(), c.plan.size())}; }
 
 bool all_c1(const Class& c) {
   for (const auto& e : c.plan)
