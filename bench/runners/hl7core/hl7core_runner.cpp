@@ -289,6 +289,14 @@ struct Hl7coreRunner {
     // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (PlanExtractor: version selected once per message, plan
     // lookups cached) instead of the NM/NA test. A single f32 stream plan decodes as above; other non-empty plans are sliced (a sliced
     // field's slice sizes stand for its decode); no plan = repetition sizes, as for text. FNV checksums equal router off on NM/NA data.
+    [[gnu::noinline]] static double router_slice(sv v, const hl7core::PlanRef& plan, const hl7core::Message& m) {
+        double acc = 0;
+        hl7core::slice_field(v, plan, m.separators(), m.has_escape(), [&](std::uint32_t, std::uint8_t, sv t) {
+            acc += (double)t.size();
+            return true;
+        });
+        return acc;
+    }
     // frugal: REQ-055
     static bool process_router(State& st, sv rec, bool extract, Checks& c) {
         const hl7core::Message& m = st.msg;
@@ -298,7 +306,6 @@ struct Hl7coreRunner {
         const std::size_t n = m.segment_count();
         if (extract) {
             if (!st.ex) st.ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
-            st.ex->begin(m);
         }
         const hl7core::PlanExtractor::Routed* memo = nullptr;
         std::uint16_t memo_w = 0;
@@ -316,6 +323,7 @@ struct Hl7coreRunner {
                         std::uint16_t w = 0;
                         if (ty.size() == 2) std::memcpy(&w, ty.data(), 2);
                         if (!memo || w != memo_w || ty.size() != 2) {
+                            if (!memo) st.ex->begin(m);   // the first OBX of the message (memo is null): a message with no OBX never needs the version
                             memo = &st.ex->obx5(ty);
                             memo_w = ty.size() == 2 ? w : 0;
                         }
@@ -336,10 +344,7 @@ struct Hl7coreRunner {
                                 RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
                             }
                         } else if (plan.n) {
-                            hl7core::slice_field(v, plan, m.separators(), m.has_escape(), [&](std::uint32_t, std::uint8_t, sv t) {
-                                acc += (double)t.size();
-                                return true;
-                            });
+                            acc += router_slice(v, plan, m);   // out of line: keeps the segment loop as tight as the router-off one
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
                         }

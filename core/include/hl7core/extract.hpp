@@ -79,22 +79,37 @@ class PlanExtractor {
   // one comparison).
   void begin(const Message& m) {
     const std::string_view v = m.segment_count() ? m.field(0, 12) : std::string_view();
-    bool same = v.size() == last_n_;   // last_n_ > 8: nothing cached
-    for (std::size_t i = 0; same && i < v.size(); ++i) same = v[i] == last_[i];
-    if (!same) {
+    // last_n_ > 8: nothing cached. A text of up to 8 bytes is compared as one packed word (two overlapping loads).
+    const std::uint64_t key = v.size() <= 8 ? pack8(v.data(), v.size()) : 0;
+    if (v.size() != last_n_ || key != last_key_) {
       const unsigned nv = rt_->version_index(v);
       if (!have_ver_ || nv != ver_) clear_caches();
       ver_ = nv;
       have_ver_ = true;
-      if (v.size() <= sizeof last_) {
+      if (v.size() <= 8) {
         last_n_ = static_cast<unsigned char>(v.size());
-        std::memcpy(last_, v.data(), v.size());
+        last_key_ = key;
       } else {
         last_n_ = 255;
       }
     }
   }
   unsigned version() const { return ver_; }
+  static std::uint64_t pack8(const char* p, std::size_t n) {   // n <= 8; reads only inside [p, p + n)
+    if (n >= 4) {
+      std::uint32_t a, b;
+      std::memcpy(&a, p, 4);
+      std::memcpy(&b, p + n - 4, 4);
+      return a | (static_cast<std::uint64_t>(b) << 32);
+    }
+    if (n >= 2) {
+      std::uint16_t a, b;
+      std::memcpy(&a, p, 2);
+      std::memcpy(&b, p + n - 2, 2);
+      return a | (static_cast<std::uint32_t>(b) << 16);
+    }
+    return n ? static_cast<unsigned char>(p[0]) : 0;
+  }
 
   // The router answer for `field` of segment `seg` of the message passed to begin(). Empty plan = leave the field as text.
   // The perfect-hash probes (two modulos each) are cached per version in small direct-mapped tables: the OBX.2 type -> plan, and the
@@ -254,7 +269,7 @@ class PlanExtractor {
   unsigned ver_ = 0;
   bool have_ver_ = false;
   unsigned char last_n_ = 255;
-  char last_[8] = {};
+  std::uint64_t last_key_ = 0;
   std::vector<std::uint64_t> buf_;
   std::vector<float> list_;
   struct CodeSlot {   // one engine per generated dictionary (the hash is built once)
