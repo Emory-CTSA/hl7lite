@@ -21,6 +21,7 @@ option(HL7CORE_BUILD_MICROBENCH "Build the SIMD micro-benchmarks (core/bench, ta
 option(HL7CORE_BUILD_BENCH     "Build the benchmark runner (bench/runners/hl7core)"    OFF)
 option(HL7CORE_PKG_TEST      "Register the clean-install packaging ctest (label: packaging; slow, opt-in)" OFF)
 option(HL7CORE_ENABLE_ASAN    "Enable AddressSanitizer + UBSan"                       OFF)
+option(HL7CORE_WERROR        "Make compiler warnings fatal (ISS-110; ON in the test-avx2 preset)" OFF)
 option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes ASan)"   OFF)
 
 # ── Compiler flags (as rapids) ────────────────────────────────────────────────
@@ -28,6 +29,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 add_compile_options(-Wall -Wextra -Wpedantic -Werror=deprecated-declarations)  # ISS-074: the double number API is deprecated
+if(HL7CORE_WERROR)
+    add_compile_options(-Werror)  # ISS-110
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(-g3 -O0)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")

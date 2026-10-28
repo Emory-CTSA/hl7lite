@@ -92,7 +92,7 @@ TEST_CASE("profile tool: yaml_coercible flags what a YAML reader would coerce", 
                         "10001", "-5", "+7", "1e3", "1E3", "1.5", ".5", "1.", "1_000", "0x1F", "0o17", "0b101", ".inf",
                         ".NaN", "1:30", "2001-12-14", "1,000"})
     CHECK(yaml_coercible(s));
-  for (const char* s : {"4G", "T4??-01", "EUH-4G", "41ICU", "4107-01", "NORTH", "a1", "1e", "0x", "10-20", "x:y", "e3",
+  for (const char* s : {"4G", "T4?\?-01", "EUH-4G", "41ICU", "4107-01", "NORTH", "a1", "1e", "0x", "10-20", "x:y", "e3",
                         "Hospital", "none", "nope", "1.2.3", "MDC_ECG"})
     CHECK_FALSE(yaml_coercible(s));
 }

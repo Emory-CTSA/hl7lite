@@ -180,7 +180,7 @@ namespace {
 struct RefSplitter {  // the algorithm of RecordSplitter before the mask scan
   string_view data_;
   std::size_t pos_ = 0;
-  SeparatorCounts counts_;
+  SeparatorCounts counts_{};
   bool next(string_view& rec) {
     const char* const base = data_.data();
     const std::size_t n = data_.size();
