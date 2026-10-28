@@ -91,3 +91,8 @@ here are some tasks that need to be done to improve performance
 # a. PID|||860679383^^^BERNOULLI MRN^MR||TEST81|||||||||||||ACC860679383
 #    PID.18 is should be visit id?
 # b. duplicates : may be due to test vs prod, or 2 tests.
+
+## hl7core engine (ISS-093, partial; also ISS-010 note)
+`hl7lite.hl7_core_path` runs OBX numeric extraction through `hl7core` when importable. `HL7LITE_ENGINE=auto|hl7core|python`
+selects the path; `extract_obx_numbers_python` is the oracle. `read_hl7_file` and the `HL7*Data` records are still pure Python
+(hl7core has no record/kind builder yet; see `.frugal/plans/overnight-log.md` item 7).
