@@ -1,0 +1,17 @@
+[
+  {"ref": "$s1", "type": "issue", "title": "S1: characterize the old hl7lite application end to end (read_hl7_file with real parquet I/O, update_patient_info, parquet writers/loaders, get_file_list, read_hl7_file_for_segment, verify_message) against the Python engine",
+   "body": "Tests first; defects found become strict xfail regression tests. Plan: .frugal/plans/rustling-forging-torvalds.md",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$s2", "type": "issue", "title": "S2: fix the characterized defects: R-02 (key names, one epoch-ns representation, INT64_MIN open-ended sentinel), whitespace-only chunk skipped, ISS-011, ISS-014..016 where they reproduce",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["$s1"]}},
+  {"ref": "$s3", "type": "issue", "title": "S3: package profiles/site/emory.profile.json as package data and test from an installed wheel",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$s4", "type": "issue", "title": "S4: engine parity for the whole wrapper: S1 suite under HL7LITE_ENGINE=python and hl7core gives equal rows, pat_infos and parquet files",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["$s2", "$s3"]}},
+  {"ref": "$s5", "type": "issue", "title": "S5: layout=legacy|schema option, legacy-to-schema-kind mapping module and schema-layout parquet encoding with round-trip test",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["$s4"]}},
+  {"ref": "$s6", "type": "issue", "title": "S6: move typed OBX.5 values and convert_msg_to_json behind the engine switch, Python kept as oracle",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["$s4"]}},
+  {"ref": "$s7", "type": "issue", "title": "S7: throughput gate for the hl7core extract path vs Python and a migration note (ISS-010)",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["$s5", "$s6"]}}
+]
