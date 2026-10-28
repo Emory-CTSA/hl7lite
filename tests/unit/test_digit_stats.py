@@ -32,7 +32,7 @@ def test_exponent_needs_digits_and_value_type_rows(tmp_path):
     assert t["obx5"]["kind_exponent"] == "2" and t["obx5"]["kind_junk"] == "1" and t["obx5"]["kind_integer"] == "1"
     assert t["obx5_type_NM"]["tokens"] == "4"
     assert "obx5_type_ST" not in t and "type_CX" not in t   # engine none: tokenized text, not tallied
-    assert t["type_NM"]["kind_decimal"] == "1" and t["type_NM"]["engine_f64"] == "1"   # PV1.47 by the generated plan (nm_f64: money in an NM field)
+    assert t["type_NM"]["kind_decimal"] == "1" and t["type_NM"]["engine_dec"] == "1"   # PV1.47 by the generated plan (nm_dec: money in an NM field, ISS-098)
     assert t["type_TS"]["engine_dt"] == "1" and t["obx5_type_NM"]["engine_f32"] == "1"  # MSH-7
     assert t["other_PV1"]["tokens"] == "2"   # PV1.1 (SI) and PV1.47 (NM)
 
