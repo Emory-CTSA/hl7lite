@@ -212,7 +212,9 @@ TEST_CASE("text for_each_number walks repetitions and components and counts bad 
   CHECK(got.empty());
   CHECK(c.parsed == 0);
   CHECK(c.bad == 0);
-  c = for_each_number_f64("nan~inf~1e999~x y", s, [&](double) {});
+  // ISS-103: 32 bytes of padding on both sides; the 32-byte lock probes never run on 17 bytes, but the compiler cannot see that
+  static const char bad_buf[96] = "                                nan~inf~1e999~x y";
+  c = for_each_number_f64(std::string_view(bad_buf + 32, 17), s, [&](double) {});
   CHECK(c.parsed == 0);
   CHECK(c.bad == 4);
   Separators custom;
