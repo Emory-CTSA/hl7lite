@@ -1,0 +1,5 @@
+[
+  {"ref": "$leap", "type": "issue", "title": "hl7core TimeParser: 23:59:60 on 06-30/12-31 is next-day 00:00:00 (as hl7lite v0.2.0); other :60/:61 stay bad_time",
+   "body": "Owner decision 2026-10-28. Epoch has no leap seconds: the instant of 23:59:59 plus one second, same fraction, same offset/zone rules (then normal gap/fold resolution). Update core/src/time.cpp, docs/PROFILES.md, the Catch2 time tests and the profile goldens (leap_second rows currently error:true).",
+   "tags": ["task"], "links": {"part_of": ["REQ-020"]}}
+]
