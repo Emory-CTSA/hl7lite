@@ -5,6 +5,7 @@ Scope: OBX.5 numeric (NM) values per OBX row (extract_obx_numbers), and the lega
 (CoreRows: kind routing, header/bed/patient columns, OBR/OBX row assembly; ISS-107, .frugal/plans/iss107-design.md).
 """
 import os
+from importlib import resources
 import re
 from pathlib import Path
 
@@ -91,9 +92,16 @@ SAMPLE_PERIOD_MARKER = "TIME_PD_SAMP"  # hl7_ds.HL7WaveformData._extract_from_si
 _DEFAULT_PROFILE = Path(__file__).resolve().parents[1] / "profiles" / "site" / "emory.profile.json"
 
 
+# frugal: REQ-068
 def profile_json() -> str:
-    """The compiled site profile: env HL7LITE_PROFILE, else the repository's Emory profile."""
-    return Path(os.environ.get(PROFILE_ENV) or _DEFAULT_PROFILE).read_text()
+    """The compiled site profile: env HL7LITE_PROFILE, else the packaged hl7lite/data copy, else the repo checkout's."""
+    env = os.environ.get(PROFILE_ENV)
+    if env:
+        return Path(env).read_text()
+    packaged = resources.files("hl7lite").joinpath("data", "emory.profile.json")
+    if packaged.is_file():
+        return packaged.read_text()
+    return _DEFAULT_PROFILE.read_text()
 
 
 def _shape(raw: str):

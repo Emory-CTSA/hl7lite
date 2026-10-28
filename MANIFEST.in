@@ -3,3 +3,4 @@ include LICENSE
 include requirements.txt
 recursive-include hl7lite *.pyx *.pxd *.pxi
 recursive-include emory *.json
+include profiles/site/emory.profile.json
