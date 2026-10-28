@@ -13,6 +13,11 @@ if [ ! -e "$dir/.git" ]; then
   mkdir -p "$(dirname "$dir")"
   git -C "$root" worktree add --detach -f "$dir" "$tag" >&2
 fi
+want="$(git -C "$root" rev-parse "refs/tags/${tag}^{commit}")"
+if [ "$(git -C "$dir" rev-parse HEAD)" != "$want" ]; then  # the tag moved: refresh the checkout and rebuild
+  git -C "$dir" checkout -q --detach "$want" >&2
+  rm -f "$dir"/hl7lite/*.so
+fi
 if ! ls "$dir"/hl7lite/parse_time_tz*.so >/dev/null 2>&1; then
   (cd "$dir" && "$py" setup.py build_ext --inplace -q >&2)
 fi
