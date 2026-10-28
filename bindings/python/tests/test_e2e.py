@@ -53,7 +53,7 @@ def dt_cols(prefix):
 
 
 ORU_COLS = [("value", "float32", True)] + dt_cols("o") + dt_cols("m") + [("ex", "extras")]
-ADT_COLS = dt_cols("m") + dt_cols("b") + dt_cols("d") + dt_cols("u") + dt_cols("a") + [("chg", "float64", True), ("ex", "extras")]
+ADT_COLS = dt_cols("m") + dt_cols("b") + dt_cols("d") + dt_cols("u") + dt_cols("a") + [("chg", "int64", True), ("chgs", "int8", True), ("ex", "extras")]   # PV1-47 money is dec: mantissa + scale (ISS-098)
 
 
 def oru_extractor():
@@ -68,9 +68,9 @@ def oru_extractor():
 def adt_extractor():
     e = hl7core.Extractor()
     for seg_name, field, col, n in [("MSH", 7, 0, 3), ("PID", 7, 3, 3), ("PID", 29, 6, 3), ("PID", 33, 9, 3), ("PV1", 44, 12, 3),
-                                    ("PV1", 47, 15, 1)]:
+                                    ("PV1", 47, 15, 2)]:
         e.bind(seg_name, field, col, n)
-    e.set_extras(16)
+    e.set_extras(17)
     return e
 
 
@@ -153,7 +153,7 @@ def test_adt_typed_and_version_specific_pid33(ver):
     (r,) = rows(b)
     for p, secs, prec in [("m", 1710491400, 14), ("b", 318384000, 8), ("d", 1703462400, 8), ("a", 1710411300, 14)]:
         assert (r[p + "t"], r[p + "p"], r[p + "z"]) == (secs * N, prec, 0), p
-    assert r["chg"] == 1234.5
+    assert (r["chg"], r["chgs"]) == (12345, 1)   # 1234.5 as mantissa 12345, scale 1
     # PID-33 only from 2.5: typed in 2.6 (2024-03-01 12:00:00 UTC), null in 2.3
     assert r["ut"] == (1709294400 * N if v26 else None)
     rep = e.report()
