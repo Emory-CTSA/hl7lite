@@ -1,15 +1,10 @@
 # Extract wiring (P6b; REQ-055, REQ-064, REQ-066, ISS-084, DES-041)
 
-## Survey: the extract flow today (before this step)
-- C++ has no message -> batch converter. `RecordBatch` is filled only by `fixtures.cpp` and tests; the Python package (`hl7lite/`) does the
-  real extraction (not touched). The C++ "extract" is the bench runner task (`bench/runners/hl7core/hl7core_runner.cpp`, `process()`):
-  `parse()`, then per OBX `OBX.2 == NM|NA` -> `decode_numbers(float*)` summed; PID/PV1/OBR fields only summed by size.
-- Numbers: OBX.5 NM and NA (waveform samples) are decoded by the same bulk call; the type test is a string compare, not the router.
-- Timestamps: `TimeParser` / `decode_times` (time.hpp) are called only by profile recipes/hooks (`Resolver::resolve`, text outputs) and tests.
-- MSH.9 partition key: `Resolver::kind_for(msg)` evaluates dispatch rules on the MSH.9 text; nothing is decoded into a code column.
-- Router users before this step: `Resolver::plan_for/engine_for` (value_rules, then OBX.2, then table), `digit_stats_mode` (`obx5_plan`,
-  `engine_plan`), profile loader (`value_rules` plan names; a target without a column is a load error, `profile.cpp`).
-- Counters: `BatchReport::add_values` existed but nothing in the library called it; callers did.
+## Scope
+- `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `PlanExtractor` below. The bench runner's `--router`
+  task (`process_router`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for/engine_for`
+  (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
+- Python: `hl7lite.hl7_core_path` covers OBX.5 NM values only; see "C ABI and Python" below.
 
 ## Wiring (opt-in; `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`)
 - `PlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
@@ -18,7 +13,8 @@
 - `put(plan, field, msg, batch, col, ncols, record, pos, report)`: slices by the plan (`slice_field`, message separators, escape
   fallback), decodes each entry with its own engine (`engine_ops`; dt/tod keep precision and zone), appends with the typed appenders
   (`append_f32/f64/i16/i32/u16/dt/tod/cmp`, `list_push_f32`), and feeds `BatchReport::add_values` (rounded, too_wide + first position, bad).
-- parse(), tokenizer and index never include it. The runner has `--router` (own function `process_router`); router off is the old code.
+- `slice_field` dispatches by `PlanRef` shape (`plan_shape`: C1 / stream-only / mixed / A, plus `maxc`, set at table build; ISS-085, DES-038);
+  an empty field yields no record. Measurements: docs/SIMD_BASELINE.md "P7 slicer dispatch".
 - Value rules: a rule names a whole plan (`nm_f64`, `cq_f32`, ...); the caller passes `Resolver::plan_for(...)` to `put`.
 
 ## Behavior when the plan has no place to go (P6c, user rule: everything is stored; undecoded as text, decoded in its typed form)
@@ -31,7 +27,7 @@
   message; repetition, component and subcomponent are 0-BASED (`~` index, `^` index, `&` index). -1 means "the whole": subcomponent -1 = the
   whole component, component -1 = the whole field, repetition -1 = the field spans all repetitions. A whole field is (-1, -1, -1); the second
   repetition of CQ.2 is (1, 1, -1); CQ.2's first subcomponent in the first repetition is (0, 1, 0).
-- What goes to text: an entry whose target group is missing or mismatched, or whose target has no decoder here (`date32`, `b64`; `code`/`tristate`
+- What goes to text: an entry whose target group is missing or mismatched, or whose target has no decoder here (`date32`, `b64`: target names only, no engine; `code`/`tristate`
   when the field has no dictionary); a token the engine rejects (`bad` is still counted, `undecoded` is not); further repetitions of a scalar
   target; parts of a planned field the plan names no entry for (CQ units, SN separator, TS.2, ...); every field with no plan (ST/TX/FT/CWE,
   names, ids, Z-segments, segments outside the kinds), whole. Escapes are stored raw (not unescaped). Empty fields store nothing.
@@ -71,8 +67,22 @@
   (one nullable uint16 column = per-extractor TextDictionary index of the whole field text; 0 absent/null, 1 full -> text, 2+ position).
 - Dictionaries are a profile option **OFF by default** (`set_dictionaries({obx3, obx6, msh3, msh4})`); off, the field is whole text in extras and
   the item's columns are null. They persist across messages until `clear_dictionaries()` (one per batch/file); `dictionary(kind).text(i)` gives
-  the text back. dec, code and tri-state groups reach the C ABI / Python extractor through its generic (segment, field, col, ncols) bindings; the item kinds (partition key, dictionaries, DictOptions) are not in the ABI yet (follow-up in the overnight log).
+  the text back. dec, code and tri-state groups reach the C ABI / Python extractor through its generic (segment, field, col, ncols) bindings; the item kinds (partition key, dictionaries, DictOptions) are not in the ABI (see Open).
 
-## Gate (M): not measured (machine was not quiet). Needs a quiet machine pinned to core 5.
-Run `--task extract` per synthetic class with and without `--router`, against the build of the commit before P6b; checksums
-(`--checksum`, with and without `--router`) were identical on all six classes.
+## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
+- `HL7C_ABI_VERSION` 2 (`hl7core_c.h`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
+  `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
+- `hl7lite.hl7_core_path`: `HL7LITE_ENGINE=auto|hl7core|python` (auto = hl7core when importable). Covers OBX.5 NM values per OBX row only; the
+  Python path is the oracle. hl7core does not yet give the Python extractor's MSH.9 kind routing, header/bed/patient columns or OBR/OBX row
+  assembly (REQ-068 partial; `.frugal/plans/overnight-log.md` item 7).
+- Packaging: CMake install/export (`hl7core::hl7core`, `hl7core::hl7core_c`), opt-in clean-install ctest (docs/TESTING.md).
+
+## Gate (M)
+Quiet-machine numbers (2026-10-28, ISS-091, ISS-100) are in docs/SIMD_BASELINE.md "Quiet-machine remeasure": router on/off 0.949-1.0 against a 0.98
+gate (vitals, lab, mixed, adt below it; later P7 dispatch run: on-router 1.01-1.04 against its previous build). Checksums were identical on all classes.
+
+## Open
+- Item kinds (partition key, dictionaries, `DictOptions`) are not in the C ABI / Python (needs a bind-kind call and an ABI bump).
+- Router off/on gate (0.98) not met on 4 of 6 classes in the last full quiet run; no run after P7 against the gate itself.
+- REQ-068: kind routing, header columns and row assembly for Python are not provided by hl7core.
+- Online packaging path untested; a consumer must enable CXX; the plain sdist from `bindings/python` is incomplete (overnight log item 10).

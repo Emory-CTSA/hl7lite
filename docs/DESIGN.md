@@ -124,3 +124,18 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
 - DES-021: one recipe engine (ordered `when`/`take`/transform rules) serves PV1.3, PID.3/5/18, OBX.3/6 and vendor code tables. Regexes are an RE2-compatible subset checked at load, run with `std::regex`; each thread's `Resolver` memoizes by raw input (bounded, FIFO), so a hit allocates nothing. Anything inexpressible is a named C++ hook; an unknown hook fails validation. Errors are values. The Emory rules (`profiles/site/emory.yaml`) reproduce the legacy Python exactly on generated goldens (REQ-021); the few deliberate differences are listed in `docs/PROFILES.md`.
 - DES-022: `TimeParser` yields int64 UTC ns plus offset minutes, with the zone and offset repair taken from the profile instead of process `TZ`. Real offsets are multiples of 15 minutes: an on-grid offset is used as is, an off-grid one within `snap_offset_minutes` (1..7; Emory 1) of the nearest multiple snaps to it (`-0359` -> `-0400`, `+0544` -> `+0545`), any other is `bad_offset` (also with no repair block). Local-time conversion uses a transition table copied from the tzdb in the constructor, because libstdc++ 13's lazy `get_info` cache is a data race under TSan when shared; the table makes the parser read-only after construction. Gap and fold local times are error values, and timestamps under 14 digits return `too_short` where the legacy parser raised.
 - REQ-038: large coding tables are sorted-CSV sources compiled to immutable `.h7ct` files (header with format version, row count, SHA-256 of the body), pinned in a profile by id, version and hash, never edited in place; institutions change them only through an overlay table. The shipped HL7 value-coding table is empty; location tables stay inline in the Emory profile.
+
+## Router, plan extractor and extras (hl7core)
+
+Detail lives in the linked docs; this is the map.
+- Router (REQ-055, REQ-064): per-version tables generated from `tools/data/engine_policy.yaml` map (segment, field) and OBX.2 type to a plan (a list of engine-decoded components); `slice_field` dispatches by `PlanRef` shape (ISS-085). See docs/ROUTER_DESIGN_DISCUSSION.md, docs/FIELD_PLANS.md.
+- Engines: i16, i32, u16, u32, f32, f64, dt, tod, code, cmp, i64, dec. `date32` and `b64` are target names with no engine. See docs/ENGINES.md. Money is stored as `dec` (ISS-098; docs/BATCH_TARGETS.md).
+- Plan extractor (REQ-055, REQ-066): `PlanExtractor` decodes into typed batch columns and stores everything else as text. Extras convention: one `{segment, set_id, field, repetition, component, subcomponent, raw}` child per undecoded value, 0-based repetition/component/subcomponent, -1 = the whole. See docs/EXTRACT_WIRING.md.
+- Bindings: C ABI version 2 (`hl7c_extractor_*`) and Python `Extractor` (ISS-092); `hl7lite.hl7_core_path` (`HL7LITE_ENGINE=auto|hl7core|python`) routes OBX.5 numbers only (REQ-068 partial). Install/export and wheel ABI check: ISS-094.
+- Measurements: docs/SIMD_BASELINE.md (quiet-machine section: f32 e2e waveform 1.99 and mixed 1.17 against gates 2.0 and 1.2; router off/on 0.949-1.0).
+
+### Open
+- f32 e2e gates for waveform and mixed are open; router off/on is below 0.98 on four classes.
+- `number_walk` separator test (`c == rep || c == comp`) is untouched; ISS-085 measured the slicer dispatch only.
+- Python extractor kinds/columns are not producible from hl7core yet (REQ-068).
+

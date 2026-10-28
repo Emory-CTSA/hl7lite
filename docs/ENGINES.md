@@ -14,7 +14,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 | `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through `decode_sn`; see "P5 engines" |
 | `i64` | `int64_t` | `i64_parse` (`dec.hpp`) | decimal integers that fit int64; a value beyond the range is `bad`; see "i64 and dec" |
 | `dec` | `DecValue{int64_t mantissa; int8_t scale}` (16 bytes) | `dec_parse` (`dec.hpp`) | exact scaled decimal; more than 18 significant digits is `too_wide`; see "i64 and dec" |
-| `date32`, `b64` | | none | no id yet |
+| `date32`, `b64` | | none | target names only (docs/BATCH_TARGETS.md); no engine and no id; plans naming them are `unbuilt` |
 
 ## Interface (the `Engine` concept)
 
@@ -92,8 +92,7 @@ separators. A test pins `decode_sn` to the plan composition (Cmp + F32) on rando
 
 ## i64 and dec (ISS-097, ISS-078; owner approval 2026-10-27)
 
-Ids `i64` 3 and `dec` 7 were reserved in `engine_ids.yaml`; the plans `nm_i64` and `nm_dec` are now built (`unbuilt_engines` is `date32`, `b64`). Routing is
-unchanged: money moved to `nm_dec`/`mo_dec`/`cp_dec` (ISS-098, docs/BATCH_TARGETS.md); `i64` is reachable through `value_rules` only. Both parsers
+Ids `i64` 3 and `dec` 7 were reserved in `engine_ids.yaml`; the plans `nm_i64` and `nm_dec` are now built (`unbuilt_engines` is `date32`, `b64`). Routing: money moved to `nm_dec`/`mo_dec`/`cp_dec` (ISS-098, docs/BATCH_TARGETS.md); `i64` is reachable through `value_rules` only. Both parsers
 (`dec.hpp`) are a scalar oracle plus a fast path that must equal it (`dec_test.cpp`: exhaustive short tokens, random long ones, boundaries). No SIMD; no timing was run.
 
 **i64.** `[+-]digits`, the whole token, value in -9223372036854775808 .. 9223372036854775807. Any number of leading zeros; 18 digits or fewer always fit;
@@ -106,11 +105,16 @@ batch it is two columns (`target_columns("dec")`: int64 mantissa, int8 scale; `R
 "." "+" "1e3" "1.2.3" are `bad`. `scale` = digits after the point as written (`1.50` -> 150, 2; `-0.00` -> 0, 2, zero has no sign; `007` -> 7, 0). Up to **18 significant digits**
 (integer + fraction digits without leading zeros) are exact. More is **`too_wide`**: stored as the nearest representable value (digit string rounded half away from zero to
 18 significant digits, scale lowered by the digits dropped, so it can be negative) and counted in `parsed` and `too_wide`, as f32 does; so is a fraction of more than 127 digits (scale capped
-at 127). A rounded scale below -128 (an integer part of 147+ significant digits) has no representation and is `bad`. `rounded` is not used. Column mapping in the extract layer: none yet
-(a plan entry with an int64 or dec target is undecoded and goes to extras, as for any target without a column group).
+at 127). A rounded scale below -128 (an integer part of 147+ significant digits) has no representation and is `bad`. `rounded` is not used. Column mapping in the extract layer: int64 (`nm_i64`, value rules) is one int64 column; dec is the (int64, int8) group
+and carries money (`nm_dec`/`mo_dec`/`cp_dec`; docs/BATCH_TARGETS.md, docs/EXTRACT_WIRING.md). Without a matching group the entry goes to extras.
 
 ## `dt` precisions
 
 DTM/TS.1 (14 digits, optional `.f{1,9}`, optional `+/-HHMM`), DT (8 digits = 00:00 of the day in the profile zone) and
 YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM (missing parts are the start of the period; no fraction). Other digit counts are
 `too_short`. TM (time of day) has no epoch and is not a `dt` input (use `tod`); a 4- or 6-digit TM read by `dt` is YYYY / YYYYMM.
+
+## Open
+- `date32` and `b64` engines do not exist (ISS-082 not done); fields routed to them are stored as text in extras.
+- No SIMD and no timing for `i64`/`dec`.
+- Router off/on and f32 e2e gates: see docs/SIMD_BASELINE.md (waveform 1.99/2.0, mixed 1.17/1.2 still open).
