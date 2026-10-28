@@ -72,9 +72,18 @@
 ## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
 - `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
   `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
-- `hl7lite.hl7_core_path`: `HL7LITE_ENGINE=auto|hl7core|python` (auto = hl7core when importable). Covers OBX.5 NM values per OBX row only; the
-  Python path is the oracle. hl7core does not yet give the Python extractor's MSH.9 kind routing, header/bed/patient columns or OBR/OBX row
-  assembly (REQ-068 partial; `.frugal/plans/overnight-log.md` item 7).
+- `hl7lite.hl7_core_path`: `HL7LITE_ENGINE=auto|hl7core|python` (auto = hl7core when importable). `extract_obx_numbers`: OBX.5 NM values
+  per OBX row. `CoreRows`: the legacy rows (ABI 4, below). The Python path is the oracle.
+- Legacy rows (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the
+  pure-Python `HL7*Data.to_row_dicts()` rows and `get_pid_loc_mapping()` entries from one message: kinds adt/vitals/alarm/waveform by the
+  profile's `kind_for` plus the legacy MSH-9/OBR-4 shape guards, header via the recipes `pv1_3`/`pid_3`/`pid_5`/`pid_18` and the legacy time
+  rules, OBR/OBX rows via `obx_3`/`obx_6` (attributes by name, R-22), waveform NA/sample-period selection, vendor OBX patient codes. Values are
+  the legacy strings (no OBX-5 decoding). Where the legacy code raised, the message is an error code and stores nothing. Site content
+  (signal types, channel_to_type, sample-period marker) is set by the caller (`hl7c_rows_option`), never in core (REQ-018). C ABI:
+  `hl7c_rows_create/free/option/kind_name/error_name/batch_create`, `hl7c_extract_message` (one batch per kind + `HL7C_ROWS_PAT`); Python
+  `hl7core.Rows`. `hl7_io.read_hl7_file(engine=...)` uses it under HL7LITE_ENGINE (rejected messages are logged and skipped, design D8).
+  Parity: `tests/unit/test_core_rows.py` (fixtures, corpus slices, full corpus `-m slow`: 46987 messages, 183184 rows equal, 432 R-04 errors on
+  both sides).
 - Packaging: CMake install/export (`hl7core::hl7core`, `hl7core::hl7core_c`), opt-in clean-install ctest (docs/TESTING.md).
 
 ## Gate (M)
@@ -83,5 +92,5 @@ gate (vitals, lab, mixed, adt below it; later P7 dispatch run: on-router 1.01-1.
 
 ## Open
 - Router off/on gate (0.98) not met on 4 of 6 classes in the last full quiet run; no run after P7 against the gate itself.
-- REQ-068: kind routing, header columns and row assembly for Python are not provided by hl7core.
+- REQ-068: legacy rows done (ISS-107); open: schema-kind mapping, typed OBX-5 values/samples, convert_msg_to_json, read_hl7_file error policy (D8), throughput.
 - Online packaging path untested; a consumer must enable CXX; the plain sdist from `bindings/python` is incomplete (overnight log item 10).

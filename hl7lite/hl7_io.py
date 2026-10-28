@@ -28,8 +28,44 @@ def extract_bed_channel_data(msg: HL7ORUData, dirname: str, filename: str, seg_i
 
 
  
+class _CoreMsg:
+    """One message's hl7core rows, standing in for an HL7*Data object in read_hl7_file (ISS-107)."""
+    def __init__(self, kind, rows):
+        self.is_adt = kind == "adt"
+        self._rows = rows
+
+    def to_row_dicts(self, time_as_epoch: bool = False):
+        return [dict(r) for r in self._rows]
+
+
+def _convert_core(messages: list, hl7_file: str, verify_message: bool):
+    """hl7core path of read_hl7_file: (converted, pat_infos). A message hl7core rejects is logged and skipped
+    (design D8: the Python path raises for some of them)."""
+    from hl7lite.hl7_core_path import CoreRows
+    msgs = [m for m in messages if len(m) > 0]
+    converted, pat_infos = [], []
+    for i, (kind, err, rows, pats) in enumerate(CoreRows().extract(msgs)):
+        if err:
+            log.error(f"in file {hl7_file}, message {i}: hl7core {err}")
+            continue
+        if verify_message and kind != "adt":
+            parsed, segnames = tokenize_hl7_message(msgs[i])
+            verify_result = _verify_hl7_msg(hl7_data_factory(HierarchicalMessage(parsed, segnames)))
+            if len(verify_result['errs']) > 0:
+                log.error(f"Types: {verify_result['wavetypes']}:  {verify_result['errs']}")
+            if len(verify_result['warns']) > 0:
+                log.warning(f"Types: {verify_result['wavetypes']}:  {verify_result['warns']}")
+        converted.append(_CoreMsg(kind, rows))
+        pat_infos.extend(pats)
+    return converted, pat_infos
+
+
 #%%
-def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_message:bool = False):
+# frugal: REQ-068
+def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_message:bool = False, engine: str = None):
+    """engine: hl7lite.hl7_core_path.selected_engine (HL7LITE_ENGINE: auto | hl7core | python)."""
+    from hl7lite.hl7_core_path import selected_engine
+    use_core = selected_engine(engine) == "hl7core"
     segment_id = int(hl7_file.split('-')[-1].split('.')[0])
     data = []
     pat_infos = []
@@ -50,6 +86,9 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
         # messages = message_separator.split(file_content)
             
         converted = []
+        if use_core:
+            converted, pat_infos = _convert_core(messages, hl7_file, verify_message)
+            messages = []
         for msg in messages:
             if len(msg) <= 0:
                 continue
@@ -108,7 +147,7 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
     for data_msg in converted:    
                     
         # extract the channel info
-        if not isinstance(data_msg, HL7ADTData):
+        if not isinstance(data_msg, HL7ADTData) and not getattr(data_msg, "is_adt", False):
             data_dict = extract_bed_channel_data(data_msg, dirname = os.path.basename(os.path.dirname(hl7_file)), filename = os.path.basename(hl7_file), seg_id = segment_id)
             
             # look up in current_df the patient id, name, visit id, etc.

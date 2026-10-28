@@ -94,5 +94,6 @@ here are some tasks that need to be done to improve performance
 
 ## hl7core engine (ISS-093, partial; also ISS-010 note)
 `hl7lite.hl7_core_path` runs OBX numeric extraction through `hl7core` when importable. `HL7LITE_ENGINE=auto|hl7core|python`
-selects the path; `extract_obx_numbers_python` is the oracle. `read_hl7_file` and the `HL7*Data` records are still pure Python
-(hl7core has no record/kind builder yet; see `.frugal/plans/overnight-log.md` item 7).
+selects the path; the pure-Python code is the oracle. `read_hl7_file` takes its rows and patient entries from hl7core
+(`hl7_core_path.CoreRows`, ISS-107) under the same switch; the profile is `profiles/site/emory.profile.json` (env `HL7LITE_PROFILE`).
+`HL7*Data` and `convert_msg_to_json` stay pure Python. See docs/EXTRACT_WIRING.md "Legacy rows".
