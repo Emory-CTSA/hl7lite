@@ -94,6 +94,9 @@ PYBIND11_MODULE(_core, m) {
   m.doc() = "hl7core record core (read-only views over the C ABI)";
   if (hl7c_abi_version() != HL7C_ABI_VERSION) throw std::runtime_error("hl7core C ABI version mismatch");
 
+  m.attr("ABI_VERSION") = HL7C_ABI_VERSION;  // frugal: REQ-069
+  m.def("abi_version", [] { return hl7c_abi_version(); });
+
   m.def("schema_json", [] {
     int64_t n = 0;
     const char* p = hl7c_schema_json(&n);

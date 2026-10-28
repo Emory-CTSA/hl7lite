@@ -1,4 +1,19 @@
+from . import _core
 from ._core import Batch, Extractor, fixture_batch, kind_names, new_batch, schema_json
 from .canonical import canonical_text, fnv1a64
 
 __all__ = ["Batch", "Extractor", "fixture_batch", "new_batch", "kind_names", "schema_json", "canonical_text", "fnv1a64"]
+
+# frugal: REQ-069 - the extension must match the C ABI it was built against.
+def _check_abi():
+    if _core.abi_version() != _core.ABI_VERSION:
+        raise ImportError(f"hl7core C ABI mismatch: library {_core.abi_version()}, headers {_core.ABI_VERSION}")
+
+
+_check_abi()
+ABI_VERSION = _core.ABI_VERSION
+try:
+    from importlib.metadata import version as _v
+    __version__ = _v("hl7core")
+except Exception:  # not installed (source tree)
+    __version__ = "0+unknown"

@@ -1,0 +1,4 @@
+@PACKAGE_INIT@
+# frugal: REQ-069
+include("${CMAKE_CURRENT_LIST_DIR}/hl7core-targets.cmake")
+check_required_components(hl7core)

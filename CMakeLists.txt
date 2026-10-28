@@ -19,6 +19,7 @@ option(HL7CORE_BUILD_PROFILE_TOOL "Build hl7core-profile, the profile and coding
 option(HL7CORE_BUILD_PYTHON    "Build the pybind11 module (bindings/python)"            OFF)
 option(HL7CORE_BUILD_MICROBENCH "Build the SIMD micro-benchmarks (core/bench, target hl7core_simd_bench)" OFF)
 option(HL7CORE_BUILD_BENCH     "Build the benchmark runner (bench/runners/hl7core)"    OFF)
+option(HL7CORE_PKG_TEST      "Register the clean-install packaging ctest (label: packaging; slow, opt-in)" OFF)
 option(HL7CORE_ENABLE_ASAN    "Enable AddressSanitizer + UBSan"                       OFF)
 option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes ASan)"   OFF)
 
@@ -60,4 +61,13 @@ if(HL7CORE_BUILD_BENCH)
 endif()
 if(HL7CORE_BUILD_PYTHON)
     add_subdirectory(bindings/python)
+endif()
+
+# Clean-install test (REQ-069): opt-in, run with `ctest -L packaging` (see docs/TESTING.md).
+if(HL7CORE_PKG_TEST)
+    enable_testing()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME packaging_clean_install
+             COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packaging/clean_install_test.py)
+    set_tests_properties(packaging_clean_install PROPERTIES LABELS "packaging;slow" TIMEOUT 900)
 endif()

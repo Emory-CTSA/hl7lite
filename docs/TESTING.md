@@ -43,6 +43,7 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 | Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
 | Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests pass `--budget 0.3`, use small corpora and make no throughput claims | bench files (7): about 130 s |
 | Slow correctness | `pytest -m slow` (overrides the default; run before a release) | bench files: about 90 s (3 tests) |
+| Packaging (opt-in) | `cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging` (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)`, wheel + sdist, fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
 | Benchmarks | `python bench/run_bench.py ...`, the ledger and `bench/summarize.py` only; real-data runs are the data owner's | hours |
 
 A test slower than about 10 s carries `@pytest.mark.slow`. Tests that assert pass counts or a throughput ratio keep

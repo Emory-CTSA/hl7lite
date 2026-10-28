@@ -23,6 +23,7 @@ editable.mode = "redirect"
 HL7CORE_BUILD_PYTHON = "ON"
 HL7CORE_BUILD_TESTS = "OFF"
 HL7CORE_BUILD_SCHEMAGEN = "OFF"
+HL7CORE_INSTALL = "OFF"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

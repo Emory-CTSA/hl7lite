@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Clean-install test (REQ-069, ISS-094). Terse output; exit 0 on pass.
+
+Steps: cmake install into a temp prefix -> C consumer via find_package(hl7core)
+-> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check; sdist -> wheel rebuild.
+"""
+import argparse, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+step_no = 0
+
+
+def run(cmd, **kw):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
+    if r.returncode:
+        sys.exit(f"FAIL: {' '.join(map(str, cmd))[:120]}\n" + "\n".join((r.stdout + r.stderr).splitlines()[-25:]))
+    return r.stdout
+
+
+def step(msg):
+    global step_no
+    step_no += 1
+    print(f"[{step_no}] {msg}", flush=True)
+
+
+def stage_sdist_tree(dst: Path):
+    """Self-contained source tree (the wheel project's cmake.source-dir is the repo root)."""
+    for d in ("core", "schema/generated", "cmake"):
+        shutil.copytree(ROOT / d, dst / d, ignore=shutil.ignore_patterns("tests", "bench", "tools", "__pycache__"))
+    shutil.copy(ROOT / "CMakeLists.txt", dst)
+    py = ROOT / "bindings/python"
+    for n in ("src", "hl7core"):
+        shutil.copytree(py / n, dst / n, ignore=shutil.ignore_patterns("__pycache__"))
+    pp = (py / "pyproject.toml").read_text().replace('cmake.source-dir = "../.."', 'cmake.source-dir = "."')
+    (dst / "pyproject.toml").write_text(pp)
+    (dst / "bindings/python").mkdir(parents=True)
+    shutil.copytree(py / "src", dst / "bindings/python/src")
+    (dst / "bindings/python/CMakeLists.txt").write_text((py / "CMakeLists.txt").read_text())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--keep", action="store_true")
+    a = ap.parse_args()
+    work = Path(tempfile.mkdtemp(prefix="hl7core-pkg-", dir=os.environ.get("TMPDIR")))
+    try:
+        build, prefix, cons = work / "build", work / "prefix", work / "consumer"
+        step("cmake configure+build+install (Release, no tests)")
+        run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DHL7CORE_BUILD_TESTS=OFF",
+             "-DHL7CORE_BUILD_SCHEMAGEN=OFF", "-DHL7CORE_BUILD_PYTHON=OFF"])
+        run(["cmake", "--build", build, "-j"])
+        run(["cmake", "--install", build, "--prefix", prefix])
+        for f in ("lib/cmake/hl7core/hl7core-config.cmake", "lib/cmake/hl7core/hl7core-config-version.cmake",
+                  "lib/cmake/hl7core/hl7core-targets.cmake", "include/hl7core/hl7core_c.h",
+                  "include/hl7core/hl7core_schema.h"):
+            if not (prefix / f).is_file():
+                sys.exit(f"FAIL: missing {f}")
+        for p in (prefix / "lib/cmake/hl7core").glob("*.cmake"):
+            if str(ROOT) in p.read_text():
+                sys.exit(f"FAIL: {p.name} references the source tree")
+
+        step("C consumer via find_package(hl7core)")
+        shutil.copytree(ROOT / "tests/packaging", cons, ignore=shutil.ignore_patterns("*.py"))
+        run(["cmake", "-S", cons, "-B", cons / "b", f"-DCMAKE_PREFIX_PATH={prefix}"])
+        run(["cmake", "--build", cons / "b"])
+        print("    " + run([cons / "b/consumer"]).strip())
+
+        step("wheel + sdist")
+        wheels, sd = work / "wheels", work / "sdist"
+        run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", wheels,
+             f"-Cbuild-dir={work / 'wb'}", ROOT / "bindings/python"])
+        wheel = next(wheels.glob("hl7core-*.whl"))
+        tree = work / "sdist_tree"
+        stage_sdist_tree(tree)
+        r = run([sys.executable, "-c",
+                 "import sys;from scikit_build_core.build import build_sdist;print(build_sdist(sys.argv[1]))", sd],
+                cwd=tree)
+        sdist = sd / r.strip().splitlines()[-1]
+
+        step("fresh venv: install wheel, import, use")
+        venv = work / "venv"
+        run([sys.executable, "-m", "venv", venv])
+        vpy = venv / "bin/python"
+        offline = os.environ.get("HL7CORE_PKG_OFFLINE") == "1"
+        if offline:
+            # No index: install the wheel without deps; numpy comes from the host interpreter via a .pth file.
+            run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", wheel])
+            import numpy
+            site = next((venv / "lib").glob("python*/site-packages"))
+            (site / "host_numpy.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
+        else:
+            run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", wheel])
+        out = run([vpy, "-c",
+                   "import hl7core, json; "
+                   "assert hl7core.ABI_VERSION>=2; json.loads(hl7core.schema_json());"
+                   "print('hl7core', hl7core.__version__, 'abi', hl7core.ABI_VERSION, 'kinds', len(hl7core.kind_names()))"],
+                  cwd=work)
+        print("    " + out.strip())
+
+        step("sdist rebuilds to a wheel")
+        run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w2",
+             f"-Cbuild-dir={work / 'sb'}", sdist])
+        print("PASS")
+    finally:
+        if a.keep:
+            print("kept", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

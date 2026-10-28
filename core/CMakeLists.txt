@@ -3,7 +3,11 @@ set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
 add_library(hl7core src/batch.cpp src/canonical.cpp src/fixtures.cpp src/message.cpp src/corpus.cpp
             src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp src/router.cpp src/extract.cpp)
-target_include_directories(hl7core PUBLIC include ${HL7CORE_GENERATED_DIR})
+target_include_directories(hl7core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
+    $<INSTALL_INTERFACE:include/hl7core>
+    $<INSTALL_INTERFACE:include>)
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
 if(HL7CORE_FORCE_SCALAR)
@@ -12,7 +16,11 @@ endif()
 
 add_library(hl7core_c src/c_api.cpp)
 target_link_libraries(hl7core_c PRIVATE hl7core)
-target_include_directories(hl7core_c PUBLIC include ${HL7CORE_GENERATED_DIR})
+target_include_directories(hl7core_c PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
+    $<INSTALL_INTERFACE:include/hl7core>
+    $<INSTALL_INTERFACE:include>)
 set_target_properties(hl7core_c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 if(HL7CORE_BUILD_SCHEMAGEN)
@@ -39,4 +47,33 @@ if(HL7CORE_BUILD_MICROBENCH)
 endif()
 if(HL7CORE_BUILD_TESTS)
     add_subdirectory(tests)
+endif()
+
+# ── Install / export (REQ-069) ────────────────────────────────────────────────
+# frugal: REQ-069
+option(HL7CORE_INSTALL "Install hl7core (libraries, headers, CMake package)" ON)
+if(HL7CORE_INSTALL)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+    set_target_properties(hl7core PROPERTIES EXPORT_NAME hl7core VERSION ${PROJECT_VERSION})
+    set_target_properties(hl7core_c PROPERTIES EXPORT_NAME hl7core_c VERSION ${PROJECT_VERSION})
+    install(TARGETS hl7core hl7core_c EXPORT hl7core-targets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(DIRECTORY include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
+    # Generated headers (hl7core_schema.h, records.hpp) sit beside hl7core_c.h / batch.hpp.
+    install(FILES ${HL7CORE_GENERATED_DIR}/hl7core_schema.h ${HL7CORE_GENERATED_DIR}/records.hpp
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hl7core)
+    install(EXPORT hl7core-targets NAMESPACE hl7core:: FILE hl7core-targets.cmake
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hl7core)
+    configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/hl7core-config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/hl7core-config.cmake
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hl7core)
+    write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/hl7core-config-version.cmake
+        VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/hl7core-config.cmake
+                  ${CMAKE_CURRENT_BINARY_DIR}/hl7core-config-version.cmake
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hl7core)
 endif()
