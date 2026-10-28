@@ -87,7 +87,11 @@ struct LegacyOptions {
 class LegacyRowBuilder {
  public:
   explicit LegacyRowBuilder(std::shared_ptr<const Profile> profile, LegacyOptions opt = {});
+  LegacyRowBuilder(const LegacyRowBuilder&) = delete;  // tres_ points at tp_
+  LegacyRowBuilder& operator=(const LegacyRowBuilder&) = delete;
   LegacyOptions& options() { return opt_; }
+  // Starts a new stream for the fold resolution (a new file); the builder starts with none. frugal: REQ-020
+  void reset_stream() { tres_.reset(); }
 
   struct Outcome {
     int kind = -1;        // LegacyKind, -1 when not dispatched
@@ -108,11 +112,14 @@ class LegacyRowBuilder {
   ObxPat pat_;
   LegacyErr header(Header& h);
   LegacyErr rows(int kind, std::vector<Row>& out);
-  LegacyErr time(std::string_view raw_shaped, std::optional<std::int64_t>& out) const;
+  LegacyErr time(std::string_view raw_shaped, std::optional<std::int64_t>& out);
 
   std::shared_ptr<const Profile> prof_;
   LegacyOptions opt_;
   TimeParser tp_;
+  // One fold-resolution stream per builder (ISS-119): every parsed time of every message, in call order (MSH-7, then per OBR
+  // OBR-7, OBR-8 and the OBX-14 of the rows emitted). A rejected message leaves it as it was. frugal: REQ-020
+  TimeResolver tres_{tp_};
   Resolver res_;
   Message msg_;
 };

@@ -227,7 +227,7 @@ TEST_CASE("profile tool: merge op defects", "[profile_tool]") {
   TmpDir t;
   t.write("base.yaml", mini("      - {id: a, when: {components: 1}, take: {o: \"1\"}}\n      - {id: b, when: {components: 2}, take: {o: \"2\"}}\n").replace(0, 7, "name: base"));
   auto with = [&](const string& items) {
-    t.write("x.yaml", "name: x\nextends: [base]\nrecipes:\n  r:\n    rules:\n" + items);
+    t.write("x.yaml", "name: x\nextends: [base]\ntz: {zone: UTC}\nrecipes:\n  r:\n    rules:\n" + items);
     Compiled c;
     return check_yaml(t.path("x.yaml"), Options{}, c);
   };
@@ -245,6 +245,26 @@ TEST_CASE("profile tool: merge op defects", "[profile_tool]") {
   CHECK(with("      - {id: a, when: {components: 3}, take: {o: \"3\"}}\n").code == "duplicate_id");
   // a fine one passes
   CHECK(with("      - {op: replace, id: a, take: {o: \"3\"}}\n").ok());
+}
+
+// ISS-119: the root layer over base layers is a site profile and names its own tz; inheriting the base's does not count.
+// frugal: verifies REQ-020
+TEST_CASE("profile tool: a site layer without tz is rejected", "[profile_tool]") {
+  TmpDir t;
+  t.write("base.yaml", "name: base\ntz: {zone: UTC}\n");
+  t.write("mid.yaml", "name: mid\nextends: [base]\n");  // an extended layer may omit it
+  t.write("site.yaml", "name: site\nextends: [mid]\n");
+  Compiled c;
+  const ToolError e = check_yaml(t.path("site.yaml"), Options{}, c);
+  CHECK(e.code == "missing_key");
+  CHECK(e.path == "/tz");
+  CHECK(e.file == t.path("site.yaml"));
+  t.write("site2.yaml", "name: site2\nextends: [mid]\ntz: {zone: America/New_York, ambiguous_walkback_minutes: 10}\n");
+  Compiled c2;
+  REQUIRE(check_yaml(t.path("site2.yaml"), Options{}, c2).ok());
+  CHECK(c2.profile->tz.ambiguous_walkback_minutes == 10);
+  Compiled c3;
+  CHECK(check_yaml(t.path("base.yaml"), Options{}, c3).ok());  // a base layer compiled on its own
 }
 
 // frugal: verifies REQ-019

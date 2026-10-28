@@ -979,8 +979,14 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
 // ---- sections ------------------------------------------------------------------------------------------------------
 
 bool Loader::tz(Value v) {
-  if (!want(v, Kind::object) || !check_keys(v, {"zone", "fixed_offset_minutes", "repair"})) return false;
+  if (!want(v, Kind::object) || !check_keys(v, {"zone", "fixed_offset_minutes", "repair", "ambiguous_walkback_minutes"})) return false;
   p_.has_tz = true;
+  if (const Value wb = v.find("ambiguous_walkback_minutes")) {  // frugal: REQ-020
+    Seg s(*this, "ambiguous_walkback_minutes");
+    if (!wb.is_int()) return fail(ProfileErr::wrong_type);
+    if (wb.as_int() < 0 || wb.as_int() > 60) return fail(ProfileErr::bad_value);
+    p_.tz.ambiguous_walkback_minutes = static_cast<int>(wb.as_int());
+  }
   bool has_zone;
   if (!opt_string(v, "zone", p_.tz.zone, has_zone)) return false;
   const Value fx = v.find("fixed_offset_minutes");
@@ -1580,6 +1586,10 @@ bool Loader::run(Value root) {
   }
   if (!sect("tz", &Loader::tz) || !sect("tables", &Loader::tables) || !sect("recipes", &Loader::recipe_headers))
     return false;
+  if (p_.layers.size() >= 2 && !p_.has_tz) {  // a site profile (layered over base layers) must name its zone (ISS-119) frugal: REQ-020
+    Seg s(*this, "tz");
+    return fail(ProfileErr::missing_key);
+  }
   if (const Value rc = root.find("recipes")) {
     Seg s(*this, "recipes");
     if (!recipe_bodies(rc)) return false;

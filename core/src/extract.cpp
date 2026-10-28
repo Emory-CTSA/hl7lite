@@ -170,13 +170,14 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       rounded += c.rounded, too_wide += c.too_wide, bad += c.bad;
     };
     // P6c: one token of entry k decoded on its own into `o`; false = rejected (the caller keeps the text).
-    const auto tok_decode = [&](unsigned k, std::string_view tok, Slot& o) {
+    // stored: the token becomes the slot's value (a dt value then advances the fold stream, ISS-119)
+    const auto tok_decode = [&](unsigned k, std::string_view tok, Slot& o, bool stored = false) {
       const Tgt tgt = a[k].tgt;
       const EngineId id = static_cast<EngineId>(plan.e[k].engine);
       ValueCount c;
       bool ok = false;
       if (tgt == t_dt) {
-        const TimeValue v = ctx_.time->parse(tok);
+        const TimeValue v = stored ? tres_->parse(tok) : ctx_.time->parse(tok);  // frugal: REQ-020
         if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
           ++c.bad;
         } else {
@@ -251,7 +252,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       }
       each_token(text, seps, [&](std::string_view tok) {
         Slot t;
-        if (!tok_decode(k, tok, t)) {
+        if (!tok_decode(k, tok, t, !s.have)) {
           push_tok(k, rp, text, tok, true);
         } else if (s.have) {
           push_tok(k, rp, text, tok, false);   // a further repetition of a scalar target
@@ -295,10 +296,11 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       ValueCount c;
       if (tgt == t_dt) {
         each_token(text, seps, [&](std::string_view tok) {
-          const TimeValue v = ctx_.time->parse(tok);
+          TimeValue v = ctx_.time->parse(tok);
           if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
             ++c.bad;
           } else if (!s.have) {
+            v = tres_->resolve(v);  // the stored value advances the fold stream, later tokens are only counted. frugal: REQ-020
             s.have = true, s.ns = v.utc_ns, s.zone = static_cast<std::int16_t>(v.offset_minutes), s.prec = digits_given(tok);
             ++c.parsed;
           } else {

@@ -70,7 +70,8 @@ std::shared_ptr<const Profile> utc_profile() {
 }
 
 struct Rig {
-  std::shared_ptr<const Profile> prof = utc_profile();
+  explicit Rig(std::shared_ptr<const Profile> p = utc_profile()) : prof(std::move(p)) {}
+  std::shared_ptr<const Profile> prof;
   TimeParser tp{*prof};
   EngineContext ctx{tp};
   PlanExtractor ex{ctx};
@@ -207,6 +208,31 @@ TEST_CASE("extract: TS dates in MSH-7, PID-7 and PV1-44 -> dt group (UTC ns, dig
     CHECK_FALSE(valid(b, 0, 0));
     CHECK(r.rep.bad == 1);
   }
+}
+
+// ISS-119: an extractor is one fold-resolution stream; MSH-7 of ordered messages across the November change.
+// frugal: verifies REQ-020
+TEST_CASE("extract: dt values of ordered messages resolve the DST fold per extractor") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  Rig r(lr.profile);
+  auto msh7 = [&](const char* ts) {
+    r.load(msg("2.6", "OBX|1|NM|X||1", ts, "19800203", "20240101"));
+    RecordBatch b{std::span<const ColumnDesc>(kDt)};
+    REQUIRE(r.put(segment_tag("MSH"), 7, b, 3) == 1);
+    return std::pair{cell<std::int64_t>(b, 0, 0), static_cast<int>(cell<std::int16_t>(b, 2, 0))};
+  };
+  auto at = [&](const char* s) { return std::pair{r.tp.parse(s).utc_ns, r.tp.parse(s).offset_minutes}; };
+  CHECK(msh7("20241103011000") == at("20241103011000-0400"));
+  CHECK(msh7("20241103015000") == at("20241103015000-0400"));
+  CHECK(msh7("20241103010500") == at("20241103010500-0500"));
+  CHECK(msh7("20241103013000") == at("20241103013000-0500"));
+  CHECK(msh7("20241103021000") == at("20241103021000-0500"));
+  CHECK(msh7("20240310023000") == at("20240310033000-0400"));  // gap: shifted forward
+  CHECK(msh7("20241103015000") == at("20241103015000-0400"));
+  CHECK(msh7("20241103010000") == at("20241103010000-0500"));
+  r.ex.reset_time_stream();
+  CHECK(msh7("20241103010000") == at("20241103010000-0400"));
 }
 
 // frugal: verifies REQ-064

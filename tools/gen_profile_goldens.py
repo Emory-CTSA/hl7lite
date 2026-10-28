@@ -430,7 +430,7 @@ def offset_minutes(s, ns, zone):
 
 
 def gap_or_fold(s, zone):
-    """'nonexistent_local' / 'ambiguous_local' for an offset-less local time in `zone`, else None."""
+    """'gap' / 'fold' for an offset-less local time in `zone` inside a DST gap or fold, else None."""
     if not re.fullmatch(r"\d{14}(\.\d+)?", s):
         return None
     try:
@@ -442,8 +442,17 @@ def gap_or_fold(s, zone):
     if a.utcoffset() != b.utcoffset():
         # fold=0 and fold=1 differ: a gap (the round trip moves the wall clock) or a fold (round trip is stable)
         rt = a.astimezone(ZoneInfo("UTC")).astimezone(z).replace(tzinfo=None)
-        return "ambiguous_local" if rt == d else "nonexistent_local"
+        return "fold" if rt == d else "gap"
     return None
+
+
+def gap_fold_value(s, zone):
+    """ISS-119: (ns, off) of an offset-less gap or fold local time as TimeParser::parse returns it: zoneinfo fold=0, i.e. the
+    first occurrence in a fold and, in a gap, the offset before it (the wall clock shifted forward by the gap)."""
+    d = datetime.strptime(s[:14], "%Y%m%d%H%M%S").replace(tzinfo=ZoneInfo(zone), fold=0)
+    frac = int((s[15:] + "000000000")[:9]) if len(s) > 15 else 0
+    ns = int(d.timestamp()) * 10**9 + frac
+    return ns, offset_minutes(s, ns, zone)
 
 
 def time_case(s, zone=NY):
@@ -456,10 +465,12 @@ def time_case(s, zone=NY):
         full["in"] = s
         return full
     if kind == "error":
-        c["error"] = True
         code = gap_or_fold(s, zone)
-        if code:
-            c["code"] = code
+        if code:  # legacy raised; TimeParser resolves (ISS-119)
+            gns, goff = gap_fold_value(s, zone)
+            c.update(diff=code, ns=gns, off=goff)
+            return c
+        c["error"] = True
         return c
     if run_len < 14:
         c.update(diff="short", legacy_ns=ns, error=True, code="too_short")
@@ -540,8 +551,9 @@ def build_zone_cases(rng):
                 t = pd.to_datetime(s, format=fmt, utc=False, errors="raise", exact=True).tz_localize(ZoneInfo(z))
                 ns = int(t.tz_convert("UTC").to_datetime64().astype("int64"))
                 cases.append({"in": s, "ns": ns, "off": int(t.utcoffset().total_seconds() / 60)})
-            except Exception:  # noqa: BLE001  gap or fold
-                cases.append({"in": s, "error": True, "code": gap_or_fold(s, z)})
+            except Exception:  # noqa: BLE001  gap or fold: pandas raises, TimeParser resolves (ISS-119)
+                gns, goff = gap_fold_value(s, z)
+                cases.append({"in": s, "ns": gns, "off": goff, "diff": gap_or_fold(s, z)})
         res[z] = cases
     return res
 

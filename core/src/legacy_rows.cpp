@@ -232,9 +232,11 @@ LegacyRowBuilder::LegacyRowBuilder(std::shared_ptr<const Profile> profile, Legac
 
 // parse_time / c_parse_time (hl7lite/parse_time_tz.pyx) after fix_time: >= 14 chars, YYYYMMDDHHMMSS (strptime ranges,
 // timegm normalization), '.' + fraction (<= 9 digits here, D3), a trailing +/-HHMM used as is when the text has >= 19
-// chars (fix_time snaps -0359/-0401/-0459/-0501), else local time in the profile zone (mktime; ambiguous or nonexistent
-// local times are errors here, D3). Trailing text that is neither is ignored, as in the legacy parser.
-LegacyErr LegacyRowBuilder::time(std::string_view ts, std::optional<std::int64_t>& out) const {
+// chars (fix_time snaps -0359/-0401/-0459/-0501), else local time in the profile zone (mktime; here a gap time is shifted
+// forward by the gap and a fold time goes through the builder's TimeResolver, ISS-119). Trailing text that is neither is
+// ignored, as in the legacy parser.
+// frugal: REQ-020
+LegacyErr LegacyRowBuilder::time(std::string_view ts, std::optional<std::int64_t>& out) {
   out.reset();
   if (ts.size() < 14 || !digits(ts.substr(0, 14))) return LegacyErr::time;
   const int y = num(ts.substr(0, 4)), mo = num(ts.substr(4, 2)), d = num(ts.substr(6, 2)), h = num(ts.substr(8, 2)),
@@ -258,7 +260,10 @@ LegacyErr LegacyRowBuilder::time(std::string_view ts, std::optional<std::int64_t
     else if (z == "-0501") z = "-0500";
     if (!digits(z.substr(1))) return LegacyErr::time;
     const std::int64_t off = (z[0] == '+' ? 1 : -1) * (num(z.substr(1, 2)) * 3600 + num(z.substr(3, 2)) * 60);
-    out = (naive - off) * 1000000000 + frac;
+    TimeValue tv;  // an explicit instant: used as is, it only informs the fold stream
+    tv.utc_ns = (naive - off) * 1000000000 + frac;
+    tv.offset_minutes = static_cast<int>(off / 60);
+    out = tres_.resolve(tv).utc_ns;
     return LegacyErr::ok;
   }
   // local time: normalize like mktime, then let the profile zone resolve it
@@ -270,9 +275,10 @@ LegacyErr LegacyRowBuilder::time(std::string_view ts, std::optional<std::int64_t
   if (ny < 0 || ny > 9999) return LegacyErr::time;
   std::snprintf(buf, sizeof buf, "%04d%02u%02u%02d%02d%02d", static_cast<int>(ny), nm, nd, static_cast<int>(sod / 3600),
                 static_cast<int>(sod / 60 % 60), static_cast<int>(sod % 60));
-  const TimeValue tv = tp_.parse(std::string_view(buf, 14));
+  TimeValue tv = tp_.parse(std::string_view(buf, 14));
   if (!tv.ok()) return LegacyErr::time;
-  out = tv.utc_ns + frac;
+  tv.utc_ns += frac;  // before resolving: the walk-back compares the full instants
+  out = tres_.resolve(tv).utc_ns;
   return LegacyErr::ok;
 }
 
@@ -505,8 +511,10 @@ LegacyErr LegacyRowBuilder::rows(int kind, std::vector<Row>& out) {
 
 LegacyRowBuilder::Outcome LegacyRowBuilder::add(std::string_view msg, std::span<RecordBatch* const> batches) {
   Outcome o;
+  const TimeResolver saved = tres_;
   auto fail = [&](LegacyErr e) {
     o.err = e;
+    tres_ = saved;  // a rejected message does not advance the fold stream
     return o;
   };
   if (!valid_utf8(msg)) return fail(LegacyErr::utf8);

@@ -192,9 +192,10 @@ TEST_CASE("time: two zones interleaved in one process", "[time]") {
     CHECK(w.offset_minutes == -300);
     CHECK(b.parse("20240115120000").offset_minutes == 330);
   }
-  CHECK(a.parse("20240310023000").err == TimeErr::nonexistent_local);
-  CHECK(a.parse("20241103013000").err == TimeErr::ambiguous_local);
+  CHECK(a.parse("20240310023000").offset_minutes == -240);  // gap: shifted forward (ISS-119)
+  CHECK(a.parse("20241103013000").fold_seconds == 3600);    // fold: first occurrence, flagged
   CHECK(b.parse("20240310023000").ok());  // no DST there
+  CHECK(b.parse("20241103013000").fold_seconds == 0);
   // an explicit offset wins over the zone
   CHECK(a.parse("20240715120000+0530").utc_ns == b.parse("20240715120000").utc_ns);
 }
@@ -307,6 +308,7 @@ TEST_CASE("time parse equals the scalar reference on random timestamps, corrupte
       REQUIRE(a.err == b.err);
       REQUIRE(a.utc_ns == b.utc_ns);
       REQUIRE(a.offset_minutes == b.offset_minutes);
+      REQUIRE(a.fold_seconds == b.fold_seconds);
     }
   }
   // New York 1880-2100: every third day of every month at all 24 hours and minutes 0, 30 and 59 (the transitions of several centuries)
@@ -358,8 +360,8 @@ TEST_CASE("time: DT and short DTM precisions take start-of-period defaults", "[t
   CHECK(n.parse("20240101").utc_ns == 1704085200 * S);  // 00:00 EST
   CHECK(n.parse("20240101").offset_minutes == -300);
   CHECK(n.parse("20240701").offset_minutes == -240);    // EDT
-  CHECK(n.parse("2024031002").err == TimeErr::nonexistent_local);
-  CHECK(n.parse("2024110301").err == TimeErr::ambiguous_local);
+  CHECK(n.parse("2024031002").utc_ns == n.parse("20240310030000").utc_ns);  // gap: 02:00 -> 03:00 EDT
+  CHECK(n.parse("2024110301").fold_seconds == 3600);
   // errors keep their classes; odd digit counts and TM stay unsupported; no fraction on a short form
   CHECK(u.parse("20241301").err == TimeErr::bad_date);
   CHECK(u.parse("202400").err == TimeErr::bad_date);
@@ -561,4 +563,193 @@ TEST_CASE("time: reads stay inside the buffer", "[time]") {
     const Exact ex{string(s)};
     CHECK(u.parse(ex.view()).ok());
   }
+}
+
+// ---- DST folds and gaps (ISS-119): stateless parse = first occurrence / shifted forward; TimeResolver per stream ----
+
+namespace {
+// The resolved instant must equal the same wall time with the stated explicit offset.
+void expect_at(TimeResolver& r, const char* local, const char* off) {
+  const TimeValue v = r.parse(local), want = r.parser().parse(string(local) + off);
+  INFO(local << " expected " << off);
+  REQUIRE(v.ok());
+  REQUIRE(want.ok());
+  CHECK(v.utc_ns == want.utc_ns);
+  CHECK(v.offset_minutes == want.offset_minutes);
+}
+}  // namespace
+
+// frugal: verifies REQ-020
+TEST_CASE("time: fold resolution in order, America/New_York 2024-11-03", "[time][fold]") {
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const TimeParser tp(*ny);
+  REQUIRE(tp.walkback_minutes() == 5);
+  TimeResolver r(tp);
+  expect_at(r, "20241103004500", "-0400");  // before the window: normal
+  expect_at(r, "20241103011000", "-0400");  // first in the window, no state: first occurrence
+  expect_at(r, "20241103014000", "-0400");
+  expect_at(r, "20241103013700", "-0400");  // 3 minutes back: within the tolerance, still DST
+  CHECK(!r.sticky());
+  expect_at(r, "20241103010500", "-0500");  // 35 minutes back: walked back, standard
+  CHECK(r.sticky());
+  expect_at(r, "20241103013000", "-0500");  // stays on standard inside the window
+  expect_at(r, "20241103010100", "-0500");
+  expect_at(r, "20241103021000", "-0500");  // after the window: normal, state cleared
+  CHECK(!r.sticky());
+  expect_at(r, "20241103012000", "-0400");  // a fresh window entry is the first occurrence again
+  // the owner's example: 01:50 then 01:00 (50 minutes back)
+  TimeResolver o(tp);
+  expect_at(o, "20241103015000", "-0400");
+  expect_at(o, "20241103010000", "-0500");
+  // fractions take part in the comparison and are kept
+  TimeResolver fr(tp);
+  CHECK(fr.parse("20241103015000.25").utc_ns == tp.parse("20241103015000.25-0400").utc_ns);
+  CHECK(fr.parse("20241103010000.5").utc_ns == tp.parse("20241103010000.5-0500").utc_ns);
+  // the stateless parse is the first occurrence, flagged with the fold length
+  const TimeValue s = tp.parse("20241103013000");
+  CHECK(s.utc_ns == tp.parse("20241103013000-0400").utc_ns);
+  CHECK(s.fold_seconds == 3600);
+  CHECK(tp.parse("20241103023000").fold_seconds == 0);
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: fold resolution starting out of order, offsets, reset", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  expect_at(r, "20241103014000", "-0400");  // the stream starts late in the window: first occurrence (no state)
+  expect_at(r, "20241103011000", "-0500");  // 30 minutes back: standard
+  TimeResolver early(tp);
+  expect_at(early, "20241103010500", "-0400");  // a first value early in the window is the first occurrence too
+  // offset-bearing timestamps keep their offset whatever the state
+  CHECK(r.sticky());
+  expect_at(r, "20241103013000-0400", "");
+  CHECK(r.parse("20241103013000-0400").offset_minutes == -240);
+  // an explicit standard-time instant inside the window makes the stream sticky
+  TimeResolver ex(tp);
+  expect_at(ex, "20241103011500-0500", "");
+  CHECK(ex.sticky());
+  expect_at(ex, "20241103012000", "-0500");
+  // an explicit instant outside every window clears the state
+  expect_at(ex, "20240715120000-0400", "");
+  CHECK(!ex.sticky());
+  expect_at(ex, "20241103012000", "-0400");
+  // reset() starts a new stream; errors pass through and keep the state
+  expect_at(ex, "20241103010000", "-0500");
+  CHECK(ex.parse("2024110301300x").err == TimeErr::bad_char);
+  CHECK(ex.sticky());
+  ex.reset();
+  CHECK(!ex.sticky());
+  expect_at(ex, "20241103010000", "-0400");
+  // a fold of another year is another window: the stale state does not carry over
+  TimeResolver yr(tp);
+  expect_at(yr, "20231105015000", "-0400");
+  expect_at(yr, "20231105010000", "-0500");
+  expect_at(yr, "20241103015000", "-0400");
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: walk-back tolerance is profile data", "[time][fold]") {
+  const TimeParser zero(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":0})"));
+  TimeResolver a(zero);
+  expect_at(a, "20241103014000", "-0400");
+  expect_at(a, "20241103014000", "-0400");  // equal: not a walk-back
+  expect_at(a, "20241103013959", "-0500");  // any step back
+  const TimeParser wide(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":60})"));
+  TimeResolver b(wide);
+  expect_at(b, "20241103015000", "-0400");
+  expect_at(b, "20241103010000", "-0400");  // 50 minutes back is within 60
+  for (const char* bad : {R"({"zone":"UTC","ambiguous_walkback_minutes":-1})", R"({"zone":"UTC","ambiguous_walkback_minutes":61})"}) {
+    const LoadResult lr = load_profile(string(R"({"profile_format":1,"name":"t","tz":)") + bad + "}");
+    CHECK(lr.error.code == ProfileErr::bad_value);
+    CHECK(lr.error.path == "/tz/ambiguous_walkback_minutes");
+  }
+  const LoadResult s = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC","ambiguous_walkback_minutes":"5"}})");
+  CHECK(s.error.code == ProfileErr::wrong_type);
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: spring-forward gap shifts forward by the gap", "[time][gap]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  const TimeValue v = tp.parse("20240310023000");
+  REQUIRE(v.ok());
+  CHECK(v.utc_ns == tp.parse("20240310033000-0400").utc_ns);  // 03:30 EDT
+  CHECK(v.offset_minutes == -240);
+  CHECK(v.fold_seconds == 0);
+  CHECK(tp.parse("20240310020000").utc_ns == tp.parse("20240310030000-0400").utc_ns);
+  CHECK(tp.parse("20240310025959.5").utc_ns == tp.parse("20240310035959.5-0400").utc_ns);
+  TimeResolver r(tp);
+  CHECK(r.parse("20240310023000").utc_ns == v.utc_ns);  // through a resolver: the same, no state
+  CHECK(!r.sticky());
+  // fixed offsets have neither gaps nor folds
+  const TimeParser fx(*with_tz(R"({"fixed_offset_minutes":-300})"));
+  TimeResolver f(fx);
+  CHECK(f.parse("20241103013000").utc_ns == fx.parse("20241103013000-0500").utc_ns);
+  CHECK(f.parse("20241103010000").utc_ns == fx.parse("20241103010000-0500").utc_ns);
+  CHECK(!f.sticky());
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: folds and gaps in the southern hemisphere and a half-hour DST zone", "[time][fold]") {
+  // Australia/Sydney: DST ends 2024-04-07 03:00 AEDT (+1100) -> 02:00 AEST (+1000); starts 2024-10-06 02:00 -> 03:00
+  const TimeParser syd(*with_tz(R"({"zone":"Australia/Sydney"})"));
+  CHECK(syd.parse("20240407023000").fold_seconds == 3600);
+  TimeResolver s(syd);
+  expect_at(s, "20240407021000", "+1100");
+  expect_at(s, "20240407025000", "+1100");
+  expect_at(s, "20240407020500", "+1000");
+  expect_at(s, "20240407024000", "+1000");
+  expect_at(s, "20240407031000", "+1000");
+  CHECK(s.parse("20241006023000").utc_ns == syd.parse("20241006033000+1100").utc_ns);  // gap: 03:30 AEDT
+  // Australia/Lord_Howe: +1100 summer, +1030 standard; DST ends 2024-04-07 02:00 -> 01:30 (a 30-minute fold), starts
+  // 2024-10-06 02:00 -> 02:30 (a 30-minute gap)
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  CHECK(lh.parse("20240407014500").fold_seconds == 1800);
+  TimeResolver l(lh);
+  expect_at(l, "20240407013500", "+1100");
+  expect_at(l, "20240407015500", "+1100");
+  expect_at(l, "20240407014000", "+1030");  // 15 minutes back
+  expect_at(l, "20240407015000", "+1030");
+  expect_at(l, "20240407021000", "+1030");
+  const TimeValue g = lh.parse("20241006021500");
+  CHECK(g.utc_ns == lh.parse("20241006024500+1100").utc_ns);  // shifted forward by 30 minutes
+  CHECK(g.offset_minutes == 660);
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: a site profile must name its tz", "[time][profile]") {
+  const LoadResult no = load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"]})");
+  CHECK(!no.ok());
+  CHECK(no.error.code == ProfileErr::missing_key);
+  CHECK(no.error.path == "/tz");
+  CHECK(load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"zone":"America/New_York"}})").ok());
+  CHECK(load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"fixed_offset_minutes":60}})").ok());
+  CHECK(load_profile(R"({"profile_format":1,"name":"base","layers":["base"]})").ok());  // a base layer on its own may omit it
+  CHECK(emory()->has_tz);
+}
+
+// frugal: verifies REQ-020
+// frugal: verifies REQ-033
+TEST_CASE("time: one shared TimeParser, one TimeResolver per thread", "[time][threads][fold]") {
+  const auto p = emory();
+  const TimeParser tp(*p);
+  struct Step {
+    const char* in;
+    const char* want;  // the same instant with an explicit offset
+  };
+  static const Step seq[] = {{"20241103011000", "20241103011000-0400"}, {"20241103014000", "20241103014000-0400"},
+                             {"20241103010500", "20241103010500-0500"}, {"20241103013000", "20241103013000-0500"},
+                             {"20241103021000", "20241103021000-0500"}, {"20240310023000", "20240310033000-0400"}};
+  std::vector<std::int64_t> want;
+  for (const Step& s : seq) want.push_back(tp.parse(s.want).utc_ns);
+  std::atomic<std::size_t> bad{0};
+  std::vector<std::thread> ts;
+  for (int t = 0; t < 8; ++t)
+    ts.emplace_back([&] {
+      TimeResolver r(tp);
+      for (int round = 0; round < 2000; ++round)
+        for (std::size_t i = 0; i < std::size(seq); ++i)
+          if (r.parse(seq[i].in).utc_ns != want[i]) ++bad;
+    });
+  for (auto& th : ts) th.join();
+  CHECK(bad == 0);
 }

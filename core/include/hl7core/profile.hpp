@@ -231,6 +231,7 @@ struct TzSpec {
   bool fixed = false;
   int fixed_offset_minutes = 0;
   std::vector<RepairRule> repair;
+  int ambiguous_walkback_minutes = 5;  // 0..60: TimeResolver's walk-back tolerance in a DST fold (ISS-119)
 };
 
 // A pinned coding table (REQ-038): load_coding() in coding.hpp opens `file` and checks version and hash.

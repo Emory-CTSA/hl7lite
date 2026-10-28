@@ -15,7 +15,9 @@
 //  - repair snaps any offset within tolerance of a 15-minute multiple, legacy repaired only -0359/-0401/-0459/-0501;
 //  - an offset off the 15-minute grid beyond the tolerance (-0302, +0010, +2359) is `bad_offset`, legacy accepted it;
 //  - seconds 60 and 61 are `bad_time` (legacy rolled them into the next minute).
-// A local time in a DST gap or fold is `nonexistent_local` / `ambiguous_local` (legacy raised too).
+// A local time in a DST gap is shifted forward by the gap (02:30 on a spring-forward day in New York is 03:30 EDT); one in a
+// fold (fall-back hour) is the first occurrence, flagged by fold_seconds > 0 (legacy raised for both). TimeResolver below picks
+// the second occurrence for a stream of in-order messages once the clock walks back (ISS-119).
 //
 // The zone's transitions are read from tzdb once, in the constructor, into a private table (about 1760..2262): parse()
 // never calls into tzdb (libstdc++ fills its per-zone cache lazily, which ThreadSanitizer reports as a race), takes no
@@ -42,9 +44,9 @@ enum class TimeErr : std::uint8_t {
   bad_time,           // hour > 23, minute > 59 or second > 59
   bad_offset,         // offset hour > 23, minute > 59, or off the 15-minute grid beyond the repair tolerance
   out_of_range,       // the instant does not fit int64 nanoseconds
-  nonexistent_local,  // local time inside a DST gap
-  ambiguous_local,    // local time inside a DST fold
-  no_zone,            // the profile names a zone this system's tzdb does not know (or has no tzdb)
+  // 7, 8 retired (ISS-119: gap and fold local times resolve; they were nonexistent_local, ambiguous_local). The numbers stay
+  // reserved: TimeCount::err and the dt err_class of the C ABI index by enumerator.
+  no_zone = 9,        // the profile names a zone this system's tzdb does not know (or has no tzdb)
 };
 
 // Fixed ASCII name (static storage).
@@ -53,6 +55,9 @@ const char* time_err_name(TimeErr e);
 // frugal: REQ-036
 struct TimeValue {
   TimeErr err = TimeErr::ok;
+  // > 0: an offset-less local time inside a fold of that many seconds; utc_ns is the first occurrence, the second is
+  // utc_ns + fold_seconds * 1e9 at offset_minutes - fold_seconds / 60. 0 otherwise (also on error).
+  std::int32_t fold_seconds = 0;
   std::int64_t utc_ns = 0;      // nanoseconds since the Unix epoch (UTC); 0 on error
   int offset_minutes = 0;       // the offset that was applied (after repair); 0 on error
   bool ok() const { return err == TimeErr::ok; }
@@ -72,6 +77,16 @@ class TimeParser {
   TimeValue parse_reference(std::string_view s) const;
   TimeErr setup_error() const { return setup_; }
   int repair_snap_minutes() const { return snap_; }  // the offset repair tolerance (0..7), also used by parse_tod
+  int walkback_minutes() const { return walkback_; }  // tz.ambiguous_walkback_minutes (TimeResolver)
+
+  // A fold window: the UTC seconds [transition_s - seconds, transition_s + seconds) whose local times occur twice (the
+  // first half before the backward transition, the second after it).
+  struct Fold {
+    std::int64_t transition_s = 0;
+    int seconds = 0;
+  };
+  // The fold window containing the instant, false when it is outside every one (always false for a fixed offset or UTC).
+  bool fold_at(std::int64_t utc_ns, Fold& f) const;
 
  private:
   struct Span {  // one tzdb sys_info: UTC seconds [begin, end) at `offset` seconds
@@ -85,6 +100,37 @@ class TimeParser {
   int fixed_min_ = 0;
   TimeErr setup_ = TimeErr::ok;
   int snap_ = 0;  // offset repair tolerance in minutes (0..7)
+  int walkback_ = 5;
+  std::vector<Fold> folds_;  // backward transitions, ascending
+};
+
+// Per-stream fold resolution (ISS-119). TimeParser::parse() is stateless and returns the first occurrence of a local time in
+// a fold. A stream of messages is assumed to arrive in time order; a TimeResolver remembers the last resolved instant of its
+// stream and takes the second (standard-time) occurrence once the clock has walked back:
+//  - a value outside every fold window (any offset-less non-fold time, an explicit-offset instant outside the windows)
+//    clears the state; errors pass through and leave it as is;
+//  - a fold value with no state, or whose window differs from the state's, is the first occurrence;
+//  - in the same window, the second occurrence is taken when the state is sticky, or when the first occurrence precedes the
+//    last resolved instant by more than walkback_minutes() (tz.ambiguous_walkback_minutes); taking it makes the state sticky,
+//    so later fold values of that window stay on the second occurrence;
+//  - an explicit-offset instant inside a window is used as is, becomes the last resolved instant, and makes the state sticky
+//    when it lies at or after the transition.
+// Ownership: one TimeResolver per stream (file, batch, extractor), used by one thread at a time; it is a few words and
+// copyable (copy to snapshot, assign to roll back). The TimeParser is shared and must outlive it.
+// frugal: REQ-020
+class TimeResolver {
+ public:
+  explicit TimeResolver(const TimeParser& tp) : tp_(&tp) {}
+  TimeValue parse(std::string_view s) { return resolve(tp_->parse(s)); }
+  TimeValue resolve(TimeValue v);  // v: a TimeParser::parse() result (or a value built from an explicit offset)
+  void reset() { have_ = sticky_ = false; }
+  bool sticky() const { return sticky_; }
+  const TimeParser& parser() const { return *tp_; }
+
+ private:
+  const TimeParser* tp_;
+  std::int64_t last_ns_ = 0, window_s_ = 0;
+  bool have_ = false, sticky_ = false;
 };
 
 // Counts of one multi-token field that every caller needs (decode_times_brief); TimeCount adds the per-class and per-shape tallies.

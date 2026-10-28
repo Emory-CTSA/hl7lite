@@ -17,8 +17,6 @@ const char* time_err_name(TimeErr e) {
     case TimeErr::bad_time: return "bad_time";
     case TimeErr::bad_offset: return "bad_offset";
     case TimeErr::out_of_range: return "out_of_range";
-    case TimeErr::nonexistent_local: return "nonexistent_local";
-    case TimeErr::ambiguous_local: return "ambiguous_local";
     case TimeErr::no_zone: return "no_zone";
   }
   return "?";
@@ -31,6 +29,7 @@ inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d);
 TimeParser::TimeParser(const Profile& p) {
   for (const RepairRule& r : p.tz.repair)
     if (r.snap_offset_minutes > snap_) snap_ = r.snap_offset_minutes;  // several rules: the widest tolerance
+  walkback_ = p.tz.ambiguous_walkback_minutes;
   if (!p.has_tz || (!p.tz.fixed && (p.tz.zone.empty() || p.tz.zone == "UTC" || p.tz.zone == "Etc/UTC"))) return;  // UTC
   if (p.tz.fixed) {
     fixed_min_ = p.tz.fixed_offset_minutes;
@@ -53,7 +52,9 @@ TimeParser::TimeParser(const Profile& p) {
   }
   if (spans_.empty()) {
     setup_ = TimeErr::no_zone;
-  } else {  // per-year index: the first span whose local end is after January 1st of each year (1757 .. 2262)
+  } else {
+    for (std::size_t i = 1; i < spans_.size(); ++i)  // backward transitions: the fold windows (TimeResolver)
+      if (spans_[i].offset < spans_[i - 1].offset) folds_.push_back({spans_[i].begin, spans_[i - 1].offset - spans_[i].offset});  // per-year index: the first span whose local end is after January 1st of each year (1757 .. 2262)
     year_base_ = 1757;
     for (int y = year_base_; y <= 2263; ++y) {
       const std::int64_t local0 = days_from_civil(y, 1, 1) * 86400;
@@ -105,6 +106,7 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
     out.err = e;
     out.utc_ns = 0;
     out.offset_minutes = 0;
+    out.fold_seconds = 0;
     return out;
   };
   const std::size_t n = s.size();
@@ -204,8 +206,18 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
     const Span& a = spans_[lo];
     const bool in_a = a.begin + a.offset <= local_secs;
     const bool in_b = lo + 1 < spans_.size() && spans_[lo + 1].begin + spans_[lo + 1].offset <= local_secs;
-    if (in_a == in_b) return fail(in_a ? TimeErr::ambiguous_local : TimeErr::nonexistent_local);
-    off_sec = in_a ? a.offset : spans_[lo + 1].offset;
+    if (in_a && in_b) {  // fold: the first occurrence (TimeResolver may take the second)
+      off_sec = a.offset;
+      out.fold_seconds = a.offset - spans_[lo + 1].offset;
+    } else if (!in_a && !in_b) {  // gap (a is the span after it, lo >= 1): read with the offset before it, i.e. shifted forward by the gap
+      const std::int64_t utc_secs = local_secs - spans_[lo - 1].offset;
+      if (utc_secs > kMaxSecs || utc_secs < -kMaxSecs) return fail(TimeErr::out_of_range);
+      out.utc_ns = utc_secs * 1000000000 + frac_ns;
+      out.offset_minutes = a.offset / 60;
+      return out;
+    } else {
+      off_sec = in_a ? a.offset : spans_[lo + 1].offset;
+    }
   } else if (setup_ != TimeErr::ok) {
     return fail(setup_);
   } else {
@@ -222,5 +234,44 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
 // frugal: REQ-036
 TimeValue TimeParser::parse(std::string_view s) const { return parse_impl<3>(s); }
 TimeValue TimeParser::parse_reference(std::string_view s) const { return parse_impl<0>(s); }
+
+// frugal: REQ-020
+bool TimeParser::fold_at(std::int64_t utc_ns, Fold& f) const {
+  if (folds_.empty()) return false;
+  const std::int64_t u = utc_ns / 1000000000 - (utc_ns % 1000000000 < 0);  // floor seconds
+  std::size_t lo = 0, hi = folds_.size();  // the first window whose end is after u
+  while (lo < hi) {
+    const std::size_t mid = (lo + hi) / 2;
+    if (folds_[mid].transition_s + folds_[mid].seconds > u) hi = mid; else lo = mid + 1;
+  }
+  if (lo == folds_.size() || folds_[lo].transition_s - folds_[lo].seconds > u) return false;
+  f = folds_[lo];
+  return true;
+}
+
+// frugal: REQ-020
+TimeValue TimeResolver::resolve(TimeValue v) {
+  if (!v.ok()) return v;
+  TimeParser::Fold f;
+  if (!tp_->fold_at(v.utc_ns, f)) {
+    reset();
+    return v;
+  }
+  const bool same = have_ && window_s_ == f.transition_s;
+  if (!same) sticky_ = false, window_s_ = f.transition_s;
+  if (v.fold_seconds > 0) {
+    const std::int64_t tol = static_cast<std::int64_t>(tp_->walkback_minutes()) * 60 * 1000000000;
+    if (same && (sticky_ || v.utc_ns < last_ns_ - tol)) {  // walked back: the second occurrence
+      v.utc_ns += static_cast<std::int64_t>(v.fold_seconds) * 1000000000;
+      v.offset_minutes -= v.fold_seconds / 60;
+      sticky_ = true;
+    }
+  } else if (v.utc_ns >= f.transition_s * 1000000000) {
+    sticky_ = true;  // an explicit offset past the transition: the stream is on the second occurrence
+  }
+  have_ = true;
+  last_ns_ = v.utc_ns;
+  return v;
+}
 
 }  // namespace hl7core

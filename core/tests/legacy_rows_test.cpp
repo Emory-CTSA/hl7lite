@@ -10,6 +10,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/hl7core_c.h"
 #include "hl7core/legacy_rows.hpp"
+#include "hl7core/time.hpp"
 
 using namespace hl7core;
 namespace L = legacy_col;
@@ -158,6 +159,33 @@ TEST_CASE("legacy rows: legacy exceptions are errors and store nothing", "[legac
   // local time without an offset is read in the profile zone (EST in January)
   CHECK(err("MSH|^~\\&|A|B|C|D|20000101120000||ADT^A01|1|P|2.6\rPID|1\rPV1|1|I|EUH-4TN-T434\r") == LegacyErr::ok);
   CHECK(i64(bs.b[0], L::msh_time, 0) == k2000);
+}
+
+// ISS-119: the builder is one fold-resolution stream; ordered ADT messages across the November and March changes.
+// frugal: verifies REQ-020
+TEST_CASE("legacy rows: ordered local times across DST changes", "[legacy_rows][fold]") {
+  LegacyRowBuilder rb(emory(), opts());
+  Batches bs;
+  const TimeParser tp(*emory());
+  std::size_t row = 0;
+  auto msh_at = [&](const std::string& ts) {
+    const auto o = rb.add("MSH|^~\\&|A|B|C|D|" + ts + "||ADT^A01|1|P|2.6\rPID|1\rPV1|1|I|EUH-4TN-T434\r", bs.p);
+    REQUIRE(o.err == LegacyErr::ok);
+    return i64(bs.b[0], L::msh_time, row++);
+  };
+  auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
+  CHECK(msh_at("20241103011000") == at("20241103011000-0400"));
+  CHECK(msh_at("20241103015000") == at("20241103015000-0400"));
+  // a rejected message (bad PV1) with a walked-back time does not advance the stream
+  CHECK(rb.add("MSH|^~\\&|A|B|C|D|20241103010000||ADT^A01|1|P|2.6\rPID|1\rPV1|1|I|\r", bs.p).err == LegacyErr::recipe);
+  CHECK(msh_at("20241103015500") == at("20241103015500-0400"));
+  CHECK(msh_at("20241103010500.5") == at("20241103010500.5-0500"));  // walked back: standard
+  CHECK(msh_at("20241103013000") == at("20241103013000-0500"));      // stays standard
+  CHECK(msh_at("20241103013000-0400") == at("20241103013000-0400"));  // an explicit offset is kept
+  CHECK(msh_at("20241103021000") == at("20241103021000-0500"));
+  CHECK(msh_at("20240310023000") == at("20240310033000-0400"));  // gap: shifted forward (was LegacyErr::time)
+  rb.reset_stream();
+  CHECK(msh_at("20241103010000") == at("20241103010000-0400"));
 }
 
 // frugal: verifies REQ-068

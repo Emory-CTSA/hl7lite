@@ -24,6 +24,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -74,6 +75,10 @@ class PlanExtractor {
   explicit PlanExtractor(const EngineContext& ctx) : rt_(&RoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
   PlanExtractor(const PlanExtractor&) = delete;
   PlanExtractor& operator=(const PlanExtractor&) = delete;
+  // Starts a new stream for the DST fold resolution of dt values (a new file); an extractor starts with none. frugal: REQ-020
+  void reset_time_stream() {
+    if (tres_) tres_->reset();
+  }
 
   // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
   // one comparison).
@@ -259,6 +264,9 @@ class PlanExtractor {
   SegSlot segs_[kSlots];
   PlanRef scratch_;
   EngineContext ctx_;
+  // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
+  // frugal: REQ-020
+  std::optional<TimeResolver> tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time) : std::nullopt;
   Engines::Set set_;
   DictOptions dopt_;
   TextDictionary dicts_[4];

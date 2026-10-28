@@ -225,7 +225,7 @@ class Conv {
   Val tz(const YAML::Node& n) {
     return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
       if (key == "zone") return str(v);
-      if (key == "fixed_offset_minutes") return int_val(v);
+      if (key == "fixed_offset_minutes" || key == "ambiguous_walkback_minutes") return int_val(v);
       if (key == "repair")
         return seq(v, [&](const YAML::Node& r) {
           return map(r, false, [&](const std::string& k, const YAML::Node& x) -> Val {
@@ -654,7 +654,10 @@ struct Resolver_ {
       const Val* nm = doc.get("name");
       name = nm && nm->k == Val::K::str ? nm->s : fs::path(file).stem().string();
     }
+    // The root layer over base layers is a site profile: it names its own tz (ISS-119); extended layers may omit it.
+    const bool site_without_tz = root && doc.get("extends") && !doc.get("tz");  // frugal: REQ-020
     merge_layer(acc, std::move(doc), file);
+    if (site_without_tz) fail("missing_key", file, "/tz");
     layers.push_back(std::move(name));
     stack.pop_back();
   }

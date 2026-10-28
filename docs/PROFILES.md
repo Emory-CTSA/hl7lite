@@ -66,9 +66,28 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 nearest 15-minute multiple is snapped to it (`-0359` becomes `-0400`, `+0544` becomes `+0545` with 1); any other off-grid
 offset, or one that would snap to 24 h, is `bad_offset`. Without a `repair` block the tolerance is 0, so every off-grid
 offset is `bad_offset`. The tolerance is limited to 7 so the nearest grid point is unique.
+`ambiguous_walkback_minutes` (integer 0..60, default 5) is the walk-back tolerance of the DST fold resolution below.
+
+A site profile must have `tz` (ISS-119): the compiler rejects a root layer that `extends` other layers without its own
+`tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_profile` rejects a compiled
+profile whose `layers` lists two or more layers and has no `tz`. Base and other extended layers may omit it.
+
+DST (ISS-119, REQ-020). An offset-less local time is read in the profile zone with its DST rules; a timestamp with an
+offset keeps it; stored values are int64 UTC nanoseconds. A local time in a spring-forward gap is shifted forward by the
+gap (New York 2024-03-10 02:30 is 03:30 EDT). A local time in a fall-back fold occurs twice; `TimeParser::parse` returns
+the first (DST) occurrence and sets `fold_seconds` to the fold length. `TimeResolver`, one per stream (file, batch,
+extractor), assumes messages arrive in time order: it keeps the first occurrence until the clock walks back, i.e. until
+the first-occurrence candidate precedes the last resolved instant of the stream by more than `ambiguous_walkback_minutes`,
+then takes the standard-time occurrence and stays on it for the rest of that fold window. A value outside every fold
+window clears the state; with no state the first occurrence wins. An explicit-offset instant inside a window becomes the
+last resolved instant (and, at or after the transition, switches the stream to standard time). The default 5 tolerates
+the few minutes of disorder seen between interleaved feeds while still catching a real walk-back (a stream at 01:50 EDT
+whose next time reads 01:00 has walked back 50 minutes); a walk-back no larger than the tolerance cannot be told from
+disorder and stays on the first occurrence. `LegacyRowBuilder` (one stream over all times of all messages in call order;
+a rejected message leaves it unchanged) and `PlanExtractor` (one stream over every stored dt value) each own one.
 
 `TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
-in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `nonexistent_local`, `ambiguous_local`, `no_zone`, ...), never an
+in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `out_of_range`, `no_zone`, ...), never an
 exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
 there is no `tz`. No process-global `TZ` is touched, so profiles with different zones coexist in one process, and one
 `TimeParser` is safe to share across threads. The zone's transitions are copied out of the system tzdb once, in the
