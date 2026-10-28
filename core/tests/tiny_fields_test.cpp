@@ -185,6 +185,44 @@ TEST_CASE("tiny fields: random strings of length 6..15", "[tiny]") {
   }
 }
 
+// frugal: verifies REQ-050
+// The single-token fast path (ISS-091, fields of 1..8 bytes) is taken only when rep and comp are not number characters: with a sign, a dot
+// or a digit as a separator, and at capacity 0, decode_floats must still equal the token loop (floats_tiny) in values and all counts.
+TEST_CASE("tiny fields: single-token fast path vs the token loop, number-character separators and capacity 0", "[tiny]") {
+  const char kSeps[][2] = {{'~', '^'}, {'.', '^'}, {'~', '-'}, {'+', '^'}, {'~', '5'}, {'.', '-'}};
+  constexpr const char kA[] = {'0', '5', '9', '-', '+', '.', '~', '^'};
+  std::vector<string> fields = {"98.6", "-0.85", "12.345", "1234567.8", "16777216", "16777217", "99999999", "+.5", "-0", "5.", "1.2.3"};
+  for (unsigned len = 1; len <= 4; ++len) {
+    std::size_t total = 1;
+    for (unsigned i = 0; i < len; ++i) total *= sizeof kA;
+    for (std::size_t k = 0; k < total; ++k) {
+      string s(len, '0');
+      std::size_t x = k;
+      for (unsigned i = 0; i < len; ++i, x /= sizeof kA) s[i] = kA[x % sizeof kA];
+      fields.push_back(s);
+    }
+  }
+  for (const auto& sp2 : kSeps) {
+    Separators sp;
+    sp.rep = sp2[0];
+    sp.comp = sp2[1];
+    for (const string& f : fields) {
+      const auto buf = std::make_unique<char[]>(f.size());
+      std::memcpy(buf.get(), f.data(), f.size());
+      for (const std::size_t cap : {std::size_t{4}, std::size_t{1}, std::size_t{0}}) {
+        float got[4] = {}, want[4] = {};
+        NumberCount cg, cw;
+        const std::size_t ng = decode_floats(string_view(buf.get(), f.size()), sp, got, cap, cg);
+        const std::size_t nw = detail::floats_tiny(buf.get(), buf.get() + f.size(), sp.rep, sp.comp, want, cap, cw);
+        bool same = ng == nw && cg.parsed == cw.parsed && cg.bad == cw.bad && cg.rounded == cw.rounded && cg.too_wide == cw.too_wide;
+        for (std::size_t k = 0; same && k < ng; ++k) same = bits(got[k]) == bits(want[k]);
+        if (!same) fail<int>("float fast path", f, "values or counts", ng, nw);
+        REQUIRE(same);
+      }
+    }
+  }
+}
+
 TEST_CASE("tiny fields: typical fields at every length and offset", "[tiny]") {
   const std::vector<string> fields = {"7", "142", "-12", "98.6", "-0.85", "12.345", "123456", "1234567.8", "16777216", "16777217", "99999999.9",
                                      "12~34", "1.5^2.5", "7~8~9", "1~2~3~4~5~6~7~8", "-1~+2~-3~+4~-5", "0.1~0.2~0.3~0.4", "abc", "1e5", "1.2.3",

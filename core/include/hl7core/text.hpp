@@ -2566,6 +2566,35 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
   }
   return j;
 }
+// Single-token fields of 1..8 bytes (ISS-091): [+-]digits with at most one '.', 1..8 digits, mantissa <= 2^24; the only bytes accepted are
+// number characters, so the caller checks that rep and comp are not number characters. False: not this form (the caller takes
+// floats_tiny, which decides it); true: v is what floats_tiny stores (the same conversion), and the token counts as parsed, ok.
+// frugal: REQ-050
+HL7CORE_HOT bool float_one(const char* t, std::size_t n, float& v) {
+  const char* p = t;
+  const char* const e = t + n;
+  const bool neg = *p == '-';
+  p += static_cast<std::size_t>(neg | (*p == '+'));
+  std::uint32_t m = 0;
+  unsigned nd = 0, fr = 0;
+  bool dot = false;
+  for (; p != e; ++p) {
+    const unsigned d = static_cast<unsigned char>(*p) - static_cast<unsigned>('0');
+    if (d <= 9) {
+      m = m * 10 + d;
+      ++nd;
+      fr += dot;
+    } else if (*p == '.' && !dot) {
+      dot = true;
+    } else {
+      return false;
+    }
+  }
+  if (nd == 0 || m > (1u << 24)) return false;
+  const float r = static_cast<float>(m) / kPow10f[fr];
+  v = neg ? -r : r;
+  return true;
+}
 }  // namespace detail
 
 namespace detail {
@@ -2661,6 +2690,16 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
 
 inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c) {
   if (obx5.size() < 16) {  // S3a: no window or lock fits
+    // one short plain token (vitals, lab): no token loop and no per-status counter updates (ISS-091)
+    if (obx5.size() - 1 < 8 && cap && !detail::is_number_char(seps.rep) && !detail::is_number_char(seps.comp)) {
+      float v;
+      if (detail::float_one(obx5.data(), obx5.size(), v)) {
+        HL7CORE_NSTAT(floats_scalar_tok, 1);
+        out[0] = v;
+        c = NumberCount{1, 0, 0, 0};
+        return 1;
+      }
+    }
     c = NumberCount{};
     return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
   }
