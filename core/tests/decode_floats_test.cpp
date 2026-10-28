@@ -487,3 +487,35 @@ TEST_CASE("decode_floats: locked shapes changing mid-field (integers and decimal
     }
   }
 }
+
+// frugal: verifies REQ-059
+// Uniform-width runs (16+ tokens, lock) alternating with variable-width runs (sniff) at every leading offset: run-to-sniff handoff and
+// the lock prefilter on both outcomes; signed tokens and one decimal run.
+TEST_CASE("decode_floats: uniform runs alternating with variable-width runs at every start offset", "[floats][lock]") {
+  for (const char sep : string(kSeps))
+    for (unsigned pre = 0; pre <= 15; ++pre)
+      for (unsigned variant = 0; variant < 6; ++variant) {
+        string s(pre, '7');
+        const unsigned parts = 3 + variant % 3;
+        for (unsigned p = 0; p < parts; ++p) {
+          if (!s.empty()) s.push_back(sep);
+          const bool uni = (p + variant) % 2 == 0;
+          const bool dec = variant >= 3 && p == 2;
+          const char sg = variant % 2 ? 'P' : (variant == 2 ? '-' : '\0');
+          if (dec) {
+            s += uniform(2, 2, 16 + rng() % 8, sg, sep);
+          } else if (uni) {
+            s += uniform(3 + rng() % 2, 0, 16 + rng() % 20, sg, sep);
+          } else {
+            const unsigned n = 5 + rng() % 25;
+            for (unsigned i = 0; i < n; ++i) {
+              if (i) s.push_back(sep);
+              if (sg == 'P') s.push_back(rng() % 2 ? '-' : '+');
+              s += number(1 + rng() % 4, 0);
+            }
+          }
+        }
+        check(s, "run/sniff handoff");
+        check(s + sep, "run/sniff handoff, trailing separator");
+      }
+}

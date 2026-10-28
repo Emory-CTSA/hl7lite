@@ -2,6 +2,7 @@
 // Header-only, pure functions, no state; the callbacks receive views into the input.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -2095,10 +2096,62 @@ HL7CORE_HOT unsigned float_token(const char* t, std::size_t n, float& v) {
 // division; the window's validity test has passed (msep = separator mask, na = tokens 1..16, last = the last separator's byte). A
 // separate function, so the decimal window keeps its own register allocation (inlined as a branch it cost the decimal rows ~10%).
 // frugal: REQ-059
+// The validity test of floats_window for the 32 bytes x at a token start: 0 = not usable, 1 = integers of at most 4 bytes each, 2 = other
+// integers, 3 = decimals; msep = the separator mask, last = the last separator's byte, na = the tokens (set when usable).
+HL7CORE_HOT int floats_window_test(__m256i x, __m256i vrep, __m256i vcomp, std::uint32_t& msep_out, unsigned& last_out, unsigned& na_out) {
+  const std::uint32_t msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
+  if (!msep || (msep & ((msep << 1) | 1u))) return 0;  // no separator, or an empty token
+  const __m256i d = _mm256_sub_epi8(x, _mm256_set1_epi8('0'));
+  const std::uint32_t mdig = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_min_epu8(d, _mm256_set1_epi8(9)), d)));
+  const std::uint32_t msg = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x, _mm256_set1_epi8('+')))));
+  const std::uint32_t mdot = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('.'))));
+  const unsigned last = 31u - static_cast<unsigned>(std::countl_zero(msep));
+  const std::uint32_t wm = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
+  const std::uint32_t sg = msg & ((msep << 1) | 1u);  // signs at token starts
+  std::uint32_t r8 = ~msep & (~msep >> 1);
+  r8 &= r8 >> 2;
+  r8 &= r8 >> 4;  // bit i: bytes i..i+7 are not separators
+  const std::uint32_t run9 = r8 & (~msep >> 8);  // a token of 9+ bytes
+  if ((((~(mdig | msep | sg | mdot)) | ((sg << 1) & ~mdig) | (mdot & ~((mdig << 1) & (mdig >> 1))) | run9) & wm) != 0) return 0;
+  msep_out = msep;
+  last_out = last;
+  na_out = static_cast<unsigned>(std::popcount(msep));  // 1..16
+  if (mdot & wm) return 3;
+  std::uint32_t r4 = ~msep & (~msep >> 1);
+  r4 &= r4 >> 2;  // bit i: bytes i..i+3 are not separators
+  return (r4 & (~msep >> 4) & wm) ? 2 : 1;
+}
+// The separator layout a lock's first block needs (ISS-091): tokens of the first token's width L (1..8), so the separators of the first
+// min(16 (L+1), 64) bytes are exactly every (L+1)th byte. False means floats_lock at p must fail (it also fails with fewer than 64 bytes
+// left); msep = the separator mask of the 32 bytes at p.
+HL7CORE_HOT bool floats_lock_sep_ok(const char* p, const char* end, std::uint32_t msep, __m256i vrep, __m256i vcomp) {
+  static constexpr auto kSepPat = [] {
+    std::array<std::uint64_t, 18> t{};  // [L]: the pattern, [9 + L]: the bytes it covers
+    for (unsigned l = 1; l <= 8; ++l) {
+      const unsigned n = 16 * (l + 1) < 64 ? 16 * (l + 1) : 64;
+      for (unsigned i = l; i < n; i += l + 1) t[l] |= std::uint64_t{1} << i;
+      t[9 + l] = n == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << n) - 1;
+    }
+    return t;
+  }();
+  if (end - p < 64) return false;
+  const unsigned L = static_cast<unsigned>(std::countr_zero(msep));
+  if (L == 0 || L > 8) return false;
+  const __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + 32));
+  const std::uint64_t m64 = msep | static_cast<std::uint64_t>(static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(b, vrep), _mm256_cmpeq_epi8(b, vcomp))))) << 32;
+  return (m64 & kSepPat[9 + L]) == kSepPat[L];
+}
 // A window of at most 8 integer tokens of at most 4 bytes each (sign and up to 4 digits: a sampled waveform): one 32-bit lane per token,
 // so the gather, the digit reduction and the sign are single vectors and the value comes out of two multiply-adds in token order (at
 // most 9999: exact, no range check). Same bits as floats_window_ints. frugal: REQ-059
-HL7CORE_NOINLINE unsigned floats_window_i4(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCount& c) {
+// Converts the i4 window at p; with skip/wait (the caller's lock pause and its next length, ISS-091) it runs on into the following i4
+// windows while end/cap leave room for one (40 bytes, 16 slots), counting the pause down per window as the caller would; where the pause
+// runs out it does the caller's sniff when floats_lock_sep_ok shows the sniff must fail (a failed sniff's pause update) and returns
+// otherwise, so the caller sniffs. The constants and the calls are paid once per run. Returns the tokens stored.
+HL7CORE_NOINLINE unsigned floats_window_i4(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCount& c,
+                                           __m256i vrep, __m256i vcomp, const char* end, std::size_t cap, unsigned* skip, unsigned* wait) {
+  unsigned total = 0;
+  for (;;) {
   std::uint32_t m = msep;
   unsigned s = 0;
   const __m256i hi = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(x, 1)), lo = _mm256_broadcastsi128_si256(_mm256_castsi256_si128(x));
@@ -2130,7 +2183,20 @@ HL7CORE_NOINLINE unsigned floats_window_i4(const char*& p, __m256i x, std::uint3
   j += na;
   c.parsed += na;
   p += last + 1;
-  return na;
+  total += na;
+  if (!skip) break;  // one window
+  if (*skip) --*skip;
+  if (end - p < 40 || cap - j < 16) break;
+  x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  if (floats_window_test(x, vrep, vcomp, msep, last, na) != 1) break;
+  if (!*skip) {  // the caller would sniff for a lock here: done here when floats_lock_sep_ok shows the sniff must fail
+    if (floats_lock_sep_ok(p, end, msep, vrep, vcomp)) break;
+    HL7CORE_NSTAT(floats_sniffs, 1);
+    *skip = *wait;
+    if (*wait < 256) *wait *= 2;
+  }
+  }
+  return total;
 }
 HL7CORE_NOINLINE unsigned floats_window_ints(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCount& c) {
   const unsigned ng = (na + 7) / 8;
@@ -2178,28 +2244,20 @@ HL7CORE_NOINLINE unsigned floats_window_ints(const char*& p, __m256i x, std::uin
   p += last + 1;
   return na;
 }
-HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vcomp, float* out, std::size_t& j, NumberCount& c) {
+// end, cap, skip, wait (the caller's lock pause, counted down per window when not null): an i4 window may run on into the following i4
+// windows (floats_window_i4).
+HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vcomp, float* out, std::size_t& j, NumberCount& c, const char* end = nullptr,
+                                        std::size_t cap = 0, unsigned* skip = nullptr, unsigned* wait = nullptr) {
   const __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
-  const std::uint32_t msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
-  if (!msep || (msep & ((msep << 1) | 1u))) return 0;  // no separator, or an empty token
-  const __m256i d = _mm256_sub_epi8(x, _mm256_set1_epi8('0'));
-  const std::uint32_t mdig = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_min_epu8(d, _mm256_set1_epi8(9)), d)));
-  const std::uint32_t msg = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('-')), _mm256_cmpeq_epi8(x, _mm256_set1_epi8('+')))));
-  const std::uint32_t mdot = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('.'))));
-  const unsigned last = 31u - static_cast<unsigned>(std::countl_zero(msep));
-  const std::uint32_t wm = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
-  const std::uint32_t sg = msg & ((msep << 1) | 1u);  // signs at token starts
-  std::uint32_t r8 = ~msep & (~msep >> 1);
-  r8 &= r8 >> 2;
-  r8 &= r8 >> 4;  // bit i: bytes i..i+7 are not separators
-  const std::uint32_t run9 = r8 & (~msep >> 8);  // a token of 9+ bytes
-  if ((((~(mdig | msep | sg | mdot)) | ((sg << 1) & ~mdig) | (mdot & ~((mdig << 1) & (mdig >> 1))) | run9) & wm) != 0) return 0;
-  const unsigned na = static_cast<unsigned>(std::popcount(msep));  // 1..16
-  if (!(mdot & wm)) {  // integers only
-    std::uint32_t r4 = ~msep & (~msep >> 1);
-    r4 &= r4 >> 2;  // bit i: bytes i..i+3 are not separators
-    if (!(r4 & (~msep >> 4) & wm)) return floats_window_i4(p, x, msep, na, last, out, j, c);  // every token at most 4 bytes
-    return floats_window_ints(p, x, msep, na, last, out, j, c);
+  std::uint32_t msep = 0;
+  unsigned last = 0, na = 0;
+  const int kind = floats_window_test(x, vrep, vcomp, msep, last, na);
+  if (kind == 0) return 0;
+  if (kind == 1) return floats_window_i4(p, x, msep, na, last, out, j, c, vrep, vcomp, end, cap, skip, wait);  // every token at most 4 bytes
+  if (kind == 2) {
+    const unsigned n = floats_window_ints(p, x, msep, na, last, out, j, c);
+    if (n && skip && *skip) --*skip;
+    return n;
   }
   const unsigned ng = (na + 7) / 8;
   const __m256i zero = _mm256_setzero_si256();
@@ -2255,6 +2313,7 @@ HL7CORE_NOINLINE unsigned floats_window(const char*& p, __m256i vrep, __m256i vc
   j += na;
   c.parsed += na;
   p += last + 1;
+  if (skip && *skip) --*skip;
   return na;
 }
 // Shape-locked decimals (D2): fixed-width tokens [sign]digits '.' digits (L <= 8 bytes, the dot at byte K of every token). The layout
@@ -2412,6 +2471,10 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
   const unsigned L = static_cast<unsigned>(std::countr_zero(m));
   if (L == 0 || L > 8) return false;
   if (end - p < 16 * static_cast<std::ptrdiff_t>(L + 1)) return false;  // not even one 16-token block (the kernels need that and more)
+  {  // the separator layout of the first block (ISS-091): anything else fails its layout test; rejected before the kernels' setup
+    const __m256i vr = _mm256_set1_epi8(rep), vc = _mm256_set1_epi8(comp), a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+    if (!floats_lock_sep_ok(p, end, static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(a, vr), _mm256_cmpeq_epi8(a, vc)))), vr, vc)) return false;
+  }
   const unsigned md = static_cast<unsigned>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8('.')))) & ((1u << L) - 1);
   if (std::popcount(md) > 1) return false;
   const unsigned K = md ? static_cast<unsigned>(std::countr_zero(md)) : 0;  // 0: an integer shape
@@ -2537,13 +2600,12 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
         if (wait < 256) wait *= 2;
       }
       if (!cool && end - p >= 40 && cap - j >= 16) {
-        const unsigned n = detail::floats_window(p, vrep, vcomp, out, j, c);
+        // a window counts for the lock pause like a scalar token (the pause was only counted down by scalar tokens), where a sniff
+        // could still look (the field tail keeps the scalar-only count); floats_window counts it down (an i4 run per window)
+        const unsigned n = detail::floats_window(p, vrep, vcomp, out, j, c, end, cap, &skip, &wait);
         if (n) {
           HL7CORE_NSTAT(floats_window_tok, n);
           backoff = 9;
-          // a window counts for the lock pause like a scalar token (the pause was only counted down by scalar tokens), where a sniff
-          // could still look (the field tail keeps the scalar-only count)
-          if (skip) --skip;
           continue;
         }
         HL7CORE_NSTAT(floats_window_fails, 1);
