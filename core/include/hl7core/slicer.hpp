@@ -245,6 +245,7 @@ void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
 template <class Sink>
 void slice_field(std::string_view field, PlanRef plan, const Separators& seps, bool has_escape, Sink&& sink) {
   if (has_escape) return detail::slice_scalar(field, plan, seps, sink);
+  if (field.empty()) return;   // an empty field yields no record, as in the scalar machine
   if (plan.shape == kShapeC1) return detail::slice_b_body(field, plan, sink, seps);   // classified at plan build: no entry pass
   if (plan.shape == kShapeA) return detail::slice_a_body(field, plan, seps, sink, plan.maxc);
   if (plan.shape == kShapeStream) {
