@@ -1,4 +1,4 @@
-// Micro-benchmark of the P5 engines (tod, code, cmp), in their own program (no other kernels, so layout is not perturbed). Rows are
+// Micro-benchmark of the P5 engines (tod, code, cmp, i64, dec), in their own program (no other kernels, so layout is not perturbed). Rows are
 // <engine>/<variant>/<shape>: variant `ref` = the scalar oracle loop (what the SWAR/table path must beat or the engine keeps the oracle),
 // `eng` = Engine::decode (the array sink), `full` = the companion/tally form (tod: decode_full; cmp: decode_sn). Output: id  tokens/field
 // min cycles/token (TSC reference cycles, minimum over reps).
@@ -270,9 +270,78 @@ void add_sn(std::vector<Row>& rows, const char* shape, unsigned tokens, std::uin
   rows.push_back(std::move(row));
 }
 
+// i64 and dec (ISS-097, ISS-078): `ref` = the oracle (reference() per token), `eng` = Engine::decode. Rows are checked value for value.
+template <class E>
+std::size_t wide_ref_loop(const E& e, std::string_view f, const Separators& seps, typename E::value_type* out, std::size_t cap, ValueCount& c) {
+  c = ValueCount{};
+  std::size_t i = 0;
+  while (i < f.size()) {
+    if (f[i] == seps.rep || f[i] == seps.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t t = i + 1;
+    while (t < f.size() && f[t] != seps.rep && f[t] != seps.comp) ++t;
+    const auto r = e.reference(f.substr(i, t - i));
+    if (r.verdict == Verdict::bad) {
+      ++c.bad;
+    } else {
+      if (c.parsed < cap) out[c.parsed] = r.value;
+      ++c.parsed;
+      c.too_wide += r.verdict == Verdict::too_wide;
+    }
+    i = t;
+  }
+  return c.parsed;
+}
+
+template <class E>
+void add_wide(std::vector<Row>& rows, const char* name, const char* shape, unsigned tokens, std::uint64_t seed, const std::function<std::string(Rng&)>& g) {
+  const E e;
+  const Separators seps;
+  for (const char* variant : {"ref", "eng"}) {
+    Row row;
+    row.id = std::string(name) + "/" + variant + "/" + shape;
+    fill(row, tokens, tokens == 1 ? 8192u : 2048u, seed, g);
+    const std::string v = variant;
+    row.fn = [e, seps, v](std::string_view f) -> std::size_t {
+      typename E::value_type out[64];
+      ValueCount c;
+      if (v == "ref") return wide_ref_loop(e, f, seps, out, 64, c) + c.bad;
+      c = e.decode(f, seps, out, 64);
+      return c.parsed + c.bad;
+    };
+    row.check = [e, seps](std::string_view f) {
+      typename E::value_type a[64], b[64];
+      ValueCount ca;
+      wide_ref_loop(e, f, seps, a, 64, ca);
+      const ValueCount cb = e.decode(f, seps, b, 64);
+      const std::size_t n = std::min<std::size_t>(ca.parsed, 64);
+      return ca.parsed == cb.parsed && ca.bad == cb.bad && ca.too_wide == cb.too_wide && std::memcmp(a, b, n * sizeof a[0]) == 0;
+    };
+    rows.push_back(std::move(row));
+  }
+}
+
+std::string digits_n(Rng& r, unsigned n) {
+  std::string s;
+  for (unsigned k = 0; k < n; ++k) s += static_cast<char>('0' + (k == 0 ? 1 + r.below(9) : r.below(10)));
+  return s;
+}
+
 std::vector<Row> make_rows() {
   std::vector<Row> v;
   std::uint64_t seed = 1;
+  add_wide<I64>(v, "i64", "d4", 1, seed++, [](Rng& r) { return digits_n(r, 4); });
+  add_wide<I64>(v, "i64", "d9", 1, seed++, [](Rng& r) { return (r.below(2) ? "-" : "") + digits_n(r, 9); });
+  add_wide<I64>(v, "i64", "d18", 1, seed++, [](Rng& r) { return digits_n(r, 18); });
+  add_wide<I64>(v, "i64", "d19", 1, seed++, [](Rng& r) { return "1" + digits_n(r, 18); });   // 19 digits: the range-checked path
+  add_wide<I64>(v, "i64", "m4d6", 4, seed++, [](Rng& r) { return digits_n(r, 6); });
+  add_wide<Dec>(v, "dec", "money", 1, seed++, [](Rng& r) { return digits_n(r, 1 + r.below(5)) + "." + digits_n(r, 2); });
+  add_wide<Dec>(v, "dec", "int", 1, seed++, [](Rng& r) { return digits_n(r, 6); });
+  add_wide<Dec>(v, "dec", "d18", 1, seed++, [](Rng& r) { return "-" + digits_n(r, 12) + "." + digits_n(r, 6); });
+  add_wide<Dec>(v, "dec", "wide", 1, seed++, [](Rng& r) { return digits_n(r, 22) + "." + digits_n(r, 4); });   // too_wide: rounded by the oracle
+  add_wide<Dec>(v, "dec", "m4", 4, seed++, [](Rng& r) { return digits_n(r, 4) + "." + digits_n(r, 2); });
   add_cmp(v, "tok", 1, seed++, false);
   add_cmp(v, "tokbad", 1, seed++, true);
   add_cmp(v, "m4", 4, seed++, false);

@@ -160,6 +160,17 @@ void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(cols_.a
 void RecordBatch::append_i32(std::size_t c, std::int32_t v) { put_typed(cols_.at(c), c, HL7C_T_INT32, v); }
 void RecordBatch::append_f32(std::size_t c, float v) { put_typed(cols_.at(c), c, HL7C_T_FLOAT32, v); }
 void RecordBatch::append_u8(std::size_t c, std::uint8_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT8, v); }
+// frugal: ISS-097
+void RecordBatch::append_i64(std::size_t c, std::int64_t v) { put_typed(cols_.at(c), c, HL7C_T_INT64, v); }
+
+// frugal: ISS-078
+void RecordBatch::append_dec(std::size_t c, std::int64_t mantissa, std::int8_t scale) {
+  Column& a = cols_.at(c);
+  Column& s = cols_.at(c + 1);
+  need(a, c, HL7C_T_INT64), need(s, c + 1, HL7C_T_INT8);
+  put_typed(a, c, HL7C_T_INT64, mantissa);
+  put_typed(s, c + 1, HL7C_T_INT8, scale);
+}
 
 // frugal: REQ-062
 void RecordBatch::append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t precision, std::int16_t zone_min) {

@@ -36,7 +36,8 @@ constexpr std::size_t fixed_width(hl7c_type t) {
 constexpr bool is_varlen(hl7c_type t) { return t == HL7C_T_STRING || t == HL7C_T_BYTES; }
 
 // Stored form of a plan target (DES-043, REQ-062): the consecutive columns a value of that target occupies, starting at the column the
-// appender is given. n == 0: the target has no column (none, date32, b64, dec, unknown names) and a plan using it is a load error.
+// appender is given. n == 0: the target has no column (none, date32, b64, unknown names) and a plan using it is a load error.
+//   dec : int64 mantissa, int8 scale (value = mantissa * 10^-scale; ISS-078)
 //   dt  : timestamp_ns, uint8 precision (digits given), int16 zone minutes      tod : int64 ns since midnight, uint8, int16
 //   code: uint8 (uint16 for tables over 255 values) index, string raw text (set only for index 1)
 //   tristate: uint8 (0 false, 1 true, 2 unknown)        cmp: uint8 comparator, float32, float32
@@ -58,6 +59,7 @@ constexpr TargetColumns target_columns(std::string_view t) {
   if (t == "dt") return C{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_TIMESTAMP_NS};
   if (t == "tod") return C{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_INT64};
   if (t == "code") return C{2, {HL7C_T_UINT8, HL7C_T_STRING, {}}, HL7C_T_UINT8};
+  if (t == "dec") return C{2, {HL7C_T_INT64, HL7C_T_INT8, {}}, HL7C_T_INT64};   // frugal: ISS-078
   if (t == "tristate") return C{1, {HL7C_T_UINT8, {}, {}}, HL7C_T_UINT8};
   if (t == "cmp") return C{3, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_FLOAT32}, HL7C_T_UINT8};
   if (t == "float_list") return C{1, {HL7C_T_LIST, {}, {}}, HL7C_T_FLOAT32};
@@ -127,6 +129,9 @@ class RecordBatch {
   void append_i32(std::size_t c, std::int32_t v);
   void append_f32(std::size_t c, float v);
   void append_u8(std::size_t c, std::uint8_t v);
+  void append_i64(std::size_t c, std::int64_t v);
+  // dec: c int64 mantissa, c+1 int8 scale (value = mantissa * 10^-scale).
+  void append_dec(std::size_t c, std::int64_t mantissa, std::int8_t scale);
   // Composite targets write the consecutive columns of target_columns(): c, c+1, c+2. All column types are checked before anything
   // is written. A null value is append_null on each of the columns.
   void append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t precision, std::int16_t zone_min);   // zone: +-1440

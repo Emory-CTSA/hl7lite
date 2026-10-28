@@ -76,6 +76,7 @@ Resolver::Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& h
       case EngineId::f32: e.target = 5; break;
       case EngineId::f64: e.target = 6; break;
       case EngineId::dt: e.target = 7; break;
+      case EngineId::dec: e.target = 15; break;
       default: break;
     }
     rule_single_.push_back(e);

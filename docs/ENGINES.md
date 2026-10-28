@@ -12,8 +12,9 @@ engine per field; everything generic (conformance test, batch builders, reports)
 | `tod` | `int64_t` ns since midnight | `parse_tod` (SWAR for HHMMSS) over `decode_tods_brief` | TM; see "P5 engines" |
 | `code` | `uint16_t` (`Code16`; `Code8` for `uint8_t`) | `CodeEngine` over a generated dictionary | closed HL7 tables, 0136/0532 tri-state; see "P5 engines" |
 | `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through `decode_sn`; see "P5 engines" |
-| `i64` | `int64_t` | none | declared in `EngineId`/`ValueKind`, not instantiated until approved |
-| `dec`, `date32`, `b64` | | none | `dec` is id 7 and reserved (money is `f64`, decision 3 of 2026-10-27); `date32`, `b64` have no id yet |
+| `i64` | `int64_t` | `i64_parse` (`dec.hpp`) | decimal integers that fit int64; a value beyond the range is `bad`; see "i64 and dec" |
+| `dec` | `DecValue{int64_t mantissa; int8_t scale}` (16 bytes) | `dec_parse` (`dec.hpp`) | exact scaled decimal; more than 18 significant digits is `too_wide`; see "i64 and dec" |
+| `date32`, `b64` | | none | no id yet |
 
 ## Interface (the `Engine` concept)
 
@@ -42,13 +43,13 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 - `Engines::visit(set, id, f)`: `f(const E&)` per engine, inlined (a compare chain over a handful of ids). Hot code uses this.
 - `engine_ops(id)`: table of function pointers (`decode`, `reference`) taking `Set::erased(id)`; for generic callers.
-- `engine_name(id)` / `engine_from_name(s)`; `engine_instantiated(id)` is false for `none`, `i64` and `dec` (a rule naming such
+- `engine_name(id)` / `engine_from_name(s)`; `engine_instantiated(id)` is false only for `none` (a rule naming such
   an engine is a profile load error).
 
 ## P5 engines (ISS-079, ISS-080, ISS-081)
 
-Ids are append-only (`tod` 10, `code` 11, `cmp` 12; `dec` stays 7, unbuilt). Their plans in `tools/data/engine_policy.yaml` are built
-(`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `dec`, `i64`, `date32`, `b64`. Scalar oracles and benchmark
+Ids are append-only (`tod` 10, `code` 11, `cmp` 12). Their plans in `tools/data/engine_policy.yaml` are built
+(`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `date32`, `b64` (`dec`, `i64`: see below). Scalar oracles and benchmark
 rows (`core/bench/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
 `docs/ENGINE_PARITY.md`; tests are `core/tests/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
 
@@ -88,6 +89,25 @@ SN.1 is a comparator or empty, SN.2 is present and a number, SN.4 is empty or a 
 (`SnErr`: `bad_comparator`, `bad_number`, `no_number`, `no_separator`, `too_many`). A bare number without the leading `^` ("5") is `bad_comparator`
 (SN.1 is the comparator). `SnCount`: parsed, bad (by class, first position), too_wide, rounded, accepted per comparator, with second number, other
 separators. A test pins `decode_sn` to the plan composition (Cmp + F32) on random SN text.
+
+## i64 and dec (ISS-097, ISS-078; owner approval 2026-10-27)
+
+Ids `i64` 3 and `dec` 7 were reserved in `engine_ids.yaml`; the plans `nm_i64` and `nm_dec` are now built (`unbuilt_engines` is `date32`, `b64`). Routing is
+unchanged: money stays on `nm_f64`/`mo_f64`/`cp_f64` until ISS-098 decides where money is stored; `i64`/`dec` are reachable through `value_rules` only. Both parsers
+(`dec.hpp`) are a scalar oracle plus a fast path that must equal it (`dec_test.cpp`: exhaustive short tokens, random long ones, boundaries). No SIMD; no timing was run.
+
+**i64.** `[+-]digits`, the whole token, value in -9223372036854775808 .. 9223372036854775807. Any number of leading zeros; 18 digits or fewer always fit;
+a 19-digit value is range-checked; **out of range is `bad`** (like the int16/int32 engines; no `too_wide`), as are `.`, exponents, spaces and any other byte.
+Fast path: 8 digits per step through a 64-bit SWAR multiply chain (little-endian only; scalar elsewhere), 19+ digit tokens go to the oracle. `ValueCount`: parsed,
+bad, first_bad_pos. Column: `int64`.
+
+**dec.** `DecValue`: `int64_t mantissa` at byte 0, `int8_t scale` at byte 8, bytes 9..15 always zero (memcmp-comparable); value = mantissa * 10^-scale. In a
+batch it is two columns (`target_columns("dec")`: int64 mantissa, int8 scale; `RecordBatch::append_dec`). Grammar `[+-](digits[.digits]|.digits)`; "5." and ".5" are fine,
+"." "+" "1e3" "1.2.3" are `bad`. `scale` = digits after the point as written (`1.50` -> 150, 2; `-0.00` -> 0, 2, zero has no sign; `007` -> 7, 0). Up to **18 significant digits**
+(integer + fraction digits without leading zeros) are exact. More is **`too_wide`**: stored as the nearest representable value (digit string rounded half away from zero to
+18 significant digits, scale lowered by the digits dropped, so it can be negative) and counted in `parsed` and `too_wide`, as f32 does; so is a fraction of more than 127 digits (scale capped
+at 127). A rounded scale below -128 (an integer part of 147+ significant digits) has no representation and is `bad`. `rounded` is not used. Column mapping in the extract layer: none yet
+(a plan entry with an int64 or dec target is undecoded and goes to extras, as for any target without a column group).
 
 ## `dt` precisions
 

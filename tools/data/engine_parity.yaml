@@ -234,3 +234,41 @@ engines:
     inside: {status: done, opt: [], evidence: ["sym:sn_parse", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the parsers read only inside the token or component (float_token reads only inside the token)"}
     bench: {status: done, opt: [benchmarked], evidence: ["bench:cmp/", "bench:\"ref\", \"eng\""]}
     adapter: {status: done, evidence: ["sym:Cmp", "test:engines: generic conformance over every registered engine"]}
+  i64:
+    scalar: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:i64_parse_reference", "test:i64: boundaries, leading zeros, signs, junk", "bench:add_wide<I64>"], note: "oracle: digit by digit with an unsigned overflow check; i64_parse converts 8 digits per step (64-bit SWAR, little-endian) for up to 18 digits and sends 19+ digit tokens to the oracle"}
+    tiny: {status: n.a., note: single-token parser; no field-level tiers}
+    w16: *na_kernel
+    w32: *na_kernel
+    stride: *na_kernel
+    locks: *na_kernel
+    dlocks: *na_kernel
+    narrow8: *na_kernel
+    sign: *na_kernel
+    sniff: *na_kernel
+    tails: *na_kernel
+    counters: {status: done, opt: [scalar], evidence: ["sym:I64", "test:i64: decode counters, positions, capacity"], note: "ValueCount: parsed, bad, first_bad_pos; a value beyond int64 is bad (no too_wide)"}
+    numsep: {status: done, opt: [scalar], evidence: ["sym:I64", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
+    bulk: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:i64_parse", "test:i64 and dec: fast parsers equal the oracles", "bench:add_wide<I64>"]}
+    callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
+    inside: {status: done, opt: [], evidence: ["sym:swar_digits8", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the SWAR block is loaded only when 8 digits remain inside the token"}
+    bench: {status: done, opt: [benchmarked], evidence: ["bench:add_wide<I64>", "bench:\"ref\", \"eng\""]}
+    adapter: {status: done, evidence: ["sym:I64", "test:engines: generic conformance over every registered engine"]}
+  dec:
+    scalar: {status: done, opt: [scalar, benchmarked], evidence: ["sym:dec_parse_reference", "test:dec: exact values, scale as written, zeros and signs", "bench:add_wide<Dec>"], note: "oracle: digit string, leading zeros stripped, rounding half away from zero beyond 18 significant digits or scale 127; dec_parse is one pass accumulating 18 digits and sends anything needing rounding to the oracle (no SWAR: the decimal point splits the digit runs)"}
+    tiny: {status: n.a., note: single-token parser; no field-level tiers}
+    w16: *na_kernel
+    w32: *na_kernel
+    stride: *na_kernel
+    locks: *na_kernel
+    dlocks: *na_kernel
+    narrow8: *na_kernel
+    sign: *na_kernel
+    sniff: *na_kernel
+    tails: *na_kernel
+    counters: {status: done, opt: [scalar], evidence: ["sym:Dec", "test:dec: decode counters, positions, capacity, layout"], note: "ValueCount: parsed, bad, too_wide (stored rounded, also in parsed), first_bad_pos"}
+    numsep: {status: done, opt: [scalar], evidence: ["sym:Dec", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
+    bulk: {status: done, opt: [scalar, benchmarked], evidence: ["sym:dec_parse", "test:i64 and dec: fast parsers equal the oracles", "bench:add_wide<Dec>"]}
+    callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
+    inside: {status: done, opt: [], evidence: ["sym:dec_parse", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the parser reads byte by byte inside the token"}
+    bench: {status: done, opt: [benchmarked], evidence: ["bench:add_wide<Dec>", "bench:\"ref\", \"eng\""]}
+    adapter: {status: done, evidence: ["sym:Dec", "test:engines: generic conformance over every registered engine"]}

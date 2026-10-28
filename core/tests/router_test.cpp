@@ -99,7 +99,9 @@ TEST_CASE("engine_for: value_rules by MSH.9 and OBX.3, first match wins") {
 TEST_CASE("value_rules load errors: unknown or uninstantiated engine, duplicate id, empty tests") {
   const string t = R"j("tests":[{"field":"MSH.9","when":{"c1":"X"}}])j";
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"i64\"," + t + "}]") == ProfileErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"i64\"," + t + "}]") == ProfileErr::ok);          // i64 and dec are built (ISS-097, ISS-078)
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"dec\"," + t + "}]") == ProfileErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"date32\"," + t + "}]") == ProfileErr::bad_value);   // not an engine id yet
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"none\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"zz\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "},{\"id\":\"a\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::duplicate_id);
@@ -245,8 +247,8 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   CHECK(name(obx5_plan(v251, "ST")) == "none");
   CHECK(name(obx5_plan(v251, "TOOLONG")) == "none");
   CHECK(name(obx5_plan(v25, "TS")) == "ts_c1");
-  // plans of unbuilt engines (date32, b64, i64, dec) are flagged and resolve to the empty plan, id kept
-  for (const char* u : {"date32_whole", "b64_whole", "nm_i64", "nm_dec"}) {
+  // plans of unbuilt engines (date32, b64) are flagged and resolve to the empty plan, id kept; i64 and dec are built (ISS-097, ISS-078)
+  for (const char* u : {"date32_whole", "b64_whole"}) {
     const int id = t.plan_id(u);
     REQUIRE(id > 0);
     CHECK(t.plan_unbuilt(static_cast<unsigned>(id)));
@@ -254,7 +256,7 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   }
   CHECK(name(obx5_plan(v251, "SN")) == "sn_cmp");   // cmp is built (ISS-081): comparator, then the numbers through f32
   CHECK(name(obx5_plan(v251, "TM")) == "tod_whole");   // tod is built (ISS-079)
-  for (const char* b : {"sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
+  for (const char* b : {"nm_i64", "nm_dec", "sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
     const int id = t.plan_id(b);
     REQUIRE(id > 0);
     CHECK(!t.plan_unbuilt(static_cast<unsigned>(id)));
@@ -346,9 +348,10 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   const string t = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\"," + t + "}]") == ProfileErr::ok);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"cq_f32\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == ProfileErr::bad_value);   // i64 is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == ProfileErr::ok);          // i64 is built (ISS-097)
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == ProfileErr::ok);          // cmp is built (ISS-081)
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_dec\"," + t + "}]") == ProfileErr::bad_value);   // dec is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_dec\"," + t + "}]") == ProfileErr::ok);          // dec is built (ISS-078)
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"date32_whole\"," + t + "}]") == ProfileErr::bad_value);   // date32 is not built
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"none\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f65\"," + t + "}]") == ProfileErr::bad_value);
   CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::bad_value);

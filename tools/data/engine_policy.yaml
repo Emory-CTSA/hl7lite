@@ -7,9 +7,9 @@
 # apply (the generator drops an entry the version's datatypes.yaml does not support and names the reduced plan <plan>.<kept entries in hex>).
 format: 1
 
-# Built since 2026-10-27 (P5): tod, code, cmp. Engines that are not instantiated yet. Plans using one are accepted and marked unbuilt: the C++ router returns none for them.
+# Built since 2026-10-27 (P5): tod, code, cmp, dec, i64. Engines that are not instantiated yet. Plans using one are accepted and marked unbuilt: the C++ router returns none for them.
 # Names in engine_ids.yaml keep their id; names not in it (date32, b64) are written as engine 255 (unbuilt).
-unbuilt_engines: [dec, i64, date32, b64]
+unbuilt_engines: [date32, b64]
 
 # Stored form of a value (D20). Append-only; the schema column type follows it.
 targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec]
@@ -21,8 +21,8 @@ plans:
   nm_f64:  {entries: [{comp: 0, sub: 0, engine: f64, target: double}]}
   nm_i16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i16, target: int16}]}
   nm_i32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i32, target: int32}]}
-  nm_i64:  {entries: [{comp: 0, sub: 0, engine: i64, target: int64}]}      # for value_rules; int64 not approved/built
-  nm_dec:  {entries: [{comp: 0, sub: 0, engine: dec, target: dec}]}        # reserved; money goes to nm_f64 (decision 3)
+  nm_i64:  {entries: [{comp: 0, sub: 0, engine: i64, target: int64}]}      # for value_rules; i64 built (ISS-097)
+  nm_dec:  {entries: [{comp: 0, sub: 0, engine: dec, target: dec}]}        # dec built (ISS-078); money stays on nm_f64 until ISS-098 decides
   na_f32:  {entries: [{comp: 0, sub: 0, engine: f32, target: float_list}]} # NA/MA/NR: arrays, waveforms stay float32 (decision 7)
   si_u16:  {entries: [{comp: 0, sub: 0, engine: u16, target: uint16}]}
   # dates and times

@@ -220,8 +220,8 @@ TEST_CASE("typed appenders write the value into the column bytes", "[batch][type
 
 // frugal: verifies REQ-062
 TEST_CASE("a plan target without a column is rejected; every built plan target has one", "[batch][targets]") {
-  for (const char* t : {"none", "date32", "b64", "dec", "nonsense"}) CHECK(target_columns(t).n == 0);
-  for (const char* t : {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list"})
+  for (const char* t : {"none", "date32", "b64", "nonsense"}) CHECK(target_columns(t).n == 0);
+  for (const char* t : {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list", "dec"})
     CHECK(target_columns(t).n > 0);
   CHECK(target_columns("dt").n == 3);
   CHECK(target_columns("float_list").type[0] == HL7C_T_LIST);

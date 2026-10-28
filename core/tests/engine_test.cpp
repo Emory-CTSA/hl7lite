@@ -35,6 +35,9 @@ const std::vector<string>& pool() {
       // float32 range rules (REQ-059)
       "16777215", "-16777217", "12345678.0", "1234567.8", "20.123456", "0.000012345678", "1.234567e5", "1.2345678e5", "0.16777217",
       "99999999999999999999999",
+      // int64 / dec boundaries (ISS-097, ISS-078): 18/19 digits, INT64 limits, zeros
+      "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "999999999999999999", "1000000000000000000",
+      "123456789012345678", "1234567890123456789", "0.1234567890123456789", "-0.00", "+0.0", "00000000000000000000042", "1.50", "-.5e", "123456789012345678.9",
       // junk
       "", "-", "+", ".", "--1", "1-", "1 2", " 1", "abc", "1a", "0x10", "nan", "inf", "1,5", "1/2",
       // timestamps
@@ -228,9 +231,10 @@ TEST_CASE("engines: registry, ids and names", "[engine]") {
   CHECK(engine_from_name("i64") == EngineId::i64);
   CHECK(engine_from_name("nope") == EngineId::none);
   for (size_t i = 1; i < kEngineIdCount; ++i) CHECK(engine_from_name(engine_name(static_cast<EngineId>(i))) == static_cast<EngineId>(i));
-  CHECK(!engine_instantiated(EngineId::i64));
+  CHECK(engine_instantiated(EngineId::i64));
+  CHECK(engine_instantiated(EngineId::dec));
   CHECK(!engine_instantiated(EngineId::none));
-  CHECK(engine_ops(EngineId::i64) == nullptr);
+  CHECK(engine_ops(EngineId::none) == nullptr);
   size_t n = 0;
   Engines::for_each_type([&](auto t) {
     using E = typename decltype(t)::type;
@@ -253,11 +257,11 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   const Engines::Set set{test_context(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
-  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::tod, EngineId::code, EngineId::cmp}) {
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::i64, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::dec, EngineId::tod, EngineId::code, EngineId::cmp}) {
     const EngineOps* o = engine_ops(id);
     REQUIRE(o != nullptr);
-    alignas(8) unsigned char raw[8 * 8] = {};
-    alignas(8) unsigned char raw2[8 * 8] = {};
+    alignas(8) unsigned char raw[16 * 8] = {};   // up to 16-byte elements (dec)
+    alignas(8) unsigned char raw2[16 * 8] = {};
     const ValueCount a = o->decode(set.erased(id), field, sp, raw, 8);
     const ValueCount b = Engines::visit(set, id, [&](const auto& e) {
       using T = typename std::decay_t<decltype(e)>::value_type;
@@ -267,7 +271,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
     CHECK(std::memcmp(raw, raw2, sizeof raw) == 0);
     CHECK(a.parsed + a.bad == 3);  // f32: the 14-digit timestamp is too_wide (stored, in parsed)
   }
-  CHECK(Engines::visit(set, EngineId::i64, [](const auto&) { return 7; }) == 0);  // not instantiated -> R{}
+  CHECK(Engines::visit(set, EngineId::none, [](const auto&) { return 7; }) == 0);  // not instantiated -> R{}
   unsigned char v[8] = {};
   CHECK(engine_ops(EngineId::dt)->reference(set.erased(EngineId::dt), "20240101", v) == Verdict::ok);
   std::int64_t ns;

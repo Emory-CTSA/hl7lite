@@ -38,11 +38,12 @@
 #include "hl7core/time.hpp"
 #include "hl7core/code.hpp"
 #include "hl7core/cmp.hpp"
+#include "hl7core/dec.hpp"
 
 namespace hl7core {
 
 // EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
-enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op };
+enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op, dec };
 enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 
 
@@ -251,7 +252,93 @@ class F64 {
   }
 };
 
-// int64 is declared (EngineId::i64, ValueKind::i64) and deliberately has no engine type: not instantiated until approved.
+namespace detail {
+// Tokens of `field` split on seps.rep / seps.comp, empty ones skipped: f(token, offset).
+template <class F>
+inline void for_each_token_at(std::string_view field, const Separators& seps, F&& f) {
+  const std::size_t n = field.size();
+  std::size_t i = 0;
+  while (i < n) {
+    if (field[i] == seps.rep || field[i] == seps.comp) {
+      ++i;
+      continue;
+    }
+    std::size_t e = i + 1;
+    while (e < n && field[e] != seps.rep && field[e] != seps.comp) ++e;
+    f(field.substr(i, e - i), i);
+    i = e;
+  }
+}
+}  // namespace detail
+
+// int64: decimal integer tokens [+-]digits that fit int64 (dec.hpp has the rules); anything else, including a value beyond the range, is `bad`.
+// Tokens are split like the other engines; stream/bulk array sink only. reference() is i64_parse_reference, the oracle of the SWAR i64_parse.
+// frugal: ISS-097
+// frugal: REQ-061
+class I64 {
+ public:
+  using value_type = std::int64_t;
+  static constexpr EngineId kId = EngineId::i64;
+  static constexpr EngineCaps kCaps{"i64", ValueKind::i64, sizeof(std::int64_t), false, true, SimdTier::scalar};
+  I64() = default;
+  explicit I64(const EngineContext&) {}
+  ValueCount decode(std::string_view field, const Separators& seps, std::int64_t* out, std::size_t cap) const {
+    ValueCount c;
+    detail::for_each_token_at(field, seps, [&](std::string_view t, std::size_t at) {
+      const I64Parse p = i64_parse(t);
+      if (p.status != NumStatus::ok) {
+        if (c.bad == 0) c.first_bad_pos = at;
+        ++c.bad;
+        return;
+      }
+      if (c.parsed < cap) out[c.parsed] = p.value;
+      ++c.parsed;
+    });
+    return c;
+  }
+  EngineResult<std::int64_t> reference(std::string_view token) const {
+    EngineResult<std::int64_t> r;
+    const I64Parse p = i64_parse_reference(token);
+    if (p.status == NumStatus::ok) r.value = p.value, r.verdict = Verdict::ok;
+    return r;
+  }
+};
+
+// dec: exact scaled decimal, DecValue{int64 mantissa, int8 scale} (dec.hpp has the layout and rules). More than 18 significant digits is too_wide:
+// stored as the nearest representable value, counted in `parsed` and `too_wide` (the f32 rule); exponent forms and junk are `bad`.
+// frugal: ISS-078
+// frugal: REQ-061
+class Dec {
+ public:
+  using value_type = DecValue;
+  static constexpr EngineId kId = EngineId::dec;
+  static constexpr EngineCaps kCaps{"dec", ValueKind::dec, sizeof(DecValue), false, true, SimdTier::scalar};
+  Dec() = default;
+  explicit Dec(const EngineContext&) {}
+  ValueCount decode(std::string_view field, const Separators& seps, DecValue* out, std::size_t cap) const {
+    ValueCount c;
+    detail::for_each_token_at(field, seps, [&](std::string_view t, std::size_t at) {
+      const DecParse p = dec_parse(t);
+      if (p.status == NumStatus::bad) {
+        if (c.bad == 0) c.first_bad_pos = at;
+        ++c.bad;
+        return;
+      }
+      if (c.parsed < cap) out[c.parsed] = p.value;
+      ++c.parsed;
+      c.too_wide += p.status == NumStatus::too_wide;
+    });
+    return c;
+  }
+  EngineResult<DecValue> reference(std::string_view token) const {
+    EngineResult<DecValue> r;
+    const DecParse p = dec_parse_reference(token);
+    if (p.status == NumStatus::bad) return r;
+    r.value = p.value;
+    r.verdict = p.status == NumStatus::too_wide ? Verdict::too_wide : Verdict::ok;
+    return r;
+  }
+};
 
 // dt: DTM / TS.1 / DT / short DTM via TimeParser, output int64 UTC time in units of Div nanoseconds (floor division; 1 = ns).
 // Tokens are split on seps.rep / seps.comp like the number engines. reference() is TimeParser::parse_reference (the scalar
@@ -587,7 +674,7 @@ struct EngineList {
   template <class F>
   static void for_each_type(F&& f) { (f(std::type_identity<Es>{}), ...); }
 
-  // nullptr for an id that is not instantiated (none, i64).
+  // nullptr for an id that is not instantiated (none).
   static const EngineOps* ops(EngineId id) {
     static constexpr std::array<EngineOps, sizeof...(Es)> table{
         EngineOps{Es::kId, Es::kCaps, &detail::ops_decode<Es>, &detail::ops_reference<Es>}...};
@@ -597,12 +684,12 @@ struct EngineList {
   }
 };
 
-// The registered engines (i64 and dec are declared and not instantiated).
-using Engines = EngineList<I16, I32, U16, U32, F32, F64, Dt, Tod, Code16, Cmp>;
+// The registered engines (every id of engine_ids.yaml except none).
+using Engines = EngineList<I16, I32, I64, U16, U32, F32, F64, Dt, Dec, Tod, Code16, Cmp>;
 
 inline const EngineOps* engine_ops(EngineId id) { return Engines::ops(id); }
 inline bool engine_instantiated(EngineId id) { return Engines::has(id); }
 
-static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt> && Engine<Tod> && Engine<Code16> && Engine<Code8> && Engine<Cmp>);
+static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt> && Engine<Tod> && Engine<I64> && Engine<Dec> && Engine<Code16> && Engine<Code8> && Engine<Cmp>);
 
 }  // namespace hl7core

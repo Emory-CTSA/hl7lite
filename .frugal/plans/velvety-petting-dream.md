@@ -29,6 +29,11 @@ S1d engine interface + adapters (code and unit tests), S1e first part (`value_ru
 8. **`too_wide` (changes D2/ruling 4/REQ-059):** the token is stored as the nearest float32 (output stays aligned with the tokens) and counted `too_wide`; `parse_batch` keeps parsing and reports the count plus a per-batch error flag (position of the first, no text echoed); the caller decides. **Exponent forms are `bad`.**
 9. **Columns:** `source_offset` and other non-value columns int64; a double column is added only when a rule needs it. P5 order: `tod`, `code`, `cmp`, `dec`, `date32`, `b64`; XTN/XON integer engine: no. Open questions 1-5, 7, 9, 10 closed by these answers. Untracked `AGENTS.md` and `bench/results/summary*.md` stay untracked.
 
+## Decisions of 2026-10-27 (evening, user)
+10. **Build `dec` and `int64` engines (replaces the "int64 mantissa not approved / dec unbuilt" part of decisions 3 and 9).** Money storage (dec, double, or int64) is decided at ISS-098 once both exist. date32 and b64 stay selectable/optional.
+11. **Completion scope:** bindings (REQ-067), replace the Python extraction with hl7core (REQ-068), packaging (REQ-069), docs/DESIGN updates (ISS-096), end-to-end tests (REQ-070); **rapids integration is done in the rapids repo, not here.** Items ISS-092..104 registered and approved.
+12. Extras convention: repetition/component/subcomponent 0-based, -1 = whole; per-segment row mode (`store_rows`); invalid-UTF-8 segment names are `\xNN`-escaped (string column kept).
+
 ## P6c: store everything (user, 2026-10-27, mid-P6b; replaces the P6b "not decoded, nothing stored, counted undecoded" defaults)
 **Rule:** nothing is dropped. A value that is decoded goes to its typed column; a value that is not decoded goes in as text. Decoded values are not duplicated as text.
 **Where the text goes:** the existing `extras` column (every kind has it, DES-010: `{segment, set_id, field, repetition, component, subcomponent, raw}`, `RecordBatch::list_push_extra`). No new schema column, no digest change.

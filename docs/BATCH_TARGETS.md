@@ -11,7 +11,7 @@ string, bytes, timestamp_ns, list<scalar>, extras. Appenders write straight into
 | target | columns (consecutive, from the given index) | appender |
 |---|---|---|
 | int16 / int32 / uint16 / float | one column of that type | `append_i16` / `append_i32` / `append_u16` / `append_f32` |
-| int64 (source_offset, other non-value columns) | int64 | `append_int` |
+| int64 (source_offset, other non-value columns) | int64 | `append_int` / `append_i64` (exact type) |
 | float_list (waveforms) | `list<float32>` | `list_push_f32` + `end_list` (`list_push_i32/i16` for int lists) |
 | dt | timestamp_ns, uint8 precision, int16 zone minutes | `append_dt` |
 | tod | int64 ns since midnight, uint8 precision, int16 zone | `append_tod` |
@@ -19,7 +19,8 @@ string, bytes, timestamp_ns, list<scalar>, extras. Appenders write straight into
 | tristate | uint8 (0 false, 1 true, 2 unknown) | `append_tri` |
 | cmp | uint8 comparator, float32, float32 (numbers nullable) | `append_cmp` |
 | double | float64, **no column in any kind yet** (added only when a rule needs it) | `append_f64` |
-| none, date32, b64, dec | no column: a plan using them is rejected | - |
+| dec | int64 mantissa, int8 scale (value = mantissa * 10^-scale) | `append_dec` |
+| none, date32, b64 | no column: a plan using them is rejected | - |
 
 `append_f64` / `list_push_f64` into a float32 column throws (no narrowing). Kinds change only where a value is OBX.5 numeric:
 `numeric_sample.value`, `lab_result.value_num` float32, `waveform_segment.samples` list<float32> (record_version 2 each). No other

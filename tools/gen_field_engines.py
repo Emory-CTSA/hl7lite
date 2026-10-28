@@ -154,8 +154,8 @@ POLICY = ROOT / "tools/data/engine_policy.yaml"
 MAGIC2 = b"H7FE2\0\0\0"
 SEGENT, TYPEENT, PLANREC, PENTRY, VERREC, HDR = 20, 5, 20, 4, 32, 48
 UNBUILT_ID = 255
-# Targets that have a schema column (core/include/hl7core/batch.hpp target_columns; docs/BATCH_TARGETS.md). none/date32/b64/dec have none.
-COLUMN_TARGETS = {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list"}
+# Targets that have a schema column (core/include/hl7core/batch.hpp target_columns; docs/BATCH_TARGETS.md). none/date32/b64 have none.
+COLUMN_TARGETS = {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list", "dec"}
 MAX_FIELD = 96
 MAX_VERSION_TABLE = 16384   # bytes of one version's SegEnt + displacement block (v2.5.1 is about 3 KB)
 M32 = 0xFFFFFFFF

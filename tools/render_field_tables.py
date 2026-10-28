@@ -76,7 +76,7 @@ def plan_tables(sdir, pol, out):  # frugal: REQ-064
          "These are the inputs of the per-version routing tables (`core/include/hl7core/generated/routing_tables.hpp`, runtime file H7FE2).",
          "A field entry holds one plan id; a plan is a list of (component, subcomponent) -> engine -> stored target (comp 0 = stream every token of the field). "
          "A plan whose engine is not built yet is **unbuilt**: the router returns none for it until the engine exists. A reduced plan `<plan>.<hex>` keeps the entries "
-         "(bit i = entry i) whose component the version defines with the expected type. Money (MO, CP, PV1-46..49 ...) is the double plan; `dec` stays reserved.", "",
+         "(bit i = entry i) whose component the version defines with the expected type. Money (MO, CP, PV1-46..49 ...) is the double plan; `dec` and `i64` are built and selectable (value_rules); where money is stored is decided at ISS-098.", "",
          "## Plans", "", "| id | plan | entries (comp.sub engine → target) | state |", "|---:|---|---|---|"]
     for i, (name, p) in enumerate(b.plans.items()):
         ents = ", ".join(f"{e['comp'] or 'stream'}{'.' + str(e['sub']) if e['sub'] else ''} {e['engine']} → {e['target']}" for e in p["entries"]) or "-"
