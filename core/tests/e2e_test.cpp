@@ -81,7 +81,7 @@ constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kP
 constexpr ColumnDesc kDt[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
                               {"z", HL7C_T_INT16, HL7C_T_INT16, true}};
 constexpr ColumnDesc kF32 = {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true};
-constexpr ColumnDesc kF64 = {"d", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true};
+constexpr ColumnDesc kDec[] = {{"mant", HL7C_T_INT64, HL7C_T_INT64, true}, {"scale", HL7C_T_INT8, HL7C_T_INT8, true}};
 constexpr ColumnDesc kEx = {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false};
 
 template <class T>
@@ -308,18 +308,18 @@ TEST_CASE("e2e: ORU store_rows, 2.3 and 2.6: typed columns, extras positions, co
 // ---- ADT with PID/PV1: version-specific plan tables ----
 
 namespace {
-// cols: MSH.7 dt | PID.7 dt | PID.29 dt | PID.33 dt | PV1.44 dt | PV1.47 f64 | extras
+// cols: MSH.7 dt | PID.7 dt | PID.29 dt | PID.33 dt | PV1.44 dt | PV1.47 dec (2 cols) | extras
 std::vector<ColumnDesc> adt_cols() {
   std::vector<ColumnDesc> c;
   for (int g = 0; g < 5; ++g) c.insert(c.end(), std::begin(kDt), std::end(kDt));
-  c.push_back(kF64);
+  c.insert(c.end(), std::begin(kDec), std::end(kDec));
   c.push_back(kEx);
   return c;
 }
 PlanExtractor::StoreBinding adt_binding() {
   PlanExtractor::StoreBinding sb;
-  sb.items = {{kMsh, 7, 0, 3}, {kPid, 7, 3, 3}, {kPid, 29, 6, 3}, {kPid, 33, 9, 3}, {kPv1, 44, 12, 3}, {kPv1, 47, 15, 1}};
-  sb.extras_col = 16;
+  sb.items = {{kMsh, 7, 0, 3}, {kPid, 7, 3, 3}, {kPid, 29, 6, 3}, {kPid, 33, 9, 3}, {kPv1, 44, 12, 3}, {kPv1, 47, 15, 2}};
+  sb.extras_col = 17;
   return sb;
 }
 }  // namespace
@@ -349,12 +349,12 @@ TEST_CASE("e2e: ADT PID/PV1, 2.3 and 2.6: TS and money columns, version-specific
       CHECK(cell<std::uint8_t>(b, w.col + 1, 0) == w.prec);
       CHECK(cell<std::int16_t>(b, w.col + 2, 0) == 0);
     }
-    CHECK((valid(b, 15, 0) && cell<double>(b, 15, 0) == 1234.5));   // PV1-47 total charges, a double
+    CHECK((valid(b, 15, 0) && cell<std::int64_t>(b, 15, 0) == 12345 && cell<std::int8_t>(b, 16, 0) == 1));   // PV1-47 total charges 1234.5, exact dec
     // PID-33 exists only from 2.5: typed in 2.6 (2024-03-01 12:00:00), absent (null) in a 2.3 message
     CHECK(valid(b, 9, 0) == v26);
     if (v26) CHECK(cell<std::int64_t>(b, 9, 0) == 1709294400LL * N);
     CHECK(res.typed == (v26 ? 6u : 5u));
-    const auto e = extras_of(b, 16, 0);
+    const auto e = extras_of(b, 17, 0);
     // everything else is raw at its 1-based field: the escape sequence, the repeats and the multi-component fields stay whole
     CHECK(at(e, "PID", 1, 33).empty());
     REQUIRE(at(e, "PID", 1, 11).size() == 1);
@@ -386,7 +386,7 @@ TEST_CASE("e2e: ADT PID/PV1, 2.3 and 2.6: TS and money columns, version-specific
       c.end_row();
       CHECK(rq.typed == 1);   // MSH-7 only
       CHECK_FALSE(valid(c, 9, 0));
-      const auto eq = extras_of(c, 16, 0);
+      const auto eq = extras_of(c, 17, 0);
       REQUIRE(at(eq, "PID", 1, 33).size() == 1);
       CHECK(at(eq, "PID", 1, 33)[0].raw == "20240301120000");
     }
@@ -441,7 +441,7 @@ TEST_CASE("e2e: parse_batch of ADT 2.3, 2.6, garbage and a bad date: BatchReport
   CHECK(rep.undecoded + rep.bad == extras);   // the bad token is kept as an extra but counted as bad, not undecoded
   CHECK(typed == std::vector<std::size_t>{5, 6, 5});   // 2.3 has no PID-33; the bad date is not typed
   CHECK((valid(b, 3, 0) && valid(b, 3, 1) && !valid(b, 3, 2)));
-  const auto e2 = extras_of(b, 16, 2);
+  const auto e2 = extras_of(b, 17, 2);
   REQUIRE(at(e2, "PID", 1, 7).size() == 1);
   CHECK((at(e2, "PID", 1, 7)[0].raw == "1980XX03" && whole(at(e2, "PID", 1, 7)[0])));
   CHECK(valid(b, 9, 1));    // PID-33 typed in the 2.6 row

@@ -28,27 +28,29 @@ A field entry holds one plan id; a plan is a list of (component, subcomponent) -
 | 18 | sn_cmp | 1 cmp → cmp, 2 f32 → float, 4 f32 → float | built |
 | 19 | cq_f32 | 1 f32 → float | built |
 | 20 | mo_f64 | 1 f64 → double | built |
-| 21 | cp_f64 | 1.1 f64 → double, 3 f32 → float, 4 f32 → float | built |
-| 22 | xcn_dates | 17.1 dt → dt, 17.2 dt → dt, 19.1 dt → dt, 20.1 dt → dt | built |
-| 23 | xpn_dates | 10.1 dt → dt, 10.2 dt → dt, 12.1 dt → dt, 13.1 dt → dt | built |
-| 24 | xad_dates | 12.1 dt → dt, 12.2 dt → dt, 13.1 dt → dt, 14.1 dt → dt | built |
-| 25 | xcn_dates.3 | 17.1 dt → dt, 17.2 dt → dt | built |
-| 26 | xad_dates.3 | 12.1 dt → dt, 12.2 dt → dt | built |
-| 27 | xcn_dates.c | 19.1 dt → dt, 20.1 dt → dt | built |
-| 28 | xpn_dates.c | 12.1 dt → dt, 13.1 dt → dt | built |
-| 29 | xad_dates.c | 13.1 dt → dt, 14.1 dt → dt | built |
+| 21 | mo_dec | 1 dec → dec | built |
+| 22 | cp_dec | 1.1 dec → dec, 3 f32 → float, 4 f32 → float | built |
+| 23 | cp_f64 | 1.1 f64 → double, 3 f32 → float, 4 f32 → float | built |
+| 24 | xcn_dates | 17.1 dt → dt, 17.2 dt → dt, 19.1 dt → dt, 20.1 dt → dt | built |
+| 25 | xpn_dates | 10.1 dt → dt, 10.2 dt → dt, 12.1 dt → dt, 13.1 dt → dt | built |
+| 26 | xad_dates | 12.1 dt → dt, 12.2 dt → dt, 13.1 dt → dt, 14.1 dt → dt | built |
+| 27 | xcn_dates.3 | 17.1 dt → dt, 17.2 dt → dt | built |
+| 28 | xad_dates.3 | 12.1 dt → dt, 12.2 dt → dt | built |
+| 29 | xcn_dates.c | 19.1 dt → dt, 20.1 dt → dt | built |
+| 30 | xpn_dates.c | 12.1 dt → dt, 13.1 dt → dt | built |
+| 31 | xad_dates.c | 13.1 dt → dt, 14.1 dt → dt | built |
 
 ## Type to plan, by version (the common table: fields of the type and OBX.5 through OBX.2)
 
 | type | v22 | v23 | v231 | v24 | v25 | v251 | v26 | v27 | v271 | v28 | v281 | v282 | v29 | v291 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| CP | - | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 | cp_f64 |
+| CP | - | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec | cp_dec |
 | CQ | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 | cq_f32 |
 | DR | - | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates | dr_dates |
 | DT | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole |
 | DTM | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole | dt_whole |
 | MA | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 |
-| MO | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 | mo_f64 |
+| MO | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec | mo_dec |
 | NA | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 |
 | NM | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 | nm_f32 |
 | NR | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 | na_f32 |
@@ -73,12 +75,12 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | ECD | 1 | all | any | none | reference command number (NM 20): identifier |
 | ISD | 1 | all | any | none | reference interaction number (NM 20): identifier |
 | NDS | 1 | all | any | none | notification reference number (NM 20): identifier |
-| PV1 | 26, 32, 33, 46, 47, 48, 49 | all | NM | nm_f64 | money in NM fields: 570,343 values beyond float32 in the data |
-| GP2 | 14 | all | NM | nm_f64 | pay rate: money |
-| CM0 | 7 | all | NM | nm_f64 | total accrual to date: money |
-| FT1 | 11, 12, 22 | v22 | NM | nm_f64 | money, NM in 2.2 and CP later |
-| IN1 | 37, 38, 40, 41 | v22 | NM | nm_f64 | money, NM in 2.2 and CP later |
-| DG1 | 13 | v22 | NM | nm_f64 | outlier cost: money, NM in 2.2 and CP later |
+| PV1 | 26, 32, 33, 46, 47, 48, 49 | all | NM | nm_dec | money in NM fields: 570,343 values beyond float32 in the data |
+| GP2 | 14 | all | NM | nm_dec | pay rate: money |
+| CM0 | 7 | all | NM | nm_dec | total accrual to date: money |
+| FT1 | 11, 12, 22 | v22 | NM | nm_dec | money, NM in 2.2 and CP later |
+| IN1 | 37, 38, 40, 41 | v22 | NM | nm_dec | money, NM in 2.2 and CP later |
+| DG1 | 13 | v22 | NM | nm_dec | outlier cost: money, NM in 2.2 and CP later |
 | AIG | 9, 11 | all | NM | nm_f64 | NM(20) start offset / duration |
 | AIL | 7, 9 | all | NM | nm_f64 | NM(20) start offset / duration |
 | AIP | 7, 9 | all | NM | nm_f64 | NM(20) start offset / duration |
@@ -145,9 +147,10 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | plan | v22 | v23 | v231 | v24 | v25 | v251 | v26 | v27 | v271 | v28 | v281 | v282 | v29 | v291 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | nm_f32 | 41 | 34 | 32 | 41 | 57 | 57 | 89 | 89 | 89 | 103 | 103 | 106 | 113 | 113 |
-| nm_f64 | 30 | 44 | 44 | 60 | 62 | 62 | 62 | 61 | 61 | 61 | 61 | 61 | 61 | 61 |
+| nm_f64 | 15 | 36 | 36 | 51 | 53 | 53 | 53 | 52 | 52 | 52 | 52 | 52 | 52 | 52 |
 | nm_i16 | 19 | 38 | 38 | 40 | 41 | 41 | 40 | 34 | 34 | 34 | 34 | 34 | 34 | 34 |
 | nm_i32 |  | 2 | 2 | 2 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
+| nm_dec | 15 | 8 | 8 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
 | na_f32 |  |  |  | 2 | 2 | 2 | 3 | 4 | 4 | 5 | 5 | 6 | 6 | 6 |
 | si_u16 | 18 | 28 | 28 | 33 | 43 | 43 | 55 | 56 | 56 | 61 | 61 | 62 | 66 | 69 |
 | dt_whole | 73 | 163 | 168 | 200 | 51 | 51 | 255 | 250 | 250 | 260 | 260 | 266 | 289 | 292 |
@@ -159,8 +162,8 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | tristate |  |  |  | 67 | 75 | 75 | 105 | 106 | 106 | 94 | 94 | 125 | 111 | 128 |
 | sn_cmp |  |  |  | 11 | 11 | 11 | 12 | 12 | 12 | 12 | 12 | 12 | 12 | 12 |
 | cq_f32 | 6 | 12 | 14 | 16 | 25 | 25 | 44 | 46 | 46 | 56 | 56 | 57 | 61 | 61 |
-| mo_f64 |  | 3 | 3 | 3 | 4 | 4 | 11 | 11 | 11 | 13 | 13 | 15 | 18 | 18 |
-| cp_f64 |  | 14 | 14 | 18 | 18 | 18 | 41 | 41 | 41 | 41 | 41 | 41 | 42 | 42 |
+| mo_dec |  | 3 | 3 | 3 | 4 | 4 | 11 | 11 | 11 | 13 | 13 | 15 | 18 | 18 |
+| cp_dec |  | 14 | 14 | 18 | 18 | 18 | 41 | 41 | 41 | 41 | 41 | 41 | 42 | 42 |
 | xcn_dates |  |  |  |  | 72 | 73 | 79 |  |  |  |  |  |  |  |
 | xpn_dates |  |  |  |  | 27 | 27 | 29 |  |  |  |  |  |  |  |
 | xad_dates |  |  |  |  | 35 | 36 | 44 |  |  |  |  |  |  |  |
@@ -193,7 +196,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | ACC | 11 | XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | ACC | 12 | NM → nm_f32 (v27-v291) |
 | ADJ | 3 | SI → si_u16 (v26-v291) |
-| ADJ | 5 | CP → cp_f64 (v26-v291) |
+| ADJ | 5 | CP → cp_dec (v26-v291) |
 | ADJ | 6 | CQ → cq_f32 (v26-v291) |
 | ADJ | 9 | NM → nm_f32 (v26-v291) |
 | ADJ | 10 | NM → nm_f32 (v26-v291) |
@@ -237,7 +240,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | ARV | 6 | DR → dr_dates (v26-v291) |
 | AUT | 4 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | AUT | 5 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
-| AUT | 7 | CP → cp_f64 (v23-v291) |
+| AUT | 7 | CP → cp_dec (v23-v291) |
 | AUT | 8 | NM → nm_i16 (v23-v26); CQ → cq_f32 (v27-v291) |
 | AUT | 9 | NM → nm_i16 (v23-v26); CQ → cq_f32 (v27-v291) |
 | AUT | 10 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
@@ -251,7 +254,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | AUT | 19 | CQ → cq_f32 (v28-v291) |
 | AUT | 20 | CQ → cq_f32 (v28-v291) |
 | AUT | 21 | CWE → code_c1 (v29-v291) |
-| AUT | 22 | MO → mo_f64 (v28-v291) |
+| AUT | 22 | MO → mo_dec (v28-v291) |
 | AUT | 24 | XCN → xcn_dates.c (v28-v291) |
 | AUT | 26 | DTM → dt_whole (v28-v291) |
 | AUT | 29 | ID → code_hl7 (v28-v291) |
@@ -330,7 +333,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | CM0 | 1 | SI → si_u16 (v23-v291) |
 | CM0 | 5 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | CM0 | 6 | DT → dt_whole (v23-v291) |
-| CM0 | 7 | NM → nm_f64 (v23-v291) |
+| CM0 | 7 | NM → nm_dec (v23-v291) |
 | CM0 | 8 | DT → dt_whole (v23-v291) |
 | CM0 | 9 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | CM0 | 11 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
@@ -400,7 +403,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | DG1 | 5 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | DG1 | 9 | ID → tristate (v24-v251) |
 | DG1 | 12 | NM → nm_i16 (v22-v251) |
-| DG1 | 13 | NM → nm_f64 (v22); CP → cp_f64 (v23-v251) |
+| DG1 | 13 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | DG1 | 15 | NM → nm_f32 (v22-v23); ID → code_hl7 (v25-v26); NM → nm_f32 (v27-v291) |
 | DG1 | 16 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | DG1 | 18 | ID → tristate (v24-v291) |
@@ -446,18 +449,18 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | DRG | 2 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | DRG | 3 | ID → tristate (v24-v291) |
 | DRG | 6 | NM → nm_i16 (v23-v291) |
-| DRG | 7 | CP → cp_f64 (v23-v291) |
-| DRG | 9 | CP → cp_f64 (v23-v291) |
+| DRG | 7 | CP → cp_dec (v23-v291) |
+| DRG | 9 | CP → cp_dec (v23-v291) |
 | DRG | 10 | ID → tristate (v24-v291) |
 | DRG | 11 | CWE → code_c1 (v28-v291) |
 | DRG | 12 | XPN → xpn_dates (v26); XPN → xpn_dates.c (v27-v291) |
 | DRG | 14 | CWE → code_c1 (v28-v291) |
 | DRG | 15 | NM → nm_f32 (v26-v291) |
-| DRG | 16 | MO → mo_f64 (v26-v291) |
-| DRG | 21 | MO → mo_f64 (v26-v291) |
-| DRG | 22 | MO → mo_f64 (v26-v291) |
-| DRG | 23 | MO → mo_f64 (v26-v291) |
-| DRG | 24 | MO → mo_f64 (v26-v291) |
+| DRG | 16 | MO → mo_dec (v26-v291) |
+| DRG | 21 | MO → mo_dec (v26-v291) |
+| DRG | 22 | MO → mo_dec (v26-v291) |
+| DRG | 23 | MO → mo_dec (v26-v291) |
+| DRG | 24 | MO → mo_dec (v26-v291) |
 | DRG | 25 | NM → nm_f32 (v26-v291) |
 | DSC | 2 | ID → code_hl7 (v24-v291) |
 | DSP | 1 | SI → si_u16 (v22-v291) |
@@ -496,14 +499,14 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | FT1 | 4 | DT → dt_whole (v22); TS → dt_whole (v23-v24); DR → dr_dates (v25-v291) |
 | FT1 | 5 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | FT1 | 10 | NM → nm_f32 (v22-v291) |
-| FT1 | 11 | NM → nm_f64 (v22); CP → cp_f64 (v23-v291) |
-| FT1 | 12 | NM → nm_f64 (v22); CP → cp_f64 (v23-v291) |
-| FT1 | 15 | CP → cp_f64 (v23-v291) |
+| FT1 | 11 | NM → nm_dec (v22); CP → cp_dec (v23-v291) |
+| FT1 | 12 | NM → nm_dec (v22); CP → cp_dec (v23-v291) |
+| FT1 | 15 | CP → cp_dec (v23-v291) |
 | FT1 | 16 | NM → nm_f32 (v22) |
 | FT1 | 17 | CWE → code_c1 (v28-v282) |
 | FT1 | 20 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | FT1 | 21 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
-| FT1 | 22 | NM → nm_f64 (v22); CP → cp_f64 (v23-v291) |
+| FT1 | 22 | NM → nm_dec (v22); CP → cp_dec (v23-v291) |
 | FT1 | 24 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | FT1 | 27 | CWE → code_c1 (v29) |
 | FT1 | 31 | SI → si_u16 (v25-v291) |
@@ -513,8 +516,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | FT1 | 48 | DT → dt_whole (v29-v291) |
 | FT1 | 49 | DT → dt_whole (v29-v291) |
 | FT1 | 50 | NM → nm_f32 (v29-v291) |
-| FT1 | 51 | MO → mo_f64 (v29-v291) |
-| FT1 | 52 | MO → mo_f64 (v29-v291) |
+| FT1 | 51 | MO → mo_dec (v29-v291) |
+| FT1 | 52 | MO → mo_dec (v29-v291) |
 | FTS | 1 | NM → nm_f32 (v22-v291) |
 | GOL | 1 | ID → code_hl7 (v24-v291) |
 | GOL | 2 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
@@ -527,12 +530,12 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | GOL | 19 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | GOL | 21 | XPN → xpn_dates (v25-v26); XPN → xpn_dates.c (v27-v291) |
 | GOL | 22 | CNE → code_c1 (v26-v291) |
-| GP1 | 5 | CP → cp_f64 (v24-v291) |
+| GP1 | 5 | CP → cp_dec (v24-v291) |
 | GP2 | 2 | NM → nm_f32 (v24-v291) |
-| GP2 | 3 | CP → cp_f64 (v24-v291) |
-| GP2 | 11 | CP → cp_f64 (v24-v291) |
-| GP2 | 13 | CP → cp_f64 (v24-v291) |
-| GP2 | 14 | NM → nm_f64 (v24-v291) |
+| GP2 | 3 | CP → cp_dec (v24-v291) |
+| GP2 | 11 | CP → cp_dec (v24-v291) |
+| GP2 | 13 | CP → cp_dec (v24-v291) |
+| GP2 | 14 | NM → nm_dec (v24-v291) |
 | GSC | 1 | SI → si_u16 (v291) |
 | GSC | 2 | ID → code_hl7 (v291) |
 | GSC | 4 | CWE → code_c1 (v291) |
@@ -559,7 +562,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | GT1 | 24 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | GT1 | 25 | ID → tristate (v24-v291) |
 | GT1 | 26 | CWE → code_c1 (v29) |
-| GT1 | 27 | CP → cp_f64 (v23-v291) |
+| GT1 | 27 | CP → cp_dec (v23-v291) |
 | GT1 | 28 | NM → nm_i16 (v23-v291) |
 | GT1 | 31 | DT → dt_whole (v23-v291) |
 | GT1 | 32 | DT → dt_whole (v23-v291) |
@@ -584,14 +587,14 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | IIM | 4 | TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | IIM | 7 | TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | IIM | 8 | NM → nm_f32 (v25-v291) |
-| IIM | 10 | MO → mo_f64 (v25-v291) |
+| IIM | 10 | MO → mo_dec (v25-v291) |
 | IIM | 11 | TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | IIM | 12 | NM → nm_f32 (v25-v291) |
 | ILT | 1 | SI → si_u16 (v26-v291) |
 | ILT | 3 | DTM → dt_whole (v26-v291) |
 | ILT | 4 | DTM → dt_whole (v26-v291) |
 | ILT | 5 | NM → nm_f32 (v26-v291) |
-| ILT | 7 | MO → mo_f64 (v26-v291) |
+| ILT | 7 | MO → mo_dec (v26-v291) |
 | ILT | 8 | DTM → dt_whole (v26-v291) |
 | ILT | 9 | NM → nm_f32 (v26-v291) |
 | IN1 | 1 | SI → si_u16 (v22-v291) |
@@ -610,11 +613,11 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | IN1 | 30 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | IN1 | 33 | NM → nm_i16 (v22-v291) |
 | IN1 | 34 | NM → nm_i16 (v22-v291) |
-| IN1 | 37 | NM → nm_f64 (v22); CP → cp_f64 (v23-v291) |
-| IN1 | 38 | NM → nm_f64 (v22); CP → cp_f64 (v23-v251) |
+| IN1 | 37 | NM → nm_dec (v22); CP → cp_dec (v23-v291) |
+| IN1 | 38 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | IN1 | 39 | NM → nm_i16 (v22-v291) |
-| IN1 | 40 | NM → nm_f64 (v22); CP → cp_f64 (v23-v251) |
-| IN1 | 41 | NM → nm_f64 (v22); CP → cp_f64 (v23-v251) |
+| IN1 | 40 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
+| IN1 | 41 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | IN1 | 44 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | IN1 | 51 | DT → dt_whole (v25-v291) |
 | IN1 | 55 | ID → code_hl7 (v28-v291) |
@@ -644,7 +647,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | IN2 | 66 | ID → tristate (v24-v291) |
 | IN2 | 67 | ID → tristate (v24-v291) |
 | IN2 | 68 | ID → tristate (v24-v291) |
-| IN2 | 73 | CP → cp_f64 (v29-v291) |
+| IN2 | 73 | CP → cp_dec (v29-v291) |
 | IN3 | 1 | SI → si_u16 (v22-v291) |
 | IN3 | 3 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | IN3 | 4 | ID → tristate (v24-v291) |
@@ -682,15 +685,15 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | IPC | 8 | CWE → code_c1 (v29-v291) |
 | IPC | 10 | ID → code_hl7 (v29-v291) |
 | IPR | 5 | DTM → dt_whole (v26-v291) |
-| IPR | 6 | CP → cp_f64 (v26-v291) |
+| IPR | 6 | CP → cp_dec (v26-v291) |
 | IPR | 7 | DTM → dt_whole (v26-v291) |
 | ITM | 6 | CNE → tristate (v26-v291) |
 | ITM | 11 | CNE → tristate (v26-v291) |
-| ITM | 13 | CP → cp_f64 (v26-v291) |
+| ITM | 13 | CP → cp_dec (v26-v291) |
 | ITM | 14 | CNE → tristate (v26-v291) |
 | ITM | 17 | CNE → tristate (v26-v291) |
 | ITM | 20 | NM → nm_f32 (v26-v291) |
-| ITM | 21 | MO → mo_f64 (v26-v291) |
+| ITM | 21 | MO → mo_dec (v26-v291) |
 | ITM | 22 | CNE → tristate (v26-v291) |
 | ITM | 23 | CNE → tristate (v26-v291) |
 | ITM | 24 | CNE → tristate (v26-v291) |
@@ -702,25 +705,25 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | ITM | 35 | XPN → xpn_dates.c (v29-v291) |
 | ITM | 38 | ID → code_hl7 (v29-v291) |
 | IVC | 7 | DTM → dt_whole (v26-v291) |
-| IVC | 8 | CP → cp_f64 (v26-v291) |
+| IVC | 8 | CP → cp_dec (v26-v291) |
 | IVC | 12 | XCN → xcn_dates (v26); XCN → xcn_dates.c (v27-v291) |
 | IVC | 13 | ID → tristate (v26-v291) |
 | IVC | 14 | DTM → dt_whole (v26-v291) |
-| IVC | 16 | CP → cp_f64 (v26-v291) |
-| IVC | 17 | CP → cp_f64 (v26-v291) |
-| IVC | 18 | CP → cp_f64 (v26-v291) |
+| IVC | 16 | CP → cp_dec (v26-v291) |
+| IVC | 17 | CP → cp_dec (v26-v291) |
+| IVC | 18 | CP → cp_dec (v26-v291) |
 | IVC | 19 | XCN → xcn_dates (v26); XCN → xcn_dates.c (v27-v291) |
-| IVC | 21 | CP → cp_f64 (v26-v291) |
-| IVC | 22 | CP → cp_f64 (v26-v291) |
-| IVC | 23 | CP → cp_f64 (v26-v291) |
+| IVC | 21 | CP → cp_dec (v26-v291) |
+| IVC | 22 | CP → cp_dec (v26-v291) |
+| IVC | 23 | CP → cp_dec (v26-v291) |
 | IVC | 24 | NM → nm_f32 (v26-v291) |
 | IVT | 1 | SI → si_u16 (v26-v291) |
 | IVT | 11 | CNE → tristate (v26-v291) |
-| IVT | 13 | CP → cp_f64 (v26-v291) |
+| IVT | 13 | CP → cp_dec (v26-v291) |
 | IVT | 15 | CNE → tristate (v26-v291) |
 | IVT | 16 | CNE → tristate (v26-v291) |
 | IVT | 17 | CNE → tristate (v26-v291) |
-| IVT | 18 | CP → cp_f64 (v26-v291) |
+| IVT | 18 | CP → cp_dec (v26-v291) |
 | IVT | 22 | NM → nm_f32 (v26-v291) |
 | IVT | 23 | NM → nm_f32 (v26-v291) |
 | IVT | 24 | NM → nm_f32 (v26-v291) |
@@ -737,8 +740,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | LOC | 5 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | LRL | 2 | ID → code_hl7 (v24-v291) |
 | MCP | 1 | SI → si_u16 (v282-v291) |
-| MCP | 3 | MO → mo_f64 (v282-v291) |
-| MCP | 4 | MO → mo_f64 (v282-v291) |
+| MCP | 3 | MO → mo_dec (v282-v291) |
+| MCP | 4 | MO → mo_dec (v282-v291) |
 | MFA | 1 | ID → code_hl7 (v24-v291) |
 | MFA | 3 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | MFA | 6 | ID → code_hl7 (v24-v291) |
@@ -1013,7 +1016,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PAC | 6 | CWE → code_c1 (v27-v282) |
 | PAC | 9 | ID → code_hl7 (v29-v291) |
 | PCE | 1 | SI → si_u16 (v26-v291) |
-| PCE | 4 | CP → cp_f64 (v26-v291) |
+| PCE | 4 | CP → cp_dec (v26-v291) |
 | PCR | 1 | CWE → code_c1 (v29-v291) |
 | PCR | 3 | CWE → code_c1 (v29-v291) |
 | PCR | 4 | CQ → cq_f32 (v23-v291) |
@@ -1099,10 +1102,10 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PKG | 1 | SI → si_u16 (v26-v291) |
 | PKG | 3 | CNE → tristate (v26-v291) |
 | PKG | 4 | NM → nm_f32 (v26-v291) |
-| PKG | 5 | CP → cp_f64 (v26-v291) |
-| PKG | 6 | CP → cp_f64 (v26-v291) |
+| PKG | 5 | CP → cp_dec (v26-v291) |
+| PKG | 6 | CP → cp_dec (v26-v291) |
 | PKG | 7 | DTM → dt_whole (v26-v291) |
-| PKG | 9 | MO → mo_f64 (v29-v291) |
+| PKG | 9 | MO → mo_dec (v29-v291) |
 | PKG | 10 | NM → nm_f32 (v29-v291) |
 | PM1 | 4 | XAD → xad_dates.c (v282-v291) |
 | PM1 | 5 | XPN → xpn_dates.c (v282-v291) |
@@ -1123,7 +1126,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PMT | 2 | DTM → dt_whole (v26-v291) |
 | PMT | 3 | DTM → dt_whole (v26-v291) |
 | PMT | 5 | DTM → dt_whole (v26-v291) |
-| PMT | 6 | CP → cp_f64 (v26-v291) |
+| PMT | 6 | CP → cp_dec (v26-v291) |
 | PR1 | 1 | SI → si_u16 (v22-v291) |
 | PR1 | 5 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PR1 | 7 | NM → nm_i16 (v22-v291) |
@@ -1149,16 +1152,16 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PRB | 16 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PRB | 20 | NM → nm_f32 (v23-v291) |
 | PRB | 28 | CNE → code_c1 (v26-v291) |
-| PRC | 5 | CP → cp_f64 (v23-v291) |
+| PRC | 5 | CP → cp_dec (v23-v291) |
 | PRC | 7 | NM → nm_f32 (v23-v291) |
 | PRC | 8 | NM → nm_f32 (v23-v291) |
-| PRC | 9 | MO → mo_f64 (v23-v291) |
-| PRC | 10 | MO → mo_f64 (v23-v291) |
+| PRC | 9 | MO → mo_dec (v23-v291) |
+| PRC | 10 | MO → mo_dec (v23-v291) |
 | PRC | 11 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PRC | 12 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PRC | 15 | ID → tristate (v24-v291) |
 | PRC | 16 | ID → code_hl7 (v24-v291) |
-| PRC | 17 | MO → mo_f64 (v23-v291) |
+| PRC | 17 | MO → mo_dec (v23-v291) |
 | PRD | 2 | XPN → xpn_dates (v25-v26); XPN → xpn_dates.c (v27-v291) |
 | PRD | 3 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | PRD | 6 | CE → code_c1 (v24-v251); CWE → code_c1 (v26-v291) |
@@ -1177,7 +1180,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PRT | 23 | CWE → code_c1 (v29-v291) |
 | PSG | 3 | SI → si_u16 (v26-v291) |
 | PSG | 4 | ID → tristate (v26-v291) |
-| PSG | 5 | CP → cp_f64 (v26-v291) |
+| PSG | 5 | CP → cp_dec (v26-v291) |
 | PSH | 3 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PSH | 4 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PSH | 5 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
@@ -1193,12 +1196,12 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PSL | 10 | DTM → dt_whole (v26-v291) |
 | PSL | 11 | DTM → dt_whole (v26-v291) |
 | PSL | 12 | CQ → cq_f32 (v26-v291) |
-| PSL | 13 | CP → cp_f64 (v26-v291) |
+| PSL | 13 | CP → cp_dec (v26-v291) |
 | PSL | 14 | NM → nm_f32 (v26-v291) |
-| PSL | 15 | CP → cp_f64 (v26-v291) |
-| PSL | 16 | CP → cp_f64 (v26-v291) |
+| PSL | 15 | CP → cp_dec (v26-v291) |
+| PSL | 16 | CP → cp_dec (v26-v291) |
 | PSL | 21 | ID → tristate (v26-v291) |
-| PSL | 23 | CP → cp_f64 (v26-v291) |
+| PSL | 23 | CP → cp_dec (v26-v291) |
 | PSL | 24 | NM → nm_f32 (v26-v291) |
 | PSL | 26 | DR → dr_dates (v26-v291) |
 | PSL | 27 | NM → nm_f32 (v26-v291) |
@@ -1206,20 +1209,20 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PSL | 29 | XCN → xcn_dates (v26); XCN → xcn_dates.c (v27-v291) |
 | PSL | 30 | XCN → xcn_dates (v26); XCN → xcn_dates.c (v27-v291) |
 | PSL | 34 | NM → nm_f32 (v26-v291) |
-| PSL | 35 | CP → cp_f64 (v26-v291) |
+| PSL | 35 | CP → cp_dec (v26-v291) |
 | PSL | 36 | NM → nm_f32 (v26-v291) |
 | PSL | 37 | NM → nm_f32 (v26-v291) |
-| PSL | 38 | CP → cp_f64 (v26-v291) |
+| PSL | 38 | CP → cp_dec (v26-v291) |
 | PSL | 39 | NM → nm_f32 (v26-v291) |
-| PSL | 40 | CP → cp_f64 (v26-v291) |
+| PSL | 40 | CP → cp_dec (v26-v291) |
 | PSL | 41 | NM → nm_f32 (v26-v291) |
 | PSL | 42 | NM → nm_f32 (v26-v291) |
-| PSL | 43 | CP → cp_f64 (v26-v291) |
-| PSL | 44 | CP → cp_f64 (v26-v291) |
+| PSL | 43 | CP → cp_dec (v26-v291) |
+| PSL | 44 | CP → cp_dec (v26-v291) |
 | PSL | 45 | NM → nm_f32 (v26-v291) |
 | PSL | 47 | ID → tristate (v26-v291) |
 | PSS | 3 | SI → si_u16 (v26-v291) |
-| PSS | 4 | CP → cp_f64 (v26-v291) |
+| PSS | 4 | CP → cp_dec (v26-v291) |
 | PTH | 1 | ID → code_hl7 (v24-v291) |
 | PTH | 4 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PTH | 6 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
@@ -1231,18 +1234,18 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PV1 | 9 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PV1 | 17 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PV1 | 25 | DT → dt_whole (v22-v291) |
-| PV1 | 26 | NM → nm_f64 (v22-v291) |
+| PV1 | 26 | NM → nm_dec (v22-v291) |
 | PV1 | 27 | NM → nm_f32 (v22-v291) |
 | PV1 | 30 | DT → dt_whole (v22-v291) |
-| PV1 | 32 | NM → nm_f64 (v22-v291) |
-| PV1 | 33 | NM → nm_f64 (v22-v291) |
+| PV1 | 32 | NM → nm_dec (v22-v291) |
+| PV1 | 33 | NM → nm_dec (v22-v291) |
 | PV1 | 35 | DT → dt_whole (v22-v291) |
 | PV1 | 44 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PV1 | 45 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
-| PV1 | 46 | NM → nm_f64 (v22-v291) |
-| PV1 | 47 | NM → nm_f64 (v22-v291) |
-| PV1 | 48 | NM → nm_f64 (v22-v291) |
-| PV1 | 49 | NM → nm_f64 (v22-v291) |
+| PV1 | 46 | NM → nm_dec (v22-v291) |
+| PV1 | 47 | NM → nm_dec (v22-v291) |
+| PV1 | 48 | NM → nm_dec (v22-v291) |
+| PV1 | 49 | NM → nm_dec (v22-v291) |
 | PV1 | 52 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PV2 | 8 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PV2 | 9 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
@@ -1318,7 +1321,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RF1 | 15 | CQ → cq_f32 (v28-v291) |
 | RF1 | 16 | CQ → cq_f32 (v28-v291) |
 | RF1 | 17 | CQ → cq_f32 (v28-v291) |
-| RF1 | 18 | MO → mo_f64 (v28-v291) |
+| RF1 | 18 | MO → mo_dec (v28-v291) |
 | RF1 | 20 | XCN → xcn_dates.c (v28-v291) |
 | RF1 | 22 | DTM → dt_whole (v28-v291) |
 | RF1 | 25 | ID → code_hl7 (v282-v291) |

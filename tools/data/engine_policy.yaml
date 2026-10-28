@@ -22,7 +22,7 @@ plans:
   nm_i16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i16, target: int16}]}
   nm_i32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i32, target: int32}]}
   nm_i64:  {entries: [{comp: 0, sub: 0, engine: i64, target: int64}]}      # for value_rules; i64 built (ISS-097)
-  nm_dec:  {entries: [{comp: 0, sub: 0, engine: dec, target: dec}]}        # dec built (ISS-078); money stays on nm_f64 until ISS-098 decides
+  nm_dec:  {entries: [{comp: 0, sub: 0, engine: dec, target: dec}]}        # dec built (ISS-078); money (PV1/FT1/IN1/... NM fields, MO, CP) uses it (ISS-098)
   na_f32:  {entries: [{comp: 0, sub: 0, engine: f32, target: float_list}]} # NA/MA/NR: arrays, waveforms stay float32 (decision 7)
   si_u16:  {entries: [{comp: 0, sub: 0, engine: u16, target: uint16}]}
   # dates and times
@@ -40,6 +40,8 @@ plans:
   sn_cmp:     {entries: [{comp: 1, sub: 0, engine: cmp, target: cmp}, {comp: 2, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}
   cq_f32:     {entries: [{comp: 1, sub: 0, engine: f32, target: float}]}   # CQ.1; the units text stays text
   mo_f64:     {entries: [{comp: 1, sub: 0, engine: f64, target: double}]}  # MO.1 amount (decision 3)
+  mo_dec:     {entries: [{comp: 1, sub: 0, engine: dec, target: dec}]}     # MO.1 amount, exact (ISS-098)
+  cp_dec:     {entries: [{comp: 1, sub: 1, engine: dec, target: dec, dt: [MO]}, {comp: 3, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}   # CP.1.1 amount exact; CP.3/4 range values
   cp_f64:     {entries: [{comp: 1, sub: 1, engine: f64, target: double, dt: [MO]}, {comp: 3, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}   # CP.1.1 amount; CP.3/4 range values
   xcn_dates:  {entries: [{comp: 17, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 17, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 19, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 20, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
   xpn_dates:  {entries: [{comp: 10, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 10, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 12, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 13, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
@@ -61,8 +63,8 @@ types:
   DR: dr_dates
   SN: sn_cmp
   CQ: cq_f32
-  MO: mo_f64
-  CP: cp_f64
+  MO: mo_dec
+  CP: cp_dec
   XCN: xcn_dates
   XPN: xpn_dates
   XAD: xad_dates
@@ -87,13 +89,13 @@ overrides:
   - {seg: ECD, fields: [1], plan: none, reason: "reference command number (NM 20): identifier"}
   - {seg: ISD, fields: [1], plan: none, reason: "reference interaction number (NM 20): identifier"}
   - {seg: NDS, fields: [1], plan: none, reason: "notification reference number (NM 20): identifier"}
-  # money typed NM -> double (decision 3; dec is not approved)
-  - {seg: PV1, fields: [26, 32, 33, 46, 47, 48, 49], dt: [NM], plan: nm_f64, reason: "money in NM fields: 570,343 values beyond float32 in the data"}
-  - {seg: GP2, fields: [14], dt: [NM], plan: nm_f64, reason: "pay rate: money"}
-  - {seg: CM0, fields: [7], dt: [NM], plan: nm_f64, reason: "total accrual to date: money"}
-  - {seg: FT1, fields: [11, 12, 22], versions: [v22], dt: [NM], plan: nm_f64, reason: "money, NM in 2.2 and CP later"}
-  - {seg: IN1, fields: [37, 38, 40, 41], versions: [v22], dt: [NM], plan: nm_f64, reason: "money, NM in 2.2 and CP later"}
-  - {seg: DG1, fields: [13], versions: [v22], dt: [NM], plan: nm_f64, reason: "outlier cost: money, NM in 2.2 and CP later"}
+  # money typed NM -> dec (int64 mantissa + int8 scale, exact; ISS-098, decision 10 replaces decision 3 for money)
+  - {seg: PV1, fields: [26, 32, 33, 46, 47, 48, 49], dt: [NM], plan: nm_dec, reason: "money in NM fields: 570,343 values beyond float32 in the data"}
+  - {seg: GP2, fields: [14], dt: [NM], plan: nm_dec, reason: "pay rate: money"}
+  - {seg: CM0, fields: [7], dt: [NM], plan: nm_dec, reason: "total accrual to date: money"}
+  - {seg: FT1, fields: [11, 12, 22], versions: [v22], dt: [NM], plan: nm_dec, reason: "money, NM in 2.2 and CP later"}
+  - {seg: IN1, fields: [37, 38, 40, 41], versions: [v22], dt: [NM], plan: nm_dec, reason: "money, NM in 2.2 and CP later"}
+  - {seg: DG1, fields: [13], versions: [v22], dt: [NM], plan: nm_dec, reason: "outlier cost: money, NM in 2.2 and CP later"}
   # NM of length 20: durations, offsets, quantities, strengths (decimals expected, magnitude unbounded) -> double
   - {seg: AIG, fields: [9, 11], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}
   - {seg: AIL, fields: [7, 9], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}

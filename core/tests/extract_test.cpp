@@ -35,6 +35,7 @@ constexpr std::uint32_t kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"), kO
 
 constexpr ColumnDesc kF32[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
 constexpr ColumnDesc kF64[] = {{"d", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true}};
+constexpr ColumnDesc kDec[] = {{"mant", HL7C_T_INT64, HL7C_T_INT64, true}, {"scale", HL7C_T_INT8, HL7C_T_INT8, true}};
 constexpr ColumnDesc kList[] = {{"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false}};
 constexpr ColumnDesc kDt[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
                               {"z", HL7C_T_INT16, HL7C_T_INT16, true}};
@@ -209,7 +210,9 @@ TEST_CASE("extract: TS dates in MSH-7, PID-7 and PV1-44 -> dt group (UTC ns, dig
 }
 
 // frugal: verifies REQ-064
-TEST_CASE("extract: money PV1-47 routes to the double plan; without a float64 column it is counted undecoded and not stored") {
+// frugal: verifies REQ-054
+// frugal: verifies ISS-098
+TEST_CASE("extract: money PV1-47 routes to the dec plan (exact); a double or float column is no place for it and is counted undecoded") {
   for (const char* ver : {"2.3", "2.6"}) {
     Rig r;
     r.load(msg(ver, "OBX|1|NM|X||1"));
@@ -218,18 +221,18 @@ TEST_CASE("extract: money PV1-47 routes to the double plan; without a float64 co
       if (r.m.is_segment(pv1, kPv1)) break;
     const PlanRef p = r.ex.plan(r.m, pv1, 47);
     REQUIRE(p.n == 1);
-    CHECK(RoutingTable::builtin().plan_name(p.id) == "nm_f64");
-    RecordBatch d{std::span<const ColumnDesc>(kF64)};
-    CHECK(r.put(kPv1, 47, d, 1) == 1);
-    CHECK(cell<double>(d, 0, 0) == 1234.5);
-    RecordBatch f{std::span<const ColumnDesc>(kF32)};   // a float32 column must not take a double
+    CHECK(RoutingTable::builtin().plan_name(p.id) == "nm_dec");
+    RecordBatch d{std::span<const ColumnDesc>(kDec)};
+    CHECK(r.put(kPv1, 47, d, 2) == 1);
+    CHECK(cell<std::int64_t>(d, 0, 0) == 12345);
+    CHECK(cell<std::int8_t>(d, 1, 0) == 1);
+    RecordBatch f{std::span<const ColumnDesc>(kF64)};   // a double column does not take a dec group
     CHECK(r.put(kPv1, 47, f, 1) == 0);
     CHECK_FALSE(valid(f, 0, 0));
     CHECK(r.rep.undecoded == 1);
   }
 }
 
-// frugal: verifies REQ-055
 TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_for), via the same put") {
   const string doc = R"j({"profile_format":1,"name":"t","value_rules":[
     {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]}]})j";
@@ -260,6 +263,7 @@ constexpr ColumnDesc kExtras = {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false};
 constexpr ColumnDesc kAll[] = {kF32[0], {"m", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, kDt[0], kDt[1], kDt[2], kExtras};
 constexpr ColumnDesc kF32X[] = {kF32[0], kExtras};
 constexpr ColumnDesc kF64X[] = {kF64[0], kExtras};
+constexpr ColumnDesc kDecX[] = {kDec[0], kDec[1], kExtras};
 constexpr ColumnDesc kCmpX[] = {kCmp[0], kCmp[1], kCmp[2], kExtras};
 
 struct Ex {
@@ -426,14 +430,61 @@ TEST_CASE("store: a segment name with an invalid UTF-8 byte is stored escaped as
   }
 }
 
+// frugal: verifies REQ-054
+// frugal: verifies ISS-098
+TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, counted too_wide and kept as text; int64 is exact") {
+  struct Case { const char* text; std::int64_t mant; int scale; };
+  for (const Case& c : {Case{"0.05", 5, 2}, Case{"-12.50", -1250, 2}, Case{"100", 100, 0}, Case{"123456789012345678", 123456789012345678LL, 0}}) {
+    INFO(c.text);
+    Rig r;
+    r.load(msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", c.text));
+    RecordBatch d{std::span<const ColumnDesc>(kDec)};
+    CHECK(r.put(kPv1, 47, d, 2) == 1);
+    CHECK(cell<std::int64_t>(d, 0, 0) == c.mant);
+    CHECK(cell<std::int8_t>(d, 1, 0) == c.scale);
+    CHECK(r.rep.too_wide == 0);
+  }
+  {   // a token that is not a number: null, counted bad
+    Rig r;
+    r.load(msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "12x"));
+    RecordBatch d{std::span<const ColumnDesc>(kDec)};
+    CHECK(r.put(kPv1, 47, d, 2) == 0);
+    CHECK_FALSE(valid(d, 0, 0));
+    CHECK_FALSE(valid(d, 1, 0));
+    CHECK(r.rep.bad == 1);
+  }
+  {   // 21 digits: stored to 18 digits, counted too_wide with the batch error flag, and the exact text is kept in extras
+    Rig r;
+    RecordBatch d{std::span<const ColumnDesc>(kDecX)};
+    const Stored s = store(r, msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "123456789012345678901.5"), kDecX,
+                           {{kPv1, 47, 0, 2}}, d);
+    CHECK(cell<std::int64_t>(d, 0, 0) == 123456789012345679LL);   // 18 digits, rounded half away from zero
+    CHECK(r.rep.too_wide == 1);
+    CHECK(r.rep.error);
+    const auto e = at(s.ex, "PV1", 1, 47);
+    REQUIRE(e.size() == 1);
+    CHECK(e[0].raw == "123456789012345678901.5");
+  }
+  {   // int64 through a value-rule plan: 2^53 + 1 is not a double
+    Rig r;
+    r.load(msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "9007199254740993"));
+    constexpr ColumnDesc k64[] = {{"i", HL7C_T_INT64, HL7C_T_INT64, true}};
+    RecordBatch b{std::span<const ColumnDesc>(k64)};
+    const PlanRef p = RoutingTable::builtin().plan(static_cast<unsigned>(RoutingTable::builtin().plan_id("nm_i64")));
+    CHECK(r.put(kPv1, 47, b, 1, p) == 1);
+    CHECK(cell<std::int64_t>(b, 0, 0) == 9007199254740993LL);
+  }
+}
+
 // frugal: verifies REQ-064
-TEST_CASE("store: money with a double column is typed and not duplicated; SN keeps what has no column; CQ units stay text") {
+TEST_CASE("store: money with a dec group is typed and not duplicated; SN keeps what has no column; CQ units stay text") {
   for (const char* ver : {"2.3", "2.6"}) {
     INFO(ver);
     Rig r;
-    RecordBatch d{std::span<const ColumnDesc>(kF64X)};
-    const Stored m = store(r, msg(ver, "OBX|1|NM|X||1"), kF64X, {{kPv1, 47, 0, 1}}, d);
-    CHECK(cell<double>(d, 0, 0) == 1234.5);
+    RecordBatch d{std::span<const ColumnDesc>(kDecX)};
+    const Stored m = store(r, msg(ver, "OBX|1|NM|X||1"), kDecX, {{kPv1, 47, 0, 2}}, d);
+    CHECK(cell<std::int64_t>(d, 0, 0) == 12345);
+    CHECK(cell<std::int8_t>(d, 1, 0) == 1);
     CHECK(at(m.ex, "PV1", 1, 47).empty());
     // SN with only a float32 column: SN.2 typed; the comparator, the separator and SN.4 are text
     Rig r2;
@@ -581,4 +632,162 @@ TEST_CASE("store_rows: a message without the row segment gives one row; bindings
   CHECK(called == PlanExtractor::kNoSegment);
   CHECK_FALSE(valid(b, 0, 0));
   CHECK_FALSE(extras_of(b, 1, 0).empty());
+}
+
+// ---- ISS-099: code / tri-state columns, MSH-9 partition key, opt-in text dictionaries ----
+
+namespace {
+constexpr ColumnDesc kCode[] = {{"c", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"r", HL7C_T_STRING, HL7C_T_STRING, true}};
+constexpr ColumnDesc kCode16[] = {{"c", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"r", HL7C_T_STRING, HL7C_T_STRING, true}};
+constexpr ColumnDesc kTri = {"t", HL7C_T_UINT8, HL7C_T_UINT8, true};
+constexpr ColumnDesc kU16 = {"d", HL7C_T_UINT16, HL7C_T_UINT16, true};
+string scell(const RecordBatch& b, std::size_t col, std::size_t row) {
+  const Column& k = b.column(col);
+  return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[row], static_cast<std::size_t>(k.offsets[row + 1] - k.offsets[row]));
+}
+// MSH with the given MSH-3/9/15 (0155 accept ack type), PID-24 (a 0136 Y/N field), then OBX segments
+string msg99(const string& ack, const string& multi, const string& msh9 = "ORU^R01", const string& app = "APP", const string& obx = "") {
+  string pid = "PID|1||123||N^M||19800203|F";
+  for (int i = 9; i <= 23; ++i) pid += '|';
+  pid += "|" + multi;
+  return "MSH|^~\\&|" + app + "|FAC|A|B|20240102030405||" + msh9 + "|1|P|2.6|||" + ack + "\r" + pid + "\r" + obx;
+}
+}  // namespace
+
+// frugal: verifies REQ-055
+// frugal: verifies ISS-099
+TEST_CASE("store: a closed-table field fills a code group (index, raw only when not in the table), a 0136 field the tri-state column") {
+  const std::uint32_t kMshTag = segment_tag("MSH"), kPidTag = segment_tag("PID");
+  const CodeTableView ack = code_table(code_version_index("v26"), 155);
+  REQUIRE_FALSE(ack.empty());
+  constexpr ColumnDesc cols[] = {kCode[0], kCode[1], kTri, kExtras};
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  const Stored a = store(r, msg99("AL", "Y"), cols, {{kMshTag, 15, 0, 2}, {kPidTag, 24, 2, 1}}, b);
+  CHECK(a.res.typed == 2);
+  CHECK(cell<std::uint8_t>(b, 0, 0) == code_index_reference(ack, "AL"));
+  CHECK_FALSE(valid(b, 1, 0));   // a code in the table keeps no raw text
+  CHECK(cell<std::uint8_t>(b, 2, 0) == 1);
+  CHECK(at(a.ex, "MSH", 1, 15).empty());
+  CHECK(at(a.ex, "PID", 1, 24).empty());
+  // second row: not in the table (index 1 + raw text), tri-state token outside {N, Y}: unknown + exact text kept in extras
+  r.load(msg99("QQ", "X"));
+  PlanExtractor::StoreBinding sb;
+  sb.items = {{kMshTag, 15, 0, 2}, {kPidTag, 24, 2, 1}};
+  sb.extras_col = 3;
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  CHECK(cell<std::uint8_t>(b, 0, 1) == 1);
+  CHECK(scell(b, 1, 1) == "QQ");
+  CHECK(cell<std::uint8_t>(b, 2, 1) == 2);
+  const auto e = at(extras_of(b, 3, 1), "PID", 1, 24);
+  REQUIRE(e.size() == 1);
+  CHECK(e[0].raw == "X");
+  // "N" reads false (0)
+  r.load(msg99("NE", "N"));
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  CHECK(cell<std::uint8_t>(b, 2, 2) == 0);
+  // a u8 index column cannot hold a table of 300+ codes (0003): the field is text, nothing typed
+  constexpr ColumnDesc narrow[] = {kCode[0], kCode[1], kExtras};
+  RecordBatch nb{std::span<const ColumnDesc>(narrow)};
+  Rig r2;
+  const Stored n = store(r2, msg99("AL", "Y", "ADT^A01"), narrow, {{kMshTag, 9, 0, 2}}, nb);
+  CHECK(n.res.typed == 0);
+  CHECK_FALSE(valid(nb, 0, 0));
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies ISS-099
+TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later components are text; a repeated MSH-9 stays whole") {
+  constexpr ColumnDesc cols[] = {kCode[0], kCode[1], kCode16[0], kCode16[1], kExtras};   // 0076 has 128 codes (u8), 0003 has 307 (u16)
+  const unsigned v = code_version_index("v26");
+  const CodeTableView t76 = code_table(v, 76), t3 = code_table(v, 3);
+  const auto want = [](const CodeTableView& t, std::string_view s) { return t.empty() ? std::size_t{1} : code_index_reference(t, s); };
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  const Stored a = store(r, msg99("AL", "Y", "ADT^A01^ADT_A01"), cols, {{0, 0, 0, 4, PlanExtractor::StoreBinding::partition_key}}, b);
+  CHECK(cell<std::uint8_t>(b, 0, 0) == want(t76, "ADT"));
+  CHECK(cell<std::uint16_t>(b, 2, 0) == want(t3, "A01"));
+  CHECK(scell(b, 1, 0) == (want(t76, "ADT") == 1 ? "ADT" : ""));
+  const auto e = at(a.ex, "MSH", 1, 9);
+  REQUIRE(e.size() == 1);   // only the structure component is text
+  CHECK((e[0].raw == "ADT_A01" && e[0].rep == 0 && e[0].comp == 2 && e[0].sub == -1));
+  // a repeated MSH-9 is not a key: null group, the field whole in extras
+  r.load(msg99("AL", "Y", "ADT^A01~ORU^R01"));
+  PlanExtractor::StoreBinding sb;
+  sb.items = {{0, 0, 0, 4, PlanExtractor::StoreBinding::partition_key}};
+  sb.extras_col = 4;
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  CHECK_FALSE(valid(b, 0, 1));
+  const auto w = at(extras_of(b, 4, 1), "MSH", 1, 9);
+  REQUIRE(w.size() == 1);
+  CHECK(w[0].raw == "ADT^A01~ORU^R01");
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies ISS-099
+TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in extras); on, one index per distinct text and the text is recoverable") {
+  constexpr ColumnDesc cols[] = {kU16, kU16, kExtras};
+  constexpr ColumnDesc one[] = {kU16, kExtras};
+  using K = PlanExtractor::StoreBinding;
+  const string obx = "OBX|1|NM|8867-4^HR^LN||60|bpm\rOBX|2|NM|8867-4^HR^LN||61|bpm\rOBX|3|NM|9279-1^RR^LN||15|/min\r";
+  // default: nothing dictionary-encoded, the fields are whole extras and the columns are null
+  {
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(one)};
+    const Stored s = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{0, 0, 0, 1, K::dict_msh3}}, b);
+    CHECK_FALSE(valid(b, 0, 0));
+    REQUIRE(at(s.ex, "MSH", 1, 3).size() == 1);
+    CHECK(at(s.ex, "MSH", 1, 3)[0].raw == "APP");
+    CHECK(r.ex.dictionary(K::dict_msh3).size() == 0);
+  }
+  // on: MSH-3 across two messages, OBX-3 / OBX-6 per row
+  Rig r;
+  r.ex.set_dictionaries({true, true, true, false});
+  RecordBatch b{std::span<const ColumnDesc>(one)};
+  const Stored s1 = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{0, 0, 0, 1, K::dict_msh3}}, b);
+  CHECK(at(s1.ex, "MSH", 1, 3).empty());
+  const auto i1 = cell<std::uint16_t>(b, 0, 0);
+  CHECK(r.ex.dictionary(K::dict_msh3).text(i1) == "APP");
+  r.load(msg99("AL", "Y", "ORU^R01", "OTHER"));
+  K sb;
+  sb.items = {{0, 0, 0, 1, K::dict_msh3}};
+  sb.extras_col = 1;
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  r.load(msg99("AL", "Y", "ORU^R01", "APP"));
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  CHECK(cell<std::uint16_t>(b, 0, 2) == i1);
+  CHECK(cell<std::uint16_t>(b, 0, 1) != i1);
+  CHECK(r.ex.dictionary(K::dict_msh3).text(cell<std::uint16_t>(b, 0, 1)) == "OTHER");
+  CHECK(r.ex.dictionary(K::dict_msh3).size() == 2);
+  // rows: OBX-3 in col 0, OBX-6 in col 1
+  RecordBatch rb{std::span<const ColumnDesc>(cols)};
+  r.load(msg99("AL", "Y", "ORU^R01", "APP", obx));
+  K rs;
+  rs.items = {{kObx, 0, 0, 1, K::dict_obx3}, {kObx, 0, 1, 1, K::dict_obx6}};
+  rs.extras_col = 2;
+  const auto res = r.ex.store_rows(r.m, rb, rs, kObx, r.rep);
+  REQUIRE(rb.rows() == 3);
+  CHECK(res.typed == 6);
+  CHECK(cell<std::uint16_t>(rb, 0, 0) == cell<std::uint16_t>(rb, 0, 1));
+  CHECK(cell<std::uint16_t>(rb, 0, 0) != cell<std::uint16_t>(rb, 0, 2));
+  CHECK(r.ex.dictionary(K::dict_obx3).text(cell<std::uint16_t>(rb, 0, 2)) == "9279-1^RR^LN");
+  CHECK(r.ex.dictionary(K::dict_obx6).text(cell<std::uint16_t>(rb, 1, 2)) == "/min");
+  for (std::size_t j = 0; j < 3; ++j) {
+    const auto e = extras_of(rb, 2, j);
+    CHECK(at(e, "OBX", static_cast<int>(j) + 1, 3).empty());
+    CHECK(at(e, "OBX", static_cast<int>(j) + 1, 6).empty());
+    CHECK_FALSE(at(e, "OBX", static_cast<int>(j) + 1, 5).empty());   // OBX-5 has no binding here: text
+  }
+  // option off for OBX-6 only: that column stays null and the units are text
+  r.ex.set_dictionaries({true, false, false, false});
+  RecordBatch rb2{std::span<const ColumnDesc>(cols)};
+  r.ex.store_rows(r.m, rb2, rs, kObx, r.rep);
+  CHECK(valid(rb2, 0, 0));
+  CHECK_FALSE(valid(rb2, 1, 0));
+  CHECK(at(extras_of(rb2, 2, 0), "OBX", 1, 6).size() == 1);
 }

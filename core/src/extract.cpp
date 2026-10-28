@@ -10,9 +10,10 @@ namespace hl7core {
 namespace {
 
 // Indexes into generated::kRoutingTargets (checked below).
-enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist };
+enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec };
 static_assert(std::string_view(generated::kRoutingTargets[t_flist]) == "float_list" && std::string_view(generated::kRoutingTargets[t_cmp]) == "cmp" &&
-              std::string_view(generated::kRoutingTargets[t_u16]) == "uint16" && std::string_view(generated::kRoutingTargets[t_dt]) == "dt");
+              std::string_view(generated::kRoutingTargets[t_u16]) == "uint16" && std::string_view(generated::kRoutingTargets[t_dt]) == "dt" &&
+              std::string_view(generated::kRoutingTargets[t_dec]) == "dec" && std::string_view(generated::kRoutingTargets[t_i64]) == "int64");
 
 struct Slot {
   bool have = false;
@@ -22,9 +23,14 @@ struct Slot {
   std::uint8_t op = 0, prec = 0;
   std::int16_t zone = 0;
   std::int64_t ns = 0;
+  std::int64_t l = 0;          // int64 / dec mantissa
+  std::int8_t scale = 0;       // dec
+  bool wide = false;           // dec: more than 18 significant digits (stored rounded, the raw text is also kept)
+  std::uint32_t idx = 0;       // code index
+  std::string_view raw;        // code: the token (stored when idx == 1)
 };
 
-// The target this extract layer can decode with the given engine, else t_none (code, tristate, date32, b64, dec, int64, mismatches).
+// The target this extract layer can decode with the given engine, else t_none (date32, b64, mismatches).
 Tgt supported(const PlanEntry& e) {
   switch (e.target) {
     case t_float: return e.engine == static_cast<std::uint8_t>(EngineId::f32) ? t_float : t_none;
@@ -36,6 +42,10 @@ Tgt supported(const PlanEntry& e) {
     case t_dt: return e.engine == static_cast<std::uint8_t>(EngineId::dt) ? t_dt : t_none;
     case t_tod: return e.engine == static_cast<std::uint8_t>(EngineId::tod) ? t_tod : t_none;
     case t_cmp: return e.engine == static_cast<std::uint8_t>(EngineId::cmp) ? t_cmp : t_none;
+    case t_i64: return e.engine == static_cast<std::uint8_t>(EngineId::i64) ? t_i64 : t_none;
+    case t_dec: return e.engine == static_cast<std::uint8_t>(EngineId::dec) ? t_dec : t_none;
+    case t_code: return e.engine == static_cast<std::uint8_t>(EngineId::code) ? t_code : t_none;
+    case t_tri: return e.engine == static_cast<std::uint8_t>(EngineId::code) ? t_tri : t_none;
     default: return t_none;
   }
 }
@@ -44,7 +54,7 @@ bool group_ok(const RecordBatch& b, std::size_t pos, const TargetColumns& tc) {
   if (tc.n == 0 || pos + tc.n > b.column_count()) return false;
   for (unsigned j = 0; j < tc.n; ++j) {
     const ColumnDesc& d = b.column(pos + j).desc;
-    if (d.type != tc.type[j]) return false;
+    if (d.type != tc.type[j] && !(j == 0 && tc.type[0] == HL7C_T_UINT8 && d.type == HL7C_T_UINT16 && tc.n == 2)) return false;   // code index: u8 or u16
     if (d.type == HL7C_T_LIST) {
       if (d.elem != tc.elem) return false;
     } else if (!d.nullable) {
@@ -84,9 +94,15 @@ std::uint8_t digits_given(std::string_view t) {
 // frugal: REQ-064
 // frugal: REQ-066
 // frugal: ISS-084
+// frugal: REQ-054
+// frugal: ISS-098
 std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
-                               std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x) {
+                               std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   constexpr unsigned kMax = 8;
+  // code / tristate dictionary of this field (the caller's, else the EngineContext's); an empty one means no decoder (text)
+  const CodeTableView& ctab = codes ? *codes : ctx_.code;
+  const Code16* code_eng = nullptr;
+  std::optional<Code16> code_tmp;
   const unsigned n = plan.n < kMax ? plan.n : kMax;
   struct Asg {
     std::size_t at = 0;
@@ -106,12 +122,17 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     g.tgt = supported(e);
     if (g.tgt == t_dt && !ctx_.time) g.tgt = t_none;
     if (g.tgt == t_flist && list_k != kMax) g.tgt = t_none;   // one list per binding
+    if (g.tgt == t_code || g.tgt == t_tri) {
+      if (ctab.empty()) g.tgt = t_none;
+      else if (!code_eng) code_eng = ctab.refs ? &code_engine(ctab) : &code_tmp.emplace(ctab);
+    }
     if (g.tgt == t_none) {   // with `x` the slices of this entry go to extras (counted there)
       undec += !x;
       continue;
     }
     g.tc = target_columns(generated::kRoutingTargets[e.target]);
-    if (at + g.tc.n > end || !group_ok(b, at, g.tc)) {
+    if (at + g.tc.n > end || !group_ok(b, at, g.tc) ||
+        (g.tgt == t_code && b.column(at).desc.type == HL7C_T_UINT8 && code_width(ctab) != 1)) {   // a u8 index column cannot hold this table
       undec += !x;
       g.tgt = t_none;
       continue;
@@ -170,8 +191,13 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         ok = set_.get<Tod>().decode_full(tok, seps, TodOut{&ns, &dg, &off}, 1, tc) != 0;
         c.bad = tc.bad;
         if (ok) o.ns = ns, o.prec = dg, o.zone = off == kNoZone ? 0 : off;
+      } else if (tgt == t_code || tgt == t_tri) {
+        const std::size_t ix = code_eng->index(tok);
+        ok = true;
+        c.parsed = 1;
+        o.idx = static_cast<std::uint32_t>(ix), o.raw = tok;
       } else {
-        if (buf_.empty()) buf_.resize(1);
+        if (buf_.size() < 2) buf_.resize(2);
         c = engine_ops(id)->decode(set_.erased(id), tok, seps, buf_.data(), 1);
         void* out = buf_.data();
         if (c.parsed != 0) {
@@ -183,6 +209,8 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
             case t_u16: { std::uint16_t v; std::memcpy(&v, out, 2); o.i = v; break; }
             case t_i32: std::memcpy(&o.i, out, 4); break;
             case t_cmp: std::memcpy(&o.op, out, 1); break;
+            case t_i64: std::memcpy(&o.l, out, 8); break;
+            case t_dec: { DecValue v; std::memcpy(&v, out, sizeof v); o.l = v.mantissa, o.scale = v.scale, o.wide = c.too_wide != 0; break; }
             default: break;
           }
         }
@@ -223,9 +251,15 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       }
       each_token(text, seps, [&](std::string_view tok) {
         Slot t;
-        if (!tok_decode(k, tok, t)) push_tok(k, rp, text, tok, true);
-        else if (s.have) push_tok(k, rp, text, tok, false);   // a further repetition of a scalar target
-        else s = t;
+        if (!tok_decode(k, tok, t)) {
+          push_tok(k, rp, text, tok, true);
+        } else if (s.have) {
+          push_tok(k, rp, text, tok, false);   // a further repetition of a scalar target
+        } else {
+          s = t;
+          // exactness: a dec rounded to 18 digits, or a tristate token outside the table, keeps its exact text as well
+          if ((a[k].tgt == t_dec && t.wide) || (a[k].tgt == t_tri && t.idx == kCodeUnknown)) push_tok(k, rp, text, tok, false);
+        }
       });
     };
     const auto decode_one = [&](unsigned k, std::string_view text) {
@@ -246,7 +280,16 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         count(c);
         return;
       }
-      if (buf_.empty()) buf_.resize(1);
+      if (tgt == t_code || tgt == t_tri) {
+        each_token(text, seps, [&](std::string_view tok) {
+          Slot t;
+          tok_decode(k, tok, t);
+          if (!s.have) s = t;
+          else ++undec;
+        });
+        return;
+      }
+      if (buf_.size() < 2) buf_.resize(2);
       void* out = buf_.data();
       const EngineId id = static_cast<EngineId>(e.engine);
       ValueCount c;
@@ -290,6 +333,8 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         case t_u16: { std::uint16_t v; std::memcpy(&v, out, 2); s.i = v; break; }
         case t_i32: std::memcpy(&s.i, out, 4); break;
         case t_cmp: std::memcpy(&s.op, out, 1); break;
+        case t_i64: std::memcpy(&s.l, out, 8); break;
+        case t_dec: { DecValue v; std::memcpy(&v, out, sizeof v); s.l = v.mantissa, s.scale = v.scale; break; }
         default: break;
       }
     };
@@ -362,6 +407,16 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         }
         break;
       }
+      case t_i64: if (s.have) b.append_i64(g.at, s.l); else b.append_null(g.at); break;
+      case t_dec: if (s.have) b.append_dec(g.at, s.l, s.scale); else for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j); break;
+      case t_code:
+        if (s.have) b.append_code(g.at, s.idx, s.idx == kCodeUnknown ? s.raw : std::string_view{});
+        else for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j);
+        break;
+      case t_tri:   // Tri: no -> 0, yes -> 1, anything else (token outside the table) -> 2 unknown
+        if (s.have) b.append_tri(g.at, s.idx == static_cast<std::uint32_t>(Tri::no) ? 0 : s.idx == static_cast<std::uint32_t>(Tri::yes) ? 1 : 2);
+        else b.append_null(g.at);
+        break;
       case t_flist:
         for (const float v : list_) b.list_push_f32(g.at, v);
         b.end_list(g.at);
@@ -392,6 +447,75 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   finish_row(b, sb);
   r.extras = pushed_ - before;
   return r;
+}
+
+// frugal: REQ-055
+// frugal: ISS-099
+// A dictionary or partition-key item takes its field when it can hold it (option on, column shape right, no overflow); false = the caller
+// stores the field whole in extras like any other. Row-mode repeats call this with extras = false (counters go to a scratch report).
+bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
+                                  BatchReport& rep) {
+  if (it.kind != StoreBinding::partition_key) {
+    if (!dict_on(it.kind) || it.ncols != 1 || it.col >= b.column_count()) return false;
+    const ColumnDesc& d = b.column(it.col).desc;
+    if (d.type != HL7C_T_UINT16 || !d.nullable) return false;
+    const std::uint32_t idx = dictionary(static_cast<StoreBinding::Kind>(it.kind)).intern(f);
+    if (idx == TextDictionary::kFull) return false;
+    b.append_u16(it.col, static_cast<std::uint16_t>(idx));
+    return true;
+  }
+  constexpr TargetColumns tc = target_columns("code");
+  if (it.ncols != 4 || it.col + 4 > b.column_count() || !group_ok(b, it.col, tc) || !group_ok(b, it.col + 2, tc)) return false;
+  const Separators& seps = m.separators();
+  if (f.find(seps.rep) != std::string_view::npos) return false;   // MSH-9 does not repeat; a repeated one is kept whole
+  std::string_view part[2];
+  std::size_t rest = f.size();
+  for (std::size_t c = 0, s = 0; c < 2; ++c) {
+    std::size_t e = f.find(seps.comp, s);
+    if (e == std::string_view::npos) e = f.size();
+    part[c] = f.substr(s, e - s);
+    rest = e < f.size() ? e + 1 : f.size();
+    s = rest;
+    if (e == f.size()) {
+      rest = f.size();
+      for (std::size_t k = c + 1; k < 2; ++k) part[k] = {};
+      break;
+    }
+  }
+  const unsigned tables[2] = {76, 3};
+  CodeTableView tv[2];
+  for (unsigned c = 0; c < 2; ++c) {
+    tv[c] = code_table(ver_, tables[c]);
+    // an index column too narrow for this table: leave the field to extras (nothing stored typed)
+    if (!tv[c].empty() && b.column(it.col + 2 * c).desc.type == HL7C_T_UINT8 && code_width(tv[c]) != 1) return false;
+  }
+  for (unsigned c = 0; c < 2; ++c) {
+    const std::size_t at = it.col + 2 * c;
+    if (part[c].empty()) {
+      b.append_null(at), b.append_null(at + 1);
+    } else {
+      const std::size_t ix = tv[c].empty() ? kCodeUnknown : code_engine(tv[c]).index(part[c]);
+      b.append_code(at, static_cast<std::uint32_t>(ix), ix == kCodeUnknown ? part[c] : std::string_view{});
+    }
+  }
+  if (extras)   // components 3.. (message structure, ...): text, 0-based position
+    for (std::size_t s = rest, c = 2; s < f.size(); ++c) {
+      std::size_t e = f.find(seps.comp, s);
+      if (e == std::string_view::npos) e = f.size();
+      if (e > s) {
+        b.list_push_extra(x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(c), -1, f.substr(s, e - s));
+        ++pushed_, ++rep.undecoded;
+      }
+      s = e + 1;
+    }
+  return true;
+}
+
+const Code16& PlanExtractor::code_engine(const CodeTableView& v) {
+  for (const auto& c : codes_)
+    if (c->strings == v.strings && c->refs == v.refs && c->count == v.count && c->table == v.table) return c->eng;
+  codes_.push_back(std::make_unique<CodeSlot>(CodeSlot{v.strings, v.refs, v.count, v.table, Code16(v)}));
+  return codes_.back()->eng;
 }
 
 void PlanExtractor::set_ids(const Message& m) {
@@ -444,13 +568,28 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   m.for_each_field(i, [&](std::size_t n, std::string_view f) {
     if (f.empty()) return;
     const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
+    for (std::size_t k = 0; k < sb.items.size(); ++k) {   // ISS-099: dictionary and partition-key items; their field is fixed by the kind
+      const StoreBinding::Item& it = sb.items[k];
+      if (!it.kind || done_[k] || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+      const bool msh = it.kind == StoreBinding::dict_msh3 || it.kind == StoreBinding::dict_msh4 || it.kind == StoreBinding::partition_key;
+      const unsigned want = it.kind == StoreBinding::dict_obx3 || it.kind == StoreBinding::dict_msh3 ? 3 : it.kind == StoreBinding::dict_obx6 ? 6 : it.kind == StoreBinding::dict_msh4 ? 4 : 9;
+      if (tag != segment_tag(msh ? "MSH" : "OBX") || n != want) continue;
+      if (store_special(m, it, f, b, x, extras, rep)) {
+        done_[k] = 1;
+        ++typed;
+        return;
+      }
+    }
     const PlanRef p = plan(m, i, static_cast<unsigned>(n));
     if (p.n) {
       for (std::size_t k = 0; k < sb.items.size(); ++k) {
         const StoreBinding::Item& it = sb.items[k];
-        if (done_[k] || it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+        if (done_[k] || it.kind || it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
         done_[k] = 1;
-        typed += put(p, f, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(f.data() - base), rep, extras ? &x : nullptr);
+        CodeTableView tv;
+        for (unsigned k = 0; k < p.n && tv.empty(); ++k)
+          if (p.e[k].target == t_code || p.e[k].target == t_tri) tv = code_table_for_field(ver_, tag, static_cast<unsigned>(n));
+        typed += put(p, f, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(f.data() - base), rep, extras ? &x : nullptr, tv.empty() ? nullptr : &tv);
         return;
       }
     }

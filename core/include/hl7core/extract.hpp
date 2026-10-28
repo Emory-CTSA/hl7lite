@@ -9,7 +9,7 @@
 // Column rule: a binding is `ncols` consecutive batch columns starting at `col`. Plan entries take column groups in order
 // (target_columns(): float -> 1 column, dt -> 3, cmp -> 3, float_list -> 1 list, ...). An entry whose group does not exist or does not
 // match the column types is NOT decoded: it is counted `undecoded` (one per field occurrence) and nothing is stored. The same holds for
-// targets with no decoder here: code and tristate (no dictionary is chosen by the plan), date32, b64, dec, int64. A cmp entry takes the
+// targets with no decoder here: date32, b64, and code/tristate when no dictionary is known for the field (ISS-098/099: dec and int64 decode). A cmp entry takes the
 // next two float entries (SN.2, SN.4) as its numbers; without a cmp group those floats fill float groups as ordinary entries. Scalar
 // groups must be nullable (a value that is missing, empty or bad is stored as null); a group of a non-nullable column is ineligible.
 // Columns of the binding left over after the plan get null (empty list).
@@ -21,13 +21,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "hl7core/batch.hpp"
+#include "hl7core/code.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/recipe.hpp"
@@ -40,6 +44,30 @@ namespace hl7core {
 // frugal: REQ-055
 // frugal: REQ-064
 // frugal: REQ-066
+// A per-batch text dictionary (ISS-099; OBX.3, OBX.6, MSH.3, MSH.4): the text of a field -> u16 index, 0 absent (never produced here),
+// 1 full (the text must be stored elsewhere), 2 + insertion position. The text stays recoverable with text(). The caller owns the lifetime:
+// clear() starts a new batch/file.
+class TextDictionary {
+ public:
+  static constexpr std::uint32_t kFull = 1, kFirst = 2, kMaxIndex = 65535;
+  std::uint32_t intern(std::string_view t) {
+    const auto it = map_.find(t);
+    if (it != map_.end()) return it->second;
+    if (kFirst + text_.size() > kMaxIndex) return kFull;
+    text_.emplace_back(t);
+    const auto idx = static_cast<std::uint32_t>(kFirst + text_.size() - 1);
+    map_.emplace(std::string_view(text_.back()), idx);
+    return idx;
+  }
+  std::size_t size() const { return text_.size(); }
+  std::string_view text(std::uint32_t idx) const { return idx >= kFirst && idx - kFirst < text_.size() ? std::string_view(text_[idx - kFirst]) : std::string_view{}; }
+  void clear() { map_.clear(), text_.clear(); }
+
+ private:
+  std::deque<std::string> text_;   // stable addresses: map_ keys view into it
+  std::unordered_map<std::string_view, std::uint32_t> map_;
+};
+
 class PlanExtractor {
  public:
   // The time parser (profile zone) outlives the extractor.
@@ -123,7 +151,8 @@ class PlanExtractor {
     // repetitions; component -1: the whole field; subcomponent -1: the whole component). A whole field is therefore (-1, -1, -1).
   };
   std::size_t put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
-                  std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr);
+                  std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr,
+                  const CodeTableView* codes = nullptr);
 
   // Whole-message store (opt-in, REQ-055): `items` bind (segment tag, field) to `ncols` consecutive columns from `col`; `extras_col` is
   // the batch's extras column. The first non-empty occurrence of a bound field whose plan is non-empty goes through put(); every other
@@ -134,7 +163,14 @@ class PlanExtractor {
       std::uint32_t tag = 0;
       unsigned field = 0;
       std::size_t col = 0, ncols = 0;
+      // 0: a plan binding at (tag, field). Otherwise (ISS-099) the kind fixes the field and `tag`/`field` are ignored:
+      //  dict_*: ncols == 1, a nullable uint16 column = TextDictionary index of the whole field text; only when the matching DictOptions flag
+      //          is on (default off: the field then goes whole to extras, as before).
+      //  partition_key: ncols == 4 = two `code` groups (index uint8/uint16 + raw string) for MSH-9.1 (table 0076) and MSH-9.2 (table 0003);
+      //          MSH-9.3 and later components go to extras as text.
+      std::uint8_t kind = 0;
     };
+    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key };
     std::vector<Item> items;
     std::size_t extras_col = 0;
   };
@@ -142,6 +178,18 @@ class PlanExtractor {
     std::size_t typed = 0;    // plan entries stored in typed columns
     std::size_t extras = 0;   // extras appended
   };
+  // Profile option (ISS-099), OFF by default: which fields are dictionary-encoded by items of the dict_* kinds. The dictionaries persist across
+  // messages until clear_dictionaries() (one per batch/file); dictionary(k).text(index) recovers the text.
+  struct DictOptions {
+    bool obx3 = false, obx6 = false, msh3 = false, msh4 = false;
+  };
+  void set_dictionaries(const DictOptions& o) { dopt_ = o; }
+  const DictOptions& dictionary_options() const { return dopt_; }
+  TextDictionary& dictionary(StoreBinding::Kind k) { return dicts_[k - StoreBinding::dict_obx3]; }   // k in dict_obx3..dict_msh4
+  void clear_dictionaries() {
+    for (TextDictionary& d : dicts_) d.clear();
+  }
+
   StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0);
 
   // Per-segment row mode (REQ-055, REQ-066): one row per occurrence of the segment `row_tag` (e.g. segment_tag("OBX")). Items of `sb` whose
@@ -197,12 +245,26 @@ class PlanExtractor {
   PlanRef scratch_;
   EngineContext ctx_;
   Engines::Set set_;
+  DictOptions dopt_;
+  TextDictionary dicts_[4];
+  bool dict_on(std::uint8_t kind) const {
+    return kind == StoreBinding::dict_obx3 ? dopt_.obx3 : kind == StoreBinding::dict_obx6 ? dopt_.obx6 : kind == StoreBinding::dict_msh3 ? dopt_.msh3 : dopt_.msh4;
+  }
+  bool store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
   unsigned ver_ = 0;
   bool have_ver_ = false;
   unsigned char last_n_ = 255;
   char last_[8] = {};
   std::vector<std::uint64_t> buf_;
   std::vector<float> list_;
+  struct CodeSlot {   // one engine per generated dictionary (the hash is built once)
+    const std::string_view* strings;
+    const std::uint16_t* refs;
+    std::uint16_t count, table;
+    Code16 eng;
+  };
+  std::vector<std::unique_ptr<CodeSlot>> codes_;
+  const Code16& code_engine(const CodeTableView& v);
   std::size_t pushed_ = 0;   // extras appended so far (store_message reads the delta)
   std::vector<unsigned char> done_;
   std::vector<std::int32_t> sets_;   // set_id (1-based occurrence of the segment name) per segment of the message in hand

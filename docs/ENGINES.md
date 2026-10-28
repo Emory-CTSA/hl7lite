@@ -93,7 +93,7 @@ separators. A test pins `decode_sn` to the plan composition (Cmp + F32) on rando
 ## i64 and dec (ISS-097, ISS-078; owner approval 2026-10-27)
 
 Ids `i64` 3 and `dec` 7 were reserved in `engine_ids.yaml`; the plans `nm_i64` and `nm_dec` are now built (`unbuilt_engines` is `date32`, `b64`). Routing is
-unchanged: money stays on `nm_f64`/`mo_f64`/`cp_f64` until ISS-098 decides where money is stored; `i64`/`dec` are reachable through `value_rules` only. Both parsers
+unchanged: money moved to `nm_dec`/`mo_dec`/`cp_dec` (ISS-098, docs/BATCH_TARGETS.md); `i64` is reachable through `value_rules` only. Both parsers
 (`dec.hpp`) are a scalar oracle plus a fast path that must equal it (`dec_test.cpp`: exhaustive short tokens, random long ones, boundaries). No SIMD; no timing was run.
 
 **i64.** `[+-]digits`, the whole token, value in -9223372036854775808 .. 9223372036854775807. Any number of leading zeros; 18 digits or fewer always fit;

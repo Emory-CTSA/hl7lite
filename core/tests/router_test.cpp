@@ -224,13 +224,13 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   const unsigned v25 = t.version_index("2.5"), v251 = t.version_index("2.5.1");
   const auto name = [&](PlanRef p) { return p.none() ? string("none") : string(t.plan_name(p.id)); };
   CHECK(name(engine_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
-  CHECK(name(engine_plan(v251, segment_tag("PV1"), 47)) == "nm_f64");   // money in an NM field (decision 3)
+  CHECK(name(engine_plan(v251, segment_tag("PV1"), 47)) == "nm_dec");   // money in an NM field: exact dec (ISS-098)
   CHECK(name(engine_plan(v251, segment_tag("OBX"), 1)) == "si_u16");
   // 2.5, 2.3 and 2.6 are tables of their own (real data holds 2.3 and 2.6); 2.6 types its timestamps DTM
   const unsigned v23 = t.version_index("2.3"), v26 = t.version_index("2.6");
   CHECK((v23 != v251 && v26 != v251 && v25 != v251 && v23 != v26));
   for (const unsigned v : {v23, v25, v251, v26}) {
-    CHECK(name(engine_plan(v, segment_tag("PV1"), 47)) == "nm_f64");
+    CHECK(name(engine_plan(v, segment_tag("PV1"), 47)) == "nm_dec");
     CHECK(name(engine_plan(v, segment_tag("OBX"), 9)) == "nm_f32");
     CHECK(name(engine_plan(v, segment_tag("OBX"), 2)) == (v == v23 ? "none" : "code_hl7"));   // 2.3 spec: table 0125 has no kind (reported)
     for (const std::uint32_t seg : {segment_tag("MSH"), segment_tag("PID"), segment_tag("OBR")}) CHECK(name(engine_plan(v, seg, 7)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
@@ -243,7 +243,7 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   CHECK(name(obx5_plan(v251, "NM")) == "nm_f32");
   CHECK(name(obx5_plan(v251, "NA")) == "na_f32");
   CHECK(name(obx5_plan(v251, "CQ")) == "cq_f32");
-  CHECK(name(obx5_plan(v251, "MO")) == "mo_f64");
+  CHECK(name(obx5_plan(v251, "MO")) == "mo_dec");
   CHECK(name(obx5_plan(v251, "ST")) == "none");
   CHECK(name(obx5_plan(v251, "TOOLONG")) == "none");
   CHECK(name(obx5_plan(v25, "TS")) == "ts_c1");
@@ -385,7 +385,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   text = oru("2.5.1", "NM", "SMALL");
   REQUIRE(parse(text, m).ok());
   CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "nm_f32");
-  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 2, 47).id) == "nm_f64");   // PV1.47 money
+  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 2, 47).id) == "nm_dec");   // PV1.47 money
   CHECK(r.plan_for(m, 1, 3).none());                                                 // PID.3 is text
   text = oru("2.5.1", "SN", "SMALL");
   REQUIRE(parse(text, m).ok());
