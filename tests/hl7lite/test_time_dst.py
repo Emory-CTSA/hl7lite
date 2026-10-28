@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+pytest.importorskip("hl7lite.hl7_time", reason="not applicable to this hl7lite ref (no hl7_time)")
 from hl7lite.hl7_datatypes import parse_time, parse_time_python
 from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
 from hl7lite.hl7_time import NS, TimeStream, ZoneRules, format_local, parse_legacy, profile_rules

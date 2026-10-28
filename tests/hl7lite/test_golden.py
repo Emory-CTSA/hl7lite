@@ -1,4 +1,4 @@
-"""Golden tests on synthetic fixtures (tests/fixtures). Regenerate: python tests/integration/test_golden.py --regen"""
+"""Golden tests on synthetic fixtures (tests/fixtures). Regenerate: python tests/hl7lite/test_golden.py --regen"""
 import json
 import sys
 from pathlib import Path

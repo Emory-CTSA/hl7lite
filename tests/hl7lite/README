@@ -1,0 +1,3 @@
+tests/hl7lite runs against an hl7lite baseline: pytest tests/hl7lite --hl7lite-ref 0.1.0|0.1.5|0.2.0|main|PATH
+(env HL7LITE_REF; default 0.2.0, or main when the run also covers tests/differential). Refs are built by tools/hl7lite_ref.sh.
+Per-version known failures/n-a skips live in versions.py; --backend=hl7core is skipped until hl7core.testing.compat (B6).

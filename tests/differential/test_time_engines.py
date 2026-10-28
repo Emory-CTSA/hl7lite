@@ -5,7 +5,7 @@ import pytest
 from hl7lite import hl7_core_path as cp
 from hl7lite.hl7_io import read_hl7_file
 from hl7lite.hl7_time import ZoneRules, parse_legacy
-from tests.integration.test_legacy_app import _adt, _alarm, _file, _paths, _wave
+from tests.hl7lite.test_legacy_app import _adt, _alarm, _file, _paths, _wave
 
 TIMES = ["20241103004500", "20241103011000", "20241103014000", "20241103013700", "20241103010500.5",
          "20241103013000", "20241103013000-0400", "20241103014500", "20241103021000", "20241103012000",

@@ -1,5 +1,52 @@
 """Shared pytest fixtures for all test domains."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+_HL7LITE_DIR = Path(__file__).resolve().parent / "hl7lite"
+_REFS = ("0.1.0", "0.1.5", "0.2.0")
+
+
+def pytest_addoption(parser):
+    g = parser.getgroup("hl7lite")
+    g.addoption("--hl7lite-ref", default=None, help="hl7lite backend for tests/hl7lite: 0.1.0|0.1.5|0.2.0|main|PATH "
+                "(env HL7LITE_REF; default 0.2.0 when only tests/hl7lite runs, else main: tests/differential needs main's hl7lite)")
+    g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: B6)")
+
+
+def _only_hl7lite_dir(config):
+    args = [a.split("::")[0] for a in config.args] or [str(config.rootpath / t) for t in config.getini("testpaths")]
+    return all(Path(a).resolve().is_relative_to(_HL7LITE_DIR) for a in args)
+
+
+def pytest_configure(config):
+    ref = config.getoption("--hl7lite-ref") or os.environ.get("HL7LITE_REF")
+    if not ref:
+        ref = "0.2.0" if _only_hl7lite_dir(config) else "main"
+    if ref in _REFS:
+        r = subprocess.run([str(_ROOT / "tools" / "hl7lite_ref.sh"), ref], cwd=_ROOT, capture_output=True, text=True)
+        if r.returncode:
+            raise pytest.UsageError(f"hl7lite ref {ref} unavailable: {r.stderr.strip()[-300:]}")
+        path = r.stdout.strip().splitlines()[-1]
+        version = ref
+    elif ref == "main":
+        path, version = None, "main"
+    else:
+        path, version = str(Path(ref).resolve()), "path"
+    assert "hl7lite" not in sys.modules, "hl7lite imported before backend selection"
+    if path:
+        sys.path.insert(0, path)
+        os.environ["PYTHONPATH"] = path + os.pathsep + os.environ.get("PYTHONPATH", "")
+        import importlib  # pytest re-prepends rootdir later: bind every baseline package from the ref now
+        for name in ("hl7lite", "io_utils", "emory"):
+            m = importlib.import_module(name)
+            assert Path(m.__file__).resolve().is_relative_to(Path(path).resolve()), (m.__file__, path)
+    config._hl7lite_version = version
+
 
 # Minimal ORU waveform message.
 # OBR.4 = "69121^MDC_OBS_WAVE_CTS^MDC" → dispatches to HL7WaveformData.

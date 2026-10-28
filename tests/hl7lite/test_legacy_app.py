@@ -16,11 +16,11 @@ from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
 from hl7lite.hl7_io import (
     convert_msg_to_json,
     extract_bed_channel_data,
-    read_hl7_file,
     read_hl7_file_for_segment,
     update_patient_info,
 )
 from hl7lite.hl7_tokenizer import tokenize_hl7_message
+from tests.hl7lite.compat import read_hl7_file
 from io_utils.parquet_io import (
     finalize_parquet,
     hl7_to_parquet_bed,

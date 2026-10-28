@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from hl7lite.hl7_extractor_common import extract_bed_id, _bed_id_to_wildcard, _canonical_hospitals, _canonical_units
 
 import pytest

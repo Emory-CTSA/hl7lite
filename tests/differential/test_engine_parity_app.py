@@ -24,7 +24,7 @@ from io_utils.parquet_io import (
     load_bed_parquets2,
     load_direct_parquets,
 )
-from tests.integration.test_legacy_app import _adt, _alarm, _utc, _wave
+from tests.hl7lite.test_legacy_app import _adt, _alarm, _utc, _wave
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = sorted((ROOT / "tests/fixtures").glob("*.hl7"))
