@@ -1,0 +1,110 @@
+<!-- frugal:agents-md:begin -->
+## Workflow
+
+- Surface bugs and issues immediately, whatever their relevance or severity; never auto-defer as out of scope.
+  State what/where/impact tersely, with a fix plan: root cause, the specific fix, affected files.
+- Never commit automatically. Commit messages: subject ≤ 72 chars, imperative, finding IDs in parentheses; body
+  optional, ≤ 5 short bullets of what/why not obvious from the diff; keep required trailers (e.g. Co-Authored-By).
+- Report terse status: one line per intermediate step, more only on unexpected output or an error; don't narrate
+  diffs. Console output from generated code and tests stays terse but readable.
+- Delegate by what the work needs: a cheap, fast model for decided or mechanical work, running checks and lookups;
+  a mid-tier model for root-cause fixes, features, tests and refactors; the strongest for planning, cross-cutting
+  design, reviews and ambiguous debugging. The lead edits directly only for a decided change of about 10 lines in
+  files it has in context, and verifies delegated results before reporting.
+- Prefer fresh subagents with self-contained prompts over forks (a fork re-reads the whole conversation on every
+  tool call); everyone, lead included, runs only the tests a change reaches (full suite only when selection says `full`, is
+  empty or ambiguous, or before a release); at most two agents in flight. When a phase ends: `frugal usage collect`, then label it (`frugal usage phase set NAME ...`
+  or a `Phase: NAME` commit trailer).
+- Do not commit generated caches, build trees, or secrets.
+
+## Agent rules (frugal)
+
+Checkable commands (Claude Code's Bash permission check cannot verify quoted text, heredocs, `$VAR`, `$(...)`,
+`${...}` or backticks, so it prompts regardless of allow rules):
+- Inline scripts (`python -c`, heredocs) and shell loops are fine when they are the simplest way; prefer a frugal
+  multi-ID or selector form (`frugal req baseline ID ID ...`, `--suspect`) where one exists.
+- Shell edits (`sed -i`, `awk` rewrites, `echo > file`) and shell reads (`cat`, `head file`, `find`, quoted `grep`):
+  use Edit/Write, Read/Grep/Glob or frugal queries.
+- `$(...)`, `$VAR`, quoted structured input (`--title "..."`, heredoc JSON): write the value out, or use file inputs
+  (`--title-file`, `--body-file`, `frugal items apply FILE`, `frugal annotate apply FILE`).
+- Run `.venv/bin/frugal` or `frugal` from the project root (no `cd DIR &&`, no absolute path to the binary; `--root DIR`
+  for another project). Filter with frugal flags (`--only`, `--ids`, `--limit N`, `--json` read with Read), not a
+  quoted `grep`; an unquoted `| head -N` or `| tail -N` is fine. Unrelated commands are separate Bash calls.
+
+Deletions and git state:
+- `rm -rf`, `rmdir` and `git stash|checkout|reset|restore|clean` first need what is affected, why, how to
+  recover, and the user's explicit approval (a delegated agent stops and reports that to the lead). Read-only
+  alternatives (`git show HEAD:path`, `git diff`, `git rm` for tracked deletions) need none.
+
+Plans, items and approval:
+- Plan in plan mode, execute in acceptEdits: before a non-trivial change enter plan mode (EnterPlanMode; opencode:
+  the `plan` agent) and, on approval, recommend the "accept edits" option (opencode: the `build` agent). Save the
+  plan as `.frugal/plans/<topic>.md` and its item proposal as `.frugal/plans/<topic>-items.json`.
+- Every plan carries a trace map: the goals/capabilities/requirements it serves (`frugal tree`, `trace-req`) and
+  the proposed items, each with ONE `part_of` parent. Before implementing, register it with the `frugal-capture`
+  skill (`frugal items apply` dry run, the user confirms, then `--apply`); accepted bug reports and feature
+  requests too. Propose and confirm; never create items silently.
+- Approval is the human's yes in the permission prompt of `frugal <type> approve ID ...`. Run it yourself (no `--by`,
+  never `--by <agent>`) so the prompt appears; don't hand the user a command to type;
+  never approve your own items without that prompt.
+
+Hooks enforce (gates are the user's): Stop runs `frugal test --changed`, blocks on failure; agent `git commit`/
+bare `pytest` denied; unplanned edits ask; `~/.claude` writes denied.
+
+## Code index (frugal)
+
+Look things up with frugal before reading files. Pick by what you have:
+a name, identifier or path -> `symbol`/`refs`/`outline`/`deps`/`callers`; only concept words -> `find`.
+  frugal symbol <name>        # where a symbol is defined
+  frugal refs <name>          # text occurrences of a name across the repo (--lsp: exact)
+  frugal outline <path>       # symbols in one file, with line ranges: read this, then a ranged Read
+  frugal deps <path>          # a file's imports/includes (--reverse: who imports it)
+  frugal callers <name>       # who calls this function/method (heuristic; --lsp: exact)
+  frugal find <words>         # concept words only, no known name: returns matching directories (about 9 KB), follow with `outline` then a ranged Read
+  frugal map [PATH]           # directory overview instead of ls/tree; PATH expands one directory
+  frugal status               # is the index fresh? `frugal index` after edits
+  frugal analyze              # ranked static-analysis findings (several tools per language), instead of eyeballing for issues
+  frugal affected <file>...   # transitive dependents of a changed file: what to retest
+Read a file or line range directly only once you know where to look.
+
+## Test selection and reuse (frugal)
+
+  frugal select --policy .frugal/impact.json   # which tests a change needs: `narrow`, `full` or `none` plus the reason
+  frugal test                 # run them; failures come back as file:line, symbol, first error (raw log: .frugal/runs/last.log)
+  frugal verify               # index -> select -> test [--analyze] -> PASS/FAIL
+  frugal reuse  --policy .frugal/impact.json   # tests the change already reaches: extend one, don't copy it
+- Narrow only on `narrow`; on `full` run everything, and on `none` say why nothing is needed.
+- Use `frugal test` (selection, failure summary); a bare `pytest` also records outcomes but selects nothing. Run a build log through `frugal log-summary -` before reading it.
+- Propose a regression test whenever a bug is found; the user decides whether to add it. A refactor or
+  rename gets no test unless it adds a new function or logic path; check a rename for completeness
+  (code, tests, docs, shipped assets) and report what was found and fixed.
+
+## Requirements, design and issues (frugal)
+
+If `.frugal/items/` exists, work is tracked as items (`OBJ-nnn` goals, `CAP-nnn` capabilities,
+`CON-nnn` constraints, `REQ-nnn` requirements, `DES-nnn` designs, `ISS-nnn` issues). Cite their IDs in plans and reviews.
+  frugal tree [ID]            # goal > capability > requirement hierarchy with roll-ups (uncovered, suspect, unapproved)
+  frugal impact <item|file|symbol>  # what a change reaches (declared + 1 hop; --full)
+  frugal trace-req REQ-012    # an item's links, implementing symbols, tests, suspects
+- Put a comment `frugal: REQ-012` on or above each implementing symbol (`frugal: verifies REQ-012` on a test);
+  `frugal index` records it, `frugal annotate check` validates it.
+- Pass `--by <your-tool>:<model>` when creating items; agent-authored items start `proposed` until a
+  human approves: run `frugal req approve <ID>` (no `--by`) so the permission prompt is the human's yes.
+  Never approve your own without it.
+- A `suspect` or `broken` item in `frugal status` means linked code changed or vanished: re-check it,
+  then `frugal req baseline <ID>`.
+- An existing project with few or no items: offer the `frugal-backfill` skill (estimates the cost first,
+  creates `proposed` items that cite verbatim quotes; wait for confirmation, never approve backfilled items).
+- Plans, bug reports and feature requests become items through the `frugal-capture` skill.
+
+Everything else (`rename`, `history`, `bisect`, `coverage`, `handoff`, `usage`, `scaffold`, `stack`,
+item authoring) is listed by `frugal --help` and `frugal <command> --help`.
+
+## Token Efficiency
+
+- Never Read a whole source file (`outline`, then a ranged Read), an unchanged file twice, or a raw build/test log
+  (`frugal log-summary FILE`, `frugal test`). Use minimal diffs and short command output (`| tail -N`, `--quiet`).
+- Before an exploratory task, state the acceptance criterion in one line and stop once it is met. Correctness beats
+  brevity: read what is needed to verify, and say why.
+- If `frugal status` shows a file stale or a query returns nothing, read the file directly instead of re-querying.
+<!-- frugal:agents-md:end -->
