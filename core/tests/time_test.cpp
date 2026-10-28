@@ -753,3 +753,67 @@ TEST_CASE("time: one shared TimeParser, one TimeResolver per thread", "[time][th
   for (auto& th : ts) th.join();
   CHECK(bad == 0);
 }
+
+// frugal: verifies REQ-020
+TEST_CASE("time: leap second 23:59:60 on 06-30 / 12-31 is next-day midnight (ISS-136)", "[time][leap]") {
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const TimeParser tp(*ny);
+  const auto same = [&](const char* leap, const char* next) {
+    const TimeValue a = tp.parse(leap), b = tp.parse(next);
+    INFO(leap << " vs " << next);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a.utc_ns == b.utc_ns);
+    CHECK(a.offset_minutes == b.offset_minutes);
+    CHECK(a.fold_seconds == b.fold_seconds);
+  };
+  same("20161231235960", "20170101000000");  // offset-less NY: EST
+  same("20160630235960", "20160701000000");  // EDT: the offset of the resulting instant
+  CHECK(tp.parse("20160630235960").offset_minutes == -240);
+  CHECK(tp.parse("20161231235960").offset_minutes == -300);
+  same("20161231235960-0500", "20170101000000-0500");
+  same("20161231235960+0530", "20170101000000+0530");
+  same("20160630235960-0400", "20160701000000-0400");
+  same("20161231235960.5", "20170101000000.5");
+  same("20161231235960.123456789-0500", "20170101000000.123456789-0500");
+  same("20160630235960.25", "20160701000000.25");
+  CHECK(tp.parse("20161231235960-0500").utc_ns == tp.parse("20161231235959-0500").utc_ns + 1000000000);
+  CHECK(tp.parse("20161231235960").utc_ns == 1483246800000000000LL);  // 2017-01-01T05:00:00Z
+  // everything else at second 60/61 stays bad_time
+  for (const char* bad : {"20161231235961", "20160630235961", "20161231235961.5", "20161231235961-0500",
+                          "20161231225960", "20161231235860", "20161231235860-0500", "20161231005960",
+                          "20160701235960", "20161130235960", "20160229235960", "20161230235960", "20160531235960",
+                          "20240101235960", "20161231236060", "20161231235962", "20160630235961+0530"}) {
+    INFO(bad);
+    const TimeValue v = tp.parse(bad);
+    CHECK(v.err == TimeErr::bad_time);
+    CHECK(v.utc_ns == 0);
+  }
+  CHECK(tp.parse("20161231235959").ok());
+  CHECK(tp.parse("201612312359").ok());  // short forms are unaffected
+  CHECK(tp.parse("2016123123").ok());
+  CHECK(tp.parse_reference("20161231235960").utc_ns == tp.parse("20161231235960").utc_ns);
+  CHECK(tp.parse_reference("20161231235961").err == TimeErr::bad_time);
+}
+
+// frugal: verifies REQ-020
+TEST_CASE("time: a leap value is an ordinary resolved instant in a stream (ISS-136)", "[time][leap][fold]") {
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const TimeParser tp(*ny);
+  TimeResolver a(tp), b(tp);
+  const TimeValue la = a.parse("20241231235960"), lb = b.parse("20250101000000");  // next-day midnight
+  REQUIRE(la.ok());
+  CHECK(la.utc_ns == lb.utc_ns);
+  CHECK(a.sticky() == b.sticky());
+  CHECK(!a.sticky());
+  // the state after a leap value is that of the next-day midnight: a fold stream afterwards behaves as usual
+  TimeResolver r(tp);
+  r.parse("20241231235960");
+  CHECK(!r.sticky());
+  expect_at(r, "20241103011000", "-0400");
+  expect_at(r, "20241103014000", "-0400");
+  expect_at(r, "20241103010500", "-0500");
+  CHECK(r.sticky());
+  r.parse("20241231235960");  // outside the window: clears the state like any other later time
+  CHECK(!r.sticky());
+}

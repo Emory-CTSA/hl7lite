@@ -169,7 +169,10 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
   static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   if (year < 1 || mon < 1 || mon > 12 || day < 1 || day > kDays[mon - 1] + (mon == 2 && leap(year) ? 1 : 0))
     return fail(TimeErr::bad_date);
-  if (hh > 23 || mm > 59 || ss > 59) return fail(TimeErr::bad_time);
+  // Leap second (owner rule, ISS-136): only 23:59:60 on 06-30 / 12-31 is valid; epoch has none, so it is 23:59:59 + 1 s,
+  // i.e. the ordinary next-day 00:00:00 local time (local_secs below is exactly that), then zone resolution as usual.
+  const bool leap_sec = ss == 60 && hh == 23 && mm == 59 && ((mon == 6 && day == 30) || (mon == 12 && day == 31));
+  if (hh > 23 || mm > 59 || (ss > 59 && !leap_sec)) return fail(TimeErr::bad_time);
 
   const std::int64_t local_secs = days_from_civil(year, static_cast<unsigned>(mon), static_cast<unsigned>(day)) * 86400 +
                                   hh * 3600 + mm * 60 + ss;

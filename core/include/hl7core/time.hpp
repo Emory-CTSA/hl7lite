@@ -71,7 +71,7 @@ class TimeParser {
   // at no_zone: timestamps with an explicit offset still parse, offset-less ones return no_zone.
   explicit TimeParser(const Profile& p);
 
-  TimeValue parse(std::string_view s) const;  // no allocation, no locks
+  TimeValue parse(std::string_view s) const;  // no allocation, no locks  // frugal: REQ-020
   // The scalar form of parse(): same results, byte-at-a-time digits and a binary search over all spans. The oracle of the differential tests and the
   // baseline of the benchmark.
   TimeValue parse_reference(std::string_view s) const;

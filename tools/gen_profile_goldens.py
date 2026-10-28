@@ -475,6 +475,15 @@ def time_case(s, zone=NY):
     if run_len < 14:
         c.update(diff="short", legacy_ns=ns, error=True, code="too_short")
         return c
+    if re.fullmatch(r"(\d{4})(0630|1231)235960(.*)", s) and not s[14:15].isdigit():
+        # ISS-136 (owner rule, written here, not from the legacy oracle): 23:59:60 on 06-30 / 12-31 is next-day 00:00:00
+        y = int(s[:4])
+        nxt = f"{y}0701" if s[4:8] == "0630" else f"{y + 1:04d}0101"
+        c = time_case(nxt + "000000" + s[14:], zone)
+        c["in"] = s
+        c.pop("legacy_ns", None)
+        c["diff"] = "leap_second"
+        return c
     if re.search(r"\d{12}6[01]", s[:14]) and s[12:14] in ("60", "61"):
         c.update(diff="leap_second", legacy_ns=ns, error=True, code="bad_time")
         return c
@@ -511,6 +520,11 @@ def build_time_cases(rng):
         for f in TIME_FRACS:
             for base in ("20240101120000", "20230715083015", "20240310013000", "19991231235959", "20400615000000"):
                 add(base + f + o)
+    for d in ("20160630", "20161231", "20240630", "20240101"):  # ISS-136: leap-second dates and non-dates
+        for t in ("235960", "235961", "235859"):
+            for f in ("", ".5", ".999999999"):
+                for o in ("", "-0500", "+0530"):
+                    add(d + t + f + o)
     full = "20240101120000"
     for n in range(0, 14):
         add(full[:n])

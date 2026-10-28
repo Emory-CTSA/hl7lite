@@ -86,6 +86,11 @@ whose next time reads 01:00 has walked back 50 minutes); a walk-back no larger t
 disorder and stays on the first occurrence. `LegacyRowBuilder` (one stream over all times of all messages in call order;
 a rejected message leaves it unchanged) and `PlanExtractor` (one stream over every stored dt value) each own one.
 
+Leap second (ISS-136, REQ-020). The epoch has none, so `23:59:60` written on 06-30 or 12-31 (fractions allowed, with or
+without an offset) is 23:59:59 plus one second: next-day 00:00:00 with the same fraction, which then goes through the
+normal zone resolution (gap, fold, `TimeResolver`) like any other local time; the reported offset is that of the resulting
+instant. Every other second 60 or 61 stays `bad_time`; short forms without seconds are unaffected.
+
 `TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
 in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `out_of_range`, `no_zone`, ...), never an
 exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
