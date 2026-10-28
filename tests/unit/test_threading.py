@@ -49,7 +49,7 @@ def _run_threads(work):
     return out
 
 
-# frugal: verifies REQ-068
+# frugal: verifies REQ-033
 @needs_core
 def test_one_rows_object_per_thread_matches_sequential():
     logging.disable(logging.CRITICAL)
@@ -62,7 +62,7 @@ def test_one_rows_object_per_thread_matches_sequential():
     assert all(d == want for per in got for d in per)
 
 
-# frugal: verifies REQ-068
+# frugal: verifies REQ-033
 @needs_core
 def test_extract_obx_numbers_shared_tables_agree_across_threads():
     msgs = _messages()
@@ -71,7 +71,7 @@ def test_extract_obx_numbers_shared_tables_agree_across_threads():
     assert all(r == want for per in got for r in per)
 
 
-# frugal: verifies REQ-068
+# frugal: verifies REQ-033
 @needs_core
 def test_sharing_one_rows_object_is_serialized_by_the_gil_but_state_is_not_threadsafe_by_contract():
     """One CoreRows used from several threads must not crash (the GIL serializes the C calls). Its time stream is per
@@ -88,7 +88,7 @@ def test_sharing_one_rows_object_is_serialized_by_the_gil_but_state_is_not_threa
     assert all(c == want_counts for per in got for c in per)
 
 
-# frugal: verifies REQ-068
+# frugal: verifies REQ-033
 def test_bindings_source_does_not_release_the_gil():
     """Guard for the contract above: a release of the GIL around a call on a shared object needs a locking design first."""
     src = (ROOT / "bindings/python/src/bindings.cpp").read_text()
