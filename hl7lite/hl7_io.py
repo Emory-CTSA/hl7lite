@@ -3,6 +3,7 @@ import os
 from hl7lite.hl7_ds import HierarchicalMessage, HL7ORUData, HL7ADTData, hl7_data_factory
 from hl7lite.hl7_aecg_test import _verify_hl7_msg
 from hl7lite.hl7_datatypes import missing_values
+from hl7lite.hl7_time import TimeStream
 import pandas as pd
 import numpy as np
 import json
@@ -21,7 +22,7 @@ def extract_bed_channel_data(msg: HL7ORUData, dirname: str, filename: str, seg_i
         'file': filename
     }
     
-    for d in msg.to_row_dicts():
+    for d in msg.to_row_dicts(time_as_epoch=True):  # frugal: REQ-020 epoch ns internally (ISS-120)
         # frugal: REQ-068  rows carry first_name/last_name; the parquet schema and the merge use pat_fn/pat_ln (R-02).
         if 'first_name' in d:
             d['pat_fn'] = d.pop('first_name')
@@ -41,7 +42,18 @@ class _CoreMsg:
         self._rows = rows
 
     def to_row_dicts(self, time_as_epoch: bool = False):
-        return [dict(r) for r in self._rows]
+        if not time_as_epoch:
+            return [dict(r) for r in self._rows]
+        return [{k: _epoch_or_missing(v) if k in _TIME_COLS else v for k, v in r.items()} for r in self._rows]
+
+
+_TIME_COLS = ('msh_time', 'start_t', 'end_t', 'obx_start_t')
+
+
+def _epoch_or_missing(t):
+    """datetime-like / NaT / int -> int epoch ns, missing_values[int] when missing (the time_as_epoch convention)."""
+    v = _to_epoch_ns(t)
+    return missing_values[int] if v is None else v
 
 
 def _convert_core(messages: list, hl7_file: str, verify_message: bool):
@@ -87,6 +99,17 @@ def _empty_patients():
     return pd.DataFrame({c: pd.Series(dtype=t) for c, t in _PAT_COLS.items()})
 
 
+def _epoch_stays(df):
+    """start_t / end_t as int64 epoch ns (missing -> missing_values[int]); None passes through."""
+    if df is None:
+        return None
+    df = df.copy()
+    for c in ('start_t', 'end_t'):
+        if c in df.columns and df[c].dtype != np.int64:
+            df[c] = np.array([_epoch_or_missing(v) for v in df[c]], dtype=np.int64)
+    return df
+
+
 #%%
 # frugal: REQ-068
 def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_message:bool = False, engine: str = None):
@@ -113,6 +136,7 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
         # messages = message_separator.split(file_content)
             
         converted = []
+        stream = TimeStream()  # frugal: REQ-020 fold state of this file's message stream (hl7core: one per CoreRows)
         if use_core:
             converted, pat_infos = _convert_core(messages, hl7_file, verify_message)
             messages = []
@@ -133,11 +157,11 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
             
             # then extract the data and metadata.
             try:
-                data_msg = hl7_data_factory(omsg)
+                data_msg = hl7_data_factory(omsg, stream)
             except ValueError as e:
                 log.error(f"in file {hl7_file}, message {count}: {e}")
                 continue
-            
+
             if verify_message and (not isinstance(data_msg, HL7ADTData)):
                 verify_result = _verify_hl7_msg(data_msg)
                 if len(verify_result['errs']) > 0:
@@ -393,6 +417,7 @@ def read_hl7_file_for_segment(hl7_file: str, fields: list = None, verify_message
 
 
 # update patient info in a database.
+# frugal: REQ-020  stays are int64 epoch ns (ISS-120)
 def update_patient_info(history: pd.DataFrame, current: pd.DataFrame, patient_ids: list):
     # database has columns: ['hospital', 'bed_unit', 'bed_id', 'pid', 'visit_id', 'first_name', 'last_name', 'middle_initial', 'start_t', 'end_t']
 
@@ -402,9 +427,11 @@ def update_patient_info(history: pd.DataFrame, current: pd.DataFrame, patient_id
         cur = current if (current is not None) else _empty_patients()
         return hist, {}, cur.reset_index(drop=True)
 
-    # create the new patient list and merge with recent rows
-    pid_df = pd.DataFrame(patient_ids)
-    
+    # create the new patient list and merge with recent rows.  stays are epoch ns int64 (ISS-120), whatever the input.
+    pid_df = _epoch_stays(pd.DataFrame(patient_ids))
+    current = _epoch_stays(current)
+    history = _epoch_stays(history)
+
     # from database, get the most recent rows for each bed.  note current may have more than 1 patient for a bed.  use just the latest.
     if (current is not None) and (not current.empty):
         merged = pd.concat([current, pid_df], ignore_index=True)

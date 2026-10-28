@@ -1,6 +1,8 @@
 # cython: language_level=3
 # from libc.time cimport tm, strptime, mktime, time_t
-from libc.time cimport tm, strptime, tzset, mktime, time_t
+# ISS-120: no longer used by hl7lite (hl7lite.hl7_time parses in the profile zone with zoneinfo) and no longer sets the
+# process TZ at import.  Only timestamps with an explicit +/-HHMM offset are accepted here; offset-less ones raise.
+from libc.time cimport tm, strptime, time_t
 from cpython.unicode cimport PyUnicode_AsUTF8String
 from cpython.bytes cimport PyBytes_AsString
 from cpython cimport PyObject
@@ -9,17 +11,6 @@ cimport numpy as np
 
 cdef extern from "time.h":
     time_t timegm(tm* timeptr)
-cdef extern from "stdlib.h":
-    int setenv(const char* name, const char* value, int overwrite)
-
-
-default_tz = "America/New_York"
-
-def set_timezone(str timezone):
-    setenv(b"TZ", timezone.encode('utf-8'), 1)
-    tzset()
-
-set_timezone(default_tz)
 
 cdef char* fmt_basic = b"%Y%m%d%H%M%S"
 # cdef char* fmt_frac = b"%Y%m%d%H%M%S.%f"
@@ -27,7 +18,7 @@ cdef char* fmt_basic = b"%Y%m%d%H%M%S"
 # cdef char* fmt_frac_tz = b"%Y%m%d%H%M%S.%f%z"
 
 # ✅ Single timestamp parser
-def _c_parse_time_as_epoch_ns(str ts, str timezone = default_tz):
+def _c_parse_time_as_epoch_ns(str ts):
     cdef tm tt
     cdef time_t epoch
     cdef char* fmt
@@ -70,13 +61,7 @@ def _c_parse_time_as_epoch_ns(str ts, str timezone = default_tz):
         epoch = (timegm(&tt) - tz_offset) * 1000000000 + frac
 
     else:
-
-
-        tt.tm_isdst = -1  # Let mktime determine if DST is in effect
-
-        # default timezone is local system timezone.
-        # set before running.
-        epoch = mktime(&tt) * 1000000000 + frac
+        raise ValueError(f"offset-less timestamp {ts}: use hl7lite.hl7_time (profile zone)")
 
     return epoch
 

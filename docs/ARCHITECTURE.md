@@ -85,9 +85,9 @@ Orchestration scripts (`convert_hl7aecg.py`, per README) live outside this repo.
 
 ## Cython components and build
 
-- `parse_time_tz.pyx`: `c_parse_time`, `c_parse_time_batch` (strptime + timegm/mktime, ns epoch). Sets process `TZ` to `America/New_York` at import via `setenv`/`tzset`.
+- `parse_time_tz.pyx`: `c_parse_time`, `c_parse_time_batch` (strptime + timegm, ns epoch), explicit-offset timestamps only; no longer used by hl7lite and no longer sets `TZ` (ISS-120). `hl7_time.py` parses legacy times in the profile zone (zoneinfo): gap shifted forward, fold resolved per stream by `TimeStream` with hl7core's `TimeResolver` rules; rows, patient stays and parquet are epoch ns UTC.
 - `sanitize_unicode.pyx`: `c_sanitize_unicode(str, dict) -> (str, set)`.
-- Build: `setup.py` (`cythonize` both .pyx, numpy include dir); `pyproject.toml` build-requires `setuptools>=61, Cython>=3.0, numpy`. README: `python setup.py build_ext --inplace`. `.pyx/.pxd` shipped as package data. Generated `.c`/`.so` are gitignored; there is no pure-Python fallback for either extension at import time (`hl7_datatypes` and `string_utils` import them unconditionally), though `parse_time_python` / `sanitize_nonascii_python` exist as reference implementations.
+- Build: `setup.py` (`cythonize` both .pyx, numpy include dir); `pyproject.toml` build-requires `setuptools>=61, Cython>=3.0, numpy`. README: `python setup.py build_ext --inplace`. `.pyx/.pxd` shipped as package data. Generated `.c`/`.so` are gitignored; there is no pure-Python fallback for `sanitize_unicode` at import time (`string_utils` imports it unconditionally; `hl7_datatypes` no longer imports `parse_time_tz`), though `parse_time_python` / `sanitize_nonascii_python` exist as reference implementations.
 
 ## Bed-location mapping (emory/)
 

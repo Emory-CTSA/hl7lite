@@ -3,9 +3,7 @@ import numpy as np
 # from datetime import datetime, timedelta
 import re
 
-from zoneinfo import ZoneInfo
-
-from hl7lite.parse_time_tz import c_parse_time, c_parse_time_batch
+from hl7lite.hl7_time import parse_time_ns, profile_rules, NS
 
 # individually convert is slower than vectorized convert.
 # python's float() function wraps a C double and follows IEEE 754
@@ -114,6 +112,12 @@ def fix_time(time_str: str):
         
     return time_str
 
+def _local_to_utc64(ts: pd.Timestamp) -> np.datetime64:
+    """Naive local Timestamp in the profile zone -> UTC datetime64[ns]: gap shifted forward, fold first occurrence."""
+    sec, frac = divmod(int(ts.value), NS)
+    return np.datetime64(profile_rules().local_to_utc(sec)[0] * NS + frac, 'ns')
+
+
 # return int64, down to nanosecond precision, representing epoch seconds or datetime64
 def parse_time_python(time_strs, as_epoch_ns: bool = False):
     # if time_strs is a single string, need to convert from pd.Timestamp to datetime64
@@ -125,9 +129,9 @@ def parse_time_python(time_strs, as_epoch_ns: bool = False):
             elif time_strs[-5] in ['-', '+']:
                 out = pd.to_datetime(time_strs, format="%Y%m%d%H%M%S%z", utc=True, errors='raise', exact=True).to_datetime64()
             elif ((len(time_strs) > 14) and (time_strs[14] == '.')):
-                out = pd.to_datetime(time_strs, format="%Y%m%d%H%M%S.%f", utc=False, errors='raise', exact=True).tz_localize(ZoneInfo("America/New_York")).tz_convert('UTC').to_datetime64()
+                out = _local_to_utc64(pd.to_datetime(time_strs, format="%Y%m%d%H%M%S.%f", utc=False, errors='raise', exact=True))
             else:
-                out = pd.to_datetime(time_strs, format="%Y%m%d%H%M%S", utc=False, errors='raise', exact=True).tz_localize(ZoneInfo("America/New_York")).tz_convert('UTC').to_datetime64()
+                out = _local_to_utc64(pd.to_datetime(time_strs, format="%Y%m%d%H%M%S", utc=False, errors='raise', exact=True))
             return out.astype('int64') if as_epoch_ns else out
         except Exception as e:
             raise ValueError(f"Error parsing time string '{time_strs}': {e}") from e
@@ -136,11 +140,15 @@ def parse_time_python(time_strs, as_epoch_ns: bool = False):
         out = pd.to_datetime(time_strs, format="%Y%m%d%H%M%S.%f%z", utc=True, errors='raise', exact=True)
         return out.astype('int64') if as_epoch_ns else out
         
+# frugal: REQ-020
 def parse_time(time_strs, as_epoch_ns: bool = False):
+    """Stateless legacy parse (hl7_time.parse_legacy) in the profile zone; a stream of messages resolves folds with
+    hl7_time.TimeStream instead.  Epoch ns int (or array) when as_epoch_ns, else datetime64[ns] UTC."""
     if isinstance(time_strs, str):
-        return c_parse_time(time_strs, as_epoch_ns=as_epoch_ns)
-    else:
-        return c_parse_time_batch(time_strs, as_epoch_ns=as_epoch_ns)
+        ns = parse_time_ns(time_strs)
+        return ns if as_epoch_ns else np.datetime64(ns, 'ns')
+    out = np.array([parse_time_ns(t) for t in time_strs], dtype=np.int64)
+    return out if as_epoch_ns else out.astype("datetime64[ns]")
 
 
 float_re = re.compile(r"^[-+]?((\d+\.*\d*)|(\.\d+))$") 

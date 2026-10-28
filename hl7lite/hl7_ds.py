@@ -3,6 +3,7 @@ from hl7lite.hl7_tokenizer import get_with_default
 from hl7lite.hl7_extractor_common import extract_bed_id, extract_pid
 from hl7lite.hl7_extractor_obx import extract_signal_name, extract_signal_id, extract_signal_uom, extract_pid_from_obx
 from hl7lite.hl7_datatypes import parse_time
+from hl7lite.hl7_time import TimeStream
 import numpy as np
 import pandas as pd
 from hl7lite.hl7_waveform import channel_to_type
@@ -270,6 +271,10 @@ class Signal:
 #   ['']],
 #  [['PV1'], [''], ['I'], ['EUH-4TN-T435'], ['']],
 
+def _present(time_str) -> bool:
+    return isinstance(time_str, str) and time_str.strip() != missing_values[str]
+
+
 class HL7Data:
     def __init__(self, message: HierarchicalMessage):
         self.orig_message = message
@@ -298,12 +303,46 @@ class HL7Data:
             'first_name': self.pid_first_name,
             'last_name': self.pid_last_name,
             'middle_initial': self.pid_middle_initial,
-            'start_t': self._get_time_repr(self.msh_time, for_serialization=False, time_as_epoch=True),
+            'start_t': self._get_time_repr(self.msh_time, for_serialization=False, time_as_epoch=True, key=('msh',)),
             'end_t': missing_values[int],
         }]
         
-    def _get_time_repr(self, time_str: str, for_serialization : bool = False, time_as_epoch: bool = False):
-        if pd.notna(time_str) and (time_str.strip() != missing_values[str]):
+    def _time_slots(self):
+        """(key, text) of the message's times in LegacyRowBuilder order: MSH-7, then per OBR: OBR-7, OBR-8, the OBX-14
+        of each emitted row."""
+        yield ('msh',), self.msh_time
+        for i, signal in enumerate(getattr(self, 'signals', [])):
+            if not signal.known:
+                continue
+            yield ('obr', i, 7), signal.start_t
+            yield ('obr', i, 8), signal.end_t
+            for name in self._emitted_obx(signal):
+                yield ('obx', i, name), signal.attributes[name]['obx_time']
+
+    def _emitted_obx(self, signal):
+        return [name for name in signal.attributes if name != missing_values[str]]
+
+    # frugal: REQ-020
+    def resolve_times(self, stream):
+        """Resolve every time of the message once, in stream order, through `stream` (hl7_time.TimeStream).  A time
+        that fails rolls the stream back (the message is rejected) and leaves the times to the stateless parse, which
+        raises when the bad one is read, as before."""
+        snap = stream.snapshot()
+        out = {}
+        try:
+            for key, text in self._time_slots():
+                if _present(text):
+                    out[key] = stream.parse(text)
+        except ValueError:
+            stream.restore(snap)
+            out = {}
+        self._time_ns = out
+
+    def _get_time_repr(self, time_str: str, for_serialization : bool = False, time_as_epoch: bool = False, key=None):
+        ns = getattr(self, '_time_ns', {}).get(key) if key is not None else None
+        if ns is not None:
+            res = ns if time_as_epoch else np.datetime64(ns, 'ns')
+        elif _present(time_str):
             res = parse_time(time_str, as_epoch_ns=time_as_epoch)
         elif time_as_epoch:
             res = missing_values[int]
@@ -314,7 +353,7 @@ class HL7Data:
     def _to_row_dicts(self, for_serialization : bool = False, time_as_epoch: bool = False):
         common = {
             # msh_time is stored as string here. conversion to datetime is done in downstream processing.  if this is called for serialization, then return ""
-            'msh_time': self._get_time_repr(self.msh_time, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
+            'msh_time': self._get_time_repr(self.msh_time, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('msh',)),
             # 'msh_send_app': self.msh_send_app,
             'profile': self.msh_profile,
             'hl7_type': self.msh_type,
@@ -394,15 +433,15 @@ class HL7ORUData(HL7Data):
         outs = []
         common = HL7Data._to_row_dicts(self, for_serialization=for_serialization, time_as_epoch=time_as_epoch)[0]
         
-        for signal in self.signals:  # a signal is an OBR
+        for si, signal in enumerate(self.signals):  # a signal is an OBR
             if not signal.known:  # unknown service type: nothing to emit
                 continue
             signal_common = common.copy()
             signal_common.update({
                 'src': signal.source2,
                 'msg_type': signal.type,
-                'start_t': HL7Data._get_time_repr(self, signal.start_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
-                'end_t': HL7Data._get_time_repr(self, signal.end_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
+                'start_t': HL7Data._get_time_repr(self, signal.start_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obr', si, 7)),
+                'end_t': HL7Data._get_time_repr(self, signal.end_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obr', si, 8)),
             })
             data = self._extract_from_signal(signal)
             
@@ -414,7 +453,7 @@ class HL7ORUData(HL7Data):
                     'channel': channel,
                     'channel_id': channel_id,
                     'channel_type': channel_to_type.get(channel, 'other'),
-                    'obx_start_t': HL7Data._get_time_repr(self, obx_start, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
+                    'obx_start_t': HL7Data._get_time_repr(self, obx_start, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obx', si, channel)),
                     'values': values if type(values) is list else [values,],  # parquet does not allow mixed types.
                     'value_type': valtype,  # not used.
                     'UoM': UoM,
@@ -491,11 +530,15 @@ class HL7WaveformData(HL7ORUData):
             
         return (channel, channel_id, obx_start, values, valtype, UoM, ref_range, samp_interval_ms, nsamples)
 
+    def _emitted_obx(self, signal):  # the waveform row's OBX: the last NA one (_extract_from_signal)
+        na = [name for name, obx in signal.attributes.items() if obx['valtype'] == "NA"]
+        return na[-1:]
+
     def _to_row_dicts(self, for_serialization : bool = False, time_as_epoch: bool = False):
         outs = []
         common = HL7Data._to_row_dicts(self, for_serialization=for_serialization, time_as_epoch=time_as_epoch)[0]
-        
-        for signal in self.signals:
+
+        for si, signal in enumerate(self.signals):
             if not signal.known:
                 continue
             # extract the waveform data from signal.
@@ -510,13 +553,13 @@ class HL7WaveformData(HL7ORUData):
             out.update({
                 'src': signal.source2,
                 'msg_type': signal.type,
-                'start_t': HL7Data._get_time_repr(self, signal.start_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
-                'end_t': HL7Data._get_time_repr(self, signal.end_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
+                'start_t': HL7Data._get_time_repr(self, signal.start_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obr', si, 7)),
+                'end_t': HL7Data._get_time_repr(self, signal.end_t, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obr', si, 8)),
 
                 'channel': channel,
                 'channel_id': channel_id,
                 'channel_type': channel_to_type.get(channel, 'other_waveform'),
-                'obx_start_t': HL7Data._get_time_repr(self, obx_start, for_serialization=for_serialization, time_as_epoch=time_as_epoch),
+                'obx_start_t': HL7Data._get_time_repr(self, obx_start, for_serialization=for_serialization, time_as_epoch=time_as_epoch, key=('obx', si, channel)),
                 'values': values if type(values) is list else [values,],  # parquet does not allow mixed types
                 'value_type': valtype,
                 'UoM': UoM,
@@ -564,7 +607,7 @@ class HL7VitalsData(HL7ORUData):
             'first_name': self.pid_first_name2,
             'last_name': self.pid_last_name2,
             'middle_initial': self.pid_middle_initial2,
-            'start_t': self._get_time_repr(self.pid_time2, for_serialization=False, time_as_epoch=True),
+            'start_t': self._get_time_repr(self.pid_time2, for_serialization=False, time_as_epoch=True, key=('obr', 0, 7)),  # = OBR-7 of the first OBR
             'end_t': missing_values[int],
         })
         return out
@@ -585,7 +628,16 @@ class HL7ADTData(HL7Data):
 
 
 # dispatcher.
-def hl7_data_factory(omsg: HierarchicalMessage):
+# frugal: REQ-020
+def hl7_data_factory(omsg: HierarchicalMessage, stream=None):
+    """stream: the hl7_time.TimeStream of the caller's message stream (read_hl7_file: one per call); None gives the
+    message a fresh one, i.e. no carried fold state."""
+    d = _hl7_data_factory(omsg)
+    d.resolve_times(stream if stream is not None else TimeStream())
+    return d
+
+
+def _hl7_data_factory(omsg: HierarchicalMessage):
     hl7_type = omsg.msh[8][0]   # MSH_9
     if hl7_type == "ORU":
         # get the first OBR to determine type

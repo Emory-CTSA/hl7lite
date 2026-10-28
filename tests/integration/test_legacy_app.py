@@ -125,8 +125,8 @@ def _rows(*fixtures):
 
 def _utc(df):
     df = df.copy()
-    for c in ("msh_time", "start_t", "end_t", "obx_start_t"):
-        df[c] = df[c].dt.tz_localize("UTC")
+    for c in ("msh_time", "start_t", "end_t", "obx_start_t"):  # rows are epoch ns (ISS-120); INT64_MIN -> NaT
+        df[c] = df[c].astype("datetime64[ns, UTC]")
     return df
 
 
@@ -321,7 +321,7 @@ def test_extract_bed_channel_data_vitals():
                for r in rows)
     r = rows[0]
     assert (r["hospital"], r["bed_unit"], r["bed_id"]) == BEDKEY and r["values"] == ["72"] and r["UoM"] == "bpm"
-    assert r["start_t"] == np.datetime64("2000-01-01T17:00:00")
+    assert r["start_t"] == E0 and type(r["start_t"]) is int  # epoch ns internally (ISS-120)
 
 
 # frugal: verifies REQ-068
@@ -465,11 +465,14 @@ def test_finalize_parquet_is_a_noop(tmp_path):
     assert sorted(os.listdir(tmp_path / "d" / "stitched")) == before
 
 
-@xf("owner decision: writer requires tz-aware UTC; tz-naive rows from extract_bed_channel_data rejected, possibly by design (parquet_io.py write_hl7data_parquet)")
 # frugal: verifies REQ-068
+# frugal: verifies REQ-020
 def test_writer_accepts_rows_from_extract(tmp_path):
+    """Rows are epoch ns (ISS-120); the legacy layout stores them as datetime64[ns, UTC] (physically int64 epoch ns)."""
     hl7_to_parquet_direct(str(tmp_path / "d"), _rows("vitals"), 1)
-    assert len(_pq(str(tmp_path / "d" / "stitched" / "d-1.parquet"))) == 2
+    df = _pq(str(tmp_path / "d" / "stitched" / "d-1.parquet"))
+    assert len(df) == 2 and str(df["start_t"].dtype) == "datetime64[ns, UTC]"
+    assert df["start_t"].iloc[0].value == E0
 
 
 # frugal: verifies REQ-068
