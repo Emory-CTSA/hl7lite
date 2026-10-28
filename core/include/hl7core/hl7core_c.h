@@ -31,14 +31,17 @@ extern "C" {
 #define HL7C_API __attribute__((visibility("default")))
 #endif
 
-#define HL7C_ABI_VERSION 1
+#define HL7C_ABI_VERSION 2   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns */
 
 typedef enum hl7c_code {
   HL7C_OK = 0,
   HL7C_E_ARG = 1,      /* null pointer; position = argument ordinal */
   HL7C_E_RANGE = 2,    /* kind, column or child out of range; position = that index */
   HL7C_E_NOMEM = 3,
-  HL7C_E_INTERNAL = 4
+  HL7C_E_INTERNAL = 4,
+  HL7C_E_PROFILE = 5,  /* profile JSON rejected; position = -1 */
+  HL7C_E_PARSE = 6,    /* message rejected by parse(); position = byte offset */
+  HL7C_E_BINDING = 7   /* extractor bindings do not cover the batch columns; position = the column */
 } hl7c_code;
 
 typedef struct hl7c_status {
@@ -81,6 +84,47 @@ HL7C_API hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t 
 HL7C_API hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out);
 HL7C_API hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
 HL7C_API hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
+
+/* ---- Plan extractor (REQ-067, DES-041; docs/EXTRACT_WIRING.md) ----
+ * A custom batch is a column table (hl7c_column_spec); the last-bound extras column has type HL7C_T_EXTRAS.
+ * An extractor owns its profile (time zone), a message buffer and a cumulative report. Bind (segment, field)
+ * to `ncols` consecutive columns of the batch, bind the extras column, then store messages. Every column of
+ * the batch must be covered by exactly one binding or be the extras column (checked at store time:
+ * HL7C_E_BINDING, position = the first uncovered column). store_* appends the row(s) and ends them. */
+typedef struct hl7c_extractor hl7c_extractor;
+
+typedef struct hl7c_column_spec {
+  const char* name;     /* copied */
+  int32_t type;         /* hl7c_type */
+  int32_t elem_type;    /* element type for HL7C_T_LIST, else equal to type */
+  int32_t nullable;
+} hl7c_column_spec;
+
+typedef struct hl7c_report {   /* cumulative since create / hl7c_extractor_reset_report */
+  int64_t records;             /* messages stored */
+  int64_t rows;                /* rows appended */
+  int64_t typed;               /* plan entries stored in typed columns */
+  int64_t extras;              /* extras appended */
+  int64_t rounded, too_wide, bad, undecoded, escaped_names;
+  int32_t error;               /* too_wide > 0 */
+  int64_t first_too_wide_index;   /* batch row of the first message with a too_wide value, -1 none */
+  int64_t first_too_wide_pos;     /* byte offset of its field in that message */
+} hl7c_report;
+
+HL7C_API hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, hl7c_batch** out);
+
+/* profile_json NULL: UTC. len < 0: NUL-terminated. */
+HL7C_API hl7c_status hl7c_extractor_create(const char* profile_json, int64_t len, hl7c_extractor** out);
+HL7C_API void hl7c_extractor_free(hl7c_extractor* e); /* NULL is a no-op */
+/* segment: 1..4 ASCII characters (e.g. "OBX"); field: 1-based HL7 field number; plan entries take column groups in order. */
+HL7C_API hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols);
+HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
+/* One row per message. */
+HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);
+/* One row per occurrence of row_segment (OBX); a message without it gives one row. */
+HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
+HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
+HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
 
 #ifdef __cplusplus
 }

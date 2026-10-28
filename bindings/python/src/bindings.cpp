@@ -3,6 +3,9 @@
 #include <pybind11/pybind11.h>
 
 #include <memory>
+#include <string_view>
+#include <utility>
+#include <vector>
 #include <stdexcept>
 #include <string>
 
@@ -52,6 +55,37 @@ py::array view(py::object self, const py::dtype& dt, const hl7c_span& sp) {
   return a;
 }
 
+// frugal: REQ-067
+struct Extractor {
+  hl7c_extractor* e = nullptr;
+  Extractor() = default;
+  Extractor(const Extractor&) = delete;
+  Extractor& operator=(const Extractor&) = delete;
+  ~Extractor() { hl7c_extractor_free(e); }
+};
+
+int32_t type_from(const py::object& t) {
+  if (!py::isinstance<py::str>(t)) return t.cast<int32_t>();
+  static const std::pair<const char*, int32_t> names[] = {
+      {"bool", HL7C_T_BOOL}, {"int8", HL7C_T_INT8}, {"int16", HL7C_T_INT16}, {"int32", HL7C_T_INT32}, {"int64", HL7C_T_INT64},
+      {"float32", HL7C_T_FLOAT32}, {"float64", HL7C_T_FLOAT64}, {"string", HL7C_T_STRING}, {"bytes", HL7C_T_BYTES},
+      {"timestamp_ns", HL7C_T_TIMESTAMP_NS}, {"list", HL7C_T_LIST}, {"extras", HL7C_T_EXTRAS}, {"uint8", HL7C_T_UINT8},
+      {"uint16", HL7C_T_UINT16}};
+  const std::string n = t.cast<std::string>();
+  for (const auto& p : names)
+    if (n == p.first) return p.second;
+  throw std::invalid_argument("unknown column type: " + n);
+}
+
+std::string_view text_view(const py::object& o, std::string& hold) {
+  if (py::isinstance<py::bytes>(o)) {
+    hold = o.cast<std::string>();
+  } else {
+    hold = o.cast<std::string>();   // str: UTF-8
+  }
+  return hold;
+}
+
 const hl7c_batch* cb(py::object& self) { return self.cast<Batch&>().b; }
 
 }  // namespace
@@ -99,6 +133,63 @@ PYBIND11_MODULE(_core, m) {
         check(hl7c_column_offsets(cb(self), col, child, &sp), "offsets");
         return view(self, py::dtype("int64"), sp);
       }, py::arg("col"), py::arg("child") = -1);
+
+  // frugal: REQ-067
+  // columns: list of (name, type[, nullable[, elem_type]]); type/elem_type are names ("float32", "list", "extras", ...) or hl7c_type ints.
+  m.def("new_batch", [](const py::list& columns) {
+    std::vector<std::string> names;
+    std::vector<hl7c_column_spec> specs;
+    for (const auto& item : columns) {
+      py::tuple t = py::cast<py::tuple>(item);
+      if (t.size() < 2 || t.size() > 4) throw std::invalid_argument("column spec: (name, type[, nullable[, elem_type]])");
+      names.push_back(t[0].cast<std::string>());
+      const int32_t ty = type_from(t[1]);
+      const int32_t nullable = t.size() > 2 ? t[2].cast<bool>() : false;
+      const int32_t elem = t.size() > 3 ? type_from(t[3]) : ty;
+      specs.push_back({nullptr, ty, elem, nullable});
+    }
+    for (size_t i = 0; i < specs.size(); ++i) specs[i].name = names[i].c_str();
+    auto b = std::make_unique<Batch>();
+    check(hl7c_batch_create_columns(specs.data(), static_cast<int32_t>(specs.size()), &b->b), "new_batch");
+    return b;
+  }, py::arg("columns"));
+
+  py::class_<Extractor>(m, "Extractor")
+      .def(py::init([](py::object profile_json) {
+        auto x = std::make_unique<Extractor>();
+        if (profile_json.is_none()) {
+          check(hl7c_extractor_create(nullptr, -1, &x->e), "Extractor");
+        } else {
+          const std::string js = profile_json.cast<std::string>();
+          check(hl7c_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "Extractor");
+        }
+        return x;
+      }), py::arg("profile_json") = py::none())
+      .def("bind", [](Extractor& s, const std::string& segment, int field, int col, int ncols) {
+        check(hl7c_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
+      }, py::arg("segment"), py::arg("field"), py::arg("col"), py::arg("ncols") = 1)
+      .def("set_extras", [](Extractor& s, int col) { check(hl7c_extractor_set_extras(s.e, col), "set_extras"); })
+      .def("store_message", [](Extractor& s, Batch& b, const py::object& text) {
+        std::string hold;
+        const auto v = text_view(text, hold);
+        check(hl7c_extractor_store_message(s.e, b.b, v.data(), static_cast<int64_t>(v.size())), "store_message");
+      }, py::arg("batch"), py::arg("message"))
+      .def("store_rows", [](Extractor& s, Batch& b, const py::object& text, const std::string& row_segment) {
+        std::string hold;
+        const auto v = text_view(text, hold);
+        check(hl7c_extractor_store_rows(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str()), "store_rows");
+      }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX")
+      .def("report", [](Extractor& s) {
+        hl7c_report r;
+        check(hl7c_extractor_report(s.e, &r), "report");
+        py::dict d;
+        d["records"] = r.records; d["rows"] = r.rows; d["typed"] = r.typed; d["extras"] = r.extras;
+        d["rounded"] = r.rounded; d["too_wide"] = r.too_wide; d["bad"] = r.bad; d["undecoded"] = r.undecoded;
+        d["escaped_names"] = r.escaped_names; d["error"] = r.error != 0;
+        d["first_too_wide_index"] = r.first_too_wide_index; d["first_too_wide_pos"] = r.first_too_wide_pos;
+        return d;
+      })
+      .def("reset_report", [](Extractor& s) { hl7c_extractor_reset_report(s.e); });
 
   m.def("fixture_batch", [](py::object kind, uint64_t seed) {
     int32_t k = -1;

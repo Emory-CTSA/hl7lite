@@ -1,15 +1,35 @@
 #include "hl7core/hl7core_c.h"
 
 #include <cstring>
+#include <deque>
+#include <memory>
 #include <new>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "hl7core/batch.hpp"
+#include "hl7core/extract.hpp"
 #include "hl7core/fixtures.hpp"
+#include "hl7core/profile.hpp"
 
 // frugal: DES-013
 struct hl7c_batch {
   hl7core::RecordBatch b;
+  std::deque<std::string> names;   // column names of a custom batch (ColumnDesc holds pointers)
+};
+
+// frugal: REQ-067
+struct hl7c_extractor {
+  std::shared_ptr<const hl7core::Profile> prof;
+  std::unique_ptr<hl7core::TimeParser> tp;
+  hl7core::EngineContext ctx;
+  std::unique_ptr<hl7core::PlanExtractor> ex;
+  hl7core::PlanExtractor::StoreBinding sb;
+  bool have_extras = false;
+  hl7core::Message msg;
+  hl7core::BatchReport rep;
+  std::int64_t records = 0, rows = 0, typed = 0, extras = 0;
 };
 
 namespace {
@@ -24,7 +44,7 @@ hl7c_status create(int32_t kind, hl7c_batch** out, bool fixture, std::uint64_t s
   *out = nullptr;
   if (kind < 0 || kind >= HL7C_KIND_COUNT) return err(HL7C_E_RANGE, kind);
   try {
-    *out = new hl7c_batch{fixture ? hl7core::fixture_batch(kind, seed) : hl7core::RecordBatch(kind)};
+    *out = new hl7c_batch{fixture ? hl7core::fixture_batch(kind, seed) : hl7core::RecordBatch(kind), {}};
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
@@ -41,6 +61,86 @@ hl7c_status resolve(const hl7c_batch* b, int32_t col, int32_t child, const Colum
   if (child != -1) {
     if (child < 0 || static_cast<std::size_t>(child) >= c->children.size()) return err(HL7C_E_RANGE, child);
     c = &c->children[static_cast<std::size_t>(child)];
+  }
+  return ok();
+}
+
+// frugal: REQ-067
+hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_extractor** out) {
+  if (!out) return err(HL7C_E_ARG, 2);
+  *out = nullptr;
+  static const char kUtc[] = R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})";
+  try {
+    const std::string_view js = json ? (len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len)))
+                                     : std::string_view(kUtc);
+    const hl7core::LoadResult lr = hl7core::load_profile(js);
+    if (!lr.ok()) return err(HL7C_E_PROFILE, -1);
+    auto e = std::make_unique<hl7c_extractor>();
+    e->prof = lr.profile;
+    e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
+    e->ctx = hl7core::EngineContext(*e->tp);
+    e->ex = std::make_unique<hl7core::PlanExtractor>(e->ctx);
+    *out = e.release();
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
+  }
+  return ok();
+}
+
+bool pack_tag(const char* s, std::uint32_t& tag) {
+  if (!s) return false;
+  const std::size_t n = std::strlen(s);
+  if (n < 1 || n > 4) return false;
+  tag = 0;
+  for (std::size_t i = 0; i < n; ++i) tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
+  return true;
+}
+
+// Every column covered by exactly one binding or the extras column.
+hl7c_status check_bindings(const hl7c_extractor* e, const hl7c_batch* b) {
+  const std::size_t n = b->b.column_count();
+  if (!e->have_extras) return err(HL7C_E_BINDING, -1);
+  std::vector<unsigned char> seen(n, 0);
+  auto mark = [&](std::size_t c) { if (c >= n || seen[c]) return false; seen[c] = 1; return true; };
+  if (!mark(e->sb.extras_col) || b->b.column(e->sb.extras_col).desc.type != HL7C_T_EXTRAS)
+    return err(HL7C_E_BINDING, static_cast<std::int64_t>(e->sb.extras_col));
+  for (const auto& it : e->sb.items)
+    for (std::size_t c = it.col; c < it.col + it.ncols; ++c)
+      if (!mark(c)) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
+  for (std::size_t c = 0; c < n; ++c)
+    if (!seen[c]) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
+  return ok();
+}
+
+hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_t len, const char* row_segment) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (!b) return err(HL7C_E_ARG, 1);
+  if (!msg || len < 0) return err(HL7C_E_ARG, 2);
+  std::uint32_t row_tag = 0;
+  if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
+  if (auto s = check_bindings(e, b); s.code) return s;
+  try {
+    const hl7core::Status ps = hl7core::parse(std::string_view(msg, static_cast<std::size_t>(len)), e->msg);
+    if (!ps.ok()) return err(HL7C_E_PARSE, ps.pos);
+    e->ex->begin(e->msg);
+    const std::int64_t row0 = b->b.rows();
+    hl7core::PlanExtractor::StoreResult r;
+    if (row_segment) {
+      r = e->ex->store_rows(e->msg, b->b, e->sb, row_tag, e->rep, static_cast<std::size_t>(row0));
+    } else {
+      r = e->ex->store_message(e->msg, b->b, e->sb, e->rep, static_cast<std::size_t>(row0));
+      b->b.end_row();
+    }
+    e->records += 1;
+    e->rows += b->b.rows() - row0;
+    e->typed += static_cast<std::int64_t>(r.typed);
+    e->extras += static_cast<std::int64_t>(r.extras);
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
   }
   return ok();
 }
@@ -110,6 +210,84 @@ hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child,
   if (auto s = resolve(b, col, child, c); s.code) return s;
   *out = {c->offsets.data(), static_cast<int64_t>(c->offsets.size()), 8};
   return ok();
+}
+
+// frugal: REQ-067
+hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, hl7c_batch** out) {
+  if (!out) return err(HL7C_E_ARG, 2);
+  *out = nullptr;
+  if (!cols || n <= 0) return err(HL7C_E_ARG, 0);
+  try {
+    auto b = std::make_unique<hl7c_batch>(hl7c_batch{hl7core::RecordBatch(0), {}});
+    std::vector<hl7core::schema::ColumnDesc> d;
+    for (int32_t i = 0; i < n; ++i) {
+      if (!cols[i].name) return err(HL7C_E_ARG, i);
+      if (cols[i].type < 0 || cols[i].type > HL7C_T_UINT16) return err(HL7C_E_RANGE, i);
+      b->names.emplace_back(cols[i].name);
+      d.push_back({b->names.back().c_str(), static_cast<hl7c_type>(cols[i].type),
+                   static_cast<hl7c_type>(cols[i].type == HL7C_T_LIST ? cols[i].elem_type : cols[i].type), cols[i].nullable != 0});
+    }
+    b->b = hl7core::RecordBatch(std::span<const hl7core::schema::ColumnDesc>(d));
+    *out = b.release();
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, -1);
+  }
+  return ok();
+}
+
+// frugal: REQ-067
+hl7c_status hl7c_extractor_create(const char* profile_json, int64_t len, hl7c_extractor** out) {
+  return make_extractor(profile_json, len, out);
+}
+void hl7c_extractor_free(hl7c_extractor* e) { delete e; }
+
+hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  std::uint32_t tag;
+  if (!pack_tag(segment, tag)) return err(HL7C_E_ARG, 1);
+  if (field < 1) return err(HL7C_E_RANGE, field);
+  if (col < 0 || ncols < 1) return err(HL7C_E_RANGE, col);
+  try {
+    e->sb.items.push_back({tag, static_cast<unsigned>(field), static_cast<std::size_t>(col), static_cast<std::size_t>(ncols)});
+  } catch (...) {
+    return err(HL7C_E_NOMEM, -1);
+  }
+  return ok();
+}
+
+hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (col < 0) return err(HL7C_E_RANGE, col);
+  e->sb.extras_col = static_cast<std::size_t>(col);
+  e->have_extras = true;
+  return ok();
+}
+
+hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len) {
+  return store(e, b, msg, len, nullptr);
+}
+hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment) {
+  if (!row_segment) return err(HL7C_E_ARG, 4);
+  return store(e, b, msg, len, row_segment);
+}
+
+hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (!out) return err(HL7C_E_ARG, 1);
+  const auto& r = e->rep;
+  *out = {e->records, e->rows, e->typed, e->extras, static_cast<int64_t>(r.rounded), static_cast<int64_t>(r.too_wide),
+          static_cast<int64_t>(r.bad), static_cast<int64_t>(r.undecoded), static_cast<int64_t>(r.escaped_names), r.error ? 1 : 0,
+          r.first_too_wide_index == hl7core::BatchReport::kNoIndex ? -1 : static_cast<int64_t>(r.first_too_wide_index),
+          r.error ? static_cast<int64_t>(r.first_too_wide_pos) : -1};
+  return ok();
+}
+
+void hl7c_extractor_reset_report(hl7c_extractor* e) {
+  if (!e) return;
+  e->rep = hl7core::BatchReport{};
+  e->records = e->rows = e->typed = e->extras = 0;
 }
 
 }  // extern "C"

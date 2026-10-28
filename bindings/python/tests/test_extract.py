@@ -1,0 +1,69 @@
+import numpy as np
+import pytest
+
+import hl7core
+
+# Same message and digests as core/tests/capi_test.cpp (C++ PlanExtractor reference). Synthetic, no PHI.
+MSG = (
+    "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
+    "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r"
+)
+DIGEST = {"message": 0xAB3BFAF82FF44DD1, "rows": 0xB8F97C7059887F30}
+COLS = [("value", "float32", True), ("t", "timestamp_ns", True), ("p", "uint8", True), ("z", "int16", True), ("ex", "extras")]
+
+
+def _run(mode):
+    b = hl7core.new_batch(COLS)
+    e = hl7core.Extractor()
+    e.bind("OBX", 5, 0)
+    e.bind("MSH", 7, 1, 3)
+    e.set_extras(4)
+    if mode == "message":
+        e.store_message(b, MSG)
+    else:
+        e.store_rows(b, MSG.encode(), "OBX")
+    return b, e
+
+
+# frugal: verifies REQ-067
+@pytest.mark.parametrize("mode", ["message", "rows"])
+def test_extract_matches_cpp_digest(mode):
+    b, e = _run(mode)
+    text = hl7core.canonical_text(b).encode("ascii")
+    assert hl7core.fnv1a64(text) == DIGEST[mode]
+    r = e.report()
+    assert r["rows"] == b.rows == (1 if mode == "message" else 3)
+    assert r["undecoded"] > 0 and r["extras"] >= r["undecoded"]
+    assert (r["rounded"], r["too_wide"], r["bad"], r["escaped_names"], r["error"]) == (0, 0, 0, 0, False)
+
+
+# frugal: verifies REQ-067
+def test_typed_columns_and_extras():
+    b, _ = _run("rows")
+    assert b.data(0).view("float32")[[0, 2]].tolist() == [72.5, 80.0]
+    assert b.validity(0)[0] & 0b111 == 0b101   # the ST row has no typed value
+    assert b.data(1).view("int64").tolist() == [1704164645000000000] * 3
+    off = b.offsets(4)
+    assert off.shape == (4,) and np.all(np.diff(off) >= 0)
+    raw = b.data(4, 6).tobytes()
+    assert b"hello\\F\\world" in raw   # escapes stored raw
+
+
+# frugal: verifies REQ-067
+def test_errors_are_values():
+    e = hl7core.Extractor()
+    e.bind("OBX", 5, 0)
+    e.set_extras(1)
+    b = hl7core.new_batch([("value", "float32", True), ("ex", "extras")])
+    with pytest.raises(ValueError, match="code 6"):   # HL7C_E_PARSE
+        e.store_message(b, "not hl7")
+    wide = hl7core.new_batch([("value", "float32", True), ("other", "float32", True), ("ex", "extras")])
+    with pytest.raises(ValueError, match="code 7 position 1"):   # HL7C_E_BINDING: column 1 uncovered
+        e.store_message(wide, MSG)
+    with pytest.raises(ValueError):
+        hl7core.Extractor("{")
+    with pytest.raises(ValueError):
+        hl7core.new_batch([("x", "nope")])
+    assert b.rows == 0
+    e.reset_report()
+    assert e.report()["records"] == 0

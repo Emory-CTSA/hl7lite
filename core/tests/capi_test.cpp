@@ -2,7 +2,13 @@
 #include <cstring>
 #include <string>
 
+#include <vector>
+
+#include "hl7core/batch.hpp"
+#include "hl7core/canonical.hpp"
+#include "hl7core/extract.hpp"
 #include "hl7core/hl7core_c.h"
+#include "hl7core/profile.hpp"
 #include "records.hpp"
 
 // frugal: verifies REQ-027
@@ -56,4 +62,127 @@ TEST_CASE("c abi: empty batch has valid offsets", "[capi]") {
   REQUIRE(hl7c_column_offsets(b, 2, -1, &sp).code == HL7C_OK);  // control_id: string, rows+1 == 1
   CHECK(sp.len == 1);
   hl7c_batch_free(b);
+}
+
+namespace {
+
+using hl7core::Column;
+
+bool same_bytes(const void* p, std::size_t n, const std::vector<std::uint8_t>& v) {
+  return v.size() == n && (n == 0 || std::memcmp(p, v.data(), n) == 0);
+}
+
+// One column (or child) of the C ABI batch against the C++ column: validity, data, offsets byte for byte.
+void compare_col(const hl7c_batch* cb, int32_t col, int32_t child, const Column& c) {
+  hl7c_span d, o;
+  REQUIRE(hl7c_column_data(cb, col, child, &d).code == HL7C_OK);
+  REQUIRE(hl7c_column_offsets(cb, col, child, &o).code == HL7C_OK);
+  const bool lst = c.desc.type == HL7C_T_LIST || c.desc.type == HL7C_T_EXTRAS;
+  if (!lst) CHECK(same_bytes(d.ptr, static_cast<std::size_t>(d.len) * static_cast<std::size_t>(d.elem_size), c.data));
+  CHECK(o.len == static_cast<int64_t>(c.offsets.size()));
+  if (!c.offsets.empty()) CHECK(std::memcmp(o.ptr, c.offsets.data(), c.offsets.size() * 8) == 0);
+  if (child == -1) {
+    hl7c_span v;
+    REQUIRE(hl7c_column_validity(cb, col, &v).code == HL7C_OK);
+    CHECK(same_bytes(v.ptr, static_cast<std::size_t>(v.len), c.desc.nullable ? c.validity : std::vector<std::uint8_t>{}));
+    for (std::size_t k = 0; k < c.children.size(); ++k) compare_col(cb, col, static_cast<int32_t>(k), c.children[k]);
+  }
+}
+
+std::uint64_t fnv1a64(const std::string& t) {
+  std::uint64_t h = 0xcbf29ce484222325ULL;
+  for (const unsigned char c : t) { h ^= c; h *= 0x100000001b3ULL; }
+  return h;
+}
+
+// Canonical digests of the extract output for kMsg; bindings/python/tests/test_extract.py holds the same values.
+constexpr std::uint64_t kDigestMessage = 0xab3bfaf82ff44dd1ULL, kDigestRows = 0xb8f97c7059887f30ULL;
+
+const char kMsg[] =
+    "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
+    "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r";
+
+}  // namespace
+
+// frugal: verifies REQ-067
+// frugal: verifies REQ-055
+TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtractor output", "[capi]") {
+  using namespace hl7core;
+  const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
+                                   {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "TOOLONG", 7, 1, 3).code == HL7C_E_ARG);
+  CHECK(hl7c_extractor_set_extras(e, 4).code == HL7C_OK);
+
+  // the C++ reference
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp(*lr.profile);
+  EngineContext ctx(tp);
+  PlanExtractor ex(ctx);
+  PlanExtractor::StoreBinding sb;
+  sb.items = {{segment_tag("OBX"), 5, 0, 1}, {segment_tag("MSH"), 7, 1, 3}};
+  sb.extras_col = 4;
+  std::vector<ColumnDesc> descs = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                   {"p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"z", HL7C_T_INT16, HL7C_T_INT16, true},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false}};
+  Message m;
+  const std::string text = kMsg;
+  REQUIRE(parse(text, m).ok());
+  ex.begin(m);
+
+  for (const bool rows : {false, true}) {
+    INFO((rows ? "store_rows" : "store_message"));
+    hl7c_batch* cb = nullptr;
+    REQUIRE(hl7c_batch_create_columns(cols, 5, &cb).code == HL7C_OK);
+    RecordBatch rb{std::span<const ColumnDesc>(descs)};
+    BatchReport rep;
+    if (rows) {
+      REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX").code == HL7C_OK);
+      ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
+    } else {
+      REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), static_cast<int64_t>(text.size())).code == HL7C_OK);
+      ex.store_message(m, rb, sb, rep);
+      rb.end_row();
+    }
+    REQUIRE(hl7c_batch_rows(cb) == rb.rows());
+    CHECK(rb.rows() == (rows ? 3 : 1));
+    std::string canon;
+    write_canonical(rb, canon);
+    CHECK(fnv1a64(canon) == (rows ? kDigestRows : kDigestMessage));
+    for (int32_t c = 0; c < 5; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
+    hl7c_report r;
+    REQUIRE(hl7c_extractor_report(e, &r).code == HL7C_OK);
+    CHECK(r.undecoded == static_cast<int64_t>(rep.undecoded));
+    CHECK(r.bad == static_cast<int64_t>(rep.bad));
+    CHECK(r.rounded == static_cast<int64_t>(rep.rounded));
+    CHECK(r.too_wide == static_cast<int64_t>(rep.too_wide));
+    CHECK(r.escaped_names == static_cast<int64_t>(rep.escaped_names));
+    CHECK(r.undecoded > 0);
+    CHECK(r.rows == rb.rows());
+    hl7c_extractor_reset_report(e);
+    hl7c_batch_free(cb);
+  }
+
+  // errors: uncovered column, bad message
+  hl7c_batch* cb = nullptr;
+  const hl7c_column_spec wide[] = {cols[0], cols[1], cols[2], cols[3], cols[4], {"extra_col", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
+  REQUIRE(hl7c_batch_create_columns(wide, 6, &cb).code == HL7C_OK);
+  auto st = hl7c_extractor_store_message(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1));
+  CHECK(st.code == HL7C_E_BINDING);
+  CHECK(st.position == 5);
+  hl7c_batch_free(cb);
+  REQUIRE(hl7c_batch_create_columns(cols, 5, &cb).code == HL7C_OK);
+  CHECK(hl7c_extractor_store_message(e, cb, "not hl7", 7).code == HL7C_E_PARSE);
+  CHECK(hl7c_extractor_store_message(nullptr, cb, "x", 1).code == HL7C_E_ARG);
+  CHECK(hl7c_batch_rows(cb) == 0);
+  hl7c_batch_free(cb);
+  hl7c_extractor_free(e);
+  hl7c_extractor_free(nullptr);
+  hl7c_extractor* bad = nullptr;
+  CHECK(hl7c_extractor_create("{", -1, &bad).code == HL7C_E_PROFILE);
 }
