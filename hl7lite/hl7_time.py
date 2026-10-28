@@ -173,6 +173,11 @@ class TimeStream:
         ns, fold_s, _ = parse_legacy(ts, self.rules)
         return self.resolve(ns, fold_s)
 
+    def parse_batch(self, time_strs):
+        """int64 array of [self.parse(t) for t in time_strs], same state afterwards; vectorized (ISS-123)."""
+        from hl7lite.hl7_time_fast import parse_stream_ns
+        return parse_stream_ns(time_strs, self)
+
 
 _RULES = {}
 

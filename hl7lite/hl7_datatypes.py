@@ -4,6 +4,7 @@ import numpy as np
 import re
 
 from hl7lite.hl7_time import parse_time_ns, profile_rules, NS
+from hl7lite.hl7_time_fast import parse_batch_ns
 
 # individually convert is slower than vectorized convert.
 # python's float() function wraps a C double and follows IEEE 754
@@ -147,7 +148,7 @@ def parse_time(time_strs, as_epoch_ns: bool = False):
     if isinstance(time_strs, str):
         ns = parse_time_ns(time_strs)
         return ns if as_epoch_ns else np.datetime64(ns, 'ns')
-    out = np.array([parse_time_ns(t) for t in time_strs], dtype=np.int64)
+    out = parse_batch_ns(time_strs)  # ISS-123: same values, vectorized
     return out if as_epoch_ns else out.astype("datetime64[ns]")
 
 
