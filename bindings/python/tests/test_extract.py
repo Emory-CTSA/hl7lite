@@ -67,3 +67,37 @@ def test_errors_are_values():
     assert b.rows == 0
     e.reset_report()
     assert e.report()["records"] == 0
+
+
+# frugal: verifies REQ-067
+# frugal: verifies ISS-108
+def test_item_kinds_and_dictionaries():
+    cols = [("c76", "uint8", True), ("r76", "string", True), ("c3", "uint16", True), ("r3", "string", True),
+            ("d_msh3", "uint16", True), ("d_obx3", "uint16", True), ("ex", "extras")]
+
+    def run(on):
+        b = hl7core.new_batch(cols)
+        e = hl7core.Extractor()
+        e.bind_kind("partition_key", 0)
+        e.bind_kind("dict_msh3", 4)
+        e.bind_kind("dict_obx3", 5)
+        e.set_extras(6)
+        if on:
+            e.set_dictionaries(obx3=True, msh3=True)
+        e.store_message(b, MSG)
+        return b, e
+
+    b0, e0 = run(False)   # default off: dictionary columns null, nothing interned
+    assert hl7core.canonical_text(b0) != hl7core.canonical_text(run(True)[0])
+    assert e0.dictionary_text("msh3", 2) == ""
+    b1, e1 = run(True)
+    assert e1.dictionary_text("msh3", 2) == "APP"
+    assert e1.dictionary_text("obx3", 2) == "X"
+    e1.clear_dictionaries()
+    assert e1.dictionary_text("msh3", 2) == ""
+    with pytest.raises(ValueError):
+        e1.bind_kind("nope", 0)
+    with pytest.raises(Exception):
+        e1.bind_kind("partition_key", -1)
+    with pytest.raises(ValueError):
+        e1.dictionary_text("partition_key", 0)

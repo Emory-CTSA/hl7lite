@@ -67,10 +67,10 @@
   (one nullable uint16 column = per-extractor TextDictionary index of the whole field text; 0 absent/null, 1 full -> text, 2+ position).
 - Dictionaries are a profile option **OFF by default** (`set_dictionaries({obx3, obx6, msh3, msh4})`); off, the field is whole text in extras and
   the item's columns are null. They persist across messages until `clear_dictionaries()` (one per batch/file); `dictionary(kind).text(i)` gives
-  the text back. dec, code and tri-state groups reach the C ABI / Python extractor through its generic (segment, field, col, ncols) bindings; the item kinds (partition key, dictionaries, DictOptions) are not in the ABI (see Open).
+  the text back. dec, code and tri-state groups reach the C ABI / Python extractor through its generic (segment, field, col, ncols) bindings; the item kinds are ABI 3 (ISS-108, below).
 
 ## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
-- `HL7C_ABI_VERSION` 2 (`hl7core_c.h`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
+- `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
   `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
 - `hl7lite.hl7_core_path`: `HL7LITE_ENGINE=auto|hl7core|python` (auto = hl7core when importable). Covers OBX.5 NM values per OBX row only; the
   Python path is the oracle. hl7core does not yet give the Python extractor's MSH.9 kind routing, header/bed/patient columns or OBR/OBX row
@@ -82,7 +82,6 @@ Quiet-machine numbers (2026-10-28, ISS-091, ISS-100) are in docs/SIMD_BASELINE.m
 gate (vitals, lab, mixed, adt below it; later P7 dispatch run: on-router 1.01-1.04 against its previous build). Checksums were identical on all classes.
 
 ## Open
-- Item kinds (partition key, dictionaries, `DictOptions`) are not in the C ABI / Python (needs a bind-kind call and an ABI bump).
 - Router off/on gate (0.98) not met on 4 of 6 classes in the last full quiet run; no run after P7 against the gate itself.
 - REQ-068: kind routing, header columns and row assembly for Python are not provided by hl7core.
 - Online packaging path untested; a consumer must enable CXX; the plain sdist from `bindings/python` is incomplete (overnight log item 10).

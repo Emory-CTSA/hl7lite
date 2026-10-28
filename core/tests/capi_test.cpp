@@ -186,3 +186,97 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
   hl7c_extractor* bad = nullptr;
   CHECK(hl7c_extractor_create("{", -1, &bad).code == HL7C_E_PROFILE);
 }
+
+// frugal: verifies REQ-067
+// frugal: verifies ISS-108
+TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ PlanExtractor output (dictionaries default off)", "[capi]") {
+  using namespace hl7core;
+  using K = PlanExtractor::StoreBinding;
+  const hl7c_column_spec cols[] = {
+      {"c76", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"r76", HL7C_T_STRING, HL7C_T_STRING, 1},
+      {"c3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"r3", HL7C_T_STRING, HL7C_T_STRING, 1},
+      {"d_msh3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"d_msh4", HL7C_T_UINT16, HL7C_T_UINT16, 1},
+      {"d_obx3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"d_obx6", HL7C_T_UINT16, HL7C_T_UINT16, 1},
+      {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  std::vector<ColumnDesc> descs;
+  for (const auto& c : cols) descs.push_back({c.name, static_cast<hl7c_type>(c.type), static_cast<hl7c_type>(c.elem_type), c.nullable != 0});
+
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 4).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH3, 4, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH4, 5, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 6, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX6, 7, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, 0, 0, 1).code == HL7C_E_RANGE);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 3).code == HL7C_E_RANGE);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 0, 2).code == HL7C_E_RANGE);
+  CHECK(hl7c_extractor_set_dictionaries(e, 16).code == HL7C_E_RANGE);
+  CHECK(hl7c_extractor_set_extras(e, 8).code == HL7C_OK);
+
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp(*lr.profile);
+  EngineContext ctx(tp);
+  PlanExtractor ex(ctx);
+  K sb;
+  sb.items = {{0, 0, 0, 4, K::partition_key}, {0, 0, 4, 1, K::dict_msh3}, {0, 0, 5, 1, K::dict_msh4},
+              {0, 0, 6, 1, K::dict_obx3}, {0, 0, 7, 1, K::dict_obx6}};
+  sb.extras_col = 8;
+  Message m;
+  const std::string text = kMsg;
+  REQUIRE(parse(text, m).ok());
+
+  const K::Kind dk[] = {K::dict_obx3, K::dict_obx6, K::dict_msh3, K::dict_msh4};
+  for (const int flags : {0, 15}) {
+    for (const bool rows : {false, true}) {
+      INFO("flags " << flags << (rows ? " rows" : " message"));
+      hl7c_extractor_clear_dictionaries(e);
+      ex.clear_dictionaries();
+      REQUIRE(hl7c_extractor_set_dictionaries(e, flags).code == HL7C_OK);
+      ex.set_dictionaries({(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0});
+      ex.begin(m);
+      hl7c_batch* cb = nullptr;
+      REQUIRE(hl7c_batch_create_columns(cols, 9, &cb).code == HL7C_OK);
+      RecordBatch rb{std::span<const ColumnDesc>(descs)};
+      BatchReport rep;
+      if (rows) {
+        REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX").code == HL7C_OK);
+        ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
+      } else {
+        REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), static_cast<int64_t>(text.size())).code == HL7C_OK);
+        ex.store_message(m, rb, sb, rep);
+        rb.end_row();
+      }
+      REQUIRE(hl7c_batch_rows(cb) == rb.rows());
+      std::string canon;
+      write_canonical(rb, canon);
+      for (int32_t c = 0; c < 9; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
+      // dictionary text through the ABI equals the C++ dictionaries (all indices seen so far, plus one out of range)
+      for (int k = 0; k < 4; ++k) {
+        for (std::uint32_t i = 0; i < 6; ++i) {
+          const char* t = nullptr;
+          int64_t n = -1;
+          REQUIRE(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3 + k, i, &t, &n).code == HL7C_OK);
+          CHECK(std::string(t ? t : "", static_cast<size_t>(n)) == std::string(ex.dictionary(dk[k]).text(i)));
+        }
+        CHECK(ex.dictionary(dk[k]).size() == (flags ? ex.dictionary(dk[k]).size() : 0));
+      }
+      if (flags) {
+        CHECK(ex.dictionary(K::dict_msh3).size() == 1);   // "APP" interned
+        const char* t = nullptr;
+        int64_t n = 0;
+        REQUIRE(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &t, &n).code == HL7C_OK);
+        CHECK(std::string(t, static_cast<size_t>(n)) == "APP");
+      } else {
+        for (const auto k : dk) CHECK(ex.dictionary(k).size() == 0);   // default off: nothing interned, columns null
+      }
+      hl7c_extractor_reset_report(e);
+      hl7c_batch_free(cb);
+    }
+  }
+  const char* t = nullptr;
+  int64_t n = 0;
+  CHECK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_PARTITION_KEY, 0, &t, &n).code == HL7C_E_RANGE);
+  hl7c_extractor_free(e);
+}

@@ -257,6 +257,42 @@ hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment, int32_t 
   return ok();
 }
 
+// frugal: REQ-067
+hl7c_status hl7c_extractor_bind_kind(hl7c_extractor* e, int32_t kind, int32_t col, int32_t ncols) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_PARTITION_KEY) return err(HL7C_E_RANGE, kind);
+  if (col < 0) return err(HL7C_E_RANGE, col);
+  if (ncols != (kind == HL7C_ITEM_PARTITION_KEY ? 4 : 1)) return err(HL7C_E_RANGE, ncols);
+  try {
+    e->sb.items.push_back({0, 0, static_cast<std::size_t>(col), static_cast<std::size_t>(ncols), static_cast<std::uint8_t>(kind)});
+  } catch (...) {
+    return err(HL7C_E_NOMEM, -1);
+  }
+  return ok();
+}
+
+// frugal: REQ-067
+hl7c_status hl7c_extractor_set_dictionaries(hl7c_extractor* e, int32_t flags) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (flags < 0 || flags > 15) return err(HL7C_E_RANGE, flags);
+  e->ex->set_dictionaries({(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0});
+  return ok();
+}
+
+void hl7c_extractor_clear_dictionaries(hl7c_extractor* e) {
+  if (e) e->ex->clear_dictionaries();
+}
+
+hl7c_status hl7c_extractor_dictionary_text(hl7c_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_DICT_MSH4) return err(HL7C_E_RANGE, kind);
+  if (!text || !len) return err(HL7C_E_ARG, 3);
+  const std::string_view t = e->ex->dictionary(static_cast<hl7core::PlanExtractor::StoreBinding::Kind>(kind)).text(index);
+  *text = t.data();
+  *len = static_cast<int64_t>(t.size());
+  return ok();
+}
+
 hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (col < 0) return err(HL7C_E_RANGE, col);

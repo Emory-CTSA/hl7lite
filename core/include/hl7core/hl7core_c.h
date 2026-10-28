@@ -31,7 +31,7 @@ extern "C" {
 #define HL7C_API __attribute__((visibility("default")))
 #endif
 
-#define HL7C_ABI_VERSION 2   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns */
+#define HL7C_ABI_VERSION 3   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options */
 
 typedef enum hl7c_code {
   HL7C_OK = 0,
@@ -118,6 +118,19 @@ HL7C_API hl7c_status hl7c_extractor_create(const char* profile_json, int64_t len
 HL7C_API void hl7c_extractor_free(hl7c_extractor* e); /* NULL is a no-op */
 /* segment: 1..4 ASCII characters (e.g. "OBX"); field: 1-based HL7 field number; plan entries take column groups in order. */
 HL7C_API hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols);
+/* Item kinds (ISS-108, = PlanExtractor::StoreBinding::Kind). PARTITION_KEY: ncols 4 = code groups for MSH-9.1 (0076), MSH-9.2 (0003);
+ * DICT_*: ncols 1, a nullable uint16 column = dictionary index of the whole field text (0 absent, 1 full -> text, 2+ position). */
+#define HL7C_ITEM_DICT_OBX3 1
+#define HL7C_ITEM_DICT_OBX6 2
+#define HL7C_ITEM_DICT_MSH3 3
+#define HL7C_ITEM_DICT_MSH4 4
+#define HL7C_ITEM_PARTITION_KEY 5
+HL7C_API hl7c_status hl7c_extractor_bind_kind(hl7c_extractor* e, int32_t kind, int32_t col, int32_t ncols);
+/* Dictionary options, OFF by default: bit 0 OBX-3, 1 OBX-6, 2 MSH-3, 3 MSH-4. Dictionaries persist across messages until cleared. */
+HL7C_API hl7c_status hl7c_extractor_set_dictionaries(hl7c_extractor* e, int32_t flags);
+HL7C_API void hl7c_extractor_clear_dictionaries(hl7c_extractor* e);
+/* Text of dictionary entry `index` of a HL7C_ITEM_DICT_* kind; *text valid until the next store or clear; out of range -> *len 0. */
+HL7C_API hl7c_status hl7c_extractor_dictionary_text(hl7c_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len);
 HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
 /* One row per message. */
 HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);

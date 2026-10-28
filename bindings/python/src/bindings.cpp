@@ -171,6 +171,32 @@ PYBIND11_MODULE(_core, m) {
       .def("bind", [](Extractor& s, const std::string& segment, int field, int col, int ncols) {
         check(hl7c_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, py::arg("segment"), py::arg("field"), py::arg("col"), py::arg("ncols") = 1)
+      .def("bind_kind", [](Extractor& s, const std::string& kind, int col) {
+        static const std::pair<const char*, int> kinds[] = {{"dict_obx3", HL7C_ITEM_DICT_OBX3}, {"dict_obx6", HL7C_ITEM_DICT_OBX6},
+            {"dict_msh3", HL7C_ITEM_DICT_MSH3}, {"dict_msh4", HL7C_ITEM_DICT_MSH4}, {"partition_key", HL7C_ITEM_PARTITION_KEY}};
+        for (const auto& k : kinds)
+          if (kind == k.first) {
+            check(hl7c_extractor_bind_kind(s.e, k.second, col, k.second == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
+            return;
+          }
+        throw std::invalid_argument("unknown item kind: " + kind);
+      }, py::arg("kind"), py::arg("col"))
+      .def("set_dictionaries", [](Extractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
+        check(hl7c_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
+      }, py::arg("obx3") = false, py::arg("obx6") = false, py::arg("msh3") = false, py::arg("msh4") = false)
+      .def("clear_dictionaries", [](Extractor& s) { hl7c_extractor_clear_dictionaries(s.e); })
+      .def("dictionary_text", [](Extractor& s, const std::string& kind, uint32_t index) {
+        static const std::pair<const char*, int> kinds[] = {{"obx3", HL7C_ITEM_DICT_OBX3}, {"obx6", HL7C_ITEM_DICT_OBX6},
+                                                            {"msh3", HL7C_ITEM_DICT_MSH3}, {"msh4", HL7C_ITEM_DICT_MSH4}};
+        for (const auto& k : kinds)
+          if (kind == k.first) {
+            const char* t = nullptr;
+            int64_t n = 0;
+            check(hl7c_extractor_dictionary_text(s.e, k.second, index, &t, &n), "dictionary_text");
+            return std::string(t ? t : "", static_cast<size_t>(n));
+          }
+        throw std::invalid_argument("unknown dictionary: " + kind);
+      }, py::arg("kind"), py::arg("index"))
       .def("set_extras", [](Extractor& s, int col) { check(hl7c_extractor_set_extras(s.e, col), "set_extras"); })
       .def("store_message", [](Extractor& s, Batch& b, const py::object& text) {
         std::string hold;
