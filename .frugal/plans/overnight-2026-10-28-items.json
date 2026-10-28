@@ -1,0 +1,23 @@
+[
+  {"ref": "$routercost", "type": "issue", "title": "Router-on extract misses the 0.98 gate on 5 of 6 classes (0.955-0.978); cut per-field plan lookup and typed store cost",
+   "body": "Measured 2026-10-28 on core 5 (docs/SIMD_BASELINE.md, last section): vitals .973 lab .972 mixed .978 alarm .962 adt .955. Fix plan: profile process_router per class, cache the per-segment plan, skip engine-none plans before slicing. Files: core/src/extract.cpp, bench/runners/hl7core/hl7core_runner.cpp. Regression test: a router_bench or e2e row with gate 0.98.",
+   "tags": ["task"], "links": {"part_of": ["REQ-055"]}},
+  {"ref": "$numwalk", "type": "issue", "title": "Finish ISS-085: separator test dispatch in number_walk (text.hpp), mixed-separator rows",
+   "body": "slice_field dispatch is done (180d888, da2c50e); the c == rep || c == comp test in number_walk (DES-038) is not.",
+   "tags": ["task"], "links": {"part_of": ["REQ-059"], "depends_on": ["ISS-085"]}},
+  {"ref": "$req068gap", "type": "issue", "title": "hl7core lacks kind routing from MSH.9, header columns and OBR/OBX row assembly needed to replace the Python extractor (REQ-068)",
+   "body": "Only OBX numbers go through hl7core (hl7lite/hl7_core_path.py, HL7LITE_ENGINE). Missing: kind routing, header columns (bed canonicalization, patient fields, msg_time, hospital), row assembly; read_hl7_file patient merge stays pandas. Details: .frugal/plans/overnight-log.md item 7.",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"], "depends_on": ["ISS-093"]}},
+  {"ref": "$abikinds", "type": "issue", "title": "C ABI bump: item kinds, partition key and dictionary options for the plan extractor",
+   "body": "ISS-099 added StoreBinding::Item::kind and DictOptions in C++ only; hl7c_extractor_* and Python cannot set them. Needs ABI version 3.",
+   "tags": ["task"], "links": {"part_of": ["REQ-067"], "depends_on": ["ISS-099"]}},
+  {"ref": "$pkgfollow", "type": "issue", "title": "Packaging follow-ups: online clean-install path, plain sdist from bindings/python, document CXX requirement for C consumers",
+   "body": "Clean-install test passes only with HL7CORE_PKG_OFFLINE=1 (sandbox blocks pypi). The sdist built from bindings/python is incomplete (cmake.source-dir=../..). Consumers must enable CXX (static C++ archives).",
+   "tags": ["task"], "links": {"part_of": ["REQ-069"], "depends_on": ["ISS-094"]}},
+  {"ref": "$warnfatal", "type": "issue", "title": "Make avx2 build warnings fatal and fix the two remaining warnings",
+   "body": "corpus_test.cpp:225 missing initializer; profile_tool_test.cpp:95 trigraph. Part of ISS-103, not done.",
+   "tags": ["task"], "links": {"part_of": ["REQ-045"]}},
+  {"ref": "$venv", "type": "issue", "title": "Repair .venv numpy pin: scipy 1.15.2 and numba 0.65.0 need numpy<2.5, force-reinstall pulled 2.5.4",
+   "body": "Fix: .venv/bin/pip install 'numpy<2.5'; use pip install --no-deps --no-build-isolation for bindings/python.",
+   "tags": ["task"], "links": {"part_of": ["REQ-068"]}}
+]
