@@ -1751,3 +1751,10 @@ e2e extract on that state, rerun (MB/s, ratio to before): waveform 813 (1.55), m
 - e2e extract, final (MB/s, ratio to before): waveform 867 (1.69), mixed 942 (1.13), vitals 1001 (0.97), lab 889 (0.98), adt 0.99, alarm 1.01; f64 engine 2.05 / 1.18 / 0.98 / 0.98. Waveform and mixed gates remain red; vitals and lab sit at the f64 engine's level.
 
 **Ints and doubles benches against the pre-P8 binaries** (`build/release` binaries of 10-27 04:56 against a rebuild, same flags, core 5, min of 5, 158 and 31 rows): ints 7 rows above +3% (`tiny/i32/t5u` 24.05 -> 25.96 +7.9%, `tiny/i32/t3u` +4.9%, `long/i32/d2/p0` +4.8%, `tiny/u32/t5u` +4.5%, `tiny/i32/t5s` +4.2%, `tiny/i32/t6s` +4.0%, `long/i32/d3/p0` +3.9%); no integer or double code was edited, so these are the code-layout shifts of a header that grew (the same rows moved 10-15% with unrelated float edits earlier). Doubles: the two timing columns within +4% (`chg/dec` 10.48 -> 10.90 the worst); the third column (not documented in the bench header) has `fix/i2f2/p0` 2.84 -> 3.55 and `pm/i1f2` 3.95 -> 4.67.
+
+### Quiet-machine remeasure (2026-10-28, ISS-091, ISS-100)
+
+Release build, g++-13.3 AVX2, core 5, one thread, `tools/e2e_bench.sh --cpu 5 --repeat 5` for the f32 gate and 5 alternating passes (max) for router off/on. Machine idle (load < 1).
+
+- e2e extract, ratio to before (f32): waveform 1.99 (gate 2.0), mixed 1.17 (gate 1.2), vitals 0.99, lab 0.98, adt 0.97, alarm 1.00; f64 engine 2.04 / 1.18 / 1.02 / 0.98. Checksums and counts agree in all classes. Waveform and mixed are within 1% and 2.5% of their gates; they stay open.
+- Router on/off, extract task, MB/s on/off (ratio; gate 0.98): vitals 1018/982 (0.964), lab 899/878 (0.978), mixed 993/969 (0.976), waveform 1046/1044 (0.998), alarm 940/940 (1.000), adt 1354/1285 (0.949). Vitals, lab, mixed and adt are below the gate.
