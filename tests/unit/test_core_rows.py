@@ -28,10 +28,22 @@ def _messages(path, limit=MAX_MSGS):
     return msgs[:limit] if limit else msgs
 
 
+def _empty(v):
+    return (isinstance(v, str) and v == "") or (isinstance(v, float) and np.isnan(v)) or (isinstance(v, list) and len(v) == 0)
+
+
 def _oracle(msg):
     try:
         parsed, names = tokenize_hl7_message(msg)
         d = hl7_data_factory(HierarchicalMessage(parsed, names))
+        # hl7core rejects the whole message for an unknown OBR type (signal_type) or an empty OBX-5 (R-04, deliberate);
+        # the Python objects now tolerate both (ISS-113), so the oracle states the rejection here.
+        for sig in getattr(d, "signals", []):
+            if not sig.known:
+                raise ValueError("hl7core-rejected message")
+        for obr in d.orig_message.obrs:
+            if any(obx[2] != "ST" and _empty(obx[5]) for obx in obr["obx"]):
+                raise ValueError("hl7core-rejected message")
         rows = d.to_row_dicts()
         return _KIND[type(d)], rows, d.get_pid_loc_mapping()
     except Exception:

@@ -61,25 +61,25 @@ def _hdr(kind, ctrl, t):
     return f"MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|{t}||{kind}|{ctrl}|P|2.3"
 
 
-def _pid(pid, first, last):
-    return f"PID|1|{pid}|{pid}||{last}^{first}||19000101|M"
+def _pid(pid, first, last, visit=""):
+    return f"PID|1|{pid}|{pid}||{last}^{first}||19000101|M" + ("|" * 10 + visit if visit else "")
 
 
 def _adt(ctrl, t, pid="P1", first="ANN", last="LEE", visit="V1", bed=BED):
-    return "\n".join([_hdr("ADT^A01", ctrl, t), f"EVN|A01|{t}", _pid(pid, first, last),
-                      f"PV1|1|I|{bed}" + "|" * 15 + visit])
+    return "\n".join([_hdr("ADT^A01", ctrl, t), f"EVN|A01|{t}", _pid(pid, first, last, visit),
+                      f"PV1|1|I|{bed}"])
 
 
 def _alarm(ctrl, t, pid="P1", first="", last="", bed=BED, end=True):
     return "\n".join([
-        _hdr("ORU^R01", ctrl, t), _pid(pid, first, last), f"PV1|1|I|{bed}",
-        f"OBR|1||OBS1|196616^MDC_EVT_ALARM^MDC|||{t}|{t if end else ''}|||{bed}||||||||||||EUHM",
+        _hdr("ORU^R01", ctrl, t), _pid(pid, first, last), f"PV1|1|I|{BED}",
+        f"OBR|1||OBS1|196616^MDC_EVT_ALARM^MDC|||{t}|{t if end else ''}||{bed}||||||||||||EUHM",
         f"OBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALARM TEXT||||||F|||{t}"])
 
 
 def _wave(ctrl, t, end="20000101120001-0500", pd_samp=True, obr_bed=BED):
     lines = [_hdr("ORU^R01", ctrl, t), _pid("P1", "ANN", "LEE"), f"PV1|1|I|{BED}",
-             f"OBR|1||OBS1|69121^MDC_OBS_WAVE_CTS^MDC|||{t}|{end}|||{obr_bed}||||||||||||EUHM",
+             f"OBR|1||OBS1|69121^MDC_OBS_WAVE_CTS^MDC|||{t}|{end}||{obr_bed}||||||||||||EUHM",
              f"OBX|1|NA|MDC_ECG_LEAD_I^MDC_ECG_LEAD_I^Local||1^2^3^-4^5^6^7^8||mV||N|||F|||{t}"]
     if pd_samp:
         lines.append(f"OBX|2|NM|MDC_ATTR_TIME_PD_SAMP^MDC_ATTR_TIME_PD_SAMP^MDC||125|ms||N|||F|||{t}")
@@ -191,14 +191,12 @@ def test_read_segment_id_comes_from_file_name(tmp_path):
         _read(_copy_fx(tmp_path, "adt", "adt.hl7"), tmp_path)
 
 
-@xf("empty file: update_patient_info([]) KeyError 'hospital' (hl7_io.py:369)")
 # frugal: verifies REQ-068
 def test_read_empty_file_returns_nothing(tmp_path):
     data, pats = _read(_file(tmp_path, "e-1.hl7"), tmp_path)
     assert data == [] and pats == []
 
 
-@xf("whitespace-only chunk raises 'first segment is not MSH' (hl7_io.py:92-101)")
 # frugal: verifies REQ-068
 def test_read_whitespace_chunk_is_skipped(tmp_path):
     f = tmp_path / "w-1.hl7"
@@ -207,7 +205,6 @@ def test_read_whitespace_chunk_is_skipped(tmp_path):
     assert len(pats) == 2
 
 
-@xf("whitespace-only chunk raises 'first segment is not MSH' (hl7_io.py:228-240)")
 # frugal: verifies REQ-068
 def test_segment_scan_whitespace_chunk_is_skipped(tmp_path):
     f = tmp_path / "w-1.hl7"
@@ -215,7 +212,6 @@ def test_segment_scan_whitespace_chunk_is_skipped(tmp_path):
     assert len(read_hl7_file_for_segment(str(f), ["MSH.9"])) == 2
 
 
-@xf("patient change on a bed: '' fill_value in int end_t breaks parquet write (hl7_io.py:390)")
 # frugal: verifies REQ-068
 def test_read_patient_change_across_files(tmp_path):
     _read(_file(tmp_path, "a-1.hl7", _adt("A1", T0, pid="P1")), tmp_path)
@@ -226,14 +222,12 @@ def test_read_patient_change_across_files(tmp_path):
     assert list(cur["pid"]) == ["P2"] and cur["end_t"][0] == NA
 
 
-@xf("vitals PID plus blank OBX-PID entry gives '' in int end_t (hl7_io.py:390)")
 # frugal: verifies REQ-068
 def test_read_vitals_fixture(tmp_path):
     data, pats = _read(_copy_fx(tmp_path, "vitals", "vitals-1.hl7"), tmp_path)
     assert len(data) == 2 and {d["pid"] for d in data} == {"MRN0000001"}
 
 
-@xf("datetime64 start_t compared with int epoch pstart (hl7_io.py:164)")
 # frugal: verifies REQ-068
 @pytest.mark.parametrize("name", ["alarm", "waveform"])
 def test_read_single_patient_oru_fixture(tmp_path, name):
@@ -241,7 +235,6 @@ def test_read_single_patient_oru_fixture(tmp_path, name):
     assert len(data) == 1 and data[0]["pid"] == "MRN0000001"
 
 
-@xf("open-ended INT64_MIN end_t never matches (hl7_io.py:164) and pat_fn/pat_ln KeyError (hl7_io.py:168)")
 # frugal: verifies REQ-068
 def test_read_merge_fills_missing_patient_fields_from_bed(tmp_path):
     f = _file(tmp_path, "m-1.hl7", _adt("A1", T0, first="ANN", last="LEE", visit="V1"), _alarm("R1", T1))
@@ -251,21 +244,18 @@ def test_read_merge_fills_missing_patient_fields_from_bed(tmp_path):
     assert row["pid"] == "P1" and row["visit_id"] == "V1" and row["pat_fn"] == "ANN" and row["pat_ln"] == "LEE"
 
 
-@xf("row dicts carry first_name/last_name; merge loop and parquet schema use pat_fn/pat_ln (R-02, hl7_io.py:168-169)")
 # frugal: verifies REQ-068
 def test_row_dicts_have_pat_fn_and_pat_ln():
     row = extract_bed_channel_data(_msg(_fx("vitals")), "d", "vitals-1.hl7", 1)[0]
     assert {"pat_fn", "pat_ln"} <= set(row)
 
 
-@xf("unknown OBR service type: Signal.__init__ returns early, to_row_dicts AttributeError (hl7_ds.py:163,459)")
 # frugal: verifies REQ-068
 def test_read_unknown_obr_type_is_skipped(tmp_path):
     data, pats = _read(_copy_fx(tmp_path, "repeats", "repeats-1.hl7"), tmp_path)
     assert data == []
 
 
-@xf("empty OBX-5: missing_values has no key for DataType.ANY container object (hl7_datatypes.py:172)")
 # frugal: verifies REQ-068
 def test_empty_obx5_value_converts():
     text = _fx("vitals").replace("||72|bpm", "|||bpm")
@@ -306,7 +296,6 @@ def test_update_beds_are_independent():
     assert set(b2p) == {("H", "U", "B1"), ("H", "U", "B2")} and len(nxt) == 2 and len(hist) == 2
 
 
-@xf("'' fill_value for the last patient's end_t instead of INT64_MIN (hl7_io.py:390)")
 # frugal: verifies REQ-068
 def test_update_open_ended_stay_uses_int_sentinel():
     cur = pd.DataFrame([_pat("P1", 100)])
@@ -315,7 +304,7 @@ def test_update_open_ended_stay_uses_int_sentinel():
     assert nxt["end_t"].dtype == np.int64 and hist["end_t"].dtype == np.int64
 
 
-@xf("patient returning after another is dropped: only nth(0) per pid kept (hl7_io.py:387)")
+@xf("owner decision: patient returning A,B,A is ambiguous (hl7_io.py update_patient_info keeps nth(0) per pid)")
 # frugal: verifies REQ-068
 def test_update_patient_bounce_a_b_a():
     pats = [_pat("A", 100), _pat("B", 200), _pat("A", 300)]
@@ -374,14 +363,12 @@ def test_segment_one_output_per_message(tmp_path):
     assert read_hl7_file_for_segment(f, ["PID.3"]) == ["PID.3:P1", "PID.3:P2"]
 
 
-@xf("repeated segment: one dict appended N times, so every copy holds the last segment (hl7_io.py:332-338)")
 # frugal: verifies REQ-068
 def test_segment_repeated_segments_are_distinct(tmp_path):
     f = _file(tmp_path, "d-1.hl7", _adt("A1", T0) + "\nDG1|1||Z00^FIRST DX\nDG1|2||Z99^SECOND DX")
     assert read_hl7_file_for_segment(f, ["DG1.3"]) == ["DG1.3:Z00^FIRST DX", "DG1.3:Z99^SECOND DX"]
 
 
-@xf("repeating field (~) is a list of lists; _extract_field '^'.join TypeError (hl7_io.py:185)")
 # frugal: verifies REQ-068
 def test_segment_repeating_field(tmp_path):
     f = _copy_fx(tmp_path, "repeats", "r-1.hl7")
@@ -389,7 +376,6 @@ def test_segment_repeating_field(tmp_path):
     assert any("alpha" in o and "gamma" in o for o in out)
 
 
-@xf("verify of an event ORU without OBR end: len(NaT) TypeError (hl7_aecg_test.py:87)")
 # frugal: verifies REQ-068
 def test_segment_verify_message_clean(tmp_path, caplog):
     f = _file(tmp_path, "v-1.hl7", _alarm("R1", T0, end=False))
@@ -399,7 +385,6 @@ def test_segment_verify_message_clean(tmp_path, caplog):
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
 
-@xf("verify of an event ORU without OBR end: len(NaT) TypeError (hl7_aecg_test.py:87)")
 # frugal: verifies REQ-068
 def test_segment_verify_message_logs_bed_mismatch(tmp_path, caplog):
     f = _file(tmp_path, "v-1.hl7", _alarm("R1", T0, end=False, bed="EUH-4TN-T999"))
@@ -417,7 +402,6 @@ def test_segment_verify_message_skips_adt(tmp_path, caplog):
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
 
-@xf("verify raises ValueError (missing pd_samp) whose message formats Signal.__repr__ -> AttributeError 'target' (hl7_ds.py:227)")
 # frugal: verifies REQ-068
 def test_segment_verify_missing_pd_samp_raises_value_error(tmp_path):
     f = _file(tmp_path, "v-1.hl7", _wave("W1", T0, pd_samp=False))
@@ -425,7 +409,6 @@ def test_segment_verify_missing_pd_samp_raises_value_error(tmp_path):
         read_hl7_file_for_segment(f, ["MSH.9"], verify_message=True)
 
 
-@xf("verify of a waveform with OBR end: compute_duration returns int ns, divided by timedelta (hl7_aecg_test.py:14,112,170)")
 # frugal: verifies REQ-068
 def test_segment_verify_message_waveform(tmp_path, caplog):
     f = _file(tmp_path, "v-1.hl7", _wave("W1", T0))
@@ -434,7 +417,6 @@ def test_segment_verify_message_waveform(tmp_path, caplog):
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
 
-@xf("datetime64 start_t compared with int epoch pstart (hl7_io.py:164)")
 # frugal: verifies REQ-068
 def test_read_oru_verify_message(tmp_path):
     data, _ = _read(_file(tmp_path, "v-1.hl7", _wave("W1", T0)), tmp_path, verify_message=True)
@@ -483,14 +465,13 @@ def test_finalize_parquet_is_a_noop(tmp_path):
     assert sorted(os.listdir(tmp_path / "d" / "stitched")) == before
 
 
-@xf("writer astype to tz-aware UTC rejects the tz-naive datetime64 rows extract_bed_channel_data returns (parquet_io.py:105)")
+@xf("owner decision: writer requires tz-aware UTC; tz-naive rows from extract_bed_channel_data rejected, possibly by design (parquet_io.py write_hl7data_parquet)")
 # frugal: verifies REQ-068
 def test_writer_accepts_rows_from_extract(tmp_path):
     hl7_to_parquet_direct(str(tmp_path / "d"), _rows("vitals"), 1)
     assert len(_pq(str(tmp_path / "d" / "stitched" / "d-1.parquet"))) == 2
 
 
-@xf("hl7_type is a list column: write works, then load_* drop_duplicates TypeError unhashable list (parquet_io.py:246-248,320-322)")
 # frugal: verifies REQ-068
 def test_loaders_handle_hl7_type_list_column(tmp_path):
     df = _utc(_rows("vitals", "waveform", "alarm"))
@@ -582,20 +563,17 @@ def test_load_bed_parquets_window_over_beds(tmp_path):
     assert len(got) == 1 and len(got[0]) == 1
 
 
-@xf("ISS-011: yield makes load_bed_parquets always a generator, so batch_size<=0 never returns the dict (parquet_io.py:272-276)")
 # frugal: verifies REQ-068
 def test_load_bed_parquets_unbatched_returns_dict(tmp_path):
     out = load_bed_parquets(_bed_layout(tmp_path), 0, -1)
     assert isinstance(out, dict) and len(out[BEDKEY]) == 4
 
 
-@xf("ISS-011: no-files None is swallowed by the generator (parquet_io.py:253)")
 # frugal: verifies REQ-068
 def test_load_bed_parquets_no_files_is_none(tmp_path):
     assert load_bed_parquets(str(tmp_path)) is None
 
 
-@xf("get_file_list int() sort key rejects the BED_<hosp>-<unit>-<bed>.parquet names hl7_to_parquet_bed writes (fs_utils.py:40)")
 # frugal: verifies REQ-068
 def test_load_bed_parquets_reads_bed_writer_output(tmp_path):
     hl7_to_parquet_bed(str(tmp_path), _frame())
@@ -662,12 +640,12 @@ def test_corpus_slice_rows_extract(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", [
-    pytest.param("adt", marks=xf("pid change on a bed: '' in int end_t breaks the parquet write (hl7_io.py:390)")),
-    pytest.param("vitals", marks=xf("'' in int end_t breaks the parquet write (hl7_io.py:390)")),
-    pytest.param("alarm", marks=xf("'' in int end_t breaks the parquet write (hl7_io.py:390)")),
-    pytest.param("waveform", marks=xf("'' in int end_t breaks the parquet write (hl7_io.py:390)")),
-    pytest.param("mixed", marks=xf("empty OBX-5 KeyError object (hl7_datatypes.py:172)")),
-    pytest.param("lab", marks=xf("empty OBX-5 KeyError object (hl7_datatypes.py:172)")),
+    pytest.param("adt"),
+    pytest.param("vitals"),
+    pytest.param("alarm"),
+    pytest.param("waveform"),
+    pytest.param("mixed"),
+    pytest.param("lab"),
 ])
 # frugal: verifies REQ-068
 def test_corpus_slice_read_hl7_file(tmp_path, kind):
@@ -676,3 +654,13 @@ def test_corpus_slice_read_hl7_file(tmp_path, kind):
     assert len(pats) >= n
     if kind in ("vitals", "alarm", "waveform"):
         assert len(data) >= n
+
+
+# frugal: verifies REQ-068 (ISS-017, R-07)
+def test_bed_writer_ids_cannot_escape_output_dir(tmp_path):
+    out = tmp_path / "out"
+    df = _frame().assign(hospital="../../H", bed_unit="U/../..", bed_id="..\\..\\B/..")
+    hl7_to_parquet_bed(str(out), df)
+    files = [os.path.relpath(os.path.join(r, f), tmp_path) for r, _, fs in os.walk(tmp_path) for f in fs]
+    assert files and all(f.startswith("out" + os.sep + "stitched" + os.sep + "BED_") for f in files)
+    assert os.path.dirname(files[0]) == os.path.join("out", "stitched")

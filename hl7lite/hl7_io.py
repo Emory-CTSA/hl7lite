@@ -4,6 +4,7 @@ from hl7lite.hl7_ds import HierarchicalMessage, HL7ORUData, HL7ADTData, hl7_data
 from hl7lite.hl7_aecg_test import _verify_hl7_msg
 from hl7lite.hl7_datatypes import missing_values
 import pandas as pd
+import numpy as np
 import json
 
 import logging
@@ -21,6 +22,11 @@ def extract_bed_channel_data(msg: HL7ORUData, dirname: str, filename: str, seg_i
     }
     
     for d in msg.to_row_dicts():
+        # frugal: REQ-068  rows carry first_name/last_name; the parquet schema and the merge use pat_fn/pat_ln (R-02).
+        if 'first_name' in d:
+            d['pat_fn'] = d.pop('first_name')
+        if 'last_name' in d:
+            d['pat_ln'] = d.pop('last_name')
         d.update(file_common)
         waveforms.append(d)
         
@@ -42,7 +48,7 @@ def _convert_core(messages: list, hl7_file: str, verify_message: bool):
     """hl7core path of read_hl7_file: (converted, pat_infos). A message hl7core rejects is logged and skipped
     (design D8: the Python path raises for some of them)."""
     from hl7lite.hl7_core_path import CoreRows
-    msgs = [m for m in messages if len(m) > 0]
+    msgs = [m for m in messages if len(m.strip()) > 0]
     converted, pat_infos = [], []
     for i, (kind, err, rows, pats) in enumerate(CoreRows().extract(msgs)):
         if err:
@@ -58,6 +64,27 @@ def _convert_core(messages: list, hl7_file: str, verify_message: bool):
         converted.append(_CoreMsg(kind, rows))
         pat_infos.extend(pats)
     return converted, pat_infos
+
+
+_OPEN_END = missing_values[int]  # INT64_MIN: open-ended stay
+
+
+def _to_epoch_ns(t):
+    """datetime-like or int epoch ns -> int epoch ns; None when missing."""
+    if t is None or pd.isna(t):
+        return None
+    if isinstance(t, (int, np.integer)):
+        return None if t == _OPEN_END else int(t)
+    return int(pd.Timestamp(t).value)
+
+
+_PAT_COLS = {'hospital': object, 'bed_unit': object, 'bed_id': object, 'pid': object, 'visit_id': object,
+             'first_name': object, 'last_name': object, 'middle_initial': object,
+             'start_t': np.int64, 'end_t': np.int64}
+
+
+def _empty_patients():
+    return pd.DataFrame({c: pd.Series(dtype=t) for c, t in _PAT_COLS.items()})
 
 
 #%%
@@ -90,7 +117,8 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
             converted, pat_infos = _convert_core(messages, hl7_file, verify_message)
             messages = []
         for msg in messages:
-            if len(msg) <= 0:
+            if len(msg.strip()) <= 0:  # empty or whitespace-only chunk: skip silently
+                log.debug(f"in file {hl7_file}: skipping blank chunk")
                 continue
             
             # tokenize_hl7_message works has to split the segments anyways, so dont bother split then rejoin.
@@ -155,13 +183,14 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
                 for ddict in data_dict:
                     # get the patient info for this bed
                     bed_key = (ddict['hospital'], ddict['bed_unit'], ddict['bed_id'])
-                    start_t = ddict['start_t']
-                    if bed_key in bed_to_pat:
+                    # patient stays are epoch ns ints; rows hold datetimes.  compare in epoch ns.
+                    start_t = _to_epoch_ns(ddict['start_t'])
+                    if (start_t is not None) and (bed_key in bed_to_pat):
                         for pat_info in bed_to_pat[bed_key]:
                             pstart = pat_info['start_t']
                             pend = pat_info['end_t']
                             
-                            if (pstart <= start_t) and ((pend is None) or pd.isna(pend) or (pend == '') or (start_t < pend)):
+                            if (pstart <= start_t) and ((pend is None) or pd.isna(pend) or (pend == _OPEN_END) or (start_t < pend)):
                                 # this is the patient info for this bed
                                 ddict['pid'] = pat_info['pid'] if ddict['pid'] == missing_values[str] else ddict['pid']
                                 ddict['visit_id'] = pat_info['visit_id'] if ddict['visit_id'] == missing_values[str] else ddict['visit_id']
@@ -176,18 +205,27 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
     return data, pat_infos
 
 
+def _join_field(v):
+    """Field value -> text: components joined by '^'; a repeating field (list of lists) by '~'. frugal: REQ-068"""
+    if not isinstance(v, list):
+        return v
+    if len(v) > 0 and all(isinstance(e, list) for e in v):
+        return '~'.join(_join_field(e) for e in v)
+    return '^'.join(_join_field(e) if isinstance(e, list) else str(e) for e in v)
+
+
 #%%
 def _extract_field(target_segment: list, target_field: int):
     # filter for the target fields
     if target_field is not None:
         # log.debug(f"extracting fields {fields} from segment {segment} in {hl7_file}")
         output = target_segment[target_field] if (len(target_segment) > target_field) else ''
-        output = "^".join(output) if type(output) is list else output
+        output = _join_field(output)
     else:
         # log.debug(f"extracting all fields from segment {segment} in {hl7_file}")
         output = []
         for segf in target_segment:
-            output.append("^".join(segf) if type(segf) is list else segf)
+            output.append(_join_field(segf))
         output = '|'.join(output)
     return output
 
@@ -229,7 +267,8 @@ def read_hl7_file_for_segment(hl7_file: str, fields: list = None, verify_message
         # messages = message_separator.split(file_content)
             
         for msg in messages:
-            if len(msg) <= 0:
+            if len(msg.strip()) <= 0:  # empty or whitespace-only chunk: skip silently
+                log.debug(f"in file {hl7_file}: skipping blank chunk")
                 continue
             
             # tokenize_hl7_message works has to split the segments anyways, so dont bother split then rejoin.
@@ -332,6 +371,7 @@ def read_hl7_file_for_segment(hl7_file: str, fields: list = None, verify_message
                     if segments is None or len(segments) == 0:  # there may be more than one.
                         continue
                     for segment in segments:
+                        msg_out = {}  # one dict per repeated segment
                         for target_field in ids:
                             field_str = _extract_field(segment, target_field)
                             msg_out[f'{name}.{target_field}'] = field_str
@@ -355,6 +395,12 @@ def read_hl7_file_for_segment(hl7_file: str, fields: list = None, verify_message
 # update patient info in a database.
 def update_patient_info(history: pd.DataFrame, current: pd.DataFrame, patient_ids: list):
     # database has columns: ['hospital', 'bed_unit', 'bed_id', 'pid', 'visit_id', 'first_name', 'last_name', 'middle_initial', 'start_t', 'end_t']
+
+    # no patient infos: nothing changes.
+    if len(patient_ids) == 0:
+        hist = history if history is not None else _empty_patients()
+        cur = current if (current is not None) else _empty_patients()
+        return hist, {}, cur.reset_index(drop=True)
 
     # create the new patient list and merge with recent rows
     pid_df = pd.DataFrame(patient_ids)
@@ -387,7 +433,7 @@ def update_patient_info(history: pd.DataFrame, current: pd.DataFrame, patient_id
             first_entries = pgroups.nth(0).copy()
             # Shift start_t back by 1 row for each patient group
             
-            first_entries['end_t'] = first_entries['start_t'].shift(-1, fill_value=missing_values[str]).values
+            first_entries['end_t'] = first_entries['start_t'].shift(-1, fill_value=missing_values[int]).values
             filtered_rows.append(first_entries)
 
 

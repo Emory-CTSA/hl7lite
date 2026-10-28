@@ -44,6 +44,7 @@ missing_values = {
     str : '',
     list : [],
     (str, list): '',
+    object: '',  # DataType.ANY container (OBX-5)
 }
 
 hl7_field_to_pandas_type = {  # MSH.2 is the separators, so labeling is 1 more than actual list index.

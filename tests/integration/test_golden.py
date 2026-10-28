@@ -66,7 +66,7 @@ def test_adt_hierarchy():
     assert h.evn is not None and h.pv2 is not None and len(h.dg1) == 1
 
 
-@pytest.mark.xfail(reason="R-04: empty OBX.5 raises KeyError", strict=True)
+# frugal: verifies REQ-068 (R-04 fixed, ISS-113)
 def test_vitals_empty_obx5():
     msg = _read("vitals.hl7").replace("||72|bpm", "||")
     parsed, names = tokenize_hl7_message(msg)

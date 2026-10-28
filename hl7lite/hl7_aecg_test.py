@@ -2,6 +2,7 @@ from enum import Enum
 from hl7lite.hl7_ds import HL7ECGData
 from datetime import timedelta
 import numpy as np
+import pandas as pd
 from hl7lite.hl7_datatypes import fix_time, parse_time
 
 import logging
@@ -10,8 +11,19 @@ log = logging.getLogger(__name__)
 #%%
 
 
+def _is_blank(t) -> bool:
+    """None, NaT, or an empty string.  frugal: REQ-068"""
+    if t is None:
+        return True
+    if isinstance(t, str):
+        return len(t) == 0
+    return bool(pd.isna(t))
+
+
 def compute_duration(time1: str, time2: str):
-    return parse_time(fix_time(time2)) - parse_time(fix_time(time1))
+    d = parse_time(fix_time(time2)) - parse_time(fix_time(time1))
+    # a timedelta, so callers can divide by timedelta.
+    return pd.Timedelta(d) if isinstance(d, np.timedelta64) else pd.Timedelta(int(d), unit='ns')
 
 
 def compare_times(time1: str, time2: str):
@@ -84,7 +96,7 @@ def _verify_hl7_msg(msg: HL7ECGData, check_start_times: bool = False, verbose:bo
         envs.add(signal.env)
         wavetypes.add(signal.type)
         
-        if (signal.type in ['monitoring of patient', 'MDC_EVT_ALARM']) and ((signal.end_t is None) or (len(signal.end_t) == 0)):
+        if (signal.type in ['monitoring of patient', 'MDC_EVT_ALARM']) and _is_blank(signal.end_t):
             event_times.add(signal.start_t)
             delays.append(compute_duration(signal.start_t,msg.msh_time ))
         else:
@@ -108,7 +120,7 @@ def _verify_hl7_msg(msg: HL7ECGData, check_start_times: bool = False, verbose:bo
                     
             if (pd_samp_ms is None) or (samp is None):
                 raise ValueError(f"ERROR: missing pd_samp_ms or samp. {msg}")
-            comp_dur = pd_samp_ms * samp
+            comp_dur = float(pd_samp_ms) * samp  # pd_samp_ms is a string from the parser
             dur_milli = dur / millisec
             all_durs.append((dur_milli, comp_dur))
             full_coverage.append(np.abs(dur_milli - comp_dur) < 1.0)
@@ -167,15 +179,15 @@ def _verify_hl7_msg(msg: HL7ECGData, check_start_times: bool = False, verbose:bo
             log.error(f"ERROR: not all OBR have the same env: {envs}")
         errs.add(VerifyResultType.ERR_OBR_MULTIPLE_ENVS)
             
-    if (len(starts) == 0) or (None in starts) or ('' in starts):
+    if (len(starts | event_times) == 0) or any(_is_blank(t) for t in (starts | event_times)):
         if verbose:
             log.error(f"ERROR: missing OBR start time")
         errs.add(VerifyResultType.ERR_OBR_MISSING_START)
-    if (len(ends) == 0) or (None in ends) or ('' in ends):
+    if (len(starts) > 0) and any(_is_blank(t) for t in ends):  # event-only messages have no end time
         if verbose:
             log.error(f"ERROR: missing OBR end time")
         errs.add(VerifyResultType.ERR_OBR_MISSING_END)
-    if (None in event_times) or ('' in event_times):
+    if any(_is_blank(t) for t in event_times):
         if verbose:
             log.error(f"ERROR: missing OBR event time.  OBR time {signal.start_t}")
         errs.add(VerifyResultType.ERR_OBR_MISSING_EVENT_TIME)

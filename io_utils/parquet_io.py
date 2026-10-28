@@ -5,7 +5,7 @@ import shutil
 from datetime import datetime
 from hl7lite.hl7_datatypes import missing_values
 import numpy as np
-from emory.fs_utils import get_file_list
+from emory.fs_utils import get_file_list, file_sort_key
 
 import logging
 log = logging.getLogger(__name__)
@@ -155,6 +155,18 @@ def write_hl7data_parquet(output_dir, file_name, df: pd.DataFrame):
         raise(e)
 
 
+# frugal: REQ-068 (ISS-017, R-07)
+def _safe_component(x) -> str:
+    """One file-name component built from a hospital/unit/bed id: no path separator or NUL, not all dots,
+    so it cannot escape the output dir.  Ordinary ids are returned unchanged."""
+    out = str(x)
+    for ch in ("/", "\\", "\x00", os.sep, os.altsep or "/"):
+        out = out.replace(ch, "_")
+    if out.strip(".") == "":
+        out = out.replace(".", "_")
+    return out
+
+
 # Note : VERY SLOW, 20X slower - have to open multiple files.  if i is left as 0, accumulates into _0.parquet
 def hl7_to_parquet_bed(hl7_dir: str,  df: pd.DataFrame, i: int = 0):
     if df is None or df.empty:
@@ -166,9 +178,9 @@ def hl7_to_parquet_bed(hl7_dir: str,  df: pd.DataFrame, i: int = 0):
     # testfn = os.path.join(hl7_dir, 'stitched', 'test.parquet')
     # testfn2 = os.path.join(hl7_dir, 'stitched', 'test2.parquet')
     for (hosp, unit, bed), group_df in groups:
-        unit2 = unit.replace(" ", "_").replace("-", "_")
-        bed2 = bed.replace(" ", "_").replace("-", "_")
-        fname = f"BED_{hosp}-{unit2}-{bed2}.parquet"
+        unit2 = _safe_component(unit).replace(" ", "_").replace("-", "_")
+        bed2 = _safe_component(bed).replace(" ", "_").replace("-", "_")
+        fname = f"BED_{_safe_component(hosp)}-{unit2}-{bed2}.parquet"
         # log.info(f"Writing group {len(group_df)} rows for [{bed}] and [{pid}] to {fname} in {hl7_dir}/stitched")
         fn = os.path.join(hl7_dir, 'stitched', fname)
         # DEBUGGING ONLY
@@ -224,6 +236,16 @@ def finalize_parquet(hl7_dir: str):
     ...
 
 
+# frugal: REQ-068
+def _drop_duplicates(df: pd.DataFrame, cols: list) -> pd.DataFrame:
+    """drop_duplicates on cols, tolerating list/array cells (e.g. hl7_type) by hashing them as tuples."""
+    key = df[cols].copy()
+    for c in cols:
+        if key[c].dtype == object and key[c].map(lambda v: isinstance(v, (list, np.ndarray))).any():
+            key[c] = key[c].map(lambda v: tuple(v) if isinstance(v, (list, np.ndarray)) else v)
+    return df[~key.duplicated()]
+
+
 def load_direct_parquets(hl7_dir: str, file_start:int, num_files: int):
     parquet_files = get_file_list(hl7_dir, extension='.parquet')
     if not parquet_files:
@@ -233,7 +255,7 @@ def load_direct_parquets(hl7_dir: str, file_start:int, num_files: int):
         # flatten dict to list
         parquet_files = [f for files in parquet_files.values() for f in files]
     
-    parquet_files.sort(key=lambda x: int(x.split('-')[-1].split('.')[0]))
+    parquet_files.sort(key=file_sort_key)
     
     file_start = max(0, file_start) # ensure file_start is non-negative
     file_start = min(file_start, len(parquet_files) - 1)  # ensure file_start does not exceed the number of files
@@ -245,8 +267,15 @@ def load_direct_parquets(hl7_dir: str, file_start:int, num_files: int):
     df = pd.concat([pd.read_parquet(f, engine='fastparquet') for f in parquet_files], ignore_index=True)
     value_cols = ['values', 'index']  #['values', 'values_num', 'values_str', 'index']  # adjust as needed
     cols_to_check = [col for col in df.columns if col not in value_cols]
-    return df.drop_duplicates(subset=cols_to_check)
+    return _drop_duplicates(df, cols_to_check)
 
+def _bed_parquet_batches(parquet_files_list: list, batch_size: int):
+    for batch in range(0, len(parquet_files_list), batch_size):
+        log.info(f"Loading bed parquets batch {batch} to {min(batch+batch_size, len(parquet_files_list))}")
+        yield load_bed_parquets2(parquet_files_list[batch:batch+batch_size])
+
+
+# frugal: REQ-068 (ISS-011)  batch_size > 0: a generator of dicts; otherwise one dict (None if there are no files).
 def load_bed_parquets(hl7_dir: str, file_start:int = 0, num_files: int = -1, batch_size: int = 0):
     parquet_files = get_file_list(hl7_dir, extension='.parquet')
     if not parquet_files:
@@ -268,12 +297,7 @@ def load_bed_parquets(hl7_dir: str, file_start:int = 0, num_files: int = -1, bat
     if batch_size <= 0:
         log.info(f"Loading {len(parquet_files)} bed parquets from {hl7_dir}")
         return load_bed_parquets2(parquet_files_list)
-    else:    
-        for batch in range(0, len(parquet_files_list), batch_size):
-            log.info(f"Loading bed parquets batch {batch} to {min(batch+batch_size, len(parquet_files_list))}")
-            file_batch = parquet_files_list[batch:batch+batch_size]
-            
-            yield load_bed_parquets2(file_batch)
+    return _bed_parquet_batches(parquet_files_list, batch_size)
         
 
 # loads 1 bed's parquet.  assumes each parquet file has only a single bed.
@@ -319,6 +343,6 @@ def load_bed_parquets2(filenames: list[str]):
         dfs[key] = pd.concat(dfs[key], ignore_index=True)
         # drop duplicates based on all columns except value_cols
         cols_to_check = [col for col in dfs[key].columns if col not in value_cols]
-        dfs[key] = dfs[key].drop_duplicates(subset=cols_to_check)
+        dfs[key] = _drop_duplicates(dfs[key], cols_to_check)
 
     return dfs

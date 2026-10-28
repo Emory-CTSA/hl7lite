@@ -142,7 +142,13 @@ class Signal:
         # https://hl7.docs.careevolution.com/segments/obr.html
         # https://hl7.docs.careevolution.com/segments/obx.html
         obr_field_list = obr['obr']
-        
+
+        # defaults first so a skipped (unknown type) signal is still a valid, empty one.  frugal: REQ-068
+        self.start_t = self.end_t = missing_values[str]
+        self.bed = self.env = self.source2 = missing_values[str]
+        self.attributes = {}
+        self.known = False
+
         # OBR.4 universal service identifier
         # get type - rom obr.4 universal service identifier
         self.type = get_with_default(obr_field_list, 'obr', 4)[1]
@@ -162,6 +168,7 @@ class Signal:
         else:
             log.error(f"Unknown signal {self.type}, skipping")
             return
+        self.known = True
 
         # some tests:
         # self.id = get_with_default(obr_field_list, 1, 'int')
@@ -224,7 +231,6 @@ class Signal:
             attrs.append(f"\t\t\t{obxstr}")
         attributes_str = "\n".join(attrs)
         return (f"\tSignal bed={self.bed}, env={self.env}\n\t\tstart_t={self.start_t}, end_t={self.end_t}\n\t\ttype={self.type}, "
-            f"\t\ttarget={self.target}, "
             f"source2={self.source2}\n{attributes_str})")
 
 
@@ -389,6 +395,8 @@ class HL7ORUData(HL7Data):
         common = HL7Data._to_row_dicts(self, for_serialization=for_serialization, time_as_epoch=time_as_epoch)[0]
         
         for signal in self.signals:  # a signal is an OBR
+            if not signal.known:  # unknown service type: nothing to emit
+                continue
             signal_common = common.copy()
             signal_common.update({
                 'src': signal.source2,
@@ -488,6 +496,8 @@ class HL7WaveformData(HL7ORUData):
         common = HL7Data._to_row_dicts(self, for_serialization=for_serialization, time_as_epoch=time_as_epoch)[0]
         
         for signal in self.signals:
+            if not signal.known:
+                continue
             # extract the waveform data from signal.
             (channel, channel_id, obx_start,
                 values, valtype, UoM, ref_range, samp_interval_ms, nsamples) = self._extract_from_signal(signal)
