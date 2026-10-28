@@ -1,0 +1,5 @@
+[
+  {"ref": "$gil", "type": "issue", "title": "Release the GIL in the Python bindings for parallel Python use (needs a locking design first)",
+   "body": "The bindings hold the GIL for every C call (guarded by tests/unit/test_threading.py), so threaded Python gets no parallel speedup. Releasing it needs a locking design for shared Rows/Extractor objects (their per-object time stream and batches are not thread-safe), then replacing test_sharing_one_rows_object_... with a lock test and running the bindings under TSan (setarch -R). Deferred until a consumer needs threaded Python throughput.",
+   "tags": ["task"], "links": {"part_of": ["REQ-033"]}}
+]
