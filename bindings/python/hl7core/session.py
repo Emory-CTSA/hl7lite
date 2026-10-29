@@ -344,9 +344,12 @@ def _time_out(ns: np.ndarray, time: str):
 
 class Outputs:
     """The batches of Session.take(): bed (= bed_to_observation, by profile kind name), adt_events, patient_to_bed,
-    patient_to_segment (reserved: always {})."""
+    patient_to_segment (reserved: always {}); `profile` = the name of the profile that parsed them (batch metadata, no
+    longer a per-row column: ISS-144)."""
 
-    def __init__(self, bed: dict, adt_events: KindBatch, patient_to_bed: KindBatch):
+    # frugal: ISS-144
+    def __init__(self, bed: dict, adt_events: KindBatch, patient_to_bed: KindBatch, profile: str | None = None):
+        self.profile = profile
         self.bed = bed
         self.bed_to_observation = bed  # the same objects, no copy (section 3.8)
         self.adt_events = adt_events
@@ -415,7 +418,7 @@ class Session:
         names, inf = self._names, self._infos
         bed = {n: KindBatch(r, n, self._schema[n], i) for n, r, i in zip(names, raws, inf)}
         return Outputs(bed, KindBatch(raws[-2], self._adt_kind, "patient_adt_event", inf[-2]),
-                       KindBatch(raws[-1], "patient_to_bed", "patient_to_bed", inf[-1]))
+                       KindBatch(raws[-1], "patient_to_bed", "patient_to_bed", inf[-1]), self.profile.name)
 
     def report(self) -> Report:
         return Report(self._s.report())

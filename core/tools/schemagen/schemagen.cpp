@@ -187,7 +187,8 @@ Schema load(const fs::path& dir) {
     k.cols = heads[static_cast<std::size_t>(k.group)];
     if (n["fields"])
       for (const auto& fn : n["fields"]) k.cols.push_back(parse_field(fn, f));
-    k.cols.insert(k.cols.end(), tail.begin(), tail.end());
+    // frugal: ISS-144: the trailer (extras) belongs to the `common` kinds; the named groups carry no positional extras
+    if (k.group == 0) k.cols.insert(k.cols.end(), tail.begin(), tail.end());
     validate_kind(k, f);
     s.kinds.push_back(std::move(k));
   }

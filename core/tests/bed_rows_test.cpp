@@ -90,24 +90,10 @@ std::vector<float> floats(const RecordBatch& b, const char* name, std::size_t ro
   }
   return out;
 }
-struct Ex {
-  int set_id, component;
-  string raw;
-  bool operator==(const Ex&) const = default;
-};
-std::vector<Ex> extras(const RecordBatch& b, std::size_t row) {
-  const Column& c = b.column(col(b, "extras"));
-  std::vector<Ex> out;
-  for (auto k = c.offsets[row]; k < c.offsets[row + 1]; ++k) {
-    const auto i = static_cast<std::size_t>(k);
-    std::int32_t sid, cmp;
-    std::memcpy(&sid, c.children[1].data.data() + 4 * i, 4);
-    std::memcpy(&cmp, c.children[4].data.data() + 4 * i, 4);
-    const Column& raw = c.children[6];
-    const auto* d = reinterpret_cast<const char*>(raw.data.data());
-    out.push_back({sid, cmp, string(d + raw.offsets[i], d + raw.offsets[i + 1])});
-  }
-  return out;
+bool has_col(const RecordBatch& b, const char* name) {
+  for (std::size_t c = 0; c < b.column_count(); ++c)
+    if (string(b.column(c).desc.name) == name) return true;
+  return false;
 }
 std::uint64_t err(const BedRowBuilder& rb, BedErr e) {
   const auto it = rb.report().errors.find(bed_err_name(e));
@@ -133,28 +119,6 @@ string msh(const string& type, const string& ver, const string& ts = "2024010203
 // MSH with explicit MSH-3, MSH-4, MSH-11 and MSH-21 (Q-H2-9); ver is MSH-12.
 string msh_full(const string& f3, const string& f4, const string& f11, const string& f21) {
   return "MSH|^~\\&|" + f3 + "|" + f4 + "|R|R|20240102030405-0500||ADT^A01|C1|" + f11 + "|2.6|||||||||" + f21 + "\r";
-}
-// The MSH entries (field, component, raw) of an extras cell; checks segment MSH, set_id 1, repetition and subcomponent 0.
-struct MshEx {
-  int field, component;
-  string raw;
-  bool operator==(const MshEx&) const = default;
-};
-std::vector<MshEx> msh_extras(const RecordBatch& b, std::size_t row) {
-  const Column& c = b.column(col(b, "extras"));
-  std::vector<MshEx> out;
-  for (auto k = c.offsets[row]; k < c.offsets[row + 1]; ++k) {
-    const auto i = static_cast<std::size_t>(k);
-    std::int32_t v[6];
-    for (int j = 1; j <= 5; ++j) std::memcpy(&v[j], c.children[static_cast<std::size_t>(j)].data.data() + 4 * i, 4);
-    const Column& sg = c.children[0];
-    const Column& raw = c.children[6];
-    const auto* d = reinterpret_cast<const char*>(raw.data.data());
-    const auto* sd = reinterpret_cast<const char*>(sg.data.data());
-    if (string(sd + sg.offsets[i], sd + sg.offsets[i + 1]) != "MSH" || v[1] != 1 || v[3] != 0 || v[5] != 0) continue;
-    out.push_back({v[2], v[4], string(d + raw.offsets[i], d + raw.offsets[i + 1])});
-  }
-  return out;
 }
 string vitals_obr(const string& ts = "20240102030405-0500") {
   return "OBR|1||X|182777000^monitoring of patient^SCT|||" + ts + "|20240102030406-0500" + string(13, '|') + "DEV_1\r";
@@ -199,13 +163,15 @@ TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_row
     REQUIRE(v.rows() == 3);
     CHECK(i64(v, "msg_time_ns", 0) == kT);
     CHECK(str(v, "hl7_type", 0) == "ORU^R01");
-    CHECK(str(v, "profile", 0) == "emory");
     CHECK(str(v, "msg_profile", 0) == std::nullopt);
-    CHECK(str(v, "deployment", 0) == "P");
-    CHECK(str(v, "source_app", 0) == "APP");
+    CHECK(str(v, "processing_id", 0) == "P");
+    CHECK(str(v, "sending_app", 0) == "APP");
     CHECK(str(v, "hospital", 0) == "EUH");
-    CHECK(str(v, "hospital_pv1", 0) == "EUH");
-    CHECK(str(v, "hospital_msh4", 0) == "FAC");
+    CHECK(str(v, "sending_facility", 0) == "FAC");
+    // ISS-144: dropped columns
+    for (const char* gone : {"profile", "deployment", "source_app", "hospital_pv1", "hospital_msh4", "service_name", "channel_id",
+                             "channel_id_obx4_21", "channel_id_obx3", "code", "nsamp", "extras"})
+      CHECK_FALSE(has_col(v, gone));
     CHECK(str(v, "bed_unit", 0) == "EUH 4T NORTH ICU");
     CHECK(str(v, "bed_id", 0) == "T434-01");
     CHECK(str(v, "bed_raw", 0) == "EUH-4TN-T434");
@@ -214,25 +180,30 @@ TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_row
     CHECK(i32(v, "seq", 2) == 2);
     CHECK(str(v, "src", 0) == "DEV_1");
     CHECK(str(v, "service_code", 0) == "182777000");
-    CHECK(str(v, "service_name", 0) == "monitoring of patient");
+    CHECK(str(v, "service", 0) == "182777000^monitoring of patient^SCT");
     CHECK(i64(v, "obr_start_ns", 0) == kT);
     CHECK(i64(v, "obr_end_ns", 0) == kT + 1000000000LL);
     CHECK(i64(v, "obx_time_ns", 0) == kT);
     CHECK(i64(v, "obx_time_ns", 1) == std::nullopt);
     CHECK(str(v, "channel", 0) == "MDC_ECG_HEART_RATE");
-    CHECK(str(v, "channel_id", 0) == "1:DEV7");
-    CHECK(str(v, "channel_id_obx4_21", 0) == "1:DEV7");
-    CHECK(str(v, "channel_id_obx3", 0) == "MDC:147842");
-    CHECK(str(v, "channel_id", 1) == ":");
+    CHECK(str(v, "obx_id", 0) == "147842^MDC_ECG_HEART_RATE^MDC");
+    CHECK(str(v, "obx_subid", 0) == "1");
+    CHECK(str(v, "obx_instance_id", 0) == "DEV7");
+    CHECK(str(v, "obx_subid", 1) == std::nullopt);  // no ":" sentinel (F8)
+    CHECK(str(v, "obx_instance_id", 1) == std::nullopt);
     CHECK(str(v, "channel_type", 0) == "NUM");  // channel_to_type (hl7lite v0.2.0)
     CHECK(str(v, "value_type", 0) == "NM");
     CHECK(f32(v, "value", 0) == 72.0f);
     CHECK(f32(v, "value", 1) == 120.5f);
-    CHECK(str(v, "unit", 0) == "bpm");
+    CHECK(str(v, "value_text", 0) == std::nullopt);  // exact and alone
+    CHECK(str(v, "unit", 0) == "264864^bpm^MDC");    // OBX-6 whole (O-3)
     CHECK(str(v, "ref_range", 0) == "50-120");
     CHECK(str(v, "ref_range", 1) == std::nullopt);
     CHECK(str(v, "abnormal_flag", 0) == "N");
-    CHECK(extras(v, 0).empty());
+    CHECK(str(v, "status", 0) == "F");
+    CHECK(str(v, "status", 1) == std::nullopt);
+    CHECK(i32(v, "obx_seg", 0) == 4);  // MSH PID PV1 OBR OBX
+    CHECK(i32(v, "obx_seg", 2) == 6);
     CHECK(rb.report().rows.at("vitals") == 3);
     std::int16_t off;
     std::memcpy(&off, v.column(col(v, "msg_tz_offset_min")).data.data(), 2);
@@ -241,7 +212,8 @@ TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_row
 }
 
 // frugal: verifies REQ-068
-TEST_CASE("bed rows: alarm code is OBX-3 as written, its text in extras", "[bed_rows]") {
+// frugal: verifies ISS-144
+TEST_CASE("bed rows: alarm obx_id is OBX-3 whole, its text in value_text", "[bed_rows]") {
   BedRowBuilder rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 +
                    "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\r"
@@ -250,13 +222,16 @@ TEST_CASE("bed rows: alarm code is OBX-3 as written, its text in extras", "[bed_
   REQUIRE(rb.add(m).err == BedErr::ok);
   const RecordBatch& a = *rb.outputs().find("alarm");
   REQUIRE(a.rows() == 2);
-  CHECK(str(a, "code", 0) == "196616^MDC_EVT_ALARM^MDC");
-  CHECK(str(a, "channel_id_obx4_21", 0) == "4:DEV7");
-  CHECK(str(a, "channel_id_obx3", 0) == "MDC:196616");
+  CHECK(str(a, "obx_id", 0) == "196616^MDC_EVT_ALARM^MDC");
+  CHECK(str(a, "obx_subid", 0) == "4");
+  CHECK(str(a, "obx_instance_id", 0) == "DEV7");
+  CHECK(str(a, "channel", 0) == "MDC_EVT_ALARM");
   CHECK(str(a, "channel_type", 0) == "other");
   CHECK(str(a, "value_type", 0) == "ST");
-  CHECK(extras(a, 0) == std::vector<Ex>{{1, 0, "HIGH HR"}});
-  CHECK(extras(a, 1).empty());
+  CHECK(str(a, "value_text", 0) == "HIGH HR");
+  CHECK(str(a, "value_text", 1) == std::nullopt);
+  CHECK(str(a, "status", 0) == "F");
+  CHECK_FALSE(has_col(a, "code"));
 }
 
 // frugal: verifies REQ-068
@@ -273,13 +248,14 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   REQUIRE(w.rows() == 2);
   CHECK(str(w, "channel", 0) == "MDC_ECG_ELEC_POTL_II");
   CHECK(str(w, "channel_type", 0) == "WV_ECG");
-  CHECK(str(w, "channel_id", 0) == "1:");
+  CHECK(str(w, "obx_subid", 0) == "1");
+  CHECK(str(w, "obx_instance_id", 0) == std::nullopt);
+  CHECK(i32(w, "obx_seg", 1) == 5);
   CHECK(str(w, "value_type", 0) == "NA");
   CHECK(str(w, "unit", 0) == "mV");
   CHECK(str(w, "ref_range", 0) == "lo-hi");
   CHECK(f32(w, "sample_period_ms", 0) == 4.0f);
   CHECK(f32(w, "sample_period_ms", 1) == 4.0f);
-  CHECK(i32(w, "nsamp", 0) == 6);
   const auto s = floats(w, "samples", 0);
   REQUIRE(s.size() == 6);
   CHECK(s[0] == 1.0f);
@@ -288,8 +264,9 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   CHECK(std::isnan(s[3]));  // empty token
   CHECK(s[4] == 16777216.0f);  // rounded to the nearest float
   CHECK(s[5] == 0.123456789f);
-  // samples_text.<i>: component i + 1 of the OBX (ordinal 1 in the message)
-  CHECK(extras(w, 0) == std::vector<Ex>{{1, 3, "x"}, {1, 5, "16777217"}, {1, 6, "0.123456789"}});
+  // samples_text: OBX-5 whole when a token is bad or inexact (ISS-144)
+  CHECK(str(w, "samples_text", 0) == "1^-2.5^x^^16777217^0.123456789");
+  CHECK(str(w, "samples_text", 1) == std::nullopt);
   CHECK(err(rb, BedErr::skipped_obx) == 1);
   CHECK(err(rb, BedErr::no_period) == 0);
   CHECK(floats(w, "samples", 1) == std::vector<float>{7.0f, 8.0f});  // the repetition separator also splits tokens
@@ -353,10 +330,11 @@ TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown
   CHECK(i64(w, "obr_end_ns", 0) != i64(w, "obr_start_ns", 0));
 }
 
-TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in extras, empty OBX-5 null", "[bed_rows]") {
+// frugal: verifies ISS-144
+TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in value_text, empty OBX-5 null", "[bed_rows]") {
   BedRowBuilder rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
-                   "OBX|1|NM|1^A^MDC||\r"              // empty: null, nothing in extras (Q17 override)
+                   "OBX|1|NM|1^A^MDC||\r"              // empty: null, no value_text (Q17 override)
                    "OBX|2|NM|1^B^MDC||123456789\r"     // rounded
                    "OBX|3|NM|1^C^MDC||0.123456789\r"   // too wide
                    "OBX|4|NM|1^D^MDC||abc\r"           // not a number
@@ -367,17 +345,17 @@ TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in 
   const RecordBatch& v = *rb.outputs().find("vitals");
   REQUIRE(v.rows() == 7);
   CHECK(f32(v, "value", 0) == std::nullopt);
-  CHECK(extras(v, 0).empty());
+  CHECK(str(v, "value_text", 0) == std::nullopt);
   CHECK(f32(v, "value", 1) == 123456792.0f);
-  CHECK(extras(v, 1) == std::vector<Ex>{{2, 0, "123456789"}});
+  CHECK(str(v, "value_text", 1) == "123456789");
   CHECK(f32(v, "value", 2) == 0.123456789f);
-  CHECK(extras(v, 2) == std::vector<Ex>{{3, 0, "0.123456789"}});
+  CHECK(str(v, "value_text", 2) == "0.123456789");
   CHECK(f32(v, "value", 3) == std::nullopt);
-  CHECK(extras(v, 3) == std::vector<Ex>{{4, 0, "abc"}});
+  CHECK(str(v, "value_text", 3) == "abc");
   CHECK(f32(v, "value", 4) == 98.6f);
-  CHECK(extras(v, 4).empty());
+  CHECK(str(v, "value_text", 4) == std::nullopt);
   CHECK(f32(v, "value", 5) == 5.0f);
-  CHECK(extras(v, 5) == std::vector<Ex>{{6, 0, "5^6"}});
+  CHECK(str(v, "value_text", 5) == "5^6");
   CHECK(str(v, "channel", 6) == std::nullopt);
   CHECK(str(v, "channel_type", 6) == "other");
   CHECK(err(rb, BedErr::empty_channel) == 1);
@@ -446,17 +424,17 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   const RecordBatch& e = rb.outputs().adt_events;
   REQUIRE(e.rows() == 4);
   CHECK(str(e, "event_code", 0) == "A01");
-  CHECK(str(e, "event_code_msh", 0) == "A01");
-  CHECK(str(e, "event_code_evn", 0) == "A01");
+  CHECK_FALSE(has_col(e, "event_code_msh"));  // ISS-144 (DV-24)
+  CHECK_FALSE(has_col(e, "event_code_evn"));
   CHECK(i64(e, "event_time_ns", 0) == kT - 245LL * 1000000000LL);
   CHECK(str(e, "event_code", 1) == "A02");
-  CHECK(str(e, "event_code_evn", 1) == std::nullopt);
   CHECK(str(e, "prior_hospital", 1) == "EUH");
   CHECK(str(e, "prior_bed_id", 1) == "T434-01");
+  CHECK(str(e, "prior_bed_raw", 1) == "EUH-4TN-T434");
   CHECK(str(e, "prior_bed_id", 0) == std::nullopt);
+  CHECK(str(e, "prior_bed_raw", 0) == std::nullopt);
   CHECK(str(e, "event_code", 2) == "A03");
   CHECK(str(e, "event_code", 3) == "A08");  // no MSH-9 component 2: EVN-1
-  CHECK(str(e, "event_code_msh", 3) == std::nullopt);
   CHECK(i64(e, "event_time_ns", 3) == kT + 3LL * 3600 * 1000000000LL - 245LL * 1000000000LL);  // local EST
   CHECK(str(e, "patient_id", 0) == "MRN7");
   CHECK(str(e, "visit_id", 0) == "V77");
@@ -472,8 +450,15 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
     CHECK(str(p, "patient_id_pid", r) == "MRN7");
     CHECK(str(p, "patient_id_obx", r) == std::nullopt);
     CHECK(str(p, "bed_id", r) == "T434-01");
+    CHECK(str(p, "bed_raw", r) == "EUH-4TN-T434");
+    CHECK(str(p, "patient_id_raw", r) == "MRN7^^^^MR");
+    CHECK(str(p, "patient_name", r) == "DOE^JANE^Q^^^^L");
+    CHECK(i64(p, "source_offset", r) == 0);
     CHECK(i64(p, "time_ns", r) == kT + static_cast<std::int64_t>(r) * 3600 * 1000000000LL);
   }
+  CHECK(str(p, "event_code", 0) == "A01");  // ISS-144 (F11): a discharge is distinguishable
+  CHECK(str(p, "event_code", 2) == "A03");
+  CHECK(str(p, "event_code", 3) == "A08");
   CHECK(str(p, "given_name", 0) == "JANE");
   CHECK(str(p, "family_name", 0) == "DOE");
   CHECK(str(p, "middle_initial", 0) == "Q");
@@ -493,59 +478,74 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
 
 // Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
 // frugal: verifies REQ-068
-TEST_CASE("bed rows: MSH-3/4/11/21 keep component 1 in the column, full text in extras when composite (Q-H2-9)", "[bed_rows]") {
-  using V = std::vector<MshEx>;
+// frugal: verifies ISS-144
+TEST_CASE("bed rows: MSH-3/4/21 are stored whole, MSH-11 as component 1 (DV-13)", "[bed_rows][iss144]") {
   auto run = [](const string& f3, const string& f4, const string& f11, const string& f21) {
     auto rb = std::make_unique<BedRowBuilder>(emory());
     REQUIRE(rb->add(msh_full(f3, f4, f11, f21) + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == BedErr::ok);
     return rb;
   };
-  SECTION("single component: no entry") {
+  SECTION("single component") {
     const auto rb = run("APP", "FAC", "P", "PRF");
     const RecordBatch& e = rb->outputs().adt_events;
     REQUIRE(e.rows() == 1);
-    CHECK(msh_extras(e, 0).empty());
-    CHECK(str(e, "source_app", 0) == "APP");
+    CHECK(str(e, "sending_app", 0) == "APP");
+    CHECK(str(e, "sending_facility", 0) == "FAC");
+    CHECK(str(e, "processing_id", 0) == "P");
     CHECK(str(e, "msg_profile", 0) == "PRF");
   }
-  SECTION("multi component: exact text, column stays component 1") {
-    const auto rb = run("APP^1", "FAC^2^X", "P^T", "PRF^9");
+  SECTION("multi component and repetition: the whole field, MSH-11 component 1") {
+    const auto rb = run("APP^1", "FAC^2^X", "P^T", "PRF~IHE_PCD~X^Y");
     const RecordBatch& e = rb->outputs().adt_events;
     REQUIRE(e.rows() == 1);
-    CHECK(msh_extras(e, 0) == V{{3, 0, "APP^1"}, {4, 0, "FAC^2^X"}, {11, 0, "P^T"}, {21, 0, "PRF^9"}});
-    CHECK(str(e, "source_app", 0) == "APP");
-    CHECK(str(e, "hospital_msh4", 0) == "FAC");
-    CHECK(str(e, "deployment", 0) == "P");
-    CHECK(str(e, "msg_profile", 0) == "PRF");
-    const RecordBatch& p = rb->outputs().patient_to_bed;  // message-level: repeated on every row
-    REQUIRE(p.rows() >= 1);
-    for (std::size_t r = 0; r < p.rows(); ++r) CHECK(msh_extras(p, r).size() == 4);
+    CHECK(str(e, "sending_app", 0) == "APP^1");
+    CHECK(str(e, "sending_facility", 0) == "FAC^2^X");
+    CHECK(str(e, "processing_id", 0) == "P");
+    CHECK(str(e, "msg_profile", 0) == "PRF~IHE_PCD~X^Y");
+    CHECK_FALSE(has_col(e, "extras"));
+    CHECK_FALSE(has_col(rb->outputs().patient_to_bed, "extras"));
   }
-  SECTION("each field alone") {
-    CHECK(msh_extras(run("A^1", "F", "P", "X")->outputs().adt_events, 0) == V{{3, 0, "A^1"}});
-    CHECK(msh_extras(run("A", "F^2", "P", "X")->outputs().adt_events, 0) == V{{4, 0, "F^2"}});
-    CHECK(msh_extras(run("A", "F", "P^T", "X")->outputs().adt_events, 0) == V{{11, 0, "P^T"}});
-  }
-  SECTION("multi repetition of MSH-21, all repetitions kept") {
-    const auto rb = run("APP", "FAC", "P", "PRF~IHE_PCD~X^Y");
+  SECTION("empty and HL7 null fields: null (O-8)") {
+    const auto rb = run("", "\"\"", "", "\"\"");
     const RecordBatch& e = rb->outputs().adt_events;
-    CHECK(msh_extras(e, 0) == V{{21, 0, "PRF~IHE_PCD~X^Y"}});
-    CHECK(str(e, "msg_profile", 0) == "PRF");
-    CHECK(msh_extras(run("APP", "FAC", "P", "A~B")->outputs().adt_events, 0) == V{{21, 0, "A~B"}});
-  }
-  SECTION("empty fields: nothing") {
-    const auto rb = run("", "", "", "");
-    const RecordBatch& e = rb->outputs().adt_events;
-    CHECK(msh_extras(e, 0).empty());
-    CHECK(str(e, "source_app", 0) == std::nullopt);
+    CHECK(str(e, "sending_app", 0) == std::nullopt);
+    CHECK(str(e, "sending_facility", 0) == std::nullopt);
+    CHECK(str(e, "processing_id", 0) == std::nullopt);
+    CHECK(str(e, "msg_profile", 0) == std::nullopt);
   }
   SECTION("escape sequences stay verbatim") {
     const auto rb = run("A\\F\\B", "F\\S\\1^2\\T\\3", "P", "X\\E\\Y");
     const RecordBatch& e = rb->outputs().adt_events;
-    CHECK(msh_extras(e, 0) == V{{4, 0, "F\\S\\1^2\\T\\3"}});  // only MSH-4 is composite; escapes are not separators
-    CHECK(str(e, "source_app", 0) == "A\\F\\B");
-    CHECK(str(e, "hospital_msh4", 0) == "F\\S\\1");
+    CHECK(str(e, "sending_app", 0) == "A\\F\\B");
+    CHECK(str(e, "sending_facility", 0) == "F\\S\\1^2\\T\\3");
+    CHECK(str(e, "msg_profile", 0) == "X\\E\\Y");
   }
+}
+
+// frugal: verifies ISS-144
+TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or value", "[bed_rows][iss144]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + "PID|1||MRN7||DOE^JANE|||||||||||||\"\"\r" + "PV1|1|\"\"|EUH-4TN-T434\r" +
+                   "OBR|1||X|182777000^monitoring of patient^SCT|||20240102030405-0500|\"\"\r"
+                   "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC|\"\"|\"\"|\"\"|\"\"||||\"\"\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 1);
+  CHECK(str(v, "obx_subid", 0) == std::nullopt);
+  CHECK(str(v, "unit", 0) == std::nullopt);
+  CHECK(str(v, "ref_range", 0) == std::nullopt);
+  CHECK(str(v, "status", 0) == std::nullopt);
+  CHECK(f32(v, "value", 0) == std::nullopt);
+  CHECK(str(v, "value_text", 0) == std::nullopt);
+  CHECK(rb.report().numbers.empty == 1);
+  CHECK(i64(v, "obr_end_ns", 0) == i64(v, "obr_start_ns", 0));  // `""` OBR-8 = empty = OBR-7
+  CHECK(terr(rb, "bad_char") == 0);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  CHECK(str(p, "visit_id", 0) == std::nullopt);
+  CHECK(str(p, "visit_id_pid18", 0) == std::nullopt);
+  CHECK(str(p, "patient_class", 0) == std::nullopt);
+  CHECK(str(p, "event_code", 0) == std::nullopt);  // a bed message has no ADT event
 }
 
 // frugal: verifies REQ-068
@@ -615,6 +615,10 @@ TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observatio
   for (std::size_t r = 0; r < 2; ++r) {
     CHECK(str(p, "patient_id_pid", r) == "MRN7");
     CHECK(str(p, "patient_id_obx", r) == "OBXMRN");
+    CHECK(str(p, "visit_id_pid18", r) == "V77");  // ISS-144 (F17): header candidates on every row
+    CHECK(str(p, "visit_id_pv119", r) == "VPV1");
+    CHECK(str(p, "patient_id_raw", r) == "MRN7^^^^MR");
+    CHECK(str(p, "event_code", r) == std::nullopt);
   }
   CHECK(rb.outputs().find("vitals")->rows() == 4);  // code OBX are rows too
 }
@@ -678,18 +682,20 @@ TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first on
 //
 // | legacy column (kind)           | legacy value                 | hl7core column              | hl7core value              | why |
 // |--------------------------------|------------------------------|-----------------------------|----------------------------|-----|
-// | profile (all)                  | "" (no MSH-21)               | profile / msg_profile       | "emory" / null             | Q11 |
+// | profile (all)                  | "" (no MSH-21)               | msg_profile                 | null                       | Q11 |
+// | deployment (all)               | MSH-11                       | processing_id               | same (component 1)         | ISS-144 |
+// | msg_type (ORU kinds)           | OBR-4 component 2            | service                     | OBR-4 whole                | DV-02 |
+// | channel_id (ORU kinds)         | ":" (OBX-4 ':' OBX-21)       | obx_subid / obx_instance_id | null / null                | DV-16 |
 // | ref_range (vitals; OBX-7 empty)| ""                           | ref_range                   | null                       | missing is null (common.yaml) |
 // | src (ORU kinds; OBR-21 empty)  | ""                           | src                         | null                       | missing is null |
 // | values (vitals)                | ["72"] list of text          | value                       | 72.0f                      | D7, Q17 |
 // | values (waveform)              | ["1",...,"8"]                | samples                     | [1,...,8] float32          | D7, Q17 |
-// | channel (alarm)                | "MDC_EVT_ALARM" (obx_3 name) | code                        | "196616^MDC_EVT_ALARM^MDC" | R1 |
-// | channel_id (alarm)             | ":"                          | channel_id_obx4_21          | ":" (no channel_id column) | R1, Q14 |
-// | values (alarm)                 | ["SYNTHETIC ALARM TEXT"]     | extras (OBX,1,5)            | same text                  | Q17 |
+// | channel (alarm)                | "MDC_EVT_ALARM" (obx_3 name) | channel / obx_id            | same / OBX-3 whole         | ISS-144 |
+// | values (alarm)                 | ["SYNTHETIC ALARM TEXT"]     | value_text                  | same text                  | Q17 |
 // | UoM (waveform; OBX-6 empty)    | ""                           | unit                        | null                       | missing is null |
 // | visit_id (pat_infos; empty)    | ""                           | visit_id                    | null                       | missing is null |
 // | pd_samp_ms (waveform)          | null (no period OBX)         | sample_period_ms            | null                       | equal |
-// | nsamp (vitals, alarm)          | 1                            | (no column)                 | -                          | dropped |
+// | nsamp (all)                    | 1 / number of samples        | (no column)                 | len(samples)               | dropped |
 // | pat_infos (vitals)             | 2 entries (2nd from OBX codes, all "") | patient_to_bed    | 1 row (source 1)           | no OBX code present: no source-2 row |
 // | pat_infos source               | 0 header, 1 OBX              | source                      | 0 ADT, 1 PID, 2 OBX        | 3.7 |
 // | pat_infos end_t                | INT64_MIN                    | (no column)                 | -                          | no stays (R2) |
@@ -743,19 +749,22 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
     CHECK(lts(l, L::msh_time, r) == i64(n, "msg_time_ns", r));
     CHECK(lstr(l, L::hl7_type, r) == str(n, "hl7_type", r));
     CHECK(lstr(l, L::control_id, r) == str(n, "control_id", r));
-    CHECK(lstr(l, L::deployment, r) == str(n, "deployment", r));
+    CHECK(lstr(l, L::deployment, r) == str(n, "processing_id", r));  // ISS-144: MSH-11 component 1
     CHECK(lstr(l, L::hospital, r) == str(n, "hospital", r));
     CHECK(lstr(l, L::bed_unit, r) == str(n, "bed_unit", r));
     CHECK(lstr(l, L::bed_id, r) == str(n, "bed_id", r));
-    CHECK(lstr(l, L::profile, r) == "");  // difference: Q11
-    CHECK(str(n, "profile", r) == "emory");
+    CHECK(lstr(l, L::profile, r) == "");  // difference: Q11 (no MSH-21)
     CHECK(str(n, "msg_profile", r) == std::nullopt);
   };
   auto oru_eq = [&](const RecordBatch& l, const RecordBatch& n, std::size_t r) {
     header_eq(l, n, r);
     CHECK(lstr(l, L::src, r) == "");  // difference: OBR-21 is empty in the fixtures, "" -> null
     CHECK(str(n, "src", r) == std::nullopt);
-    CHECK(lstr(l, L::msg_type, r) == str(n, "service_name", r));
+    // difference (ISS-144, DV-02): `service` is OBR-4 whole; the legacy msg_type is its component 2
+    const auto svc = str(n, "service", r);
+    REQUIRE(svc.has_value());
+    const std::size_t a = svc->find('^'), b = svc->find('^', a + 1);
+    CHECK(lstr(l, L::msg_type, r) == svc->substr(a + 1, b - a - 1));
     CHECK(lts(l, L::start_t, r) == i64(n, "obr_start_ns", r));
     CHECK(lts(l, L::end_t, r) == i64(n, "obr_end_ns", r));
     CHECK(lts(l, L::obx_start_t, r) == i64(n, "obx_time_ns", r));
@@ -776,12 +785,14 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
   for (std::size_t r = 0; r < static_cast<std::size_t>(nv.rows()); ++r) {
     oru_eq(lv, nv, r);
     CHECK(lstr(lv, L::channel, r) == str(nv, "channel", r));
-    CHECK(lstr(lv, L::channel_id, r) == str(nv, "channel_id", r));
+    CHECK(lstr(lv, L::channel_id, r) == ":");  // difference (DV-16): OBX-4 and OBX-21 are separate nullable columns
+    CHECK(str(nv, "obx_subid", r) == std::nullopt);
+    CHECK(str(nv, "obx_instance_id", r) == std::nullopt);
     CHECK(lstr(lv, L::uom, r) == str(nv, "unit", r));
-    const auto vals = lvals(lv, r);  // difference: text list -> float32 (exact here, so nothing in extras)
+    const auto vals = lvals(lv, r);  // difference: text list -> float32 (exact here, so no value_text)
     REQUIRE(vals.size() == 1);
     CHECK(f32(nv, "value", r) == std::stof(vals[0]));
-    CHECK(extras(nv, r).empty());
+    CHECK(str(nv, "value_text", r) == std::nullopt);
     CHECK(lstr(lv, L::ref_range, r) == "");  // difference: "" -> null
     CHECK(str(nv, "ref_range", r) == std::nullopt);
   }
@@ -791,10 +802,11 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
   REQUIRE(ll.rows() == 1);
   REQUIRE(nl.rows() == 1);
   oru_eq(ll, nl, 0);
-  CHECK(lstr(ll, L::channel, 0) == "MDC_EVT_ALARM");  // difference: R1
-  CHECK(str(nl, "code", 0) == "196616^MDC_EVT_ALARM^MDC");
-  CHECK(lstr(ll, L::channel_id, 0) == str(nl, "channel_id_obx4_21", 0));
-  CHECK(extras(nl, 0) == std::vector<Ex>{{1, 0, lvals(ll, 0)[0]}});  // difference: values -> extras
+  CHECK(lstr(ll, L::channel, 0) == str(nl, "channel", 0));  // ISS-144: alarm `channel` is the obx_3 name too
+  CHECK(str(nl, "obx_id", 0) == "196616^MDC_EVT_ALARM^MDC");
+  CHECK(lstr(ll, L::channel_id, 0) == ":");  // difference (DV-16)
+  CHECK(str(nl, "obx_subid", 0) == std::nullopt);
+  CHECK(str(nl, "value_text", 0) == lvals(ll, 0)[0]);  // difference: values -> value_text
   // waveform
   const RecordBatch& lw = lbs[static_cast<int>(LegacyKind::waveform)];
   const RecordBatch& nw = *rb.outputs().find("waveform");
@@ -802,7 +814,8 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
   REQUIRE(nw.rows() == 1);
   oru_eq(lw, nw, 0);
   CHECK(lstr(lw, L::channel, 0) == str(nw, "channel", 0));
-  CHECK(lstr(lw, L::channel_id, 0) == str(nw, "channel_id", 0));
+  CHECK(lstr(lw, L::channel_id, 0) == ":");  // difference (DV-16)
+  CHECK(str(nw, "obx_instance_id", 0) == std::nullopt);
   CHECK(lstr(lw, L::ref_range, 0) == str(nw, "ref_range", 0));
   CHECK(lstr(lw, L::uom, 0) == "");  // difference: "" -> null
   CHECK(str(nw, "unit", 0) == std::nullopt);
@@ -810,10 +823,11 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
   CHECK(f32(nw, "sample_period_ms", 0) == std::nullopt);
   std::int32_t lns;
   std::memcpy(&lns, lw.column(L::nsamp).data.data(), 4);
-  CHECK(lns == i32(nw, "nsamp", 0));
   std::vector<float> lf;
   for (const string& s : lvals(lw, 0)) lf.push_back(std::stof(s));
   CHECK(floats(nw, "samples", 0) == lf);
+  CHECK(static_cast<std::size_t>(lns) == lf.size());  // nsamp dropped (ISS-144): = len(samples)
+  CHECK(str(nw, "samples_text", 0) == std::nullopt);
   // pat_infos -> patient_to_bed
   const RecordBatch& lpi = lbs[kLegacyPat];
   const RecordBatch& np = rb.outputs().patient_to_bed;

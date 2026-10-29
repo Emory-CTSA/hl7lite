@@ -1,22 +1,25 @@
 schema_version: 1
 kind: bed_waveform_segment
 common: bed_common
-record_version: 1
-fields:   # one row per sample OBX (docs/HL7CORE_PY.md 3.5); inexact or non-numeric sample text goes to extras (OBX, n, 5, 0, i+1)
+record_version: 2
+fields:   # one row per sample OBX (docs/HL7CORE_PY.md 3.5); W = whole field (ISS-144)
   - {name: src, type: string, nullable: true, doc: "OBR-21"}
-  - {name: service_code, type: string, nullable: true, doc: "OBR-4 component 1"}
-  - {name: service_name, type: string, nullable: true, doc: "OBR-4 component 2"}
+  - {name: service, type: string, nullable: true, doc: "OBR-4 W universal service identifier"}
+  - {name: service_code, type: string, nullable: true, doc: "OBR-4 component 1 (dispatch key)"}
   - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
-  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC"}
+  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC; empty OBR-8 = OBR-7"}
   - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBX-14 observation time, UTC"}
+  - {name: obx_id, type: string, nullable: true, doc: "OBX-3 W observation identifier"}
+  - {name: obx_subid, type: string, nullable: true, doc: "OBX-4 W observation sub-id"}
+  - {name: obx_instance_id, type: string, nullable: true, doc: "OBX-21 W observation instance identifier"}
   - {name: channel, type: string, nullable: true, doc: "OBX-3 name (recipe obx_3)"}
-  - {name: channel_id, type: string, nullable: true, doc: "OBX-4 ':' OBX-21"}
   - {name: channel_type, type: string, nullable: true, doc: "profile kinds channel_type table"}
   - {name: value_type, type: string, nullable: true, doc: "OBX-2"}
-  - {name: unit, type: string, nullable: true, doc: "OBX-6 (recipe obx_6)"}
-  - {name: ref_range, type: string, nullable: true, doc: "OBX-7"}
-  - {name: channel_id_obx4_21, type: string, nullable: true, doc: "candidate: OBX-4 ':' OBX-21 (hl7lite composite)"}
-  - {name: channel_id_obx3, type: string, nullable: true, doc: "candidate: OBX-3 id (recipe obx_3 code)"}
-  - {name: sample_period_ms, type: float32, nullable: true, unit: ms, doc: "OBX-5 of the period OBX of the same OBR"}
-  - {name: nsamp, type: int32, doc: "number of samples (OBX-5 tokens)"}
+  - {name: unit, type: string, nullable: true, doc: "OBX-6 W"}
+  - {name: ref_range, type: string, nullable: true, doc: "OBX-7 W"}
+  - {name: abnormal_flag, type: string, nullable: true, doc: "OBX-8 W"}
+  - {name: status, type: string, nullable: true, doc: "OBX-11 W observation result status"}
+  - {name: obx_seg, type: int32, doc: "0-based segment index of the OBX in the message"}
+  - {name: sample_period_ms, type: float32, nullable: true, unit: ms, doc: "the period OBX that follows this sample OBX in its OBR (ISS-143)"}
   - {name: samples, type: "list<float32>", doc: "OBX-5 samples; non-numeric -> NaN"}
+  - {name: samples_text, type: string, nullable: true, doc: "OBX-5 W when a sample token is non-numeric or inexact"}

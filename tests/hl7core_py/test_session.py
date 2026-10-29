@@ -72,10 +72,15 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
     assert ("value", "float32", True) in v.schema
     w = out.bed["waveform"]
     off, vals = w.list_column("samples")
-    assert vals.dtype == np.float32 and off[-1] == len(vals) == w.column("nsamp").sum()
+    assert vals.dtype == np.float32 and off[-1] == len(vals) == 8
     row = v.to_row_dicts()[0]
     assert (row["hospital"], row["bed_unit"], row["bed_id"]) == ("EUH", "EUH 4T NORTH ICU", "T434-01")
-    assert row["profile"] == "emory" and row["msg_profile"] is None and row["extras"] == []
+    # ISS-144: profile is batch metadata; MSH-3/4 whole; no extras/nsamp/channel_id columns
+    assert out.profile == "emory" and row["msg_profile"] is None and "extras" not in row and "profile" not in row
+    assert (row["sending_app"], row["sending_facility"], row["processing_id"]) == ("SYNTH", "TESTHOSP", "P")
+    assert row["obx_id"] == "147842^MDC_ECG_HEART_RATE^MDC" and row["status"] == "F" and row["obx_seg"] == 4
+    assert row["service"] == "182777000^monitoring of patient^SCT" and row["unit"] == "bpm"
+    assert not {"nsamp", "channel_id", "service_name"} & (set(w.columns) | set(row))
     assert isinstance(row["value"], float) and isinstance(row["msg_time_ns"], int)
     a = out.adt_events.to_row_dicts()[0]
     assert (a["event_code"], a["patient_id"]) == ("A01", "MRN0000001")
@@ -285,9 +290,12 @@ def test_to_row_dicts_agrees_with_to_columns_and_validity(prof):
                     else:
                         assert g[n] == w[n], (kb.kind, n)
         assert all(isinstance(v, str) or v is None for v in cols["control_id"])
-        ents = [e for row in kb.extras() for e in row]  # segment and raw entries stay str (DV-19 pins)
-        assert all(isinstance(e[0], str) and isinstance(e[6], str) for e in ents)
-    assert any(out.bed[k].extras() and any(out.bed[k].extras()) for k in out.bed)
+        assert "extras" not in kb.columns  # ISS-144: no positional extras on the bed-centric kinds
+        for n in ("value_text", "samples_text"):  # the exact text columns stay str (DV-19 pins)
+            if n in kb.columns:
+                assert all(isinstance(v, str) or v is None for v in cols[n])
+    assert any(any(v is not None for v in out.bed[k].to_columns()[n]) for k in out.bed
+               for n in ("value_text", "samples_text") if n in out.bed[k].columns)
     w = out.bed["waveform"]
     lst, arr = w.to_row_dicts()[0]["samples"], w.to_row_dicts(lists="numpy")[0]["samples"]
     assert isinstance(lst, list) and isinstance(arr, np.ndarray) and arr.tolist() == lst and not arr.flags.writeable

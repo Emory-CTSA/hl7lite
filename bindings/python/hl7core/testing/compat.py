@@ -6,7 +6,9 @@ loaders, convert_msg_to_json, get_file_list, ...) with no import of hl7lite, io_
 them as modules under those names, so the test files run unchanged.
 
 Rules: legacy names and shapes are rebuilt here from hl7core rows; `values` are float32 -> str round-trip reprs
-(exact input text stays in extras, debugging only); whatever has no
+(exact input text stays in value_text / samples_text, debugging only); legacy `channel_id` = obx_subid ':'
+obx_instance_id, `msg_type` = service component 2, `deployment` = processing_id, `UoM` = unit by the obx_6 rule,
+`nsamp` = len(samples) (ISS-144, DV-16, DV-02); whatever has no
 hl7core counterpart (tokenizer token lists, verify_message, hl7lite internals) skips with a divergence-register id.
 """
 from __future__ import annotations
@@ -100,11 +102,32 @@ def _t(ns, epoch: bool):
     return pd.NaT if ns is None or ns == INT64_MIN else np.datetime64(int(ns), "ns")
 
 
-def _alarm_text(extras) -> str:
-    for e in extras or ():
-        if e[0] == "OBX" and e[2] == 5:
-            return e[6]
-    return ""
+def _comp(v, n: int) -> str:
+    """Component n (1-based) of the first repetition of a whole-field string (default separators); "" if absent."""
+    if not v:
+        return ""
+    parts = v.split("~", 1)[0].split("^")
+    return parts[n - 1] if len(parts) >= n else ""
+
+
+# ISS-144: legacy names rebuilt from the whole-field columns (marker on _Rec.to_row_dicts)
+def _alarm_text(value_text) -> str:
+    """hl7lite alarm `values[0]`: the whole OBX-5 (hl7core value_text)."""
+    return _s(value_text)
+
+
+def _channel_id(r: dict) -> str:
+    """hl7lite channel_id: OBX-4 ':' OBX-21, first repetitions (DV-16)."""
+    sub, inst = r.get("obx_subid") or "", r.get("obx_instance_id") or ""
+    return sub.split("~", 1)[0] + ":" + inst.split("~", 1)[0]
+
+
+def _uom(unit) -> str:
+    """hl7lite UoM from the whole OBX-6 (the obx_6 recipe rule, DV-44): 1 component c1; more: c2 if non-empty, else c1."""
+    if not unit:
+        return ""
+    parts = unit.split("~", 1)[0].split("^")
+    return parts[1] if len(parts) > 1 and parts[1] else parts[0]
 
 
 class _Rec:
@@ -125,14 +148,16 @@ class _Rec:
         bed = []
         for kind, krows in beds:
             for r in krows:
-                r["_kind"], r["_channel"] = kind, r.get("channel") or _alarm_channel(r.get("code"))
+                alarm = "value" not in r and "samples" not in r
+                r["_kind"], r["_channel"] = kind, r.get("channel") or (_alarm_channel(r.get("obx_id")) if alarm else None)
                 bed.append(r)
         bed.sort(key=lambda r: r["seq"])
         self._bed = bed  # frugal: ISS-147  one row per OBX (DV-17), no dedup
 
     def _common(self, epoch: bool, ser: bool, r: dict) -> dict:
-        d = {"msh_time": _t(r["msg_time_ns"], epoch), "profile": _s(r["msg_profile"]), "hl7_type": _hl7_type(r["hl7_type"]),
-             "control_id": r["control_id"], "deployment": _s(r["deployment"]), "hospital": _s(r["hospital"]),
+        d = {"msh_time": _t(r["msg_time_ns"], epoch), "profile": _comp(r["msg_profile"], 1),
+             "hl7_type": _hl7_type(r["hl7_type"]), "control_id": r["control_id"], "deployment": _s(r["processing_id"]),
+             "hospital": _s(r["hospital"]),
              "bed_unit": _s(r["bed_unit"]), "bed_id": _s(r["bed_id"])}
         if not ser:
             o = self._own
@@ -148,20 +173,22 @@ class _Rec:
             d = self._common(epoch, ser, r)
             wave = r["_kind"] == "waveform"
             if wave:
-                vals, nsamp = [_f32(x) for x in r["samples"] or ()], r["nsamp"]
+                vals = [_f32(x) for x in r["samples"] or ()]
+                nsamp = len(vals)
                 pd_ms = np.nan if r["sample_period_ms"] is None else r["sample_period_ms"]
             elif "value" in r:
                 vals, nsamp, pd_ms = [_f32(r["value"])], 1, np.nan
             else:
-                vals, nsamp, pd_ms = [_alarm_text(r["extras"])], 1, np.nan
-            d.update({"src": _s(r["src"]), "msg_type": _s(r["service_name"]), "start_t": _t(r["obr_start_ns"], epoch),
-                      "end_t": _t(r["obr_end_ns"], epoch), "channel": _s(r["_channel"]), "channel_id": _s(r.get("channel_id")
-                      if "channel_id" in r else r["channel_id_obx4_21"]), "channel_type": _s(r["channel_type"]),
+                vals, nsamp, pd_ms = [_alarm_text(r["value_text"])], 1, np.nan
+            d.update({"src": _s(r["src"]), "msg_type": _comp(r["service"], 2), "start_t": _t(r["obr_start_ns"], epoch),
+                      "end_t": _t(r["obr_end_ns"], epoch), "channel": _s(r["_channel"]), "channel_id": _channel_id(r),
+                      "channel_type": _s(r["channel_type"]),
                       "obx_start_t": _t(r["obx_time_ns"], epoch), "values": vals, "value_type": _s(r["value_type"]),
-                      "UoM": _s(r["unit"]), "ref_range": _s(r["ref_range"]), "pd_samp_ms": pd_ms, "nsamp": nsamp})
+                      "UoM": _uom(r["unit"]), "ref_range": _s(r["ref_range"]), "pd_samp_ms": pd_ms, "nsamp": nsamp})
             out.append(d)
         return out
 
+    # frugal: ISS-144
     def to_row_dicts(self, time_as_epoch: bool = False) -> list:
         return self._rows(time_as_epoch, False)
 
@@ -180,10 +207,10 @@ class _Rec:
 
 
 def _alarm_channel(code) -> str:
-    """Alarm rows carry `code` (OBX-3 as written); hl7lite's channel is its name component."""
+    """Fallback when the obx_3 recipe gave no channel: hl7lite's alarm channel is the name component of obx_id (OBX-3)."""
     if not code:
         return ""
-    parts = code.split("^")
+    parts = code.split("~", 1)[0].split("^")
     return parts[1] if len(parts) > 1 and parts[1] else parts[0]
 
 

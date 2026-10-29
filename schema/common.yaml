@@ -23,35 +23,36 @@ common:
   - {name: middle_initial, type: string, nullable: true, doc: "PID-5 middle name or initial"}
   - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
   - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
-trailer:
+trailer:   # appended to the `common` kinds only; the named groups below carry no extras (ISS-144)
   - {name: extras, type: extras, doc: "unmapped fields and segments, retained positionally (DES-010)"}
 # Named column groups (REQ-068, docs/HL7CORE_PY.md section 3): a kind file with `common: bed_common` (or patient_common)
 # takes that group instead of `common`. The H2 bed-centric kinds are additions (REQ-024 additive-only evolution): the
-# kinds above keep `common` until the owner retires them (H6).
+# kinds above keep `common` until the owner retires them (H6). `W` = the whole field, all repetitions, one string.
+# In the named-group kinds HL7 `""` (explicit null) and "" are null in every nullable string column (ISS-144, O-8).
 groups:
-  bed_common:   # bed-centric rows and adt_event: bed identity, no patient columns (3.1)
+  bed_common:   # msg_header: bed-centric rows and adt_event: bed identity, no patient columns (3.1)
     - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7 message time, UTC"}
     - {name: msg_tz_offset_min, type: int16, nullable: true, unit: min, doc: "source UTC offset of msg_time_ns"}
     - {name: control_id, type: string, doc: "MSH-10 message control id"}
     - {name: seq, type: int32, doc: "row ordinal within the message, 0-based"}
-    - {name: hl7_type, type: string, doc: "MSH-9 as received"}
-    - {name: profile, type: string, nullable: true, doc: "name of the profile that parsed the message"}
-    - {name: msg_profile, type: string, nullable: true, doc: "MSH-21 component 1"}
-    - {name: deployment, type: string, nullable: true, doc: "MSH-11"}
-    - {name: source_app, type: string, nullable: true, doc: "MSH-3 sending application"}
+    - {name: hl7_type, type: string, doc: "MSH-9 W (dispatch reads components 1 and 2)"}
+    - {name: sending_app, type: string, nullable: true, doc: "MSH-3 W sending application"}
+    - {name: sending_facility, type: string, nullable: true, doc: "MSH-4 W sending facility"}
+    - {name: processing_id, type: string, nullable: true, doc: "MSH-11 component 1"}
+    - {name: msg_profile, type: string, nullable: true, doc: "MSH-21 W message profile identifier"}
     - {name: hospital, type: string, nullable: true, doc: "PV1-3 hospital (recipe pv1_3)"}
     - {name: bed_unit, type: string, nullable: true, doc: "PV1-3 unit (recipe pv1_3)"}
     - {name: bed_id, type: string, nullable: true, doc: "PV1-3 bed (recipe pv1_3)"}
-    - {name: hospital_pv1, type: string, nullable: true, doc: "candidate: PV1-3 hospital (recipe pv1_3)"}
-    - {name: hospital_msh4, type: string, nullable: true, doc: "candidate: MSH-4 sending facility"}
-    - {name: bed_raw, type: string, nullable: true, doc: "PV1-3 as received"}
+    - {name: bed_raw, type: string, nullable: true, doc: "PV1-3 W"}
     - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
     - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
   patient_common:   # patient_to_bed and future patient-centric kinds (3.2)
     - {name: patient_id, type: string, nullable: true, doc: "PID-3 (recipe pid_3) or the OBX patient code; null kept (Q10)"}
+    - {name: patient_id_raw, type: string, nullable: true, doc: "PID-3 W of the message"}
     - {name: visit_id, type: string, nullable: true, doc: "PID-18 (recipe pid_18), else PV1-19"}
-    - {name: visit_id_pid18, type: string, nullable: true, doc: "candidate: PID-18 (recipe pid_18)"}
-    - {name: visit_id_pv119, type: string, nullable: true, doc: "candidate: PV1-19"}
+    - {name: visit_id_pid18, type: string, nullable: true, doc: "candidate: PID-18 (recipe pid_18) of the message"}
+    - {name: visit_id_pv119, type: string, nullable: true, doc: "candidate: PV1-19 of the message"}
+    - {name: patient_name, type: string, nullable: true, doc: "PID-5 W of the message"}
     - {name: given_name, type: string, nullable: true, doc: "PID-5 given name (recipe pid_5)"}
     - {name: family_name, type: string, nullable: true, doc: "PID-5 family name (recipe pid_5)"}
     - {name: middle_initial, type: string, nullable: true, doc: "PID-5 component 3"}

@@ -9,14 +9,16 @@
 //  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
 // The H2 kinds are additions to the generated schema (REQ-024 additive-only): the `common` kinds and ABI 4 stay as they were.
 //
-// Field rules: separators from MSH-2; a field with repetitions uses its first one and counts `shape` (Q18); a recipe that
-// fails or is absent gives nulls (`recipe` counted only for a failing rule); an empty string is null in a nullable column.
-// MSH-3, MSH-4, MSH-11, MSH-21, PV1-2, PV1-19: component 1. Times: TimeParser + one TimeResolver per builder (ISS-119); a bad
-// time is null, counted by TimeErr name, `gap_shifted` (an offset-less time moved forward through a DST gap) and
-// `fold_second` (the resolver took the second occurrence of a fold time). Numbers (Q17): float32 only, by the decode_floats
-// token rules; a rounded, too wide or non-numeric token keeps its exact text in `extras`: (OBX, n, 5, 0, 0, 0, OBX-5 text)
-// for numeric `value` ("value_text") and alarm OBX-5, (OBX, n, 5, 0, i + 1, 0, token) for waveform sample i
-// ("samples_text.<i>"), n = the OBX's 1-based ordinal in the message. An empty OBX-5 is a null value, counted numbers.empty.
+// Field rules (ISS-144): a field not parsed to a native type is stored whole (all repetitions, one string): MSH-3/4/21,
+// PV1-3/6 (`bed_raw`, `prior_bed_raw`), OBR-4 (`service`), OBX-3/4/21 (`obx_id`/`obx_subid`/`obx_instance_id`), OBX-6/7/8/11,
+// PID-3/5 (`patient_id_raw`, `patient_name`); no positional extras. A field parsed (recipe input, component) uses its first
+// repetition and counts `shape` (Q18); a recipe that fails or is absent gives nulls (`recipe` counted only for a failing
+// rule); "" and HL7 `""` are null in a nullable column (O-8). MSH-11, PV1-2, PV1-19: component 1. Times: TimeParser + one
+// TimeResolver per builder (ISS-119); a bad time is null, counted by TimeErr name, `gap_shifted` (an offset-less time moved
+// forward through a DST gap) and `fold_second` (the resolver took the second occurrence of a fold time). Numbers (Q17):
+// float32 only, by the decode_floats token rules; numeric `value_text` = OBX-5 whole when the value is null, rounded/too wide
+// or OBX-5 has more than one token; alarm `value_text` = OBX-5 whole; waveform `samples_text` = OBX-5 whole when a token is
+// non-numeric or inexact. An empty OBX-5 is a null value, counted numbers.empty.
 //
 // Rejected (nothing stored, the time stream unchanged): invalid UTF-8 (`utf8`), no MSH first or a parse failure (`parse`), a
 // second MSH (`multiple_msh`). Everything else is counted and the message kept. Not thread-safe: one builder per thread; the
@@ -146,7 +148,7 @@ class BedRowBuilder {
   void count(BedErr e, std::uint64_t n = 1) { rep_.errors[bed_err_name(e)] += n; }
   BedOutputs fresh() const;
   std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
-                  std::int64_t off, std::size_t len, Tm& obr_start);
+                  std::size_t len, Tm& obr_start);
   void obx_codes(std::size_t obr, std::size_t end, ObxPat& p);
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq);
 

@@ -109,44 +109,36 @@ the legacy kinds `numeric_sample`, `alarm`, `waveform_segment`, `adt_event`, `la
 (sorted by group, then name): bed_alarm 5, bed_numeric_sample 6, bed_waveform_segment 7, patient_adt_event 8, patient_to_bed 9.
 The profile `output` names (`adt_event` etc.) are unchanged; `adt_event` maps to `patient_adt_event`.
 
+Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
+repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
+string column (O-8). The profile name is batch metadata (`Outputs.profile`), not a column.
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;
-`control_id str` MSH-10; `seq int32` row ordinal in message; `hl7_type str` MSH-9 raw; `profile str?` profile name (Q11);
-`msg_profile str?` MSH-21 c1 (Q11); `deployment str?` MSH-11; `source_app str?` MSH-3; `hospital str?` (primary, PV1-3 recipe `pv1_3`), `bed_unit str?`,
-`bed_id str?` PV1-3 via `pv1_3` (Q12); candidates for inspection: `hospital_pv1 str?` (PV1-3 recipe), `hospital_msh4 str?`
-MSH-4; `bed_raw str?` PV1-3 text; `source_offset int64`, `source_length int32`;
-trailer `extras` (DES-010).
-Q-H2-9: `source_app` (MSH-3), `hospital_msh4` (MSH-4), `deployment` (MSH-11) and `msg_profile` (MSH-21) hold component 1 of the first
-repetition. When such a field has more than one component or repetition, its full raw text (escapes untouched, all repetitions) is also
-stored as one extras entry `{MSH, 1, field, 0, 0, 0, raw}` (field 3, 4, 11 or 21; the positional convention of EXTRACT_WIRING.md, the
-whole field). It is message-level information, so the entries are repeated in the extras of every row of the message (bed kinds,
-`adt_event` and `patient_to_bed`), before any per-row (OBX) entries. Single-component and empty fields add nothing.
-3.2 `patient_common` (patient_to_bed and future patient kinds): `patient_id str` PID-3 recipe `pid_3`; `visit_id str?` PID-18
-recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `given_name str?`, `family_name str?`, `middle_initial str?` PID-5 recipe (Q29);
-`patient_class str?` PV1-2.
-3.3 `numeric_sample` (vitals; one row per OBX, Q15): bed_common + `src str?` OBR-21; `service_code str?` OBR-4 c1;
-`service_name str?` OBR-4 c2; `obr_start_ns ts?` OBR-7; `obr_end_ns ts?` OBR-8; `obx_time_ns ts?` OBX-14;
-`channel str?` OBX-3 recipe `obx_3`; `channel_id str?` OBX-4 `:` OBX-21 (primary, Q14); `channel_type str?` profile table;
-`value_type str?` OBX-2; `value float32?` OBX-5 first number (Q17: inexact or non-numeric token -> exact text in `extras` key `value_text`; empty OBX-5 -> null, nothing in extras); `unit str?` OBX-6 recipe;
-`ref_range str?` OBX-7; `abnormal_flag str?` OBX-8.
-Identity candidates, in every ORU kind (3.3-3.5), same names: `channel_id_obx4_21 str?` (hl7lite composite OBX-4 `:` OBX-21),
-`channel_id_obx3 str?` (schema OBX-3 id).
-3.4 `alarm`: numeric_sample columns minus `value`; `code str?` = OBX-3 as written (recipe `obx_3`; ruling 2026-10-29; no
-`channel`/`channel_id`); the hl7lite composite OBX-4 `:` OBX-21 stays in `channel_id_obx4_21` (inspection), plus `channel_id_obx3` (Q14/Q15).
-3.5 `waveform_segment` (one row per sample OBX, Q16): bed_common + `src`, `service_code`, `service_name`,
-`obr_start_ns`, `obr_end_ns`, `obx_time_ns`, `channel`, `channel_id` (kept), `channel_type`, `value_type`, `unit`, `ref_range`, candidates (as 3.3);
+`control_id str` MSH-10; `seq int32` row ordinal in message; `hl7_type str` MSH-9 W (dispatch reads c1/c2); `sending_app str?`
+MSH-3 W; `sending_facility str?` MSH-4 W; `processing_id str?` MSH-11 c1; `msg_profile str?` MSH-21 W (DV-13); `hospital str?`,
+`bed_unit str?`, `bed_id str?` PV1-3 via `pv1_3` (Q12); `bed_raw str?` PV1-3 W; `source_offset int64`, `source_length int32`.
+3.2 `patient_common` (patient_to_bed and future patient kinds): `patient_id str?` PID-3 recipe `pid_3`; `patient_id_raw str?` PID-3 W;
+`visit_id str?` PID-18 recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `patient_name str?`
+PID-5 W; `given_name str?`, `family_name str?`, `middle_initial str?` PID-5 recipe (Q29); `patient_class str?` PV1-2.
+3.3 `numeric_sample` (vitals; one row per OBX, Q15): bed_common + `src str?` OBR-21; `service str?` OBR-4 W; `service_code str?`
+OBR-4 c1 (dispatch key); `obr_start_ns ts?` OBR-7; `obr_end_ns ts?` OBR-8 (empty = OBR-7); `obx_time_ns ts?` OBX-14; `obx_id str?`
+OBX-3 W, `obx_subid str?` OBX-4 W, `obx_instance_id str?` OBX-21 W (DV-16); `channel str?` OBX-3 recipe `obx_3`; `channel_type str?`
+profile table; `value_type str?` OBX-2; `unit str?` OBX-6 W; `ref_range str?` OBX-7 W; `abnormal_flag str?` OBX-8 W; `status str?`
+OBX-11 W; `obx_seg int32` 0-based segment index of the OBX in the message; `value float32?` OBX-5 first number (empty OBX-5 ->
+null); `value_text str?` OBX-5 W when the value is null, inexact or OBX-5 has more than one token (Q17, DV-19).
+3.4 `alarm`: numeric_sample columns minus `value`; `value_text str?` = OBX-5 W (the alarm text) whenever non-empty.
+3.5 `waveform_segment` (one row per sample OBX, Q16): numeric_sample columns minus `value`/`value_text`, plus
 `sample_period_ms float32?` (OBX-5 of a period OBX in ms by its OBX-6 unit ms/s/us/Hz; it applies to the sample OBX since the previous
 period OBX; samples after the last one: null, `errors.no_period`; unknown unit: null, `errors.period_unit`; other OBX skipped, `errors.skipped_obx`;
-ISS-143); `nsamp int32`; `samples list<float32>` (non-numeric -> NaN; a token
-not exactly float32 -> exact text in `extras` key `samples_text.<index>`).
-3.6 `adt_event`: bed_common + `event_code str` (primary: MSH-9 c2, else EVN-1) with `event_code_msh str?` MSH-9 c2, `event_code_evn str?` EVN-1 (Q22); `event_time_ns ts?` EVN-2;
+ISS-143); `samples list<float32>` (non-numeric -> NaN); `samples_text str?` OBX-5 W when a token is non-numeric or inexact.
+3.6 `adt_event`: bed_common + `event_code str` (MSH-9 c2, else EVN-1; Q22, DV-24); `event_time_ns ts?` EVN-2;
 `event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys); `prior_hospital`, `prior_bed_unit`,
-`prior_bed_id str?` PV1-6 via `pv1_3` (Q23).
-3.7 `patient_to_bed` (association 1; one row per observation, nothing merged, no run/stay/start/end): `hospital`,
-`bed_unit`, `bed_id str` (the bed keys); `patient_id str?`; `visit_id str?` (+ `visit_id_pid18`, `visit_id_pv119`); `given_name`,
-`family_name`, `middle_initial`, `patient_class str?` (patient_common); `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
+`prior_bed_id str?` PV1-6 via `pv1_3` (Q23); `prior_bed_raw str?` PV1-6 W.
+3.7 `patient_to_bed` (association 1; one row per observation, nothing merged, no run/stay/start/end): patient_common + `hospital`,
+`bed_unit`, `bed_id str?` (the bed keys); `bed_raw str?` PV1-3 W; `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
 null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient code);
-`control_id str`, `seq int32` (message id/ordinal); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
-message on every row; `patient_id` = this row's source value, Q9). One row per ADT message and per PID-bearing bed message,
+`control_id str`, `seq int32` (message id/ordinal); `source_offset int64` (the message key, joins to the other kinds); `event_code str?`
+(ADT rows: as 3.6; null on bed messages, F11); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
+message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source value, Q9). One row per ADT message and per PID-bearing bed message,
 plus one per vitals message from OBX codes. Never skipped: null `patient_id` (empty/absent, or no PID: bed kept, Q10/Q21)
 and null time are kept and counted `patient_to_bed.null_pid` / `null_time`.
 3.8 `bed_to_observation` (association 2): the bed-centric rows themselves (numeric_sample, alarm, waveform_segment, site
@@ -161,24 +153,24 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | hl7lite | hl7core | reason |
 |---|---|---|
 | msh_time | msg_time_ns (+ msg_tz_offset_min) | epoch ns; offset kept separately |
-| profile (MSH-21 first char) | msg_profile (MSH-21 c1); `profile` = profile name | Q11 |
+| profile (MSH-21 first char) | msg_profile (MSH-21 W); the profile name is `Outputs.profile` | Q11, DV-13 |
 | hl7_type (shaped str/list) | hl7_type raw text | Q30 |
-| control_id, deployment | same | |
-| hospital, bed_unit, bed_id | same (bed_common) + hospital_pv1, hospital_msh4 | bed identity stays; Q12 |
+| control_id, deployment | control_id, processing_id (MSH-11 c1) | DV-13 |
+| hospital, bed_unit, bed_id | same (bed_common) + sending_facility (MSH-4 W), sending_app (MSH-3 W) | bed identity stays; Q12 |
 | pid, visit_id | moved: patient_to_bed patient_id (+ patient_id_pid/_obx), visit_id (+ visit_id_pid18/_pv119) | bed rows carry no patient columns (G3) |
 | first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: patient_to_bed given_name, family_name | G3 |
 | middle_initial (always '') | moved: patient_to_bed middle_initial (PID-5 read) | G3, Q29 |
 | src | src | |
-| msg_type (OBR-4 c2) | service_name (+ service_code) | kind is the profile's, not the name |
+| msg_type (OBR-4 c2) | service (OBR-4 W) + service_code (c1); compat rebuilds msg_type = service c2 | DV-02; kind is the profile's |
 | start_t, end_t | obr_start_ns, obr_end_ns | |
-| channel, channel_id, channel_type | same (alarm: channel -> code, no channel_id) + channel_id_obx4_21, channel_id_obx3 in every ORU kind | Q14; channel_type from a profile table |
+| channel, channel_id, channel_type | channel, channel_type in every ORU kind; obx_id/obx_subid/obx_instance_id (OBX-3/4/21 W); compat rebuilds channel_id = obx_subid `:` obx_instance_id | DV-16; channel_type from a profile table |
 | obx_start_t | obx_time_ns | |
-| values (list of raw tokens) | numeric: value; waveform: samples; inexact/non-numeric text only in extras (value_text, samples_text.<i>) | typed (D7, Q17) |
+| values (list of raw tokens) | numeric: value (+ value_text); alarm: value_text; waveform: samples (+ samples_text) | typed (D7, Q17, DV-19) |
 | values_nested | dropped | legacy re-shaping flag |
-| value_type, ref_range | same | |
-| UoM | unit | schema name |
+| value_type, ref_range | same (ref_range OBX-7 W) | |
+| UoM | unit (OBX-6 W); compat rebuilds UoM by the obx_6 rule | O-3 |
 | pd_samp_ms | waveform sample_period_ms float32; dropped elsewhere (always NaN) | |
-| nsamp | waveform nsamp; dropped elsewhere (always 1) | |
+| nsamp | dropped (= len(samples)); compat rebuilds it | ISS-144 |
 | seg_id, dir, file | dropped; source_offset/source_length; compat adds them | file layout is test-only |
 | pat_infos (get_pid_loc_mapping) | patient_to_bed rows; update_patient_info -> compat only | binding has no stays |
 | pat_infos start_t / end_t | time_ns; start/end only in compat | INT64_MIN open end in compat |
@@ -214,7 +206,7 @@ tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtr
 | tokenize_hl7_message, HierarchicalMessage (hl7_tokenizer, hl7_ds) | opaque holders of the raw text (no token lists); tests that inspect tokens stay hl7lite-only |
 | hl7_data_factory(omsg, stream=None) (hl7_ds) | parse_message(prof, text, stream); ValueError on unknown_kind / error as hl7lite |
 | TimeStream (hl7_time) | a Session used only for its time stream |
-| .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own patient_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in extras `value_text` / `samples_text.<i>`, debugging only); datetime64 or ns |
+| .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own patient_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in the `value_text` / `samples_text` columns, debugging only); datetime64 or ns |
 | .get_pid_loc_mapping() | patient_to_bed rows of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
 | read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | Session.add_buffer, compat stay logic (prior=parquet), compat own-header fill, seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
 | read_hl7_file_for_segment(file, fields, verify_message) (hl7_io) | new testing helper `message_fields(text, [(seg, field)])` over C++ `Message` field access |
@@ -255,7 +247,8 @@ Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usa
 
 ## 7. Owner decisions (2026-10-29)
 
-All recommendations accepted except the overrides marked OVERRIDE.
+All recommendations accepted except the overrides marked OVERRIDE. Items 2, 11, 12, 14, 17, 22, 36 and R1, R4 are superseded by
+the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_text/samples_text, no extras; register DV-02/13/16/19/24).
 
 1. Empty/absent OBX-5: accepted (row emitted); OVERRIDE detail (Q17): `value` null, nothing in extras, counted `numbers.empty`.
 2. OBR-4 c2 not a `Signal` name: accepted (dispatch on c1, c2 kept as service_name).

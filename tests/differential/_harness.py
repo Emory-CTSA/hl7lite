@@ -125,9 +125,11 @@ def wave(**kw):
 # ------------------------------------------------------------------ field-level comparison (raw, nothing normalised)
 KIND = {"HL7ADTData": "adt", "HL7VitalsData": "vitals", "HL7AlarmData": "alarm", "HL7WaveformData": "waveform"}
 # baseline row key -> hl7core bed/adt row column (the nearest equivalent; DV rows describe why they differ)
-ROW_MAP = {"msh_time": "msg_time_ns", "profile": "profile", "hl7_type": "hl7_type", "control_id": "control_id",
-           "deployment": "deployment", "hospital": "hospital", "bed_unit": "bed_unit", "bed_id": "bed_id",
-           "src": "src", "msg_type": "service_name", "start_t": "obr_start_ns", "end_t": "obr_end_ns",
+# ISS-144: profile -> msg_profile (MSH-21 whole), deployment -> processing_id, msg_type -> service (OBR-4 whole, DV-02),
+# UoM -> unit (OBX-6 whole, DV-44); channel_id and nsamp have no hl7core column (DV-16, DV-35)
+ROW_MAP = {"msh_time": "msg_time_ns", "profile": "msg_profile", "hl7_type": "hl7_type", "control_id": "control_id",
+           "deployment": "processing_id", "hospital": "hospital", "bed_unit": "bed_unit", "bed_id": "bed_id",
+           "src": "src", "msg_type": "service", "start_t": "obr_start_ns", "end_t": "obr_end_ns",
            "channel": "channel", "channel_id": "channel_id", "channel_type": "channel_type",
            "obx_start_t": "obx_time_ns", "value_type": "value_type", "UoM": "unit", "ref_range": "ref_range",
            "pd_samp_ms": "sample_period_ms", "nsamp": "nsamp"}
@@ -136,6 +138,12 @@ ROW_PATIENT = {"pid": "patient_id", "visit_id": "visit_id", "first_name": "given
 PAT_MAP = {"hospital": "hospital", "bed_unit": "bed_unit", "bed_id": "bed_id", "pid": "patient_id",
            "visit_id": "visit_id", "first_name": "given_name", "last_name": "family_name",
            "middle_initial": "middle_initial", "start_t": "time_ns", "end_t": None}
+
+
+def service_name(service):
+    """OBR-4 component 2 of the first repetition (the baselines' msg_type) from the hl7core `service` whole field."""
+    parts = (service or "").split("~", 1)[0].split("^")
+    return parts[1] if len(parts) > 1 else ""
 
 
 def diff(r, c):
@@ -156,7 +164,7 @@ def diff(r, c):
     if len(r["rows"]) == len(c["rows"]):
         pool = list(c["rows"])
         for a in r["rows"]:
-            j = next((j for j, b in enumerate(pool) if b.get("service_name") == a.get("msg_type")), 0)
+            j = next((j for j, b in enumerate(pool) if service_name(b.get("service")) == a.get("msg_type")), 0)
             crows.append(pool.pop(j))
     ckinds = sorted({b["kind"] for b in c["rows"]})
     if len(ckinds) > 1:

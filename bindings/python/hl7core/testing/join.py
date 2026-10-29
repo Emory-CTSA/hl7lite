@@ -11,8 +11,9 @@ import numpy as np
 from ..session import INT64_MIN, KindBatch
 
 BED_KEYS = ("hospital", "bed_unit", "bed_id")
-PATIENT_COLUMNS = ("patient_id", "visit_id", "visit_id_pid18", "visit_id_pv119", "given_name", "family_name",
-                   "middle_initial", "patient_class")
+# ISS-144: patient_id_raw, patient_name added
+PATIENT_COLUMNS = ("patient_id", "patient_id_raw", "visit_id", "visit_id_pid18", "visit_id_pv119", "patient_name",
+                   "given_name", "family_name", "middle_initial", "patient_class")
 
 
 def _cols(x) -> dict:

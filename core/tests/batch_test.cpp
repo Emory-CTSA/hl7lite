@@ -270,7 +270,11 @@ TEST_CASE("generated tables agree with the row structs and batches", "[batch][sc
     CHECK(b.column_count() == schema::kinds[k].column_count);
     CHECK(b.kind() == k);
     CHECK(b.rows() == 0);
-    CHECK(std::string(schema::kinds[k].columns[schema::kinds[k].column_count - 1].name) == "extras");
+    // the `common` kinds end with extras; the named-group kinds (bed_common/patient_common) have none (ISS-144)
+    bool ex = false;
+    for (std::size_t c = 0; c < schema::kinds[k].column_count; ++c) ex = ex || std::string(schema::kinds[k].columns[c].name) == "extras";
+    CHECK(ex == (k < HL7C_KIND_BED_ALARM));
+    if (ex) CHECK(std::string(schema::kinds[k].columns[schema::kinds[k].column_count - 1].name) == "extras");
   }
   schema::AdtEventRow row;  // row structs compile; nullable columns are optional
   row.event_code = "A01";
