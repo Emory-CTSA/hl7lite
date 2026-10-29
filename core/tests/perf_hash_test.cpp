@@ -1,0 +1,112 @@
+// Output-hash pin (ISS-150, perf plan P0): BedRowBuilder over a small committed slice of each synthetic corpus class
+// (core/tests/fixtures/perf/*.hl7, the first records of bench/corpus via bench/gen_corpus.py) plus a few hand-made
+// rejects; every column buffer (validity, offsets, data, list children) of every output kind is hashed (FNV-1a 64)
+// and compared with core/tests/perf_hashes.txt. Regenerate: HL7CORE_UPDATE_HASHES=1 ./hl7core_tests "[perf_hash]".
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "golden_replay.hpp"
+#include "hl7core/bed_rows.hpp"
+#include "hl7core/corpus.hpp"
+
+using namespace hl7core;
+using std::string;
+
+namespace {
+
+struct Fnv {
+  std::uint64_t h = 1469598103934665603ULL;
+  void bytes(const void* p, std::size_t n) {
+    const auto* b = static_cast<const std::uint8_t*>(p);
+    for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ULL;
+  }
+  void num(std::uint64_t v) { bytes(&v, sizeof v); }
+};
+
+void hash_column(Fnv& f, const Column& c) {
+  f.num(static_cast<std::uint64_t>(c.length));
+  f.num(c.validity.size());
+  f.bytes(c.validity.data(), c.validity.size());
+  f.num(c.data.size());
+  f.bytes(c.data.data(), c.data.size());
+  f.num(c.offsets.size());
+  f.bytes(c.offsets.data(), c.offsets.size() * sizeof(std::int64_t));
+  f.num(c.children.size());
+  for (const Column& k : c.children) hash_column(f, k);
+}
+
+// "<kind> <rows> <hash>"
+string line(const string& kind, const RecordBatch& b) {
+  Fnv f;
+  f.num(static_cast<std::uint64_t>(b.rows()));
+  for (std::size_t i = 0; i < b.column_count(); ++i) hash_column(f, b.column(i));
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(f.h));
+  return kind + " " + std::to_string(b.rows()) + " " + buf;
+}
+
+void run_text(const string& cls, const string& text, std::vector<string>& out) {
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  REQUIRE(lr.ok());
+  BedRowBuilder rb(lr.profile);
+  RecordSplitter sp(text);
+  std::string_view r;
+  while (sp.next(r)) rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
+  const BedOutputs o = rb.take();
+  for (std::size_t i = 0; i < o.bed.size(); ++i) out.push_back(cls + " " + line(o.bed_kinds[i], o.bed[i]));
+  out.push_back(cls + " " + line("patient_adt_event", o.adt_events));
+  out.push_back(cls + " " + line("patient_to_bed", o.patient_to_bed));
+  out.push_back(cls + " " + line("message_error", o.message_error));
+  out.push_back(cls + " " + line("message_unrouted", o.message_unrouted));
+}
+
+// Hand-made rejects and unrouted messages: the corpus classes produce no message_error / message_unrouted rows.
+string edge_text() {
+  const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
+  const string pv1 = "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
+  auto msh = [](const string& type, const string& id) {
+    return "MSH|^~\\&|APP|FAC|R|R|20240102030405-0500||" + type + "|" + id + "|P|2.6\r";
+  };
+  string t;
+  t += msh("ADT^A01", "E1") + pid + pv1 + "\n\n";                       // adt ok
+  t += msh("ADT^A01", "E2") + pv1 + "\n\n";                             // adt without PID: message_error
+  t += msh("ORU^R01", "E3") + pid + pv1 + "OBR|1||X|NOSUCHKIND|||20240102030405-0500\rOBX|1|NM|A^B||1|\n\n";  // unrouted
+  t += msh("ORU^R01", "E4") + msh("ORU^R01", "E5") + "\n\n";            // multiple MSH
+  t += string("XYZ|1\r") + "\n\n";                                      // not MSH
+  t += msh("ADT^A01", "E6") + pid + pv1 + "NTE|1||caf\xC3\n\n";         // invalid UTF-8
+  return t;
+}
+
+}  // namespace
+
+// frugal: ISS-150
+TEST_CASE("perf hash pin: every output buffer of every kind over a slice of each corpus class", "[perf_hash]") {
+  std::vector<string> got;
+  for (const char* c : {"adt", "alarm", "lab", "vitals", "waveform"})
+    run_text(c, golden::slurp(string(HL7CORE_PERF_FIXTURES_DIR) + "/" + c + ".hl7"), got);
+  run_text("edge", edge_text(), got);
+  REQUIRE(!got.empty());
+
+  const string path = HL7CORE_PERF_HASHES_FILE;
+  if (const char* u = std::getenv("HL7CORE_UPDATE_HASHES"); u && string(u) == "1") {
+    std::ofstream f(path, std::ios::binary);
+    for (const string& l : got) f << l << "\n";
+    SUCCEED("regenerated " << path);
+    return;
+  }
+  std::ifstream f(path);
+  REQUIRE(f.good());
+  std::vector<string> want;
+  for (string l; std::getline(f, l);)
+    if (!l.empty()) want.push_back(l);
+  REQUIRE(got.size() == want.size());
+  for (std::size_t i = 0; i < got.size(); ++i) CHECK(got[i] == want[i]);
+}

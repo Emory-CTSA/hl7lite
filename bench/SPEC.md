@@ -21,7 +21,8 @@ path on the command line by the user; reports contain only the whitelisted field
   patient_to_bed), pending batches taken every 512 messages and every column buffer summed into a sink (rows are
   materialized). A rejected message (utf8, parse, multiple_msh, missing_pid) is an error. The C++ runner reports the
   lexical `segments`/`obx`/`values` like `extract` (a runner lists `full` under `tasks` in `manifest.json`; the C++ harness
-  accepts it only for a runner with `kHasFull`).
+  accepts it only for a runner with `kHasFull`); for `full` the lexical counts are taken outside the timed region (after
+  the per-message timer in the C++ harness, after the per-file timer in `run_bench.py`), so they cost no measured time.
 - Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
   `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;

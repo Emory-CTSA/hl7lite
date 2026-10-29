@@ -367,6 +367,8 @@ def main():
          "the synthetic corpus, and on a large stream any contestant. Their MB/s and msgs/s are rates over that prefix, "
          "so rows of different contestants cover different parts of the stream and are comparable only if the data is "
          "homogeneous (MB/s is the safer rate); their checks are not comparable with full-stream counts.",
+         "- `full` figures before 2026-10-29 included the lexical counting cost (segments/obx/values) inside the timed region; "
+         "it is now counted outside the timer.",
          "- Parallelism changed: synthetic reports in docs/BENCHMARKS.md were produced before the file-level "
          "parallelism change (multi-thread rows then used record-level parallelism within one file); multi-thread "
          "rows from now on use whole files per worker (`threads` = effective workers, min(N, files)).",

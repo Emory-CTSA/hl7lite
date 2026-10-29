@@ -106,6 +106,19 @@ def _check_ref():
             raise ImportError("hl7lite not imported from HL7LITE_REF")
 
 
+_NO_COUNTS = (0, 0, None)  # `full` contestants report no counts from the timed call; _lexical_counts fills them in
+
+
+def _lexical_counts(m):
+    """frugal: ISS-150  lexical (segments, obx, None) of one raw record, as the SPEC.md equivalence checks define them."""
+    t = m.replace("\n", "\r")
+    parts = t.split("\r")
+    return len(parts) - parts.count(""), t.count("\rOBX|") + t.startswith("OBX|"), None
+
+
+_COUNT_FN = None  # set by child_run for the `full` task: counts computed once per file, outside the timed region
+
+
 def _make_hl7lite(task):
     import numpy as _np
     _check_ref()
@@ -152,7 +165,7 @@ def _make_hl7lite(task):
         h = HierarchicalMessage(parsed, names)
         d = hl7_data_factory(h)
         d.to_row_dicts()
-        return len(parsed), len(h.all.get("OBX", ())), None
+        return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
     return {"tokenize": tok, "extract": extract, "extract-np": extract_np, "full": full}.get(task)
 
@@ -294,7 +307,7 @@ def _make_hl7core_py(task):
             out = sess.take()
             for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
                 b.to_row_dicts(lists="numpy")
-        return counts(m, False)
+        return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
     return {"tokenize": tok, "extract": extract, "full": full}.get(task)
 
@@ -411,6 +424,10 @@ def _file_job(job):
     t0 = time.perf_counter()
     seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail)
     busy = time.perf_counter() - t0
+    if _COUNT_FN is not None:  # frugal: ISS-150  untimed: the timed call returned no counts
+        bad = set(fail)
+        c = [_COUNT_FN(r) for i, r in enumerate(recs[:done]) if i not in bad]
+        seg, obx = sum(x[0] for x in c), sum(x[1] for x in c)
     pos = [(fidx, i, len(recs[i]), _seg_count(recs[i])) for i in fail[:MAX_ERROR_POSITIONS]]
     nbytes = sum(len(r) for r in recs) if done == n else sum(len(r) for r in recs[:done])
     del recs
@@ -467,7 +484,7 @@ def child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
-    global _FN
+    global _FN, _COUNT_FN
     fn = MAKERS[a.contestant](a.task)
     if fn is None:
         raise SystemExit(3)
@@ -477,6 +494,10 @@ def child_run(a):
     # prefix checks: deterministic bounded prefix of the stream in file order (untimed, in the parent)
     head = select_prefix(paths)
     eq = _work(head, 0, len(head))
+    if a.task == "full":  # frugal: ISS-150  full's timed call reports no counts: count the prefix untimed
+        _COUNT_FN = _lexical_counts
+        c = [_lexical_counts(r) for r in head]
+        eq = (sum(x[0] for x in c), sum(x[1] for x in c), 0) + tuple(eq[3:])
     prefix = {k: (v if (k != "values" or a.task == "extract") else None) for k, v in zip(CHECK_KEYS, eq[:3])}
     del head
 

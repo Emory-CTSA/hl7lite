@@ -1,0 +1,17 @@
+[
+  {"ref": "$q36", "type": "issue", "title": "Missing PID: ADT message raises an error; waveform/vitals/alarm message does not update patient_to_bed (Q36)", "tags": ["task"],
+   "body": "Owner decision 2026-10-29. ADT with no PID: error (counted, message dropped, code in the report). Bed-centric message (waveform, vitals, alarm) with no PID: keep the bed rows, add no patient_to_bed row, so earlier ADT patient mapping is not overwritten. Replaces the 'no patient' observation behavior pinned by test_assign_patients_on_session_outputs. Update docs/HL7CORE_PY.md Q36, the differential pins and the register rows; add C++ and binding tests.",
+   "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$perf", "type": "issue", "title": "hl7core-py full task is 2.6-20x slower than hl7lite: add batch ingest (add_buffer/take) to binding, compat layer and bench contestant", "tags": ["bug"],
+   "body": "Bench 2026-10-29: full/adt 884 msg/s vs hl7lite-0.1.5 18,378; full/vitals 235 vs 611. Cause: parse_message builds/takes session batches per call. Fix: batch path for full (Session.add_buffer + take once per stream), compat to_row_dicts over batches; reach at least hl7lite-0.1.5 on every class or document the remaining gap. Regression: bench smoke test plus a per-message overhead guard.",
+   "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$cppfull", "type": "issue", "title": "Add a C++ hl7core runner for the full task so all contestants are measured on it", "tags": ["task"],
+   "body": "bench/SPEC.md says full is hl7lite-only; the C++ runner implements tokenize and extract only. Add full (bed_rows builder through the profile) to bench/runners/hl7core and bench/SPEC.md, keep ledger format, re-run on an idle machine.",
+   "links": {"part_of": ["REQ-068"], "depends_on": ["$perf"]}},
+  {"ref": "$tests", "type": "issue", "title": "Restore whole-app engine parity and wheel profile packaging tests removed by B4", "tags": ["task"],
+   "body": "B4 deleted tests/differential/test_engine_parity_app.py and test_wheel_profile.py (they drove the Group C bridge). Re-create the coverage against the hl7core binding: whole-app run through hl7core.testing.compat versus the baseline refs, and a wheel build that checks the packaged emory profile loads.",
+   "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$house", "type": "issue", "title": "Housekeeping after B4: docs (setup.py/Cython mentions), suspect REQ-016/REQ-032, stale item evidence, ISS-111, .venv pip shebang", "tags": ["task"],
+   "body": "README.md, docs/TESTING.md, docs/ARCHITECTURE.md, docs/DESIGN.md; re-check and baseline REQ-016 and REQ-032; old code:setup.py/hl7lite evidence in DES-004, REQ-010/011/012, ISS-001/002, DES-005, CON-005; mark ISS-111 implemented; fix .venv/bin/pip shebang (python -m pip --force-reinstall pip --no-deps, no venv deletion).",
+   "links": {"part_of": ["REQ-068"]}}
+]

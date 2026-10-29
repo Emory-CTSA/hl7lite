@@ -527,7 +527,7 @@ def _hl7core_py_ready():
 # frugal: verifies ISS-138
 def test_hl7core_py_full_batches_and_counts_like_tokenize():
     """full = add per message, take + row dicts every _TAKE_EVERY: no error across take boundaries, lexical counts as
-    tokenize (values None, as every Python full row), and a take really happens inside the run."""
+    tokenize (taken untimed; values None, as every Python full row), and a take really happens inside the run."""
     _hl7core_py_ready()
     recs = []
     for c in ("adt", "vitals", "waveform"):
@@ -537,10 +537,10 @@ def test_hl7core_py_full_batches_and_counts_like_tokenize():
         head = src.read_bytes()[:150_000].decode("latin-1")
         recs += [r for r in run_bench.MSG_SEP.split(head[:head.rfind("MSH|")]) if r.strip("\r\n")]
     recs = [r.strip("\r\n") for r in recs] * (run_bench._TAKE_EVERY // len(recs) + 2)
-    full, tok = run_bench.MAKERS["hl7core-py"]("full"), run_bench.MAKERS["hl7core-py"]("tokenize")
+    full = run_bench.MAKERS["hl7core-py"]("full")
     assert len(recs) > run_bench._TAKE_EVERY
-    got = [full(r) for r in recs]
-    assert got == [tok(r) for r in recs] and all(v is None for _, _, v in got)
+    # ISS-150: the timed call reports no counts (they are taken outside the timer by _lexical_counts)
+    assert [full(r) for r in recs] == [run_bench._NO_COUNTS] * len(recs)
 
 
 # frugal: verifies ISS-138

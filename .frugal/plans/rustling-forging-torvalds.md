@@ -1,53 +1,58 @@
-# Plan: hl7core minimal, consistent extraction (owner decisions 2026-10-29), compat shrink
+# Plan: cut the cost of `full` and the Python binding overhead (hl7core C++ and hl7core-py)
 
 ## Context
-Owner review of the divergence register (docs/HL7LITE_HL7CORE_DIVERGENCES.md, 21 accepted / 18 fix / 4 merged) and a
-read-only review of hl7core output columns (docs/HL7CORE_REVIEW.md, findings F1-F20, work items W1-W14, target spec (c),
-compat table (e)). Goal: hl7core extracts the minimal data a database needs, with HL7-standard field semantics and
-native types; anything not parsed to a native type is stored as a whole-field (or whole-segment) string; no
-component-level `extras`. The hl7lite compat layer stays minimal. Supersedes the previous plan (B0-H6, done).
+Owner request 2026-10-29, corrected: the vitals/waveform msg/s "slowness" is a mischaracterization (message size). Two real
+areas remain: (A) `full` is much slower than `extract` per byte; (B) hl7core-py overhead vs C++ (extract/tokenize ~13x below
+C++ on adt; full limited by row-dict construction and per-message call cost). Vitals and lab are simply the worst classes
+for (A) and are used as the measuring sticks.
+Measured (single core, synthetic): `extract` runs 0.86-1.35 GB/s on every class (msg/s differences are message size);
+C++ `full` MB/s: adt 206, waveform 139, alarm 71, mixed 72, lab 52, vitals 50. hl7core-py loses 3-4x only to
+row-dict construction. Profile (instructions/byte, vitals 125): header columns copied per row 31.6; UTF-8 re-check per
+string 18.0; obx_codes second pass 10.5; per-row bookkeeping ~10; time parse 8.7; whole-message UTF-8 7.0; obx_3 lookup ~7;
+Message::field calls 6.9; put_bytes byte-copy 4.3; waveform per-sample float loop 31.6 of 50. Prototypes with identical
+output hashes: vitals 52 -> 72 MB/s, waveform 165 -> 354 MB/s (items 1-4). Scratch prototypes/driver in the Plan agent's
+scratchpad (drv/drv.cpp, abl/, py/za.py); full analysis in this conversation's last report.
 
-Owner resolutions: MSH-3/4/21 whole field, MSH-11 as code; DV-05/40 round to 9 fraction digits; verify_message warns
-"unsupported" (QC is a later step); renamed ADT columns replace the *_msh/*_evn ones; DV-12/36: bed observations kept,
-patient-centric observations dropped when pid missing (warn + count, never skip the message), OBR messages with no pid do
-not update patient_to_bed.
-Defaults taken for the review's open questions (owner may override): O-1 rename hospital_msh4 -> sending_facility and
-source_app -> sending_app; O-2 drop service_name; O-3 unit = OBX-6 whole string; O-4 drop nsamp, keep samples_text (whole
-OBX-5, only when a token is bad) and event_tz_offset_min; O-5 "no pid" = empty/unparsable PID-3, an observation survives
-if its own source gives a non-empty patient id; O-6 waves after the last period OBX get a null period, counted; O-7 every
-ADT event writes a patient_to_bed row with event_code; O-8 HL7 `""` maps to null; O-9 error tables keep the whole text with
-a profile cap (default 1 MiB) and a truncated flag.
+Owner decisions: encoded columns / layout+ABI change ALLOWED; Arrow export via zero-copy large_string/large_list; hl7core-py
+bench split into columnar `full` and a separate `full-rows`; the runner's lexical_counts moves OUTSIDE the timed region.
+Defaults: no OBX-14 timestamp cache (synthetic data cannot show a gain, real-data repetition unknown; do the single-pass
+`time()` cleanup only). Profile text must be UTF-8 validated at load (verify; add the check if missing) before trusting it.
 
-## Items to register (frugal-capture, dry run -> confirm -> --apply -> approve; each part_of REQ-068)
-One issue per work item, ordered by depends_on (details and file lists: docs/HL7CORE_REVIEW.md section (d)):
-- W7 recipes total (pid_3/pid_5/obx_3/obx_6 shapes) - no schema change - first
-- W6 waveform period per preceding waves + OBX-6 unit + skipped-OBX count; W11 OBR-8 empty -> OBR-7 and fraction rounding
-- W1-W5, W8, W10 ONE schema bump (msg header whole fields; drop profile/hospital_pv1/extras/channel_id*/service_name/nsamp/
-  event_code_msh/_evn; add obx_id/obx_subid/obx_instance_id/service/status/obx_seg/value_text; patient_to_bed gains
-  patient_name, patient_id_raw, event_code, source_offset, bed_raw)
-- W9 no-pid policy + dropped_no_pid / pid_conflict counters + warnings (Python logs one warning per take)
-- W12 message_unrouted and message_error outputs (kind ids append-only 10, 11) + ABI 5 additive
-- W13 compat shrink: drop _dedup, first-stay in update_patient_info (keep get_pid_loc_mapping), seg_id, extract_bed_id,
-  parse_message_outcome; verify_message -> warnings.warn("unsupported") and continue; rebase _alarm_channel/_alarm_text on
-  obx_*/value_text; per-backend expected diffs in tests/hl7lite/versions.py
-- W14 docs: HL7CORE_PY.md to the target spec; fix register test paths (F20: test_core_rows.py, test_time_engines.py,
-  test_engine_parity_app.py, differential/test_threading.py do not exist); register rows -> `done` as each lands
-- Re-run the real benchmark after the schema bump (idle machine) and import to the ledger
+## Items to register (frugal-capture, dry run -> confirm -> --apply -> approve; part_of REQ-034 or REQ-068)
+- P0 baseline: output-hash pin test over a slice of each corpus class (all output buffers, extend core/tests/digests.txt
+  style, fixtures from bench/corpus via a small committed sample) + runner lexical_counts outside the timed region
+  (bench/runners/hl7core/hl7core_runner.cpp, bench/run_bench.py contestant, SPEC.md note) + per-stage instructions-per-byte bench
+- P1 strings: trusted appends for pieces cut from the already-checked message; fix `put_bytes` byte-wise copy; SIMD ASCII fast
+  path in `valid_utf8` with hardware-independent dispatch (AVX2 -> SSE2 -> scalar, CON-009 gate); profile loader UTF-8 validation
+- P2 waveform: use the `decode_floats` kernel (text.hpp) for samples with per-token fallback preserving NaN/rounded/too_wide counters
+- P3 headers: write OBR-constant columns once per OBR with bulk copy and validity bits; end-of-row check once per OBR
+  (keep a debug-mode per-row invariant check)
+- P4 per-row: one OBX-3 cache per BedRowBuilder (REQ-033: member, not thread_local; cleared on separator change; recipe error
+  counts preserved), fixed array instead of `done_` vector, channel name as view, single field walk per OBX, high-water reserve
+  after take; single-pass `time()` (no timestamp cache)
+- P5 encoded columns (ABI bump to 6, additive reader support kept for 5): dictionary/run-end encoding for header and
+  low-cardinality columns; schemagen support; Python/Arrow mapping (dictionary arrays); only after P1-P4 are measured
+- P6 Python: zero-copy `KindBatch.to_arrow` (large_string/large_list over existing buffers), `Outputs.to_arrow`/`Session.take_arrow`,
+  numpy views primary; bench `full` = columnar, new `full-rows` = row dicts; compat keeps row dicts
+- P6b Python per-call overhead (area B): profile hl7core-py `tokenize`/`extract`/`full` contestants (bench/run_bench.py maker,
+  Session.add/add_list/add_buffer, Outcome objects, split_buffer, counters) on adt/alarm/lab (small messages) and find why extract is
+  ~13x below C++ (does the contestant run the whole builder?); fix: bulk `add_buffer` path with no per-message Python objects
+  (lazy Outcomes), tokenize-only and extract-only entry points in the binding if the contestant lacks them, GIL-free batch call
+  (contract REQ-033 kept); target: Python within 1.3x of C++ on adt/alarm/lab for the columnar `full` and within 2x for
+  tokenize/extract; regression guard like test_session's overhead guard
+- P7 re-bench on an idle machine pinned to one core; import to ledger; update docs/BENCHMARKS and the register notes
 
-## Execution order and method
-W7 -> W6+W11 -> schema bump (W1-W5, W8, W10) -> W9 -> W12 -> W13 -> W14 -> benchmark. One agent per step, at most two in
-flight, only when files are disjoint (W13/W14 can overlap W12). Commit per step on p0-hl7core-plan; nothing pushed.
-Each step: Catch2 tests next to the code, binding tests in tests/hl7core_py, differential pins updated to the new
-behavior and labelled by DV id (never weakened), schema regen via core/tools/schemagen, digests regen (core/tests/digests.txt),
-register rows moved to `done`. Compat: the minimum that keeps tests/hl7lite and tests/differential runnable; every
-expected difference carries a DV id.
+## Order
+P0 -> P1 -> P2 -> P3 -> P4 -> P6 and P6b (parallel with the C++ steps, disjoint files) -> P5 -> P7. One agent per step, at most two in flight on disjoint
+files (P6 Python can overlap P3/P4 C++). Commit per step on p0-hl7core-plan; nothing pushed. A step lands only if the output
+hash pin is identical (except P5 which re-pins with a documented format change), ctest/asan/pytest green, and CON-009 holds.
 
 ## Verification
-cmake build + ctest (new Catch2 cases), `tools/test_matrix.sh asan`, full `.venv/bin/python -m pytest -q` (also `-m slow`
-once at the end), `--backend=hl7core` and `--hl7lite-ref=0.2.0` runs for tests/hl7lite, `frugal index`, `frugal annotate
-check`, profile parity (core/tests/profile_parity.cmake). No behavior change to hl7lite baselines.
+cmake build + ctest, `tools/test_matrix.sh asan` (exact-size buffers, UTF-8 straddling 32-byte boundaries), full pytest,
+`perf stat -e instructions` per stage on core 5 (hardware-independent comparison), real timing only on a quiet pinned core.
+Targets (single core, C++ `full`, MB/s; from prototypes): vitals 50 -> >=72 after P1-P4 (about 120 projected), lab 59 -> 73
+(115), alarm 81 -> 108 (150), waveform 165 -> 354, adt 242 -> 316; hl7core-py columnar `full` equal to C++.
 
 ## Risks
-Schema bump changes record_version and digests (one pass); unit/period semantics (W6) need golden fixtures with
-`wave, period, wave, wave, period` and an OBX-6 other than ms; recipe totality (W7) must not change existing parity goldens
-without a DV row.
+Weaker per-row invariant (P3); UTF-8 trust (P1); SIMD dispatch must stay hardware-independent; every cache/scratch is a member
+(REQ-033); large_* Arrow types visible to consumers; P5 is an ABI/format change (digests re-pinned, differential pins reviewed).

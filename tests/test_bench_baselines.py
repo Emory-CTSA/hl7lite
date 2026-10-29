@@ -45,8 +45,11 @@ def test_hl7core_py_maker_counts_match_lexical_checks():
         fn = run_bench._make_hl7core_py(task)
         for m in recs:
             seg, obx, vals = fn(m)
+            if task == "full":  # ISS-150: counts come from _lexical_counts, outside the timer
+                assert (seg, obx, vals) == run_bench._NO_COUNTS
+                seg, obx, vals = run_bench._lexical_counts(m)
             assert seg == len([s for s in m.replace("\n", "\r").split("\r") if s]) and obx == m.count("\rOBX|") + m.startswith("OBX|")
-            assert (vals is not None) == (task == "extract")
+            assert (vals is not None) == (task == "extract")  # frugal: verifies ISS-150
     assert run_bench._make_hl7core_py("bogus") is None
 
 

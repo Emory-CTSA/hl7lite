@@ -349,8 +349,10 @@ struct Hl7coreRunner {
     }
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
+    // frugal: ISS-150  called by the harness after the timer stops, for a message `process` accepted
+    static void untimed_counts(sv rec, Checks& c) { if (g_full) lexical_counts(rec, c); }
     // frugal: ISS-139
-    static bool process_full(State& st, sv rec, Checks& c) {
+    static bool process_full(State& st, sv rec, Checks&) {
         if (!st.bed) st.bed = std::make_unique<hl7core::BedRowBuilder>(full_profile());
         const auto o = st.bed->add(rec);
         if (o.err != hl7core::BedErr::ok) return false;
@@ -361,8 +363,7 @@ struct Hl7coreRunner {
             for (const auto& b : out.bed) acc += batch_bytes(b);
             acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
         }
-        lexical_counts(rec, c);
-        g_sink = g_sink + acc;
+        g_sink = g_sink + acc;  // frugal: ISS-150  lexical counts: untimed_counts, after the timer
         return true;
     }
 

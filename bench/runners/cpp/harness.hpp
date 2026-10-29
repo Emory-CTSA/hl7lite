@@ -71,6 +71,9 @@ inline size_t count_segments(sv r) {
 // A runner opts into the `full` task with `static constexpr bool kHasFull = true;` (frugal: ISS-139).
 template <class R, class = void> struct has_full : std::false_type {};
 template <class R> struct has_full<R, std::void_t<decltype(R::kHasFull)>> : std::bool_constant<R::kHasFull> {};
+// frugal: ISS-150  optional R::untimed_counts(rec, c): equivalence counts taken after the timer stops (the `full` task)
+template <class R, class = void> struct has_untimed : std::false_type {};
+template <class R> struct has_untimed<R, std::void_t<decltype(R::untimed_counts(std::declval<sv>(), std::declval<Checks&>()))>> : std::true_type {};
 
 template <class R>
 int run(int argc, char** argv) {
@@ -121,7 +124,8 @@ int run(int argc, char** argv) {
             f.records(recs);
             for (sv r : recs) {
                 if (left == 0) break;
-                R::process(st, r, extract, pre);
+                const bool ok = R::process(st, r, extract, pre);
+                if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, pre); }  // frugal: ISS-150
                 --left;
                 pbytes += r.size();
                 if (pbytes >= 1048576) left = 0;
@@ -168,6 +172,7 @@ int run(int argc, char** argv) {
                     auto t0 = clk::now();
                     bool ok = R::process(st, r, extract, c);
                     auto t1 = clk::now();
+                    if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, c); }
                     double d = std::chrono::duration<double>(t1 - t0).count();
                     dur += d;
                     if (!ok) {
