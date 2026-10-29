@@ -4,7 +4,7 @@
 - `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `PlanExtractor` below. The bench runner's `--router`
   task (`process_router`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for/engine_for`
   (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
-- Python: `hl7lite.hl7_core_path` covers OBX.5 NM values only; see "C ABI and Python" below.
+- Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
 ## Wiring (opt-in; `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`)
 - `PlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
@@ -72,8 +72,7 @@
 ## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
 - `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
   `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
-- `hl7lite.hl7_core_path`: `HL7LITE_ENGINE=auto|hl7core|python` (auto = hl7core when importable). `extract_obx_numbers`: OBX.5 NM values
-  per OBX row. `CoreRows`: the legacy rows (ABI 4, below). The Python path is the oracle.
+- Removed from main (ISS-129; history and baselines via tags): `hl7lite.hl7_core_path` (`HL7LITE_ENGINE`, `extract_obx_numbers`, `CoreRows`).
 - Legacy rows (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the
   pure-Python `HL7*Data.to_row_dicts()` rows and `get_pid_loc_mapping()` entries from one message: kinds adt/vitals/alarm/waveform by the
   profile's `kind_for` plus the legacy MSH-9/OBR-4 shape guards, header via the recipes `pv1_3`/`pid_3`/`pid_5`/`pid_18` and the legacy time
@@ -81,7 +80,7 @@
   the legacy strings (no OBX-5 decoding). Where the legacy code raised, the message is an error code and stores nothing. Site content
   (signal types, channel_to_type, sample-period marker) is set by the caller (`hl7c_rows_option`), never in core (REQ-018). C ABI:
   `hl7c_rows_create/free/option/kind_name/error_name/batch_create`, `hl7c_extract_message` (one batch per kind + `HL7C_ROWS_PAT`); Python
-  `hl7core.Rows`. `hl7_io.read_hl7_file(engine=...)` uses it under HL7LITE_ENGINE (rejected messages are logged and skipped, design D8).
+  `hl7core.Rows` (deprecated, ISS-135: DeprecationWarning on construction; use `hl7core.Session`). The `hl7_io.read_hl7_file(engine=...)` switch is gone from main.
   Parity: `tests/differential/test_core_rows.py` (fixtures, corpus slices, full corpus `-m slow`: 46987 messages, 183184 rows equal, 432 R-04 errors on
   both sides).
 - Packaging: CMake install/export (`hl7core::hl7core`, `hl7core::hl7core_c`), opt-in clean-install ctest (docs/TESTING.md).

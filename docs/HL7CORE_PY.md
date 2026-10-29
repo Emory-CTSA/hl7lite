@@ -25,7 +25,8 @@ Non-goals
 - Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core.testing`.
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
 - Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
-- Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it).
+- Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it, not removes it).
+- Deprecation (H6, ISS-135): `hl7core.Rows(...)` emits a `DeprecationWarning` on construction pointing to `hl7core.Session`; the class and ABI 4 stay.
 
 ## 2. Python API
 

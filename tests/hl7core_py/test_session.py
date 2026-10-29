@@ -19,6 +19,13 @@ def test_abi_version_is_5_and_abi4_rows_stay():
         assert k in hc.kind_names()
 
 
+# frugal: verifies ISS-135
+def test_rows_construction_is_deprecated(emory_json):
+    with pytest.warns(DeprecationWarning, match="hl7core.Session"):
+        r = hc.Rows(emory_json)
+    assert isinstance(r.new_batches(), list)
+
+
 # frugal: verifies ISS-132
 def test_load_profile_sources_and_errors(emory_json):
     for src in (EMORY, str(EMORY), emory_json, emory_json.encode(), json.loads(emory_json)):

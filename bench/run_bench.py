@@ -35,7 +35,7 @@ SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_out
 # hl7lite baselines (ISS-134): each runs in its OWN child process with PYTHONPATH = the pinned checkout printed by
 # tools/hl7lite_ref.sh VERSION, so the repo's hl7lite/ is never imported. "hl7lite" keeps its ledger identity and is v0.1.0.
 BASELINES = {"hl7lite": "0.1.0", "hl7lite-0.1.5": "0.1.5", "hl7lite-0.2.0": "0.2.0"}
-PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy")
+PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy", "hl7core-py")
 DEFAULT_PY = PY_CONTESTANTS
 HL7LITE_NAMES = tuple(BASELINES)
 # Per-contestant run policy (REQ-041). tier: measured (always run) | frozen (run only when no current ledger row);
@@ -238,7 +238,56 @@ def _make_hl7apy(task):
     return {"tokenize": tok, "extract": extract}.get(task)
 
 
-MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy}
+_TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound memory
+
+
+def _make_hl7core_py(task):
+    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize = Session.add (C++ parse, dispatch,
+    row building); extract = the same plus the lexical OBX.5 value count; full = parse_message(...).to_row_dicts(). A message
+    the session rejects raises (counted as an error). segments/obx/values are lexical on the raw text (SPEC.md)."""
+    import hl7core as hc
+    prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
+    sess = hc.Session(prof)
+    n = [0]
+
+    def counts(m, want_values):
+        segs = [s for s in m.replace("\n", "\r").split("\r") if s]
+        nobx = nvals = 0
+        for s in segs:
+            if s[:4] == "OBX|":
+                nobx += 1
+                if want_values:
+                    f = s.split("|", 6)
+                    v = f[5] if len(f) > 5 else ""
+                    if v:
+                        nvals += 1 + v.count("~") + v.count("^")
+        return len(segs), nobx, (nvals if want_values else None)
+
+    def add(m):
+        o = sess.add(m)
+        if o.error:
+            raise ValueError(o.error)
+        n[0] += 1
+        if n[0] % _TAKE_EVERY == 0:
+            sess.take()
+
+    def tok(m):
+        add(m)
+        return counts(m, False)
+
+    def extract(m):
+        add(m)
+        return counts(m, True)
+
+    def full(m):
+        hc.parse_message(prof, m, sess, strict=True).to_row_dicts()
+        return counts(m, False)
+
+    return {"tokenize": tok, "extract": extract, "full": full}.get(task)
+
+
+MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy,
+          "hl7core-py": _make_hl7core_py}
 
 
 def contestant_version(name):
@@ -250,6 +299,9 @@ def contestant_version(name):
             sha = subprocess.run(["git", "-C", ref, "rev-parse", "--short=12", "HEAD"], capture_output=True,
                                  text=True).stdout.strip() or "unknown"
             return f"{v} hl7lite-v{v} {sha}"
+        if name == "hl7core-py":
+            import hl7core
+            return f"hl7core-py {metadata.version('hl7core')} abi{hl7core.ABI_VERSION}"
         return metadata.version({"python-hl7": "hl7", "hl7apy": "hl7apy"}[name])
     except Exception:
         return "unknown"
@@ -834,7 +886,7 @@ def print_plan(a):
 
 # pinned baselines import hl7lite only inside their own child, so only its third-party deps are checked here
 PY_IMPORTS = {**{n: ("numpy", "lz4") for n in BASELINES},
-              "python-hl7": ("hl7",), "hl7apy": ("hl7apy",)}
+              "python-hl7": ("hl7",), "hl7apy": ("hl7apy",), "hl7core-py": ("numpy", "hl7core")}
 
 
 def preflight(names, import_module=None):
@@ -1274,7 +1326,7 @@ def main(argv=None):
     ap.add_argument("--force-rerun", dest="force_rerun", action="store_true",
                     help="rerun even if the stream's file count/bytes differ from the old report's")
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
-    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite hl7lite-0.1.5 hl7lite-0.2.0 python-hl7 hl7apy; plus manifest names; planned: hl7core-py)")
+    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite hl7lite-0.1.5 hl7lite-0.2.0 python-hl7 hl7apy hl7core-py; plus manifest names)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
     ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
     ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)

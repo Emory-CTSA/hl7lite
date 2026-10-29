@@ -38,13 +38,6 @@
    "slow": true,
    "warmup": true,
    "supports_min_passes": true
-  },
-  {
-   "name": "hl7core-py",
-   "version": "planned (H3): hl7core Python binding, independent subprocess",
-   "cmd": "",
-   "tier": "measured",
-   "planned": true
   }
  ]
 }

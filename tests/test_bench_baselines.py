@@ -21,7 +21,7 @@ def refs(monkeypatch):
 
 
 def test_contestant_selection():
-    assert run_bench.DEFAULT_PY == ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0", "python-hl7", "hl7apy")
+    assert run_bench.DEFAULT_PY == ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0", "python-hl7", "hl7apy", "hl7core-py")
     assert "hl7lite-repo" not in run_bench.PY_CONTESTANTS and not hasattr(run_bench, "REPO_FALLBACK")
     assert run_bench.BASELINES["hl7lite"] == "0.1.0"
     for n in run_bench.HL7LITE_NAMES:
@@ -30,18 +30,24 @@ def test_contestant_selection():
     assert run_bench.contestant_meta("hl7lite-0.2.0")["tier"] == "frozen"
 
 
-def test_planned_hl7core_py_registered_not_runnable():
-    assert "hl7core-py" in run_bench.planned_contestants()
+def test_hl7core_py_is_a_measured_python_contestant():
+    assert "hl7core-py" in run_bench.PY_CONTESTANTS and "hl7core-py" in run_bench.DEFAULT_PY
+    assert "hl7core-py" not in run_bench.planned_contestants()
     assert "hl7core-py" not in run_bench.load_manifest()
-    assert "hl7core-py" not in run_bench.DEFAULT_PY
+    assert run_bench.contestant_meta("hl7core-py")["tier"] == "measured"
+    assert run_bench.child_env("hl7core-py") is not None  # inherits; no pinned checkout
 
 
-def test_planned_row_is_skipped(tmp_path):
-    lst = tmp_path / "l"
-    lst.write_text("")
-    a = argparse.Namespace()
-    rows = run_bench.run_one(a, {}, "hl7core-py", "tokenize", ("g", lst, []), 1, tmp_path)
-    assert rows[0]["skipped"] and rows[0]["skip_detail"] == "planned" and rows[0]["contestant"] == "hl7core-py"
+def test_hl7core_py_maker_counts_match_lexical_checks():
+    pytest.importorskip("hl7core")
+    recs = run_bench.load_records(str(BENCH / "corpus" / "vitals.hl7"))[:5]
+    for task in ("tokenize", "extract", "full"):
+        fn = run_bench._make_hl7core_py(task)
+        for m in recs:
+            seg, obx, vals = fn(m)
+            assert seg == len([s for s in m.replace("\n", "\r").split("\r") if s]) and obx == m.count("\rOBX|") + m.startswith("OBX|")
+            assert (vals is not None) == (task == "extract")
+    assert run_bench._make_hl7core_py("bogus") is None
 
 
 def test_child_env_points_at_ref(refs, monkeypatch):

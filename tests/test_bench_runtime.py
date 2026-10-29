@@ -48,7 +48,7 @@ def _write_records(path, recs):
 def test_contestant_table_and_manifest_tiers():
     m = run_bench.load_manifest()
     meta = {n: run_bench.contestant_meta(n, m) for n in (*run_bench.PY_CONTESTANTS, *m)}
-    assert {n for n, v in meta.items() if v["tier"] == "measured"} == {"hl7core"}
+    assert {n for n, v in meta.items() if v["tier"] == "measured"} == {"hl7core", "hl7core-py"}
     assert {n for n, v in meta.items() if v["capped"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if v["slow"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if not v["warmup"]} == {"python-hl7", "hl7apy"}
