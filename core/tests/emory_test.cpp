@@ -188,3 +188,32 @@ TEST_CASE("emory: no site or vendor literal appears in core/include or core/src"
   for (const string& h : hits) INFO(h);
   CHECK(hits.empty());
 }
+
+// frugal: ISS-142
+// frugal: verifies REQ-021
+TEST_CASE("emory: obx_3 and obx_6 are total over standard component counts (ISS-142, F4)", "[emory][iss142]") {
+  const auto p = emory();
+  Resolver r(p, HookRegistry{});
+  auto get = [&](const char* set, const string& in, const char* out) {
+    const Result& res = r.resolve(set, in);
+    REQUIRE(res.ok());
+    return string(res.get(out));
+  };
+  // obx_3: 4+ components (CWE with alternate coding) use c1..c3
+  CHECK(get("obx_3", "150456^MDC_PRESS^MDC^ALT^alt text^ALTSYS", "name") == "MDC_PRESS");
+  CHECK(get("obx_3", "150456^MDC_PRESS^MDC^ALT^alt text^ALTSYS", "code") == "MDC:150456");
+  CHECK(get("obx_3", "27^^CAPSULE^x^y^z^w", "name") == "CAPSULE:27");  // empty name becomes the code
+  CHECK(get("obx_3", "A^B^C^D", "code") == "C:A");
+  // obx_6: c2 else c1 for any count (O-3 default)
+  CHECK(get("obx_6", "mmHg", "uom") == "mmHg");
+  CHECK(get("obx_6", "mmHg^UCUM", "uom") == "UCUM");
+  CHECK(get("obx_6", "bpm^^", "uom") == "bpm");
+  CHECK(get("obx_6", "^mmHg^UCUM^x^y", "uom") == "mmHg");
+  CHECK(get("obx_6", "a^b^c^d", "uom") == "b");
+  // pid_3 / pid_5 directly
+  CHECK(get("pid_3", "123^^^HOSP^MR^FAC", "mrn") == "123");
+  CHECK(get("pid_3", "I", "mrn") == "");
+  CHECK(get("pid_5", "DOE^JANE^Q", "middle_initial") == "Q");
+  CHECK(get("pid_5", "DOE^JANE^Q^JR", "first_name") == "JANE");
+  CHECK(!r.resolve("pid_5", "A^B^C^D^E^F^G^H^I^J^K^L^M^N^O").ok());
+}

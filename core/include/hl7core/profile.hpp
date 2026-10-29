@@ -150,6 +150,10 @@ struct RecipeSet {
   std::string name;
   std::vector<std::string> outputs;   // declared output names, index = position
   std::uint32_t max_components = 0;   // upper bound for $n where a rule declares no component count
+  // `select` (ISS-142): the repetition of a repeating field that the row builder feeds to the set: the first repetition whose
+  // component `select_component` (1..64; 0 = no select, the first repetition) equals the earliest of `select_prefer`.
+  std::uint32_t select_component = 0;
+  std::vector<std::string> select_prefer;
   std::vector<Rule> rules;
   std::vector<ThenStep> post;         // applied after the winning rule's own then
   std::vector<std::uint32_t> calls;   // recipe sets called by recipe() (load-time cycle check, frame depth)

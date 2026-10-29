@@ -340,3 +340,16 @@ def test_batch_path_per_message_overhead_guard(prof):
 
     a, b = min(looped() for _ in range(3)), min(batched() for _ in range(3))
     assert a >= 5 * b, f"batch path only {a / b:.1f}x faster per message"
+
+
+# frugal: verifies ISS-142
+def test_pid_recipes_are_total_and_pid5_selects_the_legal_name(prof):
+    s = hc.Session(prof)
+    base = adt()
+    s.add(base.replace("MRN7", "123^^^HOSP^MR^FAC").replace("DOE^JANE", "DOE^JANE^Q"))  # CX 6 comps, XPN 3 comps
+    s.add(base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN^Z^^^^L"))                      # L repetition wins
+    s.add(base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN"))                             # no L: the first
+    r = s.take().patient_to_bed.to_row_dicts()
+    assert [(x["patient_id"], x["family_name"], x["given_name"], x["middle_initial"]) for x in r] == [
+        ("123", "DOE", "JANE", "Q"), ("MRN7", "LEE", "ANN", "Z"), ("MRN7", "ALIAS", "A", None)]
+    assert s.report().errors.get("recipe", 0) == 0

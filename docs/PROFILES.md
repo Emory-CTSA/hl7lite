@@ -119,6 +119,7 @@ test (`in_table`, which looks at the keys).
 |---|---|
 | `outputs` | required, non-empty: the output names, unique; the order is the order results report them |
 | `max_components` | optional, 1..64 (default 64): the largest `$n` a template may use where a rule does not fix the count |
+| `select` | optional `{"component": 1..64, "prefer": [codes]}` (ISS-142): for a repeating field the row builder feeds the first repetition whose component N equals the earliest `prefer` code (a code earlier in the list outranks repetition order), else the first repetition; no `errors.shape` is counted for it. Base profile: `pid_5` selects XPN.7 `L`; a site layer opts PID-3 in with `select: {component: 5, prefer: [MR]}` (CX.5). The resolver itself ignores it |
 | `rules` | ordered rules, see [Rules](#rules) |
 | `post` | `then` steps applied after the winning rule's own `then` steps (a common canonicalisation stage) |
 

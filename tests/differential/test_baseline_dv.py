@@ -466,7 +466,7 @@ PINS = {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('adt', None, 1, ['P1'], {'given_name': None, 'middle_initial': 'Q'}, {'errors': {'recipe': 1}}),
+        'core': ('adt', None, 1, ['P1'], {'given_name': 'ANN', 'middle_initial': 'Q'}, {}),  # ISS-142: pid_5 total
     },
     # DV-29
     'pid5_seven_components': {

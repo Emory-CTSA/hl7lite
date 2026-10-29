@@ -76,6 +76,17 @@ def rec(inp, kind_val, as_list=True):
     return {"in": inp, "out": list(val) if as_list else val}
 
 
+def owner(inp, kind_val, expected, tag):
+    """ISS-142 (W7): the recipes are total over standard field shapes. `expected` is the owner rule written here (not the
+    legacy oracle); where it differs from the legacy result the case keeps `legacy` and is tagged `diff` (DV id)."""
+    base = rec(inp, kind_val)
+    if base == {"in": inp, "out": expected}:
+        return base
+    c = {"in": inp, "out": expected, "diff": tag}
+    c["legacy"] = "error" if base.get("error") else base["out"]
+    return c
+
+
 # ---- bed ids ---------------------------------------------------------------------------------------------------------
 
 def wild_beds(key):
@@ -242,15 +253,23 @@ def build_pid_cases():
         return s.split("^") if "^" in s else s
 
     cases = []
-    ins3 = ["", "I", "MRN0000001", "MRN0000002^^^A^MR", "I^^^A^MR", "^^^A^MR", "a^b", "a^b^c", "a^b^c^d", "a^b^c^d^e^f", "a^b^c^d^e^f^g", "^"]
-    ins5 = ["", "TESTPATIENT", "TESTPATIENT^SYNTHETIC^^^^^L", "TESTPATIENT^ONE", "A^B^C^D^E^F^G", "A^B^C", "A^B^C^D", "A^B^C^D^E^F", "A^B^C^D^E^F^G^H", "^^^^^^U", "^"]
+    ins3 = ["", "I", "MRN0000001", "MRN0000002^^^A^MR", "I^^^A^MR", "^^^A^MR", "a^b", "a^b^c", "a^b^c^d", "a^b^c^d^e^f", "a^b^c^d^e^f^g", "^",
+            "123^^^HOSP^MR^FAC", "123^^^HOSP^MR^FAC^G^H^I", "I^^^A^MR^X"]
+    ins5 = ["", "TESTPATIENT", "TESTPATIENT^SYNTHETIC^^^^^L", "TESTPATIENT^ONE", "A^B^C^D^E^F^G", "A^B^C", "A^B^C^D", "A^B^C^D^E^F", "A^B^C^D^E^F^G^H", "^^^^^^U", "^",
+            "DOE^JANE^Q", "DOE^JANE^Q^JR", "A^B^C^D^E^F^G^H^I^J^K^L^M^N", "A^B^C^D^E^F^G^H^I^J^K^L^M^N^O"]
     ins18 = ["", "ACC0000001", "V1^^^A^B", "^^^A^B", "V1^a", "V1^a^b", "V1^a^b^c", "V1^a^b^c^d^e", "a^b^c^d^e^f^g", "^"]
     for s in ins3:
         k, v = run(lambda x: [C.extract_pid(pid_fields(f3=val(x)), [])[0]], s)
-        cases.append(rec(s, (k, v)) | {"set": "pid_3"})
+        cs3 = s.split("^")
+        want3 = [""] if (len(cs3) == 1 and cs3[0] in ("", "I")) else [cs3[0]]  # ISS-142: c1 for any component count
+        cases.append(owner(s, (k, v), want3, "DV-42") | {"set": "pid_3"})
     for s in ins5:
         k, v = run(lambda x: [C.extract_pid(pid_fields(f5=val(x)), [])[3], C.extract_pid(pid_fields(f5=val(x)), [])[2]], s)
-        cases.append(rec(s, (k, v)) | {"set": "pid_5"})
+        cs5 = s.split("^")  # ISS-142: 1..14 components give family c1, given c2
+        if len(cs5) > 14:
+            cases.append(rec(s, (k, v)) | {"set": "pid_5"})
+        else:
+            cases.append(owner(s, (k, v), [cs5[0], cs5[1] if len(cs5) > 1 else ""], "DV-29") | {"set": "pid_5"})
     for s in ins18:
         k, v = run(lambda x: [C.extract_pid(pid_fields(f18=val(x)), [])[1]], s)
         cases.append(rec(s, (k, v)) | {"set": "pid_18"})
@@ -269,16 +288,23 @@ def build_obx_cases():
     cases = []
     # OBX.3 as a list (the legacy code raises for a plain string); one component is a one-element list
     ins3 = ["27^^CAPSULE", "67933^MDC_ATTR_PT_NAME_GIVEN^MDC", "1930^^CAPSULE", "3185^^CAPSULE", "A", "", "A^B", "^B", "A^", "^^CAPSULE",
-            "^^", "A^B^C", "A^B^C^D", "a^b^c^d^e", "150456^MDC_PRESS_BLD_NONINV_SYS^MDC", "5^x^CAPSULE", "MDC_ECG_ELEC_POTL_II^^", "x^y^"]
+            "^^", "A^B^C", "A^B^C^D", "a^b^c^d^e", "150456^MDC_PRESS_BLD_NONINV_SYS^MDC", "5^x^CAPSULE", "MDC_ECG_ELEC_POTL_II^^", "x^y^",
+            "27^^CAPSULE^ALT^Alt text^L", "150456^MDC_PRESS_BLD_NONINV_SYS^MDC^1^x^y^z"]
     for s in ins3:
         k, v = run(lambda x: list(O.extract_signal_name(obx(f3=x.split("^")))), s)
-        cases.append(rec(s, (k, v)) | {"set": "obx_3"})
+        cs3 = s.split("^")
+        if len(cs3) >= 4:  # ISS-142: 4+ components use c1..c3 as the 3-component form
+            code = f"{cs3[2]}:{cs3[0]}"
+            cases.append(owner(s, (k, v), [cs3[1] or code, code], "DV-43") | {"set": "obx_3"})
+        else:
+            cases.append(rec(s, (k, v)) | {"set": "obx_3"})
     # OBX.6: a string without separators is one component (the legacy type is list of str: the string becomes [s])
-    ins6 = ["", "mmHg", "^mmHg^UCUM", "mmHg^UCUM", "a^b^c^d", "^^", "%", "bpm^^", "^bpm^", "x^y^z"]
+    ins6 = ["", "mmHg", "^mmHg^UCUM", "mmHg^UCUM", "a^b^c^d", "^^", "%", "bpm^^", "^bpm^", "x^y^z", "^^^", "mg^^^x^y"]
     for s in ins6:
         arg = s.split("^") if "^" in s else s
         k, v = run(lambda x: [O.extract_signal_uom(obx(f6=x))], arg)
-        cases.append(rec(s, (k, v)) | {"set": "obx_6"})
+        cs6 = s.split("^")  # ISS-142 / O-3 default: c2 when non-empty, else c1
+        cases.append(owner(s, (k, v), [cs6[0] if len(cs6) == 1 else (cs6[1] or cs6[0])], "DV-44") | {"set": "obx_6"})
     return cases
 
 

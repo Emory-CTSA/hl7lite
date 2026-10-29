@@ -241,6 +241,12 @@ class Conv {
     return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
       if (key == "outputs") return seq(v, [&](const YAML::Node& x) { return str(x); });
       if (key == "max_components") return int_val(v);
+      if (key == "select")
+        return map(v, false, [&](const std::string& k, const YAML::Node& x) -> Val {
+          if (k == "component") return int_val(x);
+          if (k == "prefer") return seq(x, [&](const YAML::Node& y) { return str(y); });
+          return generic(x);
+        });
       if (key == "rules") return seq(v, [&](const YAML::Node& r) { return rule(r); });
       if (key == "post") return seq(v, [&](const YAML::Node& r) { return then_step(r); });
       return generic(v);

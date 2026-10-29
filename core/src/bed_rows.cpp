@@ -235,6 +235,28 @@ std::string_view BedRowBuilder::first_rep(std::string_view f) {
   return f.substr(0, k);
 }
 
+// The repetition of `field` for recipe set `set` (ISS-142, F3/F12): with a `select` on the set, the first repetition whose
+// select component equals the earliest preferred code (a prefer entry outranks repetition order), else the first; the
+// choice is by design, so it is not counted as errors.shape. Without a select: first_rep().
+// frugal: ISS-142
+std::string_view BedRowBuilder::select_rep(std::string_view set, std::string_view field) {
+  const RecipeSet* rs = prof_->recipe(set);
+  if (!rs || rs->select_component == 0) return first_rep(field);
+  const char rep = msg_.separators().rep, cs = msg_.separators().comp;
+  std::string_view first = field.substr(0, field.find(rep));
+  for (const std::string& want : rs->select_prefer) {
+    std::string_view rest = field;
+    for (;;) {
+      const std::size_t k = rest.find(rep);
+      const std::string_view one = rest.substr(0, k);
+      if (comp(one, rs->select_component, cs) == want) return one;
+      if (k == std::string_view::npos) break;
+      rest.remove_prefix(k + 1);
+    }
+  }
+  return first;
+}
+
 const Result* BedRowBuilder::recipe(std::string_view set, std::string_view text) {
   const std::uint32_t i = res_.find(set);
   if (i == kNone) return nullptr;  // the profile has no such recipe set: nulls, not counted
@@ -350,13 +372,15 @@ void BedRowBuilder::header(Header& h) {
     h.pv119 = comp(first_rep(m.field(h.pv1, 19)), 1, cs);
   }
   if (h.pid != kNoCol) {
-    if (const Result* r = recipe("pid_3", first_rep(m.field(h.pid, 3)))) h.mrn.assign(r->get("mrn"));
-    const std::string_view p5 = first_rep(m.field(h.pid, 5));
+    if (const Result* r = recipe("pid_3", select_rep("pid_3", m.field(h.pid, 3)))) h.mrn.assign(r->get("mrn"));
+    const std::string_view p5 = select_rep("pid_5", m.field(h.pid, 5));
     if (const Result* r = recipe("pid_5", p5)) {
       h.last.assign(r->get("last_name"));
       h.first.assign(r->get("first_name"));
+      h.middle.assign(r->get("middle_initial"));
+    } else {
+      h.middle.assign(comp(p5, 3, cs));  // PID-5 component 3 (Q29) when the recipe fails
     }
-    h.middle.assign(comp(p5, 3, cs));  // PID-5 component 3 (Q29)
     if (const Result* r = recipe("pid_18", first_rep(m.field(h.pid, 18)))) h.visit18.assign(r->get("visit"));
   }
 }

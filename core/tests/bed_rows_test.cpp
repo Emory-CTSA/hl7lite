@@ -783,3 +783,77 @@ TEST_CASE("bed rows: differential against the legacy rows on the committed fixtu
   CHECK(str(np, "visit_id", 0) == std::nullopt);
   CHECK(lstr(lpi, P::pid, 2) == "");  // the legacy OBX-code entry of vitals.hl7: empty, kept as an entry
 }
+
+// ISS-142 (W7, F3/F4/F12): PID recipes are total over standard XPN/CX shapes; the repetition is chosen by `select`.
+namespace {
+// Emory with a `select` (CX.5 = MR preferred) added to the pid_3 recipe set: the profile option of F12.
+std::shared_ptr<const Profile> emory_pid3_mr() {
+  string j = emory_json();
+  const string k = "\"pid_3\":{";
+  const auto p = j.find(k);
+  REQUIRE(p != string::npos);
+  j.insert(p + k.size(), R"("select":{"component":5,"prefer":["MR"]},)");
+  return load(j);
+}
+// One ADT message with the given PID-3 and PID-5; returns the first patient_to_bed row's fields.
+struct PidOut {
+  std::optional<string> id, family, given, middle;
+  std::uint64_t recipe_errs, shape_errs;
+};
+PidOut pid_of(std::shared_ptr<const Profile> prof, const string& f3, const string& f5) {
+  BedRowBuilder rb(std::move(prof));
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\rPID|1||" + f3 + "||" + f5 + "\r" + kPv1).err == BedErr::ok);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  return {str(p, "patient_id", 0), str(p, "family_name", 0), str(p, "given_name", 0), str(p, "middle_initial", 0),
+          err(rb, BedErr::recipe), err(rb, BedErr::shape)};
+}
+}  // namespace
+
+// frugal: ISS-142
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: PID-5 XPN of any component count 1..14 gives family, given, middle", "[bed_rows][iss142]") {
+  auto x = pid_of(emory(), "M1", "DOE^JANE^Q");
+  CHECK(x.family == "DOE");
+  CHECK(x.given == "JANE");
+  CHECK(x.middle == "Q");
+  CHECK(x.recipe_errs == 0);
+  x = pid_of(emory(), "M1", "DOE^JANE^Q^JR");
+  CHECK((x.family == "DOE" && x.given == "JANE" && x.middle == "Q" && x.recipe_errs == 0));
+  x = pid_of(emory(), "M1", "DOE");
+  CHECK((x.family == "DOE" && x.given == std::nullopt && x.middle == std::nullopt && x.recipe_errs == 0));
+  x = pid_of(emory(), "M1", "A^B^C^D^E^F^G^H^I^J^K^L^M^N");  // 14
+  CHECK((x.family == "A" && x.given == "B" && x.middle == "C" && x.recipe_errs == 0));
+  x = pid_of(emory(), "M1", "A^B^C^D^E^F^G^H^I^J^K^L^M^N^O");  // 15: not an XPN
+  CHECK((x.family == std::nullopt && x.given == std::nullopt && x.recipe_errs == 1));
+}
+
+// frugal: ISS-142
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: PID-5 repetitions pick the L (legal) name, else the first", "[bed_rows][iss142]") {
+  auto x = pid_of(emory(), "M1", "ALIAS^A^^^^^A~DOE^JANE^Q^^^^L");
+  CHECK((x.family == "DOE" && x.given == "JANE" && x.middle == "Q" && x.shape_errs == 0));
+  x = pid_of(emory(), "M1", "DOE^JANE^Q^^^^L~ALIAS^A^^^^^A");
+  CHECK((x.family == "DOE" && x.given == "JANE"));
+  x = pid_of(emory(), "M1", "ALIAS^A^Z^^^^A~OTHER^B^^^^^B");  // no L: the first
+  CHECK((x.family == "ALIAS" && x.given == "A" && x.middle == "Z"));
+}
+
+// frugal: ISS-142
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: PID-3 CX takes c1 for any component count; the id type option picks the repetition", "[bed_rows][iss142]") {
+  auto x = pid_of(emory(), "123^^^HOSP^MR^FAC", "DOE^JANE");
+  CHECK((x.id == "123" && x.recipe_errs == 0));
+  x = pid_of(emory(), "123^^^HOSP^MR^FAC^G^H^I^J", "DOE^JANE");  // 10 components
+  CHECK((x.id == "123" && x.recipe_errs == 0));
+  // default: first repetition (counted errors.shape as before)
+  x = pid_of(emory(), "A1^^^H^XX~B2^^^H^MR", "DOE^JANE");
+  CHECK((x.id == "A1" && x.shape_errs == 1));
+  // option pid_3 select CX.5 = MR
+  x = pid_of(emory_pid3_mr(), "A1^^^H^XX~B2^^^H^MR~C3^^^H^MR", "DOE^JANE");
+  CHECK((x.id == "B2" && x.shape_errs == 0));
+  x = pid_of(emory_pid3_mr(), "A1^^^H^XX~B2^^^H^YY", "DOE^JANE");  // no MR: the first
+  CHECK((x.id == "A1" && x.recipe_errs == 0));
+  x = pid_of(emory_pid3_mr(), "123^^^HOSP^MR^FAC", "DOE^JANE");
+  CHECK(x.id == "123");
+}

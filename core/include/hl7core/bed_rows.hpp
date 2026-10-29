@@ -137,6 +137,7 @@ class BedRowBuilder {
   using Tm = bed_detail::Tm;
   Tm time(std::string_view field);
   std::string_view first_rep(std::string_view field);
+  std::string_view select_rep(std::string_view set, std::string_view field);  // frugal: ISS-142
   const Result* recipe(std::string_view set, std::string_view text);
   void header(Header& h);
   void count(BedErr e) { ++rep_.errors[bed_err_name(e)]; }

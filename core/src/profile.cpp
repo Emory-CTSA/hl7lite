@@ -1083,13 +1083,45 @@ bool Loader::recipe_headers(Value v) {
       ok = fail(ProfileErr::bad_value);
       return;
     }
-    if (!want(rs, Kind::object) || !check_keys(rs, {"outputs", "max_components", "rules", "post"})) {
+    if (!want(rs, Kind::object) || !check_keys(rs, {"outputs", "max_components", "select", "rules", "post"})) {
       ok = false;
       return;
     }
     RecipeSet set;
     set.name = std::string(name);
     set.max_components = static_cast<std::uint32_t>(kMaxComponents);
+    if (const Value sel = rs.find("select")) {  // frugal: ISS-142
+      Seg s2(*this, "select");
+      if (!want(sel, Kind::object) || !check_keys(sel, {"component", "prefer"})) {
+        ok = false;
+        return;
+      }
+      const Value comp = sel.find("component");
+      const Value pref = sel.find("prefer");
+      if (!comp || !pref) {
+        ok = fail(ProfileErr::missing_key);
+        return;
+      }
+      Seg s3(*this, "component");
+      if (!comp.is_int()) {
+        ok = fail(ProfileErr::wrong_type);
+        return;
+      }
+      if (comp.as_int() < 1 || comp.as_int() > static_cast<std::int64_t>(kMaxComponents)) {
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+      set.select_component = static_cast<std::uint32_t>(comp.as_int());
+      Seg s4(*this, "prefer");
+      if (!string_list(pref, set.select_prefer)) {
+        ok = false;
+        return;
+      }
+      if (set.select_prefer.empty()) {
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+    }
     if (const Value mc = rs.find("max_components")) {
       Seg s2(*this, "max_components");
       if (!mc.is_int()) {
