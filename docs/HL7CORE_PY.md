@@ -232,7 +232,7 @@ H2 (C++, ISS-131), each step lands with its tests:
 6. Catch2 tests for patient_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
 H3 (ISS-132): C ABI 5 (`hl7c_profile_load/free` shared handle, `hl7c_session_create/add/add_buffer/take/report/reset`,
 kinds by name; ABI 4 symbols kept); pybind `Profile`, `Session`, `Batch` name access + numpy views,
-`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `assign_patients` in numpy (join rule, section 4); `hl7core.testing`
+`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `hl7core.testing.assign_patients` (reference join in numpy, rule in section 4; not in the public API); `hl7core.testing`
 (parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `tests/hl7core_py/`.
 Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
 -> H4 differential (ISS-133) -> H5 bench (ISS-134) -> H6 retire ABI 4 (ISS-135).
