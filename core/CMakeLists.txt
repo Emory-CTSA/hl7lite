@@ -3,7 +3,7 @@ set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
 add_library(hl7core src/batch.cpp src/canonical.cpp src/fixtures.cpp src/message.cpp src/corpus.cpp
             src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp src/router.cpp src/extract.cpp
-            src/legacy_rows.cpp)
+            src/legacy_rows.cpp src/bed_rows.cpp)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>

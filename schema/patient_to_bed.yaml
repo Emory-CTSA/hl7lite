@@ -1,0 +1,14 @@
+schema_version: 1
+kind: patient_to_bed
+common: patient_common
+record_version: 1
+fields:   # one row per patient/bed observation, nothing merged (docs/HL7CORE_PY.md 3.7)
+  - {name: hospital, type: string, nullable: true, doc: "bed key: PV1-3 hospital (recipe pv1_3)"}
+  - {name: bed_unit, type: string, nullable: true, doc: "bed key: PV1-3 unit (recipe pv1_3)"}
+  - {name: bed_id, type: string, nullable: true, doc: "bed key: PV1-3 bed (recipe pv1_3)"}
+  - {name: time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7, or OBR-7 for OBX codes; null kept (Q34)"}
+  - {name: source, type: uint8, doc: "0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient codes"}
+  - {name: control_id, type: string, doc: "MSH-10 message control id"}
+  - {name: seq, type: int32, doc: "observation ordinal within the message, 0-based"}
+  - {name: patient_id_pid, type: string, nullable: true, doc: "candidate: PID-3 (recipe pid_3) of the message"}
+  - {name: patient_id_obx, type: string, nullable: true, doc: "candidate: the OBX mrn code value of the message"}

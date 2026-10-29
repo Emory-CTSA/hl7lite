@@ -1,0 +1,21 @@
+schema_version: 1
+kind: bed_numeric_sample
+common: bed_common
+record_version: 1
+fields:   # one row per OBX (docs/HL7CORE_PY.md 3.3); inexact or non-numeric OBX-5 text goes to extras (OBX, n, 5)
+  - {name: src, type: string, nullable: true, doc: "OBR-21"}
+  - {name: service_code, type: string, nullable: true, doc: "OBR-4 component 1"}
+  - {name: service_name, type: string, nullable: true, doc: "OBR-4 component 2"}
+  - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
+  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC"}
+  - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBX-14 observation time, UTC"}
+  - {name: channel, type: string, nullable: true, doc: "OBX-3 name (recipe obx_3)"}
+  - {name: channel_id, type: string, nullable: true, doc: "OBX-4 ':' OBX-21"}
+  - {name: channel_type, type: string, nullable: true, doc: "profile kinds channel_type table"}
+  - {name: value_type, type: string, nullable: true, doc: "OBX-2"}
+  - {name: value, type: float32, nullable: true, doc: "OBX-5 first number"}
+  - {name: unit, type: string, nullable: true, doc: "OBX-6 (recipe obx_6)"}
+  - {name: ref_range, type: string, nullable: true, doc: "OBX-7"}
+  - {name: abnormal_flag, type: string, nullable: true, doc: "OBX-8"}
+  - {name: channel_id_obx4_21, type: string, nullable: true, doc: "candidate: OBX-4 ':' OBX-21 (hl7lite composite)"}
+  - {name: channel_id_obx3, type: string, nullable: true, doc: "candidate: OBX-3 id (recipe obx_3 code)"}

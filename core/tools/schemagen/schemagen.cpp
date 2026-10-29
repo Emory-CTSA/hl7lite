@@ -57,6 +57,7 @@ struct Field {
 };
 struct Kind {
   std::string name;
+  int group = 0;  // index of the shared column group (0 = `common`, then common.yaml `groups` in order)
   int record_version = 0;
   std::vector<Field> cols;
 };
@@ -138,13 +139,29 @@ Schema load(const fs::path& dir) {
   const std::string cf = (dir / "common.yaml").string();
   if (!fs::exists(cf)) fail(cf, "missing");
   YAML::Node common = YAML::LoadFile(cf);
-  check_keys(common, {"schema_version", "primary_key", "common", "trailer"}, cf);
+  check_keys(common, {"schema_version", "primary_key", "common", "groups", "trailer"}, cf);
   s.version = parse_version(common, "schema_version", cf);
   if (common["primary_key"])
     for (const auto& n : common["primary_key"]) s.pk.push_back(n.as<std::string>());
   std::vector<Field> head, tail;
   if (common["common"])
     for (const auto& n : common["common"]) head.push_back(parse_field(n, cf));
+  // Named column groups (REQ-068: bed_common, patient_common): a kind file picks one with `common: NAME` instead of `common`.
+  // Kinds are ordered by group, then by name, so a group's kinds never renumber the kinds of an earlier group.
+  std::vector<std::string> gnames{"common"};
+  std::vector<std::vector<Field>> heads{head};
+  if (const YAML::Node groups = common["groups"]) {
+    if (!groups.IsMap()) fail(cf, "groups is not a map");
+    for (auto it = groups.begin(); it != groups.end(); ++it) {
+      const std::string g = it->first.as<std::string>();
+      if (!valid_name(g) || std::find(gnames.begin(), gnames.end(), g) != gnames.end()) fail(cf, "bad group name '" + g + "'");
+      std::vector<Field> cols;
+      const YAML::Node list = it->second;  // it-> is a proxy: keep the node alive for the loop
+      for (const auto& n : list) cols.push_back(parse_field(n, cf));
+      gnames.push_back(g);
+      heads.push_back(std::move(cols));
+    }
+  }
   if (common["trailer"])
     for (const auto& n : common["trailer"]) tail.push_back(parse_field(n, cf));
 
@@ -155,23 +172,30 @@ Schema load(const fs::path& dir) {
   for (const auto& p : files) {
     const std::string f = p.string();
     YAML::Node n = YAML::LoadFile(f);
-    check_keys(n, {"schema_version", "kind", "record_version", "fields"}, f);
+    check_keys(n, {"schema_version", "kind", "common", "record_version", "fields"}, f);
     if (parse_version(n, "schema_version", f) != s.version) fail(f, "schema_version differs from common.yaml");
     Kind k;
     if (!n["kind"]) fail(f, "missing kind");
     k.name = n["kind"].as<std::string>();
     if (!valid_name(k.name)) fail(f, "bad kind name");
     k.record_version = parse_version(n, "record_version", f);
-    k.cols = head;
+    if (n["common"]) {
+      const auto g = std::find(gnames.begin(), gnames.end(), n["common"].as<std::string>());
+      if (g == gnames.end()) fail(f, "unknown column group");
+      k.group = static_cast<int>(g - gnames.begin());
+    }
+    k.cols = heads[static_cast<std::size_t>(k.group)];
     if (n["fields"])
       for (const auto& fn : n["fields"]) k.cols.push_back(parse_field(fn, f));
     k.cols.insert(k.cols.end(), tail.begin(), tail.end());
     validate_kind(k, f);
     s.kinds.push_back(std::move(k));
   }
-  std::sort(s.kinds.begin(), s.kinds.end(), [](const Kind& a, const Kind& b) { return a.name < b.name; });
-  for (size_t i = 1; i < s.kinds.size(); ++i)
-    if (s.kinds[i].name == s.kinds[i - 1].name) fail(cf, "duplicate kind '" + s.kinds[i].name + "'");
+  std::sort(s.kinds.begin(), s.kinds.end(),
+            [](const Kind& a, const Kind& b) { return a.group != b.group ? a.group < b.group : a.name < b.name; });
+  std::set<std::string> knames;
+  for (const auto& k : s.kinds)
+    if (!knames.insert(k.name).second) fail(cf, "duplicate kind '" + k.name + "'");
   if (s.kinds.empty()) fail(cf, "no kinds");
   for (const auto& k : s.kinds)
     for (const auto& pk : s.pk) {

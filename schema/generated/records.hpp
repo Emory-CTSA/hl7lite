@@ -218,12 +218,181 @@ inline constexpr ColumnDesc waveform_segment_columns[] = {
     {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
 };
 
+inline constexpr ColumnDesc bed_adt_event_columns[] = {
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"msg_tz_offset_min", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"seq", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"deployment", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_app", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_pv1", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_msh4", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"event_code", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"event_code_msh", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"event_code_evn", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"event_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"event_tz_offset_min", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id_pid18", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id_pv119", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"prior_hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"prior_bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"prior_bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
+inline constexpr ColumnDesc bed_alarm_columns[] = {
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"msg_tz_offset_min", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"seq", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"deployment", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_app", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_pv1", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_msh4", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"src", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_code", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"obr_start_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obr_end_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obx_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"code", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"value_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"ref_range", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"abnormal_flag", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx4_21", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
+inline constexpr ColumnDesc bed_numeric_sample_columns[] = {
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"msg_tz_offset_min", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"seq", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"deployment", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_app", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_pv1", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_msh4", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"src", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_code", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"obr_start_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obr_end_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obx_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"channel", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"value_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+    {"unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"ref_range", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"abnormal_flag", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx4_21", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
+inline constexpr ColumnDesc bed_waveform_segment_columns[] = {
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"msg_tz_offset_min", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"seq", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_profile", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"deployment", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_app", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_pv1", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital_msh4", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"src", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_code", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"service_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"obr_start_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obr_end_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"obx_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"channel", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"value_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"ref_range", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx4_21", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"channel_id_obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"sample_period_ms", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+    {"nsamp", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false},
+    {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
+inline constexpr ColumnDesc patient_to_bed_columns[] = {
+    {"patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id_pid18", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"visit_id_pv119", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"given_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"family_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"middle_initial", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"patient_class", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"hospital", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_unit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"source", HL7C_T_UINT8, HL7C_T_UINT8, false},
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"seq", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"patient_id_pid", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"patient_id_obx", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false},
+};
+
 inline constexpr KindDesc kinds[] = {
     {"adt_event", 1, adt_event_columns, sizeof adt_event_columns / sizeof adt_event_columns[0]},
     {"alarm", 1, alarm_columns, sizeof alarm_columns / sizeof alarm_columns[0]},
     {"lab_result", 2, lab_result_columns, sizeof lab_result_columns / sizeof lab_result_columns[0]},
     {"numeric_sample", 2, numeric_sample_columns, sizeof numeric_sample_columns / sizeof numeric_sample_columns[0]},
     {"waveform_segment", 2, waveform_segment_columns, sizeof waveform_segment_columns / sizeof waveform_segment_columns[0]},
+    {"bed_adt_event", 1, bed_adt_event_columns, sizeof bed_adt_event_columns / sizeof bed_adt_event_columns[0]},
+    {"bed_alarm", 1, bed_alarm_columns, sizeof bed_alarm_columns / sizeof bed_alarm_columns[0]},
+    {"bed_numeric_sample", 1, bed_numeric_sample_columns, sizeof bed_numeric_sample_columns / sizeof bed_numeric_sample_columns[0]},
+    {"bed_waveform_segment", 1, bed_waveform_segment_columns, sizeof bed_waveform_segment_columns / sizeof bed_waveform_segment_columns[0]},
+    {"patient_to_bed", 1, patient_to_bed_columns, sizeof patient_to_bed_columns / sizeof patient_to_bed_columns[0]},
 };
 
 struct AdtEventRow {
@@ -392,6 +561,170 @@ struct WaveformSegmentRow {
   std::optional<float> sample_period_ms{};
   int32_t nsamp{};
   std::vector<float> samples{};
+  std::vector<Extra> extras{};
+};
+
+struct BedAdtEventRow {
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<int16_t> msg_tz_offset_min{};
+  std::string control_id{};
+  int32_t seq{};
+  std::string hl7_type{};
+  std::optional<std::string> profile{};
+  std::optional<std::string> msg_profile{};
+  std::optional<std::string> deployment{};
+  std::optional<std::string> source_app{};
+  std::optional<std::string> hospital{};
+  std::optional<std::string> bed_unit{};
+  std::optional<std::string> bed_id{};
+  std::optional<std::string> hospital_pv1{};
+  std::optional<std::string> hospital_msh4{};
+  std::optional<std::string> bed_raw{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::string event_code{};
+  std::optional<std::string> event_code_msh{};
+  std::optional<std::string> event_code_evn{};
+  std::optional<int64_t> event_time_ns{};
+  std::optional<int16_t> event_tz_offset_min{};
+  std::optional<std::string> patient_id{};
+  std::optional<std::string> visit_id{};
+  std::optional<std::string> visit_id_pid18{};
+  std::optional<std::string> visit_id_pv119{};
+  std::optional<std::string> prior_hospital{};
+  std::optional<std::string> prior_bed_unit{};
+  std::optional<std::string> prior_bed_id{};
+  std::vector<Extra> extras{};
+};
+
+struct BedAlarmRow {
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<int16_t> msg_tz_offset_min{};
+  std::string control_id{};
+  int32_t seq{};
+  std::string hl7_type{};
+  std::optional<std::string> profile{};
+  std::optional<std::string> msg_profile{};
+  std::optional<std::string> deployment{};
+  std::optional<std::string> source_app{};
+  std::optional<std::string> hospital{};
+  std::optional<std::string> bed_unit{};
+  std::optional<std::string> bed_id{};
+  std::optional<std::string> hospital_pv1{};
+  std::optional<std::string> hospital_msh4{};
+  std::optional<std::string> bed_raw{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::optional<std::string> src{};
+  std::optional<std::string> service_code{};
+  std::optional<std::string> service_name{};
+  std::optional<int64_t> obr_start_ns{};
+  std::optional<int64_t> obr_end_ns{};
+  std::optional<int64_t> obx_time_ns{};
+  std::optional<std::string> code{};
+  std::optional<std::string> channel_type{};
+  std::optional<std::string> value_type{};
+  std::optional<std::string> unit{};
+  std::optional<std::string> ref_range{};
+  std::optional<std::string> abnormal_flag{};
+  std::optional<std::string> channel_id_obx4_21{};
+  std::optional<std::string> channel_id_obx3{};
+  std::vector<Extra> extras{};
+};
+
+struct BedNumericSampleRow {
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<int16_t> msg_tz_offset_min{};
+  std::string control_id{};
+  int32_t seq{};
+  std::string hl7_type{};
+  std::optional<std::string> profile{};
+  std::optional<std::string> msg_profile{};
+  std::optional<std::string> deployment{};
+  std::optional<std::string> source_app{};
+  std::optional<std::string> hospital{};
+  std::optional<std::string> bed_unit{};
+  std::optional<std::string> bed_id{};
+  std::optional<std::string> hospital_pv1{};
+  std::optional<std::string> hospital_msh4{};
+  std::optional<std::string> bed_raw{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::optional<std::string> src{};
+  std::optional<std::string> service_code{};
+  std::optional<std::string> service_name{};
+  std::optional<int64_t> obr_start_ns{};
+  std::optional<int64_t> obr_end_ns{};
+  std::optional<int64_t> obx_time_ns{};
+  std::optional<std::string> channel{};
+  std::optional<std::string> channel_id{};
+  std::optional<std::string> channel_type{};
+  std::optional<std::string> value_type{};
+  std::optional<float> value{};
+  std::optional<std::string> unit{};
+  std::optional<std::string> ref_range{};
+  std::optional<std::string> abnormal_flag{};
+  std::optional<std::string> channel_id_obx4_21{};
+  std::optional<std::string> channel_id_obx3{};
+  std::vector<Extra> extras{};
+};
+
+struct BedWaveformSegmentRow {
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<int16_t> msg_tz_offset_min{};
+  std::string control_id{};
+  int32_t seq{};
+  std::string hl7_type{};
+  std::optional<std::string> profile{};
+  std::optional<std::string> msg_profile{};
+  std::optional<std::string> deployment{};
+  std::optional<std::string> source_app{};
+  std::optional<std::string> hospital{};
+  std::optional<std::string> bed_unit{};
+  std::optional<std::string> bed_id{};
+  std::optional<std::string> hospital_pv1{};
+  std::optional<std::string> hospital_msh4{};
+  std::optional<std::string> bed_raw{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::optional<std::string> src{};
+  std::optional<std::string> service_code{};
+  std::optional<std::string> service_name{};
+  std::optional<int64_t> obr_start_ns{};
+  std::optional<int64_t> obr_end_ns{};
+  std::optional<int64_t> obx_time_ns{};
+  std::optional<std::string> channel{};
+  std::optional<std::string> channel_id{};
+  std::optional<std::string> channel_type{};
+  std::optional<std::string> value_type{};
+  std::optional<std::string> unit{};
+  std::optional<std::string> ref_range{};
+  std::optional<std::string> channel_id_obx4_21{};
+  std::optional<std::string> channel_id_obx3{};
+  std::optional<float> sample_period_ms{};
+  int32_t nsamp{};
+  std::vector<float> samples{};
+  std::vector<Extra> extras{};
+};
+
+struct PatientToBedRow {
+  std::optional<std::string> patient_id{};
+  std::optional<std::string> visit_id{};
+  std::optional<std::string> visit_id_pid18{};
+  std::optional<std::string> visit_id_pv119{};
+  std::optional<std::string> given_name{};
+  std::optional<std::string> family_name{};
+  std::optional<std::string> middle_initial{};
+  std::optional<std::string> patient_class{};
+  std::optional<std::string> hospital{};
+  std::optional<std::string> bed_unit{};
+  std::optional<std::string> bed_id{};
+  std::optional<int64_t> time_ns{};
+  uint8_t source{};
+  std::string control_id{};
+  int32_t seq{};
+  std::optional<std::string> patient_id_pid{};
+  std::optional<std::string> patient_id_obx{};
   std::vector<Extra> extras{};
 };
 
@@ -571,6 +904,165 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"sample_period_ms","type":"float32","nullable":true,"doc":"sampling period","unit":"ms","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"nsamp","type":"int32","nullable":false,"doc":"number of samples in the segment","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
       {"name":"samples","type":"list<float32>","nullable":false,"doc":"decoded sample values","unit":"","physical":{"encoding":"list","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
+      {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
+    ]},
+    {"name": "bed_adt_event", "record_version": 1, "columns": [
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
+      {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"row ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"hl7_type","type":"string","nullable":false,"doc":"MSH-9 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"profile","type":"string","nullable":true,"doc":"name of the profile that parsed the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_profile","type":"string","nullable":true,"doc":"MSH-21 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"deployment","type":"string","nullable":true,"doc":"MSH-11","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_app","type":"string","nullable":true,"doc":"MSH-3 sending application","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital","type":"string","nullable":true,"doc":"PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_unit","type":"string","nullable":true,"doc":"PV1-3 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_id","type":"string","nullable":true,"doc":"PV1-3 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_pv1","type":"string","nullable":true,"doc":"candidate: PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_msh4","type":"string","nullable":true,"doc":"candidate: MSH-4 sending facility","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_raw","type":"string","nullable":true,"doc":"PV1-3 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"event_code","type":"string","nullable":false,"doc":"MSH-9 component 2, else EVN-1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"event_code_msh","type":"string","nullable":true,"doc":"candidate: MSH-9 component 2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"event_code_evn","type":"string","nullable":true,"doc":"candidate: EVN-1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"event_time_ns","type":"timestamp_ns","nullable":true,"doc":"EVN-2 event time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"event_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of event_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
+      {"name":"patient_id","type":"string","nullable":true,"doc":"event key: PID-3 (recipe pid_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id","type":"string","nullable":true,"doc":"event key: PID-18 (recipe pid_18), else PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id_pid18","type":"string","nullable":true,"doc":"candidate: PID-18 (recipe pid_18)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id_pv119","type":"string","nullable":true,"doc":"candidate: PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"prior_hospital","type":"string","nullable":true,"doc":"PV1-6 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"prior_bed_unit","type":"string","nullable":true,"doc":"PV1-6 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"prior_bed_id","type":"string","nullable":true,"doc":"PV1-6 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
+    ]},
+    {"name": "bed_alarm", "record_version": 1, "columns": [
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
+      {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"row ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"hl7_type","type":"string","nullable":false,"doc":"MSH-9 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"profile","type":"string","nullable":true,"doc":"name of the profile that parsed the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_profile","type":"string","nullable":true,"doc":"MSH-21 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"deployment","type":"string","nullable":true,"doc":"MSH-11","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_app","type":"string","nullable":true,"doc":"MSH-3 sending application","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital","type":"string","nullable":true,"doc":"PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_unit","type":"string","nullable":true,"doc":"PV1-3 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_id","type":"string","nullable":true,"doc":"PV1-3 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_pv1","type":"string","nullable":true,"doc":"candidate: PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_msh4","type":"string","nullable":true,"doc":"candidate: MSH-4 sending facility","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_raw","type":"string","nullable":true,"doc":"PV1-3 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"src","type":"string","nullable":true,"doc":"OBR-21","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_code","type":"string","nullable":true,"doc":"OBR-4 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_name","type":"string","nullable":true,"doc":"OBR-4 component 2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"obr_start_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-7 observation start, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obr_end_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-8 observation end, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obx_time_ns","type":"timestamp_ns","nullable":true,"doc":"OBX-14 observation time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"code","type":"string","nullable":true,"doc":"OBX-3 as written","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_type","type":"string","nullable":true,"doc":"profile kinds channel_type table","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"unit","type":"string","nullable":true,"doc":"OBX-6 (recipe obx_6)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx4_21","type":"string","nullable":true,"doc":"candidate: OBX-4 ':' OBX-21 (hl7lite composite)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx3","type":"string","nullable":true,"doc":"candidate: OBX-3 id (recipe obx_3 code)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
+    ]},
+    {"name": "bed_numeric_sample", "record_version": 1, "columns": [
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
+      {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"row ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"hl7_type","type":"string","nullable":false,"doc":"MSH-9 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"profile","type":"string","nullable":true,"doc":"name of the profile that parsed the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_profile","type":"string","nullable":true,"doc":"MSH-21 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"deployment","type":"string","nullable":true,"doc":"MSH-11","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_app","type":"string","nullable":true,"doc":"MSH-3 sending application","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital","type":"string","nullable":true,"doc":"PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_unit","type":"string","nullable":true,"doc":"PV1-3 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_id","type":"string","nullable":true,"doc":"PV1-3 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_pv1","type":"string","nullable":true,"doc":"candidate: PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_msh4","type":"string","nullable":true,"doc":"candidate: MSH-4 sending facility","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_raw","type":"string","nullable":true,"doc":"PV1-3 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"src","type":"string","nullable":true,"doc":"OBR-21","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_code","type":"string","nullable":true,"doc":"OBR-4 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_name","type":"string","nullable":true,"doc":"OBR-4 component 2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"obr_start_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-7 observation start, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obr_end_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-8 observation end, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obx_time_ns","type":"timestamp_ns","nullable":true,"doc":"OBX-14 observation time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"channel","type":"string","nullable":true,"doc":"OBX-3 name (recipe obx_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id","type":"string","nullable":true,"doc":"OBX-4 ':' OBX-21","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_type","type":"string","nullable":true,"doc":"profile kinds channel_type table","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"value","type":"float32","nullable":true,"doc":"OBX-5 first number","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
+      {"name":"unit","type":"string","nullable":true,"doc":"OBX-6 (recipe obx_6)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"abnormal_flag","type":"string","nullable":true,"doc":"OBX-8","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx4_21","type":"string","nullable":true,"doc":"candidate: OBX-4 ':' OBX-21 (hl7lite composite)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx3","type":"string","nullable":true,"doc":"candidate: OBX-3 id (recipe obx_3 code)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
+    ]},
+    {"name": "bed_waveform_segment", "record_version": 1, "columns": [
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
+      {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"row ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"hl7_type","type":"string","nullable":false,"doc":"MSH-9 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"profile","type":"string","nullable":true,"doc":"name of the profile that parsed the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_profile","type":"string","nullable":true,"doc":"MSH-21 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"deployment","type":"string","nullable":true,"doc":"MSH-11","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_app","type":"string","nullable":true,"doc":"MSH-3 sending application","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital","type":"string","nullable":true,"doc":"PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_unit","type":"string","nullable":true,"doc":"PV1-3 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_id","type":"string","nullable":true,"doc":"PV1-3 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_pv1","type":"string","nullable":true,"doc":"candidate: PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital_msh4","type":"string","nullable":true,"doc":"candidate: MSH-4 sending facility","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_raw","type":"string","nullable":true,"doc":"PV1-3 as received","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"src","type":"string","nullable":true,"doc":"OBR-21","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_code","type":"string","nullable":true,"doc":"OBR-4 component 1","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"service_name","type":"string","nullable":true,"doc":"OBR-4 component 2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"obr_start_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-7 observation start, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obr_end_ns","type":"timestamp_ns","nullable":true,"doc":"OBR-8 observation end, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"obx_time_ns","type":"timestamp_ns","nullable":true,"doc":"OBX-14 observation time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"channel","type":"string","nullable":true,"doc":"OBX-3 name (recipe obx_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id","type":"string","nullable":true,"doc":"OBX-4 ':' OBX-21","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_type","type":"string","nullable":true,"doc":"profile kinds channel_type table","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"value_type","type":"string","nullable":true,"doc":"OBX-2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"unit","type":"string","nullable":true,"doc":"OBX-6 (recipe obx_6)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"ref_range","type":"string","nullable":true,"doc":"OBX-7","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx4_21","type":"string","nullable":true,"doc":"candidate: OBX-4 ':' OBX-21 (hl7lite composite)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"channel_id_obx3","type":"string","nullable":true,"doc":"candidate: OBX-3 id (recipe obx_3 code)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"sample_period_ms","type":"float32","nullable":true,"doc":"OBX-5 of the period OBX of the same OBR","unit":"ms","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
+      {"name":"nsamp","type":"int32","nullable":false,"doc":"number of samples (OBX-5 tokens)","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"samples","type":"list<float32>","nullable":false,"doc":"OBX-5 samples; non-numeric -> NaN","unit":"","physical":{"encoding":"list","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
+      {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
+    ]},
+    {"name": "patient_to_bed", "record_version": 1, "columns": [
+      {"name":"patient_id","type":"string","nullable":true,"doc":"PID-3 (recipe pid_3) or the OBX patient code; null kept (Q10)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id","type":"string","nullable":true,"doc":"PID-18 (recipe pid_18), else PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id_pid18","type":"string","nullable":true,"doc":"candidate: PID-18 (recipe pid_18)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"visit_id_pv119","type":"string","nullable":true,"doc":"candidate: PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"given_name","type":"string","nullable":true,"doc":"PID-5 given name (recipe pid_5)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"family_name","type":"string","nullable":true,"doc":"PID-5 family name (recipe pid_5)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"middle_initial","type":"string","nullable":true,"doc":"PID-5 component 3","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"patient_class","type":"string","nullable":true,"doc":"PV1-2","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"hospital","type":"string","nullable":true,"doc":"bed key: PV1-3 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_unit","type":"string","nullable":true,"doc":"bed key: PV1-3 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"bed_id","type":"string","nullable":true,"doc":"bed key: PV1-3 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7, or OBR-7 for OBX codes; null kept (Q34)","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source","type":"uint8","nullable":false,"doc":"0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient codes","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(8,false)","hdf5":"H5T_STD_U8LE"}},
+      {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"observation ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"patient_id_pid","type":"string","nullable":true,"doc":"candidate: PID-3 (recipe pid_3) of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"patient_id_obx","type":"string","nullable":true,"doc":"candidate: the OBX mrn code value of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"extras","type":"extras","nullable":false,"doc":"unmapped fields and segments, retained positionally (DES-010)","unit":"","physical":{"encoding":"list_of_struct","parquet":"LIST<STRUCT<extra_fields>>","hdf5":"vlen(compound(extra_fields))"}}
     ]}
   ]

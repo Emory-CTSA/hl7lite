@@ -1,0 +1,162 @@
+// Bed-centric row builder (ISS-131 / H2, REQ-068; docs/HL7CORE_PY.md sections 2, 3, 7). Per message it emits, by the
+// profile's `dispatch` (per OBR, Resolver::kind_for(m, seg)) and `kinds` (KindSpec), with no site literal in code:
+//  - bed rows per bed kind (output numeric_sample, alarm, waveform_segment -> the generated kinds bed_numeric_sample,
+//    bed_alarm, bed_waveform_segment): bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per
+//    sample OBX (waveform, period from the same OBR);
+//  - adt_event rows (output adt_event -> bed_adt_event), one per ADT message;
+//  - patient_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
+//    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null patient_id or time is kept and counted.
+//  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
+// The H2 kinds are additions to the generated schema (REQ-024 additive-only): the `common` kinds and ABI 4 stay as they were.
+//
+// Field rules: separators from MSH-2; a field with repetitions uses its first one and counts `shape` (Q18); a recipe that
+// fails or is absent gives nulls (`recipe` counted only for a failing rule); an empty string is null in a nullable column.
+// MSH-3, MSH-4, MSH-11, MSH-21, PV1-2, PV1-19: component 1. Times: TimeParser + one TimeResolver per builder (ISS-119); a bad
+// time is null, counted by TimeErr name, `gap_shifted` (an offset-less time moved forward through a DST gap) and
+// `fold_second` (the resolver took the second occurrence of a fold time). Numbers (Q17): float32 only, by the decode_floats
+// token rules; a rounded, too wide or non-numeric token keeps its exact text in `extras`: (OBX, n, 5, 0, 0, 0, OBX-5 text)
+// for numeric `value` ("value_text") and alarm OBX-5, (OBX, n, 5, 0, i + 1, 0, token) for waveform sample i
+// ("samples_text.<i>"), n = the OBX's 1-based ordinal in the message. An empty OBX-5 is a null value, counted numbers.empty.
+//
+// Rejected (nothing stored, the time stream unchanged): invalid UTF-8 (`utf8`), no MSH first or a parse failure (`parse`), a
+// second MSH (`multiple_msh`). Everything else is counted and the message kept. Not thread-safe: one builder per thread; the
+// Profile is shared.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hl7core/batch.hpp"
+#include "hl7core/message.hpp"
+#include "hl7core/profile.hpp"
+#include "hl7core/recipe.hpp"
+#include "hl7core/time.hpp"
+
+namespace hl7core {
+
+// Why a message stored nothing (rejects) or what was counted while keeping it (the rest). Names: bed_err_name().
+enum class BedErr : int {
+  ok = 0,
+  utf8,             // reject: not valid UTF-8
+  parse,            // reject: parse() failed or the first segment is not MSH
+  multiple_msh,     // reject: more than one MSH
+  missing_segment,  // counted: no PV1 (null bed) in a bed or ADT message
+  unknown_kind,     // counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry
+  delayed_kind,     // counted: a patient-centric kind (no rows yet)
+  recipe,           // counted: a recipe rule failed (outputs null)
+  shape,            // counted: a field with repetitions (the first one is used)
+  obx_before_obr,   // counted: OBX segments before the first OBR (skipped)
+  empty_channel,    // counted: an empty OBX-3 (null channel, row kept)
+};
+inline constexpr int kBedErrCount = 11;
+const char* bed_err_name(BedErr e);  // fixed ASCII, static storage
+
+// patient_to_bed `source` values.
+enum class P2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
+
+// frugal: REQ-068
+struct BedOptions {
+  std::vector<std::string> kinds;  // bed kind names to emit; empty: every bed kind of the profile
+  bool patient_to_bed = true;
+  bool adt = true;
+};
+
+// Cumulative counters until reset_report() (docs/HL7CORE_PY.md section 2, Report).
+// frugal: REQ-068
+struct BedReport {
+  std::uint64_t messages = 0;                    // add() calls
+  std::map<std::string, std::uint64_t> rows;     // rows stored, by profile kind name (bed kinds and the ADT kind)
+  std::map<std::string, std::uint64_t> errors;   // by bed_err_name (rejects and counted problems)
+  std::map<std::string, std::uint64_t> time;     // by time_err_name, plus gap_shifted, fold_second
+  struct Numbers {
+    std::uint64_t rounded = 0, too_wide = 0, bad = 0, empty = 0;
+  } numbers;
+  struct P2b {
+    std::uint64_t obs = 0, null_pid = 0, null_time = 0;
+  } patient_to_bed;
+};
+
+// The batches of take(): bed kinds in profile `kinds` order, adt_event and patient_to_bed.
+// frugal: REQ-068
+struct BedOutputs {
+  std::vector<std::string> bed_kinds;  // profile kind names
+  std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (a generated bed_* kind)
+  RecordBatch adt_events{static_cast<int>(HL7C_KIND_BED_ADT_EVENT)};
+  RecordBatch patient_to_bed{static_cast<int>(HL7C_KIND_PATIENT_TO_BED)};
+  const RecordBatch* find(std::string_view kind) const;  // a bed kind's batch, or null
+};
+
+namespace bed_detail {
+struct Header;  // per-message header values (bed_rows.cpp)
+struct ObxPat;  // vendor OBX patient codes of one OBR
+struct Tm {
+  std::optional<std::int64_t> ns;
+  std::optional<std::int16_t> off;
+};
+}  // namespace bed_detail
+
+// The generated kind (hl7c_kind) of a `kinds.<k>.output` name, or -1.
+int bed_schema_kind(std::string_view output);
+
+// frugal: REQ-068
+class BedRowBuilder {
+ public:
+  // ok, or missing_key at /kinds when the profile has no `kinds` block (a dispatched kind would have no layout).
+  static ProfileError check(const Profile& p);
+  // Throws std::invalid_argument when check() fails or an option names a kind that is not a bed kind of the profile.
+  explicit BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions opt = {});
+  BedRowBuilder(const BedRowBuilder&) = delete;  // tres_ points at tp_
+  BedRowBuilder& operator=(const BedRowBuilder&) = delete;
+
+  struct Outcome {
+    std::string kind;      // the message's kind (the ADT kind, else the first emitted OBR's kind, else the dispatch answer)
+    BedErr err = BedErr::ok;  // a reject code, else ok
+    std::size_t rows = 0;  // bed and adt_event rows stored (patient_to_bed rows not included)
+    std::string control_id;
+  };
+  // source_offset: the message's byte offset in its source (stored in source_offset; source_length = msg.size()).
+  Outcome add(std::string_view msg, std::int64_t source_offset = 0);
+  // Starts a new fold-resolution stream (a new file); the builder starts with none. frugal: REQ-020
+  void reset_stream() { tres_.reset(); }
+  BedOutputs take();  // the batches so far; the builder starts new ones
+  const BedOutputs& outputs() const { return out_; }
+  const BedReport& report() const { return rep_; }
+  void reset_report() { rep_ = {}; }
+  const Profile& profile() const { return *prof_; }
+
+ private:
+  using Header = bed_detail::Header;
+  using ObxPat = bed_detail::ObxPat;
+  using Tm = bed_detail::Tm;
+  Tm time(std::string_view field);
+  std::string_view first_rep(std::string_view field);
+  const Result* recipe(std::string_view set, std::string_view text);
+  void header(Header& h);
+  void count(BedErr e) { ++rep_.errors[bed_err_name(e)]; }
+  BedOutputs fresh() const;
+  std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
+                  std::int64_t off, std::size_t len, Tm& obr_start);
+  void obx_codes(std::size_t obr, std::size_t end, ObxPat& p);
+  void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq);
+
+  std::shared_ptr<const Profile> prof_;
+  BedOptions opt_;
+  TimeParser tp_;
+  // One fold-resolution stream per builder (ISS-119): MSH-7, EVN-2, then per emitted OBR OBR-7, OBR-8 and each OBX-14, in
+  // segment order. A rejected message leaves it as it was.
+  TimeResolver tres_{tp_};
+  Resolver res_;
+  Message msg_;
+  BedReport rep_;
+  BedOutputs out_;
+  std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)
+  std::vector<const KindSpec*> bed_specs_;  // parallel to bed_names_
+};
+
+}  // namespace hl7core

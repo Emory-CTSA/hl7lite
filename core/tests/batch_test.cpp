@@ -262,7 +262,9 @@ TEST_CASE("utf8 validation", "[batch][utf8]") {
 }
 
 TEST_CASE("generated tables agree with the row structs and batches", "[batch][schema]") {
-  REQUIRE(HL7C_KIND_COUNT == 5);
+  REQUIRE(HL7C_KIND_COUNT == 10);  // 5 `common` kinds keep 0..4; the H2 bed_common/patient_common kinds follow (REQ-068)
+  CHECK(HL7C_KIND_WAVEFORM_SEGMENT == 4);
+  CHECK(std::string(schema::kinds[HL7C_KIND_PATIENT_TO_BED].name) == "patient_to_bed");
   for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
     RecordBatch b(k);
     CHECK(b.column_count() == schema::kinds[k].column_count);

@@ -1,0 +1,685 @@
+// Bed-centric row builder (ISS-131 / H2, REQ-068; docs/HL7CORE_PY.md sections 3, 7): hand-made 2.3 / 2.6 messages of each
+// kind, a service type outside the IHE layer through a site layer, ADT events and patient_to_bed observations, the
+// number and time rules, and the differential against the legacy rows (ISS-107) on the committed fixtures.
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "golden_replay.hpp"
+#include "hl7core/bed_rows.hpp"
+#include "hl7core/legacy_rows.hpp"
+#include "hl7core/time.hpp"
+
+using namespace hl7core;
+using std::string;
+
+namespace {
+
+string emory_json() { return golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"); }
+
+std::shared_ptr<const Profile> load(const string& json) {
+  const LoadResult lr = load_profile(json);
+  INFO(profile_err_name(lr.error.code) << " " << lr.error.path);
+  REQUIRE(lr.ok());
+  return lr.profile;
+}
+std::shared_ptr<const Profile> emory() { return load(emory_json()); }
+
+// The compiled form of a site layer over Emory that adds one service type (OBR-4 99999, an IHE-style numeric kind) with
+// one dispatch rule in front and one `kinds` entry: no code change (G2).
+std::shared_ptr<const Profile> emory_plus_neuro() {
+  string j = emory_json();
+  const string d = "\"dispatch\":[";
+  const auto dp = j.find(d);
+  REQUIRE(dp != string::npos);
+  j.insert(dp + d.size(), R"({"field":"OBR.4","id":"neuro","kind":"neuro","requires":{"field":"MSH.9","when":{"c1":"ORU"}},)"
+                          R"("when":{"c1":"99999"}},)");
+  const string k = "\"kinds\":{";
+  const auto kp = j.find(k);
+  REQUIRE(kp != string::npos);
+  j.insert(kp + k.size(), R"("neuro":{"map":"header","output":"numeric_sample"},)");
+  return load(j);
+}
+
+std::size_t col(const RecordBatch& b, const char* name) {
+  const auto& kd = schema::kinds[b.kind()];
+  for (std::size_t c = 0; c < kd.column_count; ++c)
+    if (string(kd.columns[c].name) == name) return c;
+  FAIL("no column " << name);
+  return 0;
+}
+bool valid(const RecordBatch& b, const char* name, std::size_t row) {
+  const Column& c = b.column(col(b, name));
+  return !c.desc.nullable || ((c.validity[row >> 3] >> (row & 7)) & 1);
+}
+std::optional<string> str(const RecordBatch& b, const char* name, std::size_t row) {
+  if (!valid(b, name, row)) return std::nullopt;
+  const Column& c = b.column(col(b, name));
+  const auto* d = reinterpret_cast<const char*>(c.data.data());
+  return string(d + c.offsets[row], d + c.offsets[row + 1]);
+}
+std::optional<std::int64_t> i64(const RecordBatch& b, const char* name, std::size_t row) {
+  if (!valid(b, name, row)) return std::nullopt;
+  std::int64_t v;
+  std::memcpy(&v, b.column(col(b, name)).data.data() + 8 * row, 8);
+  return v;
+}
+std::int32_t i32(const RecordBatch& b, const char* name, std::size_t row) {
+  std::int32_t v;
+  std::memcpy(&v, b.column(col(b, name)).data.data() + 4 * row, 4);
+  return v;
+}
+int u8(const RecordBatch& b, const char* name, std::size_t row) { return b.column(col(b, name)).data[row]; }
+std::optional<float> f32(const RecordBatch& b, const char* name, std::size_t row) {
+  if (!valid(b, name, row)) return std::nullopt;
+  float v;
+  std::memcpy(&v, b.column(col(b, name)).data.data() + 4 * row, 4);
+  return v;
+}
+std::vector<float> floats(const RecordBatch& b, const char* name, std::size_t row) {
+  const Column& c = b.column(col(b, name));
+  std::vector<float> out;
+  for (auto k = c.offsets[row]; k < c.offsets[row + 1]; ++k) {
+    float v;
+    std::memcpy(&v, c.children[0].data.data() + 4 * static_cast<std::size_t>(k), 4);
+    out.push_back(v);
+  }
+  return out;
+}
+struct Ex {
+  int set_id, component;
+  string raw;
+  bool operator==(const Ex&) const = default;
+};
+std::vector<Ex> extras(const RecordBatch& b, std::size_t row) {
+  const Column& c = b.column(col(b, "extras"));
+  std::vector<Ex> out;
+  for (auto k = c.offsets[row]; k < c.offsets[row + 1]; ++k) {
+    const auto i = static_cast<std::size_t>(k);
+    std::int32_t sid, cmp;
+    std::memcpy(&sid, c.children[1].data.data() + 4 * i, 4);
+    std::memcpy(&cmp, c.children[4].data.data() + 4 * i, 4);
+    const Column& raw = c.children[6];
+    const auto* d = reinterpret_cast<const char*>(raw.data.data());
+    out.push_back({sid, cmp, string(d + raw.offsets[i], d + raw.offsets[i + 1])});
+  }
+  return out;
+}
+std::uint64_t err(const BedRowBuilder& rb, BedErr e) {
+  const auto it = rb.report().errors.find(bed_err_name(e));
+  return it == rb.report().errors.end() ? 0 : it->second;
+}
+std::uint64_t terr(const BedRowBuilder& rb, const char* k) {
+  const auto it = rb.report().time.find(k);
+  return it == rb.report().time.end() ? 0 : it->second;
+}
+
+string fixture(const char* name) {
+  string t = golden::slurp(string(HL7CORE_FIXTURES_DIR) + "/" + name);
+  for (auto& c : t)
+    if (c == '\n') c = '\r';
+  return t;
+}
+
+const string kPid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
+const string kPv1 = "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
+string msh(const string& type, const string& ver, const string& ts = "20240102030405-0500", const string& id = "C1") {
+  return "MSH|^~\\&|APP^1|FAC^2|R|R|" + ts + "||" + type + "|" + id + "|P|" + ver + "\r";
+}
+string vitals_obr(const string& ts = "20240102030405-0500") {
+  return "OBR|1||X|182777000^monitoring of patient^SCT|||" + ts + "|20240102030406-0500" + string(13, '|') + "DEV_1\r";
+}
+
+const std::int64_t kT = 1704182645LL * 1000000000LL;  // 2024-01-02T03:04:05-05:00
+
+}  // namespace
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the generated bed kinds", "[bed_rows]") {
+  CHECK_THROWS_AS(BedRowBuilder(load(R"({"profile_format":1,"name":"t"})")), std::invalid_argument);
+  CHECK(BedRowBuilder::check(*load(R"({"profile_format":1,"name":"t"})")).path == "/kinds");
+  CHECK_THROWS_AS(BedRowBuilder(emory(), BedOptions{{"adt"}}), std::invalid_argument);  // not a bed kind
+  BedRowBuilder rb(emory());
+  const BedOutputs& o = rb.outputs();
+  CHECK(o.bed_kinds == std::vector<string>{"alarm", "vitals", "waveform"});
+  CHECK(o.find("vitals")->kind() == HL7C_KIND_BED_NUMERIC_SAMPLE);
+  CHECK(o.find("waveform")->kind() == HL7C_KIND_BED_WAVEFORM_SEGMENT);
+  CHECK(o.find("alarm")->kind() == HL7C_KIND_BED_ALARM);
+  CHECK(bed_schema_kind("lab_result") == -1);
+  // bed kinds carry no patient columns (G3)
+  for (const RecordBatch& b : o.bed)
+    for (std::size_t c = 0; c < b.column_count(); ++c) CHECK(string(b.column(c).desc.name).find("patient") == string::npos);
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_rows]") {
+  for (const string ver : {"2.3", "2.6"}) {
+    BedRowBuilder rb(emory());
+    const string m = msh("ORU^R01", ver) + kPid + kPv1 + vitals_obr() +
+                     "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC|1|72|264864^bpm^MDC|50-120|N|||F|||20240102030405-0500|||||||DEV7\r"
+                     "OBX|2|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||120.5|mmHg\r"
+                     "OBX|3|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||121|mmHg\r";  // same name again: its own row (Q15)
+    const auto o = rb.add(m, 100);
+    INFO(ver);
+    REQUIRE(o.err == BedErr::ok);
+    CHECK(o.kind == "vitals");
+    CHECK(o.rows == 3);
+    CHECK(o.control_id == "C1");
+    const RecordBatch& v = *rb.outputs().find("vitals");
+    REQUIRE(v.rows() == 3);
+    CHECK(i64(v, "msg_time_ns", 0) == kT);
+    CHECK(str(v, "hl7_type", 0) == "ORU^R01");
+    CHECK(str(v, "profile", 0) == "emory");
+    CHECK(str(v, "msg_profile", 0) == std::nullopt);
+    CHECK(str(v, "deployment", 0) == "P");
+    CHECK(str(v, "source_app", 0) == "APP");
+    CHECK(str(v, "hospital", 0) == "EUH");
+    CHECK(str(v, "hospital_pv1", 0) == "EUH");
+    CHECK(str(v, "hospital_msh4", 0) == "FAC");
+    CHECK(str(v, "bed_unit", 0) == "EUH 4T NORTH ICU");
+    CHECK(str(v, "bed_id", 0) == "T434-01");
+    CHECK(str(v, "bed_raw", 0) == "EUH-4TN-T434");
+    CHECK(i64(v, "source_offset", 0) == 100);
+    CHECK(i32(v, "source_length", 0) == static_cast<std::int32_t>(m.size()));
+    CHECK(i32(v, "seq", 2) == 2);
+    CHECK(str(v, "src", 0) == "DEV_1");
+    CHECK(str(v, "service_code", 0) == "182777000");
+    CHECK(str(v, "service_name", 0) == "monitoring of patient");
+    CHECK(i64(v, "obr_start_ns", 0) == kT);
+    CHECK(i64(v, "obr_end_ns", 0) == kT + 1000000000LL);
+    CHECK(i64(v, "obx_time_ns", 0) == kT);
+    CHECK(i64(v, "obx_time_ns", 1) == std::nullopt);
+    CHECK(str(v, "channel", 0) == "MDC_ECG_HEART_RATE");
+    CHECK(str(v, "channel_id", 0) == "1:DEV7");
+    CHECK(str(v, "channel_id_obx4_21", 0) == "1:DEV7");
+    CHECK(str(v, "channel_id_obx3", 0) == "MDC:147842");
+    CHECK(str(v, "channel_id", 1) == ":");
+    CHECK(str(v, "channel_type", 0) == "NUM");  // channel_to_type (hl7lite v0.2.0)
+    CHECK(str(v, "value_type", 0) == "NM");
+    CHECK(f32(v, "value", 0) == 72.0f);
+    CHECK(f32(v, "value", 1) == 120.5f);
+    CHECK(str(v, "unit", 0) == "bpm");
+    CHECK(str(v, "ref_range", 0) == "50-120");
+    CHECK(str(v, "ref_range", 1) == std::nullopt);
+    CHECK(str(v, "abnormal_flag", 0) == "N");
+    CHECK(extras(v, 0).empty());
+    CHECK(rb.report().rows.at("vitals") == 3);
+    std::int16_t off;
+    std::memcpy(&off, v.column(col(v, "msg_tz_offset_min")).data.data(), 2);
+    CHECK(off == -300);
+  }
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: alarm code is OBX-3 as written, its text in extras", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 +
+                   "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\r"
+                   "OBX|1|ST|196616^MDC_EVT_ALARM^MDC|4|HIGH HR||||||F||||||||||DEV7\r"
+                   "OBX|2|ST|196616^MDC_EVT_ALARM^MDC||\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& a = *rb.outputs().find("alarm");
+  REQUIRE(a.rows() == 2);
+  CHECK(str(a, "code", 0) == "196616^MDC_EVT_ALARM^MDC");
+  CHECK(str(a, "channel_id_obx4_21", 0) == "4:DEV7");
+  CHECK(str(a, "channel_id_obx3", 0) == "MDC:196616");
+  CHECK(str(a, "channel_type", 0) == "other");
+  CHECK(str(a, "value_type", 0) == "ST");
+  CHECK(extras(a, 0) == std::vector<Ex>{{1, 0, "HIGH HR"}});
+  CHECK(extras(a, 1).empty());
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
+                   "OBX|1|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\r"
+                   "OBX|2|NA|131330^MDC_ECG_ELEC_POTL_II^MDC|1|1^-2.5^x^^16777217^0.123456789|mV|lo-hi\r"
+                   "OBX|3|NA|131331^MDC_ECG_ELEC_POTL_III^MDC|2|7~8|mV\r"
+                   "OBX|4|NM|1^OTHER^MDC||9|\r";  // neither a sample nor the period OBX: no row
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& w = *rb.outputs().find("waveform");
+  REQUIRE(w.rows() == 2);
+  CHECK(str(w, "channel", 0) == "MDC_ECG_ELEC_POTL_II");
+  CHECK(str(w, "channel_type", 0) == "WV_ECG");
+  CHECK(str(w, "channel_id", 0) == "1:");
+  CHECK(str(w, "value_type", 0) == "NA");
+  CHECK(str(w, "unit", 0) == "mV");
+  CHECK(str(w, "ref_range", 0) == "lo-hi");
+  CHECK(f32(w, "sample_period_ms", 0) == 4.0f);
+  CHECK(f32(w, "sample_period_ms", 1) == 4.0f);
+  CHECK(i32(w, "nsamp", 0) == 6);
+  const auto s = floats(w, "samples", 0);
+  REQUIRE(s.size() == 6);
+  CHECK(s[0] == 1.0f);
+  CHECK(s[1] == -2.5f);
+  CHECK(std::isnan(s[2]));  // non-numeric
+  CHECK(std::isnan(s[3]));  // empty token
+  CHECK(s[4] == 16777216.0f);  // rounded to the nearest float
+  CHECK(s[5] == 0.123456789f);
+  // samples_text.<i>: component i + 1 of the OBX (ordinal 2 in the message)
+  CHECK(extras(w, 0) == std::vector<Ex>{{2, 3, "x"}, {2, 5, "16777217"}, {2, 6, "0.123456789"}});
+  CHECK(floats(w, "samples", 1) == std::vector<float>{7.0f, 8.0f});  // the repetition separator also splits tokens
+  CHECK(rb.report().numbers.bad == 1);
+  CHECK(rb.report().numbers.rounded == 1);
+  CHECK(rb.report().numbers.too_wide == 1);
+  CHECK(rb.report().numbers.empty == 1);
+  CHECK(err(rb, BedErr::shape) == 0);  // OBX-5 is split on both separators (decode_floats), not cut at the repetition
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in extras, empty OBX-5 null", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
+                   "OBX|1|NM|1^A^MDC||\r"              // empty: null, nothing in extras (Q17 override)
+                   "OBX|2|NM|1^B^MDC||123456789\r"     // rounded
+                   "OBX|3|NM|1^C^MDC||0.123456789\r"   // too wide
+                   "OBX|4|NM|1^D^MDC||abc\r"           // not a number
+                   "OBX|5|NM|1^E^MDC||98.6\r"          // exact
+                   "OBX|6|NM|1^F^MDC||5^6\r"           // first number; the field has more: text kept
+                   "OBX|7|NM||||\r";                   // empty OBX-3: row kept, null channel
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 7);
+  CHECK(f32(v, "value", 0) == std::nullopt);
+  CHECK(extras(v, 0).empty());
+  CHECK(f32(v, "value", 1) == 123456792.0f);
+  CHECK(extras(v, 1) == std::vector<Ex>{{2, 0, "123456789"}});
+  CHECK(f32(v, "value", 2) == 0.123456789f);
+  CHECK(extras(v, 2) == std::vector<Ex>{{3, 0, "0.123456789"}});
+  CHECK(f32(v, "value", 3) == std::nullopt);
+  CHECK(extras(v, 3) == std::vector<Ex>{{4, 0, "abc"}});
+  CHECK(f32(v, "value", 4) == 98.6f);
+  CHECK(extras(v, 4).empty());
+  CHECK(f32(v, "value", 5) == 5.0f);
+  CHECK(extras(v, 5) == std::vector<Ex>{{6, 0, "5^6"}});
+  CHECK(str(v, "channel", 6) == std::nullopt);
+  CHECK(str(v, "channel_type", 6) == "other");
+  CHECK(err(rb, BedErr::empty_channel) == 1);
+  const auto& n = rb.report().numbers;
+  CHECK(n.empty == 2);
+  CHECK(n.rounded == 1);
+  CHECK(n.too_wide == 1);
+  CHECK(n.bad == 1);
+}
+
+// G2: a service type outside the three IHE codes is handled by a profile layer, with no code change.
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]") {
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + "OBR|1||X|99999^neuro monitoring^LOCAL|||20240102030405-0500\r" +
+                   "OBX|1|NM|1^ICP^LOCAL||12|mmHg\r";
+  BedRowBuilder plain(emory());
+  CHECK(plain.add(m).kind == "unknown");
+  CHECK(err(plain, BedErr::unknown_kind) == 1);
+  CHECK(plain.outputs().patient_to_bed.rows() == 0);
+  BedRowBuilder rb(emory_plus_neuro());
+  const auto o = rb.add(m);
+  CHECK(o.kind == "neuro");
+  CHECK(o.rows == 1);
+  const RecordBatch& n = *rb.outputs().find("neuro");
+  CHECK(n.kind() == HL7C_KIND_BED_NUMERIC_SAMPLE);
+  CHECK(str(n, "service_code", 0) == "99999");
+  CHECK(f32(n, "value", 0) == 12.0f);
+  CHECK(str(n, "channel_type", 0) == std::nullopt);  // the site kind names no channel_type table
+  CHECK(rb.outputs().patient_to_bed.rows() == 1);
+  // the guard: the same OBR in a non-ORU message is not dispatched
+  BedRowBuilder g(emory_plus_neuro());
+  CHECK(g.add(msh("ORM^O01", "2.6") + kPid + kPv1 + "OBR|1||X|99999^n^LOCAL\rOBX|1|NM|1^ICP^LOCAL||12\r").kind == "unknown");
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: OBRs of several kinds in one message split per OBR", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72|bpm\r" +
+                   "OBR|2||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALM\r" +
+                   "OBR|3||X|1^other^X\rOBX|1|NM|1^Z^MDC||1\r" + vitals_obr() + "OBX|1|NM|1^SP^MDC||9|\r";
+  const auto o = rb.add(m);
+  CHECK(o.kind == "vitals");
+  CHECK(o.rows == 3);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  const RecordBatch& a = *rb.outputs().find("alarm");
+  REQUIRE(v.rows() == 2);
+  REQUIRE(a.rows() == 1);
+  CHECK(i32(v, "seq", 0) == 0);
+  CHECK(i32(a, "seq", 0) == 1);
+  CHECK(i32(v, "seq", 1) == 2);
+  CHECK(str(v, "channel", 1) == "SP");
+  CHECK(err(rb, BedErr::unknown_kind) == 1);  // the third OBR
+  CHECK(rb.outputs().patient_to_bed.rows() == 1);  // one PID observation per message
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observations", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string evn = "EVN||20240102030000-0500\r";
+  REQUIRE(rb.add(msh("ADT^A01", "2.3", "20240102030405-0500", "A1") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err ==
+          BedErr::ok);
+  REQUIRE(rb.add(msh("ADT^A02", "2.6", "20240102040405-0500", "A2") + evn + kPid +
+                 "PV1|1|I|EUH-4TN-T434|||EUH-4TN-T434||||||||||||VPV1\r").err == BedErr::ok);
+  REQUIRE(rb.add(msh("ADT^A03", "2.6", "20240102050405-0500", "A3") + evn + kPid + kPv1).err == BedErr::ok);
+  REQUIRE(rb.add(msh("ADT", "2.3", "20240102060405-0500", "A8") + "EVN|A08|20240102060000\r" + kPid + kPv1).err == BedErr::ok);
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(e.rows() == 4);
+  CHECK(str(e, "event_code", 0) == "A01");
+  CHECK(str(e, "event_code_msh", 0) == "A01");
+  CHECK(str(e, "event_code_evn", 0) == "A01");
+  CHECK(i64(e, "event_time_ns", 0) == kT - 245LL * 1000000000LL);
+  CHECK(str(e, "event_code", 1) == "A02");
+  CHECK(str(e, "event_code_evn", 1) == std::nullopt);
+  CHECK(str(e, "prior_hospital", 1) == "EUH");
+  CHECK(str(e, "prior_bed_id", 1) == "T434-01");
+  CHECK(str(e, "prior_bed_id", 0) == std::nullopt);
+  CHECK(str(e, "event_code", 2) == "A03");
+  CHECK(str(e, "event_code", 3) == "A08");  // no MSH-9 component 2: EVN-1
+  CHECK(str(e, "event_code_msh", 3) == std::nullopt);
+  CHECK(i64(e, "event_time_ns", 3) == kT + 3LL * 3600 * 1000000000LL - 245LL * 1000000000LL);  // local EST
+  CHECK(str(e, "patient_id", 0) == "MRN7");
+  CHECK(str(e, "visit_id", 0) == "V77");
+  CHECK(str(e, "visit_id_pid18", 0) == "V77");
+  CHECK(str(e, "visit_id_pv119", 0) == "VPV1");
+  CHECK(str(e, "bed_id", 0) == "T434-01");
+  CHECK(rb.report().rows.at("adt") == 4);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 4);
+  for (std::size_t r = 0; r < 4; ++r) {
+    CHECK(u8(p, "source", r) == 0);
+    CHECK(str(p, "patient_id", r) == "MRN7");
+    CHECK(str(p, "patient_id_pid", r) == "MRN7");
+    CHECK(str(p, "patient_id_obx", r) == std::nullopt);
+    CHECK(str(p, "bed_id", r) == "T434-01");
+    CHECK(i64(p, "time_ns", r) == kT + static_cast<std::int64_t>(r) * 3600 * 1000000000LL);
+  }
+  CHECK(str(p, "given_name", 0) == "JANE");
+  CHECK(str(p, "family_name", 0) == "DOE");
+  CHECK(str(p, "middle_initial", 0) == "Q");
+  CHECK(str(p, "patient_class", 0) == "I");
+  CHECK(str(p, "control_id", 1) == "A2");
+  CHECK(rb.report().patient_to_bed.obs == 4);
+  // options: adt off still gives the observations; patient_to_bed off gives the events only
+  BedRowBuilder no_adt(emory(), BedOptions{{}, true, false});
+  no_adt.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
+  CHECK(no_adt.outputs().adt_events.rows() == 0);
+  CHECK(no_adt.outputs().patient_to_bed.rows() == 1);
+  BedRowBuilder no_p2b(emory(), BedOptions{{}, false, true});
+  no_p2b.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
+  CHECK(no_p2b.outputs().adt_events.rows() == 1);
+  CHECK(no_p2b.outputs().patient_to_bed.rows() == 0);
+}
+
+// Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: null pid and null time observations are kept and counted", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\r" + kPv1).err == BedErr::ok);              // empty PID-3
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r").err == BedErr::ok);  // no PID
+  REQUIRE(rb.add(msh("ADT^A01", "2.6", "") + kPid + kPv1).err == BedErr::ok);                 // no MSH-7
+  REQUIRE(rb.add(msh("ADT^A01", "2.6", "2024010203040") + kPid + kPv1).err == BedErr::ok);    // bad MSH-7
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + kPid).err == BedErr::ok);                             // no PV1: null bed
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 5);
+  CHECK(str(p, "patient_id", 0) == std::nullopt);
+  CHECK(str(p, "bed_id", 0) == "T434-01");
+  CHECK(u8(p, "source", 1) == 1);
+  CHECK(str(p, "patient_id", 1) == std::nullopt);
+  CHECK(str(p, "bed_id", 1) == "T434-01");
+  CHECK(i64(p, "time_ns", 2) == std::nullopt);
+  CHECK(i64(p, "time_ns", 3) == std::nullopt);
+  CHECK(str(p, "patient_id", 3) == "MRN7");
+  CHECK(str(p, "bed_id", 4) == std::nullopt);
+  CHECK(rb.report().patient_to_bed.null_pid == 2);
+  CHECK(rb.report().patient_to_bed.null_time == 2);
+  CHECK(terr(rb, "too_short") == 1);
+  CHECK(err(rb, BedErr::missing_segment) == 1);
+  CHECK(rb.outputs().find("vitals")->rows() == 1);  // the PID-less message keeps its rows
+}
+
+// Q9: both patient sources of a vitals message are observations; both candidates on every row.
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observations", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  // default vendor (OBR-21 matches no vendor): mrn CAPSULE:3426, first MDC:67933, last MDC:67932
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr("20240102030000-0500") +
+                   "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\rOBX|3|ST|67932^LAST^MDC||U\r"
+                   "OBX|4|NM|1^HR^MDC||72\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 2);
+  CHECK(u8(p, "source", 0) == 1);
+  CHECK(str(p, "patient_id", 0) == "MRN7");
+  CHECK(i64(p, "time_ns", 0) == kT);
+  CHECK(u8(p, "source", 1) == 2);
+  CHECK(str(p, "patient_id", 1) == "OBXMRN");
+  CHECK(str(p, "given_name", 1) == "ANN");
+  CHECK(str(p, "family_name", 1) == std::nullopt);  // the legacy "U" marker is no name
+  CHECK(i64(p, "time_ns", 1) == kT - 245LL * 1000000000LL);  // OBR-7
+  CHECK(i32(p, "seq", 1) == 1);
+  for (std::size_t r = 0; r < 2; ++r) {
+    CHECK(str(p, "patient_id_pid", r) == "MRN7");
+    CHECK(str(p, "patient_id_obx", r) == "OBXMRN");
+  }
+  CHECK(rb.outputs().find("vitals")->rows() == 4);  // code OBX are rows too
+}
+
+// ISS-119: one fold stream per builder; ISS-136: 23:59:60.
+// frugal: verifies REQ-020
+TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream", "[bed_rows][fold]") {
+  const auto prof = emory();
+  BedRowBuilder rb(prof);
+  const TimeParser tp(*prof);
+  auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
+  std::size_t row = 0;
+  auto msh_at = [&](const string& ts) {
+    REQUIRE(rb.add(msh("ADT^A01", "2.6", ts) + kPid + kPv1).err == BedErr::ok);
+    return i64(rb.outputs().adt_events, "msg_time_ns", row++);
+  };
+  CHECK(msh_at("20241103015000") == at("20241103015000-0400"));
+  // a rejected message with a walked-back time does not advance the stream
+  CHECK(rb.add(msh("ADT^A01", "2.6", "20241103010000") + "MSH|^~\\&|X\r").err == BedErr::multiple_msh);
+  CHECK(rb.add("MSH|^~\\&|A|B|C|D|20241103010000||ADT^A01|\xff|P|2.6\r").err == BedErr::utf8);
+  CHECK(rb.add("PID|1\r").err == BedErr::parse);
+  CHECK(msh_at("20241103015500") == at("20241103015500-0400"));
+  CHECK(terr(rb, "fold_second") == 0);
+  CHECK(msh_at("20241103010500") == at("20241103010500-0500"));  // walked back: the second occurrence
+  CHECK(msh_at("20241103013000") == at("20241103013000-0500"));  // stays
+  CHECK(terr(rb, "fold_second") == 2);
+  CHECK(msh_at("20240310023000") == at("20240310033000-0400"));  // gap: forward
+  CHECK(terr(rb, "gap_shifted") == 1);
+  CHECK(msh_at("20161231235960+0000") == at("20170101000000+0000"));  // leap second (ISS-136)
+  CHECK(msh_at("20161231235960") == at("20170101000000-0500"));       // offset-less: profile zone
+  rb.reset_stream();
+  CHECK(msh_at("20241103010000") == at("20241103010000-0400"));
+  CHECK(rb.report().errors.at("multiple_msh") == 1);
+  CHECK(rb.outputs().adt_events.rows() == static_cast<std::int64_t>(row));
+  // take() hands over the batches and starts new ones
+  const BedOutputs o = rb.take();
+  CHECK(o.adt_events.rows() == static_cast<std::int64_t>(row));
+  CHECK(rb.outputs().adt_events.rows() == 0);
+}
+
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first one", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  const string m = "MSH#*!\\%#APP#FAC#R#R#20240102030405-0500##ORU*R01#C1!C2#P#2.6\r"
+                   "PID#1##MRN7!MRN8##DOE*JANE\rPV1#1#I#EUH-4TN-T434\r"
+                   "OBR#1##X#182777000*monitoring of patient*SCT###20240102030405-0500\r"
+                   "OBX#1#NM#147842*MDC_ECG_HEART_RATE*MDC##72#bpm\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 1);
+  CHECK(str(v, "control_id", 0) == "C1");
+  CHECK(str(v, "channel", 0) == "MDC_ECG_HEART_RATE");
+  CHECK(f32(v, "value", 0) == 72.0f);
+  CHECK(str(rb.outputs().patient_to_bed, "patient_id", 0) == "MRN7");
+  CHECK(err(rb, BedErr::shape) == 2);  // MSH-10 and PID-3
+}
+
+// Differential against the legacy rows (ISS-107) on the committed fixtures tests/fixtures/{adt,vitals,alarm,waveform}.hl7,
+// columns mapped by docs/HL7CORE_PY.md section 3 (hl7lite -> hl7core table). Equal where the design says the values carry
+// over; every difference is asserted explicitly here, never masked:
+//
+// | legacy column (kind)           | legacy value                 | hl7core column              | hl7core value              | why |
+// |--------------------------------|------------------------------|-----------------------------|----------------------------|-----|
+// | profile (all)                  | "" (no MSH-21)               | profile / msg_profile       | "emory" / null             | Q11 |
+// | ref_range (vitals; OBX-7 empty)| ""                           | ref_range                   | null                       | missing is null (common.yaml) |
+// | src (ORU kinds; OBR-21 empty)  | ""                           | src                         | null                       | missing is null |
+// | values (vitals)                | ["72"] list of text          | value                       | 72.0f                      | D7, Q17 |
+// | values (waveform)              | ["1",...,"8"]                | samples                     | [1,...,8] float32          | D7, Q17 |
+// | channel (alarm)                | "MDC_EVT_ALARM" (obx_3 name) | code                        | "196616^MDC_EVT_ALARM^MDC" | R1 |
+// | channel_id (alarm)             | ":"                          | channel_id_obx4_21          | ":" (no channel_id column) | R1, Q14 |
+// | values (alarm)                 | ["SYNTHETIC ALARM TEXT"]     | extras (OBX,1,5)            | same text                  | Q17 |
+// | UoM (waveform; OBX-6 empty)    | ""                           | unit                        | null                       | missing is null |
+// | visit_id (pat_infos; empty)    | ""                           | visit_id                    | null                       | missing is null |
+// | pd_samp_ms (waveform)          | null (no period OBX)         | sample_period_ms            | null                       | equal |
+// | nsamp (vitals, alarm)          | 1                            | (no column)                 | -                          | dropped |
+// | pat_infos (vitals)             | 2 entries (2nd from OBX codes, all "") | patient_to_bed    | 1 row (source 1)           | no OBX code present: no source-2 row |
+// | pat_infos source               | 0 header, 1 OBX              | source                      | 0 ADT, 1 PID, 2 OBX        | 3.7 |
+// | pat_infos end_t                | INT64_MIN                    | (no column)                 | -                          | no stays (R2) |
+// | middle_initial (all)           | "" (never read)              | middle_initial (p2b)        | null (PID-5 has 2 comps)   | Q29 |
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: differential against the legacy rows on the committed fixtures", "[bed_rows][differential]") {
+  namespace L = legacy_col;
+  namespace P = legacy_pat;
+  const auto prof = emory();
+  LegacyOptions lo;
+  lo.signal_types = {"monitoring of patient", "MDC_EVT_ALARM", "MDC_OBS_WAVE_CTS"};
+  for (const auto& [k, row] : prof->table("channel_to_type")->rows) lo.channel_type[k] = row[0];  // the same table
+  lo.sample_period_marker = "TIME_PD_SAMP";
+  LegacyRowBuilder lb(prof, lo);
+  std::vector<RecordBatch> lbs;
+  for (int k = 0; k <= kLegacyPat; ++k) lbs.emplace_back(legacy_columns(k));
+  std::vector<RecordBatch*> lp;
+  for (auto& x : lbs) lp.push_back(&x);
+  BedRowBuilder rb(prof);
+  for (const char* f : {"adt.hl7", "vitals.hl7", "alarm.hl7", "waveform.hl7"}) {
+    const string t = fixture(f);
+    INFO(f);
+    REQUIRE(lb.add(t, lp).err == LegacyErr::ok);
+    REQUIRE(rb.add(t).err == BedErr::ok);
+  }
+  auto lstr = [](const RecordBatch& b, std::size_t c, std::size_t r) -> std::optional<string> {
+    const Column& cl = b.column(c);
+    if (cl.desc.nullable && !((cl.validity[r >> 3] >> (r & 7)) & 1)) return std::nullopt;
+    const auto* d = reinterpret_cast<const char*>(cl.data.data());
+    return string(d + cl.offsets[r], d + cl.offsets[r + 1]);
+  };
+  auto lts = [](const RecordBatch& b, std::size_t c, std::size_t r) -> std::optional<std::int64_t> {
+    const Column& cl = b.column(c);
+    if (cl.desc.nullable && !((cl.validity[r >> 3] >> (r & 7)) & 1)) return std::nullopt;
+    std::int64_t v;
+    std::memcpy(&v, cl.data.data() + 8 * r, 8);
+    return v;
+  };
+  auto lvals = [](const RecordBatch& b, std::size_t r) {
+    const Column& c = b.column(L::values);
+    std::vector<string> out;
+    for (auto k = c.offsets[r]; k < c.offsets[r + 1]; ++k) {
+      const Column& it = c.children[0];
+      const auto* d = reinterpret_cast<const char*>(it.data.data());
+      out.emplace_back(d + it.offsets[static_cast<std::size_t>(k)], d + it.offsets[static_cast<std::size_t>(k) + 1]);
+    }
+    return out;
+  };
+  // header columns, equal on every kind
+  auto header_eq = [&](const RecordBatch& l, const RecordBatch& n, std::size_t r) {
+    CHECK(lts(l, L::msh_time, r) == i64(n, "msg_time_ns", r));
+    CHECK(lstr(l, L::hl7_type, r) == str(n, "hl7_type", r));
+    CHECK(lstr(l, L::control_id, r) == str(n, "control_id", r));
+    CHECK(lstr(l, L::deployment, r) == str(n, "deployment", r));
+    CHECK(lstr(l, L::hospital, r) == str(n, "hospital", r));
+    CHECK(lstr(l, L::bed_unit, r) == str(n, "bed_unit", r));
+    CHECK(lstr(l, L::bed_id, r) == str(n, "bed_id", r));
+    CHECK(lstr(l, L::profile, r) == "");  // difference: Q11
+    CHECK(str(n, "profile", r) == "emory");
+    CHECK(str(n, "msg_profile", r) == std::nullopt);
+  };
+  auto oru_eq = [&](const RecordBatch& l, const RecordBatch& n, std::size_t r) {
+    header_eq(l, n, r);
+    CHECK(lstr(l, L::src, r) == "");  // difference: OBR-21 is empty in the fixtures, "" -> null
+    CHECK(str(n, "src", r) == std::nullopt);
+    CHECK(lstr(l, L::msg_type, r) == str(n, "service_name", r));
+    CHECK(lts(l, L::start_t, r) == i64(n, "obr_start_ns", r));
+    CHECK(lts(l, L::end_t, r) == i64(n, "obr_end_ns", r));
+    CHECK(lts(l, L::obx_start_t, r) == i64(n, "obx_time_ns", r));
+    CHECK(lstr(l, L::channel_type, r) == str(n, "channel_type", r));
+    CHECK(lstr(l, L::value_type, r) == str(n, "value_type", r));
+  };
+  // ADT
+  const RecordBatch& la = lbs[static_cast<int>(LegacyKind::adt)];
+  const RecordBatch& na = rb.outputs().adt_events;
+  REQUIRE(la.rows() == 1);
+  REQUIRE(na.rows() == 1);
+  header_eq(la, na, 0);
+  CHECK(lstr(la, L::pid, 0) == str(na, "patient_id", 0));
+  // vitals
+  const RecordBatch& lv = lbs[static_cast<int>(LegacyKind::vitals)];
+  const RecordBatch& nv = *rb.outputs().find("vitals");
+  REQUIRE(lv.rows() == nv.rows());
+  for (std::size_t r = 0; r < static_cast<std::size_t>(nv.rows()); ++r) {
+    oru_eq(lv, nv, r);
+    CHECK(lstr(lv, L::channel, r) == str(nv, "channel", r));
+    CHECK(lstr(lv, L::channel_id, r) == str(nv, "channel_id", r));
+    CHECK(lstr(lv, L::uom, r) == str(nv, "unit", r));
+    const auto vals = lvals(lv, r);  // difference: text list -> float32 (exact here, so nothing in extras)
+    REQUIRE(vals.size() == 1);
+    CHECK(f32(nv, "value", r) == std::stof(vals[0]));
+    CHECK(extras(nv, r).empty());
+    CHECK(lstr(lv, L::ref_range, r) == "");  // difference: "" -> null
+    CHECK(str(nv, "ref_range", r) == std::nullopt);
+  }
+  // alarm
+  const RecordBatch& ll = lbs[static_cast<int>(LegacyKind::alarm)];
+  const RecordBatch& nl = *rb.outputs().find("alarm");
+  REQUIRE(ll.rows() == 1);
+  REQUIRE(nl.rows() == 1);
+  oru_eq(ll, nl, 0);
+  CHECK(lstr(ll, L::channel, 0) == "MDC_EVT_ALARM");  // difference: R1
+  CHECK(str(nl, "code", 0) == "196616^MDC_EVT_ALARM^MDC");
+  CHECK(lstr(ll, L::channel_id, 0) == str(nl, "channel_id_obx4_21", 0));
+  CHECK(extras(nl, 0) == std::vector<Ex>{{1, 0, lvals(ll, 0)[0]}});  // difference: values -> extras
+  // waveform
+  const RecordBatch& lw = lbs[static_cast<int>(LegacyKind::waveform)];
+  const RecordBatch& nw = *rb.outputs().find("waveform");
+  REQUIRE(lw.rows() == 1);
+  REQUIRE(nw.rows() == 1);
+  oru_eq(lw, nw, 0);
+  CHECK(lstr(lw, L::channel, 0) == str(nw, "channel", 0));
+  CHECK(lstr(lw, L::channel_id, 0) == str(nw, "channel_id", 0));
+  CHECK(lstr(lw, L::ref_range, 0) == str(nw, "ref_range", 0));
+  CHECK(lstr(lw, L::uom, 0) == "");  // difference: "" -> null
+  CHECK(str(nw, "unit", 0) == std::nullopt);
+  CHECK(lstr(lw, L::pd_samp_ms, 0) == std::nullopt);
+  CHECK(f32(nw, "sample_period_ms", 0) == std::nullopt);
+  std::int32_t lns;
+  std::memcpy(&lns, lw.column(L::nsamp).data.data(), 4);
+  CHECK(lns == i32(nw, "nsamp", 0));
+  std::vector<float> lf;
+  for (const string& s : lvals(lw, 0)) lf.push_back(std::stof(s));
+  CHECK(floats(nw, "samples", 0) == lf);
+  // pat_infos -> patient_to_bed
+  const RecordBatch& lpi = lbs[kLegacyPat];
+  const RecordBatch& np = rb.outputs().patient_to_bed;
+  REQUIRE(lpi.rows() == 5);  // adt 1, vitals 2, alarm 1, waveform 1
+  REQUIRE(np.rows() == 4);   // difference: the vitals OBX-code entry needs a code OBX (none in the fixture)
+  const std::size_t lrow[] = {0, 1, 3, 4};
+  for (std::size_t r = 0; r < 4; ++r) {
+    const std::size_t q = lrow[r];
+    CHECK(lstr(lpi, P::hospital, q) == str(np, "hospital", r));
+    CHECK(lstr(lpi, P::bed_unit, q) == str(np, "bed_unit", r));
+    CHECK(lstr(lpi, P::bed_id, q) == str(np, "bed_id", r));
+    CHECK(lstr(lpi, P::pid, q) == str(np, "patient_id", r));
+    CHECK(lstr(lpi, P::first_name, q) == str(np, "given_name", r));
+    CHECK(lstr(lpi, P::last_name, q) == str(np, "family_name", r));
+    CHECK(lts(lpi, P::start_t, q) == i64(np, "time_ns", r));
+    CHECK(u8(np, "source", r) == (r == 0 ? 0 : 1));  // difference: legacy source 0 for every header entry
+    CHECK(lstr(lpi, P::middle_initial, q) == "");
+    CHECK(str(np, "middle_initial", r) == std::nullopt);
+  }
+  CHECK(lstr(lpi, P::visit_id, 0) == "");  // difference: "" -> null
+  CHECK(str(np, "visit_id", 0) == std::nullopt);
+  CHECK(lstr(lpi, P::pid, 2) == "");  // the legacy OBX-code entry of vitals.hl7: empty, kept as an entry
+}
