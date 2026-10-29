@@ -107,14 +107,26 @@ def test_null_time_is_int64_min_with_validity_and_counted(prof):
 # frugal: verifies ISS-132
 def test_null_pid_observation_is_kept_and_counted(prof):
     s = hc.Session(prof)
-    s.add(oru(pid=False))
     s.add(oru(mrn="", cid="C2"))
     out = s.take()
-    assert out.bed["vitals"].rows == 2
     p = out.patient_to_bed.to_row_dicts()
-    assert [r["patient_id"] for r in p] == [None, None]
-    assert all(r["bed_id"] == "T434-01" for r in p)
-    assert s.report().patient_to_bed["null_pid"] == 2
+    assert [r["patient_id"] for r in p] == [None]
+    assert p[0]["bed_id"] == "T434-01"
+    assert s.report().patient_to_bed["null_pid"] == 1
+
+
+# frugal: verifies ISS-137
+def test_missing_pid_adt_rejected_bed_message_adds_no_observation(prof):
+    s = hc.Session(prof)
+    o = s.add(adt().replace("PID|", "XID|"))
+    assert o.error == "missing_pid" and o.rows == 0
+    assert s.report().errors["missing_pid"] == 1
+    o = s.add(oru(pid=False))
+    assert o.error is None and o.rows == 1
+    out = s.take()
+    assert out.bed["vitals"].rows == 1
+    assert out.patient_to_bed.rows == 0 and out.adt_events.rows == 0
+    assert s.report().errors["missing_pid"] == 1
 
 
 # frugal: verifies ISS-132

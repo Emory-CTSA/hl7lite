@@ -82,6 +82,8 @@ CASES = [
      ["msg_type"], ["service_name"], ()),
     ("DV-22", "oru_code_in_orm", oru("182777000", "m", kind="ORM^O01"), ["msg_type"], ["service_name"], ("errors",)),
     ("DV-23", "missing_pid", vitals(with_pid=False), ["pid"], ["patient_id"], ("errors", "patient_to_bed")),
+    ("DV-23", "adt_missing_pid", "\n".join(s for s in adt().split("\n") if not s.startswith("PID")), ["pid"], ["patient_id"],
+     ("errors", "patient_to_bed")),  # frugal: ISS-137
     ("DV-23", "missing_pv1", vitals(with_pv1=False), ["bed_id"], ["bed_id"], ("errors",)),
     ("DV-23", "adt_missing_pv1", adt().rsplit("\n", 1)[0], ["bed_id"], ["bed_id"], ("errors",)),
     ("DV-24", "event_msh_vs_evn", adt("A01", evn="A08"), *EVT),
@@ -415,7 +417,14 @@ PINS = {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('vitals', None, 1, [None], {'patient_id': None}, {'patient_to_bed': {'null_pid': 1, 'obs': 1}}),
+        'core': ('vitals', None, 1, [], {'patient_id': '<absent>'}, {}),  # bed rows kept, no patient_to_bed row (Q36, ISS-137)
+    },
+    # DV-23
+    'adt_missing_pid': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('', 'missing_pid', 0, [], {'patient_id': '<absent>'}, {'errors': {'missing_pid': 1}}),  # Q36, ISS-137
     },
     # DV-23
     'missing_pv1': {

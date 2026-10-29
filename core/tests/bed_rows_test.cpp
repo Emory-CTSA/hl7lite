@@ -498,26 +498,44 @@ TEST_CASE("bed rows: MSH-3/4/11/21 keep component 1 in the column, full text in 
 TEST_CASE("bed rows: null pid and null time observations are kept and counted", "[bed_rows]") {
   BedRowBuilder rb(emory());
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\r" + kPv1).err == BedErr::ok);              // empty PID-3
-  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r").err == BedErr::ok);  // no PID
   REQUIRE(rb.add(msh("ADT^A01", "2.6", "") + kPid + kPv1).err == BedErr::ok);                 // no MSH-7
   REQUIRE(rb.add(msh("ADT^A01", "2.6", "2024010203040") + kPid + kPv1).err == BedErr::ok);    // bad MSH-7
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + kPid).err == BedErr::ok);                             // no PV1: null bed
   const RecordBatch& p = rb.outputs().patient_to_bed;
-  REQUIRE(p.rows() == 5);
+  REQUIRE(p.rows() == 4);
   CHECK(str(p, "patient_id", 0) == std::nullopt);
   CHECK(str(p, "bed_id", 0) == "T434-01");
-  CHECK(u8(p, "source", 1) == 1);
-  CHECK(str(p, "patient_id", 1) == std::nullopt);
-  CHECK(str(p, "bed_id", 1) == "T434-01");
+  CHECK(i64(p, "time_ns", 1) == std::nullopt);
   CHECK(i64(p, "time_ns", 2) == std::nullopt);
-  CHECK(i64(p, "time_ns", 3) == std::nullopt);
-  CHECK(str(p, "patient_id", 3) == "MRN7");
-  CHECK(str(p, "bed_id", 4) == std::nullopt);
-  CHECK(rb.report().patient_to_bed.null_pid == 2);
+  CHECK(str(p, "patient_id", 2) == "MRN7");
+  CHECK(str(p, "bed_id", 3) == std::nullopt);
+  CHECK(rb.report().patient_to_bed.null_pid == 1);
   CHECK(rb.report().patient_to_bed.null_time == 2);
   CHECK(terr(rb, "too_short") == 1);
   CHECK(err(rb, BedErr::missing_segment) == 1);
-  CHECK(rb.outputs().find("vitals")->rows() == 1);  // the PID-less message keeps its rows
+}
+
+// Q36 (owner, 2026-10-29): no PID segment. ADT: rejected and counted, nothing stored. Bed message: rows kept, no
+// patient_to_bed row (the earlier ADT mapping stands).
+// frugal: verifies ISS-137
+TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patient_to_bed row for a bed message", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == BedErr::ok);
+  const auto adt_rows = rb.outputs().adt_events.rows();
+  const auto p_rows = rb.outputs().patient_to_bed.rows();
+  CHECK(std::string(bed_err_name(BedErr::missing_pid)) == "missing_pid");
+  const auto o = rb.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPv1);
+  CHECK(o.err == BedErr::missing_pid);
+  CHECK(o.rows == 0);
+  CHECK(err(rb, BedErr::missing_pid) == 1);
+  CHECK(rb.outputs().adt_events.rows() == adt_rows);
+  CHECK(rb.outputs().patient_to_bed.rows() == p_rows);
+  const auto v = rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r");
+  CHECK(v.err == BedErr::ok);
+  CHECK(v.rows == 1);
+  CHECK(rb.outputs().find("vitals")->rows() == 1);
+  CHECK(rb.outputs().patient_to_bed.rows() == p_rows);
+  CHECK(err(rb, BedErr::missing_pid) == 1);  // a bed message is not an error
 }
 
 // Q9: both patient sources of a vitals message are observations; both candidates on every row.

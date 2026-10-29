@@ -221,6 +221,7 @@ HL7C_API const char* hl7c_session_bed_kind(const hl7c_session* s, int32_t i); /*
 #define HL7C_BED_UTF8 1
 #define HL7C_BED_PARSE 2
 #define HL7C_BED_MULTIPLE_MSH 3
+#define HL7C_BED_MISSING_PID 11 /* ADT message without PID: a reject, like 1..3 (ABI 5 additive) */
 HL7C_API int32_t hl7c_bed_error_count(void);
 HL7C_API const char* hl7c_bed_error_name(int32_t error); /* NULL if out of range */
 

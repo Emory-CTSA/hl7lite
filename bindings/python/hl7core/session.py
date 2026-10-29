@@ -59,7 +59,7 @@ class KindInfo(NamedTuple):
 
 class Outcome(NamedTuple):
     kind: str
-    error: str | None  # a reject code (utf8, parse, multiple_msh), else None
+    error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
     rows: int          # bed and adt_event rows stored (patient_to_bed observations not included)
     control_id: str
 

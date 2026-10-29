@@ -85,14 +85,9 @@ def test_assign_patients_on_session_outputs(prof):
     s.add(oru(pid=False, ts="20240101030000-0500", cid="V2"))      # P2
     s.add(oru(pid=False, ts="20240101030000-0500", bed="EUH-4TN-T999", cid="V3"))  # other bed: none
     out = s.take()
+    # frugal: ISS-137 (Q36): the no-PID vitals messages add no patient_to_bed row, so the ADT mapping stands
+    assert out.patient_to_bed.rows == 2
     r = ht.assign_patients(out.bed["vitals"], out.patient_to_bed)
-    ids = dict(zip(r["control_id"].tolist(), r["patient_id"].tolist()))
-    # the no-PID vitals messages give null-patient observations at their own time, which win from then on (rule, Q36)
-    assert ids == {"V1": None, "V2": None, "V3": None}
-    p = out.patient_to_bed
-    keep = p.column("source") == 0
-    only_adt = {c: p.to_columns()[c][keep] for c in p.columns}
-    r = ht.assign_patients(out.bed["vitals"], only_adt)
     ids = dict(zip(r["control_id"].tolist(), r["patient_id"].tolist()))
     assert ids == {"V1": "P1", "V2": "P2", "V3": None}
     assert r["family_name"].tolist()[:2] == ["DOE", "DOE"]

@@ -171,6 +171,7 @@ const char* bed_err_name(BedErr e) {
     case BedErr::shape: return "shape";
     case BedErr::obx_before_obr: return "obx_before_obr";
     case BedErr::empty_channel: return "empty_channel";
+    case BedErr::missing_pid: return "missing_pid";
   }
   return "?";
 }
@@ -619,6 +620,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
   const std::string_view mkind = res_.kind_for(m);
   const KindSpec* mspec = prof_->kind(mkind);
   const bool adt = mspec && mspec->family == KindSpec::Family::adt;
+  if (adt && h.pid == kNoCol) return reject(BedErr::missing_pid);  // frugal: ISS-137 (Q36)
   {
     const std::string_view c = m.field(0, 10);
     o.control_id.assign(c.substr(0, c.find(m.separators().rep)));
@@ -705,7 +707,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     o.rows += n;
     rep_.rows[ob.spec->name] += n;
   }
-  if (opt_.patient_to_bed) {
+  if (opt_.patient_to_bed && h.pid != kNoCol) {  // frugal: ISS-137 (Q36): no PID, no observation
     int pseq = 0;
     if (header_obs) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time, pseq++);
     if (pat.found) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, pseq++);

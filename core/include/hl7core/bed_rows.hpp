@@ -53,8 +53,9 @@ enum class BedErr : int {
   shape,            // counted: a field with repetitions (the first one is used)
   obx_before_obr,   // counted: OBX segments before the first OBR (skipped)
   empty_channel,    // counted: an empty OBX-3 (null channel, row kept)
+  missing_pid,      // reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only skips patient_to_bed
 };
-inline constexpr int kBedErrCount = 11;
+inline constexpr int kBedErrCount = 12;
 const char* bed_err_name(BedErr e);  // fixed ASCII, static storage
 
 // patient_to_bed `source` values.

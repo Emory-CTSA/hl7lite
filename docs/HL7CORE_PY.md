@@ -65,7 +65,7 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
-`missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, ...), `time[err]` (`bad_time`, `bad_offset`,
+`multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, ...), `time[err]` (`bad_time`, `bad_offset`,
 `too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`, `null_pid`,
 `null_time`: kept and counted, never skipped). Per-message problems are values (Outcome/Report), never exceptions.
 Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
@@ -193,7 +193,9 @@ binding can be reconsidered later.
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
   never match. A `patient_to_bed` row with null `patient_id` is a real observation: it can win and yields null patient
-  columns (the bed was observed without a patient). No expiry: the match persists indefinitely (open question Q36).
+  columns (an empty PID-3 / unparsable patient). A message without a PID segment never produces such a row (Q36, ISS-137):
+  an ADT message is rejected (`missing_pid`), a bed message keeps its bed rows and adds no `patient_to_bed` row, so the
+  earlier mapping stands. No expiry: the match persists indefinitely (open question Q36).
 - Implementation: sort `patient_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
   within each key block (O((n+m) log m)).
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
@@ -299,6 +301,7 @@ R3. No join in the binding: the patient-to-bed join is part of the user's query 
 R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
 
 Open questions
-- Q36 (owner): does the join in section 4 apply an expiry (a `patient_to_bed` observation stops matching after a
+- Q36 (owner; missing-PID part decided 2026-10-29, ISS-137: ADT without PID = error `missing_pid`, message dropped; vitals/
+  waveform/alarm without PID = bed rows kept, no `patient_to_bed` row): does the join in section 4 apply an expiry (a `patient_to_bed` observation stops matching after a
   maximum age or at a later null-patient/other-bed observation), or persist indefinitely as now?
 - Q37 (owner): confirm `patient_to_segment` = patient-centric data referencing the patient (lab, orders, diagnoses).
