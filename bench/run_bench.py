@@ -28,7 +28,23 @@ SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
-            "capped_bytes", "warmup_skipped")
+            "capped_bytes", "warmup_skipped", "group", "semantics")
+# frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
+# messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
+SEMANTICS = {"tokenize": "tokenize/2", "extract": "extract/2", "extract-np": "extract-np/1", "records": "records/1",
+             "full": "full/3", "full-rows": "full-rows/2"}
+GROUPED = {("hl7core-py", "tokenize"): 512, ("hl7core-py", "extract"): 512, ("hl7core-py", "full"): 512,
+           ("hl7core", "tokenize"): 512, ("hl7core", "extract"): 512, ("hl7core", "full"): 512}
+
+
+def stamp(row, contestant):
+    """frugal: ISS-165  set `group` and `semantics` on a freshly measured, non-skipped row (never on imported rows)."""
+    if isinstance(row, dict) and not row.get("skipped"):
+        row.setdefault("group", GROUPED.get((contestant, row.get("task")), 1))
+        row.setdefault("semantics", SEMANTICS.get(row.get("task")))
+    return row
+
+
 CHECK_KEYS = ("segments", "obx", "values")
 MAX_ERROR_POSITIONS = 20
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
@@ -601,6 +617,7 @@ def child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
+    stamp(row, a.contestant)
     if errs and first_pos:
         row["error_positions"] = [list(p) for p in first_pos]
     Path(a.out).write_text(json.dumps({"row": row}))
@@ -784,7 +801,7 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
     try:
         rows = json.loads(out.read_text())
         rows = [clean_row(r) for r in (rows if isinstance(rows, list) else [rows])]
-        rows = [r for r in rows if r]
+        rows = [stamp(r, name) for r in rows if r]
     except Exception:
         return [skipped_row(name, task, cls, "bad_output")]
     return rows or [skipped_row(name, task, cls, "bad_output")]
@@ -1372,7 +1389,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     # default tasks: tokenize, extract. `extract-np`, `full` and `full-rows` run only when named (`full` = the whole-record
     # build: hl7lite (row dicts), hl7core-py (columnar) and the C++ hl7core runner; `full-rows` = row dicts: hl7lite, hl7core-py)
-    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full", "full-rows"])
+    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "records", "extract-np", "full", "full-rows"])  # frugal: ISS-165 records: runners land with Q3
     ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
                     "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")
     ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS",

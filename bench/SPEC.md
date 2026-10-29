@@ -11,29 +11,35 @@ path on the command line by the user; reports contain only the whitelisted field
   ~50-200 KB, lab ~2-5 KB. Include extras: Z-segments, escape sequences, repeated OBX analytes, empty fields.
 - Message count per file chosen so each file is >= ~20 MB but total corpus <= ~200 MB.
 
-## Tasks (every runner implements the first two; `full` is run by the hl7lite versions, hl7core-py and the C++ hl7core runner; `full-rows` by the hl7lite versions and hl7core-py)
-- `tokenize`: split each record into segments/fields (whatever the library's parse does); no value conversion.
-- `extract`: also read PID, PV1, OBR and every OBX.5 value (waveform values as numbers); accumulate checks.
-- `full-rows` (ISS-156): whole-record build as row dicts. hl7lite versions: `hl7_data_factory` + `to_row_dicts` (the same call as
-  their `full`, whose row-dict semantic is unchanged and comparable only to `full-rows`); hl7core-py (ISS-138): per message
-  `Session.add`, every 512 messages `take()` and every batch's `to_row_dicts(lists="numpy")` (waveform samples a numpy view per row).
-- `full`: whole-record build, columnar for hl7core (ISS-156): hl7core-py gathers messages, every 512 does one
-  `Session.add_list` + one `take()` and sums every column buffer (validity/offsets/data numpy views) into a sink, no rows built
-  (a trailing partial group of a pass is not flushed; a rejected message makes the flushing call count one error), the C++ runner's shape;
-  hl7lite versions: row dicts as above (not comparable with hl7core `full`);
-  C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json` (all bed kinds, adt_event,
-  patient_to_bed), pending batches taken every 512 messages and every column buffer summed into a sink (rows are
-  materialized). A rejected message (utf8, parse, multiple_msh, missing_pid) is an error. The C++ runner reports the
-  lexical `segments`/`obx`/`values` like `extract` (a runner lists `full` under `tasks` in `manifest.json`; the C++ harness
-  accepts it only for a runner with `kHasFull`); for `full` the lexical counts are taken outside the timed region (after
-  the per-message timer in the C++ harness, after the per-file timer in `run_bench.py`), so they cost no measured time.
+## Tasks (ISS-165)
+Every task states its input (one record = one message, per the record-splitting rule below), the work inside the timed
+region, the output the runner accumulates, and what counts as an error. All tasks: the timed region excludes file read
+and equivalence counting; a contestant is called once per message (`group` = 1) unless the row's `group` says otherwise.
+Each row carries `semantics`, a per-task version tag (`tokenize/2`, `extract/2`, `records/1`, `extract-np/1`, `full/3`,
+`full-rows/2`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
+`summarize.py` compares only rows with the same (task, semantics).
+
+| task | input | work (timed) | output | error |
+|---|---|---|---|---|
+| `tokenize` | one message | the library's parse into segments/fields; no value conversion | (segments, fields) counts | message the library cannot parse |
+| `extract` | one message | tokenize, then read PID, PV1, OBR and every OBX-5 (numeric text -> number, waveform samples as numbers) | (segments, OBX, numeric values, sum of numeric values) | message the library cannot parse |
+| `records` | one message | tokenize, then per message {control_id, MSH-7 as epoch ns, PV1-3 raw text, PID-3 first component} and per OBX {OBX-3, OBX-4, value (double if the text is a number, else the string), OBX-6, OBX-11, OBX-14 as epoch ns}; epoch ns from a small shared calendar routine using the timestamp's own offset (no offset -> UTC), no profile or tz database | checksum (messages, rows, sum of numeric values, sum of epoch ns, sum of string lengths), compared across contestants per corpus file; a mismatch marks the row not comparable, never hidden | message that fails to parse or lacks required MSH fields, counted per message |
+| `extract-np` | one message | as `extract`, numeric OBX-5 converted with numpy; hl7lite only | as `extract` | as `extract` |
+| `full` | one message, in groups | **NON-COMPARABLE** (hl7core only; hl7lite rows are row dicts): typed bed rows, columnar. hl7core-py: every 512 messages one `Session.add_list` + one `take()`, every column buffer (validity/offsets/data numpy views) summed into a sink, no rows built. C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json`, pending batches taken every 512 messages, every column buffer summed into a sink | lexical segments/obx/values, counted outside the timed region | rejected message (utf8, parse, multiple_msh, missing_pid); a group call reports per-message outcomes |
+| `full-rows` | one message | **NON-COMPARABLE** whole-record build as row dicts. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py (ISS-138): per message `Session.add`, every 512 `take()` and `to_row_dicts(lists="numpy")` | lexical segments/obx/values | message the library rejects |
+
+Grouped calls (`group` > 1: hl7core-py and C++ hl7core `tokenize`/`extract`/`full`, 512 messages per call): the sink
+sums every column buffer's size plus its last data byte (not just sizes); the trailing partial group of a pass is
+flushed (and timed); a failing group records no failing positions (`error_positions` is empty for it) and its latency
+is per group (p50/p99 are per call, not per message). A rejected message in a group counts as one error.
+`full` runners are listed under `tasks` in `manifest.json`; the C++ harness accepts `full` only with `kHasFull`.
 - Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
   `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
   escape sequences such as `\S\` contain no literal separators). Values themselves are never written out.
 
 ## Runner CLI
-`<runner> --task tokenize|extract[|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
+`<runner> --task tokenize|extract[|records|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
 Method: one warm-up pass, then repeat full passes until >= 2 s of wall time and >= 3 passes; report the median pass.
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
@@ -95,7 +101,9 @@ recorded no failure (a time-cut pass) omits `error_positions` (never an empty li
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
 peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
-error_positions, machine{cpu_model, cores, os}`.
+error_positions, machine{cpu_model, cores, os}, group, semantics`. `group` = messages per contestant call (default 1),
+`semantics` = the task's version tag (see Tasks); both are set by the orchestrator/runner on new rows only. Rows
+written before ISS-165 have neither and are listed as non-comparable by `summarize.py` once a tagged row of the task exists.
 No field values, free text, raw bytes or exception messages; `errors` is a count only.
 
 ## Error locator
@@ -160,6 +168,8 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
   is in `--rerun-reasons`) and prints `resume: N combinations already current, M to run`. `--refresh C [C ...]` runs
   those contestants' combinations regardless of existing rows (only them, unless `--resume` is also given); the new rows
   supersede by recency. `--rerun-from` keeps working on JSON reports.
+- `summarize.py` tabulates, per task, only the rows with the `semantics` tag of that task's newest row; rows with another
+  or no tag are listed under "Superseded or non-comparable" with the reason (ISS-165). Existing ledger rows are never edited.
 - `summarize.py` with no arguments renders the current rows of `ledger.jsonl` into `docs/BENCHMARKS.md`; `--real` reads
   `phi_ledger.jsonl` and prints to stdout (or `--out`); `--ledger PATH` writes `<stem>.md` beside it. Equivalence and prefix
   mismatches are recomputed from the rows (`partial` rows are shown but never compared). `.equiv.json` sidecars exist

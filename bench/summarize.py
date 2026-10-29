@@ -19,17 +19,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
-TASKS = ["tokenize", "extract", "extract-np", "full", "full-rows"]
+TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
+            "records": "equal-work typed records: per message and per OBX fixed fields, checksum compared across contestants (SPEC.md)",
             "extract-np": "as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes)",
-            "full": "whole-record build: columnar for hl7core-py (add_list, take per 512, column buffers touched) and C++ hl7core "
+            "full": "NON-COMPARABLE hl7core-specific whole-record build: columnar for hl7core-py (add_list, take per 512, column buffers touched) and C++ hl7core "
                     "(bed-centric builder); hl7lite rows are row dicts, comparable only to full-rows (hl7core-py rows before the ISS-156 "
                     "change were row dicts too)",
-            "full-rows": "whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
+            "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 
 def class_order(rows):
@@ -244,6 +245,43 @@ def load_ledger_rows(path):
     return newest_only(ledger.current(ledger.read(path)))
 
 
+# frugal: ISS-165
+def split_semantics(rows):
+    """-> (kept, other): per task the semantics tag of its newest row (max ts) is the one compared; rows with another
+    tag (or none, from before the tags) go to `other` as (row, reason). A task whose rows carry no tag at all is kept."""
+    newest = {}
+    for r in rows:
+        if r.get("semantics"):
+            t = r.get("task")
+            if t not in newest or (r.get("ts") or "") >= newest[t][0]:
+                newest[t] = (r.get("ts") or "", r["semantics"])
+    kept, other = [], []
+    for r in rows:
+        cur = newest.get(r.get("task"))
+        sem = r.get("semantics")
+        if cur is None or sem == cur[1]:
+            kept.append(r)
+        elif sem:
+            other.append((r, f"superseded: {sem}, current is {cur[1]}"))
+        else:
+            other.append((r, f"no semantics tag (before ISS-165), current is {cur[1]}"))
+    return kept, other
+
+
+# frugal: ISS-165
+def other_semantics_section(other):
+    if not other:
+        return []
+    L = ["## Superseded or non-comparable", "",
+         "Rows measured with another task definition than the current one (`semantics`); shown for history, never "
+         "tabulated or compared with the rows above.", "",
+         "| contestant | task | class | threads | semantics | group | msg/s | reason |", "|---|---|---|--:|---|--:|--:|---|"]
+    for r, why in sorted(other, key=lambda x: (x[0].get("task") or "", x[0].get("contestant") or "", x[0].get("class") or "")):
+        L.append(f"| {r.get('contestant')} | {r.get('task')} | {r.get('class')} | {r.get('threads')} | "
+                 f"{r.get('semantics') or '-'} | {r.get('group') or '-'} | {fmt(r.get('msgs_per_s'))} | {why} |")
+    return L + [""]
+
+
 # frugal: REQ-040
 def newest_only(rows):
     """Per (class, contestant) keep only the newest harness_version, then the newest corpus_id (by max ts) among those
@@ -308,7 +346,7 @@ def main():
             if eq.exists():
                 have_eq = True
                 mism += len(json.loads(eq.read_text()).get("mismatches", []))
-    ok = [r for r in rows if not r.get("skipped")]
+    ok, other_sem = split_semantics([r for r in rows if not r.get("skipped")])
     skipped = [r for r in rows if r.get("skipped")]
     full_ok = [r for r in ok if not r.get("partial")]   # partial rows: tabulated, never compared
     cmp_ok = [r for r in full_ok if not not_comparable(r)] if from_ledger else full_ok
@@ -412,6 +450,7 @@ def main():
     L += error_section(full_ok)
     L += failing_section(full_ok)
     L += cross_section(cmp_ok, mism if have_eq else None)
+    L += other_semantics_section(other_sem)
     L += ["## Skipped", ""]
     if skipped:
         agg = defaultdict(set)
