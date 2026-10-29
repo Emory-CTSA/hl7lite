@@ -117,6 +117,14 @@ def _lexical_counts(m):
 
 
 _EXTRA_ERRS = [0]  # frugal: ISS-156  per-message errors found by a deferred (grouped) contestant call, drained by _work
+_EXTRA_COUNTS = [0, 0, 0]  # frugal: ISS-157  (segments, obx, values) of a grouped call, drained by _work and after a flush
+
+
+def _drain_counts():
+    """frugal: ISS-157  -> the (segments, obx, values) a grouped contestant call accumulated, reset to 0."""
+    c = tuple(_EXTRA_COUNTS)
+    _EXTRA_COUNTS[:] = [0, 0, 0]
+    return c
 _FLUSH_FN = None   # frugal: ISS-156  end-of-file hook of a grouped contestant: processes the pending group, -> errors
 _COUNT_FN = None  # set by child_run for the `full` task: counts computed once per file, outside the timed region
 
@@ -258,60 +266,56 @@ _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound m
 
 
 def _make_hl7core_py(task):
-    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize = Session.add (C++ parse, dispatch,
-    row building); extract = the same plus the lexical OBX.5 value count; full-rows = Session.add, and every _TAKE_EVERY
-    messages take() with every batch materialized as row dicts (patient_to_bed included; waveform samples as per-row numpy
-    views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one Session.add_list + one take(), and every
-    column buffer of every batch (validity/offsets/data numpy views) summed into a sink: no rows built. A message
-    the session rejects raises (counted as an error). segments/obx/values are lexical on the raw text (SPEC.md)."""
+    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize / extract (ISS-157) = the C++
+    runner's tasks: messages gathered, every _TAKE_EVERY one hl7core.scan() (C++ parse and walk, no rows; extract also
+    decodes the NM/NA OBX-5 numbers), counts and errors aggregated per group (_EXTRA_COUNTS, _EXTRA_ERRS); full-rows =
+    Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (patient_to_bed included;
+    waveform samples as per-row numpy views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one
+    Session.add_list + one take(), and every column buffer of every batch taken as a numpy view, its size and last data
+    byte summed into a sink as the C++ runner's column_bytes: no rows built. A message the session rejects raises
+    (full-rows) or is counted as an error (grouped tasks). full's segments/obx are lexical on the raw text (SPEC.md)."""
     import numpy as np
     import hl7core as hc
     prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
     sess = hc.Session(prof)
     n = [0]
 
-    def counts(m, want_values):
-        t = m.replace("\n", "\r")
-        if not want_values:  # ISS-138: str methods, no per-segment Python loop (same counts as the loop below)
-            parts = t.split("\r")
-            return len(parts) - parts.count(""), t.count("\rOBX|") + t.startswith("OBX|"), None
-        segs = [s for s in t.split("\r") if s]
-        nobx = nvals = 0
-        for s in segs:
-            if s[:4] == "OBX|":
-                nobx += 1
-                if want_values:
-                    f = s.split("|", 6)
-                    v = f[5] if len(f) > 5 else ""
-                    if v:
-                        nvals += 1 + v.count("~") + v.count("^")
-        return len(segs), nobx, (nvals if want_values else None)
-
-    def add(m):
-        o = sess.add(m)
-        if o.error:
-            raise ValueError(o.error)
-        n[0] += 1
-        if n[0] % _TAKE_EVERY == 0:
-            sess.take()
-
-    def tok(m):
-        add(m)
-        return counts(m, False)
-
-    def extract(m):
-        add(m)
-        return counts(m, True)
-
     pend, sink = [], [0]
 
-    def touch(b):  # frugal: ISS-156  read every byte of every column buffer (the C++ runner's sink), no row materialized
+    def make_scan(mode):  # frugal: ISS-157  the C++ runner's tokenize/extract: parse + walk, no rows, one C++ call per group
+        def flush():  # -> errors of the pending group; its counts go to _EXTRA_COUNTS
+            if not pend:
+                return 0
+            c = hc.scan(pend, mode)
+            pend.clear()
+            x = _EXTRA_COUNTS
+            x[0] += c.segments; x[1] += c.obx; x[2] += c.values
+            sink[0] += c.sink
+            return c.errors
+
+        def fn(m):
+            pend.append(m)
+            if len(pend) >= _TAKE_EVERY:
+                _EXTRA_ERRS[0] += flush()
+            return _NO_COUNTS
+
+        fn.flush = flush
+        return fn
+
+    def touch(b):  # frugal: ISS-157  the C++ runner's sink (column_bytes): rows, then per buffer its size and last data byte
         raw = b.raw
+        s = raw.rows
         for c, d in enumerate(b._info):
             if d["type"] == 11:  # extras: sub-columns are not part of the top-level views
                 continue
-            for v in ((raw.validity(c),) if d["nullable"] else ()) + (raw.offsets(c),) * (d["type"] in (7, 8, 10)) + (raw.data(c, 0) if d["type"] == 10 else raw.data(c),):
-                sink[0] += int(v.view(np.uint8).sum(dtype=np.uint64)) if v.size else 0
+            if d["nullable"]:
+                s += raw.validity(c).nbytes
+            if d["type"] in (7, 8, 10):
+                s += raw.offsets(c).nbytes
+            v = raw.data(c, 0) if d["type"] == 10 else raw.data(c)
+            if v.nbytes:
+                s += v.nbytes + int(v.view(np.uint8)[-1])
+        sink[0] += s
 
     def flush():  # one add_list + one take of the pending group -> number of rejected messages (per-message outcomes)
         if not pend:
@@ -342,7 +346,9 @@ def _make_hl7core_py(task):
                 b.to_row_dicts(lists="numpy")
         return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
-    return {"tokenize": tok, "extract": extract, "full": full, "full-rows": full_rows}.get(task)
+    if task in ("tokenize", "extract"):
+        return make_scan(task)
+    return {"full": full, "full-rows": full_rows}.get(task)
 
 
 MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy,
@@ -390,7 +396,9 @@ def _work(recs, a, b, deadline=None, fail=None):
     pc = time.perf_counter
     done = a
     for i in range(a, b):
-        if deadline is not None and pc() > deadline:  # every record: one slow record must not overshoot the budget
+        # every record: one slow record must not overshoot the budget. frugal: ISS-157  the first record always runs: the
+        # untimed file read can use up a pass's budget, and a measured pass with no message has no time (IndexError, w = 0)
+        if deadline is not None and i > a and pc() > deadline:
             break
         t0 = pc()
         try:
@@ -406,7 +414,8 @@ def _work(recs, a, b, deadline=None, fail=None):
         _EXTRA_ERRS[0] = 0
         times.append(pc() - t0)
         done = i + 1
-    return seg, obx, vals, errs, times, done - a
+    x = _drain_counts()  # frugal: ISS-157  grouped calls: counts of the groups processed inside the loop
+    return seg + x[0], obx + x[1], vals + x[2], errs, times, done - a
 
 
 def iter_stream(paths):
@@ -453,14 +462,18 @@ def _file_job(job):
     pid = os.getpid()
     if not force and time.perf_counter() > deadline:
         return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, []
+    t_read = time.perf_counter()
     recs = load_records(path)
     n = len(recs)
     fail = []
     t0 = time.perf_counter()
+    deadline += t0 - t_read  # frugal: ISS-157  the untimed read does not use up the pass's processing budget
     seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail)
     if _FLUSH_FN is not None:  # frugal: ISS-156  the trailing partial group is processed (timed) too
         errs += _FLUSH_FN()
     busy = time.perf_counter() - t0
+    x = _drain_counts()  # frugal: ISS-157  the trailing group's counts
+    seg, obx, vals = seg + x[0], obx + x[1], vals + x[2]
     if _COUNT_FN is not None:  # frugal: ISS-150  untimed: the timed call returned no counts
         bad = set(fail)
         c = [_COUNT_FN(r) for i, r in enumerate(recs[:done]) if i not in bad]
@@ -504,7 +517,10 @@ def stream_pass(paths, pool, deadline):
 
     if pool is None:
         for fi, p in enumerate(paths):
-            add(_file_job((p, deadline, msgs == 0, fi)))
+            t = time.perf_counter()
+            r = _file_job((p, deadline, msgs == 0, fi))
+            deadline += time.perf_counter() - t - r[1]  # frugal: ISS-157  a file's untimed read and counts, not the budget
+            add(r)
             if not complete:
                 break
     else:
@@ -533,7 +549,9 @@ def child_run(a):
     head = select_prefix(paths)
     eq = _work(head, 0, len(head))
     if _FLUSH_FN is not None:
-        eq = (*eq[:3], eq[3] + _FLUSH_FN(), *eq[4:])
+        e = _FLUSH_FN()
+        x = _drain_counts()  # frugal: ISS-157
+        eq = (eq[0] + x[0], eq[1] + x[1], eq[2] + x[2], eq[3] + e, *eq[4:])
     if a.task in ("full", "full-rows"):  # frugal: ISS-150  full's timed call reports no counts: count the prefix untimed
         _COUNT_FN = _lexical_counts
         c = [_lexical_counts(r) for r in head]

@@ -188,6 +188,17 @@ int32_t split_mode(const std::string& s) {
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
 }
 
+// frugal: ISS-157
+int32_t scan_mode(const std::string& s) {
+  if (s == "tokenize") return HL7C_SCAN_TOKENIZE;
+  if (s == "extract") return HL7C_SCAN_EXTRACT;
+  throw std::invalid_argument("mode: tokenize | extract, not " + s);
+}
+
+py::tuple scan_tuple(const hl7c_scan_counts& c) {
+  return py::make_tuple(c.messages, c.errors, c.segments, c.obx, c.values, c.numbers, c.sink);
+}
+
 py::dict counters(const hl7c_session* s, int32_t group) {
   py::dict d;
   for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
@@ -431,6 +442,35 @@ PYBIND11_MODULE(_core, m) {
           "split_buffer");
     return py::make_tuple(off, len);
   }, py::arg("buffer"), py::arg("split") = "auto");
+
+  // frugal: ISS-157
+  // frugal: REQ-033
+  // Parse-only scan, no rows: messages (sequence of str/bytes) or one whole-file buffer -> (messages, errors, segments, obx,
+  // values, numbers, sink) aggregated over the call; one C++ loop, no per-message Python object. Views are valid while the
+  // sequence is alive (the GIL is held for the call).
+  m.def("scan", [](const py::sequence& msgs, const std::string& mode) {
+    const int32_t md = scan_mode(mode);
+    const auto n = static_cast<size_t>(py::len(msgs));
+    std::vector<const char*> ptrs(n);
+    std::vector<int64_t> lens(n);
+    std::vector<py::object> hold(n);  // a non-list sequence may hand out new objects: keep them alive for the call
+    for (size_t i = 0; i < n; ++i) {
+      hold[i] = msgs[i];
+      const std::string_view v = msg_view(hold[i]);
+      ptrs[i] = v.data();
+      lens[i] = static_cast<int64_t>(v.size());
+    }
+    hl7c_scan_counts c;
+    check(hl7c_scan_messages(ptrs.data(), lens.data(), static_cast<int64_t>(n), md, &c), "scan");
+    return scan_tuple(c);
+  }, py::arg("messages"), py::arg("mode") = "tokenize");
+  m.def("scan_buffer", [](const py::object& buf, const std::string& mode, const std::string& split) {
+    const int32_t md = scan_mode(mode);
+    const std::string_view v = msg_view(buf);
+    hl7c_scan_counts c;
+    check(hl7c_scan_buffer(v.data(), static_cast<int64_t>(v.size()), split_mode(split), md, &c), "scan_buffer");
+    return scan_tuple(c);
+  }, py::arg("buffer"), py::arg("mode") = "tokenize", py::arg("split") = "auto");
 
   // frugal: ISS-132
   // frugal: REQ-033

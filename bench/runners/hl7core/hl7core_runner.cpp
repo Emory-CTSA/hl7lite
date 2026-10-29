@@ -193,8 +193,8 @@ long count_rep_comp(sv v) {
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
 // full task (ISS-139): per message BedRowBuilder::add with profiles/site/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
-// Pending batches are taken every kTakeEvery messages (bounded memory) and every column buffer of every taken batch is summed into
-// the sink, so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
+// Pending batches are taken every kTakeEvery messages (bounded memory) and, per column buffer, the sizes and the last data byte are
+// summed into the sink (not every byte; the Python contestants' sink does the same), so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
 constexpr unsigned kTakeEvery = 512;
 
 std::shared_ptr<const hl7core::Profile> full_profile() {

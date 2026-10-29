@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -494,4 +495,32 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
   int64_t n = 0;
   CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
   CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
+}
+
+// frugal: verifies ISS-157
+TEST_CASE("c abi 5: scan counts tokenize / extract, errors, buffer = list", "[capi]") {
+  const std::string a = "MSH|^~\\&|A\rPID|1||MRN7\rOBX|1|NM|HR||72~73^74|bpm\rOBX|2|ST|T||ab~c", bad = "garbage",
+                    b = "MSH|^~\\&|B\rPV1|1|I|BED";
+  const char* msgs[] = {a.data(), bad.data(), b.data()};
+  const int64_t lens[] = {static_cast<int64_t>(a.size()), static_cast<int64_t>(bad.size()), static_cast<int64_t>(b.size())};
+  hl7c_scan_counts t{}, e{}, z{};
+  REQUIRE(hl7c_scan_messages(msgs, lens, 3, HL7C_SCAN_TOKENIZE, &t).code == HL7C_OK);
+  REQUIRE(hl7c_scan_messages(msgs, lens, 3, HL7C_SCAN_EXTRACT, &e).code == HL7C_OK);
+  CHECK((t.messages == 3 && t.errors == 1 && t.segments == 6 && t.obx == 2 && t.values == 3 + 2 && t.numbers == 0 && t.sink == 0));
+  CHECK((e.segments == t.segments && e.obx == 2 && e.values == 5 && e.numbers == 3));
+  // 72 + 73 + 74, then the ST repetitions "ab" and "c", then the PID and PV1 field sizes
+  double hdr = 0;
+  for (const std::string& seg : {std::string("1||MRN7"), std::string("1|I|BED")}) hdr += double(seg.size() - std::count(seg.begin(), seg.end(), '|'));
+  CHECK(e.sink >= 219 + 3 + hdr);
+  CHECK(e.sink <= 219 + 3 + hdr + 6);  // the segment names, if the field walk includes them
+  const std::string buf = a + "\r" + b;
+  hl7c_scan_counts fb{};
+  REQUIRE(hl7c_scan_buffer(buf.data(), static_cast<int64_t>(buf.size()), HL7C_SPLIT_MSH, HL7C_SCAN_EXTRACT, &fb).code == HL7C_OK);
+  CHECK((fb.messages == 2 && fb.errors == 0 && fb.segments == e.segments && fb.values == e.values && fb.sink == e.sink));
+  REQUIRE(hl7c_scan_messages(nullptr, nullptr, 0, HL7C_SCAN_TOKENIZE, &z).code == HL7C_OK);
+  CHECK((z.messages == 0 && z.segments == 0));
+  CHECK(hl7c_scan_messages(msgs, lens, 3, 7, &z).code == HL7C_E_RANGE);
+  CHECK(hl7c_scan_messages(msgs, lens, 3, HL7C_SCAN_TOKENIZE, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_scan_messages(nullptr, lens, 1, HL7C_SCAN_TOKENIZE, &z).code == HL7C_E_ARG);
+  CHECK(hl7c_scan_buffer(buf.data(), 1, 99, HL7C_SCAN_TOKENIZE, &z).code == HL7C_E_RANGE);
 }

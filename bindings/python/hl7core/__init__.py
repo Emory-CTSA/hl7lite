@@ -2,11 +2,13 @@ from . import _core
 from ._core import Batch, Extractor, fixture_batch, kind_names, new_batch, schema_json
 from .canonical import canonical_text, fnv1a64
 from .session import (INT64_MIN, Error, Hl7CoreWarning, KindBatch, KindInfo, MessageError, MessageRecords, Outcome,
-                      Outputs, Profile, ProfileError, Report, Session, format_time, load_profile, parse_message)
+                      Outputs, Profile, ProfileError, Report, ScanCounts, Session, format_time, load_profile, parse_message,
+                      scan, scan_buffer)
 
 __all__ = ["Batch", "Extractor", "Rows", "fixture_batch", "new_batch", "kind_names", "schema_json", "canonical_text", "fnv1a64",
            "INT64_MIN", "Error", "Hl7CoreWarning", "KindBatch", "KindInfo", "MessageError", "MessageRecords", "Outcome",
-           "Outputs", "Profile", "ProfileError", "Report", "Session", "format_time", "load_profile", "parse_message"]
+           "Outputs", "Profile", "ProfileError", "Report", "ScanCounts", "Session", "format_time", "load_profile",
+           "parse_message", "scan", "scan_buffer"]
 
 import warnings as _warnings
 

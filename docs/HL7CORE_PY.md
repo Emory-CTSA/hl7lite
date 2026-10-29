@@ -59,6 +59,13 @@ hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" |
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
 rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to_bed() -> list[dict]
+
+# parse-only pass, no Session and no rows (ISS-157): one C++ loop, counts aggregated over the call
+hc.scan(messages: Sequence[str | bytes], mode="tokenize" | "extract") -> ScanCounts
+hc.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as add_buffer
+# ScanCounts(messages, errors, segments, obx, values, numbers, sink): errors = messages that do not parse (counted in
+# nothing else); values = 1 + the '~'/'^' bytes of each non-empty OBX-5; extract also decodes the OBX-5 numbers of OBX-2
+# NM/NA (float32; numbers = their count, sink = their sum plus the sizes of other OBX-5 repetitions and PID/PV1/OBR fields)
 ```
 
 Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names), `.schema` (name, type, nullable),

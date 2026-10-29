@@ -601,3 +601,48 @@ def test_hl7core_py_columnar_full_counts_errors_per_message_and_flushes_tail(tmp
         fn(r)
     assert fn.flush() == 0  # a partial group is flushed and leaves nothing pending
     assert fn.flush() == 0
+
+
+# frugal: verifies ISS-157
+def test_work_runs_the_first_record_even_past_the_deadline(monkeypatch):
+    """A pass whose budget the untimed file read used up still measures one record (no empty pass: IndexError, w = 0)."""
+    monkeypatch.setattr(run_bench, "_FN", lambda m: (1, 0, None))
+    seg, _, _, errs, times, done = run_bench._work(["a", "b", "c"], 0, 3, deadline=0.0)
+    assert (seg, errs, len(times), done) == (1, 0, 1, 1)
+
+
+# frugal: verifies ISS-157
+def test_hl7core_py_scan_tasks_group_counts_and_errors_like_the_cpp_runner(tmp_path):
+    """tokenize / extract = grouped hl7core.scan calls: one unparsable message in a stream that is not a multiple of
+    _TAKE_EVERY is err=1, the trailing group is processed, and the checks are the lexical counts of the parsed messages
+    (values on extract only), in the prefix checks too."""
+    _hl7core_py_ready()
+    if not hasattr(pytest.importorskip("hl7core"), "scan"):
+        pytest.skip("hl7core without scan (reinstall bindings/python)")
+    src = BENCH / "corpus" / "lab.hl7"
+    if not src.exists():
+        pytest.skip("bench corpus not generated")
+    good = run_bench.load_records(str(src))[:run_bench._TAKE_EVERY + 41]
+    recs = good[:100] + ["garbage"] + good[100:]
+    assert len(recs) % run_bench._TAKE_EVERY != 0
+    f = tmp_path / "l.hl7"
+    f.write_text("\n\n".join(recs) + "\n", encoding="latin-1")
+    assert run_bench.load_records(str(f)) == recs
+    seg = sum(run_bench._lexical_counts(r)[0] for r in good)
+    obx = sum(run_bench._lexical_counts(r)[1] for r in good)
+    val = sum(1 + v.count("~") + v.count("^") for r in good for s in r.replace("\n", "\r").split("\r")
+              if s[:4] == "OBX|" for v in [(s.split("|", 6) + [""] * 6)[5]] if v)
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0.5, min_passes=1)
+    for t in ("tokenize", "extract"):
+        d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
+        assert skip is None, skip
+        row = d["row"]
+        want = {"segments": seg, "obx": obx, "values": val if t == "extract" else None}
+        assert row["errors"] == 1 and row["messages"] == len(recs), (t, row)
+        assert row["checks"] == want and row["prefix_checks"]["segments"] > 0, (t, row)
+    fn = run_bench._make_hl7core_py("extract")
+    assert [fn(r) for r in good[:7]] == [run_bench._NO_COUNTS] * 7  # nothing is counted until the group is flushed
+    assert run_bench._drain_counts() == (0, 0, 0) and fn.flush() == 0
+    assert run_bench._drain_counts()[0] == sum(run_bench._lexical_counts(r)[0] for r in good[:7])
+    assert fn.flush() == 0 and run_bench._drain_counts() == (0, 0, 0)  # nothing left pending
