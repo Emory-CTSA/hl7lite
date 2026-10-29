@@ -50,3 +50,47 @@ SKIP = {
     "0.1.0": {},
     "0.1.5": {},
 }
+
+# --backend=hl7core (hl7core.testing.compat, B6): where hl7core intentionally differs. Every reason names a row of
+# docs/HL7LITE_HL7CORE_DIVERGENCES.md (status pending until the owner decides). Never weaken an assertion to clear one.
+# Modules that skip at import (compat raises a skip naming DV-B6-01): test_bed_id, test_datatypes, test_leap_second_refs,
+# test_string_utils, test_time_dst, test_time_fast, test_tokenizer (hl7lite internals with no hl7core counterpart).
+_TOK = "DV-B6-02: tokenizer token lists / HierarchicalMessage segment attributes are not exposed"
+_VER = "DV-31: verify_message is not implemented on hl7core"
+_API = "DV-B6-01: hl7lite package/module internals have no hl7core counterpart"
+XFAIL["hl7core"] = {
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_missing_pid_raises": "DV-23: missing PID is accepted (patient_id null)",
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_missing_pv1_raises": "DV-23: missing PV1 is accepted (null bed)",
+    "test_hl7_parsing.py::TestHL7DataFactory::test_to_row_dicts_has_required_keys":
+        "DV-18: a waveform OBR without a sample (NA) OBX yields no row",
+    "test_hl7_parsing.py::TestConvertMsgToJson::test_result_is_valid_json":
+        "DV-18: a waveform OBR without a sample (NA) OBX yields no row (empty JSON)",
+    "test_legacy_app.py::test_read_unknown_obr_type_is_skipped": "DV-02: dispatch on OBR-4 c1, an unknown c2 is not rejected",
+}
+SKIP["hl7core"] = {
+    "test_golden.py::test_adt_hierarchy": _TOK,
+    "test_hl7_parsing.py::TestTokenizeORU::test_segment_count": _TOK,
+    "test_hl7_parsing.py::TestTokenizeORU::test_msh_message_type_parsed": _TOK,
+    "test_hl7_parsing.py::TestTokenizeORU::test_obr4_waveform_code": _TOK,
+    "test_hl7_parsing.py::TestTokenizeADT::test_segment_count": _TOK,
+    "test_hl7_parsing.py::TestTokenizeADT::test_msh_message_type_parsed": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_msh_attribute_set": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_pid_attribute_set": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_pv1_attribute_set": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_obrs_list_populated": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_obx_nested_under_obr": _TOK,
+    "test_hl7_parsing.py::TestHierarchicalMessage::test_evn_stored_for_adt": _TOK,
+    "test_legacy_app.py::test_read_adt_only_verify_message_skips_adt": _VER,
+    "test_legacy_app.py::test_read_oru_verify_message": _VER,
+    "test_legacy_app.py::test_segment_verify_message_clean": _VER,
+    "test_legacy_app.py::test_segment_verify_message_logs_bed_mismatch": _VER,
+    "test_legacy_app.py::test_segment_verify_message_skips_adt": _VER,
+    "test_legacy_app.py::test_segment_verify_missing_pd_samp_raises_value_error": _VER,
+    "test_legacy_app.py::test_segment_verify_message_waveform": _VER,
+    "test_smoke.py::test_import_hl7lite": _API,
+    "test_smoke.py::test_version_is_semver": _API,
+    "test_smoke.py::test_import_datatypes": _API,
+    "test_smoke.py::test_import_string_utils": _API,
+    "test_smoke.py::test_cython_parse_time": _API,
+    "test_smoke.py::test_cython_sanitize_unicode": _API,
+}
