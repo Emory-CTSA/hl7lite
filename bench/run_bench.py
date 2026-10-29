@@ -1278,8 +1278,8 @@ def rerun(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # default tasks: tokenize, extract. `extract-np` and `full` run only when named (`full` is hl7lite-only: frozen-only,
-    # i.e. it never runs in a default or tiered run)
+    # default tasks: tokenize, extract. `extract-np` and `full` run only when named (`full` = the whole-record
+    # build: hl7lite versions, hl7core-py and the C++ hl7core runner; never part of a default run)
     ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full"])
     ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
                     "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")

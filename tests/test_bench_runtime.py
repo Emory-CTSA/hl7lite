@@ -496,3 +496,23 @@ def test_slow_marker_registered_and_excluded_by_default():
     cfg = tomllib.loads((BENCH.parent / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
     assert any(m.startswith("slow:") for m in cfg["markers"])
     assert "not slow" in cfg["addopts"]
+
+
+def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
+    """frugal: verifies ISS-139. The C++ hl7core runner runs `full` (bed-centric builder) and reports the same lexical counts as extract."""
+    exe = BENCH.parent / "build" / "release" / "bench" / "runners" / "hl7core" / "hl7core_runner"
+    if not exe.exists():
+        pytest.skip("hl7core_runner not built")
+    spec = run_bench.load_manifest()["hl7core"]
+    assert "full" in spec["tasks"] and "full" not in run_bench.PY_META.get("hl7core", {})
+    src = BENCH / "corpus" / "vitals.hl7"
+    if not src.exists():
+        pytest.skip("bench corpus not generated")
+    f = tmp_path / "v.hl7"
+    head = src.read_bytes()[:200_000]
+    f.write_bytes(head[:head.rfind(b"MSH|")])  # whole records only
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0.2)
+    rows = {t: run_bench.run_external(a, "hl7core", spec, t, ("g", lst, [f]), 1, tmp_path)[0] for t in ("extract", "full")}
+    assert not rows["full"].get("skipped"), rows["full"]
+    assert rows["full"]["checks"] == rows["extract"]["checks"] and rows["full"]["checks"]["obx"] > 0

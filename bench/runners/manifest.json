@@ -12,6 +12,7 @@
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "tasks": ["tokenize", "extract", "full"],
    "tier": "measured"
   },
   {

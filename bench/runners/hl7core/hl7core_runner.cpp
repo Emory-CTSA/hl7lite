@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -17,6 +18,7 @@
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
+#include "hl7core/bed_rows.hpp"
 #include "hl7core/generated/field_types.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/router.hpp"
@@ -66,6 +68,7 @@ bool g_escape_flag = true;     // --no-escape-flag: parse without the escape sca
 enum class NumMode { f32, f64, f64_bulk };
 NumMode g_mode = HL7CORE_RUNNER_LEGACY_LIB ? NumMode::f64 : NumMode::f32;
 bool g_cast_f32 = false;       // --checksum --f64: hash (float)double
+bool g_full = false;           // --task full: the profile-driven bed-centric builder (ISS-139)
 bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
@@ -188,7 +191,62 @@ long count_rep_comp(sv v) {
     return c;
 }
 
+#if !HL7CORE_RUNNER_LEGACY_LIB
+// full task (ISS-139): per message BedRowBuilder::add with profiles/site/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
+// Pending batches are taken every kTakeEvery messages (bounded memory) and every column buffer of every taken batch is summed into
+// the sink, so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
+constexpr unsigned kTakeEvery = 512;
+
+std::shared_ptr<const hl7core::Profile> full_profile() {
+    static std::shared_ptr<const hl7core::Profile> p = [] {
+        std::ifstream f(std::string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json", std::ios::binary);
+        const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const hl7core::LoadResult lr = hl7core::load_profile(txt);
+        if (!lr.ok()) { std::fprintf(stderr, "cannot load emory profile: %s\n", hl7core::profile_err_name(lr.error.code)); std::exit(1); }
+        return lr.profile;
+    }();
+    return p;
+}
+
+double column_bytes(const hl7core::Column& c) {
+    double s = double(c.length) + double(c.validity.size() + c.data.size() + c.offsets.size());
+    if (!c.data.empty()) s += c.data.back();
+    for (const auto& ch : c.children) s += column_bytes(ch);
+    return s;
+}
+double batch_bytes(const hl7core::RecordBatch& b) {
+    double s = double(b.rows());
+    for (std::size_t i = 0; i < b.column_count(); ++i) s += column_bytes(b.column(i));
+    return s;
+}
+
+// Lexical segments / OBX / values of SPEC.md on the raw text (segments split on CR or LF; OBX.5 = text after the 5th '|').
+void lexical_counts(sv r, Checks& c) {
+    std::size_t i = 0;
+    while (i < r.size()) {
+        std::size_t j = i;
+        while (j < r.size() && r[j] != '\r' && r[j] != '\n') ++j;
+        if (j > i) {
+            ++c.seg;
+            if (j - i >= 4 && std::memcmp(r.data() + i, "OBX|", 4) == 0) {
+                ++c.obx;
+                sv s = r.substr(i, j - i);
+                std::size_t p = 0;
+                for (int k = 0; k < 5 && p != sv::npos; ++k) { p = s.find('|', p); if (p != sv::npos) ++p; }
+                if (p != sv::npos) {
+                    const std::size_t e = s.find('|', p);
+                    const sv v = s.substr(p, e == sv::npos ? sv::npos : e - p);
+                    if (!v.empty()) c.val += 1 + count_rep_comp(v);
+                }
+            }
+        }
+        i = j + 1;
+    }
+}
+#endif
+
 struct Hl7coreRunner {
+    static constexpr bool kHasFull = !HL7CORE_RUNNER_LEGACY_LIB;
     static const char* name() { return "hl7core"; }
     static std::string version() {
         return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
@@ -196,6 +254,10 @@ struct Hl7coreRunner {
     }
     struct State {  // one per worker, capacities reused across records
         hl7core::Message msg;
+#if !HL7CORE_RUNNER_LEGACY_LIB
+        std::unique_ptr<hl7core::BedRowBuilder> bed;   // full task only
+        unsigned bed_pending = 0;
+#endif
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
 #if !HL7CORE_RUNNER_LEGACY_LIB
@@ -236,6 +298,7 @@ struct Hl7coreRunner {
 #if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
 #else
+        if (g_full) return process_full(st, rec, c);
         if (g_router) return process_router(st, rec, extract, c);   // a separate function: the router-off loop below is the old code
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
 #endif
@@ -286,6 +349,23 @@ struct Hl7coreRunner {
     }
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
+    // frugal: ISS-139
+    static bool process_full(State& st, sv rec, Checks& c) {
+        if (!st.bed) st.bed = std::make_unique<hl7core::BedRowBuilder>(full_profile());
+        const auto o = st.bed->add(rec);
+        if (o.err != hl7core::BedErr::ok) return false;
+        double acc = double(o.rows);
+        if (++st.bed_pending >= kTakeEvery) {
+            st.bed_pending = 0;
+            const hl7core::BedOutputs out = st.bed->take();
+            for (const auto& b : out.bed) acc += batch_bytes(b);
+            acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
+        }
+        lexical_counts(rec, c);
+        g_sink = g_sink + acc;
+        return true;
+    }
+
     // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (PlanExtractor: version selected once per message, plan
     // lookups cached) instead of the NM/NA test. A single f32 stream plan decodes as above; other non-empty plans are sliced (a sliced
     // field's slice sizes stand for its decode); no plan = repetition sizes, as for text. FNV checksums equal router off on NM/NA data.
@@ -923,6 +1003,7 @@ int main(int argc, char** argv) {
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
         if (a == "--cast-f32") g_cast_f32 = true;
         if (a == "--router") g_router = true;
+        if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
     }
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;

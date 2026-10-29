@@ -11,17 +11,22 @@ path on the command line by the user; reports contain only the whitelisted field
   ~50-200 KB, lab ~2-5 KB. Include extras: Z-segments, escape sequences, repeated OBX analytes, empty fields.
 - Message count per file chosen so each file is >= ~20 MB but total corpus <= ~200 MB.
 
-## Tasks (every runner implements the first two; `full` is hl7lite-only for now)
+## Tasks (every runner implements the first two; `full` is run by the hl7lite versions, hl7core-py and the C++ hl7core runner)
 - `tokenize`: split each record into segments/fields (whatever the library's parse does); no value conversion.
 - `extract`: also read PID, PV1, OBR and every OBX.5 value (waveform values as numbers); accumulate checks.
-- `full`: typed-record extraction (current hl7lite `hl7_data_factory` + `to_row_dicts`).
+- `full`: whole-record build. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py: `parse_message(...).to_row_dicts()`;
+  C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json` (all bed kinds, adt_event,
+  patient_to_bed), pending batches taken every 512 messages and every column buffer summed into a sink (rows are
+  materialized). A rejected message (utf8, parse, multiple_msh, missing_pid) is an error. The C++ runner reports the
+  lexical `segments`/`obx`/`values` like `extract` (a runner lists `full` under `tasks` in `manifest.json`; the C++ harness
+  accepts it only for a runner with `kHasFull`).
 - Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
   `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
   escape sequences such as `\S\` contain no literal separators). Values themselves are never written out.
 
 ## Runner CLI
-`<runner> --task tokenize|extract (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
+`<runner> --task tokenize|extract[|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
 Method: one warm-up pass, then repeat full passes until >= 2 s of wall time and >= 3 passes; report the median pass.
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
@@ -159,7 +164,7 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
   frozen combination runs only when it has no current non-skipped row for its key (the `--resume` key rule); `--all`
   runs every planned combination; `--refresh NAMES` and `--resume` keep their meaning above (and exclude `--all`).
   Printed: `tier: measured M, frozen F to run, G skipped (current)`. Without a ledger (`--out` alone) everything runs.
-  Default `--task` is `tokenize extract`; `extract-np` and `full` run only when named (`full` is hl7lite-only, frozen).
+  Default `--task` is `tokenize extract`; `extract-np` and `full` run only when named (`full` = hl7lite versions, hl7core-py, C++ hl7core).
 - **Caps.** Contestants with `capped: true` (python-hl7, hl7apy, HAPI; optional `max_bytes_synth`/`max_bytes_real`) get a
   stream the orchestrator builds: a synthetic class (one file under `bench/corpus`) is cut to a record-aligned slice
   file (first records joined by `\n\n`, up to and including the record that makes the cumulative record bytes >=

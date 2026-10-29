@@ -26,7 +26,7 @@ CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
             "extract-np": "as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes)",
-            "full": "typed-record extraction (hl7_data_factory + to_row_dicts); hl7lite only"}
+            "full": "whole-record build (hl7lite hl7_data_factory + to_row_dicts; hl7core-py; C++ hl7core bed-centric builder)"}
 
 
 def class_order(rows):

@@ -24,6 +24,7 @@
 #include <string_view>
 #include <sys/utsname.h>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace hl7bench {
@@ -67,6 +68,10 @@ inline size_t count_segments(sv r) {
     return n;
 }
 
+// A runner opts into the `full` task with `static constexpr bool kHasFull = true;` (frugal: ISS-139).
+template <class R, class = void> struct has_full : std::false_type {};
+template <class R> struct has_full<R, std::void_t<decltype(R::kHasFull)>> : std::bool_constant<R::kHasFull> {};
+
 template <class R>
 int run(int argc, char** argv) {
     using State = typename R::State;
@@ -93,8 +98,8 @@ int run(int argc, char** argv) {
             if (!l.empty()) files.push_back(l);
         }
     }
-    if ((task != "tokenize" && task != "extract") || out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]\n");
+    if ((task != "tokenize" && task != "extract" && !(task == "full" && has_full<R>::value)) || out.empty() || files.empty()) {
+        std::fprintf(stderr, "usage: --task tokenize|extract[|full] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]\n");
         return 2;
     }
     bool extract = task == "extract";
