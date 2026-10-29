@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
+#include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/hl7core_c.h"
@@ -279,4 +280,173 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
   int64_t n = 0;
   CHECK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_PARTITION_KEY, 0, &t, &n).code == HL7C_E_RANGE);
   hl7c_extractor_free(e);
+}
+
+// ---- ABI 5: bed-centric sessions (ISS-132) ----
+namespace {
+
+std::string emory_profile_json() { return golden::slurp(std::string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"); }
+std::string fixture_text(const char* name) { return golden::slurp(std::string(HL7CORE_FIXTURES_DIR) + "/" + name); }
+
+hl7c_profile* load_emory() {
+  const std::string js = emory_profile_json();
+  hl7c_profile* p = nullptr;
+  REQUIRE(hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &p, nullptr).code == HL7C_OK);
+  return p;
+}
+
+struct Taken {
+  std::vector<hl7c_batch*> b;
+  ~Taken() {
+    for (hl7c_batch* x : b) hl7c_batch_free(x);
+  }
+};
+
+void take_all(hl7c_session* s, Taken& t) {
+  t.b.assign(static_cast<std::size_t>(hl7c_session_bed_count(s) + 2), nullptr);
+  REQUIRE(hl7c_session_take(s, t.b.data(), static_cast<int32_t>(t.b.size())).code == HL7C_OK);
+}
+
+int64_t counter(const hl7c_session* s, int32_t group, const std::string& name) {
+  for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
+    const char* n = nullptr;
+    int64_t v = 0;
+    REQUIRE(hl7c_session_counter(s, group, i, &n, &v).code == HL7C_OK);
+    if (name == n) return v;
+  }
+  return 0;
+}
+
+}  // namespace
+
+// frugal: verifies ISS-132
+// frugal: verifies REQ-068
+TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry code and path", "[capi][bed]") {
+  hl7c_profile_error pe;
+  hl7c_profile* p = nullptr;
+  const char* nokinds = R"({"profile_format":1,"name":"t"})";
+  CHECK(hl7c_profile_load(nokinds, -1, &p, &pe).code == HL7C_E_PROFILE);
+  CHECK(p == nullptr);
+  CHECK(std::string(pe.name) == "missing_key");
+  CHECK(std::string(pe.path) == "/kinds");
+  CHECK(hl7c_profile_load("{", -1, &p, &pe).code == HL7C_E_PROFILE);
+  CHECK(pe.code != 0);
+  CHECK(hl7c_profile_load(nullptr, -1, &p, nullptr).code == HL7C_E_ARG);
+
+  p = load_emory();
+  CHECK(std::string(hl7c_profile_name(p)) == "emory");
+  CHECK(std::string(hl7c_profile_zone(p)) == "America/New_York");
+  std::vector<std::string> bed, other;
+  for (int32_t i = 0; i < hl7c_profile_kind_count(p); ++i) {
+    hl7c_kind_info k;
+    REQUIRE(hl7c_profile_kind(p, i, &k).code == HL7C_OK);
+    (k.family == HL7C_FAMILY_BED ? bed : other).push_back(k.name);
+    if (std::string(k.name) == "vitals") CHECK(k.schema_kind == HL7C_KIND_BED_NUMERIC_SAMPLE);
+    if (std::string(k.name) == "adt") CHECK((k.family == HL7C_FAMILY_ADT && k.schema_kind == HL7C_KIND_PATIENT_ADT_EVENT));
+  }
+  CHECK(bed == std::vector<std::string>{"alarm", "vitals", "waveform"});
+  hl7c_kind_info k;
+  CHECK(hl7c_profile_kind(p, hl7c_profile_kind_count(p), &k).code == HL7C_E_RANGE);
+
+  hl7c_session* s = nullptr;
+  const char* bad[] = {"vitals", "adt"};
+  CHECK(hl7c_session_create(p, bad, 2, 0, &s).code == HL7C_E_RANGE);
+  const char* one[] = {"vitals"};
+  REQUIRE(hl7c_session_create(p, one, 1, 0, &s).code == HL7C_OK);
+  CHECK(hl7c_session_bed_count(s) == 1);
+  CHECK(std::string(hl7c_session_bed_kind(s, 0)) == "vitals");
+  CHECK(hl7c_session_bed_kind(s, 1) == nullptr);
+  hl7c_profile_free(p);  // the session holds its own reference
+  const std::string v = fixture_text("vitals.hl7");
+  hl7c_outcome o;
+  REQUIRE(hl7c_session_add(s, v.data(), static_cast<int64_t>(v.size()), 7, &o).code == HL7C_OK);
+  CHECK(std::string(o.kind, static_cast<std::size_t>(o.kind_len)) == "vitals");
+  CHECK(std::string(o.control_id, static_cast<std::size_t>(o.control_id_len)) == "SYNVIT1");
+  CHECK(o.error == HL7C_BED_OK);
+  CHECK(o.rows == 2);
+  Taken t;
+  CHECK(hl7c_session_take(s, nullptr, 3).code == HL7C_E_ARG);
+  hl7c_batch* few[1];
+  CHECK(hl7c_session_take(s, few, 1).code == HL7C_E_RANGE);
+  take_all(s, t);
+  CHECK(hl7c_batch_rows(t.b[0]) == 2);
+  CHECK(hl7c_batch_rows(t.b[1]) == 0);  // patient_adt_event
+  CHECK(hl7c_batch_rows(t.b[2]) == 1);  // patient_to_bed: the PID observation
+  hl7c_session_free(s);
+}
+
+// frugal: verifies ISS-132
+TEST_CASE("c abi 5: session add/add_buffer, take, report counters and resets", "[capi][bed]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  REQUIRE(hl7c_session_bed_count(s) == 3);
+  const std::string corpus = fixture_text("corpus_lf.hl7");
+  int64_t added = 0;
+  REQUIRE(hl7c_session_add_buffer(s, corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, &added).code ==
+          HL7C_OK);
+  CHECK(added == 5);
+  const std::string bad = "XYZ|nope";
+  hl7c_outcome o;
+  REQUIRE(hl7c_session_add(s, bad.data(), static_cast<int64_t>(bad.size()), 0, &o).code == HL7C_OK);
+  CHECK(o.error == HL7C_BED_PARSE);
+  CHECK(std::string(hl7c_bed_error_name(o.error)) == "parse");
+  CHECK(hl7c_bed_error_name(hl7c_bed_error_count()) == nullptr);
+  hl7c_session_report r;
+  REQUIRE(hl7c_session_get_report(s, &r).code == HL7C_OK);
+  CHECK(r.messages == 6);
+  CHECK(r.p2b_obs >= 2);
+  CHECK(counter(s, HL7C_COUNTERS_ERRORS, "parse") == 1);
+  CHECK(counter(s, HL7C_COUNTERS_ROWS, "adt") == 1);
+  CHECK(counter(s, HL7C_COUNTERS_ROWS, "vitals") > 0);
+  const char* n = nullptr;
+  int64_t val = 0;
+  CHECK(hl7c_session_counter(s, 9, 0, &n, &val).code == HL7C_E_RANGE);
+  CHECK(hl7c_session_counter_count(s, 9) == 0);
+  Taken t;
+  take_all(s, t);
+  int64_t bed_rows = 0;
+  for (int32_t i = 0; i < 3; ++i) bed_rows += hl7c_batch_rows(t.b[static_cast<std::size_t>(i)]);
+  CHECK(bed_rows == counter(s, HL7C_COUNTERS_ROWS, "vitals") + counter(s, HL7C_COUNTERS_ROWS, "alarm") +
+                        counter(s, HL7C_COUNTERS_ROWS, "waveform"));
+  CHECK(hl7c_batch_rows(t.b[3]) == 1);
+  CHECK(hl7c_batch_rows(t.b[4]) == r.p2b_obs);
+  Taken again;
+  take_all(s, again);  // the session started new batches
+  for (hl7c_batch* b : again.b) CHECK(hl7c_batch_rows(b) == 0);
+  hl7c_session_reset_report(s);
+  hl7c_session_reset_stream(s);
+  REQUIRE(hl7c_session_get_report(s, &r).code == HL7C_OK);
+  CHECK(r.messages == 0);
+  CHECK(hl7c_session_counter_count(s, HL7C_COUNTERS_ERRORS) == 0);
+  hl7c_session_free(s);
+  hl7c_profile_free(p);
+  hl7c_session_free(nullptr);
+  hl7c_profile_free(nullptr);
+}
+
+// frugal: verifies ISS-132
+TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][bed]") {
+  auto spans = [](const std::string& buf, int32_t mode) {
+    int64_t n = 0;
+    REQUIRE(hl7c_split_buffer(buf.data(), static_cast<int64_t>(buf.size()), mode, nullptr, nullptr, 0, &n).code == HL7C_OK);
+    std::vector<int64_t> off(static_cast<std::size_t>(n)), len(static_cast<std::size_t>(n));
+    REQUIRE(hl7c_split_buffer(buf.data(), static_cast<int64_t>(buf.size()), mode, off.data(), len.data(), n, &n).code == HL7C_OK);
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < off.size(); ++i) out.push_back(buf.substr(static_cast<std::size_t>(off[i]), static_cast<std::size_t>(len[i])));
+    return out;
+  };
+  const std::string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";
+  CHECK(spans(a + b, HL7C_SPLIT_MSH) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
+  CHECK(spans(a + "\n\n  \n" + b, HL7C_SPLIT_AUTO) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
+  CHECK(spans(a + "\n\n" + b + "\n\n", HL7C_SPLIT_BLANK) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
+  CHECK(spans(a + b, HL7C_SPLIT_BLANK).size() == 1);  // no blank line: one record
+  const std::string mllp = "\x0b" + a + "\x1c\r" + "junk\x0b" + b + "\x1c\r";
+  CHECK(spans(mllp, HL7C_SPLIT_MLLP) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
+  CHECK(spans(mllp, HL7C_SPLIT_AUTO).size() == 2);
+  CHECK(spans("", HL7C_SPLIT_AUTO).empty());
+  CHECK(spans("\r\n \n", HL7C_SPLIT_MSH).empty());
+  int64_t n = 0;
+  CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
+  CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
 }

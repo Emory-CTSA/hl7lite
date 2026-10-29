@@ -1,8 +1,12 @@
 from . import _core
 from ._core import Batch, Extractor, Rows, fixture_batch, kind_names, new_batch, schema_json
 from .canonical import canonical_text, fnv1a64
+from .session import (INT64_MIN, Error, KindBatch, KindInfo, MessageError, MessageRecords, Outcome, Outputs, Profile,
+                      ProfileError, Report, Session, format_time, load_profile, parse_message)
 
-__all__ = ["Batch", "Extractor", "Rows", "fixture_batch", "new_batch", "kind_names", "schema_json", "canonical_text", "fnv1a64"]
+__all__ = ["Batch", "Extractor", "Rows", "fixture_batch", "new_batch", "kind_names", "schema_json", "canonical_text", "fnv1a64",
+           "INT64_MIN", "Error", "KindBatch", "KindInfo", "MessageError", "MessageRecords", "Outcome", "Outputs", "Profile",
+           "ProfileError", "Report", "Session", "format_time", "load_profile", "parse_message"]
 
 # frugal: REQ-069 - the extension must match the C ABI it was built against.
 def _check_abi():

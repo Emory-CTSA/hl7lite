@@ -97,6 +97,64 @@ std::string_view text_view(const py::object& o, std::string& hold) {
 
 const hl7c_batch* cb(py::object& self) { return self.cast<Batch&>().b; }
 
+// frugal: ISS-132
+// frugal: REQ-033
+// ABI 5 profile handle: immutable, shared by every Session (any thread).
+struct Profile {
+  hl7c_profile* p = nullptr;
+  Profile() = default;
+  Profile(const Profile&) = delete;
+  Profile& operator=(const Profile&) = delete;
+  ~Profile() { hl7c_profile_free(p); }
+};
+
+// frugal: ISS-132
+// frugal: REQ-033
+// ABI 5 session: one per thread (or stream); the GIL is held for every call (never released, Q27).
+struct Session {
+  hl7c_session* s = nullptr;
+  Session() = default;
+  Session(const Session&) = delete;
+  Session& operator=(const Session&) = delete;
+  ~Session() { hl7c_session_free(s); }
+};
+
+// Zero-copy view of a str (UTF-8) or bytes-like message; valid while `o` is alive and the GIL is held.
+std::string_view msg_view(const py::handle& o) {
+  if (PyBytes_Check(o.ptr())) {
+    char* p = nullptr;
+    Py_ssize_t n = 0;
+    if (PyBytes_AsStringAndSize(o.ptr(), &p, &n) != 0) throw py::error_already_set();
+    return {p, static_cast<std::size_t>(n)};
+  }
+  if (PyUnicode_Check(o.ptr())) {
+    Py_ssize_t n = 0;
+    const char* p = PyUnicode_AsUTF8AndSize(o.ptr(), &n);
+    if (!p) throw py::error_already_set();
+    return {p, static_cast<std::size_t>(n)};
+  }
+  throw py::type_error("message: str or bytes expected");
+}
+
+int32_t split_mode(const std::string& s) {
+  if (s == "auto") return HL7C_SPLIT_AUTO;
+  if (s == "blank") return HL7C_SPLIT_BLANK;
+  if (s == "mllp") return HL7C_SPLIT_MLLP;
+  if (s == "msh") return HL7C_SPLIT_MSH;
+  throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
+}
+
+py::dict counters(const hl7c_session* s, int32_t group) {
+  py::dict d;
+  for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
+    const char* n = nullptr;
+    int64_t v = 0;
+    check(hl7c_session_counter(s, group, i, &n, &v), "report");
+    d[n] = v;
+  }
+  return d;
+}
+
 }  // namespace
 
 PYBIND11_MODULE(_core, m) {
@@ -280,6 +338,114 @@ PYBIND11_MODULE(_core, m) {
         check(hl7c_extract_message(s.r, bs, v.data(), static_cast<int64_t>(v.size()), &kind, &error, &rows), "extract");
         return py::make_tuple(kind, error, rows);
       }, py::arg("batches"), py::arg("message"));
+
+  // frugal: ISS-132
+  // ABI 5 (bed-centric outputs). profile_load(json) -> (Profile | None, error name, path, offset); the Python layer
+  // (hl7core.session) raises ProfileError from it.
+  py::class_<Profile, std::shared_ptr<Profile>>(m, "Profile")
+      .def_property_readonly("name", [](const Profile& s) { return std::string(hl7c_profile_name(s.p)); })
+      .def_property_readonly("zone", [](const Profile& s) { return std::string(hl7c_profile_zone(s.p)); })
+      .def("kinds", [](const Profile& s) {
+        py::list l;
+        for (int32_t i = 0; i < hl7c_profile_kind_count(s.p); ++i) {
+          hl7c_kind_info k;
+          check(hl7c_profile_kind(s.p, i, &k), "kinds");
+          static const char* fam[] = {"bed", "adt", "patient"};
+          l.append(py::make_tuple(k.name, k.output, fam[k.family], k.schema_kind));
+        }
+        return l;
+      });
+  m.def("profile_load", [](const std::string& js) -> py::tuple {
+    auto p = std::make_shared<Profile>();
+    hl7c_profile_error e;
+    const hl7c_status st = hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &p->p, &e);
+    if (st.code == HL7C_E_PROFILE) return py::make_tuple(py::none(), std::string(e.name), std::string(e.path), e.offset);
+    check(st, "profile_load");
+    return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
+  }, py::arg("json"));
+  m.def("bed_error_names", [] {
+    py::list l;
+    for (int32_t e = 0; e < hl7c_bed_error_count(); ++e) l.append(hl7c_bed_error_name(e));
+    return l;
+  });
+  m.def("split_buffer", [](const py::object& buf, const std::string& split) {
+    const std::string_view v = msg_view(buf);
+    const int32_t mode = split_mode(split);
+    int64_t n = 0;
+    check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, nullptr, nullptr, 0, &n), "split_buffer");
+    py::array_t<int64_t> off(n), len(n);
+    check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, off.mutable_data(), len.mutable_data(), n, &n),
+          "split_buffer");
+    return py::make_tuple(off, len);
+  }, py::arg("buffer"), py::arg("split") = "auto");
+
+  // frugal: ISS-132
+  // frugal: REQ-033
+  py::class_<Session>(m, "Session")
+      .def(py::init([](const std::shared_ptr<Profile>& p, const py::object& kinds, bool patient_to_bed, bool adt) {
+        std::vector<std::string> names;
+        if (!kinds.is_none())
+          for (const auto& k : kinds) names.push_back(k.cast<std::string>());
+        std::vector<const char*> ptrs;
+        for (const auto& n : names) ptrs.push_back(n.c_str());
+        const int32_t flags = (patient_to_bed ? 0 : HL7C_SESSION_NO_PATIENT_TO_BED) | (adt ? 0 : HL7C_SESSION_NO_ADT);
+        auto x = std::make_unique<Session>();
+        const hl7c_status st = hl7c_session_create(p->p, ptrs.empty() ? nullptr : ptrs.data(), static_cast<int32_t>(ptrs.size()),
+                                                   flags, &x->s);
+        if (st.code == HL7C_E_RANGE)
+          throw std::invalid_argument("kinds: not a bed kind of the profile: " + names.at(static_cast<std::size_t>(st.position)));
+        check(st, "Session");
+        return x;
+      }), py::arg("profile"), py::arg("kinds") = py::none(), py::arg("patient_to_bed") = true, py::arg("adt") = true)
+      .def("bed_kinds", [](const Session& s) {
+        py::list l;
+        for (int32_t i = 0; i < hl7c_session_bed_count(s.s); ++i) l.append(hl7c_session_bed_kind(s.s, i));
+        return l;
+      })
+      // -> (kind, error code, rows, control_id)
+      .def("add", [](Session& s, const py::object& msg, int64_t source_offset) {
+        const std::string_view v = msg_view(msg);
+        hl7c_outcome o;
+        check(hl7c_session_add(s.s, v.data(), static_cast<int64_t>(v.size()), source_offset, &o), "add");
+        return py::make_tuple(py::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
+                              py::str(o.control_id, static_cast<size_t>(o.control_id_len)));
+      }, py::arg("message"), py::arg("source_offset") = 0)
+      .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {
+        const std::string_view v = msg_view(buf);
+        int64_t n = 0;
+        check(hl7c_session_add_buffer(s.s, v.data(), static_cast<int64_t>(v.size()), split_mode(split), &n), "add_buffer");
+        return n;
+      }, py::arg("buffer"), py::arg("split") = "auto")
+      .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
+      // -> [Batch] : bed kinds (bed_kinds() order), then patient_adt_event, then patient_to_bed
+      .def("take", [](Session& s) {
+        const int32_t n = hl7c_session_bed_count(s.s) + 2;
+        std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
+        check(hl7c_session_take(s.s, out.data(), n), "take");
+        std::vector<std::unique_ptr<Batch>> own;
+        for (hl7c_batch* b : out) {
+          own.push_back(std::make_unique<Batch>());
+          own.back()->b = b;
+        }
+        py::list l;
+        for (auto& b : own) l.append(py::cast(std::move(b)));
+        return l;
+      })
+      .def("report", [](const Session& s) {
+        hl7c_session_report r;
+        check(hl7c_session_get_report(s.s, &r), "report");
+        py::dict d, num, p2b;
+        d["messages"] = r.messages;
+        d["rows"] = counters(s.s, HL7C_COUNTERS_ROWS);
+        d["errors"] = counters(s.s, HL7C_COUNTERS_ERRORS);
+        d["time"] = counters(s.s, HL7C_COUNTERS_TIME);
+        num["rounded"] = r.rounded; num["too_wide"] = r.too_wide; num["bad"] = r.bad; num["empty"] = r.empty;
+        d["numbers"] = num;
+        p2b["obs"] = r.p2b_obs; p2b["null_pid"] = r.p2b_null_pid; p2b["null_time"] = r.p2b_null_time;
+        d["patient_to_bed"] = p2b;
+        return d;
+      })
+      .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });
 
   m.def("fixture_batch", [](py::object kind, uint64_t seed) {
     int32_t k = -1;

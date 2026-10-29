@@ -31,8 +31,9 @@ extern "C" {
 #define HL7C_API __attribute__((visibility("default")))
 #endif
 
-#define HL7C_ABI_VERSION 4   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
-                                4: legacy rows (hl7c_rows_*, hl7c_extract_message) */
+#define HL7C_ABI_VERSION 5   /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
+                                4: legacy rows (hl7c_rows_*, hl7c_extract_message);
+                                5: bed-centric sessions (hl7c_profile_*, hl7c_session_*, hl7c_split_buffer; ISS-132) */
 
 typedef enum hl7c_code {
   HL7C_OK = 0,
@@ -167,6 +168,105 @@ HL7C_API hl7c_status hl7c_rows_batch_create(int32_t kind, hl7c_batch** out);
  * or a reason; rows: rows appended to batches[kind] (pat_infos: 1 entry, 2 for vitals). */
 HL7C_API hl7c_status hl7c_extract_message(hl7c_rows* r, hl7c_batch* const* batches, const char* msg, int64_t len,
                                           int32_t* kind, int32_t* error, int64_t* rows);
+
+/* ---- Bed-centric sessions (ABI 5; ISS-132, REQ-068; hl7core/bed_rows.hpp, docs/HL7CORE_PY.md) ----
+ * A profile handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
+ * so the profile may be freed first. A session (message buffer, recipe resolver, DST fold stream, batches, report) is used
+ * by one thread at a time. Kinds come from the profile `dispatch` + `kinds` blocks, by name; no site literal here.
+ * Outputs of hl7c_session_take: the bed kinds (generated kinds bed_numeric_sample, bed_alarm, bed_waveform_segment; the
+ * association bed_to_observation), then patient_adt_event, then patient_to_bed. Nothing is merged or joined.
+ * Timestamps are int64 UTC epoch ns; a null value has its validity bit clear (its data slot is 0, not a sentinel). */
+typedef struct hl7c_profile hl7c_profile;
+typedef struct hl7c_session hl7c_session;
+
+typedef struct hl7c_profile_error {
+  int32_t code;        /* ProfileErr value (0 ok) */
+  const char* name;    /* its name, static text ("ok", "missing_key", ...) */
+  int64_t offset;      /* json_syntax only: byte offset */
+  char path[256];      /* JSON pointer of the offending node ("/kinds"), NUL-terminated, truncated to fit */
+} hl7c_profile_error;
+
+#define HL7C_FAMILY_BED 0
+#define HL7C_FAMILY_ADT 1
+#define HL7C_FAMILY_PATIENT 2   /* reserved: counted delayed_kind, no rows */
+
+typedef struct hl7c_kind_info {
+  const char* name;     /* profile kind name; valid for the life of the profile handle */
+  const char* output;   /* `kinds.<k>.output` (numeric_sample, alarm, waveform_segment, adt_event, lab_result) */
+  int32_t family;       /* HL7C_FAMILY_* */
+  int32_t schema_kind;  /* the generated hl7c_kind of its batches, or -1 (patient family) */
+} hl7c_kind_info;
+
+/* Loads and validates a profile JSON (len < 0: NUL-terminated); a profile without a `kinds` block is rejected
+ * (missing_key at /kinds). HL7C_E_PROFILE with *error filled (error may be NULL). */
+HL7C_API hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profile** out, hl7c_profile_error* error);
+HL7C_API void hl7c_profile_free(hl7c_profile* p); /* NULL is a no-op */
+HL7C_API const char* hl7c_profile_name(const hl7c_profile* p);  /* "" for NULL */
+HL7C_API const char* hl7c_profile_zone(const hl7c_profile* p);  /* IANA zone, "" for none or a fixed offset */
+HL7C_API int32_t hl7c_profile_kind_count(const hl7c_profile* p);
+HL7C_API hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* out);
+
+#define HL7C_SESSION_NO_PATIENT_TO_BED 1  /* flags: no patient_to_bed observations */
+#define HL7C_SESSION_NO_ADT 2             /* flags: no patient_adt_event rows */
+/* kinds: nkinds bed kind names to emit (NULL / 0: every bed kind of the profile); HL7C_E_RANGE, position = the index of a
+ * name that is not a bed kind of the profile. */
+HL7C_API hl7c_status hl7c_session_create(const hl7c_profile* p, const char* const* kinds, int32_t nkinds, int32_t flags,
+                                         hl7c_session** out);
+HL7C_API void hl7c_session_free(hl7c_session* s); /* NULL is a no-op */
+HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);              /* bed kinds emitted, profile order */
+HL7C_API const char* hl7c_session_bed_kind(const hl7c_session* s, int32_t i); /* its profile kind name, NULL out of range */
+
+/* Bed error codes (BedErr): 0 ok, 1..3 rejects (nothing stored, the fold stream unchanged), the rest counted only. */
+#define HL7C_BED_OK 0
+#define HL7C_BED_UTF8 1
+#define HL7C_BED_PARSE 2
+#define HL7C_BED_MULTIPLE_MSH 3
+HL7C_API int32_t hl7c_bed_error_count(void);
+HL7C_API const char* hl7c_bed_error_name(int32_t error); /* NULL if out of range */
+
+typedef struct hl7c_outcome {
+  const char* kind;        /* the message's kind name (not NUL-terminated); valid until the next add on the session */
+  int64_t kind_len;
+  const char* control_id;  /* MSH-10, same lifetime */
+  int64_t control_id_len;
+  int32_t error;           /* HL7C_BED_OK or a reject code */
+  int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
+} hl7c_outcome;
+
+/* source_offset: the message's byte offset in its source (column source_offset). out may be NULL. */
+HL7C_API hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
+
+#define HL7C_SPLIT_AUTO 0   /* MLLP when the buffer holds a 0x0B start block, else MSH */
+#define HL7C_SPLIT_BLANK 1  /* records between runs of two or more line terminators (corpus.hpp RecordSplitter) */
+#define HL7C_SPLIT_MLLP 2   /* frames 0x0B ... 0x1C [0x0D]; bytes outside frames are ignored */
+#define HL7C_SPLIT_MSH 3    /* a new message at every "MSH" that starts the buffer or a line; CR/LF trimmed at both ends */
+/* Message spans of a whole-file buffer: up to cap (offset, length) pairs into offsets/lengths (either may be NULL with
+ * cap 0 to count); *n = the number of messages (may exceed cap). Empty pieces are dropped. */
+HL7C_API hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths,
+                                       int64_t cap, int64_t* n);
+/* Splits buf and adds every message with its offset; *messages = messages added (may be NULL). */
+HL7C_API hl7c_status hl7c_session_add_buffer(hl7c_session* s, const char* buf, int64_t len, int32_t split, int64_t* messages);
+/* Starts a new DST fold-resolution stream (a new file); a session starts with none. */
+HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
+/* Moves the batches out: out[i] for i < bed_count = the batch of hl7c_session_bed_kind(i), out[bed_count] = patient_adt_event,
+ * out[bed_count + 1] = patient_to_bed; n must be bed_count + 2 (else HL7C_E_RANGE). Each is a new batch the caller frees;
+ * the session starts new, empty ones. */
+HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
+
+/* Cumulative counters until hl7c_session_reset_report (docs/HL7CORE_PY.md section 2, Report). */
+typedef struct hl7c_session_report {
+  int64_t messages;                              /* add calls */
+  int64_t rounded, too_wide, bad, empty;         /* numbers: float32 rounding, too wide, not numeric, empty OBX-5 (null) */
+  int64_t p2b_obs, p2b_null_pid, p2b_null_time;  /* patient_to_bed: observations, of them null patient_id / null time_ns */
+} hl7c_session_report;
+#define HL7C_COUNTERS_ROWS 0    /* rows stored by profile kind name */
+#define HL7C_COUNTERS_ERRORS 1  /* by bed error name (rejects and counted problems) */
+#define HL7C_COUNTERS_TIME 2    /* by time error name, plus gap_shifted, fold_second */
+HL7C_API hl7c_status hl7c_session_get_report(const hl7c_session* s, hl7c_session_report* out);
+HL7C_API int32_t hl7c_session_counter_count(const hl7c_session* s, int32_t group); /* 0 for NULL or a bad group */
+/* Named counter i of a group, sorted by name; *name valid until the next add or reset_report. */
+HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t group, int32_t i, const char** name, int64_t* value);
+HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 
 #ifdef __cplusplus
 }
