@@ -439,6 +439,32 @@ TEST_CASE("bulk repeat appends store what n single appends store", "[batch][iss1
       }
 }
 
+// frugal: verifies ISS-159  doubling copy and arithmetic offsets across run counts and piece lengths
+TEST_CASE("bulk repeat doubling fill matches single appends for odd runs and lengths", "[batch][iss159]") {
+  constexpr ColumnDesc cols[] = {{"b", HL7C_T_BYTES, HL7C_T_BYTES, true}, {"i", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 {"i8", HL7C_T_UINT8, HL7C_T_UINT8, true}};
+  for (const std::size_t pre : {0u, 5u})
+    for (const std::size_t n : {0u, 1u, 2u, 3u, 7u, 8u, 9u, 1000u, 100000u})
+      for (const std::size_t len : {0u, 1u, 5u, 12u, 13u, 4096u}) {
+        if (n * len > 2000000u) continue;
+        INFO("pre " << pre << " n " << n << " len " << len);
+        std::string v(len, 'a');
+        for (std::size_t j = 0; j < len; ++j) v[j] = static_cast<char>('a' + j % 23);
+        RecordBatch a{std::span<const ColumnDesc>(cols)}, r{std::span<const ColumnDesc>(cols)};
+        for (std::size_t k = 0; k < pre; ++k)
+          for (RecordBatch* b : {&a, &r}) b->append_null(0), b->append_null(1), b->append_null(2), b->end_row();
+        a.append_bytes_repeat(0, v, n), a.append_int_repeat(1, -77777, n), a.append_null_repeat(2, n);
+        a.end_rows(n);
+        for (std::size_t k = 0; k < n; ++k) r.append_bytes(0, v), r.append_int(1, -77777), r.append_null(2), r.end_row();
+        REQUIRE(a.rows() == r.rows());
+        for (std::size_t c = 0; c < 3; ++c) {
+          CHECK(a.column(c).validity == r.column(c).validity);
+          CHECK(a.column(c).data == r.column(c).data);
+          CHECK(a.column(c).offsets == r.column(c).offsets);
+        }
+      }
+}
+
 // frugal: verifies ISS-153
 TEST_CASE("bulk repeat appends keep the type rules; end_rows and check_rows catch a missing column", "[batch][iss153]") {
   constexpr ColumnDesc cols[] = {{"v", HL7C_T_INT64, HL7C_T_INT64, true},

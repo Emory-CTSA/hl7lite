@@ -1,5 +1,6 @@
 #include "hl7core/batch.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cfloat>
@@ -156,7 +157,21 @@ void repeat(std::vector<std::uint8_t>& d, const void* p, std::size_t w, std::siz
   const std::size_t at = d.size();
   d.resize(at + w * n);
   std::uint8_t* o = d.data() + at;
-  for (std::size_t k = 0; k < n; ++k, o += w) std::memcpy(o, p, w);
+  if (w == 1) { std::memset(o, *static_cast<const std::uint8_t*>(p), n); return; }
+  // frugal: ISS-159  doubling: copy the piece once, then the written region onto what follows it, until n copies
+  std::memcpy(o, p, w);
+  const std::size_t total = w * n;
+  std::size_t done = w;
+  while (done < total) {
+    const std::size_t k = std::min(done, total - done);
+    std::memcpy(o + done, o, k);
+    done += k;
+  }
+}
+
+// frugal: ISS-159  offsets[o + k] = first + k * step for k in [0, n): a counted loop the compiler vectorizes
+void fill_arith(std::int64_t* out, std::size_t n, std::int64_t first, std::int64_t step) {
+  for (std::size_t k = 0; k < n; ++k) out[k] = first + static_cast<std::int64_t>(k) * step;
 }
 
 // frugal: ISS-153
@@ -198,7 +213,7 @@ void put_bytes_n(Column& c, std::size_t idx, std::string_view v, std::size_t n, 
   repeat(c.data, v.data(), v.size(), n);
   const std::size_t o = c.offsets.size();
   c.offsets.resize(o + n);
-  for (std::size_t k = 0; k < n; ++k) c.offsets[o + k] = at + static_cast<std::int64_t>(k + 1) * w;
+  fill_arith(c.offsets.data() + o, n, at + w, w);
   c.length += static_cast<std::int64_t>(n);
 }
 
