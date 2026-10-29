@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+from itertools import repeat
 from typing import Iterable, NamedTuple
 
 import numpy as np
@@ -62,6 +63,18 @@ class Outcome(NamedTuple):
     error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
     rows: int          # bed and adt_event rows stored (patient_to_bed observations not included)
     control_id: str
+
+
+class Outcomes(NamedTuple):
+    """Session.add_list result: per-message lists, message order. patient_to_bed = its patient_to_bed rows stored."""
+    kinds: list
+    errors: list           # reject code or None
+    rows: list             # bed and adt_event rows stored
+    patient_to_bed: list
+    control_ids: list
+
+    def outcome(self, i: int) -> Outcome:
+        return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i])
 
 
 class Report(dict):
@@ -128,15 +141,9 @@ def _unpack(bits: np.ndarray, n: int) -> np.ndarray:
     return np.unpackbits(bits, bitorder="little")[:n].astype(bool) if n else np.zeros(0, bool)
 
 
-def _decode(arena: np.ndarray, offsets: np.ndarray, valid: np.ndarray | None, as_bytes=False) -> np.ndarray:
-    buf = arena.tobytes()
-    out = np.empty(len(offsets) - 1 if len(offsets) else 0, dtype=object)
-    for i in range(len(out)):
-        if valid is not None and not valid[i]:
-            out[i] = None
-        else:
-            s = buf[offsets[i]:offsets[i + 1]]
-            out[i] = s if as_bytes else s.decode("utf-8")
+def _objects(items: list) -> np.ndarray:
+    out = np.empty(len(items), dtype=object)
+    out[:] = items
     return out
 
 
@@ -145,9 +152,9 @@ def _decode(arena: np.ndarray, offsets: np.ndarray, valid: np.ndarray | None, as
 class KindBatch:
     """One batch of a kind (docs/HL7CORE_PY.md section 2, Batch). `.raw` is the underlying hl7core.Batch (ABI view)."""
 
-    def __init__(self, raw, kind: str, schema_kind: str):
+    def __init__(self, raw, kind: str, schema_kind: str, _info=None):
         self.raw, self.kind, self.schema_kind = raw, kind, schema_kind
-        self._info = [raw.column_info(c) for c in range(raw.column_count)]
+        self._info = raw.column_infos() if _info is None else _info  # Session.take caches it per kind (ISS-138)
         self._idx = {d["name"]: c for c, d in enumerate(self._info)}
 
     @property
@@ -205,8 +212,7 @@ class KindBatch:
         t = self._info[c]["type"]
         if t not in (_T_STRING, _T_BYTES):
             raise TypeError(f"{name} is not a string column")
-        v = self.validity(name) if self._info[c]["nullable"] else None
-        return _decode(self.raw.data(c), self.raw.offsets(c), v, t == _T_BYTES)
+        return _objects(self.raw.strings(c))
 
     def list_column(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """(offsets, values): row i is values[offsets[i]:offsets[i + 1]] (zero-copy views)."""
@@ -218,17 +224,15 @@ class KindBatch:
     def extras(self, name: str = "extras") -> list[list[tuple]]:
         """Per row, the extras entries (segment, set_id, field, repetition, component, subcomponent, raw)."""
         c = self._col(name)
-        off = self.raw.offsets(c)
         if self.rows == 0:
             return []
+        off = self.raw.offsets(c).tolist()
         kids = []
         for k in range(7):
             ty = self.raw.column_info(c, k)["type"]
-            if ty in (_T_STRING, _T_BYTES):
-                kids.append(_decode(self.raw.data(c, k), self.raw.offsets(c, k), None))
-            else:
-                kids.append(self.raw.data(c, k).tolist())
-        return [[tuple(kid[j] for kid in kids) for j in range(off[i], off[i + 1])] for i in range(self.rows)]
+            kids.append(self.raw.strings(c, k, True) if ty in (_T_STRING, _T_BYTES) else self.raw.data(c, k).tolist())
+        ent = list(zip(*kids))  # frugal: ISS-138  one tuple per entry, then sliced per row
+        return [ent[off[i]:off[i + 1]] for i in range(self.rows)]
 
     def to_columns(self, time: str = "ns") -> dict[str, np.ndarray]:
         """name -> numpy array: fixed-width as column() (timestamps per `time`: ns int64 with INT64_MIN null, datetime64
@@ -254,22 +258,41 @@ class KindBatch:
                 out[n] = self.column(n)
         return out
 
-    def to_row_dicts(self, time: str = "ns") -> list[dict]:
-        """One dict per row, None for null; timestamps per `time` ("ns" int, "datetime64", "iso" UTC)."""
-        cols = self.to_columns(time)
-        valid = {n: self.validity(n) for n, d in zip(self.columns, self._info) if d["nullable"]}
-        rows = []
-        for i in range(self.rows):
-            r = {}
-            for n, a in cols.items():
-                v = a[i]
-                if n in valid and not valid[n][i]:
-                    v = None
-                elif isinstance(v, np.generic):
-                    v = v if isinstance(v, np.datetime64) else v.item()
-                r[n] = v
-            rows.append(r)
-        return rows
+    def to_row_dicts(self, time: str = "ns", lists: str = "list") -> list[dict]:
+        """One dict per row, None for null; timestamps per `time` ("ns" int, "datetime64", "iso" UTC); list columns
+        (waveform samples) per `lists`: "list" (Python floats) or "numpy" (a read-only zero-copy view per row)."""
+        if time not in ("ns", "datetime64", "iso"):
+            raise ValueError("time: ns | datetime64 | iso")
+        if lists not in ("list", "numpy"):
+            raise ValueError("lists: list | numpy")
+        n = self.rows
+        if n == 0:
+            return []
+        # frugal: ISS-138  column-wise Python lists (C++ string decode, tolist), then one zip: no per-cell numpy access
+        names, cols = [], []
+        for c, d in enumerate(self._info):
+            name, t = d["name"], d["type"]
+            if t in (_T_STRING, _T_BYTES):
+                vals = self.raw.strings(c)  # None where null already
+            elif t == _T_LIST:
+                off, data = self.raw.offsets(c).tolist(), self.raw.data(c, 0)
+                if lists == "list":
+                    data = data.tolist()
+                vals = [data[off[i]:off[i + 1]] for i in range(n)]
+            elif t == _T_EXTRAS:
+                vals = self.extras(name)
+            elif t == _T_BOOL:
+                vals = self.raw.data(c).astype(bool).tolist()
+            elif t == _T_TS and time != "ns":
+                vals = list(_time_out(self.column(name), time))
+            else:
+                vals = self.raw.data(c).tolist()
+            if d["nullable"] and t not in (_T_STRING, _T_BYTES):
+                for i in np.flatnonzero(~self.validity(name)).tolist():
+                    vals[i] = None
+            names.append(name)
+            cols.append(vals)
+        return list(map(dict, map(zip, repeat(names), zip(*cols))))
 
     def to_arrow(self):
         import pyarrow as pa
@@ -351,6 +374,7 @@ class Session:
             raise Error(str(e)) from None
         self._schema = prof._schema_kinds()
         self._adt_kind = next((k.name for k in prof.kinds() if k.family == "adt"), "adt")
+        self._names = self._infos = None
 
     @property
     def bed_kinds(self) -> list[str]:
@@ -365,6 +389,15 @@ class Session:
             self._s.add(m, 0)
         return self.report()
 
+    # frugal: ISS-138
+    def add_list(self, messages, source_offsets=None, *, base: int = 0) -> "Outcomes":
+        """Add a sequence of messages in one C++ loop (no per-message Python call). source_offset per message:
+        `source_offsets[i]`, else base + i (so taken rows map back to their message). -> Outcomes (per-message lists)."""
+        if not isinstance(messages, (list, tuple)):
+            messages = list(messages)
+        k, e, r, p, c = self._s.add_list(messages, source_offsets, base)
+        return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c)
+
     def add_buffer(self, buf, *, split: str = "auto") -> Report:
         """Whole-file text (str or bytes) split in C++: auto | blank | mllp | msh. source_offset = byte offset."""
         self._s.add_buffer(buf, split)
@@ -376,10 +409,13 @@ class Session:
 
     def take(self) -> Outputs:
         raws = self._s.take()
-        names = self.bed_kinds
-        bed = {n: KindBatch(r, n, self._schema[n]) for n, r in zip(names, raws)}
-        return Outputs(bed, KindBatch(raws[-2], self._adt_kind, "patient_adt_event"),
-                       KindBatch(raws[-1], "patient_to_bed", "patient_to_bed"))
+        if self._infos is None:  # frugal: ISS-138  a kind's batch schema is fixed for the session: read it once
+            self._names = self.bed_kinds
+            self._infos = [r.column_infos() for r in raws]
+        names, inf = self._names, self._infos
+        bed = {n: KindBatch(r, n, self._schema[n], i) for n, r, i in zip(names, raws, inf)}
+        return Outputs(bed, KindBatch(raws[-2], self._adt_kind, "patient_adt_event", inf[-2]),
+                       KindBatch(raws[-1], "patient_to_bed", "patient_to_bed", inf[-1]))
 
     def report(self) -> Report:
         return Report(self._s.report())

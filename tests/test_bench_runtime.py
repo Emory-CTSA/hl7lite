@@ -516,3 +516,50 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     rows = {t: run_bench.run_external(a, "hl7core", spec, t, ("g", lst, [f]), 1, tmp_path)[0] for t in ("extract", "full")}
     assert not rows["full"].get("skipped"), rows["full"]
     assert rows["full"]["checks"] == rows["extract"]["checks"] and rows["full"]["checks"]["obx"] > 0
+
+
+def _hl7core_py_ready():
+    hc = pytest.importorskip("hl7core")
+    if not hasattr(getattr(hc, "Session", None), "add_list"):
+        pytest.skip("hl7core without Session.add_list (reinstall bindings/python)")
+
+
+# frugal: verifies ISS-138
+def test_hl7core_py_full_batches_and_counts_like_tokenize():
+    """full = add per message, take + row dicts every _TAKE_EVERY: no error across take boundaries, lexical counts as
+    tokenize (values None, as every Python full row), and a take really happens inside the run."""
+    _hl7core_py_ready()
+    recs = []
+    for c in ("adt", "vitals", "waveform"):
+        src = BENCH / "corpus" / f"{c}.hl7"
+        if not src.exists():
+            pytest.skip("bench corpus not generated")
+        head = src.read_bytes()[:150_000].decode("latin-1")
+        recs += [r for r in run_bench.MSG_SEP.split(head[:head.rfind("MSH|")]) if r.strip("\r\n")]
+    recs = [r.strip("\r\n") for r in recs] * (run_bench._TAKE_EVERY // len(recs) + 2)
+    full, tok = run_bench.MAKERS["hl7core-py"]("full"), run_bench.MAKERS["hl7core-py"]("tokenize")
+    assert len(recs) > run_bench._TAKE_EVERY
+    got = [full(r) for r in recs]
+    assert got == [tok(r) for r in recs] and all(v is None for _, _, v in got)
+
+
+# frugal: verifies ISS-138
+def test_hl7core_py_full_smoke_run(tmp_path):
+    """Bench smoke: the hl7core-py full child runs a small slice end to end, no errors, same checks as tokenize."""
+    _hl7core_py_ready()
+    src = BENCH / "corpus" / "vitals.hl7"
+    if not src.exists():
+        pytest.skip("bench corpus not generated")
+    f = tmp_path / "v.hl7"
+    head = src.read_bytes()[:200_000]
+    f.write_bytes(head[:head.rfind(b"MSH|")])
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0.2, min_passes=1)
+    rows = {}
+    for t in ("tokenize", "full"):
+        d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
+        assert skip is None, skip
+        rows[t] = d["row"]
+    assert rows["full"]["errors"] == 0, rows["full"]
+    assert rows["full"]["checks"] == rows["tokenize"]["checks"] and rows["full"]["checks"]["obx"] > 0
+    assert rows["full"]["msgs_per_s"] > 0

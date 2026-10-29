@@ -97,6 +97,50 @@ std::string_view text_view(const py::object& o, std::string& hold) {
 
 const hl7c_batch* cb(py::object& self) { return self.cast<Batch&>().b; }
 
+py::dict desc_dict(const hl7c_column_desc& d) {
+  py::dict r;
+  r["name"] = d.name; r["type"] = d.type; r["elem_type"] = d.elem_type; r["nullable"] = d.nullable != 0;
+  r["is_list"] = d.is_list != 0; r["child_count"] = d.child_count; r["elem_width"] = d.elem_width;
+  return r;
+}
+
+// frugal: ISS-138
+// A string/bytes column (or extras child) -> list of str (UTF-8) / bytes in one C++ loop, None where a top-level nullable
+// column's validity bit is clear: the per-value Python decode loop was the main cost of row materialization.
+// text: decode a bytes column as UTF-8 str too (the extras children: their `raw` entries are str).
+py::list column_strings(py::object& self, int col, int child, bool text) {
+  const hl7c_batch* b = cb(self);
+  hl7c_column_desc d;
+  check(hl7c_column_info(b, col, child, &d), "strings");
+  if (d.type != HL7C_T_STRING && d.type != HL7C_T_BYTES) throw std::invalid_argument("strings: not a string column");
+  const bool as_bytes = d.type == HL7C_T_BYTES && !text;
+  hl7c_span data{}, off{}, val{};
+  check(hl7c_column_data(b, col, child, &data), "strings");
+  check(hl7c_column_offsets(b, col, child, &off), "strings");
+  const bool nullable = child < 0 && d.nullable;
+  if (nullable) check(hl7c_column_validity(b, col, &val), "strings");
+  const int64_t n = (off.ptr && off.len > 0) ? off.len - 1 : 0;
+  const char* base = static_cast<const char*>(data.ptr);
+  const auto* o = static_cast<const int64_t*>(off.ptr);
+  const auto* vb = static_cast<const uint8_t*>(val.ptr);
+  const int64_t vbits = val.ptr ? val.len * 8 : 0;
+  py::list l(static_cast<size_t>(n));
+  for (int64_t i = 0; i < n; ++i) {
+    PyObject* s = nullptr;
+    if (nullable && i < vbits && !((vb[i >> 3] >> (i & 7)) & 1)) {
+      Py_INCREF(Py_None);
+      s = Py_None;
+    } else {
+      const char* p = (base && o[i + 1] > o[i]) ? base + o[i] : "";
+      const Py_ssize_t len = static_cast<Py_ssize_t>(o[i + 1] - o[i]);
+      s = as_bytes ? PyBytes_FromStringAndSize(p, len) : PyUnicode_DecodeUTF8(p, len, "strict");
+      if (!s) throw py::error_already_set();
+    }
+    PyList_SET_ITEM(l.ptr(), static_cast<Py_ssize_t>(i), s);
+  }
+  return l;
+}
+
 // frugal: ISS-132
 // frugal: REQ-033
 // ABI 5 profile handle: immutable, shared by every Session (any thread).
@@ -181,11 +225,20 @@ PYBIND11_MODULE(_core, m) {
       .def("column_info", [](Batch& s, int col, int child) {
         hl7c_column_desc d;
         check(hl7c_column_info(s.b, col, child, &d), "column_info");
-        py::dict r;
-        r["name"] = d.name; r["type"] = d.type; r["elem_type"] = d.elem_type; r["nullable"] = d.nullable != 0;
-        r["is_list"] = d.is_list != 0; r["child_count"] = d.child_count; r["elem_width"] = d.elem_width;
-        return r;
+        return desc_dict(d);
       }, py::arg("col"), py::arg("child") = -1)
+      // frugal: ISS-138
+      .def("column_infos", [](Batch& s) {  // every top-level column_info in one call
+        py::list l;
+        for (int32_t c = 0; c < hl7c_batch_column_count(s.b); ++c) {
+          hl7c_column_desc d;
+          check(hl7c_column_info(s.b, c, -1, &d), "column_infos");
+          l.append(desc_dict(d));
+        }
+        return l;
+      })
+      .def("strings", [](py::object self, int col, int child, bool text) { return column_strings(self, col, child, text); },
+           py::arg("col"), py::arg("child") = -1, py::arg("text") = false)
       .def("validity", [](py::object self, int col) {
         hl7c_span sp;
         check(hl7c_column_validity(cb(self), col, &sp), "validity");
@@ -410,6 +463,38 @@ PYBIND11_MODULE(_core, m) {
         return py::make_tuple(py::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
                               py::str(o.control_id, static_cast<size_t>(o.control_id_len)));
       }, py::arg("message"), py::arg("source_offset") = 0)
+      // frugal: ISS-138
+      // Batch add: messages (sequence of str/bytes), source_offsets (sequence of int, or None = message index + base) ->
+      // (kinds [str], errors [int], rows [int], patient_to_bed rows [int], control_ids [str]); one C++ loop, no per-message
+      // Python call; the patient_to_bed count is the report's obs delta, so a caller can split taken rows by message.
+      .def("add_list", [](Session& s, const py::sequence& msgs, const py::object& offsets, int64_t base) {
+        const auto n = static_cast<size_t>(py::len(msgs));
+        py::sequence offs;
+        const bool have_offs = !offsets.is_none();
+        if (have_offs) {
+          offs = py::reinterpret_borrow<py::sequence>(offsets);
+          if (static_cast<size_t>(py::len(offs)) != n) throw std::invalid_argument("add_list: one source offset per message");
+        }
+        py::list kinds(n), errors(n), rows(n), p2b(n), cids(n);
+        hl7c_session_report r;
+        check(hl7c_session_get_report(s.s, &r), "add_list");
+        int64_t obs = r.p2b_obs;
+        for (size_t i = 0; i < n; ++i) {
+          const py::object m = msgs[i];
+          const std::string_view v = msg_view(m);
+          const int64_t so = have_offs ? offs[i].cast<int64_t>() : base + static_cast<int64_t>(i);
+          hl7c_outcome o;
+          check(hl7c_session_add(s.s, v.data(), static_cast<int64_t>(v.size()), so, &o), "add_list");
+          check(hl7c_session_get_report(s.s, &r), "add_list");
+          kinds[i] = py::str(o.kind, static_cast<size_t>(o.kind_len));
+          errors[i] = o.error;
+          rows[i] = o.rows;
+          p2b[i] = r.p2b_obs - obs;
+          obs = r.p2b_obs;
+          cids[i] = py::str(o.control_id, static_cast<size_t>(o.control_id_len));
+        }
+        return py::make_tuple(kinds, errors, rows, p2b, cids);
+      }, py::arg("messages"), py::arg("source_offsets") = py::none(), py::arg("base") = 0)
       .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {
         const std::string_view v = msg_view(buf);
         int64_t n = 0;

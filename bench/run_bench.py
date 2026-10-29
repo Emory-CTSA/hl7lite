@@ -243,7 +243,9 @@ _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound m
 
 def _make_hl7core_py(task):
     """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize = Session.add (C++ parse, dispatch,
-    row building); extract = the same plus the lexical OBX.5 value count; full = parse_message(...).to_row_dicts(). A message
+    row building); extract = the same plus the lexical OBX.5 value count; full = Session.add, and every _TAKE_EVERY messages
+    take() with every batch materialized as row dicts (patient_to_bed included; waveform samples as per-row numpy views;
+    ISS-138, the C++ runner's full shape). A message
     the session rejects raises (counted as an error). segments/obx/values are lexical on the raw text (SPEC.md)."""
     import hl7core as hc
     prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
@@ -251,7 +253,11 @@ def _make_hl7core_py(task):
     n = [0]
 
     def counts(m, want_values):
-        segs = [s for s in m.replace("\n", "\r").split("\r") if s]
+        t = m.replace("\n", "\r")
+        if not want_values:  # ISS-138: str methods, no per-segment Python loop (same counts as the loop below)
+            parts = t.split("\r")
+            return len(parts) - parts.count(""), t.count("\rOBX|") + t.startswith("OBX|"), None
+        segs = [s for s in t.split("\r") if s]
         nobx = nvals = 0
         for s in segs:
             if s[:4] == "OBX|":
@@ -279,8 +285,15 @@ def _make_hl7core_py(task):
         add(m)
         return counts(m, True)
 
-    def full(m):
-        hc.parse_message(prof, m, sess, strict=True).to_row_dicts()
+    def full(m):  # frugal: ISS-138  as the C++ runner: add per message, take + materialize every _TAKE_EVERY messages
+        o = sess.add(m)
+        if o.error:
+            raise ValueError(o.error)
+        n[0] += 1
+        if n[0] % _TAKE_EVERY == 0:
+            out = sess.take()
+            for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+                b.to_row_dicts(lists="numpy")
         return counts(m, False)
 
     return {"tokenize": tok, "extract": extract, "full": full}.get(task)

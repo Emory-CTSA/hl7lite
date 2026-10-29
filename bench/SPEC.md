@@ -14,7 +14,9 @@ path on the command line by the user; reports contain only the whitelisted field
 ## Tasks (every runner implements the first two; `full` is run by the hl7lite versions, hl7core-py and the C++ hl7core runner)
 - `tokenize`: split each record into segments/fields (whatever the library's parse does); no value conversion.
 - `extract`: also read PID, PV1, OBR and every OBX.5 value (waveform values as numbers); accumulate checks.
-- `full`: whole-record build. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py: `parse_message(...).to_row_dicts()`;
+- `full`: whole-record build. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py (ISS-138): per message
+  `Session.add`, every 512 messages `take()` and every batch's `to_row_dicts(lists="numpy")` (row dicts; waveform samples
+  a numpy view per row), the C++ runner's shape;
   C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json` (all bed kinds, adt_event,
   patient_to_bed), pending batches taken every 512 messages and every column buffer summed into a sink (rows are
   materialized). A rejected message (utf8, parse, multiple_msh, missing_pid) is an error. The C++ runner reports the

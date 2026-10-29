@@ -251,3 +251,92 @@ def test_arrow_and_pandas_views(prof):
     assert v.column("msg_time_ns").null_count == 1
     df = out.bed["vitals"].to_pandas()
     assert len(df) == 1
+
+
+def _mixed_msgs():
+    return [fixture_bytes(n) for n in ("vitals.hl7", "waveform.hl7", "alarm.hl7", "adt.hl7", "lab.hl7")] + \
+        [oru(ts="bad"), "garbage", oru(pid=False), adt(cid="A2")]
+
+
+def _all_rows(out, **kw):
+    return {k: b.to_row_dicts(**kw) for k, b in (*out.bed.items(), ("adt", out.adt_events), ("p2b", out.patient_to_bed))}
+
+
+# frugal: verifies ISS-138
+def test_to_row_dicts_agrees_with_to_columns_and_validity(prof):
+    """The column-wise to_row_dicts (C++ string decode, tolist) equals the per-cell view of to_columns + validity."""
+    s = hc.Session(prof)
+    s.add_list(_mixed_msgs())
+    out = s.take()
+    for kb in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+        cols = kb.to_columns()
+        for t in ("ns", "iso", "datetime64"):
+            tc = kb.to_columns(t)
+            want = [{n: (None if (kb.schema[c][2] and not kb.validity(n)[i]) else
+                         (tc[n][i].item() if isinstance(tc[n][i], np.generic) and not isinstance(tc[n][i], np.datetime64)
+                          else tc[n][i])) for c, n in enumerate(kb.columns)} for i in range(kb.rows)]
+            got = kb.to_row_dicts(t)
+            assert len(got) == kb.rows
+            for g, w in zip(got, want):
+                assert g.keys() == w.keys()
+                for n in g:
+                    if isinstance(w[n], np.datetime64) and np.isnat(w[n]):
+                        assert g[n] is None or np.isnat(g[n])
+                    else:
+                        assert g[n] == w[n], (kb.kind, n)
+        assert all(isinstance(v, str) or v is None for v in cols["control_id"])
+        ents = [e for row in kb.extras() for e in row]  # segment and raw entries stay str (DV-19 pins)
+        assert all(isinstance(e[0], str) and isinstance(e[6], str) for e in ents)
+    assert any(out.bed[k].extras() and any(out.bed[k].extras()) for k in out.bed)
+    w = out.bed["waveform"]
+    lst, arr = w.to_row_dicts()[0]["samples"], w.to_row_dicts(lists="numpy")[0]["samples"]
+    assert isinstance(lst, list) and isinstance(arr, np.ndarray) and arr.tolist() == lst and not arr.flags.writeable
+    with pytest.raises(ValueError):
+        w.to_row_dicts(lists="tuple")
+
+
+# frugal: verifies ISS-138
+def test_add_list_matches_per_message_add(prof):
+    """add_list = add per message (outcomes, rows); its patient_to_bed counts and source offsets split a take by message."""
+    msgs = _mixed_msgs()
+    one = hc.Session(prof)
+    per = [hc.parse_message(prof, m, one) for m in msgs]
+    s = hc.Session(prof)
+    oc = s.add_list(msgs, base=100)
+    assert [oc.outcome(i) for i in range(len(msgs))] == [r.outcome for r in per]
+    assert oc.errors[6] == "parse" and oc.errors[0] is None
+    assert oc.patient_to_bed == [len(r.patient_to_bed()) for r in per]
+    rows = _all_rows(s.take())
+    for i, r in enumerate(per):
+        mine = [x for k in [*r.batches.bed, "adt"] for x in rows[k] if x["source_offset"] == 100 + i]
+        theirs = [x for b in [*r.batches.bed.values(), r.batches.adt_events] for x in b.to_row_dicts()]
+        assert [{**x, "source_offset": 0} for x in mine] == theirs
+    assert len(rows["p2b"]) == sum(oc.patient_to_bed)
+    with pytest.raises(ValueError):
+        s.add_list(msgs, [0])
+    assert s.add_list(iter([oru()]), [7]).kinds == ["vitals"] and s.take().bed["vitals"].column("source_offset").tolist() == [7]
+
+
+# frugal: verifies ISS-138
+def test_batch_path_per_message_overhead_guard(prof):
+    """Per-message overhead guard, hardware independent: one add_list + take + row dicts over N small messages must be
+    >= 5x faster per message than looping parse_message(...).to_row_dicts() on the same input (measured here, best of 3)."""
+    import time
+    msgs = [oru(cid=f"C{i}") if i % 2 else adt(cid=f"A{i}") for i in range(600)]
+
+    def looped():
+        s = hc.Session(prof)
+        t0 = time.perf_counter()
+        for m in msgs:
+            hc.parse_message(prof, m, s).to_row_dicts()
+        return time.perf_counter() - t0
+
+    def batched():
+        s = hc.Session(prof)
+        t0 = time.perf_counter()
+        s.add_list(msgs)
+        _all_rows(s.take())
+        return time.perf_counter() - t0
+
+    a, b = min(looped() for _ in range(3)), min(batched() for _ in range(3))
+    assert a >= 5 * b, f"batch path only {a / b:.1f}x faster per message"

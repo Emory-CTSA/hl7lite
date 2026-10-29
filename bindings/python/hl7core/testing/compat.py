@@ -125,21 +125,24 @@ class _Rec:
     """One parsed message in hl7lite shape (HL7ORUData / HL7ADTData stand-in)."""
     is_adt = False
 
-    def __init__(self, rec, prof: Profile):
+    def __init__(self, rec, prof: Profile, rows=None):
+        """rec: a MessageRecords (its batches hold this message only), or None with rows = (kind, control_id,
+        patient_to_bed rows, [(bed kind, rows)], adt rows) already split from a multi-message take (read_hl7_file)."""
         self._rec, self._prof = rec, prof
-        b = rec.batches
-        self.kind, self.control_id = rec.kind, rec.outcome.control_id
-        self._p2b = b.patient_to_bed.to_row_dicts("ns")
+        if rows is None:
+            b = rec.batches
+            rows = (rec.kind, rec.outcome.control_id, b.patient_to_bed.to_row_dicts("ns"),
+                    [(k.kind, k.to_row_dicts("ns")) for k in b.bed.values()], b.adt_events.to_row_dicts("ns"))
+        self.kind, self.control_id, self._p2b, beds, self._adt = rows
         own = [r for r in self._p2b if r["source"] in (0, 1)]
         self._own = own[0] if own else {}  # header-first: the message's own PID, never an OBX code
         bed = []
-        for batch in b.bed.values():
-            for r in batch.to_row_dicts("ns"):
-                r["_kind"], r["_channel"] = batch.kind, r.get("channel") or _alarm_channel(r.get("code"))
+        for kind, krows in beds:
+            for r in krows:
+                r["_kind"], r["_channel"] = kind, r.get("channel") or _alarm_channel(r.get("code"))
                 bed.append(r)
         bed.sort(key=lambda r: r["seq"])
         self._bed = _dedup(bed)
-        self._adt = b.adt_events.to_row_dicts("ns")
 
     def _common(self, epoch: bool, ser: bool, r: dict) -> dict:
         d = {"msh_time": _t(r["msg_time_ns"], epoch), "profile": _s(r["msg_profile"]), "hl7_type": _hl7_type(r["hl7_type"]),
@@ -310,6 +313,7 @@ def _epoch_stays(df):
     return df
 
 
+# frugal: ISS-138
 def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_message: bool = False, engine: str = None):
     """(data, pat_infos) as hl7lite; one Session (one fold stream) per file. verify_message -> NotImplementedError."""
     if verify_message:
@@ -321,15 +325,17 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
     s = Session(prof)
     converted, pat_infos = [], []
     adt_kinds = {k.name for k in prof.kinds() if k.family == "adt"}
-    for i, msg in enumerate(m for m in _chunks(text) if m.strip()):
-        o = s.add(msg)
-        rec = parse_message_outcome(o, s)
-        if o.error:
-            log.error(f"in file {hl7_file}, message {i}: hl7core {o.error}")
-            continue
-        r = HL7ADTData(rec, prof) if o.kind in adt_kinds else HL7ORUData(rec, prof)
-        converted.append(r)
-        pat_infos.extend(r.get_pid_loc_mapping())
+    msgs = [m for m in _chunks(text) if m.strip()]
+    for lo in range(0, len(msgs), _TAKE_EVERY):  # frugal: ISS-138  batch add + one take per chunk, rows split by message
+        oc = s.add_list(msgs[lo:lo + _TAKE_EVERY], base=lo)
+        for j, rows in enumerate(_split_rows(s.take(), oc, lo)):
+            if oc.errors[j]:
+                log.error(f"in file {hl7_file}, message {lo + j}: hl7core {oc.errors[j]}")
+                continue
+            cls = HL7ADTData if oc.kinds[j] in adt_kinds else HL7ORUData
+            r = cls(None, prof, rows)
+            converted.append(r)
+            pat_infos.extend(r.get_pid_loc_mapping())
 
     history_df = pd.read_parquet(history_fn, engine="fastparquet") if os.path.exists(history_fn) else None
     current_df = pd.read_parquet(current_fn, engine="fastparquet") if os.path.exists(current_fn) else None
@@ -356,6 +362,32 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
                             d["pat_ln"] = p["last_name"] if d["pat_ln"] == "" else d["pat_ln"]
         data.extend(dd)
     return data, pat_infos
+
+
+_TAKE_EVERY = 512  # read_hl7_file: messages per add_list + take (bounds pending batch memory)
+
+
+def _split_rows(out, oc, base: int) -> list:
+    """Rows of one take over the messages of `oc` (Session.add_list with base) -> per message (kind, control_id, p2b rows,
+    [(bed kind, rows)], adt rows), as _Rec(None, prof, rows) wants. Bed/adt rows map by source_offset - base,
+    patient_to_bed rows by the per-message counts (they are stored in message order)."""
+    n = len(oc.kinds)
+    beds = [{} for _ in range(n)]
+    for kb in out.bed.values():
+        if kb.rows:
+            for r in kb.to_row_dicts("ns"):
+                beds[r["source_offset"] - base].setdefault(kb.kind, []).append(r)
+    adt = [[] for _ in range(n)]
+    if out.adt_events.rows:
+        for r in out.adt_events.to_row_dicts("ns"):
+            adt[r["source_offset"] - base].append(r)
+    p2b, at = out.patient_to_bed.to_row_dicts("ns"), 0
+    res = []
+    for i in range(n):
+        k = oc.patient_to_bed[i]
+        res.append((oc.kinds[i], oc.control_ids[i], p2b[at:at + k], list(beds[i].items()), adt[i]))
+        at += k
+    return res
 
 
 def parse_message_outcome(outcome, s: Session):
