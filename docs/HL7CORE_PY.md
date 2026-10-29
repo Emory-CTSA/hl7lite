@@ -13,9 +13,10 @@ Goals
   for tests) but columnar first: numpy views over hl7core `RecordBatch`, row dicts only on request.
 - G2 No hl7lite limitations: message kinds come from the profile (`dispatch` + `kinds`), so any ORU service type
   (not only OBR-4 `182777000`/`196616`/`69121`) and ADT are handled with no code change; no site literal in the binding.
-- G3 Three kinds of data, never merged inside the binding: bed-centric batches (vitals/numeric, alarm, waveform and
-  profile-defined kinds; bed identity, no patient columns), the patient-to-bed map, patient-centric batches (lab, orders,
-  diagnoses: API slot reserved, delayed). ADT yields `adt_event` rows and map observations.
+- G3 Three association outputs, never merged inside the binding, with no notion of run or stay: (1) `patient_to_bed`
+  (time-stamped patient/bed observations); (2) `bed_to_observation` (bed-centric rows: vitals/numeric, alarm, waveform and
+  profile-defined kinds; bed identity, no patient columns); (3) `patient_to_segment` (reserved, delayed). ADT yields
+  `adt_event` rows and `patient_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
 - G4 Times: profile zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
   `tz` required for site profiles); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
 - G5 Threading per docs/DESIGN.md: `Profile` shared and immutable; `Session` (message, resolver, time stream, builders,
@@ -23,7 +24,7 @@ Goals
 Non-goals
 - Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core.testing`.
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
-- Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; persistence of the map (caller's job).
+- Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
 - Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it).
 
 ## 2. Python API
@@ -35,7 +36,7 @@ prof = hc.load_profile(path_or_json)          # str path, PathLike, JSON text or
 prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)], family in bed|adt|patient
 prof.recipe(name, text) -> dict[str, str]      # run one recipe (pv1_3, pid_3, ...); for tests of bed ids
 
-s = hc.Session(prof, *, kinds=None, map=True, adt=True)   # per thread; kinds=None -> all bed kinds
+s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
 s.add(message: str | bytes) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
 s.add_many(messages: Iterable[str | bytes]) -> Report
 s.add_buffer(buf: bytes | str, *, split="auto") -> Report   # whole-file text; split in C++: blank line | MLLP | MSH
@@ -45,16 +46,16 @@ s.report() -> Report; s.reset_report()
 
 out.bed: dict[str, Batch]                      # by profile kind name: "vitals", "alarm", "waveform", site kinds
 out.adt_events: Batch                          # adt_event
-out.patient_bed_obs: Batch                     # map observations, one or two per message (section 3.6)
-out.patient: dict[str, Batch]                  # reserved, always {} until patient-centric kinds land
+out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
+out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
+out.patient_to_segment: dict[str, Batch]       # reserved, always {} until patient-centric kinds land (section 3.9)
 
-hc.consolidate(obs: Batch, prior: Batch | None = None) -> MapResult   # pure; MapResult(stays, current) = map
-hc.assign_patients(bed: Batch, stays: Batch, *, at="obr_start_ns", own=None) -> Batch   # pure, section 4
+hc.assign_patients(bed_batch: Batch, patient_to_bed: Batch, *, at="obr_start_ns") -> Batch   # pure join helper, section 4
 hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" | "utc") -> np.ndarray[str]
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
-rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_bed_obs() -> list[dict]
+rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to_bed() -> list[dict]
 ```
 
 Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names), `.schema` (name, type, nullable),
@@ -64,7 +65,7 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, ...), `time[err]` (`bad_time`, `bad_offset`,
-`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `map` (`obs`, `null_pid`,
+`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`, `null_pid`,
 `null_time`: kept and counted, never skipped). Per-message problems are values (Outcome/Report), never exceptions.
 Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
@@ -108,7 +109,7 @@ Types: `ts` = timestamp_ns int64 UTC (nullable via validity), `str` = string, `?
 `bed_id str?` PV1-3 via `pv1_3` (Q12); candidates for inspection: `hospital_pv1 str?` (PV1-3 recipe), `hospital_msh4 str?`
 MSH-4; `bed_raw str?` PV1-3 text; `source_offset int64`, `source_length int32`;
 trailer `extras` (DES-010).
-3.2 `patient_common` (map and future patient kinds): `patient_id str` PID-3 recipe `pid_3`; `visit_id str?` PID-18
+3.2 `patient_common` (patient_to_bed and future patient kinds): `patient_id str` PID-3 recipe `pid_3`; `visit_id str?` PID-18
 recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `given_name str?`, `family_name str?`, `middle_initial str?` PID-5 recipe (Q29);
 `patient_class str?` PV1-2.
 3.3 `numeric_sample` (vitals; one row per OBX, Q15): bed_common + `src str?` OBR-21; `service_code str?` OBR-4 c1;
@@ -118,8 +119,8 @@ recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_
 `ref_range str?` OBX-7; `abnormal_flag str?` OBX-8.
 Identity candidates, in every ORU kind (3.3-3.5), same names: `channel_id_obx4_21 str?` (hl7lite composite OBX-4 `:` OBX-21),
 `channel_id_obx3 str?` (schema OBX-3 id).
-3.4 `alarm`: numeric_sample columns minus `value`; identity column is `code str?` (OBX-3 recipe, hl7lite `channel`; no
-`channel`/`channel_id`), plus the two candidate columns (Q14/Q15).
+3.4 `alarm`: numeric_sample columns minus `value`; `code str?` = OBX-3 as written (recipe `obx_3`; ruling 2026-10-29; no
+`channel`/`channel_id`); the hl7lite composite OBX-4 `:` OBX-21 stays in `channel_id_obx4_21` (inspection), plus `channel_id_obx3` (Q14/Q15).
 3.5 `waveform_segment` (one row per sample OBX, Q16): bed_common + `src`, `service_code`, `service_name`,
 `obr_start_ns`, `obr_end_ns`, `obx_time_ns`, `channel`, `channel_id` (kept), `channel_type`, `value_type`, `unit`, `ref_range`, candidates (as 3.3);
 `sample_period_ms float32?` (OBX-5 of the period OBX); `nsamp int32`; `samples list<float32>` (non-numeric -> NaN; a token
@@ -127,13 +128,20 @@ not exactly float32 -> exact text in `extras` key `samples_text.<index>`).
 3.6 `adt_event`: bed_common + `event_code str` (primary: MSH-9 c2, else EVN-1) with `event_code_msh str?` MSH-9 c2, `event_code_evn str?` EVN-1 (Q22); `event_time_ns ts?` EVN-2;
 `event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys); `prior_hospital`, `prior_bed_unit`,
 `prior_bed_id str?` PV1-6 via `pv1_3` (Q23).
-3.7 `patient_bed_obs` (one per message from PID/PV1, plus one per vitals message from OBX codes): `hospital`,
-`bed_unit`, `bed_id str`; patient_common; `at_ns int64` (MSH-7, or OBR-7 for OBX codes; INT64_MIN = null, `validity` mask in Arrow-like views, Q34); `source uint8`
-(0 header, 1 OBX codes); `control_id str`; `patient_id_pid str?` (PID-3 recipe), `patient_id_obx str?` (OBX vendor codes):
-both candidates of the message on every row, `patient_id` = this row's `source` value (Q9). Never skipped: null
-`patient_id` (empty/absent, or no PID: bed kept, Q10/Q21) and null time (Q34) are kept and counted `map.null_pid` / `null_time`.
-3.8 `patient_bed_map` (`consolidate` output `stays`, `current` = last stay per bed): `hospital`, `bed_unit`, `bed_id str`;
-patient_common; `start_ns int64` (INT64_MIN = unknown start); `end_ns int64` (INT64_MIN = open-ended); `source uint8`; `first_control_id str`.
+3.7 `patient_to_bed` (association 1; one row per observation, nothing merged, no run/stay/start/end): `hospital`,
+`bed_unit`, `bed_id str` (the bed keys); `patient_id str?`; `visit_id str?` (+ `visit_id_pid18`, `visit_id_pv119`); `given_name`,
+`family_name`, `middle_initial`, `patient_class str?` (patient_common); `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
+null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient code);
+`control_id str`, `seq int32` (message id/ordinal); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
+message on every row; `patient_id` = this row's source value, Q9). One row per ADT message and per PID-bearing bed message,
+plus one per vitals message from OBX codes. Never skipped: null `patient_id` (empty/absent, or no PID: bed kept, Q10/Q21)
+and null time are kept and counted `patient_to_bed.null_pid` / `null_time`.
+3.8 `bed_to_observation` (association 2): the bed-centric rows themselves (numeric_sample, alarm, waveform_segment, site
+kinds), no patient columns. Key = bed identity (`hospital`, `bed_unit`, `bed_id`) + time (`obr_start_ns` for ORU kinds; the
+join column is selectable) + stable observation id (`control_id`, `seq`). Exposed as a view of `out.bed`, not a new table.
+3.9 `patient_to_segment` (association 3, reserved, delayed): API slot only, always empty now. Interpretation (to confirm
+with the owner, Q37): patient-centric segments (lab results, orders, diagnoses) keyed by patient (`patient_id`, `visit_id`)
+and the segment's own time and id. Counted `delayed_kind`, no rows.
 
 hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_infos last)
 
@@ -144,9 +152,9 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | hl7_type (shaped str/list) | hl7_type raw text | Q30 |
 | control_id, deployment | same | |
 | hospital, bed_unit, bed_id | same (bed_common) + hospital_pv1, hospital_msh4 | bed identity stays; Q12 |
-| pid, visit_id | moved: map patient_id (+ patient_id_pid/_obx), visit_id (+ visit_id_pid18/_pv119) | bed rows carry no patient columns (G3) |
-| first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: map given_name, family_name | G3 |
-| middle_initial (always '') | moved: map middle_initial (PID-5 read) | G3, Q29 |
+| pid, visit_id | moved: patient_to_bed patient_id (+ patient_id_pid/_obx), visit_id (+ visit_id_pid18/_pv119) | bed rows carry no patient columns (G3) |
+| first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: patient_to_bed given_name, family_name | G3 |
+| middle_initial (always '') | moved: patient_to_bed middle_initial (PID-5 read) | G3, Q29 |
 | src | src | |
 | msg_type (OBR-4 c2) | service_name (+ service_code) | kind is the profile's, not the name |
 | start_t, end_t | obr_start_ns, obr_end_ns | |
@@ -159,24 +167,23 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | pd_samp_ms | waveform sample_period_ms float32; dropped elsewhere (always NaN) | |
 | nsamp | waveform nsamp; dropped elsewhere (always 1) | |
 | seg_id, dir, file | dropped; source_offset/source_length; compat adds them | file layout is test-only |
-| pat_infos (get_pid_loc_mapping) | patient_bed_obs; update_patient_info -> consolidate | map is separate |
-| pat_infos start_t / end_t | at_ns; stays start_ns / end_ns | INT64_MIN open end kept |
+| pat_infos (get_pid_loc_mapping) | patient_to_bed rows; update_patient_info -> compat only | binding has no stays |
+| pat_infos start_t / end_t | time_ns; start/end only in compat | INT64_MIN open end in compat |
 
-## 4. assign_patients(bed, stays, *, at="obr_start_ns", own=None)
+## 4. assign_patients(bed_batch, patient_to_bed, *, at="obr_start_ns")
 
-Pure, vectorized, returns a new batch = `bed` + patient_common columns (null where unmatched); inputs unchanged.
-- Key equality on (hospital, bed_unit, bed_id), all three non-null; interval `start_ns <= t < end_ns`, `end_ns ==
-  INT64_MIN` = +inf; `t` = column `at` (hl7lite uses OBR-7 `start_t`); null `t` -> no match.
-- Null pid / null time (Q10, Q34): `consolidate` keeps observations with null `patient_id` as a stay whose patient is the
-  null identity (as hl7lite treats ''); matched rows get null patient columns. Null-time observations (INT64_MIN) sort
-  first, `start_ns` INT64_MIN, as hl7lite.
-- Implementation: sort stays by (key, start_ns), factorize keys of both sides, `np.searchsorted` on start within each
-  key block (O((n+m) log m)); overlapping stays (impossible after `consolidate`) -> latest start wins.
-- `own` (optional `patient_bed_obs` of the same messages): hl7lite semantics, i.e. the message's own header patient
-  first (join by control_id, source 0), the map only fills fields still empty. Without `own`: map only.
-- A,B,A: `consolidate` in hl7lite form keeps only each patient's first stay (A[t0,t1), B[t1,open)), so rows after A
-  returns go to B; proposed run-length form gives A[t0,t1), B[t1,t2), A[t2,open). Accepted (Q7);
-  `consolidate(..., mode="legacy" | "runs")` carries both until then.
+Pure join helper, vectorized; returns a new batch = `bed_batch` + patient_common columns (null where unmatched); inputs
+unchanged. It is the only place patients meet beds; the binding has no `consolidate`, no runs/stays, no patient_bed_map.
+- Join rule: for each bed observation, the patient of the latest `patient_to_bed` row on the same bed
+  (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
+  Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
+  never match. A `patient_to_bed` row with null `patient_id` is a real observation: it can win and yields null patient
+  columns (the bed was observed without a patient). No expiry: the match persists indefinitely (open question Q36).
+- Implementation: sort `patient_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
+  within each key block (O((n+m) log m)).
+- Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
+- hl7lite stay logic (`update_patient_info`, history/current, A,B,A first-stay, `own` header-first fill) is not in the
+  binding; it lives in `hl7core.testing.compat` (section 5) for parity tests only.
 
 ## 5. Compat layer for B6 (`hl7core.testing.compat`)
 
@@ -188,11 +195,11 @@ tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtr
 | tokenize_hl7_message, HierarchicalMessage (hl7_tokenizer, hl7_ds) | opaque holders of the raw text (no token lists); tests that inspect tokens stay hl7lite-only |
 | hl7_data_factory(omsg, stream=None) (hl7_ds) | parse_message(prof, text, stream); ValueError on unknown_kind / error as hl7lite |
 | TimeStream (hl7_time) | a Session used only for its time stream |
-| .to_row_dicts(time_as_epoch) / .to_row_json | assign_patients(own=obs) + legacy names, values = extras value_text / samples_text.<i> where present else the float repr (exact text only when inexact), datetime64 or ns |
-| .get_pid_loc_mapping() | patient_bed_obs of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
-| read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | Session.add_buffer, consolidate(prior=parquet), assign_patients(own=obs), seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
+| .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own patient_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in extras `value_text` / `samples_text.<i>`, debugging only); datetime64 or ns |
+| .get_pid_loc_mapping() | patient_to_bed rows of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
+| read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | Session.add_buffer, compat stay logic (prior=parquet), compat own-header fill, seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
 | read_hl7_file_for_segment(file, fields, verify_message) (hl7_io) | new testing helper `message_fields(text, [(seg, field)])` over C++ `Message` field access |
-| update_patient_info(history, current, patient_ids) (hl7_io) | consolidate(obs from dicts, prior=current) -> (history, bed_to_pat dict, next) |
+| update_patient_info(history, current, patient_ids) (hl7_io) | compat-only reimplementation of hl7lite's stay logic (history/current, A,B,A first-stay) over patient_to_bed rows -> (history, bed_to_pat dict, next); test-only parity |
 | extract_bed_channel_data(msg, dirname, filename, seg_id) (hl7_io) | to_row_dicts(time="ns") + file columns |
 | convert_msg_to_json(msg) (hl7_io) | json.dumps(parse_message(...).to_row_dicts(time="ns")) |
 | get_file_list(dir, ext) (emory.fs_utils) | copied, pure path code |
@@ -206,24 +213,24 @@ tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtr
 
 H2 (C++, ISS-131), each step lands with its tests:
 1. Schema review (owner): `common.yaml` -> `bed_common.yaml` + `patient_common.yaml`; numeric_sample (+src,
-   service_code/name), alarm (code -> channel, + channel_type, value_type), waveform_segment (+value_type, unit,
+   service_code/name), alarm (`code` = OBX-3, + channel_type, value_type), waveform_segment (+value_type, unit,
    ref_range), adt_event (+offset, keys, prior location, event_code_msh/_evn), candidate columns (hospital_pv1/_msh4,
-   visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new patient_bed_obs / patient_bed_map;
+   visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new patient_to_bed (no patient_bed_map);
    record_version bumps, regenerated `schema/generated/`, digests, DDL.
 2. Profile: `kinds` and `requires` in the loader/validator (`profile.cpp`) and the `hl7core-profile` compiler;
    `profiles/vendor/ihe_pcd.yaml`, Emory `channel_to_type` table, recompiled `emory.profile.json`; PROFILES.md update.
-3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + patient_bed_obs. Reuses from
+3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + patient_to_bed. Reuses from
    legacy_rows.cpp: MSH/PV1/PID header extraction through recipes, the time path (TimeParser + per-builder TimeResolver,
    rejected message leaves the stream unchanged), vendor OBX patient codes (`ObxPat`, R-21), error-code style.
    New: honours MSH-2 separators, first repetition instead of `shape` errors (Q18), writes generated schema columns.
 4. ORU kinds: per-OBR dispatch, OBR/OBX loop (reused from legacy_rows minus R-22 dedup), `decode_floats` for value.
 5. Waveform: sample-OBX selection and period (reused selection logic), samples via `decode_numbers(float*)`.
-6. `consolidate` (pure, both modes) in C++; Catch2 tests incl. A,B,A, same patient, null pid, null time.
+6. Catch2 tests for patient_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
 H3 (ISS-132): C ABI 5 (`hl7c_profile_load/free` shared handle, `hl7c_session_create/add/add_buffer/take/report/reset`,
-kinds by name, `hl7c_consolidate`; ABI 4 symbols kept); pybind `Profile`, `Session`, `Batch` name access + numpy views,
-`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `assign_patients` in numpy; `hl7core.testing`
-(parquet, file reading/splitting, convert_msg_to_json, compat). Tests in `tests/hl7core_py/`.
-Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + map usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
+kinds by name; ABI 4 symbols kept); pybind `Profile`, `Session`, `Batch` name access + numpy views,
+`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `assign_patients` in numpy (join rule, section 4); `hl7core.testing`
+(parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `tests/hl7core_py/`.
+Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
 -> H4 differential (ISS-133) -> H5 bench (ISS-134) -> H6 retire ABI 4 (ISS-135).
 
 
@@ -234,13 +241,13 @@ All recommendations accepted except the overrides marked OVERRIDE.
 1. Empty/absent OBX-5: accepted (row emitted); OVERRIDE detail (Q17): `value` null, nothing in extras, counted `numbers.empty`.
 2. OBR-4 c2 not a `Signal` name: accepted (dispatch on c1, c2 kept as service_name).
 3. Empty/unknown OBX-3: accepted (keep rows, null channel counted, same defaults).
-4. Bad time: accepted (null column, counted, message kept); a bad MSH-7 map observation is kept with null time (Q34).
+4. Bad time: accepted (null column, counted, message kept); a bad MSH-7 patient_to_bed observation is kept with null time (Q34).
 5. Off-grid/short offsets, long fractions: accepted (TimeParser rules).
 6. Leap second 23:59:60: accepted (land ISS-136).
-7. A,B,A bounce: accepted (run-length stays, legacy mode for the differential).
-8. New visit_id: accepted ((patient_id, visit_id) change opens a stay).
+7. A,B,A bounce: resolved by structure: no stays in the binding; hl7lite first-stay behavior lives in compat only.
+8. New visit_id: resolved by structure: no stays in the binding; each observation carries its visit_id.
 9. Two patient sources disagree: accepted (both observations with `source`) + OVERRIDE: `patient_id_pid` / `patient_id_obx` columns.
-10. Empty pid observation: OVERRIDE: recorded with null patient_id, not skipped (counted `map.null_pid`).
+10. Empty pid observation: OVERRIDE: recorded with null patient_id, not skipped (counted `patient_to_bed.null_pid`); resolved by structure: no stay semantics.
 11. `profile`: accepted (profile name; `msg_profile` = MSH-21 c1).
 12. `hospital`: accepted (PV1-3 primary) + OVERRIDE: `hospital_pv1`, `hospital_msh4` columns.
 13. `visit_id`: accepted (PID-18 then PV1-19 primary) + OVERRIDE: `visit_id_pid18`, `visit_id_pv119` columns.
@@ -251,11 +258,11 @@ All recommendations accepted except the overrides marked OVERRIDE.
 18. Shapes/separators: accepted (honour MSH-2, first repetition, count `shape`, `multiple_msh` error).
 19. Dispatch scope: accepted (per OBR).
 20. MSH-9 ORU guard: accepted (`requires` in the IHE layer).
-21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and patient_bed_obs kept with its bed, patient_id null.
+21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and the patient_to_bed row kept with its bed, patient_id null.
 22. ADT event code: accepted (primary MSH-9 c2 else EVN-1; EVN-2 else null) + OVERRIDE: `event_code_msh`, `event_code_evn` columns.
-23. ADT map semantics: accepted (observation as hl7lite).
-24. Map time base: accepted (keep hl7lite).
-25. Map persistence: accepted (caller passes `prior`; parquet in testing only).
+23. ADT map semantics: resolved by structure: no stays in the binding (an ADT message is one patient_to_bed row, source 0).
+24. Map time base: resolved by structure: no stays in the binding (`time_ns` per observation; the join uses `time_ns <= t`).
+25. Map persistence: resolved by structure: no stays in the binding; no `prior`, persistence is the caller's.
 26. `bed_raw`, `patient_class`: accepted (bed_common / patient_common).
 27. GIL: accepted (held in H3; release later with busy guard).
 28. Patient-centric kinds: accepted (`delayed_kind` count, no rows).
@@ -264,5 +271,18 @@ All recommendations accepted except the overrides marked OVERRIDE.
 31. `verify_message=True`: accepted (NotImplementedError).
 32. Time stream content: accepted (list in the register).
 33. Stream scope: accepted (compat resets per file).
-34. Null-time observation: OVERRIDE: kept with null time (INT64_MIN sentinel, validity mask), counted `map.null_time`.
+34. Null-time observation: OVERRIDE: kept with null time (validity mask), counted `patient_to_bed.null_time`.
 35. `seg_id`: accepted (compat only).
+
+New rulings (binding, 2026-10-29)
+R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
+R2. Three association outputs, no run/stay: `patient_to_bed`, `bed_to_observation`, `patient_to_segment` (reserved; the
+    interpretation in 3.9 is to be confirmed, Q37). `consolidate`, 'runs' mode and `patient_bed_map` removed.
+R3. `assign_patients(bed_batch, patient_to_bed)` is a pure join helper only (rule in section 4); hl7lite stay logic is in
+    `hl7core.testing.compat`, test-only.
+R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
+
+Open questions
+- Q36 (owner): does the join in section 4 apply an expiry (a `patient_to_bed` observation stops matching after a
+  maximum age or at a later null-patient/other-bed observation), or persist indefinitely as now?
+- Q37 (owner): confirm `patient_to_segment` = patient-centric data referencing the patient (lab, orders, diagnoses).
