@@ -1,5 +1,8 @@
 # hl7core data parsing and output columns: review (2026-10-29)
 
+> status 2026-10-29: W1-W13 implemented; this document is the pre-implementation review. For the implemented schema see
+> schema/*.yaml, schema/generated and docs/HL7CORE_PY.md; for decisions see docs/HL7LITE_HL7CORE_DIVERGENCES.md.
+
 Scope: bed kinds `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed` (legacy kinds
 for context). Sources read: schema/*.yaml, profiles/base.yaml (recipes pid_3/pid_5/pid_18/obx_3/obx_6), profiles/vendor/ihe_pcd.yaml,
 profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/src/recipe.cpp (`kind_for`), core/src/time.cpp,

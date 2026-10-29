@@ -67,7 +67,7 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
-`multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, ...), `time[err]` (`bad_time`, `bad_offset`,
+`multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), ...), `time[err]` (`bad_time`, `bad_offset`,
 `too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
@@ -214,7 +214,7 @@ binding can be reconsidered later.
 
 ## 5. Compat layer for B6 (`hl7core.testing.compat`)
 
-Test files using hl7lite API: tests/differential/{test_core_rows,test_engine_parity_app,test_time_engines}.py,
+Test files using hl7lite API: tests/differential/{test_baseline_dv,test_app_parity}.py (the earlier names test_core_rows, test_engine_parity_app, test_time_engines never existed),
 tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtrip,test_smoke,test_time_dst}.py.
 
 | hl7lite function (module) | built on |
