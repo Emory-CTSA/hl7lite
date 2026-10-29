@@ -1,0 +1,401 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "alarm",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": 2001
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "lab",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "mixed",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "alarm",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": 2001
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "mixed",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "alarm",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": 2001
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "lab",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "mixed",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "alarm",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "lab",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "mixed",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "tokenize",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "alarm",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": 2001
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "mixed",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "alarm",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 2765,
+    "obx": 2008,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "lab",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "mixed",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "full",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  }
+ ]
+}

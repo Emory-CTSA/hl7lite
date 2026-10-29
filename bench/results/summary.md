@@ -16,7 +16,7 @@
 - Python contestants parallelise with processes (fork, `threads` = worker processes); the GIL prevents thread-level scaling. Speedup is the MB/s ratio against hl7lite at the same thread count.
 - Equivalence checks per file: segment count, OBX count, `values` (lexical: 0 for an empty OBX.5, else 1 + number of `~` and `^`). Mismatches are listed below, never hidden.
 
-Tasks: `tokenize` = split records into segments/fields only; `extract` = also read PID, PV1, OBR and every OBX.5 value (numeric types converted); `extract-np` = as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes); `full` = typed-record extraction (hl7_data_factory + to_row_dicts); hl7lite only.
+Tasks: `tokenize` = split records into segments/fields only; `extract` = also read PID, PV1, OBR and every OBX.5 value (numeric types converted); `extract-np` = as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes); `full` = whole-record build (hl7lite hl7_data_factory + to_row_dicts; hl7core-py; C++ hl7core bed-centric builder).
 
 ## Caveats
 
@@ -40,8 +40,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 419,731 | 458.93 | 2.2 | 4.2 | 69 | 11.92x | 11.48x | 11.17x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 5,081 | 5.56 | 153.0 | 950.8 | 127 | 0.14x | 0.14x | 0.14x |  |
 | hl7apy | 1.3.5 | 1 | 48 | 0.05 | 15,857.0 | 98,675.4 | 303 | 0.001x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 1,355,983 | 1,482.62 | 0.7 | 1.3 | 46 | 38.49x | 37.08x | 36.08x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 98,359 | 107.55 | 8.7 | 26.5 | 106 | 2.79x | 2.69x | 2.62x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 1,305,333 | 1,427.24 | 0.7 | 1.4 | 43 | 37.06x | 35.69x | 34.74x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 100,099 | 109.45 | 8.7 | 27.1 | 105 | 2.84x | 2.74x | 2.66x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 4,358 | 4.77 | 101.5 | 4,247.2 | 267 | 0.12x | 0.12x | 0.12x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 1,315 | 1.44 | 793.2 | 1,276.0 | 88 | 0.037x | 0.036x | 0.035x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 13,804 | 15.09 | 67.8 | 128.1 | 25 | 0.39x | 0.38x | 0.37x |  |
@@ -56,8 +56,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 41,103 | 347.53 | 23.4 | 54.9 | 62 | 11.79x | 11.62x | 11.66x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 1,558 | 13.18 | 499.7 | 2,547.5 | 99 | 0.45x | 0.44x | 0.44x |  |
 | hl7apy | 1.3.5 | 1 | 4 | 0.03 | 266,543.6 | 398,385.1 | 367 | 0.001x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 149,635 | 1,265.17 | 6.3 | 16.1 | 27 | 42.91x | 42.30x | 42.45x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 5,738 | 48.52 | 164.4 | 402.5 | 118 | 1.65x | 1.62x | 1.63x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 137,893 | 1,165.90 | 6.8 | 17.6 | 27 | 39.55x | 38.98x | 39.12x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 5,831 | 49.30 | 163.2 | 380.7 | 119 | 1.67x | 1.65x | 1.65x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 465 | 3.96 | 1,206.2 | 13,906.1 | 266 | 0.13x | 0.13x | 0.13x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 86 | 0.73 | 8,400.8 | 56,908.5 | 240 | 0.025x | 0.025x | 0.025x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 938 | 7.93 | 983.0 | 2,052.5 | 26 | 0.27x | 0.27x | 0.27x |  |
@@ -72,8 +72,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 117,691 | 313.63 | 7.6 | 17.6 | 64 | 8.58x | 8.60x | 8.21x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 4,676 | 12.46 | 173.4 | 949.9 | 111 | 0.34x | 0.34x | 0.33x |  |
 | hl7apy | 1.3.5 | 1 | 18 | 0.05 | 48,725.6 | 120,875.6 | 319 | 0.001x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 436,188 | 1,162.37 | 2.1 | 6.9 | 32 | 31.79x | 31.87x | 30.42x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 24,560 | 65.45 | 37.1 | 110.8 | 112 | 1.79x | 1.79x | 1.71x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 401,543 | 1,070.04 | 2.4 | 6.8 | 31 | 29.26x | 29.34x | 28.00x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 24,209 | 64.51 | 37.8 | 111.2 | 110 | 1.76x | 1.77x | 1.69x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 1,347 | 3.60 | 307.4 | 8,489.1 | 268 | 0.098x | 0.099x | 0.094x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 432 | 1.15 | 2,038.7 | 5,282.2 | 130 | 0.032x | 0.032x | 0.030x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 3,678 | 9.80 | 256.1 | 572.7 | 25 | 0.27x | 0.27x | 0.26x |  |
@@ -88,8 +88,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 6,992 | 505.48 | 137.2 | 371.7 | 67 | 4.34x | 4.13x | 4.08x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 850 | 61.43 | 1,047.2 | 2,668.1 | 90 | 0.53x | 0.50x | 0.50x |  |
 | hl7apy | 1.3.5 | 1 | 0 | 0.03 | 2,713,840.5 | 3,265,048.9 | 384 | 0.000x | 0.000x | 0.000x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 69,162 | 5,000.33 | 14.0 | 33.1 | 26 | 42.92x | 40.84x | 40.37x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,973 | 142.68 | 398.0 | 2,266.0 | 158 | 1.22x | 1.17x | 1.15x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 65,280 | 4,719.69 | 14.9 | 29.8 | 26 | 40.51x | 38.55x | 38.11x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,877 | 135.72 | 423.0 | 2,762.0 | 157 | 1.16x | 1.11x | 1.10x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 2 | 0.11 | 625,268.5 | 1,234,580.4 | 285 | 0.001x | 0.001x | 0.001x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 10 | 0.72 | 69,767.5 | 298,159.4 | 265 | 0.006x | 0.006x | 0.006x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 226 | 16.36 | 4,326.7 | 7,853.8 | 28 | 0.14x | 0.13x | 0.13x |  |
@@ -104,8 +104,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 119,139 | 296.52 | 7.7 | 16.1 | 64 | 10.88x | 10.53x | 10.60x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 3,409 | 8.49 | 218.4 | 1,513.4 | 101 | 0.31x | 0.30x | 0.30x |  |
 | hl7apy | 1.3.5 | 1 | 11 | 0.03 | 79,575.9 | 289,551.2 | 337 | 0.001x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 456,557 | 1,136.30 | 2.1 | 6.4 | 32 | 41.71x | 40.35x | 40.62x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 19,423 | 48.34 | 48.8 | 116.5 | 111 | 1.77x | 1.72x | 1.73x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 423,970 | 1,055.19 | 2.2 | 6.5 | 32 | 38.73x | 37.47x | 37.72x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 20,115 | 50.06 | 46.7 | 123.1 | 109 | 1.84x | 1.78x | 1.79x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 1,914 | 4.74 | 300.9 | 4,845.1 | 267 | 0.17x | 0.17x | 0.17x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 391 | 0.97 | 2,236.6 | 6,447.6 | 173 | 0.036x | 0.034x | 0.035x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 2,911 | 7.24 | 329.6 | 586.8 | 25 | 0.27x | 0.26x | 0.26x |  |
@@ -120,8 +120,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 122,986 | 391.73 | 2.5 | 60.3 | 64 | 11.05x | 10.82x | 10.46x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 3,703 | 11.79 | 188.2 | 1,274.8 | 105 | 0.33x | 0.33x | 0.31x |  |
 | hl7apy | 1.3.5 | 1 | 11 | 0.04 | 25,154.5 | 1,624,679.2 | 350 | 0.001x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 446,306 | 1,421.56 | 0.9 | 13.0 | 32 | 40.11x | 39.26x | 37.96x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 19,892 | 63.36 | 11.3 | 348.4 | 112 | 1.79x | 1.75x | 1.69x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 426,860 | 1,359.62 | 0.9 | 13.6 | 32 | 38.36x | 37.55x | 36.31x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 19,964 | 63.59 | 11.9 | 372.9 | 111 | 1.79x | 1.76x | 1.70x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 96 | 0.33 | 149.1 | 571,725.2 | 279 | 0.009x | 0.009x | 0.009x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 243 | 0.85 | 1,034.7 | 53,988.6 | 198 | 0.024x | 0.023x | 0.023x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 3,360 | 10.70 | 90.7 | 1,953.1 | 28 | 0.30x | 0.30x | 0.29x |  |
@@ -138,8 +138,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 432,178 | 472.54 | 2.1 | 3.5 | 69 | 14.06x | 13.69x | 13.56x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 5,958 | 6.51 | 126.7 | 718.2 | 126 | 0.19x | 0.19x | 0.19x |  |
 | hl7apy | 1.3.5 | 1 | 55 | 0.06 | 15,264.7 | 47,253.2 | 384 | 0.002x | 0.002x | 0.002x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 1,279,062 | 1,398.52 | 0.7 | 1.3 | 45 | 41.62x | 40.50x | 40.14x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 94,275 | 103.08 | 9.2 | 25.2 | 106 | 3.07x | 2.99x | 2.96x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 1,236,031 | 1,351.47 | 0.7 | 1.6 | 43 | 40.22x | 39.14x | 38.79x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 95,199 | 104.09 | 9.3 | 27.7 | 105 | 3.10x | 3.01x | 2.99x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 3,825 | 4.19 | 93.2 | 4,252.9 | 273 | 0.12x | 0.12x | 0.12x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 1,224 | 1.34 | 586.8 | 5,110.3 | 265 | 0.040x | 0.039x | 0.038x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 14,050 | 15.36 | 64.4 | 122.9 | 25 | 0.46x | 0.44x | 0.44x |  |
@@ -154,8 +154,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 32,777 | 277.13 | 25.7 | 65.3 | 62 | 12.01x | 11.89x | 12.00x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 1,748 | 14.78 | 444.4 | 2,067.2 | 88 | 0.64x | 0.63x | 0.64x |  |
 | hl7apy | 1.3.5 | 1 | 4 | 0.04 | 202,581.0 | 467,474.9 | 384 | 0.002x | 0.002x | 0.002x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 121,081 | 1,023.75 | 7.9 | 19.8 | 27 | 44.38x | 43.93x | 44.35x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 4,261 | 36.03 | 224.2 | 453.0 | 118 | 1.56x | 1.55x | 1.56x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 115,498 | 976.55 | 8.2 | 21.7 | 27 | 42.34x | 41.91x | 42.30x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 4,220 | 35.68 | 224.8 | 456.3 | 118 | 1.55x | 1.53x | 1.55x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 425 | 3.62 | 1,193.4 | 8,499.4 | 279 | 0.16x | 0.16x | 0.16x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 106 | 0.91 | 8,530.0 | 23,858.5 | 265 | 0.039x | 0.039x | 0.039x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 832 | 7.04 | 1,056.0 | 3,270.5 | 26 | 0.31x | 0.30x | 0.30x |  |
@@ -170,8 +170,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 118,670 | 316.24 | 8.0 | 17.8 | 64 | 10.64x | 10.31x | 10.28x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 3,663 | 9.76 | 215.4 | 1,270.0 | 91 | 0.33x | 0.32x | 0.32x |  |
 | hl7apy | 1.3.5 | 1 | 16 | 0.04 | 52,230.6 | 214,620.1 | 384 | 0.002x | 0.001x | 0.001x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 369,919 | 985.77 | 2.5 | 6.9 | 31 | 33.16x | 32.13x | 32.05x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 19,976 | 53.23 | 46.6 | 122.7 | 109 | 1.79x | 1.73x | 1.73x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 339,353 | 904.32 | 2.8 | 8.2 | 30 | 30.42x | 29.47x | 29.40x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 18,579 | 49.51 | 50.5 | 136.1 | 107 | 1.67x | 1.61x | 1.61x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 1,808 | 4.83 | 267.7 | 5,175.6 | 272 | 0.16x | 0.16x | 0.16x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 349 | 0.93 | 2,209.8 | 11,431.3 | 265 | 0.031x | 0.030x | 0.030x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 3,161 | 8.42 | 286.3 | 624.3 | 25 | 0.28x | 0.27x | 0.27x |  |
@@ -186,8 +186,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 1,698 | 122.73 | 522.7 | 1,239.8 | 67 | 6.63x | 6.59x | 6.60x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 514 | 37.13 | 1,800.1 | 4,599.3 | 86 | 2.00x | 1.99x | 2.00x |  |
 | hl7apy | 1.3.5 | 1 | 0 | 0.03 | 3,071,733.3 | 3,078,418.1 | 384 | 0.002x | 0.002x | 0.002x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 14,864 | 1,074.64 | 64.6 | 117.8 | 25 | 58.02x | 57.69x | 57.82x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,604 | 115.99 | 518.8 | 859.8 | 157 | 6.26x | 6.23x | 6.24x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 14,196 | 1,026.40 | 69.0 | 123.0 | 26 | 55.42x | 55.10x | 55.22x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,524 | 110.22 | 544.8 | 1,864.0 | 157 | 5.95x | 5.92x | 5.93x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 2 | 0.10 | 678,301.1 | 1,002,087.0 | 283 | 0.005x | 0.005x | 0.005x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 14 | 0.95 | 75,294.6 | 149,681.9 | 265 | 0.051x | 0.051x | 0.051x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 163 | 11.75 | 5,130.3 | 30,708.4 | 28 | 0.63x | 0.63x | 0.63x |  |
@@ -202,8 +202,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 118,889 | 295.89 | 7.6 | 14.9 | 64 | 13.74x | 13.41x | 13.34x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 4,207 | 10.47 | 182.9 | 1,021.4 | 96 | 0.49x | 0.47x | 0.47x |  |
 | hl7apy | 1.3.5 | 1 | 14 | 0.03 | 67,456.5 | 155,904.0 | 384 | 0.002x | 0.002x | 0.002x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 374,214 | 931.36 | 2.5 | 6.4 | 31 | 43.26x | 42.21x | 41.99x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 15,090 | 37.56 | 63.6 | 138.9 | 111 | 1.74x | 1.70x | 1.69x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 346,535 | 862.47 | 2.7 | 7.8 | 31 | 40.06x | 39.09x | 38.88x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 15,067 | 37.50 | 63.7 | 149.4 | 109 | 1.74x | 1.70x | 1.69x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 1,147 | 2.84 | 365.9 | 8,639.0 | 273 | 0.13x | 0.13x | 0.13x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 322 | 0.80 | 2,512.7 | 12,267.8 | 265 | 0.037x | 0.036x | 0.036x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 2,931 | 7.30 | 303.5 | 795.9 | 25 | 0.34x | 0.33x | 0.33x |  |
@@ -218,8 +218,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 | cpp-split-baseline | g++-13.3 -O2 | 1 | 75,100 | 239.21 | 3.0 | 140.8 | 63 | 10.31x | 10.01x | 10.02x |  |
 | go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 go1.22.2 | 1 | 3,805 | 12.12 | 164.4 | 1,692.8 | 92 | 0.52x | 0.51x | 0.51x |  |
 | hl7apy | 1.3.5 | 1 | 10 | 0.04 | 24,651.7 | 1,994,847.3 | 384 | 0.002x | 0.002x | 0.002x | prefix of 0.3 MB |
-| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 319,363 | 1,017.23 | 1.0 | 33.5 | 30 | 43.85x | 42.55x | 42.61x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 15,959 | 50.83 | 11.7 | 426.3 | 109 | 2.19x | 2.13x | 2.13x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 305,743 | 973.85 | 1.0 | 31.5 | 30 | 41.98x | 40.74x | 40.80x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 15,676 | 49.93 | 12.8 | 418.4 | 108 | 2.15x | 2.09x | 2.09x | corpus note [2] |
 | java-hapi-hl7v2 | hapi-base (generic parser, validation off) java 21.0.12.1 | 1 | 76 | 0.26 | 175.4 | 632,186.6 | 291 | 0.011x | 0.011x | 0.011x | prefix of 2 MB |
 | python-hl7 | 0.4.5 | 1 | 225 | 0.79 | 1,101.3 | 62,893.3 | 265 | 0.034x | 0.033x | 0.033x | prefix of 2 MB |
 | rust-hl7-parser | hl7-parser 0.2.0 (rustc 1.75, release) | 1 | 2,587 | 8.24 | 101.5 | 4,188.8 | 28 | 0.36x | 0.34x | 0.35x |  |
@@ -232,7 +232,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 18,378 | 20.09 | 52.7 | 83.8 | 175 | - | 1.0x | 1.36x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 13,549 | 14.81 | 71.4 | 108.1 | 175 | - | 0.74x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 884 | 0.97 | 1,122.9 | 1,330.7 | 105 | - | 0.048x | 0.065x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 188,463 | 206.06 | 4.8 | 16.4 | 31 | - | 10.25x | 13.91x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 68,066 | 74.42 | 8.7 | 31.7 | 106 | - | 3.70x | 5.02x | corpus note [2] |
 
 ### full / vitals
 
@@ -240,7 +241,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 611 | 5.17 | 1,624.5 | 2,465.6 | 169 | - | 1.0x | 1.05x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 584 | 4.94 | 1,693.5 | 2,544.2 | 169 | - | 0.96x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 235 | 1.99 | 4,201.5 | 6,265.9 | 105 | - | 0.39x | 0.40x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 5,931 | 50.15 | 150.8 | 495.8 | 55 | - | 9.70x | 10.15x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,556 | 13.16 | 162.0 | 491.6 | 202 | - | 2.55x | 2.66x | corpus note [2] |
 
 ### full / alarm
 
@@ -248,7 +250,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 3,564 | 9.50 | 274.9 | 473.7 | 172 | - | 1.0x | 1.41x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 2,525 | 6.73 | 391.3 | 614.9 | 172 | - | 0.71x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 582 | 1.55 | 1,711.0 | 2,175.8 | 104 | - | 0.16x | 0.23x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 26,757 | 71.30 | 32.5 | 116.5 | 35 | - | 7.51x | 10.60x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 9,131 | 24.33 | 37.4 | 132.4 | 118 | - | 2.56x | 3.62x | corpus note [2] |
 
 ### full / waveform
 
@@ -256,7 +259,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 1,398 | 101.05 | 698.4 | 1,174.6 | 175 | - | 1.0x | 1.04x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 1,347 | 97.37 | 739.8 | 1,133.8 | 175 | - | 0.96x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 482 | 34.87 | 2,059.5 | 2,731.3 | 104 | - | 0.35x | 0.36x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 1,929 | 139.48 | 408.1 | 2,006.5 | 124 | - | 1.38x | 1.43x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 1,719 | 124.26 | 422.2 | 1,736.7 | 161 | - | 1.23x | 1.28x | corpus note [2] |
 
 ### full / lab
 
@@ -264,7 +268,8 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 1,982 | 4.93 | 502.8 | 713.0 | 170 | - | 1.0x | 1.15x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 1,730 | 4.30 | 577.6 | 788.8 | 158 | - | 0.87x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 509 | 1.27 | 1,959.8 | 2,392.8 | 104 | - | 0.26x | 0.29x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 20,949 | 52.14 | 42.2 | 116.2 | 35 | - | 10.57x | 12.11x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 6,736 | 16.77 | 47.1 | 134.8 | 140 | - | 3.40x | 3.89x | corpus note [2] |
 
 ### full / mixed
 
@@ -272,11 +277,13 @@ Tasks: `tokenize` = split records into segments/fields only; `extract` = also re
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | hl7lite-0.1.5 | 0.1.5 hl7lite-v0.1.5 eea94881efea | 1 | 2,598 | 8.28 | 65.8 | 2,358.0 | 176 | - | 1.0x | 1.13x | corpus note [1] |
 | hl7lite-0.2.0 | 0.2.0 hl7lite-v0.2.0 f1b819e050e9 | 1 | 2,295 | 7.31 | 85.1 | 2,464.2 | 176 | - | 0.88x | 1.0x | corpus note [1] |
-| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 549 | 1.75 | 1,214.8 | 5,744.9 | 106 | - | 0.21x | 0.24x | corpus note [1] |
+| hl7core | hl7core g++-13.3 -O3 -march=x86-64-v3 f32 | 1 | 22,605 | 72.00 | 6.8 | 354.7 | 36 | - | 8.70x | 9.85x | corpus note [2] |
+| hl7core-py | hl7core-py 0.1.0 abi5 | 1 | 7,686 | 24.48 | 12.2 | 390.4 | 123 | - | 2.96x | 3.35x | corpus note [2] |
 
 ## Corpus notes
 
 [1] H5 idle-machine run 2026-10-29, synthetic
+[2] ISS-149 after schema bump, single core 5, synthetic 2026-10-29
 
 Rows with a corpus note, or from an unverified corpus, are shown but excluded from the equivalence totals below.
 
