@@ -27,7 +27,7 @@ PHI: possible PHI in hl7lite/hl7_extractor_common.py (sample PID comments, lines
 - pyproject.toml:10 requires-python ">=3.8" + classifiers 3.8/3.9; code uses `match` (3.10), `tuple[str, set[str] | None]` annotations (string_utils.py:33, 48; fails at def time on <3.10), `list[str]` (parquet_io.py:302; 3.9), zoneinfo (3.9). `import lz4.frame` (string_utils.py:5) but lz4 absent from pyproject dependencies and requirements.txt (Verified: ModuleNotFoundError, 3 tests fail). matplotlib is declared but never imported (Verified by grep).
 - Fix: requires-python ">=3.10", drop 3.8/3.9 classifiers; add `lz4` (or lazy-import inside the lz4 branch); remove matplotlib or move to extras; add fastparquet/wfdb already present.
 - Affected: pyproject.toml, requirements.txt, string_utils.py.
-- Test: CI matrix job installing wheel in clean venv and running tests/test_smoke.py.
+- Test: CI matrix job installing wheel in clean venv and running tests/hl7lite/test_smoke.py.
 
 ### R-04 high - empty OBX.5 crashes vitals messages with KeyError (not ValueError)
 - hl7_datatypes.py:171-172 + hl7_extractor_obx.py:197 (Verified: `KeyError <class 'object'>`)
@@ -132,7 +132,7 @@ PHI: possible PHI in hl7lite/hl7_extractor_common.py (sample PID comments, lines
 - Test: message with 2 DG1 segments; assert 2 distinct outputs.
 
 ### R-20 med - HierarchicalMessage never stores EVN/PV2/DG1 (existing test fails)
-- hl7_ds.py:56-58, 60-78 (Verified: tests/integration/test_hl7_parsing.py::test_evn_stored_for_adt fails)
+- hl7_ds.py:56-58, 60-78 (Verified: tests/hl7lite/test_hl7_parsing.py::test_evn_stored_for_adt fails)
 - `self.evn/pv2/dg1` initialized but never assigned (commit ea8a35f "generic segment storage" left them dead). Also OBX before any OBR -> IndexError; first-wins vs last-wins for duplicate MSH/PID/PV1 silently last-wins; `label` case-sensitive while seg_names is upper-cased.
 - Fix: add `elif label=='EVN': self.evn=fields` (PV2, DG1 append); guard obrs empty.
 - Test: existing test; add OBX-before-OBR.
@@ -160,8 +160,8 @@ PHI: possible PHI in hl7lite/hl7_extractor_common.py (sample PID comments, lines
 - Fix: decode at leaf level lazily only when `\\` present in field (cheap check).
 - Test: `DOE\T\SMITH`, `\.br\`, `\X0D\`.
 
-### R-25 low - tests/test_bed_id.py is a script, breaks collection
-- tests/test_bed_id.py:10-14 (Verified: FileNotFoundError '-q' / sys.exit at import)
+### R-25 low - tests/hl7lite/test_bed_id.py is a script, breaks collection
+- tests/hl7lite/test_bed_id.py:10-14 (Verified: FileNotFoundError '-q' / sys.exit at import)
 - Reads sys.argv at import time; under pytest consumes `-q` as filename. Violates repo rule 4 (persisted tests in the real suite).
 - Fix: convert to parametrized pytest over a committed small BEDS fixture.
 
@@ -186,8 +186,8 @@ PHI: possible PHI in hl7lite/hl7_extractor_common.py (sample PID comments, lines
 
 ## Test gaps (summary)
 - No tests: read_hl7_file, update_patient_info, read_hl7_file_for_segment, extract_pid_from_obx, get_file_list, wfdb_io, parse_time_tz fraction/tz/DST edges, sanitize_unicode, bed canonicalization for non-EUH formats.
-- tests/test_smoke imports fail without lz4; parquet tests silently depend on uninstalled fastparquet (declare in dev extras / skipif importorskip).
-- Avoid a full-suite run for tokenizer-only fixes: `frugal select` narrow tests/unit/test_tokenizer.py + tests/integration/test_hl7_parsing.py; pyx changes need test_datatypes + integration.
+- tests/hl7lite/test_smoke imports fail without lz4; parquet tests silently depend on uninstalled fastparquet (declare in dev extras / skipif importorskip).
+- Avoid a full-suite run for tokenizer-only fixes: `frugal select` narrow tests/hl7lite/test_tokenizer.py + tests/hl7lite/test_hl7_parsing.py; pyx changes need test_datatypes + integration.
 
 ## Optimizations (expected benefit; none verified by profiling)
 

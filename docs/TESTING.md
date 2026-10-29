@@ -30,11 +30,19 @@ Config: `pyproject.toml` `[tool.pytest.ini_options] testpaths=["tests"], addopts
 Prerequisites: build the extensions (`python setup.py build_ext --inplace`, needs C compiler, Cython, numpy) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
 
 ```
-pytest tests/unit tests/integration tests/test_smoke.py
-pytest tests/unit/test_tokenizer.py -k level      # subset
+pytest tests/unit tests/integration tests/hl7lite tests/differential
+pytest tests/hl7lite/test_tokenizer.py -k level      # subset
 ```
 
 Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseline observed on 2026-10-16 in an environment lacking `lz4` and `fastparquet`: 107 passed, 3 failed (`test_evn_stored_for_adt` real defect; `test_import_string_utils`, `test_import_io_utils` environment), plus collection errors for `test_string_utils.py` and `test_parquet_roundtrip.py` from the missing packages.
+
+## Selecting an hl7lite baseline
+
+- `pytest --hl7lite-ref 0.1.0|0.1.5|0.2.0|main|PATH` (or env `HL7LITE_REF`) runs `tests/hl7lite/` against that hl7lite version or checkout.
+- `tools/hl7lite_ref.sh VERSION` prepares a reference checkout for a version.
+- Per-version expectations (known xfail/skip) live in `tests/hl7lite/versions.py`.
+- `frugal test` skips pytest: also run the full `.venv/bin/python -m pytest -q`.
+- Known hl7lite/hl7core differences: `docs/HL7LITE_HL7CORE_DIVERGENCES.md`.
 
 ## Tiers (REQ-042)
 
@@ -65,7 +73,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 
 ## Gaps
 
-- `tests/test_bed_id.py` runs code at import (`sys.argv`, `sys.exit(1)`, reads a file) and is collected by `pytest tests`, breaking the run; it needs `BEDS.tsv` data that is not in `tests/`. Convert to a parametrised test with synthetic PV1.3 strings.
+- `tests/hl7lite/test_bed_id.py` runs code at import (`sys.argv`, `sys.exit(1)`, reads a file) and is collected by `pytest tests`, breaking the run; it needs `BEDS.tsv` data that is not in `tests/`. Convert to a parametrised test with synthetic PV1.3 strings.
 - No tests for: `hl7_extractor_obx` (`extract_pid_from_obx`, `_pid_codes`), `extract_pid`, `hl7_waveform`, `hl7_aecg_test._verify_hl7_msg`, `hl7_io.read_hl7_file*`/`update_patient_info`, `io_utils/wfdb_io.py`, `emory/fs_utils.py`.
 - Bed-id parsing only covered via the string form in fixtures; no per-format cases (Epic 11, Neuron 9, SJ/JC 4-5, EUH 2) or canonicalisation maps.
 - Cython time parser tested only for import (smoke) and via the Python reference `parse_time_python`; `c_parse_time` lacks direct tests (fraction >9 digits, no-offset DST, bad input).
