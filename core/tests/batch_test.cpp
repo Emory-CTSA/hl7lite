@@ -14,6 +14,7 @@
 
 #include <iterator>
 #include <memory>
+#include <random>
 
 using namespace hl7core;
 
@@ -494,4 +495,129 @@ TEST_CASE("bulk repeat appends keep the type rules; end_rows and check_rows catc
   CHECK(b.column(2).validity == std::vector<std::uint8_t>{0x0F});
   b.end_rows(0);
   CHECK(b.rows() == 4);
+}
+
+// frugal: verifies ISS-161  run writes (RunCol) store what the single appenders store: random nulls, empty and long strings,
+// ints, timestamps, floats, bools and lists (lists keep the ordinary appenders), after a prefix of single-append rows, with the
+// string data sized exactly, to zero bytes (every value grows it) or to half (grows mid-run)
+TEST_CASE("run writes store what single appends store", "[batch][iss161]") {
+  constexpr ColumnDesc cols[] = {{"ns", HL7C_T_STRING, HL7C_T_STRING, true},  {"s", HL7C_T_STRING, HL7C_T_STRING, false},
+                                 {"by", HL7C_T_BYTES, HL7C_T_BYTES, true},     {"i16", HL7C_T_INT16, HL7C_T_INT16, true},
+                                 {"i32", HL7C_T_INT32, HL7C_T_INT32, false},   {"i64", HL7C_T_INT64, HL7C_T_INT64, true},
+                                 {"ts", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+                                 {"u8", HL7C_T_UINT8, HL7C_T_UINT8, false},    {"b", HL7C_T_BOOL, HL7C_T_BOOL, true},
+                                 {"lf", HL7C_T_LIST, HL7C_T_FLOAT32, true}};
+  constexpr std::size_t kCols = std::size(cols), kList = 10;
+  std::mt19937 rng(161);
+  auto text = [&](std::size_t max) {
+    std::string s(std::uniform_int_distribution<std::size_t>(0, max)(rng), 'x');
+    for (char& ch : s) ch = static_cast<char>('a' + rng() % 26);
+    return s;
+  };
+  struct Val {
+    bool null[kCols];
+    std::string s[3];
+    std::int64_t i[kCols];
+    float f;
+    std::vector<float> items;
+  };
+  auto draw = [&] {
+    Val v{};
+    for (bool& x : v.null) x = rng() % 3 == 0;
+    v.null[1] = v.null[4] = v.null[8] = false;  // not nullable
+    for (std::string& s : v.s) s = text(rng() % 4 == 0 ? 300 : 6);  // empty, short and long
+    v.i[3] = static_cast<std::int16_t>(rng()), v.i[4] = static_cast<std::int32_t>(rng());
+    v.i[5] = static_cast<std::int64_t>(rng()) << 20, v.i[6] = 1704182645LL * 1000000000LL + rng() % 1000;
+    v.i[8] = rng() % 256, v.i[9] = rng() % 2;
+    v.f = static_cast<float>(rng() % 10000) / 7.0f;
+    v.items.resize(rng() % 4);
+    for (float& x : v.items) x = static_cast<float>(rng() % 100);
+    return v;
+  };
+  auto single = [&](RecordBatch& b, const Val& v) {
+    for (std::size_t c = 0; c < 3; ++c)
+      if (v.null[c]) b.append_null(c); else b.append_bytes(c, v.s[c]);
+    if (v.null[3]) b.append_null(3); else b.append_i16(3, static_cast<std::int16_t>(v.i[3]));
+    b.append_i32(4, static_cast<std::int32_t>(v.i[4]));
+    if (v.null[5]) b.append_null(5); else b.append_i64(5, v.i[5]);
+    if (v.null[6]) b.append_null(6); else b.append_int(6, v.i[6]);
+    if (v.null[7]) b.append_null(7); else b.append_f32(7, v.f);
+    b.append_u8(8, static_cast<std::uint8_t>(v.i[8]));
+    if (v.null[9]) b.append_null(9); else b.append_int(9, v.i[9]);
+    if (v.null[kList]) {
+      b.append_null(kList);
+    } else {
+      for (float x : v.items) b.list_push_f32(kList, x);
+      b.end_list(kList);
+    }
+  };
+  for (const std::size_t pre : {0u, 3u, 8u})
+    for (const std::size_t n : {0u, 1u, 7u, 8u, 9u, 1000u})
+      for (const int sizing : {0, 1, 2}) {  // exact, zero bytes, half
+        INFO("pre " << pre << " n " << n << " sizing " << sizing);
+        RecordBatch a{std::span<const ColumnDesc>(cols)}, r{std::span<const ColumnDesc>(cols)};
+        for (std::size_t k = 0; k < pre; ++k) {
+          const Val v = draw();
+          single(a, v), a.end_row(), single(r, v), r.end_row();
+        }
+        std::vector<Val> vs;
+        for (std::size_t k = 0; k < n; ++k) vs.push_back(draw());
+        std::size_t bytes[3] = {};
+        for (const Val& v : vs)
+          for (std::size_t c = 0; c < 3; ++c) bytes[c] += v.null[c] ? 0 : v.s[c].size();
+        RunCol rc[kCols];
+        for (std::size_t c = 0; c < kList; ++c)
+          rc[c] = a.run_open(c, n, c < 3 ? (sizing == 0 ? bytes[c] : sizing == 1 ? 0 : bytes[c] / 2) : 0);
+        for (std::size_t k = 0; k < n; ++k) {
+          const Val& v = vs[k];
+          for (std::size_t c = 0; c < 3; ++c)
+            if (!v.null[c]) rc[c].put_bytes(k, v.s[c]);
+          if (!v.null[3]) rc[3].put<std::int16_t>(k, static_cast<std::int16_t>(v.i[3]));
+          rc[4].put<std::int32_t>(k, static_cast<std::int32_t>(v.i[4]));
+          if (!v.null[5]) rc[5].put<std::int64_t>(k, v.i[5]);
+          if (!v.null[6]) rc[6].put<std::int64_t>(k, v.i[6]);
+          if (!v.null[7]) rc[7].put<float>(k, v.f);
+          rc[8].put<std::uint8_t>(k, static_cast<std::uint8_t>(v.i[8]));
+          if (!v.null[9]) rc[9].put<std::uint8_t>(k, static_cast<std::uint8_t>(v.i[9]));
+          if (v.null[kList]) {
+            a.append_null(kList);
+          } else {
+            for (float x : v.items) a.list_push_f32(kList, x);
+            a.end_list(kList);
+          }
+          single(r, v), r.end_row();
+        }
+        for (std::size_t c = 0; c < kList; ++c) a.run_close(rc[c]);
+        a.end_rows(n);
+        REQUIRE(a.rows() == r.rows());
+        for (std::size_t c = 0; c < kCols; ++c) {
+          INFO("column " << cols[c].name);
+          CHECK(a.column(c).length == r.column(c).length);
+          CHECK(a.column(c).validity == r.column(c).validity);  // padding bits zero
+          CHECK(a.column(c).data == r.column(c).data);          // zero bytes in null slots, data trimmed
+          CHECK(a.column(c).offsets == r.column(c).offsets);    // cumulative
+          if (c == kList) CHECK(a.column(c).children[0].data == r.column(c).children[0].data);
+        }
+        const Val v = draw();  // single appends continue after a run
+        single(a, v), a.end_row(), single(r, v), r.end_row();
+        for (std::size_t c = 0; c < kCols; ++c) CHECK(a.column(c).validity == r.column(c).validity);
+      }
+}
+
+// frugal: verifies ISS-161
+TEST_CASE("run writes reject list columns and a missed non-nullable row", "[batch][iss161]") {
+  constexpr ColumnDesc cols[] = {{"s", HL7C_T_STRING, HL7C_T_STRING, false}, {"lf", HL7C_T_LIST, HL7C_T_FLOAT32, true},
+                                 {"v", HL7C_T_INT64, HL7C_T_INT64, true}};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  CHECK_THROWS_AS(b.run_open(1, 2), std::logic_error);
+  CHECK_THROWS_AS(b.run_open(3, 2), std::out_of_range);
+  RunCol s = b.run_open(0, 2, 1), v = b.run_open(2, 2);
+  s.put_bytes(0, "abc");  // grows past the 1 byte given
+  CHECK_THROWS_AS(b.run_close(s), std::logic_error);  // row 1 has no value
+  v.put<std::int64_t>(1, 5);
+  b.run_close(v);
+  CHECK(b.column(2).validity == std::vector<std::uint8_t>{0x02});
+  std::vector<std::uint8_t> want(16, 0);  // row 0 null: zero slot
+  want[std::endian::native == std::endian::little ? 8 : 15] = 5;
+  CHECK(b.column(2).data == want);
 }

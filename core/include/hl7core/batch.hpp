@@ -11,8 +11,10 @@
 // std::logic_error / std::out_of_range with a column index, never input text.
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -73,6 +75,57 @@ struct Column {
   std::vector<std::uint8_t> data;
   std::vector<std::int64_t> offsets;
   std::vector<Column> children;
+};
+
+// frugal: ISS-161  one column of a run of n rows (RecordBatch::run_open .. run_close): buffers pre-sized once, values written
+// at row k in [0, n) through raw pointers with no capacity, type or range check (debug builds assert them). A row never
+// written stays null: validity bit 0, zero bytes in a fixed-width slot, an empty string (its offset is filled by the next
+// write or run_close). Rows are written in increasing order, at most one value each. String data is sized to the bytes
+// given at open and grows only when a value does not fit (never, when they are an upper bound).
+struct RunCol {
+  Column* col = nullptr;
+  std::uint8_t* valid = nullptr;  // validity bytes; null: not nullable
+  std::uint8_t* data = nullptr;   // fixed width: the slot of row 0; string/bytes: the data buffer
+  std::int64_t* off = nullptr;    // string/bytes: the end offset of row 0, 1, ...
+  std::size_t index = 0;          // the column's index (error messages)
+  std::size_t base = 0;           // the column's length at open: the validity bit of row 0
+  std::size_t rows = 0;           // n
+  std::size_t pos = 0, cap = 0;   // string/bytes: data bytes used / sized
+  std::size_t start = 0;          // string/bytes: data bytes at open
+  std::size_t next = 0;           // string/bytes: first row whose offset is unwritten
+  std::size_t count = 0;          // values written
+  std::size_t last = static_cast<std::size_t>(-1);  // last row written (debug order check)
+  bool nullable = false;          // col->desc.nullable
+  bool utf8 = false;              // a string column (UTF-8 text)
+
+  template <class T>
+  void put(std::size_t k, T v) {
+    assert(fixed_width(col->desc.type) == sizeof(T) && !is_varlen(col->desc.type));
+    std::memcpy(data + k * sizeof(T), &v, sizeof(T));
+    mark(k);
+  }
+  void put_bytes(std::size_t k, std::string_view v) {
+    assert(is_varlen(col->desc.type) && k >= next);
+    for (; next < k; ++next) off[next] = static_cast<std::int64_t>(pos);
+    if (v.size() > cap - pos) grow(v.size());
+    if (!v.empty()) std::memcpy(data + pos, v.data(), v.size());
+    pos += v.size();
+    off[k] = static_cast<std::int64_t>(pos);
+    next = k + 1;
+    mark(k);
+  }
+
+ private:
+  void mark(std::size_t k) {
+    assert(k < rows && (last == static_cast<std::size_t>(-1) || k > last));
+    last = k;
+    if (valid) {
+      const std::size_t i = base + k;
+      valid[i >> 3] = static_cast<std::uint8_t>(valid[i >> 3] | (1u << (i & 7)));
+    }
+    ++count;
+  }
+  void grow(std::size_t need);  // data sized for need more bytes (doubling the run's bytes)
 };
 
 // Capacity hints; callers derive them from their input. Zero means no reservation.
@@ -186,6 +239,12 @@ class RecordBatch {
   // The invariant of end_rows(n) without closing: every column not marked in skip (skip[i] != 0; skip may be shorter than
   // the column count) has exactly rows() + n values. Throws std::logic_error naming the first bad column.
   void check_rows(std::size_t n, std::span<const std::uint8_t> skip = {}) const;
+  // frugal: ISS-161  run writes (RunCol): run_open pre-sizes column c (not a list/extras column) for n more rows, its string
+  // data for `bytes` bytes; run_close fills the unwritten string offsets, trims the string data to what was written and adds n
+  // to the column's length (std::logic_error when a non-nullable column missed a row). end_rows(n) then closes the rows.
+  // Nothing else may append to column c between the two.
+  RunCol run_open(std::size_t c, std::size_t n, std::size_t bytes = 0);
+  void run_close(RunCol& r);
   // frugal: ISS-154  reserves every buffer of this batch to the size the same buffer has in o (a batch of the same column
   // table, e.g. the one a builder's take() just handed out), so the next batch of a stream does not regrow; no values change.
   void reserve_like(const RecordBatch& o) {

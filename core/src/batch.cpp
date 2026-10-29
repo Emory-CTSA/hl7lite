@@ -476,6 +476,55 @@ void RecordBatch::check_rows(std::size_t n, std::span<const std::uint8_t> skip) 
     if ((i >= skip.size() || !skip[i]) && cols_[i].length != want) bad("column missing a value or given more than one in these rows", i);
 }
 
+// frugal: ISS-161
+void RunCol::grow(std::size_t need) {
+  cap = std::max(pos + need, start + 2 * (cap - start));
+  col->data.resize(cap);
+  data = col->data.data();
+}
+
+// frugal: ISS-161  validity to ceil((length + n) / 8) bytes (new bits 0, push_validity's invariant), fixed-width data to
+// (length + n) zeroed slots, string offsets to length + n + 1 and data to its size + bytes
+RunCol RecordBatch::run_open(std::size_t c, std::size_t n, std::size_t bytes) {
+  Column& col = cols_.at(c);
+  const hl7c_type t = col.desc.type;
+  if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) bad("run write into a list column", c);
+  RunCol r;
+  r.col = &col;
+  r.index = c;
+  r.base = static_cast<std::size_t>(col.length);
+  r.rows = n;
+  r.nullable = col.desc.nullable;
+  r.utf8 = t == HL7C_T_STRING;
+  if (col.desc.nullable) {
+    col.validity.resize((r.base + n + 7) / 8, 0);
+    r.valid = col.validity.data();
+  }
+  if (is_varlen(t)) {
+    col.offsets.resize(r.base + 1 + n);
+    r.off = col.offsets.data() + r.base + 1;
+    r.pos = r.start = col.data.size();
+    r.cap = r.pos + bytes;
+    col.data.resize(r.cap);
+  } else {
+    col.data.resize((r.base + n) * fixed_width(t), 0);
+  }
+  r.data = col.data.data();
+  if (!is_varlen(t)) r.data += r.base * fixed_width(t);
+  return r;
+}
+
+// frugal: ISS-161
+void RecordBatch::run_close(RunCol& r) {
+  Column& col = *r.col;
+  if (is_varlen(col.desc.type)) {
+    for (; r.next < r.rows; ++r.next) r.off[r.next] = static_cast<std::int64_t>(r.pos);
+    col.data.resize(r.pos);
+  }
+  if (r.count > r.rows || (!col.desc.nullable && r.count != r.rows)) bad("column missing a value or given more than one in a run", r.index);
+  col.length += static_cast<std::int64_t>(r.rows);
+}
+
 void RecordBatch::end_rows(std::size_t n) {
   check_rows(n);
   rows_ += static_cast<std::int64_t>(n);

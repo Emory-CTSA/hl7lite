@@ -44,6 +44,7 @@ constexpr std::size_t kNoCol = static_cast<std::size_t>(-1);
 
 struct Layout {
   std::array<std::size_t, kFields> pos{};
+  std::array<std::size_t, kFields> field{};  // frugal: ISS-161  the inverse: column -> field
 };
 
 // Built once per kind; a schema column the builder does not know is a programming error (caught by the tests).
@@ -59,6 +60,7 @@ const Layout& layout(int kind) {
         while (f < kFields && std::string_view(kFieldNames[f]) != kd.columns[c].name) ++f;
         if (f == kFields) throw std::logic_error("bed rows: unknown schema column");
         ls[k].pos[f] = c;
+        ls[k].field[c] = f;
       }
     }
     return ls;
@@ -90,14 +92,6 @@ class Row {
   // trusted: the message passed valid_utf8 and its separators are ASCII, so field() slices are valid UTF-8 (ISS-151)
   Row(RecordBatch& b, int kind, bool trusted = false) : b_(b), l_(layout(kind)), n_(b.column_count()), trusted_(trusted) {
     if (n_ > kFields) throw std::logic_error("bed rows: more columns than fields");
-  }
-  // frugal: ISS-153  row k of a bulk run: the columns marked in preset hold the run's values already (Bulk); end() leaves
-  // the row open for RecordBatch::end_rows and checks the per-row columns in debug builds only
-  Row(RecordBatch& b, int kind, bool trusted, const std::vector<std::uint8_t>& preset, std::size_t k)
-      : Row(b, kind, trusted) {
-    std::copy(preset.begin(), preset.begin() + static_cast<std::ptrdiff_t>(std::min(preset.size(), n_)), done_.begin());
-    preset_ = &preset;
-    k_ = k;
   }
   bool has(F f) const { return l_.pos[f] != kNoCol; }
   void str(F f, std::string_view v) { put(f, v, false); }       // derived text (recipe outputs): validated
@@ -156,13 +150,7 @@ class Row {
       if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) b_.end_list(c);
       else b_.append_null(c);  // throws for a non-nullable column: a builder bug
     }
-    if (!preset_) {
-      b_.end_row();
-      return;
-    }
-#ifndef NDEBUG
-    b_.check_rows(k_ + 1, *preset_);  // frugal: ISS-153  the per-row invariant; end_rows checks every column once per run
-#endif
+    b_.end_row();
   }
 
  private:
@@ -181,8 +169,72 @@ class Row {
   std::size_t n_;                             // column count
   std::array<std::uint8_t, kFields> done_{};  // frugal: ISS-154  fixed array (a column maps to a distinct field)
   bool trusted_;
-  const std::vector<std::uint8_t>* preset_ = nullptr;
-  std::size_t k_ = 0;
+};
+
+// frugal: ISS-161  the per-OBX columns of an OBR's n rows with Row's value rules, written through RunCol views pre-sized
+// once per OBR (bytes: the string data bound per field); the columns marked in preset hold the run's values already (Bulk).
+// row(k) selects a row, end() closes its open lists (list columns take the ordinary appenders); close() finishes every run
+// column, then RecordBatch::end_rows(n) checks and closes the rows.
+class Run {
+ public:
+  Run(RecordBatch& b, int kind, bool trusted, std::size_t n, const std::vector<std::uint8_t>& preset,
+      std::vector<RunCol>& rc, const std::array<std::size_t, kFields>& bytes)
+      : b_(b), l_(layout(kind)), trusted_(trusted), rc_(rc) {
+    const std::size_t nc = b.column_count();
+    if (nc > kFields) throw std::logic_error("bed rows: more columns than fields");
+    rc_.resize(nc);
+    for (std::size_t c = 0; c < nc; ++c) {
+      if (c < preset.size() && preset[c]) continue;
+      const hl7c_type t = b.column(c).desc.type;
+      if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) lists_[nl_++] = c;
+      else rc_[open_[no_++] = c] = b.run_open(c, n, bytes[l_.field[c]]);
+    }
+  }
+  bool has(F f) const { return l_.pos[f] != kNoCol; }
+  void row(std::size_t k) { k_ = k; }
+  void str(F f, std::string_view v) { put(f, v, false); }
+  void field(F f, std::string_view v) { put(f, v, trusted_); }
+  void ptext(F f, std::string_view v) { put(f, v, true); }
+  void ts(F f, const std::optional<std::int64_t>& v) {
+    if (has(f) && v) rc_[l_.pos[f]].put<std::int64_t>(k_, *v);
+  }
+  void i32(F f, std::int32_t v) {
+    if (has(f)) rc_[l_.pos[f]].put<std::int32_t>(k_, v);
+  }
+  void f32(F f, const std::optional<float>& v) {
+    if (has(f) && v) rc_[l_.pos[f]].put<float>(k_, *v);
+  }
+  void push_f32(F f, float v) {
+    if (has(f)) b_.list_push_f32(l_.pos[f], v);
+  }
+  float* grow_f32(F f, std::size_t n) { return has(f) ? b_.list_grow_f32(l_.pos[f], n) : nullptr; }
+  void trim_f32(F f, std::size_t k) {
+    if (has(f)) b_.list_trim_f32(l_.pos[f], k);
+  }
+  void end() {
+    for (std::size_t i = 0; i < nl_; ++i) b_.end_list(lists_[i]);
+  }
+  void close() {
+    for (std::size_t i = 0; i < no_; ++i) b_.run_close(rc_[open_[i]]);
+  }
+
+ private:
+  [[gnu::always_inline]] void put(F f, std::string_view v, bool trust) {  // "" and `""` -> null in a nullable column (ISS-144, O-8)
+    if (!has(f)) return;
+    RunCol& r = rc_[l_.pos[f]];
+    if (r.nullable && nul(v).empty()) return;  // a row never written is null
+    if (!trust && r.utf8 && !valid_utf8(v)) bad_utf8(l_.pos[f]);
+    assert(!trust || !r.utf8 || valid_utf8(v));
+    r.put_bytes(k_, v);
+  }
+  [[noreturn]] static void bad_utf8(std::size_t c) { throw std::logic_error("invalid UTF-8 (column " + std::to_string(c) + ")"); }
+
+  RecordBatch& b_;
+  const Layout& l_;
+  bool trusted_;
+  std::vector<RunCol>& rc_;
+  std::array<std::size_t, kFields> open_, lists_;  // [0, no_) / [0, nl_) set by the constructor
+  std::size_t no_ = 0, nl_ = 0, k_ = 0;
 };
 
 // frugal: ISS-153  the columns constant over a run of n rows (one OBR), one bulk write each, with Row's value rules
@@ -707,7 +759,23 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   // frugal: ISS-144 (W3-W5): whole OBX-3/4/21/6/7/8/11, status, obx_seg, value_text / samples_text; no extras
   // frugal: ISS-153  the OBR-constant columns once for all rows (bulk), then the per-OBX columns per row; end_rows checks
   // every column once per OBR
+  // frugal: ISS-161  the per-OBX columns through a Run pre-sized for the OBR's rows; string data bound = the summed lengths
+  // of the OBX fields each column takes
   if (rows.empty()) return 0;
+  std::array<std::size_t, kFields> bytes{};
+  for (const bed_detail::ObxRow& x : rows) {
+    bytes[f_value_type] += x.f[2].size();
+    bytes[f_obx_id] += x.f[3].size();
+    bytes[f_obx_subid] += x.f[4].size();
+    bytes[f_value_text] += x.f[5].size();
+    bytes[f_unit] += x.f[6].size();
+    bytes[f_ref_range] += x.f[7].size();
+    bytes[f_abnormal_flag] += x.f[8].size();
+    bytes[f_status] += x.f[11].size();
+    bytes[f_obx_instance_id] += x.f[21].size();
+  }
+  bytes[f_samples_text] = bytes[f_value_text];
+  bytes[f_channel] = bytes[f_channel_type] = bytes[f_obx_id];  // a guess from OBX-3, not a bound: a longer value grows
   {
     Bulk w(b, kind, trusted_, rows.size(), preset_);
     put_bed_common(w, h, len);
@@ -722,9 +790,10 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     const std::vector<std::string>* row = ct->find(name);
     return row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default);
   };
+  Run w(b, kind, trusted_, rows.size(), preset_, run_, bytes);
   for (const bed_detail::ObxRow& x : rows) {
     const std::size_t j = x.at;
-    Row w(b, kind, trusted_, preset_, n);
+    w.row(n);
     w.i32(f_seq, seq++);
     w.field(f_value_type, first_rep(x.f[2]));
     const std::string_view o3 = x.f[3];
@@ -815,6 +884,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     w.end();
     ++n;
   }
+  w.close();
   b.end_rows(n);
   return n;
 }

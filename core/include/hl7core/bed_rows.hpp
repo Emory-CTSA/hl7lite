@@ -207,6 +207,7 @@ class BedRowBuilder {
   std::uint32_t obx3_set_ = kNone;  // recipe index of obx_3
   char obx3_comp_ = 0;
   std::vector<bed_detail::ObxRow> obx_rows_;  // frugal: ISS-154  the rows of one OBR (member scratch)
+  std::vector<RunCol> run_;  // frugal: ISS-161  an OBR's run column views (member scratch, REQ-033)
   BedReport rep_;
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)
