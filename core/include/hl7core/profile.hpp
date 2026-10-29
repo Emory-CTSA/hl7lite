@@ -283,6 +283,9 @@ struct Profile {
   std::vector<std::string> hooks;   // hook names the profile needs (each is also checked against known_hooks)
   std::vector<Example> examples;
   std::vector<CodingRef> coding;
+  // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
+  // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.
+  std::int64_t error_text_max_bytes = 1048576;  // frugal: ISS-146
 
   // Index of the named table / recipe set, or kNone.
   std::uint32_t table_index(std::string_view n) const;

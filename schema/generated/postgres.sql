@@ -344,3 +344,27 @@ CREATE TABLE patient_to_bed (
   patient_id_obx TEXT,
   PRIMARY KEY (control_id, seq)
 );
+
+CREATE TABLE message_error (
+  control_id TEXT,
+  msg_time_ns BIGINT,
+  hl7_type TEXT,
+  code TEXT NOT NULL,
+  source_offset BIGINT NOT NULL,
+  source_length INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  truncated BOOLEAN NOT NULL,
+  PRIMARY KEY (source_offset)
+);
+
+CREATE TABLE message_unrouted (
+  control_id TEXT,
+  msg_time_ns BIGINT,
+  hl7_type TEXT,
+  code TEXT NOT NULL,
+  source_offset BIGINT NOT NULL,
+  source_length INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  truncated BOOLEAN NOT NULL,
+  PRIMARY KEY (source_offset)
+);

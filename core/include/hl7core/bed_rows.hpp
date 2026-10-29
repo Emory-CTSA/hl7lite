@@ -5,8 +5,17 @@
 //    sample OBX (waveform, period from the same OBR);
 //  - adt_event rows (output adt_event -> patient_adt_event), one per ADT message;
 //  - patient_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
-//    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null patient_id or time is kept and counted.
+//    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null time is kept and counted.
+//    No-pid policy (ISS-145, DV-12/DV-36, O-5): an observation whose OWN source gives no patient id (no PID segment, PID-3
+//    empty, `""` or not resolved by recipe pid_3; an OBX code set without a non-empty mrn) is not stored and is counted
+//    patient_to_bed.dropped_no_pid; the bed rows and the adt_event row of the message are kept. A PID id and an OBX mrn that
+//    are both non-empty and differ count patient_to_bed.pid_conflict (both observations kept, DV-11).
 //  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
+//  - message_unrouted (ISS-146, DV-22): one row per message with an OBR (or an OBR-less message) whose dispatch names no
+//    kind (`unknown_kind`); the routed OBRs of the message still give their rows. message_error: one row per rejected
+//    message (utf8, parse, multiple_msh, missing_pid). Both hold the message text, cut to Profile::error_text_max_bytes on
+//    a UTF-8 boundary (`truncated`); invalid UTF-8 bytes (a utf8 reject) become U+FFFD. Their MSH-7 is parsed without the
+//    fold stream, so neither table moves it.
 // The H2 kinds are additions to the generated schema (REQ-024 additive-only): the `common` kinds and ABI 4 stay as they were.
 //
 // Field rules (ISS-144): a field not parsed to a native type is stored whole (all repetitions, one string): MSH-3/4/21,
@@ -20,8 +29,8 @@
 // or OBX-5 has more than one token; alarm `value_text` = OBX-5 whole; waveform `samples_text` = OBX-5 whole when a token is
 // non-numeric or inexact. An empty OBX-5 is a null value, counted numbers.empty.
 //
-// Rejected (nothing stored, the time stream unchanged): invalid UTF-8 (`utf8`), no MSH first or a parse failure (`parse`), a
-// second MSH (`multiple_msh`). Everything else is counted and the message kept. Not thread-safe: one builder per thread; the
+// Rejected (only a message_error row stored, the time stream unchanged): invalid UTF-8 (`utf8`), no MSH first or a parse
+// failure (`parse`), a second MSH (`multiple_msh`), an ADT message without PID (`missing_pid`). Everything else is counted and the message kept. Not thread-safe: one builder per thread; the
 // Profile is shared.
 #pragma once
 
@@ -49,13 +58,13 @@ enum class BedErr : int {
   parse,            // reject: parse() failed or the first segment is not MSH
   multiple_msh,     // reject: more than one MSH
   missing_segment,  // counted: no PV1 (null bed) in a bed or ADT message
-  unknown_kind,     // counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry
+  unknown_kind,     // counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry (+ a message_unrouted row)
   delayed_kind,     // counted: a patient-centric kind (no rows yet)
   recipe,           // counted: a recipe rule failed (outputs null)
   shape,            // counted: a field with repetitions (the first one is used)
   obx_before_obr,   // counted: OBX segments before the first OBR (skipped)
   empty_channel,    // counted: an empty OBX-3 (null channel, row kept)
-  missing_pid,      // reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only skips patient_to_bed
+  missing_pid,      // reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only drops its PID observation (dropped_no_pid)
   no_period,        // counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms)
   period_unit,      // counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null)
   skipped_obx,      // counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX
@@ -84,17 +93,21 @@ struct BedReport {
     std::uint64_t rounded = 0, too_wide = 0, bad = 0, empty = 0;
   } numbers;
   struct P2b {
+    // null_pid: 0 since ISS-145 (an observation without a pid is dropped, counted dropped_no_pid); kept for ABI 5
     std::uint64_t obs = 0, null_pid = 0, null_time = 0;
+    std::uint64_t dropped_no_pid = 0, pid_conflict = 0;  // frugal: ISS-145
   } patient_to_bed;
 };
 
-// The batches of take(): bed kinds in profile `kinds` order, adt_event and patient_to_bed.
+// The batches of take(): bed kinds in profile `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
 // frugal: REQ-068
 struct BedOutputs {
   std::vector<std::string> bed_kinds;  // profile kind names
   std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (a generated bed_* kind)
   RecordBatch adt_events{static_cast<int>(HL7C_KIND_PATIENT_ADT_EVENT)};
   RecordBatch patient_to_bed{static_cast<int>(HL7C_KIND_PATIENT_TO_BED)};
+  RecordBatch message_unrouted{static_cast<int>(HL7C_KIND_MESSAGE_UNROUTED)};  // frugal: ISS-146
+  RecordBatch message_error{static_cast<int>(HL7C_KIND_MESSAGE_ERROR)};
   const RecordBatch* find(std::string_view kind) const;  // a bed kind's batch, or null
 };
 
@@ -151,6 +164,7 @@ class BedRowBuilder {
                   std::size_t len, Tm& obr_start);
   void obx_codes(std::size_t obr, std::size_t end, ObxPat& p);
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq);
+  void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed);
 
   std::shared_ptr<const Profile> prof_;
   BedOptions opt_;

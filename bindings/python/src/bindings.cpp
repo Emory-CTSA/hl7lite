@@ -502,9 +502,9 @@ PYBIND11_MODULE(_core, m) {
         return n;
       }, py::arg("buffer"), py::arg("split") = "auto")
       .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
-      // -> [Batch] : bed kinds (bed_kinds() order), then patient_adt_event, then patient_to_bed
+      // -> [Batch] : bed kinds (bed_kinds() order), then patient_adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
-        const int32_t n = hl7c_session_bed_count(s.s) + 2;
+        const int32_t n = hl7c_session_bed_count(s.s) + 2 + HL7C_SESSION_TAKE_MESSAGES;  // frugal: ISS-146
         std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
         check(hl7c_session_take(s.s, out.data(), n), "take");
         std::vector<std::unique_ptr<Batch>> own;
@@ -519,15 +519,15 @@ PYBIND11_MODULE(_core, m) {
       .def("report", [](const Session& s) {
         hl7c_session_report r;
         check(hl7c_session_get_report(s.s, &r), "report");
-        py::dict d, num, p2b;
+        py::dict d, num;
         d["messages"] = r.messages;
         d["rows"] = counters(s.s, HL7C_COUNTERS_ROWS);
         d["errors"] = counters(s.s, HL7C_COUNTERS_ERRORS);
         d["time"] = counters(s.s, HL7C_COUNTERS_TIME);
         num["rounded"] = r.rounded; num["too_wide"] = r.too_wide; num["bad"] = r.bad; num["empty"] = r.empty;
         d["numbers"] = num;
-        p2b["obs"] = r.p2b_obs; p2b["null_pid"] = r.p2b_null_pid; p2b["null_time"] = r.p2b_null_time;
-        d["patient_to_bed"] = p2b;
+        // frugal: ISS-145: obs, null_pid, null_time, dropped_no_pid, pid_conflict
+        d["patient_to_bed"] = counters(s.s, HL7C_COUNTERS_PATIENT_TO_BED);
         return d;
       })
       .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });

@@ -71,8 +71,11 @@ def core(*msgs):
         res = s.take()
         rows = [dict(r, kind=k) for k, b in res.bed.items() for r in b.to_row_dicts()] + \
             [dict(r, kind="adt") for r in res.adt_events.to_row_dicts()]
-        out.append({"kind": o.kind, "error": o.error, "rows": rows, "p2b": res.patient_to_bed.to_row_dicts(),
-                    "report": dict(s.report())})
+        rep = dict(s.report())
+        # frugal: ISS-146: the message tables as pseudo report keys (code, hl7_type, truncated) per row
+        for t in ("message_unrouted", "message_error"):
+            rep[t] = [(r["code"], r["hl7_type"], r["truncated"]) for r in getattr(res, t).to_row_dicts()]
+        out.append({"kind": o.kind, "error": o.error, "rows": rows, "p2b": res.patient_to_bed.to_row_dicts(), "report": rep})
     return out
 
 

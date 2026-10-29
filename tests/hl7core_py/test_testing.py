@@ -45,7 +45,20 @@ def test_parquet_writers_round_trip(prof, tmp_path):
     v = ht.read_parquet(paths["bed.vitals"])
     assert v.column("value").to_pylist() == out.bed["vitals"].column("value").tolist()
     assert v.column("msg_time_ns").cast("int64").to_pylist() == out.bed["vitals"].column("msg_time_ns").tolist()
-    assert len(ht.write_outputs_parquet(out, tmp_path / "all", empty=True)) == len(out.bed) + 2
+    assert len(ht.write_outputs_parquet(out, tmp_path / "all", empty=True)) == len(out.bed) + 4
+
+
+# frugal: verifies ISS-146
+def test_parquet_writes_message_tables(prof, tmp_path):
+    pytest.importorskip("pyarrow")
+    s = hc.Session(prof)
+    s.add_list(["garbage", oru(msh9="ORM^O01")])
+    out = s.take()
+    paths = ht.write_outputs_parquet(out, tmp_path)
+    assert {"message_unrouted", "message_error"} <= set(paths)
+    e = ht.read_parquet(paths["message_error"])
+    assert e.column("text").to_pylist() == ["garbage"] and e.column("truncated").to_pylist() == [False]
+    assert ht.read_parquet(paths["message_unrouted"]).column("code").to_pylist() == ["unknown_kind"]
 
 
 def _bed(times, keys):

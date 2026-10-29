@@ -269,6 +269,7 @@ class Loader {
 
   // ---- sections
   bool tz(Value v);
+  bool options(Value v);
   bool tables(Value v);
   bool recipe_headers(Value v);
   bool recipe_bodies(Value v);
@@ -983,6 +984,18 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
 }
 
 // ---- sections ------------------------------------------------------------------------------------------------------
+
+// frugal: ISS-146
+bool Loader::options(Value v) {
+  if (!want(v, Kind::object) || !check_keys(v, {"error_text_max_bytes"})) return false;
+  if (const Value m = v.find("error_text_max_bytes")) {
+    Seg s(*this, "error_text_max_bytes");
+    if (!m.is_int()) return fail(ProfileErr::wrong_type);
+    if (m.as_int() < 0 || m.as_int() > 0x7fffffff) return fail(ProfileErr::bad_value);
+    p_.error_text_max_bytes = m.as_int();
+  }
+  return true;
+}
 
 bool Loader::tz(Value v) {
   if (!want(v, Kind::object) || !check_keys(v, {"zone", "fixed_offset_minutes", "repair", "ambiguous_walkback_minutes"})) return false;
@@ -1752,7 +1765,7 @@ bool Loader::cycles() {
 bool Loader::run(Value root) {
   if (!want(root, Kind::object)) return false;
   if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "kinds",
-                         "value_rules", "hooks", "examples", "coding"}))
+                         "value_rules", "hooks", "examples", "coding", "options"}))
     return false;
   {
     Seg s(*this, "profile_format");
@@ -1780,7 +1793,7 @@ bool Loader::run(Value root) {
       if (!check_hook(p_.hooks[i])) return false;
     }
   }
-  if (!sect("tz", &Loader::tz) || !sect("tables", &Loader::tables) || !sect("recipes", &Loader::recipe_headers))
+  if (!sect("tz", &Loader::tz) || !sect("options", &Loader::options) || !sect("tables", &Loader::tables) || !sect("recipes", &Loader::recipe_headers))
     return false;
   if (p_.layers.size() >= 2 && !p_.has_tz) {  // a site profile (layered over base layers) must name its zone (ISS-119) frugal: REQ-020
     Seg s(*this, "tz");

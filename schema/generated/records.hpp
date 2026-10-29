@@ -383,6 +383,28 @@ inline constexpr ColumnDesc patient_to_bed_columns[] = {
     {"patient_id_obx", HL7C_T_STRING, HL7C_T_STRING, true},
 };
 
+inline constexpr ColumnDesc message_error_columns[] = {
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"code", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"text", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"truncated", HL7C_T_BOOL, HL7C_T_BOOL, false},
+};
+
+inline constexpr ColumnDesc message_unrouted_columns[] = {
+    {"control_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"msg_time_ns", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+    {"hl7_type", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"code", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"source_offset", HL7C_T_INT64, HL7C_T_INT64, false},
+    {"source_length", HL7C_T_INT32, HL7C_T_INT32, false},
+    {"text", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"truncated", HL7C_T_BOOL, HL7C_T_BOOL, false},
+};
+
 inline constexpr KindDesc kinds[] = {
     {"adt_event", 1, adt_event_columns, sizeof adt_event_columns / sizeof adt_event_columns[0]},
     {"alarm", 1, alarm_columns, sizeof alarm_columns / sizeof alarm_columns[0]},
@@ -394,6 +416,8 @@ inline constexpr KindDesc kinds[] = {
     {"bed_waveform_segment", 2, bed_waveform_segment_columns, sizeof bed_waveform_segment_columns / sizeof bed_waveform_segment_columns[0]},
     {"patient_adt_event", 2, patient_adt_event_columns, sizeof patient_adt_event_columns / sizeof patient_adt_event_columns[0]},
     {"patient_to_bed", 2, patient_to_bed_columns, sizeof patient_to_bed_columns / sizeof patient_to_bed_columns[0]},
+    {"message_error", 1, message_error_columns, sizeof message_error_columns / sizeof message_error_columns[0]},
+    {"message_unrouted", 1, message_unrouted_columns, sizeof message_unrouted_columns / sizeof message_unrouted_columns[0]},
 };
 
 struct AdtEventRow {
@@ -730,6 +754,28 @@ struct PatientToBedRow {
   std::optional<std::string> patient_id_obx{};
 };
 
+struct MessageErrorRow {
+  std::optional<std::string> control_id{};
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<std::string> hl7_type{};
+  std::string code{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::string text{};
+  bool truncated{};
+};
+
+struct MessageUnroutedRow {
+  std::optional<std::string> control_id{};
+  std::optional<int64_t> msg_time_ns{};
+  std::optional<std::string> hl7_type{};
+  std::string code{};
+  int64_t source_offset{};
+  int32_t source_length{};
+  std::string text{};
+  bool truncated{};
+};
+
 // The same text as schema/generated/schema.json, for the C ABI (hl7c_schema_json).
 inline constexpr char schema_json[] = R"hl7json({
   "schema_version": 1,
@@ -1045,7 +1091,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"prior_bed_raw","type":"string","nullable":true,"doc":"PV1-6 W","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
     {"name": "patient_to_bed", "record_version": 2, "columns": [
-      {"name":"patient_id","type":"string","nullable":true,"doc":"PID-3 (recipe pid_3) or the OBX patient code; null kept (Q10)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"patient_id","type":"string","nullable":true,"doc":"PID-3 (recipe pid_3) or the OBX patient code; never null on patient_to_bed (DV-12: no pid, no row)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"patient_id_raw","type":"string","nullable":true,"doc":"PID-3 W of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"visit_id","type":"string","nullable":true,"doc":"PID-18 (recipe pid_18), else PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"visit_id_pid18","type":"string","nullable":true,"doc":"candidate: PID-18 (recipe pid_18) of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -1067,6 +1113,26 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"event_code","type":"string","nullable":true,"doc":"ADT rows: MSH-9 component 2, else EVN-1; null on bed messages","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"patient_id_pid","type":"string","nullable":true,"doc":"candidate: PID-3 (recipe pid_3) of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"patient_id_obx","type":"string","nullable":true,"doc":"candidate: the OBX mrn code value of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
+    ]},
+    {"name": "message_error", "record_version": 1, "primary_key": ["source_offset"], "columns": [
+      {"name":"control_id","type":"string","nullable":true,"doc":"MSH-10 rep 1, when the message parsed","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC, when the message parsed","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"hl7_type","type":"string","nullable":true,"doc":"MSH-9 W, when the message parsed","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"code","type":"string","nullable":false,"doc":"unknown_kind (message_unrouted) or the reject code: utf8, parse, multiple_msh, missing_pid","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes (the whole message, also when truncated)","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"text","type":"string","nullable":false,"doc":"the message text, cut to the profile's options.error_text_max_bytes (UTF-8 boundary)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"truncated","type":"bool","nullable":false,"doc":"text is shorter than the message","unit":"","physical":{"encoding":"scalar","parquet":"BOOLEAN","parquet_logical":"","hdf5":"H5T_STD_U8LE"}}
+    ]},
+    {"name": "message_unrouted", "record_version": 1, "primary_key": ["source_offset"], "columns": [
+      {"name":"control_id","type":"string","nullable":true,"doc":"MSH-10 rep 1, when the message parsed","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC, when the message parsed","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
+      {"name":"hl7_type","type":"string","nullable":true,"doc":"MSH-9 W, when the message parsed","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"code","type":"string","nullable":false,"doc":"unknown_kind (message_unrouted) or the reject code: utf8, parse, multiple_msh, missing_pid","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
+      {"name":"source_length","type":"int32","nullable":false,"doc":"message length in bytes (the whole message, also when truncated)","unit":"byte","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"text","type":"string","nullable":false,"doc":"the message text, cut to the profile's options.error_text_max_bytes (UTF-8 boundary)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"truncated","type":"bool","nullable":false,"doc":"text is shorter than the message","unit":"","physical":{"encoding":"scalar","parquet":"BOOLEAN","parquet_logical":"","hdf5":"H5T_STD_U8LE"}}
     ]}
   ]
 }

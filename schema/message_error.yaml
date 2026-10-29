@@ -1,0 +1,6 @@
+schema_version: 1
+kind: message_error
+common: message_common
+record_version: 1
+primary_key: [source_offset]
+fields: []   # one row per rejected message: utf8, parse, multiple_msh, missing_pid (ISS-146, DV-22/DV-37)

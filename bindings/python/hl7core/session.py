@@ -2,7 +2,8 @@
 
 Message in -> typed columnar batches per profile kind (numpy views over hl7core record batches), row dicts only on request.
 Kinds come from the profile `dispatch` + `kinds` blocks (any ORU service type, plus ADT); no site literal here. Three
-association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds), patient_to_segment (reserved, empty).
+association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds), patient_to_segment (reserved, empty);
+plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per take()/add_list() (ISS-145).
 Times are int64 UTC epoch ns; `KindBatch.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
 Threading (REQ-033, docs/DESIGN.md): a Profile is immutable and shared by any number of threads; a Session (message buffer,
@@ -13,6 +14,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import warnings
 from itertools import repeat
 from typing import Iterable, NamedTuple
 
@@ -52,6 +54,22 @@ class MessageError(Error):
         super().__init__(f"message rejected: {code}" + (f" (control_id {control_id})" if control_id else ""))
 
 
+# frugal: ISS-145
+class Hl7CoreWarning(UserWarning):
+    """Session.take() / add_list() data warnings: one per call, the counts since the previous warning (ISS-145/146)."""
+
+
+_REJECTS = ("utf8", "parse", "multiple_msh", "missing_pid")
+_WARN_KEYS = ("dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors")
+
+
+def _warn_counts(r: dict) -> dict:
+    e, p = r["errors"], r["patient_to_bed"]
+    return {"dropped_no_pid": p.get("dropped_no_pid", 0), "pid_conflict": p.get("pid_conflict", 0),
+            "no_period": e.get("no_period", 0), "unknown": e.get("unknown_kind", 0),
+            "errors": sum(e.get(k, 0) for k in _REJECTS)}
+
+
 class KindInfo(NamedTuple):
     name: str
     output: str
@@ -79,7 +97,10 @@ class Outcomes(NamedTuple):
 
 class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
-    too_wide, bad, empty}, patient_to_bed{obs, null_pid, null_time}. Attribute access mirrors the keys."""
+    too_wide, bad, empty}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}. Attribute access
+    mirrors the keys. patient_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
+    gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
+    mrn that are both present and differ count pid_conflict (both observations kept, DV-11)."""
 
     def __getattr__(self, k):
         try:
@@ -344,21 +365,28 @@ def _time_out(ns: np.ndarray, time: str):
 
 class Outputs:
     """The batches of Session.take(): bed (= bed_to_observation, by profile kind name), adt_events, patient_to_bed,
-    patient_to_segment (reserved: always {}); `profile` = the name of the profile that parsed them (batch metadata, no
-    longer a per-row column: ISS-144)."""
+    message_unrouted (a message with an unknown dispatch: code unknown_kind, ISS-146), message_error (a rejected message:
+    utf8, parse, multiple_msh, missing_pid), patient_to_segment (reserved: always {}); `profile` = the name of the profile
+    that parsed them (batch metadata, no longer a per-row column: ISS-144)."""
 
     # frugal: ISS-144
-    def __init__(self, bed: dict, adt_events: KindBatch, patient_to_bed: KindBatch, profile: str | None = None):
+    # frugal: ISS-146
+    def __init__(self, bed: dict, adt_events: KindBatch, patient_to_bed: KindBatch, profile: str | None = None,
+                 message_unrouted: KindBatch | None = None, message_error: KindBatch | None = None):
         self.profile = profile
         self.bed = bed
         self.bed_to_observation = bed  # the same objects, no copy (section 3.8)
         self.adt_events = adt_events
         self.patient_to_bed = patient_to_bed
+        self.message_unrouted = message_unrouted
+        self.message_error = message_error
         self.patient_to_segment: dict = {}
 
     def __repr__(self):
         b = ", ".join(f"{k}={v.rows}" for k, v in self.bed.items())
-        return f"Outputs(bed[{b}], adt_events={self.adt_events.rows}, patient_to_bed={self.patient_to_bed.rows})"
+        m = "".join(f", {n}={x.rows}" for n, x in (("message_unrouted", self.message_unrouted),
+                                                   ("message_error", self.message_error)) if x is not None)
+        return f"Outputs(bed[{b}], adt_events={self.adt_events.rows}, patient_to_bed={self.patient_to_bed.rows}{m})"
 
 
 # frugal: ISS-132
@@ -378,6 +406,17 @@ class Session:
         self._schema = prof._schema_kinds()
         self._adt_kind = next((k.name for k in prof.kinds() if k.family == "adt"), "adt")
         self._names = self._infos = None
+        self._warned = dict.fromkeys(_WARN_KEYS, 0)  # counts already warned about (ISS-145)
+
+    def _warn(self, where: str):
+        """One Hl7CoreWarning with the nonzero counts since the previous one (dropped_no_pid, pid_conflict, no_period,
+        unknown = unknown_kind dispatches, errors = rejected messages)."""
+        cur = _warn_counts(self._s.report())
+        d = {k: cur[k] - self._warned[k] for k in _WARN_KEYS}
+        self._warned = cur
+        if any(d.values()):
+            warnings.warn(f"hl7core {where}: " + ", ".join(f"{k}={v}" for k, v in d.items() if v), Hl7CoreWarning,
+                          stacklevel=3)
 
     @property
     def bed_kinds(self) -> list[str]:
@@ -395,10 +434,12 @@ class Session:
     # frugal: ISS-138
     def add_list(self, messages, source_offsets=None, *, base: int = 0) -> "Outcomes":
         """Add a sequence of messages in one C++ loop (no per-message Python call). source_offset per message:
-        `source_offsets[i]`, else base + i (so taken rows map back to their message). -> Outcomes (per-message lists)."""
+        `source_offsets[i]`, else base + i (so taken rows map back to their message). -> Outcomes (per-message lists).
+        Warns (Hl7CoreWarning) once with the problem counts since the previous warning."""
         if not isinstance(messages, (list, tuple)):
             messages = list(messages)
         k, e, r, p, c = self._s.add_list(messages, source_offsets, base)
+        self._warn("add_list")
         return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c)
 
     def add_buffer(self, buf, *, split: str = "auto") -> Report:
@@ -410,21 +451,30 @@ class Session:
         """A new DST fold-resolution stream (a new file); a Session starts with none."""
         self._s.reset_stream()
 
+    # frugal: ISS-145
+    # frugal: ISS-146
     def take(self) -> Outputs:
+        """The batches so far (the session starts new ones). Warns (Hl7CoreWarning) once with the problem counts since
+        the previous warning."""
         raws = self._s.take()
         if self._infos is None:  # frugal: ISS-138  a kind's batch schema is fixed for the session: read it once
             self._names = self.bed_kinds
             self._infos = [r.column_infos() for r in raws]
         names, inf = self._names, self._infos
         bed = {n: KindBatch(r, n, self._schema[n], i) for n, r, i in zip(names, raws, inf)}
-        return Outputs(bed, KindBatch(raws[-2], self._adt_kind, "patient_adt_event", inf[-2]),
-                       KindBatch(raws[-1], "patient_to_bed", "patient_to_bed", inf[-1]), self.profile.name)
+        out = Outputs(bed, KindBatch(raws[-4], self._adt_kind, "patient_adt_event", inf[-4]),
+                      KindBatch(raws[-3], "patient_to_bed", "patient_to_bed", inf[-3]), self.profile.name,
+                      KindBatch(raws[-2], "message_unrouted", "message_unrouted", inf[-2]),  # frugal: ISS-146
+                      KindBatch(raws[-1], "message_error", "message_error", inf[-1]))
+        self._warn("take")
+        return out
 
     def report(self) -> Report:
         return Report(self._s.report())
 
     def reset_report(self):
         self._s.reset_report()
+        self._warned = dict.fromkeys(_WARN_KEYS, 0)
 
 
 class MessageRecords:

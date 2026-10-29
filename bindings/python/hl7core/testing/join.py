@@ -1,8 +1,8 @@
 """Reference patient-to-bed join (docs/HL7CORE_PY.md section 4), for tests and the compat layer only; the binding never
 joins. Rule: for each bed observation, the patient of the latest patient_to_bed row on the same bed (hospital, bed_unit,
 bed_id, all non-null) with time_ns <= t (t = column `at`); null if none. Ties on equal time_ns: the later row (input order)
-wins. Null t, null bed key or null time_ns rows never match. A row with a null patient_id can win (null patient columns).
-No expiry (Q36).
+wins. Null t, null bed key or null time_ns rows never match. patient_to_bed has no null-patient_id rows (ISS-145, DV-12:
+an observation without a pid is not stored), so a message without a pid never blanks an earlier mapping. No expiry (Q36).
 """
 from __future__ import annotations
 

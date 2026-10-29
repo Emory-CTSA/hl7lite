@@ -425,6 +425,51 @@ TEST_CASE("c abi 5: session add/add_buffer, take, report counters and resets", "
   hl7c_profile_free(nullptr);
 }
 
+// ABI 5 additive (ISS-145/146): take with the two message slots, the patient_to_bed counter group; the n = bed_count + 2
+// form still works (the message batches are discarded).
+// frugal: verifies ISS-146
+// frugal: verifies ISS-145
+TEST_CASE("c abi 5: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const int32_t nb = hl7c_session_bed_count(s);
+  const std::string bad = "XYZ|nope";
+  const std::string orm = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORM^O01|C2|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                          "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r";
+  const std::string nopid = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORU^R01|C3|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                            "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r";
+  for (const std::string* m : {&bad, &orm, &nopid})
+    REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 100, nullptr).code == HL7C_OK);
+  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "dropped_no_pid") == 1);
+  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "pid_conflict") == 0);
+  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "obs") == 0);
+  CHECK(hl7c_session_counter_count(s, HL7C_COUNTERS_PATIENT_TO_BED) == 5);
+  CHECK(counter(s, HL7C_COUNTERS_ERRORS, hl7c_bed_error_name(HL7C_BED_UNKNOWN_KIND)) == 1);
+  std::vector<hl7c_batch*> wrong(static_cast<std::size_t>(nb + 3), nullptr);
+  CHECK(hl7c_session_take(s, wrong.data(), nb + 3).code == HL7C_E_RANGE);
+  Taken t;
+  t.b.assign(static_cast<std::size_t>(nb + 2 + HL7C_SESSION_TAKE_MESSAGES), nullptr);
+  REQUIRE(hl7c_session_take(s, t.b.data(), static_cast<int32_t>(t.b.size())).code == HL7C_OK);
+  const hl7c_batch* unrouted = t.b[static_cast<std::size_t>(nb + 2)];
+  const hl7c_batch* errors = t.b[static_cast<std::size_t>(nb + 3)];
+  CHECK(hl7c_batch_column_count(unrouted) == 8);
+  CHECK(hl7c_batch_column_count(errors) == 8);
+  CHECK(hl7c_batch_rows(unrouted) == 1);
+  CHECK(hl7c_batch_rows(errors) == 1);
+  REQUIRE(hl7c_session_add(s, bad.data(), static_cast<int64_t>(bad.size()), 0, nullptr).code == HL7C_OK);
+  Taken old;
+  take_all(s, old);  // bed_count + 2: the message_error row is dropped with the batch
+  Taken after;
+  after.b.assign(t.b.size(), nullptr);
+  REQUIRE(hl7c_session_take(s, after.b.data(), static_cast<int32_t>(after.b.size())).code == HL7C_OK);
+  CHECK(hl7c_batch_rows(after.b[static_cast<std::size_t>(nb + 3)]) == 0);
+  hl7c_session_reset_report(s);
+  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "dropped_no_pid") == 0);
+  hl7c_session_free(s);
+  hl7c_profile_free(p);
+}
+
 // frugal: verifies ISS-132
 TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][bed]") {
   auto spans = [](const std::string& buf, int32_t mode) {

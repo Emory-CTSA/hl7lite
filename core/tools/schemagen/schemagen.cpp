@@ -60,6 +60,7 @@ struct Kind {
   int group = 0;  // index of the shared column group (0 = `common`, then common.yaml `groups` in order)
   int record_version = 0;
   std::vector<Field> cols;
+  std::vector<std::string> pk;  // the kind's own `primary_key` (ISS-146: message_* kinds have no seq), else common.yaml's
 };
 struct Schema {
   int version = 0;
@@ -132,6 +133,8 @@ void validate_kind(const Kind& k, const std::string& file) {
   }
 }
 
+const std::vector<std::string>& pk_of(const Schema& s, const Kind& k) { return k.pk.empty() ? s.pk : k.pk; }
+
 // frugal: DES-011
 // frugal: REQ-024
 Schema load(const fs::path& dir) {
@@ -172,7 +175,7 @@ Schema load(const fs::path& dir) {
   for (const auto& p : files) {
     const std::string f = p.string();
     YAML::Node n = YAML::LoadFile(f);
-    check_keys(n, {"schema_version", "kind", "common", "record_version", "fields"}, f);
+    check_keys(n, {"schema_version", "kind", "common", "record_version", "primary_key", "fields"}, f);
     if (parse_version(n, "schema_version", f) != s.version) fail(f, "schema_version differs from common.yaml");
     Kind k;
     if (!n["kind"]) fail(f, "missing kind");
@@ -185,6 +188,8 @@ Schema load(const fs::path& dir) {
       k.group = static_cast<int>(g - gnames.begin());
     }
     k.cols = heads[static_cast<std::size_t>(k.group)];
+    if (n["primary_key"])
+      for (const auto& pn : n["primary_key"]) k.pk.push_back(pn.as<std::string>());
     if (n["fields"])
       for (const auto& fn : n["fields"]) k.cols.push_back(parse_field(fn, f));
     // frugal: ISS-144: the trailer (extras) belongs to the `common` kinds; the named groups carry no positional extras
@@ -199,7 +204,7 @@ Schema load(const fs::path& dir) {
     if (!knames.insert(k.name).second) fail(cf, "duplicate kind '" + k.name + "'");
   if (s.kinds.empty()) fail(cf, "no kinds");
   for (const auto& k : s.kinds)
-    for (const auto& pk : s.pk) {
+    for (const auto& pk : pk_of(s, k)) {
       auto it = std::find_if(k.cols.begin(), k.cols.end(), [&](const Field& f) { return f.name == pk; });
       if (it == k.cols.end() || it->nullable || it->is_list() || it->is_extras())
         fail(cf, "primary_key column '" + pk + "' must be a non-nullable scalar in " + k.name);
@@ -279,7 +284,13 @@ std::string emit_json(const Schema& s) {
   o << "  ],\n  \"kinds\": [\n";
   for (size_t k = 0; k < s.kinds.size(); ++k) {
     const Kind& kd = s.kinds[k];
-    o << "    {\"name\": " << jstr(kd.name) << ", \"record_version\": " << kd.record_version << ", \"columns\": [\n";
+    o << "    {\"name\": " << jstr(kd.name) << ", \"record_version\": " << kd.record_version;
+    if (!kd.pk.empty()) {  // only a kind with its own key: the existing kinds' text is unchanged
+      o << ", \"primary_key\": [";
+      for (size_t i = 0; i < kd.pk.size(); ++i) o << (i ? "," : "") << jstr(kd.pk[i]);
+      o << "]";
+    }
+    o << ", \"columns\": [\n";
     for (size_t i = 0; i < kd.cols.size(); ++i) o << col_json(kd.cols[i], "      ") << (i + 1 < kd.cols.size() ? ",\n" : "\n");
     o << "    ]}" << (k + 1 < s.kinds.size() ? ",\n" : "\n");
   }
@@ -357,7 +368,8 @@ std::string emit_postgres(const Schema& s) {
       o << "  " << f.name << " " << t << (f.nullable ? "" : " NOT NULL") << ",\n";
     }
     o << "  PRIMARY KEY (";
-    for (size_t i = 0; i < s.pk.size(); ++i) o << (i ? ", " : "") << s.pk[i];
+    const auto& pk = pk_of(s, k);
+    for (size_t i = 0; i < pk.size(); ++i) o << (i ? ", " : "") << pk[i];
     o << ")\n);\n";
   }
   return o.str();
@@ -376,7 +388,8 @@ std::string emit_cql(const Schema& s) {
       o << "  " << f.name << " " << t << ",\n";
     }
     o << "  PRIMARY KEY (";
-    for (size_t i = 0; i < s.pk.size(); ++i) o << (i ? ", " : "") << s.pk[i];
+    const auto& pk = pk_of(s, k);
+    for (size_t i = 0; i < pk.size(); ++i) o << (i ? ", " : "") << pk[i];
     o << ")\n);\n";
   }
   return o.str();

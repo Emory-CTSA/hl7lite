@@ -25,7 +25,7 @@ namespace {
   X(sample_period_ms) X(samples) X(samples_text) X(event_code) X(event_time_ns) X(event_tz_offset_min) X(patient_id)        \
   X(patient_id_raw) X(visit_id) X(visit_id_pid18) X(visit_id_pv119) X(prior_hospital) X(prior_bed_unit) X(prior_bed_id)      \
   X(prior_bed_raw) X(patient_name) X(given_name) X(family_name) X(middle_initial) X(patient_class) X(time_ns) X(source)      \
-  X(patient_id_pid) X(patient_id_obx)
+  X(patient_id_pid) X(patient_id_obx) X(code) X(text) X(truncated)
 
 enum F : std::size_t {
 #define X(n) f_##n,
@@ -114,6 +114,11 @@ class Row {
     b_.append_f32(l_.pos[f], *v);
     done_[l_.pos[f]] = 1;
   }
+  void b8(F f, bool v) {
+    if (!has(f)) return;
+    b_.append_int(l_.pos[f], v ? 1 : 0);
+    done_[l_.pos[f]] = 1;
+  }
   void push_f32(F f, float v) {
     if (has(f)) b_.list_push_f32(l_.pos[f], v);
   }
@@ -148,6 +153,33 @@ std::string_view comp(std::string_view s, std::size_t n, char sep) {
 
 // "" and the legacy missing-name markers `""` and `U` (hl7lite extract_pid_from_obx) are no name.
 std::string_view name_or_empty(std::string_view v) { return v == "\"\"" || v == "U" ? std::string_view() : v; }
+
+// The message text for message_unrouted / message_error (ISS-146, O-9): at most cap bytes, cut on a UTF-8 boundary;
+// an invalid byte becomes U+FFFD. Returns true when the text is shorter than the message (truncated).
+bool error_text(std::string_view msg, std::size_t cap, std::string& out) {
+  out.clear();
+  if (valid_utf8(msg)) {
+    if (msg.size() <= cap) {
+      out.assign(msg);
+      return false;
+    }
+    std::size_t n = cap;
+    while (n > 0 && (static_cast<unsigned char>(msg[n]) & 0xC0) == 0x80) --n;  // msg[cap] exists: size > cap
+    out.assign(msg.substr(0, n));
+    return true;
+  }
+  static constexpr std::string_view kRepl = "\xEF\xBF\xBD";
+  for (std::size_t i = 0; i < msg.size();) {
+    const unsigned char c = static_cast<unsigned char>(msg[i]);
+    const std::size_t len = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+    const bool ok = len != 0 && i + len <= msg.size() && valid_utf8(msg.substr(i, len));
+    const std::string_view piece = ok ? msg.substr(i, len) : kRepl;
+    if (out.size() + piece.size() > cap) return true;
+    out.append(piece);
+    i += ok ? len : 1;
+  }
+  return false;
+}
 
 }  // namespace
 
@@ -455,6 +487,31 @@ void BedRowBuilder::put_p2b(const Header& h, P2bSource src, const ObxPat* pat, c
   if (!t.ns) ++rep_.patient_to_bed.null_time;
 }
 
+// One message_unrouted / message_error row (ISS-146). parsed: msg_ holds the message (MSH fields readable); MSH-7 is parsed
+// without the fold resolver and without counting, so the time stream and report.time do not change.
+// frugal: ISS-146
+void BedRowBuilder::put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed) {
+  Row w(b, b.kind());
+  if (parsed) {
+    const Separators& sp = msg_.separators();
+    const std::string_view c = msg_.field(0, 10);
+    w.str(f_control_id, c.substr(0, c.find(sp.rep)));
+    const std::string_view t7 = msg_.field(0, 7);
+    const std::string_view s = nul(comp(t7.substr(0, t7.find(sp.rep)), 1, sp.comp));
+    if (!s.empty())
+      if (const TimeValue v = tp_.parse(s); v.ok()) w.ts(f_msg_time_ns, v.utc_ns);
+    w.str(f_hl7_type, msg_.field(0, 9));
+  }
+  w.str(f_code, bed_err_name(code));
+  w.i64(f_source_offset, source_offset);
+  w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+  std::string text;
+  const bool cut = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
+  w.str(f_text, text);
+  w.b8(f_truncated, cut);
+  w.end();
+}
+
 // The rows of one OBR of a bed kind; returns how many were stored.
 std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h,
                                int& seq, std::size_t len, Tm& obr_start) {
@@ -618,6 +675,8 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     o.err = e;
     count(e);
     tres_ = saved;  // a rejected message does not advance the fold stream
+    // frugal: ISS-146 (DV-22/DV-37): the rejected message is kept whole in message_error
+    put_message(out_.message_error, msg, source_offset, e, e != BedErr::utf8 && e != BedErr::parse);
     return o;
   };
   if (!valid_utf8(msg)) return reject(BedErr::utf8);
@@ -655,9 +714,13 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     std::size_t bed;
   };
   std::vector<Obr> obrs;  // the OBRs of an emitted bed kind (per OBR dispatch, Q19)
+  bool unrouted = false;  // frugal: ISS-146: an unknown dispatch -> one message_unrouted row
   if (!adt) {
-    if (first_obr == kNoCol)
-      count(mspec && mspec->family == KindSpec::Family::patient ? BedErr::delayed_kind : BedErr::unknown_kind);
+    if (first_obr == kNoCol) {
+      const bool delayed = mspec && mspec->family == KindSpec::Family::patient;
+      count(delayed ? BedErr::delayed_kind : BedErr::unknown_kind);
+      unrouted = !delayed;
+    }
     for (std::size_t i = first_obr; first_obr != kNoCol && i < m.segment_count(); ++i) {
       if (!m.is_segment(i, kObr)) continue;
       std::size_t end = i + 1;
@@ -665,6 +728,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
       const KindSpec* k = prof_->kind(res_.kind_for(m, i));
       if (!k || k->family == KindSpec::Family::adt) {
         count(BedErr::unknown_kind);
+        unrouted = true;
       } else if (k->family == KindSpec::Family::patient) {
         count(BedErr::delayed_kind);
       } else if (const auto it = std::find(bed_specs_.begin(), bed_specs_.end(), k); it != bed_specs_.end()) {
@@ -674,6 +738,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     }
   }
   o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
+  if (unrouted) put_message(out_.message_unrouted, msg, source_offset, BedErr::unknown_kind, true);
   const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
   if (!want_adt && obrs.empty()) return o;  // nothing to emit: counted above
   if (obx_early) count(BedErr::obx_before_obr);
@@ -713,7 +778,10 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
       o.rows = 1;
       ++rep_.rows[mspec->name];
     }
-    if (opt_.patient_to_bed && mspec->map_header) put_p2b(h, P2bSource::adt, nullptr, none, h.msh_time, 0);
+    if (opt_.patient_to_bed && mspec->map_header) {  // frugal: ISS-145: no pid, no observation (the event row is kept)
+      if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, none, h.msh_time, 0);
+      else ++rep_.patient_to_bed.dropped_no_pid;
+    }
     return o;
   }
 
@@ -734,10 +802,22 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     o.rows += n;
     rep_.rows[ob.spec->name] += n;
   }
-  if (opt_.patient_to_bed && h.pid != kNoCol) {  // frugal: ISS-137 (Q36): no PID, no observation
+  // frugal: ISS-145 (DV-11, DV-12/DV-36, O-5): each observation needs a non-empty patient id from its own source (PID-3
+  // for source 1, the OBX mrn code for source 2); one without is dropped and counted, the bed rows stay. Two non-empty ids
+  // that differ count pid_conflict and both observations are kept.
+  if (opt_.patient_to_bed) {
+    const std::string_view pid_id = h.pid != kNoCol ? nul(h.mrn) : std::string_view();
+    const std::string_view obx_id = pat.mrn ? nul(*pat.mrn) : std::string_view();
     int pseq = 0;
-    if (header_obs) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time, pseq++);
-    if (pat.found) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, pseq++);
+    if (header_obs) {
+      if (!pid_id.empty()) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time, pseq++);
+      else ++rep_.patient_to_bed.dropped_no_pid;
+    }
+    if (pat.found) {
+      if (!obx_id.empty()) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, pseq++);
+      else ++rep_.patient_to_bed.dropped_no_pid;
+    }
+    if (!pid_id.empty() && !obx_id.empty() && pid_id != obx_id) ++rep_.patient_to_bed.pid_conflict;
   }
   return o;
 }

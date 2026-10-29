@@ -54,6 +54,7 @@ struct hl7c_session {
   explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::BedOptions o) : rb(std::move(p), std::move(o)) {}
   hl7core::BedRowBuilder rb;
   hl7core::BedRowBuilder::Outcome last;  // backs hl7c_outcome's pointers until the next add
+  mutable std::map<std::string, std::uint64_t> p2b;  // HL7C_COUNTERS_PATIENT_TO_BED view (fixed keys: names stay valid)
 };
 
 namespace {
@@ -225,6 +226,15 @@ const std::map<std::string, std::uint64_t>* counters(const hl7c_session* s, int3
     case HL7C_COUNTERS_ROWS: return &r.rows;
     case HL7C_COUNTERS_ERRORS: return &r.errors;
     case HL7C_COUNTERS_TIME: return &r.time;
+    case HL7C_COUNTERS_PATIENT_TO_BED: {  // frugal: ISS-145: a name view of BedReport::P2b, rebuilt per call
+      auto& m = s->p2b;
+      m["obs"] = r.patient_to_bed.obs;
+      m["null_pid"] = r.patient_to_bed.null_pid;
+      m["null_time"] = r.patient_to_bed.null_time;
+      m["dropped_no_pid"] = r.patient_to_bed.dropped_no_pid;
+      m["pid_conflict"] = r.patient_to_bed.pid_conflict;
+      return &m;
+    }
     default: return nullptr;
   }
 }
@@ -671,7 +681,7 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!out) return err(HL7C_E_ARG, 1);
   const int32_t nb = hl7c_session_bed_count(s);
-  if (n != nb + 2) return err(HL7C_E_RANGE, n);
+  if (n != nb + 2 && n != nb + 2 + HL7C_SESSION_TAKE_MESSAGES) return err(HL7C_E_RANGE, n);  // frugal: ISS-146
   std::vector<std::unique_ptr<hl7c_batch>> hold;
   try {
     hold.reserve(static_cast<std::size_t>(n));
@@ -680,6 +690,10 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
       hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.bed[static_cast<std::size_t>(i)]), {}}));
     hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.adt_events), {}}));
     hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.patient_to_bed), {}}));
+    if (n > nb + 2) {
+      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_unrouted), {}}));
+      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_error), {}}));
+    }
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {

@@ -549,24 +549,167 @@ TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or val
 }
 
 // frugal: verifies REQ-068
-TEST_CASE("bed rows: null pid and null time observations are kept and counted", "[bed_rows]") {
+// ISS-145 (DV-12/DV-36): an empty PID-3 drops the observation (counted dropped_no_pid), the event row stays; a null time
+// is kept and counted.
+// frugal: verifies ISS-145
+TEST_CASE("bed rows: an empty pid drops the observation, a null time is kept, both counted", "[bed_rows][iss145]") {
   BedRowBuilder rb(emory());
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\r" + kPv1).err == BedErr::ok);              // empty PID-3
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\"\"\r" + kPv1).err == BedErr::ok);          // HL7 null PID-3
   REQUIRE(rb.add(msh("ADT^A01", "2.6", "") + kPid + kPv1).err == BedErr::ok);                 // no MSH-7
   REQUIRE(rb.add(msh("ADT^A01", "2.6", "2024010203040") + kPid + kPv1).err == BedErr::ok);    // bad MSH-7
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + kPid).err == BedErr::ok);                             // no PV1: null bed
+  CHECK(rb.outputs().adt_events.rows() == 5);  // the messages are never skipped
   const RecordBatch& p = rb.outputs().patient_to_bed;
-  REQUIRE(p.rows() == 4);
-  CHECK(str(p, "patient_id", 0) == std::nullopt);
-  CHECK(str(p, "bed_id", 0) == "T434-01");
+  REQUIRE(p.rows() == 3);
+  for (std::size_t r = 0; r < 3; ++r) CHECK(str(p, "patient_id", r) == "MRN7");
+  CHECK(i64(p, "time_ns", 0) == std::nullopt);
   CHECK(i64(p, "time_ns", 1) == std::nullopt);
-  CHECK(i64(p, "time_ns", 2) == std::nullopt);
-  CHECK(str(p, "patient_id", 2) == "MRN7");
-  CHECK(str(p, "bed_id", 3) == std::nullopt);
-  CHECK(rb.report().patient_to_bed.null_pid == 1);
+  CHECK(str(p, "bed_id", 2) == std::nullopt);
+  CHECK(rb.report().patient_to_bed.null_pid == 0);
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().patient_to_bed.pid_conflict == 0);
   CHECK(rb.report().patient_to_bed.null_time == 2);
   CHECK(terr(rb, "too_short") == 1);
   CHECK(err(rb, BedErr::missing_segment) == 1);
+}
+
+// ISS-145 (O-5): each observation stands on its own source's id: no PID segment keeps the OBX-code observation; an OBX
+// code set without an mrn drops only that one; a PID id and an OBX mrn that differ count pid_conflict.
+// frugal: verifies ISS-145
+TEST_CASE("bed rows: no-pid policy per patient source, pid_conflict", "[bed_rows][iss145]") {
+  BedRowBuilder rb(emory());
+  const string codes = "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\rOBX|3|NM|1^HR^MDC||72\r";
+  // no PID: the PID observation is dropped, the OBX one is kept, the bed rows stay
+  const auto a = rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + codes);
+  CHECK(a.err == BedErr::ok);
+  CHECK(a.rows == 3);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  CHECK(u8(p, "source", 0) == 2);
+  CHECK(str(p, "patient_id", 0) == "OBXMRN");
+  CHECK(str(p, "patient_id_pid", 0) == std::nullopt);
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);
+  // PID present, the OBX codes carry a name but no mrn: the OBX observation is dropped
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|ST|67933^FIRST^MDC||ANN\r").err == BedErr::ok);
+  REQUIRE(p.rows() == 2);
+  CHECK(u8(p, "source", 1) == 1);
+  CHECK(str(p, "patient_id", 1) == "MRN7");
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().patient_to_bed.pid_conflict == 0);
+  // both ids, different: two observations, one conflict
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + codes).err == BedErr::ok);
+  REQUIRE(p.rows() == 4);
+  CHECK(rb.report().patient_to_bed.pid_conflict == 1);
+  // both ids, equal: no conflict
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|ST|3426^MRN^CAPSULE||MRN7\r").err == BedErr::ok);
+  CHECK(p.rows() == 6);
+  CHECK(rb.report().patient_to_bed.pid_conflict == 1);
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().patient_to_bed.null_pid == 0);
+}
+
+namespace {
+std::shared_ptr<const Profile> emory_cap(int cap) {
+  string j = emory_json();
+  REQUIRE(j.front() == '{');
+  j.insert(1, "\"options\":{\"error_text_max_bytes\":" + std::to_string(cap) + "},");
+  return load(j);
+}
+bool b8(const RecordBatch& b, const char* name, std::size_t row) { return b.column(col(b, name)).data[row] != 0; }
+}  // namespace
+
+// ISS-146 (DV-22/DV-37): a rejected message is one message_error row with its whole text; MSH fields when it parsed.
+// frugal: verifies ISS-146
+TEST_CASE("bed rows: rejected messages are kept in message_error", "[bed_rows][iss146]") {
+  BedRowBuilder rb(emory());
+  const string adt = msh("ADT^A02", "2.6", "20240102030405-0500", "C9") + "EVN|A02|20240102040000-0500\r" + kPv1;
+  const string two = msh("ORU^R01", "2.6") + msh("ORU^R01", "2.6");
+  REQUIRE(rb.add("\xff\xfeMSH", 10).err == BedErr::utf8);
+  REQUIRE(rb.add("garbage", 20).err == BedErr::parse);
+  REQUIRE(rb.add(two, 30).err == BedErr::multiple_msh);
+  REQUIRE(rb.add(adt, 40).err == BedErr::missing_pid);
+  const RecordBatch& e = rb.outputs().message_error;
+  REQUIRE(e.rows() == 4);
+  CHECK(str(e, "code", 0) == "utf8");
+  CHECK(str(e, "text", 0) == "\xEF\xBF\xBD\xEF\xBF\xBDMSH");  // invalid bytes -> U+FFFD
+  CHECK(str(e, "control_id", 0) == std::nullopt);
+  CHECK(str(e, "hl7_type", 0) == std::nullopt);
+  CHECK(i64(e, "source_offset", 0) == 10);
+  CHECK(i32(e, "source_length", 0) == 5);
+  CHECK(str(e, "code", 1) == "parse");
+  CHECK(str(e, "text", 1) == "garbage");
+  CHECK(str(e, "code", 2) == "multiple_msh");
+  CHECK(str(e, "control_id", 2) == "C1");
+  CHECK(str(e, "text", 2) == two);
+  CHECK(str(e, "code", 3) == "missing_pid");
+  CHECK(str(e, "control_id", 3) == "C9");
+  CHECK(str(e, "hl7_type", 3) == "ADT^A02");
+  CHECK(i64(e, "msg_time_ns", 3) == kT);
+  CHECK(str(e, "text", 3) == adt);
+  for (std::size_t r = 0; r < 4; ++r) CHECK_FALSE(b8(e, "truncated", r));
+  CHECK(rb.outputs().message_unrouted.rows() == 0);
+  CHECK(rb.outputs().adt_events.rows() == 0);
+  const BedOutputs o = rb.take();
+  CHECK(o.message_error.rows() == 4);
+  CHECK(rb.outputs().message_error.rows() == 0);
+}
+
+// ISS-146 (DV-22): an unknown dispatch (message type or OBR-4) is one message_unrouted row; MSH-9 whole in hl7_type.
+// frugal: verifies ISS-146
+TEST_CASE("bed rows: unknown dispatch is kept in message_unrouted", "[bed_rows][iss146]") {
+  BedRowBuilder rb(emory());
+  const string orm = msh("ORM^O01^ORM_O01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r";
+  const auto a = rb.add(orm, 7);
+  CHECK(a.err == BedErr::ok);
+  CHECK(a.rows == 0);
+  const string mixed = msh("ORU^R01", "2.6") + kPid + kPv1 + "OBR|1||X|55555^unknown^L\rOBX|1|NM|1^HR^MDC||1\r" + vitals_obr() +
+                       "OBX|1|NM|1^HR^MDC||72\r";
+  const auto b = rb.add(mixed, 8);
+  CHECK(b.rows == 1);  // the routed OBR still gives its rows
+  const RecordBatch& u = rb.outputs().message_unrouted;
+  REQUIRE(u.rows() == 2);
+  CHECK(str(u, "code", 0) == "unknown_kind");
+  CHECK(str(u, "hl7_type", 0) == "ORM^O01^ORM_O01");
+  CHECK(str(u, "control_id", 0) == "C1");
+  CHECK(i64(u, "msg_time_ns", 0) == kT);
+  CHECK(i64(u, "source_offset", 0) == 7);
+  CHECK(str(u, "text", 0) == orm);
+  CHECK(str(u, "text", 1) == mixed);
+  CHECK(rb.outputs().message_error.rows() == 0);
+  CHECK(err(rb, BedErr::unknown_kind) == 2);
+}
+
+// ISS-146 (O-9): options.error_text_max_bytes caps text on a UTF-8 boundary and sets truncated; source_length stays whole.
+// frugal: verifies ISS-146
+TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]") {
+  CHECK(emory()->error_text_max_bytes == 1048576);
+  BedRowBuilder rb(emory_cap(6));
+  REQUIRE(rb.add("garbag\xC3\xA9", 0).err == BedErr::parse);     // 8 bytes: cut to 6
+  REQUIRE(rb.add("garba\xC3\xA9xyz", 0).err == BedErr::parse);   // a cut inside U+00E9 backs off to 5
+  REQUIRE(rb.add("short", 0).err == BedErr::parse);
+  REQUIRE(rb.add("\xffgarbage", 0).err == BedErr::utf8);         // U+FFFD (3 bytes) + "gar"
+  const RecordBatch& e = rb.outputs().message_error;
+  REQUIRE(e.rows() == 4);
+  CHECK(str(e, "text", 0) == "garbag");
+  CHECK(b8(e, "truncated", 0));
+  CHECK(i32(e, "source_length", 0) == 8);
+  CHECK(str(e, "text", 1) == "garba");
+  CHECK(b8(e, "truncated", 1));
+  CHECK(str(e, "text", 2) == "short");
+  CHECK_FALSE(b8(e, "truncated", 2));
+  CHECK(str(e, "text", 3) == "\xEF\xBF\xBDgar");
+  CHECK(b8(e, "truncated", 3));
+  BedRowBuilder none(emory_cap(0));
+  REQUIRE(none.add("garbage", 0).err == BedErr::parse);
+  CHECK(str(none.outputs().message_error, "text", 0) == "");
+  CHECK(b8(none.outputs().message_error, "truncated", 0));
+  const LoadResult good = load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":5}}");
+  REQUIRE(good.ok());
+  CHECK(good.profile->error_text_max_bytes == 5);
+  CHECK(load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":-1}}").error.code ==
+        ProfileErr::bad_value);
+  CHECK_FALSE(load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"other\":1}}").ok());
 }
 
 // Q36 (owner, 2026-10-29): no PID segment. ADT: rejected and counted, nothing stored. Bed message: rows kept, no
@@ -590,6 +733,8 @@ TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patient_to
   CHECK(rb.outputs().find("vitals")->rows() == 1);
   CHECK(rb.outputs().patient_to_bed.rows() == p_rows);
   CHECK(err(rb, BedErr::missing_pid) == 1);  // a bed message is not an error
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);  // ISS-145 (F14): its PID observation is counted
+  CHECK(rb.outputs().message_error.rows() == 1);         // ISS-146: the rejected ADT is kept
 }
 
 // Q9: both patient sources of a vitals message are observations; both candidates on every row.

@@ -23,12 +23,15 @@ def _safe(name: str) -> str:
 
 # frugal: ISS-132
 def write_outputs_parquet(outputs: Outputs, out_dir, stem: str = "hl7", *, empty: bool = False) -> dict[str, str]:
-    """One file per output: <stem>.bed.<kind>.parquet, <stem>.adt_events.parquet, <stem>.patient_to_bed.parquet.
-    Empty batches are skipped unless `empty`. Returns {output name: path}."""
+    """One file per output: <stem>.bed.<kind>.parquet, <stem>.adt_events.parquet, <stem>.patient_to_bed.parquet,
+    <stem>.message_unrouted.parquet, <stem>.message_error.parquet (ISS-146). Empty batches are skipped unless `empty`.
+    Returns {output name: path}."""
     out_dir = os.fspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     items = [(f"bed.{k}", b) for k, b in outputs.bed.items()]
     items += [("adt_events", outputs.adt_events), ("patient_to_bed", outputs.patient_to_bed)]
+    items += [(n, b) for n, b in (("message_unrouted", outputs.message_unrouted), ("message_error", outputs.message_error))
+              if b is not None]  # frugal: ISS-146
     written = {}
     for name, b in items:
         if b.rows == 0 and not empty:

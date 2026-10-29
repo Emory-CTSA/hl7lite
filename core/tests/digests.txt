@@ -8,6 +8,8 @@ bed_numeric_sample 1 eef89b84367596f4
 bed_waveform_segment 1 20b7b360d82333c9
 patient_adt_event 1 f5ac342268f5357a
 patient_to_bed 1 d4f83d68dda6d48f
+message_error 1 4483df4b4359af65
+message_unrouted 1 c948ce75f9c02f2c
 adt_event 42 38ae2841f87290b1
 alarm 42 add5d2d8d9027cca
 lab_result 42 4889680aa66696d3
@@ -18,3 +20,5 @@ bed_numeric_sample 42 a9a0950bb6c60ce1
 bed_waveform_segment 42 82afe8ee6488c01c
 patient_adt_event 42 e81b0bd03a9e59d9
 patient_to_bed 42 889badb49d2d8627
+message_error 42 7bca8c943506e0d9
+message_unrouted 42 fc7899909d221684

@@ -1,0 +1,6 @@
+schema_version: 1
+kind: message_unrouted
+common: message_common
+record_version: 1
+primary_key: [source_offset]
+fields: []   # one row per message with an OBR (or an OBR-less message) whose dispatch names no kind: code unknown_kind (ISS-146, DV-22)

@@ -87,10 +87,11 @@ CASES = [
     ("DV-21", "two_obr_kinds",
      vitals() + "\nOBR|2||OBS2|196616^MDC_EVT_ALARM^SCT|||" + T + "\nOBX|1|ST|196616^MDC_EVT_ALARM^MDC||X||||||F|||" + T,
      ["msg_type"], ["service"], ()),
-    ("DV-22", "oru_code_in_orm", oru("182777000", "m", kind="ORM^O01"), ["msg_type"], ["service"], ("errors",)),
+    ("DV-22", "oru_code_in_orm", oru("182777000", "m", kind="ORM^O01"), ["msg_type"], ["service"],
+     ("errors", "message_unrouted")),  # ISS-146
     ("DV-23", "missing_pid", vitals(with_pid=False), ["pid"], ["patient_id"], ("errors", "patient_to_bed")),
     ("DV-23", "adt_missing_pid", "\n".join(s for s in adt().split("\n") if not s.startswith("PID")), ["pid"], ["patient_id"],
-     ("errors", "patient_to_bed")),  # frugal: ISS-137
+     ("errors", "patient_to_bed", "message_error")),  # frugal: ISS-137 (message_error: ISS-146)
     ("DV-23", "missing_pv1", vitals(with_pv1=False), ["bed_id"], ["bed_id"], ("errors",)),
     ("DV-23", "adt_missing_pv1", adt().rsplit("\n", 1)[0], ["bed_id"], ["bed_id"], ("errors",)),
     ("DV-24", "event_msh_vs_evn", adt("A01", evn="A08"), *EVT),
@@ -106,9 +107,10 @@ CASES = [
      ["visit_id", "middle_initial", "src", "ref_range", "obr_end_ns"], ()),
     ("DV-35", "vitals_columns", vitals(), ["pd_samp_ms", "nsamp"], ["pd_samp_ms", "nsamp"], ()),
     ("DV-36", "vitals_patient_observations", vitals(), ["pid"], ["patient_id"], PB),
-    ("DV-37", "orm_message", msh("ORM^O01") + "\n" + pid() + "\nPV1|1|I|" + BED, ["control_id"], ["control_id"], ("errors",)),
-    ("DV-37", "empty_message", "", [], [], ("errors",)),
-    ("DV-37", "garbage_message", "hello world", [], [], ("errors",)),
+    ("DV-37", "orm_message", msh("ORM^O01") + "\n" + pid() + "\nPV1|1|I|" + BED, ["control_id"], ["control_id"],
+     ("errors", "message_unrouted")),  # ISS-146
+    ("DV-37", "empty_message", "", [], [], ("errors", "message_error")),
+    ("DV-37", "garbage_message", "hello world", [], [], ("errors", "message_error")),
     ("DV-38", "bed_unparseable", vitals(bed="ZZZ"), ["bed_id"], ["bed_id", "bed_raw"], ("errors",)),
 ]
 BACKENDS = (*H.VERSIONS, "core")
@@ -292,23 +294,26 @@ PINS = {
         '0.1.0': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
         '0.1.5': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
         '0.2.0': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
+        # ISS-145 (DV-11 done): both observations kept with their source; the disagreement is counted (and warned)
         'core': ('vitals', None, 2, ['P1', 'OBXMRN'], {'patient_id': 'P1', 'patient_id_obx': 'OBXMRN', 'patient_id_pid': 'P1', 'source': 1},
- {'patient_to_bed': {'obs': 2}}),
+ {'patient_to_bed': {'obs': 2, 'pid_conflict': 1}}),
     },
     # DV-12
     'empty_pid_only': {
         '0.1.0': ('vitals', 1, ['', ''], {'pid': ''}),
         '0.1.5': ('vitals', 1, ['', ''], {'pid': ''}),
         '0.2.0': ('vitals', 1, ['', ''], {'pid': ''}),
-        'core': ('vitals', None, 1, [None], {'patient_id': None}, {'patient_to_bed': {'null_pid': 1, 'obs': 1}}),
+        # ISS-145 (DV-12 done): no pid, no patient_to_bed row; the bed row is kept; counted (and warned)
+        'core': ('vitals', None, 1, [], {'patient_id': '<absent>'}, {'patient_to_bed': {'dropped_no_pid': 1}}),
     },
     # DV-12
     'empty_pid_with_obx_pid': {
         '0.1.0': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
         '0.1.5': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
         '0.2.0': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
-        'core': ('vitals', None, 2, [None, 'OBXMRN'], {'patient_id': None, 'patient_id_obx': 'OBXMRN', 'patient_id_pid': None},
- {'patient_to_bed': {'null_pid': 1, 'obs': 2}}),
+        # ISS-145 (DV-12 done, O-5): the PID observation is dropped, the OBX-code one stands on its own id
+        'core': ('vitals', None, 2, ['OBXMRN'], {'patient_id': 'OBXMRN', 'patient_id_obx': 'OBXMRN', 'patient_id_pid': None},
+ {'patient_to_bed': {'dropped_no_pid': 1, 'obs': 1}}),
     },
     # DV-13
     'profile_names': {
@@ -445,21 +450,26 @@ PINS = {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('unknown', None, 0, [], {'service': '<absent>'}, {'errors': {'unknown_kind': 1}}),
+        # ISS-146 (DV-22 done): unknown -> message_unrouted (whole MSH-9 in hl7_type) and a warning
+        'core': ('unknown', None, 0, [], {'service': '<absent>'},
+                 {'errors': {'unknown_kind': 1}, 'message_unrouted': [('unknown_kind', 'ORM^O01', False)]}),
     },
     # DV-23
     'missing_pid': {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('vitals', None, 1, [], {'patient_id': '<absent>'}, {}),  # bed rows kept, no patient_to_bed row (Q36, ISS-137)
+        # bed rows kept, no patient_to_bed row (Q36, ISS-137); the dropped PID observation is counted (ISS-145, F14)
+        'core': ('vitals', None, 1, [], {'patient_id': '<absent>'}, {'patient_to_bed': {'dropped_no_pid': 1}}),
     },
     # DV-23
     'adt_missing_pid': {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('', 'missing_pid', 0, [], {'patient_id': '<absent>'}, {'errors': {'missing_pid': 1}}),  # Q36, ISS-137
+        # Q36, ISS-137; the rejected message is kept in message_error (ISS-146)
+        'core': ('', 'missing_pid', 0, [], {'patient_id': '<absent>'},
+                 {'errors': {'missing_pid': 1}, 'message_error': [('missing_pid', 'ADT^A01', False)]}),
     },
     # DV-23
     'missing_pv1': {
@@ -564,21 +574,24 @@ PINS = {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('unknown', None, 0, [], {'control_id': '<absent>'}, {'errors': {'unknown_kind': 1}}),
+        # ISS-146 (DV-22/DV-37 done): kept in message_unrouted
+        'core': ('unknown', None, 0, [], {'control_id': '<absent>'},
+                 {'errors': {'unknown_kind': 1}, 'message_unrouted': [('unknown_kind', 'ORM^O01', False)]}),
     },
     # DV-37
     'empty_message': {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}}),
+        # ISS-146 (DV-37 merged into DV-22, done): the unusable text is kept in message_error
+        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}, 'message_error': [('parse', None, False)]}),
     },
     # DV-37
     'garbage_message': {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}}),
+        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}, 'message_error': [('parse', None, False)]}),
     },
     # DV-38
     'bed_unparseable': {

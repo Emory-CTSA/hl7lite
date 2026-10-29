@@ -47,7 +47,7 @@ groups:
     - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
     - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
   patient_common:   # patient_to_bed and future patient-centric kinds (3.2)
-    - {name: patient_id, type: string, nullable: true, doc: "PID-3 (recipe pid_3) or the OBX patient code; null kept (Q10)"}
+    - {name: patient_id, type: string, nullable: true, doc: "PID-3 (recipe pid_3) or the OBX patient code; never null on patient_to_bed (DV-12: no pid, no row)"}
     - {name: patient_id_raw, type: string, nullable: true, doc: "PID-3 W of the message"}
     - {name: visit_id, type: string, nullable: true, doc: "PID-18 (recipe pid_18), else PV1-19"}
     - {name: visit_id_pid18, type: string, nullable: true, doc: "candidate: PID-18 (recipe pid_18) of the message"}
@@ -57,3 +57,12 @@ groups:
     - {name: family_name, type: string, nullable: true, doc: "PID-5 family name (recipe pid_5)"}
     - {name: middle_initial, type: string, nullable: true, doc: "PID-5 component 3"}
     - {name: patient_class, type: string, nullable: true, doc: "PV1-2"}
+  message_common:   # message_unrouted and message_error: one row per message, the whole text (ISS-146, DV-22)
+    - {name: control_id, type: string, nullable: true, doc: "MSH-10 rep 1, when the message parsed"}
+    - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7 message time, UTC, when the message parsed"}
+    - {name: hl7_type, type: string, nullable: true, doc: "MSH-9 W, when the message parsed"}
+    - {name: code, type: string, doc: "unknown_kind (message_unrouted) or the reject code: utf8, parse, multiple_msh, missing_pid"}
+    - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
+    - {name: source_length, type: int32, unit: byte, doc: "message length in bytes (the whole message, also when truncated)"}
+    - {name: text, type: string, doc: "the message text, cut to the profile's options.error_text_max_bytes (UTF-8 boundary)"}
+    - {name: truncated, type: bool, doc: "text is shorter than the message"}

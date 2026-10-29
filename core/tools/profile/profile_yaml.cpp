@@ -100,6 +100,7 @@ class Conv {
       if (key == "profile_format") return int_val(v);
       if (key == "extends" || key == "layers" || key == "hooks") return seq(v, [&](const YAML::Node& n) { return str(n); });
       if (key == "tz") return tz(v);
+      if (key == "options") return map(v, true, [&](const std::string&, const YAML::Node& x) { return int_val(x); });  // frugal: ISS-146
       if (key == "tables")
         return map(v, true, [&](const std::string&, const YAML::Node& t) {
           return map(t, true, [&](const std::string&, const YAML::Node& row) {
@@ -475,6 +476,14 @@ void merge_layer(Val& acc, Val&& layer, const std::string& file) {
         }
         for (auto& [k, row] : tab.map) old->set(k, std::move(row));
       }
+    } else if (key == "options") {  // by key: a later key replaces (ISS-146)
+      if (v.k != Val::K::map) wrong("/options");
+      Val* t = acc.get("options");
+      if (!t) {
+        acc.set("options", std::move(v));
+        continue;
+      }
+      for (auto& [k, x] : v.map) t->set(k, std::move(x));
     } else if (key == "kinds") {  // by kind name, then by key: a later key replaces (REQ-068)
       if (v.k != Val::K::map) wrong("/kinds");
       Val* t = acc.get("kinds");

@@ -109,15 +109,90 @@ def test_null_time_is_int64_min_with_validity_and_counted(prof):
     assert np.isnat(v.to_columns(time="datetime64")["msg_time_ns"][0])
 
 
-# frugal: verifies ISS-132
-def test_null_pid_observation_is_kept_and_counted(prof):
+# frugal: verifies ISS-145
+def test_empty_pid_drops_the_observation_keeps_bed_rows_counts_and_warns(prof):
     s = hc.Session(prof)
     s.add(oru(mrn="", cid="C2"))
-    out = s.take()
+    s.add(oru(mrn='""', cid="C3"))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=2$"):
+        out = s.take()
+    assert out.patient_to_bed.rows == 0
+    assert out.bed["vitals"].rows == 2  # bed observations are kept, the messages are never skipped
+    p = s.report().patient_to_bed
+    assert (p["dropped_no_pid"], p["null_pid"], p["obs"], p["pid_conflict"]) == (2, 0, 0, 0)
+
+
+# frugal: verifies ISS-145
+def test_pid_conflict_counts_and_warns_both_observations_kept(prof):
+    s = hc.Session(prof)
+    codes = ("3426^MRN^CAPSULE||OBXMRN|", "147842^MDC_ECG_HEART_RATE^MDC||72|bpm")
+    s.add(oru(obx=codes))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"pid_conflict=1"):
+        out = s.take()
     p = out.patient_to_bed.to_row_dicts()
-    assert [r["patient_id"] for r in p] == [None]
-    assert p[0]["bed_id"] == "T434-01"
-    assert s.report().patient_to_bed["null_pid"] == 1
+    assert [(r["source"], r["patient_id"]) for r in p] == [(1, "MRN7"), (2, "OBXMRN")]
+    # no PID segment: the OBX-code observation stands on its own id
+    s.add(oru(obx=codes, pid=False))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1$"):
+        out = s.take()
+    assert [(r["source"], r["patient_id"]) for r in out.patient_to_bed.to_row_dicts()] == [(2, "OBXMRN")]
+
+
+# frugal: verifies ISS-145
+def test_one_warning_per_call_with_counts_since_the_last(prof, recwarn):
+    s = hc.Session(prof)
+    s.add_list([oru(mrn=""), "garbage", oru(msh9="ORM^O01")])
+    w = [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+    assert len(w) == 1 and str(w[0].message) == "hl7core add_list: dropped_no_pid=1, unknown=1, errors=1"
+    recwarn.clear()
+    s.take()  # already warned: no second warning for the same counts
+    s.add_list([oru()])
+    assert not [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+    assert issubclass(hc.Hl7CoreWarning, UserWarning)
+    s.add(oru(mrn=""))
+    s.reset_report()
+    s.add(oru(mrn=""))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1$"):
+        s.take()
+
+
+# frugal: verifies ISS-146
+def test_message_unrouted_and_message_error_tables(prof):
+    s = hc.Session(prof)
+    orm = oru(msh9="ORM^O01^ORM_O01", cid="U1")
+    bad_adt = adt(cid="A9").replace("PID|", "XID|")
+    s.add_list([orm, "garbage", b"\xffMSH|", bad_adt], [10, 20, 30, 40])
+    out = s.take()
+    assert ("message_unrouted", "message_error") == (out.message_unrouted.schema_kind, out.message_error.schema_kind)
+    cols = ["control_id", "msg_time_ns", "hl7_type", "code", "source_offset", "source_length", "text", "truncated"]
+    assert out.message_unrouted.columns == cols and out.message_error.columns == cols
+    assert out.message_unrouted.type("truncated") == "bool"
+    u = out.message_unrouted.to_row_dicts()
+    assert [(r["code"], r["control_id"], r["hl7_type"], r["source_offset"], r["text"], r["truncated"]) for r in u] == [
+        ("unknown_kind", "U1", "ORM^O01^ORM_O01", 10, orm, False)]
+    assert u[0]["msg_time_ns"] == 1704182645000000000 and u[0]["source_length"] == len(orm)
+    e = out.message_error.to_row_dicts()
+    assert [(r["code"], r["control_id"], r["source_offset"]) for r in e] == [
+        ("parse", None, 20), ("utf8", None, 30), ("missing_pid", "A9", 40)]
+    assert e[0]["text"] == "garbage" and e[1]["text"] == "�MSH|" and e[2]["text"] == bad_adt
+    assert e[2]["hl7_type"] == "ADT^A01" and not any(r["truncated"] for r in e)
+    assert "message_error=3" in repr(out)
+    again = s.take()
+    assert again.message_unrouted.rows == 0 and again.message_error.rows == 0
+
+
+# frugal: verifies ISS-146
+def test_error_text_cap_sets_truncated(emory_json):
+    d = json.loads(emory_json)
+    d["options"] = {"error_text_max_bytes": 4}
+    s = hc.Session(hc.load_profile(d))
+    s.add_list(["garbage", "garéxx", "abc"])
+    e = s.take().message_error.to_row_dicts()
+    assert [(r["text"], r["truncated"], r["source_length"]) for r in e] == [
+        ("garb", True, 7), ("gar", True, 7), ("abc", False, 3)]
+    with pytest.raises(hc.ProfileError) as x:
+        hc.load_profile({**d, "options": {"error_text_max_bytes": -1}})
+    assert (x.value.code, x.value.path) == ("bad_value", "/options/error_text_max_bytes")
 
 
 # frugal: verifies ISS-137
@@ -128,10 +203,13 @@ def test_missing_pid_adt_rejected_bed_message_adds_no_observation(prof):
     assert s.report().errors["missing_pid"] == 1
     o = s.add(oru(pid=False))
     assert o.error is None and o.rows == 1
-    out = s.take()
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1, errors=1$"):
+        out = s.take()
     assert out.bed["vitals"].rows == 1
     assert out.patient_to_bed.rows == 0 and out.adt_events.rows == 0
+    assert out.message_error.rows == 1  # ISS-146: the rejected ADT is kept whole
     assert s.report().errors["missing_pid"] == 1
+    assert s.report().patient_to_bed["dropped_no_pid"] == 1  # ISS-145 (F14)
 
 
 # frugal: verifies ISS-132

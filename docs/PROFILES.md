@@ -57,6 +57,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `vendors` | array | [vendor layers](#vendors) with per-vendor code tables |
 | `dispatch` | array | [kind dispatch](#dispatch) rules |
 | `kinds` | object | [output kinds](#kinds) of the dispatched kind names (bed-centric row builder) |
+| `options` | object | builder options (ISS-146): `error_text_max_bytes` (integer 0..2147483647, default 1048576) caps the `text` of `message_unrouted` / `message_error` rows (`truncated` set); layers merge it by key |
 | `examples` | array | [executable examples](#examples) |
 | `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; `load_coding()` opens and verifies the files |
 

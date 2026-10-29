@@ -50,6 +50,8 @@ out.adt_events: Batch                          # adt_event
 out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
 out.patient_to_segment: dict[str, Batch]       # reserved, always {} until patient-centric kinds land (section 3.9)
+out.message_unrouted: Batch                    # unknown dispatch, one row per message, whole text (section 3.10, DV-22)
+out.message_error: Batch                       # rejected message (utf8, parse, multiple_msh, missing_pid), whole text
 
 # no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core.testing
 hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" | "utc") -> np.ndarray[str]
@@ -66,8 +68,12 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, ...), `time[err]` (`bad_time`, `bad_offset`,
-`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`, `null_pid`,
-`null_time`: kept and counted, never skipped). Per-message problems are values (Outcome/Report), never exceptions.
+`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`,
+`null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
+ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
+Per-message problems are values (Outcome/Report), never exceptions. `take()` and `add_list()` each issue at most one
+`hc.Hl7CoreWarning(UserWarning)` with the nonzero counts since the previous warning: `dropped_no_pid`, `pid_conflict`,
+`no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core take: dropped_no_pid=2, unknown=1`.
 Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
 ABI mismatch is `ImportError` at import (REQ-069).
@@ -139,8 +145,19 @@ null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-ce
 `control_id str`, `seq int32` (message id/ordinal); `source_offset int64` (the message key, joins to the other kinds); `event_code str?`
 (ADT rows: as 3.6; null on bed messages, F11); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
 message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source value, Q9). One row per ADT message and per PID-bearing bed message,
-plus one per vitals message from OBX codes. Never skipped: null `patient_id` (empty/absent, or no PID: bed kept, Q10/Q21)
-and null time are kept and counted `patient_to_bed.null_pid` / `null_time`.
+plus one per vitals message from OBX codes. No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
+patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
+segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted
+`patient_to_bed.dropped_no_pid`; the bed rows and the adt_event row stay, the message is never skipped. So `patient_id` is
+never null here. A PID-3 id and an OBX mrn that are both present and differ count `patient_to_bed.pid_conflict` (both rows
+kept, DV-11). A null time is kept and counted `patient_to_bed.null_time`.
+3.10 `message_unrouted`, `message_error` (ISS-146, DV-22/DV-37; kind ids 10 message_error, 11 message_unrouted, appended
+after patient_to_bed): one row per message; `control_id str?` MSH-10, `msg_time_ns ts?` MSH-7 (parsed without the fold
+stream), `hl7_type str?` MSH-9 W (null when the message did not parse); `code str` (`unknown_kind`, or the reject code `utf8`,
+`parse`, `multiple_msh`, `missing_pid`); `source_offset int64`, `source_length int32` (the whole message); `text str` the
+message, cut on a UTF-8 boundary to the profile option `options.error_text_max_bytes` (default 1048576; invalid UTF-8 bytes
+become U+FFFD); `truncated bool`. message_unrouted: a message whose MSH-9 or any OBR-4 dispatches to no kind; its routed
+OBRs still give their rows. message_error: the rejected messages (nothing else stored for them).
 3.8 `bed_to_observation` (association 2): the bed-centric rows themselves (numeric_sample, alarm, waveform_segment, site
 kinds), no patient columns. Key = bed identity (`hospital`, `bed_unit`, `bed_id`) + time (`obr_start_ns` for ORU kinds; the
 join column is selectable) + stable observation id (`control_id`, `seq`). Exposed as a view of `out.bed`, not a new table.
@@ -186,10 +203,9 @@ binding can be reconsidered later.
 - Join rule: for each bed observation, the patient of the latest `patient_to_bed` row on the same bed
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
-  never match. A `patient_to_bed` row with null `patient_id` is a real observation: it can win and yields null patient
-  columns (an empty PID-3 / unparsable patient). A message without a PID segment never produces such a row (Q36, ISS-137):
-  an ADT message is rejected (`missing_pid`), a bed message keeps its bed rows and adds no `patient_to_bed` row, so the
-  earlier mapping stands. No expiry: the match persists indefinitely (open question Q36).
+  never match. `patient_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
+  that source (an ADT message without PID is rejected, `missing_pid`; a bed message keeps its bed rows), so the earlier
+  mapping stands. No expiry: the match persists indefinitely (open question Q36).
 - Implementation: sort `patient_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
   within each key block (O((n+m) log m)).
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
@@ -258,8 +274,8 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 6. Leap second 23:59:60: accepted (land ISS-136).
 7. A,B,A bounce: resolved by structure: no stays in the binding; hl7lite first-stay behavior lives in compat only.
 8. New visit_id: resolved by structure: no stays in the binding; each observation carries its visit_id.
-9. Two patient sources disagree: accepted (both observations with `source`) + OVERRIDE: `patient_id_pid` / `patient_id_obx` columns.
-10. Empty pid observation: OVERRIDE: recorded with null patient_id, not skipped (counted `patient_to_bed.null_pid`); resolved by structure: no stay semantics.
+9. Two patient sources disagree: accepted (both observations with `source`) + OVERRIDE: `patient_id_pid` / `patient_id_obx` columns; superseded by DV-11 (ISS-145): also counted `patient_to_bed.pid_conflict` and warned.
+10. Empty pid observation: superseded by DV-12 (ISS-145): not stored, counted `patient_to_bed.dropped_no_pid` and warned; bed rows kept.
 11. `profile`: accepted (profile name; `msg_profile` = MSH-21 c1).
 12. `hospital`: accepted (PV1-3 primary) + OVERRIDE: `hospital_pv1`, `hospital_msh4` columns.
 13. `visit_id`: accepted (PID-18 then PV1-19 primary) + OVERRIDE: `visit_id_pid18`, `visit_id_pv119` columns.
@@ -270,7 +286,7 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 18. Shapes/separators: accepted (honour MSH-2, first repetition, count `shape`, `multiple_msh` error).
 19. Dispatch scope: accepted (per OBR).
 20. MSH-9 ORU guard: accepted (`requires` in the IHE layer).
-21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and the patient_to_bed row kept with its bed, patient_id null.
+21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and the patient_to_bed row kept with its bed, patient_id null; superseded by ISS-137/ISS-145 (ADT rejected `missing_pid`; a bed message keeps its rows, its PID observation is dropped and counted, an OBX-code observation with its own mrn stays).
 22. ADT event code: accepted (primary MSH-9 c2 else EVN-1; EVN-2 else null) + OVERRIDE: `event_code_msh`, `event_code_evn` columns.
 23. ADT map semantics: resolved by structure: no stays in the binding (an ADT message is one patient_to_bed row, source 0).
 24. Map time base: resolved by structure: no stays in the binding (`time_ns` per observation; the join uses `time_ns <= t`).

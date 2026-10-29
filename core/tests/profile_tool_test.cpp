@@ -298,6 +298,23 @@ TEST_CASE("profile tool: kinds merge by name then key, requires compiles", "[pro
   CHECK((*p.table("ct")->find("HR"))[0] == "NUM");
 }
 
+// frugal: verifies ISS-146
+TEST_CASE("profile tool: options compile, a later layer's key wins, the default stays without one", "[profile_tool]") {
+  TmpDir t;
+  t.write("base.yaml", "name: base\ntz: {zone: UTC}\nkinds: {}\noptions: {error_text_max_bytes: 100}\n");
+  t.write("site.yaml", "name: site\nextends: [base]\ntz: {zone: UTC}\noptions: {error_text_max_bytes: 7}\n");
+  t.write("plain.yaml", "name: plain\ntz: {zone: UTC}\nkinds: {}\n");
+  t.write("bad.yaml", "name: bad\ntz: {zone: UTC}\nkinds: {}\noptions: {error_text_max_bytes: \"7\"}\n");
+  Compiled c;
+  REQUIRE(check_yaml(t.path("site.yaml"), Options{}, c).ok());
+  CHECK(c.profile->error_text_max_bytes == 7);
+  Compiled d;
+  REQUIRE(check_yaml(t.path("plain.yaml"), Options{}, d).ok());
+  CHECK(d.profile->error_text_max_bytes == 1048576);
+  Compiled b;
+  CHECK_FALSE(check_yaml(t.path("bad.yaml"), Options{}, b).ok());
+}
+
 // frugal: verifies REQ-019
 TEST_CASE("profile tool: each defect class has its own code", "[profile_tool]") {
   struct Case {
