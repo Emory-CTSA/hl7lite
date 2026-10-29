@@ -128,7 +128,33 @@ string fixture(const char* name) {
 const string kPid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
 const string kPv1 = "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
 string msh(const string& type, const string& ver, const string& ts = "20240102030405-0500", const string& id = "C1") {
-  return "MSH|^~\\&|APP^1|FAC^2|R|R|" + ts + "||" + type + "|" + id + "|P|" + ver + "\r";
+  return "MSH|^~\\&|APP|FAC|R|R|" + ts + "||" + type + "|" + id + "|P|" + ver + "\r";
+}
+// MSH with explicit MSH-3, MSH-4, MSH-11 and MSH-21 (Q-H2-9); ver is MSH-12.
+string msh_full(const string& f3, const string& f4, const string& f11, const string& f21) {
+  return "MSH|^~\\&|" + f3 + "|" + f4 + "|R|R|20240102030405-0500||ADT^A01|C1|" + f11 + "|2.6|||||||||" + f21 + "\r";
+}
+// The MSH entries (field, component, raw) of an extras cell; checks segment MSH, set_id 1, repetition and subcomponent 0.
+struct MshEx {
+  int field, component;
+  string raw;
+  bool operator==(const MshEx&) const = default;
+};
+std::vector<MshEx> msh_extras(const RecordBatch& b, std::size_t row) {
+  const Column& c = b.column(col(b, "extras"));
+  std::vector<MshEx> out;
+  for (auto k = c.offsets[row]; k < c.offsets[row + 1]; ++k) {
+    const auto i = static_cast<std::size_t>(k);
+    std::int32_t v[6];
+    for (int j = 1; j <= 5; ++j) std::memcpy(&v[j], c.children[static_cast<std::size_t>(j)].data.data() + 4 * i, 4);
+    const Column& sg = c.children[0];
+    const Column& raw = c.children[6];
+    const auto* d = reinterpret_cast<const char*>(raw.data.data());
+    const auto* sd = reinterpret_cast<const char*>(sg.data.data());
+    if (string(sd + sg.offsets[i], sd + sg.offsets[i + 1]) != "MSH" || v[1] != 1 || v[3] != 0 || v[5] != 0) continue;
+    out.push_back({v[2], v[4], string(d + raw.offsets[i], d + raw.offsets[i + 1])});
+  }
+  return out;
 }
 string vitals_obr(const string& ts = "20240102030405-0500") {
   return "OBR|1||X|182777000^monitoring of patient^SCT|||" + ts + "|20240102030406-0500" + string(13, '|') + "DEV_1\r";
@@ -412,6 +438,62 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
 }
 
 // Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
+// frugal: verifies REQ-068
+TEST_CASE("bed rows: MSH-3/4/11/21 keep component 1 in the column, full text in extras when composite (Q-H2-9)", "[bed_rows]") {
+  using V = std::vector<MshEx>;
+  auto run = [](const string& f3, const string& f4, const string& f11, const string& f21) {
+    auto rb = std::make_unique<BedRowBuilder>(emory());
+    REQUIRE(rb->add(msh_full(f3, f4, f11, f21) + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == BedErr::ok);
+    return rb;
+  };
+  SECTION("single component: no entry") {
+    const auto rb = run("APP", "FAC", "P", "PRF");
+    const RecordBatch& e = rb->outputs().adt_events;
+    REQUIRE(e.rows() == 1);
+    CHECK(msh_extras(e, 0).empty());
+    CHECK(str(e, "source_app", 0) == "APP");
+    CHECK(str(e, "msg_profile", 0) == "PRF");
+  }
+  SECTION("multi component: exact text, column stays component 1") {
+    const auto rb = run("APP^1", "FAC^2^X", "P^T", "PRF^9");
+    const RecordBatch& e = rb->outputs().adt_events;
+    REQUIRE(e.rows() == 1);
+    CHECK(msh_extras(e, 0) == V{{3, 0, "APP^1"}, {4, 0, "FAC^2^X"}, {11, 0, "P^T"}, {21, 0, "PRF^9"}});
+    CHECK(str(e, "source_app", 0) == "APP");
+    CHECK(str(e, "hospital_msh4", 0) == "FAC");
+    CHECK(str(e, "deployment", 0) == "P");
+    CHECK(str(e, "msg_profile", 0) == "PRF");
+    const RecordBatch& p = rb->outputs().patient_to_bed;  // message-level: repeated on every row
+    REQUIRE(p.rows() >= 1);
+    for (std::size_t r = 0; r < p.rows(); ++r) CHECK(msh_extras(p, r).size() == 4);
+  }
+  SECTION("each field alone") {
+    CHECK(msh_extras(run("A^1", "F", "P", "X")->outputs().adt_events, 0) == V{{3, 0, "A^1"}});
+    CHECK(msh_extras(run("A", "F^2", "P", "X")->outputs().adt_events, 0) == V{{4, 0, "F^2"}});
+    CHECK(msh_extras(run("A", "F", "P^T", "X")->outputs().adt_events, 0) == V{{11, 0, "P^T"}});
+  }
+  SECTION("multi repetition of MSH-21, all repetitions kept") {
+    const auto rb = run("APP", "FAC", "P", "PRF~IHE_PCD~X^Y");
+    const RecordBatch& e = rb->outputs().adt_events;
+    CHECK(msh_extras(e, 0) == V{{21, 0, "PRF~IHE_PCD~X^Y"}});
+    CHECK(str(e, "msg_profile", 0) == "PRF");
+    CHECK(msh_extras(run("APP", "FAC", "P", "A~B")->outputs().adt_events, 0) == V{{21, 0, "A~B"}});
+  }
+  SECTION("empty fields: nothing") {
+    const auto rb = run("", "", "", "");
+    const RecordBatch& e = rb->outputs().adt_events;
+    CHECK(msh_extras(e, 0).empty());
+    CHECK(str(e, "source_app", 0) == std::nullopt);
+  }
+  SECTION("escape sequences stay verbatim") {
+    const auto rb = run("A\\F\\B", "F\\S\\1^2\\T\\3", "P", "X\\E\\Y");
+    const RecordBatch& e = rb->outputs().adt_events;
+    CHECK(msh_extras(e, 0) == V{{4, 0, "F\\S\\1^2\\T\\3"}});  // only MSH-4 is composite; escapes are not separators
+    CHECK(str(e, "source_app", 0) == "A\\F\\B");
+    CHECK(str(e, "hospital_msh4", 0) == "F\\S\\1");
+  }
+}
+
 // frugal: verifies REQ-068
 TEST_CASE("bed rows: null pid and null time observations are kept and counted", "[bed_rows]") {
   BedRowBuilder rb(emory());

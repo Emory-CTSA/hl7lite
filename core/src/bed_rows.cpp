@@ -65,7 +65,8 @@ const Layout& layout(int kind) {
 }
 
 struct Extra {
-  std::int32_t set_id, component;
+  std::string_view segment;
+  std::int32_t set_id, field, component;
   std::string_view raw;
 };
 
@@ -117,10 +118,11 @@ class Row {
   void push_f32(F f, float v) {
     if (has(f)) b_.list_push_f32(l_.pos[f], v);
   }
-  void extra(std::int32_t set_id, std::int32_t component, std::string_view raw) { ex_.push_back({set_id, component, raw}); }
+  void extra(std::int32_t set_id, std::int32_t component, std::string_view raw) { ex_.push_back({"OBX", set_id, 5, component, raw}); }
+  void msh_extra(std::int32_t field, std::string_view raw) { ex_.push_back({"MSH", 1, field, 0, raw}); }  // Q-H2-9
   void end() {
     if (has(f_extras)) {
-      for (const Extra& e : ex_) b_.list_push_extra(l_.pos[f_extras], "OBX", e.set_id, 5, 0, e.component, 0, e.raw);
+      for (const Extra& e : ex_) b_.list_push_extra(l_.pos[f_extras], e.segment, e.set_id, e.field, 0, e.component, 0, e.raw);
     }
     for (std::size_t c = 0; c < done_.size(); ++c) {
       if (done_[c]) continue;
@@ -275,6 +277,7 @@ struct Header {
   std::size_t pid = kNoCol, pv1 = kNoCol, evn = kNoCol;
   Tm msh_time;
   std::string_view hl7_type, control_id, msg_profile, deployment, source_app, msh4, bed_raw, patient_class, pv119;
+  std::string_view msh_full[4];  // full text of MSH-3/4/11/21 when it has more than one component or repetition (Q-H2-9)
   std::string hospital, unit, bed;  // pv1_3 outputs
   std::string mrn, last, first, middle, visit18;
 };
@@ -290,7 +293,15 @@ struct ObxPat {
 
 namespace {
 
+constexpr int kMshFull[4] = {3, 4, 11, 21};
+
+void put_msh_extras(Row& w, const bed_detail::Header& h) {
+  for (int i = 0; i < 4; ++i)
+    if (!h.msh_full[i].empty()) w.msh_extra(kMshFull[i], h.msh_full[i]);
+}
+
 void put_bed_common(Row& w, const bed_detail::Header& h, const Profile& p, int seq, std::int64_t off, std::size_t len) {
+  put_msh_extras(w, h);
   w.ts(f_msg_time_ns, h.msh_time.ns);
   w.i16(f_msg_tz_offset_min, h.msh_time.off);
   w.str(f_control_id, h.control_id);
@@ -322,6 +333,10 @@ void BedRowBuilder::header(Header& h) {
   h.msh4 = comp(first_rep(m.field(0, 4)), 1, cs);
   h.deployment = comp(first_rep(m.field(0, 11)), 1, cs);
   h.msg_profile = comp(first_rep(m.field(0, 21)), 1, cs);
+  for (int i = 0; i < 4; ++i) {  // Q-H2-9
+    const std::string_view f = m.field(0, static_cast<std::size_t>(kMshFull[i]));
+    if (f.find(cs) != std::string_view::npos || f.find(m.separators().rep) != std::string_view::npos) h.msh_full[i] = f;
+  }
   if (h.pv1 != kNoCol) {
     h.bed_raw = first_rep(m.field(h.pv1, 3));
     if (!h.bed_raw.empty())
@@ -386,6 +401,7 @@ void BedRowBuilder::obx_codes(std::size_t obr, std::size_t end, ObxPat& p) {
 // of the message (patient_id_obx on every row, Q9).
 void BedRowBuilder::put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
   Row w(out_.patient_to_bed, HL7C_KIND_PATIENT_TO_BED);
+  put_msh_extras(w, h);
   w.str(f_hospital, h.hospital);
   w.str(f_bed_unit, h.unit);
   w.str(f_bed_id, h.bed);

@@ -114,6 +114,11 @@ The profile `output` names (`adt_event` etc.) are unchanged; `adt_event` maps to
 `bed_id str?` PV1-3 via `pv1_3` (Q12); candidates for inspection: `hospital_pv1 str?` (PV1-3 recipe), `hospital_msh4 str?`
 MSH-4; `bed_raw str?` PV1-3 text; `source_offset int64`, `source_length int32`;
 trailer `extras` (DES-010).
+Q-H2-9: `source_app` (MSH-3), `hospital_msh4` (MSH-4), `deployment` (MSH-11) and `msg_profile` (MSH-21) hold component 1 of the first
+repetition. When such a field has more than one component or repetition, its full raw text (escapes untouched, all repetitions) is also
+stored as one extras entry `{MSH, 1, field, 0, 0, 0, raw}` (field 3, 4, 11 or 21; the positional convention of EXTRACT_WIRING.md, the
+whole field). It is message-level information, so the entries are repeated in the extras of every row of the message (bed kinds,
+`adt_event` and `patient_to_bed`), before any per-row (OBX) entries. Single-component and empty fields add nothing.
 3.2 `patient_common` (patient_to_bed and future patient kinds): `patient_id str` PID-3 recipe `pid_3`; `visit_id str?` PID-18
 recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `given_name str?`, `family_name str?`, `middle_initial str?` PID-5 recipe (Q29);
 `patient_class str?` PV1-2.
@@ -282,6 +287,7 @@ All recommendations accepted except the overrides marked OVERRIDE.
 33. Stream scope: accepted (compat resets per file).
 34. Null-time observation: OVERRIDE: kept with null time (validity mask), counted `patient_to_bed.null_time`.
 35. `seg_id`: accepted (compat only).
+36. Q-H2-9: component 1 in the column; full text in extras when more than one component or repetition (MSH-3, -4, -11, -21; see 3.1).
 
 New rulings (binding, 2026-10-29)
 R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
