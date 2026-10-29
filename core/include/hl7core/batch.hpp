@@ -186,8 +186,19 @@ class RecordBatch {
   // The invariant of end_rows(n) without closing: every column not marked in skip (skip[i] != 0; skip may be shorter than
   // the column count) has exactly rows() + n values. Throws std::logic_error naming the first bad column.
   void check_rows(std::size_t n, std::span<const std::uint8_t> skip = {}) const;
+  // frugal: ISS-154  reserves every buffer of this batch to the size the same buffer has in o (a batch of the same column
+  // table, e.g. the one a builder's take() just handed out), so the next batch of a stream does not regrow; no values change.
+  void reserve_like(const RecordBatch& o) {
+    for (std::size_t i = 0; i < cols_.size() && i < o.cols_.size(); ++i) reserve_like(cols_[i], o.cols_[i]);
+  }
 
  private:
+  static void reserve_like(Column& c, const Column& o) {
+    c.validity.reserve(o.validity.size());
+    c.data.reserve(o.data.size());
+    c.offsets.reserve(o.offsets.size());
+    for (std::size_t i = 0; i < c.children.size() && i < o.children.size(); ++i) reserve_like(c.children[i], o.children[i]);
+  }
   std::vector<Column> cols_;
   std::int64_t rows_ = 0;
   int kind_ = -1;

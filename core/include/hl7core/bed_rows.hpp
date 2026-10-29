@@ -34,9 +34,12 @@
 // Profile is shared.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -118,6 +121,22 @@ struct Tm {
   std::optional<std::int64_t> ns;
   std::optional<std::int16_t> off;
 };
+// frugal: ISS-154  what the builder derives from one OBX-3 first-repetition text (recipe obx_3), cached per builder
+struct Obx3 {
+  bool ok = false;                   // the recipe resolved (outputs below); false: counted `recipe` on every row that uses it
+  std::string name, code;            // outputs `name` (channel) and `code` (vendor patient codes)
+  const KindSpec* ct_kind = nullptr;  // channel_type below is for this kind (its table and default)
+  std::string_view ct;
+  const Vendor* role_vendor = nullptr;  // role below is for this vendor
+  int role = -1;                        // the first matching vendor role (0..4: mrn, visit, first, last, middle; 5: name)
+};
+// frugal: ISS-154  one row OBX of an OBR: its segment, waveform period and fields 0..kObxFields-1 from one field walk
+inline constexpr std::size_t kObxFields = 22;  // OBX-21 is the highest field read
+struct ObxRow {
+  std::size_t at = 0;
+  std::optional<float> period;
+  std::array<std::string_view, kObxFields> f{};
+};
 }  // namespace bed_detail
 
 // The generated kind (hl7c_kind) of a `kinds.<k>.output` name, or -1.
@@ -161,8 +180,9 @@ class BedRowBuilder {
   void count(BedErr e, std::uint64_t n = 1) { rep_.errors[bed_err_name(e)] += n; }
   BedOutputs fresh() const;
   std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
-                  std::size_t len, Tm& obr_start);
-  void obx_codes(std::size_t obr, std::size_t end, ObxPat& p);
+                  std::size_t len, Tm& obr_start, ObxPat* pat);
+  bed_detail::Obx3* obx3(std::string_view text);  // frugal: ISS-154  null: the profile has no obx_3 recipe set
+  void obx_code(const bed_detail::ObxRow& r, const Vendor& v, ObxPat& p);
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq);
   void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed);
 
@@ -176,6 +196,17 @@ class BedRowBuilder {
   Message msg_;
   bool trusted_ = false;  // msg_ passed valid_utf8 and has ASCII separators: its field slices skip the check (ISS-151)
   std::vector<std::uint8_t> preset_;  // frugal: ISS-153  the columns an OBR's bulk header write filled (REQ-033: member scratch)
+  // frugal: ISS-154  OBX-3 cache (REQ-033: a member, never thread_local/static): first-repetition text -> Obx3. The obx_3
+  // results depend only on the text and the component separator (Resolver memo rule), so it is cleared when that changes;
+  // bounded by kDefaultMemoEntries distinct texts (cleared between messages when full).
+  struct SvHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
+  };
+  std::unordered_map<std::string, bed_detail::Obx3, SvHash, std::equal_to<>> obx3_;
+  std::uint32_t obx3_set_ = kNone;  // recipe index of obx_3
+  char obx3_comp_ = 0;
+  std::vector<bed_detail::ObxRow> obx_rows_;  // frugal: ISS-154  the rows of one OBR (member scratch)
   BedReport rep_;
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)

@@ -1232,3 +1232,130 @@ TEST_CASE("bed rows: OBR header columns written once per OBR match per-row value
   CHECK(c.data.size() == static_cast<std::size_t>(c.offsets.back()));
   CHECK(v.column(col(v, "msg_profile")).validity.size() == (1003 + 7) / 8);
 }
+
+// ISS-154: the per-builder OBX-3 cache (channel, channel_type, vendor role) and the single OBX pass.
+namespace {
+string obr_src(const string& src) {
+  return "OBR|1||X|182777000^monitoring of patient^SCT|||20240102030000-0500|20240102030406-0500" + string(13, '|') + src + "\r";
+}
+string bad_obx3() {  // 70 components: obx_3 fails (input_too_wide), so every row using it counts `recipe`
+  string s = "a";
+  for (int i = 0; i < 69; ++i) s += "^a";
+  return s;
+}
+}  // namespace
+
+// frugal: verifies ISS-154
+TEST_CASE("bed rows: the OBX-3 cache is cleared when the component separator changes", "[bed_rows][iss154]") {
+  BedRowBuilder rb(emory());
+  const string obx = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r";
+  const string caret = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + obx;
+  // '*' is the component separator: the same OBX-3 bytes are one component, name = the whole text (obx_3 rule one)
+  const string star = "MSH|*~\\&|APP|FAC|R|R|20240102030405-0500||ORU*R01|C2|P|2.6\r" + kPid + kPv1 +
+                      "OBR|1||X|182777000*monitoring of patient*SCT|||20240102030405-0500\r" + obx;
+  for (const string* m : {&caret, &star, &caret, &star}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 4);
+  for (std::size_t r = 0; r < 4; ++r) {
+    INFO("row " << r);
+    const bool c = r % 2 == 0;
+    CHECK(str(v, "channel", r) == (c ? "MDC_ECG_HEART_RATE" : "147842^MDC_ECG_HEART_RATE^MDC"));
+    CHECK(str(v, "channel_type", r) == (c ? "NUM" : "other"));
+    CHECK(str(v, "obx_id", r) == "147842^MDC_ECG_HEART_RATE^MDC");
+  }
+  CHECK(err(rb, BedErr::recipe) == 0);
+}
+
+// frugal: verifies ISS-154
+TEST_CASE("bed rows: a cached failing OBX-3 counts recipe on every row, in row order with the others", "[bed_rows][iss154]") {
+  BedRowBuilder rb(emory());
+  const string hr = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||1|bpm\r";
+  const string bad = "OBX|2|NM|" + bad_obx3() + "||2|bpm\r";
+  const string sys = "OBX|3|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||3|mmHg\r";
+  const string empty = "OBX|4|NM|||4|bpm\r";
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + hr + bad + sys + hr + bad + empty + sys + bad;
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  REQUIRE(rb.add(m).err == BedErr::ok);  // the second message hits the cache for every OBX-3
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 16);
+  const char* const want[] = {"MDC_ECG_HEART_RATE", nullptr, "MDC_PRESS_BLD_NONINV_SYS", "MDC_ECG_HEART_RATE",
+                              nullptr, nullptr, "MDC_PRESS_BLD_NONINV_SYS", nullptr};
+  for (std::size_t r = 0; r < 16; ++r) {
+    INFO("row " << r);
+    const char* w = want[r % 8];
+    CHECK(str(v, "channel", r) == (w ? std::optional<string>(w) : std::nullopt));
+    CHECK(str(v, "channel_type", r) == (w ? "NUM" : "other"));
+    CHECK(i32(v, "seq", r) == static_cast<std::int32_t>(r % 8));
+    CHECK(i32(v, "obx_seg", r) == static_cast<std::int32_t>(r % 8 + 4));
+  }
+  CHECK(str(v, "value_text", 0) == std::nullopt);
+  CHECK(f32(v, "value", 15) == 2.0f);
+  CHECK(err(rb, BedErr::recipe) == 6);  // 3 bad OBX per message, the cache does not hide a repeat
+  CHECK(err(rb, BedErr::empty_channel) == 2);
+}
+
+// frugal: verifies ISS-154
+TEST_CASE("bed rows: vendor patient codes from the cache, per vendor, first value of each role", "[bed_rows][iss154]") {
+  BedRowBuilder rb(emory());
+  // CAPSULE:1929 is the ge_unity mrn and no default-vendor role; MDC:67933 is the default first_name and no ge_unity role
+  const string codes = "OBX|1|ST|1929^^CAPSULE||UNITYMRN\rOBX|2|ST|1929^^CAPSULE||SECOND\rOBX|3|ST|67933^FIRST^MDC||ANN\r"
+                       "OBX|4|ST|3426^MRN^CAPSULE||DEFMRN\rOBX|5|ST|3426^MRN^CAPSULE||LATER\r";
+  const string dflt = msh("ORU^R01", "2.6") + kPid + kPv1 + obr_src("DEV_1") + codes;
+  const string unity = msh("ORU^R01", "2.6") + kPid + kPv1 + obr_src("GEUnityIS_7") + codes;
+  for (const string* m : {&dflt, &unity, &dflt, &unity}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 8);  // per message: PID (source 1), OBX (source 2)
+  for (std::size_t r = 0; r < 8; ++r) {
+    INFO("row " << r);
+    const bool obx = r % 2 == 1, def = r % 4 < 2;
+    CHECK(u8(p, "source", r) == (obx ? 2 : 1));
+    if (obx) {
+      CHECK(str(p, "patient_id", r) == (def ? "DEFMRN" : "UNITYMRN"));
+      CHECK(str(p, "given_name", r) == (def ? std::optional<string>("ANN") : std::nullopt));
+    }
+    CHECK(str(p, "patient_id_obx", r) == (def ? "DEFMRN" : "UNITYMRN"));
+  }
+  CHECK(rb.outputs().find("vitals")->rows() == 20);
+  CHECK(rb.report().patient_to_bed.pid_conflict == 4);
+}
+
+// frugal: verifies ISS-154
+TEST_CASE("bed rows: one time pass counts shape for a repetition after a component", "[bed_rows][iss154]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
+                   "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm|||||F|||20240102030405-0500^X~Y\r"
+                   "OBX|2|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm|||||F|||20240102030405-0500~1\r"
+                   "OBX|3|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm|||||F|||\"\"\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 3);
+  CHECK(i64(v, "obx_time_ns", 0) == kT);
+  CHECK(i64(v, "obx_time_ns", 1) == kT);
+  CHECK(i64(v, "obx_time_ns", 2) == std::nullopt);
+  CHECK(err(rb, BedErr::shape) == 2);
+}
+
+// frugal: verifies ISS-154
+TEST_CASE("bed rows: take() reserves the next batches at the previous high-water mark, values unchanged", "[bed_rows][iss154]") {
+  BedRowBuilder rb(emory());
+  string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
+  for (int i = 0; i < 50; ++i) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||" + std::to_string(i) + "|bpm\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const BedOutputs a = rb.take();
+  const RecordBatch& next = *rb.outputs().find("vitals");
+  CHECK(next.rows() == 0);
+  for (std::size_t c = 0; c < next.column_count(); ++c) {
+    CHECK(next.column(c).data.capacity() >= a.find("vitals")->column(c).data.size());
+    CHECK(next.column(c).offsets.capacity() >= a.find("vitals")->column(c).offsets.size());
+  }
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const BedOutputs b = rb.take();
+  const RecordBatch& x = *a.find("vitals");
+  const RecordBatch& y = *b.find("vitals");
+  REQUIRE(x.rows() == y.rows());
+  for (std::size_t c = 0; c < x.column_count(); ++c) {
+    CHECK(x.column(c).data == y.column(c).data);
+    CHECK(x.column(c).offsets == y.column(c).offsets);
+    CHECK(x.column(c).validity == y.column(c).validity);
+  }
+}
