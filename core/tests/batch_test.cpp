@@ -374,3 +374,98 @@ TEST_CASE("generated tables agree with the row structs and batches", "[batch][sc
   row.event_time_ns = 5;
   CHECK_FALSE(row.msg_time_ns.has_value());
 }
+
+// frugal: verifies ISS-153
+TEST_CASE("bulk repeat appends store what n single appends store", "[batch][iss153]") {
+  constexpr ColumnDesc cols[] = {{"ni", HL7C_T_INT64, HL7C_T_INT64, true},     {"i32", HL7C_T_INT32, HL7C_T_INT32, false},
+                                 {"i16", HL7C_T_INT16, HL7C_T_INT16, true},    {"ns", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"s", HL7C_T_STRING, HL7C_T_STRING, false},   {"by", HL7C_T_BYTES, HL7C_T_BYTES, true},
+                                 {"ts", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"ls", HL7C_T_LIST, HL7C_T_STRING, true},
+                                 {"b", HL7C_T_BOOL, HL7C_T_BOOL, true},        {"u8", HL7C_T_UINT8, HL7C_T_UINT8, false}};
+  constexpr std::size_t kCols = std::size(cols);
+  const std::string utf = "h\xC3\xA9llo";
+  // prefix rows written one by one, then runs of n: validity runs start at and cross byte boundaries
+  for (const std::size_t pre : {0u, 3u, 7u, 8u, 13u})
+    for (const std::size_t n : {0u, 1u, 5u, 9u, 17u, 1000u})
+      for (const int null_run : {0, 1}) {
+        INFO("pre " << pre << " n " << n << " null " << null_run);
+        RecordBatch a{std::span<const ColumnDesc>(cols)}, r{std::span<const ColumnDesc>(cols)};
+        auto one = [&](RecordBatch& b, std::size_t k) {  // row k with single appends; nulls on odd prefix rows
+          const bool nul = (k % 2) != 0;
+          if (nul) b.append_null(0); else b.append_int(0, static_cast<std::int64_t>(k) - 7);
+          b.append_int(1, static_cast<std::int64_t>(k));
+          if (nul) b.append_null(2); else b.append_i16(2, -3);
+          if (nul) b.append_null(3); else b.append_bytes(3, utf);
+          b.append_bytes(4, k % 3 ? "abc" : "");
+          if (nul) b.append_null(5); else b.append_bytes(5, std::string("\x00\xFF", 2));
+          if (nul) b.append_null(6); else b.append_int(6, 1704182645LL * 1000000000LL);
+          if (nul) b.append_null(7); else b.end_list(7);
+          if (nul) b.append_null(8); else b.append_int(8, 1);
+          b.append_u8(9, 200);
+          b.end_row();
+        };
+        for (std::size_t k = 0; k < pre; ++k) one(a, k), one(r, k);
+        if (null_run) {
+          for (std::size_t c : {0u, 2u, 3u, 5u, 6u, 7u, 8u}) a.append_null_repeat(c, n);
+          a.append_int_repeat(1, 42, n);
+          a.append_bytes_repeat(4, "", n);
+          a.append_int_repeat(9, 0, n);
+          for (std::size_t k = 0; k < n; ++k) {
+            for (std::size_t c : {0u, 2u, 3u, 5u, 6u, 7u, 8u}) r.append_null(c);
+            r.append_int(1, 42), r.append_bytes(4, ""), r.append_u8(9, 0), r.end_row();
+          }
+        } else {
+          a.append_int_repeat(0, -9, n), a.append_int_repeat(1, 42, n), a.append_int_repeat(2, -300, n);
+          a.append_bytes_repeat(3, utf, n), a.append_bytes_repeat_trusted(4, "xyz", n);
+          a.append_bytes_repeat(5, std::string("\x00\xFF", 2), n), a.append_int_repeat(6, 5, n);
+          a.append_null_repeat(7, n), a.append_int_repeat(8, 1, n), a.append_int_repeat(9, 255, n);
+          for (std::size_t k = 0; k < n; ++k) {
+            r.append_int(0, -9), r.append_int(1, 42), r.append_i16(2, -300), r.append_bytes(3, utf);
+            r.append_bytes(4, "xyz"), r.append_bytes(5, std::string("\x00\xFF", 2)), r.append_int(6, 5);
+            r.append_null(7), r.append_int(8, 1), r.append_u8(9, 255), r.end_row();
+          }
+        }
+        a.end_rows(n);
+        REQUIRE(a.rows() == r.rows());
+        for (std::size_t c = 0; c < kCols; ++c) {
+          INFO("column " << cols[c].name);
+          CHECK(a.column(c).length == r.column(c).length);
+          CHECK(a.column(c).validity == r.column(c).validity);
+          CHECK(a.column(c).data == r.column(c).data);
+          CHECK(a.column(c).offsets == r.column(c).offsets);
+        }
+        one(a, pre + n), one(r, pre + n);  // single appends continue after a run
+        for (std::size_t c = 0; c < kCols; ++c) CHECK(a.column(c).validity == r.column(c).validity);
+      }
+}
+
+// frugal: verifies ISS-153
+TEST_CASE("bulk repeat appends keep the type rules; end_rows and check_rows catch a missing column", "[batch][iss153]") {
+  constexpr ColumnDesc cols[] = {{"v", HL7C_T_INT64, HL7C_T_INT64, true},
+                                 {"w", HL7C_T_INT8, HL7C_T_INT8, false},
+                                 {"s", HL7C_T_STRING, HL7C_T_STRING, true}};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  CHECK_THROWS_AS(b.append_null_repeat(1, 3), std::logic_error);         // not nullable
+  CHECK_THROWS_AS(b.append_int_repeat(1, 300, 3), std::logic_error);     // does not fit int8
+  CHECK_THROWS_AS(b.append_int_repeat(2, 1, 3), std::logic_error);       // not an integer column
+  CHECK_THROWS_AS(b.append_bytes_repeat(0, "x", 3), std::logic_error);   // not a string column
+  CHECK_THROWS_AS(b.append_bytes_repeat(2, "\xC3", 3), std::logic_error);  // invalid UTF-8, checked once
+  CHECK_THROWS_AS(b.append_int_repeat(3, 1, 3), std::out_of_range);
+  CHECK(b.column(0).length == 0);
+  CHECK(b.column(2).length == 0);
+  b.append_int_repeat(0, 1, 4);
+  b.append_int_repeat(1, 2, 4);
+  CHECK_THROWS_AS(b.end_rows(4), std::logic_error);  // column s has no values
+  const std::uint8_t skip_s[] = {0, 0, 1};
+  CHECK_NOTHROW(b.check_rows(4, skip_s));
+  const std::uint8_t skip_v[] = {1, 0, 0};
+  CHECK_THROWS_AS(b.check_rows(4, skip_v), std::logic_error);  // the per-row check still sees s
+  b.append_bytes_repeat(2, "", 4);
+  CHECK_THROWS_AS(b.end_rows(3), std::logic_error);  // more values than rows
+  b.end_rows(4);
+  CHECK(b.rows() == 4);
+  CHECK(b.column(2).offsets == std::vector<std::int64_t>{0, 0, 0, 0, 0});
+  CHECK(b.column(2).validity == std::vector<std::uint8_t>{0x0F});
+  b.end_rows(0);
+  CHECK(b.rows() == 4);
+}

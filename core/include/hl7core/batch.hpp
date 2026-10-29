@@ -173,6 +173,20 @@ class RecordBatch {
   void end_list(std::size_t c);
   void end_row();  // every column must have received exactly one value
 
+  // Bulk appends (ISS-153): n copies of one value into column c, for columns constant over a run of n rows (the OBR header
+  // columns of a bed kind). Same type rules as the single appenders; n = 0 writes nothing. The rows of the run are closed by
+  // end_rows(n), not end_row().
+  // frugal: ISS-153
+  void append_null_repeat(std::size_t c, std::size_t n);                         // nullable columns only
+  void append_int_repeat(std::size_t c, std::int64_t v, std::size_t n);          // as append_int
+  void append_bytes_repeat(std::size_t c, std::string_view v, std::size_t n);    // as append_bytes (validated once)
+  void append_bytes_repeat_trusted(std::size_t c, std::string_view v, std::size_t n);  // as append_bytes_trusted
+  // Closes n rows: every column must have exactly n values more than rows(). Throws std::logic_error otherwise.
+  void end_rows(std::size_t n);
+  // The invariant of end_rows(n) without closing: every column not marked in skip (skip[i] != 0; skip may be shorter than
+  // the column count) has exactly rows() + n values. Throws std::logic_error naming the first bad column.
+  void check_rows(std::size_t n, std::span<const std::uint8_t> skip = {}) const;
+
  private:
   std::vector<Column> cols_;
   std::int64_t rows_ = 0;

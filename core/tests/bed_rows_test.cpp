@@ -1186,3 +1186,49 @@ TEST_CASE("bed rows: PID-3 CX takes c1 for any component count; the id type opti
   x = pid_of(emory_pid3_mr(), "123^^^HOSP^MR^FAC", "DOE^JANE");
   CHECK(x.id == "123");
 }
+
+// ISS-153: the OBR-constant columns are written once per OBR (bulk); every row of an OBR carries them, the per-OBX columns
+// stay per row, seq runs across OBRs, and an OBR without OBX adds no rows.
+// frugal: verifies ISS-153
+TEST_CASE("bed rows: OBR header columns written once per OBR match per-row values", "[bed_rows][iss153]") {
+  BedRowBuilder rb(emory());
+  const string head = "MSH|^~\\&||FAC|R|R|20240102030405-0500||ORU^R01|C1|P|2.6|||||||||\"\"\r" + kPid + kPv1;
+  const string obx = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r";
+  string m = head + vitals_obr() + vitals_obr() + obx + vitals_obr("20240102030407-0500");  // OBRs of 0, 1, 1000 OBX
+  for (int i = 0; i < 1000; ++i) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||" + std::to_string(i) + "|bpm\r";
+  const auto o = rb.add(m, 7);
+  REQUIRE(o.err == BedErr::ok);
+  REQUIRE(o.rows == 1001);
+  const string m2 = msh("ORU^R01", "2.6", "20240102030405-0500", "C22") + kPid + kPv1 + vitals_obr() + obx + obx;
+  REQUIRE(rb.add(m2, 9).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 1003);
+  for (std::size_t r = 0; r < 1003; ++r) {
+    INFO("row " << r);
+    const bool first = r < 1001;
+    REQUIRE(i64(v, "msg_time_ns", r) == kT);
+    REQUIRE(str(v, "control_id", r) == (first ? "C1" : "C22"));
+    REQUIRE(str(v, "sending_app", r) == (first ? std::nullopt : std::optional<string>("APP")));  // "" -> null
+    REQUIRE(str(v, "sending_facility", r) == "FAC");
+    REQUIRE(str(v, "msg_profile", r) == std::nullopt);  // `""` -> null
+    REQUIRE(str(v, "hl7_type", r) == "ORU^R01");
+    REQUIRE(str(v, "bed_id", r) == "T434-01");
+    REQUIRE(i64(v, "source_offset", r) == (first ? 7 : 9));
+    REQUIRE(i32(v, "source_length", r) == static_cast<std::int32_t>(first ? m.size() : m2.size()));
+    REQUIRE(str(v, "src", r) == "DEV_1");
+    REQUIRE(str(v, "service_code", r) == "182777000");
+    REQUIRE(i64(v, "obr_start_ns", r) == (r >= 1 && r < 1001 ? kT + 2000000000LL : kT));
+    REQUIRE(i64(v, "obr_end_ns", r) == kT + 1000000000LL);
+    REQUIRE(i32(v, "seq", r) == static_cast<std::int32_t>(first ? r : r - 1001));
+    REQUIRE(f32(v, "value", r) == (r >= 1 && r < 1001 ? static_cast<float>(r - 1) : 72.0f));
+    REQUIRE(str(v, "unit", r) == "bpm");
+  }
+  CHECK(i32(v, "obx_seg", 0) == 5);  // MSH PID PV1 OBR OBR OBX
+  CHECK(i32(v, "obx_seg", 1) == 7);
+  const Column& c = v.column(col(v, "control_id"));  // string offsets of the repeated values
+  CHECK(c.offsets[1001] == 2 * 1001);
+  CHECK(c.offsets[1003] == 2 * 1001 + 3 * 2);
+  CHECK(c.offsets[500] == 2 * 500);
+  CHECK(c.data.size() == static_cast<std::size_t>(c.offsets.back()));
+  CHECK(v.column(col(v, "msg_profile")).validity.size() == (1003 + 7) / 8);
+}

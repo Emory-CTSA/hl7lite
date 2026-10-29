@@ -175,6 +175,7 @@ class BedRowBuilder {
   Resolver res_;
   Message msg_;
   bool trusted_ = false;  // msg_ passed valid_utf8 and has ASCII separators: its field slices skip the check (ISS-151)
+  std::vector<std::uint8_t> preset_;  // frugal: ISS-153  the columns an OBR's bulk header write filled (REQ-033: member scratch)
   BedReport rep_;
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)

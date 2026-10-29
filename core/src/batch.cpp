@@ -133,6 +133,75 @@ void put_bytes(Column& c, std::size_t idx, std::string_view v, bool check = true
   ++c.length;
 }
 
+// frugal: ISS-153  validity bits [length, length + n) set to `valid`, whole bytes at a time; bits past length stay 0 and
+// validity holds ceil(length / 8) bytes (push_validity's invariant)
+void push_validity_n(Column& c, bool valid, std::size_t n) {
+  if (!c.desc.nullable || n == 0) return;
+  const auto len = static_cast<std::size_t>(c.length);
+  const std::size_t end = len + n;
+  c.validity.resize((end + 7) / 8, 0);
+  if (!valid) return;
+  std::size_t i = len;
+  for (; i < end && i % 8; ++i) c.validity[i / 8] = static_cast<std::uint8_t>(c.validity[i / 8] | (1u << (i % 8)));
+  if (const std::size_t whole = (end - i) / 8) {
+    std::memset(c.validity.data() + i / 8, 0xFF, whole);
+    i += whole * 8;
+  }
+  for (; i < end; ++i) c.validity[i / 8] = static_cast<std::uint8_t>(c.validity[i / 8] | (1u << (i % 8)));
+}
+
+// n copies of the w bytes at p appended to d
+void repeat(std::vector<std::uint8_t>& d, const void* p, std::size_t w, std::size_t n) {
+  if (w == 0 || n == 0) return;
+  const std::size_t at = d.size();
+  d.resize(at + w * n);
+  std::uint8_t* o = d.data() + at;
+  for (std::size_t k = 0; k < n; ++k, o += w) std::memcpy(o, p, w);
+}
+
+// frugal: ISS-153
+void put_null_n(Column& c, std::size_t idx, std::size_t n) {
+  if (!c.desc.nullable) bad("null in a non-nullable column", idx);
+  push_validity_n(c, false, n);
+  switch (c.desc.type) {
+    case HL7C_T_LIST: case HL7C_T_EXTRAS: c.offsets.insert(c.offsets.end(), n, c.children[0].length); break;
+    case HL7C_T_STRING: case HL7C_T_BYTES: c.offsets.insert(c.offsets.end(), n, static_cast<std::int64_t>(c.data.size())); break;
+    default: c.data.insert(c.data.end(), n * fixed_width(c.desc.type), 0); break;
+  }
+  c.length += static_cast<std::int64_t>(n);
+}
+
+// frugal: ISS-153  the bytes put_int stores, n times
+void put_int_n(Column& c, std::size_t idx, std::int64_t v, std::size_t n) {
+  if (!int_fits(c.desc.type, v)) bad("integer does not fit the column type", idx);
+  push_validity_n(c, true, n);
+  auto rep = [&](auto x) { repeat(c.data, &x, sizeof x, n); };
+  switch (c.desc.type) {
+    case HL7C_T_BOOL: case HL7C_T_UINT8: rep(static_cast<std::uint8_t>(v)); break;
+    case HL7C_T_INT8: rep(static_cast<std::int8_t>(v)); break;
+    case HL7C_T_INT16: rep(static_cast<std::int16_t>(v)); break;
+    case HL7C_T_INT32: rep(static_cast<std::int32_t>(v)); break;
+    case HL7C_T_UINT16: rep(static_cast<std::uint16_t>(v)); break;
+    default: rep(v); break;
+  }
+  c.length += static_cast<std::int64_t>(n);
+}
+
+// frugal: ISS-153  n copies of v: one UTF-8 check, one data resize, offsets computed (at + k * |v|)
+void put_bytes_n(Column& c, std::size_t idx, std::string_view v, std::size_t n, bool check) {
+  if (!is_varlen(c.desc.type)) bad("not a string/bytes column", idx);
+  if (check && c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
+  assert(check || c.desc.type != HL7C_T_STRING || valid_utf8(v));
+  push_validity_n(c, true, n);
+  const auto at = static_cast<std::int64_t>(c.data.size());
+  const auto w = static_cast<std::int64_t>(v.size());
+  repeat(c.data, v.data(), v.size(), n);
+  const std::size_t o = c.offsets.size();
+  c.offsets.resize(o + n);
+  for (std::size_t k = 0; k < n; ++k) c.offsets[o + k] = at + static_cast<std::int64_t>(k + 1) * w;
+  c.length += static_cast<std::int64_t>(n);
+}
+
 // The byte loop of valid_utf8 from p; V skips whole ASCII blocks (ScalarUtf8: none).
 struct ScalarUtf8 {
   static const std::uint8_t* skip_ascii(const std::uint8_t* p, const std::uint8_t*) { return p; }
@@ -376,6 +445,25 @@ void RecordBatch::end_row() {
   for (std::size_t i = 0; i < cols_.size(); ++i)
     if (cols_[i].length != rows_ + 1) bad("column missing a value or given more than one in this row", i);
   ++rows_;
+}
+
+// frugal: ISS-153
+void RecordBatch::append_null_repeat(std::size_t c, std::size_t n) { put_null_n(cols_.at(c), c, n); }
+void RecordBatch::append_int_repeat(std::size_t c, std::int64_t v, std::size_t n) { put_int_n(cols_.at(c), c, v, n); }
+void RecordBatch::append_bytes_repeat(std::size_t c, std::string_view v, std::size_t n) { put_bytes_n(cols_.at(c), c, v, n, true); }
+void RecordBatch::append_bytes_repeat_trusted(std::size_t c, std::string_view v, std::size_t n) {
+  put_bytes_n(cols_.at(c), c, v, n, false);
+}
+
+void RecordBatch::check_rows(std::size_t n, std::span<const std::uint8_t> skip) const {
+  const std::int64_t want = rows_ + static_cast<std::int64_t>(n);
+  for (std::size_t i = 0; i < cols_.size(); ++i)
+    if ((i >= skip.size() || !skip[i]) && cols_[i].length != want) bad("column missing a value or given more than one in these rows", i);
+}
+
+void RecordBatch::end_rows(std::size_t n) {
+  check_rows(n);
+  rows_ += static_cast<std::int64_t>(n);
 }
 
 }  // namespace hl7core

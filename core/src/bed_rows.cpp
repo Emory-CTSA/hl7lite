@@ -89,6 +89,10 @@ class Row {
  public:
   // trusted: the message passed valid_utf8 and its separators are ASCII, so field() slices are valid UTF-8 (ISS-151)
   Row(RecordBatch& b, int kind, bool trusted = false) : b_(b), l_(layout(kind)), done_(b.column_count(), 0), trusted_(trusted) {}
+  // frugal: ISS-153  row k of a bulk run: the columns marked in preset hold the run's values already (Bulk); end() leaves
+  // the row open for RecordBatch::end_rows and checks the per-row columns in debug builds only
+  Row(RecordBatch& b, int kind, bool trusted, const std::vector<std::uint8_t>& preset, std::size_t k)
+      : b_(b), l_(layout(kind)), done_(preset), trusted_(trusted), preset_(&preset), k_(k) {}
   bool has(F f) const { return l_.pos[f] != kNoCol; }
   void str(F f, std::string_view v) { put(f, v, false); }       // derived text (recipe outputs): validated
   void field(F f, std::string_view v) { put(f, v, trusted_); }  // a separator-bounded slice of the message
@@ -146,7 +150,13 @@ class Row {
       if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) b_.end_list(c);
       else b_.append_null(c);  // throws for a non-nullable column: a builder bug
     }
-    b_.end_row();
+    if (!preset_) {
+      b_.end_row();
+      return;
+    }
+#ifndef NDEBUG
+    b_.check_rows(k_ + 1, *preset_);  // frugal: ISS-153  the per-row invariant; end_rows checks every column once per run
+#endif
   }
 
  private:
@@ -164,6 +174,49 @@ class Row {
   const Layout& l_;
   std::vector<std::uint8_t> done_;
   bool trusted_;
+  const std::vector<std::uint8_t>* preset_ = nullptr;
+  std::size_t k_ = 0;
+};
+
+// frugal: ISS-153  the columns constant over a run of n rows (one OBR), one bulk write each, with Row's value rules
+// ("" and `""` -> null in a nullable column, nullopt -> null); marks each written column in preset for the run's Rows.
+class Bulk {
+ public:
+  Bulk(RecordBatch& b, int kind, bool trusted, std::size_t n, std::vector<std::uint8_t>& preset)
+      : b_(b), l_(layout(kind)), n_(n), trusted_(trusted), preset_(preset) {
+    preset_.assign(b.column_count(), 0);
+  }
+  bool has(F f) const { return l_.pos[f] != kNoCol; }
+  void str(F f, std::string_view v) { put(f, v, false); }
+  void field(F f, std::string_view v) { put(f, v, trusted_); }
+  void ts(F f, const std::optional<std::int64_t>& v) { num(f, v); }
+  void i16(F f, const std::optional<std::int16_t>& v) { num(f, v); }
+  void i32(F f, std::int32_t v) { num(f, std::optional<std::int64_t>(v)); }
+  void i64(F f, std::int64_t v) { num(f, std::optional<std::int64_t>(v)); }
+
+ private:
+  template <class T>
+  void num(F f, const std::optional<T>& v) {
+    if (!has(f)) return;
+    const std::size_t c = l_.pos[f];
+    if (v) b_.append_int_repeat(c, *v, n_);
+    else b_.append_null_repeat(c, n_);  // throws for a non-nullable column, as Row::end does
+    preset_[c] = 1;
+  }
+  void put(F f, std::string_view v, bool trust) {
+    if (!has(f)) return;
+    const std::size_t c = l_.pos[f];
+    if (nul(v).empty() && b_.column(c).desc.nullable) b_.append_null_repeat(c, n_);
+    else if (trust) b_.append_bytes_repeat_trusted(c, v, n_);
+    else b_.append_bytes_repeat(c, v, n_);
+    preset_[c] = 1;
+  }
+
+  RecordBatch& b_;
+  const Layout& l_;
+  std::size_t n_;
+  bool trusted_;
+  std::vector<std::uint8_t>& preset_;
 };
 
 constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"),
@@ -374,12 +427,13 @@ struct ObxPat {
 
 namespace {
 
-// frugal: ISS-144
-void put_bed_common(Row& w, const bed_detail::Header& h, int seq, std::size_t len) {
+// frugal: ISS-144  the message columns of a bed/ADT row except seq; W: Row (one row) or Bulk (every row of an OBR, ISS-153)
+// frugal: ISS-153
+template <class W>
+void put_bed_common(W& w, const bed_detail::Header& h, std::size_t len) {
   w.ts(f_msg_time_ns, h.msh_time.ns);
   w.i16(f_msg_tz_offset_min, h.msh_time.off);
   w.field(f_control_id, h.control_id);
-  w.i32(f_seq, seq);
   w.field(f_hl7_type, h.hl7_type);
   w.field(f_sending_app, h.sending_app);
   w.field(f_sending_facility, h.sending_facility);
@@ -607,16 +661,23 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
 
   // frugal: ISS-144 (W3-W5): whole OBX-3/4/21/6/7/8/11, status, obx_seg, value_text / samples_text; no extras
-  std::size_t n = 0;
-  for (const Obx& x : rows) {
-    const std::size_t j = x.at;
-    Row w(b, kind, trusted_);
-    put_bed_common(w, h, seq++, len);
+  // frugal: ISS-153  the OBR-constant columns once for all rows (bulk), then the per-OBX columns per row; end_rows checks
+  // every column once per OBR
+  if (rows.empty()) return 0;
+  {
+    Bulk w(b, kind, trusted_, rows.size(), preset_);
+    put_bed_common(w, h, len);
     w.field(f_src, src);
     w.field(f_service, o4);
     w.field(f_service_code, comp(first_rep(o4), 1, sp.comp));
     w.ts(f_obr_start_ns, obr_start.ns);
     w.ts(f_obr_end_ns, obr_end.ns);
+  }
+  std::size_t n = 0;
+  for (const Obx& x : rows) {
+    const std::size_t j = x.at;
+    Row w(b, kind, trusted_, preset_, n);
+    w.i32(f_seq, seq++);
     w.field(f_value_type, first_rep(m.field(j, 2)));
     const std::string_view o3 = m.field(j, 3);
     const std::string_view f3 = nul(first_rep(o3));
@@ -701,6 +762,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     w.end();
     ++n;
   }
+  b.end_rows(n);
   return n;
 }
 
@@ -799,7 +861,8 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     h.event_code = !msh.empty() ? msh : evn;
     if (opt_.adt) {
       Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT, trusted_);
-      put_bed_common(w, h, 0, msg.size());
+      put_bed_common(w, h, msg.size());
+      w.i32(f_seq, 0);
       w.field(f_event_code, h.event_code);
       w.ts(f_event_time_ns, et.ns);
       w.i16(f_event_tz_offset_min, et.off);
