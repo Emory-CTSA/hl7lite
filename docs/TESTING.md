@@ -5,7 +5,7 @@
 ```
 tests/
   conftest.py                      fixtures: oru_waveform_msg, adt_msg, oru_file (synthetic messages; fake names/ids)
-  test_smoke.py                    import checks for every module + both Cython extensions
+  test_smoke.py                    import checks for every module (Cython extensions removed in B4)
   test_bed_id.py                   NOT a pytest suite: CLI script (see Gaps)
   unit/test_tokenizer.py           tokenize_hl7_message, level depth helpers, _segment_to_fields, get_with_default
   unit/test_datatypes.py           fix_time, parse_time_python, convert_field (scalar/missing/list/as_string), missing_values
@@ -23,11 +23,11 @@ Config: `pyproject.toml` `[tool.pytest.ini_options] testpaths=["tests"], addopts
 - **String utils**: unicode-to-ASCII substitution, compression roundtrips and base64 shape.
 - **HL7 parsing (integration)**: required MSH/PID/PV1, OBR/OBX nesting, factory dispatch (waveform, ADT, unknown OBR raises), row dict keys, JSON output validity.
 - **Parquet**: file creation/append, directory creation, bed key and column preservation, multi-file load.
-- **Smoke**: imports and Cython modules load.
+- **Smoke**: imports load (the Cython modules were removed in B4).
 
 ## Running
 
-Prerequisites: build the extensions (`python setup.py build_ext --inplace`, needs C compiler, Cython, numpy) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
+Prerequisites: build the hl7core binding (`pip install bindings/python`; the Cython extensions and `setup.py` were removed in B4) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
 
 ```
 pytest tests/unit tests/integration tests/hl7lite tests/differential

@@ -1,5 +1,8 @@
 # Architecture
 
+> `hl7lite/`, `io_utils/`, `emory/`, `setup.py` and the Cython extensions described below were removed from `main`
+> (B4, ISS-129); this document describes them as of tag `v0.2.0` (`tools/hl7lite_ref.sh`).
+
 ## Purpose
 
 `hl7lite` parses HL7 v2 messages (ORU waveform / vitals / alarm, and ADT) emitted by bedside-monitor

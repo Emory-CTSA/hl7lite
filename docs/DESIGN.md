@@ -2,6 +2,9 @@
 
 Rationale is taken from code comments where stated; otherwise marked *(inferred)*.
 
+> The hl7lite Python modules, `io_utils/`, `emory/`, `setup.py` and the Cython build named below were removed from `main`
+> (B4, ISS-129); this describes tag `v0.2.0`. Packaging of the current binding: `bindings/python` (scikit-build-core).
+
 ## Tokenizer strategy (`hl7_tokenizer.py`)
 
 - Hand-rolled `str.split` cascade instead of the `hl7`/`hl7apy` packages. Stated rationale (comment above `message_separator`): the `hl7` package was ~12x slower and showed segment concatenation / missing-MSH / hang problems on large data.

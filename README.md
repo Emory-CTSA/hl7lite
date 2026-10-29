@@ -6,15 +6,11 @@ git filter-repo --path hl7lite/ --path emory/ --path io_utils/ --path LICENSE --
 ```
 
 
-# Building with Cython
+# Building
 
-To add a cython function, system build tools including gcc and g++ will need to be installed, as are 
-python setuptools, wheel, and Cython.  Also update the setup.py file to include the package and the file name.
-
-
-```
-python setup.py build_ext --inplace
-```
+`hl7lite/`, `io_utils/`, `emory/`, `setup.py` and the Cython extensions were removed from `main` (B4, ISS-129); they live
+in the tags `v0.1.0`, `v0.1.5`, `v0.2.0` (`tools/hl7lite_ref.sh VERSION` checks one out). The Python binding of the C++
+core is built with scikit-build-core: `pip install bindings/python` (needs a C++ compiler, CMake).
 
 
 
@@ -93,7 +89,6 @@ here are some tasks that need to be done to improve performance
 # b. duplicates : may be due to test vs prod, or 2 tests.
 
 ## hl7core engine (ISS-093, partial; also ISS-010 note)
-`hl7lite.hl7_core_path` runs OBX numeric extraction through `hl7core` when importable. `HL7LITE_ENGINE=auto|hl7core|python`
-selects the path; the pure-Python code is the oracle. `read_hl7_file` takes its rows and patient entries from hl7core
-(`hl7_core_path.CoreRows`, ISS-107) under the same switch; the profile is `profiles/site/emory.profile.json` (env `HL7LITE_PROFILE`).
-`HL7*Data` and `convert_msg_to_json` stay pure Python. See docs/EXTRACT_WIRING.md "Legacy rows".
+In tags up to `v0.2.0`, `hl7lite.hl7_core_path` ran extraction through `hl7core` (`HL7LITE_ENGINE=auto|hl7core|python`).
+On `main` that bridge is gone: use the `hl7core` binding (`bindings/python`; `hl7core.testing.compat` offers the old
+`read_hl7_file` API); the profile is `profiles/site/emory.profile.json`. See docs/EXTRACT_WIRING.md "Legacy rows".
