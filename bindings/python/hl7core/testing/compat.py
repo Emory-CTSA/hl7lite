@@ -6,7 +6,7 @@ loaders, convert_msg_to_json, get_file_list, ...) with no import of hl7lite, io_
 them as modules under those names, so the test files run unchanged.
 
 Rules: legacy names and shapes are rebuilt here from hl7core rows; `values` are float32 -> str round-trip reprs
-(exact input text stays in extras, debugging only); the A -> B -> A first-stay logic lives here only; whatever has no
+(exact input text stays in extras, debugging only); whatever has no
 hl7core counterpart (tokenizer token lists, verify_message, hl7lite internals) skips with a divergence-register id.
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ import logging
 import os
 import sys
 import types
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,6 @@ log = logging.getLogger(__name__)
 
 DV_API = "DV-B6-01"  # hl7lite-internal API without an hl7core counterpart
 DV_TOKENS = "DV-B6-02"  # tokenizer token lists / HierarchicalMessage attributes
-DV_VERIFY = "DV-31"  # verify_message
 
 missing_values = {
     int: INT64_MIN,
@@ -107,20 +107,6 @@ def _alarm_text(extras) -> str:
     return ""
 
 
-def _dedup(rows: list) -> list:
-    """hl7lite keeps one row per channel of an OBR (a dict keyed by channel: first position, last value)."""
-    out, pos = [], {}
-    for r in rows:
-        key = (r["_kind"], r["service_code"], r["obr_start_ns"], r["obr_end_ns"], r["src"],
-               None if r["_kind"] == "waveform" else r["_channel"])
-        if key in pos:
-            out[pos[key]] = r
-        else:
-            pos[key] = len(out)
-            out.append(r)
-    return out
-
-
 class _Rec:
     """One parsed message in hl7lite shape (HL7ORUData / HL7ADTData stand-in)."""
     is_adt = False
@@ -142,7 +128,7 @@ class _Rec:
                 r["_kind"], r["_channel"] = kind, r.get("channel") or _alarm_channel(r.get("code"))
                 bed.append(r)
         bed.sort(key=lambda r: r["seq"])
-        self._bed = _dedup(bed)
+        self._bed = bed  # frugal: ISS-147  one row per OBX (DV-17), no dedup
 
     def _common(self, epoch: bool, ser: bool, r: dict) -> dict:
         d = {"msh_time": _t(r["msg_time_ns"], epoch), "profile": _s(r["msg_profile"]), "hl7_type": _hl7_type(r["hl7_type"]),
@@ -261,14 +247,14 @@ def hl7_data_factory(omsg, stream=None) -> _Rec:
     return cls(rec, prof)
 
 
-def extract_bed_channel_data(msg: _Rec, dirname: str, filename: str, seg_id: int = -1) -> list:
+def extract_bed_channel_data(msg: _Rec, dirname: str, filename: str, seg_id: int = -1) -> list:  # frugal: ISS-147  seg_id ignored (DV-33)
     out = []
     for d in msg.to_row_dicts(time_as_epoch=True):
         if "first_name" in d:
             d["pat_fn"] = d.pop("first_name")
         if "last_name" in d:
             d["pat_ln"] = d.pop("last_name")
-        d.update({"seg_id": int(seg_id), "dir": dirname, "file": filename})
+        d.update({"dir": dirname, "file": filename})
         out.append(d)
     return out
 
@@ -315,9 +301,9 @@ def _epoch_stays(df):
 
 # frugal: ISS-138
 def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_message: bool = False, engine: str = None):
-    """(data, pat_infos) as hl7lite; one Session (one fold stream) per file. verify_message -> NotImplementedError."""
-    if verify_message:
-        raise NotImplementedError(f"{DV_VERIFY}: verify_message is not implemented on hl7core")
+    """(data, pat_infos) as hl7lite; one Session (one fold stream) per file. verify_message warns (DV-31)."""
+    if verify_message:  # frugal: ISS-147  DV-31
+        warnings.warn("verify_message is not supported by hl7core; verification is a later QC step")
     prof = get_profile()
     segment_id = int(hl7_file.split("-")[-1].split(".")[0])
     with open(hl7_file, "r") as f:
@@ -390,15 +376,9 @@ def _split_rows(out, oc, base: int) -> list:
     return res
 
 
-def parse_message_outcome(outcome, s: Session):
-    """The MessageRecords of a message already added to `s` (takes its batches)."""
-    from ..session import MessageRecords
-    return MessageRecords(outcome, s.take())
-
-
 # frugal: REQ-020  stays are int64 epoch ns
 def update_patient_info(history, current, patient_ids: list):
-    """hl7lite's stay logic (history/current, A,B,A first-stay), copied: compat only, test parity."""
+    """Pass-through of patient observations (history/current frames, bed -> observations); no first-stay logic (DV-09)."""
     if len(patient_ids) == 0:
         hist = history if history is not None else _empty_patients()
         cur = current if current is not None else _empty_patients()
@@ -407,17 +387,8 @@ def update_patient_info(history, current, patient_ids: list):
     current = _epoch_stays(current)
     history = _epoch_stays(history)
     merged = pd.concat([current, pid_df], ignore_index=True) if (current is not None and not current.empty) else pid_df
-    filtered_rows = []
-    for _, group in merged.groupby(["hospital", "bed_unit", "bed_id"]):
-        group = group.sort_values("start_t")
-        n_pids = group["pid"].nunique()
-        if n_pids == 1:
-            filtered_rows.append(group.iloc[[0]].copy())
-        elif n_pids > 1:
-            first_entries = group.groupby("pid").nth(0).copy()
-            first_entries["end_t"] = first_entries["start_t"].shift(-1, fill_value=INT64_MIN).values
-            filtered_rows.append(first_entries)
-    current = pd.concat(filtered_rows, ignore_index=True).sort_values("start_t")
+    # frugal: ISS-147  pass-through (DV-09): every observation is kept in time order; no first-stay filtering
+    current = merged.sort_values("start_t", kind="stable").reset_index(drop=True)
     nxt = current.drop_duplicates(subset=["hospital", "bed_unit", "bed_id"], keep="last").reset_index(drop=True)
     history = pd.concat([history, current], ignore_index=True).sort_values("start_t")
     history = history.drop_duplicates(subset=["hospital", "bed_unit", "bed_id", "pid", "visit_id", "start_t"],
@@ -447,8 +418,8 @@ def _field(fields: list, n):
 
 
 def read_hl7_file_for_segment(hl7_file: str, fields: list = None, verify_message: bool = False) -> list:
-    if verify_message:
-        raise NotImplementedError(f"{DV_VERIFY}: verify_message is not implemented on hl7core")
+    if verify_message:  # frugal: ISS-147  DV-31
+        warnings.warn("verify_message is not supported by hl7core; verification is a later QC step")
     target = {}
     for fld in fields:
         tok = fld.split(".")
@@ -642,14 +613,6 @@ def load_bed_parquets2(filenames: list):
     return dfs
 
 
-def extract_bed_id(text):
-    """PV1-3 recipe -> (hospital, bed_unit, bed_id); ValueError for empty input (hl7lite's contract)."""
-    if not text:
-        raise ValueError("empty bed id")
-    r = get_profile().recipe("pv1_3", text)
-    return r.get("hospital", ""), r.get("bed_unit", ""), r.get("bed_id", "")
-
-
 # ---------------------------------------------------------------- module shims
 _MODULES = {
     "hl7lite": {},
@@ -658,7 +621,6 @@ _MODULES = {
     "hl7lite.hl7_ds": ["HierarchicalMessage", "hl7_data_factory", "HL7ORUData", "HL7ADTData", "HL7WaveformData"],
     "hl7lite.hl7_tokenizer": ["tokenize_hl7_message"],
     "hl7lite.hl7_datatypes": ["missing_values"],
-    "hl7lite.hl7_extractor_common": ["extract_bed_id"],
     "io_utils": {},
     "io_utils.parquet_io": ["write_hl7data_parquet", "hl7_to_parquet_bed", "hl7_to_parquet_direct", "finalize_parquet",
                             "load_direct_parquets", "load_bed_parquets", "load_bed_parquet", "load_bed_parquets2"],

@@ -54,8 +54,11 @@ enum class BedErr : int {
   obx_before_obr,   // counted: OBX segments before the first OBR (skipped)
   empty_channel,    // counted: an empty OBX-3 (null channel, row kept)
   missing_pid,      // reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only skips patient_to_bed
+  no_period,        // counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms)
+  period_unit,      // counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null)
+  skipped_obx,      // counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX
 };
-inline constexpr int kBedErrCount = 12;
+inline constexpr int kBedErrCount = 15;
 const char* bed_err_name(BedErr e);  // fixed ASCII, static storage
 
 // patient_to_bed `source` values.
@@ -140,7 +143,7 @@ class BedRowBuilder {
   std::string_view select_rep(std::string_view set, std::string_view field);  // frugal: ISS-142
   const Result* recipe(std::string_view set, std::string_view text);
   void header(Header& h);
-  void count(BedErr e) { ++rep_.errors[bed_err_name(e)]; }
+  void count(BedErr e, std::uint64_t n = 1) { rep_.errors[bed_err_name(e)] += n; }
   BedOutputs fresh() const;
   std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
                   std::int64_t off, std::size_t len, Tm& obr_start);

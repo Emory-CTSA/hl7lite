@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -172,6 +173,9 @@ const char* bed_err_name(BedErr e) {
     case BedErr::obx_before_obr: return "obx_before_obr";
     case BedErr::empty_channel: return "empty_channel";
     case BedErr::missing_pid: return "missing_pid";
+    case BedErr::no_period: return "no_period";
+    case BedErr::period_unit: return "period_unit";
+    case BedErr::skipped_obx: return "skipped_obx";
   }
   return "?";
 }
@@ -473,7 +477,8 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   const std::string_view o4 = first_rep(m.field(obr, 4));
   const std::string_view src = first_rep(m.field(obr, 21));
   obr_start = time(m.field(obr, 7));
-  const Tm obr_end = time(m.field(obr, 8));
+  // frugal: ISS-143 (W11): an empty OBR-8 means OBR-7 (end = start)
+  const Tm obr_end = comp(m.field(obr, 8).substr(0, m.field(obr, 8).find(sp.rep)), 1, sp.comp).empty() ? obr_start : time(m.field(obr, 8));
   const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
   const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
   const bool alarm = kind == HL7C_KIND_BED_ALARM;
@@ -481,17 +486,20 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   struct Obx {
     std::size_t at;
     std::int32_t ordinal;
+    std::optional<float> period;  // waveform: sample_period_ms of this row
   };
   // the message-wide 1-based OBX ordinal of the OBR's first OBX
   std::int32_t ordinal = 0;
   for (std::size_t j = 0; j <= obr; ++j) ordinal += m.is_segment(j, kObx);
   std::vector<Obx> rows;
-  std::optional<float> period;
+  // frugal: ISS-143 (F1/F10/F18): a period OBX applies to the sample OBX since the previous period OBX; samples after the last
+  // one get a null period (counted no_period); the value is converted to ms by the period OBX's OBX-6 unit.
+  std::size_t pending = 0;  // rows[pending..] have no period yet
   for (std::size_t j = obr + 1; j < end; ++j) {
     if (!m.is_segment(j, kObx)) continue;
     ++ordinal;
     if (!wave) {
-      rows.push_back({j, ordinal});
+      rows.push_back({j, ordinal, {}});
       continue;
     }
     // waveform: the period OBX (name contains the marker) and the sample OBX (OBX-2 == sample_value_type)
@@ -500,19 +508,35 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     if (r3 && r3->ok() && r3->get("name").find(k.sample_period_contains) != std::string_view::npos) {
       const std::string_view t = comp(first_rep(m.field(j, 5)), 1, sp.comp);
       float v;
+      std::optional<float> pv;
       if (t.empty()) {
         ++rep_.numbers.empty;
       } else if (const unsigned st = detail::float_token(t.data(), t.size(), v); st == detail::fs_bad) {
         ++rep_.numbers.bad;
       } else {
-        period = v;
         rep_.numbers.rounded += st == detail::fs_rounded;
         rep_.numbers.too_wide += st == detail::fs_too_wide;
+        // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the profile's unit (ms)
+        const std::string_view f6 = first_rep(m.field(j, 6));
+        std::string u(comp(f6, 1, sp.comp));
+        if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
+        for (char& c : u) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        double ms = -1;
+        if (u.empty() || u == "ms" || u == "msec") ms = v;
+        else if (u == "s" || u == "sec") ms = static_cast<double>(v) * 1000.0;
+        else if (u == "us" || u == "\xC2\xB5s") ms = static_cast<double>(v) / 1000.0;
+        else if (u == "hz" || u == "/s") ms = v > 0 ? 1000.0 / static_cast<double>(v) : -1;
+        if (ms > 0 && std::isfinite(ms)) pv = static_cast<float>(ms);
+        else count(BedErr::period_unit);
       }
+      for (std::size_t i = pending; i < rows.size(); ++i) rows[i].period = pv;
+      pending = rows.size();
       continue;
     }
-    if (k.sample_value_type.empty() || first_rep(m.field(j, 2)) == k.sample_value_type) rows.push_back({j, ordinal});
+    if (k.sample_value_type.empty() || first_rep(m.field(j, 2)) == k.sample_value_type) rows.push_back({j, ordinal, {}});
+    else count(BedErr::skipped_obx);
   }
+  if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
 
   std::size_t n = 0;
   for (const Obx& x : rows) {
@@ -573,7 +597,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
         if (st != detail::fs_ok || e < f5.size()) w.extra(x.ordinal, 0, f5);
       }
     } else {
-      w.f32(f_sample_period_ms, period);
+      w.f32(f_sample_period_ms, x.period);
       std::int32_t ns = 0;
       if (f5.empty()) {
         ++rep_.numbers.empty;

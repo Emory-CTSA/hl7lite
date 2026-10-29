@@ -134,7 +134,9 @@ Identity candidates, in every ORU kind (3.3-3.5), same names: `channel_id_obx4_2
 `channel`/`channel_id`); the hl7lite composite OBX-4 `:` OBX-21 stays in `channel_id_obx4_21` (inspection), plus `channel_id_obx3` (Q14/Q15).
 3.5 `waveform_segment` (one row per sample OBX, Q16): bed_common + `src`, `service_code`, `service_name`,
 `obr_start_ns`, `obr_end_ns`, `obx_time_ns`, `channel`, `channel_id` (kept), `channel_type`, `value_type`, `unit`, `ref_range`, candidates (as 3.3);
-`sample_period_ms float32?` (OBX-5 of the period OBX); `nsamp int32`; `samples list<float32>` (non-numeric -> NaN; a token
+`sample_period_ms float32?` (OBX-5 of a period OBX in ms by its OBX-6 unit ms/s/us/Hz; it applies to the sample OBX since the previous
+period OBX; samples after the last one: null, `errors.no_period`; unknown unit: null, `errors.period_unit`; other OBX skipped, `errors.skipped_obx`;
+ISS-143); `nsamp int32`; `samples list<float32>` (non-numeric -> NaN; a token
 not exactly float32 -> exact text in `extras` key `samples_text.<index>`).
 3.6 `adt_event`: bed_common + `event_code str` (primary: MSH-9 c2, else EVN-1) with `event_code_msh str?` MSH-9 c2, `event_code_evn str?` EVN-1 (Q22); `event_time_ns ts?` EVN-2;
 `event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys); `prior_hospital`, `prior_bed_unit`,

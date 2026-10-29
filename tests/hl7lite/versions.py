@@ -56,7 +56,7 @@ SKIP = {
 # Modules that skip at import (compat raises a skip naming DV-B6-01): test_bed_id, test_datatypes, test_leap_second_refs,
 # test_string_utils, test_time_dst, test_time_fast, test_tokenizer (hl7lite internals with no hl7core counterpart).
 _TOK = "DV-B6-02: tokenizer token lists / HierarchicalMessage segment attributes are not exposed"
-_VER = "DV-31: verify_message is not implemented on hl7core"
+_VER = "DV-31: verify_message warns unsupported on hl7core"
 _API = "DV-B6-01: hl7lite package/module internals have no hl7core counterpart"
 XFAIL["hl7core"] = {
     "test_hl7_parsing.py::TestHierarchicalMessage::test_missing_pid_raises": "DV-23: missing PID is accepted (patient_id null)",
@@ -66,7 +66,17 @@ XFAIL["hl7core"] = {
     "test_hl7_parsing.py::TestConvertMsgToJson::test_result_is_valid_json":
         "DV-18: a waveform OBR without a sample (NA) OBX yields no row (empty JSON)",
     "test_legacy_app.py::test_read_unknown_obr_type_is_skipped": "DV-02: dispatch on OBR-4 c1, an unknown c2 is not rejected",
+    # frugal: ISS-147  compat has no first-stay logic (DV-09) and no seg_id (DV-33)
+    "test_legacy_app.py::test_read_same_patient_again_keeps_oldest_row": "DV-09: no first-stay logic, every observation is kept",
+    "test_legacy_app.py::test_read_patient_change_across_files": "DV-09: no first-stay logic, stays are not closed",
+    "test_legacy_app.py::test_update_single_patient_keeps_oldest_and_dedups_history": "DV-09: no first-stay logic",
+    "test_legacy_app.py::test_update_patient_change_closes_previous_stay": "DV-09: stays are not closed by the next patient",
+    "test_legacy_app.py::test_extract_bed_channel_data_vitals": "DV-33: no seg_id column",
+    "test_legacy_app.py::test_extract_bed_channel_data_waveform_and_default_seg": "DV-33: no seg_id column",
 }
+# In-file strict xfails (hl7lite defects) that hl7core passes: the marker is dropped for the hl7core backend.
+XPASS = {"hl7core": {
+    "test_legacy_app.py::test_update_patient_bounce_a_b_a": "DV-09: A,B,A keeps every observation (ISS-113)","test_golden.py::test_lab_keeps_repeated_analytes": "DV-17: one row per OBX, no dedup (R-22)"}}
 SKIP["hl7core"] = {
     "test_golden.py::test_adt_hierarchy": _TOK,
     "test_hl7_parsing.py::TestTokenizeORU::test_segment_count": _TOK,

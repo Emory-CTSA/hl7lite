@@ -264,10 +264,10 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   BedRowBuilder rb(emory());
   const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
                    "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
-                   "OBX|1|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\r"
-                   "OBX|2|NA|131330^MDC_ECG_ELEC_POTL_II^MDC|1|1^-2.5^x^^16777217^0.123456789|mV|lo-hi\r"
-                   "OBX|3|NA|131331^MDC_ECG_ELEC_POTL_III^MDC|2|7~8|mV\r"
-                   "OBX|4|NM|1^OTHER^MDC||9|\r";  // neither a sample nor the period OBX: no row
+                   "OBX|1|NA|131330^MDC_ECG_ELEC_POTL_II^MDC|1|1^-2.5^x^^16777217^0.123456789|mV|lo-hi\r"
+                   "OBX|2|NA|131331^MDC_ECG_ELEC_POTL_III^MDC|2|7~8|mV\r"
+                   "OBX|3|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\r"  // ISS-143: the period follows the samples it applies to
+                   "OBX|4|NM|1^OTHER^MDC||9|\r";  // neither a sample nor the period OBX: no row (counted skipped_obx)
   REQUIRE(rb.add(m).err == BedErr::ok);
   const RecordBatch& w = *rb.outputs().find("waveform");
   REQUIRE(w.rows() == 2);
@@ -288,8 +288,10 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   CHECK(std::isnan(s[3]));  // empty token
   CHECK(s[4] == 16777216.0f);  // rounded to the nearest float
   CHECK(s[5] == 0.123456789f);
-  // samples_text.<i>: component i + 1 of the OBX (ordinal 2 in the message)
-  CHECK(extras(w, 0) == std::vector<Ex>{{2, 3, "x"}, {2, 5, "16777217"}, {2, 6, "0.123456789"}});
+  // samples_text.<i>: component i + 1 of the OBX (ordinal 1 in the message)
+  CHECK(extras(w, 0) == std::vector<Ex>{{1, 3, "x"}, {1, 5, "16777217"}, {1, 6, "0.123456789"}});
+  CHECK(err(rb, BedErr::skipped_obx) == 1);
+  CHECK(err(rb, BedErr::no_period) == 0);
   CHECK(floats(w, "samples", 1) == std::vector<float>{7.0f, 8.0f});  // the repetition separator also splits tokens
   CHECK(rb.report().numbers.bad == 1);
   CHECK(rb.report().numbers.rounded == 1);
@@ -299,6 +301,58 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
 }
 
 // frugal: verifies REQ-068
+// frugal: verifies ISS-143
+TEST_CASE("bed rows: a period OBX applies to the samples since the previous period, later samples are null", "[bed_rows][iss143]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|\r"
+                   "OBX|1|NA|1^W1^MDC|1|1\r"
+                   "OBX|2|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\r"
+                   "OBX|3|NA|2^W2^MDC|1|2\r"
+                   "OBX|4|NA|3^W3^MDC|1|3\r"
+                   "OBX|5|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||2|\r"
+                   "OBX|6|NA|4^W4^MDC|1|4\r"  // after the last period
+                   "OBX|7|NA|5^W5^MDC|1|5\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& w = *rb.outputs().find("waveform");
+  REQUIRE(w.rows() == 5);
+  CHECK(f32(w, "sample_period_ms", 0) == 4.0f);
+  CHECK(f32(w, "sample_period_ms", 1) == 2.0f);
+  CHECK(f32(w, "sample_period_ms", 2) == 2.0f);
+  CHECK(f32(w, "sample_period_ms", 3) == std::nullopt);
+  CHECK(f32(w, "sample_period_ms", 4) == std::nullopt);
+  CHECK(err(rb, BedErr::no_period) == 2);
+  CHECK(err(rb, BedErr::period_unit) == 0);
+  // empty OBR-8 reads as OBR-7
+  CHECK(i64(w, "obr_end_ns", 0).has_value());
+  CHECK(i64(w, "obr_end_ns", 0) == i64(w, "obr_start_ns", 0));
+}
+
+// frugal: verifies ISS-143
+TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown unit is null and counted", "[bed_rows][iss143]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
+                   "OBX|1|NA|1^W1^MDC|1|1\r"
+                   "OBX|2|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||0.5|s\r"
+                   "OBX|3|NA|2^W2^MDC|1|2\r"
+                   "OBX|4|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||250|Hz\r"
+                   "OBX|5|NA|3^W3^MDC|1|3\r"
+                   "OBX|6|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||500|us\r"
+                   "OBX|7|NA|4^W4^MDC|1|4\r"
+                   "OBX|8|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|furlong\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& w = *rb.outputs().find("waveform");
+  REQUIRE(w.rows() == 4);
+  CHECK(f32(w, "sample_period_ms", 0) == 500.0f);
+  CHECK(f32(w, "sample_period_ms", 1) == 4.0f);
+  CHECK(f32(w, "sample_period_ms", 2) == 0.5f);
+  CHECK(f32(w, "sample_period_ms", 3) == std::nullopt);
+  CHECK(err(rb, BedErr::period_unit) == 1);
+  CHECK(err(rb, BedErr::no_period) == 0);
+  CHECK(i64(w, "obr_end_ns", 0) != i64(w, "obr_start_ns", 0));
+}
+
 TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in extras, empty OBX-5 null", "[bed_rows]") {
   BedRowBuilder rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +

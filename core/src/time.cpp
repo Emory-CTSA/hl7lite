@@ -148,14 +148,19 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
     }
   }
   std::int64_t frac_ns = 0;
+  std::int64_t carry_s = 0;  // 1 when a fraction of more than 9 digits rounds up to a whole second
   if (blen > 14) {
-    if (s[14] != '.' || blen == 15 || blen > 24) return fail(TimeErr::bad_char);  // 1..9 fraction digits
+    if (s[14] != '.' || blen == 15) return fail(TimeErr::bad_char);  // 1 or more fraction digits
     std::int64_t scale = 100000000;
     for (std::size_t i = 15; i < blen; ++i) {
       const unsigned c = static_cast<unsigned char>(s[i]) - '0';
       if (c > 9) return fail(TimeErr::bad_char);
-      frac_ns += static_cast<std::int64_t>(c) * scale;
-      scale /= 10;
+      if (i < 24) {
+        frac_ns += static_cast<std::int64_t>(c) * scale;
+        scale /= 10;
+      } else if (i == 24 && c >= 5) {  // frugal: ISS-143: the 10th digit rounds half up to 9 digits; the rest only validate
+        if (++frac_ns == 1000000000) frac_ns = 0, carry_s = 1;
+      }
     }
   }
   if (!fast) {
@@ -175,7 +180,7 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
   if (hh > 23 || mm > 59 || (ss > 59 && !leap_sec)) return fail(TimeErr::bad_time);
 
   const std::int64_t local_secs = days_from_civil(year, static_cast<unsigned>(mon), static_cast<unsigned>(day)) * 86400 +
-                                  hh * 3600 + mm * 60 + ss;
+                                  hh * 3600 + mm * 60 + ss + carry_s;
   int off_sec;  // seconds: historical zone offsets (LMT) are not whole minutes
   if (has_off) {
     bool ook = true;

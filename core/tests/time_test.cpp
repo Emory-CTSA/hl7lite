@@ -48,6 +48,13 @@ bool lmt_era(const string& in) {
   return !has_off && in.size() >= 4 && in.compare(0, 4, "1884") < 0 && in.compare(0, 4, "0000") > 0;
 }
 
+// ISS-143 (W11): the legacy goldens reject a fraction of more than 9 digits; the core rounds it to 9 digits (DV-05/DV-40).
+bool long_fraction(const string& in) {
+  const std::size_t n = in.size();
+  const std::size_t blen = n >= 5 && (in[n - 5] == '+' || in[n - 5] == '-') ? n - 5 : n;
+  return blen > 24 && in[14] == '.';
+}
+
 struct Stats {
   std::size_t total = 0, ok = 0, err = 0, diff = 0, bad = 0, lmt = 0;
   std::vector<string> samples;
@@ -78,6 +85,7 @@ void check_case(const TimeParser& tp, json::Value c, Stats& st) {
     return;
   }
   ++st.err;
+  if (v.ok() && long_fraction(in)) return void(++st.diff);  // frugal: ISS-143, a documented difference
   if (v.ok()) return note(st, in, "expected an error, got a value");
   if (v.utc_ns != 0) return note(st, in, "error with nonzero value");
   if (code && string(time_err_name(v.err)) != code.as_string())
@@ -214,13 +222,27 @@ TEST_CASE("time: fixed offset, UTC default, unknown zone are values not exceptio
   CHECK(bad.parse("20240715120000+0000").ok());  // explicit offset needs no zone
   // 0 on every error path
   for (const char* s : {"", "x", "2024010", "2024010112000a", "20240230120000", "20240101240000", "20240101120000+2400",
-                        "21000101000000.1234567890", "99990101000000+0000"}) {
+                        "21000101000000.12345678x0", "99990101000000+0000"}) {
     const TimeValue v = none.parse(s);
     CHECK(!v.ok());
     CHECK(v.utc_ns == 0);
   }
   CHECK(none.parse("99990101000000+0000").err == TimeErr::out_of_range);
   CHECK(none.parse("20240101120000.123456789").utc_ns == 1704110400123456789LL);
+}
+
+// frugal: verifies ISS-143
+TEST_CASE("time: a fraction of more than 9 digits is rounded half up to 9, carrying into the seconds", "[time][iss143]") {
+  const TimeParser none(*with_tz(""));
+  CHECK(none.parse("20240101120000.1234567894").utc_ns == 1704110400123456789LL);   // 10th digit < 5: down
+  CHECK(none.parse("20240101120000.1234567895").utc_ns == 1704110400123456790LL);   // half up
+  CHECK(none.parse("20240101120000.123456789012").utc_ns == 1704110400123456789LL);
+  CHECK(none.parse("20240101120000.9999999995").utc_ns == 1704110401000000000LL);   // carry into the second
+  CHECK(none.parse("20240101120000.9999999999-0500").utc_ns == 1704110401000000000LL + 5 * 3600 * 1000000000LL);
+  CHECK(none.parse("20240101235959.9999999999").utc_ns == 1704153600000000000LL);   // carry across minute, hour and day
+  CHECK(none.parse("20241231235959.9999999999").utc_ns == 1735689600000000000LL);   // and year
+  CHECK(none.parse("20240101120000.12345678x01").err == TimeErr::bad_char);
+  CHECK(none.parse("20240101120000.123456789").utc_ns == 1704110400123456789LL);    // <= 9 digits unchanged
 }
 
 // frugal: verifies REQ-033
@@ -253,7 +275,7 @@ TEST_CASE("time: threads share one immutable Profile with a time parser and per-
         for (std::size_t i = static_cast<std::size_t>(t); i < cases.size(); i += 2) {
           const Case& c = cases[i];
           const TimeValue v = tp.parse(c.in);
-          if (c.ok ? !(v.ok() && (lmt_era(c.in) || v.utc_ns == c.ns)) : v.ok()) ++bad;
+          if (c.ok ? !(v.ok() && (lmt_era(c.in) || v.utc_ns == c.ns)) : v.ok() && !long_fraction(c.in)) ++bad;
           if (i % 7 == 0) {
             const Result& res = r.resolve("pv1_3", "EUHM^PICU L10");
             if (!res.ok() || res.get(bed) != "MHPICUL110") ++bad;

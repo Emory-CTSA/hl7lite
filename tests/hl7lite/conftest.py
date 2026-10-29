@@ -26,3 +26,7 @@ def pytest_collection_modifyitems(config, items):
                 assert not core or re.search(r"DV-\w+", reason), f"{pat}: hl7core xfail must name a divergence row"
                 why = f"hl7core differs ({reason})" if core else f"known defect in hl7lite v{v} ({reason})"
                 it.add_marker(pytest.mark.xfail(strict=True, reason=why))
+        for pat, reason in getattr(versions, "XPASS", {}).get(v, {}).items():  # frugal: ISS-147
+            if _match(rel, pat):
+                assert re.search(r"DV-\w+", reason), f"{pat}: must name a divergence row"
+                it.own_markers[:] = [m for m in it.own_markers if m.name != "xfail"]

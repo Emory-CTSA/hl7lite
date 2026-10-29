@@ -353,3 +353,22 @@ def test_pid_recipes_are_total_and_pid5_selects_the_legal_name(prof):
     assert [(x["patient_id"], x["family_name"], x["given_name"], x["middle_initial"]) for x in r] == [
         ("123", "DOE", "JANE", "Q"), ("MRN7", "LEE", "ANN", "Z"), ("MRN7", "ALIAS", "A", None)]
     assert s.report().errors.get("recipe", 0) == 0
+
+
+# frugal: verifies ISS-143
+def test_waveform_period_applies_to_preceding_samples_and_empty_obr8_is_obr7(prof):
+    s = hc.Session(prof)
+    msg = oru("69121", obx=()) + "\r" + "\r".join([
+        "OBX|1|NA|1^W1^MDC|1|1||||||F",
+        "OBX|2|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||0.004|s",
+        "OBX|3|NA|2^W2^MDC|1|2||||||F",
+        "OBX|4|NA|3^W3^MDC|1|3||||||F",
+        "OBX|5|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||250|Hz",
+        "OBX|6|NA|4^W4^MDC|1|4||||||F",     # after the last period: null
+        "OBX|7|NM|9^OTHER^MDC||1|"])        # neither sample nor period: skipped, counted
+    assert s.add(msg).error is None
+    rows = s.take().bed["waveform"].to_row_dicts()
+    assert [None if r["sample_period_ms"] is None else round(r["sample_period_ms"], 3) for r in rows] == [4.0, 4.0, 4.0, None]
+    assert all(r["obr_end_ns"] == r["obr_start_ns"] is not None for r in rows)
+    e = s.report().errors
+    assert (e["no_period"], e["skipped_obx"], e.get("period_unit", 0)) == (1, 1, 0)
