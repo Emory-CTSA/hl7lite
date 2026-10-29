@@ -50,7 +50,7 @@ out.patient_to_bed: Batch                      # patient/bed observations, one r
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
 out.patient_to_segment: dict[str, Batch]       # reserved, always {} until patient-centric kinds land (section 3.9)
 
-hc.assign_patients(bed_batch: Batch, patient_to_bed: Batch, *, at="obr_start_ns") -> Batch   # pure join helper, section 4
+# no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core.testing
 hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" | "utc") -> np.ndarray[str]
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
@@ -170,10 +170,14 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | pat_infos (get_pid_loc_mapping) | patient_to_bed rows; update_patient_info -> compat only | binding has no stays |
 | pat_infos start_t / end_t | time_ns; start/end only in compat | INT64_MIN open end in compat |
 
-## 4. assign_patients(bed_batch, patient_to_bed, *, at="obr_start_ns")
+## 4. The patient-to-bed join is the user's query (owner ruling 2026-10-29: not precomputed, for now)
 
-Pure join helper, vectorized; returns a new batch = `bed_batch` + patient_common columns (null where unmatched); inputs
-unchanged. It is the only place patients meet beds; the binding has no `consolidate`, no runs/stays, no patient_bed_map.
+The binding returns `patient_to_bed` and `bed_to_observation` as separate tables and never joins them: no `consolidate`,
+no runs/stays, no patient_bed_map, no `assign_patients` in the public API. The join below is the contract a query
+(pandas `merge_asof`, SQL ASOF/window join, DuckDB) should implement; `hl7core.testing.assign_patients(bed_batch,
+patient_to_bed, *, at="obr_start_ns")` is a reference implementation used only by tests and the compat layer (vectorized,
+returns a new batch = `bed_batch` + patient_common columns, null where unmatched; inputs unchanged). Precomputing it in the
+binding can be reconsidered later.
 - Join rule: for each bed observation, the patient of the latest `patient_to_bed` row on the same bed
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
@@ -278,7 +282,7 @@ New rulings (binding, 2026-10-29)
 R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
 R2. Three association outputs, no run/stay: `patient_to_bed`, `bed_to_observation`, `patient_to_segment` (reserved; the
     interpretation in 3.9 is to be confirmed, Q37). `consolidate`, 'runs' mode and `patient_bed_map` removed.
-R3. `assign_patients(bed_batch, patient_to_bed)` is a pure join helper only (rule in section 4); hl7lite stay logic is in
+R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core.testing only); hl7lite stay logic is in
     `hl7core.testing.compat`, test-only.
 R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
 
