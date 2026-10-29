@@ -3,7 +3,7 @@
 //  - bed rows per bed kind (output numeric_sample, alarm, waveform_segment -> the generated kinds bed_numeric_sample,
 //    bed_alarm, bed_waveform_segment): bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per
 //    sample OBX (waveform, period from the same OBR);
-//  - adt_event rows (output adt_event -> bed_adt_event), one per ADT message;
+//  - adt_event rows (output adt_event -> patient_adt_event), one per ADT message;
 //  - patient_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
 //    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null patient_id or time is kept and counted.
 //  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
@@ -87,7 +87,7 @@ struct BedReport {
 struct BedOutputs {
   std::vector<std::string> bed_kinds;  // profile kind names
   std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (a generated bed_* kind)
-  RecordBatch adt_events{static_cast<int>(HL7C_KIND_BED_ADT_EVENT)};
+  RecordBatch adt_events{static_cast<int>(HL7C_KIND_PATIENT_ADT_EVENT)};
   RecordBatch patient_to_bed{static_cast<int>(HL7C_KIND_PATIENT_TO_BED)};
   const RecordBatch* find(std::string_view kind) const;  // a bed kind's batch, or null
 };

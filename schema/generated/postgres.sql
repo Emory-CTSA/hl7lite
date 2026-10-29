@@ -175,40 +175,6 @@ CREATE TABLE waveform_segment (
   PRIMARY KEY (control_id, seq)
 );
 
-CREATE TABLE bed_adt_event (
-  msg_time_ns BIGINT,
-  msg_tz_offset_min SMALLINT,
-  control_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  hl7_type TEXT NOT NULL,
-  profile TEXT,
-  msg_profile TEXT,
-  deployment TEXT,
-  source_app TEXT,
-  hospital TEXT,
-  bed_unit TEXT,
-  bed_id TEXT,
-  hospital_pv1 TEXT,
-  hospital_msh4 TEXT,
-  bed_raw TEXT,
-  source_offset BIGINT NOT NULL,
-  source_length INTEGER NOT NULL,
-  event_code TEXT NOT NULL,
-  event_code_msh TEXT,
-  event_code_evn TEXT,
-  event_time_ns BIGINT,
-  event_tz_offset_min SMALLINT,
-  patient_id TEXT,
-  visit_id TEXT,
-  visit_id_pid18 TEXT,
-  visit_id_pv119 TEXT,
-  prior_hospital TEXT,
-  prior_bed_unit TEXT,
-  prior_bed_id TEXT,
-  extras JSONB NOT NULL,
-  PRIMARY KEY (control_id, seq)
-);
-
 CREATE TABLE bed_alarm (
   msg_time_ns BIGINT,
   msg_tz_offset_min SMALLINT,
@@ -318,6 +284,40 @@ CREATE TABLE bed_waveform_segment (
   sample_period_ms REAL,
   nsamp INTEGER NOT NULL,
   samples REAL[] NOT NULL,
+  extras JSONB NOT NULL,
+  PRIMARY KEY (control_id, seq)
+);
+
+CREATE TABLE patient_adt_event (
+  msg_time_ns BIGINT,
+  msg_tz_offset_min SMALLINT,
+  control_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  hl7_type TEXT NOT NULL,
+  profile TEXT,
+  msg_profile TEXT,
+  deployment TEXT,
+  source_app TEXT,
+  hospital TEXT,
+  bed_unit TEXT,
+  bed_id TEXT,
+  hospital_pv1 TEXT,
+  hospital_msh4 TEXT,
+  bed_raw TEXT,
+  source_offset BIGINT NOT NULL,
+  source_length INTEGER NOT NULL,
+  event_code TEXT NOT NULL,
+  event_code_msh TEXT,
+  event_code_evn TEXT,
+  event_time_ns BIGINT,
+  event_tz_offset_min SMALLINT,
+  patient_id TEXT,
+  visit_id TEXT,
+  visit_id_pid18 TEXT,
+  visit_id_pv119 TEXT,
+  prior_hospital TEXT,
+  prior_bed_unit TEXT,
+  prior_bed_id TEXT,
   extras JSONB NOT NULL,
   PRIMARY KEY (control_id, seq)
 );

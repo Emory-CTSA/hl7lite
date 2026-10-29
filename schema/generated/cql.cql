@@ -175,40 +175,6 @@ CREATE TABLE waveform_segment (
   PRIMARY KEY (control_id, seq)
 );
 
-CREATE TABLE bed_adt_event (
-  msg_time_ns bigint,
-  msg_tz_offset_min smallint,
-  control_id text,
-  seq int,
-  hl7_type text,
-  profile text,
-  msg_profile text,
-  deployment text,
-  source_app text,
-  hospital text,
-  bed_unit text,
-  bed_id text,
-  hospital_pv1 text,
-  hospital_msh4 text,
-  bed_raw text,
-  source_offset bigint,
-  source_length int,
-  event_code text,
-  event_code_msh text,
-  event_code_evn text,
-  event_time_ns bigint,
-  event_tz_offset_min smallint,
-  patient_id text,
-  visit_id text,
-  visit_id_pid18 text,
-  visit_id_pv119 text,
-  prior_hospital text,
-  prior_bed_unit text,
-  prior_bed_id text,
-  extras list<frozen<tuple<text,int,int,int,int,int,blob>>>,
-  PRIMARY KEY (control_id, seq)
-);
-
 CREATE TABLE bed_alarm (
   msg_time_ns bigint,
   msg_tz_offset_min smallint,
@@ -318,6 +284,40 @@ CREATE TABLE bed_waveform_segment (
   sample_period_ms float,
   nsamp int,
   samples list<float>,
+  extras list<frozen<tuple<text,int,int,int,int,int,blob>>>,
+  PRIMARY KEY (control_id, seq)
+);
+
+CREATE TABLE patient_adt_event (
+  msg_time_ns bigint,
+  msg_tz_offset_min smallint,
+  control_id text,
+  seq int,
+  hl7_type text,
+  profile text,
+  msg_profile text,
+  deployment text,
+  source_app text,
+  hospital text,
+  bed_unit text,
+  bed_id text,
+  hospital_pv1 text,
+  hospital_msh4 text,
+  bed_raw text,
+  source_offset bigint,
+  source_length int,
+  event_code text,
+  event_code_msh text,
+  event_code_evn text,
+  event_time_ns bigint,
+  event_tz_offset_min smallint,
+  patient_id text,
+  visit_id text,
+  visit_id_pid18 text,
+  visit_id_pv119 text,
+  prior_hospital text,
+  prior_bed_unit text,
+  prior_bed_id text,
   extras list<frozen<tuple<text,int,int,int,int,int,blob>>>,
   PRIMARY KEY (control_id, seq)
 );

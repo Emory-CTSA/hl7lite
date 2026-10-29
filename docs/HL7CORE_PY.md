@@ -103,6 +103,11 @@ kinds:                                       # new top-level key: kind name -> o
 
 Types: `ts` = timestamp_ns int64 UTC (nullable via validity), `str` = string, `?` = nullable.
 
+Schema kind naming: bed kinds are `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed`;
+the legacy kinds `numeric_sample`, `alarm`, `waveform_segment`, `adt_event`, `lab_result` are unchanged (ids 0..4). Bed kind ids
+(sorted by group, then name): bed_alarm 5, bed_numeric_sample 6, bed_waveform_segment 7, patient_adt_event 8, patient_to_bed 9.
+The profile `output` names (`adt_event` etc.) are unchanged; `adt_event` maps to `patient_adt_event`.
+
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;
 `control_id str` MSH-10; `seq int32` row ordinal in message; `hl7_type str` MSH-9 raw; `profile str?` profile name (Q11);
 `msg_profile str?` MSH-21 c1 (Q11); `deployment str?` MSH-11; `source_app str?` MSH-3; `hospital str?` (primary, PV1-3 recipe `pv1_3`), `bed_unit str?`,

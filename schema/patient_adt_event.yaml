@@ -1,5 +1,5 @@
 schema_version: 1
-kind: bed_adt_event
+kind: patient_adt_event
 common: bed_common
 record_version: 1
 fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)

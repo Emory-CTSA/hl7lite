@@ -50,7 +50,7 @@ const Layout& layout(int kind) {
     std::array<Layout, HL7C_KIND_COUNT> ls{};
     for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
       ls[k].pos.fill(kNoCol);
-      if (k < HL7C_KIND_BED_ADT_EVENT) continue;  // the `common` kinds are not written here
+      if (k < HL7C_KIND_BED_ALARM) continue;  // the `common` kinds are not written here
       const auto& kd = schema::kinds[k];
       for (std::size_t c = 0; c < kd.column_count; ++c) {
         std::size_t f = 0;
@@ -177,7 +177,7 @@ int bed_schema_kind(std::string_view output) {
   if (output == "numeric_sample") return HL7C_KIND_BED_NUMERIC_SAMPLE;
   if (output == "alarm") return HL7C_KIND_BED_ALARM;
   if (output == "waveform_segment") return HL7C_KIND_BED_WAVEFORM_SEGMENT;
-  if (output == "adt_event") return HL7C_KIND_BED_ADT_EVENT;
+  if (output == "adt_event") return HL7C_KIND_PATIENT_ADT_EVENT;
   return -1;
 }
 
@@ -644,7 +644,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     const char cs = m.separators().comp;
     const Tm et = h.evn != kNoCol ? time(m.field(h.evn, 2)) : Tm{};
     if (opt_.adt) {
-      Row w(out_.adt_events, HL7C_KIND_BED_ADT_EVENT);
+      Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT);
       put_bed_common(w, h, *prof_, 0, source_offset, msg.size());
       const std::string_view msh = comp(first_rep(h.hl7_type), 2, cs);
       const std::string_view evn = h.evn != kNoCol ? comp(first_rep(m.field(h.evn, 1)), 1, cs) : std::string_view();
