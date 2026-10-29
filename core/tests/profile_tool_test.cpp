@@ -267,6 +267,37 @@ TEST_CASE("profile tool: a site layer without tz is rejected", "[profile_tool]")
   CHECK(check_yaml(t.path("base.yaml"), Options{}, c3).ok());  // a base layer compiled on its own
 }
 
+// frugal: verifies REQ-068
+TEST_CASE("profile tool: kinds merge by name then key, requires compiles", "[profile_tool]") {
+  TmpDir t;
+  t.write("vendor.yaml",
+          "name: vendor\ntz: {zone: UTC}\ntables:\n  ct: {}\n"
+          "dispatch:\n  - {id: v, field: OBR.4, when: {c1: \"1\"}, kind: vitals, requires: {field: MSH.9, when: {c1: ORU}}}\n"
+          "kinds:\n  vitals: {output: numeric_sample, map: [header, obx_codes], channel_type: {table: ct, default: other}}\n"
+          "  wave: {output: waveform_segment, sample_value_type: NA}\n");
+  t.write("site.yaml",
+          "name: site\nextends: [vendor]\ntz: {zone: UTC}\ntables:\n  ct: {HR: [NUM]}\n"
+          "dispatch:\n  - {op: insert_before, before: v, id: neuro, field: OBR.4, when: {c1: \"9\"}, kind: neuro}\n"
+          "kinds:\n  vitals: {map: header}\n  neuro: {output: numeric_sample}\n");
+  Compiled c;
+  const ToolError e = check_yaml(t.path("site.yaml"), Options{}, c);
+  INFO(e.code << " " << e.path << " " << e.file);
+  REQUIRE(e.ok());
+  const Profile& p = *c.profile;
+  REQUIRE(p.dispatch.size() == 2);
+  CHECK(p.dispatch[0].id == "neuro");
+  CHECK(p.dispatch[1].has_requires);
+  CHECK(p.dispatch[1].req_field.field == 9);
+  CHECK(p.has_kinds);
+  REQUIRE(p.kind("vitals"));
+  CHECK(p.kind("vitals")->map_header);
+  CHECK_FALSE(p.kind("vitals")->map_obx_codes);  // the site's `map` replaced the vendor's
+  CHECK(p.kind("vitals")->channel_type_default == "other");  // keys the site does not name stay
+  CHECK(p.kind("wave")->rows == KindSpec::Rows::per_sample_obx);
+  REQUIRE(p.kind("neuro"));
+  CHECK((*p.table("ct")->find("HR"))[0] == "NUM");
+}
+
 // frugal: verifies REQ-019
 TEST_CASE("profile tool: each defect class has its own code", "[profile_tool]") {
   struct Case {

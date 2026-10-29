@@ -187,11 +187,32 @@ struct Vendor {
   }
 };
 
-struct DispatchRule {  // kind_for: first rule whose condition holds on its field wins
+struct DispatchRule {  // kind_for: first rule whose condition (and `requires`, when given) holds on its field wins
   std::string id;
   FieldRef field;
   Cond when;
   std::string kind;
+  bool has_requires = false;  // `requires`: a second predicate on another field (the MSH-9 ORU guard of the IHE layer)
+  FieldRef req_field;
+  Cond req_when;
+};
+
+// `kinds` (docs/PROFILES.md, docs/HL7CORE_PY.md section 2): the output layout of a dispatched kind and its options, read by the
+// bed-centric row builder (bed_rows.hpp). The fixed vocabulary is checked at load; table references must name a profile table.
+// frugal: REQ-068
+struct KindSpec {
+  enum class Family : std::uint8_t { bed, adt, patient };
+  enum class Rows : std::uint8_t { per_obx, per_sample_obx, per_message };
+  std::string name;               // the dispatch kind name
+  std::string output;             // adt_event, numeric_sample, alarm, waveform_segment, lab_result
+  Family family = Family::bed;    // default from `output`: adt_event -> adt, lab_result -> patient, else bed
+  Rows rows = Rows::per_obx;      // default from `output`: waveform_segment -> per_sample_obx, adt_event -> per_message
+  bool map_header = false;        // `map` has `header`: a patient_to_bed observation from PID/PV1 at MSH-7
+  bool map_obx_codes = false;     // `map` has `obx_codes`: one from the vendor OBX patient codes at OBR-7
+  std::uint32_t channel_type_table = kNone;  // `channel_type.table` (channel name -> [type]); kNone: none
+  std::string channel_type_default;          // `channel_type.default`, used when the table has no row
+  std::string sample_value_type;             // waveform: OBX-2 of the sample OBX (empty: every OBX but the period one)
+  std::string sample_period_contains;        // waveform: OBX-3 name substring of the period OBX (empty: none)
 };
 
 // value_rules (D11, REQ-055): the engine that decodes `fields` (default OBX.5) of a message when every test holds; first rule wins.
@@ -252,6 +273,8 @@ struct Profile {
   std::vector<RecipeSet> recipes;
   std::vector<Vendor> vendors;
   std::vector<DispatchRule> dispatch;
+  bool has_kinds = false;           // the `kinds` key was present (the bed-centric builder requires it)
+  std::vector<KindSpec> kinds;      // in document order (canonical JSON: sorted by name)
   std::vector<ValueRule> value_rules;
   std::vector<std::string> hooks;   // hook names the profile needs (each is also checked against known_hooks)
   std::vector<Example> examples;
@@ -262,6 +285,7 @@ struct Profile {
   std::uint32_t recipe_index(std::string_view n) const;
   const Table* table(std::string_view n) const;
   const RecipeSet* recipe(std::string_view n) const;
+  const KindSpec* kind(std::string_view n) const;  // the `kinds` entry of a dispatch kind name, or null
   std::uint32_t max_call_depth() const;  // frames a Resolver needs below the top-level call
 };
 

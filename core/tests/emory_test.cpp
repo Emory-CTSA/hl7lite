@@ -97,6 +97,27 @@ TEST_CASE("emory: OBR.4 and message type dispatch to a kind", "[emory]") {
   CHECK(kind(golden::obr_message("1^other^X", "")) == "unknown");
   CHECK(kind("MSH|^~\\&|A|B|C|D|20240101||ADT^A01|1|P|2.3\rPID|1\r") == "adt");
   CHECK(kind("MSH|^~\\&|A|B|C|D|20240101||ORM^O01|1|P|2.3\rPID|1\r") == "unknown");
+  // `requires` (IHE layer, Q20): an OBR.4 kind needs MSH.9 ORU, as the hl7lite factory did
+  CHECK(kind("MSH|^~\\&|A|B|C|D|20240101||ORM^O01|1|P|2.3\rOBR|1||X|182777000^monitoring of patient^SCT\r") == "unknown");
+  // per OBR (Q19): each OBR is dispatched on its own OBR.4; the message-level answer is the first OBR's
+  const string two = "MSH|^~\\&|A|B|C|D|20240101||ORU^R01|1|P|2.3\rOBR|1||X|196616^MDC_EVT_ALARM^MDC\rOBX|1\r"
+                     "OBR|2||X|69121^MDC_OBS_WAVE_CTS^MDC\r";
+  REQUIRE(parse(two, m).ok());
+  CHECK(string(r.kind_for(m)) == "alarm");
+  CHECK(string(r.kind_for(m, 1)) == "alarm");
+  CHECK(string(r.kind_for(m, 3)) == "waveform");
+  // the kinds come from the IHE layer, channel_to_type from the converted hl7lite table
+  REQUIRE(p->kind("vitals"));
+  CHECK(p->kind("vitals")->output == "numeric_sample");
+  CHECK(p->kind("vitals")->map_obx_codes);
+  CHECK(p->kind("waveform")->sample_value_type == "NA");
+  CHECK(p->kind("waveform")->sample_period_contains == "TIME_PD_SAMP");
+  CHECK(p->kind("adt")->family == KindSpec::Family::adt);
+  CHECK(p->kind("unknown") == nullptr);
+  const Table* ct = p->table("channel_to_type");
+  REQUIRE(ct);
+  REQUIRE(ct->find("MDC_ECG_ELEC_POTL_II"));
+  CHECK((*ct->find("MDC_ECG_ELEC_POTL_II"))[0] == "WV_ECG");
 }
 
 // frugal: verifies REQ-033

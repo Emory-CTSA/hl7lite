@@ -68,6 +68,11 @@ const RecipeSet* Profile::recipe(std::string_view n) const {
   const auto i = recipe_index(n);
   return i == kNone ? nullptr : &recipes[i];
 }
+const KindSpec* Profile::kind(std::string_view n) const {
+  for (const auto& k : kinds)
+    if (k.name == n) return &k;
+  return nullptr;
+}
 std::uint32_t Profile::max_call_depth() const {
   std::uint32_t d = 0;
   for (const auto& r : recipes) d = std::max(d, r.call_depth);
@@ -269,6 +274,7 @@ class Loader {
   bool recipe_bodies(Value v);
   bool vendors(Value v);
   bool dispatch(Value v);
+  bool kinds(Value v);
   bool value_rules(Value v);
   bool examples(Value v);
   bool coding(Value v);
@@ -1250,7 +1256,7 @@ bool Loader::dispatch(Value v) {
   v.each([&](Value e) {
     if (!ok) return;
     Seg s(*this, i++);
-    if (!want(e, Kind::object) || !check_keys(e, {"id", "field", "when", "kind"})) {
+    if (!want(e, Kind::object) || !check_keys(e, {"id", "field", "when", "kind", "requires"})) {
       ok = false;
       return;
     }
@@ -1282,7 +1288,165 @@ bool Loader::dispatch(Value v) {
         return;
       }
     }
+    if (const Value rq = e.find("requires")) {
+      Seg s2(*this, "requires");
+      std::string rf;
+      if (!want(rq, Kind::object) || !check_keys(rq, {"field", "when"}) || !req_string(rq, "field", rf)) {
+        ok = false;
+        return;
+      }
+      {
+        Seg s3(*this, "field");
+        if (!field_ref(rf, d.req_field)) {
+          ok = false;
+          return;
+        }
+      }
+      if (const Value w = rq.find("when")) {
+        Seg s3(*this, "when");
+        Ctx c;
+        CondInfo info;
+        if (!cond(w, c, d.req_when, info, false)) {
+          ok = false;
+          return;
+        }
+      }
+      d.has_requires = true;
+    }
     p_.dispatch.push_back(std::move(d));
+  });
+  return ok;
+}
+
+// `kinds`: kind name -> {output, family?, rows?, map?, channel_type?, sample_value_type?, sample_period?}. Defaults by output.
+bool Loader::kinds(Value v) {
+  if (!want(v, Kind::object)) return false;
+  p_.has_kinds = true;
+  std::size_t i = 0;
+  bool ok = true;
+  v.each_member([&](std::string_view name, Value e) {
+    if (!ok) return;
+    Seg s(*this, i++, true);
+    if (name.empty()) {
+      ok = fail(ProfileErr::bad_value);
+      return;
+    }
+    if (!want(e, Kind::object) ||
+        !check_keys(e, {"output", "family", "rows", "map", "channel_type", "sample_value_type", "sample_period"})) {
+      ok = false;
+      return;
+    }
+    KindSpec k;
+    k.name = std::string(name);
+    if (!req_string(e, "output", k.output)) {
+      ok = false;
+      return;
+    }
+    using F = KindSpec::Family;
+    using R = KindSpec::Rows;
+    if (k.output == "adt_event") k.family = F::adt, k.rows = R::per_message;
+    else if (k.output == "lab_result") k.family = F::patient, k.rows = R::per_obx;
+    else if (k.output == "waveform_segment") k.rows = R::per_sample_obx;
+    else if (k.output != "numeric_sample" && k.output != "alarm") {
+      Seg s2(*this, "output");
+      ok = fail(ProfileErr::bad_value);
+      return;
+    }
+    std::string t;
+    bool present = false;
+    if (!opt_string(e, "family", t, present)) {
+      ok = false;
+      return;
+    }
+    if (present) {
+      const F want_f = k.family;
+      k.family = t == "bed" ? F::bed : t == "adt" ? F::adt : t == "patient" ? F::patient : static_cast<F>(255);
+      if (k.family != want_f) {  // the family follows the output; a different value is a contradiction
+        Seg s2(*this, "family");
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+    }
+    if (!opt_string(e, "rows", t, present)) {
+      ok = false;
+      return;
+    }
+    if (present) {
+      const R r = t == "per_obx" ? R::per_obx : t == "per_sample_obx" ? R::per_sample_obx : t == "per_message" ? R::per_message
+                                                                                                           : static_cast<R>(255);
+      if (r != k.rows) {  // one row granularity per output (docs/HL7CORE_PY.md 3.3-3.6)
+        Seg s2(*this, "rows");
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+    }
+    if (const Value m = e.find("map")) {
+      Seg s2(*this, "map");
+      std::vector<std::string> ms;
+      if (m.kind() == Kind::string) {
+        ms.emplace_back(m.as_string());
+      } else if (!string_list(m, ms)) {
+        ok = false;
+        return;
+      }
+      for (std::size_t j = 0; j < ms.size(); ++j) {
+        Seg s3(*this, j);
+        if (ms[j] == "header") k.map_header = true;
+        else if (ms[j] == "obx_codes" && k.family == F::bed) k.map_obx_codes = true;
+        else {
+          ok = fail(ProfileErr::bad_value);
+          return;
+        }
+      }
+    }
+    if (const Value ct = e.find("channel_type")) {
+      Seg s2(*this, "channel_type");
+      std::string tn;
+      if (k.family != F::bed) {
+        ok = fail(ProfileErr::unknown_key);
+        return;
+      }
+      if (!want(ct, Kind::object) || !check_keys(ct, {"table", "default"}) || !req_string(ct, "table", tn) ||
+          !opt_string(ct, "default", k.channel_type_default, present, false)) {
+        ok = false;
+        return;
+      }
+      k.channel_type_table = p_.table_index(tn);
+      if (k.channel_type_table == kNone) {
+        Seg s3(*this, "table");
+        ok = fail(ProfileErr::unknown_table);
+        return;
+      }
+    }
+    const bool wave = k.output == "waveform_segment";
+    if (e.find("sample_value_type") && !wave) {
+      Seg s2(*this, "sample_value_type");
+      ok = fail(ProfileErr::unknown_key);
+      return;
+    }
+    if (!opt_string(e, "sample_value_type", k.sample_value_type, present)) {
+      ok = false;
+      return;
+    }
+    if (const Value sp = e.find("sample_period")) {
+      Seg s2(*this, "sample_period");
+      std::string unit;
+      if (!wave) {
+        ok = fail(ProfileErr::unknown_key);
+        return;
+      }
+      if (!want(sp, Kind::object) || !check_keys(sp, {"name_contains", "unit"}) ||
+          !req_string(sp, "name_contains", k.sample_period_contains) || !opt_string(sp, "unit", unit, present)) {
+        ok = false;
+        return;
+      }
+      if (present && unit != "ms") {  // the column is sample_period_ms; other units are not converted
+        Seg s3(*this, "unit");
+        ok = fail(ProfileErr::bad_value);
+        return;
+      }
+    }
+    p_.kinds.push_back(std::move(k));
   });
   return ok;
 }
@@ -1555,8 +1719,8 @@ bool Loader::cycles() {
 
 bool Loader::run(Value root) {
   if (!want(root, Kind::object)) return false;
-  if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "value_rules",
-                         "hooks", "examples", "coding"}))
+  if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "kinds",
+                         "value_rules", "hooks", "examples", "coding"}))
     return false;
   {
     Seg s(*this, "profile_format");
@@ -1594,7 +1758,7 @@ bool Loader::run(Value root) {
     Seg s(*this, "recipes");
     if (!recipe_bodies(rc)) return false;
   }
-  return sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) &&
+  return sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) && sect("kinds", &Loader::kinds) &&
          sect("value_rules", &Loader::value_rules) &&
          sect("examples", &Loader::examples) && sect("coding", &Loader::coding) && cycles();
 }

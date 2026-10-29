@@ -41,7 +41,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
   "layers": ["base", "vendor/alpha", "site/a"],
   "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
   "hooks": ["swap_hook"],
-  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "value_rules": [], "examples": [], "coding": []
+  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "kinds": {}, "value_rules": [], "examples": [], "coding": []
 }
 ```
 
@@ -56,6 +56,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `recipes` | object | [recipe sets](#recipe-sets) keyed by name; by convention `pv1_3`, `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6` |
 | `vendors` | array | [vendor layers](#vendors) with per-vendor code tables |
 | `dispatch` | array | [kind dispatch](#dispatch) rules |
+| `kinds` | object | [output kinds](#kinds) of the dispatched kind names (bed-centric row builder) |
 | `examples` | array | [executable examples](#examples) |
 | `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; `load_coding()` opens and verifies the files |
 
@@ -259,9 +260,42 @@ text (`mrn`, `visit`, `first_name`, ...).
 
 ## Dispatch
 
-`dispatch` maps message content to a kind name: `{"id", "field": "OBR.4", "when": predicate, "kind": "waveform"}`.
-The predicate sees the field's components (`components`, `cN`, `text`, `test`; no outputs). `Resolver::kind_for(message)`
-returns the kind of the first rule that holds, or an empty view.
+`dispatch` maps message content to a kind name: `{"id", "field": "OBR.4", "when": predicate, "kind": "waveform",
+"requires"?: {"field": "MSH.9", "when": predicate}}`. The predicate sees the field's components (`components`, `cN`, `text`,
+`test`; no outputs). `requires` is a second predicate on another field that must also hold (the IHE layer uses it for the
+MSH.9 `ORU` guard of the OBR.4 kinds). `Resolver::kind_for(message)` returns the kind of the first rule that holds, each
+rule (and its `requires`) reading the first segment with its tag, or an empty view. `Resolver::kind_for(message, seg)`
+dispatches one segment (per OBR): rules on a field of that segment's tag read that segment, the others the first segment
+with their tag; the bed-centric builder calls it once per OBR, so one message may yield several kinds.
+
+## Kinds
+
+`kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch kind name to its output layout and options, read by the
+bed-centric row builder (`core/include/hl7core/bed_rows.hpp`); `load_profile` does not require it, the builder does.
+
+```json
+"kinds": {
+  "vitals":   {"output": "numeric_sample", "rows": "per_obx", "map": ["header", "obx_codes"],
+               "channel_type": {"table": "channel_to_type", "default": "other"}},
+  "waveform": {"output": "waveform_segment", "rows": "per_sample_obx", "map": "header", "sample_value_type": "NA",
+               "sample_period": {"name_contains": "TIME_PD_SAMP", "unit": "ms"}},
+  "adt":      {"output": "adt_event", "map": "header"},
+  "lab":      {"output": "lab_result", "family": "patient"}
+}
+```
+
+| key | meaning |
+|---|---|
+| `output` | required: `numeric_sample`, `alarm`, `waveform_segment` (family `bed`), `adt_event` (family `adt`), `lab_result` (family `patient`: reserved, counted `delayed_kind`, no rows); anything else is `bad_value` |
+| `family` | optional; must equal the output's family (`bed`, `adt`, `patient`), else `bad_value` |
+| `rows` | optional; must equal the output's granularity: `per_obx` (numeric_sample, alarm, lab_result), `per_sample_obx` (waveform_segment), `per_message` (adt_event) |
+| `map` | `header` (a patient_to_bed observation from PID/PV1 at MSH-7) and/or `obx_codes` (bed kinds only: one from the vendor OBX patient codes at OBR-7); a string or a list |
+| `channel_type` | bed kinds: `{"table": T, "default": D}`: channel name (OBX-3 `obx_3` name) -> the first value of T's row, else D; an unknown T is `unknown_table` |
+| `sample_value_type` | waveform_segment only: the OBX-2 of the sample OBX (empty: every OBX but the period one) |
+| `sample_period` | waveform_segment only: `{"name_contains": S, "unit": "ms"}` marks the period OBX by OBX-3 name; `unit` must be `ms` |
+
+A dispatched kind with no `kinds` entry (such as `unknown`) is counted `unknown_kind` by the builder, which rejects a profile
+that has no `kinds` key at all.
 
 ## Value rules
 
@@ -370,6 +404,7 @@ Merge semantics, per section:
 | `hooks` | union, in order of first appearance |
 | `tables` | merge by table name, then by key: a later key replaces the whole row, new keys are added |
 | `recipes` | by set name; within a set `outputs`, `max_components` and `post` are replaced when given; `rules` merge by rule `id` through ops (below) |
+| `kinds` | merge by kind name, then by key: a later key replaces that key, new kinds are added |
 | `vendors`, `dispatch`, `examples` | merge by `id`: an entry whose id exists replaces it in place, a new id is appended; entries accept the same `op`s |
 | `coding` | appended; a second entry with the same `id` is an overlay of the earlier table |
 
@@ -468,14 +503,15 @@ still pinned to it.
 ## The Emory profile
 
 `profiles/site/emory.yaml` extends `base`, `vendor/default`, `vendor/ge_carescape`, `vendor/ge_unity`, `vendor/philips_iic`,
-`emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
+`vendor/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
 YAML and requires the identical file; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
 profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with no C++ hook.
 
 | file | content |
 |---|---|
-| `tools/convert_emory.py` | one-off converter, kept for provenance: `emory/bed_location_mappings.json` -> `profiles/site/emory_tables.yaml` (tables `bed_wildcard_to_unit`, `unit_to_canonical`, `hospital_to_canonical` with the identity rows the legacy loader adds, and the derived `canonical_hospitals`; all keys and values quoted; the `comments` block is not carried over) |
-| `profiles/site/emory.yaml` | recipe sets `pv1_3` (all shapes plus `post` = `_canonicalize_location_id`), `bed_wildcard` (`_bed_id_to_wildcard`), `unit_from_bed` (`_lookup_unit_from_bed`), `unit_from_bed_strict`, `bed_str` (the string form), and the OBR.4 / MSH.9 `dispatch` |
+| `tools/convert_emory.py` | one-off converter, kept for provenance: `emory/bed_location_mappings.json` -> `profiles/site/emory_tables.yaml` (tables `bed_wildcard_to_unit`, `unit_to_canonical`, `hospital_to_canonical` with the identity rows the legacy loader adds, and the derived `canonical_hospitals`; all keys and values quoted; the `comments` block is not carried over), plus `channel_to_type` from hl7lite v0.2.0 `hl7lite/hl7_waveform.py` (read with `git show hl7lite-v0.2.0:...` unless `--waveform-src` names a file) |
+| `profiles/site/emory.yaml` | recipe sets `pv1_3` (all shapes plus `post` = `_canonicalize_location_id`), `bed_wildcard` (`_bed_id_to_wildcard`), `unit_from_bed` (`_lookup_unit_from_bed`), `unit_from_bed_strict`, `bed_str` (the string form) |
+| `profiles/vendor/ihe_pcd.yaml` | the IHE PCD-01 OBR.4 / MSH.9 `dispatch` (standard codes 182777000, 196616, 69121, each with the MSH.9 `ORU` `requires`), the `kinds` `adt`, `vitals`, `alarm`, `waveform`, and an empty `channel_to_type` table the site fills |
 | `profiles/base.yaml` | the neutral field shapes `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6`; a missing value is the empty string |
 | `profiles/vendor/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
 | `tools/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `tests/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/site/emory_examples.yaml` |
@@ -543,9 +579,9 @@ The goldens avoid these inputs or record them as errors.
   as the legacy one-element list (code `NO_SCHEME:x`); the legacy plain-string form raised `ValueError`. PID.18 that is not 1
   or 5 components gives the empty string (the legacy code logs a warning and returns missing).
 - **Not ported (P4 handler).** The PV1.19 visit fallback, the OBX loop of `extract_pid_from_obx` and `channel_to_type`.
-- **Dispatch.** The legacy `hl7_data_factory` required `MSH.9` `ORU` for the OBR.4 kinds; a dispatch rule reads one field,
-  so an OBR.4 value is mapped to its kind in any message that has an OBR. An unlisted message is `unknown` (the legacy code
-  raised `ValueError`).
+- **Dispatch.** The legacy `hl7_data_factory` required `MSH.9` `ORU` for the OBR.4 kinds; the IHE layer's rules restore it
+  with `requires`. The legacy code dispatched on the first OBR only; `kind_for(message, seg)` dispatches each OBR. An
+  unlisted message is `unknown` (the legacy code raised `ValueError`).
 - **Vendors.** The three R-21 items above.
 - **Exceptions.** Any legacy exception (`ValueError`, `IndexError`, `AttributeError` on a `None` unit) is `rule_failed`; the
   profile never throws and has no error text.

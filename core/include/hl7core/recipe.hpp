@@ -120,6 +120,10 @@ class Resolver {
   // The kind name of the first dispatch rule whose condition holds on its field of this message; empty if none.
   // frugal: DES-020
   std::string_view kind_for(const Message& m);
+  // Per segment (Q19: per OBR): rules on a field of segment `seg`'s tag (and `requires` on that tag) are evaluated on that
+  // segment, the others on the first segment with their tag. kind_for(m) equals kind_for(m, first segment of each rule's tag).
+  // frugal: REQ-068
+  std::string_view kind_for(const Message& m, std::size_t seg);
   // The value engine for `field` of segment `seg` of this message (router, REQ-055): the first profile value_rule that names the
   // field and whose tests hold, else OBX.2's engine for OBX.5, else the generated table for the message's HL7 version (MSH-12).
   // Never called by parse(); no value_rules means no rule evaluation.

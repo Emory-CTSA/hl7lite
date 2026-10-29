@@ -1,0 +1,30 @@
+# IHE PCD-01 device observations (REQ-018, REQ-068; docs/HL7CORE_PY.md section 2): the OBR-4 service codes of the
+# observation kinds are standard codes (SNOMED CT 182777000 "monitoring of patient", IEEE 11073 MDC 196616 MDC_EVT_ALARM
+# and 69121 MDC_OBS_WAVE_CTS), not site literals, so their dispatch rules and output layouts live here. Each OBR is
+# dispatched on its own OBR-4 (per OBR, Q19); `requires` keeps the hl7lite MSH-9 ORU guard (Q20). A site adds a service type
+# with one `dispatch` rule (inserted before `unknown`) and a `kinds` entry; `channel_to_type` (channel name -> [type]) is
+# filled by the site layer.
+name: vendor_ihe_pcd
+tables:
+  channel_to_type: {}
+dispatch:
+  - {id: adt, field: MSH.9, when: {c1: ADT}, kind: adt}
+  - {id: vitals, field: OBR.4, when: {c1: "182777000"}, kind: vitals, requires: {field: MSH.9, when: {c1: ORU}}}
+  - {id: alarm, field: OBR.4, when: {c1: "196616"}, kind: alarm, requires: {field: MSH.9, when: {c1: ORU}}}
+  - {id: waveform, field: OBR.4, when: {c1: "69121"}, kind: waveform, requires: {field: MSH.9, when: {c1: ORU}}}
+  - {id: unknown, field: MSH.9, kind: unknown}
+kinds:
+  adt: {output: adt_event, map: header}
+  vitals:
+    output: numeric_sample
+    rows: per_obx
+    map: [header, obx_codes]
+    channel_type: {table: channel_to_type, default: other}
+  alarm: {output: alarm, rows: per_obx, map: header, channel_type: {table: channel_to_type, default: other}}
+  waveform:
+    output: waveform_segment
+    rows: per_sample_obx
+    map: header
+    sample_value_type: NA
+    sample_period: {name_contains: TIME_PD_SAMP, unit: ms}
+    channel_type: {table: channel_to_type, default: other_waveform}

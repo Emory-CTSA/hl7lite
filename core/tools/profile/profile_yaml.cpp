@@ -109,6 +109,7 @@ class Conv {
       if (key == "recipes") return map(v, true, [&](const std::string&, const YAML::Node& s) { return recipe_set(s); });
       if (key == "vendors") return seq(v, [&](const YAML::Node& n) { return vendor(n); });
       if (key == "dispatch") return seq(v, [&](const YAML::Node& n) { return dispatch(n); });
+      if (key == "kinds") return map(v, true, [&](const std::string&, const YAML::Node& k) { return kind(k); });
       if (key == "value_rules") return seq(v, [&](const YAML::Node& n) { return value_rule(n); });
       if (key == "examples") return seq(v, [&](const YAML::Node& n) { return example(n); });
       if (key == "coding")
@@ -305,7 +306,19 @@ class Conv {
 
   Val dispatch(const YAML::Node& n) {
     return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
+      if (key == "requires")
+        return map(v, false, [&](const std::string& k2, const YAML::Node& x) -> Val { return k2 == "when" ? pred(x) : str(x); });
       return key == "when" ? pred(v) : str(v);
+    });
+  }
+
+  // kinds.<name>: strings, `map` a string or a list of strings, `channel_type` / `sample_period` maps of strings (REQ-068).
+  Val kind(const YAML::Node& n) {
+    return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
+      if (key == "map" && v.IsSequence()) return seq(v, [&](const YAML::Node& x) { return str(x); });
+      if (key == "channel_type" || key == "sample_period")
+        return map(v, false, [&](const std::string&, const YAML::Node& x) { return str(x); });
+      return str(v);
     });
   }
 
@@ -455,6 +468,21 @@ void merge_layer(Val& acc, Val&& layer, const std::string& file) {
           continue;
         }
         for (auto& [k, row] : tab.map) old->set(k, std::move(row));
+      }
+    } else if (key == "kinds") {  // by kind name, then by key: a later key replaces (REQ-068)
+      if (v.k != Val::K::map) wrong("/kinds");
+      Val* t = acc.get("kinds");
+      if (!t) {
+        acc.set("kinds", std::move(v));
+        continue;
+      }
+      for (auto& [kname, kv] : v.map) {
+        Val* old = t->get(kname);
+        if (!old || old->k != Val::K::map || kv.k != Val::K::map) {
+          t->set(kname, std::move(kv));
+          continue;
+        }
+        for (auto& [k, x] : kv.map) old->set(k, std::move(x));
       }
     } else if (key == "recipes") {
       if (v.k != Val::K::map) wrong("/recipes");

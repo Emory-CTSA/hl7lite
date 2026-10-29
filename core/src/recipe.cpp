@@ -407,16 +407,29 @@ const Result& Resolver::resolve(std::uint32_t id, std::string_view text, const S
 }
 
 // frugal: DES-020
-std::string_view Resolver::kind_for(const Message& m) {
+std::string_view Resolver::kind_for(const Message& m) { return kind_for(m, m.segment_count()); }
+
+// seg == segment_count(): every rule reads the first segment with its tag.
+std::string_view Resolver::kind_for(const Message& m, std::size_t seg) {
   Frame& f = frames_[0];
-  for (const DispatchRule& d : prof_->dispatch) {
-    for (std::size_t i = 0; i < m.segment_count(); ++i) {
-      if (!m.is_segment(i, d.field.tag)) continue;
-      split(f, m.field(i, d.field.field), m.separators().comp);
-      if (f.ncomp <= kMaxComponents && eval(d.when, f, false)) return d.kind;
-      break;
+  const std::uint32_t own = seg < m.segment_count() ? m.tag(seg) : 0;
+  auto holds = [&](const FieldRef& fr, const Cond& when) {
+    std::size_t at = m.segment_count();
+    if (own && fr.tag == own) {
+      at = seg;
+    } else {
+      for (std::size_t i = 0; i < m.segment_count(); ++i)
+        if (m.is_segment(i, fr.tag)) {
+          at = i;
+          break;
+        }
     }
-  }
+    if (at == m.segment_count()) return false;
+    split(f, m.field(at, fr.field), m.separators().comp);
+    return f.ncomp <= kMaxComponents && eval(when, f, false);
+  };
+  for (const DispatchRule& d : prof_->dispatch)
+    if (holds(d.field, d.when) && (!d.has_requires || holds(d.req_field, d.req_when))) return d.kind;
   return {};
 }
 
