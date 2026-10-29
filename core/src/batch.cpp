@@ -1,10 +1,18 @@
 #include "hl7core/batch.hpp"
 
+#include <bit>
+#include <cassert>
 #include <cfloat>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
+
+#include "hl7core/message.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, detail::Scan
+
+#if defined(HL7CORE_HAVE_SSE2) || defined(HL7CORE_HAVE_AVX2)
+#include <immintrin.h>
+#endif
 
 namespace hl7core {
 namespace {
@@ -113,27 +121,88 @@ void need(const Column& c, std::size_t idx, hl7c_type want) {
   if (c.desc.type != want) bad("column type does not match the composite appender", idx);
 }
 
-void put_bytes(Column& c, std::size_t idx, std::string_view v) {
+// frugal: ISS-151  check = false: the caller guarantees valid UTF-8 (append_bytes_trusted)
+void put_bytes(Column& c, std::size_t idx, std::string_view v, bool check = true) {
   if (!is_varlen(c.desc.type)) bad("not a string/bytes column", idx);
-  if (c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
+  if (check && c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
+  assert(check || c.desc.type != HL7C_T_STRING || valid_utf8(v));
   push_validity(c, true);
-  c.data.insert(c.data.end(), v.begin(), v.end());
+  const auto* b = reinterpret_cast<const std::uint8_t*>(v.data());  // same element type: one bulk copy (ISS-151)
+  c.data.insert(c.data.end(), b, b + v.size());
   c.offsets.push_back(static_cast<std::int64_t>(c.data.size()));
   ++c.length;
 }
 
-}  // namespace
+// The byte loop of valid_utf8 from p; V skips whole ASCII blocks (ScalarUtf8: none).
+struct ScalarUtf8 {
+  static const std::uint8_t* skip_ascii(const std::uint8_t* p, const std::uint8_t*) { return p; }
+};
+#ifdef HL7CORE_HAVE_SSE2
+struct Sse2Utf8 {
+  // The first non-ASCII byte at or after p among the whole 16-byte blocks before end, else the end of those blocks.
+  static const std::uint8_t* skip_ascii(const std::uint8_t* p, const std::uint8_t* end) {
+    while (end - p >= 16) {
+      const unsigned m = static_cast<unsigned>(_mm_movemask_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))));
+      if (m) return p + std::countr_zero(m);
+      p += 16;
+    }
+    return p;
+  }
+};
+#endif
+#ifdef HL7CORE_HAVE_AVX2
+struct Avx2Utf8 {
+  static const std::uint8_t* skip_ascii(const std::uint8_t* p, const std::uint8_t* end) {
+    while (end - p >= 32) {
+      const auto m = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p))));
+      if (m) return p + std::countr_zero(m);
+      p += 32;
+    }
+    return Sse2Utf8::skip_ascii(p, end);
+  }
+};
+#endif
 
-bool valid_utf8(std::string_view s) {
+template <class V>
+bool valid_utf8_impl(std::string_view s) {
   const auto* p = reinterpret_cast<const std::uint8_t*>(s.data());
   const auto* end = p + s.size();
   std::uint32_t cp;
   while (p < end) {
+    p = V::skip_ascii(p, end);  // only ASCII bytes are skipped: utf8_decode accepts each of them as one code point
+    if (p == end) break;
     const int n = utf8_decode(p, end, cp);
     if (!n) return false;
     p += n;
   }
   return true;
+}
+
+}  // namespace
+
+namespace detail {
+bool valid_utf8_as(Scan k, std::string_view s) {
+  switch (k) {
+#ifdef HL7CORE_HAVE_AVX2
+    case Scan::avx2: return valid_utf8_impl<Avx2Utf8>(s);
+#endif
+#ifdef HL7CORE_HAVE_SSE2
+    case Scan::sse2: return valid_utf8_impl<Sse2Utf8>(s);
+#endif
+    default: return valid_utf8_impl<ScalarUtf8>(s);
+  }
+}
+}  // namespace detail
+
+// frugal: ISS-151
+bool valid_utf8(std::string_view s) {
+#if defined(HL7CORE_HAVE_AVX2)
+  return valid_utf8_impl<Avx2Utf8>(s);
+#elif defined(HL7CORE_HAVE_SSE2)
+  return valid_utf8_impl<Sse2Utf8>(s);
+#else
+  return valid_utf8_impl<ScalarUtf8>(s);
+#endif
 }
 
 // frugal: DES-013
@@ -154,6 +223,8 @@ void RecordBatch::append_null(std::size_t c) { put_null(cols_.at(c), c); }
 void RecordBatch::append_int(std::size_t c, std::int64_t v) { put_int(cols_.at(c), c, v); }
 void RecordBatch::append_f64(std::size_t c, double v) { put_f64(cols_.at(c), c, v); }
 void RecordBatch::append_bytes(std::size_t c, std::string_view v) { put_bytes(cols_.at(c), c, v); }
+// frugal: ISS-151
+void RecordBatch::append_bytes_trusted(std::size_t c, std::string_view v) { put_bytes(cols_.at(c), c, v, false); }
 
 void RecordBatch::append_i16(std::size_t c, std::int16_t v) { put_typed(cols_.at(c), c, HL7C_T_INT16, v); }
 void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT16, v); }

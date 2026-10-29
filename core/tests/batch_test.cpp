@@ -10,6 +10,10 @@
 
 #include "hl7core/batch.hpp"
 #include "hl7core/canonical.hpp"
+#include "hl7core/message.hpp"
+
+#include <iterator>
+#include <memory>
 
 using namespace hl7core;
 
@@ -259,6 +263,89 @@ TEST_CASE("utf8 validation", "[batch][utf8]") {
   CHECK_FALSE(valid_utf8("\xf4\x90\x80\x80"));  // above U+10FFFF
   CHECK_FALSE(valid_utf8("\xe6\x97"));      // truncated
   CHECK_FALSE(valid_utf8("\x80"));          // lone continuation
+}
+
+namespace {
+// valid_utf8_as(k) == the scalar reference, on an exact-size heap copy (an overread past the end trips ASan).
+int utf8_paths_agree(const std::string& s) {
+  const std::size_t n = s.size();
+  std::unique_ptr<char[]> buf(new char[n ? n : 1]);
+  if (n) std::memcpy(buf.get(), s.data(), n);
+  const std::string_view v(buf.get(), n);
+  const bool ref = detail::valid_utf8_as(detail::Scan::scalar, v);
+  for (detail::Scan k : {detail::Scan::sse2, detail::Scan::avx2}) {
+    INFO("scan " << static_cast<int>(k) << " size " << n);
+    CHECK(detail::valid_utf8_as(k, v) == ref);
+  }
+  CHECK(valid_utf8(v) == ref);
+  return ref ? 1 : 0;
+}
+}  // namespace
+
+// frugal: verifies ISS-151
+TEST_CASE("valid_utf8: the vector paths agree with the scalar reference", "[batch][utf8][iss151]") {
+  CHECK(detail::scan_available(detail::Scan::scalar));
+  const std::string seqs[] = {
+      "\xC3\xA9", "\xE6\x97\xA5", "\xF0\x9F\x98\x80", "\xF4\x8F\xBF\xBF", "\xEF\xBF\xBD",                // valid 2..4 bytes
+      "\xC0\x80", "\xC1\xBF", "\xE0\x80\x80", "\xE0\x9F\xBF", "\xF0\x80\x80\x80", "\xF0\x8F\xBF\xBF",  // overlongs
+      "\xED\xA0\x80", "\xED\xBF\xBF",                                                                // surrogates
+      "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\xF8\x88\x80\x80\x80", "\xFE", "\xFF",                  // above U+10FFFF, bad lead
+      "\x80", "\xBF", "\xC3", "\xE6\x97", "\xF0\x9F\x98", "\xC3\x28", "\xE6\x28\xA5", "\xF0\x9F\x28\x80"};  // stray, truncated
+  int valid = 0, total = 0;
+  // every offset across two 32-byte blocks (a sequence straddling the 16/32-byte boundaries), with and without ASCII after
+  for (const std::string& q : seqs)
+    for (std::size_t pre = 0; pre <= 70; ++pre)
+      for (int post : {0, 1, 3, 40}) {
+        valid += utf8_paths_agree(std::string(pre, 'a') + q + std::string(static_cast<std::size_t>(post), 'b'));
+        ++total;
+      }
+  CHECK(valid > 0);
+  CHECK(valid < total);
+  // known answers through the dispatched path
+  CHECK(valid_utf8(std::string(31, 'x') + "\xC3\xA9" + std::string(31, 'y')));
+  CHECK_FALSE(valid_utf8(std::string(31, 'x') + "\xC3"));             // truncated at the very end
+  CHECK_FALSE(valid_utf8(std::string(64, 'x') + "\xED\xA0\x80"));     // surrogate after two whole blocks
+  CHECK_FALSE(valid_utf8(std::string(16, 'x') + "\xF4\x90\x80\x80"));  // above U+10FFFF on a block start
+  // random: mostly ASCII with spliced sequences, and raw random bytes
+  std::uint32_t r = 12345;
+  auto next = [&] { return r = r * 1664525u + 1013904223u; };
+  for (int it = 0; it < 4000; ++it) {
+    std::string s;
+    const std::size_t len = next() % 200;
+    const bool raw = it % 4 == 0;
+    while (s.size() < len) {
+      const std::uint32_t x = next() >> 8;
+      if (raw) s.push_back(static_cast<char>(x & 0xFF));
+      else if (x % 13 == 0) s += seqs[(x >> 4) % std::size(seqs)];
+      else s.push_back(static_cast<char>(0x20 + x % 0x5F));
+    }
+    valid += utf8_paths_agree(s);
+  }
+}
+
+// frugal: verifies ISS-151
+TEST_CASE("append_bytes_trusted stores what append_bytes stores, column checks kept", "[batch][utf8][iss151]") {
+  constexpr ColumnDesc cols[] = {{"s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"b", HL7C_T_BYTES, HL7C_T_BYTES, false},
+                                 {"i", HL7C_T_INT32, HL7C_T_INT32, false}};
+  RecordBatch a{std::span<const ColumnDesc>(cols)}, t{std::span<const ColumnDesc>(cols)};
+  const std::string bin("\xFF\x00\x80z", 4);  // bytes column: no UTF-8 rule, an embedded NUL, copied whole
+  for (const std::string s : {"", "plain", "h\xC3\xA9llo \xF0\x9F\x98\x80", "x"}) {
+    a.append_bytes(0, s), t.append_bytes_trusted(0, s);
+    a.append_bytes(1, bin + s), t.append_bytes_trusted(1, bin + s);
+    a.append_int(2, 1), t.append_int(2, 1);
+    a.end_row(), t.end_row();
+  }
+  for (std::size_t c = 0; c < 2; ++c) {
+    CHECK(a.column(c).data == t.column(c).data);
+    CHECK(a.column(c).offsets == t.column(c).offsets);
+    CHECK(a.column(c).validity == t.column(c).validity);
+  }
+  CHECK(std::memcmp(t.column(1).data.data(), bin.data(), bin.size()) == 0);
+  CHECK(t.column(0).offsets.back() == static_cast<std::int64_t>(t.column(0).data.size()));
+  CHECK_THROWS_AS(t.append_bytes_trusted(2, "x"), std::logic_error);   // not a string/bytes column
+  CHECK_THROWS_AS(t.append_bytes_trusted(3, "x"), std::out_of_range);  // no such column
+  CHECK_THROWS_AS(a.append_bytes(0, "\xC3"), std::logic_error);         // the checked appender still rejects
 }
 
 TEST_CASE("generated tables agree with the row structs and batches", "[batch][schema]") {

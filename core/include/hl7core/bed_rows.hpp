@@ -174,6 +174,7 @@ class BedRowBuilder {
   TimeResolver tres_{tp_};
   Resolver res_;
   Message msg_;
+  bool trusted_ = false;  // msg_ passed valid_utf8 and has ASCII separators: its field slices skip the check (ISS-151)
   BedReport rep_;
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)

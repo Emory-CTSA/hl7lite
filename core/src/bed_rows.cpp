@@ -72,15 +72,12 @@ std::string_view nul(std::string_view v) { return v == "\"\"" ? std::string_view
 // One row: values by logical field; unwritten nullable columns get null, lists close empty.
 class Row {
  public:
-  Row(RecordBatch& b, int kind) : b_(b), l_(layout(kind)), done_(b.column_count(), 0) {}
+  // trusted: the message passed valid_utf8 and its separators are ASCII, so field() slices are valid UTF-8 (ISS-151)
+  Row(RecordBatch& b, int kind, bool trusted = false) : b_(b), l_(layout(kind)), done_(b.column_count(), 0), trusted_(trusted) {}
   bool has(F f) const { return l_.pos[f] != kNoCol; }
-  void str(F f, std::string_view v) {  // "" and `""` -> null in a nullable column (ISS-144, O-8)
-    if (!has(f)) return;
-    const std::size_t c = l_.pos[f];
-    if (nul(v).empty() && b_.column(c).desc.nullable) b_.append_null(c);
-    else b_.append_bytes(c, v);
-    done_[c] = 1;
-  }
+  void str(F f, std::string_view v) { put(f, v, false); }       // derived text (recipe outputs): validated
+  void field(F f, std::string_view v) { put(f, v, trusted_); }  // a separator-bounded slice of the message
+  void ptext(F f, std::string_view v) { put(f, v, true); }      // profile text: UTF-8 checked at load (json bad_utf8)
   void opt_str(F f, const std::optional<std::string_view>& v) {
     if (v) str(f, *v);
   }
@@ -133,9 +130,20 @@ class Row {
   }
 
  private:
+  // frugal: ISS-151
+  void put(F f, std::string_view v, bool trust) {  // "" and `""` -> null in a nullable column (ISS-144, O-8)
+    if (!has(f)) return;
+    const std::size_t c = l_.pos[f];
+    if (nul(v).empty() && b_.column(c).desc.nullable) b_.append_null(c);
+    else if (trust) b_.append_bytes_trusted(c, v);
+    else b_.append_bytes(c, v);
+    done_[c] = 1;
+  }
+
   RecordBatch& b_;
   const Layout& l_;
   std::vector<std::uint8_t> done_;
+  bool trusted_;
 };
 
 constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"),
@@ -350,17 +358,17 @@ namespace {
 void put_bed_common(Row& w, const bed_detail::Header& h, int seq, std::size_t len) {
   w.ts(f_msg_time_ns, h.msh_time.ns);
   w.i16(f_msg_tz_offset_min, h.msh_time.off);
-  w.str(f_control_id, h.control_id);
+  w.field(f_control_id, h.control_id);
   w.i32(f_seq, seq);
-  w.str(f_hl7_type, h.hl7_type);
-  w.str(f_sending_app, h.sending_app);
-  w.str(f_sending_facility, h.sending_facility);
-  w.str(f_processing_id, h.processing_id);
-  w.str(f_msg_profile, h.msg_profile);
+  w.field(f_hl7_type, h.hl7_type);
+  w.field(f_sending_app, h.sending_app);
+  w.field(f_sending_facility, h.sending_facility);
+  w.field(f_processing_id, h.processing_id);
+  w.field(f_msg_profile, h.msg_profile);
   w.str(f_hospital, h.hospital);
   w.str(f_bed_unit, h.unit);
   w.str(f_bed_id, h.bed);
-  w.str(f_bed_raw, h.bed_raw);
+  w.field(f_bed_raw, h.bed_raw);
   w.i64(f_source_offset, h.offset);
   w.i32(f_source_length, static_cast<std::int32_t>(len));
 }
@@ -445,26 +453,26 @@ void BedRowBuilder::obx_codes(std::size_t obr, std::size_t end, ObxPat& p) {
 // One patient_to_bed observation. pat: the source of the patient columns (null: the header's PID); cand: the OBX codes
 // of the message (patient_id_obx on every row, Q9).
 void BedRowBuilder::put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
-  Row w(out_.patient_to_bed, HL7C_KIND_PATIENT_TO_BED);
+  Row w(out_.patient_to_bed, HL7C_KIND_PATIENT_TO_BED, trusted_);
   w.str(f_hospital, h.hospital);
   w.str(f_bed_unit, h.unit);
   w.str(f_bed_id, h.bed);
-  w.str(f_bed_raw, h.bed_raw);  // frugal: ISS-144 (W8, DV-25)
+  w.field(f_bed_raw, h.bed_raw);  // frugal: ISS-144 (W8, DV-25)
   w.i64(f_source_offset, h.offset);
-  w.str(f_event_code, h.event_code);
-  w.str(f_patient_id_raw, h.pid3_raw);
-  w.str(f_patient_name, h.pid5_raw);
+  w.field(f_event_code, h.event_code);
+  w.field(f_patient_id_raw, h.pid3_raw);
+  w.field(f_patient_name, h.pid5_raw);
   w.str(f_visit_id_pid18, h.visit18);  // the header candidates on every row (F17)
-  w.str(f_visit_id_pv119, h.pv119);
+  w.field(f_visit_id_pv119, h.pv119);
   std::string_view pid, visit;
-  if (pat) {
+  if (pat) {  // OBX-5 slices (obx_codes)
     pid = pat->mrn.value_or(std::string_view());
     visit = pat->visit.value_or(std::string_view());
-    w.str(f_patient_id, pid);
-    w.str(f_visit_id, visit);
-    w.str(f_given_name, pat->first.value_or(std::string_view()));
-    w.str(f_family_name, pat->last.value_or(std::string_view()));
-    w.str(f_middle_initial, pat->middle.value_or(std::string_view()));
+    w.field(f_patient_id, pid);
+    w.field(f_visit_id, visit);
+    w.field(f_given_name, pat->first.value_or(std::string_view()));
+    w.field(f_family_name, pat->last.value_or(std::string_view()));
+    w.field(f_middle_initial, pat->middle.value_or(std::string_view()));
   } else {
     pid = h.mrn;
     visit = !h.visit18.empty() ? std::string_view(h.visit18) : h.pv119;
@@ -474,13 +482,13 @@ void BedRowBuilder::put_p2b(const Header& h, P2bSource src, const ObxPat* pat, c
     w.str(f_family_name, h.last);
     w.str(f_middle_initial, h.middle);
   }
-  w.str(f_patient_class, h.patient_class);
+  w.field(f_patient_class, h.patient_class);
   w.ts(f_time_ns, t.ns);
   w.u8(f_source, static_cast<std::uint8_t>(src));
-  w.str(f_control_id, h.control_id);
+  w.field(f_control_id, h.control_id);
   w.i32(f_seq, seq);
   w.str(f_patient_id_pid, h.mrn);
-  w.str(f_patient_id_obx, cand.mrn.value_or(std::string_view()));
+  w.field(f_patient_id_obx, cand.mrn.value_or(std::string_view()));
   w.end();
   ++rep_.patient_to_bed.obs;
   if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
@@ -582,14 +590,14 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   std::size_t n = 0;
   for (const Obx& x : rows) {
     const std::size_t j = x.at;
-    Row w(b, kind);
+    Row w(b, kind, trusted_);
     put_bed_common(w, h, seq++, len);
-    w.str(f_src, src);
-    w.str(f_service, o4);
-    w.str(f_service_code, comp(first_rep(o4), 1, sp.comp));
+    w.field(f_src, src);
+    w.field(f_service, o4);
+    w.field(f_service_code, comp(first_rep(o4), 1, sp.comp));
     w.ts(f_obr_start_ns, obr_start.ns);
     w.ts(f_obr_end_ns, obr_end.ns);
-    w.str(f_value_type, first_rep(m.field(j, 2)));
+    w.field(f_value_type, first_rep(m.field(j, 2)));
     const std::string_view o3 = m.field(j, 3);
     const std::string_view f3 = nul(first_rep(o3));
     std::string name;
@@ -598,23 +606,23 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     } else if (const Result* r = recipe("obx_3", f3)) {
       name.assign(r->get("name"));
     }
-    w.str(f_obx_id, o3);
-    w.str(f_obx_subid, m.field(j, 4));
-    w.str(f_obx_instance_id, m.field(j, 21));
+    w.field(f_obx_id, o3);
+    w.field(f_obx_subid, m.field(j, 4));
+    w.field(f_obx_instance_id, m.field(j, 21));
     w.str(f_channel, name);
     if (ct) {
       const std::vector<std::string>* row = ct->find(name);
-      w.str(f_channel_type, row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default));
+      w.ptext(f_channel_type, row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default));
     }
-    w.str(f_unit, m.field(j, 6));
-    w.str(f_ref_range, m.field(j, 7));
-    w.str(f_abnormal_flag, m.field(j, 8));
-    w.str(f_status, m.field(j, 11));
+    w.field(f_unit, m.field(j, 6));
+    w.field(f_ref_range, m.field(j, 7));
+    w.field(f_abnormal_flag, m.field(j, 8));
+    w.field(f_status, m.field(j, 11));
     w.i32(f_obx_seg, static_cast<std::int32_t>(j));
     w.ts(f_obx_time_ns, time(m.field(j, 14)).ns);
     const std::string_view f5 = nul(m.field(j, 5));
     if (alarm) {
-      w.str(f_value_text, f5);  // the alarm text (Q17)
+      w.field(f_value_text, f5);  // the alarm text (Q17)
     } else if (!wave) {
       // value: the first token (split on rep and comp, the decode_floats rules); value_text unless it is exact and alone
       std::size_t e = 0;
@@ -629,7 +637,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
         else w.f32(f_value, v);
         rep_.numbers.rounded += st == detail::fs_rounded;
         rep_.numbers.too_wide += st == detail::fs_too_wide;
-        if (st != detail::fs_ok || e < f5.size()) w.str(f_value_text, f5);
+        if (st != detail::fs_ok || e < f5.size()) w.field(f_value_text, f5);
       }
     } else {
       w.f32(f_sample_period_ms, x.period);
@@ -658,7 +666,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
           p = e + 1;
         }
       }
-      if (inexact) w.str(f_samples_text, f5);
+      if (inexact) w.field(f_samples_text, f5);
     }
     w.end();
     ++n;
@@ -682,6 +690,11 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
   if (!valid_utf8(msg)) return reject(BedErr::utf8);
   if (!parse(msg, msg_).ok() || msg_.segment_count() == 0 || !msg_.is_segment(0, kMsh)) return reject(BedErr::parse);
   const Message& m = msg_;
+  {  // frugal: ISS-151  a non-ASCII separator byte can cut a sequence: field slices are trusted only with ASCII ones
+    const Separators& s = m.separators();
+    trusted_ = ((static_cast<unsigned char>(s.field) | static_cast<unsigned char>(s.comp) | static_cast<unsigned char>(s.rep) |
+                 static_cast<unsigned char>(s.esc) | static_cast<unsigned char>(s.sub)) & 0x80) == 0;
+  }
   Header h;
   std::size_t first_obr = kNoCol;
   bool obx_early = false;
@@ -755,18 +768,18 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     const std::string_view evn = h.evn != kNoCol ? nul(comp(first_rep(m.field(h.evn, 1)), 1, cs)) : std::string_view();
     h.event_code = !msh.empty() ? msh : evn;
     if (opt_.adt) {
-      Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT);
+      Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT, trusted_);
       put_bed_common(w, h, 0, msg.size());
-      w.str(f_event_code, h.event_code);
+      w.field(f_event_code, h.event_code);
       w.ts(f_event_time_ns, et.ns);
       w.i16(f_event_tz_offset_min, et.off);
       w.str(f_patient_id, h.mrn);
       w.str(f_visit_id, !h.visit18.empty() ? std::string_view(h.visit18) : h.pv119);
       w.str(f_visit_id_pid18, h.visit18);
-      w.str(f_visit_id_pv119, h.pv119);
+      w.field(f_visit_id_pv119, h.pv119);
       if (h.pv1 != kNoCol) {  // PV1-6 prior location (Q23)
         const std::string_view p6raw = m.field(h.pv1, 6);
-        w.str(f_prior_bed_raw, p6raw);
+        w.field(f_prior_bed_raw, p6raw);
         if (const std::string_view p6 = nul(first_rep(p6raw)); !p6.empty())
           if (const Result* r = recipe("pv1_3", p6)) {
             w.str(f_prior_hospital, r->get("hospital"));

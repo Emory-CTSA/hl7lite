@@ -312,6 +312,32 @@ TEST_CASE("profile loader reports JSON syntax errors with the reader code and of
   CHECK(string(dup.error.json_error) == "duplicate_key");
 }
 
+// Profile text reaches the outputs unchecked (append_bytes_trusted, ISS-151): the loader must reject invalid UTF-8 anywhere.
+// frugal: verifies ISS-151
+TEST_CASE("profile loader rejects invalid UTF-8 in any string, keys included", "[profile][utf8][iss151]") {
+  const string head = R"({"profile_format":1,"name":")";
+  CHECK(load_profile(head + "t\xC3\xA9\"}").ok());
+  CHECK(load_profile(head + "\\u00e9 \\ud83d\\ude00\"}").ok());
+  struct Case { string json; std::size_t offset; };
+  const Case cases[] = {
+      {head + "t\xC3\"}", head.size() + 1},                                   // truncated sequence
+      {head + "\xC0\x80\"}", head.size()},                                    // overlong NUL
+      {head + "\xED\xA0\x80\"}", head.size()},                                // surrogate
+      {head + "\xF4\x90\x80\x80\"}", head.size()},                            // above U+10FFFF
+      {head + "t\",\"tables\":{\"k\x80\":[]}}", head.size() + 15},            // a key
+      {head + "t\",\"tables\":{\"k\":[[\"a\",\"\xFF\"]]}}", head.size() + 24},  // a table cell
+  };
+  for (const Case& c : cases) {
+    const LoadResult r = load_profile(c.json);
+    INFO(c.json);
+    CHECK(!r.ok());
+    CHECK(r.error.code == ProfileErr::json_syntax);
+    CHECK(string(r.error.json_error) == "bad_utf8");
+    CHECK(r.error.offset == c.offset);
+  }
+  CHECK(load_profile(head + "\\ud83d\"}").error.json_error == string("bad_unicode"));  // lone surrogate escape
+}
+
 // frugal: verifies REQ-019
 TEST_CASE("profile regex subset rejects backreferences lookaround named groups and flags") {
   for (const char* ok : {"^[A-Z]\\d{3}(-01)?$", "(?:a|b)+", "[\\1]", "\\d\\w\\s\\b", "a{1,2}?", "^$", "\\\\1"})

@@ -234,6 +234,26 @@ TEST_CASE("bed rows: alarm obx_id is OBX-3 whole, its text in value_text", "[bed
   CHECK_FALSE(has_col(a, "code"));
 }
 
+// Field slices of a checked message go in unchecked (ISS-151): multi-byte text arrives intact; an invalid message is
+// rejected before any slice is taken.
+// frugal: verifies ISS-151
+TEST_CASE("bed rows: multi-byte field text through the trusted appends", "[bed_rows][iss151]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6", "20240102030405-0500", "C\xC3\xA9") + kPid + kPv1 +
+                   "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\r"
+                   "OBX|1|ST|196616^MDC_EVT_ALARM^MDC|\xE6\x97\xA5|FR\xC3\x89Q \xF0\x9F\x98\x80^x||||||F\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& a = *rb.outputs().find("alarm");
+  REQUIRE(a.rows() == 1);
+  CHECK(str(a, "control_id", 0) == "C\xC3\xA9");
+  CHECK(str(a, "obx_subid", 0) == "\xE6\x97\xA5");
+  CHECK(str(a, "value_text", 0) == "FR\xC3\x89Q \xF0\x9F\x98\x80^x");
+  const string bad = msh("ORU^R01", "2.6", "20240102030405-0500", "C\xC3") + kPv1 +
+                     "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||x\r";
+  CHECK(rb.add(bad).err == BedErr::utf8);
+  CHECK(a.rows() == 1);
+}
+
 // frugal: verifies REQ-068
 TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR", "[bed_rows]") {
   BedRowBuilder rb(emory());

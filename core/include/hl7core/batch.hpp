@@ -100,7 +100,15 @@ inline int utf8_decode(const std::uint8_t* p, const std::uint8_t* end, std::uint
   if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
   return n;
 }
+// Whole-string check with utf8_decode's exact rules. ASCII runs are skipped a vector block at a time (AVX2 32 bytes, else
+// SSE2 16, per the build's HL7CORE_HAVE_* paths); every non-ASCII byte goes through utf8_decode, so all paths agree.
+// frugal: ISS-151
 bool valid_utf8(std::string_view s);
+namespace detail {
+enum class Scan;  // message.hpp
+// valid_utf8 on one path (a path the build lacks runs scalar); the scalar path is the reference.
+bool valid_utf8_as(Scan k, std::string_view s);
+}  // namespace detail
 
 // frugal: DES-013
 // frugal: REQ-022
@@ -122,6 +130,11 @@ class RecordBatch {
   void append_int(std::size_t c, std::int64_t v);         // bool, int8..int64, uint8/uint16, timestamp_ns (range checked)
   void append_f64(std::size_t c, double v);               // float64 only; a float32 column throws (a narrowing is a bug, REQ-054)
   void append_bytes(std::size_t c, std::string_view v);   // string (UTF-8 validated), bytes
+  // append_bytes without the UTF-8 check (ISS-151), for text already known valid: a delimiter-bounded slice of a message
+  // that passed valid_utf8 with ASCII separators, or profile text (the JSON reader rejects invalid UTF-8 at load).
+  // Never for transformed text (recipe outputs: a regex capture can split a sequence). Debug builds assert validity.
+  // frugal: ISS-151
+  void append_bytes_trusted(std::size_t c, std::string_view v);
   // Typed appenders (REQ-054, REQ-062): the value goes straight into the column bytes; the column type must match exactly.
   // frugal: REQ-054
   void append_i16(std::size_t c, std::int16_t v);
