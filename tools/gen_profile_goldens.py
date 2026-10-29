@@ -8,7 +8,7 @@ Writes location.json, wildcard.json, pid.json, obx.json, vendor.json, time.json 
 profiles/site/emory_examples.yaml. Every expected value is produced by calling the
 REAL legacy functions (extract_bed_id, _bed_id_to_wildcard, _lookup_unit_from_bed, extract_pid, extract_signal_name,
 extract_signal_uom, and the `_pid_codes` lookup). Inputs are location strings derived from this repository's own
-tables (emory/bed_location_mappings.json) and the examples in the legacy comments, plus mutations and seeded random
+tables (emory/bed_location_mappings.json at tag hl7lite-v0.2.0) and the examples in the legacy comments, plus mutations and seeded random
 beds. No patient data. Deterministic: same inputs, same files.
 
 Record format: {"in": "a^b^c", "out": [..]} or {"in": "a^b^c", "error": true}; the file's "set" names the recipe set,
@@ -27,7 +27,19 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
+import subprocess  # noqa: E402
+
+
+def _ref_path(version="0.2.0"):
+    """The legacy oracle is the hl7lite baseline checkout (build/refs), not the working tree."""
+    r = subprocess.run([os.path.join(HERE, "hl7lite_ref.sh"), version], capture_output=True, text=True, cwd=ROOT)
+    if r.returncode:
+        raise SystemExit(f"hl7lite ref {version} unavailable: {r.stderr.strip()[-300:]}")
+    return r.stdout.strip().splitlines()[-1]
+
+
+REF = _ref_path()
+sys.path.insert(0, REF)
 
 import logging  # noqa: E402
 
@@ -37,7 +49,7 @@ from hl7lite import hl7_extractor_common as C  # noqa: E402
 from hl7lite import hl7_extractor_obx as O  # noqa: E402
 from hl7lite.hl7_datatypes import fix_time, missing_values, parse_time_python  # noqa: E402
 
-MAPPINGS = json.load(open(os.path.join(ROOT, "emory", "bed_location_mappings.json"), encoding="utf-8"))
+MAPPINGS = json.load(open(os.path.join(REF, "emory", "bed_location_mappings.json"), encoding="utf-8"))
 WILD = list(MAPPINGS["bed_wildcard_to_unit"])
 UNITS = list(MAPPINGS["unit_to_canonical"])
 HOSP_KEYS = list(MAPPINGS["hospital_to_canonical"])

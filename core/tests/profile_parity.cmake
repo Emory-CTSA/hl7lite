@@ -1,16 +1,22 @@
 # ctest driver for tools/profile_parity.py (REQ-021): runs the script on the synthetic list and checks that it reports the
 # agreement the committed Emory profile has with the legacy Python, and that it detects a profile that differs.
-# Needs an interpreter that imports hl7lite (the aecg environment: numpy, pandas); otherwise the test is SKIPPED
+# Needs an interpreter with numpy and pandas and the hl7lite v0.2.0 ref (tools/hl7lite_ref.sh); otherwise SKIPPED
 # (ctest SKIP_REGULAR_EXPRESSION "SKIP:").
 #   -DPYTHON=... -DSCRIPT=... -DTOOL=... -DLIST=... -DPROFILE=... -DOTHER_PROFILE=... -DMODE=agree|detect -DROOT=...
 if(NOT PYTHON)
   message("SKIP: no python interpreter found (set HL7CORE_PARITY_PYTHON to the aecg python)")
   return()
 endif()
-execute_process(COMMAND ${PYTHON} -c "import hl7lite.hl7_extractor_common"
+execute_process(COMMAND ${PYTHON} -c "import numpy, pandas"
                 WORKING_DIRECTORY ${ROOT} RESULT_VARIABLE have OUTPUT_QUIET ERROR_QUIET)
 if(NOT have EQUAL 0)
-  message("SKIP: ${PYTHON} cannot import hl7lite (need the aecg environment)")
+  message("SKIP: ${PYTHON} cannot import numpy and pandas (the hl7lite v0.2.0 oracle needs them)")
+  return()
+endif()
+execute_process(COMMAND ${ROOT}/tools/hl7lite_ref.sh 0.2.0
+                WORKING_DIRECTORY ${ROOT} RESULT_VARIABLE have OUTPUT_QUIET ERROR_QUIET)
+if(NOT have EQUAL 0)
+  message("SKIP: hl7lite v0.2.0 baseline checkout unavailable (tools/hl7lite_ref.sh 0.2.0)")
   return()
 endif()
 

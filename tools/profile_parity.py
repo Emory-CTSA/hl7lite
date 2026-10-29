@@ -8,7 +8,7 @@ script runs the legacy hl7lite.hl7_extractor_common.extract_bed_id and `hl7core-
 (hospital, unit, bed) exactly, and prints COUNTS ONLY: agree, differ, both_error, one_error (one side failed) and the
 first 20 line numbers that disagree. A line's text and the values are printed only with --show.
 
-Run it in the environment that imports hl7lite (the `aecg` conda env). The tool path comes from --tool, else the
+The legacy code is the hl7lite v0.2.0 baseline (tools/hl7lite_ref.sh; needs numpy and pandas in this environment). The tool path comes from --tool, else the
 HL7CORE_PROFILE environment variable, else build/core/tools/profile/hl7core-profile.
 """
 import argparse
@@ -40,7 +40,11 @@ def main(argv=None):
     ap.add_argument("--set", default="pv1_3")
     a = ap.parse_args(argv)
 
-    sys.path.insert(0, ROOT)
+    r = subprocess.run([os.path.join(ROOT, "tools", "hl7lite_ref.sh"), "0.2.0"], capture_output=True, text=True, cwd=ROOT)
+    if r.returncode:
+        print(f"error: hl7lite ref 0.2.0 unavailable: {r.stderr.strip()[-200:]}", file=sys.stderr)
+        return 2
+    sys.path.insert(0, r.stdout.strip().splitlines()[-1])  # the legacy oracle is the v0.2.0 baseline checkout
     logging.disable(logging.CRITICAL)
     with open(a.list_file, encoding="utf-8", newline="") as f:
         lines = [ln.rstrip("\r\n") for ln in f.read().split("\n")]

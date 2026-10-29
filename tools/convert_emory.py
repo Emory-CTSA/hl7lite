@@ -15,7 +15,8 @@ so `hospital_to_canonical` here includes those identity rows, and `canonical_hos
 read with `git show hl7lite-v0.2.0:hl7lite/hl7_waveform.py` unless --waveform-src names a file; the module is parsed, not
 imported.
 
-Usage: python tools/convert_emory.py [--src emory/bed_location_mappings.json] [--waveform-src FILE]
+Sources are read from tag hl7lite-v0.2.0 (the emory/ and hl7lite/ dirs are gone from main).
+Usage: python tools/convert_emory.py [--src FILE] [--waveform-src FILE]
                                      [--out profiles/site/emory_tables.yaml]
 """
 import argparse
@@ -61,12 +62,16 @@ def main() -> int:
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default=os.path.join(root, "emory", "bed_location_mappings.json"))
+    ap.add_argument("--src", default="", help="mapping JSON; default: emory/bed_location_mappings.json at tag hl7lite-v0.2.0")
     ap.add_argument("--waveform-src", default="")
     ap.add_argument("--out", default=os.path.join(root, "profiles", "site", "emory_tables.yaml"))
     a = ap.parse_args()
-    with open(a.src, encoding="utf-8") as f:
-        d = json.load(f)
+    if a.src:
+        with open(a.src, encoding="utf-8") as f:
+            d = json.load(f)
+    else:
+        d = json.loads(subprocess.run(["git", "-C", root, "show", "hl7lite-v0.2.0:emory/bed_location_mappings.json"], check=True,
+                                      capture_output=True, text=True).stdout)
 
     wild = d["bed_wildcard_to_unit"]
     units = d["unit_to_canonical"]

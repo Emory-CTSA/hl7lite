@@ -22,7 +22,7 @@ def refs(monkeypatch):
 
 def test_contestant_selection():
     assert run_bench.DEFAULT_PY == ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0", "python-hl7", "hl7apy")
-    assert "hl7lite-repo" in run_bench.PY_CONTESTANTS and "hl7lite-repo" not in run_bench.DEFAULT_PY
+    assert "hl7lite-repo" not in run_bench.PY_CONTESTANTS and not hasattr(run_bench, "REPO_FALLBACK")
     assert run_bench.BASELINES["hl7lite"] == "0.1.0"
     for n in run_bench.HL7LITE_NAMES:
         assert run_bench.MAKERS[n] is run_bench._make_hl7lite
@@ -50,8 +50,6 @@ def test_child_env_points_at_ref(refs, monkeypatch):
         env = run_bench.child_env(name)
         assert env["PYTHONPATH"] == f"/r/{v}" and env["HL7LITE_REF"] == f"/r/{v}"
     assert run_bench.child_env("python-hl7")["PYTHONPATH"] == "/repo"
-    assert "HL7LITE_REF" not in run_bench.child_env(run_bench.REPO_FALLBACK) or \
-        os.environ.get("HL7LITE_REF") is not None
 
 
 def test_run_child_passes_env_and_missing_ref(refs, monkeypatch, tmp_path):

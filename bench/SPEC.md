@@ -155,7 +155,7 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
 
 ## Run-time reductions (REQ-041; the orchestrator does this, external runners are unchanged)
 - **Tiers.** Each contestant has a `tier` (`PY_META` in `run_bench.py`, the manifest entry for externals): `measured`
-  (hl7core, hl7lite = v0.1.0: always run) or `frozen` (hl7lite-0.1.5, hl7lite-0.2.0, hl7lite-repo, python-hl7, hl7apy, HAPI, Go, Rust, the split baseline). With a ledger a
+  (hl7core, hl7lite = v0.1.0: always run) or `frozen` (hl7lite-0.1.5, hl7lite-0.2.0, python-hl7, hl7apy, HAPI, Go, Rust, the split baseline). With a ledger a
   frozen combination runs only when it has no current non-skipped row for its key (the `--resume` key rule); `--all`
   runs every planned combination; `--refresh NAMES` and `--resume` keep their meaning above (and exclude `--all`).
   Printed: `tier: measured M, frozen F to run, G skipped (current)`. Without a ledger (`--out` alone) everything runs.
@@ -186,7 +186,7 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
 
 ## Contestants
 Python (child process of `run_bench.py`): `hl7lite`, `hl7lite-0.1.5`, `hl7lite-0.2.0` (pinned baselines, below),
-`python-hl7`, `hl7apy`; `hl7lite-repo` (fallback, explicit only). External runners (manifest): HAPI HL7v2 (Java 21, warm
+`python-hl7`, `hl7apy`. External runners (manifest): HAPI HL7v2 (Java 21, warm
 JVM), Rust `hl7-parser`, a Go parser, the C++ split baseline, `hl7core`. Planned, no runner yet: `hl7core-py` (H3; the
 Python binding of hl7core, `planned: true` in the manifest, so it is a known name for `--refresh`/`--contestants` and a
 run yields a `skipped` row, reason `missing_runner`, detail `planned`; it is not in the default set and `load_manifest()`
@@ -204,8 +204,8 @@ does not return it; H3 adds the maker/runner and drops the flag). A contestant t
   `extract`, `extract-np`, `full`), same maker, same row schema `hl7bench/1`. The row's `version` is
   `X.Y.Z hl7lite-vX.Y.Z <12-char commit sha>`.
 - Run: `python bench/run_bench.py --contestants hl7lite-0.1.5 hl7lite-0.2.0 --task tokenize extract --corpus ...`;
-  default run (no `--contestants`) includes all three; add `--refresh NAME` to re-measure. `hl7lite-repo` is the old
-  in-process behaviour over the repo package (only while `hl7lite/` exists on main); name it explicitly.
+  default run (no `--contestants`) includes all three; add `--refresh NAME` to re-measure. The former in-process `hl7lite-repo`
+  fallback is gone (B4/ISS-129: `hl7lite/` is removed from main; hl7lite runs from refs only).
 - "Independent measurement": each contestant in a separate process (fresh interpreter, own peak RSS), the same corpora and
   record stream, the same machine state (run on an otherwise idle machine, same session, same `--threads`/`--budget`), and
   CPU pinning (`os.sched_setaffinity`, one core per slot) for single-thread rows of frozen contestants; measured-tier and

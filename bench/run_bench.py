@@ -35,16 +35,15 @@ SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_out
 # hl7lite baselines (ISS-134): each runs in its OWN child process with PYTHONPATH = the pinned checkout printed by
 # tools/hl7lite_ref.sh VERSION, so the repo's hl7lite/ is never imported. "hl7lite" keeps its ledger identity and is v0.1.0.
 BASELINES = {"hl7lite": "0.1.0", "hl7lite-0.1.5": "0.1.5", "hl7lite-0.2.0": "0.2.0"}
-REPO_FALLBACK = "hl7lite-repo"  # in-process maker over the repo package; explicit selection only, never a default
-PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy", REPO_FALLBACK)
-DEFAULT_PY = tuple(n for n in PY_CONTESTANTS if n != REPO_FALLBACK)
-HL7LITE_NAMES = (*BASELINES, REPO_FALLBACK)
+PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy")
+DEFAULT_PY = PY_CONTESTANTS
+HL7LITE_NAMES = tuple(BASELINES)
 # Per-contestant run policy (REQ-041). tier: measured (always run) | frozen (run only when no current ledger row);
 # capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
 # caps below); warmup: false = no separate warm-up pass; slow: min-passes 1. External runners carry the same keys in
 # bench/runners/manifest.json. A contestant without them is measured, uncapped, warm-up on, not slow.
 PY_META = {"hl7lite": {"tier": "frozen"},  # v0.1.0 = 25c5e25, the original baseline (owner, 2026-10-29)
-           "hl7lite-0.1.5": {"tier": "frozen"}, "hl7lite-0.2.0": {"tier": "frozen"}, REPO_FALLBACK: {"tier": "frozen"},
+           "hl7lite-0.1.5": {"tier": "frozen"}, "hl7lite-0.2.0": {"tier": "frozen"},
            "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True},
            # hl7apy runs about 0.02-0.06 MB/s: 300 KB keeps a synthetic pass near 15 s (2 MB took about 100 s)
            "hl7apy": {"tier": "frozen", "capped": True, "warmup": False, "slow": True, "max_bytes_synth": 300_000}}
@@ -251,12 +250,6 @@ def contestant_version(name):
             sha = subprocess.run(["git", "-C", ref, "rev-parse", "--short=12", "HEAD"], capture_output=True,
                                  text=True).stdout.strip() or "unknown"
             return f"{v} hl7lite-v{v} {sha}"
-        if name in HL7LITE_NAMES:
-            try:
-                return metadata.version("hl7lite")
-            except Exception:
-                import hl7lite
-                return getattr(hl7lite, "__version__", "dev")
         return metadata.version({"python-hl7": "hl7", "hl7apy": "hl7apy"}[name])
     except Exception:
         return "unknown"
@@ -841,7 +834,6 @@ def print_plan(a):
 
 # pinned baselines import hl7lite only inside their own child, so only its third-party deps are checked here
 PY_IMPORTS = {**{n: ("numpy", "lz4") for n in BASELINES},
-              REPO_FALLBACK: ("numpy", "lz4", "hl7lite.hl7_tokenizer", "hl7lite.hl7_ds"),
               "python-hl7": ("hl7",), "hl7apy": ("hl7apy",)}
 
 
@@ -1282,7 +1274,7 @@ def main(argv=None):
     ap.add_argument("--force-rerun", dest="force_rerun", action="store_true",
                     help="rerun even if the stream's file count/bytes differ from the old report's")
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
-    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite hl7lite-0.1.5 hl7lite-0.2.0 python-hl7 hl7apy, hl7lite-repo explicit only; plus manifest names; planned: hl7core-py)")
+    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite hl7lite-0.1.5 hl7lite-0.2.0 python-hl7 hl7apy; plus manifest names; planned: hl7core-py)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
     ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
     ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)

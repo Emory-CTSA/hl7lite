@@ -13,14 +13,14 @@ _REFS = ("0.1.0", "0.1.5", "0.2.0")
 
 def pytest_addoption(parser):
     g = parser.getgroup("hl7lite")
-    g.addoption("--hl7lite-ref", default=None, help="hl7lite backend for tests/hl7lite: 0.1.0|0.1.5|0.2.0|main|PATH "
-                "(env HL7LITE_REF; default 0.2.0 when only tests/hl7lite runs, else main: tests/differential needs main's hl7lite)")
-    g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: hl7core.testing.compat; not combinable with tests/differential)")
+    g.addoption("--hl7lite-ref", default=None, help="hl7lite backend for tests/hl7lite: 0.1.0|0.1.5|0.2.0|PATH "
+                "(env HL7LITE_REF; default 0.2.0)")
+    g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: hl7core.testing.compat; run tests/hl7lite on its own)")
 
 
-def _only_hl7lite_dir(config):
+def _covers_hl7lite_dir(config):
     args = [a.split("::")[0] for a in config.args] or [str(config.rootpath / t) for t in config.getini("testpaths")]
-    return all(Path(a).resolve().is_relative_to(_HL7LITE_DIR) for a in args)
+    return any(Path(a).resolve().is_relative_to(_HL7LITE_DIR) or _HL7LITE_DIR.is_relative_to(Path(a).resolve()) for a in args)
 
 
 def pytest_configure(config):
@@ -32,15 +32,16 @@ def pytest_configure(config):
         return
     ref = config.getoption("--hl7lite-ref") or os.environ.get("HL7LITE_REF")
     if not ref:
-        ref = "0.2.0" if _only_hl7lite_dir(config) else "main"
+        if not _covers_hl7lite_dir(config):
+            config._hl7lite_version = "none"  # nothing under tests/hl7lite runs: no baseline is bound
+            return
+        ref = "0.2.0"
     if ref in _REFS:
         r = subprocess.run([str(_ROOT / "tools" / "hl7lite_ref.sh"), ref], cwd=_ROOT, capture_output=True, text=True)
         if r.returncode:
             raise pytest.UsageError(f"hl7lite ref {ref} unavailable: {r.stderr.strip()[-300:]}")
         path = r.stdout.strip().splitlines()[-1]
         version = ref
-    elif ref == "main":
-        path, version = None, "main"
     else:
         path, version = str(Path(ref).resolve()), "path"
     assert "hl7lite" not in sys.modules, "hl7lite imported before backend selection"
