@@ -32,12 +32,19 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
 CHECK_KEYS = ("segments", "obx", "values")
 MAX_ERROR_POSITIONS = 20
 SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
-PY_CONTESTANTS = ("hl7lite", "python-hl7", "hl7apy")
+# hl7lite baselines (ISS-134): each runs in its OWN child process with PYTHONPATH = the pinned checkout printed by
+# tools/hl7lite_ref.sh VERSION, so the repo's hl7lite/ is never imported. "hl7lite" keeps its ledger identity and is v0.1.0.
+BASELINES = {"hl7lite": "0.1.0", "hl7lite-0.1.5": "0.1.5", "hl7lite-0.2.0": "0.2.0"}
+REPO_FALLBACK = "hl7lite-repo"  # in-process maker over the repo package; explicit selection only, never a default
+PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy", REPO_FALLBACK)
+DEFAULT_PY = tuple(n for n in PY_CONTESTANTS if n != REPO_FALLBACK)
+HL7LITE_NAMES = (*BASELINES, REPO_FALLBACK)
 # Per-contestant run policy (REQ-041). tier: measured (always run) | frozen (run only when no current ledger row);
 # capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
 # caps below); warmup: false = no separate warm-up pass; slow: min-passes 1. External runners carry the same keys in
 # bench/runners/manifest.json. A contestant without them is measured, uncapped, warm-up on, not slow.
 PY_META = {"hl7lite": {"tier": "measured"},
+           "hl7lite-0.1.5": {"tier": "frozen"}, "hl7lite-0.2.0": {"tier": "frozen"}, REPO_FALLBACK: {"tier": "frozen"},
            "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True},
            # hl7apy runs about 0.02-0.06 MB/s: 300 KB keeps a synthetic pass near 15 s (2 MB took about 100 s)
            "hl7apy": {"tier": "frozen", "capped": True, "warmup": False, "slow": True, "max_bytes_synth": 300_000}}
@@ -90,8 +97,19 @@ def _num(tokens, typ):
     _ACC[0] += acc
 
 
+def _check_ref():
+    """A pinned baseline child must import hl7lite from its checkout (HL7LITE_REF), never from the repo."""
+    ref = os.environ.get("HL7LITE_REF")
+    if ref:
+        import hl7lite
+        f = os.path.realpath(getattr(hl7lite, "__file__", "") or "")
+        if not f.startswith(os.path.realpath(ref) + os.sep):
+            raise ImportError("hl7lite not imported from HL7LITE_REF")
+
+
 def _make_hl7lite(task):
     import numpy as _np
+    _check_ref()
     from hl7lite.hl7_tokenizer import tokenize_hl7_message
     from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
 
@@ -221,13 +239,19 @@ def _make_hl7apy(task):
     return {"tokenize": tok, "extract": extract}.get(task)
 
 
-MAKERS = {"hl7lite": _make_hl7lite, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy}
+MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy}
 
 
 def contestant_version(name):
     from importlib import metadata
     try:
-        if name == "hl7lite":
+        ref = os.environ.get("HL7LITE_REF")
+        if name in BASELINES and ref:  # tag + commit of the pinned checkout
+            v = BASELINES[name]
+            sha = subprocess.run(["git", "-C", ref, "rev-parse", "--short=12", "HEAD"], capture_output=True,
+                                 text=True).stdout.strip() or "unknown"
+            return f"{v} hl7lite-v{v} {sha}"
+        if name in HL7LITE_NAMES:
             try:
                 return metadata.version("hl7lite")
             except Exception:
@@ -511,6 +535,32 @@ def _pin_to(core):
     return pin
 
 
+_REFS = {}
+
+
+def ref_path(version):
+    """Path of the built pinned hl7lite checkout (tools/hl7lite_ref.sh VERSION); cached per process."""
+    if version not in _REFS:
+        p = subprocess.run([str(ROOT / "tools" / "hl7lite_ref.sh"), version], capture_output=True, text=True, cwd=str(ROOT))
+        out = p.stdout.strip().splitlines()
+        _REFS[version] = out[-1] if p.returncode == 0 and out else None
+    return _REFS[version]
+
+
+def child_env(contestant):
+    """Environment of a Python child. A pinned hl7lite baseline gets PYTHONPATH = its checkout (replacing any inherited
+    value) and HL7LITE_REF; everything else inherits. None when the baseline checkout is unavailable."""
+    if contestant not in BASELINES:
+        return os.environ.copy()
+    ref = ref_path(BASELINES[contestant])
+    if not ref:
+        return None
+    env = os.environ.copy()
+    env["PYTHONPATH"] = ref
+    env["HL7LITE_REF"] = ref
+    return env
+
+
 def _launch(cmd, core=None, **kw):
     """subprocess.run, with the child pinned to one core (os.sched_setaffinity in the child before exec). The core is the
     argument, else the one the current worker thread holds (_PIN), else none."""
@@ -531,8 +581,11 @@ def run_child(args, contestant, task, group, threads, tmpdir):
            "--out", str(out)]
     if not meta["warmup"]:
         cmd.append("--no-warmup")
+    env = child_env(contestant)
+    if env is None:
+        return None, skipped_row(contestant, task, label, "missing_runner", "baseline checkout")
     try:
-        p = _launch(cmd, capture_output=True, timeout=args.budget * 4 + 300)
+        p = _launch(cmd, capture_output=True, timeout=args.budget * 4 + 300, env=env)
     except subprocess.TimeoutExpired:
         return None, skipped_row(contestant, task, label, "timeout")
     if p.returncode == 3:
@@ -553,7 +606,17 @@ def load_manifest():
         return {}
     if isinstance(d, dict) and isinstance(d.get("runners"), list):  # {"runners": [{"name":..., "cmd":...}]}
         d = {r["name"]: r for r in d["runners"] if isinstance(r, dict) and "name" in r and "cmd" in r}
-    return {k: v for k, v in d.items() if isinstance(v, dict) and "cmd" in v} if isinstance(d, dict) else {}
+    return {k: v for k, v in d.items() if isinstance(v, dict) and "cmd" in v and not v.get("planned")} \
+        if isinstance(d, dict) else {}
+
+
+def planned_contestants():
+    """Manifest entries with `planned: true` (registered in the ledger plumbing, no runner yet, never run by default)."""
+    try:
+        d = json.loads((ROOT / "bench" / "runners" / "manifest.json").read_text())
+        return {r["name"] for r in d.get("runners", []) if isinstance(r, dict) and r.get("planned") and "name" in r}
+    except Exception:
+        return set()
 
 
 # frugal: REQ-032
@@ -764,7 +827,7 @@ def print_plan(a):
     """--plan: numbers only (no file names, no file contents, nothing written, nothing run)."""
     nthreads = a.threads or os.cpu_count() or 1
     manifest = load_manifest()
-    names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    names = a.contestants or [*DEFAULT_PY, *manifest]
     print(f"plan: tasks={','.join(a.task)} threads_requested={nthreads} budget={a.budget:g}s out={a.out or '(not given)'}")
     for label, files in a.groups:
         mb = sum(f.stat().st_size for f in files) / 1e6
@@ -776,8 +839,10 @@ def print_plan(a):
     return 0
 
 
-PY_IMPORTS = {"hl7lite": ("numpy", "lz4", "hl7lite.hl7_tokenizer", "hl7lite.hl7_ds"), "python-hl7": ("hl7",),
-              "hl7apy": ("hl7apy",)}
+# pinned baselines import hl7lite only inside their own child, so only its third-party deps are checked here
+PY_IMPORTS = {**{n: ("numpy", "lz4") for n in BASELINES},
+              REPO_FALLBACK: ("numpy", "lz4", "hl7lite.hl7_tokenizer", "hl7lite.hl7_ds"),
+              "python-hl7": ("hl7",), "hl7apy": ("hl7apy",)}
 
 
 def preflight(names, import_module=None):
@@ -909,6 +974,13 @@ def print_rerun_plan(a, targets, kept):
 def run_one(a, manifest, name, task, c, th, tmp):
     """-> new rows (all stamped with threads and the stream identity; capped_bytes when the stream was capped)."""
     t_start = time.perf_counter()
+    if name in planned_contestants():  # registered, no runner yet
+        rows = [skipped_row(name, task, c[0], "missing_runner", "planned")]
+        n, b = _identity(c[2])
+        for r in rows:
+            r.update(threads=th, stream_files=n, stream_bytes=b)
+        print(f"{name} {task} {c[0]} t={th}: skipped (planned)", flush=True)
+        return rows
     c, cap = stream_for(a, manifest, name, c, th, tmp)
     if name in PY_CONTESTANTS:
         d, skip = run_child(a, name, task, c, th, tmp)
@@ -1078,7 +1150,7 @@ def run_parallel(a, manifest, items, corpus, tmp, workers, on_done):
 def orchestrate(a, targets=None, old=()):
     import tempfile
     manifest = load_manifest()
-    names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    names = a.contestants or [*DEFAULT_PY, *manifest]
     if targets is not None:
         names = [n for n in names if any(t[0] == n for t in targets)]
     bad = preflight(names)
@@ -1149,7 +1221,7 @@ def orchestrate(a, targets=None, old=()):
 
 def rerun(a):
     manifest = load_manifest()
-    names = a.contestants or [*PY_CONTESTANTS, *manifest]
+    names = a.contestants or [*DEFAULT_PY, *manifest]
     old = load_report(a.rerun_from)
     targets, kept = select_rerun(a, old, planned_matrix(a, names, manifest))
     if a.plan:
@@ -1210,7 +1282,7 @@ def main(argv=None):
     ap.add_argument("--force-rerun", dest="force_rerun", action="store_true",
                     help="rerun even if the stream's file count/bytes differ from the old report's")
     ap.add_argument("--threads", type=int, default=0, help="parallel level N (default os.cpu_count()); threads=1 always run")
-    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite python-hl7 hl7apy; plus manifest names)")
+    ap.add_argument("--contestants", nargs="*", help="subset (python: hl7lite hl7lite-0.1.5 hl7lite-0.2.0 python-hl7 hl7apy, hl7lite-repo explicit only; plus manifest names; planned: hl7core-py)")
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
     ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
     ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)
@@ -1234,7 +1306,7 @@ def main(argv=None):
         ap.error("--rerun-from needs --out")
     a.groups = build_groups(a)
     if a.refresh:
-        known = set(PY_CONTESTANTS) | set(load_manifest())
+        known = set(PY_CONTESTANTS) | set(load_manifest()) | planned_contestants()
         bad = [n for n in a.refresh if n not in known]
         if bad:
             ap.error("--refresh: unknown contestant " + ", ".join(bad))

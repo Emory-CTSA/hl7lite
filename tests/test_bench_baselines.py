@@ -1,0 +1,103 @@
+"""Pinned hl7lite baselines in the benchmark runner (ISS-134, H5). Fake launcher, no timing.
+frugal: verifies ISS-134
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BENCH = Path(__file__).resolve().parent.parent / "bench"
+sys.path.insert(0, str(BENCH))
+import run_bench  # noqa: E402
+
+
+@pytest.fixture
+def refs(monkeypatch):
+    monkeypatch.setattr(run_bench, "_REFS", {"0.1.0": "/r/0.1.0", "0.1.5": "/r/0.1.5", "0.2.0": "/r/0.2.0"})
+
+
+def test_contestant_selection():
+    assert run_bench.DEFAULT_PY == ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0", "python-hl7", "hl7apy")
+    assert "hl7lite-repo" in run_bench.PY_CONTESTANTS and "hl7lite-repo" not in run_bench.DEFAULT_PY
+    assert run_bench.BASELINES["hl7lite"] == "0.1.0"
+    for n in run_bench.HL7LITE_NAMES:
+        assert run_bench.MAKERS[n] is run_bench._make_hl7lite
+    assert run_bench.contestant_meta("hl7lite")["tier"] == "measured"  # ledger identity unchanged
+    assert run_bench.contestant_meta("hl7lite-0.2.0")["tier"] == "frozen"
+
+
+def test_planned_hl7core_py_registered_not_runnable():
+    assert "hl7core-py" in run_bench.planned_contestants()
+    assert "hl7core-py" not in run_bench.load_manifest()
+    assert "hl7core-py" not in run_bench.DEFAULT_PY
+
+
+def test_planned_row_is_skipped(tmp_path):
+    lst = tmp_path / "l"
+    lst.write_text("")
+    a = argparse.Namespace()
+    rows = run_bench.run_one(a, {}, "hl7core-py", "tokenize", ("g", lst, []), 1, tmp_path)
+    assert rows[0]["skipped"] and rows[0]["skip_detail"] == "planned" and rows[0]["contestant"] == "hl7core-py"
+
+
+def test_child_env_points_at_ref(refs, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "/repo")
+    for name, v in run_bench.BASELINES.items():
+        env = run_bench.child_env(name)
+        assert env["PYTHONPATH"] == f"/r/{v}" and env["HL7LITE_REF"] == f"/r/{v}"
+    assert run_bench.child_env("python-hl7")["PYTHONPATH"] == "/repo"
+    assert "HL7LITE_REF" not in run_bench.child_env(run_bench.REPO_FALLBACK) or \
+        os.environ.get("HL7LITE_REF") is not None
+
+
+def test_run_child_passes_env_and_missing_ref(refs, monkeypatch, tmp_path):
+    seen = []
+
+    def fake(cmd, core=None, **kw):
+        seen.append((list(cmd), kw.get("env")))
+        return subprocess.CompletedProcess(cmd, 1, b"", b"")
+    monkeypatch.setattr(run_bench, "_launch", fake)
+    lst = tmp_path / "l"
+    lst.write_text("")
+    args = argparse.Namespace(budget=1.0, min_passes=3)
+    for n in ("hl7lite", "hl7lite-0.2.0"):
+        run_bench.run_child(args, n, "tokenize", ("g", lst, []), 1, tmp_path)
+    assert [e["PYTHONPATH"] for _, e in seen] == ["/r/0.1.0", "/r/0.2.0"]
+    assert seen[1][0][seen[1][0].index("--contestant") + 1] == "hl7lite-0.2.0"
+    monkeypatch.setitem(run_bench._REFS, "0.2.0", None)
+    d, skip = run_bench.run_child(args, "hl7lite-0.2.0", "tokenize", ("g", lst, []), 1, tmp_path)
+    assert d is None and skip["skip_reason"] == "missing_runner" and len(seen) == 2
+
+
+def test_preflight_does_not_import_repo_hl7lite():
+    mods = []
+    run_bench.preflight(list(run_bench.BASELINES), mods.append)
+    assert not any(m.startswith("hl7lite") for m in mods)
+
+
+def test_child_cannot_see_repo_hl7lite(tmp_path):
+    """A child with PYTHONPATH at a stand-in ref imports that package, not the repo's (cwd/venv .pth ignored)."""
+    ref = tmp_path / "ref"
+    (ref / "hl7lite").mkdir(parents=True)
+    (ref / "hl7lite" / "__init__.py").write_text("")
+    code = "import hl7lite, os; print(os.path.dirname(os.path.dirname(hl7lite.__file__)))"
+    env = {**os.environ, "PYTHONPATH": str(ref)}
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    assert p.stdout.strip() == str(ref)
+    run_env = {**env, "HL7LITE_REF": str(tmp_path / "other")}
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import run_bench; "
+                        "run_bench._check_ref()" % str(BENCH)], capture_output=True, text=True, env=run_env)
+    assert r.returncode != 0 and "HL7LITE_REF" in r.stderr
+
+
+def test_version_has_tag_and_sha(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", "x"], check=True)
+    monkeypatch.setenv("HL7LITE_REF", str(tmp_path))
+    v = run_bench.contestant_version("hl7lite-0.1.5")
+    assert v.startswith("0.1.5 hl7lite-v0.1.5 ") and len(v.split()[-1]) == 12

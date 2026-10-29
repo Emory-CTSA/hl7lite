@@ -155,7 +155,7 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
 
 ## Run-time reductions (REQ-041; the orchestrator does this, external runners are unchanged)
 - **Tiers.** Each contestant has a `tier` (`PY_META` in `run_bench.py`, the manifest entry for externals): `measured`
-  (hl7core, hl7lite: always run) or `frozen` (python-hl7, hl7apy, HAPI, Go, Rust, the split baseline). With a ledger a
+  (hl7core, hl7lite = v0.1.0: always run) or `frozen` (hl7lite-0.1.5, hl7lite-0.2.0, hl7lite-repo, python-hl7, hl7apy, HAPI, Go, Rust, the split baseline). With a ledger a
   frozen combination runs only when it has no current non-skipped row for its key (the `--resume` key rule); `--all`
   runs every planned combination; `--refresh NAMES` and `--resume` keep their meaning above (and exclude `--all`).
   Printed: `tier: measured M, frozen F to run, G skipped (current)`. Without a ledger (`--out` alone) everything runs.
@@ -185,9 +185,31 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
   `wall time: ...` and, with a ledger, the number of rows appended.
 
 ## Contestants
-hl7lite (current Python+Cython), python-hl7, hl7apy, HAPI HL7v2 (Java 21, warm JVM), Rust `hl7-parser`, a Go parser,
-`cygnus718/HL7Parser` (C++), later `hl7core`. A contestant that cannot be built or run is reported as `skipped` with a
-reason in `bench/RESULTS_NOTES.md` (no PHI).
+Python (child process of `run_bench.py`): `hl7lite`, `hl7lite-0.1.5`, `hl7lite-0.2.0` (pinned baselines, below),
+`python-hl7`, `hl7apy`; `hl7lite-repo` (fallback, explicit only). External runners (manifest): HAPI HL7v2 (Java 21, warm
+JVM), Rust `hl7-parser`, a Go parser, the C++ split baseline, `hl7core`. Planned, no runner yet: `hl7core-py` (H3; the
+Python binding of hl7core, `planned: true` in the manifest, so it is a known name for `--refresh`/`--contestants` and a
+run yields a `skipped` row, reason `missing_runner`, detail `planned`; it is not in the default set and `load_manifest()`
+does not return it; H3 adds the maker/runner and drops the flag). A contestant that cannot be built or run is reported as
+`skipped` with a reason in `bench/RESULTS_NOTES.md` (no PHI).
+
+### hl7lite baselines (ISS-134, H5)
+- Pinned: `hl7lite` = tag `hl7lite-v0.1.0` (keeps its ledger identity, so existing rows stay valid; tier `measured`),
+  `hl7lite-0.1.5` = `hl7lite-v0.1.5`, `hl7lite-0.2.0` = `hl7lite-v0.2.0` (tier `frozen`: run only without a current row).
+  `tools/hl7lite_ref.sh VERSION` creates/updates a detached worktree of the tag under `build/refs/`, builds its Cython
+  extensions in place and prints the path (`BASELINES`, `ref_path()` in `run_bench.py`).
+- Each baseline runs in its OWN child process (`run_child`): `PYTHONPATH` = that path (replacing any inherited value) and
+  `HL7LITE_REF` = that path; the child asserts `hl7lite.__file__` lies under it, so the repo's `hl7lite/` is never
+  imported (the parent does not import it either; `preflight` checks only numpy and lz4). Same tasks (`tokenize`,
+  `extract`, `extract-np`, `full`), same maker, same row schema `hl7bench/1`. The row's `version` is
+  `X.Y.Z hl7lite-vX.Y.Z <12-char commit sha>`.
+- Run: `python bench/run_bench.py --contestants hl7lite-0.1.5 hl7lite-0.2.0 --task tokenize extract --corpus ...`;
+  default run (no `--contestants`) includes all three; add `--refresh NAME` to re-measure. `hl7lite-repo` is the old
+  in-process behaviour over the repo package (only while `hl7lite/` exists on main); name it explicitly.
+- "Independent measurement": each contestant in a separate process (fresh interpreter, own peak RSS), the same corpora and
+  record stream, the same machine state (run on an otherwise idle machine, same session, same `--threads`/`--budget`), and
+  CPU pinning (`os.sched_setaffinity`, one core per slot) for single-thread rows of frozen contestants; measured-tier and
+  multi-thread rows run alone and unpinned. Ledger rows from different `harness_version`/`corpus_id` never compare.
 
 ## Safety
 - Third-party code is untrusted: fetch and build each in its own new empty directory under `bench/third_party/<name>/`

@@ -201,7 +201,7 @@ def main(argv=None):
     ap.add_argument("--file", required=True, help="file of records (blank-line separated), e.g. the extract_records output")
     ap.add_argument("--task", nargs="+", default=["tokenize", "extract", "extract-np"],
                     choices=["tokenize", "extract", "extract-np", "full"])
-    ap.add_argument("--contestants", nargs="*", default=list(run_bench.PY_CONTESTANTS))
+    ap.add_argument("--contestants", nargs="*", default=["hl7lite", "python-hl7", "hl7apy"])
     ap.add_argument("--localize", type=int, default=3, metavar="N",
                     help="find the failing segment/field/repetition/component for the first N failing records of each "
                     "group (default 3; 0 = off; -1 = all). Costs one parse per segment per record")
