@@ -20,7 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
 TASKS = ["tokenize", "extract", "extract-np", "full"]
-BASE = "hl7lite"
+BASE = "hl7lite"  # v0.1.0, the frozen original
+BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
@@ -46,12 +47,20 @@ def not_comparable(r):
 
 
 def table(rows, foot=None):
-    base = {r["threads"]: r for r in rows if r["contestant"] == BASE}
-    out = ["| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | notes |",
-           "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
-    for r in sorted(rows, key=lambda r: (r["contestant"] != BASE, r["contestant"], r["threads"])):
-        b = base.get(r["threads"])
-        sp = "1.0x" if r is b else (f"{r['mb_per_s'] / b['mb_per_s']:.{3 if r['mb_per_s'] / b['mb_per_s'] < 0.1 else 2}f}x" if b and b.get("mb_per_s") and r.get("mb_per_s") is not None else "-")
+    bases = {n: {r["threads"]: r for r in rows if r["contestant"] == n} for n in BASES}
+    out = ["| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |",
+           "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
+
+    def ratio(r, b):
+        if r is b:
+            return "1.0x"
+        if b and b.get("mb_per_s") and r.get("mb_per_s") is not None:
+            x = r["mb_per_s"] / b["mb_per_s"]
+            return f"{x:.{3 if x < 0.1 else 2}f}x"
+        return "-"
+
+    for r in sorted(rows, key=lambda r: (BASES.index(r["contestant"]) if r["contestant"] in BASES else len(BASES), r["contestant"], r["threads"])):
+        sp = " | ".join(ratio(r, bases[n].get(r["threads"])) for n in BASES)
         notes = []
         if r.get("msgs_subset"):
             notes.append(f"first {r['messages']} msgs only (time budget)")

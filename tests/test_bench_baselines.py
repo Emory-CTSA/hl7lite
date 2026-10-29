@@ -26,7 +26,7 @@ def test_contestant_selection():
     assert run_bench.BASELINES["hl7lite"] == "0.1.0"
     for n in run_bench.HL7LITE_NAMES:
         assert run_bench.MAKERS[n] is run_bench._make_hl7lite
-    assert run_bench.contestant_meta("hl7lite")["tier"] == "measured"  # ledger identity unchanged
+    assert run_bench.contestant_meta("hl7lite")["tier"] == "frozen"  # v0.1.0 baseline, frozen by the owner (2026-10-29)
     assert run_bench.contestant_meta("hl7lite-0.2.0")["tier"] == "frozen"
 
 

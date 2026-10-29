@@ -185,11 +185,11 @@ MD = """# hl7lite parser benchmarks (hl7bench)
 
 ### tokenize / adt
 
-| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | notes |
-|---|---|--:|--:|--:|--:|--:|--:|--:|---|
-| hl7core | hl7core g++ -O3 | 1 | 174,860 | 1,529.84 | 4.9 | 17.8 | 55 | - | first 1259565 msgs only (time budget) |
-| hl7core | hl7core g++ -O3 | 8 | 1,140,163 | 3,513.59 | 5.5 | 19.1 | 1,220 | - |  |
-| broken | v | 1 | 1 | - | 1 | 1 | 1 | - |  |
+| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
+| hl7core | hl7core g++ -O3 | 1 | 174,860 | 1,529.84 | 4.9 | 17.8 | 55 | - | - | - | first 1259565 msgs only (time budget) |
+| hl7core | hl7core g++ -O3 | 8 | 1,140,163 | 3,513.59 | 5.5 | 19.1 | 1,220 | - | - | - |  |
+| broken | v | 1 | 1 | - | 1 | 1 | 1 | - | - | - |  |
 
 ## Rows with errors
 

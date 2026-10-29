@@ -43,7 +43,7 @@ HL7LITE_NAMES = (*BASELINES, REPO_FALLBACK)
 # capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
 # caps below); warmup: false = no separate warm-up pass; slow: min-passes 1. External runners carry the same keys in
 # bench/runners/manifest.json. A contestant without them is measured, uncapped, warm-up on, not slow.
-PY_META = {"hl7lite": {"tier": "measured"},
+PY_META = {"hl7lite": {"tier": "frozen"},  # v0.1.0 = 25c5e25, the original baseline (owner, 2026-10-29)
            "hl7lite-0.1.5": {"tier": "frozen"}, "hl7lite-0.2.0": {"tier": "frozen"}, REPO_FALLBACK: {"tier": "frozen"},
            "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True},
            # hl7apy runs about 0.02-0.06 MB/s: 300 KB keeps a synthetic pass near 15 s (2 MB took about 100 s)

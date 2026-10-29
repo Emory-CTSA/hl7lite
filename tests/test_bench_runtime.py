@@ -48,7 +48,7 @@ def _write_records(path, recs):
 def test_contestant_table_and_manifest_tiers():
     m = run_bench.load_manifest()
     meta = {n: run_bench.contestant_meta(n, m) for n in (*run_bench.PY_CONTESTANTS, *m)}
-    assert {n for n, v in meta.items() if v["tier"] == "measured"} == {"hl7lite", "hl7core"}
+    assert {n for n, v in meta.items() if v["tier"] == "measured"} == {"hl7core"}
     assert {n for n, v in meta.items() if v["capped"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if v["slow"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if not v["warmup"]} == {"python-hl7", "hl7apy"}
@@ -57,7 +57,7 @@ def test_contestant_table_and_manifest_tiers():
     a = argparse.Namespace(cap_bytes=None)
     assert run_bench.cap_for(meta["python-hl7"], True, a) == 2_000_000
     assert run_bench.cap_for(meta["python-hl7"], False, a) == 50_000_000
-    assert run_bench.cap_for(meta["hl7lite"], True, a) is None
+    assert run_bench.cap_for(meta["hl7core"], True, a) is None
     assert run_bench.cap_for(meta["python-hl7"], True, argparse.Namespace(cap_bytes=123)) == 123
     ov = run_bench.contestant_meta("x", {"x": {"cmd": "c", "max_bytes_synth": 7}})
     assert run_bench.cap_for(ov, True, a) == 7 and run_bench.cap_for(ov, False, a) == 50_000_000
@@ -104,7 +104,7 @@ def env(tmp_path, monkeypatch):
     d.mkdir()
     for k in range(2):
         (d / f"f{k}.hl7").write_text(MSG.format(i=k) + "\n\n")
-    man = {"cpp-split-baseline": {"cmd": ["x"], "tier": "frozen"}}
+    man = {"cpp-split-baseline": {"cmd": ["x"], "tier": "frozen"}, "cpp-measured": {"cmd": ["x"], "tier": "measured"}}
     monkeypatch.setattr(run_bench, "load_manifest", lambda: man)
     monkeypatch.setattr(run_bench, "preflight", lambda names: [])
     st = {"calls": [], "threads": [], "active": 0, "peak": 0, "groups": [], "lock": threading.Lock(), "sleep": 0.0}
@@ -132,7 +132,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_bench, "run_external", ext)
     st["path"] = res / "phi_ledger.jsonl"
 
-    def go(*extra, names=("hl7lite", "python-hl7", "cpp-split-baseline")):
+    def go(*extra, names=("cpp-measured", "python-hl7", "cpp-split-baseline")):
         for k in ("calls", "threads", "groups"):
             st[k].clear()
         argv = ["--group", "g", str(d), "--task", "tokenize", "--threads", "3", "--contestants", *names, *extra,
@@ -155,7 +155,7 @@ def _copy_without(src, dst, drop):
 def test_tiers_frozen_skipped_when_current_measured_always(env, capsys):
     assert len(env()) == 6
     assert "tier: measured 2, frozen 4 to run, 0 skipped (current)" in capsys.readouterr().out
-    assert sorted(env()) == [("hl7lite", 1), ("hl7lite", 2)]  # measured again, frozen current
+    assert sorted(env()) == [("cpp-measured", 1), ("cpp-measured", 2)]  # measured again, frozen current
     assert "tier: measured 2, frozen 0 to run, 4 skipped (current)" in capsys.readouterr().out
     assert len(ledger.read(env.st["path"])) == 8
 
@@ -166,7 +166,7 @@ def test_tiers_frozen_runs_when_row_missing_or_only_skipped(env, tmp_path, capsy
     cp = tmp_path / "copy.jsonl"
     _copy_without(env.st["path"], cp, lambda r: r["contestant"] == "python-hl7" and r["threads"] == 2)
     env.st["path"] = cp
-    assert sorted(env()) == [("hl7lite", 1), ("hl7lite", 2), ("python-hl7", 2)]
+    assert sorted(env()) == [("cpp-measured", 1), ("cpp-measured", 2), ("python-hl7", 2)]
     capsys.readouterr()
     # a current skipped row does not count as current
     ledger.append(cp, {**ledger.current(ledger.read(cp))[0], "contestant": "python-hl7", "threads": 1,
@@ -191,8 +191,8 @@ def test_tiers_capped_frozen_contestant_is_current_under_its_slice_id(env):
     cur = {(r["contestant"], r["threads"]): r for r in ledger.current(ledger.read(env.st["path"]))}
     assert cur[("python-hl7", 1)]["capped_bytes"] == 5 and cur[("python-hl7", 1)]["stream_files"] == 1
     assert cur[("python-hl7", 2)]["capped_bytes"] is None and cur[("python-hl7", 2)]["stream_files"] == 2
-    assert cur[("python-hl7", 1)]["corpus_id"] != cur[("hl7lite", 1)]["corpus_id"]
-    assert sorted(env("--cap-bytes", "5")) == [("hl7lite", 1), ("hl7lite", 2)]
+    assert cur[("python-hl7", 1)]["corpus_id"] != cur[("cpp-measured", 1)]["corpus_id"]
+    assert sorted(env("--cap-bytes", "5")) == [("cpp-measured", 1), ("cpp-measured", 2)]
 
 
 # ---------------------------------------------------------------- capped rows
@@ -401,15 +401,15 @@ def test_parallel_phase_frozen_single_thread_first_parent_only_writes(env, monke
     monkeypatch.setattr(run_bench, "append_ledger",
                         lambda ctx, rows: (writers.append(threading.current_thread() is threading.main_thread()),
                                            real(ctx, rows))[1])
-    names = ("hl7lite", "python-hl7", "hl7apy", "cpp-split-baseline")
+    names = ("cpp-measured", "python-hl7", "hl7apy", "cpp-split-baseline")
     env("--parallel", "3", names=names)
     rows = ledger.read(env.st["path"])
     assert len(rows) == 8 and all(writers) and len(writers) == 8
     first = rows[:3]
     assert {(r["contestant"], r["threads"]) for r in first} == {("python-hl7", 1), ("hl7apy", 1), ("cpp-split-baseline", 1)}
-    assert all(r["threads"] == 1 and r["contestant"] != "hl7lite" for r in first)
+    assert all(r["threads"] == 1 and r["contestant"] != "cpp-measured" for r in first)
     rest = [(r["contestant"], r["threads"]) for r in rows[3:]]  # measured phase in plan order, alone and sequential
-    assert rest == [("hl7lite", 1), ("hl7lite", 2), ("python-hl7", 2), ("hl7apy", 2), ("cpp-split-baseline", 2)]
+    assert rest == [("cpp-measured", 1), ("cpp-measured", 2), ("python-hl7", 2), ("hl7apy", 2), ("cpp-split-baseline", 2)]
     assert env.st["peak"] >= 2  # the frozen rows overlapped
     assert not any(env.st["threads"][:3])  # run in worker threads; the parent only collects
 
@@ -482,7 +482,7 @@ def test_progress_suffix_format(monkeypatch):
 def test_progress_lines_wall_time_and_row_count(env, capsys):
     env()
     out = capsys.readouterr().out.splitlines()
-    res = [ln for ln in out if re.match(r"^(hl7lite|python-hl7|cpp-split-baseline) tokenize g t=\d: ", ln)]
+    res = [ln for ln in out if re.match(r"^(cpp-measured|python-hl7|cpp-split-baseline) tokenize g t=\d: ", ln)]
     assert len(res) == 6
     assert all(re.search(r" \[elapsed \d+\.\ds, total \d+m \d+s\]$", ln) for ln in res)
     assert any(re.match(r"^ledger phi_ledger.jsonl: appended 6 rows for 6 combinations", ln) for ln in out)

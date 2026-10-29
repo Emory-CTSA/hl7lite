@@ -58,7 +58,7 @@ def rescue_md(path, verified=False):
         if not (task and ln.startswith("|")):
             continue
         c = [x.strip() for x in ln.strip().strip("|").split("|")]
-        if len(c) != 10 or c[0] in ("contestant",) or c[0].startswith("---"):
+        if len(c) not in (10, 12) or c[0] in ("contestant",) or c[0].startswith("---"):
             continue
         threads, mps, mbs = _num(c[2]), _num(c[3]), _num(c[4])
         if mbs is None or threads is None or not c[0]:
@@ -72,7 +72,7 @@ def rescue_md(path, verified=False):
         rss = _num(c[7])
         if rss is not None:
             r["peak_rss_kb"] = int(round(rss * 1024))
-        n = _NOTE.search(c[9])
+        n = _NOTE.search(c[-1])
         if n:
             r["messages"], r["msgs_subset"] = int(n.group(1)), True
         if machine:
