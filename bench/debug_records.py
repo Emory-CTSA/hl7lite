@@ -200,7 +200,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--file", required=True, help="file of records (blank-line separated), e.g. the extract_records output")
     ap.add_argument("--task", nargs="+", default=["tokenize", "extract", "extract-np"],
-                    choices=["tokenize", "extract", "extract-np", "full"])
+                    choices=["tokenize", "extract", "extract-np", "full", "full-rows"])
     ap.add_argument("--contestants", nargs="*", default=["hl7lite", "python-hl7", "hl7apy"])
     ap.add_argument("--localize", type=int, default=3, metavar="N",
                     help="find the failing segment/field/repetition/component for the first N failing records of each "

@@ -19,14 +19,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
-TASKS = ["tokenize", "extract", "extract-np", "full"]
+TASKS = ["tokenize", "extract", "extract-np", "full", "full-rows"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
             "extract-np": "as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes)",
-            "full": "whole-record build (hl7lite hl7_data_factory + to_row_dicts; hl7core-py; C++ hl7core bed-centric builder)"}
+            "full": "whole-record build: columnar for hl7core-py (add_list, take per 512, column buffers touched) and C++ hl7core "
+                    "(bed-centric builder); hl7lite rows are row dicts, comparable only to full-rows (hl7core-py rows before the ISS-156 "
+                    "change were row dicts too)",
+            "full-rows": "whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 
 def class_order(rows):
@@ -46,12 +49,14 @@ def not_comparable(r):
     return bool(r.get("corpus_note")) or r.get("corpus_verified") is False
 
 
-def table(rows, foot=None):
+def table(rows, foot=None, vs=True):
     bases = {n: {r["threads"]: r for r in rows if r["contestant"] == n} for n in BASES}
     out = ["| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |",
            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
 
     def ratio(r, b):
+        if not vs:  # frugal: ISS-156  columnar `full` vs the hl7lite row-dict rows: not comparable
+            return "n/c"
         if r is b:
             return "1.0x"
         if b and b.get("mb_per_s") and r.get("mb_per_s") is not None:
@@ -396,7 +401,10 @@ def main():
         for cls in class_order(trows):
             crow = [r for r in trows if r["class"] == cls]
             if crow:
-                L += [f"### {task} / {cls}", ""] + table(crow, foot) + [""]
+                L += [f"### {task} / {cls}", ""] + table(crow, foot, vs=task != "full") + [""]
+        if task == "full":
+            L += ["`vs hl7lite*` is `n/c` here: hl7lite `full` builds row dicts, hl7core `full` is columnar; compare hl7lite "
+                  "with hl7core-py under `full-rows`.", ""]
     if foot:
         L += ["## Corpus notes", ""] + [f"[{i}] {n.replace('|', '/')}" for n, i in foot.items()]
         L += ["", "Rows with a corpus note, or from an unverified corpus, are shown but excluded from the "

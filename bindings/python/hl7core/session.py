@@ -315,7 +315,46 @@ class KindBatch:
             cols.append(vals)
         return list(map(dict, map(zip, repeat(names), zip(*cols))))
 
-    def to_arrow(self):
+    # frugal: ISS-156
+    def to_arrow(self, copy: bool = False):
+        """pyarrow.Table. Default: zero-copy over the batch's validity/offset/data buffers (large_string/large_binary/
+        large_list types; bool is bit-packed, a small copy; extras falls back to a Python copy). The arrays keep the
+        batch alive, so they survive the next take(). copy=True: the old copying path (string/binary/list_ types)."""
+        if copy:
+            return self._to_arrow_copy()
+        import pyarrow as pa
+        n, arrays, names = self.rows, [], []
+        raw = self.raw
+        for c, d in enumerate(self._info):
+            t = d["type"]
+            vb = pa.py_buffer(raw.validity(c)) if d["nullable"] else None
+            if t in (_T_STRING, _T_BYTES):
+                a = pa.Array.from_buffers(pa.large_string() if t == _T_STRING else pa.large_binary(), n,
+                                          [vb, pa.py_buffer(raw.offsets(c)), pa.py_buffer(raw.data(c))])
+            elif t == _T_TS:
+                a = pa.Array.from_buffers(pa.timestamp("ns", tz="UTC"), n, [vb, pa.py_buffer(raw.data(c))])
+            elif t == _T_LIST:
+                off, v = self.list_column(d["name"])
+                child = pa.Array.from_buffers(pa.from_numpy_dtype(v.dtype), len(v), [None, pa.py_buffer(v)])
+                a = pa.Array.from_buffers(pa.large_list(child.type), n, [vb, pa.py_buffer(off)], children=[child])
+            elif t == _T_EXTRAS:
+                a = self._arrow_extras(d["name"])
+            elif t == _T_BOOL:
+                x = np.packbits(raw.data(c).astype(bool), bitorder="little")
+                a = pa.Array.from_buffers(pa.bool_(), n, [vb, pa.py_buffer(x)])
+            else:
+                x = raw.data(c)
+                a = pa.Array.from_buffers(pa.from_numpy_dtype(x.dtype), n, [vb, pa.py_buffer(x)])
+            arrays.append(a)
+            names.append(d["name"])
+        return pa.Table.from_arrays(arrays, names=names)
+
+    def _arrow_extras(self, n):
+        import pyarrow as pa
+        st = pa.struct([(f, pa.string() if f in ("segment", "raw") else pa.int32()) for f in EXTRAS_FIELDS])
+        return pa.array([[dict(zip(EXTRAS_FIELDS, e)) for e in row] for row in self.extras(n)], type=pa.list_(st))
+
+    def _to_arrow_copy(self):
         import pyarrow as pa
         arrays, names = [], []
         for d in self._info:
@@ -381,6 +420,16 @@ class Outputs:
         self.message_unrouted = message_unrouted
         self.message_error = message_error
         self.patient_to_segment: dict = {}
+
+    # frugal: ISS-156
+    def to_arrow(self, copy: bool = False) -> dict:
+        """kind name -> pyarrow.Table for every bed kind, adt_events, patient_to_bed, message_unrouted, message_error
+        (zero-copy by default; see KindBatch.to_arrow)."""
+        bs = {**self.bed, "adt_events": self.adt_events, "patient_to_bed": self.patient_to_bed}
+        for n in ("message_unrouted", "message_error"):
+            if getattr(self, n) is not None:
+                bs[n] = getattr(self, n)
+        return {k: b.to_arrow(copy=copy) for k, b in bs.items()}
 
     def __repr__(self):
         b = ", ".join(f"{k}={v.rows}" for k, v in self.bed.items())
@@ -468,6 +517,11 @@ class Session:
                       KindBatch(raws[-1], "message_error", "message_error", inf[-1]))
         self._warn("take")
         return out
+
+    # frugal: ISS-156
+    def take_arrow(self, copy: bool = False) -> dict:
+        """take() then Outputs.to_arrow(): kind -> pyarrow.Table."""
+        return self.take().to_arrow(copy=copy)
 
     def report(self) -> Report:
         return Report(self._s.report())

@@ -41,11 +41,11 @@ def test_hl7core_py_is_a_measured_python_contestant():
 def test_hl7core_py_maker_counts_match_lexical_checks():
     pytest.importorskip("hl7core")
     recs = run_bench.load_records(str(BENCH / "corpus" / "vitals.hl7"))[:5]
-    for task in ("tokenize", "extract", "full"):
+    for task in ("tokenize", "extract", "full", "full-rows"):
         fn = run_bench._make_hl7core_py(task)
         for m in recs:
             seg, obx, vals = fn(m)
-            if task == "full":  # ISS-150: counts come from _lexical_counts, outside the timer
+            if task.startswith("full"):  # ISS-150: counts come from _lexical_counts, outside the timer
                 assert (seg, obx, vals) == run_bench._NO_COUNTS
                 seg, obx, vals = run_bench._lexical_counts(m)
             assert seg == len([s for s in m.replace("\n", "\r").split("\r") if s]) and obx == m.count("\rOBX|") + m.startswith("OBX|")

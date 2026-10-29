@@ -116,6 +116,8 @@ def _lexical_counts(m):
     return len(parts) - parts.count(""), t.count("\rOBX|") + t.startswith("OBX|"), None
 
 
+_EXTRA_ERRS = [0]  # frugal: ISS-156  per-message errors found by a deferred (grouped) contestant call, drained by _work
+_FLUSH_FN = None   # frugal: ISS-156  end-of-file hook of a grouped contestant: processes the pending group, -> errors
 _COUNT_FN = None  # set by child_run for the `full` task: counts computed once per file, outside the timed region
 
 
@@ -167,7 +169,8 @@ def _make_hl7lite(task):
         d.to_row_dicts()
         return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
-    return {"tokenize": tok, "extract": extract, "extract-np": extract_np, "full": full}.get(task)
+    # frugal: ISS-156  `full` keeps its row-dict semantic; `full-rows` is the same call under the name comparable with hl7core-py
+    return {"tokenize": tok, "extract": extract, "extract-np": extract_np, "full": full, "full-rows": full}.get(task)
 
 
 def _make_python_hl7(task):
@@ -256,10 +259,12 @@ _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound m
 
 def _make_hl7core_py(task):
     """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize = Session.add (C++ parse, dispatch,
-    row building); extract = the same plus the lexical OBX.5 value count; full = Session.add, and every _TAKE_EVERY messages
-    take() with every batch materialized as row dicts (patient_to_bed included; waveform samples as per-row numpy views;
-    ISS-138, the C++ runner's full shape). A message
+    row building); extract = the same plus the lexical OBX.5 value count; full-rows = Session.add, and every _TAKE_EVERY
+    messages take() with every batch materialized as row dicts (patient_to_bed included; waveform samples as per-row numpy
+    views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one Session.add_list + one take(), and every
+    column buffer of every batch (validity/offsets/data numpy views) summed into a sink: no rows built. A message
     the session rejects raises (counted as an error). segments/obx/values are lexical on the raw text (SPEC.md)."""
+    import numpy as np
     import hl7core as hc
     prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
     sess = hc.Session(prof)
@@ -298,7 +303,35 @@ def _make_hl7core_py(task):
         add(m)
         return counts(m, True)
 
-    def full(m):  # frugal: ISS-138  as the C++ runner: add per message, take + materialize every _TAKE_EVERY messages
+    pend, sink = [], [0]
+
+    def touch(b):  # frugal: ISS-156  read every byte of every column buffer (the C++ runner's sink), no row materialized
+        raw = b.raw
+        for c, d in enumerate(b._info):
+            if d["type"] == 11:  # extras: sub-columns are not part of the top-level views
+                continue
+            for v in ((raw.validity(c),) if d["nullable"] else ()) + (raw.offsets(c),) * (d["type"] in (7, 8, 10)) + (raw.data(c, 0) if d["type"] == 10 else raw.data(c),):
+                sink[0] += int(v.view(np.uint8).sum(dtype=np.uint64)) if v.size else 0
+
+    def flush():  # one add_list + one take of the pending group -> number of rejected messages (per-message outcomes)
+        if not pend:
+            return 0
+        msgs, pend[:] = list(pend), []
+        o = sess.add_list(msgs)
+        out = sess.take()
+        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+            touch(b)
+        return sum(1 for e in o.errors if e)
+
+    def full(m):  # columnar: group _TAKE_EVERY messages; a rejected one is counted as an error (_EXTRA_ERRS)
+        pend.append(m)
+        if len(pend) >= _TAKE_EVERY:
+            _EXTRA_ERRS[0] += flush()
+        return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
+
+    full.flush = flush
+
+    def full_rows(m):  # frugal: ISS-138  as the C++ runner: add per message, take + materialize every _TAKE_EVERY messages
         o = sess.add(m)
         if o.error:
             raise ValueError(o.error)
@@ -309,7 +342,7 @@ def _make_hl7core_py(task):
                 b.to_row_dicts(lists="numpy")
         return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
-    return {"tokenize": tok, "extract": extract, "full": full}.get(task)
+    return {"tokenize": tok, "extract": extract, "full": full, "full-rows": full_rows}.get(task)
 
 
 MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy,
@@ -369,6 +402,8 @@ def _work(recs, a, b, deadline=None, fail=None):
             errs += 1
             if fail is not None:
                 fail.append(i)
+        errs += _EXTRA_ERRS[0]
+        _EXTRA_ERRS[0] = 0
         times.append(pc() - t0)
         done = i + 1
     return seg, obx, vals, errs, times, done - a
@@ -423,6 +458,8 @@ def _file_job(job):
     fail = []
     t0 = time.perf_counter()
     seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail)
+    if _FLUSH_FN is not None:  # frugal: ISS-156  the trailing partial group is processed (timed) too
+        errs += _FLUSH_FN()
     busy = time.perf_counter() - t0
     if _COUNT_FN is not None:  # frugal: ISS-150  untimed: the timed call returned no counts
         bad = set(fail)
@@ -484,17 +521,20 @@ def child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
-    global _FN, _COUNT_FN
+    global _FN, _COUNT_FN, _FLUSH_FN
     fn = MAKERS[a.contestant](a.task)
     if fn is None:
         raise SystemExit(3)
+    _FLUSH_FN = getattr(fn, "flush", None)
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
     _FN = fn
     workers = max(1, min(a.threads, len(paths)))
     # prefix checks: deterministic bounded prefix of the stream in file order (untimed, in the parent)
     head = select_prefix(paths)
     eq = _work(head, 0, len(head))
-    if a.task == "full":  # frugal: ISS-150  full's timed call reports no counts: count the prefix untimed
+    if _FLUSH_FN is not None:
+        eq = (*eq[:3], eq[3] + _FLUSH_FN(), *eq[4:])
+    if a.task in ("full", "full-rows"):  # frugal: ISS-150  full's timed call reports no counts: count the prefix untimed
         _COUNT_FN = _lexical_counts
         c = [_lexical_counts(r) for r in head]
         eq = (sum(x[0] for x in c), sum(x[1] for x in c), 0) + tuple(eq[3:])
@@ -1312,9 +1352,9 @@ def rerun(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # default tasks: tokenize, extract. `extract-np` and `full` run only when named (`full` = the whole-record
-    # build: hl7lite versions, hl7core-py and the C++ hl7core runner; never part of a default run)
-    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full"])
+    # default tasks: tokenize, extract. `extract-np`, `full` and `full-rows` run only when named (`full` = the whole-record
+    # build: hl7lite (row dicts), hl7core-py (columnar) and the C++ hl7core runner; `full-rows` = row dicts: hl7lite, hl7core-py)
+    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "extract-np", "full", "full-rows"])
     ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
                     "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")
     ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS",

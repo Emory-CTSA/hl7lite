@@ -537,10 +537,21 @@ def test_hl7core_py_full_batches_and_counts_like_tokenize():
         head = src.read_bytes()[:150_000].decode("latin-1")
         recs += [r for r in run_bench.MSG_SEP.split(head[:head.rfind("MSH|")]) if r.strip("\r\n")]
     recs = [r.strip("\r\n") for r in recs] * (run_bench._TAKE_EVERY // len(recs) + 2)
-    full = run_bench.MAKERS["hl7core-py"]("full")
+    full = run_bench.MAKERS["hl7core-py"]("full-rows")
     assert len(recs) > run_bench._TAKE_EVERY
     # ISS-150: the timed call reports no counts (they are taken outside the timer by _lexical_counts)
     assert [full(r) for r in recs] == [run_bench._NO_COUNTS] * len(recs)
+    # ISS-156: columnar full: no error across flush boundaries, a rejected message in a flushed group raises once
+    col = run_bench.MAKERS["hl7core-py"]("full")
+    assert [col(r) for r in recs] == [run_bench._NO_COUNTS] * len(recs)
+    col = run_bench.MAKERS["hl7core-py"]("full")  # fresh: no pending group
+    bad = [recs[0]] * (run_bench._TAKE_EVERY + 7) + ["garbage"] + [recs[0]] * 3  # n % 512 != 0, one bad message
+    run_bench._EXTRA_ERRS[0] = 0
+    for r in bad:
+        col(r)
+    assert run_bench._EXTRA_ERRS[0] == 0 and col.flush() == 1  # the bad one sits in the trailing group: counted per message
+    assert col.flush() == 0
+    run_bench._EXTRA_ERRS[0] = 0
 
 
 # frugal: verifies ISS-138
@@ -556,10 +567,37 @@ def test_hl7core_py_full_smoke_run(tmp_path):
     lst = run_bench.write_list("g", [f], tmp_path)
     a = argparse.Namespace(budget=0.2, min_passes=1)
     rows = {}
-    for t in ("tokenize", "full"):
+    for t in ("tokenize", "full", "full-rows"):
         d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
         assert skip is None, skip
         rows[t] = d["row"]
-    assert rows["full"]["errors"] == 0, rows["full"]
-    assert rows["full"]["checks"] == rows["tokenize"]["checks"] and rows["full"]["checks"]["obx"] > 0
-    assert rows["full"]["msgs_per_s"] > 0
+    for t in ("full", "full-rows"):  # frugal: verifies ISS-156
+        assert rows[t]["errors"] == 0, rows[t]
+        assert rows[t]["checks"] == rows["tokenize"]["checks"] and rows[t]["checks"]["obx"] > 0
+        assert rows[t]["msgs_per_s"] > 0
+
+
+# frugal: verifies ISS-156
+def test_hl7core_py_columnar_full_counts_errors_per_message_and_flushes_tail(tmp_path):
+    """One rejected message in a stream whose length is not a multiple of _TAKE_EVERY: err=1 (not per group), and the
+    trailing partial group is processed (rows of every message reach the session)."""
+    _hl7core_py_ready()
+    src = BENCH / "corpus" / "vitals.hl7"
+    if not src.exists():
+        pytest.skip("bench corpus not generated")
+    parts = ["MSH|" + x for x in src.read_text(encoding="latin-1").split("MSH|")[1:run_bench._TAKE_EVERY + 41]]
+    parts = parts[:100] + ["MSH|^~\\&|a|b|c|d|20240102030405||ADT^A01|X1|P|2.3\n"] + parts[100:]  # missing_pid: rejected
+    recs = [x.strip("\r\n") for x in parts]
+    assert len(recs) % run_bench._TAKE_EVERY != 0
+    f = tmp_path / "v.hl7"
+    f.write_text("".join(parts), encoding="latin-1")
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0.5, min_passes=1)
+    d, skip = run_bench.run_child(a, "hl7core-py", "full", ("g", lst, [f]), 1, tmp_path)
+    assert skip is None, skip
+    assert d["row"]["errors"] == 1 and d["row"]["messages"] == len(run_bench.load_records(str(f)))  # every message processed, tail included
+    fn = run_bench._make_hl7core_py("full")
+    for r in recs[:7]:
+        fn(r)
+    assert fn.flush() == 0  # a partial group is flushed and leaves nothing pending
+    assert fn.flush() == 0

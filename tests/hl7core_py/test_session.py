@@ -336,6 +336,60 @@ def test_arrow_and_pandas_views(prof):
     assert len(df) == 1
 
 
+# frugal: verifies ISS-156
+def test_arrow_zero_copy_equals_copy_path_every_kind(prof):
+    pa = pytest.importorskip("pyarrow")
+    s = hc.Session(prof)
+    for m in _mixed_msgs():
+        s.add(m)
+    out = s.take()
+    zc, cp = out.to_arrow(), out.to_arrow(copy=True)
+    assert set(zc) == set(cp) and "vitals" in zc and "patient_to_bed" in zc
+    nulls = 0
+    for k in zc:
+        assert zc[k].num_rows == cp[k].num_rows and zc[k].column_names == cp[k].column_names
+        for i, name in enumerate(zc[k].column_names):
+            a, b = zc[k].column(i), cp[k].column(i)
+            nulls += a.null_count
+            assert a.cast(b.type).equals(b), (k, name)
+    assert nulls > 0
+    assert pa.types.is_large_list(zc["waveform"].schema.field("samples").type)
+    assert any(pa.types.is_large_string(f.type) for t in zc.values() for f in t.schema)
+    # empty batches (nothing added since the last take)
+    e, ec = s.take_arrow(), s.take_arrow(copy=True)
+    assert set(e) == set(zc) and all(t.num_rows == 0 for t in e.values())
+    for k in e:
+        assert [str(f.type).replace("large_", "") for f in e[k].schema] == [str(f.type).replace("large_", "") for f in ec[k].schema]
+
+
+# frugal: verifies ISS-156
+def test_arrow_survives_next_take_and_session_reuse(prof):
+    pytest.importorskip("pyarrow")
+    import gc
+    s = hc.Session(prof)
+    s.add(fixture_bytes("waveform.hl7"))
+    s.add(oru(ts="bad"))
+    t1 = s.take_arrow()
+    want = {k: v.to_pylist() for k, v in t1.items()}
+    del s
+    s = hc.Session(prof)
+    for _ in range(3):
+        for m in _mixed_msgs():
+            s.add(m)
+        s.take()
+    gc.collect()
+    assert {k: v.to_pylist() for k, v in t1.items()} == want
+    s2 = hc.Session(prof)
+    s2.add(fixture_bytes("vitals.hl7"))
+    out = s2.take()
+    t = out.bed["vitals"].to_arrow()
+    del out
+    gc.collect()
+    s2.add(fixture_bytes("vitals.hl7"))
+    s2.take()
+    assert t.num_rows > 0 and all(isinstance(r, dict) for r in t.to_pylist())
+
+
 def _mixed_msgs():
     return [fixture_bytes(n) for n in ("vitals.hl7", "waveform.hl7", "alarm.hl7", "adt.hl7", "lab.hl7")] + \
         [oru(ts="bad"), "garbage", oru(pid=False), adt(cid="A2")]

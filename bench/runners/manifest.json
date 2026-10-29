@@ -13,6 +13,7 @@
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
    "tasks": ["tokenize", "extract", "full"],
+   "task_notes": {"full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)"},
    "tier": "measured"
   },
   {

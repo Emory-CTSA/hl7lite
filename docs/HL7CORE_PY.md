@@ -66,6 +66,12 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `validity(name) -> np.ndarray[bool]`), `strings(name) -> np.ndarray[object]`, `list_column(name) -> (offsets, values)`,
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
 
+Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
+is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool and extras columns are
+built by a copy) and the arrays keep the batch alive, so they stay valid after the next `take()`; `to_arrow(copy=True)` is
+the copying path (`string` / `binary` / `list_`). `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
+(bed kinds, `adt_events`, `patient_to_bed`, `message_unrouted`, `message_error`).
+
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), ...), `time[err]` (`bad_time`, `bad_offset`,
 `too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`,
