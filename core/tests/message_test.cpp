@@ -82,6 +82,10 @@ TEST_CASE("message truncated and malformed MSH return error values with position
   CHECK(parse("MSH|^~\\&&&&|A", m).code == Err::bad_separators);  // too many
   CHECK(parse("MSH|^~|&|A", m).code == Err::msh_too_short);
   CHECK(parse("MSH&^~\\&A", m).code == Err::bad_separators);  // defaulted '&' equals the field separator
+  // frugal: verifies ISS-152  non-ASCII separator bytes (here U+00E9 as MSH-2's first two bytes, or a high field separator)
+  CHECK(parse("MSH|\xC3\xA9~\\&|A", m).code == Err::bad_separators);
+  CHECK(parse("MSH|\xC3\xA9~\\&|A", m).pos == 4);
+  CHECK(parse("MSH\xA9^~\\&\xA9" "A", m).code == Err::bad_separators);
   CHECK(parse("", m).code == Err::empty);
   CHECK(parse("\xEF\xBB\xBF", m).code == Err::empty);
 }

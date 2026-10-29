@@ -314,6 +314,27 @@ void RecordBatch::list_push_f32(std::size_t c, float v) {
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_typed(col.children[0], c, HL7C_T_FLOAT32, v);
 }
+// frugal: ISS-152  the item column is never nullable (kItemTemplate), so no validity bits; the bytes are float-aligned (only
+// 4-byte items in a heap buffer)
+float* RecordBatch::list_grow_f32(std::size_t c, std::size_t n) {
+  Column& col = cols_.at(c);
+  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
+  Column& it = col.children[0];
+  if (it.desc.type != HL7C_T_FLOAT32) bad("column type does not match the typed appender", c);
+  const std::size_t at = it.data.size();
+  it.data.resize(at + n * sizeof(float));
+  it.length += static_cast<std::int64_t>(n);
+  return reinterpret_cast<float*>(it.data.data() + at);
+}
+void RecordBatch::list_trim_f32(std::size_t c, std::size_t k) {
+  Column& col = cols_.at(c);
+  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
+  Column& it = col.children[0];
+  if (it.desc.type != HL7C_T_FLOAT32) bad("column type does not match the typed appender", c);
+  if (static_cast<std::int64_t>(k) > it.length - col.offsets.back()) bad("trim past the open list", c);
+  it.data.resize(it.data.size() - k * sizeof(float));
+  it.length -= static_cast<std::int64_t>(k);
+}
 void RecordBatch::list_push_i32(std::size_t c, std::int32_t v) {
   Column& col = cols_.at(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);

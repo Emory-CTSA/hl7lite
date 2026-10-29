@@ -146,6 +146,9 @@ TEST_CASE("legacy rows: legacy exceptions are errors and store nothing", "[legac
   CHECK(err("MSH|^~\\&|A|B|C|D|20240102030405||ADT|1|P|2.6\rPID|1\rPV1|1|I|EUH-4TN-T434\r") == LegacyErr::unknown_kind);
   CHECK(err("MSH|^~\\&|A|B|C|D|20240102030405||ADT^A01|1|P|2.6\rPID|1\rPV1|1|I|\r") == LegacyErr::recipe);
   CHECK(err("MSH|^~\\&|A|B|C|D|20240102030405||ADT^A01|1|P|2.6\rPV1|1|I|X\r") == LegacyErr::missing_segment);
+  // frugal: verifies ISS-152  valid UTF-8 with a non-ASCII separator (MSH-2 = U+00E9 ~ \ &): a parse reject, not a throw
+  CHECK(err("MSH|\xC3\xA9~\\&|A|B|C|D|20240102030405-0500||ORU^R01|1|P|2.6\rPID|1||M1||L^F\rPV1|1|I|EUH-4TN-T434\r" + obr +
+            "OBX|1|NM|1\xC3\xA9HR\xC3\xA9MDC||72|bpm\r") == LegacyErr::parse);
   CHECK(bs.b[1].rows() == 1);
   CHECK(bs.b[0].rows() == 0);
 

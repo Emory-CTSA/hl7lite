@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,6 +14,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/bed_rows.hpp"
 #include "hl7core/legacy_rows.hpp"
+#include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
 
 using namespace hl7core;
@@ -295,6 +298,99 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   CHECK(rb.report().numbers.too_wide == 1);
   CHECK(rb.report().numbers.empty == 1);
   CHECK(err(rb, BedErr::shape) == 0);  // OBX-5 is split on both separators (decode_floats), not cut at the repetition
+}
+
+namespace {
+// The per-token waveform rules (the pre-ISS-152 loop): split on rep and comp, an empty or bad token is a NaN placeholder.
+struct SampleRef {
+  std::vector<float> s;
+  bool inexact = false;
+  std::size_t empty = 0, bad = 0, rounded = 0, too_wide = 0;
+};
+SampleRef sample_ref(const string& f5) {
+  SampleRef r;
+  if (f5.empty() || f5 == "\"\"") {
+    ++r.empty;
+    return r;
+  }
+  for (std::size_t p = 0;;) {
+    std::size_t e = p;
+    while (e < f5.size() && f5[e] != '~' && f5[e] != '^') ++e;
+    float v = std::numeric_limits<float>::quiet_NaN();
+    if (e == p) {
+      ++r.empty;
+    } else {
+      float x;
+      const unsigned st = detail::float_token(f5.data() + p, e - p, x);
+      if (st != detail::fs_bad) v = x;
+      r.bad += st == detail::fs_bad;
+      r.rounded += st == detail::fs_rounded;
+      r.too_wide += st == detail::fs_too_wide;
+      r.inexact = r.inexact || st != detail::fs_ok;
+    }
+    r.s.push_back(v);
+    if (e >= f5.size()) break;
+    p = e + 1;
+  }
+  return r;
+}
+std::vector<std::uint32_t> bits(const std::vector<float>& v) {
+  std::vector<std::uint32_t> b(v.size());
+  if (!v.empty()) std::memcpy(b.data(), v.data(), 4 * v.size());
+  return b;
+}
+// One waveform OBX whose OBX-5 ends the message, added from an exact-size heap copy (asan sees any read past the field).
+void check_samples(const string& f5) {
+  INFO("OBX-5 (" << f5.size() << " bytes): " << f5.substr(0, 80));
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 + "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500\r" +
+                   "OBX|1|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\rOBX|2|NA|131330^MDC_ECG_ELEC_POTL_II^MDC|1|" + f5;
+  const std::unique_ptr<char[]> buf(new char[m.size()]);
+  std::memcpy(buf.get(), m.data(), m.size());
+  BedRowBuilder rb(emory());
+  REQUIRE(rb.add(std::string_view(buf.get(), m.size())).err == BedErr::ok);
+  const RecordBatch& w = *rb.outputs().find("waveform");
+  REQUIRE(w.rows() == 1);
+  const SampleRef r = sample_ref(f5);
+  CHECK(bits(floats(w, "samples", 0)) == bits(r.s));
+  CHECK(str(w, "samples_text", 0) == (r.inexact ? std::optional<string>(f5) : std::nullopt));
+  CHECK(rb.report().numbers.empty == r.empty);
+  CHECK(rb.report().numbers.bad == r.bad);
+  CHECK(rb.report().numbers.rounded == r.rounded);
+  CHECK(rb.report().numbers.too_wide == r.too_wide);
+}
+}  // namespace
+
+// frugal: verifies ISS-152
+TEST_CASE("bed rows: waveform samples through decode_floats match the per-token rules", "[bed_rows][iss152]") {
+  for (const char* f5 : {"", "\"\"", "1", "-2.5", "x", "1^^2", "^1", "1^", "^", "~", "~~^", "1^\"\"^2", "16777217", "0.123456789",
+                         "1~2^3~4", "1~x", "1e3", "+1.5", ".5", "-0", "7~8", "1^-2.5^x^^16777217^0.123456789",
+                         "123456789012345", "1234567890123456", "12345678901234567", "1.25^2.5^3.75^4^5^6^7^8",
+                         "1.25^2.5^3.75^4^5^6^7^8^", "1.25^2.5^3.75^4^5^6^7^x", "1.25~2.5^3.75~4^5~6^7~8^9~10"})
+    check_samples(f5);
+  // long rows: all exact, one rounded / too wide / bad / empty token near the end, mixed separators, every tail length
+  string big;
+  for (int i = 0; i < 100000; ++i) big += (i ? (i % 7 ? "^" : "~") : "") + std::to_string(i % 2000 - 1000) + (i % 3 ? ".5" : "");
+  check_samples(big);
+  check_samples(big + "^16777217");
+  check_samples(big + "^0.123456789");
+  check_samples(big + "^abc");
+  check_samples(big + "^^1");
+  check_samples(big.substr(0, big.find('^', 1000)));
+  for (std::size_t n = 1; n <= 40; ++n) {
+    const string s = big.substr(0, n);
+    if (s.back() != '^' && s.back() != '~') check_samples(s);
+  }
+}
+
+// frugal: verifies ISS-152
+TEST_CASE("bed rows: a non-ASCII separator is a parse reject, not a throw", "[bed_rows][iss152]") {
+  BedRowBuilder rb(emory());
+  const string m = "MSH|\xC3\xA9~\\&|APP|FAC|R|R|20240102030405-0500||ORU^R01|C1|P|2.6\r" + kPid + kPv1 +
+                   "OBR|1||X|69121\xC3\xA9MDC_OBS_WAVE_CTS\xC3\xA9MDC|||20240102030405-0500\r"
+                   "OBX|1|NA|131330\xC3\xA9MDC_ECG_ELEC_POTL_II\xC3\xA9MDC|1|1\xC3\xA9" "2\r";
+  BedRowBuilder::Outcome o{};
+  REQUIRE_NOTHROW(o = rb.add(m));
+  CHECK(o.err == BedErr::parse);
 }
 
 // frugal: verifies REQ-068

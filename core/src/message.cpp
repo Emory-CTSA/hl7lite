@@ -143,7 +143,9 @@ Status Message::parse_impl(std::string_view in, Message& m) {
   s.sub = enc.size() >= 4 ? enc[3] : '&';
   const char chars[5] = {fs, s.comp, s.rep, s.esc, s.sub};
   for (std::size_t x = 0; x < 5; ++x) {
-    if (is_alnum(static_cast<unsigned char>(chars[x])) || chars[x] == '\r' || chars[x] == '\n') {
+    // frugal: ISS-152  a non-ASCII separator byte is rejected: it would split a UTF-8 sequence, and every trusted slice
+    // (append_bytes_trusted) relies on ASCII separators
+    if (is_alnum(static_cast<unsigned char>(chars[x])) || static_cast<unsigned char>(chars[x]) >= 0x80 || chars[x] == '\r' || chars[x] == '\n') {
       return fail(Err::bad_separators, x ? 4 + x - 1 : 3);
     }
     for (std::size_t y = 0; y < x; ++y) {

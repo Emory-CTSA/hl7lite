@@ -159,6 +159,11 @@ class RecordBatch {
   void list_push_int(std::size_t c, std::int64_t v);
   void list_push_f64(std::size_t c, double v);   // list<float64> only
   void list_push_f32(std::size_t c, float v);
+  // Bulk list<float32> items (ISS-152): list_grow_f32 appends n zeroed items to the row's open list and returns them for the
+  // caller to fill (valid until the next append to column c); list_trim_f32 drops the last k items (an unused or abandoned tail).
+  // frugal: ISS-152
+  float* list_grow_f32(std::size_t c, std::size_t n);
+  void list_trim_f32(std::size_t c, std::size_t k);
   void list_push_i32(std::size_t c, std::int32_t v);
   void list_push_i16(std::size_t c, std::int16_t v);
   void list_push_bytes(std::size_t c, std::string_view v);

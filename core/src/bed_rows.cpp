@@ -69,6 +69,21 @@ const Layout& layout(int kind) {
 // HL7 explicit null `""` (O-8): no value.
 std::string_view nul(std::string_view v) { return v == "\"\"" ? std::string_view() : v; }
 
+// frugal: ISS-152  waveform tokens in OBX-5 (split on rep and comp, empty ones included): separators + 1; SSE2 (x86-64 baseline)
+// counts 16 bytes per compare, the scalar loop takes the tail and any other target
+std::size_t sample_tokens(std::string_view s, char rep, char comp) {
+  std::size_t n = 1, i = 0;
+#if HL7CORE_NUMBER_WINDOW
+  const __m128i vr = _mm_set1_epi8(rep), vc = _mm_set1_epi8(comp);
+  for (; i + 16 <= s.size(); i += 16) {
+    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(s.data() + i));
+    n += static_cast<std::size_t>(std::popcount(static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, vr), _mm_cmpeq_epi8(v, vc))))));
+  }
+#endif
+  for (; i < s.size(); ++i) n += s[i] == rep || s[i] == comp;
+  return n;
+}
+
 // One row: values by logical field; unwritten nullable columns get null, lists close empty.
 class Row {
  public:
@@ -118,6 +133,11 @@ class Row {
   }
   void push_f32(F f, float v) {
     if (has(f)) b_.list_push_f32(l_.pos[f], v);
+  }
+  // frugal: ISS-152  n list items to fill in place, nullptr when the layout has no such column
+  float* grow_f32(F f, std::size_t n) { return has(f) ? b_.list_grow_f32(l_.pos[f], n) : nullptr; }
+  void trim_f32(F f, std::size_t k) {
+    if (has(f)) b_.list_trim_f32(l_.pos[f], k);
   }
   void end() {
     for (std::size_t c = 0; c < done_.size(); ++c) {
@@ -642,9 +662,19 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     } else {
       w.f32(f_sample_period_ms, x.period);
       bool inexact = false;  // a non-numeric or inexact token: samples_text = OBX-5 whole
-      if (f5.empty()) {
+      // frugal: ISS-152  fast path: decode_floats straight into the list items when every token stores (no empty or bad token);
+      // otherwise the items are dropped and the per-token loop below decides (NaN placeholders, empty/bad counts)
+      const std::size_t nt = f5.empty() ? 0 : sample_tokens(f5, sp.rep, sp.comp);
+      float* const out = nt ? w.grow_f32(f_samples, nt) : nullptr;
+      NumberCount c;
+      if (out && decode_floats(f5, sp, out, nt, c) == nt && c.bad == 0) {
+        rep_.numbers.rounded += c.rounded;
+        rep_.numbers.too_wide += c.too_wide;
+        inexact = c.rounded || c.too_wide;
+      } else if (f5.empty()) {
         ++rep_.numbers.empty;
       } else {
+        if (out) w.trim_f32(f_samples, nt);
         for (std::size_t p = 0;;) {
           std::size_t e = p;
           while (e < f5.size() && f5[e] != sp.rep && f5[e] != sp.comp) ++e;
