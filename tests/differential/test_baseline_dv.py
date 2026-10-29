@@ -1,0 +1,641 @@
+"""hl7lite baselines (v0.1.0, v0.1.5, v0.2.0) vs the hl7core binding: one pinned test per divergence-register row (ISS-133).
+
+Each case is a synthetic message; PINS holds what every backend does TODAY (first row's fields, row and patient-observation
+counts, hl7core's report). A pin is not a verdict: every row is `pending` in docs/HL7LITE_HL7CORE_DIVERGENCES.md until the owner
+decides. When a backend changes, the matching pin fails; update it only with the owner's decision. Test ids carry the DV id.
+"""
+from functools import lru_cache
+
+import pytest
+
+from tests.differential import _harness as H
+from tests.differential._harness import BED, T, adt, alarm, core, core_obs, msh, oru, pid, ref, ref_obs, vitals, wave
+
+pytestmark = [H.needs_refs(), pytest.mark.skipif(__import__("importlib").util.find_spec("hl7core") is None, reason="hl7core missing")]
+
+
+def nm(v, u="Cel", code="150364^MDC_TEMP^MDC"):
+    return f"NM|{code}||{v}|{u}||N|||F|||{T}"
+
+
+def pv1_19(m, v):  # set PV1-19 (visit number)
+    return m.replace("PV1|1|I|" + BED, "PV1|1|I|" + BED + "|" * 16 + v)
+
+
+VR = (["channel", "values", "value_type"], ["channel", "value", "value_type"], ("numbers", "errors"))
+TM = (["msh_time", "start_t", "obx_start_t"], ["msg_time_ns", "obr_start_ns", "obx_time_ns"], ("time", "errors"))
+PB = ("patient_to_bed",)
+W_CH = (["channel", "values", "pd_samp_ms", "nsamp"], ["channel", "samples", "sample_period_ms", "nsamp"], ())
+MIDDLE = (["first_name", "middle_initial"], ["given_name", "middle_initial"], ("errors",))
+EVT = (["hl7_type"], ["event_code", "event_code_msh", "event_code_evn"], ())
+MRN_OBX = f"ST|3426^MRN^CAPSULE||OBXMRN||||||F|||{T}"
+LEAD = "NA|MDC_ECG_LEAD_{n}^MDC_ECG_LEAD_{n}^Local||{v}||mV||N|||F|||" + T
+PD = "NM|MDC_ATTR_TIME_PD_SAMP^X^MDC||125|ms||N|||F|||" + T
+
+# (dv, name, message, baseline fields, hl7core fields, hl7core report keys)
+CASES = [
+    ("DV-01", "empty_nm", vitals(obx=(nm(""),)), *VR),
+    ("DV-01", "absent_nm", vitals(obx=("NM|150364^MDC_TEMP^MDC",)), *VR),
+    ("DV-01", "empty_st", alarm(obx=(f"ST|196616^MDC_EVT_ALARM^MDC||||||||F|||{T}",)), ["values", "value_type"],
+     ["extras", "value_type"], ("numbers", "errors")),
+    ("DV-02", "obr4_c2_unknown", oru("182777000", "FOO BAR"), ["msg_type", "channel"], ["service_name", "channel"], ("errors",)),
+    ("DV-02", "obr4_unknown_code", oru("999999", "MDC_EVT_ALARM"), ["msg_type"], ["service_name"], ("errors",)),
+    ("DV-03", "obx3_empty", vitals(obx=(nm("39.1", code=""),)), *VR),
+    ("DV-03", "obx3_unknown", vitals(obx=(nm("39.1", code="zzz^QQ^MDC"),)), ["channel", "channel_type"],
+     ["channel", "channel_type"], ("errors",)),
+    ("DV-04", "bad_msh7", vitals(ts="2024AB02030405-0500"), *TM),
+    ("DV-04", "bad_obx14", vitals(obx=("NM|150364^MDC_TEMP^MDC||39.1|Cel||N|||F|||2024ZZ",)), *TM),
+    ("DV-04", "bad_obr7", vitals(obr7="notatime"), *TM),
+    ("DV-05", "short_offset", vitals(ts="20240102030405-05"), *TM),
+    ("DV-05", "off_grid_offset", vitals(ts="20240102030405-0437"), *TM),
+    ("DV-05", "long_fraction", vitals(ts="20240102030405.123456789012-0500"), *TM),
+    ("DV-05", "no_offset", vitals(ts="20240102030405"), *TM),
+    ("DV-06", "leap_second_offset", vitals(ts="20240102235960-0500"), *TM),
+    ("DV-06", "leap_second_no_offset", vitals(ts="20240102235960"), *TM),
+    ("DV-06", "leap_second_real_dec31", vitals(ts="20241231235960-0500"), *TM),
+    ("DV-07", "second_60", vitals(ts="20240102030460-0500"), *TM),
+    ("DV-07", "second_61", vitals(ts="20240102030461-0500"), *TM),
+    ("DV-08", "rejected_message", vitals(ts="2024AB02030405-0500"), ["control_id"], ["control_id"], ("errors", "time")),
+    ("DV-11", "pid_vs_obx_patient", vitals(obx=(nm("39.1"), MRN_OBX)), ["pid"],
+     ["patient_id", "patient_id_pid", "patient_id_obx", "source"], PB),
+    ("DV-12", "empty_pid_only", vitals(p=""), ["pid"], ["patient_id"], PB),
+    ("DV-12", "empty_pid_with_obx_pid", vitals(p="", obx=(nm("39.1"), MRN_OBX)), ["pid"],
+     ["patient_id", "patient_id_pid", "patient_id_obx"], PB),
+    ("DV-13", "profile_names", vitals(), ["profile"], ["profile", "msg_profile"], ()),
+    ("DV-14", "hospital_pv1_vs_msh4", adt(), ["hospital"], ["hospital", "hospital_pv1", "hospital_msh4"], ()),
+    ("DV-15", "visit_pid18_and_pv119", pv1_19(adt(), "VPV"), ["visit_id"], ["visit_id", "visit_id_pid18", "visit_id_pv119"], ()),
+    ("DV-15", "visit_pv119_only", pv1_19(adt(visit=""), "VPV"), ["visit_id"], ["visit_id", "visit_id_pid18", "visit_id_pv119"], ()),
+    ("DV-16", "channel_id_obx4_obx21", vitals(obx=("NM|150364^MDC_TEMP^MDC|1.2.3.4|39.1|Cel||N|||F|||" + T + "|||||||SUB",)),
+     ["channel", "channel_id"], ["channel", "channel_id", "channel_id_obx4_21", "channel_id_obx3"], ()),
+    ("DV-16", "alarm_code", alarm(), ["channel", "channel_id"],
+     ["channel", "channel_id", "code", "channel_id_obx4_21", "channel_id_obx3"], ()),
+    ("DV-17", "duplicate_channel", vitals(obx=(nm("39.1"), nm("40.2"))), ["values"], ["value"], ()),
+    ("DV-18", "waveform_two_channels", wave(obx=(LEAD.format(n="I", v="1^2"), LEAD.format(n="II", v="3^4"), PD)), *W_CH),
+    ("DV-18", "waveform_no_period", wave(obx=(LEAD.format(n="I", v="1^2"),)), *W_CH),
+    ("DV-19", "inexact_decimal", vitals(obx=(nm("0.1"),)), ["values"], ["value", "extras"], ("numbers",)),
+    ("DV-19", "wide_integer", vitals(obx=(nm("123456789012"),)), ["values"], ["value", "extras"], ("numbers",)),
+    ("DV-19", "non_numeric_nm", vitals(obx=(nm("abc"),)), ["values"], ["value", "extras"], ("numbers",)),
+    ("DV-20", "separators_hash", vitals().replace("|", "#"), ["channel", "pid"], ["channel", "patient_id"], ("errors",)),
+    ("DV-20", "two_msh", vitals() + "\n" + msh(cid="C2"), ["control_id"], ["control_id"], ("errors",)),
+    ("DV-21", "two_obr_kinds",
+     vitals() + "\nOBR|2||OBS2|196616^MDC_EVT_ALARM^SCT|||" + T + "\nOBX|1|ST|196616^MDC_EVT_ALARM^MDC||X||||||F|||" + T,
+     ["msg_type"], ["service_name"], ()),
+    ("DV-22", "oru_code_in_orm", oru("182777000", "m", kind="ORM^O01"), ["msg_type"], ["service_name"], ("errors",)),
+    ("DV-23", "missing_pid", vitals(with_pid=False), ["pid"], ["patient_id"], ("errors", "patient_to_bed")),
+    ("DV-23", "missing_pv1", vitals(with_pv1=False), ["bed_id"], ["bed_id"], ("errors",)),
+    ("DV-23", "adt_missing_pv1", adt().rsplit("\n", 1)[0], ["bed_id"], ["bed_id"], ("errors",)),
+    ("DV-24", "event_msh_vs_evn", adt("A01", evn="A08"), *EVT),
+    ("DV-24", "event_no_evn", adt("A01").replace("EVN|A01|" + T + "\n", ""), *EVT),
+    ("DV-26", "bed_raw_patient_class", adt(), ["bed_id", "bed_raw", "patient_class"], ["bed_id", "bed_raw", "patient_class"], ()),
+    ("DV-29", "pid5_three_components", adt(mid="Q"), *MIDDLE),
+    ("DV-29", "pid5_seven_components", adt().replace("LEE^ANN", "LEE^ANN^Q^^^^L"), *MIDDLE),
+    ("DV-30", "hl7_type_raw", adt(), ["hl7_type"], ["hl7_type"], ()),
+    ("DV-34", "empty_fields", vitals(), ["visit_id", "middle_initial", "src", "ref_range", "end_t"],
+     ["visit_id", "middle_initial", "src", "ref_range", "obr_end_ns"], ()),
+    ("DV-35", "vitals_columns", vitals(), ["pd_samp_ms", "nsamp"], ["pd_samp_ms", "nsamp"], ()),
+    ("DV-36", "vitals_patient_observations", vitals(), ["pid"], ["patient_id"], PB),
+    ("DV-37", "orm_message", msh("ORM^O01") + "\n" + pid() + "\nPV1|1|I|" + BED, ["control_id"], ["control_id"], ("errors",)),
+    ("DV-37", "empty_message", "", [], [], ("errors",)),
+    ("DV-37", "garbage_message", "hello world", [], [], ("errors",)),
+    ("DV-38", "bed_unparseable", vitals(bed="ZZZ"), ["bed_id"], ["bed_id", "bed_raw"], ("errors",)),
+]
+BACKENDS = (*H.VERSIONS, "core")
+
+
+@lru_cache(maxsize=1)
+def _all():
+    msgs = [c[2] for c in CASES]
+    R = {v: H.ref(v, *msgs) for v in H.VERSIONS}
+    C = core(*msgs)
+    out = {}
+    for i, (dv, name, _m, rf, cf, rep) in enumerate(CASES):
+        d = {v: ref_obs(R[v][i], rf) for v in H.VERSIONS}
+        d["core"] = core_obs(C[i], cf, rep)
+        out[name] = d
+    return out
+
+
+def _clean(o):
+    return o if not isinstance(o, tuple) else tuple(_clean(x) for x in o)
+
+
+# frugal: verifies ISS-133
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("dv,name", [(c[0], c[1]) for c in CASES], ids=[f"{c[0]}-{c[1]}" for c in CASES])
+def test_dv_pin(dv, name, backend):
+    """Pins the CURRENT behaviour of `backend` for the register row `dv` (status pending: not a verdict)."""
+    assert _all()[name][backend] == PINS[name][backend], f"{dv} {name} {backend}"
+
+
+def test_pins_cover_every_case():
+    assert set(PINS) == {c[1] for c in CASES} and all(set(p) == set(BACKENDS) for p in PINS.values())
+
+
+PINS = {
+    # DV-01
+    'empty_nm': {
+        '0.1.0': ('err', 'KeyError'),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'channel': 'MDC_TEMP', 'value_type': 'NM', 'values': ['']}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'channel': 'MDC_TEMP', 'value_type': 'NM', 'values': ['']}),
+        'core': ('vitals', None, 1, ['P1'], {'channel': 'MDC_TEMP', 'value': None, 'value_type': 'NM'}, {'numbers': {'empty': 1}}),
+    },
+    # DV-01
+    'absent_nm': {
+        '0.1.0': ('err', 'IndexError'),
+        '0.1.5': ('err', 'IndexError'),
+        '0.2.0': ('err', 'IndexError'),
+        'core': ('vitals', None, 1, ['P1'], {'channel': 'MDC_TEMP', 'value': None, 'value_type': 'NM'}, {'numbers': {'empty': 1}}),
+    },
+    # DV-01
+    'empty_st': {
+        '0.1.0': ('alarm', 1, ['P1'], {'value_type': 'ST', 'values': ['']}),
+        '0.1.5': ('alarm', 1, ['P1'], {'value_type': 'ST', 'values': ['']}),
+        '0.2.0': ('alarm', 1, ['P1'], {'value_type': 'ST', 'values': ['']}),
+        'core': ('alarm', None, 1, ['P1'], {'extras': [], 'value_type': 'ST'}, {}),
+    },
+    # DV-02
+    'obr4_c2_unknown': {
+        '0.1.0': ('err', 'AttributeError'),
+        '0.1.5': ('vitals', 0, ['P1', ''], {'channel': '<absent>', 'msg_type': '<absent>'}),
+        '0.2.0': ('vitals', 0, ['P1', ''], {'channel': '<absent>', 'msg_type': '<absent>'}),
+        'core': ('vitals', None, 1, ['P1'], {'channel': 'MDC_TEMP', 'service_name': 'FOO BAR'}, {}),
+    },
+    # DV-02
+    'obr4_unknown_code': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('unknown', None, 0, [], {'service_name': '<absent>'}, {'errors': {'unknown_kind': 1}}),
+    },
+    # DV-03
+    'obx3_empty': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'channel': None, 'value': 39.099998474121094, 'value_type': 'NM'}, {'errors': {'empty_channel': 1}}),
+    },
+    # DV-03
+    'obx3_unknown': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'channel': 'QQ', 'channel_type': 'other'}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'channel': 'QQ', 'channel_type': 'other'}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'channel': 'QQ', 'channel_type': 'other'}),
+        'core': ('vitals', None, 1, ['P1'], {'channel': 'QQ', 'channel_type': 'other'}, {}),
+    },
+    # DV-04
+    'bad_msh7': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_char': 2}}),
+    },
+    # DV-04
+    'bad_obx14': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': 1704182645000000000, 'obr_start_ns': 1704182645000000000, 'obx_time_ns': None}, {'time': {'bad_char': 1}}),
+    },
+    # DV-04
+    'bad_obr7': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': 1704182645000000000, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_char': 1}}),
+    },
+    # DV-05
+    'short_offset': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_char': 2}}),
+    },
+    # DV-05
+    'off_grid_offset': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704181265000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704181265000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704181265000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704181265000000000}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704181265000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704181265000000000}),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_offset': 2}}),
+    },
+    # DV-05
+    'long_fraction': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1827639434012000000, 'obx_start_t': 1704182645000000000, 'start_t': 1827639434012000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1827639434012000000, 'obx_start_t': 1704182645000000000, 'start_t': 1827639434012000000}),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_char': 2}}),
+    },
+    # DV-05
+    'no_offset': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182645000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182645000000000}),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': 1704182645000000000, 'obr_start_ns': 1704182645000000000, 'obx_time_ns': 1704182645000000000}, {}),
+    },
+    # DV-06
+    'leap_second_offset': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704258000000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704258000000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704258000000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704258000000000000}),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_time': 2}}),
+    },
+    # DV-06: a real leap second (12-31) is next-day 00:00 local in every backend
+    'leap_second_real_dec31': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1735707600000000000, 'start_t': 1735707600000000000, 'obx_start_t': 1704182645000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1735707600000000000, 'start_t': 1735707600000000000, 'obx_start_t': 1704182645000000000}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'msh_time': 1735707600000000000, 'start_t': 1735707600000000000, 'obx_start_t': 1704182645000000000}),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': 1735707600000000000, 'obr_start_ns': 1735707600000000000, 'obx_time_ns': 1704182645000000000}, {}),
+    },
+    # DV-06
+    'leap_second_no_offset': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704258000000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704258000000000000}),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_time': 2}}),
+    },
+    # DV-07
+    'second_60': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182700000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182700000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704182700000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182700000000000}),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_time': 2}}),
+    },
+    # DV-07
+    'second_61': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'msh_time': 1704182701000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182701000000000}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'msh_time': 1704182701000000000, 'obx_start_t': 1704182645000000000, 'start_t': 1704182701000000000}),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'msg_time_ns': None, 'obr_start_ns': None, 'obx_time_ns': 1704182645000000000}, {'time': {'bad_time': 2}}),
+    },
+    # DV-08
+    'rejected_message': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'control_id': 'C1'}, {'time': {'bad_char': 2}}),
+    },
+    # DV-11
+    'pid_vs_obx_patient': {
+        '0.1.0': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
+        '0.1.5': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
+        '0.2.0': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
+        'core': ('vitals', None, 2, ['P1', 'OBXMRN'], {'patient_id': 'P1', 'patient_id_obx': 'OBXMRN', 'patient_id_pid': 'P1', 'source': 1},
+ {'patient_to_bed': {'obs': 2}}),
+    },
+    # DV-12
+    'empty_pid_only': {
+        '0.1.0': ('vitals', 1, ['', ''], {'pid': ''}),
+        '0.1.5': ('vitals', 1, ['', ''], {'pid': ''}),
+        '0.2.0': ('vitals', 1, ['', ''], {'pid': ''}),
+        'core': ('vitals', None, 1, [None], {'patient_id': None}, {'patient_to_bed': {'null_pid': 1, 'obs': 1}}),
+    },
+    # DV-12
+    'empty_pid_with_obx_pid': {
+        '0.1.0': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
+        '0.1.5': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
+        '0.2.0': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
+        'core': ('vitals', None, 2, [None, 'OBXMRN'], {'patient_id': None, 'patient_id_obx': 'OBXMRN', 'patient_id_pid': None},
+ {'patient_to_bed': {'null_pid': 1, 'obs': 2}}),
+    },
+    # DV-13
+    'profile_names': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'profile': ''}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'profile': ''}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'profile': ''}),
+        'core': ('vitals', None, 1, ['P1'], {'msg_profile': None, 'profile': 'emory'}, {}),
+    },
+    # DV-14
+    'hospital_pv1_vs_msh4': {
+        '0.1.0': ('adt', 1, ['P1'], {'hospital': 'EUH'}),
+        '0.1.5': ('adt', 1, ['P1'], {'hospital': 'EUH'}),
+        '0.2.0': ('adt', 1, ['P1'], {'hospital': 'EUH'}),
+        'core': ('adt', None, 1, ['P1'], {'hospital': 'EUH', 'hospital_msh4': 'TESTHOSP', 'hospital_pv1': 'EUH'}, {}),
+    },
+    # DV-15
+    'visit_pid18_and_pv119': {
+        '0.1.0': ('adt', 1, ['P1'], {'visit_id': 'V1'}),
+        '0.1.5': ('adt', 1, ['P1'], {'visit_id': 'V1'}),
+        '0.2.0': ('adt', 1, ['P1'], {'visit_id': 'V1'}),
+        'core': ('adt', None, 1, ['P1'], {'visit_id': 'V1', 'visit_id_pid18': 'V1', 'visit_id_pv119': 'VPV'}, {}),
+    },
+    # DV-15
+    'visit_pv119_only': {
+        '0.1.0': ('adt', 1, ['P1'], {'visit_id': 'VPV'}),
+        '0.1.5': ('adt', 1, ['P1'], {'visit_id': 'VPV'}),
+        '0.2.0': ('adt', 1, ['P1'], {'visit_id': 'VPV'}),
+        'core': ('adt', None, 1, ['P1'], {'visit_id': 'VPV', 'visit_id_pid18': None, 'visit_id_pv119': 'VPV'}, {}),
+    },
+    # DV-16
+    'channel_id_obx4_obx21': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'channel': 'MDC_TEMP', 'channel_id': '1.2.3.4:SUB'}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'channel': 'MDC_TEMP', 'channel_id': '1.2.3.4:SUB'}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'channel': 'MDC_TEMP', 'channel_id': '1.2.3.4:SUB'}),
+        'core': ('vitals', None, 1, ['P1'],
+ {'channel': 'MDC_TEMP', 'channel_id': '1.2.3.4:SUB', 'channel_id_obx3': 'MDC:150364', 'channel_id_obx4_21': '1.2.3.4:SUB'}, {}),
+    },
+    # DV-16
+    'alarm_code': {
+        '0.1.0': ('alarm', 1, ['P1'], {'channel': 'MDC_EVT_ALARM', 'channel_id': ':'}),
+        '0.1.5': ('alarm', 1, ['P1'], {'channel': 'MDC_EVT_ALARM', 'channel_id': ':'}),
+        '0.2.0': ('alarm', 1, ['P1'], {'channel': 'MDC_EVT_ALARM', 'channel_id': ':'}),
+        'core': ('alarm', None, 1, ['P1'],
+ {'channel': '<absent>', 'channel_id': '<absent>', 'channel_id_obx3': 'MDC:196616', 'channel_id_obx4_21': ':', 'code': '196616^MDC_EVT_ALARM^MDC'},
+ {}),
+    },
+    # DV-17
+    'duplicate_channel': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'values': ['40.2']}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'values': ['40.2']}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'values': ['40.2']}),
+        'core': ('vitals', None, 2, ['P1'], {'value': 39.099998474121094}, {}),
+    },
+    # DV-18
+    'waveform_two_channels': {
+        '0.1.0': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_II', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['3', '4']}),
+        '0.1.5': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_II', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['3', '4']}),
+        '0.2.0': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_II', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['3', '4']}),
+        'core': ('waveform', None, 2, ['P1'], {'channel': 'MDC_ECG_LEAD_I', 'nsamp': 2, 'sample_period_ms': None, 'samples': [1.0, 2.0]}, {}),
+    },
+    # DV-18
+    'waveform_no_period': {
+        '0.1.0': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_I', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['1', '2']}),
+        '0.1.5': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_I', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['1', '2']}),
+        '0.2.0': ('waveform', 1, ['P1'], {'channel': 'MDC_ECG_LEAD_I', 'nsamp': 2, 'pd_samp_ms': None, 'values': ['1', '2']}),
+        'core': ('waveform', None, 1, ['P1'], {'channel': 'MDC_ECG_LEAD_I', 'nsamp': 2, 'sample_period_ms': None, 'samples': [1.0, 2.0]}, {}),
+    },
+    # DV-19
+    'inexact_decimal': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'values': ['0.1']}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'values': ['0.1']}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'values': ['0.1']}),
+        'core': ('vitals', None, 1, ['P1'], {'extras': [], 'value': 0.10000000149011612}, {}),
+    },
+    # DV-19
+    'wide_integer': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
+        'core': ('vitals', None, 1, ['P1'], {'extras': [('OBX', 1, 5, 0, 0, 0, '123456789012')], 'value': 123456790528.0}, {'numbers': {'too_wide': 1}}),
+    },
+    # DV-19
+    'non_numeric_nm': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'values': ['abc']}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'values': ['abc']}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'values': ['abc']}),
+        'core': ('vitals', None, 1, ['P1'], {'extras': [('OBX', 1, 5, 0, 0, 0, 'abc')], 'value': None}, {'numbers': {'bad': 1}}),
+    },
+    # DV-20
+    'separators_hash': {
+        '0.1.0': ('err', 'AttributeError'),
+        '0.1.5': ('err', 'AttributeError'),
+        '0.2.0': ('err', 'AttributeError'),
+        'core': ('vitals', None, 1, ['P1'], {'channel': 'MDC_TEMP', 'patient_id': 'P1'}, {}),
+    },
+    # DV-20
+    'two_msh': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'control_id': 'C2'}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'control_id': 'C2'}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'control_id': 'C2'}),
+        'core': ('', 'multiple_msh', 0, [], {'control_id': '<absent>'}, {'errors': {'multiple_msh': 1}}),
+    },
+    # DV-21
+    'two_obr_kinds': {
+        '0.1.0': ('vitals', 2, ['P1', ''], {'msg_type': 'monitoring of patient'}),
+        '0.1.5': ('vitals', 2, ['P1', ''], {'msg_type': 'monitoring of patient'}),
+        '0.2.0': ('vitals', 2, ['P1', ''], {'msg_type': 'monitoring of patient'}),
+        'core': ('vitals', None, 2, ['P1'], {'service_name': 'MDC_EVT_ALARM'}, {}),
+    },
+    # DV-22
+    'oru_code_in_orm': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('unknown', None, 0, [], {'service_name': '<absent>'}, {'errors': {'unknown_kind': 1}}),
+    },
+    # DV-23
+    'missing_pid': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, [None], {'patient_id': None}, {'patient_to_bed': {'null_pid': 1, 'obs': 1}}),
+    },
+    # DV-23
+    'missing_pv1': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('vitals', None, 1, ['P1'], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
+    },
+    # DV-23
+    'adt_missing_pv1': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('adt', None, 1, ['P1'], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
+    },
+    # DV-24
+    'event_msh_vs_evn': {
+        '0.1.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.1.5': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.2.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        'core': ('adt', None, 1, ['P1'], {'event_code': 'A01', 'event_code_evn': 'A08', 'event_code_msh': 'A01'}, {}),
+    },
+    # DV-24
+    'event_no_evn': {
+        '0.1.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.1.5': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.2.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        'core': ('adt', None, 1, ['P1'], {'event_code': 'A01', 'event_code_evn': None, 'event_code_msh': 'A01'}, {}),
+    },
+    # DV-26
+    'bed_raw_patient_class': {
+        '0.1.0': ('adt', 1, ['P1'], {'bed_id': 'T434-01', 'bed_raw': '<absent>', 'patient_class': '<absent>'}),
+        '0.1.5': ('adt', 1, ['P1'], {'bed_id': 'T434-01', 'bed_raw': '<absent>', 'patient_class': '<absent>'}),
+        '0.2.0': ('adt', 1, ['P1'], {'bed_id': 'T434-01', 'bed_raw': '<absent>', 'patient_class': '<absent>'}),
+        'core': ('adt', None, 1, ['P1'], {'bed_id': 'T434-01', 'bed_raw': 'EUH-4TN-T434', 'patient_class': 'I'}, {}),
+    },
+    # DV-29
+    'pid5_three_components': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('adt', None, 1, ['P1'], {'given_name': None, 'middle_initial': 'Q'}, {'errors': {'recipe': 1}}),
+    },
+    # DV-29
+    'pid5_seven_components': {
+        '0.1.0': ('adt', 1, ['P1'], {'first_name': 'ANN', 'middle_initial': ''}),
+        '0.1.5': ('adt', 1, ['P1'], {'first_name': 'ANN', 'middle_initial': ''}),
+        '0.2.0': ('adt', 1, ['P1'], {'first_name': 'ANN', 'middle_initial': ''}),
+        'core': ('adt', None, 1, ['P1'], {'given_name': 'ANN', 'middle_initial': 'Q'}, {}),
+    },
+    # DV-30
+    'hl7_type_raw': {
+        '0.1.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.1.5': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        '0.2.0': ('adt', 1, ['P1'], {'hl7_type': ['ADT', 'A01']}),
+        'core': ('adt', None, 1, ['P1'], {'hl7_type': 'ADT^A01'}, {}),
+    },
+    # DV-34
+    'empty_fields': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'end_t': -9223372036854775808, 'middle_initial': '', 'ref_range': '', 'src': '', 'visit_id': ''}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'end_t': -9223372036854775808, 'middle_initial': '', 'ref_range': '', 'src': '', 'visit_id': ''}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'end_t': -9223372036854775808, 'middle_initial': '', 'ref_range': '', 'src': '', 'visit_id': ''}),
+        'core': ('vitals', None, 1, ['P1'], {'middle_initial': None, 'obr_end_ns': None, 'ref_range': None, 'src': None, 'visit_id': None}, {}),
+    },
+    # DV-35
+    'vitals_columns': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'nsamp': 1, 'pd_samp_ms': None}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'nsamp': 1, 'pd_samp_ms': None}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'nsamp': 1, 'pd_samp_ms': None}),
+        'core': ('vitals', None, 1, ['P1'], {'nsamp': '<absent>', 'pd_samp_ms': '<absent>'}, {}),
+    },
+    # DV-36
+    'vitals_patient_observations': {
+        '0.1.0': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
+        '0.1.5': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
+        '0.2.0': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
+        'core': ('vitals', None, 1, ['P1'], {'patient_id': 'P1'}, {'patient_to_bed': {'obs': 1}}),
+    },
+    # DV-37
+    'orm_message': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('unknown', None, 0, [], {'control_id': '<absent>'}, {'errors': {'unknown_kind': 1}}),
+    },
+    # DV-37
+    'empty_message': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}}),
+    },
+    # DV-37
+    'garbage_message': {
+        '0.1.0': ('err', 'ValueError'),
+        '0.1.5': ('err', 'ValueError'),
+        '0.2.0': ('err', 'ValueError'),
+        'core': ('', 'parse', 0, [], {}, {'errors': {'parse': 1}}),
+    },
+    # DV-38
+    'bed_unparseable': {
+        '0.1.0': ('err', 'IndexError'),
+        '0.1.5': ('err', 'IndexError'),
+        '0.2.0': ('err', 'IndexError'),
+        'core': ('vitals', None, 1, ['P1'], {'bed_id': None, 'bed_raw': 'ZZZ'}, {'errors': {'recipe': 1}}),
+    },
+}
+
+
+# ------------------------------------------------------------------ sequences and file-level rows
+NEVER = -9223372036854775808  # the baselines' open-ended stay sentinel
+STAY_SEQ = [adt("A01", "A1", "20240102030005-0500", p="P1", visit="V1"), adt("A08", "A2", "20240102031005-0500", p="P2", visit="V1"),
+            adt("A08", "A3", "20240102032005-0500", p="P1", visit="V1"), adt("A08", "A4", "20240102033005-0500", p="P1", visit="V2")]
+E0 = 1704182405000000000  # 20240102030005-0500
+
+
+# frugal: verifies ISS-133
+@pytest.mark.parametrize("v", H.VERSIONS)
+def test_dv09_dv10_dv25_baseline_stays(v):
+    """DV-09/10/25: update_patient_info keeps the first stay per patient; A,B,A and a new visit_id add no stay."""
+    st = H.ref_stays(v, *STAY_SEQ)
+    open_end = "" if v == "0.1.0" else NEVER  # v0.1.0 leaves an empty string where later versions use INT64_MIN
+    want = [("P1", "V1", E0, E0 + 600 * 10**9), ("P2", "V1", E0 + 600 * 10**9, open_end)]
+    assert [(r["pid"], r["visit_id"], r["start_t"], r["end_t"]) for r in st["history"]] == want
+    assert [(r["pid"], r["start_t"]) for r in st["current"]] == [("P2", E0 + 600 * 10**9)]
+
+
+# frugal: verifies ISS-133
+def test_dv09_dv10_dv25_core_has_no_stays():
+    """DV-09/10/25: hl7core keeps one patient_to_bed row per ADT, each with its own visit_id and time."""
+    assert H.core_seq(*STAY_SEQ) == [("P1", "V1", "T434-01", E0), ("P2", "V1", "T434-01", E0 + 600 * 10**9),
+                                     ("P1", "V1", "T434-01", E0 + 1200 * 10**9), ("P1", "V2", "T434-01", E0 + 1800 * 10**9)]
+
+
+_VERIFY = ("from hl7lite.hl7_io import read_hl7_file\n"
+           "read_hl7_file(sys.argv[1], sys.argv[2], sys.argv[3], verify_message=True)\n"
+           "print('OK')")
+
+
+# frugal: verifies ISS-133
+@pytest.mark.parametrize("v", H.VERSIONS)
+def test_dv31_baseline_verify_message_runs(v, tmp_path):
+    """DV-31: v0.1.5/v0.2.0 verify; v0.1.0 raises TypeError (len(NaT)) on a vitals message with an empty OBR-8."""
+    p = tmp_path / "f-1.hl7"
+    p.write_text(vitals() + "\n\n")
+    assert H.ref_py(v, _VERIFY, str(p), str(tmp_path / "h.parquet"), str(tmp_path / "c.parquet")) == ("ERR:TypeError" if v == "0.1.0" else "OK")
+
+
+# frugal: verifies ISS-133
+def test_dv31_core_verify_message_not_implemented(tmp_path):
+    from hl7core.testing import compat
+    p = tmp_path / "f-1.hl7"
+    p.write_text(vitals() + "\n\n")
+    with pytest.raises(NotImplementedError, match="DV-31"):
+        compat.read_hl7_file(str(p), str(tmp_path / "h.parquet"), str(tmp_path / "c.parquet"), verify_message=True)
+
+
+# frugal: verifies ISS-133
+def test_dv33_seg_id_is_not_a_core_row_column():
+    """DV-33: the baselines add seg_id in extract_bed_channel_data; hl7core rows (and compat only) carry no such column."""
+    for v in H.VERSIONS:
+        assert "'seg_id': int(seg_id)" in (H.ref_dir(v) / "hl7lite" / "hl7_io.py").read_text()
+    assert not any("seg_id" in r for r in core(vitals())[0]["rows"])
+
+
+# ------------------------------------------------------------------ corpus sweep
+NA = -9223372036854775808
+
+
+def classify(fname, fld, a, b):
+    """Register row of a field-level difference between a baseline row and the hl7core row, or None (unclassified)."""
+    if fld == "profile":
+        return "DV-13"
+    if fld == "hl7_type":
+        return "DV-30"
+    if b is None and a in ("", NA):
+        return "DV-34"
+    if fld in ("pd_samp_ms", "nsamp") and b == "<absent>":
+        return "DV-35"
+    if fld in ("channel", "channel_id") and b == "<absent>":
+        return "DV-16"
+    if fld in ("values", "pd_samp_ms"):
+        return "DV-19"
+    if fld == "n_rows":
+        return "DV-17"
+    if fld == "n_pats":
+        return "DV-36"
+    if fld == "kind" and a == "error:AttributeError" and fname == "repeats.hl7":
+        return "DV-02"
+    if fld == "kind" and a == "error:KeyError":
+        return "DV-01"
+    return None
+
+
+# What each baseline differs on across tests/fixtures/*.hl7 and bench/corpus/*.hl7 (synthetic; first 150 messages per file),
+# as (register row, field). Core-wide: a new entry means a new difference: add a DV row, then pin it.
+_COMMON = {("DV-13", "profile"), ("DV-30", "hl7_type"), ("DV-34", "visit_id"), ("DV-34", "middle_initial"), ("DV-34", "src"),
+           ("DV-34", "ref_range"), ("DV-34", "UoM"), ("DV-34", "obx_start_t"), ("DV-34", "pat.visit_id"),
+           ("DV-34", "pat.middle_initial"), ("DV-35", "pd_samp_ms"), ("DV-35", "nsamp"), ("DV-16", "channel"),
+           ("DV-16", "channel_id"), ("DV-19", "values"), ("DV-17", "n_rows"), ("DV-36", "n_pats")}
+SWEEP = {"0.1.0": _COMMON | {("DV-02", "kind"), ("DV-01", "kind")}, "0.1.5": _COMMON, "0.2.0": _COMMON}
+
+
+def _sweep_files():
+    return sorted((H.ROOT / "tests/fixtures").glob("*.hl7")) + sorted((H.ROOT / "bench/corpus").glob("*.hl7"))
+
+
+# frugal: verifies ISS-133
+@pytest.mark.parametrize("v", H.VERSIONS)
+def test_corpus_sweep_every_difference_is_a_register_row(v):
+    seen, unclassified = set(), []
+    for f in _sweep_files():
+        text = f.read_text().replace("\r\n", "\n").replace("\r", "\n")
+        msgs = [m for m in text.split("\n\n") if m][:150]
+        if not msgs:
+            continue
+        R, C = H.ref(v, *msgs), core(*msgs)
+        for r, c in zip(R, C):
+            for fld, a, b in H.diff(r, c):
+                dv = classify(f.name, fld, a, b)
+                (seen.add((dv, fld)) if dv else unclassified.append((f.name, fld, a, b)))
+    assert not unclassified, unclassified[:5]
+    assert seen == SWEEP[v]
