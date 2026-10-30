@@ -3,6 +3,7 @@
 // number and time rules, and the differential against the legacy rows (ISS-107) on the committed fixtures.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "golden_replay.hpp"
@@ -1568,4 +1570,221 @@ TEST_CASE("bed rows: rows keep segment order across OBRs and messages, other kin
     CHECK(i32(v, "obx_seg", r) == static_cast<std::int32_t>(in < 3 ? 4 + in : 5 + in));
   }
   CHECK(rb.outputs().adt_events.rows() == 4);
+}
+
+// ISS-164: the dispatch memo, the header recipe memo and one write per group of consecutive OBRs of one kind.
+namespace {
+bool same_col(const Column& a, const Column& b) {
+  if (a.length != b.length || a.validity != b.validity || a.data != b.data || a.offsets != b.offsets ||
+      a.children.size() != b.children.size())
+    return false;
+  for (std::size_t i = 0; i < a.children.size(); ++i)
+    if (!same_col(a.children[i], b.children[i])) return false;
+  return true;
+}
+bool same_batch(const RecordBatch& x, const RecordBatch& y) {
+  if (x.rows() != y.rows() || x.column_count() != y.column_count()) return false;
+  for (std::size_t c = 0; c < x.column_count(); ++c)
+    if (!same_col(x.column(c), y.column(c))) return false;
+  return true;
+}
+bool same_outputs(const BedOutputs& a, const BedOutputs& b) {
+  if (a.bed.size() != b.bed.size()) return false;
+  for (std::size_t i = 0; i < a.bed.size(); ++i)
+    if (!same_batch(a.bed[i], b.bed[i])) return false;
+  return same_batch(a.adt_events, b.adt_events) && same_batch(a.patient_to_bed, b.patient_to_bed) &&
+         same_batch(a.message_unrouted, b.message_unrouted) && same_batch(a.message_error, b.message_error);
+}
+string obr4(const string& code, int sec) {  // OBR-7 = 03:04:<sec>
+  return "OBR|1||X|" + code + "|||202401020304" + std::to_string(sec) + "-0500\r";
+}
+string alarm_obx(int k) {  // OBX-14 = 03:05:<k % 60>
+  const int s = k % 60;
+  return "OBX|" + std::to_string(k + 1) + "|ST|196616^MDC_EVT_ALARM^MDC||ALARM " + std::to_string(k) + "||||||F|||20240102030" +
+         "5" + (s < 10 ? "0" : "") + std::to_string(s) + "-0500\r";
+}
+// Every message in order through one builder, and each through a builder of its own: same outcomes, errors and rows.
+void check_against_fresh(const std::vector<string>& msgs) {
+  BedRowBuilder warm(emory());
+  std::map<std::string, std::uint64_t> errors;
+  std::vector<std::int64_t> rows(warm.outputs().bed.size(), 0);
+  std::int64_t unrouted = 0, p2b = 0;
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    INFO("message " << i);
+    BedRowBuilder cold(emory());
+    const auto a = warm.add(msgs[i]);
+    const auto b = cold.add(msgs[i]);
+    CHECK(a.kind == b.kind);
+    CHECK(a.err == b.err);
+    CHECK(a.rows == b.rows);
+    for (const auto& [k, n] : cold.report().errors) errors[k] += n;
+    for (std::size_t j = 0; j < rows.size(); ++j) rows[j] += cold.outputs().bed[j].rows();
+    unrouted += cold.outputs().message_unrouted.rows();
+    p2b += cold.outputs().patient_to_bed.rows();
+  }
+  CHECK(warm.report().errors == errors);
+  for (std::size_t j = 0; j < rows.size(); ++j) CHECK(warm.outputs().bed[j].rows() == rows[j]);
+  CHECK(warm.outputs().message_unrouted.rows() == unrouted);
+  CHECK(warm.outputs().patient_to_bed.rows() == p2b);
+}
+}  // namespace
+
+// frugal: verifies ISS-164
+TEST_CASE("bed rows: the dispatch memo answers as kind_for for OBR-4 variants, MSH-9 and separator changes", "[bed_rows][iss164]") {
+  const string obx = "OBX|1|ST|196616^MDC_EVT_ALARM^MDC||A\r";
+  const string obrs = obr4("196616^MDC_EVT_ALARM^MDC", 10) + obx + obr4("196616", 11) + obx +  // c2 present, absent
+                      obr4("999999^NOPE^MDC", 12) + obx + obr4("182777000^monitoring of patient^SCT", 13) + obx +  // unknown, vitals
+                      obr4("", 14) + obx + "OBR|1\r" + obx;  // empty OBR-4, OBR without field 4
+  const string oru = msh("ORU^R01", "2.6") + kPid + kPv1 + obrs;
+  const string orm = msh("ORM^O01", "2.6") + kPid + kPv1 + obrs;  // the ORU guard (requires MSH-9) fails: unknown
+  // '*' components: 196616^X is one component (no match), 196616*X matches
+  const string star = "MSH|*~\\&|APP|FAC|R|R|20240102030405-0500||ORU*R01|C2|P|2.6\r" + kPid + kPv1 +
+                      obr4("196616^X", 15) + obx + obr4("196616*X", 16) + obx;
+  const string adt = msh("ADT^A01", "2.6") + kPid + kPv1;
+  const std::vector<string> msgs = {oru, orm, star, oru, adt, star, orm, oru, adt};
+  check_against_fresh(msgs);
+  BedRowBuilder rb(emory());
+  const auto o = rb.add(oru);
+  CHECK(o.kind == "alarm");
+  CHECK(o.rows == 3);  // two alarm rows, one vitals row
+  CHECK(rb.outputs().find("alarm")->rows() == 2);
+  CHECK(err(rb, BedErr::unknown_kind) == 3);
+  CHECK(rb.add(orm).rows == 0);
+  CHECK(err(rb, BedErr::unknown_kind) == 9);
+  CHECK(rb.add(star).rows == 1);
+  CHECK(err(rb, BedErr::unknown_kind) == 10);
+  CHECK(rb.add(adt).kind == "adt");
+}
+
+// frugal: verifies ISS-164
+TEST_CASE("bed rows: the header recipe memo counts recipe on every failing use and follows the separator", "[bed_rows][iss164]") {
+  const string bad_loc = "X^Y^Z^W^^^^^MON";  // pv1_3 rule_failed
+  const string pid_bad5 = "PID|1||MRN7^^^^MR||a^b^c^d^e^f^g^h^i^j^k^l^m^n^o||19800101|F||||||||||V77\r";  // pid_5 rule `bad`
+  const string pv1_bad = "PV1|1|I|" + bad_loc + "|||" + bad_loc + "||||||||||||VPV1\r";  // PV1-3 and PV1-6 fail
+  const string adt = msh("ADT^A02", "2.6") + pid_bad5 + pv1_bad;
+  const string vit = msh("ORU^R01", "2.6") + pid_bad5 + pv1_bad + vitals_obr() + "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r";
+  const string star = "MSH|*~\\&|APP|FAC|R|R|20240102030405-0500||ADT*A01|C2|P|2.6\r"
+                      "PID|1||MRN8||DOE^JANE||19800101|F||||||||||V78\rPV1|1|I|EUH-4TN-T434\r";
+  const string caret = msh("ADT^A01", "2.6") + "PID|1||MRN8||DOE^JANE||19800101|F||||||||||V78\rPV1|1|I|EUH-4TN-T434\r";
+  check_against_fresh({adt, vit, adt, vit, star, caret, star, adt});
+  BedRowBuilder rb(emory());
+  for (int i = 0; i < 3; ++i) REQUIRE(rb.add(adt).err == BedErr::ok);
+  CHECK(err(rb, BedErr::recipe) == 9);  // PV1-3, PV1-6, PID-5 per message
+  REQUIRE(rb.add(vit).err == BedErr::ok);
+  CHECK(err(rb, BedErr::recipe) == 11);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 4);  // one per message (the PID source)
+  for (std::size_t r = 0; r < 4; ++r) {
+    CHECK(str(p, "middle_initial", r) == "c");  // PID-5 component 3 when the recipe fails
+    CHECK(str(p, "bed_id", r) == std::nullopt);
+  }
+  for (const string* m : {&star, &caret, &star}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  REQUIRE(p.rows() == 7);
+  CHECK(str(p, "family_name", 4) == "DOE^JANE");  // one component under '*'
+  CHECK(str(p, "given_name", 4) == std::nullopt);
+  CHECK(str(p, "family_name", 5) == "DOE");
+  CHECK(str(p, "given_name", 5) == "JANE");
+  CHECK(str(p, "family_name", 6) == "DOE^JANE");
+  CHECK(str(p, "bed_id", 5) == "T434-01");
+}
+
+// frugal: verifies ISS-164
+TEST_CASE("bed rows: alarm OBRs of 1, 2, 6, 0 and 50 rows in groups split by another kind", "[bed_rows][iss164]") {
+  const std::vector<int> sizes = {1, 2, -3, 6, 0, 50};  // negative: a vitals OBR of that many rows (ends a group)
+  auto message = [&](const string& id) {
+    string m = msh("ORU^R01", "2.6", "20240102030405-0500", id) + kPid + kPv1;
+    int k = 0;
+    for (std::size_t o = 0; o < sizes.size(); ++o) {
+      const int sec = 10 + static_cast<int>(o);
+      if (sizes[o] < 0) {
+        m += obr4("182777000^monitoring of patient^SCT", sec);
+        for (int x = 0; x < -sizes[o]; ++x) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||" + std::to_string(x) + "|bpm\r";
+        continue;
+      }
+      m += obr4("196616^MDC_EVT_ALARM^MDC", sec);
+      for (int x = 0; x < sizes[o]; ++x) m += alarm_obx(k++);
+    }
+    return m;
+  };
+  BedRowBuilder rb(emory());
+  const string m1 = message("C1"), m2 = message("C2");
+  REQUIRE(rb.add(m1, 5).rows == 62);
+  REQUIRE(rb.add(m2, 6).rows == 62);
+  const RecordBatch& a = *rb.outputs().find("alarm");
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(a.rows() == 118);
+  REQUIRE(v.rows() == 6);
+  std::size_t r = 0;
+  for (int msg = 0; msg < 2; ++msg) {
+    int k = 0, seq = 0;
+    std::size_t seg = 3;  // MSH PID PV1
+    for (std::size_t o = 0; o < sizes.size(); ++o) {
+      ++seg;  // the OBR
+      if (sizes[o] < 0) {
+        seq += -sizes[o];
+        seg += static_cast<std::size_t>(-sizes[o]);
+        continue;
+      }
+      for (int x = 0; x < sizes[o]; ++x, ++r, ++k, ++seq, ++seg) {
+        INFO("row " << r);
+        CHECK(str(a, "control_id", r) == (msg ? "C2" : "C1"));
+        CHECK(i64(a, "source_offset", r) == 5 + msg);
+        CHECK(i32(a, "source_length", r) == static_cast<std::int32_t>(m1.size()));
+        CHECK(str(a, "bed_id", r) == "T434-01");
+        CHECK(i64(a, "obr_start_ns", r) == kT + (10 + static_cast<std::int64_t>(o) - 5) * 1000000000LL);
+        CHECK(i64(a, "obr_end_ns", r) == i64(a, "obr_start_ns", r));
+        CHECK(str(a, "service_code", r) == "196616");
+        CHECK(i32(a, "seq", r) == seq);
+        CHECK(i32(a, "obx_seg", r) == static_cast<std::int32_t>(seg));
+        CHECK(str(a, "value_text", r) == "ALARM " + std::to_string(k));
+        CHECK(i64(a, "obx_time_ns", r) == kT + (55 + k % 60) * 1000000000LL);
+        CHECK(str(a, "status", r) == "F");
+      }
+    }
+  }
+  for (std::size_t x = 0; x < 6; ++x) {
+    CHECK(i32(v, "seq", x) == static_cast<std::int32_t>(3 + x % 3));
+    CHECK(i64(v, "obr_start_ns", x) == kT + 7 * 1000000000LL);
+    CHECK(str(v, "control_id", x) == (x < 3 ? "C1" : "C2"));
+  }
+  const Column& c = a.column(col(a, "control_id"));  // the message columns: one bulk write per group, offsets contiguous
+  for (std::size_t x = 0; x <= 118; ++x) CHECK(c.offsets[x] == static_cast<std::int64_t>(2 * x));
+  CHECK(c.data.size() == 2 * 118);
+}
+
+// The builder's memos are members (REQ-033): builders on one shared profile in several threads give the bytes of one
+// builder on one thread.
+// frugal: verifies REQ-033
+// frugal: verifies ISS-164
+TEST_CASE("bed rows: builders in several threads on one profile give identical batches", "[bed_rows][iss164][threads]") {
+  const auto p = emory();
+  std::vector<string> msgs;
+  for (int i = 0; i < 40; ++i) {
+    string m = msh(i % 5 == 4 ? "ADT^A01" : "ORU^R01", "2.6", "20240102030405-0500", "C" + std::to_string(i)) +
+               "PID|1||MRN" + std::to_string(i % 7) + "^^^^MR||DOE" + std::to_string(i % 3) + "^JANE||19800101|F\r" + kPv1;
+    for (int o = 0; o < i % 4 + 1; ++o) {
+      m += obr4(o % 3 == 2 ? "182777000^monitoring of patient^SCT" : "196616^MDC_EVT_ALARM^MDC", 10 + o);
+      for (int x = 0; x < (i + o) % 6; ++x) m += alarm_obx(x);
+    }
+    msgs.push_back(m);
+    if (i % 9 == 0)
+      msgs.push_back("MSH|*~\\&|APP|FAC|R|R|20240102030405-0500||ORU*R01|S" + std::to_string(i) + "|P|2.6\r" + kPid + kPv1 +
+                     obr4("196616*X", 10) + alarm_obx(i));
+  }
+  auto run = [&](BedRowBuilder& rb) {
+    for (std::size_t i = 0; i < msgs.size(); ++i) rb.add(msgs[i], static_cast<std::int64_t>(i));
+  };
+  BedRowBuilder ref(p);
+  run(ref);
+  const unsigned n = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
+  std::vector<std::unique_ptr<BedRowBuilder>> rbs;
+  for (unsigned t = 0; t < n; ++t) rbs.push_back(std::make_unique<BedRowBuilder>(p));
+  std::vector<std::thread> th;
+  for (unsigned t = 0; t < n; ++t) th.emplace_back([&, t] { run(*rbs[t]); });
+  for (auto& t : th) t.join();
+  for (unsigned t = 0; t < n; ++t) {
+    INFO("thread " << t);
+    CHECK(same_outputs(rbs[t]->outputs(), ref.outputs()));
+    CHECK(rbs[t]->report().errors == ref.report().errors);
+  }
 }

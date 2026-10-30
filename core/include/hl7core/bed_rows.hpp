@@ -37,6 +37,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <unordered_map>
@@ -145,6 +146,37 @@ struct ObxRow {
   std::optional<float> period;
   std::array<std::string_view, kObxFields> f{};
 };
+// frugal: ISS-164  a bounded text-keyed memo (REQ-033: a builder member): flat open-addressing slots (power of two, entry
+// index + 1, 0 empty) over entries in a deque, so a reference to an entry stays valid until clear()
+template <class V>
+struct TextMemo {
+  struct Entry {
+    std::string key;
+    std::uint64_t hash = 0;
+    V v{};
+  };
+  std::deque<Entry> e;
+  std::vector<std::uint32_t> slot;
+  V* find(std::string_view key, std::uint64_t h);
+  V& add(std::string_view key, std::uint64_t h);  // key not present
+  void clear();
+};
+// frugal: ISS-164  a header recipe result (pv1_3, pid_3, pid_5, pid_18): ok, else counted `recipe` on every use
+struct HdrRes {
+  bool ok = false;
+  std::array<std::string, 3> out;  // the set's outputs the builder reads, in kHdrOut order
+};
+// frugal: ISS-164  the per-message dispatch answer of a key (kind_for result; spec: the profile's kind, or null)
+struct Disp {
+  std::string_view kind;
+  const KindSpec* spec = nullptr;
+};
+// frugal: ISS-164  one emitted OBR (per OBR dispatch, Q19): segment range and bed kind
+struct Obr {
+  std::size_t at, end;
+  const KindSpec* spec;
+  std::size_t bed;
+};
 }  // namespace bed_detail
 
 // The generated kind (hl7c_kind) of a `kinds.<k>.output` name, or -1.
@@ -185,12 +217,19 @@ class BedRowBuilder {
   // frugal: ISS-163  first_rep of a field of a segment whose has_rep flag is `rep` (false: the field is its only repetition)
   std::string_view first_rep(bool rep, std::string_view field) { return rep ? first_rep(field) : field; }
   std::string_view select_rep(std::string_view set, std::string_view field);  // frugal: ISS-142
-  const Result* recipe(std::string_view set, std::string_view text);
   void header(Header& h);
   void count(BedErr e, std::uint64_t n = 1) { rep_.errors[bed_err_name(e)] += n; }
   BedOutputs fresh() const;
-  std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
-                  std::size_t len, Tm& obr_start, ObxPat* pat);
+  // frugal: ISS-164  the rows of consecutive OBRs [first, last) of one bed kind: one walk each, then the message columns
+  // once and one Run for all their rows; pat: the first OBR scans the vendor patient codes (its OBR-7 in pat->obr_time)
+  std::size_t oru(const bed_detail::Obr* first, const bed_detail::Obr* last, const Header& h, int& seq, std::size_t len,
+                  ObxPat* pat);
+  void walk(const bed_detail::Obr& ob, ObxPat* pat);  // frugal: ISS-164  oru() phase 1: one OBR's row OBX into obx_rows_
+  // frugal: ISS-164  header recipe slot s (kHdr*) of text through hmemo_; null: no such set (not counted) or failed (counted)
+  const bed_detail::HdrRes* hrecipe(int s, std::string_view text);
+  // frugal: ISS-164  Resolver::kind_for(msg_, seg) through disp_ (seg == segment_count(): the message-level answer); after
+  // add() filled tags_ for msg_
+  bed_detail::Disp dispatch(std::size_t seg);
   // frugal: ISS-162  the cache entry index of a first-repetition OBX-3 text (kObx3None: the profile has no obx_3 set);
   // obx3_of: the row's entry, looked up once per OBX
   std::uint32_t obx3(std::string_view text);
@@ -222,6 +261,19 @@ class BedRowBuilder {
   std::vector<bed_detail::ObxRow> obx_rows_;  // frugal: ISS-154  the rows of one OBR (member scratch)
   std::vector<std::uint32_t> tags_;  // frugal: ISS-163  Message::exact_tag of each segment of msg_ (member scratch, REQ-033)
   std::vector<RunCol> run_;  // frugal: ISS-161  an OBR's run column views (member scratch, REQ-033)
+  // frugal: ISS-164  header recipe memo (REQ-033: members): per slot pv1_3, pid_3, pid_5, pid_18 the set index and a
+  // text -> result memo; results depend only on the text and the component separator (the Resolver memo rule), so the
+  // memos are cleared with the OBX-3 cache (separator change, or kDefaultMemoEntries texts, between messages)
+  std::array<std::uint32_t, 4> hset_{};
+  std::array<bed_detail::TextMemo<bed_detail::HdrRes>, 4> hmemo_;
+  // frugal: ISS-164  dispatch memo (REQ-033: members): key = the texts of every field the dispatch rules read (disp_refs_),
+  // as kind_for resolves them for a segment; used only when every rule tests components or the whole text (disp_on_)
+  std::vector<FieldRef> disp_refs_;
+  bool disp_on_ = false;
+  bed_detail::TextMemo<bed_detail::Disp> disp_;
+  std::string disp_key_;
+  std::vector<bed_detail::Obr> obrs_;     // frugal: ISS-164  the emitted OBRs of a message (member scratch)
+  std::vector<std::size_t> obr_rows_;     // frugal: ISS-164  row index where each OBR of a group starts, plus the end
   BedReport rep_;
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)
