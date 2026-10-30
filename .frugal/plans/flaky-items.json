@@ -1,0 +1,5 @@
+[
+  {"ref": "$flaky", "type": "issue", "title": "Flaky tests under load: columnar full counts errors per message and flushes tail; Java HAPI out-of-order conformance position", "tags": ["bug"],
+   "body": "Observed once each while other agents were running, passed on rerun: tests/test_bench_runtime.py::test_hl7core_py_columnar_full_counts_errors_per_message_and_flushes_tail (bench contestant deadline/budget under load) and tests/test_bench_conformance.py::test_canonical_messages_bytes_and_positions[out_of_order-java-hapi-hl7v2-1] (error positions). Next step: rerun each 20 times on an idle machine and under taskset load to find the race or budget dependence; fix so results do not depend on wall time. Regression: the same tests looped.",
+   "links": {"part_of": ["REQ-034"]}}
+]
