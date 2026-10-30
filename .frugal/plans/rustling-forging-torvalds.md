@@ -1,58 +1,71 @@
-# Plan: cut the cost of `full` and the Python binding overhead (hl7core C++ and hl7core-py)
+# Plan: comparable benchmarks (equal-work tasks for every contestant) and a streaming-latency view
 
 ## Context
-Owner request 2026-10-29, corrected: the vitals/waveform msg/s "slowness" is a mischaracterization (message size). Two real
-areas remain: (A) `full` is much slower than `extract` per byte; (B) hl7core-py overhead vs C++ (extract/tokenize ~13x below
-C++ on adt; full limited by row-dict construction and per-message call cost). Vitals and lab are simply the worst classes
-for (A) and are used as the measuring sticks.
-Measured (single core, synthetic): `extract` runs 0.86-1.35 GB/s on every class (msg/s differences are message size);
-C++ `full` MB/s: adt 206, waveform 139, alarm 71, mixed 72, lab 52, vitals 50. hl7core-py loses 3-4x only to
-row-dict construction. Profile (instructions/byte, vitals 125): header columns copied per row 31.6; UTF-8 re-check per
-string 18.0; obx_codes second pass 10.5; per-row bookkeeping ~10; time parse 8.7; whole-message UTF-8 7.0; obx_3 lookup ~7;
-Message::field calls 6.9; put_bytes byte-copy 4.3; waveform per-sample float loop 31.6 of 50. Prototypes with identical
-output hashes: vitals 52 -> 72 MB/s, waveform 165 -> 354 MB/s (items 1-4). Scratch prototypes/driver in the Plan agent's
-scratchpad (drv/drv.cpp, abl/, py/za.py); full analysis in this conversation's last report.
+P0-P4, P6, P6b of the performance plan are done (C++ `full` instr/byte vitals 138.6 -> 70.7, waveform 59 -> 19; hl7core-py
+tokenize/extract now use hc.scan). The owner requires comparable benchmarks: today the contestants do different work
+(hl7lite `full` = row dicts, hl7core `full` = columnar sizes-sink; hl7core tokenize/extract grouped 512 messages per call,
+others per message; error definitions differ; ledger `full`/`tokenize` rows for hl7core-py mix old and new semantics).
+Also: a 512-message grouped call adds latency in real-time streaming when the arrival rate is low.
+Owner decisions: equal-work `full` implemented by ALL contestants (python-hl7, hl7apy, Go, Rust, Java HAPI, hl7lite versions,
+hl7core-py, C++ hl7core); per-message calls are the primary numbers (group=1, per-message p50/p99) plus a group-size sweep
+(1/8/64/512); the binding API never requires grouping. P5 (encoded columns, ABI 6) deferred until the new numbers are in.
 
-Owner decisions: encoded columns / layout+ABI change ALLOWED; Arrow export via zero-copy large_string/large_list; hl7core-py
-bench split into columnar `full` and a separate `full-rows`; the runner's lexical_counts moves OUTSIDE the timed region.
-Defaults: no OBX-14 timestamp cache (synthetic data cannot show a gain, real-data repetition unknown; do the single-pass
-`time()` cleanup only). Profile text must be UTF-8 validated at load (verify; add the check if missing) before trusting it.
+## Part 0: structural speedups of `full` first (fusion study 2026-10-29; callgrind on HEAD 11f46f8; gains are ESTIMATES, no prototypes built)
+Vitals `add` = 5,499 instr/row (67 instr/byte); per row: per-row appends 1,405, OBR-constant `Bulk` copies 800, time() 766, oru
+walk/row setup 1,127, OBX-3 two lookups 483, parse 335. Format-neutral changes (byte-identical output, no ABI), in order:
+- F1 doubling-memcpy `repeat()` + vectorized offsets fill in batch.cpp (est. -9.3 instr/byte vitals)
+- F2 fixed-width timestamp fast path + O(1) fold-window cache in TimeResolver (still resets exactly as now; skipping the resolver is NOT
+  equivalent) (-8.1); needs tests for explicit offsets inside fold windows and sticky state, differential against parse_reference
+- F3 exact per-OBR reserve (row count already known from obx_rows_) + unchecked per-column writers (transposed writes) (-17.7; medium risk;
+  fuzz old path vs new; debug check_rows kept)
+- F4 one OBX-3 lookup per OBX (cache pointer in ObxRow, flat table, cheap hash) (-5.1)
+- F5 trusted channel name validated once at cache insert, per-segment "has repetition" flag (first_rep free), inline segment tags, no ObxRow copy
+  for non-waveform kinds (-5.5)
+- F6 alarm: cache the dispatch result and lift header columns to message level; ADT: text-keyed recipe cache; waveform: list grow without zero-fill
+Expected `perf_stage` (instr/byte): vitals 70 -> ~24, lab 73 -> ~25, alarm 62 -> ~25, adt 31 -> ~15, waveform 19 -> ~14.
+Deferred (small after F1-F3, ABI 6 + re-pin): dictionary columns, run-end columns, projection pruning, string-view columns (no gain: values are inline).
+Pins to add with F2/F3/F5: report counters (fold_second, gap_shifted, numbers.*, errors.shape) and edge-text cases (the hash pin does not
+see them; the synthetic corpora use -0500 only, so they never land in a fold window).
 
-## Items to register (frugal-capture, dry run -> confirm -> --apply -> approve; part_of REQ-034 or REQ-068)
-- P0 baseline: output-hash pin test over a slice of each corpus class (all output buffers, extend core/tests/digests.txt
-  style, fixtures from bench/corpus via a small committed sample) + runner lexical_counts outside the timed region
-  (bench/runners/hl7core/hl7core_runner.cpp, bench/run_bench.py contestant, SPEC.md note) + per-stage instructions-per-byte bench
-- P1 strings: trusted appends for pieces cut from the already-checked message; fix `put_bytes` byte-wise copy; SIMD ASCII fast
-  path in `valid_utf8` with hardware-independent dispatch (AVX2 -> SSE2 -> scalar, CON-009 gate); profile loader UTF-8 validation
-- P2 waveform: use the `decode_floats` kernel (text.hpp) for samples with per-token fallback preserving NaN/rounded/too_wide counters
-- P3 headers: write OBR-constant columns once per OBR with bulk copy and validity bits; end-of-row check once per OBR
-  (keep a debug-mode per-row invariant check)
-- P4 per-row: one OBX-3 cache per BedRowBuilder (REQ-033: member, not thread_local; cleared on separator change; recipe error
-  counts preserved), fixed array instead of `done_` vector, channel name as view, single field walk per OBX, high-water reserve
-  after take; single-pass `time()` (no timestamp cache)
-- P5 encoded columns (ABI bump to 6, additive reader support kept for 5): dictionary/run-end encoding for header and
-  low-cardinality columns; schemagen support; Python/Arrow mapping (dictionary arrays); only after P1-P4 are measured
-- P6 Python: zero-copy `KindBatch.to_arrow` (large_string/large_list over existing buffers), `Outputs.to_arrow`/`Session.take_arrow`,
-  numpy views primary; bench `full` = columnar, new `full-rows` = row dicts; compat keeps row dicts
-- P6b Python per-call overhead (area B): profile hl7core-py `tokenize`/`extract`/`full` contestants (bench/run_bench.py maker,
-  Session.add/add_list/add_buffer, Outcome objects, split_buffer, counters) on adt/alarm/lab (small messages) and find why extract is
-  ~13x below C++ (does the contestant run the whole builder?); fix: bulk `add_buffer` path with no per-message Python objects
-  (lazy Outcomes), tokenize-only and extract-only entry points in the binding if the contestant lacks them, GIL-free batch call
-  (contract REQ-033 kept); target: Python within 1.3x of C++ on adt/alarm/lab for the columnar `full` and within 2x for
-  tokenize/extract; regression guard like test_session's overhead guard
-- P7 re-bench on an idle machine pinned to one core; import to ledger; update docs/BENCHMARKS and the register notes
+## Task definitions (docs: bench/SPEC.md rewritten; each task states input, work, output, error definition)
+- `tokenize`: parse each record into segments/fields; output = (segments, fields) counts. No value conversion.
+- `extract`: tokenize + read PID, PV1, OBR and every OBX-5 (numeric text -> number); output = (segments, OBX, numeric values, sum of numeric values).
+- `records` (new equal-work "full" definition, ISS tbd): per message {control_id, MSH-7 as epoch ns, PV1-3 raw bed text, PID-3 first component}
+  and per OBX {OBX-3 text, OBX-4, value (double if the text is a number, else the string), OBX-6, OBX-11, OBX-14 as epoch ns}; epoch ns
+  computed with a small shared calendar routine from the timestamp's own offset (corpus timestamps carry offsets; offset-less -> UTC),
+  no profile/tz database; output = (messages, rows, sum of numeric values, sum of epoch ns, sum of string lengths) checksum, compared
+  across contestants on the same corpus file (any mismatch = the row is marked not comparable, never hidden). Error = message the library
+  fails to parse or whose required MSH fields are missing; counted per message.
+- hl7core-specific tasks stay but are labelled non-comparable: `full` (typed bed rows, columnar) and `full-rows` (row dicts); hl7lite `full-rows`.
+All tasks: timed region excludes file read and equivalence counting; calls are per message (group=1) unless a sweep row says otherwise.
 
-## Order
-P0 -> P1 -> P2 -> P3 -> P4 -> P6 and P6b (parallel with the C++ steps, disjoint files) -> P5 -> P7. One agent per step, at most two in flight on disjoint
-files (P6 Python can overlap P3/P4 C++). Commit per step on p0-hl7core-plan; nothing pushed. A step lands only if the output
-hash pin is identical (except P5 which re-pins with a documented format change), ctest/asan/pytest green, and CON-009 holds.
+## Items to register (frugal-capture, part_of REQ-034)
+- Q1 SPEC rewrite + schema of ledger rows: new fields `group` (messages per call), `semantics` version tag per task; summarize.py shows only
+  same-semantics rows side by side; older rows with other semantics marked `superseded` via a ledger note (rows kept, never edited).
+- Q2 per-message mode for hl7core-py/C++ tokenize/extract (scan with group=1 via hc.scan on a 1-element list or a new single-message entry
+  point with minimal per-call overhead) and a `--group N` sweep option in bench/run_bench.py and the C++ runner; p50/p99 per message; measure
+  per-call overhead (ns) and report throughput vs group size; document a recommended streaming flush policy (flush by count OR age) in
+  docs/HL7CORE_PY.md; no change to the C++ builder.
+- Q3 `records` task for the Python contestants: hl7lite (0.1.0/0.1.5/0.2.0 use their own tokenizer + public accessors), python-hl7, hl7apy, hl7core-py
+  (Session columns or scan), shared checksum helper in bench/ (one module), tests that all agree on bench/corpus fixtures.
+- Q4 `records` for C++ hl7core (BedRowBuilder rows read back, or Message walk + shared epoch routine; choose the walk so the work equals
+  the other contestants and keep `full` separately), Go, Rust, Java HAPI runners (bench/runners/go, rust, java); same checksum; runners built via existing scripts.
+- Q5 `extract` equal-work verification: audit each contestant's extract against the Q-definition (numeric conversion, sum) and fix gaps; register leftovers.
+- Q6 P7: idle pinned-core run of tokenize/extract/records (+ sweep for hl7core-py and C++), import to the ledger, regenerate docs/BENCHMARKS and summary.
+
+## Order and method
+F1 -> F2 -> F3 -> F4 -> F5 -> F6 (C++, one at a time on bed_rows.cpp/batch.cpp; Q1/Q3 Python bench work can run alongside) ->
+Q1 -> (Q2, Q3 in parallel: C++/binding vs Python bench files) -> Q4 (needs Q3's shared definition and checksum) -> Q5 -> Q6.
+One agent per step, at most two in flight on disjoint files; commit per step on p0-hl7core-plan; nothing pushed.
+No hl7lite or hl7core behavior changes except the additive single-message entry point; hl7lite baselines stay frozen.
 
 ## Verification
-cmake build + ctest, `tools/test_matrix.sh asan` (exact-size buffers, UTF-8 straddling 32-byte boundaries), full pytest,
-`perf stat -e instructions` per stage on core 5 (hardware-independent comparison), real timing only on a quiet pinned core.
-Targets (single core, C++ `full`, MB/s; from prototypes): vitals 50 -> >=72 after P1-P4 (about 120 projected), lab 59 -> 73
-(115), alarm 81 -> 108 (150), waveform 165 -> 354, adt 242 -> 316; hl7core-py columnar `full` equal to C++.
+tests/test_bench_*.py (definitions, checksum agreement of all contestants on the committed fixtures incl. one reject), ctest/asan for
+any C++ change, full pytest; smoke runs to the scratchpad; the real run needs a quiet machine, pinned with taskset (one core per
+single-thread run); results reported with MB/s, msg/s, p50/p99 per message and the group size.
 
 ## Risks
-Weaker per-row invariant (P3); UTF-8 trust (P1); SIMD dispatch must stay hardware-independent; every cache/scratch is a member
-(REQ-033); large_* Arrow types visible to consumers; P5 is an ABI/format change (digests re-pinned, differential pins reviewed).
+External libraries expose different accessors (HAPI generic parser, Rust hl7-parser, Go esequiel378), so `records` may need per-library
+glue that favors or hampers one library: every glue file is reviewed against the definition and listed in bench/RESULTS_NOTES.md.
+Epoch-ns routine duplicated in five languages: validate against one golden table of timestamps. hl7apy/HAPI are slow, so prefix runs
+(time budget) stay and are flagged. A contestant that cannot meet the definition is reported as such rather than approximated.
