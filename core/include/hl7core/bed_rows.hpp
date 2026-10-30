@@ -122,8 +122,12 @@ struct Tm {
   std::optional<std::int16_t> off;
 };
 // frugal: ISS-154  what the builder derives from one OBX-3 first-repetition text (recipe obx_3), cached per builder
+// frugal: ISS-162  key and hash kept in the entry (flat open-addressing table, entries addressed by index)
 struct Obx3 {
+  std::string key;                   // the first-repetition OBX-3 text
+  std::uint64_t hash = 0;
   bool ok = false;                   // the recipe resolved (outputs below); false: counted `recipe` on every row that uses it
+  bool name_utf8 = false;            // frugal: ISS-163  `name` is valid UTF-8 (checked once here; rows append it trusted)
   std::string name, code;            // outputs `name` (channel) and `code` (vendor patient codes)
   const KindSpec* ct_kind = nullptr;  // channel_type below is for this kind (its table and default)
   std::string_view ct;
@@ -132,8 +136,12 @@ struct Obx3 {
 };
 // frugal: ISS-154  one row OBX of an OBR: its segment, waveform period and fields 0..kObxFields-1 from one field walk
 inline constexpr std::size_t kObxFields = 22;  // OBX-21 is the highest field read
+inline constexpr std::uint32_t kObx3Unset = 0xFFFFFFFFu;  // frugal: ISS-162  ObxRow::e3 not looked up yet
+inline constexpr std::uint32_t kObx3None = 0xFFFFFFFEu;   // frugal: ISS-162  no obx_3 recipe set
 struct ObxRow {
   std::size_t at = 0;
+  std::uint32_t e3 = kObx3Unset;  // frugal: ISS-162  the OBX-3 cache entry index (one lookup per OBX)
+  bool rep = true;                // frugal: ISS-163  the segment may contain the repetition separator
   std::optional<float> period;
   std::array<std::string_view, kObxFields> f{};
 };
@@ -174,6 +182,8 @@ class BedRowBuilder {
   using Tm = bed_detail::Tm;
   Tm time(std::string_view field);
   std::string_view first_rep(std::string_view field);
+  // frugal: ISS-163  first_rep of a field of a segment whose has_rep flag is `rep` (false: the field is its only repetition)
+  std::string_view first_rep(bool rep, std::string_view field) { return rep ? first_rep(field) : field; }
   std::string_view select_rep(std::string_view set, std::string_view field);  // frugal: ISS-142
   const Result* recipe(std::string_view set, std::string_view text);
   void header(Header& h);
@@ -181,8 +191,12 @@ class BedRowBuilder {
   BedOutputs fresh() const;
   std::size_t oru(std::size_t obr, std::size_t end, const KindSpec& k, std::size_t bed_index, const Header& h, int& seq,
                   std::size_t len, Tm& obr_start, ObxPat* pat);
-  bed_detail::Obx3* obx3(std::string_view text);  // frugal: ISS-154  null: the profile has no obx_3 recipe set
-  void obx_code(const bed_detail::ObxRow& r, const Vendor& v, ObxPat& p);
+  // frugal: ISS-162  the cache entry index of a first-repetition OBX-3 text (kObx3None: the profile has no obx_3 set);
+  // obx3_of: the row's entry, looked up once per OBX
+  std::uint32_t obx3(std::string_view text);
+  std::uint32_t obx3_of(bed_detail::ObxRow& r);
+  void obx3_clear();
+  void obx_code(bed_detail::ObxRow& r, const Vendor& v, ObxPat& p);
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq);
   void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed);
 
@@ -199,14 +213,14 @@ class BedRowBuilder {
   // frugal: ISS-154  OBX-3 cache (REQ-033: a member, never thread_local/static): first-repetition text -> Obx3. The obx_3
   // results depend only on the text and the component separator (Resolver memo rule), so it is cleared when that changes;
   // bounded by kDefaultMemoEntries distinct texts (cleared between messages when full).
-  struct SvHash {
-    using is_transparent = void;
-    std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
-  };
-  std::unordered_map<std::string, bed_detail::Obx3, SvHash, std::equal_to<>> obx3_;
+  // frugal: ISS-162  flat open-addressing table: obx3_slot_ (power of two, linear probing) holds entry index + 1 (0: empty);
+  // entries are appended to obx3_ and addressed by index, so a row's index stays valid while the table grows
+  std::vector<bed_detail::Obx3> obx3_;
+  std::vector<std::uint32_t> obx3_slot_;
   std::uint32_t obx3_set_ = kNone;  // recipe index of obx_3
   char obx3_comp_ = 0;
   std::vector<bed_detail::ObxRow> obx_rows_;  // frugal: ISS-154  the rows of one OBR (member scratch)
+  std::vector<std::uint32_t> tags_;  // frugal: ISS-163  Message::exact_tag of each segment of msg_ (member scratch, REQ-033)
   std::vector<RunCol> run_;  // frugal: ISS-161  an OBR's run column views (member scratch, REQ-033)
   BedReport rep_;
   BedOutputs out_;

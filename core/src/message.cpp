@@ -31,6 +31,23 @@ void Message::clear() {
   first_.clear();
   field_begin_.clear();
   has_escape_ = false;
+  rep_any_ = rep_all_ = false;  // frugal: ISS-163
+  seg_rep_.clear();
+}
+
+// frugal: ISS-163  per-segment repetition flags of a message whose scan found the repetition separator outside MSH-2
+// (ek: end of MSH-2 in segment 0); a search per segment, paid only by such messages
+void Message::fill_rep(std::size_t ek) {
+  const std::size_t ns = seg_begin_.size();
+  seg_rep_.reserve(ns, 0);
+  std::uint32_t* const r = seg_rep_.data();
+  const char rep = seps_.rep;
+  for (std::size_t i = 0; i < ns; ++i) {
+    const std::size_t b = i == 0 ? ek : seg_begin_[i];
+    const std::size_t e = seg_end_[i];
+    r[i] = b < e && std::memchr(body_.data() + b, rep, e - b) != nullptr;
+  }
+  seg_rep_.set_size(ns);
 }
 
 void Message::emit(std::string& out) const {
@@ -178,6 +195,9 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     }
     m.first_.push_back(static_cast<std::uint32_t>(m.field_begin_.size()));
     m.has_escape_ = !Esc || body.find(esc, ek) != std::string_view::npos;
+    m.rep_all_ = !Esc;  // frugal: ISS-163
+    m.rep_any_ = Esc && body.find(s.rep, ek) != std::string_view::npos;
+    if (m.rep_any_) m.fill_rep(ek);
     return {};
   } else {
     constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
@@ -212,6 +232,9 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     const auto vesc = V::broadcast(esc);
     auto vacc = V::acc_zero();
     std::uint32_t esc_first = 0;  // escape bits of the first block outside the encoding field (ek <= 9 < kW)
+    const auto vrep = V::broadcast(s.rep);  // frugal: ISS-163  the repetition separator, collected the same way
+    auto racc = V::acc_zero();
+    std::uint32_t rep_first = 0;
     for (; i + V::kW <= n; i += V::kW) {
       if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
         grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
@@ -219,8 +242,13 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       std::uint32_t mf, mt;
       V::masks(base + i, fs, mf, mt);
       if constexpr (Esc) {
-        if (i == 0) esc_first = V::esc_mask(base, esc) & ~((1u << ek) - 1u);
-        else vacc = V::acc_step(base + i, vesc, vacc);
+        if (i == 0) {
+          esc_first = V::esc_mask(base, esc) & ~((1u << ek) - 1u);
+          rep_first = V::esc_mask(base, s.rep) & ~((1u << ek) - 1u);
+        } else {
+          vacc = V::acc_step(base + i, vesc, vacc);
+          racc = V::acc_step(base + i, vrep, racc);
+        }
       }
       const std::uint32_t prev = (mt << 1) | carry;
       std::uint32_t ends = mt & ~prev & V::kMask, begs = ~mt & prev & V::kMask;
@@ -261,6 +289,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       }
       if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
       if (Esc && c == esc && q >= ek) esc_first = 1;
+      if (Esc && c == s.rep && q >= ek) rep_first = 1;
       pt = t;
     }
     if (pt) {
@@ -277,6 +306,9 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     m.first_.set_size(nseg + 1);
     m.field_begin_.set_size(nf);
     m.has_escape_ = !Esc || esc_first != 0 || V::acc_any(vacc);
+    m.rep_all_ = !Esc;  // frugal: ISS-163
+    m.rep_any_ = Esc && (rep_first != 0 || V::acc_any(racc));
+    if (m.rep_any_) m.fill_rep(ek);
     return {};
   }
 }

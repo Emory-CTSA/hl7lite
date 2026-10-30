@@ -406,6 +406,104 @@ TEST_CASE("has_escape: false for an escape only in MSH-2, true after it, reset b
   CHECK_FALSE(m.has_escape());
 }
 
+// has_rep(i) (ISS-163): the repetition separator occurs in segment i outside MSH-2 of segment 0.
+namespace {
+// Independent reference: search each segment's text, segment 0 from the end of MSH-2.
+bool ref_has_rep(const Message& m, std::size_t i) {
+  string_view s = m.segment(i);
+  if (i == 0) {
+    std::size_t ek = 4;
+    while (ek < s.size() && s[ek] != s[3]) ++ek;
+    s.remove_prefix(ek);
+  }
+  return s.find(m.separators().rep) != string_view::npos;
+}
+void check_rep(const string& text, const char* what) {
+  const auto buf = std::make_unique<char[]>(text.size());
+  std::memcpy(buf.get(), text.data(), text.size());
+  const string_view in(buf.get(), text.size());
+  Message m;
+  ParseOptions off;
+  off.escape_flag = false;
+  for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+    if (!detail::scan_available(k)) continue;
+    if (!detail::parse_as(k, in, m).ok()) return;
+    for (std::size_t i = 0; i < m.segment_count(); ++i) {
+      INFO(what << ": scan " << static_cast<int>(k) << " size " << text.size() << " segment " << i);
+      REQUIRE(m.has_rep(i) == ref_has_rep(m, i));
+    }
+    CHECK_FALSE(m.has_rep(m.segment_count()));
+    REQUIRE(detail::parse_as(k, in, m, off).ok());
+    for (std::size_t i = 0; i < m.segment_count(); ++i) REQUIRE(m.has_rep(i));  // not scanned: "may contain"
+  }
+}
+}  // namespace
+
+// frugal: verifies ISS-163
+TEST_CASE("has_rep: a repetition separator at every position, per segment, every scan kernel") {
+  for (const char* term : {"\r", "\n", "\r\n"}) {
+    const string head = string("MSH|^~\\&|SND|FAC") + term + "PID|1||X1" + term + "OBX|1|ST|T||";
+    for (std::size_t len = 0; len <= 140; len += 7) {
+      const string base = head + string(len, 'x') + term + "OBX|2|ST|U||y";
+      check_rep(base, "no repetition");  // MSH-2 alone: false everywhere
+      for (std::size_t at = 4; at < base.size(); ++at) {
+        if (base[at] == '\r' || base[at] == '\n' || base[at] == '|') continue;
+        string s = base;
+        s[at] = '~';
+        check_rep(s, "one repetition");
+      }
+    }
+  }
+  for (const char* name : testutil::kFixtureFiles)
+    for (const string& rec : testutil::fixture_records(name)) check_rep(rec, name);
+}
+
+// frugal: verifies ISS-163
+TEST_CASE("has_rep: non-default separators, MSH-2 only, reset by the next parse and by clear") {
+  Message m;
+  REQUIRE(parse(string("MSH|^~\\&|A|B\rPID|1||X"), m).ok());
+  CHECK_FALSE(m.has_rep(0));
+  CHECK_FALSE(m.has_rep(1));
+  REQUIRE(parse(string("MSH|^~\\&|A|B\rPID|1||X~Y\rPV1|1"), m).ok());
+  CHECK_FALSE(m.has_rep(0));
+  CHECK(m.has_rep(1));
+  CHECK_FALSE(m.has_rep(2));
+  REQUIRE(parse(string("MSH|^~\\&|A~|B\rPID|1||X"), m).ok());
+  CHECK(m.has_rep(0));
+  CHECK_FALSE(m.has_rep(1));
+  REQUIRE(parse(string("MSH#*!\\%#A#B\rPID#1##X~Y!Z"), m).ok());  // '!' is the repetition separator, '~' plain text
+  CHECK_FALSE(m.has_rep(0));
+  CHECK(m.has_rep(1));
+  m.clear();
+  CHECK_FALSE(m.has_rep(0));
+  REQUIRE(parse(string("MSH|^~\\&|A|B\rMSH|^~\\&|C"), m).ok());  // a second MSH's MSH-2 is ordinary text of that segment
+  CHECK_FALSE(m.has_rep(0));
+  CHECK(m.has_rep(1));
+}
+
+// frugal: verifies ISS-163
+TEST_CASE("exact_tag equals is_segment for unusual segment names") {
+  const string names[] = {"OBX", "OBXX", "OB", "O", "obx", "ZOBX", "OBXOBX", "OBR", "PV1", "MSHX", "ZZZZ", "Z", "PID"};
+  string text = "MSH|^~\\&|A";
+  for (const string& n : names) text += "\r" + n + "|1|x";
+  text += "\rOBX";             // no field separator: the whole segment is the name
+  text += string("\rOBX\0|1", 7);  // a NUL inside a four-byte name
+  text += string("\rOB\0|1", 6);
+  text += "\r|1|x";            // an empty name
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  const std::uint32_t tags[] = {segment_tag("OBX"), segment_tag("OBXX"), segment_tag("OB"), segment_tag("O"),
+                                segment_tag("obx"), segment_tag("ZOBX"), segment_tag("OBR"), segment_tag("PV1"),
+                                segment_tag("MSH"), segment_tag("MSHX"), segment_tag("ZZZZ"), segment_tag("Z"), segment_tag("PID")};
+  for (std::size_t i = 0; i <= m.segment_count(); ++i)
+    for (const std::uint32_t t : tags) {
+      INFO("segment " << i << " tag " << t);
+      CHECK((m.exact_tag(i) == t) == m.is_segment(i, t));
+    }
+  CHECK(m.exact_tag(m.segment_count() - 3) == 0);  // "OBX\0" is not OBX
+  CHECK(m.exact_tag(m.segment_count() - 4) == segment_tag("OBX"));
+}
+
 // frugal: verifies REQ-046
 TEST_CASE("has_escape opt-out: escape_flag = false parses the same index and reports true in every scan kernel") {
   ParseOptions off;

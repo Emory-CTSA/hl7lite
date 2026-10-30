@@ -1423,3 +1423,149 @@ TEST_CASE("bed rows: time counters equal the old time path on DST streams (ISS-1
   CHECK(want["fold_second"] > 0);
   CHECK(want["gap_shifted"] > 0);
 }
+
+// ISS-162 (flat OBX-3 table, one lookup per OBX) and ISS-163 (per-segment repetition flag, exact tags, rows walked in place).
+namespace {
+const string kHr = "147842^MDC_ECG_HEART_RATE^MDC";
+string ch(std::size_t i) { return std::to_string(100000 + i) + "^CH" + std::to_string(i) + "^MDC"; }
+}  // namespace
+
+// frugal: verifies ISS-162
+TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the next message, values unchanged", "[bed_rows][iss162]") {
+  BedRowBuilder rb(emory());
+  const std::size_t n = kDefaultMemoEntries + 10;  // the table grows (and rehashes) while the OBR's rows hold entry indexes
+  string big = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + kHr + "||1|bpm\r";
+  for (std::size_t i = 0; i < n; ++i) big += "OBX|1|NM|" + ch(i) + "||2|bpm\r";
+  big += "OBX|1|NM|" + kHr + "||3|bpm\r";
+  const string small = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + ch(n - 1) + "||4|bpm\rOBX|1|NM|" +
+                       kHr + "||5|bpm\rOBX|1|NM|" + ch(7) + "||6|bpm\r";
+  for (const string* m : std::vector<const string*>{&big, &small, &big, &small}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(static_cast<std::size_t>(v.rows()) == 2 * (n + 2 + 3));
+  for (std::size_t pass = 0, r = 0; pass < 2; ++pass) {
+    INFO("pass " << pass);
+    CHECK(str(v, "channel", r) == "MDC_ECG_HEART_RATE");
+    CHECK(str(v, "channel_type", r++) == "NUM");
+    for (std::size_t i = 0; i < n; ++i, ++r) {
+      if (str(v, "channel", r) != "CH" + std::to_string(i)) FAIL("row " << r << " channel " << str(v, "channel", r).value_or("<null>"));
+      if (str(v, "channel_type", r) != "other") FAIL("row " << r);
+    }
+    CHECK(str(v, "channel", r++) == "MDC_ECG_HEART_RATE");
+    CHECK(str(v, "channel", r++) == "CH" + std::to_string(n - 1));
+    CHECK(str(v, "channel", r) == "MDC_ECG_HEART_RATE");
+    CHECK(f32(v, "value", r++) == 5.0f);
+    CHECK(str(v, "channel", r++) == "CH7");
+  }
+  CHECK(err(rb, BedErr::recipe) == 0);
+  CHECK(err(rb, BedErr::shape) == 0);
+}
+
+// frugal: verifies ISS-162
+TEST_CASE("bed rows: the OBX-3 key is the first repetition under the message's own repetition separator", "[bed_rows][iss162]") {
+  BedRowBuilder rb(emory());
+  const string obx = "OBX|1|NM|147842#X^MDC_A^MDC||72|bpm\r";
+  const string tilde = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + obx;  // '#' is text: one repetition
+  const string hash = "MSH|^#\\&|APP|FAC|R|R|20240102030405-0500||ORU^R01|C2|P|2.6\r" + kPid + kPv1 + vitals_obr() + obx;
+  for (const string* m : {&tilde, &hash, &tilde, &hash}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 4);
+  for (std::size_t r = 0; r < 4; ++r) {
+    INFO("row " << r);
+    CHECK(str(v, "channel", r) == (r % 2 == 0 ? "MDC_A" : "147842"));
+    CHECK(str(v, "obx_id", r) == "147842#X^MDC_A^MDC");
+  }
+  CHECK(err(rb, BedErr::shape) == 2);  // OBX-3 of each '#' message
+}
+
+// frugal: verifies ISS-162
+// frugal: verifies ISS-163
+TEST_CASE("bed rows: repetitions at the start, end and escaped, with cached bad OBX-3 and vendor codes", "[bed_rows][iss162][iss163]") {
+  BedRowBuilder rb(emory());
+  const string obx = "OBX|1|NM|" + kHr + "||1|bpm\r"          // no repetition anywhere in the segment
+                     "OBX|2|NM|" + bad_obx3() + "~x||2|bpm\r"  // shape + recipe
+                     "OBX|3|NM|\"\"||3|bpm\r"                  // empty_channel
+                     "OBX|4|NM|~" + kHr + "||4|bpm\r"          // empty first repetition: shape + empty_channel
+                     "OBX|5|NM|" + kHr + "~||5|bpm\r"          // shape, channel kept
+                     "OBX|6|NM|" + kHr + "\\R\\x||6|bpm\r"     // escaped: no repetition
+                     "OBX|7|ST|3426^MRN^CAPSULE||DEFMRN~X\r"   // vendor mrn: the first repetition of OBX-5
+                     "OBX|8|NM|" + kHr + "||7~8|bpm\r";        // repetition only in OBX-5: value 7, value_text whole
+  const string dflt = msh("ORU^R01", "2.6") + kPid + kPv1 + obr_src("DEV_1") + obx;
+  const string plain = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + obx;
+  for (const string* m : {&dflt, &plain, &dflt}) REQUIRE(rb.add(*m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 24);
+  for (std::size_t r = 0; r < 24; ++r) {
+    INFO("row " << r);
+    const std::size_t k = r % 8;
+    const bool hr = k == 0 || k == 4 || k == 5 || k == 7;
+    CHECK(str(v, "channel", r) == (hr ? std::optional<string>("MDC_ECG_HEART_RATE") : k == 6 ? std::optional<string>("MRN") : std::nullopt));
+    CHECK(i32(v, "obx_seg", r) == static_cast<std::int32_t>(k + 4));
+  }
+  CHECK(str(v, "obx_id", 5) == kHr + "\\R\\x");
+  CHECK(str(v, "obx_id", 3) == "~" + kHr);
+  CHECK(f32(v, "value", 7) == 7.0f);
+  CHECK(str(v, "value_text", 7) == "7~8");
+  CHECK(err(rb, BedErr::shape) == 9);   // OBX 2, 4, 5 per message
+  CHECK(err(rb, BedErr::recipe) == 3);  // OBX 2 per message, cached after the first
+  CHECK(err(rb, BedErr::empty_channel) == 6);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  std::size_t obx_rows = 0;
+  for (std::size_t r = 0; r < static_cast<std::size_t>(p.rows()); ++r)
+    if (u8(p, "source", r) == 2) {
+      ++obx_rows;
+      CHECK(str(p, "patient_id", r) == "DEFMRN");
+    }
+  CHECK(obx_rows == 3);
+}
+
+// frugal: verifies ISS-163
+TEST_CASE("bed rows: unusual segment names are not OBX/OBR rows, a bare OBX is", "[bed_rows][iss163]") {
+  BedRowBuilder rb(emory());
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + kHr + "||1|bpm\r" + "OBXX|2|NM|" + kHr +
+                   "||2|bpm\r" + string("OBX\0|3|NM|", 10) + kHr + "||3|bpm\r" + "obx|4|NM|" + kHr + "||4|bpm\rZOBX|5\r" +
+                   string("OBR\0|9\r", 7) + "OB|6\rOBX\r" + "OBX|7|NM|" + kHr + "||7|bpm\r";
+  REQUIRE(rb.add(m).err == BedErr::ok);
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 3);
+  CHECK(f32(v, "value", 0) == 1.0f);
+  CHECK(i32(v, "obx_seg", 1) == 11);  // the bare OBX: a row of nulls
+  CHECK(str(v, "channel", 1) == std::nullopt);
+  CHECK(f32(v, "value", 2) == 7.0f);
+  CHECK(i32(v, "seq", 2) == 2);
+  CHECK(err(rb, BedErr::empty_channel) == 1);
+}
+
+// frugal: verifies ISS-163
+TEST_CASE("bed rows: rows keep segment order across OBRs and messages, other kinds in between", "[bed_rows][iss163]") {
+  BedRowBuilder rb(emory());
+  const string adt = msh("ADT^A01", "2.6") + kPid + kPv1;
+  auto oru = [](int base) {
+    string s = msh("ORU^R01", "2.6", "20240102030405-0500", "C" + std::to_string(base)) + kPid + kPv1;
+    for (int o = 0; o < 2; ++o) {
+      s += vitals_obr();
+      for (int x = 0; x < 3; ++x) s += "OBX|" + std::to_string(x + 1) + "|NM|" + ch(static_cast<std::size_t>(x)) + "||" +
+                                    std::to_string(base + 3 * o + x) + "|bpm\r";
+    }
+    return s;
+  };
+  std::int64_t off = 0;
+  for (int i = 0; i < 4; ++i) {
+    REQUIRE(rb.add(oru(10 * i), off).err == BedErr::ok);
+    off += 1000;
+    REQUIRE(rb.add(adt, off).err == BedErr::ok);
+    off += 1000;
+  }
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 24);
+  for (std::size_t r = 0; r < 24; ++r) {
+    INFO("row " << r);
+    const std::size_t msg = r / 6, in = r % 6;
+    CHECK(f32(v, "value", r) == static_cast<float>(10 * msg + in));
+    CHECK(i32(v, "seq", r) == static_cast<std::int32_t>(in));
+    CHECK(str(v, "channel", r) == "CH" + std::to_string(in % 3));
+    CHECK(i64(v, "source_offset", r) == static_cast<std::int64_t>(2000 * msg));
+    CHECK(str(v, "control_id", r) == "C" + std::to_string(10 * msg));
+    CHECK(i32(v, "obx_seg", r) == static_cast<std::int32_t>(in < 3 ? 4 + in : 5 + in));
+  }
+  CHECK(rb.outputs().adt_events.rows() == 4);
+}

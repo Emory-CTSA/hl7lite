@@ -557,30 +557,34 @@ void put_bed_common(W& w, const bed_detail::Header& h, std::size_t len) {
 void BedRowBuilder::header(Header& h) {
   const Message& m = msg_;
   const char cs = m.separators().comp;
+  const bool r0 = m.has_rep(0);  // frugal: ISS-163  per-segment repetition flags: first_rep free when absent
   h.msh_time = time(m.field(0, 7));
   h.hl7_type = m.field(0, 9);
-  h.control_id = first_rep(m.field(0, 10));
+  h.control_id = first_rep(r0, m.field(0, 10));
   // frugal: ISS-144 (W1, DV-13): MSH-3/4/21 whole, MSH-11 component 1
   h.sending_app = m.field(0, 3);
   h.sending_facility = m.field(0, 4);
-  h.processing_id = comp(first_rep(m.field(0, 11)), 1, cs);
+  h.processing_id = comp(first_rep(r0, m.field(0, 11)), 1, cs);
   h.msg_profile = m.field(0, 21);
   if (h.pv1 != kNoCol) {
+    const bool rv = m.has_rep(h.pv1);
     h.bed_raw = m.field(h.pv1, 3);
-    if (const std::string_view b = nul(first_rep(h.bed_raw)); !b.empty())
+    if (const std::string_view b = nul(first_rep(rv, h.bed_raw)); !b.empty())
       if (const Result* r = recipe("pv1_3", b)) {
         h.hospital.assign(r->get("hospital"));
         h.unit.assign(r->get("unit"));
         h.bed.assign(r->get("bed"));
       }
-    h.patient_class = comp(first_rep(m.field(h.pv1, 2)), 1, cs);
-    h.pv119 = nul(comp(first_rep(m.field(h.pv1, 19)), 1, cs));
+    h.patient_class = comp(first_rep(rv, m.field(h.pv1, 2)), 1, cs);
+    h.pv119 = nul(comp(first_rep(rv, m.field(h.pv1, 19)), 1, cs));
   }
   if (h.pid != kNoCol) {
+    // frugal: ISS-163  select_rep of a field without the repetition separator is the field itself
+    const bool rp = m.has_rep(h.pid);
     h.pid3_raw = m.field(h.pid, 3);  // frugal: ISS-144 (W8)
     h.pid5_raw = m.field(h.pid, 5);
-    if (const Result* r = recipe("pid_3", nul(select_rep("pid_3", h.pid3_raw)))) h.mrn.assign(r->get("mrn"));
-    const std::string_view p5 = nul(select_rep("pid_5", h.pid5_raw));
+    if (const Result* r = recipe("pid_3", nul(rp ? select_rep("pid_3", h.pid3_raw) : h.pid3_raw))) h.mrn.assign(r->get("mrn"));
+    const std::string_view p5 = nul(rp ? select_rep("pid_5", h.pid5_raw) : h.pid5_raw);
     if (const Result* r = recipe("pid_5", p5)) {
       h.last.assign(r->get("last_name"));
       h.first.assign(r->get("first_name"));
@@ -588,33 +592,105 @@ void BedRowBuilder::header(Header& h) {
     } else {
       h.middle.assign(comp(p5, 3, cs));  // PID-5 component 3 (Q29) when the recipe fails
     }
-    if (const Result* r = recipe("pid_18", nul(first_rep(m.field(h.pid, 18))))) h.visit18.assign(nul(r->get("visit")));
+    if (const Result* r = recipe("pid_18", nul(first_rep(rp, m.field(h.pid, 18))))) h.visit18.assign(nul(r->get("visit")));
   }
 }
 
+namespace {
+// frugal: ISS-162  word-at-a-time multiply-xorshift hash of the whole text (every byte counts: no prefix/suffix shortcut a
+// crafted feed could collide on)
+inline std::uint64_t obx3_hash(std::string_view s) {
+  constexpr std::uint64_t kM = 0x9E3779B97F4A7C15ull;
+  std::uint64_t h = 0x243F6A8885A308D3ull ^ (s.size() * kM);
+  std::size_t i = 0;
+  for (; i + 8 <= s.size(); i += 8) {
+    std::uint64_t w;
+    std::memcpy(&w, s.data() + i, 8);
+    h = (h ^ w) * kM;
+    h ^= h >> 31;
+  }
+  if (i < s.size()) {  // the tail by fixed-size (overlapping) loads, no variable-length memcpy call
+    const char* const e = s.data() + s.size();
+    std::uint64_t w;
+    if (s.size() >= 8) {
+      std::memcpy(&w, e - 8, 8);
+    } else if (s.size() >= 4) {
+      std::uint32_t a, b;
+      std::memcpy(&a, s.data(), 4);
+      std::memcpy(&b, e - 4, 4);
+      w = a | (static_cast<std::uint64_t>(b) << 32);
+    } else {
+      w = static_cast<unsigned char>(s[0]) | (static_cast<std::uint64_t>(static_cast<unsigned char>(s[s.size() / 2])) << 8) |
+          (static_cast<std::uint64_t>(static_cast<unsigned char>(e[-1])) << 16);
+    }
+    h = (h ^ w) * kM;
+  }
+  h ^= h >> 29;
+  h *= 0xBF58476D1CE4E5B9ull;
+  return h ^ (h >> 32);
+}
+}  // namespace
+
+void BedRowBuilder::obx3_clear() {
+  obx3_.clear();
+  std::fill(obx3_slot_.begin(), obx3_slot_.end(), 0u);
+}
+
 // frugal: ISS-154  the cached obx_3 entry of a first-repetition OBX-3 text (resolved once per distinct text and component
-// separator); null when the profile has no obx_3 set. No error is counted here: the callers count as before.
-bed_detail::Obx3* BedRowBuilder::obx3(std::string_view text) {
-  if (obx3_set_ == kNone) return nullptr;
-  if (const auto it = obx3_.find(text); it != obx3_.end()) return &it->second;
+// separator); kObx3None when the profile has no obx_3 set. No error is counted here: the callers count as before.
+// frugal: ISS-162  one hash and probe per call; the table doubles at half load (entries keep their indexes)
+std::uint32_t BedRowBuilder::obx3(std::string_view text) {
+  if (obx3_set_ == kNone) return bed_detail::kObx3None;
+  const std::uint64_t h = obx3_hash(text);
+  if (obx3_slot_.empty()) obx3_slot_.assign(64, 0u);
+  std::size_t mask = obx3_slot_.size() - 1, s = static_cast<std::size_t>(h) & mask;
+  for (std::uint32_t v; (v = obx3_slot_[s]) != 0; s = (s + 1) & mask) {
+    const bed_detail::Obx3& e = obx3_[v - 1];
+    if (e.hash == h && e.key == text) return v - 1;
+  }
   const Result& r = res_.resolve(obx3_set_, text, msg_.separators());
   bed_detail::Obx3 e;
+  e.key.assign(text);
+  e.hash = h;
   e.ok = r.ok();
   if (e.ok) {
     e.name.assign(r.get("name"));
     e.code.assign(r.get("code"));
+    e.name_utf8 = valid_utf8(e.name);  // frugal: ISS-163
   }
-  return &obx3_.emplace(std::string(text), std::move(e)).first->second;
+  const std::uint32_t idx = static_cast<std::uint32_t>(obx3_.size());
+  obx3_.push_back(std::move(e));
+  if (2 * obx3_.size() > obx3_slot_.size()) {  // grow and reinsert by the stored hashes
+    obx3_slot_.assign(2 * obx3_slot_.size(), 0u);
+    mask = obx3_slot_.size() - 1;
+    for (std::uint32_t i = 0; i < obx3_.size(); ++i) {
+      std::size_t t = static_cast<std::size_t>(obx3_[i].hash) & mask;
+      while (obx3_slot_[t]) t = (t + 1) & mask;
+      obx3_slot_[t] = i + 1;
+    }
+  } else {
+    obx3_slot_[s] = idx + 1;
+  }
+  return idx;
+}
+
+// frugal: ISS-162  the row's OBX-3 entry: the raw first repetition (not counted here), looked up on first use only
+std::uint32_t BedRowBuilder::obx3_of(bed_detail::ObxRow& r) {
+  if (r.e3 == bed_detail::kObx3Unset) {
+    const std::string_view f3 = r.f[3];
+    r.e3 = obx3(r.rep ? f3.substr(0, f3.find(msg_.separators().rep)) : f3);
+  }
+  return r.e3;
 }
 
 // The vendor (Resolver::vendor_for) patient codes of one OBX, matched on the obx_3 `code` output (the first value of each
 // role over the OBR's OBX in segment order).
 // frugal: ISS-154  the role comes from the OBX-3 cache entry (computed once per entry and vendor)
-void BedRowBuilder::obx_code(const bed_detail::ObxRow& row, const Vendor& v, ObxPat& p) {
-  const std::string_view f3 = row.f[3];
-  bed_detail::Obx3* const e = obx3(f3.substr(0, f3.find(msg_.separators().rep)));
-  if (!e || !e->ok || e->code.empty()) return;  // a failing recipe is counted when the row is built
-  bed_detail::Obx3& c = *e;
+void BedRowBuilder::obx_code(bed_detail::ObxRow& row, const Vendor& v, ObxPat& p) {
+  const std::uint32_t ei = obx3_of(row);
+  if (ei == bed_detail::kObx3None) return;
+  bed_detail::Obx3& c = obx3_[ei];
+  if (!c.ok || c.code.empty()) return;  // a failing recipe is counted when the row is built
   if (c.role_vendor != &v) {
     static constexpr const char* kRoles[] = {"mrn", "visit", "first_name", "last_name", "middle_initial", "name"};
     c.role_vendor = &v;
@@ -624,7 +700,8 @@ void BedRowBuilder::obx_code(const bed_detail::ObxRow& row, const Vendor& v, Obx
   }
   if (c.role < 0) return;
   std::string_view val = row.f[5];
-  if (const std::size_t k = val.find(msg_.separators().rep); k != std::string_view::npos) val = val.substr(0, k);
+  if (const std::size_t k = row.rep ? val.find(msg_.separators().rep) : std::string_view::npos; k != std::string_view::npos)
+    val = val.substr(0, k);
   p.found = true;
   std::optional<std::string_view>* const slots[] = {&p.mrn, &p.visit, &p.first, &p.last, &p.middle};
   if (c.role < 5) {
@@ -715,11 +792,12 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   RecordBatch& b = out_.bed[bed_index];
   const int kind = b.kind();
   const std::string_view o4 = m.field(obr, 4);  // frugal: ISS-144 (W4): `service` = OBR-4 whole
-  const std::string_view src = first_rep(m.field(obr, 21));
+  const bool robr = m.has_rep(obr);  // frugal: ISS-163
+  const std::string_view src = first_rep(robr, m.field(obr, 21));
   obr_start = time(m.field(obr, 7));
   // frugal: ISS-143 (W11): an empty OBR-8 means OBR-7 (end = start)
   const std::string_view o8 = m.field(obr, 8);
-  const Tm obr_end = nul(comp(o8.substr(0, o8.find(sp.rep)), 1, sp.comp)).empty() ? obr_start : time(o8);
+  const Tm obr_end = nul(comp(robr ? o8.substr(0, o8.find(sp.rep)) : o8, 1, sp.comp)).empty() ? obr_start : time(o8);
   const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
   const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
   const bool alarm = kind == HL7C_KIND_BED_ALARM;
@@ -733,23 +811,33 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
   std::size_t pending = 0;  // rows[pending..] have no period yet
   bed_detail::ObxRow cur;
   for (std::size_t j = obr + 1; j < end; ++j) {
-    if (!m.is_segment(j, kObx)) continue;
+    if (tags_[j] != kObx) continue;  // frugal: ISS-163  the tag found once in add()
+    if (!wave) {  // frugal: ISS-163  every OBX is a row: walk straight into it (no ObxRow copy)
+      bed_detail::ObxRow& x = rows.emplace_back();  // value-initialised: fields empty, e3 unset
+      x.at = j;
+      x.rep = m.has_rep(j);
+      m.for_each_field(j, [&x](std::size_t n, std::string_view v) {
+        if (n < bed_detail::kObxFields) x.f[n] = v;
+      });
+      if (vend) obx_code(x, *vend, *pat);
+      continue;
+    }
     // frugal: ISS-154  one field walk per OBX
     cur.at = j;
+    cur.e3 = bed_detail::kObx3Unset;
+    cur.rep = m.has_rep(j);
     cur.f.fill(std::string_view());
     m.for_each_field(j, [&cur](std::size_t n, std::string_view v) {
       if (n < bed_detail::kObxFields) cur.f[n] = v;
     });
     if (vend) obx_code(cur, *vend, *pat);
-    if (!wave) {
-      rows.push_back(cur);
-      continue;
-    }
     // waveform: the period OBX (name contains the marker) and the sample OBX (OBX-2 == sample_value_type)
-    const std::string_view f3 = first_rep(cur.f[3]);
-    const bed_detail::Obx3* r3 = k.sample_period_contains.empty() || f3.empty() ? nullptr : obx3(f3);
+    const std::string_view f3 = first_rep(cur.rep, cur.f[3]);
+    const std::uint32_t i3 = k.sample_period_contains.empty() || f3.empty() ? bed_detail::kObx3None
+                                                                           : cur.e3 != bed_detail::kObx3Unset ? cur.e3 : (cur.e3 = obx3(f3));
+    const bed_detail::Obx3* r3 = i3 == bed_detail::kObx3None ? nullptr : &obx3_[i3];
     if (r3 && r3->ok && r3->name.find(k.sample_period_contains) != std::string_view::npos) {
-      const std::string_view t = comp(first_rep(cur.f[5]), 1, sp.comp);
+      const std::string_view t = comp(first_rep(cur.rep, cur.f[5]), 1, sp.comp);
       float v;
       std::optional<float> pv;
       if (t.empty()) {
@@ -760,7 +848,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
         rep_.numbers.rounded += st == detail::fs_rounded;
         rep_.numbers.too_wide += st == detail::fs_too_wide;
         // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the profile's unit (ms)
-        const std::string_view f6 = first_rep(cur.f[6]);
+        const std::string_view f6 = first_rep(cur.rep, cur.f[6]);
         std::string u(comp(f6, 1, sp.comp));
         if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
         for (char& c : u) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -776,7 +864,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
       pending = rows.size();
       continue;
     }
-    if (k.sample_value_type.empty() || first_rep(cur.f[2]) == k.sample_value_type) rows.push_back(cur);
+    if (k.sample_value_type.empty() || first_rep(cur.rep, cur.f[2]) == k.sample_value_type) rows.push_back(cur);
     else count(BedErr::skipped_obx);
   }
   if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
@@ -806,7 +894,7 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     put_bed_common(w, h, len);
     w.field(f_src, src);
     w.field(f_service, o4);
-    w.field(f_service_code, comp(first_rep(o4), 1, sp.comp));
+    w.field(f_service_code, comp(first_rep(robr, o4), 1, sp.comp));
     w.ts(f_obr_start_ns, obr_start.ns);
     w.ts(f_obr_end_ns, obr_end.ns);
   }
@@ -816,25 +904,28 @@ std::size_t BedRowBuilder::oru(std::size_t obr, std::size_t end, const KindSpec&
     return row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default);
   };
   Run w(b, kind, trusted_, rows.size(), preset_, run_, bytes);
-  for (const bed_detail::ObxRow& x : rows) {
+  for (bed_detail::ObxRow& x : rows) {
     const std::size_t j = x.at;
     w.row(n);
     w.i32(f_seq, seq++);
-    w.field(f_value_type, first_rep(x.f[2]));
+    w.field(f_value_type, first_rep(x.rep, x.f[2]));
     const std::string_view o3 = x.f[3];
-    const std::string_view f3 = nul(first_rep(o3));
+    const std::string_view f3 = nul(first_rep(x.rep, o3));
     // frugal: ISS-154  channel and channel_type from the OBX-3 cache; a cached failing recipe counts `recipe` on each row
+    // frugal: ISS-162  the entry found in the walk (nul() only empties `""`, so a non-empty f3 is the walk's key)
     bed_detail::Obx3* e = nullptr;
     if (f3.empty()) {
       count(BedErr::empty_channel);
-    } else if ((e = obx3(f3)) && !e->ok) {
-      count(BedErr::recipe);
+    } else if (const std::uint32_t ei = x.e3 != bed_detail::kObx3Unset ? x.e3 : (x.e3 = obx3(f3)); ei != bed_detail::kObx3None) {
+      e = &obx3_[ei];
+      if (!e->ok) count(BedErr::recipe);
     }
     const std::string_view name = e && e->ok ? std::string_view(e->name) : std::string_view();
     w.field(f_obx_id, o3);
     w.field(f_obx_subid, x.f[4]);
     w.field(f_obx_instance_id, x.f[21]);
-    w.str(f_channel, name);
+    if (e && e->ok && e->name_utf8) w.ptext(f_channel, name);  // frugal: ISS-163  validated once at cache insert
+    else w.str(f_channel, name);
     if (ct) {
       if (e && e->ct_kind != &k) {
         e->ct = channel_type(name);
@@ -936,24 +1027,29 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
                  static_cast<unsigned char>(s.esc) | static_cast<unsigned char>(s.sub)) & 0x80) == 0;
     // frugal: ISS-154  the OBX-3 cache holds results for one component separator, at most kDefaultMemoEntries texts
     if (s.comp != obx3_comp_ || obx3_.size() >= kDefaultMemoEntries) {
-      obx3_.clear();
+      obx3_clear();
       obx3_comp_ = s.comp;
     }
   }
   Header h;
   std::size_t first_obr = kNoCol;
   bool obx_early = false;
-  for (std::size_t i = 1; i < m.segment_count(); ++i) {
-    if (m.is_segment(i, kMsh)) return reject(BedErr::multiple_msh);
-    if (m.is_segment(i, kPid)) {
+  // frugal: ISS-163  one exact tag per segment (tags_), compared inline here and in oru()
+  const std::size_t nseg = m.segment_count();
+  tags_.resize(nseg);
+  tags_[0] = kMsh;
+  for (std::size_t i = 1; i < nseg; ++i) {
+    const std::uint32_t t = tags_[i] = m.exact_tag(i);
+    if (t == kMsh) return reject(BedErr::multiple_msh);
+    if (t == kPid) {
       if (h.pid == kNoCol) h.pid = i;
-    } else if (m.is_segment(i, kPv1)) {
+    } else if (t == kPv1) {
       if (h.pv1 == kNoCol) h.pv1 = i;
-    } else if (m.is_segment(i, kEvn)) {
+    } else if (t == kEvn) {
       if (h.evn == kNoCol) h.evn = i;
-    } else if (m.is_segment(i, kObr)) {
+    } else if (t == kObr) {
       if (first_obr == kNoCol) first_obr = i;
-    } else if (m.is_segment(i, kObx) && first_obr == kNoCol) {
+    } else if (t == kObx && first_obr == kNoCol) {
       obx_early = true;
     }
   }
@@ -963,7 +1059,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
   if (adt && h.pid == kNoCol) return reject(BedErr::missing_pid);  // frugal: ISS-137 (Q36)
   {
     const std::string_view c = m.field(0, 10);
-    o.control_id.assign(c.substr(0, c.find(m.separators().rep)));
+    o.control_id.assign(m.has_rep(0) ? c.substr(0, c.find(m.separators().rep)) : c);
   }
 
   struct Obr {
@@ -979,10 +1075,10 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
       count(delayed ? BedErr::delayed_kind : BedErr::unknown_kind);
       unrouted = !delayed;
     }
-    for (std::size_t i = first_obr; first_obr != kNoCol && i < m.segment_count(); ++i) {
-      if (!m.is_segment(i, kObr)) continue;
+    for (std::size_t i = first_obr; first_obr != kNoCol && i < nseg; ++i) {
+      if (tags_[i] != kObr) continue;
       std::size_t end = i + 1;
-      while (end < m.segment_count() && !m.is_segment(end, kObr)) ++end;
+      while (end < nseg && tags_[end] != kObr) ++end;
       const KindSpec* k = prof_->kind(res_.kind_for(m, i));
       if (!k || k->family == KindSpec::Family::adt) {
         count(BedErr::unknown_kind);
@@ -1009,8 +1105,9 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     const char cs = m.separators().comp;
     const Tm et = h.evn != kNoCol ? time(m.field(h.evn, 2)) : Tm{};
     // frugal: ISS-144 (W10, DV-24): event_code = MSH-9 c2 else EVN-1 (Q22); also on the patient_to_bed row (F11)
-    const std::string_view msh = nul(comp(first_rep(h.hl7_type), 2, cs));
-    const std::string_view evn = h.evn != kNoCol ? nul(comp(first_rep(m.field(h.evn, 1)), 1, cs)) : std::string_view();
+    const std::string_view msh = nul(comp(first_rep(m.has_rep(0), h.hl7_type), 2, cs));
+    const std::string_view evn =
+        h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
     h.event_code = !msh.empty() ? msh : evn;
     if (opt_.adt) {
       Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT, trusted_);
@@ -1026,7 +1123,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
       if (h.pv1 != kNoCol) {  // PV1-6 prior location (Q23)
         const std::string_view p6raw = m.field(h.pv1, 6);
         w.field(f_prior_bed_raw, p6raw);
-        if (const std::string_view p6 = nul(first_rep(p6raw)); !p6.empty())
+        if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), p6raw)); !p6.empty())
           if (const Result* r = recipe("pv1_3", p6)) {
             w.str(f_prior_hospital, r->get("hospital"));
             w.str(f_prior_bed_unit, r->get("unit"));

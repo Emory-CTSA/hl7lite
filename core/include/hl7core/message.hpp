@@ -46,7 +46,8 @@ inline const char* status_name(Status s) { return status_name(s.code); }
 
 class Message;
 // Parse options. escape_flag = false skips the escape scan (about 8% of the parse time on long, mostly numeric messages such as waveforms);
-// Message::has_escape() then reports true, so a handler that guards unescape() with it still unescapes.
+// Message::has_escape() then reports true, so a handler that guards unescape() with it still unescapes. It skips the repetition scan
+// too: Message::has_rep() then reports true for every segment (frugal: ISS-163).
 struct ParseOptions {
   bool escape_flag = true;
 };
@@ -152,6 +153,23 @@ class Message {
     const std::uint32_t nl = name_len(i);
     return nl == tag_len(t) && tag_of(i, nl) == t;
   }
+  // The tag of segment i when is_segment(i, tag) can hold (name of at most four bytes, no NUL byte cut off by tag_len),
+  // else 0: for any t != 0, exact_tag(i) == t exactly when is_segment(i, t). One call per segment instead of one
+  // is_segment() per candidate name.
+  // frugal: ISS-163
+  std::uint32_t exact_tag(std::size_t i) const {
+    if (i >= seg_begin_.size()) return 0;
+    const std::uint32_t nl = name_len(i);
+    if (nl > 4) return 0;
+    const std::uint32_t t = tag_of(i, nl);
+    return tag_len(t) == nl ? t : 0;
+  }
+  // The repetition separator may occur in segment i outside the encoding-characters field (MSH-2 of segment 0): exact after
+  // a parse with ParseOptions::escape_flag (an accumulator in the same scan, then a per-segment search only in a message
+  // that has one); true for every segment after escape_flag = false; false for an out-of-range i. A field of a segment
+  // without it has a single repetition.
+  // frugal: ISS-163
+  bool has_rep(std::size_t i) const { return i < seg_begin_.size() && (rep_all_ || (rep_any_ && seg_rep_[i] != 0)); }
   // HL7 numbering: MSH-1 is the separator byte, MSH-2 the encoding characters (whole); for every other segment field
   // 1 is the first token after the name. Out-of-range i or n gives an empty view (n = 0 is always empty).
   std::size_t field_count(std::size_t i) const {
@@ -246,6 +264,11 @@ class Message {
   detail::IndexBuf first_;                           // segment_count()+1 prefix into field_begin_
   detail::IndexBuf field_begin_;                     // start offset of each token (after the separator)
   bool has_escape_ = false;                          // the escape character occurs outside MSH-2
+  // frugal: ISS-163  the repetition separator occurs outside MSH-2 (rep_any_; seg_rep_ per segment, filled only then), or
+  // was not scanned for (rep_all_)
+  bool rep_any_ = false, rep_all_ = false;
+  detail::IndexBuf seg_rep_;
+  void fill_rep(std::size_t ek);
 };
 
 // Packs up to four ASCII characters the way Message::tag() does: segment_tag("OBX").
