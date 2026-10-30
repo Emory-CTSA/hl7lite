@@ -93,7 +93,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 ## Perf baselines (ISS-150)
 
 - Output-hash pin: `core/tests/perf_hash_test.cpp` hashes every column buffer of every output kind over `core/tests/fixtures/perf/*.hl7` (first records of each synthetic class) plus hand-made rejects, against `core/tests/perf_hashes.txt`; regenerate with `HL7CORE_UPDATE_HASHES=1 build/core/tests/hl7core_tests "[perf_hash]"` and review the diff (output must not change in a perf step).
-- `tools/perf_stage.sh CORPUS_FILE [CORE]` runs the release `hl7core_runner --task full` pinned with `taskset -c CORE` (default last core) under `perf stat -e instructions` and prints instructions per input byte (hardware-independent; clear message when perf or its counters are missing).
+- `tools/perf_stage.sh CORPUS_FILE [CORE]` runs the release `hl7core_runner --task full` pinned with `taskset -c CORE` (default last core) under `perf stat -e instructions` and prints instructions per input byte (hardware-independent; clear message when perf or its counters are missing). It passes the runner's `--no-check`, which skips the untimed prefix pass and lexical checks so only timed-region work is counted (default runs keep them).
 - Bench `full` counts (segments/obx/values) are taken outside the timed region; `full` figures before 2026-10-29 included that cost.
 
 ## hl7core tests (P2)

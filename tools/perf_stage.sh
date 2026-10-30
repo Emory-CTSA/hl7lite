@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # frugal: ISS-150  Instructions per input byte of the C++ hl7core runner's `full` task on one corpus file, pinned to one core.
 # Usage: tools/perf_stage.sh CORPUS_FILE [CORE]   (CORE defaults to the last core; RUNNER=path overrides the runner)
-# Hardware-independent comparison between changes: instruction counts, not time. The run is a warm-up pass plus one
-# measured passes (the runner's own rule: >= 3 passes and >= 2 s) plus the <= 1 MiB untimed prefix-check pass; the divisor
-# is (passes + 1) * bytes, the prefix pass ignored (a <= 1 MiB bias, small for a real corpus file).
+# Hardware-independent comparison between changes: instruction counts, not time. The run is a warm-up pass plus the
+# measured passes (the runner's own rule: >= 3 passes and >= 2 s), with --no-check (frugal: ISS-160) so the untimed
+# prefix pass and per-record lexical checks are not counted; the divisor is (passes + 1) * bytes.
 set -u
 file=${1:-}; [ -f "$file" ] || { echo "usage: $0 CORPUS_FILE [CORE]" >&2; exit 2; }
 core=${2:-$(( $(nproc) - 1 ))}
@@ -14,7 +14,7 @@ command -v taskset >/dev/null || { echo "perf_stage: taskset not found" >&2; exi
 command -v perf >/dev/null || { echo "perf_stage: perf not found; install linux-tools and allow perf_event_paranoid<=1" >&2; exit 2; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 perf stat -x, -e instructions -o "$tmp/perf.csv" taskset -c "$core" "$runner" --task full --corpus "$file" \
-  --out "$tmp/r.json" --threads 1 --budget 1e9 >/dev/null 2>"$tmp/err" || { echo "perf_stage: run failed:" >&2; head -3 "$tmp/err" >&2; exit 1; }
+  --out "$tmp/r.json" --threads 1 --budget 1e9 --no-check >/dev/null 2>"$tmp/err" || { echo "perf_stage: run failed:" >&2; head -3 "$tmp/err" >&2; exit 1; }
 ins=$(grep -E ',instructions' "$tmp/perf.csv" | head -1 | cut -d, -f1)
 case $ins in ''|*[!0-9]*) echo "perf_stage: perf could not count instructions ('$ins'); no hardware counters here (VM/WSL or perf_event_paranoid)" >&2; exit 1;; esac
 python3 - "$ins" "$tmp/r.json" "$file" "$core" <<'PY'

@@ -84,12 +84,14 @@ int run(int argc, char** argv) {
     std::string list_path;
     double budget = 1e300;  // optional --budget SECS: stop after a pass once timed total >= budget
     int threads = (int)std::max(1u, std::thread::hardware_concurrency());
+    bool checks = true;  // frugal: ISS-160  --no-check: skip the untimed prefix pass and untimed counts (perf_stage counts timed work only)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--task" && i + 1 < argc) task = argv[++i];
         else if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--threads" && i + 1 < argc) threads = std::max(1, atoi(argv[++i]));
         else if (a == "--budget" && i + 1 < argc) budget = atof(argv[++i]);
+        else if (a == "--no-check") checks = false;
         else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
     }
@@ -102,7 +104,7 @@ int run(int argc, char** argv) {
         }
     }
     if ((task != "tokenize" && task != "extract" && !(task == "full" && has_full<R>::value)) || out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task tokenize|extract[|full] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]\n");
+        std::fprintf(stderr, "usage: --task tokenize|extract[|full] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
         return 2;
     }
     bool extract = task == "extract";
@@ -117,7 +119,7 @@ int run(int argc, char** argv) {
         State st;
         std::vector<sv> recs;
         size_t left = 100, pbytes = 0;
-        for (size_t fi = 0; fi < files.size() && left > 0; ++fi) {
+        for (size_t fi = 0; checks && fi < files.size() && left > 0; ++fi) {
             File f;
             if (!f.open(files[fi].c_str())) { std::fprintf(stderr, "cannot open corpus file\n"); return 1; }
             recs.clear();
@@ -172,7 +174,7 @@ int run(int argc, char** argv) {
                     auto t0 = clk::now();
                     bool ok = R::process(st, r, extract, c);
                     auto t1 = clk::now();
-                    if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, c); }
+                    if constexpr (has_untimed<R>::value) { if (ok && checks) R::untimed_counts(r, c); }
                     double d = std::chrono::duration<double>(t1 - t0).count();
                     dur += d;
                     if (!ok) {

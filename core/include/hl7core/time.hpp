@@ -87,8 +87,12 @@ class TimeParser {
   };
   // The fold window containing the instant, false when it is outside every one (always false for a fixed offset or UTC).
   bool fold_at(std::int64_t utc_ns, Fold& f) const;
+  // frugal: ISS-160  fold_at() on floor UTC seconds u_s, plus the UTC-seconds interval [lo, hi) holding u_s on which the
+  // answer (and f) is the same: TimeResolver's O(1) window cache.
+  bool fold_span(std::int64_t u_s, Fold& f, std::int64_t& lo, std::int64_t& hi) const;
 
  private:
+  bool parse_fixed(std::string_view s, TimeValue& out) const;  // frugal: ISS-160  common shapes; false: use parse_impl
   struct Span {  // one tzdb sys_info: UTC seconds [begin, end) at `offset` seconds
     std::int64_t begin, end;
     int offset;
@@ -131,6 +135,10 @@ class TimeResolver {
   const TimeParser* tp_;
   std::int64_t last_ns_ = 0, window_s_ = 0;
   bool have_ = false, sticky_ = false;
+  // frugal: ISS-160  memo of the last fold_span(): pure function of the instant, not stream state (reset() keeps it)
+  bool span_in_ = false;
+  std::int64_t span_lo_ = 0, span_hi_ = 0;
+  TimeParser::Fold span_fold_;
 };
 
 // Counts of one multi-token field that every caller needs (decode_times_brief); TimeCount adds the per-class and per-shape tallies.

@@ -4,10 +4,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -16,6 +19,7 @@
 #include "hl7core/legacy_rows.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
+#include "time_ref.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -1358,4 +1362,64 @@ TEST_CASE("bed rows: take() reserves the next batches at the previous high-water
     CHECK(x.column(c).offsets == y.column(c).offsets);
     CHECK(x.column(c).validity == y.column(c).validity);
   }
+}
+
+// ISS-160: report.time (fold_second, gap_shifted, time.* errors) and msg_time_ns of a crafted America/New_York DST stream
+// equal the pre-ISS-160 model: parse_reference, the uncached resolver, the gap re-parse of every offset-less value.
+// frugal: verifies ISS-160
+TEST_CASE("bed rows: time counters equal the old time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]") {
+  const auto prof = emory();
+  BedRowBuilder rb(prof);
+  const TimeParser tp(*prof);
+  time_ref::RefResolver ref(tp);
+  std::map<string, std::uint64_t> want;
+  std::vector<std::optional<std::int64_t>> want_ns;
+  auto model = [&](const string& field) {
+    const string s = field.substr(0, field.find_first_of("~^"));
+    const TimeValue v = tp.parse_reference(s);
+    if (!v.ok()) {
+      ++want[time_err_name(v.err)];
+      want_ns.push_back(std::nullopt);
+      return;
+    }
+    if (s.find_first_of("+-") == string::npos) {
+      const int m = v.offset_minutes < 0 ? -v.offset_minutes : v.offset_minutes;
+      char off[16];
+      std::snprintf(off, sizeof off, "%c%02d%02d", v.offset_minutes < 0 ? '-' : '+', m / 60, m % 60);
+      const TimeValue g = tp.parse_reference(s + off);
+      if (g.ok() && g.utc_ns != v.utc_ns) ++want["gap_shifted"];
+    }
+    const TimeValue r = ref.resolve(v);
+    if (r.utc_ns != v.utc_ns) ++want["fold_second"];
+    want_ns.push_back(r.utc_ns);
+  };
+  std::vector<string> pool;
+  for (const char* d : {"20241103", "20240310", "20231105"})
+    for (unsigned m = 0; m < 200; m += 5) {
+      char t[16];
+      std::snprintf(t, sizeof t, "%s%02u%02u%02u", d, m / 60, m % 60, m % 3 * 20);
+      pool.push_back(t);
+      if (m % 4 == 0) pool.push_back(string(t) + "-0400");
+      if (m % 4 == 1) pool.push_back(string(t) + "-0500");
+      if (m % 4 == 2) pool.push_back(string(t) + "-0501");  // off-grid, snapped by the profile repair
+      if (m % 6 == 0) pool.push_back(string(t) + ".5^X");
+    }
+  for (const char* e : {"2024110301300x", "202411030130", "20241103013000-2400", "20241303013000", "20241103013000.", "2024110301"})
+    pool.push_back(e);
+  std::mt19937_64 g(0x160B);
+  std::size_t i = 0;
+  for (unsigned step = 0; step < 3000; ++step) {
+    i = g() % 40 == 0 ? static_cast<std::size_t>(g() % pool.size()) : (i + pool.size() + g() % 10 - 6) % pool.size();
+    model(pool[i]);
+    REQUIRE(rb.add(msh("ADT^A01", "2.6", pool[i]) + kPid + kPv1).err == BedErr::ok);
+  }
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(static_cast<std::size_t>(e.rows()) == want_ns.size());
+  for (std::size_t r = 0; r < want_ns.size(); ++r) {
+    INFO(r);
+    REQUIRE(i64(e, "msg_time_ns", r) == want_ns[r]);
+  }
+  CHECK(rb.report().time == want);
+  CHECK(want["fold_second"] > 0);
+  CHECK(want["gap_shifted"] > 0);
 }

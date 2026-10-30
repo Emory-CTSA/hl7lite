@@ -17,6 +17,7 @@
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
 #include "hl7core/time.hpp"
+#include "time_ref.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -837,5 +838,170 @@ TEST_CASE("time: a leap value is an ordinary resolved instant in a stream (ISS-1
   expect_at(r, "20241103010500", "-0500");
   CHECK(r.sticky());
   r.parse("20241231235960");  // outside the window: clears the state like any other later time
+  CHECK(!r.sticky());
+}
+
+// ---- ISS-160: fixed-width parse fast path and the TimeResolver window cache, against the old paths ----
+
+namespace {
+void same_value(const TimeValue& a, const TimeValue& b) {
+  REQUIRE(a.err == b.err);
+  REQUIRE(a.utc_ns == b.utc_ns);
+  REQUIRE(a.offset_minutes == b.offset_minutes);
+  REQUIRE(a.fold_seconds == b.fold_seconds);
+}
+// parse() of an exact-size heap copy (reads past the view would show under ASan) against parse_reference()
+void parse_matches(const TimeParser& tp, const string& t) {
+  const auto buf = std::make_unique<char[]>(t.size() ? t.size() : 1);
+  if (!t.empty()) std::memcpy(buf.get(), t.data(), t.size());
+  const std::string_view sv(buf.get(), t.size());
+  INFO("'" << t << "'");
+  same_value(tp.parse(sv), tp.parse_reference(sv));
+}
+const char* const kIss160Zones[] = {
+    R"({"zone":"America/New_York"})", R"({"zone":"America/New_York","repair":[{"snap_offset_minutes":1}]})",
+    R"({"zone":"UTC","repair":[{"snap_offset_minutes":7}]})", R"({"fixed_offset_minutes":-300})",
+    R"({"fixed_offset_minutes":330,"repair":[{"snap_offset_minutes":2}]})", R"({"zone":"Australia/Lord_Howe"})", "",
+    R"({"zone":"No/Such_Zone"})"};
+}  // namespace
+
+// frugal: verifies ISS-160
+TEST_CASE("time: fast path equals parse_reference on every timestamp shape (ISS-160)", "[time][iss160]") {
+  const char* const edge[] = {
+      "20240102030405", "20240102030405-0500", "20240102030405+0000", "20240102030405-0000", "20240102030405+1400",
+      "20240102030405.1", "20240102030405.1-0500", "20240102030405.123456789-0500", "20240102030405.1234567894-0500",
+      "20240102030405.1234567895-0500", "20240102030405.9999999995+0000", "20241231235959.9999999999-0500",
+      "20240102030405.99999999999999", "20240102030405.", "20240102030405.-0500", "20240102030405..1", "20240102030405.1.2",
+      "20240630235960-0500", "20240630235960", "20241231235960+0000", "20240629235960", "20240102235960", "20240102235961",
+      "20240229000000", "20230229000000-0500", "21000229000000", "20000229000000", "00000101000000", "00010101000000+0000",
+      "99991231235959+0000", "99991231235959", "17000101000000", "17561231235959", "22621231235959", "22640101000000",
+      "20240102030405-0501", "20240102030405-0507", "20240102030405-0508", "20240102030405+0552", "20240102030405+2359",
+      "20240102030405+2400", "20240102030405+2345", "20240102030405-0560", "20240102030405-05a0", "20240102030405x0500",
+      "2024010203040a", "2024010203040-0500", "202401020304050", "202401020304050-0500", "2024010203040", "20240102",
+      "2024010203", "202401020304", "202401", "2024", "202", "", "20240102-0500", "2024010203-0500", "202401020304+0100",
+      "20240102030405-05", "20240102030405-050", "2024 102030405", "20241303030405", "20240132030405", "20240100030405",
+      "20240102240000", "20240102236000", "20241103013000", "20241103013000-0400", "20241103013000-0500",
+      "20240310023000", "20240310023000-0500", "20241103010000.5", "-0500", "+0500x", "20240102030405+-0500",
+      "2024010203040\x80", "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", "20240102030405.5\xff",
+      "20240102030405.123456789012-0500", "20240102030405.12345-0530", "20240102030405.12345+0545"};
+  for (const char* z : kIss160Zones) {
+    const TimeParser tp(*with_tz(z));
+    INFO(z);
+    for (const char* e : edge) parse_matches(tp, e);
+  }
+  // random fuzz: every digit count, fraction length 0..12, on- and off-grid offsets, single-byte corruptions
+  std::mt19937_64 g(0x160F);
+  for (const char* z : kIss160Zones) {
+    const TimeParser tp(*with_tz(z));
+    INFO(z);
+    for (unsigned round = 0; round < 60000; ++round) {
+      string t;
+      const unsigned yr = g() % 8 ? 1990 + g() % 50 : g() % 10000;
+      t = std::to_string(yr);
+      if (t.size() < 4) t.insert(0, 4 - t.size(), '0');
+      put2(t, g() % 8 ? 1 + g() % 12 : g() % 100);
+      put2(t, g() % 8 ? 1 + g() % 31 : g() % 100);
+      put2(t, g() % 8 ? g() % 24 : g() % 100);
+      put2(t, g() % 8 ? g() % 60 : g() % 100);
+      put2(t, g() % 8 ? g() % 60 : 60 + g() % 3);
+      if (g() % 3 == 0) {
+        t.push_back('.');
+        for (unsigned i = g() % 13; i; --i) t.push_back(static_cast<char>('0' + g() % 10));
+      }
+      if (g() % 4 != 0) {
+        t.push_back(g() % 2 ? '-' : '+');
+        put2(t, g() % 6 ? g() % 15 : g() % 100);
+        put2(t, g() % 2 ? 15 * (g() % 4) : g() % 100);
+      }
+      if (g() % 5 == 0) t.resize(g() % (t.size() + 1));
+      if (g() % 7 == 0 && !t.empty()) t[g() % t.size()] = "x -+.9:\x80"[g() % 8];
+      if (g() % 15 == 0) t.insert(g() % (t.size() + 1), 1, static_cast<char>('0' + g() % 10));
+      parse_matches(tp, t);
+    }
+  }
+}
+
+namespace {
+// Candidate times around the America/New_York transitions of 2023-2025 (fold at the first Sunday of November, gap at
+// the second Sunday of March): offset-less, with -0400 / -0500, with fractions, and errors.
+std::vector<string> ny_stream_pool() {
+  std::vector<string> pool;
+  const char* days[] = {"20231105", "20241103", "20251102", "20230312", "20240310", "20250309"};
+  for (const char* d : days)
+    for (unsigned m = 0; m < 240; m += 4) {  // 00:00 .. 03:56 local
+      string t = d;
+      put2(t, m / 60);
+      put2(t, m % 60);
+      put2(t, m % 7 * 8);
+      pool.push_back(t);
+      if (m % 3 == 0) pool.push_back(t + "-0400");
+      if (m % 3 == 1) pool.push_back(t + "-0500");
+      if (m % 5 == 0) pool.push_back(t + ".25");
+    }
+  pool.push_back("20241102120000");  // far from every window
+  pool.push_back("2024110301300x");  // errors pass through
+  pool.push_back("20241103013000-2400");
+  return pool;
+}
+}  // namespace
+
+// frugal: verifies ISS-160
+TEST_CASE("time: TimeResolver window cache equals the uncached resolver on fold/gap streams (ISS-160)", "[time][fold][iss160]") {
+  const std::vector<string> pool = ny_stream_pool();
+  for (const char* z : {R"({"zone":"America/New_York"})", R"({"zone":"America/New_York","ambiguous_walkback_minutes":0})",
+                        R"({"zone":"Australia/Lord_Howe"})", R"({"fixed_offset_minutes":-300})"}) {
+    const auto prof = with_tz(z);
+    const TimeParser tp(*prof);
+    INFO(z);
+    TimeResolver r(tp), saved(tp);
+    time_ref::RefResolver ref(tp), ref_saved(tp);
+    std::mt19937_64 g(0x160A);
+    std::size_t i = 0;
+    for (unsigned step = 0; step < 200000; ++step) {
+      const unsigned k = static_cast<unsigned>(g() % 100);
+      if (k < 2) {
+        r.reset(), ref.reset();
+      } else if (k < 4) {
+        saved = r, ref_saved = ref;  // snapshot ...
+      } else if (k < 5) {
+        r = saved, ref = ref_saved;  // ... and roll back
+      }
+      if (g() % 50 == 0) i = static_cast<std::size_t>(g() % pool.size());
+      else i = (i + pool.size() + static_cast<std::size_t>(g() % 12) - 8) % pool.size();  // mostly forward, walk-backs
+      const TimeValue v = tp.parse(pool[i]);
+      const TimeValue a = r.resolve(v), b = ref.resolve(v);
+      INFO(step << " '" << pool[i] << "'");
+      same_value(a, b);
+      REQUIRE(r.sticky() == ref.sticky);
+    }
+  }
+}
+
+// frugal: verifies ISS-160
+TEST_CASE("time: explicit offsets inside a fold window and sticky state across a stream (ISS-160)", "[time][fold][iss160]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  time_ref::RefResolver ref(tp);
+  auto step = [&](const char* s) {
+    const TimeValue v = tp.parse(s), a = r.resolve(v), b = ref.resolve(v);
+    INFO(s);
+    same_value(a, b);
+    CHECK(r.sticky() == ref.sticky);
+    return a;
+  };
+  CHECK(step("20241103011000-0400").utc_ns == tp.parse("20241103011000-0400").utc_ns);  // explicit, before the transition
+  CHECK(!r.sticky());
+  CHECK(step("20241103013000").offset_minutes == -240);  // offset-less: still the first occurrence
+  CHECK(step("20241103011000-0500").offset_minutes == -300);  // explicit, after the transition: sticky
+  CHECK(r.sticky());
+  CHECK(step("20241103014000").offset_minutes == -300);  // offset-less now on the second occurrence
+  CHECK(!step("2024110301300x").ok());                   // an error keeps the state
+  CHECK(step("20241103012000").offset_minutes == -300);
+  CHECK(step("20240310023000").offset_minutes == -240);  // gap (outside every fold): state cleared
+  CHECK(!r.sticky());
+  CHECK(step("20241103012000").offset_minutes == -240);  // fresh window entry
+  CHECK(step("20231105013000-0500").offset_minutes == -300);  // another year's window: sticky there
+  CHECK(r.sticky());
+  CHECK(step("20241103013000").offset_minutes == -240);  // window differs: first occurrence, not sticky
   CHECK(!r.sticky());
 }

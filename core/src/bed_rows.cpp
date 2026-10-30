@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -441,13 +444,34 @@ const Result* BedRowBuilder::recipe(std::string_view set, std::string_view text)
   return nullptr;
 }
 
+namespace {
+// frugal: ISS-160  index of the first byte equal to a or b (else f.size()), 8 bytes at a time
+inline std::size_t find_either(std::string_view f, char a, char b) {
+  constexpr std::uint64_t kOne = 0x0101010101010101ull, kHi = 0x8080808080808080ull;
+  const std::uint64_t ka = kOne * static_cast<unsigned char>(a), kb = kOne * static_cast<unsigned char>(b);
+  const std::size_t n = f.size();
+  std::size_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    std::uint64_t w;
+    std::memcpy(&w, f.data() + i, 8);
+    const std::uint64_t xa = w ^ ka, xb = w ^ kb;
+    // a zero byte of xa / xb sets its high bit; borrows only mark bytes above the first zero, so the lowest bit is exact
+    const std::uint64_t z = (((xa - kOne) & ~xa) | ((xb - kOne) & ~xb)) & kHi;
+    if (z) return i + static_cast<std::size_t>(std::countr_zero(z)) / 8;
+  }
+  for (; i < n; ++i)
+    if (f[i] == a || f[i] == b) return i;
+  return n;
+}
+}  // namespace
+
 // frugal: ISS-154  one pass: the first repetition's component 1 (errors.shape when the field repeats), `""` null; the gap
 // check re-parses with the applied offset from a stack buffer (no allocation for an ordinary timestamp)
+// frugal: ISS-160  word-at-a-time separator scan; offset presence read from the accepted shape (+/- only at n - 5)
 BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
   Tm out;
   const Separators& sp = msg_.separators();
-  std::size_t e = 0;
-  while (e < field.size() && field[e] != sp.rep && field[e] != sp.comp) ++e;
+  const std::size_t e = find_either(field, sp.rep, sp.comp);
   if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
   const std::string_view s = nul(field.substr(0, e));
   if (s.empty()) return out;
@@ -456,7 +480,8 @@ BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
     ++rep_.time[time_err_name(v.err)];
     return out;
   }
-  if (s.find_first_of("+-") == std::string_view::npos) {  // offset-less: moved through a gap when the wall time differs
+  // an accepted value has '+'/'-' only as the offset sign at n - 5
+  if (s.size() < 5 || (s[s.size() - 5] != '+' && s[s.size() - 5] != '-')) {  // offset-less: moved through a gap when the wall time differs
     char buf[64];
     std::string big;
     char* w = buf;

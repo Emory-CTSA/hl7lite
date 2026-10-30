@@ -2,7 +2,9 @@
 
 #include <cstring>
 
+#include <algorithm>
 #include <chrono>
+#include <limits>
 #include <cstddef>
 #include <exception>
 
@@ -240,7 +242,68 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
 
 // frugal: REQ-020
 // frugal: REQ-036
-TimeValue TimeParser::parse(std::string_view s) const { return parse_impl<3>(s); }
+TimeValue TimeParser::parse(std::string_view s) const {
+  TimeValue v;
+  if (parse_fixed(s, v)) return v;  // frugal: ISS-160
+  return parse_impl<3>(s);
+}
+
+// frugal: ISS-160  YYYYMMDDHHMMSS[.f{1,9}][+-ZZZZ] (no offset: fixed-offset or UTC profiles only) with an on-grid offset and
+// a valid non-leap-second date/time in range: straight-line digits and validation, the same value as parse_impl. Anything
+// else (errors included) returns false so parse_impl produces the result.
+bool TimeParser::parse_fixed(std::string_view s, TimeValue& out) const {
+  const std::size_t n = s.size();
+  if (n < 14 || n > 29) return false;
+  const char* b = s.data();
+  const bool has_off = b[n - 5] == '+' || b[n - 5] == '-';
+  const std::size_t blen = has_off ? n - 5 : n;
+  if (blen != 14 && (blen < 16 || blen > 24 || b[14] != '.')) return false;
+  if (!has_off && (!spans_.empty() || setup_ != TimeErr::ok)) return false;
+  constexpr std::uint64_t kZ = 0x3030303030303030ull, kLo7 = 0x7F7F7F7F7F7F7F7Full, kAdd = 0x7676767676767676ull,
+                          kHi = 0x8080808080808080ull;
+  std::uint64_t w0, w1;
+  std::memcpy(&w0, b, 8);
+  std::memcpy(&w1, b + 6, 8);
+  const std::uint64_t x0 = w0 ^ kZ, x1 = w1 ^ kZ;
+  if (((((x0 & kLo7) + kAdd) | x0) | (((x1 & kLo7) + kAdd) | x1)) & kHi) return false;
+  const std::uint64_t t0 = x0 * 10 + (x0 >> 8), t1 = x1 * 10 + (x1 >> 8);  // byte 2i: the pair of digits 2i, 2i+1
+  const int year = static_cast<int>(t0 & 0xFF) * 100 + static_cast<int>((t0 >> 16) & 0xFF);
+  const int mon = static_cast<int>((t0 >> 32) & 0xFF), day = static_cast<int>((t0 >> 48) & 0xFF);
+  const int hh = static_cast<int>((t1 >> 16) & 0xFF), mm = static_cast<int>((t1 >> 32) & 0xFF), ss = static_cast<int>((t1 >> 48) & 0xFF);
+  static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (year < 1 || mon < 1 || mon > 12 || day < 1 || day > kDays[mon - 1] + (mon == 2 && leap(year) ? 1 : 0)) return false;
+  if (hh > 23 || mm > 59 || ss > 59) return false;
+  std::int64_t frac_ns = 0;
+  if (blen > 14) {
+    for (std::size_t i = 15; i < blen; ++i) {
+      const unsigned c = static_cast<unsigned char>(b[i]) - '0';
+      if (c > 9) return false;
+      frac_ns = frac_ns * 10 + c;
+    }
+    static constexpr std::int64_t kScale[10] = {1000000000, 100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1};
+    frac_ns *= kScale[blen - 15];
+  }
+  int off_sec = fixed_min_ * 60;
+  if (has_off) {
+    std::uint32_t w2;
+    std::memcpy(&w2, b + n - 4, 4);
+    const std::uint32_t x2 = w2 ^ 0x30303030u;
+    if (((((x2 & 0x7F7F7F7Fu) + 0x76767676u) | x2) & 0x80808080u) != 0) return false;
+    const std::uint32_t t2 = x2 * 10 + (x2 >> 8);
+    const int oh = static_cast<int>(t2 & 0xFF), om = static_cast<int>((t2 >> 16) & 0xFF);
+    const int mag = oh * 60 + om;
+    if (oh > 23 || om > 59 || mag % 15 != 0) return false;
+    off_sec = (b[blen] == '-' ? -mag : mag) * 60;
+  }
+  const std::int64_t utc_secs = days_from_civil(year, static_cast<unsigned>(mon), static_cast<unsigned>(day)) * 86400 +
+                                hh * 3600 + mm * 60 + ss - off_sec;
+  if (utc_secs > kMaxSecs || utc_secs < -kMaxSecs) return false;
+  out.err = TimeErr::ok;
+  out.fold_seconds = 0;
+  out.utc_ns = utc_secs * 1000000000 + frac_ns;
+  out.offset_minutes = off_sec / 60;
+  return true;
+}
 TimeValue TimeParser::parse_reference(std::string_view s) const { return parse_impl<0>(s); }
 
 // frugal: REQ-020
@@ -257,14 +320,40 @@ bool TimeParser::fold_at(std::int64_t utc_ns, Fold& f) const {
   return true;
 }
 
+// frugal: ISS-160  the same binary search as fold_at; [lo, hi) is the run of seconds that search maps to the same answer
+bool TimeParser::fold_span(std::int64_t u, Fold& f, std::int64_t& lo_s, std::int64_t& hi_s) const {
+  constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = std::numeric_limits<std::int64_t>::max();
+  std::size_t lo = 0, hi = folds_.size();  // the first window whose end is after u
+  while (lo < hi) {
+    const std::size_t mid = (lo + hi) / 2;
+    if (folds_[mid].transition_s + folds_[mid].seconds > u) hi = mid; else lo = mid + 1;
+  }
+  const std::int64_t prev_end = lo > 0 ? folds_[lo - 1].transition_s + folds_[lo - 1].seconds : kMin;
+  if (lo == folds_.size()) {
+    lo_s = prev_end, hi_s = kMax;
+    return false;
+  }
+  const std::int64_t start = folds_[lo].transition_s - folds_[lo].seconds;
+  if (start > u) {
+    lo_s = prev_end, hi_s = start;
+    return false;
+  }
+  lo_s = std::max(start, prev_end), hi_s = folds_[lo].transition_s + folds_[lo].seconds;
+  f = folds_[lo];
+  return true;
+}
+
 // frugal: REQ-020
+// frugal: ISS-160  fold lookup through the [span_lo_, span_hi_) memo; the stream-state logic below is unchanged
 TimeValue TimeResolver::resolve(TimeValue v) {
   if (!v.ok()) return v;
-  TimeParser::Fold f;
-  if (!tp_->fold_at(v.utc_ns, f)) {
+  const std::int64_t u = v.utc_ns / 1000000000 - (v.utc_ns % 1000000000 < 0);  // floor seconds, as fold_at
+  if (u < span_lo_ || u >= span_hi_) span_in_ = tp_->fold_span(u, span_fold_, span_lo_, span_hi_);
+  if (!span_in_) {
     reset();
     return v;
   }
+  const TimeParser::Fold f = span_fold_;
   const bool same = have_ && window_s_ == f.transition_s;
   if (!same) sticky_ = false, window_s_ = f.transition_s;
   if (v.fold_seconds > 0) {
