@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../cpp/harness.hpp"
+#include "records.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
@@ -68,7 +69,11 @@ bool g_escape_flag = true;     // --no-escape-flag: parse without the escape sca
 enum class NumMode { f32, f64, f64_bulk };
 NumMode g_mode = HL7CORE_RUNNER_LEGACY_LIB ? NumMode::f64 : NumMode::f32;
 bool g_cast_f32 = false;       // --checksum --f64: hash (float)double
+unsigned g_take_every = 512;   // frugal: ISS-183  --task full-take --group N: pending batches are taken every N messages (full: 512)
 bool g_full = false;           // --task full: the profile-driven bed-centric builder (ISS-139)
+bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is the parse only; the lexical counts are untimed_counts
+bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
+bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
@@ -247,6 +252,7 @@ void lexical_counts(sv r, Checks& c) {
 
 struct Hl7coreRunner {
     static constexpr bool kHasFull = !HL7CORE_RUNNER_LEGACY_LIB;
+    static constexpr bool kHasRecords = true;   // frugal: ISS-168
     static const char* name() { return "hl7core"; }
     static std::string version() {
         return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
@@ -258,6 +264,9 @@ struct Hl7coreRunner {
         std::unique_ptr<hl7core::BedRowBuilder> bed;   // full task only
         unsigned bed_pending = 0;
 #endif
+        recbench::Checksum rec;       // records task: checksum of the messages this worker accepted
+        std::uint64_t eq_numeric = 0, eq_touched = 0;   // frugal: ISS-169  --eq: numeric tokens / PID,PV1,OBR field characters of the accepted messages
+        double eq_sum = 0;                              // ... and their running double sum (message order, token order)
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
 #if !HL7CORE_RUNNER_LEGACY_LIB
@@ -288,19 +297,24 @@ struct Hl7coreRunner {
     };
 
     static constexpr std::uint32_t kObx = hl7core::segment_tag("OBX"), kPid = hl7core::segment_tag("PID"),
-                                   kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR");
+                                   kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR"),
+                                   recMsh = hl7core::segment_tag("MSH");
 
     // A record that fails to parse is an error (false, checks untouched); the rest of the stream still runs.
     // frugal: REQ-034
     // frugal: REQ-015
     static bool process(State& st, sv rec, bool extract, Checks& c) {
         const hl7core::Message& m = st.msg;
+        if (g_records) return process_records(st, rec);
+        if (g_eq && extract) return process_eq(st, rec, c);
 #if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
 #else
         if (g_full) return process_full(st, rec, c);
         if (g_router) return process_router(st, rec, extract, c);   // a separate function: the router-off loop below is the old code
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        // frugal: ISS-173  tokenize does no value work: the parse is the timed region, segments/OBX/values are counted after the timer
+        if (!extract) { g_sink = g_sink + double(m.segment_count()); return true; }
 #endif
         double acc = 0;
         long obx = 0, val = 0;
@@ -348,16 +362,110 @@ struct Hl7coreRunner {
         return true;
     }
 
+    // frugal: ISS-169
+    // Equal-work `extract` (bench/SPEC.md "extract"): parse, one walk; every field of every PID, PV1 and OBR segment read (its text length added to
+    // `touched`); every OBX-5 split at the message's repetition and component separators, each non-empty token tested with the shared number rule
+    // (recbench::number, no OBX-2 gate) and a number added to one running double sum. Nothing is committed when the parse fails.
+    static bool process_eq(State& st, sv rec, Checks& c) {
+        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        const hl7core::Message& m = st.msg;
+        const hl7core::Separators& sp = m.separators();
+        double sum = st.eq_sum;
+        std::uint64_t numeric = 0, touched = 0;
+        long obx = 0, val = 0;
+        const std::size_t n = m.segment_count();
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint32_t tg = m.tag(i);
+            if (tg == kObx && m.is_segment(i, kObx)) {
+                ++obx;
+                const sv v = m.field(i, 5);
+                if (v.empty()) continue;
+                std::size_t a = 0;
+                for (std::size_t k = 0; k <= v.size(); ++k) {
+                    if (k == v.size() || v[k] == sp.comp || v[k] == sp.rep) {
+                        ++val;   // the lexical `values` check is a by-product of the split (tokens = separators + 1), no separate pass
+                        double d;
+                        if (k > a && recbench::number(v.substr(a, k - a), d)) { ++numeric; sum += d; }
+                        a = k + 1;
+                    }
+                }
+            } else if ((tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
+                m.for_each_field(i, [&](std::size_t, sv v) { touched += v.size(); });
+            }
+        }
+        c.seg += (long)n; c.obx += obx; c.val += val;
+        st.eq_numeric += numeric; st.eq_touched += touched; st.eq_sum = sum;
+        g_sink = g_sink + sum;
+        return true;
+    }
+    static std::string eq_string(const State& st) {   // frugal: ISS-169  canonical "numeric:touched:sum_bits"
+        std::uint64_t bits;
+        std::memcpy(&bits, &st.eq_sum, 8);
+        char b[96];
+        std::snprintf(b, sizeof b, "%llu:%llu:%016llx", (unsigned long long)st.eq_numeric, (unsigned long long)st.eq_touched, (unsigned long long)bits);
+        return b;
+    }
+
+    // frugal: ISS-168
+    // Equal-work `records` (bench/records.py definition): one Message walk, raw field texts straight from Message::field (no copy), the shared
+    // epoch/number routines (records.hpp), accumulation into the worker's Checksum. A message that fails to parse, has an empty MSH-10 or MSH-12 or an
+    // MSH-7 that is not a timestamp is an error and adds nothing. PID-3's first component is cut at the message's component/repetition separators.
+    static bool process_records(State& st, sv rec) {
+        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        const hl7core::Message& m = st.msg;
+        const hl7core::Separators& sp = m.separators();
+        sv cid, ts7, ver, bed, pid3;
+        bool msh = false, pv1 = false, pid = false;
+        std::uint64_t e = 0, rows = 0, n = 0;
+        double acc = st.rec.num_sum;
+        const std::size_t ns = m.segment_count();
+        for (std::size_t i = 0; i < ns; ++i) {
+            const std::uint32_t tg = m.tag(i);
+            if (tg == kObx && m.is_segment(i, kObx)) {
+                ++rows;
+                const sv t3 = m.field(i, 3), t4 = m.field(i, 4), t5 = m.field(i, 5), t6 = m.field(i, 6), t11 = m.field(i, 11), t14 = m.field(i, 14);
+                n += t3.size() + t4.size() + t6.size() + t11.size();
+                double d;
+                if (recbench::number(t5, d)) acc += d; else n += t5.size();
+                std::uint64_t v;
+                if (recbench::epoch_wrap(t14, v)) e += v;
+            } else if (tg == recMsh && m.is_segment(i, recMsh)) {
+                if (!msh) { msh = true; cid = m.field(i, 10); ts7 = m.field(i, 7); ver = m.field(i, 12); }
+            } else if (tg == kPv1 && m.is_segment(i, kPv1)) {
+                if (!pv1) { pv1 = true; bed = m.field(i, 3); }
+            } else if (tg == kPid && m.is_segment(i, kPid)) {
+                if (!pid) {
+                    pid = true;
+                    pid3 = m.field(i, 3);
+                    const std::size_t k = pid3.find(sp.comp);
+                    const std::size_t r = pid3.find(sp.rep);
+                    const std::size_t cut = std::min(k, r);
+                    if (cut != sv::npos) pid3 = pid3.substr(0, cut);
+                }
+            }
+        }
+        std::uint64_t v7;
+        if (!msh || cid.empty() || ver.empty() || !recbench::epoch_wrap(ts7, v7)) return false;
+        recbench::Checksum& c = st.rec;
+        c.num_sum = acc;
+        c.messages += 1;
+        c.rows += rows;
+        c.epoch_sum += e + v7;
+        c.str_len += n + cid.size() + bed.size() + pid3.size();
+        return true;
+    }
+    static std::string rec_string(const State& st) { return st.rec.str(); }   // frugal: ISS-168
+
 #if !HL7CORE_RUNNER_LEGACY_LIB
     // frugal: ISS-150  called by the harness after the timer stops, for a message `process` accepted
-    static void untimed_counts(sv rec, Checks& c) { if (g_full) lexical_counts(rec, c); }
+    static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
         if (!st.bed) st.bed = std::make_unique<hl7core::BedRowBuilder>(full_profile());
         const auto o = st.bed->add(rec);
         if (o.err != hl7core::BedErr::ok) return false;
         double acc = double(o.rows);
-        if (++st.bed_pending >= kTakeEvery) {
+        if (++st.bed_pending >= g_take_every) {  // frugal: ISS-183
             st.bed_pending = 0;
             const hl7core::BedOutputs out = st.bed->take();
             for (const auto& b : out.bed) acc += batch_bytes(b);
@@ -382,6 +490,7 @@ struct Hl7coreRunner {
     static bool process_router(State& st, sv rec, bool extract, Checks& c) {
         const hl7core::Message& m = st.msg;
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        if (!extract) { g_sink = g_sink + double(m.segment_count()); return true; }   // frugal: ISS-173  as in process()
         double acc = 0;
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
@@ -992,8 +1101,80 @@ int digit_stats_mode(int, char**) {
 }
 #endif
 
+// frugal: ISS-168
+// `--epoch-ns FILE`: one timestamp text per line (UTF-8, no trailing CR/LF) -> one line each: the epoch ns as an exact integer, or null.
+// The golden-table test (bench/records_golden.json) drives it.
+int epoch_mode(int argc, char** argv) {
+    std::string path;
+    for (int i = 1; i + 1 < argc; ++i) if (std::string_view(argv[i]) == "--epoch-ns") path = argv[i + 1];
+    std::ifstream f(path, std::ios::binary);
+    std::string l;
+    while (std::getline(f, l)) std::printf("%s\n", recbench::epoch_text(l).c_str());
+    return f.bad() ? 1 : 0;
+}
+
+// frugal: ISS-168
+// `--records-checksum [--limit N] FILE...`: per file `BASENAME checksum errors` of its first N records (the Python `records_glue.py` format).
+int records_checksum_mode(int argc, char** argv) {
+    g_records = true;
+    long limit = -1;
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--limit" && i + 1 < argc) limit = std::atol(argv[++i]);
+        else if (a[0] != '-') files.push_back(std::string(a));
+    }
+    for (const auto& fn : files) {
+        Hl7coreRunner::File f;
+        if (!f.open(fn.c_str())) { std::fprintf(stderr, "cannot open file\n"); return 1; }
+        std::vector<sv> recs;
+        f.records(recs);
+        Hl7coreRunner::State st;
+        Checks sink;
+        long errs = 0, k = 0;
+        for (sv r : recs) {
+            if (limit >= 0 && k++ >= limit) break;
+            if (!Hl7coreRunner::process(st, r, false, sink)) ++errs;
+        }
+        const auto sl = fn.find_last_of('/');
+        std::printf("hl7core %s %s %ld\n", fn.c_str() + (sl == std::string::npos ? 0 : sl + 1), Hl7coreRunner::rec_string(st).c_str(), errs);
+    }
+    return 0;
+}
+
+// frugal: ISS-169
+// `--extract-checksum [--limit N] FILE...`: per file `hl7core BASENAME numeric:touched:sum_bits errors` of its first N records, run sequentially
+// with the equal-work extract (--eq) path; the Python audit hook (run_bench.extract_checksum) prints the same string.
+int extract_checksum_mode(int argc, char** argv) {
+    g_eq = true;
+    long limit = -1;
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--limit" && i + 1 < argc) limit = std::atol(argv[++i]);
+        else if (a[0] != '-') files.push_back(std::string(a));
+    }
+    for (const auto& fn : files) {
+        Hl7coreRunner::File f;
+        if (!f.open(fn.c_str())) { std::fprintf(stderr, "cannot open file\n"); return 1; }
+        std::vector<sv> recs;
+        f.records(recs);
+        Hl7coreRunner::State st;
+        Checks sink;
+        long errs = 0, k = 0;
+        for (sv r : recs) {
+            if (limit >= 0 && k++ >= limit) break;
+            if (!Hl7coreRunner::process(st, r, true, sink)) ++errs;
+        }
+        const auto sl = fn.find_last_of('/');
+        std::printf("hl7core %s %s %ld\n", fn.c_str() + (sl == std::string::npos ? 0 : sl + 1), Hl7coreRunner::eq_string(st).c_str(), errs);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    bool stats = false, checksum = false, digit_stats = false;
+    bool stats = false, checksum = false, digit_stats = false, take_task = false;
+    unsigned take_group = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         stats = stats || a == "--number-stats";  // the harness ignores it
@@ -1004,8 +1185,17 @@ int main(int argc, char** argv) {
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
         if (a == "--cast-f32") g_cast_f32 = true;
         if (a == "--router") g_router = true;
+        if (a == "--eq") g_eq = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
+        if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
+        if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
+        if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "records") g_records = true;
+        if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "tokenize") g_tokenize = true;   // frugal: ISS-173
+        if (a == "--epoch-ns") return epoch_mode(argc, argv);
+        if (a == "--records-checksum") return records_checksum_mode(argc, argv);
+        if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }
+    if (take_task) g_take_every = take_group;   // frugal: ISS-183
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;
 #endif

@@ -9,4 +9,14 @@ find_package(pybind11 CONFIG REQUIRED)
 
 pybind11_add_module(_core src/bindings.cpp)
 target_link_libraries(_core PRIVATE hl7core_c)
+target_include_directories(_core PRIVATE src)
 install(TARGETS _core DESTINATION hl7core)
+# ISS-182: fixture_batch lives in hl7core._testing, built only with the tests; not installed.
+if(HL7CORE_BUILD_TESTS)
+    pybind11_add_module(_testing src/testing.cpp)
+    target_link_libraries(_testing PRIVATE hl7core_testing hl7core_c)
+    target_include_directories(_testing PRIVATE src)
+endif()
+# ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (bench component hl7core_bench_c); not installed.
+pybind11_add_module(_bench src/bench.cpp)
+target_link_libraries(_bench PRIVATE hl7core_bench_c)

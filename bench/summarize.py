@@ -18,18 +18,23 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_bench import LAYER, SEMANTICS  # noqa: E402  frugal: ISS-177  one task -> layer table
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
-TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows"]
+TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-scan", "tokenize-scan"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
 TASK_DOC = {"tokenize": "split records into segments/fields only",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
             "records": "equal-work typed records: per message and per OBX fixed fields, checksum compared across contestants (SPEC.md)",
+            "extract-scan": "NON-COMPARABLE hl7core-py/C ABI scan engine (type-gated float32, field sizes folded into one sink; ISS-172); the comparable hl7core-py extract is `extract`",
+            "tokenize-scan": "NON-COMPARABLE hl7core-py C ABI scan that also counts OBX.5 values in C++ (ISS-180); the comparable hl7core-py tokenize is `tokenize` (pure scan mode)",
             "extract-np": "as extract, but numeric OBX.5 converted with numpy; hl7lite only (no gain: see notes)",
             "full": "NON-COMPARABLE hl7core-specific whole-record build: columnar for hl7core-py (add_list, take per 512, column buffers touched) and C++ hl7core "
                     "(bed-centric builder); hl7lite rows are row dicts, comparable only to full-rows (hl7core-py rows before the ISS-156 "
                     "change were row dicts too)",
+            "full-take": "NON-COMPARABLE (ISS-183) cost of add + take() at N messages per take (`group`); hl7core-py and C++ hl7core, report-only sweep: see bench/group_report.py",
             "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 
@@ -37,6 +42,14 @@ def class_order(rows):
     """known synthetic classes first, then any other class label (e.g. user --group labels) alphabetically"""
     seen = {r["class"] for r in rows}
     return [c for c in CLASSES if c in seen] + sorted(seen - set(CLASSES))
+
+
+# frugal: ISS-177
+def layer_order(rows):
+    """layers present in rows, in LAYER-table order, then others, then the empty (legacy) layer last"""
+    order = list(dict.fromkeys(LAYER.values()))
+    seen = {r.get("layer") or "" for r in rows}
+    return [l for l in order if l in seen] + sorted(seen - set(order) - {""}) + ([""] if "" in seen else [])
 
 
 def fmt(x, nd=0):
@@ -52,8 +65,8 @@ def not_comparable(r):
 
 def table(rows, foot=None, vs=True):
     bases = {n: {r["threads"]: r for r in rows if r["contestant"] == n} for n in BASES}
-    out = ["| contestant | version | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |",
-           "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
+    out = ["| contestant | version | layer | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |",
+           "|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
 
     def ratio(r, b):
         if not vs:  # frugal: ISS-156  columnar `full` vs the hl7lite row-dict rows: not comparable
@@ -80,7 +93,7 @@ def table(rows, foot=None, vs=True):
             notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
         if foot is not None and r.get("corpus_note"):
             notes.append(f"corpus note [{foot.setdefault(r['corpus_note'], len(foot) + 1)}]")
-        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {fmt(r.get('msgs_per_s'))} | "
+        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r.get('layer') or ''} | {r['threads']} | {fmt(r.get('msgs_per_s'))} | "
                    f"{fmt(r.get('mb_per_s'), 2)} | {fmt(r.get('p50_us'), 1)} | {fmt(r.get('p99_us'), 1)} | "
                    f"{fmt(r['peak_rss_kb'] / 1024 if r.get('peak_rss_kb') is not None else None, 0)} | {sp} | {'; '.join(notes)} |")
     return out
@@ -245,6 +258,90 @@ def load_ledger_rows(path):
     return newest_only(ledger.current(ledger.read(path)))
 
 
+NOISE_PCT = 2.0  # |adapter share| below this (or a negative difference) is flagged as noise
+
+
+def _ident(r):
+    m = r.get("machine") or {}
+    return (r.get("contestant"), r.get("class"), r.get("threads"), r.get("group") or 1, r.get("corpus_id"),
+            json.dumps(m, sort_keys=True))
+
+
+def _us(r):
+    """seconds per message in us, None when not computable"""
+    if r.get("seconds") is None or not r.get("messages"):
+        return None
+    return r["seconds"] / r["messages"] * 1e6
+
+
+# frugal: ISS-188
+def _coverage(r):
+    """what part of the stream a row covers: message count plus the prefix/cap markers the harness records"""
+    return tuple(r.get(k) for k in ("messages", "msgs_subset", "capped_bytes", "stream_files", "stream_bytes"))
+
+
+# frugal: ISS-178
+def adapter_share(task_rows, all_rows):
+    """-> list of dicts {contestant, class, threads, group, task, task_us, tok_us, adapter_us, share_pct, flag}.
+    `task_rows`: current-semantics rows (extract, records are looked at); `all_rows`: every non-skipped row, where the
+    matching tokenize row is searched by identical (contestant, class, threads, group, corpus_id, host). Shown only when
+    both rows exist; flagged (adapter_us None) when the tokenize row has a non-current semantics tag or another layer than
+    the task table gives tokenize, or the contestant's tokenize at that identity is only the non-comparable tokenize-scan."""
+    tok, scan = {}, {}
+    for r in all_rows:
+        if r.get("task") == "tokenize":
+            tok[_ident(r)] = r
+        elif r.get("task") == "tokenize-scan":
+            scan[_ident(r)] = r
+    out = []
+    for r in task_rows:
+        if r.get("task") not in ("extract", "records"):
+            continue
+        k = _ident(r)
+        t = tok.get(k)
+        d = {"contestant": r["contestant"], "class": r["class"], "threads": r.get("threads"), "group": k[3],
+             "task": r["task"], "task_us": _us(r), "tok_us": None, "adapter_us": None, "share_pct": None, "flag": ""}
+        if t is None and k in scan:
+            d["flag"] = "tokenize non-comparable (tokenize-scan only)"
+        elif t is None:
+            continue
+        elif t.get("semantics") != SEMANTICS["tokenize"]:
+            d["flag"] = f"tokenize tag {t.get('semantics') or 'none'}, current is {SEMANTICS['tokenize']}"
+        elif (t.get("layer") or "") != LAYER["tokenize"]:
+            d["flag"] = f"tokenize layer {t.get('layer') or 'none'} differs from {LAYER['tokenize']}"
+        elif _coverage(t) != _coverage(r):  # frugal: ISS-188
+            d["flag"] = "different message counts"
+        else:
+            tu = _us(t)
+            d["tok_us"] = tu
+            if d["task_us"] is None or tu is None:
+                d["flag"] = "no timing"
+            else:
+                d["adapter_us"] = d["task_us"] - tu
+                d["share_pct"] = 100.0 * d["adapter_us"] / d["task_us"] if d["task_us"] else None
+                if d["adapter_us"] <= 0 or abs(d["share_pct"] or 0) < NOISE_PCT:
+                    d["flag"] = "noise (non-positive or near zero)"
+        out.append(d)
+    return sorted(out, key=lambda d: (d["contestant"], d["class"], d["task"], d["threads"] or 0, d["group"]))
+
+
+# frugal: ISS-178
+def adapter_share_section(task_rows, all_rows):
+    res = adapter_share(task_rows, all_rows)
+    if not res:
+        return []
+    L = ["## Adapter share", "",
+         "`extract` or `records` minus `tokenize`, per message, from rows with identical corpus, threads, group and host: "
+         "library accessors plus our adapter loop (see `bench/SPEC.md`). Not computed (`-`) when the tokenize row is not "
+         "comparable; noise-flagged values should not be read.", "",
+         "| contestant | class | threads | group | task | task us/msg | tokenize us/msg | adapter us/msg | share of task (%) | flag |",
+         "|---|---|--:|--:|---|--:|--:|--:|--:|---|"]
+    for d in res:
+        L.append(f"| {d['contestant']} | {d['class']} | {d['threads']} | {d['group']} | {d['task']} | {fmt(d['task_us'], 2)} | "
+                 f"{fmt(d['tok_us'], 2)} | {fmt(d['adapter_us'], 2)} | {fmt(d['share_pct'], 1)} | {d['flag']} |")
+    return L + [""]
+
+
 # frugal: ISS-165
 def split_semantics(rows):
     """-> (kept, other): per task the semantics tag of its newest row (max ts) is the one compared; rows with another
@@ -403,6 +500,10 @@ def main():
          "thread-level scaling. Speedup is the MB/s ratio against hl7lite at the same thread count.",
          "- Equivalence checks per file: segment count, OBX count, `values` (lexical: 0 for an empty OBX.5, else 1 + number of `~` and `^`). "
          "Mismatches are listed below, never hidden.", "",
+         "Layers (`layer` column): " + "; ".join(f"`{t}` = {l}" for t, l in LAYER.items())
+         + ". `lib` = library parse, minimal adapter; `lib+accessors` = parse plus the library's public accessors plus our "
+         "adapter loop inside the timer; `app` = hl7core native pipeline (non-comparable). Tables never mix layers; rows "
+         "from before `layer` show an empty layer.", "",
          "Tasks: " + "; ".join(f"`{t}` = {d}" for t, d in TASK_DOC.items()) + ".", "",
          "## Caveats", "",
          "- `msgs_subset` rows: a contestant that cannot finish a pass within the per-pass time budget (`--budget`) runs "
@@ -438,8 +539,10 @@ def main():
         L += [f"## Task: {task}", ""]
         for cls in class_order(trows):
             crow = [r for r in trows if r["class"] == cls]
-            if crow:
-                L += [f"### {task} / {cls}", ""] + table(crow, foot, vs=task != "full") + [""]
+            for lay in layer_order(crow):  # frugal: ISS-177  never mix layers in one table
+                lrow = [r for r in crow if (r.get("layer") or "") == lay]
+                L += [f"### {task} / {cls}" + (f" / layer {lay}" if lay else " / layer (none, legacy rows)"), ""] \
+                    + table(lrow, foot, vs=task != "full") + [""]
         if task == "full":
             L += ["`vs hl7lite*` is `n/c` here: hl7lite `full` builds row dicts, hl7core `full` is columnar; compare hl7lite "
                   "with hl7core-py under `full-rows`.", ""]
@@ -447,6 +550,7 @@ def main():
         L += ["## Corpus notes", ""] + [f"[{i}] {n.replace('|', '/')}" for n, i in foot.items()]
         L += ["", "Rows with a corpus note, or from an unverified corpus, are shown but excluded from the "
               "equivalence totals below.", ""]
+    L += adapter_share_section(full_ok, [r for r in rows if not r.get("skipped") and not r.get("partial")])
     L += error_section(full_ok)
     L += failing_section(full_ok)
     L += cross_section(cmp_ok, mism if have_eq else None)

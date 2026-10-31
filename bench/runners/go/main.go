@@ -51,11 +51,12 @@ type row struct {
 	PeakRSSKB  int64   `json:"peak_rss_kb"`
 	Threads    int     `json:"threads"`
 	Errors     int64   `json:"errors"`
-	Checks     checks  `json:"checks"`
-	Prefix     checks  `json:"prefix_checks"`
+	Checks     any     `json:"checks"`
+	Prefix     any     `json:"prefix_checks"`
 	Machine    machine `json:"machine"`
 MsgsSubset bool    `json:"msgs_subset,omitempty"`
 	ErrPos     [][4]int `json:"error_positions,omitempty"`
+	RecCk      *recCk   `json:"records_checksum,omitempty"` // frugal: ISS-168 task records only
 }
 
 // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
@@ -101,12 +102,6 @@ func splitRecords(d []byte) [][]byte {
 
 var sink float64
 
-func parseNum(s string, acc *float64) {
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		*acc += f
-	}
-}
-
 // rawValues adds the lexical value count of every OBX.5 in the raw record: 0 if empty, else 1 + (#'~' + #'^').
 func rawValues(rec []byte, c *checks) {
 	n := len(rec)
@@ -146,69 +141,109 @@ func rawValues(rec []byte, c *checks) {
 	}
 }
 
-// process parses one record and updates checks; returns false on parse error.
-func process(rec []byte, extract bool, c *checks, acc *float64) bool {
+// frugal: ISS-169  extract/3 accumulators of one worker (bench/SPEC.md "extract"): numeric OBX-5 tokens, characters of every PID/PV1/OBR
+// field read, and the running double sum of the numeric tokens (message order, token order).
+type extractSum struct {
+	numeric, touched uint64
+	sum              float64
+}
+
+// addNum tests one OBX-5 token with the shared number rule (number, records.go; no OBX-2 gate) and adds a number to sum.
+func addNum(t string, n *uint64, sum *float64) {
+	if d, ok := number(t); ok {
+		*n++
+		*sum += d
+	}
+}
+
+// process parses one record and updates checks; returns false on parse error. extract (frugal: ISS-169, extract/3): every field of every PID,
+// PV1 and OBR segment read (raw text length), every OBX-5 repetition/component tested with the number rule and summed; the lexical `values`
+// count of an extract or tokenize record (ISS-173: tokenize does no value work) is taken by the caller after the timer stops (rawValues), as for the
+// other equivalence counts.
+func process(rec []byte, extract bool, c *checks, ex *extractSum) bool {
 	msg, err := hl7.ParseGeneric(rec)
 	if err != nil {
 		return false
 	}
 	c.Segments += int64(len(msg.Segments))
-	rawValues(rec, c)
+	var numeric, touched uint64
+	sum := ex.sum
 	for si := range msg.Segments {
 		s := &msg.Segments[si]
-		isx := extract && (s.Name == "PID" || s.Name == "PV1" || s.Name == "OBR")
-		if isx {
+		if extract && (s.Name == "PID" || s.Name == "PV1" || s.Name == "OBR") {
 			for fi := range s.Fields {
-				f := &s.Fields[fi]
-				*acc += float64(len(f.Value))
-				for _, r := range f.Repeats {
-					*acc += float64(len(r.Value))
-				}
-				*acc += float64(len(f.Components))
+				touched += uint64(len(s.Fields[fi].Value))
 			}
 		}
 		if s.Name != "OBX" {
 			continue
 		}
 		c.Obx++
-		if len(s.Fields) < 5 || s.Fields[4].Index != 5 {
+		if !extract || len(s.Fields) < 5 || s.Fields[4].Index != 5 {
 			continue
 		}
 		f := &s.Fields[4]
 		if f.Value == "" {
 			continue
 		}
-		vtype := ""
-		if len(s.Fields) > 1 {
-			vtype = s.Fields[1].Value
-		}
-		if extract {
-			one := func(val string, comps []hl7.GenericComponent) {
-				switch vtype {
-				case "NM":
-					parseNum(val, acc)
-				case "NA":
-					if len(comps) > 0 {
-						for _, x := range comps {
-							parseNum(x.Value, acc)
-						}
-					} else {
-						parseNum(val, acc)
+		if len(f.Repeats) > 0 {
+			for ri := range f.Repeats {
+				r := &f.Repeats[ri]
+				if len(r.Components) > 0 {
+					for ci := range r.Components {
+						addNum(r.Components[ci].Value, &numeric, &sum)
 					}
-				default:
-					*acc += float64(len(val))
+				} else {
+					addNum(r.Value, &numeric, &sum)
 				}
 			}
-			if len(f.Repeats) > 0 {
-				for _, r := range f.Repeats {
-					one(r.Value, r.Components)
-				}
-			} else {
-				one(f.Value, f.Components)
+		} else if len(f.Components) > 0 {
+			for ci := range f.Components {
+				addNum(f.Components[ci].Value, &numeric, &sum)
 			}
+		} else {
+			addNum(f.Value, &numeric, &sum)
 		}
 	}
+	ex.numeric += numeric
+	ex.touched += touched
+	ex.sum = sum
 	return true
+}
+
+// frugal: ISS-169  `--extract-checksum [--limit N] FILE...`: per file `go BASENAME numeric:touched:sum_bits errors` of its first N records,
+// run sequentially (the Python audit hook run_bench.extract_checksum prints the same string).
+func extractChecksumMode(args []string) int {
+	limit := -1
+	var files []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--limit" && i+1 < len(args) {
+			i++
+			limit, _ = strconv.Atoi(args[i])
+		} else if !strings.HasPrefix(args[i], "-") {
+			files = append(files, args[i])
+		}
+	}
+	for _, fn := range files {
+		data, err := os.ReadFile(fn)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cannot read file")
+			return 1
+		}
+		var ex extractSum
+		var c checks
+		errs := 0
+		for k, r := range splitRecords(data) {
+			if limit >= 0 && k >= limit {
+				break
+			}
+			if !process(r, true, &c, &ex) {
+				errs++
+			}
+		}
+		fmt.Printf("go %s %d:%d:%016x %d\n", filepath.Base(fn), ex.numeric, ex.touched, math.Float64bits(ex.sum), errs)
+	}
+	return 0
 }
 
 func peakRSS() int64 {
@@ -282,6 +317,14 @@ func main() {
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--epoch-ns": // frugal: ISS-168
+			if i+1 < len(args) {
+				os.Exit(epochMode(args[i+1]))
+			}
+		case "--records-checksum": // frugal: ISS-168
+			os.Exit(recordsChecksumMode(args[i+1:]))
+		case "--extract-checksum": // frugal: ISS-169
+			os.Exit(extractChecksumMode(args[i+1:]))
 		case "--task":
 			i++
 			task = args[i]
@@ -317,11 +360,12 @@ func main() {
 			}
 		}
 	}
-	if (task != "tokenize" && task != "extract") || out == "" || len(files) == 0 || threads < 1 {
-		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
+	if (task != "tokenize" && task != "extract" && task != "records") || out == "" || len(files) == 0 || threads < 1 {
+		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
 		os.Exit(2)
 	}
 	extract := task == "extract"
+	records := task == "records" // frugal: ISS-168 equal-work records task (records.go)
 	runtime.GOMAXPROCS(threads)
 	debug.SetGCPercent(100)
 	version := "esequiel378/hl7 v0.1.0 " + runtime.Version()
@@ -329,8 +373,9 @@ func main() {
 	var rows []row
 	// Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
 	var pre checks
+	var preRec recSum
 	{
-		var pacc float64
+		var pex extractSum
 		left := 100
 		pbytes := 0
 		for _, fn := range files {
@@ -346,7 +391,15 @@ func main() {
 				if left <= 0 {
 					break
 				}
-				process(r, extract, &pre, &pacc)
+				if records {
+					if processRecords(r, &preRec) { // the counts are of accepted records only (as the passes)
+						lexCounts(r, &pre)
+					}
+				} else {
+					if process(r, extract, &pre, &pex) {
+						rawValues(r, &pre) // frugal: ISS-169 ISS-173  untimed, as in the passes
+					}
+				}
 				left--
 				pbytes += len(r)
 				if pbytes >= 1048576 {
@@ -372,8 +425,9 @@ func main() {
 		go func(st chan bool) { // started once per run, reused across passes
 			for keep := range st {
 				var p pass
-				var acc float64
+				var ex extractSum
 				var cs checks
+				var rs recSum
 				for atomic.LoadInt32(&cutFlag) == 0 {
 					if expired() {
 						atomic.StoreInt32(&cutFlag, 1)
@@ -398,13 +452,31 @@ func main() {
 						p.bytes += int64(len(r))
 						p.msgs++
 						t0 := time.Now()
-						if !process(r, extract, &cs, &acc) {
+						var ok bool
+						if records {
+							ok = processRecords(r, &rs)
+						} else {
+							ok = process(r, extract, &cs, &ex)
+						}
+						var d time.Duration
+						if records { // frugal: ISS-168 the timer stops before the (untimed) counts of an accepted record
+							d = time.Since(t0)
+							if ok {
+								lexCounts(r, &cs)
+							}
+						}
+						if !ok {
 							p.errs++
 							if keep && len(p.ep) < 20 {
 								p.ep = append(p.ep, [4]int{fi, ri, len(r), segCount(r)})
 							}
 						}
-						d := time.Since(t0)
+						if !records {
+							d = time.Since(t0)
+							if ok {
+								rawValues(r, &cs) // frugal: ISS-169 ISS-173  the lexical value count is an equivalence count: untimed (extract and tokenize)
+							}
+						}
 						dur += d
 						if keep {
 							p.lat = append(p.lat, float64(d.Nanoseconds())/1000.0)
@@ -416,7 +488,7 @@ func main() {
 					p.secs += dur.Seconds()
 					data, recs = nil, nil // release this file before the next one
 				}
-				_ = acc
+				_, _ = ex.sum, rs
 				p.c = cs
 				resCh <- p
 			}
@@ -504,8 +576,30 @@ func main() {
 		}
 		return m.lat[i]
 	}
+	var mc, pc any = m.c, pre
+	var rck *recCk
+	if records { // frugal: ISS-168 `values` is not defined for records; the checksum strings of the prefix and (uncut pass) the whole stream, untimed
+		mc, pc = checksRec{m.c.Segments, m.c.Obx}, checksRec{pre.Segments, pre.Obx}
+		ps := preRec.String()
+		rck = &recCk{Prefix: &ps}
+		if !subset {
+			var full recSum
+			for _, fn := range files {
+				data, err := os.ReadFile(fn)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "cannot read corpus file")
+					os.Exit(1)
+				}
+				for _, r := range splitRecords(data) {
+					processRecords(r, &full)
+				}
+			}
+			fs := full.String()
+			rck.Full = &fs
+		}
+	}
 	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
-		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, m.c, pre, mach, subset, ep})
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, mc, pc, mach, subset, ep, rck})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

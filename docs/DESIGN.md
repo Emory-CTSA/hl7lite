@@ -91,7 +91,7 @@ Rationale is taken from code comments where stated; otherwise marked *(inferred)
 - Timestamps are int64 nanoseconds since the UTC epoch, with a separate nullable source offset.
 - Missing values are tracked by validity bitmaps (bit set = present), never sentinels. Offsets are int64, one arena per string/bytes column; the common schema has a non-null `seq` and primary key [control_id, seq]; kinds are ordered alphabetically.
 - Canonical form (DES-012): JSON lines in schema order; every code point outside 0x20..0x7e is `\uXXXX` (surrogate pairs above the BMP) plus `\"` and `\\`; floats (float32 widened) are quoted 16-hex IEEE bits, NaN -> 7ff8000000000000, -0 kept; bytes lowercase hex; FNV-1a 64 digest.
-- Three-way digest proof: the C++ reference writer, the plain-C writer over the C ABI and the Python binding produce byte-identical canonical text for seeded fixtures, compared against committed digests.
+- Three-way digest proof: the C++ reference writer, the plain-C writer over the C ABI and the Python binding produce byte-identical canonical text for seeded fixtures, compared against committed digests. The fixtures are test support (ISS-182): static library `hl7core_testing` (`core/testing/`, `hl7core/testing/fixtures.hpp`, C shim `hl7core/testing/fixtures_c.h`), Python `hl7core.testing.fixture_batch` (extension `hl7core._testing`, built with the tests, not installed). They are not in `hl7core`, `hl7core_c` or the C ABI.
 
 ## Message index, lazy decoding and numeric fast path (hl7core)
 

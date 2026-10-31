@@ -22,7 +22,7 @@ Goals
 - G5 Threading per docs/DESIGN.md: `Profile` shared and immutable; `Session` (message, resolver, time stream, builders,
   batches) per thread. The binding holds the GIL (open question Q27).
 Non-goals
-- Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core.testing`.
+- Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core.testing`. Seeded synthetic batches (`hl7core.testing.fixture_batch`, extension `hl7core._testing`, built with the tests, not installed; ISS-182) are test support too; `hl7core.fixture_batch` and C `hl7c_fixture_batch` are gone from the library and the ABI.
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
 - Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
 - Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it, not removes it).
@@ -60,18 +60,112 @@ hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" |
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
 rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to_bed() -> list[dict]
 
-# parse-only pass, no Session and no rows (ISS-157): one C++ loop, counts aggregated over the call
-hc.scan(messages: Sequence[str | bytes], mode="tokenize" | "extract") -> ScanCounts
-hc.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as add_buffer
+# parse-only pass, no Session and no rows (ISS-157): one C++ loop, counts aggregated over the call.
+# ISS-184: benchmark / diagnostic hooks, NOT in the main module: `import hl7core.bench as hb` (the hl7core._bench extension,
+# built with the tests, the bench runner or the Python option; not installed: ImportError without it)
+hb.scan(messages: Sequence[str | bytes], mode="tokenize" | "extract" | "tokenize-pure") -> ScanCounts
+hb.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as add_buffer
+hb.scan_one(message: str | bytes, mode="tokenize") -> tuple   # ISS-166: one message, the per-message entry point
+# scan_one returns the ScanCounts fields as a plain tuple (messages, errors, segments, obx, values, numbers, sink): same C
+# call as scan([m], mode) without the sequence/vector setup and the NamedTuple (hb.ScanCounts._make(t) if wanted).
+# No call ever requires grouping: scan_one, scan(list of 1) and Session.add are all valid per-message calls.
 # ScanCounts(messages, errors, segments, obx, values, numbers, sink): errors = messages that do not parse (counted in
 # nothing else); values = 1 + the '~'/'^' bytes of each non-empty OBX-5; extract also decodes the OBX-5 numbers of OBX-2
 # NM/NA (float32; numbers = their count, sink = their sum plus the sizes of other OBX-5 repetitions and PID/PV1/OBR fields)
+# ISS-180: `tokenize-pure` (HL7C_SCAN_TOKENIZE_PURE = 2 of core/bench_c/include/hl7core/bench/scan_c.h) parses and counts messages, errors and
+# segments only; obx = values = numbers = sink = 0 (no value work). Feature-detect: `"tokenize-pure" in hb.SCAN_MODES` (absent on an older build).
 ```
+
+**Per-call overhead and the streaming flush policy (ISS-166).** Every call crosses the binding once; the C++ work per
+message is the same at any group size, so a call costs `work x messages + overhead`. Smoke numbers (hl7core-py `tokenize`
+of `bench/corpus/adt.hl7`, one core, shared dev machine, not ledger rows; `run_bench.py --group-size 1 8 64 512 --no-ledger
+--out REPORT` then `python bench/group_report.py REPORT` gives the table and the fit `ns/msg = work + overhead / group`):
+tight loop `hb.scan([m])` ~2.0 us/msg, `hb.scan_one(m)` ~1.2 us/msg; through the bench loop (timer pair, result
+unpacking) group 1 (`scan_one`) 2.2 us/msg (p50 1.75 us per message), group 8 1.23, group 64 0.96, group 512 0.88 us/msg:
+fitted per-call overhead ~1.2 us in Python, work ~0.9 us/msg. The C++ runner has no binding: its per-call cost is the
+clock pair (tens of ns), so its group 1 and group 512 differ by under about 10 % on adt. The two shapes:
+
+| call shape | when | per-call cost | latency a message waits |
+|---|---|---|---|
+| per message (`scan_one`, `Session.add`) | interactive / low-rate feeds, tail latency matters | ~1.2 us overhead per message | none beyond its own parse |
+| group of N (`scan`, `Session.add_list`) | bulk files, backfill | overhead / N | up to the time to collect N messages |
+
+Throughput is within ~10 % of its N = 512 value by N = 64; beyond that only memory and waiting time grow. Recommended policy for a
+streaming consumer (MLLP socket, queue): **flush by count OR age**, whichever comes first:
+- `max_count` = 64 messages (never above 512, the `Session.take()` interval the benchmarks use for bounded memory);
+- `max_age` = a latency budget chosen by the caller, for example 50 ms: when the oldest pending message is that old, flush
+  whatever is pending (even one message, via `scan_one`/`add`); a quiet feed therefore never waits for a full group;
+- flush on shutdown and on a connection idle timeout; keep the policy in the caller: the binding takes lists and single
+  messages and never buffers on its own;
+- a rejected message is a per-message outcome (`errors`, `Outcome.error`): a group never fails as a whole.
+Group size affects only throughput and latency, never the counts or rows (tests/test_bench_group.py).
+
+**Cost of `add` + `take()` by batch size (ISS-183, task `full-take`).** The numbers above cover tokenize/extract only. The
+`full-take` sweep (`run_bench.py --group-size 1 8 64 512 --task full-take --contestants hl7core-py hl7core --no-ledger
+--out REPORT`, then `python bench/group_report.py REPORT`) times `Session.add` per message and one `take()` (every column
+buffer touched) per N messages, over the synthetic classes of `bench/corpus`. Smoke run, shared noisy dev machine, one
+thread, budget 1 s, NOT ledger rows; the idle pinned-core numbers come with the owner's Q6 run. Fit `ns/msg = work + take/N`:
+
+| class | py us/msg at N=1 / 8 / 64 / 512 | py fitted per-take overhead | C++ us/msg at N=1 / 8 / 64 / 512 | C++ per-take overhead |
+|---|---|---|---|---|
+| vitals | 521 / 111 / 57 / 73 | ~460 us | 75 / 49 / 51 / 48 | ~27 us |
+| alarm | 450 / 104 / 23 / 17 | ~430 us | 34 / 18 / 16 / 16 | ~18 us |
+| lab | 450 / 94 / 36 / 20 | ~420 us | 36 / 20 / 19 / 17 | ~18 us |
+| adt | 447 / 61 / 11 / 7.7 | ~440 us | 25 / 5.1 / 3.3 / 3.1 | ~22 us |
+| waveform | 608 / 179 / 139 / 145 | ~470 us | 127 / 102 / 120 / 139 | ~3 us (noise) |
+
+Reading it: a `take()` has a fixed cost of roughly 0.4-0.5 ms from Python (building and touching every column buffer: a
+few hundred numpy views; the bench's touch loop is part of it, a sink that reads fewer columns pays less) and about
+20 us in C++. At N = 1 that fixed cost is the whole price of a message (0.45 ms, ~2 k msg/s from Python); it is under 10 %
+of a message's cost from N = 64 for the small classes (adt, alarm, lab) and is amortized below noise at 512. Vitals and
+waveform messages carry thousands of values, so their per-message work (tens to 130 us) already dominates at N = 8 and the
+batch size matters little beyond N = 8; at N = 512 their throughput does not improve (memory growth: the per-take work
+scales with the rows built, p99 per take is 40 ms for waveform) and can fall.
+
+Recommended flush policy (the ISS-166 rule, with the numbers behind it): flush when **64 messages are pending or the oldest
+is `max_age` old**, whichever comes first.
+- Count 64 (never above 512): from Python the per-take cost is then ~7 us per message; going to 512 gains little and the
+  batch waits 8x longer. With waveform-heavy or vitals-heavy feeds 8-64 is enough.
+- Age is the real knob for latency: choose `max_age` from the consumer, for example 50-100 ms for dashboards and
+  databases. A quiet feed flushes a few messages per take and pays about 0.45 ms (Python) per take, which is nothing at
+  that rate. Do not set `max_age` below ~1 ms in Python: the per-take cost alone would then use half the core.
+- A per-message path (`add`, `take()` immediately: N = 1) is for latency-bound consumers, such as alarm routing, where a
+  message must be acted on as soon as it is parsed. It costs ~0.45 ms per message from Python (~2 k msg/s per core, p99
+  ~0.5-1.2 ms per message) and 20-75 us in C++ (13-40 k msg/s). If the feed is faster than that, route alarms through a
+  per-message path and everything else through the 64/age policy, or call the C++ API directly.
+
+What the numbers do and do not show: relative cost of take() by batch size and class, and the order of magnitude of
+the fixed per-take cost, on one noisy shared machine (single run, smoke budget; the fit rests on four sizes, and the
+C++ waveform overhead is within noise). They do not show absolute throughput (the Q6 pinned-core run does), the cost
+of a real sink (the bench only sums column sizes and a last byte), allocations per take (not measured), multi-thread
+behavior, or the cost split between `take()` and the Python touch loop. Group size changes cost only: the counts and
+checks of every N are identical (tests/test_bench_group.py).
 
 Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names), `.schema` (name, type, nullable),
 `column(name) -> np.ndarray` (zero-copy view tied to the batch's lifetime; timestamps int64 ns, nulls masked by
 `validity(name) -> np.ndarray[bool]`), `strings(name) -> np.ndarray[object]`, `list_column(name) -> (offsets, values)`,
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
+
+Bulk field selection over extras (ISS-181; pybind only, no C ABI change; `hc.HAS_EXTRAS_TABLE` tells whether the install has it).
+With a generic `Extractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), a
+consumer usually wants a few fields of a few segments, not 500 `(segment, set_id, field, raw)` entries as Python objects.
+- `batch.extras_table(col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of list[R] of str)`:
+  the entries of `segment` pivoted to one row per segment instance (`set_id` ascending) and one column per requested field
+  number, `""` where the instance has no non-empty entry (extras hold only non-empty fields). `fields=None` takes every field
+  present; with `fields`, only instances that have one of them get a row. `row` limits it to one batch row (one message).
+  Example: `ids, _, (obx3, obx5) = b.extras_table(0, "OBX", (3, 5))`; `list(zip(*cols))` gives per-OBX tuples.
+- `batch.extras_numbers(col, segment, field, comp="^", rep="~", row=-1) -> (values float64[T], is_number uint8[T])`: bulk numeric
+  decode of one field, e.g. OBX-5: each entry is split at the single ASCII separators `comp`/`rep`, one slot per token; a token
+  that is a plain decimal (`[+-]?(digits+(.digits*)?|.digits+)`, ASCII, no exponent/inf/nan/space/underscore) gets `is_number=1`
+  and the correctly rounded double (bit-identical to `float(text)`), other tokens `is_number=0`, value 0. No summation: the
+  caller reduces (`values[is_number.view(bool)]`).
+- `batch.extras_epoch_ns(col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` (`hc.HAS_EXTRAS_EPOCH`):
+  bulk decode of a timestamp field (MSH-7, OBX-14, ...), one slot per entry. Self-contained rule, no profile and no tz database:
+  `YYYY[MM[DD[HH[MM[SS[.F{1,9}]]]]]][+-HHMM]` (fraction only after seconds, ASCII digits, text up to the first `^`/`~`), the text's own
+  offset, none = UTC, real Gregorian dates and ranges; `status` 1 valid, 0 invalid (value 0), 2 valid but beyond int64 (years past
+  about 2262 or before 1677: the value is modulo 2^64). Matches `bench/records.py epoch_ns` and `bench/records_golden.json`.
+  For a profile-aware (DST, site time zone) decode use `Session`.
+Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per token; picking MSH/PID/PV1 fields of a message.
 
 Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
 is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool and extras columns are

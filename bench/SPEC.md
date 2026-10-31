@@ -15,24 +15,68 @@ path on the command line by the user; reports contain only the whitelisted field
 Every task states its input (one record = one message, per the record-splitting rule below), the work inside the timed
 region, the output the runner accumulates, and what counts as an error. All tasks: the timed region excludes file read
 and equivalence counting; a contestant is called once per message (`group` = 1) unless the row's `group` says otherwise.
-Each row carries `semantics`, a per-task version tag (`tokenize/2`, `extract/2`, `records/1`, `extract-np/1`, `full/3`,
-`full-rows/2`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
+
+### Call modes (owner decision 2026-10-31)
+Every comparable task is reported in two modes, each row carrying its `group`: **per message** (`group` = 1: one message per
+timed call, p50/p99 per message) and **batched** (`group` = 100: 100 consecutive messages per timed call, reported per message and
+per batch). A contestant whose API has a batch call uses it; one without runs the 100 messages in a loop inside the one timed
+region, doing the same work, so the two modes differ only in per-call overhead. A trailing partial batch is flushed and timed.
+The 512-message grouping of `full` and the 1/8/64/512 `--group-size` sweep are diagnostic only and not part of the comparable
+rows. (Harness support for `group` = 100 for every contestant is ISS-189; until then the batched rows exist only for the
+contestants listed in the task table.)
+Each row carries `semantics`, a per-task version tag (`tokenize/4`, `extract/3`, `records/1`, `extract-np/2`, `full/3`,
+`full-rows/2`, `full-take/1`, `extract-scan/1`, `tokenize-scan/1`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
 `summarize.py` compares only rows with the same (task, semantics).
+
+### Layer (ISS-177)
+Each row carries `layer`, what the task's number measures (`LAYER` in `run_bench.py`, the single source for rows and
+`summarize.py`; set on every new row, skipped ones too): `lib` = `tokenize`, `tokenize-scan` (library parse, minimal
+adapter; `tokenize-scan` is non-comparable); `lib+accessors` = `extract`, `extract-np`, `records` (library parse plus its public
+accessors plus our adapter loop inside the timer); `app` = `full`, `full-rows`, `extract-scan` (hl7core native pipeline,
+non-comparable). Rows without `layer` are legacy: empty layer in the tables. Tables never mix layers.
+
+### Adapter share (ISS-178)
+`summarize.py` prints "Adapter share": per contestant and class, `extract` (or `records`) minus `tokenize`, per message
+(seconds / messages), as absolute us and as a share of the task time. It needs both rows with identical `corpus_id`, `threads`,
+`machine` and `group`. Read it as: extract minus tokenize = the library's accessors plus our adapter loop. It is not computed
+(flag shown) when the tokenize row has another semantics tag than the current `tokenize` tag or another layer than `lib`, or when
+the contestant's only tokenize at that identity is `tokenize-scan` (non-comparable; e.g. hl7core-py on an install without the
+pure scan mode). ISS-188: both rows must also cover the same stream (identical `messages`, `msgs_subset`, `capped_bytes`,
+`stream_files`, `stream_bytes`); otherwise (e.g. a time-budget prefix row against a full-stream row) the difference is not
+computed and the row is flagged "different message counts". Differences that are negative or below 2 % of the task time are flagged as noise: do not read them.
 
 | task | input | work (timed) | output | error |
 |---|---|---|---|---|
-| `tokenize` | one message | the library's parse into segments/fields; no value conversion | (segments, fields) counts | message the library cannot parse |
-| `extract` | one message | tokenize, then read PID, PV1, OBR and every OBX-5 (numeric text -> number, waveform samples as numbers) | (segments, OBX, numeric values, sum of numeric values) | message the library cannot parse |
-| `records` | one message | tokenize, then per message {control_id, MSH-7 as epoch ns, PV1-3 raw text, PID-3 first component} and per OBX {OBX-3, OBX-4, value (double if the text is a number, else the string), OBX-6, OBX-11, OBX-14 as epoch ns}; epoch ns from a small shared calendar routine using the timestamp's own offset (no offset -> UTC), no profile or tz database | checksum (messages, rows, sum of numeric values, sum of epoch ns, sum of string lengths), compared across contestants per corpus file; a mismatch marks the row not comparable, never hidden | message that fails to parse or lacks required MSH fields, counted per message |
-| `extract-np` | one message | as `extract`, numeric OBX-5 converted with numpy; hl7lite only | as `extract` | as `extract` |
+| `tokenize` | one message | the library's parse into segments/fields; no value conversion and no value counting (ISS-173: the lexical `values` check is taken after the timer by the native runners; ISS-180, `tokenize/4`: hl7core-py also does no value work, it calls the scan mode `tokenize-pure` of `hl7core.bench` (ISS-184: the bench component hl7core_bench_c, not the C ABI) = parse + segment count, and its segments/OBX are counted lexically after the timer; every contestant now meets this definition) | (segments, fields) counts | message the library cannot parse |
+| `extract` | one message | tokenize, then (ISS-169, `extract/3`) read every field of every PID, PV1 and OBR segment (raw text length added to `touched`) and every OBX-5: each repetition/component token that satisfies the number rule of `bench/records.py` (`[+-]?(digits+("."digits*)?\|"."digits+)`, ASCII, no exponent, space, inf or nan; **no OBX-2 gate**, so an ST `12` is numeric and an NM `abc` or `1e3` is not) is converted to a double and added to one running sum (message order, token order); a non-numeric token adds nothing and is never an error; a field absent from a short segment is empty | (segments, OBX, numeric values, sum of numeric values) plus the audit values `touched` and the sum's bit pattern, see below | message the library cannot parse (the MSH-12 requirement belongs to `records` only) |
+| `records` | one message | tokenize, then per message {control_id, MSH-7 as epoch ns, PV1-3 raw text, PID-3 first component} and per OBX {OBX-3, OBX-4, value (double if the text is a number, else the string), OBX-6, OBX-11, OBX-14 as epoch ns}; epoch ns from a small shared calendar routine using the timestamp's own offset (no offset -> UTC), no profile or tz database | checksum (messages, rows, sum of numeric values, sum of epoch ns, sum of string lengths), compared across contestants per corpus file; a mismatch marks the row not comparable, never hidden | message that fails to parse or lacks the required MSH fields (MSH-7, MSH-10 and MSH-12 non-empty; MSH-7 a timestamp), counted per message, for every contestant |
+| `extract-scan` | one message (or a group, `--group-size`) | **NON-COMPARABLE** (ISS-172) hl7core-py's legacy scan engine (`hl7core.bench`, ISS-184), run only when named: `hl7core.bench.scan_one(msg, "extract")`: parse and walk, OBX-5 typed by OBX-2 (NM/NA only) and decoded as float32, the numbers and the PID/PV1/OBR field sizes folded into one sink; no numeric-token count, `touched` or double sum can be read back | (segments, OBX, values) | message the scan rejects |
+| `tokenize-scan` | one message (or a group, `--group-size`) | **NON-COMPARABLE** (ISS-180) hl7core-py's old scan mode, run only when named, and the automatic fallback of hl7core-py `tokenize` when the installed hl7core has no `tokenize-pure` mode or no `hl7core.bench` (e.g. an ABI-5 build older than ISS-180/ISS-184; without any scan hooks `tokenize-scan` and `extract-scan` are unsupported; the run's row is then labelled `tokenize-scan`, `tokenize-scan/1`): `hl7core.bench.scan_one(msg, "tokenize")` parses and walks every OBX and counts OBX-5 values in C++ inside the timed call, which `tokenize` must not do | (segments, OBX, values) from the call | message the scan rejects |
+| `extract-np` | one message | as `extract`, the numeric tokens converted with numpy (its sum is numpy's pairwise sum); hl7lite only | as `extract` | as `extract` |
 | `full` | one message, in groups | **NON-COMPARABLE** (hl7core only; hl7lite rows are row dicts): typed bed rows, columnar. hl7core-py: every 512 messages one `Session.add_list` + one `take()`, every column buffer (validity/offsets/data numpy views) summed into a sink, no rows built. C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json`, pending batches taken every 512 messages, every column buffer summed into a sink | lexical segments/obx/values, counted outside the timed region | rejected message (utf8, parse, multiple_msh, missing_pid); a group call reports per-message outcomes |
+| `full-take` | one take of N messages (`--group-size`) | **NON-COMPARABLE** (ISS-183, layer `app`, `full-take/1`; hl7core-py and C++ hl7core only; run only when named) the cost of `add` + `take()` at N messages per take: hl7core-py `Session.add` per message then `take()` with every column buffer touched as in `full`; C++ `BedRowBuilder::add` per message, `take()` after every N (`--task full-take --group N`; a trailing partial group stays pending in the builder). `group` = messages per take; a call = N adds + one take, so p50/p99 are per take. `group_report.py` fits `ns/msg = work + take_ns / N` (the per-take overhead) | lexical segments/obx/values, outside the timed region | rejected message; counts are identical for every N |
 | `full-rows` | one message | **NON-COMPARABLE** whole-record build as row dicts. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py (ISS-138): per message `Session.add`, every 512 `take()` and `to_row_dicts(lists="numpy")` | lexical segments/obx/values | message the library rejects |
 
-Grouped calls (`group` > 1: hl7core-py and C++ hl7core `tokenize`/`extract`/`full`, 512 messages per call): the sink
+Per-message calls are primary (ISS-166): hl7core-py `tokenize`/`tokenize-scan`/`extract-scan` and C++ hl7core `tokenize`/`extract` run with `group` = 1 (hl7core-py
+`hl7core.bench.scan_one`, C++ one timed `parse` per record; p50/p99 per message). `run_bench.py --group-size 1 8 64 512 --no-ledger
+--out REPORT` sweeps the messages per call for those pairs (C++ runner: `--group N`); `python bench/group_report.py REPORT`
+prints throughput vs group size and the fitted per-call overhead (ns). A sweep is report-only: the ledger key has no `group`.
+Grouped calls (`group` > 1: those two pairs on request, and `full` of both, 512 messages per call): the sink
 sums every column buffer's size plus its last data byte (not just sizes); the trailing partial group of a pass is
 flushed (and timed); a failing group records no failing positions (`error_positions` is empty for it) and its latency
 is per group (p50/p99 are per call, not per message). A rejected message in a group counts as one error.
 `full` runners are listed under `tasks` in `manifest.json`; the C++ harness accepts `full` only with `kHasFull`.
+- `extract` audit (ISS-169): `numeric` (numeric tokens), `touched` and the double sum are not row fields; every contestant exposes them
+  untimed as `numeric:touched:sum_bits` (sum = one sequential double sum in message and token order, 16 hex digits of its bit pattern):
+  `python bench/extract_audit.py CONTESTANT [--limit N] FILE...` for the Python contestants, `<runner> --extract-checksum [--limit N] FILE...`
+  for hl7core (also `--eq` on a normal run: the manifest passes it; without it the runner keeps its library-native f32/f64/router engines of the
+  SIMD experiments, which are NOT this definition), Go, Rust and Java. `tests/test_bench_extract_equal_work.py` compares all of them with an
+  independent lexical oracle. The `values` equivalence count of an extract record is not a separate timed pass: Go and Java take it
+  lexically after the timer, Rust and hl7core count the tokens of the split they do anyway. hl7core-py's `extract` (ISS-172, `extract/3`) is equal work through the
+  existing generic `Extractor` as for `records`: C++ tokenize + extras build (`store_rows(msg, batch, "OBX")`, every non-empty field whole) + the Python
+  read-back of the raw field texts (length of every PID/PV1/OBR field; OBX-5 split at the MSH-2 separators and tested with the shared number rule), one call per
+  message; segments/obx are counted lexically after the timer, `values` by the glue. The row therefore measures the binding read-back as much as the
+  C++ engine (shares: `RESULTS_NOTES.md`). The legacy scan stays as the separately labelled task `extract-scan` (`extract-scan/1`, not comparable).
 - Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
   `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
@@ -70,7 +114,8 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   totals over the whole stream; `passes`, median pass, p50/p99 as before. Warm-up pass first.
 - Pass rule: repeat until >= 2 s of timed processing and >= `--min-passes` (default 3) passes, except that a run stops after a pass once its
   total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
-  stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran.
+  stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran. `--budget 0` (tests) disables
+  every time stop: exactly `--min-passes` whole passes run, so counts do not depend on build speed.
 - Checks (`segments`, `obx`, `values`) are summed over the stream. Every runner (Python and external) also reports
   `prefix_checks{segments,obx,values}` over the prefix of the stream in file order, computed once before the timed
   passes (not timed). The prefix is deterministic and bounded so a slow library cannot spend minutes on it: the
@@ -101,7 +146,9 @@ recorded no failure (a time-cut pass) omits `error_positions` (never an empty li
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
 peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
-error_positions, machine{cpu_model, cores, os}, group, semantics`. `group` = messages per contestant call (default 1),
+error_positions, machine{cpu_model, cores, os}, group, semantics, records_checksum, layer`. `records_checksum` (task `records` only) =
+`{prefix, full}`, canonical strings `messages:rows:num_sum_bits:epoch_sum:str_len` of the equivalence prefix and of the whole stream
+(`full` null for a cut pass); the definition and its shared code are in `bench/records.py`. `group` = messages per contestant call (default 1),
 `semantics` = the task's version tag (see Tasks); both are set by the orchestrator/runner on new rows only. Rows
 written before ISS-165 have neither and are listed as non-comparable by `summarize.py` once a tagged row of the task exists.
 No field values, free text, raw bytes or exception messages; `errors` is a count only.
@@ -160,8 +207,9 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
   bytes), `capped_bytes`, `warmup_skipped`, `source` (`run`, `import:<file>`, `md_rescue`), `corpus_verified`, and
   optionally `supersedes`, `partial`. Any other key is a ValueError. Rows are never edited or deleted; a torn last line is
   ignored on read.
-- Supersession is derived: the current row per (corpus_id, contestant, task, class, threads, host) is the latest one;
-  earlier rows are history. Host is `cpu_model|cores`.
+- Supersession is derived: the current row per (corpus_id, contestant, task, class, threads, host, group) is the latest one;
+  earlier rows are history. Host is `cpu_model|cores`; `group` is messages per call (absent on rows older than ISS-165, so
+  those never supersede or get superseded by a `group` row), which lets a `--group-size` sweep keep one current row per size.
 - `harness_version` (`bench/ledger.py`) is bumped when comparability changes (record split rule, `values` definition,
   parallel model, pass rule); rows compare only with equal `harness_version` and `corpus_id`.
 - `--resume` skips planned combinations with a current non-skipped row (a current skipped row is retried only if its reason
@@ -181,7 +229,7 @@ numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger 
   frozen combination runs only when it has no current non-skipped row for its key (the `--resume` key rule); `--all`
   runs every planned combination; `--refresh NAMES` and `--resume` keep their meaning above (and exclude `--all`).
   Printed: `tier: measured M, frozen F to run, G skipped (current)`. Without a ledger (`--out` alone) everything runs.
-  Default `--task` is `tokenize extract`; `extract-np`, `full` and `full-rows` run only when named (`full` = hl7lite versions (rows), hl7core-py (columnar), C++ hl7core; `full-rows` = hl7lite versions, hl7core-py).
+  Default `--task` is `tokenize extract`; `extract-np`, `extract-scan`, `tokenize-scan`, `full` and `full-rows` run only when named (`full` = hl7lite versions (rows), hl7core-py (columnar), C++ hl7core; `full-rows` = hl7lite versions, hl7core-py).
 - **Caps.** Contestants with `capped: true` (python-hl7, hl7apy, HAPI; optional `max_bytes_synth`/`max_bytes_real`) get a
   stream the orchestrator builds: a synthetic class (one file under `bench/corpus`) is cut to a record-aligned slice
   file (first records joined by `\n\n`, up to and including the record that makes the cumulative record bytes >=

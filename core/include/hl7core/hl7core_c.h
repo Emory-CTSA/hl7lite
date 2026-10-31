@@ -78,7 +78,6 @@ HL7C_API int32_t hl7c_kind_count(void);
 HL7C_API const char* hl7c_kind_name(int32_t kind); /* NULL if out of range */
 
 HL7C_API hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out); /* empty batch */
-HL7C_API hl7c_status hl7c_fixture_batch(int32_t kind, uint64_t seed, hl7c_batch** out);
 HL7C_API void hl7c_batch_free(hl7c_batch* b); /* NULL is a no-op */
 
 HL7C_API int64_t hl7c_batch_rows(const hl7c_batch* b);
@@ -277,24 +276,8 @@ HL7C_API int32_t hl7c_session_counter_count(const hl7c_session* s, int32_t group
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t group, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 
-/* ---- Scan (ABI 5 additive, ISS-157): parse only, no rows, no session. Each message is parsed into one reused Message and
- * walked; counts are aggregated over the call (no per-message result). A message that does not parse is counted in errors
- * and in nothing else. */
-#define HL7C_SCAN_TOKENIZE 0 /* segments, OBX segments, values = 1 + the '~' and '^' bytes of each non-empty OBX-5 */
-#define HL7C_SCAN_EXTRACT 1  /* also: OBX-5 numbers decoded (OBX-2 NM or NA, float32), the repetition sizes of other OBX-5, the
-                              * field sizes of PID, PV1 and OBR, all summed into sink */
-typedef struct hl7c_scan_counts {
-  int64_t messages;  /* messages scanned */
-  int64_t errors;    /* of them, not parsed */
-  int64_t segments, obx, values;
-  int64_t numbers;   /* extract: OBX-5 numbers decoded (parsed tokens) */
-  double sink;       /* extract: sum of the decoded numbers and of the sizes above; 0 for tokenize */
-} hl7c_scan_counts;
-/* n messages msgs[i] of lens[i] bytes; *out is overwritten. */
-HL7C_API hl7c_status hl7c_scan_messages(const char* const* msgs, const int64_t* lens, int64_t n, int32_t mode,
-                                        hl7c_scan_counts* out);
-/* A whole-file buffer split as hl7c_split_buffer, then scanned as hl7c_scan_messages. */
-HL7C_API hl7c_status hl7c_scan_buffer(const char* buf, int64_t len, int32_t split, int32_t mode, hl7c_scan_counts* out);
+/* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
+ * core/bench_c/include/hl7core/bench/scan_c.h); they are not part of this ABI. */
 
 #ifdef __cplusplus
 }

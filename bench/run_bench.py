@@ -16,6 +16,7 @@ import re
 import resource
 import shlex
 import statistics
+import struct
 import subprocess
 import sys
 import threading
@@ -24,21 +25,51 @@ from array import array
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(Path(__file__).resolve().parent) not in sys.path:  # the runner may run with -I: bench/ first
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import records as _rec  # noqa: E402  frugal: ISS-169  the shared number rule
 SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
-            "capped_bytes", "warmup_skipped", "group", "semantics")
+            "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer")
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
-SEMANTICS = {"tokenize": "tokenize/2", "extract": "extract/2", "extract-np": "extract-np/1", "records": "records/1",
-             "full": "full/3", "full-rows": "full-rows/2"}
-GROUPED = {("hl7core-py", "tokenize"): 512, ("hl7core-py", "extract"): 512, ("hl7core-py", "full"): 512,
-           ("hl7core", "tokenize"): 512, ("hl7core", "extract"): 512, ("hl7core", "full"): 512}
+SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/3", "extract-np": "extract-np/2", "records": "records/1",
+             "full": "full/3", "full-rows": "full-rows/2",
+             "full-take": "full-take/1",  # frugal: ISS-183  add per message + take every `group` messages (the take-cost sweep): NON-COMPARABLE
+             "extract-scan": "extract-scan/1",  # frugal: ISS-172  hl7core-py f32 C ABI scan: NON-COMPARABLE with extract/3
+             # frugal: ISS-180  tokenize/4: no contestant counts values in the timer (hl7core-py now uses the pure scan mode);
+             # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE, also the fallback
+             # task of `tokenize` when the installed hl7core has no "tokenize-pure" mode (ABI 5 before ISS-180)
+             "tokenize-scan": "tokenize-scan/1"}
+# frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
+# lib = library parse with a minimal adapter; lib+accessors = parse + the library's public accessors + our adapter loop inside
+# the timer; app = hl7core native pipeline (NON-COMPARABLE). Rows without `layer` are legacy (empty layer).
+LAYER = {"tokenize": "lib", "tokenize-scan": "lib", "extract": "lib+accessors", "extract-np": "lib+accessors",
+         "records": "lib+accessors", "full": "app", "full-rows": "app", "extract-scan": "app", "full-take": "app"}
+GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512}
+# frugal: ISS-166  tokenize/extract of hl7core-py and C++ hl7core are per message (group 1) by default; --group-size N [N ...]
+# sets the messages per call (the sweep). Only these pairs group; every other contestant/task ignores the option.
+# frugal: ISS-172  hl7core-py `extract` is equal work per message (extract/3, no sweep); its scan engine is `extract-scan`
+GROUPABLE = frozenset({("hl7core-py", "tokenize"), ("hl7core-py", "tokenize-scan"), ("hl7core-py", "extract-scan"), ("hl7core", "tokenize"), ("hl7core", "extract"),
+                       ("hl7core-py", "full-take"), ("hl7core", "full-take")})  # frugal: ISS-183
+GROUP_SWEEP = (1, 8, 64, 512)
+
+
+def _records_glue():
+    """frugal: ISS-167  bench/records_glue.py (the runner may run with -I: put bench/ on the path first)."""
+    d = str(Path(__file__).resolve().parent)
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import records_glue
+    return records_glue
 
 
 def stamp(row, contestant):
     """frugal: ISS-165  set `group` and `semantics` on a freshly measured, non-skipped row (never on imported rows)."""
+    if isinstance(row, dict) and row.get("task") in LAYER:  # frugal: ISS-177  skipped rows too
+        row.setdefault("layer", LAYER[row["task"]])
     if isinstance(row, dict) and not row.get("skipped"):
         row.setdefault("group", GROUPED.get((contestant, row.get("task")), 1))
         row.setdefault("semantics", SEMANTICS.get(row.get("task")))
@@ -69,7 +100,6 @@ DEFAULT_MIN_PASSES = 3
 EQUIV_PREFIX = 100  # prefix bound: records ...
 EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
 MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # canonical record separator (SPEC.md "Record splitting")
-NUMERIC = ("NM", "NA", "SN")
 
 _ACC = [0.0]  # keeps numeric work observable
 
@@ -103,13 +133,36 @@ def _leaves(v):
     return out
 
 
-def _num(tokens, typ):
-    acc = 0.0
-    if typ in NUMERIC:
-        for t in tokens:
-            if t:
-                acc += float(t)
-    _ACC[0] += acc
+# frugal: ISS-169  extract/3: the work every contestant does per message (bench/SPEC.md "extract"): every field of every PID, PV1 and
+# OBR read (raw text length -> `touched`), every OBX-5 token (repetition/component) tested with the number rule of bench/records.py
+# (no OBX-2 gate, no exponent/space/inf/nan) and a numeric one converted to a double and summed. A message adds to the
+# accumulators only when it was processed completely (a raise leaves them untouched), as the `records` glue does.
+_XC = [0, 0]  # (numeric values, touched characters) of the messages accepted so far; _ACC[0] holds their sum
+_NUM_MATCH = _rec._NUM.match
+
+
+_numbers = _rec.numbers_sum  # frugal: ISS-169, ISS-179  (count, running sum) of the tokens that are numbers by the shared rule, each added in turn; bulk regex form in records.py, same result as the per-token loop
+
+
+def _commit(numeric, total, touched):
+    """frugal: ISS-169  fold one completed message into the accumulators (`total` = the running sum, started from _ACC[0])."""
+    _XC[0] += numeric
+    _XC[1] += touched
+    _ACC[0] = total
+
+
+def extract_checksum(fn, records):
+    """frugal: ISS-169  untimed audit hook: run `fn` (an extract contestant) over `records` sequentially -> (canonical
+    "numeric:touched:sum_bits" string of the accepted messages, errors); the sum is the double sum in message order, compared by bits."""
+    _XC[:] = [0, 0]
+    _ACC[0] = 0.0
+    errs = 0
+    for m in records:
+        try:
+            fn(m)
+        except Exception:
+            errs += 1
+    return f"{_XC[0]}:{_XC[1]}:{struct.pack('>d', _ACC[0]).hex()}", errs
 
 
 def _check_ref():
@@ -136,6 +189,15 @@ _EXTRA_ERRS = [0]  # frugal: ISS-156  per-message errors found by a deferred (gr
 _EXTRA_COUNTS = [0, 0, 0]  # frugal: ISS-157  (segments, obx, values) of a grouped call, drained by _work and after a flush
 
 
+def _accepts(fn, rec):
+    """frugal: ISS-167  True when the contestant call accepts the message (untimed; the records ACC is reset by stream_checksum)."""
+    try:
+        fn(rec)
+        return True
+    except Exception:
+        return False
+
+
 def _drain_counts():
     """frugal: ISS-157  -> the (segments, obx, values) a grouped contestant call accumulated, reset to 0."""
     c = tuple(_EXTRA_COUNTS)
@@ -150,41 +212,42 @@ def _make_hl7lite(task):
     _check_ref()
     from hl7lite.hl7_tokenizer import tokenize_hl7_message
     from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
+    txt = _records_glue().hl7lite_txt
+
+    def _numbers_np(tokens, total):
+        good = [t for t in tokens if _NUM_MATCH(t)]
+        return (len(good), total + float(_np.array(good, dtype=_np.float64).sum())) if good else (0, total)
 
     def tok(m):
         parsed, _ = tokenize_hl7_message(m)
         return len(parsed), sum(1 for s in parsed if s[0] == "OBX"), None
 
-    def extract(m):
+    def _read(m, numbers):  # frugal: ISS-169  extract/3 for hl7lite; `numbers(tokens, total)` -> (count, total)
         parsed, names = tokenize_hl7_message(m)
         h = HierarchicalMessage(parsed, names)
-        _ = (h.pid[3] if len(h.pid) > 3 else None, h.pv1[3] if len(h.pv1) > 3 else None)
-        nvals = 0
-        for o in h.obrs:
-            _ = o["obr"][4] if len(o["obr"]) > 4 else None
-            for obx in o["obx"]:
-                toks = _leaves(obx[5])
-                nvals += len(toks)
-                _num(toks, obx[2])
-        return len(parsed), len(h.all.get("OBX", ())), nvals
+        allsegs = h.all
+        touched = 0
+        for name in ("PID", "PV1", "OBR"):  # every field of every such segment: raw text length
+            for seg in allsegs.get(name, ()):
+                for f in seg[1:]:
+                    touched += len(txt(f))
+        nvals = numeric = 0
+        total = _ACC[0]
+        obxs = allsegs.get("OBX", ())
+        for obx in obxs:
+            toks = _leaves(obx[5]) if len(obx) > 5 else ()
+            nvals += len(toks)
+            n, total = numbers(toks, total)
+            numeric += n
+        _commit(numeric, total, touched)
+        return len(parsed), len(obxs), nvals
+
+    def extract(m):
+        return _read(m, _numbers)
 
     def extract_np(m):
-        # same traversal and checks as extract, but numeric OBX.5 values are converted with numpy
-        parsed, names = tokenize_hl7_message(m)
-        h = HierarchicalMessage(parsed, names)
-        _ = (h.pid[3] if len(h.pid) > 3 else None, h.pv1[3] if len(h.pv1) > 3 else None)
-        nvals = 0
-        for o in h.obrs:
-            _ = o["obr"][4] if len(o["obr"]) > 4 else None
-            for obx in o["obx"]:
-                toks = _leaves(obx[5])
-                nvals += len(toks)
-                if obx[2] in NUMERIC and toks:
-                    try:
-                        _ACC[0] += float(_np.array(toks, dtype=_np.float64).sum())
-                    except ValueError:  # empty sample strings: fall back to the skip-empty loop
-                        _num(toks, obx[2])
-        return len(parsed), len(h.all.get("OBX", ())), nvals
+        # same traversal and checks as extract, but the numeric tokens are converted with numpy (the sum is numpy's pairwise sum)
+        return _read(m, _numbers_np)
 
     def full(m):
         parsed, names = tokenize_hl7_message(m)
@@ -216,20 +279,22 @@ def _make_python_hl7(task):
                 out.extend(c if isinstance(c, str) else (str(c[0]) if len(c) else "") for c in rep)
         return out
 
-    def extract(m):
+    def extract(m):  # frugal: ISS-169  extract/3: every field of PID/PV1/OBR read, every OBX-5 token number-tested
         msg = hl7.parse(m)
-        nobx = nvals = 0
+        nobx = nvals = numeric = touched = 0
+        total = _ACC[0]
         for s in msg:
             n = str(s[0])
             if n == "OBX":
                 nobx += 1
-                toks = _tokens(s[5])
+                toks = _tokens(s[5]) if len(s) > 5 else ()
                 nvals += len(toks)
-                _num(toks, str(s[2]))
-            elif n == "PID" or n == "PV1":
-                _ = s[3] if len(s) > 3 else None
-            elif n == "OBR":
-                _ = s[4] if len(s) > 4 else None
+                c, total = _numbers(toks, total)
+                numeric += c
+            elif n == "PID" or n == "PV1" or n == "OBR":
+                for f in s[1:]:
+                    touched += len(str(f))
+        _commit(numeric, total, touched)
         return len(msg), nobx, nvals
 
     return {"tokenize": tok, "extract": extract}.get(task)
@@ -246,44 +311,162 @@ def _make_hl7apy(task):
         ch = msg.children
         return len(ch), sum(1 for c in ch if c.name == "OBX"), None
 
-    def extract(m):
+    rep = _records_glue().hl7apy_text()[1]
+
+    def extract(m):  # frugal: ISS-169  extract/3: every field of PID/PV1/OBR read, every OBX-5 token number-tested
         msg = parse(m)
         ch = msg.children
-        nobx = nvals = 0
+        nobx = nvals = numeric = touched = 0
+        total = _ACC[0]
         for c in ch:
             n = c.name
-            if n == "PID":
-                _ = c.pid_3
-            elif n == "PV1":
-                _ = c.pv1_3
-            elif n == "OBR":
-                _ = c.obr_4
-            elif n == "OBX":
+            if n == "OBX":
                 nobx += 1
-                typ = c.obx_2.to_er7() if c.obx_2 else ""
                 toks = []
                 for f in c.obx_5:
                     kids = f.children
                     if len(kids) > 1:
                         toks.extend(k.to_er7() for k in kids)
                     else:
-                        e = f.to_er7()
-                        toks.append(e)
+                        toks.append(f.to_er7())
                 if len(toks) == 1 and not toks[0]:
                     toks = []
                 nvals += len(toks)
-                _num(toks, typ)
+                k, total = _numbers(toks, total)
+                numeric += k
+            elif n == "PID" or n == "PV1" or n == "OBR":
+                last = None  # a repeated field is consecutive children of one name: its `~` separators count
+                for f in c.children:
+                    touched += len(rep(f)) + (f.name == last)
+                    last = f.name
+        _commit(numeric, total, touched)
         return len(ch), nobx, nvals
 
     return {"tokenize": tok, "extract": extract}.get(task)
 
 
+def _make_hl7core_py_extract():
+    """frugal: ISS-172  extract/3 for hl7core-py through the existing generic `hl7core.Extractor` (as the `records` glue,
+    records_glue.make_hl7core_py): no bindings, extras column only; `store_rows(msg, batch, "OBX")` stores every non-empty field of
+    every segment whole (raw text) and raises on a message it cannot parse. The timed call = C++ tokenize + extras build + this
+    Python read-back (field texts out of the batch; length of every PID/PV1/OBR field; OBX-5 split at the message's MSH-2 component /
+    repetition separators, each token tested and summed with the shared helpers). One call per message (group 1). Returns
+    (0, 0, values): segments/obx are counted lexically outside the timer (_COUNT_FN). An empty field is absent from the extras
+    list: it adds 0 length and no token (as the definition: 0 characters, no number)."""
+    import hl7core as hc
+    ex = hc.Extractor()
+    ex.set_extras(0)
+    cols = [("ex", "extras")]
+    new_batch = hc.new_batch
+    want = frozenset(("PID", "PV1", "OBR"))
+    in_want = want.__contains__
+    texts_in = _rec.numbers_in_texts
+    from itertools import chain, compress
+
+    def readback_loop(seg, fld, raw, total):
+        """The per-entry definition (reference and fallback; `fld` the field numbers as an int32 array or list): -> (touched,
+        nvals, numeric, total)."""
+        comp, rep = "^", "~"
+        touched = nvals = numeric = 0
+        for s, f, r in zip(seg, fld.tolist() if hasattr(fld, "tolist") else fld, raw):
+            if s == "OBX":
+                if f == 5:
+                    toks = (r.replace(rep, comp) if rep != comp else r).split(comp)
+                    nvals += len(toks)
+                    n, total = _numbers(toks, total)
+                    numeric += n
+            elif s in want:
+                touched += len(r)
+            elif s == "MSH" and f == 2:
+                comp, rep = (r[:1] or "^"), (r[1:2] or "~")
+        return touched, nvals, numeric, total
+
+    def readback(seg, fld, raw, total):
+        """frugal: ISS-179  the same result as readback_loop (`fld`: int32 numpy array) with the per-entry work done in C (numpy
+        field mask, compress/map) and ONE regex/split pass over all OBX-5 texts of the message; falls back to readback_loop
+        unless exactly one MSH-2 entry exists and it precedes every OBX-5."""
+        i5 = [j for j in (fld == 5).nonzero()[0].tolist() if seg[j] == "OBX"]
+        msh2 = [j for j in (fld == 2).nonzero()[0].tolist() if seg[j] == "MSH"]
+        if len(msh2) != 1 or (i5 and msh2[0] > i5[0]):
+            return readback_loop(seg, fld, raw, total)
+        r = raw[msh2[0]]
+        comp, rep = (r[:1] or "^"), (r[1:2] or "~")
+        touched = sum(map(len, compress(raw, map(in_want, seg))))
+        nvals, numeric, total = texts_in([raw[j] for j in i5], comp, rep, total)
+        return touched, nvals, numeric, total
+
+    fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False))  # the installed hl7core has Batch.extras_table / extras_numbers
+    if fast:
+        from numpy import concatenate as concat, cumsum
+
+    def readback_table(b, total):
+        """frugal: ISS-181  the same result as readback, selection and number rule done in C++ (Batch.extras_table: every field of
+        PID/PV1/OBR; Batch.extras_numbers: the OBX-5 tokens as float64 + mask, summed here in order) -> (touched, nvals, numeric, total), or None when
+        the message needs the per-entry loop (not exactly one MSH-2 entry, or a separator that is not one ASCII character)."""
+        ids, _, mc = b.extras_table(0, "MSH", (2,))
+        if len(ids) != 1 or not mc[0][0]:
+            return None
+        r = mc[0][0]
+        comp, rep = r[:1], (r[1:2] or "~")
+        if not (comp.isascii() and rep.isascii()):
+            return None
+        touched = 0
+        for seg in ("PID", "PV1", "OBR"):
+            touched += sum(map(len, chain.from_iterable(b.extras_table(0, seg)[2])))
+        vals, ok = b.extras_numbers(0, "OBX", 5, comp, rep)
+        nvals = len(ok)
+        good = vals[ok.view(bool)]
+        numeric = len(good)
+        if numeric:  # strictly sequential left-to-right double sum from `total` (np.cumsum accumulates in order; not sum(), not add.reduce)
+            total = float(cumsum(concat(([total], good)))[-1])
+        return touched, nvals, numeric, total
+
+    def fn(m):
+        b = new_batch(cols)
+        ex.store_rows(b, m, "OBX")
+        res = readback_table(b, _ACC[0]) if fast else None
+        if res is None:
+            res = readback(b.strings(0, 0, True), b.data(0, 2), b.strings(0, 6, True), _ACC[0])
+        touched, nvals, numeric, total = res
+        _commit(numeric, total, touched)
+        return 0, 0, nvals
+
+    fn.readback, fn.readback_loop = readback, readback_loop  # frugal: ISS-179  exposed for tests/test_bench_extract_equal_work.py
+    fn.readback_table = readback_table if fast else None  # frugal: ISS-181
+    return fn
+
+
+_GROUP = [1]  # frugal: ISS-166  messages per hl7core-py scan call (set by child_run from --group-size)
 _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound memory
 
 
+def _scan_api():
+    """frugal: ISS-184  The module holding scan / scan_one / SCAN_MODES: hl7core.bench (the bench extension, ABI 5 after
+    ISS-184), else the installed package itself when it predates the move (the old hl7core.scan*); None when neither."""
+    try:
+        import hl7core.bench as hb
+        return hb
+    except ImportError:
+        pass
+    try:
+        import hl7core as hc
+    except Exception:
+        return None
+    return hc if hasattr(hc, "scan") else None
+
+
+def _pure_scan_available():
+    """frugal: ISS-180  True when the installed hl7core accepts scan mode "tokenize-pure" (segments only, no value work; not
+    detectable by abi_version: the scan module lists its modes in SCAN_MODES, absent on older builds)."""
+    hb = _scan_api()
+    return hb is not None and "tokenize-pure" in getattr(hb, "SCAN_MODES", ())
+
+
 def _make_hl7core_py(task):
-    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize / extract (ISS-157) = the C++
-    runner's tasks: messages gathered, every _TAKE_EVERY one hl7core.scan() (C++ parse and walk, no rows; extract also
+    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize (ISS-180, tokenize/4) = the pure scan
+    mode (parse + segment count, no value work; None when the installed build lacks it, see child_run: the row is then the
+    non-comparable task tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++). extract-scan (ISS-157) = the C++
+    runner's extract task: messages gathered, every _TAKE_EVERY one hl7core.bench.scan() (C++ parse and walk, no rows; extract also
     decodes the NM/NA OBX-5 numbers), counts and errors aggregated per group (_EXTRA_COUNTS, _EXTRA_ERRS); full-rows =
     Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (patient_to_bed included;
     waveform samples as per-row numpy views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one
@@ -294,28 +477,31 @@ def _make_hl7core_py(task):
     import hl7core as hc
     prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
     sess = hc.Session(prof)
+    hb = _scan_api()  # frugal: ISS-184  None: no scan hooks installed (the scan tasks are then unsupported)
     n = [0]
 
     pend, sink = [], [0]
 
-    def make_scan(mode):  # frugal: ISS-157  the C++ runner's tokenize/extract: parse + walk, no rows, one C++ call per group
-        def flush():  # -> errors of the pending group; its counts go to _EXTRA_COUNTS
-            if not pend:
-                return 0
-            c = hc.scan(pend, mode)
-            pend.clear()
+    def make_scan(mode):  # frugal: ISS-157  the C++ runner's tokenize/extract: parse + walk, no rows
+        # frugal: ISS-166  group 1 (default): one hl7core.bench.scan_one call per message (hb.scan on a 1-element list when the
+        # installed binding predates it); group N > 1: one hb.scan call per N messages (`fn.group`, `fn.batch`, see _work_groups)
+        one = getattr(hb, "scan_one", None) or (lambda m, md: hb.scan([m], md))
+
+        def fn(m):
+            c = one(m, mode)  # (messages, errors, segments, obx, values, numbers, sink)
+            if c[1]:
+                raise ValueError("rejected")
+            sink[0] += c[6]
+            return c[2], c[3], c[4]
+
+        def batch(chunk):  # -> errors of the group; its counts go to _EXTRA_COUNTS
+            c = hb.scan(chunk, mode)
             x = _EXTRA_COUNTS
             x[0] += c.segments; x[1] += c.obx; x[2] += c.values
             sink[0] += c.sink
             return c.errors
 
-        def fn(m):
-            pend.append(m)
-            if len(pend) >= _TAKE_EVERY:
-                _EXTRA_ERRS[0] += flush()
-            return _NO_COUNTS
-
-        fn.flush = flush
+        fn.group, fn.batch = _GROUP[0], batch
         return fn
 
     def touch(b):  # frugal: ISS-157  the C++ runner's sink (column_bytes): rows, then per buffer its size and last data byte
@@ -351,6 +537,25 @@ def _make_hl7core_py(task):
 
     full.flush = flush
 
+    def make_full_take():  # frugal: ISS-183  Session.add per message, take() + touch every `group` messages (group 1: every message)
+        def batch(chunk):  # -> rejected messages of the group; one timed call = N adds + one take
+            errs = 0
+            for m in chunk:
+                if sess.add(m).error:
+                    errs += 1
+            out = sess.take()
+            for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+                touch(b)
+            return errs
+
+        def fn(m):
+            if batch([m]):
+                raise ValueError("rejected")
+            return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
+
+        fn.group, fn.batch = _GROUP[0], batch
+        return fn
+
     def full_rows(m):  # frugal: ISS-138  as the C++ runner: add per message, take + materialize every _TAKE_EVERY messages
         o = sess.add(m)
         if o.error:
@@ -362,8 +567,36 @@ def _make_hl7core_py(task):
                 b.to_row_dicts(lists="numpy")
         return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
-    if task in ("tokenize", "extract"):
-        return make_scan(task)
+    def make_scan_pure():  # frugal: ISS-180  tokenize/4: parse only; segments/obx are counted lexically after the timer
+        one = getattr(hb, "scan_one", None) or (lambda m, md: hb.scan([m], md))
+
+        def fn(m):
+            c = one(m, "tokenize-pure")  # (messages, errors, segments, 0, 0, 0, 0)
+            if c[1]:
+                raise ValueError("rejected")
+            sink[0] += c[2]  # as the C++ runner's g_sink: the parse result is consumed, nothing else is read
+            return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
+
+        def batch(chunk):  # -> errors of the group
+            c = hb.scan(chunk, "tokenize-pure")
+            sink[0] += c.segments
+            return c.errors
+
+        fn.group, fn.batch = _GROUP[0], batch
+        return fn
+
+    if task == "tokenize":  # frugal: ISS-180  None (unsupported) on a build without the pure mode: child_run relabels to tokenize-scan
+        return make_scan_pure() if _pure_scan_available() else None
+    if task in ("tokenize-scan", "extract-scan") and hb is None:
+        return None
+    if task == "tokenize-scan":  # frugal: ISS-180  HL7C_SCAN_TOKENIZE counts OBX-5 values in C++: NON-COMPARABLE (tokenize-scan/1)
+        return make_scan("tokenize")
+    if task == "extract-scan":  # frugal: ISS-172  the legacy type-gated float32 engine, NON-COMPARABLE (extract-scan/1)
+        return make_scan("extract")
+    if task == "extract":  # frugal: ISS-172  extract/3 equal work through the Extractor (as `records`)
+        return _make_hl7core_py_extract()
+    if task == "full-take":  # frugal: ISS-183
+        return make_full_take()
     return {"full": full, "full-rows": full_rows}.get(task)
 
 
@@ -407,6 +640,8 @@ _FN = None  # inherited by forked workers
 def _work(recs, a, b, deadline=None, fail=None):
     """Process recs[a:b]; `fail`, if a list, receives the index of every record that raised."""
     fn = _FN
+    if getattr(fn, "group", 1) > 1:  # frugal: ISS-166
+        return _work_groups(recs, a, b, deadline)
     seg = obx = vals = errs = 0
     times = array("d")
     pc = time.perf_counter
@@ -432,6 +667,27 @@ def _work(recs, a, b, deadline=None, fail=None):
         done = i + 1
     x = _drain_counts()  # frugal: ISS-157  grouped calls: counts of the groups processed inside the loop
     return seg + x[0], obx + x[1], vals + x[2], errs, times, done - a
+
+
+def _work_groups(recs, a, b, deadline=None):
+    """frugal: ISS-166  _work for a contestant that takes `fn.group` messages per call (`fn.batch(chunk)` -> rejected
+    count, counts to _EXTRA_COUNTS): the sample is one per CALL (slicing the group included), so p50/p99 are per call;
+    a rejected message counts as an error but has no failing position (SPEC.md). The trailing partial group is a call too."""
+    fn, g = _FN, _FN.group
+    errs = 0
+    times = array("d")
+    pc = time.perf_counter
+    done = a
+    for i in range(a, b, g):
+        if deadline is not None and i > a and pc() > deadline:
+            break
+        j = min(i + g, b)
+        t0 = pc()
+        errs += fn.batch(recs[i:j])
+        times.append(pc() - t0)
+        done = j
+    x = _drain_counts()
+    return x[0], x[1], x[2], errs, times, done - a
 
 
 def iter_stream(paths):
@@ -554,7 +810,16 @@ def child_run(a):
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
     global _FN, _COUNT_FN, _FLUSH_FN
-    fn = MAKERS[a.contestant](a.task)
+    _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
+    if a.contestant == "hl7core-py" and a.task == "tokenize" and not _pure_scan_available():
+        a.task = "tokenize-scan"  # frugal: ISS-180  installed hl7core predates the pure mode: the old value-counting scan, labelled non-comparable
+    if a.task == "records":  # frugal: ISS-167  equal-work records: glue in bench/records_glue.py (None = cannot meet it)
+        records_glue = _records_glue()
+        if a.contestant in BASELINES:
+            _check_ref()
+        fn = records_glue.make(a.contestant)
+    else:
+        fn = MAKERS[a.contestant](a.task)
     if fn is None:
         raise SystemExit(3)
     _FLUSH_FN = getattr(fn, "flush", None)
@@ -568,30 +833,42 @@ def child_run(a):
         e = _FLUSH_FN()
         x = _drain_counts()  # frugal: ISS-157
         eq = (eq[0] + x[0], eq[1] + x[1], eq[2] + x[2], eq[3] + e, *eq[4:])
-    if a.task in ("full", "full-rows"):  # frugal: ISS-150  full's timed call reports no counts: count the prefix untimed
+    if a.task in ("full", "full-rows", "full-take", "records") or (a.contestant == "hl7core-py" and a.task == "tokenize"):  # frugal: ISS-150  these timed calls report no counts: count untimed (ISS-180: hl7core-py tokenize/4)
         _COUNT_FN = _lexical_counts
-        c = [_lexical_counts(r) for r in head]
+        if a.task == "tokenize":  # frugal: ISS-180  a grouped call has no failing position: skip the rejected ones here (untimed)
+            _COUNT_FN = lambda r: _lexical_counts(r) if _accepts(fn, r) else (0, 0, None)  # noqa: E731
+        c = [_lexical_counts(r) for r in head if a.task not in ("records", "tokenize") or _accepts(fn, r)]  # frugal: ISS-167 records (ISS-180 hl7core-py tokenize): accepted messages only, as the passes
         eq = (sum(x[0] for x in c), sum(x[1] for x in c), 0) + tuple(eq[3:])
-    prefix = {k: (v if (k != "values" or a.task == "extract") else None) for k, v in zip(CHECK_KEYS, eq[:3])}
+    if a.contestant == "hl7core-py" and a.task == "extract":  # frugal: ISS-172  segments/obx counted untimed (lexical), values from the glue
+        c = [_lexical_counts(r) for r in head if _accepts(fn, r)]
+        eq = (sum(x[0] for x in c), sum(x[1] for x in c)) + tuple(eq[2:])
+        _COUNT_FN = _lexical_counts
+    prefix = {k: (v if (k != "values" or a.task in ("extract", "extract-scan")) else None) for k, v in zip(CHECK_KEYS, eq[:3])}
+    if a.task == "records":  # frugal: ISS-167  untimed checksum of the prefix (compared across contestants)
+        rec_prefix = records_glue.stream_checksum(fn, [head])[0]
     del head
 
     pool = _new_pool(workers) if workers > 1 else None  # once per run, reused by every pass
     min_passes = getattr(a, "min_passes", DEFAULT_MIN_PASSES)
+    untimed_stop = a.budget <= 0  # frugal: ISS-187  budget 0: no time stop, exactly min_passes whole passes (speed-independent counts)
+    budget = float("inf") if untimed_stop else a.budget
     warm_skipped = bool(getattr(a, "no_warmup", False))
     try:
         results, passes, total, subset = [], 0, 0.0, False
         if not warm_skipped:
-            w = stream_pass(paths, pool, time.perf_counter() + a.budget)  # warm-up
+            w = stream_pass(paths, pool, time.perf_counter() + budget)  # warm-up
             if not w[8]:  # cut by the budget: it is the only measured pass, no second one
                 results, passes, total, subset, warm_skipped = [w], 1, w[0], True, True
         done = bool(results)
         while not done:
-            r = stream_pass(paths, pool, time.perf_counter() + a.budget)
+            r = stream_pass(paths, pool, time.perf_counter() + budget)
             results.append(r)
             total += r[0]
             passes += 1
             if not r[8]:
                 subset, done = True, True
+            elif untimed_stop:
+                done = passes >= min_passes
             elif total >= a.budget or (passes >= min_passes and total >= 2.0):
                 done = True
     finally:
@@ -613,11 +890,16 @@ def child_run(a):
         "class": a.label, "messages": n, "bytes": nbytes, "passes": passes, "seconds": round(w, 6),
         "msgs_per_s": round(n / w, 2), "mb_per_s": round(nbytes / 1e6 / w, 3), "p50_us": round(p50, 2),
         "p99_us": round(p99, 2), "peak_rss_kb": rss, "threads": workers, "errors": errs,
-        "checks": {"segments": seg, "obx": obx, "values": vals if a.task == "extract" else None},
+        "checks": {"segments": seg, "obx": obx, "values": vals if a.task in ("extract", "extract-scan") else None},
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
+    if (a.contestant, a.task) in GROUPABLE:
+        row["group"] = _GROUP[0]  # frugal: ISS-166  messages per call of this row
     stamp(row, a.contestant)
+    if a.task == "records":  # frugal: ISS-167  untimed checksum of the whole stream (a cut pass has none: it is a subset)
+        full = None if subset else records_glue.stream_checksum(fn, (r for r, _ in iter_stream(paths)))[0]
+        row["records_checksum"] = {"prefix": rec_prefix, "full": full}
     if errs and first_pos:
         row["error_positions"] = [list(p) for p in first_pos]
     Path(a.out).write_text(json.dumps({"row": row}))
@@ -628,6 +910,8 @@ def skipped_row(name, task, cls, reason, detail=None):
     r = {"schema": SCHEMA, "contestant": name, "task": task, "class": cls, "skipped": True, "skip_reason": reason}
     if detail:
         r["skip_detail"] = detail
+    if task in LAYER:  # frugal: ISS-177
+        r["layer"] = LAYER[task]
     return r
 
 
@@ -725,9 +1009,9 @@ def _launch(cmd, core=None, **kw):
 
 
 # frugal: REQ-041
-def run_child(args, contestant, task, group, threads, tmpdir):
+def run_child(args, contestant, task, group, threads, tmpdir, per_call=None):
     label, lst, _ = group
-    out = Path(tmpdir) / f"{contestant}.{task}.{label}.{threads}.json"
+    out = Path(tmpdir) / f"{contestant}.{task}.{label}.{threads}.{per_call or 0}.json"
     meta = contestant_meta(contestant)
     cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--contestant", contestant, "--task", task,
            "--corpus-list", str(lst), "--label", label, "--threads", str(threads), "--budget", str(args.budget),
@@ -735,6 +1019,8 @@ def run_child(args, contestant, task, group, threads, tmpdir):
            "--out", str(out)]
     if not meta["warmup"]:
         cmd.append("--no-warmup")
+    if per_call:  # frugal: ISS-166  messages per call (the --group-size sweep)
+        cmd += ["--child-group", str(per_call)]
     env = child_env(contestant)
     if env is None:
         return None, skipped_row(contestant, task, label, "missing_runner", "baseline checkout")
@@ -775,7 +1061,7 @@ def planned_contestants():
 
 # frugal: REQ-032
 # frugal: REQ-041
-def run_external(args, name, spec, task, group, threads, tmpdir):
+def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None):
     cls, lst, files = group
     if task not in spec.get("tasks", ["tokenize", "extract"]):
         return [skipped_row(name, task, cls, "unsupported_task")]
@@ -783,11 +1069,13 @@ def run_external(args, name, spec, task, group, threads, tmpdir):
     exe = Path(tmpl[0]) if os.path.isabs(tmpl[0]) else ROOT / tmpl[0]
     if "/" in tmpl[0] and not exe.exists():
         return [skipped_row(name, task, cls, "missing_runner")]
-    out = Path(tmpdir) / f"{name}.{task}.{cls}.{threads}.json"
+    out = Path(tmpdir) / f"{name}.{task}.{cls}.{threads}.{per_call or 0}.json"
     sub = {"task": task, "corpus_list": str(lst), "out": str(out), "threads": str(threads),
            "budget": f"{args.budget:g}",  # per-pass wall deadline; templates pass it as `--budget {budget}`
            "corpus": str(files[0]) if len(files) == 1 else "{corpus}"}  # {corpus}: legacy single-file templates
     cmd = [str(exe) if "/" in tmpl[0] else tmpl[0]] + [t.format(**sub) for t in tmpl[1:]]
+    if per_call and spec.get("supports_group"):  # frugal: ISS-166  messages per timed call
+        cmd += ["--group", str(per_call)]
     if spec.get("supports_min_passes"):  # only runners that implement the flag are given it
         cmd += ["--min-passes", str(1 if spec.get("slow") else getattr(args, "min_passes", DEFAULT_MIN_PASSES))]
     try:
@@ -841,7 +1129,8 @@ def compare(rows, equivs=None):
             if len({v for vs in per.values() for v in vs}) > 1:
                 out.append({"scope": f"prefix{EQUIV_PREFIX}", "class": cls, "task": task, "check": key,
                             "values": {c: (min(vs) if len(vs) == 1 else sorted(vs)) for c, vs in per.items()}})
-    return out
+    # frugal: ISS-167  the `records` checksum strings (a mismatch makes the row not comparable)
+    return out + _records_glue().compare(rows, EQUIV_PREFIX_BYTES)
 
 
 DEFAULT_GLOB = "*.hl7"  # files a directory contributes unless --glob says otherwise (shared with the other bench CLIs)
@@ -1135,11 +1424,15 @@ def run_one(a, manifest, name, task, c, th, tmp):
         print(f"{name} {task} {c[0]} t={th}: skipped (planned)", flush=True)
         return rows
     c, cap = stream_for(a, manifest, name, c, th, tmp)
-    if name in PY_CONTESTANTS:
-        d, skip = run_child(a, name, task, c, th, tmp)
-        rows = [skip] if skip else [d["row"]]
-    else:
-        rows = run_external(a, name, manifest[name], task, c, th, tmp)
+    rows = []
+    # frugal: ISS-166  --group-size sweep: one run per messages-per-call value (only the GROUPABLE pairs); default: one run
+    for g in (a.group_size if (name, task) in GROUPABLE and getattr(a, "group_size", None) else [None]):
+        extra = (g,) if g else ()  # the default call shape is unchanged (no per-call value)
+        if name in PY_CONTESTANTS:
+            d, skip = run_child(a, name, task, c, th, tmp, *extra)
+            rows.append(skip if skip else d["row"])
+        else:
+            rows += run_external(a, name, manifest[name], task, c, th, tmp, *extra)
     n, b = _identity(c[2])
     for r in rows:
         r.setdefault("threads", th)
@@ -1153,7 +1446,8 @@ def run_one(a, manifest, name, task, c, th, tmp):
             st = f"{r['msgs_per_s']:.0f} msg/s {r['mb_per_s']:.2f} MB/s n={r['messages']} err={r['errors']}"
         else:
             st = f"{r.get('msgs_per_s', 0):.0f} msg/s"
-        print(f"{name} {task} {c[0]} t={th}: {st}" + progress_suffix(time.perf_counter() - t_start), flush=True)
+        gs = f" g={r['group']}" if r.get("group", 1) != 1 and not r.get("skipped") else ""
+        print(f"{name} {task} {c[0]} t={th}{gs}: {st}" + progress_suffix(time.perf_counter() - t_start), flush=True)
     return rows
 
 
@@ -1235,7 +1529,7 @@ def filter_plan(a, plan, groups, ctx, cid_of=None):
     forced = set(a.refresh or ())
     if not a.resume:
         return [t for t in plan if t[0] in forced], 0
-    cur = {ledger.key(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    cur = {ledger.cell(r): r for r in ledger.current(ledger.read(ctx["path"]))}
     cid = {label: ledger.corpus_id(label, *_identity(files)) for label, files in groups}
     host = ledger.host({"machine": ctx["mach"]})
     reasons = set(a.rerun_reasons)
@@ -1253,7 +1547,7 @@ def tier_filter(plan, manifest, ctx, cid_of):
     """Ledger tiers -> (plan to run, count skipped as current). Measured contestants always run; a frozen contestant's
     combination runs only when it has no current non-skipped ledger row for its key (the --resume key rule)."""
     import ledger
-    cur = {ledger.key(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    cur = {ledger.cell(r): r for r in ledger.current(ledger.read(ctx["path"]))}
     host = ledger.host({"machine": ctx["mach"]})
     todo = []
     for t in plan:
@@ -1389,12 +1683,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     # default tasks: tokenize, extract. `extract-np`, `full` and `full-rows` run only when named (`full` = the whole-record
     # build: hl7lite (row dicts), hl7core-py (columnar) and the C++ hl7core runner; `full-rows` = row dicts: hl7lite, hl7core-py)
-    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "records", "extract-np", "full", "full-rows"])  # frugal: ISS-165 records: runners land with Q3
+    ap.add_argument("--task", nargs="+", default=["tokenize", "extract"], choices=["tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-scan", "tokenize-scan"])  # frugal: ISS-165 records: Python contestants (ISS-167), C++/Go/Rust/Java runners (ISS-168)
     ap.add_argument("--corpus", nargs="*", help="FILE(s) and/or DIRECTORY(ies) forming one stream, read in order and "
                     "reported as class `corpus` (files under bench/corpus stay one class each, named by file)")
     ap.add_argument("--group", nargs="+", action="append", metavar="LABEL_THEN_PATHS",
                     help="repeatable: LABEL PATH [PATH ...]; PATH is a file or a directory; all of a group's files "
                     "form one class named LABEL (e.g. --group adt /data/adt --group vitals /data/vitals/*.hl7)")
+    ap.add_argument("--group-size", dest="group_size", type=int, nargs="+", default=None, metavar="N",
+                    help="ISS-166 sweep: messages per call for hl7core-py and C++ hl7core tokenize/extract, one run per "
+                    "value (e.g. 1 8 64 512; no value = group 1, per message). Other contestants/tasks ignore it. "
+                    "Needs --no-ledger --out (the ledger key now has group, but resume and import are not wired for sweeps yet)")
     ap.add_argument("--glob", default=DEFAULT_GLOB, help="file pattern inside directories (default: %s; case-sensitive; "
                     "use '*' for all files; files named explicitly are always used)" % DEFAULT_GLOB)
     ap.add_argument("--recursive", action=argparse.BooleanOptionalAction, default=True,
@@ -1439,6 +1737,7 @@ def main(argv=None):
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
     ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
     ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)
+    ap.add_argument("--child-group", dest="child_group", type=int, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--contestant", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -1449,6 +1748,8 @@ def main(argv=None):
         ap.error("--all excludes --resume/--refresh")
     if (a.parallel is not None and a.parallel < 1) or a.min_passes < 1 or (a.cap_bytes is not None and a.cap_bytes < 1):
         ap.error("--parallel, --min-passes and --cap-bytes must be >= 1")
+    if a.group_size is not None and (any(g < 1 for g in a.group_size) or not a.no_ledger or not a.out):
+        ap.error("--group-size N [N ...] needs N >= 1 and --no-ledger --out FILE (a sweep writes a report only)")
     if a.no_ledger and a.ledger:
         ap.error("--no-ledger and --ledger are exclusive")
     if not a.out and not a.plan and a.no_ledger:

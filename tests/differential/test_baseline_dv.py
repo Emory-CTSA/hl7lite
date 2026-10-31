@@ -735,8 +735,12 @@ _COMMON = {("DV-13", "profile"), ("DV-30", "hl7_type"), ("DV-34", "visit_id"), (
 SWEEP = {"0.1.0": _COMMON | {("DV-02", "kind"), ("DV-01", "kind")}, "0.1.5": _COMMON, "0.2.0": _COMMON}
 
 
+# bench *_edge.hl7 fixtures (records_edge, extract_edge, ...) are deliberately malformed (rejects), not differential corpora
+
+
 def _sweep_files():
-    return sorted((H.ROOT / "tests/fixtures").glob("*.hl7")) + sorted((H.ROOT / "bench/corpus").glob("*.hl7"))
+    fx = [f for f in sorted((H.ROOT / "tests/fixtures").glob("*.hl7")) if not f.name.endswith("_edge.hl7")]
+    return fx + sorted((H.ROOT / "bench/corpus").glob("*.hl7"))
 
 
 # frugal: verifies ISS-133

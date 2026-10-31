@@ -20,37 +20,51 @@ public class Runner {
 
     static final class Checks { long seg, obx, val; }
 
-    static double parseNum(String s) { try { return Double.parseDouble(s); } catch (Exception e) { return 0; } }
+    /** frugal: ISS-169  extract/3 accumulators of one worker (bench/SPEC.md "extract"): numeric OBX-5 tokens, characters of every
+     *  PID/PV1/OBR field read, and the running double sum of the numeric tokens (message order, token order). */
+    static final class Ex { long numeric, touched; double sum; }
 
-    static void walk(Structure s, boolean extract, Checks c, double[] acc) throws Exception {
+    /** frugal: ISS-169  extract (extract = true) of one parsed message: every field of every PID, PV1 and OBR segment read (raw text length: the encoded
+     *  repetitions plus their `~`), every `^`-separated token of every OBX-5 repetition tested with the shared number rule (isNumber, no
+     *  OBX-2 gate) and summed. The lexical `values` count of an extract record is taken by the caller after the timer (rawValues).
+     *  Nothing is added to `w` when the walk throws. */
+    static void walkMsg(Structure s, boolean extract, Checks c, Ex w) throws Exception {
+        final long n0 = w.numeric, t0 = w.touched;
+        final double s0 = w.sum;
+        try { walk(s, extract, c, w); } catch (Exception e) { w.numeric = n0; w.touched = t0; w.sum = s0; throw e; }
+    }
+
+    static void walk(Structure s, boolean extract, Checks c, Ex w) throws Exception {
         if (s instanceof Segment) {
             Segment seg = (Segment) s;
             c.seg++;
             String name = seg.getName();
             boolean isx = extract && (name.equals("PID") || name.equals("PV1") || name.equals("OBR"));
             if (isx) {
-                for (int i = 1; i <= seg.numFields(); i++)
-                    for (Type t : seg.getField(i)) acc[0] += PipeParser.encode(t, ENC).length();
+                for (int i = 1; i <= seg.numFields(); i++) {
+                    Type[] reps = seg.getField(i);
+                    for (Type t : reps) w.touched += PipeParser.encode(t, ENC).length();
+                    if (reps.length > 1) w.touched += reps.length - 1;
+                }
             }
             if (name.equals("OBX")) {
                 c.obx++;
-                if (seg.numFields() >= 5) {
-                    Type[] reps = seg.getField(5);
-                    String vt = seg.getField(2).length > 0 ? PipeParser.encode(seg.getField(2)[0], ENC) : "";
-                    for (Type t : reps) {
+                if (extract && seg.numFields() >= 5) {
+                    for (Type t : seg.getField(5)) {
                         String v = PipeParser.encode(t, ENC);
-                        if (v.isEmpty()) continue;
-                        if (extract) {
-                            if (vt.equals("NM")) acc[0] += parseNum(v);
-                            else if (vt.equals("NA")) { for (String x : v.split("\\^", -1)) acc[0] += parseNum(x); }
-                            else acc[0] += v.length();
+                        final int n = v.length();
+                        for (int a = 0, k = 0; k <= n; k++) {
+                            if (k == n || v.charAt(k) == '^') {
+                                if (k > a && isNumber(v, a, k)) { w.numeric++; w.sum += Double.parseDouble(v.substring(a, k)); }
+                                a = k + 1;
+                            }
                         }
                     }
                 }
             }
         } else if (s instanceof Group) {
             Group g = (Group) s;
-            for (String n : g.getNames()) for (Structure x : g.getAll(n)) walk(x, extract, c, acc);
+            for (String n : g.getNames()) for (Structure x : g.getAll(n)) walk(x, extract, c, w);
         }
     }
 
@@ -75,6 +89,235 @@ public class Runner {
             }
             i = j + 1;
         }
+    }
+
+    // ---------------------------------------------------------------- equal-work `records` task (frugal: ISS-168)
+    // Definition: bench/records.py docstring and bench/SPEC.md. The epoch routine, number rule and checksum are re-implementations of
+    // bench/records.py, validated against bench/records_golden.json by tests/test_bench_records_runners.py (`Runner --epoch-ns FILE`).
+    /** Checksum of the accepted messages (message order); the epoch sum wraps modulo 2^64 (long arithmetic). */
+    // frugal: ISS-168
+    static final class RecSum {
+        long messages, rows, epoch, strLen; double num;
+        String text() { return String.format(Locale.ROOT, "%d:%d:%016x:%s:%s", messages, rows, Double.doubleToRawLongBits(num), Long.toUnsignedString(epoch), Long.toUnsignedString(strLen)); }
+    }
+
+    /** A message the task rejects (no stack trace: rejection must not cost a trace). */
+    static final class Reject extends Exception { Reject() { super("rejected", null, false, false); } }
+    static final Reject REJECT = new Reject();
+
+    /** HL7 timestamp text -> UTC epoch ns as o = {secs, frac_ns} (value = secs * 1e9 + frac; grammar: bench/records.py); false = null. */
+    // frugal: ISS-168
+    static boolean epochParts(String t, long[] o) {
+        int k = t.indexOf('^'), k2 = t.indexOf('~');
+        if (k < 0 || (k2 >= 0 && k2 < k)) k = k2;
+        if (k >= 0) t = t.substring(0, k);
+        final int n = t.length();
+        int nd = 0;
+        while (nd < n && t.charAt(nd) >= '0' && t.charAt(nd) <= '9') nd++;
+        if (nd != 4 && nd != 6 && nd != 8 && nd != 10 && nd != 12 && nd != 14) return false;
+        final int y = two(t, 0) * 100 + two(t, 2);
+        final int mo = nd >= 6 ? two(t, 4) : 1, d = nd >= 8 ? two(t, 6) : 1, hh = nd >= 10 ? two(t, 8) : 0, mi = nd >= 12 ? two(t, 10) : 0, ss = nd >= 14 ? two(t, 12) : 0;
+        int p = nd;
+        long ns = 0;
+        if (p < n && t.charAt(p) == '.') { // the fraction only follows the 14-digit form
+            if (nd != 14) return false;
+            p++;
+            int q = p;
+            while (q < n && t.charAt(q) >= '0' && t.charAt(q) <= '9') q++;
+            final int kk = q - p;
+            if (kk < 1 || kk > 9) return false;
+            for (int j = 0; j < 9; j++) ns = ns * 10 + (j < kk ? t.charAt(p + j) - '0' : 0);
+            p = q;
+        }
+        long off = 0;
+        if (p < n) {
+            final char sg = t.charAt(p);
+            if ((sg != '+' && sg != '-') || n - p != 5) return false;
+            for (int j = 1; j <= 4; j++) if (t.charAt(p + j) < '0' || t.charAt(p + j) > '9') return false;
+            final int oh = two(t, p + 1), om = two(t, p + 3);
+            if (oh > 23 || om > 59) return false;
+            off = (oh * 3600L + om * 60L) * (sg == '+' ? 1 : -1);
+        }
+        final boolean leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+        if (y < 1 || mo < 1 || mo > 12 || hh > 23 || mi > 59 || ss > 59) return false;
+        if (d < 1 || d > DIM[mo - 1] + (mo == 2 && leap ? 1 : 0)) return false;
+        final long y2 = y - (mo <= 2 ? 1 : 0);
+        final long era = y2 / 400, yoe = y2 - 400 * era;
+        final long doy = (153L * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+        final long days = 146097 * era + 365 * yoe + yoe / 4 - yoe / 100 + doy - 719468;
+        o[0] = days * 86400 + hh * 3600L + mi * 60L + ss - off;
+        o[1] = ns;
+        return true;
+    }
+    static final int[] DIM = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    static int two(String t, int i) { return (t.charAt(i) - '0') * 10 + (t.charAt(i + 1) - '0'); }
+
+    /** Exact decimal epoch ns (golden test), or "null". */
+    static String epochText(String t) {
+        long[] o = new long[2];
+        if (!epochParts(t, o)) return "null";
+        return java.math.BigInteger.valueOf(o[0]).multiply(java.math.BigInteger.valueOf(1000000000L)).add(java.math.BigInteger.valueOf(o[1])).toString();
+    }
+
+    /** The number rule: [+-]? (digits+ ("." digits*)? | "." digits+), ASCII digits, correctly rounded IEEE double; null = a string. */
+    // frugal: ISS-168
+    static boolean isNumber(String t) { return isNumber(t, 0, t.length()); }
+
+    /** The same rule on t[from, to) (frugal: ISS-169, the OBX-5 tokens of extract). */
+    static boolean isNumber(String t, int from, int n) {
+        int i = from;
+        if (i < n && (t.charAt(i) == '+' || t.charAt(i) == '-')) i++;
+        int a = 0, b = 0;
+        while (i < n && t.charAt(i) >= '0' && t.charAt(i) <= '9') { i++; a++; }
+        if (i < n && t.charAt(i) == '.') {
+            i++;
+            while (i < n && t.charAt(i) >= '0' && t.charAt(i) <= '9') { i++; b++; }
+            if (a == 0 && b == 0) return false;
+        } else if (a == 0) return false;
+        return i == n;
+    }
+
+    /** Raw text of field n of a segment through HAPI's accessors: the repetitions encoded (as the library gives them back) and joined with `~`; "" when absent. */
+    // frugal: ISS-168
+    static String fieldText(Segment seg, int n) throws Exception {
+        if (n > seg.numFields()) return "";
+        Type[] reps = seg.getField(n);
+        if (reps.length == 0) return "";
+        if (reps.length == 1) return PipeParser.encode(reps[0], ENC);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < reps.length; i++) { if (i > 0) sb.append('~'); sb.append(PipeParser.encode(reps[i], ENC)); }
+        return sb.toString();
+    }
+
+    static final class RecFirst { String cid = "", ts7 = "", ver = "", bed = "", pid3 = ""; boolean msh, pv1, pid; long rows, n, e; double acc; }
+
+    static void recSegment(Structure s, RecFirst f) throws Exception {
+        if (s instanceof Segment) {
+            final Segment seg = (Segment) s;
+            final String name = seg.getName();
+            switch (name) {
+                case "OBX": {
+                    f.rows++;
+                    final String t3 = fieldText(seg, 3), t4 = fieldText(seg, 4), t5 = fieldText(seg, 5), t6 = fieldText(seg, 6), t11 = fieldText(seg, 11), t14 = fieldText(seg, 14);
+                    f.n += t3.length() + t4.length() + t6.length() + t11.length();
+                    if (isNumber(t5)) f.acc += Double.parseDouble(t5); else f.n += t5.length();
+                    long[] o = new long[2];
+                    if (epochParts(t14, o)) f.e += o[0] * 1000000000L + o[1];
+                    break;
+                }
+                case "MSH":
+                    if (!f.msh) { f.msh = true; f.cid = fieldText(seg, 10); f.ts7 = fieldText(seg, 7); f.ver = fieldText(seg, 12); }
+                    break;
+                case "PV1":
+                    if (!f.pv1) { f.pv1 = true; f.bed = fieldText(seg, 3); }
+                    break;
+                case "PID":
+                    if (!f.pid) {
+                        f.pid = true;
+                        if (3 <= seg.numFields()) {
+                            Type[] reps = seg.getField(3);
+                            if (reps.length > 0) { // first repetition, first component: the encoded repetition up to its first `^`
+                                String r = PipeParser.encode(reps[0], ENC);
+                                int k = r.indexOf('^');
+                                f.pid3 = k < 0 ? r : r.substring(0, k);
+                            }
+                        }
+                    }
+                    break;
+                default:
+            }
+        } else if (s instanceof Group) {
+            final Group g = (Group) s;
+            for (String n : g.getNames()) for (Structure x : g.getAll(n)) recSegment(x, f);
+        }
+    }
+
+    /** One parsed message -> record -> cs. Throws REJECT for an empty MSH-10 or MSH-12 or an MSH-7 that is not a timestamp (adds nothing). */
+    // frugal: ISS-168
+    static void processRecords(Message m, RecSum cs) throws Exception {
+        final RecFirst f = new RecFirst();
+        f.acc = cs.num;
+        recSegment(m, f);
+        final long[] o = new long[2];
+        if (!f.msh || f.cid.isEmpty() || f.ver.isEmpty() || !epochParts(f.ts7, o)) throw REJECT;
+        cs.num = f.acc;
+        cs.messages++;
+        cs.rows += f.rows;
+        cs.epoch += f.e + (o[0] * 1000000000L + o[1]);
+        cs.strLen += f.n + f.cid.length() + f.bed.length() + f.pid3.length();
+    }
+
+    /** Lexical (segments, obx) of one normalised record (segments end with \r), accepted or not. */
+    static void lexCounts(String rec, Checks c) {
+        int n = rec.length(), i = 0;
+        while (i < n) {
+            int j = rec.indexOf('\r', i);
+            if (j < 0) j = n;
+            if (j > i) { c.seg++; if (rec.startsWith("OBX|", i)) c.obx++; }
+            i = j + 1;
+        }
+    }
+
+    static PipeParser newParser() {
+        HapiContext ctx = new DefaultHapiContext();
+        ctx.setValidationContext(ValidationContextFactory.noValidation());
+        ctx.setModelClassFactory(new GenericModelClassFactory());
+        return ctx.getPipeParser();
+    }
+
+    static String normalise(byte[] raw, int[] ix) {
+        return new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
+    }
+
+    /** `--epoch-ns FILE`: one timestamp text per line -> exact epoch ns or null (golden-table test). */
+    static int epochMode(String path) throws Exception {
+        for (String l : Files.readAllLines(Paths.get(path), StandardCharsets.UTF_8)) System.out.println(epochText(l));
+        return 0;
+    }
+
+    /** frugal: ISS-169  `--extract-checksum [--limit N] FILE...`: per file `java BASENAME numeric:touched:sum_bits errors` of its first N records, run sequentially. */
+    static int extractChecksumMode(String[] a, int from) throws Exception {
+        int limit = -1;
+        List<String> fl = new ArrayList<>();
+        for (int i = from; i < a.length; i++) {
+            if (a[i].equals("--limit") && i + 1 < a.length) limit = Integer.parseInt(a[++i]);
+            else if (!a[i].startsWith("-")) fl.add(a[i]);
+        }
+        final PipeParser parser = newParser();
+        for (String fn : fl) {
+            byte[] raw = Files.readAllBytes(Paths.get(fn));
+            Ex w = new Ex();
+            Checks c = new Checks();
+            int errs = 0, k = 0;
+            for (int[] ix : splitRecords(raw)) {
+                if (limit >= 0 && k++ >= limit) break;
+                try { walkMsg(parser.parse(normalise(raw, ix)), true, c, w); } catch (Exception e) { errs++; }
+            }
+            System.out.println("java " + Paths.get(fn).getFileName() + " " + w.numeric + ":" + w.touched + ":" + String.format(Locale.ROOT, "%016x", Double.doubleToRawLongBits(w.sum)) + " " + errs);
+        }
+        return 0;
+    }
+
+    /** `--records-checksum [--limit N] FILE...`: per file `BASENAME checksum errors` of its first N records. */
+    static int recordsChecksumMode(String[] a, int from) throws Exception {
+        int limit = -1;
+        List<String> fl = new ArrayList<>();
+        for (int i = from; i < a.length; i++) {
+            if (a[i].equals("--limit") && i + 1 < a.length) limit = Integer.parseInt(a[++i]);
+            else if (!a[i].startsWith("-")) fl.add(a[i]);
+        }
+        final PipeParser parser = newParser();
+        for (String fn : fl) {
+            byte[] raw = Files.readAllBytes(Paths.get(fn));
+            RecSum cs = new RecSum();
+            int errs = 0, k = 0;
+            for (int[] ix : splitRecords(raw)) {
+                if (limit >= 0 && k++ >= limit) break;
+                try { processRecords(parser.parse(normalise(raw, ix)), cs); } catch (Exception e) { errs++; }
+            }
+            System.out.println("java " + Paths.get(fn).getFileName() + " " + cs.text() + " " + errs);
+        }
+        return 0;
     }
 
     // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
@@ -136,6 +379,9 @@ public class Runner {
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
+                case "--epoch-ns": System.exit(epochMode(a[i + 1])); break;  // frugal: ISS-168
+                case "--records-checksum": System.exit(recordsChecksumMode(a, i + 1)); break;  // frugal: ISS-168
+                case "--extract-checksum": System.exit(extractChecksumMode(a, i + 1)); break;  // frugal: ISS-169
                 case "--task": task = a[++i]; break;
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
@@ -152,11 +398,12 @@ public class Runner {
                 if (!l.isEmpty()) files.add(l);
             }
         }
-        if ((!task.equals("tokenize") && !task.equals("extract")) || out.isEmpty() || files.isEmpty()) {
-            System.err.println("usage: --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
+        if ((!task.equals("tokenize") && !task.equals("extract") && !task.equals("records")) || out.isEmpty() || files.isEmpty()) {
+            System.err.println("usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
             System.exit(2);
         }
         final boolean extract = task.equals("extract");
+        final boolean records = task.equals("records");  // frugal: ISS-168
         String os = "Linux " + new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/osrelease"))).trim();
         String version = "hapi-base (generic parser, validation off) java " + System.getProperty("java.version");
         StringBuilder rows = new StringBuilder();
@@ -166,23 +413,25 @@ public class Runner {
         ExecutorService ex = Executors.newFixedThreadPool(Tmax); // created once, reused by every pass
         final PipeParser[] parsers = new PipeParser[Tmax];
         for (int t = 0; t < Tmax; t++) {
-            HapiContext ctx = new DefaultHapiContext();
-            ctx.setValidationContext(ValidationContextFactory.noValidation());
-            ctx.setModelClassFactory(new GenericModelClassFactory());
-            parsers[t] = ctx.getPipeParser();
+            parsers[t] = newParser();
         }
         // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
         final Checks pre = new Checks();
+        final RecSum preRec = new RecSum();  // frugal: ISS-168
         {
             int left = 100;
             long pbytes = 0;
-            double[] pacc = new double[1];
+            Ex pex = new Ex();
             for (int fi = 0; fi < files.size() && left > 0; fi++) {
                 byte[] raw = Files.readAllBytes(Paths.get(files.get(fi)));
                 for (int[] ix : splitRecords(raw)) {
                     if (left == 0) break;
                     String r = new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
-                    try { walk(parsers[0].parse(r), extract, pre, pacc); rawValues(r, pre); } catch (Exception e) { }
+                    if (records) {
+                        try { processRecords(parsers[0].parse(r), preRec); lexCounts(r, pre); } catch (Exception e) { }  // counts: accepted records only (as the passes)
+                    } else {
+                        try { walkMsg(parsers[0].parse(r), extract, pre, pex); rawValues(r, pre); } catch (Exception e) { }
+                    }
                     left--;
                     pbytes += ix[1];
                     if (pbytes >= 1048576L) left = 0;
@@ -210,7 +459,8 @@ public class Runner {
                     Pass p = new Pass();
                     double[] lat = new double[keep ? 1024 : 0];
                     int nl = 0;
-                    double[] acc = new double[1];
+                    final Ex wex = new Ex();
+                    final RecSum rs = new RecSum();
                     long dur = 0;
                     for (int fi; !cutFlag.get() && (fi = next.getAndIncrement()) < fl.size(); ) {
                         if (expired.getAsBoolean()) { cutFlag.set(true); break; }
@@ -230,21 +480,28 @@ public class Runner {
                             p.bytes += idx.get(k)[1];
                             p.msgs++;
                             long t0 = System.nanoTime();
+                            boolean accepted = true;
                             try {
                                 Message m = parsers[ww].parse(recs[k]);
-                                walk(m, extract, p.c, acc);
-                                rawValues(recs[k], p.c);
+                                if (records) {
+                                    processRecords(m, rs);
+                                } else {
+                                    walkMsg(m, extract, p.c, wex);
+                                }
                             } catch (Exception e) {
+                                accepted = false;
                                 p.errs++;
                                 if (keep && p.ep.size() < 20) p.ep.add(new int[]{fi, k, idx.get(k)[1], segCount(recs[k])});
                             }
                             long d = System.nanoTime() - t0;
+                            if (records && accepted) lexCounts(recs[k], p.c);  // frugal: ISS-168 untimed: counts of an accepted record
+                            if (!records && accepted) rawValues(recs[k], p.c);  // frugal: ISS-169 ISS-173 untimed: the lexical value count (extract and tokenize)
                             dur += d;
                             if (keep) lat[nl++] = d / 1000.0;
                             if (!anyDone.get()) anyDone.set(true);
                         }
                     }
-                    if (acc[0] == 0.123456789) System.err.print("");
+                    if (wex.sum == 0.123456789 || rs.num == 0.123456789) System.err.print("");
                     p.secs = dur / 1e9;
                     p.lat = Arrays.copyOf(lat, nl);
                     res[ww] = p;
@@ -289,13 +546,28 @@ public class Runner {
             }
             eps.append(']');
         }
+        // frugal: ISS-168 records: `values` is not defined for the task (null); the row carries the checksum strings of the prefix and
+        // (uncut pass) the whole stream, untimed
+        String mval = records ? "null" : Long.toString(m.c.val), pval = records ? "null" : Long.toString(pre.val), rj = "";
+        if (records) {
+            String full = "null";
+            if (!subset) {
+                RecSum fs = new RecSum();
+                for (String fn : fl) {
+                    byte[] raw = Files.readAllBytes(Paths.get(fn));
+                    for (int[] ix : splitRecords(raw)) { try { processRecords(parsers[0].parse(normalise(raw, ix)), fs); } catch (Exception e) { } }
+                }
+                full = "\"" + fs.text() + "\"";
+            }
+            rj = ",\"records_checksum\":{\"prefix\":\"" + preRec.text() + "\",\"full\":" + full + "}";
+        }
         Arrays.sort(m.lat);
         double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
         double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
         rows.append(String.format(Locale.ROOT,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%d},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s%s}",
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s%s%s}",
             CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
-            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, m.c.val, pre.seg, pre.obx, pre.val, esc(cpuModel()), cores, esc(os), eps.toString(), subset ? ",\"msgs_subset\":true" : ""));
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, mval, pre.seg, pre.obx, pval, esc(cpuModel()), cores, esc(os), eps.toString(), subset ? ",\"msgs_subset\":true" : "", rj));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

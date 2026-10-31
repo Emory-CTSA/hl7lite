@@ -35,7 +35,7 @@ see them; the synthetic corpora use -0500 only, so they never land in a fold win
   computed with a small shared calendar routine from the timestamp's own offset (corpus timestamps carry offsets; offset-less -> UTC),
   no profile/tz database; output = (messages, rows, sum of numeric values, sum of epoch ns, sum of string lengths) checksum, compared
   across contestants on the same corpus file (any mismatch = the row is marked not comparable, never hidden). Error = message the library
-  fails to parse or whose required MSH fields are missing; counted per message.
+  fails to parse or whose required MSH fields (MSH-7, MSH-10, MSH-12) are missing; counted per message, for all contestants.
 - hl7core-specific tasks stay but are labelled non-comparable: `full` (typed bed rows, columnar) and `full-rows` (row dicts); hl7lite `full-rows`.
 All tasks: timed region excludes file read and equivalence counting; calls are per message (group=1) unless a sweep row says otherwise.
 

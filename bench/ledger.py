@@ -91,7 +91,12 @@ def host(row):
 # frugal: DES-023
 def key(row):
     return (row.get("corpus_id"), row.get("contestant"), row.get("task"), row.get("class"), row.get("threads"),
-            host(row))
+            host(row), row.get("group"))
+
+
+def cell(row):
+    """key without group: one planned (corpus, contestant, task, class, threads, host) combination, for --resume."""
+    return key(row)[:6]
 
 
 # frugal: REQ-040

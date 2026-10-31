@@ -2,6 +2,11 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
+#include <algorithm>
+#include <charconv>
+#include <cstdint>
+#include <cstring>
+#include <map>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -9,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "batch_handle.hpp"
 #include "hl7core/hl7core_c.h"
 
 namespace py = pybind11;
@@ -21,16 +27,7 @@ void check(hl7c_status s, const char* what) {
                                 std::to_string(s.position));
 }
 
-// frugal: DES-014
-// frugal: REQ-035
-// Owns the C batch; views hold a reference to this object as their numpy base, so buffers outlive it.
-struct Batch {
-  hl7c_batch* b = nullptr;
-  Batch() = default;
-  Batch(const Batch&) = delete;
-  Batch& operator=(const Batch&) = delete;
-  ~Batch() { hl7c_batch_free(b); }
-};
+using hl7py::Batch;
 
 py::dtype dtype_for(int32_t type) {
   switch (type) {
@@ -63,6 +60,156 @@ struct Extractor {
   Extractor& operator=(const Extractor&) = delete;
   ~Extractor() { hl7c_extractor_free(e); }
 };
+
+// frugal: ISS-181
+// Read-only view of the flattened entries of an extras column (children: 0 segment, 1 set_id, 2 field, 6 raw), optionally limited
+// to the entries of one row. Selection and the number rule run here, in C++, over the batch's own buffers (no per-entry Python
+// object): the bulk read-back of the generic Extractor's `store everything` output.
+struct ExtrasView {
+  const char* sdata = nullptr;
+  const int64_t* soff = nullptr;
+  const int32_t* sid = nullptr;
+  const int32_t* fld = nullptr;
+  const char* rdata = nullptr;
+  const int64_t* roff = nullptr;
+  int64_t lo = 0, hi = 0;
+
+  ExtrasView(const hl7c_batch* b, int col, int64_t row, const char* what) {
+    hl7c_column_desc d;
+    check(hl7c_column_info(b, col, -1, &d), what);
+    if (d.type != HL7C_T_EXTRAS) throw std::invalid_argument(std::string(what) + ": not an extras column");
+    hl7c_span sd{}, so{}, si{}, sf{}, rd{}, ro{}, top{};
+    check(hl7c_column_data(b, col, 0, &sd), what);
+    check(hl7c_column_offsets(b, col, 0, &so), what);
+    check(hl7c_column_data(b, col, 1, &si), what);
+    check(hl7c_column_data(b, col, 2, &sf), what);
+    check(hl7c_column_data(b, col, 6, &rd), what);
+    check(hl7c_column_offsets(b, col, 6, &ro), what);
+    if (si.ptr && (si.elem_size != 4 || sf.elem_size != 4)) throw std::invalid_argument(std::string(what) + ": unexpected extras layout");
+    const int64_t n = (so.ptr && so.len > 0) ? so.len - 1 : 0;
+    sdata = static_cast<const char*>(sd.ptr);
+    soff = static_cast<const int64_t*>(so.ptr);
+    sid = static_cast<const int32_t*>(si.ptr);
+    fld = static_cast<const int32_t*>(sf.ptr);
+    rdata = static_cast<const char*>(rd.ptr);
+    roff = static_cast<const int64_t*>(ro.ptr);
+    lo = 0;
+    hi = n;
+    if (row >= 0) {
+      check(hl7c_column_offsets(b, col, -1, &top), what);
+      if (!top.ptr || row + 2 > top.len) throw std::out_of_range(std::string(what) + ": row out of range");
+      const auto* t = static_cast<const int64_t*>(top.ptr);
+      lo = t[row];
+      hi = t[row + 1];
+    }
+  }
+  bool seg_is(int64_t i, const std::string& s) const {
+    const int64_t a = soff[i], e = soff[i + 1];
+    return static_cast<size_t>(e - a) == s.size() && (s.empty() || std::memcmp(sdata + a, s.data(), s.size()) == 0);
+  }
+  std::string_view raw(int64_t i) const {
+    const int64_t a = roff[i], e = roff[i + 1];
+    return {rdata ? rdata + a : "", static_cast<size_t>(e - a)};
+  }
+};
+
+PyObject* utf8_str(std::string_view v) {
+  if (v.empty()) return PyUnicode_New(0, 0);
+  PyObject* s = PyUnicode_DecodeUTF8(v.data(), static_cast<Py_ssize_t>(v.size()), "strict");
+  if (!s) throw py::error_already_set();
+  return s;
+}
+
+// The shared number rule (bench/records.py `number`): [+-]? (digits+ ("." digits*)? | "." digits+), ASCII, whole token; the value is
+// the correctly rounded IEEE double of the text. -> true and *out, or false (not a number: empty, exponent, inf/nan, space, ...).
+bool decimal_token(const char* p, const char* e, double* out) {
+  const char* q = p;
+  bool neg = false;
+  if (q < e && (*q == '+' || *q == '-')) neg = *q++ == '-';
+  const char* digits = q;
+  while (q < e && *q >= '0' && *q <= '9') ++q;
+  const bool int_part = q > digits;
+  const char* num_end = q;  // end of the text handed to the converter (a trailing "." adds nothing)
+  if (q < e && *q == '.') {
+    ++q;
+    const char* fs = q;
+    while (q < e && *q >= '0' && *q <= '9') ++q;
+    if (!int_part && q == fs) return false;
+    num_end = (q == fs) ? num_end : q;
+  } else if (!int_part) {
+    return false;
+  }
+  if (q != e) return false;
+  double v = 0;
+  const auto r = std::from_chars(digits, num_end, v);
+  if (r.ec == std::errc::result_out_of_range || r.ec != std::errc() || r.ptr != num_end) {
+    // overflow / underflow / anything from_chars declines: CPython's own correctly rounded, locale-free conversion (what float() does)
+    const std::string tmp(digits, static_cast<size_t>(num_end - digits));
+    v = PyOS_string_to_double(tmp.c_str(), nullptr, nullptr);
+    if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
+  }
+  *out = neg ? -v : v;
+  return true;
+}
+
+// frugal: ISS-181
+// The records timestamp rule (bench/records.py epoch_ns, no profile, no tz database): the text up to the first '^' or '~' is
+//   YYYY [MM [DD [HH [MM [SS ["." F{1,9}]]]]]] [("+"|"-") HHMM]    (digit run 4,6,8,10,12 or 14; the fraction only after 14 digits)
+// ASCII digits only, defaults month/day 1 and time 0, fraction right-padded to 9 digits, the offset is the text's own (none = UTC),
+// ranges: year 1..9999, valid Gregorian date, hour <= 23, minute <= 59, second <= 59, offset hours <= 23, offset minutes <= 59.
+// -> 0 invalid, 1 valid, 2 valid but the nanosecond value does not fit int64 (*out is then the value modulo 2^64, two's complement).
+int epoch_token(std::string_view t, int64_t* out) {
+  const char* p = t.data();
+  const char* const e = p + t.size();
+  const char* q = p;
+  while (q < e && *q >= '0' && *q <= '9') ++q;
+  const size_t nd = static_cast<size_t>(q - p);
+  if (nd < 4 || nd > 14 || (nd & 1)) return 0;
+  auto two = [&](size_t i) { return (p[i] - '0') * 10 + (p[i + 1] - '0'); };
+  const int year = (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
+  const int mo = nd >= 6 ? two(4) : 1, d = nd >= 8 ? two(6) : 1, hh = nd >= 10 ? two(8) : 0, mi = nd >= 12 ? two(10) : 0,
+            ss = nd >= 14 ? two(12) : 0;
+  int64_t frac = 0;
+  if (q < e && *q == '.') {
+    if (nd != 14) return 0;
+    const char* f = ++q;
+    int64_t v = 0;
+    while (q < e && *q >= '0' && *q <= '9') {
+      if (q - f < 9) v = v * 10 + (*q - '0');
+      ++q;
+    }
+    const auto n = q - f;
+    if (n < 1 || n > 9) return 0;
+    for (auto k = n; k < 9; ++k) v *= 10;
+    frac = v;
+  }
+  int64_t off = 0;
+  if (q < e && (*q == '+' || *q == '-')) {
+    if (e - q < 5) return 0;
+    for (int k = 1; k <= 4; ++k)
+      if (q[k] < '0' || q[k] > '9') return 0;
+    const int oh = (q[1] - '0') * 10 + (q[2] - '0'), om = (q[3] - '0') * 10 + (q[4] - '0');
+    if (oh > 23 || om > 59) return 0;
+    off = (oh * 3600 + om * 60) * (*q == '+' ? 1 : -1);
+    q += 5;
+  }
+  if (q != e && *q != '^' && *q != '~') return 0;
+  if (year < 1 || mo < 1 || mo > 12 || d < 1 || hh > 23 || mi > 59 || ss > 59) return 0;
+  static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  if (d > dim[mo - 1] + (mo == 2 && leap ? 1 : 0)) return 0;
+  // days since 1970-01-01 (H. Hinnant days_from_civil)
+  const int64_t y = year - (mo <= 2);
+  const int64_t era = y / 400;
+  const int64_t yoe = y - era * 400;
+  const int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const int64_t days = era * 146097 + doe - 719468;
+  const int64_t secs = days * 86400 + hh * 3600 + mi * 60 + ss - off;  // |secs| < 2.6e11: exact
+  const __int128 ns = static_cast<__int128>(secs) * 1000000000 + frac;
+  *out = static_cast<int64_t>(static_cast<uint64_t>(static_cast<unsigned __int128>(ns)));
+  return (ns >= INT64_MIN && ns <= INT64_MAX) ? 1 : 2;
+}
 
 // frugal: REQ-068
 struct Rows {
@@ -141,6 +288,123 @@ py::list column_strings(py::object& self, int col, int child, bool text) {
   return l;
 }
 
+// frugal: ISS-181
+// Batch.extras_table(col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of list[R] of str)
+// The entries of `segment` in an extras column pivoted into a table: one row per set_id present (ascending), one column per
+// requested field number (in the given order; None = every field number present, ascending); a cell is the entry's raw text, "" when
+// the segment instance has no non-empty entry for that field (extras hold only non-empty fields); a repeated entry: the last wins.
+// With `fields` given, only a set_id that has an entry of one of them gets a row.
+py::tuple extras_table(py::object self, int col, const std::string& segment, const py::object& fields, int64_t row) {
+  const ExtrasView v(cb(self), col, row, "extras_table");
+  std::vector<int64_t> hit;
+  for (int64_t i = v.lo; i < v.hi; ++i)
+    if (v.seg_is(i, segment)) hit.push_back(i);
+  std::vector<int32_t> fl;
+  if (fields.is_none()) {
+    for (const int64_t i : hit) fl.push_back(v.fld[i]);
+    std::sort(fl.begin(), fl.end());
+    fl.erase(std::unique(fl.begin(), fl.end()), fl.end());
+  } else {
+    for (const auto& h : py::iter(fields)) fl.push_back(h.cast<int32_t>());
+    // a row exists only for a segment instance that has an entry of a requested field
+    hit.erase(std::remove_if(hit.begin(), hit.end(), [&](int64_t i) { return std::find(fl.begin(), fl.end(), v.fld[i]) == fl.end(); }),
+              hit.end());
+  }
+  std::vector<int32_t> sids;
+  for (const int64_t i : hit) sids.push_back(v.sid[i]);
+  std::sort(sids.begin(), sids.end());
+  sids.erase(std::unique(sids.begin(), sids.end()), sids.end());
+  const size_t nr = sids.size(), nc = fl.size();
+  std::vector<int64_t> cell(nr * nc, -1);
+  for (const int64_t i : hit) {
+    const auto ci = std::find(fl.begin(), fl.end(), v.fld[i]);
+    if (ci == fl.end()) continue;
+    const size_t ri = static_cast<size_t>(std::lower_bound(sids.begin(), sids.end(), v.sid[i]) - sids.begin());
+    cell[static_cast<size_t>(ci - fl.begin()) * nr + ri] = i;
+  }
+  py::list cols(static_cast<size_t>(nc));
+  for (size_t c = 0; c < nc; ++c) {
+    py::list l(nr);
+    for (size_t r = 0; r < nr; ++r) {
+      const int64_t i = cell[c * nr + r];
+      PyList_SET_ITEM(l.ptr(), static_cast<Py_ssize_t>(r), i < 0 ? PyUnicode_New(0, 0) : utf8_str(v.raw(i)));
+    }
+    PyList_SET_ITEM(cols.ptr(), static_cast<Py_ssize_t>(c), l.release().ptr());
+  }
+  py::array_t<int32_t> sa(static_cast<py::ssize_t>(nr)), fa(static_cast<py::ssize_t>(nc));
+  if (nr) std::memcpy(sa.mutable_data(), sids.data(), nr * sizeof(int32_t));
+  if (nc) std::memcpy(fa.mutable_data(), fl.data(), nc * sizeof(int32_t));
+  return py::make_tuple(sa, fa, cols);
+}
+
+// frugal: ISS-181
+// Batch.extras_numbers(col, segment, field, comp="^", rep="~", row=-1) -> (values float64[T], is_number uint8[T])
+// Bulk numeric decode: every entry of (segment, field) is split at the single ASCII characters `comp` and `rep`
+// (text.replace(rep, comp).split(comp)); one output slot per token, in entry order then token order. A token that is a decimal
+// number by the shared rule (decimal_token) has is_number 1 and its correctly rounded IEEE double (as Python float(text)); any other
+// token (empty, exponent, inf/nan, spaces, underscores, non-ASCII) has is_number 0 and value 0.0. No summation is done here.
+py::tuple extras_numbers(py::object self, int col, const std::string& segment, int32_t field, const std::string& comp,
+                         const std::string& rep, int64_t row) {
+  if (comp.size() != 1 || rep.size() != 1 || static_cast<unsigned char>(comp[0]) >= 0x80 || static_cast<unsigned char>(rep[0]) >= 0x80)
+    throw std::invalid_argument("extras_numbers: comp and rep must each be one ASCII character");
+  const ExtrasView v(cb(self), col, row, "extras_numbers");
+  const char c = comp[0], r = rep[0];
+  std::vector<double> vals;
+  std::vector<uint8_t> ok;
+  for (int64_t i = v.lo; i < v.hi; ++i) {
+    if (v.fld[i] != field || !v.seg_is(i, segment)) continue;
+    const std::string_view t = v.raw(i);
+    const char* p = t.data();
+    const char* const e = p + t.size();
+    for (;;) {
+      const char* q = p;
+      while (q < e && *q != c && *q != r) ++q;
+      double x = 0.0;
+      const bool good = decimal_token(p, q, &x);
+      vals.push_back(good ? x : 0.0);
+      ok.push_back(good ? 1 : 0);
+      if (q == e) break;
+      p = q + 1;
+    }
+  }
+  py::array_t<double> va(static_cast<py::ssize_t>(vals.size()));
+  py::array_t<uint8_t> oa(static_cast<py::ssize_t>(ok.size()));
+  if (!vals.empty()) {
+    std::memcpy(va.mutable_data(), vals.data(), vals.size() * sizeof(double));
+    std::memcpy(oa.mutable_data(), ok.data(), ok.size());
+  }
+  return py::make_tuple(va, oa);
+}
+
+// frugal: ISS-181
+// Batch.extras_epoch_ns(col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])
+// Bulk timestamp decode of one field (MSH-7, OBX-14, ...): one slot per entry of (segment, field), in entry order. status: 1 valid,
+// 0 invalid (epoch_ns 0), 2 valid but past int64 (years beyond about 2262: epoch_ns is the value modulo 2^64, two's complement).
+// The rule is epoch_token (the timestamp's own offset, offset-less = UTC, no profile, no tz database).
+py::tuple extras_epoch_ns(py::object self, int col, const std::string& segment, int32_t field, int64_t row) {
+  const ExtrasView v(cb(self), col, row, "extras_epoch_ns");
+  std::vector<int32_t> ids;
+  std::vector<int64_t> ns;
+  std::vector<uint8_t> st;
+  for (int64_t i = v.lo; i < v.hi; ++i) {
+    if (v.fld[i] != field || !v.seg_is(i, segment)) continue;
+    int64_t x = 0;
+    const int r = epoch_token(v.raw(i), &x);
+    ids.push_back(v.sid[i]);
+    ns.push_back(r ? x : 0);
+    st.push_back(static_cast<uint8_t>(r));
+  }
+  py::array_t<int32_t> ia(static_cast<py::ssize_t>(ids.size()));
+  py::array_t<int64_t> na(static_cast<py::ssize_t>(ns.size()));
+  py::array_t<uint8_t> sa(static_cast<py::ssize_t>(st.size()));
+  if (!ids.empty()) {
+    std::memcpy(ia.mutable_data(), ids.data(), ids.size() * sizeof(int32_t));
+    std::memcpy(na.mutable_data(), ns.data(), ns.size() * sizeof(int64_t));
+    std::memcpy(sa.mutable_data(), st.data(), st.size());
+  }
+  return py::make_tuple(ia, na, sa);
+}
+
 // frugal: ISS-132
 // frugal: REQ-033
 // ABI 5 profile handle: immutable, shared by every Session (any thread).
@@ -186,17 +450,6 @@ int32_t split_mode(const std::string& s) {
   if (s == "mllp") return HL7C_SPLIT_MLLP;
   if (s == "msh") return HL7C_SPLIT_MSH;
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
-}
-
-// frugal: ISS-157
-int32_t scan_mode(const std::string& s) {
-  if (s == "tokenize") return HL7C_SCAN_TOKENIZE;
-  if (s == "extract") return HL7C_SCAN_EXTRACT;
-  throw std::invalid_argument("mode: tokenize | extract, not " + s);
-}
-
-py::tuple scan_tuple(const hl7c_scan_counts& c) {
-  return py::make_tuple(c.messages, c.errors, c.segments, c.obx, c.values, c.numbers, c.sink);
 }
 
 py::dict counters(const hl7c_session* s, int32_t group) {
@@ -250,6 +503,11 @@ PYBIND11_MODULE(_core, m) {
       })
       .def("strings", [](py::object self, int col, int child, bool text) { return column_strings(self, col, child, text); },
            py::arg("col"), py::arg("child") = -1, py::arg("text") = false)
+      // frugal: ISS-181
+      .def("extras_table", &extras_table, py::arg("col"), py::arg("segment"), py::arg("fields") = py::none(), py::arg("row") = -1)
+      .def("extras_numbers", &extras_numbers, py::arg("col"), py::arg("segment"), py::arg("field"), py::arg("comp") = "^",
+           py::arg("rep") = "~", py::arg("row") = -1)
+      .def("extras_epoch_ns", &extras_epoch_ns, py::arg("col"), py::arg("segment"), py::arg("field"), py::arg("row") = -1)
       .def("validity", [](py::object self, int col) {
         hl7c_span sp;
         check(hl7c_column_validity(cb(self), col, &sp), "validity");
@@ -443,35 +701,6 @@ PYBIND11_MODULE(_core, m) {
     return py::make_tuple(off, len);
   }, py::arg("buffer"), py::arg("split") = "auto");
 
-  // frugal: ISS-157
-  // frugal: REQ-033
-  // Parse-only scan, no rows: messages (sequence of str/bytes) or one whole-file buffer -> (messages, errors, segments, obx,
-  // values, numbers, sink) aggregated over the call; one C++ loop, no per-message Python object. Views are valid while the
-  // sequence is alive (the GIL is held for the call).
-  m.def("scan", [](const py::sequence& msgs, const std::string& mode) {
-    const int32_t md = scan_mode(mode);
-    const auto n = static_cast<size_t>(py::len(msgs));
-    std::vector<const char*> ptrs(n);
-    std::vector<int64_t> lens(n);
-    std::vector<py::object> hold(n);  // a non-list sequence may hand out new objects: keep them alive for the call
-    for (size_t i = 0; i < n; ++i) {
-      hold[i] = msgs[i];
-      const std::string_view v = msg_view(hold[i]);
-      ptrs[i] = v.data();
-      lens[i] = static_cast<int64_t>(v.size());
-    }
-    hl7c_scan_counts c;
-    check(hl7c_scan_messages(ptrs.data(), lens.data(), static_cast<int64_t>(n), md, &c), "scan");
-    return scan_tuple(c);
-  }, py::arg("messages"), py::arg("mode") = "tokenize");
-  m.def("scan_buffer", [](const py::object& buf, const std::string& mode, const std::string& split) {
-    const int32_t md = scan_mode(mode);
-    const std::string_view v = msg_view(buf);
-    hl7c_scan_counts c;
-    check(hl7c_scan_buffer(v.data(), static_cast<int64_t>(v.size()), split_mode(split), md, &c), "scan_buffer");
-    return scan_tuple(c);
-  }, py::arg("buffer"), py::arg("mode") = "tokenize", py::arg("split") = "auto");
-
   // frugal: ISS-132
   // frugal: REQ-033
   py::class_<Session>(m, "Session")
@@ -571,19 +800,4 @@ PYBIND11_MODULE(_core, m) {
         return d;
       })
       .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });
-
-  m.def("fixture_batch", [](py::object kind, uint64_t seed) {
-    int32_t k = -1;
-    if (py::isinstance<py::str>(kind)) {
-      std::string name = kind.cast<std::string>();
-      for (int32_t i = 0; i < hl7c_kind_count(); ++i)
-        if (name == hl7c_kind_name(i)) k = i;
-      if (k < 0) throw std::invalid_argument("unknown kind: " + name);
-    } else {
-      k = kind.cast<int32_t>();
-    }
-    auto b = std::make_unique<Batch>();
-    check(hl7c_fixture_batch(k, seed, &b->b), "fixture_batch");
-    return b;
-  }, py::arg("kind"), py::arg("seed"));
 }

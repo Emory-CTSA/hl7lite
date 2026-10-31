@@ -348,6 +348,22 @@ def test_min_passes_rule(child):
     assert row["passes"] == 4
 
 
+# frugal: verifies ISS-187
+def test_budget_zero_has_no_time_stop_so_counts_do_not_depend_on_speed(child, tmp_path, monkeypatch):
+    """budget 0: exactly min_passes whole passes however slow the build is (no 2 s rule, no deadline cut)."""
+    row, calls = child([(500.0, True)], budget=0, min_passes=2, no_warmup=True)
+    assert row["passes"] == 2 and calls == 2 and row["msgs_subset"] is False
+    f = tmp_path / "slow.hl7"  # real passes with a slow record function: the whole stream is still processed
+    _write_records(f, _records(12))
+    monkeypatch.undo()  # drop the fixture's fake stream_pass: real passes below
+    monkeypatch.setitem(run_bench.MAKERS, "hl7lite", lambda task: (lambda m: (time.sleep(0.05), (1, 0, None))[1]))
+    o = tmp_path / "o.json"
+    run_bench.child_run(argparse.Namespace(contestant="hl7lite", task="tokenize", corpus=None, corpus_list=str(
+        run_bench.write_list("s", [f], tmp_path)), label="s", threads=1, budget=0, min_passes=1, no_warmup=True, out=str(o)))
+    r = json.loads(o.read_text())["row"]
+    assert r["messages"] == 12 and r["passes"] == 1 and r["msgs_subset"] is False
+
+
 # ---------------------------------------------------------------- flags handed to runners
 class _Rec:
     def __init__(self):
@@ -565,7 +581,7 @@ def test_hl7core_py_full_smoke_run(tmp_path):
     head = src.read_bytes()[:200_000]
     f.write_bytes(head[:head.rfind(b"MSH|")])
     lst = run_bench.write_list("g", [f], tmp_path)
-    a = argparse.Namespace(budget=0.2, min_passes=1)
+    a = argparse.Namespace(budget=0, min_passes=1)
     rows = {}
     for t in ("tokenize", "full", "full-rows"):
         d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
@@ -592,7 +608,7 @@ def test_hl7core_py_columnar_full_counts_errors_per_message_and_flushes_tail(tmp
     f = tmp_path / "v.hl7"
     f.write_text("".join(parts), encoding="latin-1")
     lst = run_bench.write_list("g", [f], tmp_path)
-    a = argparse.Namespace(budget=0.5, min_passes=1)
+    a = argparse.Namespace(budget=0, min_passes=1)
     d, skip = run_bench.run_child(a, "hl7core-py", "full", ("g", lst, [f]), 1, tmp_path)
     assert skip is None, skip
     assert d["row"]["errors"] == 1 and d["row"]["messages"] == len(run_bench.load_records(str(f)))  # every message processed, tail included
@@ -633,16 +649,19 @@ def test_hl7core_py_scan_tasks_group_counts_and_errors_like_the_cpp_runner(tmp_p
     val = sum(1 + v.count("~") + v.count("^") for r in good for s in r.replace("\n", "\r").split("\r")
               if s[:4] == "OBX|" for v in [(s.split("|", 6) + [""] * 6)[5]] if v)
     lst = run_bench.write_list("g", [f], tmp_path)
-    a = argparse.Namespace(budget=0.5, min_passes=1)
-    for t in ("tokenize", "extract"):
+    a = argparse.Namespace(budget=0, min_passes=1)
+    for t in ("tokenize", "extract-scan", "extract"):  # frugal: verifies ISS-172  extract (Extractor glue) reports the same lexical counts
         d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
         assert skip is None, skip
         row = d["row"]
-        want = {"segments": seg, "obx": obx, "values": val if t == "extract" else None}
+        want = {"segments": seg, "obx": obx, "values": val if t != "tokenize" else None}
         assert row["errors"] == 1 and row["messages"] == len(recs), (t, row)
         assert row["checks"] == want and row["prefix_checks"]["segments"] > 0, (t, row)
-    fn = run_bench._make_hl7core_py("extract")
-    assert [fn(r) for r in good[:7]] == [run_bench._NO_COUNTS] * 7  # nothing is counted until the group is flushed
-    assert run_bench._drain_counts() == (0, 0, 0) and fn.flush() == 0
+    run_bench._GROUP[0] = 1  # frugal: verifies ISS-166  per message by default: counts returned by the call, a reject raises
+    fn = run_bench._make_hl7core_py("extract-scan")
+    assert sum(fn(r)[0] for r in good[:7]) == sum(run_bench._lexical_counts(r)[0] for r in good[:7])
+    with pytest.raises(ValueError):
+        fn("garbage")
+    assert run_bench._drain_counts() == (0, 0, 0) and fn.batch(good[:7] + ["garbage"]) == 1  # a group: counts drained
     assert run_bench._drain_counts()[0] == sum(run_bench._lexical_counts(r)[0] for r in good[:7])
-    assert fn.flush() == 0 and run_bench._drain_counts() == (0, 0, 0)  # nothing left pending
+    assert fn.batch([]) == 0 and run_bench._drain_counts() == (0, 0, 0)  # nothing left pending

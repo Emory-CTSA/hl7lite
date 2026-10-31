@@ -6,6 +6,12 @@ import numpy as np
 import pytest
 
 import hl7core
+import hl7core.testing as _testing
+
+fixture_batch = getattr(_testing, "fixture_batch", None)  # old installs predate ISS-182
+
+# a per-test skip, not a module-level one: tests must stay collectable so selection by node id still finds them
+pytestmark = pytest.mark.skipif(fixture_batch is None, reason="hl7core._testing absent (built with HL7CORE_BUILD_TESTS; ISS-182)")
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build" / "core" / "tests"
@@ -30,26 +36,27 @@ def _run(exe, kind, seed, tmp_path):
 # frugal: verifies REQ-035
 @pytest.mark.parametrize("kind,seed", CASES)
 def test_python_matches_cpp_and_c(kind, seed, tmp_path):
-    text = hl7core.canonical_text(hl7core.fixture_batch(kind, seed)).encode("ascii")
+    text = hl7core.canonical_text(fixture_batch(kind, seed)).encode("ascii")
     assert hl7core.fnv1a64(text) == DIGESTS[(kind, seed)]
     assert text == _run("canon_dump", kind, seed, tmp_path)
     assert text == _run("c_abi_test", kind, seed, tmp_path)
 
 
 # frugal: verifies REQ-035
+# frugal: verifies ISS-182
 def test_kinds_and_schema():
     assert hl7core.kind_names()[0] == "adt_event"
-    assert hl7core.fixture_batch(0, 1).rows == hl7core.fixture_batch("adt_event", 1).rows == 64
+    assert fixture_batch(0, 1).rows == fixture_batch("adt_event", 1).rows == 64
     assert hl7core.schema_json().lstrip().startswith("{")
     with pytest.raises(ValueError):
-        hl7core.fixture_batch("nope", 1)
+        fixture_batch("nope", 1)
     with pytest.raises(ValueError):
-        hl7core.fixture_batch(999, 1)
+        fixture_batch(999, 1)
 
 
 # frugal: verifies REQ-035
 def test_views_zero_copy_readonly():
-    b = hl7core.fixture_batch("numeric_sample", 1)
+    b = fixture_batch("numeric_sample", 1)
     seen = 0
     for ci in range(b.column_count):
         d = b.column_info(ci)
@@ -70,7 +77,7 @@ def test_views_zero_copy_readonly():
 
 # frugal: verifies REQ-035
 def test_validity_bits():
-    b = hl7core.fixture_batch("adt_event", 1)
+    b = fixture_batch("adt_event", 1)
     n = 0
     for ci in range(b.column_count):
         if b.column_info(ci)["nullable"]:
@@ -83,11 +90,11 @@ def test_validity_bits():
 
 # frugal: verifies REQ-035
 def test_batch_outlives_views():
-    b = hl7core.fixture_batch("waveform_segment", 42)
+    b = fixture_batch("waveform_segment", 42)
     expect = hl7core.canonical_text(b)
     views = [b.data(ci) for ci in range(b.column_count)] + [b.offsets(ci) for ci in range(b.column_count)]
     snap = [v.tobytes() for v in views]
     del b
     gc.collect()
     assert [v.tobytes() for v in views] == snap
-    assert hl7core.canonical_text(hl7core.fixture_batch("waveform_segment", 42)) == expect
+    assert hl7core.canonical_text(fixture_batch("waveform_segment", 42)) == expect

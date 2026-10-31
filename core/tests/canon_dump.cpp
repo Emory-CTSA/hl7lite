@@ -7,9 +7,10 @@
 #include <string>
 
 #include "hl7core/canonical.hpp"
-#include "hl7core/fixtures.hpp"
+#include "hl7core/testing/fixtures.hpp"
 
 // frugal: verifies REQ-035
+// frugal: verifies ISS-182
 int main(int argc, char** argv) {
   if (argc != 4) {
     std::fputs("usage: canon_dump KIND SEED OUTFILE\n", stderr);

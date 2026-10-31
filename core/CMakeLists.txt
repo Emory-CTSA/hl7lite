@@ -1,7 +1,7 @@
 # hl7core: C++20 library with no third-party dependencies, plus its plain-C ABI.
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
-add_library(hl7core src/batch.cpp src/canonical.cpp src/fixtures.cpp src/message.cpp src/corpus.cpp
+add_library(hl7core src/batch.cpp src/canonical.cpp src/message.cpp src/corpus.cpp
             src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp src/router.cpp src/extract.cpp
             src/legacy_rows.cpp src/bed_rows.cpp)
 target_include_directories(hl7core PUBLIC
@@ -24,6 +24,12 @@ target_include_directories(hl7core_c PUBLIC
     $<INSTALL_INTERFACE:include>)
 set_target_properties(hl7core_c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
+if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON)
+    add_subdirectory(testing)   # ISS-182: fixtures live outside the library
+endif()
+if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON OR HL7CORE_BUILD_BENCH)
+    add_subdirectory(bench_c)   # ISS-184: scan hooks live outside hl7core_c
+endif()
 if(HL7CORE_BUILD_SCHEMAGEN)
     add_subdirectory(tools/schemagen)
 endif()

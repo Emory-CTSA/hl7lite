@@ -95,35 +95,6 @@ class Outcomes(NamedTuple):
         return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i])
 
 
-# frugal: ISS-157
-class ScanCounts(NamedTuple):
-    """scan / scan_buffer result, aggregated over the call. A message that does not parse counts in errors only.
-    values = 1 + the '~' and '^' bytes of each non-empty OBX-5; extract only: numbers = OBX-5 numbers decoded (OBX-2 NM/NA,
-    float32), sink = their sum plus the repetition sizes of other OBX-5 and the field sizes of PID/PV1/OBR (0 for tokenize)."""
-    messages: int
-    errors: int
-    segments: int
-    obx: int
-    values: int
-    numbers: int
-    sink: float
-
-
-# frugal: ISS-157
-def scan(messages, mode: str = "tokenize") -> ScanCounts:
-    """Parse-only pass over a sequence of messages (str or bytes) in one C++ loop: no rows, no session, no per-message
-    Python object. mode: tokenize | extract."""
-    if not isinstance(messages, (list, tuple)):
-        messages = list(messages)
-    return ScanCounts(*_core.scan(messages, mode))
-
-
-# frugal: ISS-157
-def scan_buffer(buf, mode: str = "tokenize", *, split: str = "auto") -> ScanCounts:
-    """scan() over a whole-file buffer (str or bytes) split in C++ like Session.add_buffer (auto | blank | mllp | msh)."""
-    return ScanCounts(*_core.scan_buffer(buf, mode, split))
-
-
 class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
     too_wide, bad, empty}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}. Attribute access

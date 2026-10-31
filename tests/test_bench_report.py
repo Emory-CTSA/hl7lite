@@ -935,7 +935,7 @@ def _child(tmp_path, d, threads, task="extract", contestant="hl7lite"):
     lst = run_bench.write_list("g", sorted(d.glob("*.hl7")), tmp_path)
     out = tmp_path / f"c{threads}.json"
     run_bench.child_run(argparse.Namespace(contestant=contestant, task=task, corpus=None, corpus_list=str(lst),
-                                           label="g", threads=threads, budget=1.0, out=str(out)))
+                                           label="g", threads=threads, budget=0, out=str(out)))
     return json.loads(out.read_text())["row"]
 
 

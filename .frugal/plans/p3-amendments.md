@@ -34,7 +34,7 @@ Title may stay "Toolchain aligned with rapids". Edit `.frugal/items/CON-008.md`,
 
 Reason: the Emory location data now lives in `profiles/site/emory.yaml` (compiled `emory.profile.json`), proven equal to
 the legacy output by goldens (REQ-021). The JSON data file and the importlib.resources loading remain only in the legacy
-Python until P6; the plan said to retire after P6, so retire when the legacy package is removed, or now if the user
+Python until M6; the plan said to retire after M6, so retire when the legacy package is removed, or now if the user
 prefers to mark them superseded. DES-002 is `part_of` DES-001, so retire DES-002 first (or both in one go).
 
   frugal design set-status DES-002 retired --by "Tony Pan"

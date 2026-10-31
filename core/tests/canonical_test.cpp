@@ -5,7 +5,7 @@
 #include <string>
 
 #include "hl7core/canonical.hpp"
-#include "hl7core/fixtures.hpp"
+#include "hl7core/testing/fixtures.hpp"
 
 using namespace hl7core;
 

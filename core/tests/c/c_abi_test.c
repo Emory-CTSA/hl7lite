@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "hl7core/hl7core_c.h"
+#include "hl7core/testing/fixtures_c.h"
 
 static void die(const char* what, hl7c_status s) {
   fprintf(stderr, "c_abi_test: %s: code %d position %" PRId64 "\n", what, (int)s.code, s.position);
@@ -97,6 +98,7 @@ static uint64_t fnv1a64(const buf_t* b) {
 }
 
 /* frugal: verifies REQ-035 */
+/* frugal: verifies ISS-182 */
 /* frugal: verifies REQ-027 */
 int main(int argc, char** argv) {
   if (argc != 4) { fputs("usage: c_abi_test KIND SEED OUTFILE\n", stderr); return 2; }

@@ -54,7 +54,7 @@ examples:                                  # executable tests carried with the p
   hooks wait for a parse binding (P4+); P3 defines the C++ interface only.
 - Errors are values (code and position), consistent with REQ-036; the resolver never throws.
 
-## Components (all new; the legacy Python is untouched until P6)
+## Components (all new; the legacy Python is untouched until M6)
 | path | content |
 |---|---|
 | `core/include/hl7core/json.hpp`, `core/src/json.cpp` | strict JSON reader (about 250 lines, no deps), also used for the compiled profile |

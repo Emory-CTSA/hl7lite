@@ -11,9 +11,10 @@
    "name": "hl7core",
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
-   "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract", "full"],
-   "task_notes": {"full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)"},
+   "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
+   "tasks": ["tokenize", "extract", "records", "full", "full-take"],
+   "supports_group": true,
+   "task_notes": {"records": "Message walk + the shared epoch routine, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
    "tier": "measured"
   },
   {
@@ -21,6 +22,7 @@
    "version": "esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22)",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache go build -o build/hl7bench-go .",
    "cmd": "bench/runners/go/build/hl7bench-go --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "tasks": ["tokenize", "extract", "records"],
    "tier": "frozen"
   },
   {
@@ -28,6 +30,7 @@
    "version": "hl7-parser 0.2.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "tasks": ["tokenize", "extract", "records"],
    "tier": "frozen"
   },
   {
@@ -35,6 +38,8 @@
    "version": "hapi-base 2.3 generic parser, JDK 21",
    "build": "javac -cp 'bench/third_party/hapi/*' -d bench/runners/java/build bench/runners/java/Runner.java",
    "cmd": "java -cp 'bench/runners/java/build:bench/third_party/hapi/*' Runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "tasks": ["tokenize", "extract", "records"],
+   "task_notes": {"records": "HAPI rejects a message without MSH-12 and drops trailing empty components/repetitions: checksum differs on such input (RESULTS_NOTES.md, ISS-168)"},
    "tier": "frozen",
    "capped": true,
    "slow": true,

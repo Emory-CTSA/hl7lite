@@ -16,21 +16,13 @@
 #include "hl7core/bed_rows.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/fixtures.hpp"
 #include "hl7core/legacy_rows.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/text.hpp"
 
-#if defined(__SSE2__)
-#include <emmintrin.h>
-#endif
-
 // frugal: DES-013
-struct hl7c_batch {
-  hl7core::RecordBatch b;
-  std::deque<std::string> names;   // column names of a custom batch (ColumnDesc holds pointers)
-};
+#include "batch_internal.hpp"
 
 // frugal: REQ-067
 struct hl7c_extractor {
@@ -70,12 +62,12 @@ using hl7core::Column;
 hl7c_status ok() { return {HL7C_OK, -1}; }
 hl7c_status err(int32_t code, std::int64_t pos) { return {code, pos}; }
 
-hl7c_status create(int32_t kind, hl7c_batch** out, bool fixture, std::uint64_t seed) {
+hl7c_status create(int32_t kind, hl7c_batch** out) {
   if (!out) return err(HL7C_E_ARG, 1);
   *out = nullptr;
   if (kind < 0 || kind >= HL7C_KIND_COUNT) return err(HL7C_E_RANGE, kind);
   try {
-    *out = new hl7c_batch{fixture ? hl7core::fixture_batch(kind, seed) : hl7core::RecordBatch(kind), {}};
+    *out = new hl7c_batch{hl7core::RecordBatch(kind), {}};
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
@@ -245,84 +237,6 @@ const std::map<std::string, std::uint64_t>* counters(const hl7c_session* s, int3
   }
 }
 
-// frugal: ISS-157
-// Number of '~' and '^' bytes of v (the lexical value count of bench/SPEC.md): 16-byte blocks where SSE2 exists, scalar tail.
-std::int64_t rep_comp_count(std::string_view v) {
-  const char* p = v.data();
-  const std::size_t n = v.size();
-  std::size_t i = 0;
-  std::int64_t c = 0;
-#if defined(__SSE2__)
-  const __m128i r = _mm_set1_epi8('~'), k = _mm_set1_epi8('^');
-  for (; i + 16 <= n; i += 16) {
-    const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + i));
-    c += __builtin_popcount(static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(x, r), _mm_cmpeq_epi8(x, k)))));
-  }
-#endif
-  for (; i < n; ++i) c += (p[i] == '~' || p[i] == '^');
-  return c;
-}
-
-// frugal: ISS-157
-// The tokenize / extract walk of the bench C++ runner (bench/runners/hl7core: process, router off, f32 numbers) over one reused
-// Message; counts aggregated into c.
-struct Scanner {
-  static constexpr std::uint32_t kObx = hl7core::segment_tag("OBX"), kPid = hl7core::segment_tag("PID"),
-                                 kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR");
-  hl7core::Message m;
-  std::vector<float> nums;
-  hl7c_scan_counts c{};
-
-  void add(std::string_view rec, bool extract) {
-    ++c.messages;
-    if (!hl7core::parse(rec, m).ok()) {
-      ++c.errors;
-      return;
-    }
-    double acc = 0;
-    std::int64_t obx = 0, val = 0, num = 0;
-    const std::size_t n = m.segment_count();
-    for (std::size_t i = 0; i < n; ++i) {
-      const std::uint32_t tg = m.tag(i);
-      if (tg == kObx && m.is_segment(i, kObx)) {
-        ++obx;
-        const std::string_view v = m.field(i, 5);
-        if (v.empty()) continue;
-        const std::int64_t seps = rep_comp_count(v);
-        val += 1 + seps;
-        if (!extract) continue;
-        const std::string_view type = m.field(i, 2);
-        if (type == "NM" || type == "NA") {
-          // at most seps + 1 tokens with the separators '~' and '^'; any rest is counted, not stored
-          if (nums.size() < static_cast<std::size_t>(seps) + 1) nums.resize(static_cast<std::size_t>(seps) + 1);
-          hl7core::NumberCount nc;
-          const std::size_t k = hl7core::decode_numbers(v, m.separators(), nums.data(), nums.size(), nc);
-          num += static_cast<std::int64_t>(nc.parsed);
-          double s0 = 0, s1 = 0, s2 = 0, s3 = 0;  // independent accumulators: no 4-cycle dependent add chain per element
-          std::size_t j = 0;
-          for (; j + 4 <= k; j += 4) {
-            s0 += nums[j];
-            s1 += nums[j + 1];
-            s2 += nums[j + 2];
-            s3 += nums[j + 3];
-          }
-          for (; j < k; ++j) s0 += nums[j];
-          acc += (s0 + s1) + (s2 + s3);
-        } else {
-          hl7core::for_each_repetition(v, m.separators(), [&](std::string_view rep) { acc += static_cast<double>(rep.size()); });
-        }
-      } else if (extract && (tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
-        m.for_each_field(i, [&](std::size_t, std::string_view f) { acc += static_cast<double>(f.size()); });
-      }
-    }
-    c.segments += static_cast<std::int64_t>(n);
-    c.obx += obx;
-    c.values += val;
-    c.numbers += num;
-    c.sink += acc;
-  }
-};
-
 }  // namespace
 
 extern "C" {
@@ -341,8 +255,7 @@ const char* hl7c_kind_name(int32_t kind) {
   return kind < 0 || kind >= HL7C_KIND_COUNT ? nullptr : hl7core::schema::kinds[kind].name;
 }
 
-hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return create(kind, out, false, 0); }
-hl7c_status hl7c_fixture_batch(int32_t kind, uint64_t seed, hl7c_batch** out) { return create(kind, out, true, seed); }
+hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return create(kind, out); }
 void hl7c_batch_free(hl7c_batch* b) { delete b; }
 
 int64_t hl7c_batch_rows(const hl7c_batch* b) { return b ? b->b.rows() : 0; }
@@ -822,45 +735,6 @@ hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t group, int32_t i
 
 void hl7c_session_reset_report(hl7c_session* s) {
   if (s) s->rb.reset_report();
-}
-
-// frugal: ISS-157
-hl7c_status hl7c_scan_messages(const char* const* msgs, const int64_t* lens, int64_t n, int32_t mode, hl7c_scan_counts* out) {
-  if (n < 0 || (n > 0 && (!msgs || !lens))) return err(HL7C_E_ARG, n < 0 ? 2 : 0);
-  if (mode != HL7C_SCAN_TOKENIZE && mode != HL7C_SCAN_EXTRACT) return err(HL7C_E_RANGE, mode);
-  if (!out) return err(HL7C_E_ARG, 4);
-  for (int64_t i = 0; i < n; ++i)
-    if (!msgs[i] || lens[i] < 0) return err(HL7C_E_ARG, i);
-  try {
-    Scanner sc;
-    for (int64_t i = 0; i < n; ++i) sc.add(std::string_view(msgs[i], static_cast<std::size_t>(lens[i])), mode == HL7C_SCAN_EXTRACT);
-    *out = sc.c;
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
-}
-
-// frugal: ISS-157
-hl7c_status hl7c_scan_buffer(const char* buf, int64_t len, int32_t split, int32_t mode, hl7c_scan_counts* out) {
-  if ((!buf && len != 0) || len < 0) return err(HL7C_E_ARG, 1);
-  if (mode != HL7C_SCAN_TOKENIZE && mode != HL7C_SCAN_EXTRACT) return err(HL7C_E_RANGE, mode);
-  if (!out) return err(HL7C_E_ARG, 4);
-  try {
-    std::vector<std::pair<std::int64_t, std::int64_t>> sp;
-    const std::string_view all(buf ? buf : "", static_cast<std::size_t>(len));
-    if (!split_spans(all, split, sp)) return err(HL7C_E_RANGE, split);
-    Scanner sc;
-    for (const auto& [o, l] : sp) sc.add(all.substr(static_cast<std::size_t>(o), static_cast<std::size_t>(l)), mode == HL7C_SCAN_EXTRACT);
-    *out = sc.c;
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
 }
 
 }  // extern "C"

@@ -75,6 +75,11 @@ template <class R> struct has_full<R, std::void_t<decltype(R::kHasFull)>> : std:
 template <class R, class = void> struct has_untimed : std::false_type {};
 template <class R> struct has_untimed<R, std::void_t<decltype(R::untimed_counts(std::declval<sv>(), std::declval<Checks&>()))>> : std::true_type {};
 
+// frugal: ISS-168  optional equal-work `records` task: R::kHasRecords and R::rec_string(const State&) = canonical checksum of the
+// messages that State's process() accepted (bench/records.py format); the harness takes the prefix and whole-stream strings untimed.
+template <class R, class = void> struct has_records : std::false_type {};
+template <class R> struct has_records<R, std::void_t<decltype(R::kHasRecords)>> : std::bool_constant<R::kHasRecords> {};
+
 template <class R>
 int run(int argc, char** argv) {
     using State = typename R::State;
@@ -84,6 +89,7 @@ int run(int argc, char** argv) {
     std::string list_path;
     double budget = 1e300;  // optional --budget SECS: stop after a pass once timed total >= budget
     int threads = (int)std::max(1u, std::thread::hardware_concurrency());
+    size_t grp = 1;  // frugal: ISS-166  --group N: messages per timed call (tokenize/extract; p50/p99 then per call)
     bool checks = true;  // frugal: ISS-160  --no-check: skip the untimed prefix pass and untimed counts (perf_stage counts timed work only)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -92,6 +98,7 @@ int run(int argc, char** argv) {
         else if (a == "--threads" && i + 1 < argc) threads = std::max(1, atoi(argv[++i]));
         else if (a == "--budget" && i + 1 < argc) budget = atof(argv[++i]);
         else if (a == "--no-check") checks = false;
+        else if (a == "--group" && i + 1 < argc) grp = (size_t)std::max(1, atoi(argv[++i]));
         else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
     }
@@ -103,11 +110,16 @@ int run(int argc, char** argv) {
             if (!l.empty()) files.push_back(l);
         }
     }
-    if ((task != "tokenize" && task != "extract" && !(task == "full" && has_full<R>::value)) || out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task tokenize|extract[|full] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
+    if ((task != "tokenize" && task != "extract" && !((task == "full" || task == "full-take") && has_full<R>::value) && !(task == "records" && has_records<R>::value)) ||
+        out.empty() || files.empty()) {
+        std::fprintf(stderr, "usage: --task tokenize|extract[|records|full|full-take] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
         return 2;
     }
     bool extract = task == "extract";
+    if (task == "full") grp = 1;  // full groups internally (its own take interval): not a sweep task
+    if (task == "records") grp = 1;  // frugal: ISS-168  records is per message
+    std::string rec_prefix;  // frugal: ISS-168  records checksum of the prefix / whole stream (untimed); empty = none
+    std::string rec_full;
     utsname un; uname(&un);
     std::string os = std::string(un.sysname) + " " + un.release;
     std::string cpu = cpu_model();
@@ -133,6 +145,7 @@ int run(int argc, char** argv) {
                 if (pbytes >= 1048576) left = 0;
             }
         }
+        if constexpr (has_records<R>::value) { if (checks && task == "records") rec_prefix = R::rec_string(st); }
     }
     using Pos = std::array<size_t, 4>;  // file_index, record_index, bytes, segments
     constexpr size_t kMaxPos = 20;
@@ -154,6 +167,7 @@ int run(int argc, char** argv) {
         long seen = 0;
         State st;
         std::vector<sv> recs;
+        std::vector<char> gok;   // frugal: ISS-173  per-record parse result of the current group
         for (;;) {
             { std::unique_lock<std::mutex> lk(mu); cv_start.wait(lk, [&] { return gen != seen; }); seen = gen; }
             if (stop_flag) return;
@@ -167,7 +181,30 @@ int run(int argc, char** argv) {
                 f.records(recs);
                 if (keep_lat) p.lat.reserve(p.lat.size() + recs.size());
                 double dur = 0;
-                for (size_t ri = 0; ri < recs.size(); ++ri) {
+                // frugal: ISS-166  group > 1: one timed call per `grp` records (one clock pair per group)
+                for (size_t gi = 0; grp > 1 && gi < recs.size(); gi += grp) {
+                    if (cut_flag || expired()) { cut_flag = true; break; }
+                    const size_t ge = std::min(recs.size(), gi + grp);
+                    std::array<size_t, 16> bad_ri{};   // first failing records of the group (positions need not be exact order)
+                    size_t nbad = 0;
+                    gok.assign(ge - gi, 1);
+                    auto g0 = clk::now();
+                    for (size_t ri = gi; ri < ge; ++ri) {
+                        if (!R::process(st, recs[ri], extract, c)) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
+                    }
+                    auto g1 = clk::now();
+                    if constexpr (has_untimed<R>::value) {  // frugal: ISS-173  the group's equivalence counts, after the timer
+                        if (checks) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) R::untimed_counts(recs[ri], c);
+                    }
+                    for (size_t ri = gi; ri < ge; ++ri) { p.bytes += recs[ri].size(); ++p.msgs; }
+                    for (size_t k = 0; k < nbad && p.pos.size() < kMaxPos; ++k)
+                        p.pos.push_back({fi, bad_ri[k], recs[bad_ri[k]].size(), count_segments(recs[bad_ri[k]])});
+                    const double d = std::chrono::duration<double>(g1 - g0).count();
+                    dur += d;
+                    if (keep_lat) p.lat.push_back(d * 1e6);
+                    if (!any_done.load(std::memory_order_relaxed)) any_done = true;
+                }
+                for (size_t ri = 0; grp == 1 && ri < recs.size(); ++ri) {
                     sv r = recs[ri];
                     if (cut_flag || expired()) { cut_flag = true; break; }
                     p.bytes += r.size(); ++p.msgs;
@@ -198,7 +235,7 @@ int run(int argc, char** argv) {
         next = 0; keep_flag = keep_lat; cut_flag = false; any_done = false;
         {
             auto now = clk::now();
-            deadline = budget >= 1e9 ? clk::time_point::max()
+            deadline = (budget >= 1e9 || budget <= 0) ? clk::time_point::max()  // frugal: ISS-187  --budget 0: no time stop (SPEC.md)
                                      : now + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(budget));
         }
         { std::lock_guard<std::mutex> lk(mu); done = 0; ++gen; }
@@ -230,6 +267,21 @@ int run(int argc, char** argv) {
         if (passes.back().cut) { subset = true; break; }
         if (total >= budget || (passes.size() >= 3 && total >= 2.0)) break;
     }
+    if constexpr (has_records<R>::value) {  // frugal: ISS-168  whole-stream checksum: one sequential untimed pass in stream order (not for a cut pass)
+        if (checks && task == "records" && !subset) {
+            State st;
+            std::vector<sv> recs;
+            Checks sink;
+            for (const auto& fn : files) {
+                File f;
+                if (!f.open(fn.c_str())) { std::fprintf(stderr, "cannot open corpus file\n"); return 1; }
+                recs.clear();
+                f.records(recs);
+                for (sv r : recs) R::process(st, r, false, sink);
+            }
+            rec_full = R::rec_string(st);
+        }
+    }
     std::vector<size_t> idx(passes.size()); for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
     std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return passes[a].secs < passes[b].secs; });
     { std::lock_guard<std::mutex> lk(mu); stop_flag = true; ++gen; }
@@ -249,17 +301,28 @@ int run(int argc, char** argv) {
         posjson += "]";
     }
     std::string name = R::name(), version = R::version();
+    char grpbuf[32] = "";  // frugal: ISS-166  `group` only for the tasks that take it (full groups on its own: stamped by run_bench)
+    if (task != "full") std::snprintf(grpbuf, sizeof grpbuf, ",\"group\":%zu", grp);
+    const char* grpjson = grpbuf;
+    // frugal: ISS-168  records: `values` is not defined for the task (null) and the row carries the checksum strings
+    const bool is_rec = task == "records";
+    auto vtxt = [&](long v) { return is_rec ? std::string("null") : std::to_string(v); };
+    const std::string mval = vtxt(m.c.val), pval = vtxt(pre.val);
+    std::string rjson;
+    if (is_rec) rjson = ",\"records_checksum\":{\"prefix\":" + (rec_prefix.empty() ? std::string("null") : "\"" + rec_prefix + "\"") +
+                        ",\"full\":" + (rec_full.empty() ? std::string("null") : "\"" + rec_full + "\"") + "}";
     char buf[4096];
     std::snprintf(buf, sizeof buf,
         "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\","
         "\"messages\":%zu,\"bytes\":%zu,\"passes\":%zu,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,"
         "\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%ld,\"threads\":%d,\"errors\":%zu,"
-        "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
-        "\"prefix_checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%ld},"
-        "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}%s%s}",
+        "\"checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%s},"
+        "\"prefix_checks\":{\"segments\":%ld,\"obx\":%ld,\"values\":%s},"
+        "\"machine\":{\"cpu_model\":\"%s\",\"cores\":%u,\"os\":\"%s\"}%s%s%s%s}",
         jesc(name).c_str(), jesc(version).c_str(), task.c_str(), jesc(cls).c_str(), m.msgs, m.bytes, passes.size(), m.secs,
-        m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.errors, m.c.seg, m.c.obx, m.c.val,
-        pre.seg, pre.obx, pre.val, jesc(cpu).c_str(), cores, jesc(os).c_str(), posjson.c_str(), subset ? ",\"msgs_subset\":true" : "");
+        m.msgs / m.secs, m.bytes / 1e6 / m.secs, pct(0.5), pct(0.99), rss_kb(), m.T, m.errors, m.c.seg, m.c.obx, mval.c_str(),
+        pre.seg, pre.obx, pval.c_str(), jesc(cpu).c_str(), cores, jesc(os).c_str(), posjson.c_str(), subset ? ",\"msgs_subset\":true" : "", grpjson,
+        rjson.c_str());
     rows = buf;
     std::ofstream o(out);
     o << "[\n" << rows << "\n]\n";

@@ -16,6 +16,7 @@ inline constexpr std::int64_t kFixtureRows = 64;
 
 // frugal: REQ-035
 // frugal: REQ-022
+// frugal: ISS-182
 RecordBatch fixture_batch(std::span<const ColumnDesc> cols, std::uint64_t seed, std::int64_t rows = kFixtureRows);
 RecordBatch fixture_batch(int kind, std::uint64_t seed, std::int64_t rows = kFixtureRows);
 

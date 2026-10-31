@@ -40,19 +40,22 @@ def test_hl7core_py_is_a_measured_python_contestant():
 
 def test_hl7core_py_maker_counts_match_lexical_checks():
     pytest.importorskip("hl7core")
+    run_bench._GROUP[0] = 1  # ISS-166: child_run of another test may have left a group size
     recs = run_bench.load_records(str(BENCH / "corpus" / "vitals.hl7"))[:5]
     want = (sum(len([s for s in m.replace("\n", "\r").split("\r") if s]) for m in recs),
             sum(m.count("\rOBX|") + m.startswith("OBX|") for m in recs))
-    for task in ("tokenize", "extract", "full", "full-rows"):
+    for task in ("tokenize-scan", "extract-scan", "full", "full-rows"):  # ISS-180 tokenize = the pure mode: tests/test_bench_tokenize_pure.py;  # frugal: verifies ISS-172  extract = Extractor glue, see test_bench_extract_equal_work
         fn = run_bench._make_hl7core_py(task)
-        assert [fn(m) for m in recs] == [run_bench._NO_COUNTS] * len(recs)  # ISS-150 / ISS-157: nothing counted per call
         if task.startswith("full"):  # ISS-150: counts come from _lexical_counts, outside the timer
+            assert [fn(m) for m in recs] == [run_bench._NO_COUNTS] * len(recs)
             c = [run_bench._lexical_counts(m) for m in recs]
             assert (sum(x[0] for x in c), sum(x[1] for x in c)) == want and all(x[2] is None for x in c)
-        else:  # frugal: verifies ISS-157  grouped scan: the flushed group's counts, values included
-            assert fn.flush() == 0
+        else:  # frugal: verifies ISS-157  frugal: verifies ISS-166  scan: per message (group 1) and per group, values included
+            c = [fn(m) for m in recs]
+            assert (sum(x[0] for x in c), sum(x[1] for x in c)) == want and sum(x[2] for x in c) > 0
+            assert fn.group == 1 and fn.batch(recs) == 0
             seg, obx, vals = run_bench._drain_counts()
-            assert (seg, obx) == want and vals > 0
+            assert (seg, obx) == want and vals == sum(x[2] for x in c)
     assert run_bench._make_hl7core_py("bogus") is None
 
 

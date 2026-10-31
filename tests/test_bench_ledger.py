@@ -94,8 +94,9 @@ def test_current_history_supersession(tmp_path):
     cur = ledger.current(rows)
     assert cur == [a2, skipped, other_host]  # first-appearance key order; later row wins, skipped included
     assert ledger.history(rows, ledger.key(a)) == [a, a2]
-    assert ledger.key(_row(machine=None)) == ("c1", "hl7core", "tokenize", "adt", 1, "unknown")
-    assert ledger.key(a)[-1] == "CPU A|8"
+    assert ledger.key(_row(machine=None)) == ("c1", "hl7core", "tokenize", "adt", 1, "unknown", None)
+    assert ledger.key(a)[5] == "CPU A|8"
+    assert ledger.key(_row(group=8))[-1] == 8 and ledger.key(_row(group=1)) != ledger.key(_row(group=8))  # frugal: verifies ISS-166
     assert ledger.current([skipped, b]) == [b]  # an ok row after a skipped one supersedes it
     assert ledger.corpus_id("adt", 1, 10) == ledger.corpus_id("adt", 1, 10) != ledger.corpus_id("adt", 1, 11)
     assert len(ledger.corpus_id("adt", 1, 10)) == 16

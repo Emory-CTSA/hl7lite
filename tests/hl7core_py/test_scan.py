@@ -1,11 +1,18 @@
-"""hl7core.scan / scan_buffer (ISS-157): parse-only tokenize / extract over many messages in one C++ call."""
+"""hl7core.bench.scan / scan_buffer (ISS-157, ISS-184): parse-only tokenize / extract over many messages in one C++ call."""
 import time
 
 import pytest
 
 import hl7core as hc
 
+try:
+    import hl7core.bench as hb
+except ImportError:  # install without the bench extension (hl7core._bench)
+    hb = None
+
 from ._msgs import EMORY, adt, oru
+
+pytestmark = pytest.mark.skipif(hb is None, reason="hl7core.bench (the _bench extension) is not built in this install")
 
 
 def _lexical(msgs):
@@ -28,46 +35,47 @@ def _msgs(n=40):
 
 
 # frugal: verifies ISS-157
+# frugal: verifies ISS-184
 def test_scan_counts_are_the_lexical_counts_and_aggregate_over_the_call():
     msgs = _msgs()
     for mode in ("tokenize", "extract"):
-        c = hc.scan(msgs, mode)
-        assert isinstance(c, hc.ScanCounts)
+        c = hb.scan(msgs, mode)
+        assert isinstance(c, hb.ScanCounts)
         assert (c.messages, c.errors) == (len(msgs), 0)
         assert (c.segments, c.obx, c.values) == _lexical(msgs)
-    t, e = hc.scan(msgs, "tokenize"), hc.scan(msgs, "extract")
+    t, e = hb.scan(msgs, "tokenize"), hb.scan(msgs, "extract")
     assert (t.numbers, t.sink) == (0, 0.0)
     assert e.numbers == 20 * 4 and e.sink > 0  # 72, 73, 74 and 7 per ORU
-    assert hc.scan([], "extract") == hc.ScanCounts(0, 0, 0, 0, 0, 0, 0.0)
-    assert hc.scan(iter(msgs[:3])) == hc.scan(tuple(msgs[:3]))  # any iterable; tokenize by default
-    assert hc.scan([m.encode() for m in msgs], "extract") == e      # bytes as str
+    assert hb.scan([], "extract") == hb.ScanCounts(0, 0, 0, 0, 0, 0, 0.0)
+    assert hb.scan(iter(msgs[:3])) == hb.scan(tuple(msgs[:3]))  # any iterable; tokenize by default
+    assert hb.scan([m.encode() for m in msgs], "extract") == e      # bytes as str
 
 
 # frugal: verifies ISS-157
 def test_scan_extract_sums_numbers_text_sizes_and_header_fields():
-    base = hc.scan([oru(obx=("1^HR^MDC||72|bpm",))], "extract")
-    assert hc.scan([oru(obx=("1^HR^MDC||80|bpm",))], "extract").sink - base.sink == 8  # NM: the decoded number
+    base = hb.scan([oru(obx=("1^HR^MDC||72|bpm",))], "extract")
+    assert hb.scan([oru(obx=("1^HR^MDC||80|bpm",))], "extract").sink - base.sink == 8  # NM: the decoded number
     st = oru(obx=("1^HR^MDC||72|bpm",)).replace("|NM|", "|ST|")
-    assert hc.scan([st], "extract").sink == base.sink - 72 + 2 and hc.scan([st], "extract").numbers == 0  # text: its size
+    assert hb.scan([st], "extract").sink == base.sink - 72 + 2 and hb.scan([st], "extract").numbers == 0  # text: its size
     longer = oru(obx=("1^HR^MDC||72|bpm",)).replace("MRN7", "MRN789")  # PID field sizes count
-    assert hc.scan([longer], "extract").sink - base.sink == 2
+    assert hb.scan([longer], "extract").sink - base.sink == 2
 
 
 # frugal: verifies ISS-157
 def test_scan_counts_unparsed_messages_as_errors_only_and_buffer_equals_list():
     msgs = _msgs(9)
-    c = hc.scan(msgs[:4] + ["garbage", ""] + msgs[4:], "extract")
+    c = hb.scan(msgs[:4] + ["garbage", ""] + msgs[4:], "extract")
     assert (c.messages, c.errors) == (len(msgs) + 2, 2)
-    assert c[2:] == hc.scan(msgs, "extract")[2:]
+    assert c[2:] == hb.scan(msgs, "extract")[2:]
     for split, sep in (("msh", "\r"), ("blank", "\r\n\r\n"), ("auto", "\n")):
-        assert hc.scan_buffer(sep.join(msgs), "extract", split=split) == hc.scan(msgs, "extract"), split
-    assert hc.scan_buffer(b"", "tokenize").messages == 0
+        assert hb.scan_buffer(sep.join(msgs), "extract", split=split) == hb.scan(msgs, "extract"), split
+    assert hb.scan_buffer(b"", "tokenize").messages == 0
     with pytest.raises(ValueError):
-        hc.scan(msgs, "full")
+        hb.scan(msgs, "full")
     with pytest.raises(ValueError):
-        hc.scan_buffer("x", split="lines")
+        hb.scan_buffer("x", split="lines")
     with pytest.raises(TypeError):
-        hc.scan([1, 2])
+        hb.scan([1, 2])
 
 
 # frugal: verifies ISS-157
@@ -92,7 +100,7 @@ def test_scan_per_message_overhead_guard():
             sess.add(m)
         sess.take()
 
-    t_list, t_buf = best(lambda: hc.scan(msgs, "tokenize")), best(lambda: hc.scan_buffer(buf, "tokenize", split="msh"))
+    t_list, t_buf = best(lambda: hb.scan(msgs, "tokenize")), best(lambda: hb.scan_buffer(buf, "tokenize", split="msh"))
     t_loop = best(looped)
     assert t_list <= 1.5 * t_buf, f"scan(list) {t_list / t_buf:.2f}x the buffer form"
     assert t_loop >= 3 * t_list, f"scan only {t_loop / t_list:.1f}x faster than the add loop"

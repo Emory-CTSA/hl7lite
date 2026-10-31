@@ -1,4 +1,4 @@
-#include "hl7core/fixtures.hpp"
+#include "hl7core/testing/fixtures.hpp"
 
 #include <bit>
 #include <cfloat>
