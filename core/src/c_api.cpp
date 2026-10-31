@@ -103,6 +103,7 @@ hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_extractor** 
     e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
     e->ctx = hl7core::EngineContext(*e->tp);
     e->ex = std::make_unique<hl7core::PlanExtractor>(e->ctx);
+    e->ex->set_value_rules(e->prof);   // value_rules route plans (REQ-055); no rules: unchanged
     *out = e.release();
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);

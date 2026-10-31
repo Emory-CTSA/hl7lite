@@ -35,10 +35,11 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   the stream until 100 records or 1,048,576 record bytes, per SPEC.md; computed untimed before the passes).
 - `segments`: non-empty segments after splitting on \r/\n; libraries use their own segment parser (rust: lenient separators;
   go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
-- `extract` (`extract/3`, ISS-169, see "`extract` audit" below): every field of every PID/PV1/OBR is read (raw text length) and every OBX.5
-  repetition/component that is a number by the shared rule (bench/records.py, no OBX-2 gate) is converted and summed; the older
-  per-type rule (NM whole value, NA `^` components, other types add their length, float()/ParseFloat semantics) is gone, so rows
-  tagged `extract/2` or earlier are not comparable with it. hl7core-py `extract` is the Extractor-based equal-work path (ISS-172); its former scan engine is the non-comparable task `extract-scan` (`extract-scan/1`). The baseline derives the same via split; libraries via their field/repeat/component API.
+- `extract` (`extract/4`, ISS-169, ISS-206, see "`extract` audit" below): every field of every PID/PV1/OBR is read (raw text length) and every OBX.5
+  repetition/component that is a number by the shared rule (bench/records.py) of an OBX whose OBX-2 is `NM` or `NA` is converted and summed
+  (float32 for `NA` in the waveform class, double otherwise; SPEC "extract"); other OBX-2 values convert nothing. **Rows tagged `extract/2` or
+  `extract/3` are NOT comparable with `extract/4`** (`extract/3` had no OBX-2 gate: an ST `12` was numeric; `extract/2` was the older per-type rule).
+  **hl7core (C++ runner) and hl7core-py are PENDING (ISS-206 step 5): they still run `extract/3`, keep that tag and are not comparable with the `extract/4` rows.** hl7core-py `extract` is the Extractor-based equal-work path (ISS-172); its former scan engine is the non-comparable task `extract-scan` (`extract-scan/1`). The baseline derives the same via split; libraries via their field/repeat/component API.
 - Streaming (SPEC "Streaming contract"): runners take `--corpus-list LISTFILE` (one path per line) or `--corpus FILE`;
   one row per stream (class = list/file stem; orchestrator overrides). File-level parallelism: `--threads N` starts
   min(N, files) workers once per run (reused across passes); files are handed out in stream order via a shared atomic
@@ -75,9 +76,8 @@ Synthetic probe (one malformed record between two good ones, tokenize), what eac
 | NUL/0xFF byte inside MSH | accept | accept | reject |
 
 ## `records` task glue (ISS-167, Q3; definition: bench/SPEC.md, shared code: bench/records.py)
-Shared: `bench/records.py` (epoch routine, number rule, checksum accumulation; golden table `bench/records_golden.json`, 73 cases,
-to be reused by the Go/Rust/Java runners of Q4). Glue: `bench/records_glue.py`, one `make_*` per contestant; the definition's
-per-message work (required-field check, `epoch_ns`, `number`, accumulation) is one shared function, only parse and field access differ. Required MSH fields (all contestants, `records.check_required`): MSH-7 (a timestamp), MSH-10 and MSH-12 non-empty; a message missing one is one error (owner decision: MSH-12 is required, so E3 of `records_edge.hl7` is an error everywhere).
+Shared: `bench/records.py` (number rule, checksum accumulation, `timestamp_ns` = Python datetime; the golden table moved to `tests/fixtures/profile/time_utc_table.json`, run by core/tests/time_test.cpp and bindings/python/tests/test_bench_extras.py; ISS-194). Glue: `bench/records_glue.py`, one `make_*` per contestant; the definition's
+per-message work (required-field check, `timestamp_ns`, `number`, accumulation) is one shared function, only parse and field access differ. Required MSH fields (all contestants, `records.check_required`): MSH-7 (a timestamp), MSH-10 and MSH-12 non-empty; a message missing one is one error (owner decision: MSH-12 is required, so E3 of `records_edge.hl7` is an error everywhere).
 The row carries `records_checksum {prefix, full}` (canonical strings, computed untimed in the child; `full` is null for a cut pass);
 `run_bench.compare` reports any disagreement (same class, same message count, not capped/subset; prefix across all). Quick check:
 `python bench/records_glue.py CONTESTANT [--limit N] FILE...` (hl7lite: set PYTHONPATH and HL7LITE_REF to the pinned checkout).
@@ -92,11 +92,12 @@ Review against the definition (a field absent from a short segment is ""; PV1/PI
 
 Per-message cost seen in the smoke run (fixtures only, not a measurement): hl7lite about 20k msg/s, python-hl7 about 2k, hl7apy about 80.
 
-## `extract` audit (ISS-169, Q5; definition: bench/SPEC.md "extract", tag `extract/3`)
+## `extract` audit (ISS-169, Q5; definition: bench/SPEC.md "extract", tag `extract/4`; hl7core and hl7core-py PENDING `extract/3` until ISS-206 step 5)
+extract/4 class effect (ISS-206): on the committed fixtures only `extract_edge` changes (the ST `12` no longer counts: 11 -> 10 converted tokens, 37.75 -> 25.75); all other fixtures and the generated corpus classes (adt, vitals NM, lab NM, alarm ST non-numeric text, waveform NA integers) keep their counts and checksums, because every numeric token of the corpus is NM or NA and the waveform samples are float32-exact integers. Contestant types: Python (hl7lite 0.1.0/0.1.5/0.2.0, python-hl7, hl7apy) `np.float32` for waveform NA else `float`; Go `float32(strconv.ParseFloat(t, 32))`; Rust `parse::<f32>()`; Java `Float.parseFloat`; all widen to double for the sum.
 Audit of every contestant against the definition (tokenize + read every field of every PID/PV1/OBR + every OBX-5 token number-tested by
 the shared rule + one sequential double sum; error = message the library cannot parse; per message, group 1; file read and equivalence
 counting outside the timer). Cross-check: `python bench/extract_audit.py CONTESTANT` / `<runner> --extract-checksum` print `numeric:touched:sum_bits`;
-all nine agreed bit for bit on the 10 committed fixtures (incl. `extract_edge.hl7`: NM `abc`, `1e3`, ` 5`, ST `12`, `5.`, `.5`, `+3`, `-0`, a waveform with a
+all nine agreed bit for bit on the 10 committed fixtures (incl. `extract_edge.hl7`: NM `abc`, `1x3`, ` 5`, ST `12`, `5.`, `.5`, `+3`, `-0`, a waveform with a
 non-number and a trailing empty sample, repetitions, short OBX) and on the first 100 messages of bench/corpus adt/alarm/lab/mixed/vitals (8 of waveform), except the
 library limits below (hl7core-py now agrees, ISS-172). Persisted in `tests/test_bench_extract_equal_work.py` (independent lexical oracle).
 
@@ -124,14 +125,12 @@ mode (the ABI-5 build before ISS-180, until `pip install ./bindings/python`) mak
 never `tokenize`. Smoke before -> after (us per message, per-message `scan_one`, min of 5 passes over the corpus head, noisy WSL host): vitals 11.2 -> 8.7, waveform 23.0 -> 16.4 (parse dominates; the value walk was 2.5 and 6.5 us).
 
 ## `records` task, native runners (ISS-168, Q4; same definition and checksum as above)
-Each runner re-implements the epoch routine, number rule and checksum of `bench/records.py` in its language (C++ `bench/runners/hl7core/records.hpp`,
+Each runner re-implements the number rule and checksum of `bench/records.py` in its language (C++ `bench/runners/hl7core/records.hpp`,
 Go `bench/runners/go/records.go`, Rust `bench/runners/rust/src/records.rs`, Java nested in `bench/runners/java/Runner.java`) and is validated against
-`bench/records_golden.json` (73 cases) and the Python reference by `tests/test_bench_records_runners.py` (`--epoch-ns FILE`,
-`--records-checksum [--limit N] FILE...` give the golden values / the `records_glue.py`-format line). Calls are per message (group 1); the timed region is
+the Python reference by `tests/test_bench_records_runners.py` (`--records-checksum [--limit N] FILE...` gives the `records_glue.py`-format line). Calls are per message (group 1); the timed region is
 parse + field access + conversions + accumulation into the worker's checksum; file read, the untimed prefix and whole-stream checksums
 (`records_checksum {prefix, full}`; `full` is null for a cut pass) and the lexical segment/OBX counts (accepted records only, in the prefix and in the passes) are outside it.
-`checks.values` is null (not defined for the task). An integer epoch sum wraps modulo 2^64 (year 9999 does not fit int64); the epoch routine returns
-(secs, frac_ns) and the sum wraps per term, exact values are printed only by the golden mode. All four agree with python-hl7 (exact raw text) on every committed fixture
+`checks.values` is null (not defined for the task). An integer epoch sum wraps modulo 2^64 (year 9999 does not fit int64); the sum wraps per term. All four agree with python-hl7 (exact raw text) on every committed fixture
 (Java: except the documented trailing-empty limit below) and on the first 300 records of each bench/corpus file (hl7core also by `bench/run_bench`-style smoke rows).
 
 | runner | parse + access | meets the definition | favouring / hampering, limits |
@@ -147,3 +146,7 @@ source: `bench/third_party/rust-vendor` (copies of `cargo-home/registry/src/*` p
 empty `serde_derive` stub for resolution only; serde's derive feature is off) selected by `bench/third_party/cargo-home/config.toml` (source replacement). Rebuilt
 this way on 2026-10-30 with rustc 1.99 (VERSION string updated; the BENCHMARKS.md rows measured with the 1.75 build keep that string). Rust tests run without
 `HL7BENCH_RUST_BIN`. Both directories are untracked build state under the ignored `bench/third_party/`.
+
+## Timestamps in `records` (ISS-194, owner 2026-10-31)
+Benchmark data always carries explicit offsets (`YYYYMMDDHHMMSS[.F]+/-HHMM`; `tests/test_bench_records.py::test_benchmark_data_has_no_offset_less_timestamps`); there is no benchmark epoch routine. Offset-less/local/short forms are tested in core (`core/tests/time_test.cpp`, table `tests/fixtures/profile/time_utc_table.json`), not benchmarked. Each contestant uses its language's own facility: Python `datetime.strptime` + timedelta, Go `time.Parse("20060102150405-0700")` + `UnixNano`, Java `OffsetDateTime.parse` with a `DateTimeFormatter`, C++ hl7core `TimeParser`, hl7core-py `hl7core.bench.extras_epoch_ns` (TimeParser; MSH-7 by Python datetime). Rust: no datetime crate is vendored offline (std has none), so `bench/runners/rust/src/records.rs` still holds a hand routine (OPEN: replace with chrono/time once vendored).
+Fractional seconds on explicit-offset text, verified 2026-10-31 over 0..10 digits x offsets -0500/+0530/+0000 against core (`tests/test_bench_records_runners.py::test_fraction_seconds_up_to_6_digits_agree_with_python` pins 0..6 digits for every runner): core and Go agree for 0..10 (core truncates beyond 9, Go reads any count); Java agrees for 0..9 and rejects 10; Rust (hand routine) agrees for 0..9 and rejects 10; Python datetime holds microseconds, so 7..10 digits are null (message rejected / OBX-14 adds nothing). Benchmark data has no fractions, so no checksum is affected. Owner decisions 2026-10-31: (a) the benchmark timestamp rule caps fractional seconds at 6 digits (benchmark data has none; core and Go accept 0-10, Java and Rust 0-9, Python datetime 6, so 7+ digits are outside the rule); (b) instants after year 2262 are undefined for the benchmark (core returns `out_of_range` = null; Python, Java and Go differ: Python/Java wrap or keep the value, Go `UnixNano` undefined); not in benchmark data, left alone; (c) Rust keeps its hand-written `epoch_parts` (no offline datetime facility): the one accepted exception to "no epoch routine copy".

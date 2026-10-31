@@ -10,7 +10,18 @@ from .. import _bench
 SCAN_MODES = tuple(_bench.SCAN_MODES)
 scan_one = _bench.scan_one
 
-__all__ = ["ScanCounts", "scan", "scan_buffer", "scan_one", "SCAN_MODES"]
+# frugal: ISS-193 - thin wrappers over core for the benchmark's `records` / `extract` read-back of an extras column (no rule of their own):
+#   extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)
+#       core decode_numbers_f64 over each (segment, field) entry as an OBX-5 text; P parsed numbers, `tokens` counts every token.
+#   extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])
+#       core TimeParser (no tz: offset-less = UTC); status 1 parsed, 0 error (also an instant beyond int64 ns).
+extras_numbers = _bench.extras_numbers
+extras_epoch_ns = _bench.extras_epoch_ns
+HAS_EXTRAS_NUMBERS = True
+HAS_EXTRAS_EPOCH = True
+
+__all__ = ["ScanCounts", "scan", "scan_buffer", "scan_one", "SCAN_MODES", "extras_numbers", "extras_epoch_ns", "HAS_EXTRAS_NUMBERS",
+           "HAS_EXTRAS_EPOCH"]
 
 
 # frugal: ISS-184

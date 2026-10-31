@@ -352,6 +352,10 @@ def split_semantics(rows):
             t = r.get("task")
             if t not in newest or (r.get("ts") or "") >= newest[t][0]:
                 newest[t] = (r.get("ts") or "", r["semantics"])
+    for r in rows:  # frugal: ISS-206  the current tag of SEMANTICS wins over a newer row of a pending contestant (extract/3)
+        t = r.get("task")
+        if r.get("semantics") and r["semantics"] == SEMANTICS.get(t):
+            newest[t] = (r.get("ts") or "", r["semantics"])
     kept, other = [], []
     for r in rows:
         cur = newest.get(r.get("task"))

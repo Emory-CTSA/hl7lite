@@ -14,7 +14,7 @@
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
    "tasks": ["tokenize", "extract", "records", "full", "full-take"],
    "supports_group": true,
-   "task_notes": {"records": "Message walk + the shared epoch routine, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
+   "task_notes": {"extract": "PENDING ISS-206 step 5: still the extract/3 rule (no OBX-2 gate, double only); row tag extract/3, not comparable with extract/4", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
    "tier": "measured"
   },
   {

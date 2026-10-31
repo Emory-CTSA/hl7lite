@@ -41,8 +41,8 @@ s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per threa
 s.add(message: str | bytes) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
 s.add_many(messages: Iterable[str | bytes]) -> Report
 s.add_buffer(buf: bytes | str, *, split="auto") -> Report   # whole-file text; split in C++: blank line | MLLP | MSH
-s.reset_stream()                               # new DST fold stream (a new file); a Session starts with none
-out = s.take()                                 # Outputs; the Session starts new batches
+s.reset_stream()                               # new DST fold stream (a new file); a Session starts with none; the fold state outlives take() (only reset_stream() ends it)
+out = s.take()                                 # Outputs; the Session starts new batches (the DST fold stream continues)
 s.report() -> Report; s.reset_report()
 
 out.bed: dict[str, Batch]                      # by profile kind name: "vitals", "alarm", "waveform", site kinds
@@ -154,17 +154,14 @@ consumer usually wants a few fields of a few segments, not 500 `(segment, set_id
   number, `""` where the instance has no non-empty entry (extras hold only non-empty fields). `fields=None` takes every field
   present; with `fields`, only instances that have one of them get a row. `row` limits it to one batch row (one message).
   Example: `ids, _, (obx3, obx5) = b.extras_table(0, "OBX", (3, 5))`; `list(zip(*cols))` gives per-OBX tuples.
-- `batch.extras_numbers(col, segment, field, comp="^", rep="~", row=-1) -> (values float64[T], is_number uint8[T])`: bulk numeric
-  decode of one field, e.g. OBX-5: each entry is split at the single ASCII separators `comp`/`rep`, one slot per token; a token
-  that is a plain decimal (`[+-]?(digits+(.digits*)?|.digits+)`, ASCII, no exponent/inf/nan/space/underscore) gets `is_number=1`
-  and the correctly rounded double (bit-identical to `float(text)`), other tokens `is_number=0`, value 0. No summation: the
-  caller reduces (`values[is_number.view(bool)]`).
-- `batch.extras_epoch_ns(col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` (`hc.HAS_EXTRAS_EPOCH`):
-  bulk decode of a timestamp field (MSH-7, OBX-14, ...), one slot per entry. Self-contained rule, no profile and no tz database:
-  `YYYY[MM[DD[HH[MM[SS[.F{1,9}]]]]]][+-HHMM]` (fraction only after seconds, ASCII digits, text up to the first `^`/`~`), the text's own
-  offset, none = UTC, real Gregorian dates and ranges; `status` 1 valid, 0 invalid (value 0), 2 valid but beyond int64 (years past
-  about 2262 or before 1677: the value is modulo 2^64). Matches `bench/records.py epoch_ns` and `bench/records_golden.json`.
-  For a profile-aware (DST, site time zone) decode use `Session`.
+- Benchmark-side wrappers (ISS-193; not product API, in the extension `hl7core.bench`, built with the tests/bench runner and never installed; flags
+  `hl7core.bench.HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH`): thin wrappers over core, with no rule or parser of their own.
+  `hl7core.bench.extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)` runs core's
+  `decode_numbers_f64` (the f64 engine) over every entry of the field as an OBX-5 text; `values` are the parsed numbers in order, `tokens`
+  counts every token including empty ones. Exponent and out-of-range handling is the engine's (off its hot path), not a benchmark rule.
+  `hl7core.bench.extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` runs core's
+  `TimeParser` (no tz block: offset-less text is UTC) over each entry; `status` 1 parsed, 0 error (value 0; includes instants beyond int64
+  ns). For a profile-aware (DST, site time zone) decode use `Session`.
 Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per token; picking MSH/PID/PV1 fields of a message.
 
 Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
@@ -318,6 +315,20 @@ binding can be reconsidered later.
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
 - hl7lite stay logic (`update_patient_info`, history/current, A,B,A first-stay, `own` header-first fill) is not in the
   binding; it lives in `hl7core.testing.compat` (section 5) for parity tests only.
+
+## 4b. C++ batch API: `parse_batch` and `Quarantine` (public, C++ only; ISS-204, owner decision D4)
+
+`hl7core/message.hpp`. `BatchReport parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&&, OnError&&, ParseOptions = {})`
+parses each record into the caller's reused `Message m`: `on_ok(index, const Message&)` per good record (optionally a third `BatchReport&`
+parameter to feed `add_values`, REQ-066), `on_error(const Quarantine&)` per bad one; a bad record never stops the batch. `m` is valid only
+inside `on_ok` (the next record overwrites it); the callbacks run on the calling thread, in record order. `Quarantine` is `{index, offset,
+length, Status}`, plain integers plus a `Status` (trivially copyable, no input text held): `offset` is the record start relative to `base`
+(`kNoOffset` when the record is not inside `base`; `base` may be empty), `index` the batch position. It is not part of the C ABI (`hl7core_c.h`),
+so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ API has no stability promise beyond this contract, and
+`core/tests/message_test.cpp` (`parse_batch ... out-of-tree style`) pins it using only the public header. No Python binding.
+
+C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
+- ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. `BedRowBuilder` counts `gap_shifted` from it instead of parsing twice.
 
 ## 5. Compat layer for B6 (`hl7core.testing.compat`)
 

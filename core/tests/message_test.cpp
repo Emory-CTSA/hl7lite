@@ -272,6 +272,28 @@ TEST_CASE("parse_batch yields every good message and quarantines the bad ones in
   CHECK(off == kNoOffset);
 }
 
+// frugal: verifies REQ-015
+TEST_CASE("parse_batch out-of-tree style: empty batch, options overload, Quarantine fields, empty base") {
+  Message m;
+  std::size_t calls = 0;
+  const BatchReport e = parse_batch(string_view(), std::span<const string_view>(), m, [&](std::size_t, const Message&) { ++calls; },
+                                    [&](const Quarantine&) { ++calls; });
+  CHECK((e.records == 0 && e.parsed == 0 && e.quarantined == 0 && !e.error && calls == 0));
+  const string good = "MSH|^~\\&|A|B\rPID|1", bad = "PID|1";
+  std::vector<string_view> recs{good, bad};
+  std::vector<Quarantine> q;
+  const BatchReport r = parse_batch(string_view(), recs, m, [&](std::size_t i, const Message&) { calls += i + 1; },
+                                    [&](const Quarantine& x) { q.push_back(x); }, ParseOptions{false});
+  CHECK((r.records == 2 && r.parsed == 1 && r.quarantined == 1 && calls == 1));
+  REQUIRE(q.size() == 1);
+  static_assert(std::is_same_v<decltype(Quarantine::index), std::size_t> && std::is_same_v<decltype(Quarantine::offset), std::size_t> &&
+                std::is_same_v<decltype(Quarantine::length), std::size_t> && std::is_same_v<decltype(Quarantine::status), Status>);
+  CHECK(q[0].index == 1);
+  CHECK(q[0].length == bad.size());
+  CHECK(q[0].offset == kNoOffset);  // empty base: nothing is inside it
+  CHECK(q[0].status.code == Err::not_msh);
+}
+
 // frugal: verifies DES-018
 TEST_CASE("message for_each_field yields exactly the field() views in order for every segment, MSH numbering included") {
   std::vector<string> pool = testutil::samples();

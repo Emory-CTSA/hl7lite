@@ -101,3 +101,28 @@ def test_item_kinds_and_dictionaries():
         e1.bind_kind("partition_key", -1)
     with pytest.raises(ValueError):
         e1.dictionary_text("partition_key", 0)
+
+
+RULES = (
+    '{"profile_format":1,"name":"r","tz":{"zone":"UTC"},"value_rules":['
+    '{"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]}'
+)
+BIG = "MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||123456789012.25\r"
+
+
+# frugal: verifies REQ-055
+def test_extractor_profile_value_rules_route_to_float64():
+    e = hl7core.Extractor(RULES)
+    e.bind("OBX", 5, 0)
+    e.set_extras(1)
+    b = hl7core.new_batch([("d", "float64", True), ("ex", "extras")])
+    e.store_message(b, BIG)
+    assert b.data(0).view("float64").tolist() == [123456789012.25]   # exact: float32 would round
+    assert e.report()["too_wide"] == 0
+    # no rules (default and a rule-less profile): unchanged float32 routing, the double column takes no value
+    for e2 in (hl7core.Extractor(), hl7core.Extractor('{"profile_format":1,"name":"n","tz":{"zone":"UTC"}}')):
+        e2.bind("OBX", 5, 0)
+        e2.set_extras(1)
+        b2 = hl7core.new_batch([("v", "float32", True), ("ex", "extras")])
+        e2.store_message(b2, BIG)
+        assert e2.report()["too_wide"] == 1 and e2.report()["error"]

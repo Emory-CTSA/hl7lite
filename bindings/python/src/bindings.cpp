@@ -15,6 +15,7 @@
 #include <string>
 
 #include "batch_handle.hpp"
+#include "extras_view.hpp"
 #include "hl7core/hl7core_c.h"
 
 namespace py = pybind11;
@@ -28,6 +29,7 @@ void check(hl7c_status s, const char* what) {
 }
 
 using hl7py::Batch;
+using hl7py::ExtrasView;
 
 py::dtype dtype_for(int32_t type) {
   switch (type) {
@@ -61,154 +63,11 @@ struct Extractor {
   ~Extractor() { hl7c_extractor_free(e); }
 };
 
-// frugal: ISS-181
-// Read-only view of the flattened entries of an extras column (children: 0 segment, 1 set_id, 2 field, 6 raw), optionally limited
-// to the entries of one row. Selection and the number rule run here, in C++, over the batch's own buffers (no per-entry Python
-// object): the bulk read-back of the generic Extractor's `store everything` output.
-struct ExtrasView {
-  const char* sdata = nullptr;
-  const int64_t* soff = nullptr;
-  const int32_t* sid = nullptr;
-  const int32_t* fld = nullptr;
-  const char* rdata = nullptr;
-  const int64_t* roff = nullptr;
-  int64_t lo = 0, hi = 0;
-
-  ExtrasView(const hl7c_batch* b, int col, int64_t row, const char* what) {
-    hl7c_column_desc d;
-    check(hl7c_column_info(b, col, -1, &d), what);
-    if (d.type != HL7C_T_EXTRAS) throw std::invalid_argument(std::string(what) + ": not an extras column");
-    hl7c_span sd{}, so{}, si{}, sf{}, rd{}, ro{}, top{};
-    check(hl7c_column_data(b, col, 0, &sd), what);
-    check(hl7c_column_offsets(b, col, 0, &so), what);
-    check(hl7c_column_data(b, col, 1, &si), what);
-    check(hl7c_column_data(b, col, 2, &sf), what);
-    check(hl7c_column_data(b, col, 6, &rd), what);
-    check(hl7c_column_offsets(b, col, 6, &ro), what);
-    if (si.ptr && (si.elem_size != 4 || sf.elem_size != 4)) throw std::invalid_argument(std::string(what) + ": unexpected extras layout");
-    const int64_t n = (so.ptr && so.len > 0) ? so.len - 1 : 0;
-    sdata = static_cast<const char*>(sd.ptr);
-    soff = static_cast<const int64_t*>(so.ptr);
-    sid = static_cast<const int32_t*>(si.ptr);
-    fld = static_cast<const int32_t*>(sf.ptr);
-    rdata = static_cast<const char*>(rd.ptr);
-    roff = static_cast<const int64_t*>(ro.ptr);
-    lo = 0;
-    hi = n;
-    if (row >= 0) {
-      check(hl7c_column_offsets(b, col, -1, &top), what);
-      if (!top.ptr || row + 2 > top.len) throw std::out_of_range(std::string(what) + ": row out of range");
-      const auto* t = static_cast<const int64_t*>(top.ptr);
-      lo = t[row];
-      hi = t[row + 1];
-    }
-  }
-  bool seg_is(int64_t i, const std::string& s) const {
-    const int64_t a = soff[i], e = soff[i + 1];
-    return static_cast<size_t>(e - a) == s.size() && (s.empty() || std::memcmp(sdata + a, s.data(), s.size()) == 0);
-  }
-  std::string_view raw(int64_t i) const {
-    const int64_t a = roff[i], e = roff[i + 1];
-    return {rdata ? rdata + a : "", static_cast<size_t>(e - a)};
-  }
-};
-
 PyObject* utf8_str(std::string_view v) {
   if (v.empty()) return PyUnicode_New(0, 0);
   PyObject* s = PyUnicode_DecodeUTF8(v.data(), static_cast<Py_ssize_t>(v.size()), "strict");
   if (!s) throw py::error_already_set();
   return s;
-}
-
-// The shared number rule (bench/records.py `number`): [+-]? (digits+ ("." digits*)? | "." digits+), ASCII, whole token; the value is
-// the correctly rounded IEEE double of the text. -> true and *out, or false (not a number: empty, exponent, inf/nan, space, ...).
-bool decimal_token(const char* p, const char* e, double* out) {
-  const char* q = p;
-  bool neg = false;
-  if (q < e && (*q == '+' || *q == '-')) neg = *q++ == '-';
-  const char* digits = q;
-  while (q < e && *q >= '0' && *q <= '9') ++q;
-  const bool int_part = q > digits;
-  const char* num_end = q;  // end of the text handed to the converter (a trailing "." adds nothing)
-  if (q < e && *q == '.') {
-    ++q;
-    const char* fs = q;
-    while (q < e && *q >= '0' && *q <= '9') ++q;
-    if (!int_part && q == fs) return false;
-    num_end = (q == fs) ? num_end : q;
-  } else if (!int_part) {
-    return false;
-  }
-  if (q != e) return false;
-  double v = 0;
-  const auto r = std::from_chars(digits, num_end, v);
-  if (r.ec == std::errc::result_out_of_range || r.ec != std::errc() || r.ptr != num_end) {
-    // overflow / underflow / anything from_chars declines: CPython's own correctly rounded, locale-free conversion (what float() does)
-    const std::string tmp(digits, static_cast<size_t>(num_end - digits));
-    v = PyOS_string_to_double(tmp.c_str(), nullptr, nullptr);
-    if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
-  }
-  *out = neg ? -v : v;
-  return true;
-}
-
-// frugal: ISS-181
-// The records timestamp rule (bench/records.py epoch_ns, no profile, no tz database): the text up to the first '^' or '~' is
-//   YYYY [MM [DD [HH [MM [SS ["." F{1,9}]]]]]] [("+"|"-") HHMM]    (digit run 4,6,8,10,12 or 14; the fraction only after 14 digits)
-// ASCII digits only, defaults month/day 1 and time 0, fraction right-padded to 9 digits, the offset is the text's own (none = UTC),
-// ranges: year 1..9999, valid Gregorian date, hour <= 23, minute <= 59, second <= 59, offset hours <= 23, offset minutes <= 59.
-// -> 0 invalid, 1 valid, 2 valid but the nanosecond value does not fit int64 (*out is then the value modulo 2^64, two's complement).
-int epoch_token(std::string_view t, int64_t* out) {
-  const char* p = t.data();
-  const char* const e = p + t.size();
-  const char* q = p;
-  while (q < e && *q >= '0' && *q <= '9') ++q;
-  const size_t nd = static_cast<size_t>(q - p);
-  if (nd < 4 || nd > 14 || (nd & 1)) return 0;
-  auto two = [&](size_t i) { return (p[i] - '0') * 10 + (p[i + 1] - '0'); };
-  const int year = (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
-  const int mo = nd >= 6 ? two(4) : 1, d = nd >= 8 ? two(6) : 1, hh = nd >= 10 ? two(8) : 0, mi = nd >= 12 ? two(10) : 0,
-            ss = nd >= 14 ? two(12) : 0;
-  int64_t frac = 0;
-  if (q < e && *q == '.') {
-    if (nd != 14) return 0;
-    const char* f = ++q;
-    int64_t v = 0;
-    while (q < e && *q >= '0' && *q <= '9') {
-      if (q - f < 9) v = v * 10 + (*q - '0');
-      ++q;
-    }
-    const auto n = q - f;
-    if (n < 1 || n > 9) return 0;
-    for (auto k = n; k < 9; ++k) v *= 10;
-    frac = v;
-  }
-  int64_t off = 0;
-  if (q < e && (*q == '+' || *q == '-')) {
-    if (e - q < 5) return 0;
-    for (int k = 1; k <= 4; ++k)
-      if (q[k] < '0' || q[k] > '9') return 0;
-    const int oh = (q[1] - '0') * 10 + (q[2] - '0'), om = (q[3] - '0') * 10 + (q[4] - '0');
-    if (oh > 23 || om > 59) return 0;
-    off = (oh * 3600 + om * 60) * (*q == '+' ? 1 : -1);
-    q += 5;
-  }
-  if (q != e && *q != '^' && *q != '~') return 0;
-  if (year < 1 || mo < 1 || mo > 12 || d < 1 || hh > 23 || mi > 59 || ss > 59) return 0;
-  static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-  if (d > dim[mo - 1] + (mo == 2 && leap ? 1 : 0)) return 0;
-  // days since 1970-01-01 (H. Hinnant days_from_civil)
-  const int64_t y = year - (mo <= 2);
-  const int64_t era = y / 400;
-  const int64_t yoe = y - era * 400;
-  const int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  const int64_t days = era * 146097 + doe - 719468;
-  const int64_t secs = days * 86400 + hh * 3600 + mi * 60 + ss - off;  // |secs| < 2.6e11: exact
-  const __int128 ns = static_cast<__int128>(secs) * 1000000000 + frac;
-  *out = static_cast<int64_t>(static_cast<uint64_t>(static_cast<unsigned __int128>(ns)));
-  return (ns >= INT64_MIN && ns <= INT64_MAX) ? 1 : 2;
 }
 
 // frugal: REQ-068
@@ -337,74 +196,6 @@ py::tuple extras_table(py::object self, int col, const std::string& segment, con
   return py::make_tuple(sa, fa, cols);
 }
 
-// frugal: ISS-181
-// Batch.extras_numbers(col, segment, field, comp="^", rep="~", row=-1) -> (values float64[T], is_number uint8[T])
-// Bulk numeric decode: every entry of (segment, field) is split at the single ASCII characters `comp` and `rep`
-// (text.replace(rep, comp).split(comp)); one output slot per token, in entry order then token order. A token that is a decimal
-// number by the shared rule (decimal_token) has is_number 1 and its correctly rounded IEEE double (as Python float(text)); any other
-// token (empty, exponent, inf/nan, spaces, underscores, non-ASCII) has is_number 0 and value 0.0. No summation is done here.
-py::tuple extras_numbers(py::object self, int col, const std::string& segment, int32_t field, const std::string& comp,
-                         const std::string& rep, int64_t row) {
-  if (comp.size() != 1 || rep.size() != 1 || static_cast<unsigned char>(comp[0]) >= 0x80 || static_cast<unsigned char>(rep[0]) >= 0x80)
-    throw std::invalid_argument("extras_numbers: comp and rep must each be one ASCII character");
-  const ExtrasView v(cb(self), col, row, "extras_numbers");
-  const char c = comp[0], r = rep[0];
-  std::vector<double> vals;
-  std::vector<uint8_t> ok;
-  for (int64_t i = v.lo; i < v.hi; ++i) {
-    if (v.fld[i] != field || !v.seg_is(i, segment)) continue;
-    const std::string_view t = v.raw(i);
-    const char* p = t.data();
-    const char* const e = p + t.size();
-    for (;;) {
-      const char* q = p;
-      while (q < e && *q != c && *q != r) ++q;
-      double x = 0.0;
-      const bool good = decimal_token(p, q, &x);
-      vals.push_back(good ? x : 0.0);
-      ok.push_back(good ? 1 : 0);
-      if (q == e) break;
-      p = q + 1;
-    }
-  }
-  py::array_t<double> va(static_cast<py::ssize_t>(vals.size()));
-  py::array_t<uint8_t> oa(static_cast<py::ssize_t>(ok.size()));
-  if (!vals.empty()) {
-    std::memcpy(va.mutable_data(), vals.data(), vals.size() * sizeof(double));
-    std::memcpy(oa.mutable_data(), ok.data(), ok.size());
-  }
-  return py::make_tuple(va, oa);
-}
-
-// frugal: ISS-181
-// Batch.extras_epoch_ns(col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])
-// Bulk timestamp decode of one field (MSH-7, OBX-14, ...): one slot per entry of (segment, field), in entry order. status: 1 valid,
-// 0 invalid (epoch_ns 0), 2 valid but past int64 (years beyond about 2262: epoch_ns is the value modulo 2^64, two's complement).
-// The rule is epoch_token (the timestamp's own offset, offset-less = UTC, no profile, no tz database).
-py::tuple extras_epoch_ns(py::object self, int col, const std::string& segment, int32_t field, int64_t row) {
-  const ExtrasView v(cb(self), col, row, "extras_epoch_ns");
-  std::vector<int32_t> ids;
-  std::vector<int64_t> ns;
-  std::vector<uint8_t> st;
-  for (int64_t i = v.lo; i < v.hi; ++i) {
-    if (v.fld[i] != field || !v.seg_is(i, segment)) continue;
-    int64_t x = 0;
-    const int r = epoch_token(v.raw(i), &x);
-    ids.push_back(v.sid[i]);
-    ns.push_back(r ? x : 0);
-    st.push_back(static_cast<uint8_t>(r));
-  }
-  py::array_t<int32_t> ia(static_cast<py::ssize_t>(ids.size()));
-  py::array_t<int64_t> na(static_cast<py::ssize_t>(ns.size()));
-  py::array_t<uint8_t> sa(static_cast<py::ssize_t>(st.size()));
-  if (!ids.empty()) {
-    std::memcpy(ia.mutable_data(), ids.data(), ids.size() * sizeof(int32_t));
-    std::memcpy(na.mutable_data(), ns.data(), ns.size() * sizeof(int64_t));
-    std::memcpy(sa.mutable_data(), st.data(), st.size());
-  }
-  return py::make_tuple(ia, na, sa);
-}
-
 // frugal: ISS-132
 // frugal: REQ-033
 // ABI 5 profile handle: immutable, shared by every Session (any thread).
@@ -505,9 +296,6 @@ PYBIND11_MODULE(_core, m) {
            py::arg("col"), py::arg("child") = -1, py::arg("text") = false)
       // frugal: ISS-181
       .def("extras_table", &extras_table, py::arg("col"), py::arg("segment"), py::arg("fields") = py::none(), py::arg("row") = -1)
-      .def("extras_numbers", &extras_numbers, py::arg("col"), py::arg("segment"), py::arg("field"), py::arg("comp") = "^",
-           py::arg("rep") = "~", py::arg("row") = -1)
-      .def("extras_epoch_ns", &extras_epoch_ns, py::arg("col"), py::arg("segment"), py::arg("field"), py::arg("row") = -1)
       .def("validity", [](py::object self, int col) {
         hl7c_span sp;
         check(hl7c_column_validity(cb(self), col, &sp), "validity");

@@ -7,7 +7,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 |---|---|---|---|
 | `i16`, `i32`, `u16`, `u32` | `int16_t`, `int32_t`, `uint16_t`, `uint32_t` | `decode_ints<I>` | out-of-range integers are `bad` |
 | `f32` | `float` | `decode_floats` | D2 range rules: an integer beyond int32 or a decimal of more than 8 significant digits is `too_wide`: stored as the nearest float (`from_chars<float>`; beyond the float range +-infinity), counted in `parsed` and `too_wide`, so the output stays aligned with the tokens and the caller decides what `too_wide > 0` means; exponent forms are `bad` (not stored); an integer above 2^24 or a decimal with at most 8 digits and a mantissa above 2^24 is `rounded`: stored as the nearest float and counted |
-| `f64` | `double` | `decode_numbers_f64` (the old `decode_numbers(double*)` / `for_each_number` are deprecated forwarders; `decode_numbers(float*)` is `decode_floats`) | router only (D4) |
+| `f64` | `double` | `decode_numbers_f64` (`decode_numbers(double*)` / `for_each_number` forward to it; `decode_numbers(float*)` is `decode_floats`) | selected by the parse_plan for float64 fields |
 | `dt` | `int64_t` UTC ns | `decode_times_brief` over `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division; `decode_times` adds a `TimeCount` (errors by class, accepted shapes by digit count, fractions, offsets, first bad position); a separator byte is never part of a token |
 | `tod` | `int64_t` ns since midnight | `parse_tod` (SWAR for HHMMSS) over `decode_tods_brief` | TM; see "P5 engines" |
 | `code` | `uint16_t` (`Code16`; `Code8` for `uint8_t`) | `CodeEngine` over a generated dictionary | closed HL7 tables, 0136/0532 tri-state; see "P5 engines" |
@@ -113,6 +113,12 @@ and carries money (`nm_dec`/`mo_dec`/`cp_dec`; docs/BATCH_TARGETS.md, docs/EXTRA
 DTM/TS.1 (14 digits, optional `.f{1,9}`, optional `+/-HHMM`), DT (8 digits = 00:00 of the day in the profile zone) and
 YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM (missing parts are the start of the period; no fraction). Other digit counts are
 `too_short`. TM (time of day) has no epoch and is not a `dt` input (use `tod`); a 4- or 6-digit TM read by `dt` is YYYY / YYYYMM.
+
+## f32 versus f64 (ISS-201, REQ-053; owner 2026-10-31)
+- The static router answer is float32 (`nm_f32`, `na_f32`); waveform OBX-5 with OBX-2 = NA is always float32 and a column holds one data type, so there is no dynamic f32-to-f64 fallback. The majority of waveform values are float32.
+- `f64` is used where the plan names a float64 target: `PlanExtractor` with a profile whose `value_rules` select `nm_f64` (`set_value_rules`, `hl7c_extractor_create(profile_json)`, Python `Extractor(profile_json)`). Rules are consulted only when the profile has any (one branch in `PlanExtractor::plan`); `obx5(ty)` has no message and ignores them.
+- A float32 token beyond the range rules (int32, 8 decimal digits, float range) is `too_wide`: stored as the nearest float (+-inf beyond range), counted, and `BatchReport::error` is set with the record index and field byte offset; never widened. Mantissa above 2^24 is `rounded`, not an error.
+- Exponent forms (`1e3`): `bad` for f32; accepted by f64 through parse_double (off the hot path). The engines disagree on them by design.
 
 ## Open
 - `date32` and `b64` engines do not exist (ISS-082 not done); fields routed to them are stored as text in extras.

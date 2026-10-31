@@ -1,7 +1,7 @@
 """Equal-work `records` task of the native runners (ISS-168): C++ hl7core, Go esequiel378, Rust hl7-parser and Java HAPI each
-reproduce the golden epoch table and the Python reference checksum (python-hl7: exact raw text) on the committed fixtures
+reproduce the Python reference checksum (python-hl7: exact raw text) on the committed fixtures
 (incl. the 4 rejected messages of records_edge.hl7) and on bench/corpus heads; a smoke `--task records` row carries the
-checksum strings. A runner whose toolchain or binary is absent (or predates ISS-168) is skipped, never approximated.
+checksum strings. A runner whose toolchain or binary is absent is skipped, never approximated.
 The one documented HAPI limit (bench/RESULTS_NOTES.md) is pinned as such: HAPI drops trailing empty components/repetitions,
 so Java's checksum differs on exactly those inputs. frugal: verifies ISS-168
 """
@@ -24,7 +24,7 @@ import run_bench  # noqa: E402
 EDGE = FIX / "records_edge.hl7"
 FIXTURES = ("adt", "alarm", "lab", "vitals", "waveform", "repeats", "corpus_lf", "corpus_crlf", "records_edge")
 CORPUS = ("adt", "alarm", "lab", "vitals", "waveform", "mixed")
-EDGE_SUM = "3:13:4043400000000000:12628204199373000000:194"  # 3 accepted (E1 E2 E7), 4 errors (E3 has no MSH-12)
+EDGE_SUM = "3:13:4043400000000000:11050428599373000000:194"  # 3 accepted (E1 E2 E7), 4 errors (E3 has no MSH-12)
 HAPI = ROOT / "bench" / "third_party" / "hapi"
 
 
@@ -55,15 +55,10 @@ TIMEOUT = {"java": 600}
 
 
 def _cmd(name, tmp_path):
-    """The runner's command, or a skip when the toolchain/binary is absent or the binary predates `--epoch-ns` (ISS-168)."""
+    """The runner's command, or a skip when the toolchain/binary is absent."""
     cmd = RUNNERS[name]()
     if cmd is None:
         pytest.skip(f"{name} runner not built")
-    probe = tmp_path / "probe.txt"
-    probe.write_text("2000\n", encoding="utf-8")
-    p = subprocess.run(cmd + ["--epoch-ns", str(probe)], capture_output=True, text=True, timeout=120)
-    if p.returncode != 0 or p.stdout.strip() != "946684800000000000":
-        pytest.skip(f"{name} runner predates ISS-168 (rebuild it with its bench/runners/manifest.json build command)")
     return cmd
 
 
@@ -104,16 +99,20 @@ def _split(ck):
 
 
 @pytest.mark.parametrize("name", list(RUNNERS))
-def test_epoch_routine_matches_golden_table(name, tmp_path):
-    """frugal: verifies ISS-168  each runner's epoch routine reproduces records_golden.json."""
+def test_fraction_seconds_up_to_6_digits_agree_with_python(name, tmp_path):
+    """frugal: verifies ISS-194  each runner's native timestamp reading gives the Python datetime value for fractions of 0..6 digits
+    and offsets -0500 / +0530 / +0000 (7..10 digits differ by language: bench/RESULTS_NOTES.md)."""
     cmd = _cmd(name, tmp_path)
-    cases = json.loads((BENCH / "records_golden.json").read_text(encoding="utf-8"))["cases"]
-    f = tmp_path / "golden.txt"
-    f.write_text("".join(t + "\n" for t, _ in cases), encoding="utf-8")
-    got = _run(name, cmd, ["--epoch-ns", str(f)]).split("\n")[:-1]
-    want = ["null" if e is None else str(e) for _, e in cases]
-    assert len(got) == len(want)
-    assert [(c[0], g, w) for c, g, w in zip(cases, got, want) if g != w] == []
+    recs = []
+    for k in range(7):
+        fr = "." + "123456"[:k] if k else ""
+        for off in ("-0500", "+0530", "+0000"):
+            recs.append(f"MSH|^~\\&|A|B|C|D|20200101120000{fr}{off}||ORU^R01|M{k}|P|2.3\rPID|1||X\r"
+                        f"OBX|1|NM|A^b^L||1|u|||||F|||20200229235959{fr}{off}")
+    f = tmp_path / "frac.hl7"
+    f.write_bytes(("\n\n".join(recs) + "\n").encode("ascii"))
+    want, got = _reference([f]), _checksums(name, cmd, [f])
+    assert got == want and want[f.name][1] == 0
 
 
 @pytest.mark.parametrize("name", list(RUNNERS))

@@ -1,30 +1,21 @@
 """Shared pieces of the equal-work `records` benchmark task (ISS-167; definition in bench/SPEC.md, plan Q3).
 
 One module every contestant's glue uses, so that the numbers they produce are comparable:
-  * `epoch_ns(text)`   calendar routine HL7 timestamp -> UTC epoch nanoseconds (no profile, no tz database);
+  * `timestamp_ns(text)`  explicit-offset HL7 timestamp -> UTC epoch nanoseconds with Python datetime (ISS-194);
   * `number(text)`     "is this text a number" test, shared by every contestant;
   * `Checksum` / `ACC` accumulation of the per-message records into the five checksum numbers;
   * `format_checksum`  the canonical string compared across contestants (and later across languages, Q4).
 
-The epoch routine and the accumulation are meant to be re-implemented unchanged in Go, Rust and Java and validated against
-the golden table `bench/records_golden.json` (tests/test_bench_records.py runs the Python one against it).
+The accumulation is meant to be re-implemented unchanged in Go, Rust and Java.
 
---- Timestamp grammar (the only one the routine knows) ---
-  text   := the field text up to the first `^` or `~` (first component of the first repetition); no trimming
-  ts     := YYYY [MM [DD [HH [MM [SS [ "." F{1,9} ]]]]]] [ ("+" | "-") HHMM ]
-  digit counts before the offset: 4, 6, 8, 10, 12 or 14 (the fraction only follows the 14-digit form)
-  defaults: month 1, day 1, hour 0, minute 0, second 0; fraction padded on the right to 9 digits (ns)
-  ranges: year 0001..9999, month 1..12, day 1..days in that month (Gregorian leap years), hour 0..23, minute 0..59,
-          second 0..59, offset hours 0..23 and minutes 0..59
-  offset: the timestamp's own; absent -> UTC (+0000). epoch_ns = (local time as if UTC) - offset
-  anything else (empty, letters, 5-digit offset, junk after the offset, out-of-range part) -> null (None)
+--- Timestamp rule (ISS-194) ---
+  Benchmark data always carries an explicit UTC offset: YYYYMMDDHHMMSS[.F{1,9}]+/-HHMM, the whole field text (no trimming). Each
+  contestant converts it with its own language's date/time facility (Python datetime, Go time, Java java.time, C++ hl7core
+  TimeParser; Rust: see bench/RESULTS_NOTES.md) and takes the UTC epoch in nanoseconds; there is no shared calendar routine.
+  Text that facility rejects (empty, junk, out-of-range part) is null. Offset-less / short forms are local per the site profile
+  (REQ-020), tested in core/tests/time_test.cpp and tests/test_hl7core_time_golden.py, never benchmarked.
 A null OBX-14 contributes nothing to the checksum; a null MSH-7 is a required-field error (the message is rejected).
 MSH-7, MSH-10 and MSH-12 (version id) are the required MSH fields: an empty/absent one rejects the message (MSH-12 is only checked, not summed).
-
---- Calendar (days since 1970-01-01) ---
-  days_from_civil (H. Hinnant): y -= (m <= 2); era = y div 400; yoe = y - 400*era; doy = (153*(m + (m > 2 ? -3 : 9)) + 2) div 5 + d - 1;
-  doe = 365*yoe + yoe div 4 - yoe div 100 + doy; days = 146097*era + doe - 719468   (y >= 0 here, so div is plain integer division)
-  epoch_ns = ((days*86400 + hh*3600 + mi*60 + ss) - sign*(oh*3600 + om*60)) * 10^9 + frac_ns
 
 --- Number test (value rule) ---
   text matches [+-]? (digits+ ("." digits*)? | "." digits+) with ASCII digits only (no exponent, no spaces, no inf/nan);
@@ -41,69 +32,34 @@ MSH-7, MSH-10 and MSH-12 (version id) are the required MSH fields: an empty/abse
   canonical string: "messages:rows:<num_sum bits as 16 hex digits>:epoch_sum:str_len"
 
 --- The record definition (what each contestant's glue extracts per message) ---
-  control_id = MSH-10 text (required, non-empty); msh7 = epoch_ns(MSH-7) (required, non-null); MSH-12 raw text (required,
+  control_id = MSH-10 text (required, non-empty); msh7 = timestamp_ns(MSH-7) (required, non-null); MSH-12 raw text (required,
   non-empty, not otherwise used); bed = PV1-3 raw field text (first
   PV1; "" if none); pid3 = first component of the first repetition of PID-3 (first PID; "" if none); per OBX (every OBX segment):
   OBX-3 raw text, OBX-4 raw text, value = number(OBX-5 raw text) else the raw text, OBX-6 raw text, OBX-11 raw text,
-  epoch_ns(OBX-14). A field absent from a short segment is "". "Raw text" = the field exactly as written in the message
+  timestamp_ns(OBX-14). A field absent from a short segment is "". "Raw text" = the field exactly as written in the message
   (separators included), as far as the library can give it back. A message the library cannot parse, or without a
   parseable MSH-7, a non-empty MSH-10 or a non-empty MSH-12, raises (counted as one error), for every contestant.
 """
 import re
 import struct
-from datetime import date as _date
+from datetime import datetime, timezone
 from functools import reduce
 from operator import add
 
 MASK64 = (1 << 64) - 1
-_TS = re.compile(r"(\d{4})(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:\.(\d{1,9}))?)?)?)?)?)?(?:([+-])(\d\d)(\d\d))?(?=[\^~]|\Z)",
-                 re.ASCII)
-_TS14 = re.compile(r"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(?:([+-])(\d\d)(\d\d))?(?=[\^~]|\Z)", re.ASCII)  # the common full form, no fraction
-_I2 = {"%02d" % i: i for i in range(100)}  # 2-digit text -> int (digit groups of _TS are ASCII, so every key is present)
-_EPOCH_ORD = _date(1970, 1, 1).toordinal()
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z", re.ASCII)
 
 
-def epoch_ns(text):
-    """frugal: ISS-167, ISS-179  HL7 timestamp text -> UTC epoch nanoseconds (int) or None; the grammar is in the module docstring.
-    The text up to the first `^` or `~` is the timestamp (no timestamp character is a separator, so the regex simply has to end at
-    one); the civil-date validation and day count are `datetime.date`'s (proleptic Gregorian, year 1..9999, same leap rule) and
-    the 2-digit parts are looked up, not parsed: the same value as the Hinnant routine of the docstring for every input."""
-    m = _TS14.match(text)
-    if m is not None:  # YYYYMMDDHHMMSS[+-ZZZZ]: no fraction
-        y, mo, d, hh, mi, ss, sign, oh, om = m.groups()
-        frac = None
-    else:
-        m = _TS.match(text)
-        if m is None:
-            return None
-        y, mo, d, hh, mi, ss, frac, sign, oh, om = m.groups()
-    if ss is not None:  # the full form
-        mo = _I2[mo]
-        d = _I2[d]
-        hh = _I2[hh]
-        mi = _I2[mi]
-        ss = _I2[ss]
-    else:
-        mo = _I2[mo] if mo else 1
-        d = _I2[d] if d else 1
-        hh = _I2[hh] if hh else 0
-        mi = _I2[mi] if mi else 0
-        ss = 0
-    if hh > 23 or mi > 59 or ss > 59:
-        return None
+def timestamp_ns(text):
+    """frugal: ISS-194  explicit-offset HL7 timestamp text -> UTC epoch nanoseconds (int) or None, by datetime.strptime and timedelta
+    arithmetic. strptime's %f takes 1..6 fraction digits (microseconds): a 7..9 digit fraction is None here (core accepts it)."""
     try:
-        days = _date(int(y), mo, d).toordinal() - _EPOCH_ORD
-    except ValueError:  # year 0000, month 0 / > 12, day 0 / past the end of the month
+        dt = datetime.strptime(text, "%Y%m%d%H%M%S.%f%z" if "." in text else "%Y%m%d%H%M%S%z")
+    except ValueError:
         return None
-    off = 0
-    if sign:
-        oh, om = _I2[oh], _I2[om]
-        if oh > 23 or om > 59:
-            return None
-        off = (oh * 3600 + om * 60) * (1 if sign == "+" else -1)
-    ns = int(frac.ljust(9, "0")) if frac else 0
-    return (days * 86400 + hh * 3600 + mi * 60 + ss - off) * 1_000_000_000 + ns
+    d = dt - _EPOCH
+    return (d.days * 86400 + d.seconds) * 1_000_000_000 + d.microseconds * 1000
 
 
 def check_required(control_id, msh7_text, version_id):
@@ -112,7 +68,7 @@ def check_required(control_id, msh7_text, version_id):
         raise ValueError("MSH-10 missing")
     if not version_id:
         raise ValueError("MSH-12 missing")
-    t = epoch_ns(msh7_text)
+    t = timestamp_ns(msh7_text)
     if t is None:
         raise ValueError("MSH-7 missing or invalid")
     return t
@@ -137,52 +93,83 @@ _SPLIT_RES = {}  # (comp, rep) -> compiled bulk regex over a joined OBX-5 text
 _NUM_MATCH = _NUM.match
 
 
-def _numbers_loop(tokens, total):
+def _f32(texts):
+    """frugal: ISS-206  extract/4 float32 conversion of number-rule texts: numpy float32 (np.float32(text)), widened to Python floats
+    for the sum. numpy converts the text through a double, so it may round twice; irrelevant on float32-exact data (ISS-206)."""
+    import numpy as np
+    return np.array(texts, dtype=np.float32).tolist()
+
+
+def _f64(texts):
+    return map(float, texts)
+
+
+# frugal: ISS-206  extract/4 type rule. The OBX-2 value decides what an OBX-5 token contributes: `NM` and `NA` tokens are converted
+# (double; float32 for `NA` in the waveform class), every other OBX-2 (ST, TX, SN, empty, absent, ...) contributes nothing.
+# Waveform class: MSH-9 is `ORU^R01` (alone or followed by `^`) and the first OBR-4 starts with `69121^MDC_OBS_WAVE_` (literal `^`).
+WAVE_OBR4 = "69121^MDC_OBS_WAVE_"
+
+
+def is_waveform(msh9, obr4):
+    return (msh9 == "ORU^R01" or msh9.startswith("ORU^R01^")) and obr4.startswith(WAVE_OBR4)
+
+
+def obx_conv(obx2, wave):
+    """-> None (OBX-5 adds nothing), `_f64` or `_f32`: the conversion of the OBX-5 tokens of one OBX segment."""
+    if obx2 == "NM":
+        return _f64
+    if obx2 == "NA":
+        return _f32 if wave else _f64
+    return None
+
+
+def _numbers_loop(tokens, total, conv=_f64):
     """The definition, token by token (also the fallback of numbers_sum): -> (count, sequential double sum)."""
     n = 0
     for t in tokens:
         if _NUM_MATCH(t):
             n += 1
-            total += float(t)
+            total += next(iter(conv((t,))))
     return n, total
 
 
 _DEL_NUM = ("0123456789+-." + _SEP).encode("ascii")  # bytes.translate(None, ...) deletes these: what is left is a non-number char
 
 
-def _fast_sum(good, total):
+def _fast_sum(good, total, conv=_f64):
     """-> running sum of `good` (non-empty tokens drawn only from [0-9+-.]: float() accepts exactly the rule's tokens among them, so
     it either converts every one or raises ValueError) or None; strictly sequential, never sum()."""
     try:
-        return reduce(add, map(float, good), total)
+        return reduce(add, conv(good), total)
     except ValueError:  # e.g. "1.2.3", "-", ".": not numbers by the rule, the regex path sorts them out
         return None
 
 
-def numbers_sum(tokens, total):
+def numbers_sum(tokens, total, conv=_f64):
     """frugal: ISS-179  -> (count, running sum) of the tokens that are numbers by the shared rule, each added to `total` in
-    turn (one sequential double sum over the stream); other tokens (empty, exponent, inf/nan, spaces, ...) add nothing."""
+    turn (one sequential double sum over the stream); other tokens (empty, exponent, inf/nan, spaces, ...) add nothing.
+    `conv` (ISS-206, extract/4): `_f64` (default) or `_f32`, the conversion of the numeric texts (see obx_conv)."""
     k = len(tokens)
     if k < 2:
         if k and _NUM_MATCH(tokens[0]):
-            return 1, total + float(tokens[0])
+            return 1, total + next(iter(conv(tokens)))
         return 0, total
     joined = _SEP.join(tokens)
     if joined.count(_SEP) != k - 1:  # a token contains the joiner: boundaries are ambiguous
-        return _numbers_loop(tokens, total)
+        return _numbers_loop(tokens, total, conv)
     try:
         pure = not joined.encode("ascii").translate(None, _DEL_NUM)  # only digits, sign and point (and the joiner)
     except UnicodeEncodeError:
         pure = False
     if pure:  # no exponent/inf/nan/space/underscore/non-ASCII digit can be in a token: float() == the rule
         good = list(filter(None, tokens))
-        t = _fast_sum(good, total)
+        t = _fast_sum(good, total, conv)
         if t is not None:
             return len(good), t
     vals = _NUMS.findall(joined)
     if not vals:
         return 0, total
-    return len(vals), reduce(add, map(float, vals), total)
+    return len(vals), reduce(add, conv(vals), total)
 
 
 def numbers_in_texts(texts, comp, rep, total):

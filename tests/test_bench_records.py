@@ -1,10 +1,11 @@
-"""Equal-work `records` benchmark task (ISS-167): shared epoch routine vs the golden table, number rule, checksum, and the
+"""Equal-work `records` benchmark task (ISS-167): Python timestamp reading vs the core table, number rule, checksum, and the
 Python contestants' agreement on the committed fixtures (incl. rejected messages). frugal: verifies ISS-167
 """
 import argparse
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import run_bench  # noqa: E402
 
 EDGE = FIX / "records_edge.hl7"
 # edge file: 7 messages, 3 accepted (E1 E2 E7) with 13 OBX; E3 (no MSH-12), MSH-10 empty, MSH-7 invalid, MSH-7 empty are rejected (4 errors)
-EDGE_SUM = "3:13:4043400000000000:12628204199373000000:194"  # numeric sum 38.5 checked by hand; rest agreed by all contestants
+EDGE_SUM = "3:13:4043400000000000:11050428599373000000:194"  # numeric sum 38.5 checked by hand; rest agreed by all contestants
 FIXTURES = ("adt", "alarm", "lab", "vitals", "waveform", "repeats", "corpus_lf", "corpus_crlf", "records_edge")
 CORPUS = ("adt", "alarm", "lab", "vitals", "waveform", "mixed")  # bench/corpus (generated, not committed): first records
 
@@ -51,18 +52,43 @@ def _inproc():
     return ("python-hl7", "hl7apy") + (("hl7core-py",) if importlib.util.find_spec("hl7core") else ())
 
 
-# ---------------------------------------------------------------- epoch routine, number rule, checksum
-def test_epoch_matches_golden_table():
-    doc = json.loads((BENCH / "records_golden.json").read_text(encoding="utf-8"))
-    cases = doc["cases"]
-    assert len(cases) >= 60 and any(e is None for _, e in cases) and any(e is not None for _, e in cases)
-    bad = [(t, e, R.epoch_ns(t)) for t, e in cases if R.epoch_ns(t) != e]
+# ---------------------------------------------------------------- timestamp, number rule, checksum
+_FULL = re.compile(r"\d{14}(\.\d{1,9})?[+-]\d{4}\Z", re.ASCII)  # the benchmark timestamp form (explicit offset)
+
+
+def test_timestamp_ns_agrees_with_core_table_on_explicit_offset_text():
+    """frugal: verifies ISS-194  Python's datetime reading (records.timestamp_ns) gives core's value for every explicit-offset, full-form
+    case of the UTC table (tests/fixtures/profile/time_utc_table.json); fractions of 7..9 digits are the documented mismatch (datetime
+    holds microseconds: None)."""
+    cases = json.loads((FIX / "profile" / "time_utc_table.json").read_text(encoding="utf-8"))["cases"]
+    full = [c for c in cases if _FULL.match(c["in"]) and "ns" in c and c["ns"] is not None]
+    assert len(full) >= 10
+    long_frac = [c for c in full if len(c["in"].split(".")[-1]) - 5 > 6 and "." in c["in"]]
+    bad = [(c["in"], c["ns"], R.timestamp_ns(c["in"])) for c in full if c not in long_frac and R.timestamp_ns(c["in"]) != c["ns"]]
     assert not bad, bad[:5]
+    assert all(R.timestamp_ns(c["in"]) is None for c in long_frac)
+    for t in ("", "notatime", "2020-01-01", "20201301120000-0500", "20200101120060-0500", "20190229120000+0000", "20200101120000"):
+        assert R.timestamp_ns(t) is None, t  # junk, out-of-range part, and offset-less (never benchmark data)
+    assert R.timestamp_ns("20000101120000-0500") == 946746000 * 10**9
+    assert R.timestamp_ns("20000101120000.5-0500") == 946746000500000000
 
 
-def test_epoch_offset_and_utc_default():
-    assert R.epoch_ns("20000101120000-0500") == R.epoch_ns("20000101170000") == 946746000 * 10**9
-    assert R.epoch_ns("20000101120000+0000") == R.epoch_ns("20000101120000")  # offset-less = UTC
+# frugal: verifies ISS-194
+def test_benchmark_data_has_no_offset_less_timestamps():
+    """Every non-empty MSH-7 / OBX-14 of the committed fixtures and (when generated) bench/corpus is either an explicit-offset timestamp
+    or text that is not a bare digit string (junk, ISO date): benchmark data never relies on a zone."""
+    bare = re.compile(r"\d{4,14}(\.\d+)?\Z", re.ASCII)
+    files = sorted(FIX.glob("*.hl7")) + sorted((BENCH / "corpus").glob("*.hl7"))
+    assert len(files) >= 10
+    n = 0
+    for f in files:
+        for line in f.read_bytes().decode("latin-1").replace("\r\n", "\r").replace("\n", "\r").split("\r"):
+            p = line.split("|")
+            t = p[6] if p[0] == "MSH" and len(p) > 6 else p[14] if p[0] == "OBX" and len(p) > 14 else ""
+            if t:
+                n += 1
+                assert not bare.match(t), (f.name, t)
+    assert n > 1000
 
 
 @pytest.mark.parametrize("text,want", [("12.5", 12.5), ("+5", 5.0), ("-.5", -0.5), ("5.", 5.0), ("007", 7.0), ("0", 0.0),
@@ -134,7 +160,7 @@ def test_documented_library_limits(tmp_path):
     """RESULTS_NOTES.md: hl7lite's HierarchicalMessage needs PID, PV1 and an OBR before any OBX (its extract has the same limit):
     such a message is one error there and accepted by the others; the row then differs in `messages` (not comparable)."""
     f = tmp_path / "noperson.hl7"
-    f.write_bytes(b"MSH|^~\\&|A|B|C|D|20200101120000||ORU^R01|N1|P|2.3\rOBX|1|NM|x^y||1|u\n\n")
+    f.write_bytes(b"MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|N1|P|2.3\rOBX|1|NM|x^y||1|u\n\n")
     for name in _inproc():
         assert _run_glue(name, [f])["noperson.hl7"][1] == "0", name
     ref = _ref("0.2.0")
@@ -176,7 +202,7 @@ def test_hl7core_py_obx_row_counting(tmp_path):
     """frugal: verifies ISS-167  the Extractor stores only non-empty fields: empty OBX segments are still rows when the message has
     another OBX (store_rows has one row per OBX); a message whose only OBX is entirely empty counts 0 rows (RESULTS_NOTES.md)."""
     pytest.importorskip("hl7core")
-    hdr = "MSH|^~\\&|A|B|C|D|20200101120000||ORU^R01|%s|P|2.3\r"
+    hdr = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|%s|P|2.3\r"
     msgs = [hdr % "R1" + "OBX|1|NM|a||1\rOBX\rOBX||||\rOBX|4|ST|b||x", hdr % "R2" + "PID|1||p", hdr % "R3" + "OBX|"]
     fn = G.make("hl7core-py")
     c, e = G.stream_checksum(fn, [msgs])
@@ -186,9 +212,9 @@ def test_hl7core_py_obx_row_counting(tmp_path):
 
 def test_msh12_is_required_for_every_contestant():
     """frugal: verifies ISS-167  owner decision: MSH-7, MSH-10 and MSH-12 are required; a message missing MSH-12 (absent or empty) is one error."""
-    ok = "MSH|^~\\&|A|B|C|D|20200101120000||ORU^R01|M1|P|2.3\rOBX|1|NM|x^y||1|u"
-    no12 = "MSH|^~\\&|A|B|C|D|20200101120000||ORU^R01|M1|P\rOBX|1|NM|x^y||1|u"
-    empty12 = "MSH|^~\\&|A|B|C|D|20200101120000||ORU^R01|M1|P|\rOBX|1|NM|x^y||1|u"
+    ok = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P|2.3\rOBX|1|NM|x^y||1|u"
+    no12 = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P\rOBX|1|NM|x^y||1|u"
+    empty12 = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P|\rOBX|1|NM|x^y||1|u"
     for name in _inproc():
         c, e = G.stream_checksum(G.make(name), [[ok, no12, empty12]])
         assert (c.split(":")[:2], e) == (["1", "1"], 2), name
@@ -196,67 +222,14 @@ def test_msh12_is_required_for_every_contestant():
         R.check_required("M1", "20200101120000", "")
 
 
-# ---------------------------------------------------------------- ISS-179: the faster epoch routine is the docstring's routine
-import re as _re  # noqa: E402
+def test_hl7apy_rep_handles_an_unnamed_component():
+    """frugal: verifies REQ-034  hl7apy_text.rep used to raise AttributeError on a component whose name is None (the third
+    component of MSH-9 `ORU^R01^ORU_R01`); it must return the field text unchanged."""
+    pytest.importorskip("hl7apy")
+    from hl7apy.parser import parse_message
 
-_REF_TS = _re.compile(r"(\d{4})(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:(\d\d)(?:\.(\d{1,9}))?)?)?)?)?)?(?:([+-])(\d\d)(\d\d))?\Z",
-                      _re.ASCII)
-_REF_DIM = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
-
-
-def _ref_epoch_ns(text):
-    """The routine exactly as the module docstring states it (cut at ^/~, grammar, ranges, Hinnant days_from_civil)."""
-    for sep in ("^", "~"):
-        i = text.find(sep)
-        if i >= 0:
-            text = text[:i]
-    m = _REF_TS.match(text)
-    if m is None:
-        return None
-    y, mo, d, hh, mi, ss, frac, sign, oh, om = m.groups()
-    y = int(y)
-    mo, d, hh, mi, ss = (int(mo) if mo else 1), (int(d) if d else 1), (int(hh) if hh else 0), (int(mi) if mi else 0), (int(ss) if ss else 0)
-    leap = y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
-    if y < 1 or not 1 <= mo <= 12 or hh > 23 or mi > 59 or ss > 59:
-        return None
-    if not 1 <= d <= _REF_DIM[mo - 1] + (1 if mo == 2 and leap else 0):
-        return None
-    off = 0
-    if sign:
-        oh, om = int(oh), int(om)
-        if oh > 23 or om > 59:
-            return None
-        off = (oh * 3600 + om * 60) * (1 if sign == "+" else -1)
-    y2 = y - (1 if mo <= 2 else 0)
-    era = y2 // 400
-    yoe = y2 - 400 * era
-    doy = (153 * (mo + (-3 if mo > 2 else 9)) + 2) // 5 + d - 1
-    days = 146097 * era + 365 * yoe + yoe // 4 - yoe // 100 + doy - 719468
-    ns = int(frac.ljust(9, "0")) if frac else 0
-    return (days * 86400 + hh * 3600 + mi * 60 + ss - off) * 1_000_000_000 + ns
-
-
-def test_epoch_ns_equals_the_documented_routine_on_random_text():
-    """frugal: verifies ISS-179  records.epoch_ns (regex fast path + datetime.date day count) returns the same value / None as the
-    docstring's Hinnant routine on seeded random timestamps (valid, out-of-range, leap days, offsets, fractions, partial forms, junk
-    tails, ^ ~ cuts) and on the golden table."""
-    import random
-    rnd = random.Random(179)
-    cases = [t for t, _ in json.loads((BENCH / "records_golden.json").read_text(encoding="utf-8"))["cases"]]
-    cases += ["", "^", "~2000", "2000^x", "20000229", "19000229", "20000230", "00010101", "00000101", "99991231235959", "20001301",
-              "20000100", "20000101240000", "20000101126000", "20000101120060", "20000101120000+2400", "20000101120000+0060", "2000010112000",
-              "20000101120000\n", "20000101120000 ", "٢000", "20000101120000.1234567890", "20000101120000.123456789-2359"]
-    for _ in range(6000):
-        y = rnd.choice([1, 4, 1900, 1970, 2000, 2024, 2100, 9999, rnd.randint(0, 9999)])
-        parts = [f"{y:04d}", f"{rnd.choice([1, 2, 12, rnd.randint(0, 13)]):02d}", f"{rnd.choice([1, 28, 29, 30, 31, rnd.randint(0, 32)]):02d}",
-                 f"{rnd.randint(0, 25):02d}", f"{rnd.randint(0, 61):02d}", f"{rnd.randint(0, 61):02d}"]
-        t = "".join(parts[:rnd.choice([1, 2, 3, 4, 5, 6, 6, 6])])
-        if len(t) == 14 and rnd.random() < 0.3:
-            t += "." + str(rnd.randint(0, 10**rnd.randint(1, 10)))
-        if rnd.random() < 0.4:
-            t += rnd.choice("+-") + f"{rnd.randint(0, 24):02d}{rnd.randint(0, 61):02d}"
-        t += rnd.choice(["", "", "", "^X", "~Y", "x", " ", "^", "\n"])
-        cases.append(t)
-    bad = [(t, _ref_epoch_ns(t), R.epoch_ns(t)) for t in cases if R.epoch_ns(t) != _ref_epoch_ns(t)]
-    assert not bad, bad[:5]
-    assert sum(_ref_epoch_ns(t) is not None for t in cases) > 1500
+    txt = "MSH|^~\\&|A|B|C|D|20200101000000+0000||ORU^R01^ORU_R01|1|P|2.5\rPID|1\r"
+    m = parse_message(txt, find_groups=False)
+    _, rep, er7 = G.hl7apy_text()
+    field = next(c for c in m.msh.children if c.name == "MSH_9")
+    assert rep(field) == "ORU^R01^ORU_R01" == er7(field)

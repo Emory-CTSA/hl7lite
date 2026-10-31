@@ -1169,7 +1169,7 @@ records and all three counters), `time_test.cpp` (`parse` against `parse_referen
 `tools/e2e_bench.sh` builds `hl7core_runner` for the library as of 0e77a78 (before the SIMD work: `git archive` into `build/e2e_before_src`, today's runner source on top with `-DHL7CORE_RUNNER_LEGACY_LIB=1`)
 and for the working tree (callback form, bulk form with `-DHL7CORE_RUNNER_BULK=1`, a stats build with `-DHL7CORE_RUNNER_NUMBER_STATS=ON`), and runs each on the generated corpora (`bench/corpus/*.hl7`, 22 MB each) at one thread,
 pinned (`taskset -c 2`, `setarch -R`), the runner's own pass rule (warm-up, then >= 2 s and >= 3 passes, median pass), three runs per cell, median of the three. `noesc` is the tokenize task with `--no-escape-flag`
-(`ParseOptions{false}`). Every variant's `segments`/`obx`/`values` equal `before`'s, and a `--checksum` pass hashes the bit pattern of every decoded number (FNV-1a, stream order) per build: all agree. Reports and tables carry numbers only.
+(`ParseOptions{false}`). Every variant's `segments`/`obx`/`values` equal `before`'s, and a `number_digest` pass (tool `core/tests/number_digest.cpp`, ISS-197; formerly the runner's `--checksum`) hashes the bit pattern of every decoded number (FNV-1a, stream order) per build: all agree. Reports and tables carry numbers only.
 Machine: i7-11850H, 2.5 GHz TSC; `tools/e2e_report.py` prints the tables below.
 
 **tokenize: MB/s and microseconds per message, one thread** (median of 3 runs of the runner's median pass)
@@ -1691,7 +1691,7 @@ Harnesses: `hl7core_ints_bench`, `hl7core_floats_bench`, new `hl7core_time_bench
 every other `tiny/`, `short4/`, `long/` row within +0..+5% (`tiny/1` 31.2 -> 32.7, `short4/i1` 27.3 -> 28.9, `long/f7` 51.3 -> 52.8, `long/d1` 2.45 -> 2.39). Not kept: a separate `else if (st == too_wide)` store branch or a noinline
 helper for the rare statuses in the callers' loops: `short4/f1` 57.1 -> 65.3..68.4 (register pressure on `j`/`cap`/`out`), 15% on a common row.
 
-**Runner (P8).** `hl7core_runner` default is `decode_numbers(float*)` (bulk, array summed with four accumulators); `--f64` = `for_each_number_f64` callback, `--f64-bulk` = `decode_numbers_f64`; the legacy tree always `--f64`. `--checksum` hashes float bits (default) or
+**Runner (P8).** `hl7core_runner` default is `decode_numbers(float*)` (bulk, array summed with four accumulators); `--f64` = `for_each_number_f64` callback, `--f64-bulk` = `decode_numbers_f64`; the legacy tree always `--f64`. The `number_digest` tool (ISS-197; formerly the runner's `--checksum`) hashes float bits (default) or
 double bits (`--f64`), `--f64 --cast-f32` hashes `(float)double`; its line carries `rounded/too_wide/bad` of the float decode. `--digit-stats` and its per-location stats are text tallies and unchanged. `tools/e2e_bench.sh --cpu 5 --repeat 5`, synthetic corpora, 1 thread,
 median of 5 of the runner's median pass (MB/s; before = library 0e77a78, double callback):
 

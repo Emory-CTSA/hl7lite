@@ -148,12 +148,29 @@ type extractSum struct {
 	sum              float64
 }
 
-// addNum tests one OBX-5 token with the shared number rule (number, records.go; no OBX-2 gate) and adds a number to sum.
-func addNum(t string, n *uint64, sum *float64) {
-	if d, ok := number(t); ok {
+// addNum tests one OBX-5 token with the shared number rule (numberBits, records.go) and adds a number to sum; bits is 32 for a
+// waveform-class NA token (float32, widened for the sum) and 64 otherwise (extract/4).
+func addNum(t string, bits int, n *uint64, sum *float64) {
+	if d, ok := numberBits(t, bits); ok {
 		*n++
 		*sum += d
 	}
+}
+
+// waveformClass: extract/4 class test, literal `^` (benchmark data uses `^~\&`): the first MSH-9 is ORU^R01 (alone or followed by `^`)
+// and the first OBR-4 starts with `69121^MDC_OBS_WAVE_`.
+func waveformClass(msg *hl7.GenericMessage) bool {
+	var msh9, obr4 string
+	var gotM, gotO bool
+	for si := range msg.Segments {
+		s := &msg.Segments[si]
+		if s.Name == "MSH" && !gotM {
+			gotM, msh9 = true, fld(s, 9)
+		} else if s.Name == "OBR" && !gotO {
+			gotO, obr4 = true, fld(s, 4)
+		}
+	}
+	return (msh9 == "ORU^R01" || strings.HasPrefix(msh9, "ORU^R01^")) && strings.HasPrefix(obr4, "69121^MDC_OBS_WAVE_")
 }
 
 // process parses one record and updates checks; returns false on parse error. extract (frugal: ISS-169, extract/3): every field of every PID,
@@ -168,6 +185,7 @@ func process(rec []byte, extract bool, c *checks, ex *extractSum) bool {
 	c.Segments += int64(len(msg.Segments))
 	var numeric, touched uint64
 	sum := ex.sum
+	wave := extract && waveformClass(msg)
 	for si := range msg.Segments {
 		s := &msg.Segments[si]
 		if extract && (s.Name == "PID" || s.Name == "PV1" || s.Name == "OBR") {
@@ -186,23 +204,33 @@ func process(rec []byte, extract bool, c *checks, ex *extractSum) bool {
 		if f.Value == "" {
 			continue
 		}
+		bits := 64 // extract/4: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
+		switch fld(s, 2) {
+		case "NM":
+		case "NA":
+			if wave {
+				bits = 32
+			}
+		default:
+			continue
+		}
 		if len(f.Repeats) > 0 {
 			for ri := range f.Repeats {
 				r := &f.Repeats[ri]
 				if len(r.Components) > 0 {
 					for ci := range r.Components {
-						addNum(r.Components[ci].Value, &numeric, &sum)
+						addNum(r.Components[ci].Value, bits, &numeric, &sum)
 					}
 				} else {
-					addNum(r.Value, &numeric, &sum)
+					addNum(r.Value, bits, &numeric, &sum)
 				}
 			}
 		} else if len(f.Components) > 0 {
 			for ci := range f.Components {
-				addNum(f.Components[ci].Value, &numeric, &sum)
+				addNum(f.Components[ci].Value, bits, &numeric, &sum)
 			}
 		} else {
-			addNum(f.Value, &numeric, &sum)
+			addNum(f.Value, bits, &numeric, &sum)
 		}
 	}
 	ex.numeric += numeric
@@ -317,10 +345,6 @@ func main() {
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--epoch-ns": // frugal: ISS-168
-			if i+1 < len(args) {
-				os.Exit(epochMode(args[i+1]))
-			}
 		case "--records-checksum": // frugal: ISS-168
 			os.Exit(recordsChecksumMode(args[i+1:]))
 		case "--extract-checksum": // frugal: ISS-169

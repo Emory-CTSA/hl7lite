@@ -326,6 +326,7 @@ struct BatchReport {
   std::size_t first_too_wide_index = kNoIndex;      // batch position of the first message with a too_wide value
   std::uint32_t first_too_wide_pos = 0;             // byte offset of its field in that record (field start: ValueCount holds no token position)
   static constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
+  // frugal: REQ-053
   void add_values(std::size_t record_index, std::uint32_t field_pos, std::size_t rounded_n, std::size_t too_wide_n, std::size_t bad_n) {
     rounded += rounded_n;
     bad += bad_n;
@@ -341,7 +342,8 @@ struct BatchReport {
 
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad
 // record never stops the batch. `base` is only used to compute Quarantine::offset. on_ok may take a third
-// BatchReport& parameter to report decoded-value counters (REQ-066); the report is returned.
+// BatchReport& parameter to report decoded-value counters (REQ-066); the report is returned. Public API (ISS-204, docs/HL7CORE_PY.md 4b): `m` is
+// reused and valid only inside on_ok; callbacks run in record order on the calling thread; `base` may be empty (every offset is then kNoOffset).
 // frugal: REQ-015
 // frugal: REQ-066
 template <class OnOk, class OnError>

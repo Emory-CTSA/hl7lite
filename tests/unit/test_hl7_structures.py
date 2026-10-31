@@ -74,7 +74,7 @@ def test_lock_text_pins_every_file_of_every_version(sdir):
 
 def test_renderer_runs_on_the_mini_spec(sdir, tmp_path):  # frugal: verifies REQ-055
     out, plans = tmp_path / "t.md", tmp_path / "p.md"
-    subprocess.run([sys.executable, str(ROOT / "tools" / "render_field_tables.py"), "--spec", str(sdir), "--version", "v251", "--out", str(out), "--plans-out", str(plans)],
+    subprocess.run([sys.executable, str(ROOT / "tools" / "render_field_tables.py"), "--spec", str(sdir), "--version", "v251", "--out", str(out), "--plans-out", str(plans), "--allow-lock-mismatch"],
                    check=True, cwd=ROOT, capture_output=True)
     text = out.read_text()
     assert "| PV1 | 47 | NM | f32 |" in text and "| PID | 7 | TS | dt | 1 |" in text

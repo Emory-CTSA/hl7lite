@@ -926,6 +926,36 @@ TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream"
   CHECK(rb.outputs().adt_events.rows() == 0);
 }
 
+// ISS-205: the fold stream belongs to the builder, not to a batch: take() between messages (inside the rollback window)
+// must give the same instants as one batch. reset_stream() is the only thing that ends it.
+// frugal: ISS-205
+// frugal: verifies REQ-020
+TEST_CASE("bed rows: DST fold state survives take() across the rollback window", "[bed_rows][fold]") {
+  const auto prof = emory();
+  const std::vector<string> ts = {"20241103003000", "20241103015000", "20241103015500", "20241103010500",
+                                  "20241103013000", "20241103021000", "20241103012000"};
+  auto run = [&](bool take_each) {
+    BedRowBuilder rb(prof);
+    std::vector<std::int64_t> out;
+    auto drain = [&](const BedOutputs& o) {
+      for (std::int64_t r = 0; r < o.adt_events.rows(); ++r) out.push_back(i64(o.adt_events, "msg_time_ns", static_cast<std::size_t>(r)).value());
+    };
+    for (const string& t : ts) {
+      REQUIRE(rb.add(msh("ADT^A01", "2.6", t) + kPid + kPv1).err == BedErr::ok);
+      if (take_each) drain(rb.take());
+    }
+    if (!take_each) drain(rb.take());
+    return out;
+  };
+  const std::vector<std::int64_t> one = run(false), many = run(true);
+  REQUIRE(one.size() == ts.size());
+  CHECK(many == one);
+  const TimeParser tp(*prof);
+  CHECK(one[3] == tp.parse("20241103010500-0500").utc_ns);  // 01:05 after 01:55: the second occurrence, across takes
+  CHECK(one[4] == tp.parse("20241103013000-0500").utc_ns);
+  CHECK(one[6] == tp.parse("20241103012000-0400").utc_ns);  // a fresh window entry after leaving it
+}
+
 // frugal: verifies REQ-068
 TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first one", "[bed_rows]") {
   BedRowBuilder rb(emory());

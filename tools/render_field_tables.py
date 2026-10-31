@@ -77,6 +77,11 @@ def plan_tables(sdir, pol, out):  # frugal: REQ-064
          "A field entry holds one plan id; a plan is a list of (component, subcomponent) -> engine -> stored target (comp 0 = stream every token of the field). "
          "A plan whose engine is not built yet is **unbuilt**: the router returns none for it until the engine exists. A reduced plan `<plan>.<hex>` keeps the entries "
          "(bit i = entry i) whose component the version defines with the expected type. Money (MO, CP, PV1-46..49 ...) is the double plan; `dec` and `i64` are built and selectable (value_rules); where money is stored is decided at ISS-098.", "",
+         "Float32 and float64 (ISS-201, REQ-053): the static plans are float32 (`nm_f32`, `na_f32`: waveform OBX-5 with OBX-2 = NA is always a float32 list); "
+         "one output column holds one data type, so a stream cannot mix them and there is no dynamic f32-to-f64 fallback. A float64 plan (`nm_f64`) is "
+         "selected only by a profile `value_rules` entry (e.g. OBX-2 = NM, or by OBR-4 class and OBX-2). A float32 token beyond the range rules is counted "
+         "`too_wide`, stored as the nearest float (+-inf beyond range) and raises a BatchReport error with record index and field byte offset; it is never "
+         "widened. Exponent forms (`1e3`) are `bad` for float32 and accepted by float64 (via parse_double): the two engines disagree on them.", "",
          "## Plans", "", "| id | plan | entries (comp.sub engine → target) | state |", "|---:|---|---|---|"]
     for i, (name, p) in enumerate(b.plans.items()):
         ents = ", ".join(f"{e['comp'] or 'stream'}{'.' + str(e['sub']) if e['sub'] else ''} {e['engine']} → {e['target']}" for e in p["entries"]) or "-"
@@ -118,8 +123,11 @@ def main():
     ap.add_argument("--policy", default=str(G.POLICY))
     ap.add_argument("--out", default="docs/FIELD_ENGINES.md")
     ap.add_argument("--plans-out", default="docs/FIELD_PLANS.md")
+    ap.add_argument("--lock", default="schema/hl7_spec.lock")
+    ap.add_argument("--allow-lock-mismatch", action="store_true", help="write even if the spec commit differs from the lock")
     a = ap.parse_args()
     sdir = G.find_spec(a.spec) or sys.exit("hl7spec YAML not found: --spec DIR or HL7SPEC_YAML")
+    G.check_lock(sdir, a.lock, a.allow_lock_mismatch)
     types, segs = first_generation(sdir, a.version, a.out)
     print(f"{a.out}: {types} types, {segs} segments")
     plans, fields = plan_tables(sdir, G.load_policy(a.policy), a.plans_out)

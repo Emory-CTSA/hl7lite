@@ -22,7 +22,7 @@ public class Runner {
 
     /** frugal: ISS-169  extract/3 accumulators of one worker (bench/SPEC.md "extract"): numeric OBX-5 tokens, characters of every
      *  PID/PV1/OBR field read, and the running double sum of the numeric tokens (message order, token order). */
-    static final class Ex { long numeric, touched; double sum; }
+    static final class Ex { long numeric, touched; double sum; boolean wave; }
 
     /** frugal: ISS-169  extract (extract = true) of one parsed message: every field of every PID, PV1 and OBR segment read (raw text length: the encoded
      *  repetitions plus their `~`), every `^`-separated token of every OBX-5 repetition tested with the shared number rule (isNumber, no
@@ -31,7 +31,34 @@ public class Runner {
     static void walkMsg(Structure s, boolean extract, Checks c, Ex w) throws Exception {
         final long n0 = w.numeric, t0 = w.touched;
         final double s0 = w.sum;
+        if (extract) {  // extract/4 class test: first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_ (literal `^`)
+            String[] f = new String[2];
+            firstFields(s, f);
+            w.wave = f[0] != null && (f[0].equals("ORU^R01") || f[0].startsWith("ORU^R01^")) && f[1] != null && f[1].startsWith("69121^MDC_OBS_WAVE_");
+        }
         try { walk(s, extract, c, w); } catch (Exception e) { w.numeric = n0; w.touched = t0; w.sum = s0; throw e; }
+    }
+
+    /** Raw text of field i of a segment ("" when absent): the encoded repetitions joined by `~`. */
+    static String rawField(Segment seg, int i) throws Exception {
+        if (i > seg.numFields()) return "";
+        Type[] reps = seg.getField(i);
+        StringBuilder b = new StringBuilder();
+        for (int k = 0; k < reps.length; k++) { if (k > 0) b.append('~'); b.append(PipeParser.encode(reps[k], ENC)); }
+        return b.toString();
+    }
+
+    /** f[0] = MSH-9 of the first MSH, f[1] = OBR-4 of the first OBR (document order); null when absent. */
+    static void firstFields(Structure s, String[] f) throws Exception {
+        if (s instanceof Segment) {
+            Segment seg = (Segment) s;
+            String name = seg.getName();
+            if (name.equals("MSH") && f[0] == null) f[0] = rawField(seg, 9);
+            else if (name.equals("OBR") && f[1] == null) f[1] = rawField(seg, 4);
+        } else if (s instanceof Group) {
+            Group g = (Group) s;
+            for (String n : g.getNames()) for (Structure x : g.getAll(n)) firstFields(x, f);
+        }
     }
 
     static void walk(Structure s, boolean extract, Checks c, Ex w) throws Exception {
@@ -49,13 +76,20 @@ public class Runner {
             }
             if (name.equals("OBX")) {
                 c.obx++;
-                if (extract && seg.numFields() >= 5) {
+                // extract/4: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
+                String t2 = extract && seg.numFields() >= 5 ? rawField(seg, 2) : "";
+                final boolean f32 = t2.equals("NA") && w.wave;
+                if (extract && seg.numFields() >= 5 && (t2.equals("NM") || t2.equals("NA"))) {
                     for (Type t : seg.getField(5)) {
                         String v = PipeParser.encode(t, ENC);
                         final int n = v.length();
                         for (int a = 0, k = 0; k <= n; k++) {
                             if (k == n || v.charAt(k) == '^') {
-                                if (k > a && isNumber(v, a, k)) { w.numeric++; w.sum += Double.parseDouble(v.substring(a, k)); }
+                                if (k > a && isNumber(v, a, k)) {
+                                    w.numeric++;
+                                    String tok = v.substring(a, k);
+                                    w.sum += f32 ? (double) Float.parseFloat(tok) : Double.parseDouble(tok);
+                                }
                                 a = k + 1;
                             }
                         }
@@ -92,8 +126,8 @@ public class Runner {
     }
 
     // ---------------------------------------------------------------- equal-work `records` task (frugal: ISS-168)
-    // Definition: bench/records.py docstring and bench/SPEC.md. The epoch routine, number rule and checksum are re-implementations of
-    // bench/records.py, validated against bench/records_golden.json by tests/test_bench_records_runners.py (`Runner --epoch-ns FILE`).
+    // Definition: bench/records.py docstring and bench/SPEC.md. The timestamp is read with java.time (ISS-194); the number rule and
+    // checksum are re-implementations of bench/records.py.
     /** Checksum of the accepted messages (message order); the epoch sum wraps modulo 2^64 (long arithmetic). */
     // frugal: ISS-168
     static final class RecSum {
@@ -105,58 +139,21 @@ public class Runner {
     static final class Reject extends Exception { Reject() { super("rejected", null, false, false); } }
     static final Reject REJECT = new Reject();
 
-    /** HL7 timestamp text -> UTC epoch ns as o = {secs, frac_ns} (value = secs * 1e9 + frac; grammar: bench/records.py); false = null. */
-    // frugal: ISS-168
-    static boolean epochParts(String t, long[] o) {
-        int k = t.indexOf('^'), k2 = t.indexOf('~');
-        if (k < 0 || (k2 >= 0 && k2 < k)) k = k2;
-        if (k >= 0) t = t.substring(0, k);
-        final int n = t.length();
-        int nd = 0;
-        while (nd < n && t.charAt(nd) >= '0' && t.charAt(nd) <= '9') nd++;
-        if (nd != 4 && nd != 6 && nd != 8 && nd != 10 && nd != 12 && nd != 14) return false;
-        final int y = two(t, 0) * 100 + two(t, 2);
-        final int mo = nd >= 6 ? two(t, 4) : 1, d = nd >= 8 ? two(t, 6) : 1, hh = nd >= 10 ? two(t, 8) : 0, mi = nd >= 12 ? two(t, 10) : 0, ss = nd >= 14 ? two(t, 12) : 0;
-        int p = nd;
-        long ns = 0;
-        if (p < n && t.charAt(p) == '.') { // the fraction only follows the 14-digit form
-            if (nd != 14) return false;
-            p++;
-            int q = p;
-            while (q < n && t.charAt(q) >= '0' && t.charAt(q) <= '9') q++;
-            final int kk = q - p;
-            if (kk < 1 || kk > 9) return false;
-            for (int j = 0; j < 9; j++) ns = ns * 10 + (j < kk ? t.charAt(p + j) - '0' : 0);
-            p = q;
+    /** frugal: ISS-194  Java's own java.time: an explicit-offset timestamp (yyyyMMddHHmmss[.F]+/-HHMM) -> o[0] = UTC epoch ns; false = null. */
+    static final java.time.format.DateTimeFormatter TS = new java.time.format.DateTimeFormatterBuilder()
+        .appendValue(java.time.temporal.ChronoField.YEAR, 4).appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 2)
+        .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 2).appendValue(java.time.temporal.ChronoField.HOUR_OF_DAY, 2)
+        .appendValue(java.time.temporal.ChronoField.MINUTE_OF_HOUR, 2).appendValue(java.time.temporal.ChronoField.SECOND_OF_MINUTE, 2)
+        .optionalStart().appendFraction(java.time.temporal.ChronoField.NANO_OF_SECOND, 1, 9, true).optionalEnd()
+        .appendOffset("+HHMM", "+0000").toFormatter().withResolverStyle(java.time.format.ResolverStyle.STRICT);
+    static boolean epochNs(String t, long[] o) {
+        try {
+            final java.time.Instant i = java.time.OffsetDateTime.parse(t, TS).toInstant();
+            o[0] = i.getEpochSecond() * 1000000000L + i.getNano();
+            return true;
+        } catch (java.time.DateTimeException e) {
+            return false;
         }
-        long off = 0;
-        if (p < n) {
-            final char sg = t.charAt(p);
-            if ((sg != '+' && sg != '-') || n - p != 5) return false;
-            for (int j = 1; j <= 4; j++) if (t.charAt(p + j) < '0' || t.charAt(p + j) > '9') return false;
-            final int oh = two(t, p + 1), om = two(t, p + 3);
-            if (oh > 23 || om > 59) return false;
-            off = (oh * 3600L + om * 60L) * (sg == '+' ? 1 : -1);
-        }
-        final boolean leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-        if (y < 1 || mo < 1 || mo > 12 || hh > 23 || mi > 59 || ss > 59) return false;
-        if (d < 1 || d > DIM[mo - 1] + (mo == 2 && leap ? 1 : 0)) return false;
-        final long y2 = y - (mo <= 2 ? 1 : 0);
-        final long era = y2 / 400, yoe = y2 - 400 * era;
-        final long doy = (153L * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-        final long days = 146097 * era + 365 * yoe + yoe / 4 - yoe / 100 + doy - 719468;
-        o[0] = days * 86400 + hh * 3600L + mi * 60L + ss - off;
-        o[1] = ns;
-        return true;
-    }
-    static final int[] DIM = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    static int two(String t, int i) { return (t.charAt(i) - '0') * 10 + (t.charAt(i + 1) - '0'); }
-
-    /** Exact decimal epoch ns (golden test), or "null". */
-    static String epochText(String t) {
-        long[] o = new long[2];
-        if (!epochParts(t, o)) return "null";
-        return java.math.BigInteger.valueOf(o[0]).multiply(java.math.BigInteger.valueOf(1000000000L)).add(java.math.BigInteger.valueOf(o[1])).toString();
     }
 
     /** The number rule: [+-]? (digits+ ("." digits*)? | "." digits+), ASCII digits, correctly rounded IEEE double; null = a string. */
@@ -202,7 +199,7 @@ public class Runner {
                     f.n += t3.length() + t4.length() + t6.length() + t11.length();
                     if (isNumber(t5)) f.acc += Double.parseDouble(t5); else f.n += t5.length();
                     long[] o = new long[2];
-                    if (epochParts(t14, o)) f.e += o[0] * 1000000000L + o[1];
+                    if (epochNs(t14, o)) f.e += o[0];
                     break;
                 }
                 case "MSH":
@@ -239,11 +236,11 @@ public class Runner {
         f.acc = cs.num;
         recSegment(m, f);
         final long[] o = new long[2];
-        if (!f.msh || f.cid.isEmpty() || f.ver.isEmpty() || !epochParts(f.ts7, o)) throw REJECT;
+        if (!f.msh || f.cid.isEmpty() || f.ver.isEmpty() || !epochNs(f.ts7, o)) throw REJECT;
         cs.num = f.acc;
         cs.messages++;
         cs.rows += f.rows;
-        cs.epoch += f.e + (o[0] * 1000000000L + o[1]);
+        cs.epoch += f.e + o[0];
         cs.strLen += f.n + f.cid.length() + f.bed.length() + f.pid3.length();
     }
 
@@ -267,12 +264,6 @@ public class Runner {
 
     static String normalise(byte[] raw, int[] ix) {
         return new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
-    }
-
-    /** `--epoch-ns FILE`: one timestamp text per line -> exact epoch ns or null (golden-table test). */
-    static int epochMode(String path) throws Exception {
-        for (String l : Files.readAllLines(Paths.get(path), StandardCharsets.UTF_8)) System.out.println(epochText(l));
-        return 0;
     }
 
     /** frugal: ISS-169  `--extract-checksum [--limit N] FILE...`: per file `java BASENAME numeric:touched:sum_bits errors` of its first N records, run sequentially. */
@@ -379,7 +370,6 @@ public class Runner {
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
-                case "--epoch-ns": System.exit(epochMode(a[i + 1])); break;  // frugal: ISS-168
                 case "--records-checksum": System.exit(recordsChecksumMode(a, i + 1)); break;  // frugal: ISS-168
                 case "--extract-checksum": System.exit(extractChecksumMode(a, i + 1)); break;  // frugal: ISS-169
                 case "--task": task = a[++i]; break;

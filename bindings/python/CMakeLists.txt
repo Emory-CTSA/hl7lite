@@ -20,3 +20,4 @@ endif()
 # ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (bench component hl7core_bench_c); not installed.
 pybind11_add_module(_bench src/bench.cpp)
 target_link_libraries(_bench PRIVATE hl7core_bench_c)
+target_include_directories(_bench PRIVATE src)

@@ -5,7 +5,7 @@ from .session import (INT64_MIN, Error, Hl7CoreWarning, KindBatch, KindInfo, Mes
                       Outputs, Profile, ProfileError, Report, Session, format_time, load_profile, parse_message)
 
 __all__ = ["Batch", "Extractor", "Rows", "new_batch", "kind_names", "schema_json", "canonical_text", "fnv1a64",
-           "HAS_EXTRAS_TABLE", "HAS_EXTRAS_EPOCH", "INT64_MIN", "Error", "Hl7CoreWarning", "KindBatch", "KindInfo", "MessageError", "MessageRecords", "Outcome",
+           "HAS_EXTRAS_TABLE", "INT64_MIN", "Error", "Hl7CoreWarning", "KindBatch", "KindInfo", "MessageError", "MessageRecords", "Outcome",
            "Outputs", "Profile", "ProfileError", "Report", "Session", "format_time", "load_profile",
            "parse_message"]
 
@@ -29,9 +29,9 @@ def _check_abi():
 
 
 _check_abi()
-# frugal: ISS-181 - feature detection: Batch.extras_table / Batch.extras_numbers (bulk selection and numeric decode of extras entries)
-HAS_EXTRAS_TABLE = hasattr(_core.Batch, "extras_table") and hasattr(_core.Batch, "extras_numbers")
-HAS_EXTRAS_EPOCH = hasattr(_core.Batch, "extras_epoch_ns")  # frugal: ISS-181 - Batch.extras_epoch_ns (bulk records-rule timestamp decode)
+# frugal: ISS-181 - feature detection: Batch.extras_table (bulk selection of extras entries). The benchmark number / timestamp
+# decode of extras entries is hl7core.bench.extras_numbers / extras_epoch_ns (ISS-193).
+HAS_EXTRAS_TABLE = hasattr(_core.Batch, "extras_table")
 ABI_VERSION = _core.ABI_VERSION
 try:
     from importlib.metadata import version as _v

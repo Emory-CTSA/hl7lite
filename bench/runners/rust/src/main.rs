@@ -1,7 +1,7 @@
 // hl7bench/1 runner for Rust: hl7-parser crate (pinned 0.2.0, see bench/RESULTS_NOTES.md).
 mod records; // frugal: ISS-168 equal-work records task
 use hl7_parser::ParsedMessage;
-use records::{lex_counts, number, process_records, RecSum};
+use records::{fld, lex_counts, number, number_f32, process_records, RecSum};
 use std::fs;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -86,6 +86,12 @@ fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) -> boo
         Err(_) => return false,
     };
     let (mut numeric, mut touched, mut sum) = (0u64, 0u64, ex.sum);
+    // extract/4 class test (literal `^`; first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_)
+    let wave = extract && {
+        let m9 = msg.segments.get("MSH").and_then(|g| g.0.first()).map_or("", |s| fld(s, 9, rec));
+        let o4 = msg.segments.get("OBR").and_then(|g| g.0.first()).map_or("", |s| fld(s, 4, rec));
+        (m9 == "ORU^R01" || m9.starts_with("ORU^R01^")) && o4.starts_with("69121^MDC_OBS_WAVE_")
+    };
     for (name, segs) in msg.segments.iter() {
         c.seg += segs.0.len() as i64;
         if extract && (*name == "PID" || *name == "PV1" || *name == "OBR") {
@@ -110,10 +116,18 @@ fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) -> boo
             if !extract {
                 continue; // frugal: ISS-173  tokenize does no value work: `values` is counted from the raw text after the timer (raw_values)
             }
+            // extract/4: OBX-2 NM -> f64, NA -> f32 in the waveform class (f64 otherwise), any other OBX-2 adds nothing
+            let t2 = fld(s, 2, rec);
+            let f32_conv = t2 == "NA" && wave;
+            let convert = t2 == "NM" || t2 == "NA";
             for r in f5.repeats.iter() {
                 for comp in r.components.iter() {
                     c.val += 1;
-                    if let Some(x) = number(comp.source(rec)) {
+                    if !convert {
+                        continue;
+                    }
+                    let x = if f32_conv { number_f32(comp.source(rec)) } else { number(comp.source(rec)) };
+                    if let Some(x) = x {
                         numeric += 1;
                         sum += x;
                     }
@@ -172,11 +186,6 @@ fn jesc(s: &str) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(k) = args.iter().position(|a| a == "--epoch-ns") { // frugal: ISS-168 golden-table test: one timestamp text per line -> exact epoch ns or null
-        let txt = fs::read(args.get(k + 1).map(String::as_str).unwrap_or("")).unwrap_or_else(|_| { eprintln!("cannot open file"); std::process::exit(1) });
-        for l in String::from_utf8_lossy(&txt).lines() { println!("{}", records::epoch_text(l)); }
-        return;
-    }
     if let Some(k) = args.iter().position(|a| a == "--records-checksum") { // frugal: ISS-168 `[--limit N] FILE...`: per file `BASENAME checksum errors`
         let (mut limit, mut fl) = (usize::MAX, Vec::new());
         let mut i = k + 1;

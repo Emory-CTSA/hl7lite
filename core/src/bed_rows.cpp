@@ -492,7 +492,7 @@ inline std::size_t find_either(std::string_view f, char a, char b) {
 }  // namespace
 
 // frugal: ISS-154  one pass: the first repetition's component 1 (errors.shape when the field repeats), `""` null; the gap
-// check re-parses with the applied offset from a stack buffer (no allocation for an ordinary timestamp)
+// check reads TimeValue::gap_seconds from the single parse (ISS-199)
 // frugal: ISS-160  word-at-a-time separator scan; offset presence read from the accepted shape (+/- only at n - 5)
 BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
   Tm out;
@@ -506,26 +506,7 @@ BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
     ++rep_.time[time_err_name(v.err)];
     return out;
   }
-  // an accepted value has '+'/'-' only as the offset sign at n - 5
-  if (s.size() < 5 || (s[s.size() - 5] != '+' && s[s.size() - 5] != '-')) {  // offset-less: moved through a gap when the wall time differs
-    char buf[64];
-    std::string big;
-    char* w = buf;
-    if (s.size() + 5 > sizeof buf) {
-      big.resize(s.size() + 5);
-      w = big.data();
-    }
-    std::copy(s.begin(), s.end(), w);
-    const int m = v.offset_minutes < 0 ? -v.offset_minutes : v.offset_minutes;
-    char* p = w + s.size();
-    *p++ = v.offset_minutes < 0 ? '-' : '+';
-    *p++ = static_cast<char>('0' + m / 600);
-    *p++ = static_cast<char>('0' + m / 60 % 10);
-    *p++ = static_cast<char>('0' + m % 60 / 10);
-    *p++ = static_cast<char>('0' + m % 10);
-    const TimeValue g = tp_.parse(std::string_view(w, s.size() + 5));
-    if (g.ok() && g.utc_ns != v.utc_ns) ++rep_.time["gap_shifted"];
-  }
+  if (v.gap_seconds > 0) ++rep_.time["gap_shifted"];  // offset-less wall time inside a gap, moved forward (ISS-199)
   const TimeValue r = tres_.resolve(v);
   if (r.utc_ns != v.utc_ns) ++rep_.time["fold_second"];
   out.ns = r.utc_ns;

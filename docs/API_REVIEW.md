@@ -136,8 +136,8 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | `_core.ABI_VERSION`, `abi_version`, `schema_json`, `kind_names` | src/bindings.cpp:472-480 | C ABI version check, schema text, kind list | binding | binding | `__init__._check_abi`, T | - |
 | `Batch` (`rows`, `column_count`, `column_info(s)`, `strings`, `validity`, `data`, `offsets`) | src/bindings.cpp:486-529 | numpy views onto a C batch's buffers (zero copy) | binding | binding | session.KindBatch, Bn, T | - |
 | `Batch.extras_table` | src/bindings.cpp:297-338, :507 | pivot the extras entries of one segment into a set_id x field table of raw texts | binding | binding (pending owner; ISS-193 left it open) | Bn (run_bench.py:406-415), T (test_extras_select) | NAME |
-| `Batch.extras_numbers` + `decimal_token` | src/bindings.cpp:346-377, :125-153 | split extras entries into tokens and convert each with the benchmark number rule | binding | bench (ISS-193) | Bn (run_bench.py:416), T | DUP (recbench::number, bench/records.py); BENCH-IN-PRODUCT |
-| `Batch.extras_epoch_ns` + `epoch_token` | src/bindings.cpp:384-406, :161-212 | convert extras timestamps with the benchmark epoch rule (no zone) | binding | remove (ISS-194) or bench (ISS-193) | Bn (records glue: not verified which), T | DUP of TimeParser and recbench::epoch_parts; BENCH-IN-PRODUCT |
+| `Batch.extras_numbers` + `decimal_token` (DONE ISS-193: now `hl7core.bench.extras_numbers`, src/bench.cpp, over `decode_numbers_f64`) | src/bindings.cpp:346-377, :125-153 (removed) | split extras entries into tokens and convert each with the benchmark number rule | binding | bench (ISS-193) | Bn (run_bench.py:416), T | DUP (recbench::number, bench/records.py); BENCH-IN-PRODUCT |
+| `Batch.extras_epoch_ns` + `epoch_token` (DONE ISS-193/194: now `hl7core.bench.extras_epoch_ns` over `TimeParser`; `epoch_token` deleted) | src/bindings.cpp:384-406, :161-212 (removed) | convert extras timestamps with the benchmark epoch rule (no zone) | binding | remove (ISS-194) or bench (ISS-193) | Bn (records glue: not verified which), T | DUP of TimeParser and recbench::epoch_parts; BENCH-IN-PRODUCT |
 | `new_batch` | src/bindings.cpp:531 | batch with a caller-defined column table | binding | binding | Bn, T | - |
 | `Extractor` (`bind`, `bind_kind`, `set_dictionaries`, `clear_dictionaries`, `dictionary_text`, `set_extras`, `store_message`, `store_rows`, `report`, `reset_report`) | src/bindings.cpp:549-610 | generic plan extractor (C ABI `hl7c_extractor_*`) | binding | binding | Bn (records glue, extract/3 glue), T | NAME (minor) |
 | `_core.Rows` (`option`, `kind_names`, `error_name`, `new_batches`, `extract`) | src/bindings.cpp:615-660 | legacy rows (C ABI `hl7c_rows_*`) | binding | compat (deprecate) | `hl7core.Rows` subclass only | - |
@@ -154,7 +154,7 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | `MessageRecords`, `parse_message` | session.py:534-560 | one-message convenience; with `stream=` it **takes that stream's pending batches** | binding | binding | compat, T | NAME (side effect on `stream`) |
 | `format_time` | session.py:579-593 | ns -> ISO text in the profile zone | binding | binding | compat, T | formatting only, no parser |
 | `canonical_text`, `fnv1a64` | hl7core/canonical.py:48-88; exported in `__init__.py:3,7` | Python twin of the C++ canonical dump (golden digests) | binding (public) | test (`hl7core.testing`) | T (test_canonical, test_e2e, test_extract) | TEST-IN-PRODUCT (public names) |
-| `HAS_EXTRAS_TABLE`, `HAS_EXTRAS_EPOCH` | __init__.py:33-34 | feature flags for the ISS-181 accessors | binding | bench (move with ISS-193) | Bn (run_bench.py:398) | `HAS_EXTRAS_TABLE` also covers `extras_numbers` (NAME) |
+| `HAS_EXTRAS_TABLE`, `HAS_EXTRAS_EPOCH` (DONE ISS-193: `HAS_EXTRAS_EPOCH` and `HAS_EXTRAS_NUMBERS` live in `hl7core.bench`; `HAS_EXTRAS_TABLE` covers `extras_table` only) | __init__.py:33-34 | feature flags for the ISS-181 accessors | binding | bench (move with ISS-193) | Bn (run_bench.py:398) | `HAS_EXTRAS_TABLE` also covers `extras_numbers` (NAME) |
 | `_bench.scan`, `scan_one`, `scan_buffer`, `SCAN_MODES` | src/bench.cpp:63-98 | Python access to `hl7c_scan_*` | bench (ISS-184) | bench | hl7core.bench | - |
 | `hl7core.bench.ScanCounts`, `scan`, `scan_buffer` | hl7core/bench/__init__.py:17-42 | named-tuple results of the scan hooks | bench | bench | Bn (run_bench.py:485-593), T (test_scan) | NAME (mode names) |
 | `_testing.fixture_batch` / `hl7core.testing.fixture_batch` | src/testing.cpp:17; testing/__init__.py:11-14 | seeded synthetic batch | test (ISS-182) | test | T | - |
@@ -181,14 +181,14 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | runner `print_number_stats` (`--number-stats`) | :122-172 | print `NumberStats` after a run | prof | prof | developers | - |
 | runner `checksum_mode` (`--checksum`, `--cast-f32`) | :578-648 | FNV-1a over bit patterns of all decoded numbers: proves two builds decode the same values | bench | test + prof (ISS-197) | tools/e2e_bench.sh (not verified), docs | NAME |
 | runner `digit_stats_mode` (`--digit-stats`) + `Tally`, `KeySplit`, `LocStat`, `load_field_types`, `field_type` | :671-1096 | data survey: digits/significant figures per field type (counts only) | bench | prof | owner surveys, tools/hl7_field_types.py | - |
-| runner `epoch_mode` (`--epoch-ns`) | :1107-1114 | print epoch ns per line for the golden table | bench | remove (ISS-194) | tests (records_golden.json) | - |
+| runner `epoch_mode` (`--epoch-ns`) (DONE ISS-194: removed; also in the Go/Rust/Java runners) | :1107-1114 | print epoch ns per line for the golden table | bench | remove (ISS-194) | tests (records_golden.json) | - |
 | runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string`, `rec_string` | :401-457, :1118-1173 | equal-work audit strings, compared with the Python glue | bench | bench | bench/extract_audit.py, tests/test_bench_*.py | NAME ("checksum" used for 3 different things) |
 | `recbench::epoch_parts/epoch_wrap/epoch_text` | bench/runners/hl7core/records.hpp:20-84 | benchmark epoch rule | bench | remove (ISS-194) | runner, floor.cpp | DUP |
 | `recbench::number` | records.hpp:88-110 | benchmark number rule (shape test + from_chars) | bench | bench (ISS-195 simplifies; ISS-196 replaces in hl7core) | runner `process_eq`, `process_records` | DUP of parse_double/decimal_token |
 | `recbench::Checksum` | records.hpp:113-124 | records task accumulator | bench | bench | runner | - |
 | `run_bench.py` | bench/run_bench.py | orchestrator: contestants, tasks, groups, report | bench | bench | users | - |
 | `summarize.py`, `ledger.py`, `import_reports.py`, `group_report.py` | bench/*.py | reports and results ledger | bench | bench | users | - |
-| `records.py`, `records_glue.py`, `records_golden.json` | bench/ | shared records rule and per-contestant glue | bench | bench (epoch parts removed by ISS-194) | run_bench | DUP epoch/number |
+| `records.py`, `records_glue.py`, `records_golden.json` (DONE ISS-194: epoch routine and golden table removed; table moved to tests/fixtures/profile/time_utc_table.json) | bench/ | shared records rule and per-contestant glue | bench | bench (epoch parts removed by ISS-194) | run_bench | DUP epoch/number |
 | `extract_audit.py`, `debug_records.py`, `extract_records.py`, `inspect_record.py`, `gen_corpus.py` | bench/ | audit, failure reproduction, PHI-safe record inspection, synthetic corpus | bench | bench | users | - |
 | `tools/perf_stage.sh`, `tools/e2e_bench.sh`, `tools/*_report.py` | tools/ | per-stage profiling, before/after e2e runs, micro-bench reports | prof | prof | developers | out of the requested scope; listed for completeness, not reviewed |
 
@@ -377,7 +377,7 @@ Only names that mislead. "py" = public Python API (not C ABI but a user-visible 
 | runner `process_eq` | equal-work extract/3 | `process_extract_equal_work` | runner | bench |
 | runner `process_router` | extract with OBX-5 plan lookup (f32 decoded, others sliced) | `process_extract_routed` | runner | bench |
 | runner `process_full` | Session-equivalent add/take | `process_session` | runner | bench |
-| runner `checksum_mode` (`--checksum`) | FNV-1a over decoded number bits (cross-build identity) | `number_digest` tool (ISS-197) | e2e_bench.sh (not verified), docs | tool |
+| runner `checksum_mode` (`--checksum`; moved to `core/tests/number_digest.cpp`, ctest `number_digest`) | FNV-1a over decoded number bits (cross-build identity) | `number_digest` tool (ISS-197) | e2e_bench.sh (not verified), docs | tool |
 | runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string` | equal-work audit strings | `records_audit`, `extract_audit`, `extract_audit_string` | extract_audit.py, test_bench_* | bench |
 | `hl7core-profile` | site Profile CLI | keep; say "site profile" in help text to avoid confusion with profiling | - | tool |
 | `testing.files.read_hl7_file` vs `testing.compat.read_hl7_file` | file -> Outputs vs hl7lite signature | `files.read_outputs` | tests | test |

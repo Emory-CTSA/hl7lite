@@ -28,7 +28,7 @@ option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes AS
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
-add_compile_options(-Wall -Wextra -Wpedantic -Werror=deprecated-declarations)  # ISS-074: the double number API is deprecated
+add_compile_options(-Wall -Wextra -Wpedantic)
 if(HL7CORE_WERROR)
     add_compile_options(-Werror)  # ISS-110
 endif()

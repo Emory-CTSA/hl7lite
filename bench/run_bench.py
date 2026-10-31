@@ -35,7 +35,7 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
             "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer")
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
-SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/3", "extract-np": "extract-np/2", "records": "records/1",
+SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "extract-np/3", "records": "records/1",
              "full": "full/3", "full-rows": "full-rows/2",
              "full-take": "full-take/1",  # frugal: ISS-183  add per message + take every `group` messages (the take-cost sweep): NON-COMPARABLE
              "extract-scan": "extract-scan/1",  # frugal: ISS-172  hl7core-py f32 C ABI scan: NON-COMPARABLE with extract/3
@@ -43,6 +43,9 @@ SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/3", "extract-np": "ex
              # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE, also the fallback
              # task of `tokenize` when the installed hl7core has no "tokenize-pure" mode (ABI 5 before ISS-180)
              "tokenize-scan": "tokenize-scan/1"}
+# frugal: ISS-206  PENDING until step 5 (run C): hl7core (C++ runner) and hl7core-py still run the extract/3 definition (no OBX-2
+# gate, double for every token), so their rows keep the honest tag `extract/3` and are listed as another definition by summarize.
+PENDING_SEMANTICS = {("hl7core", "extract"): "extract/3", ("hl7core-py", "extract"): "extract/3"}
 # frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
 # lib = library parse with a minimal adapter; lib+accessors = parse + the library's public accessors + our adapter loop inside
 # the timer; app = hl7core native pipeline (NON-COMPARABLE). Rows without `layer` are legacy (empty layer).
@@ -72,7 +75,7 @@ def stamp(row, contestant):
         row.setdefault("layer", LAYER[row["task"]])
     if isinstance(row, dict) and not row.get("skipped"):
         row.setdefault("group", GROUPED.get((contestant, row.get("task")), 1))
-        row.setdefault("semantics", SEMANTICS.get(row.get("task")))
+        row.setdefault("semantics", PENDING_SEMANTICS.get((contestant, row.get("task"))) or SEMANTICS.get(row.get("task")))
     return row
 
 
@@ -133,9 +136,10 @@ def _leaves(v):
     return out
 
 
-# frugal: ISS-169  extract/3: the work every contestant does per message (bench/SPEC.md "extract"): every field of every PID, PV1 and
-# OBR read (raw text length -> `touched`), every OBX-5 token (repetition/component) tested with the number rule of bench/records.py
-# (no OBX-2 gate, no exponent/space/inf/nan) and a numeric one converted to a double and summed. A message adds to the
+# frugal: ISS-169, ISS-206  extract/4: the work every contestant does per message (bench/SPEC.md "extract"): every field of every PID, PV1 and
+# OBR read (raw text length -> `touched`), every OBX-5 token (repetition/component) of an OBX whose OBX-2 is NM or NA tested with the
+# number rule of bench/records.py (no exponent/space/inf/nan) and a numeric one converted (float32 for NA in the waveform class, else
+# double) and summed as a double; other OBX-2 values add nothing. A message adds to the
 # accumulators only when it was processed completely (a raise leaves them untouched), as the `records` glue does.
 _XC = [0, 0]  # (numeric values, touched characters) of the messages accepted so far; _ACC[0] holds their sum
 _NUM_MATCH = _rec._NUM.match
@@ -214,15 +218,18 @@ def _make_hl7lite(task):
     from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
     txt = _records_glue().hl7lite_txt
 
-    def _numbers_np(tokens, total):
+    def _numbers_np(tokens, total, conv=_rec._f64):
         good = [t for t in tokens if _NUM_MATCH(t)]
-        return (len(good), total + float(_np.array(good, dtype=_np.float64).sum())) if good else (0, total)
+        if not good:
+            return 0, total
+        a = _np.array(good, dtype=_np.float32 if conv is _rec._f32 else _np.float64)  # frugal: ISS-206  extract/4 types
+        return len(good), total + float(a.astype(_np.float64).sum())
 
     def tok(m):
         parsed, _ = tokenize_hl7_message(m)
         return len(parsed), sum(1 for s in parsed if s[0] == "OBX"), None
 
-    def _read(m, numbers):  # frugal: ISS-169  extract/3 for hl7lite; `numbers(tokens, total)` -> (count, total)
+    def _read(m, numbers):  # frugal: ISS-169, ISS-206  extract/4 for hl7lite; `numbers(tokens, total, conv)` -> (count, total)
         parsed, names = tokenize_hl7_message(m)
         h = HierarchicalMessage(parsed, names)
         allsegs = h.all
@@ -234,11 +241,16 @@ def _make_hl7lite(task):
         nvals = numeric = 0
         total = _ACC[0]
         obxs = allsegs.get("OBX", ())
+        msh = h.msh or ()
+        obr = allsegs.get("OBR") or ((),)  # MSH list starts at MSH-2: MSH-9 is index 8
+        wave = _rec.is_waveform(txt(msh[8]) if len(msh) > 8 else "", txt(obr[0][4]) if len(obr[0]) > 4 else "")
         for obx in obxs:
             toks = _leaves(obx[5]) if len(obx) > 5 else ()
             nvals += len(toks)
-            n, total = numbers(toks, total)
-            numeric += n
+            conv = _rec.obx_conv(txt(obx[2]) if len(obx) > 2 else "", wave)  # extract/4: OBX-2 decides
+            if conv is not None:
+                n, total = numbers(toks, total, conv)
+                numeric += n
         _commit(numeric, total, touched)
         return len(parsed), len(obxs), nvals
 
@@ -279,21 +291,32 @@ def _make_python_hl7(task):
                 out.extend(c if isinstance(c, str) else (str(c[0]) if len(c) else "") for c in rep)
         return out
 
-    def extract(m):  # frugal: ISS-169  extract/3: every field of PID/PV1/OBR read, every OBX-5 token number-tested
+    def extract(m):  # frugal: ISS-169, ISS-206  extract/4: every field of PID/PV1/OBR read, every OBX-5 token number-tested by OBX-2
         msg = hl7.parse(m)
         nobx = nvals = numeric = touched = 0
         total = _ACC[0]
+        obxs = []
+        msh9 = obr4 = None
         for s in msg:
             n = str(s[0])
             if n == "OBX":
-                nobx += 1
-                toks = _tokens(s[5]) if len(s) > 5 else ()
-                nvals += len(toks)
-                c, total = _numbers(toks, total)
-                numeric += c
+                obxs.append(s)
             elif n == "PID" or n == "PV1" or n == "OBR":
                 for f in s[1:]:
                     touched += len(str(f))
+                if n == "OBR" and obr4 is None:
+                    obr4 = str(s[4]) if len(s) > 4 else ""
+            elif n == "MSH" and msh9 is None:
+                msh9 = str(s[9]) if len(s) > 9 else ""
+        wave = _rec.is_waveform(msh9 or "", obr4 or "")  # frugal: ISS-206  extract/4 class, then OBX-2 decides the conversion
+        for s in obxs:
+            nobx += 1
+            toks = _tokens(s[5]) if len(s) > 5 else ()
+            nvals += len(toks)
+            conv = _rec.obx_conv(str(s[2]) if len(s) > 2 else "", wave)
+            if conv is not None:
+                c, total = _numbers(toks, total, conv)
+                numeric += c
         _commit(numeric, total, touched)
         return len(msg), nobx, nvals
 
@@ -311,34 +334,46 @@ def _make_hl7apy(task):
         ch = msg.children
         return len(ch), sum(1 for c in ch if c.name == "OBX"), None
 
-    rep = _records_glue().hl7apy_text()[1]
+    _, rep, er7 = _records_glue().hl7apy_text()
 
-    def extract(m):  # frugal: ISS-169  extract/3: every field of PID/PV1/OBR read, every OBX-5 token number-tested
+    def extract(m):  # frugal: ISS-169, ISS-206  extract/4: every field of PID/PV1/OBR read, every OBX-5 token number-tested by OBX-2
         msg = parse(m)
         ch = msg.children
         nobx = nvals = numeric = touched = 0
         total = _ACC[0]
+        obxs = []
+        msh9 = obr4 = None
         for c in ch:
             n = c.name
             if n == "OBX":
-                nobx += 1
-                toks = []
-                for f in c.obx_5:
-                    kids = f.children
-                    if len(kids) > 1:
-                        toks.extend(k.to_er7() for k in kids)
-                    else:
-                        toks.append(f.to_er7())
-                if len(toks) == 1 and not toks[0]:
-                    toks = []
-                nvals += len(toks)
-                k, total = _numbers(toks, total)
-                numeric += k
+                obxs.append(c)
             elif n == "PID" or n == "PV1" or n == "OBR":
                 last = None  # a repeated field is consecutive children of one name: its `~` separators count
                 for f in c.children:
                     touched += len(rep(f)) + (f.name == last)
                     last = f.name
+                if n == "OBR" and obr4 is None:
+                    obr4 = er7(c.obr_4)
+            elif n == "MSH" and msh9 is None:
+                # not er7(): hl7apy_text.rep fails on the unnamed 3rd component of `ORU^R01^ORU_R01` (c.name is None)
+                msh9 = "~".join([f.to_er7() for f in c.msh_9])
+        wave = _rec.is_waveform(msh9 or "", obr4 or "")  # frugal: ISS-206  extract/4 class, then OBX-2 decides the conversion
+        for c in obxs:
+            nobx += 1
+            toks = []
+            for f in c.obx_5:
+                kids = f.children
+                if len(kids) > 1:
+                    toks.extend(k.to_er7() for k in kids)
+                else:
+                    toks.append(f.to_er7())
+            if len(toks) == 1 and not toks[0]:
+                toks = []
+            nvals += len(toks)
+            conv = _rec.obx_conv(er7(c.obx_2), wave)
+            if conv is not None:
+                k, total = _numbers(toks, total, conv)
+                numeric += k
         _commit(numeric, total, touched)
         return len(ch), nobx, nvals
 
@@ -346,7 +381,7 @@ def _make_hl7apy(task):
 
 
 def _make_hl7core_py_extract():
-    """frugal: ISS-172  extract/3 for hl7core-py through the existing generic `hl7core.Extractor` (as the `records` glue,
+    """frugal: ISS-172  extract/3 (PENDING extract/4, ISS-206 step 5) for hl7core-py through the existing generic `hl7core.Extractor` (as the `records` glue,
     records_glue.make_hl7core_py): no bindings, extras column only; `store_rows(msg, batch, "OBX")` stores every non-empty field of
     every segment whole (raw text) and raises on a message it cannot parse. The timed call = C++ tokenize + extras build + this
     Python read-back (field texts out of the batch; length of every PID/PV1/OBR field; OBX-5 split at the message's MSH-2 component /
@@ -395,13 +430,17 @@ def _make_hl7core_py_extract():
         nvals, numeric, total = texts_in([raw[j] for j in i5], comp, rep, total)
         return touched, nvals, numeric, total
 
-    fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False))  # the installed hl7core has Batch.extras_table / extras_numbers
+    try:  # frugal: ISS-193  Batch.extras_table (product) and hl7core.bench.extras_numbers (core decode_numbers_f64 wrapper)
+        from hl7core import bench as hb
+        fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False)) and bool(getattr(hb, "HAS_EXTRAS_NUMBERS", False))
+    except ImportError:
+        hb, fast = None, False
     if fast:
         from numpy import concatenate as concat, cumsum
 
     def readback_table(b, total):
         """frugal: ISS-181  the same result as readback, selection and number rule done in C++ (Batch.extras_table: every field of
-        PID/PV1/OBR; Batch.extras_numbers: the OBX-5 tokens as float64 + mask, summed here in order) -> (touched, nvals, numeric, total), or None when
+        PID/PV1/OBR; hl7core.bench.extras_numbers: the parsed OBX-5 numbers as float64 and the token count, summed here in order) -> (touched, nvals, numeric, total), or None when
         the message needs the per-entry loop (not exactly one MSH-2 entry, or a separator that is not one ASCII character)."""
         ids, _, mc = b.extras_table(0, "MSH", (2,))
         if len(ids) != 1 or not mc[0][0]:
@@ -413,9 +452,7 @@ def _make_hl7core_py_extract():
         touched = 0
         for seg in ("PID", "PV1", "OBR"):
             touched += sum(map(len, chain.from_iterable(b.extras_table(0, seg)[2])))
-        vals, ok = b.extras_numbers(0, "OBX", 5, comp, rep)
-        nvals = len(ok)
-        good = vals[ok.view(bool)]
+        good, nvals = hb.extras_numbers(b, 0, "OBX", 5, comp, rep)
         numeric = len(good)
         if numeric:  # strictly sequential left-to-right double sum from `total` (np.cumsum accumulates in order; not sum(), not add.reduce)
             total = float(cumsum(concat(([total], good)))[-1])

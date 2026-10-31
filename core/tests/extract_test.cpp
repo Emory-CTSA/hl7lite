@@ -13,6 +13,7 @@
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
+#include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
 
 using namespace hl7core;
@@ -154,6 +155,154 @@ TEST_CASE("extract: a too_wide token is stored (nearest float), counted, and fla
   CHECK(rep.first_too_wide_pos == 42);
 }
 
+// frugal: verifies REQ-053
+TEST_CASE("extract: float32 boundaries (int32, 2^24, 8/9 digits, 30 digits) count too_wide and set the error; exponent forms are bad for f32, accepted by f64") {
+  struct Out {
+    BatchReport rep;
+    float f = 0;
+    double d = 0;
+    bool stored = false;
+  };
+  auto run = [](const string& tok, const char* plan_name, const ColumnDesc* cd) {
+    Rig r;
+    r.load(msg("2.6", "OBX|1|NM|X||" + tok));
+    std::size_t obx = 0;
+    for (; obx < r.m.segment_count(); ++obx)
+      if (r.m.is_segment(obx, kObx)) break;
+    const RoutingTable& rt = RoutingTable::builtin();
+    PlanRef p = r.ex.plan(r.m, obx, 5);
+    for (std::uint8_t id = 0; id < 255; ++id)
+      if (rt.plan_name(id) == plan_name) { p = rt.plan(id); break; }
+    RecordBatch b{std::span<const ColumnDesc>(cd, 1)};
+    Out o;
+    r.ex.put(p, r.m.field(obx, 5), r.m, b, 0, 1, 3, 17, o.rep);
+    b.end_row();
+    o.stored = valid(b, 0, 0);
+    if (o.stored) {
+      if (cd->type == HL7C_T_FLOAT32) o.f = cell<float>(b, 0, 0);
+      else o.d = cell<double>(b, 0, 0);
+    }
+    return o;
+  };
+  // beyond int32: too_wide + error with record index and field offset; stored as the nearest float
+  Out o = run("2147483648", "nm_f32", kF32);
+  CHECK(o.rep.too_wide == 1);
+  CHECK(o.rep.error);
+  CHECK(o.rep.first_too_wide_index == 3);
+  CHECK(o.rep.first_too_wide_pos == 17);
+  CHECK(o.stored);
+  CHECK(o.f == 2147483648.0f);
+  // int32 max: inside the range rules (rounded to the nearest float), no error
+  o = run("2147483647", "nm_f32", kF32);
+  CHECK(o.rep.too_wide == 0);
+  CHECK_FALSE(o.rep.error);
+  CHECK(o.rep.rounded == 1);
+  // 2^24 exact; 2^24 + 1 is rounded, not an error
+  o = run("16777216", "nm_f32", kF32);
+  CHECK((o.rep.too_wide == 0 && o.rep.rounded == 0 && o.f == 16777216.0f));
+  o = run("16777217", "nm_f32", kF32);
+  CHECK((o.rep.too_wide == 0 && o.rep.rounded == 1 && o.f == 16777216.0f));
+  // decimals: 8 digits pass, 9 digits are too wide
+  o = run("1234567.8", "nm_f32", kF32);
+  CHECK((o.rep.too_wide == 0 && !o.rep.error));
+  o = run("1234567.89", "nm_f32", kF32);
+  CHECK((o.rep.too_wide == 1 && o.rep.error && o.stored));
+  // 30 digits, and a token beyond float range (stored as +inf), through the NA list plan
+  for (const char* tok : {"123456789012345678901234567890", "1234567890123456789012345678901234567890123"}) {
+    Rig r;
+    r.load(msg("2.6", string("OBX|1|NA|W||1^") + tok));
+    std::size_t obx = 0;
+    for (; obx < r.m.segment_count(); ++obx)
+      if (r.m.is_segment(obx, kObx)) break;
+    RecordBatch b{std::span<const ColumnDesc>(kList)};
+    BatchReport rep;
+    r.ex.put(r.ex.plan(r.m, obx, 5), r.m.field(obx, 5), r.m, b, 0, 1, 5, 9, rep);
+    b.end_row();
+    REQUIRE(list_len(b, 0, 0) == 2);
+    CHECK(rep.too_wide == 1);
+    CHECK(rep.error);
+    CHECK(rep.first_too_wide_index == 5);
+    CHECK(rep.first_too_wide_pos == 9);
+    CHECK(list_at(b, 0, 0, 1) == std::strtof(tok, nullptr));   // nearest float, +inf beyond range
+  }
+  // exponent forms: f32 counts them bad (nothing stored); f64 accepts them via parse_double
+  o = run("1e3", "nm_f32", kF32);
+  CHECK((o.rep.bad == 1 && !o.stored && !o.rep.error));
+  o = run("1e3", "nm_f64", kF64);
+  CHECK((o.rep.bad == 0 && o.stored && o.d == 1000.0));
+}
+
+// frugal: verifies REQ-053
+// One token table through every path: decode_floats (alone, in a long uniform run = locked kernels, and in mixed fields at several window offsets), the int32
+// engine (a plain integer that fits is stored; too wide is bad: it has no too_wide count) and the f32 extractor plan (BatchReport error and position).
+TEST_CASE("REQ-053 boundary tokens classify identically in decode_floats (window, lock), decode_ints<int32_t> and the extractor") {
+  enum V { ok, rounded, wide, bad };
+  struct T {
+    const char* s;
+    V f32;
+    bool i32;
+  };
+  const T toks[] = {{"2147483647", rounded, true},  {"2147483648", wide, false}, {"-2147483648", rounded, true}, {"-2147483649", wide, false},
+                    {"16777216", ok, true},         {"16777217", rounded, true}, {"1234567.8", ok, false},      {"1234567.89", wide, false},
+                    {"12345678.0", wide, false},    {"0.16777217", rounded, false},
+                    {"123456789012345678901234567890", wide, false}, {"1e3", bad, false}, {"1.5e2", bad, false}};
+  const Separators sp;
+  for (const T& t : toks) {
+    CAPTURE(t.s);
+    const float want = std::strtof(t.s, nullptr);
+    const auto f32 = [&](const string& s, std::size_t copies, std::size_t pre) {
+      NumberCount c;
+      std::vector<float> out(pre + copies + 64);
+      const std::size_t n = decode_floats(s, sp, out.data(), out.size(), c);
+      const std::size_t k = t.f32 == bad ? 0 : copies;
+      CHECK(c.bad == (t.f32 == bad ? copies : 0));
+      CHECK(c.too_wide == (t.f32 == wide ? copies : 0));
+      CHECK(c.rounded == (t.f32 == rounded ? copies : 0));
+      CHECK(c.parsed == pre + k);
+      REQUIRE(n == pre + k);
+      for (std::size_t i = pre; i < n; ++i) CHECK(out[i] == want);   // the nearest float, +-inf beyond range (never widened)
+    };
+    f32(t.s, 1, 0);
+    string many;
+    for (unsigned i = 0; i < 40; ++i) many += (i ? "~" : "") + string(t.s);   // long uniform run: the locked kernels
+    f32(many, 40, 0);
+    for (const unsigned pre : {1u, 3u, 9u, 17u}) {                              // mixed fields: the token at several window offsets
+      string s;
+      for (unsigned i = 0; i < pre; ++i) s += "12.5~";
+      f32(s + t.s, 1, pre);
+    }
+    for (const string& s : {string(t.s), many}) {
+      IntCount c;
+      std::vector<std::int32_t> out(64);
+      const std::size_t copies = s.size() == string(t.s).size() ? 1 : 40;
+      const std::size_t n = decode_ints<std::int32_t>(s, sp, out.data(), out.size(), c);
+      CHECK(c.parsed == (t.i32 ? copies : 0));
+      CHECK(c.bad == (t.i32 ? 0 : copies));
+      CHECK(n == (t.i32 ? std::min<std::size_t>(copies, 64) : 0));
+      if (t.i32) CHECK(out[0] == static_cast<std::int32_t>(std::strtoll(t.s, nullptr, 10)));
+    }
+    Rig r;
+    r.load(msg("2.6", string("OBX|1|NM|X||") + t.s));
+    std::size_t obx = 0;
+    for (; obx < r.m.segment_count(); ++obx)
+      if (r.m.is_segment(obx, kObx)) break;
+    RecordBatch b{std::span<const ColumnDesc>(kF32)};
+    BatchReport rep;
+    r.ex.put(r.ex.plan(r.m, obx, 5), r.m.field(obx, 5), r.m, b, 0, 1, 3, 17, rep);
+    b.end_row();
+    CHECK(rep.too_wide == (t.f32 == wide ? 1u : 0u));
+    CHECK(rep.rounded == (t.f32 == rounded ? 1u : 0u));
+    CHECK(rep.bad == (t.f32 == bad ? 1u : 0u));
+    CHECK(rep.error == (t.f32 == wide));
+    if (t.f32 == wide) {
+      CHECK(rep.first_too_wide_index == 3);
+      CHECK(rep.first_too_wide_pos == 17);
+    }
+    CHECK(valid(b, 0, 0) == (t.f32 != bad));
+    if (t.f32 != bad) CHECK(cell<float>(b, 0, 0) == want);
+  }
+}
+
 // frugal: verifies REQ-064
 TEST_CASE("extract: SN -> cmp group when the binding has one; otherwise the first number fills a float column and cmp is undecoded") {
   Rig r;
@@ -278,6 +427,50 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
   CHECK(r.put(kObx, 5, b, 1, ruled) == 1);
   CHECK(cell<double>(b, 0, 0) == 123456789012.25);   // exact in a double, which float32 would round
   CHECK(r.rep.too_wide == 0);
+}
+
+// frugal: verifies REQ-055
+// frugal: verifies DES-041
+TEST_CASE("extract: PlanExtractor routes through profile value_rules (OBR.4 class and OBX.2); no rules leaves routing unchanged") {
+  const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"wave_na","plan":"na_f32","tests":[{"field":"OBR.4","when":{"c2":{"contains":"MDC_OBS_WAVE"}}},{"field":"OBX.2","when":{"c1":"NA"}}]},
+    {"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]})j";
+  LoadResult lr = load_profile(doc);
+  REQUIRE(lr.ok());
+  const RoutingTable& rt = RoutingTable::builtin();
+  auto obx_of = [](const Message& m) {
+    std::size_t i = 0;
+    for (; i < m.segment_count(); ++i)
+      if (m.is_segment(i, kObx)) break;
+    return i;
+  };
+  const string vital = "OBR|1|||8867-4^HR\rOBX|1|NM|X||123456789012.25", wave = "OBR|1|||69121^MDC_OBS_WAVE_ECG\rOBX|1|NA|W||1^2.5^3",
+               wave_nm = "OBR|1|||69121^MDC_OBS_WAVE_ECG\rOBX|1|NM|X||1.5";
+  Rig r(lr.profile);
+  r.ex.set_value_rules(lr.profile);
+  REQUIRE(r.ex.has_rules());
+  r.load(msg("2.6", vital));
+  CHECK(rt.plan_name(r.ex.plan(r.m, obx_of(r.m), 5).id) == "nm_f64");
+  RecordBatch b{std::span<const ColumnDesc>(kF64)};
+  CHECK(r.put(kObx, 5, b, 1) == 1);
+  CHECK(cell<double>(b, 0, 0) == 123456789012.25);   // exact: a double, not a float
+  r.load(msg("2.6", wave));
+  CHECK(rt.plan_name(r.ex.plan(r.m, obx_of(r.m), 5).id) == "na_f32");
+  r.load(msg("2.6", wave_nm));
+  CHECK(rt.plan_name(r.ex.plan(r.m, obx_of(r.m), 5).id) == "nm_f64");   // waveform class but not NA: float64
+  r.load(msg("2.6", "OBX|1|NM|X||1"));   // no OBR: the OBR test fails; the NM rule still holds
+  CHECK(rt.plan_name(r.ex.plan(r.m, obx_of(r.m), 5).id) == "nm_f64");
+  r.load(msg("2.6", "OBX|1|ST|X||hi"));   // no rule holds: the router answer (text)
+  CHECK(r.ex.plan(r.m, obx_of(r.m), 5).none());
+
+  // a profile without value_rules builds no resolver and routes as before
+  Rig q;
+  q.ex.set_value_rules(q.prof);
+  CHECK_FALSE(q.ex.has_rules());
+  q.load(msg("2.6", vital));
+  CHECK(rt.plan_name(q.ex.plan(q.m, obx_of(q.m), 5).id) == "nm_f32");
+  q.load(msg("2.6", wave));
+  CHECK(rt.plan_name(q.ex.plan(q.m, obx_of(q.m), 5).id) == "na_f32");
 }
 
 // ---- P6c: store everything (undecoded values go to the extras column as raw text; decoded ones are not duplicated) ----

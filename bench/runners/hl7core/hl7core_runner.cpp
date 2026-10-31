@@ -41,8 +41,7 @@
 // Number engine of the extract task (plan D10): by default the float API, decode_numbers(float*) (bulk array, then summed). There is
 // no float callback sink (decided n.a.), so the callback form is the double engine and is named so: `--f64` = for_each_number_f64
 // (callback), `--f64-bulk` = decode_numbers_f64 (array). The legacy tree (ref 0e77a78) has only the double API and always runs `--f64`.
-// `--checksum` hashes the bit pattern of the decoded numbers of the selected engine (float bits for f32, double bits for f64);
-// `--cast-f32` with `--f64` hashes (float)double instead, the cross-check of the two engines.
+// The decoded-number digest (formerly `--checksum`, `--cast-f32`) is the tool core/tests/number_digest.cpp (ISS-197).
 #if HL7CORE_RUNNER_LEGACY_LIB
 #define RUNNER_DECODE_NUMBERS hl7core::decode_numbers
 #define RUNNER_FOR_EACH_NUMBER hl7core::for_each_number
@@ -68,7 +67,6 @@ hl7core::NumberStats g_stats;  // threads add theirs when their State ends (the 
 bool g_escape_flag = true;     // --no-escape-flag: parse without the escape scan (ParseOptions)
 enum class NumMode { f32, f64, f64_bulk };
 NumMode g_mode = HL7CORE_RUNNER_LEGACY_LIB ? NumMode::f64 : NumMode::f32;
-bool g_cast_f32 = false;       // --checksum --f64: hash (float)double
 unsigned g_take_every = 512;   // frugal: ISS-183  --task full-take --group N: pending batches are taken every N messages (full: 512)
 bool g_full = false;           // --task full: the profile-driven bed-centric builder (ISS-139)
 bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is the parse only; the lexical counts are untimed_counts
@@ -572,81 +570,6 @@ std::vector<std::string> corpus_files(int argc, char** argv) {
     return files;
 }
 
-// --checksum: one untimed pass over the corpus (--corpus FILE... | --corpus-list LIST) that hashes the bit pattern of every number the extract task decodes (FNV-1a over
-// the floats, or the doubles with --f64, in stream order) and prints `checksum <hex> values <n> rounded <r> too_wide <w> bad <b>` (the last three: f32 bulk decode counters,
-// 0 for the double engine): the end-to-end proof that two builds decode the same values. Numbers only.
-int checksum_mode(int argc, char** argv) {
-    const std::vector<std::string> files = corpus_files(argc, argv);
-    std::uint64_t h = 1469598103934665603ull, n = 0;
-    hl7core::Message msg;
-    std::vector<float> fl;
-#if !HL7CORE_RUNNER_LEGACY_LIB
-    hl7core::PlanExtractor ex{hl7core::EngineContext{}};
-#endif
-    hl7core::NumberCount tc;  // f32: summed counters of the bulk decode
-    for (const std::string& path : files) {
-        Hl7coreRunner::File f;
-        if (!f.open(path.c_str())) continue;
-        std::vector<sv> recs;
-        f.records(recs);
-        for (const sv rec : recs) {
-            if (!hl7core::parse(rec, msg).ok()) continue;
-#if !HL7CORE_RUNNER_LEGACY_LIB
-            if (g_router) ex.begin(msg);
-#endif
-            for (std::size_t i = 0; i < msg.segment_count(); ++i) {
-                if (!msg.is_segment(i, Hl7coreRunner::kObx)) continue;
-                const sv type = msg.field(i, 2), v = msg.field(i, 5);
-                bool numeric = type == "NM" || type == "NA";
-#if !HL7CORE_RUNNER_LEGACY_LIB
-                if (g_router) {
-                    const hl7core::PlanRef& plan = ex.plan(msg, i, 5);
-                    numeric = plan.n == 1 && plan.e[0].comp == 0 && plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f32);
-                }
-#endif
-                if (v.empty() || !numeric) continue;
-                const auto mix = [&](std::uint64_t u) {
-                    h = (h ^ u) * 1099511628211ull;
-                    ++n;
-                };
-#if !HL7CORE_RUNNER_LEGACY_LIB
-                if (g_mode == NumMode::f32) {  // float bit patterns, from the bulk decode (the extract task's path)
-                    fl.resize(v.size() + 1);
-                    hl7core::NumberCount nc;
-                    const std::size_t k = hl7core::decode_numbers(v, msg.separators(), fl.data(), fl.size(), nc);
-                    for (std::size_t j = 0; j < k; ++j) {
-                        std::uint32_t u;
-                        std::memcpy(&u, &fl[j], 4);
-                        mix(u);
-                    }
-                    tc.parsed += nc.parsed, tc.rounded += nc.rounded, tc.too_wide += nc.too_wide, tc.bad += nc.bad;
-                    continue;
-                }
-#endif
-                RUNNER_FOR_EACH_NUMBER(v, msg.separators(), [&](double d) {
-                    if (g_cast_f32) {
-                        const float f = static_cast<float>(d);
-                        std::uint32_t u;
-                        std::memcpy(&u, &f, 4);
-                        mix(u);
-                    } else {
-                        std::uint64_t u;
-                        std::memcpy(&u, &d, 8);
-                        mix(u);
-                    }
-                });
-            }
-        }
-    }
-#if HL7CORE_RUNNER_LEGACY_LIB
-    std::printf("checksum %016llx values %llu\n", static_cast<unsigned long long>(h), static_cast<unsigned long long>(n));
-#else
-    std::printf("checksum %016llx values %llu rounded %zu too_wide %zu bad %zu\n", static_cast<unsigned long long>(h),
-                static_cast<unsigned long long>(n), tc.rounded, tc.too_wide, tc.bad);
-#endif
-    return 0;
-}
-
 // --digit-stats [--field-types FILE]: one untimed pass that prints how many integer digits and significant figures the numeric tokens need, to decide whether int16 / int32 / float32
 // suffice or int64 / double are warranted (numbers only: counts, never text, identifiers or values). Digit strings are compared as text against the limits, so the
 // tool uses no 64-bit value type. Lines: `digits <category> <name> <count>`. Categories (separate table rows):
@@ -1102,18 +1025,6 @@ int digit_stats_mode(int, char**) {
 #endif
 
 // frugal: ISS-168
-// `--epoch-ns FILE`: one timestamp text per line (UTF-8, no trailing CR/LF) -> one line each: the epoch ns as an exact integer, or null.
-// The golden-table test (bench/records_golden.json) drives it.
-int epoch_mode(int argc, char** argv) {
-    std::string path;
-    for (int i = 1; i + 1 < argc; ++i) if (std::string_view(argv[i]) == "--epoch-ns") path = argv[i + 1];
-    std::ifstream f(path, std::ios::binary);
-    std::string l;
-    while (std::getline(f, l)) std::printf("%s\n", recbench::epoch_text(l).c_str());
-    return f.bad() ? 1 : 0;
-}
-
-// frugal: ISS-168
 // `--records-checksum [--limit N] FILE...`: per file `BASENAME checksum errors` of its first N records (the Python `records_glue.py` format).
 int records_checksum_mode(int argc, char** argv) {
     g_records = true;
@@ -1173,17 +1084,15 @@ int extract_checksum_mode(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    bool stats = false, checksum = false, digit_stats = false, take_task = false;
+    bool stats = false, digit_stats = false, take_task = false;
     unsigned take_group = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         stats = stats || a == "--number-stats";  // the harness ignores it
-        checksum = checksum || a == "--checksum";
         digit_stats = digit_stats || a == "--digit-stats";
         if (a == "--no-escape-flag") g_escape_flag = false;
         if (a == "--f64") g_mode = NumMode::f64;
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
-        if (a == "--cast-f32") g_cast_f32 = true;
         if (a == "--router") g_router = true;
         if (a == "--eq") g_eq = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
@@ -1191,7 +1100,6 @@ int main(int argc, char** argv) {
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "records") g_records = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "tokenize") g_tokenize = true;   // frugal: ISS-173
-        if (a == "--epoch-ns") return epoch_mode(argc, argv);
         if (a == "--records-checksum") return records_checksum_mode(argc, argv);
         if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }
@@ -1199,7 +1107,6 @@ int main(int argc, char** argv) {
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;
 #endif
-    if (checksum) return checksum_mode(argc, argv);
     if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
     if (stats && rc == 0) print_number_stats();

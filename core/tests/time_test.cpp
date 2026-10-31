@@ -602,6 +602,21 @@ void expect_at(TimeResolver& r, const char* local, const char* off) {
 }
 }  // namespace
 
+// frugal: ISS-199
+// frugal: verifies REQ-020
+TEST_CASE("time: gap_seconds flags only offset-less gap times", "[time][gap]") {
+  const auto ny = with_tz(R"({"zone":"America/New_York"})");
+  const TimeParser tp(*ny);
+  const TimeValue g = tp.parse("20240310023000");  // 02:30 does not exist: read at -0500, shifted forward
+  REQUIRE(g.ok());
+  CHECK(g.gap_seconds == 3600);
+  CHECK(g.utc_ns == tp.parse("20240310023000-0500").utc_ns);
+  CHECK(g.utc_ns - tp.parse("20240310023000-0400").utc_ns == 3600LL * 1000000000LL);  // the old re-parse difference
+  CHECK(tp.parse("20240310033000").gap_seconds == 0);
+  CHECK(tp.parse("20240310023000-0500").gap_seconds == 0);
+  CHECK(tp.parse("20241103013000").gap_seconds == 0);  // a fold, not a gap
+}
+
 // frugal: verifies REQ-020
 TEST_CASE("time: fold resolution in order, America/New_York 2024-11-03", "[time][fold]") {
   const auto ny = with_tz(R"({"zone":"America/New_York"})");
@@ -1004,4 +1019,31 @@ TEST_CASE("time: explicit offsets inside a fold window and sticky state across a
   CHECK(r.sticky());
   CHECK(step("20241103013000").offset_minutes == -240);  // window differs: first occurrence, not sticky
   CHECK(!r.sticky());
+}
+
+// frugal: verifies ISS-194
+// The table of the retired benchmark epoch routine (tests/fixtures/profile/time_utc_table.json): a UTC TimeParser (no tz block) reads
+// offset-less text as UTC. `null` entries must not parse; a value outside int64 ns is out_of_range; text with '^' or '~' is one field
+// here (the benchmark cut it at the first one), so it is an error.
+TEST_CASE("time: UTC table of the retired benchmark routine (offset-less = UTC, explicit offsets, short forms)", "[time][iss194]") {
+  const TimeParser tp(*with_tz(""));
+  json::Document doc;
+  REQUIRE(doc.parse(golden::slurp(kGolden + "/time_utc_table.json")).ok());
+  std::size_t total = 0;
+  std::vector<string> bad;
+  doc.root().find("cases").each([&](json::Value c) {
+    ++total;
+    const string in(c.find("in").as_string());
+    const TimeValue v = tp.parse(in);
+    const json::Value ns = c.find("ns");
+    if (c.find("wide") || in.find_first_of("^~") != string::npos) {
+      if (v.ok()) bad.push_back(in + " parsed, expected error (cut or beyond int64)");
+    } else if (ns.is_null()) {
+      if (v.ok() && !long_fraction(in)) bad.push_back(in + " parsed, expected null");  // long_fraction: documented (ISS-143)
+    } else if (!v.ok()) bad.push_back(in + " " + time_err_name(v.err));
+    else if (v.utc_ns != ns.as_int()) bad.push_back(in + " ns differs");
+  });
+  for (const string& s : bad) std::printf("  %s\n", s.c_str());
+  CHECK(bad.empty());
+  CHECK(total > 70);
 }

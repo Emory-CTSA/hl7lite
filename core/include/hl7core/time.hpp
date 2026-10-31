@@ -58,6 +58,9 @@ struct TimeValue {
   // > 0: an offset-less local time inside a fold of that many seconds; utc_ns is the first occurrence, the second is
   // utc_ns + fold_seconds * 1e9 at offset_minutes - fold_seconds / 60. 0 otherwise (also on error).
   std::int32_t fold_seconds = 0;
+  // frugal: ISS-199  > 0: an offset-less local time inside a spring-forward gap, read with the offset before it: utc_ns is
+  // gap_seconds later than the same wall time at offset_minutes (the offset after the gap). 0 otherwise.
+  std::int32_t gap_seconds = 0;
   std::int64_t utc_ns = 0;      // nanoseconds since the Unix epoch (UTC); 0 on error
   int offset_minutes = 0;       // the offset that was applied (after repair); 0 on error
   bool ok() const { return err == TimeErr::ok; }

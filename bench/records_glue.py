@@ -2,7 +2,7 @@
 
 Each `make_<contestant>()` returns `fn(message_text) -> (0, 0, None)` (counts are taken outside the timer, as for `full`): it
 parses the message with the library, reads the fields through the library's own accessors, feeds the shared helpers
-(`records.epoch_ns`, `records.number`) and accumulates into `records.ACC`. A message that fails to parse, or lacks a
+(`records.timestamp_ns`, `records.number`) and accumulates into `records.ACC`. A message that fails to parse, or lacks a
 parseable MSH-7, a non-empty MSH-10 or a non-empty MSH-12, raises ValueError (the runner counts one error). A message adds to ACC only when it is
 complete. Which accessor each glue uses and what the library cannot give back is listed in bench/RESULTS_NOTES.md.
 
@@ -22,10 +22,9 @@ _ACC = R.ACC
 def _finish(cid, ts7, ver, bed, pid3, obx, ep14=None):
     """frugal: ISS-167  The definition's per-message work shared by every glue: required-field check, epoch/number conversions, checksum.
     ver = raw MSH-12 text (required, non-empty); obx: iterable of raw (obx3, obx4, obx5, obx6, obx11, obx14) texts.
-    frugal: ISS-181  ep14: optional, the epoch ns (int or None) of every row's obx14 text, already decoded (by Batch.extras_epoch_ns:
-    the same rule as records.epoch_ns); then obx14 is not converted here."""
+    frugal: ISS-181  ep14: optional, the epoch ns (int or None) of every row's obx14 text, already decoded (by hl7core.bench.extras_epoch_ns: core TimeParser); then obx14 is not converted here."""
     t = R.check_required(cid, ts7, ver)
-    ep, num = R.epoch_ns, R.number
+    ep, num = R.timestamp_ns, R.number
     rows = []
     if ep14 is None:
         for t3, t4, t5, t6, t11, t14 in obx:
@@ -135,7 +134,7 @@ def hl7apy_text():
             return f.to_er7()
         parts = []
         for c in kids:  # a component keeps its position in its name (PL_9): empty ones between are put back
-            pos = c.name.rsplit("_", 1)[-1]
+            pos = (c.name or "").rsplit("_", 1)[-1]  # an unnamed component (3rd of ORU^R01^ORU_R01) has name None
             if pos.isdigit():
                 parts.extend([""] * (int(pos) - 1 - len(parts)))
             parts.append("&".join([leaf(s) for s in c.children]) if c.children else c.to_er7())
@@ -203,7 +202,11 @@ def make_hl7core_py():
     cols = [("ex", "extras")]
     col = {3: 0, 4: 1, 5: 2, 6: 3, 11: 4, 14: 5}  # OBX field number -> position in the row tuple
 
-    epoch_c = bool(getattr(hc, "HAS_EXTRAS_EPOCH", False))  # frugal: ISS-181  Batch.extras_epoch_ns present (else records.epoch_ns per row)
+    try:  # frugal: ISS-193  hl7core.bench.extras_epoch_ns (core TimeParser) when this install has the bench extension, else datetime per row
+        from hl7core import bench as hb
+        epoch_c = bool(getattr(hb, "HAS_EXTRAS_EPOCH", False))
+    except ImportError:
+        hb, epoch_c = None, False
     fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False))  # frugal: ISS-181  Batch.extras_table present (older installs: the loop below)
 
     def first(tab, k):  # the entry of field column k of segment instance 1, "" if none
@@ -230,7 +233,7 @@ def make_hl7core_py():
                 cut = [k for k in (pid.find(seps[0]), pid.find(seps[1])) if k >= 0]
                 first_c = pid[:min(cut)] if cut else pid
             if epoch_c:  # OBX-14 epochs from C++, by set_id; a row's t14 is "" (not decoded, not stored) or one entry
-                sid, ns, st = b.extras_epoch_ns(0, "OBX", 14)
+                sid, ns, st = hb.extras_epoch_ns(b, 0, "OBX", 14)
                 d = {i: (x if k else None) for i, x, k in zip(sid.tolist(), ns.tolist(), st.tolist())}
                 ep14 = [d.get(i) for i in oids]
                 pad = b.rows - len(rows) if b.rows > 1 else 0

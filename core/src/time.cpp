@@ -224,6 +224,7 @@ TimeValue TimeParser::parse_impl(std::string_view s) const {
       if (utc_secs > kMaxSecs || utc_secs < -kMaxSecs) return fail(TimeErr::out_of_range);
       out.utc_ns = utc_secs * 1000000000 + frac_ns;
       out.offset_minutes = a.offset / 60;
+      out.gap_seconds = a.offset - spans_[lo - 1].offset;
       return out;
     } else {
       off_sec = in_a ? a.offset : spans_[lo + 1].offset;

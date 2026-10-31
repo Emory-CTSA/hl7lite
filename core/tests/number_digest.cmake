@@ -1,0 +1,26 @@
+# ctest number_digest (ISS-197): fixed digests of the number_digest tool on a fixture; f32 bulk == f64 --cast-f32 (cross-check of the engines).
+# Needs -DTOOL=<number_digest> -DFIXTURE=<file>.
+# frugal: verifies ISS-197
+function(digest out)
+    execute_process(COMMAND ${TOOL} ${ARGN} --corpus ${FIXTURE} RESULT_VARIABLE rc OUTPUT_VARIABLE o)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "number_digest ${ARGN} failed (rc=${rc})")
+    endif()
+    string(STRIP "${o}" o)
+    set(${out} "${o}" PARENT_SCOPE)
+endfunction()
+
+digest(f32)
+digest(f64 --f64)
+digest(cast --f64 --cast-f32)
+set(want_f32  "checksum 0a68526873a8b8fb values 2 rounded 0 too_wide 0 bad 0")
+set(want_f64  "checksum 2b991300c548b8fb values 2 rounded 0 too_wide 0 bad 0")
+if(NOT f32 STREQUAL want_f32)
+    message(FATAL_ERROR "f32 digest: got '${f32}', want '${want_f32}'")
+endif()
+if(NOT f64 STREQUAL want_f64)
+    message(FATAL_ERROR "f64 digest: got '${f64}', want '${want_f64}'")
+endif()
+if(NOT cast STREQUAL want_f32)
+    message(FATAL_ERROR "--f64 --cast-f32 digest: got '${cast}', want the f32 digest '${want_f32}'")
+endif()

@@ -1,6 +1,6 @@
 // Equal-work `records` task for the Rust runner (ISS-168; definition: bench/records.py docstring, bench/SPEC.md).
-// The epoch routine, number rule and checksum are re-implementations of bench/records.py, validated against
-// bench/records_golden.json by tests/test_bench_records_runners.py (`hl7bench-rust --epoch-ns FILE`).
+// The number rule and checksum re-implement bench/records.py. ISS-194 OPEN: Rust's std has no calendar and no chrono/time crate is
+// vendored offline, so `epoch_parts` below is still a hand routine (to be replaced by chrono/time once vendored).
 use hl7_parser::{ParsedMessage, Segment};
 use std::num::NonZeroUsize;
 
@@ -102,18 +102,27 @@ pub fn epoch_wrap(t: &str) -> Option<u64> {
     epoch_parts(t).map(|(s, f)| (s as u64).wrapping_mul(1_000_000_000).wrapping_add(f as u64))
 }
 
-/// Exact decimal epoch ns (golden test), or "null".
-pub fn epoch_text(t: &str) -> String {
-    match epoch_parts(t) {
-        Some((s, f)) => ((s as i128) * 1_000_000_000 + f as i128).to_string(),
-        None => "null".to_string(),
-    }
-}
-
 // frugal: ISS-168
 /// The number rule: [+-]? (digits+ ("." digits*)? | "." digits+), ASCII digits, correctly rounded IEEE double.
 #[inline]
 pub fn number(t: &str) -> Option<f64> {
+    if lex_number(t) {
+        t.parse::<f64>().ok() // out of range gives +-inf, as Python's float()
+    } else {
+        None
+    }
+}
+
+/// extract/4 (ISS-206): the same rule with a float32 conversion (`parse::<f32>()`, out of range gives +-inf) widened for the sum.
+pub fn number_f32(t: &str) -> Option<f64> {
+    if lex_number(t) {
+        t.parse::<f32>().ok().map(|x| x as f64)
+    } else {
+        None
+    }
+}
+
+fn lex_number(t: &str) -> bool {
     let b = t.as_bytes();
     let n = b.len();
     let mut i = 0;
@@ -132,19 +141,16 @@ pub fn number(t: &str) -> Option<f64> {
             c += 1;
         }
         if a == 0 && c == 0 {
-            return None;
+            return false;
         }
     } else if a == 0 {
-        return None;
+        return false;
     }
-    if i != n {
-        return None;
-    }
-    t.parse::<f64>().ok() // out of range gives +-inf, as Python's float()
+    i == n
 }
 
 #[inline]
-fn fld<'a>(s: &Segment, n: usize, rec: &'a str) -> &'a str {
+pub fn fld<'a>(s: &Segment, n: usize, rec: &'a str) -> &'a str {
     match NonZeroUsize::new(n).and_then(|k| s.field(k)) {
         Some(f) => f.source(rec),
         None => "",

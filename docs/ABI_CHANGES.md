@@ -41,8 +41,13 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   - `hl7c_scan_messages`, `hl7c_scan_buffer`, the `HL7C_SCAN_*` modes and the counts struct (ISS-184): benchmark component
     `hl7core_bench_c` (`hl7core/bench/scan_c.h`), Python `hl7core.bench`; same names and behavior, only the header and library moved.
 
+- ISS-201 (run C step 1): no signature or struct change; `hl7c_extractor_create(profile_json)` now also routes plans by the profile's
+  `value_rules` (none: behavior unchanged). Behavior-only, additive; `HL7C_ABI_VERSION` not bumped (owner decision 2026-10-31).
 - ISS-181: no C ABI change. `Batch.extras_table` / `Batch.extras_numbers` / `Batch.extras_epoch_ns` are pybind-only (bulk selection / numeric decode over the existing
   `hl7c_column_*` accessors of an extras column); surface snapshot unchanged, no version bump.
+- ISS-193 / ISS-194: no C ABI change. `Batch.extras_numbers`, `Batch.extras_epoch_ns` and `HAS_EXTRAS_EPOCH` left `hl7core._core` / `hl7core` (removed; the
+  benchmark number rule `decimal_token` and epoch rule `epoch_token` are deleted); the benchmark wrappers are `hl7core.bench.extras_numbers` (core
+  `decode_numbers_f64`) and `hl7core.bench.extras_epoch_ns` (core `TimeParser`), with `HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH` there; `hl7core.HAS_EXTRAS_TABLE` now covers `extras_table` only.
 
 ## ABI 4
 - Legacy rows `hl7c_rows_*` (ISS-107, REQ-068).

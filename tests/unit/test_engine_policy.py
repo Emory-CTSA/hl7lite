@@ -263,7 +263,7 @@ def test_build_is_deterministic(sdir, pol, built, tmp_path):  # frugal: verifies
         o = tmp_path / str(i)
         o.mkdir()
         subprocess.run([sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(o / "l"), "--header", str(o / "a.hpp"), "--types-header", str(o / "b.hpp"),
-                        "--table", str(o / "t1"), "--routing-header", str(o / "r.hpp"), "--routing-table", str(o / "t2")], check=True, cwd=ROOT, capture_output=True)
+                        "--table", str(o / "t1"), "--routing-header", str(o / "r.hpp"), "--routing-table", str(o / "t2"), "--allow-lock-mismatch"], check=True, cwd=ROOT, capture_output=True)
         outs.append({f.name: f.read_bytes() for f in o.iterdir()})
     assert outs[0] == outs[1] and outs[0]["t2"] == built["file"]
     arr = re.search(r"kRoutingFile\[\d+\] = \{(.*?)\};", outs[0]["r.hpp"].decode(), re.S)[1]

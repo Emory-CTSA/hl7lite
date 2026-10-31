@@ -39,6 +39,10 @@ build() {  # build DIR SRC [extra cmake flags...]: configure once, build the run
   [ -f "$dir/build.ninja" ] || cmake -S "$src" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DHL7CORE_BUILD_BENCH=ON -DHL7CORE_BUILD_TESTS=OFF "$@" >"$log" 2>&1
   cmake --build "$dir" --target hl7core_runner >>"$log" 2>&1 || { grep -E "error|FAILED" "$log" | head -n 10 >&2; echo "build of $dir failed (log: $log)" >&2; exit 1; }
 }
+digest_tool() {  # digest_tool DIR SRC [flags]: compile number_digest against DIR's library (the target needs the test tree, which these trees skip)
+  dir=$1; src=$2; shift 2
+  c++ -std=c++20 -O2 "$@" -I"$src/core/include" -I"$src/schema/generated" core/tests/number_digest.cpp "$dir/core/libhl7core.a" -o "$dir/number_digest" || { echo "number_digest build of $dir failed" >&2; exit 1; }
+}
 if [ "$stats_only" = 1 ]; then
   build build/e2e_after . -DCMAKE_CXX_FLAGS=
 else
@@ -52,7 +56,9 @@ else
   build build/e2e_before build/e2e_before_src -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_LEGACY_LIB=1
   build build/e2e_after . -DCMAKE_CXX_FLAGS=
   build build/e2e_stats . -DHL7CORE_RUNNER_NUMBER_STATS=ON
+  digest_tool build/e2e_before build/e2e_before_src -DNUMBER_DIGEST_LEGACY_LIB=1
 fi
+digest_tool build/e2e_after .
 types=()
 if [ ${#profiles[@]} -gt 0 ]; then
   python3 tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
@@ -65,11 +71,11 @@ for c in $classes; do
   l=$out/lists/$c.list
   build/e2e_after/$runner --digit-stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
   [ "$stats_only" = 1 ] && continue
-  # checksums of every decoded number: before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
-  $pin build/e2e_before/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_before.txt"
-  $pin build/e2e_after/$runner --checksum --f64 --corpus-list "$l" > "$out/reports/${c}_checksum_f64.txt"
-  $pin build/e2e_after/$runner --checksum --f64 --cast-f32 --corpus-list "$l" > "$out/reports/${c}_checksum_f64cast.txt"
-  $pin build/e2e_after/$runner --checksum --corpus-list "$l" > "$out/reports/${c}_checksum_f32.txt"
+  # checksums of every decoded number (tool core/tests/number_digest.cpp, ISS-197): before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
+  $pin build/e2e_before/number_digest --corpus-list "$l" > "$out/reports/${c}_checksum_before.txt"
+  $pin build/e2e_after/number_digest --f64 --corpus-list "$l" > "$out/reports/${c}_checksum_f64.txt"
+  $pin build/e2e_after/number_digest --f64 --cast-f32 --corpus-list "$l" > "$out/reports/${c}_checksum_f64cast.txt"
+  $pin build/e2e_after/number_digest --corpus-list "$l" > "$out/reports/${c}_checksum_f32.txt"
   $pin build/e2e_stats/$runner --task extract --corpus-list "$l" --f64 --out "$out/reports/${c}_stats.json" --threads 1 --number-stats > "$out/reports/${c}_stats.txt"
   for t in tokenize extract; do
     r=1

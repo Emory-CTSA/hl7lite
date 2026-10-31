@@ -100,6 +100,13 @@ class PlanExtractor {
     }
   }
   unsigned version() const { return ver_; }
+  // Opt-in per-thread rule router (REQ-055, DES-041): a Resolver is built from `profile` only when it has value_rules, else the
+  // extractor behaves exactly as without a call. Not thread-safe: one extractor per thread, as for the rest of this class.
+  void set_value_rules(std::shared_ptr<const Profile> profile) {
+    rules_.reset();
+    if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile), HookRegistry{});
+  }
+  bool has_rules() const { return rules_ != nullptr; }
   static std::uint64_t pack8(const char* p, std::size_t n) {   // n <= 8; reads only inside [p, p + n)
     if (n >= 4) {
       std::uint32_t a, b;
@@ -121,7 +128,11 @@ class PlanExtractor {
   // segment tag -> segment entry (one probe per segment kind, then a popcount per field).
   // frugal: ISS-084
   // The reference stays valid until the next begin() that changes the version.
+  // With profile value_rules (set_value_rules) the answer is Resolver::plan_for (first matching rule, else the same router answer
+  // uncached); without rules this costs one predictable branch. obx5(ty) has no message and never consults rules: a loop that uses
+  // it must test has_rules() and call plan() instead.
   const PlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
+    if (rules_) return ruled_ = rules_->plan_for(m, seg, field);
     const std::uint32_t tag = m.tag(seg);
     if (tag == kObxTag && field == 5) return obx5(m.field(seg, 2)).plan;
     return other(tag, field);
@@ -263,6 +274,8 @@ class PlanExtractor {
   Routed types_[kSlots];
   SegSlot segs_[kSlots];
   PlanRef scratch_;
+  std::unique_ptr<Resolver> rules_;   // set only when the profile has value_rules
+  PlanRef ruled_;                     // plan() result of the rule path
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
   // frugal: REQ-020

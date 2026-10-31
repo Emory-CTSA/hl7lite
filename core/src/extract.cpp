@@ -96,6 +96,7 @@ std::uint8_t digits_given(std::string_view t) {
 // frugal: ISS-084
 // frugal: REQ-054
 // frugal: ISS-098
+// frugal: REQ-053
 std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   constexpr unsigned kMax = 8;

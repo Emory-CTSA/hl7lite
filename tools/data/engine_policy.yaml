@@ -18,6 +18,8 @@ plans:
   none: {entries: []}
   # numbers
   nm_f32:  {entries: [{comp: 0, sub: 0, engine: f32, target: float}]}
+  # Static rule (ISS-201): float32 is the default (nm_f32; na_f32 for waveform OBX-2 = NA); a column holds one type, no f32->f64 fallback.
+  # nm_f64 is chosen only by profile value_rules. f32 counts exponent forms bad; f64 accepts them (parse_double).
   nm_f64:  {entries: [{comp: 0, sub: 0, engine: f64, target: double}]}
   nm_i16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i16, target: int16}]}
   nm_i32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i32, target: int32}]}

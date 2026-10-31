@@ -118,6 +118,13 @@ def lab(rng, i):
 LEADS = ["MDC_ECG_LEAD_I", "MDC_ECG_LEAD_II", "MDC_ECG_LEAD_III", "MDC_ECG_LEAD_V1", "MDC_PULS_OXIM_PLETH", "MDC_RESP_WAVE"]
 
 
+def check_float32_exact(values):
+    """frugal: ISS-206  waveform NA samples are integers up to 2^24 so that float32 (extract/4) and double agree on every token."""
+    for v in values:
+        if abs(v) > 2 ** 24:
+            raise ValueError(f"waveform sample {v} is not float32-exact (|v| > 2^24)")
+
+
 def waveform(rng, i):
     segs, t = _head(rng, i, "wav", "ORU^R01")
     segs.append(_obr(1, "69121^MDC_OBS_WAVE_CTS^MDC", t))
@@ -126,6 +133,7 @@ def waveform(rng, i):
         n = rng.randrange(1500, 4500)
         amp, ph = rng.uniform(50, 400), rng.uniform(0, 6.28)
         samples = [str(int(amp * math.sin(ph + j * 0.05) + rng.gauss(0, 5))) for j in range(n)]
+        check_float32_exact(map(int, samples))
         if rng.random() < 0.02:
             samples[rng.randrange(n)] = ""  # empty sample slot
         segs.append(f"OBX|{k + 1}|NA|{lead}^{lead}^Local||{'^'.join(samples)}||mV||N|||F|||{t}")

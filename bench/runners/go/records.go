@@ -1,17 +1,15 @@
 // Equal-work `records` task for the Go runner (ISS-168; definition: bench/records.py docstring, bench/SPEC.md).
-// The epoch routine, number rule and checksum are re-implementations of bench/records.py, validated against
-// bench/records_golden.json by tests/test_bench_records_runners.py (`hl7bench-go --epoch-ns FILE`).
+// The timestamp is read with Go's time package (ISS-194); the number rule and checksum re-implement bench/records.py.
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"math"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/esequiel378/hl7"
 )
@@ -37,125 +35,24 @@ type checksRec struct {
 	Obx      int64 `json:"obx"`
 }
 
-// frugal: ISS-168
-// epochParts: HL7 timestamp text -> UTC epoch ns as secs*1e9+frac (grammar: bench/records.py). The text is cut at the first '^' or '~'.
-func epochParts(t string) (secs, frac int64, ok bool) {
-	if k := strings.IndexAny(t, "^~"); k >= 0 {
-		t = t[:k]
-	}
-	n := len(t)
-	dig := func(i int) bool { return i < n && t[i] >= '0' && t[i] <= '9' }
-	nd := 0
-	for dig(nd) {
-		nd++
-	}
-	if nd != 4 && nd != 6 && nd != 8 && nd != 10 && nd != 12 && nd != 14 {
-		return 0, 0, false
-	}
-	two := func(i int) int { return int(t[i]-'0')*10 + int(t[i+1]-'0') }
-	y := int(t[0]-'0')*1000 + int(t[1]-'0')*100 + int(t[2]-'0')*10 + int(t[3]-'0')
-	mo, d, hh, mi, ss := 1, 1, 0, 0, 0
-	if nd >= 6 {
-		mo = two(4)
-	}
-	if nd >= 8 {
-		d = two(6)
-	}
-	if nd >= 10 {
-		hh = two(8)
-	}
-	if nd >= 12 {
-		mi = two(10)
-	}
-	if nd >= 14 {
-		ss = two(12)
-	}
-	p := nd
-	var ns int64
-	if p < n && t[p] == '.' { // the fraction only follows the 14-digit form
-		if nd != 14 {
-			return 0, 0, false
-		}
-		p++
-		q := p
-		for dig(q) {
-			q++
-		}
-		k := q - p
-		if k < 1 || k > 9 {
-			return 0, 0, false
-		}
-		for j := 0; j < 9; j++ {
-			ns *= 10
-			if j < k {
-				ns += int64(t[p+j] - '0')
-			}
-		}
-		p = q
-	}
-	var off int64
-	if p < n {
-		if (t[p] != '+' && t[p] != '-') || n-p != 5 || !dig(p+1) || !dig(p+2) || !dig(p+3) || !dig(p+4) {
-			return 0, 0, false
-		}
-		oh, om := two(p+1), two(p+3)
-		if oh > 23 || om > 59 {
-			return 0, 0, false
-		}
-		off = int64(oh*3600 + om*60)
-		if t[p] == '-' {
-			off = -off
-		}
-	}
-	dim := [12]int{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
-	leap := y%4 == 0 && (y%100 != 0 || y%400 == 0)
-	if y < 1 || mo < 1 || mo > 12 || hh > 23 || mi > 59 || ss > 59 {
-		return 0, 0, false
-	}
-	md := dim[mo-1]
-	if mo == 2 && leap {
-		md++
-	}
-	if d < 1 || d > md {
-		return 0, 0, false
-	}
-	y2 := int64(y)
-	if mo <= 2 {
-		y2--
-	}
-	era := y2 / 400
-	yoe := y2 - 400*era
-	m3 := mo + 9
-	if mo > 2 {
-		m3 = mo - 3
-	}
-	doy := int64((153*m3+2)/5 + d - 1)
-	days := 146097*era + 365*yoe + yoe/4 - yoe/100 + doy - 719468
-	return days*86400 + int64(hh*3600+mi*60+ss) - off, ns, true
-}
-
-// frugal: ISS-168  epochWrap: the epoch ns modulo 2^64 (what the checksum sums); ok=false is null
+// frugal: ISS-168, ISS-194
+// epochWrap: the UTC epoch ns of an explicit-offset timestamp (YYYYMMDDHHMMSS[.F]+/-HHMM) by Go's own time package; ok=false is null.
+// time.Parse reads fractional seconds after the seconds field without a layout element. The value is summed modulo 2^64.
 func epochWrap(t string) (uint64, bool) {
-	s, f, ok := epochParts(t)
-	if !ok {
+	tm, err := time.Parse("20060102150405-0700", t)
+	if err != nil {
 		return 0, false
 	}
-	return uint64(s)*1000000000 + uint64(f), true
-}
-
-// epochText is the exact decimal epoch ns (golden test), or "null".
-func epochText(t string) string {
-	s, f, ok := epochParts(t)
-	if !ok {
-		return "null"
-	}
-	v := new(big.Int).Mul(big.NewInt(s), big.NewInt(1000000000))
-	return v.Add(v, big.NewInt(f)).String()
+	return uint64(tm.UnixNano()), true
 }
 
 // frugal: ISS-168
 // number: the value rule [+-]? (digits+ ("." digits*)? | "." digits+), ASCII digits, correctly rounded IEEE double.
-func number(t string) (float64, bool) {
+func number(t string) (float64, bool) { return numberBits(t, 64) }
+
+// numberBits is number with the conversion type of extract/4: bits 32 parses to a float32 (float32(strconv.ParseFloat(t, 32))) which
+// widens to the returned double, 64 to a double.
+func numberBits(t string, bits int) (float64, bool) {
 	i, n := 0, len(t)
 	if i < n && (t[i] == '+' || t[i] == '-') {
 		i++
@@ -179,6 +76,10 @@ func number(t string) (float64, bool) {
 	}
 	if i != n {
 		return 0, false
+	}
+	if bits == 32 {
+		f, _ := strconv.ParseFloat(t, 32) // frugal: ISS-206  out of float32 range gives +-Inf
+		return float64(float32(f)), true
 	}
 	f, _ := strconv.ParseFloat(t, 64) // out of range gives +-Inf, as Python's float()
 	return f, true
@@ -282,21 +183,6 @@ func lexCounts(rec []byte, c *checks) {
 		}
 		i = j + 1
 	}
-}
-
-// frugal: ISS-168  `--epoch-ns FILE`: one timestamp text per line -> exact epoch ns or null (golden-table test).
-func epochMode(path string) int {
-	fh, err := os.Open(path)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "cannot open file")
-		return 1
-	}
-	defer fh.Close()
-	sc := bufio.NewScanner(fh)
-	for sc.Scan() {
-		fmt.Println(epochText(sc.Text()))
-	}
-	return 0
 }
 
 // frugal: ISS-168  `--records-checksum [--limit N] FILE...`: per file `BASENAME checksum errors` of its first N records.

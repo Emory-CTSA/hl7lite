@@ -70,6 +70,15 @@ def lock_text(sdir, versions):
                      [f"{v} {f} {hashlib.sha256((dirs(sdir)[v] / (f + '.yaml')).read_bytes()).hexdigest()}" for v in versions for f in ("segments", "datatypes", "tables")]) + "\n"
 
 
+def check_lock(sdir, lock, allow=False):
+    """Exit (nothing written) when the spec checkout's HEAD is not the commit pinned in `lock`, unless `allow`."""
+    pinned = next((l.split()[1] for l in Path(lock).read_text().splitlines() if l.startswith("hl7spec ")), "") if Path(lock).exists() else ""
+    head = subprocess.run(["git", "-C", str(Path(sdir).parent), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if allow or (pinned and head == pinned):
+        return
+    sys.exit(f"spec commit {head[:8] or 'unknown'} != lock {pinned[:8] or 'none'} ({lock}); nothing written. Check out the pinned commit or pass --allow-lock-mismatch")
+
+
 def tag(s):
     return sum(ord(c) << (8 * i) for i, c in enumerate(s))
 
@@ -500,10 +509,12 @@ def main():
     ap.add_argument("--policy", default=str(POLICY))
     ap.add_argument("--routing-header", default="core/include/hl7core/generated/routing_tables.hpp")
     ap.add_argument("--routing-table", default="profiles/field_engines/field_engines.v2.h7fe")
+    ap.add_argument("--allow-lock-mismatch", action="store_true", help="write even if the spec commit differs from the lock")
     a = ap.parse_args()
     sdir = find_spec(a.spec)
     if not sdir:
         sys.exit("hl7spec YAML not found: pass --spec DIR or set HL7SPEC_YAML")
+    check_lock(sdir, a.lock, a.allow_lock_mismatch)
     versions, rows = compile_tables(sdir)
     write_header(Path(a.header), versions, rows)
     names, trows = compile_types(sdir, versions)

@@ -19,7 +19,7 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
 include(Catch)
 catch_discover_tests(hl7core_tests)   # one ctest entry per TEST_CASE, named as in the source (frugal selects by name)
 
-# ISS-074 / DES-034: the deprecated double number API must not compile in project code (-Werror=deprecated-declarations).
+# ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
 add_test(NAME no_double_number_api
     COMMAND ${CMAKE_COMMAND} -DCXX=${CMAKE_CXX_COMPILER} -DSTD=c++20
             "-DINCLUDES=${PROJECT_SOURCE_DIR}/core/include;${HL7CORE_GENERATED_DIR}"
@@ -27,6 +27,13 @@ add_test(NAME no_double_number_api
             -P ${CMAKE_CURRENT_SOURCE_DIR}/no_double_number_api.cmake)
 
 # Shape counters (REQ-049): their own binary, because HL7CORE_NUMBER_STATS changes text.hpp's inline code.
+# number_digest (ISS-197): test/profiling tool, FNV-1a over decoded number bits; not in the library or C ABI.
+add_executable(number_digest number_digest.cpp)
+target_link_libraries(number_digest PRIVATE hl7core)
+add_test(NAME number_digest
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:number_digest> -DFIXTURE=${PROJECT_SOURCE_DIR}/tests/fixtures/vitals.hl7
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/number_digest.cmake)
+
 add_executable(hl7core_number_stats_test number_stats_test.cpp)
 target_link_libraries(hl7core_number_stats_test PRIVATE hl7core Catch2::Catch2WithMain)
 target_compile_definitions(hl7core_number_stats_test PRIVATE HL7CORE_NUMBER_STATS=1)
