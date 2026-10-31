@@ -8,7 +8,8 @@ endif()
 add_executable(hl7core_runner hl7core_runner.cpp)
 target_link_libraries(hl7core_runner PRIVATE hl7core Threads::Threads)
 target_compile_definitions(hl7core_runner PRIVATE HL7CORE_RUNNER_FLAGS="${HL7CORE_RUNNER_FLAGS}"
-                           HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
+                           HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
+                           HL7BENCH_PROFILES_DIR="${PROJECT_SOURCE_DIR}/bench/profiles")
 # --number-stats (shape counters of the number decode, counts only) needs this; off by default (no counter code).
 option(HL7CORE_RUNNER_NUMBER_STATS "Build hl7core_runner with the number-decode shape counters (HL7CORE_NUMBER_STATS)" OFF)
 if(HL7CORE_RUNNER_NUMBER_STATS)

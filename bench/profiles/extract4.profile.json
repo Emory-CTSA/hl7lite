@@ -1,0 +1,9 @@
+{"profile_format": 1, "name": "bench-extract4",
+ "value_rules": [
+  {"id": "wave_na_f32", "plan": "na_f32",
+   "tests": [{"field": "MSH.9", "when": {"any": [{"text": "ORU^R01"}, {"text": {"starts_with": "ORU^R01^"}}]}},
+             {"field": "OBR.4", "when": {"text": {"starts_with": "69121^MDC_OBS_WAVE_"}}},
+             {"field": "OBX.2", "when": {"text": "NA"}}]},
+  {"id": "nm_na_f64", "plan": "nm_f64",
+   "tests": [{"field": "OBX.2", "when": {"text": {"one_of": ["NM", "NA"]}}}]}
+ ]}

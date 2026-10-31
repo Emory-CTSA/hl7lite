@@ -43,9 +43,6 @@ SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "ex
              # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE, also the fallback
              # task of `tokenize` when the installed hl7core has no "tokenize-pure" mode (ABI 5 before ISS-180)
              "tokenize-scan": "tokenize-scan/1"}
-# frugal: ISS-206  PENDING until step 5 (run C): hl7core (C++ runner) and hl7core-py still run the extract/3 definition (no OBX-2
-# gate, double for every token), so their rows keep the honest tag `extract/3` and are listed as another definition by summarize.
-PENDING_SEMANTICS = {("hl7core", "extract"): "extract/3", ("hl7core-py", "extract"): "extract/3"}
 # frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
 # lib = library parse with a minimal adapter; lib+accessors = parse + the library's public accessors + our adapter loop inside
 # the timer; app = hl7core native pipeline (NON-COMPARABLE). Rows without `layer` are legacy (empty layer).
@@ -75,7 +72,7 @@ def stamp(row, contestant):
         row.setdefault("layer", LAYER[row["task"]])
     if isinstance(row, dict) and not row.get("skipped"):
         row.setdefault("group", GROUPED.get((contestant, row.get("task")), 1))
-        row.setdefault("semantics", PENDING_SEMANTICS.get((contestant, row.get("task"))) or SEMANTICS.get(row.get("task")))
+        row.setdefault("semantics", SEMANTICS.get(row.get("task")))
     return row
 
 
@@ -355,8 +352,7 @@ def _make_hl7apy(task):
                 if n == "OBR" and obr4 is None:
                     obr4 = er7(c.obr_4)
             elif n == "MSH" and msh9 is None:
-                # not er7(): hl7apy_text.rep fails on the unnamed 3rd component of `ORU^R01^ORU_R01` (c.name is None)
-                msh9 = "~".join([f.to_er7() for f in c.msh_9])
+                msh9 = er7(c.msh_9)  # hl7apy_text.rep keeps the unnamed 3rd component of `ORU^R01^ORU_R01`
         wave = _rec.is_waveform(msh9 or "", obr4 or "")  # frugal: ISS-206  extract/4 class, then OBX-2 decides the conversion
         for c in obxs:
             nobx += 1
@@ -381,95 +377,32 @@ def _make_hl7apy(task):
 
 
 def _make_hl7core_py_extract():
-    """frugal: ISS-172  extract/3 (PENDING extract/4, ISS-206 step 5) for hl7core-py through the existing generic `hl7core.Extractor` (as the `records` glue,
-    records_glue.make_hl7core_py): no bindings, extras column only; `store_rows(msg, batch, "OBX")` stores every non-empty field of
-    every segment whole (raw text) and raises on a message it cannot parse. The timed call = C++ tokenize + extras build + this
-    Python read-back (field texts out of the batch; length of every PID/PV1/OBR field; OBX-5 split at the message's MSH-2 component /
-    repetition separators, each token tested and summed with the shared helpers). One call per message (group 1). Returns
-    (0, 0, values): segments/obx are counted lexically outside the timer (_COUNT_FN). An empty field is absent from the extras
-    list: it adds 0 length and no token (as the definition: 0 characters, no number)."""
-    import hl7core as hc
-    ex = hc.Extractor()
-    ex.set_extras(0)
-    cols = [("ex", "extras")]
-    new_batch = hc.new_batch
-    want = frozenset(("PID", "PV1", "OBR"))
-    in_want = want.__contains__
-    texts_in = _rec.numbers_in_texts
-    from itertools import chain, compress
-
-    def readback_loop(seg, fld, raw, total):
-        """The per-entry definition (reference and fallback; `fld` the field numbers as an int32 array or list): -> (touched,
-        nvals, numeric, total)."""
-        comp, rep = "^", "~"
-        touched = nvals = numeric = 0
-        for s, f, r in zip(seg, fld.tolist() if hasattr(fld, "tolist") else fld, raw):
-            if s == "OBX":
-                if f == 5:
-                    toks = (r.replace(rep, comp) if rep != comp else r).split(comp)
-                    nvals += len(toks)
-                    n, total = _numbers(toks, total)
-                    numeric += n
-            elif s in want:
-                touched += len(r)
-            elif s == "MSH" and f == 2:
-                comp, rep = (r[:1] or "^"), (r[1:2] or "~")
-        return touched, nvals, numeric, total
-
-    def readback(seg, fld, raw, total):
-        """frugal: ISS-179  the same result as readback_loop (`fld`: int32 numpy array) with the per-entry work done in C (numpy
-        field mask, compress/map) and ONE regex/split pass over all OBX-5 texts of the message; falls back to readback_loop
-        unless exactly one MSH-2 entry exists and it precedes every OBX-5."""
-        i5 = [j for j in (fld == 5).nonzero()[0].tolist() if seg[j] == "OBX"]
-        msh2 = [j for j in (fld == 2).nonzero()[0].tolist() if seg[j] == "MSH"]
-        if len(msh2) != 1 or (i5 and msh2[0] > i5[0]):
-            return readback_loop(seg, fld, raw, total)
-        r = raw[msh2[0]]
-        comp, rep = (r[:1] or "^"), (r[1:2] or "~")
-        touched = sum(map(len, compress(raw, map(in_want, seg))))
-        nvals, numeric, total = texts_in([raw[j] for j in i5], comp, rep, total)
-        return touched, nvals, numeric, total
-
-    try:  # frugal: ISS-193  Batch.extras_table (product) and hl7core.bench.extras_numbers (core decode_numbers_f64 wrapper)
+    """frugal: ISS-206, ISS-201  extract/4 for hl7core-py: one call per message to hl7core.bench.EqExtract (bindings/python/src/bench.cpp), which
+    runs the core route of the C++ runner's process_eq (parse, PlanExtractor::plan with bench/profiles/extract4.profile.json per OBX,
+    the plan's f32 / f64 decode engine over OBX-5 of OBX-2 NM/NA) and returns (touched, tokens, [float32 / float64 array per decoded
+    field, message and token order]). This glue only keeps `touched` and sums the arrays in order from the running total (float32
+    widens to double exactly; np.cumsum is strictly sequential, not sum()). Returns (0, 0, tokens): segments/obx are counted lexically
+    outside the timer (_COUNT_FN). None when the installed hl7core.bench has no EqExtract."""
+    try:
         from hl7core import bench as hb
-        fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False)) and bool(getattr(hb, "HAS_EXTRAS_NUMBERS", False))
     except ImportError:
-        hb, fast = None, False
-    if fast:
-        from numpy import concatenate as concat, cumsum
-
-    def readback_table(b, total):
-        """frugal: ISS-181  the same result as readback, selection and number rule done in C++ (Batch.extras_table: every field of
-        PID/PV1/OBR; hl7core.bench.extras_numbers: the parsed OBX-5 numbers as float64 and the token count, summed here in order) -> (touched, nvals, numeric, total), or None when
-        the message needs the per-entry loop (not exactly one MSH-2 entry, or a separator that is not one ASCII character)."""
-        ids, _, mc = b.extras_table(0, "MSH", (2,))
-        if len(ids) != 1 or not mc[0][0]:
-            return None
-        r = mc[0][0]
-        comp, rep = r[:1], (r[1:2] or "~")
-        if not (comp.isascii() and rep.isascii()):
-            return None
-        touched = 0
-        for seg in ("PID", "PV1", "OBR"):
-            touched += sum(map(len, chain.from_iterable(b.extras_table(0, seg)[2])))
-        good, nvals = hb.extras_numbers(b, 0, "OBX", 5, comp, rep)
-        numeric = len(good)
-        if numeric:  # strictly sequential left-to-right double sum from `total` (np.cumsum accumulates in order; not sum(), not add.reduce)
-            total = float(cumsum(concat(([total], good)))[-1])
-        return touched, nvals, numeric, total
+        return None
+    if not getattr(hb, "HAS_EQ_EXTRACT", False):
+        return None
+    from numpy import concatenate as concat, cumsum
+    eq = hb.EqExtract((Path(__file__).resolve().parent / "profiles" / "extract4.profile.json").read_text(encoding="utf-8"))
+    run = eq.run
 
     def fn(m):
-        b = new_batch(cols)
-        ex.store_rows(b, m, "OBX")
-        res = readback_table(b, _ACC[0]) if fast else None
-        if res is None:
-            res = readback(b.strings(0, 0, True), b.data(0, 2), b.strings(0, 6, True), _ACC[0])
-        touched, nvals, numeric, total = res
+        touched, tokens, arrs = run(m)
+        total = _ACC[0]
+        numeric = 0
+        if arrs:
+            total = float(cumsum(concat([[total], *arrs]))[-1])
+            numeric = sum(map(len, arrs))
         _commit(numeric, total, touched)
-        return 0, 0, nvals
+        return 0, 0, tokens
 
-    fn.readback, fn.readback_loop = readback, readback_loop  # frugal: ISS-179  exposed for tests/test_bench_extract_equal_work.py
-    fn.readback_table = readback_table if fast else None  # frugal: ISS-181
     return fn
 
 
@@ -630,7 +563,7 @@ def _make_hl7core_py(task):
         return make_scan("tokenize")
     if task == "extract-scan":  # frugal: ISS-172  the legacy type-gated float32 engine, NON-COMPARABLE (extract-scan/1)
         return make_scan("extract")
-    if task == "extract":  # frugal: ISS-172  extract/3 equal work through the Extractor (as `records`)
+    if task == "extract":  # frugal: ISS-206  extract/4 through hl7core.bench.EqExtract (the core plan route)
         return _make_hl7core_py_extract()
     if task == "full-take":  # frugal: ISS-183
         return make_full_take()

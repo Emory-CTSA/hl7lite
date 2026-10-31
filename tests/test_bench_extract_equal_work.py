@@ -1,5 +1,5 @@
 """Equal-work `extract` task (ISS-169, plan Q5; definition: bench/SPEC.md "extract"). Every contestant reads every field of every PID/PV1/OBR
-segment (raw text length) and tests every OBX-5 repetition/component with the shared number rule (bench/records.py, no OBX-2 gate); the
+segment (raw text length) and tests every OBX-5 repetition/component of an NM/NA OBX with the shared number rule (bench/records.py); the
 checksum "numeric:touched:sum_bits" is compared with an independent lexical oracle: the Python contestants in-process (python-hl7, hl7apy,
 hl7lite of the environment) and as pinned checkouts (build/refs), the native runners (`--extract-checksum`) on the committed fixtures, the
 first records of bench/corpus when generated, and a smoke `--task extract` row per runner (errors, equivalence counts, manifest flags).
@@ -29,12 +29,12 @@ import run_bench  # noqa: E402
 EDGE = FIX / "extract_edge.hl7"
 FIXTURES = ("adt", "alarm", "lab", "vitals", "waveform", "repeats", "corpus_lf", "corpus_crlf", "records_edge", "extract_edge",
             "extract4_edge")
-PENDING = ("hl7core-py", "cpp")  # ISS-206: still the extract/3 rule until step 5 (hl7core C++ runner, hl7core-py): their oracle is v4=False
+PENDING = ()  # ISS-206: no contestant is still on the extract/3 rule (oracle v4=False)
 
 
 def _v4(name):
     return name not in PENDING
-CORPUS = ("adt", "alarm", "lab", "vitals", "mixed")  # bench/corpus (generated, not committed): first records
+CORPUS = ("adt", "alarm", "lab", "vitals", "mixed", "waveform")  # bench/corpus (generated, not committed): first records
 LIMIT = 40
 HAPI = BENCH / "third_party" / "hapi"
 NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z", re.ASCII)
@@ -158,7 +158,7 @@ def test_python_contestant_matches_oracle(name, fix):
         assert errs == 3  # HierarchicalMessage limit (RESULTS_NOTES.md): no PID/PV1/OBR before an OBX raises
         return
     assert errs == 0
-    assert ck == _want(_fix(fix), v4=_v4(name))  # hl7core-py: extract/3 until ISS-206 step 5
+    assert ck == _want(_fix(fix), v4=_v4(name))
 
 
 @pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7lite", "hl7core-py"])
@@ -202,9 +202,14 @@ def test_extract_np_counts_like_extract():
 def test_semantics_tags_bumped():
     assert run_bench.SEMANTICS["extract"] == "extract/4" and run_bench.SEMANTICS["extract-np"] == "extract-np/3"
     assert "`extract/4`" in (BENCH / "SPEC.md").read_text()
-    # ISS-206: hl7core and hl7core-py keep the honest tag of the definition they still run, until step 5
-    assert run_bench.PENDING_SEMANTICS == {("hl7core", "extract"): "extract/3", ("hl7core-py", "extract"): "extract/3"}
-    assert run_bench.stamp({"task": "extract"}, "hl7core")["semantics"] == "extract/3"
+    # ISS-206: hl7core (C++ runner) and hl7core-py (hl7core.bench.EqExtract) both run extract/4; no PENDING mark is left
+    assert not hasattr(run_bench, "PENDING_SEMANTICS")
+    assert run_bench.stamp({"task": "extract"}, "hl7core")["semantics"] == "extract/4"
+    assert run_bench.stamp({"task": "extract"}, "hl7core-py")["semantics"] == "extract/4"
+    assert "PENDING" not in (BENCH / "extract_audit.py").read_text()
+    import json
+    hc = [r for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"] if r["name"] == "hl7core"]
+    assert hc and "extract/4" in hc[0]["task_notes"]["extract"] and "PENDING" not in hc[0]["task_notes"]["extract"]
     assert run_bench.stamp({"task": "extract"}, "go-esequiel378-hl7")["semantics"] == "extract/4"
 
 
@@ -243,7 +248,7 @@ def test_hl7core_py_extract_agrees_with_the_definition():
     assert p.returncode == 0, p.stderr[-300:]
     got = {ln.split()[1]: ln.split()[2:] for ln in p.stdout.splitlines()}
     for f in FIXTURES:
-        assert got[f"{f}.hl7"] == [_want(_fix(f), v4=False), "0"], f  # ISS-206: pending extract/4, still the extract/3 rule
+        assert got[f"{f}.hl7"] == [_want(_fix(f)), "0"], f
 
 
 def test_hl7core_py_extract_values_count_and_group():
@@ -255,7 +260,22 @@ def test_hl7core_py_extract_values_count_and_group():
     assert not hasattr(fn, "group") and ("hl7core-py", "extract") not in run_bench.GROUPABLE
     assert ("hl7core-py", "extract-scan") in run_bench.GROUPABLE
     got = [fn(m) for m in recs]
-    assert all(g[:2] == (0, 0) for g in got) and sum(g[2] for g in got) == oracle(recs, v4=False)[5]
+    assert all(g[:2] == (0, 0) for g in got) and sum(g[2] for g in got) == oracle(recs)[5]
+
+
+def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
+    """frugal: verifies ISS-206  hl7core-py extract/4 (hl7core.bench.EqExtract, the core plan route) equals the oracle (numeric:touched:
+    sum_bits, errors 0) on the first 300 messages of every generated corpus class."""
+    pytest.importorskip("hl7core")
+    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
+    if not all(f.exists() for f in files):
+        pytest.skip("bench corpus not generated")
+    fn = run_bench.MAKERS["hl7core-py"]("extract")
+    if fn is None:
+        pytest.skip("hl7core.bench.EqExtract not installed")
+    for f in files:
+        ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f))[:300])
+        assert (ck, errs) == (_want(f, 300), 0), f.name
 
 
 def test_hl7core_py_scan_is_a_separate_non_comparable_task():
@@ -483,18 +503,6 @@ def test_bulk_helpers_fuzz_against_the_definition():
         assert got[:2] == want[:2] and _bits(got[2]) == _bits(want[2]), (texts, comp, rep, start)
 
 
-def _hl7core_readback_pair(msg):
-    hc = pytest.importorskip("hl7core")
-    fn = run_bench.MAKERS["hl7core-py"]("extract")
-    ex = hc.Extractor()
-    ex.set_extras(0)
-    b = hc.new_batch([("ex", "extras")])
-    ex.store_rows(b, msg, "OBX")
-    args = (b.strings(0, 0, True), b.data(0, 2), b.strings(0, 6, True), 0.0)
-    got, want = fn.readback(*args), fn.readback_loop(*args)
-    return got, want
-
-
 READBACK_MSGS = [
     "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\rPID|1||123^^^X||N^M\rPV1|1|I|W^1\rOBR|1|a|b\rOBX|1|NM|x||1^2~3.5|u\rOBX|2|ST|y||abc^1x3~7\r",  # no exponent token: those are the f64 engine's (tested in bindings/python/tests/test_bench_extras.py)
     "MSH|#$\\&|A|B|C|D|20250101120000||ORU#R01|C1|P|2.5\rPID|1||123\rOBX|1|NM|x||1#2$3.5|u\rOBX|2|ST|y||1^2#4$x\r",
@@ -506,93 +514,11 @@ READBACK_MSGS = [
 ]
 
 
-@pytest.mark.parametrize("msg", READBACK_MSGS, ids=lambda m: str(READBACK_MSGS.index(m)))
-def test_hl7core_py_readback_matches_the_per_entry_loop(msg):
-    """frugal: verifies ISS-179  the C-level read-back of the hl7core-py extract (numpy field mask, compress/map, one regex pass)
-    returns exactly what the per-entry definition loop returns (touched, token count, numeric count, double sum bits): default and
-    custom separators, number-character separators, empty / junk OBX-5, repeated PID/OBR, non-ASCII text."""
-    got, want = _hl7core_readback_pair(msg)
-    assert got[:3] == want[:3] and _bits(got[3]) == _bits(want[3])
-
-
-def test_hl7core_py_readback_matches_the_loop_on_fixtures():
-    """frugal: verifies ISS-179  as above on every committed fixture message (smoke), so the fast path and its fallback are both hit."""
-    pytest.importorskip("hl7core")
-    for f in FIXTURES:
-        for msg in run_bench.load_records(str(_fix(f)))[:LIMIT]:
-            got, want = _hl7core_readback_pair(msg)
-            assert got[:3] == want[:3] and _bits(got[3]) == _bits(want[3]), (f, msg[:60])
-
-
-# ---------------------------------------------------------------- ISS-181: C++ selection (Batch.extras_table/extras_numbers) vs the ISS-179 path
-def _extract_fns(monkeypatch, msgs_hc):
-    """-> (fast fn, fallback fn) of the hl7core-py extract; the fallback is built with the feature flag hidden."""
-    fast = run_bench._make_hl7core_py_extract()
-    monkeypatch.setattr(msgs_hc, "HAS_EXTRAS_TABLE", False, raising=False)
-    slow = run_bench._make_hl7core_py_extract()
-    monkeypatch.undo()
-    return fast, slow
-
-
-def _run_extract(fn, msgs):
-    run_bench._XC[:] = [0, 0]
-    run_bench._ACC[0] = 0.0
-    out = []
-    for m in msgs:
-        try:
-            out.append(fn(m))
-        except Exception as e:  # the same error behavior is part of the equality
-            out.append(type(e).__name__)
-    return out, tuple(run_bench._XC), _bits(run_bench._ACC[0])
-
-
 def _all_msgs():
     msgs = list(READBACK_MSGS)
     for f in FIXTURES:
         msgs += run_bench.load_records(str(_fix(f)))[:LIMIT]
     return msgs
-
-
-def test_hl7core_py_extract_uses_the_accessor_and_equals_the_fallback(monkeypatch):
-    """frugal: verifies ISS-181  with Batch.extras_table/extras_numbers present the hl7core-py extract takes the C++ selection
-    (readback_table) and returns the same per-message values, accumulated touched/numeric and sum bits as the ISS-179 path (flag
-    hidden): fixtures incl. extract_edge/records_edge and the custom/number-character-separator messages."""
-    hc = pytest.importorskip("hl7core")
-    if not getattr(hc, "HAS_EXTRAS_TABLE", False):
-        pytest.skip("installed hl7core predates ISS-181")
-    try:  # ISS-193: extras_numbers lives in hl7core.bench, a built (not pip-installed) extension
-        from hl7core.bench import extras_numbers  # noqa: F401
-    except ImportError:
-        pytest.skip("hl7core.bench extension not on the path (build it: HL7CORE_BUILD_PYTHON=ON, PYTHONPATH)")
-    fast, slow = _extract_fns(monkeypatch, hc)
-    assert fast.readback_table is not None and slow.readback_table is None
-    msgs = _all_msgs()
-    assert _run_extract(fast, msgs) == _run_extract(slow, msgs)
-    for m in READBACK_MSGS:  # direct pair: table path vs per-entry loop (None = the message needs the loop)
-        b = hc.new_batch([("ex", "extras")])
-        ex = hc.Extractor()
-        ex.set_extras(0)
-        ex.store_rows(b, m, "OBX")
-        got = fast.readback_table(b, 0.0)
-        if got is not None:
-            want = fast.readback_loop(b.strings(0, 0, True), b.data(0, 2), b.strings(0, 6, True), 0.0)
-            assert got[:3] == want[:3] and _bits(got[3]) == _bits(want[3]), m[:60]
-
-
-def test_hl7core_py_extract_falls_back_without_the_accessor(monkeypatch):
-    """frugal: verifies ISS-181  an install without HAS_EXTRAS_TABLE (the older read-only hl7core) gets the ISS-179 path: no
-    readback_table, same results as the definition's oracle on the edge fixture."""
-    hc = pytest.importorskip("hl7core")
-    monkeypatch.delattr(hc, "HAS_EXTRAS_TABLE", raising=False)
-    fn = run_bench._make_hl7core_py_extract()
-    assert fn.readback_table is None
-    msgs = run_bench.load_records(str(_fix("extract_edge")))
-    run_bench._ACC[0] = 0.0
-    run_bench._XC[:] = [0, 0]
-    for m in msgs:
-        fn(m)
-    want = oracle(msgs, v4=False)  # ISS-206: hl7core-py is still extract/3 until step 5
-    assert (run_bench._XC[0], run_bench._XC[1], _bits(run_bench._ACC[0])) == (want[0], want[1], _bits(want[2]))
 
 
 def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):

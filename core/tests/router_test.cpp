@@ -96,6 +96,41 @@ TEST_CASE("engine_for: value_rules by MSH.9 and OBX.3, first match wins") {
 }
 
 // frugal: verifies REQ-055
+TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR.4 / MSH.9 change on the same Message object") {
+  const auto p = load(R"j([
+    {"id":"lab","engine":"f64","fields":["OBX.5"],"tests":[{"field":"MSH.9","when":{"c1":"ORU"}},{"field":"OBR.4","when":{"c1":"GLU"}},{"field":"OBX.3","when":{"c1":"BIG"}}]},
+    {"id":"adt","engine":"i32","fields":["OBX.5"],"tests":[{"field":"MSH.9","when":{"c1":"ADT"}}]},
+    {"id":"nobr","engine":"i16","fields":["OBX.5"],"tests":[{"field":"OBR.4","when":{"c1":"NOPE"}}]}])j");
+  HookRegistry h;
+  Resolver cached(p, h, 4), plain(p, h, 4);
+  Message m;
+  string text;
+  const char* obr4[] = {"GLU", "NA", "GLU", "GLU"};
+  const char* msh9[] = {"ORU^R01", "ORU^R01", "ADT^A01", "ORU^R01"};
+  for (int i = 0; i < 4; ++i) {
+    text = string("MSH|^~\\&|A|F|A|B|20240101||") + msh9[i] + "|1|P|2.5.1\rPID|1||123\rOBR|1|||" + obr4[i] +
+           "\rOBX|1|NM|BIG||1\rOBX|2|NM|SMALL||2\rOBX|3|NM|BIG||3\r";
+    REQUIRE(parse(text, m).ok());
+    cached.begin_message(m);
+    for (std::size_t seg = 3; seg < m.segment_count(); ++seg)
+      for (std::uint32_t f : {3u, 5u}) {
+        const PlanRef a = cached.plan_for(m, seg, f), b = plain.plan_for(m, seg, f);
+        INFO("msg " << i << " seg " << seg << " field " << f);
+        CHECK(a.n == b.n);
+        CHECK(a.single_engine() == b.single_engine());
+      }
+  }
+  text = string("MSH|^~\\&|A|F|A|B|20240101||ORU^R01|1|P|2.5.1\rPID|1||123\rOBR|1|||GLU\rOBX|1|NM|BIG||1\r");
+  REQUIRE(parse(text, m).ok());
+  cached.begin_message(m);
+  CHECK(cached.engine_for(m, 3, 5) == EngineId::f64);
+  text = string("MSH|^~\\&|A|F|A|B|20240101||ORU^R01|1|P|2.5.1\rPID|1||123\rOBR|1|||NA\rOBX|1|NM|BIG||1\r");
+  REQUIRE(parse(text, m).ok());
+  cached.begin_message(m);
+  CHECK(cached.engine_for(m, 3, 5) == EngineId::f32);
+}
+
+// frugal: verifies REQ-055
 TEST_CASE("value_rules load errors: unknown or uninstantiated engine, duplicate id, empty tests") {
   const string t = R"j("tests":[{"field":"MSH.9","when":{"c1":"X"}}])j";
   CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "}]") == ProfileErr::ok);

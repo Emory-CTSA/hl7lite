@@ -211,6 +211,22 @@ std::shared_ptr<const hl7core::Profile> full_profile() {
     return p;
 }
 
+// frugal: ISS-206, ISS-201  equal-work extract/4: the benchmark profile (bench/profiles/extract4.profile.json) whose value_rules pick the
+// OBX-5 plan: na_f32 for NA in the waveform class, nm_f64 for every other NM/NA. A benchmark file, not a core path.
+std::shared_ptr<const hl7core::Profile> extract_profile() {
+    static std::shared_ptr<const hl7core::Profile> p = [] {
+        std::ifstream f(std::string(HL7BENCH_PROFILES_DIR) + "/extract4.profile.json", std::ios::binary);
+        const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const hl7core::LoadResult lr = hl7core::load_profile(txt);
+        if (!lr.ok() || lr.profile->value_rules.empty()) {
+            std::fprintf(stderr, "cannot load bench extract4 profile: %s\n", hl7core::profile_err_name(lr.error.code));
+            std::exit(1);
+        }
+        return lr.profile;
+    }();
+    return p;
+}
+
 double column_bytes(const hl7core::Column& c) {
     double s = double(c.length) + double(c.validity.size() + c.data.size() + c.offsets.size());
     if (!c.data.empty()) s += c.data.back();
@@ -268,7 +284,7 @@ struct Hl7coreRunner {
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
 #if !HL7CORE_RUNNER_LEGACY_LIB
-        std::unique_ptr<hl7core::PlanExtractor> ex;   // --router only: version selected once per message, then plan lookups
+        std::unique_ptr<hl7core::PlanExtractor> ex;   // --router and --eq (with the extract4 value_rules): version selected once per message, then plan lookups
 #endif
         State() = default;
         State(const State&) = delete;
@@ -362,8 +378,10 @@ struct Hl7coreRunner {
 
     // frugal: ISS-169
     // Equal-work `extract` (bench/SPEC.md "extract"): parse, one walk; every field of every PID, PV1 and OBR segment read (its text length added to
-    // `touched`); every OBX-5 split at the message's repetition and component separators, each non-empty token tested with the shared number rule
-    // (recbench::number, no OBX-2 gate) and a number added to one running double sum. Nothing is committed when the parse fails.
+    // `touched`); extract/4 (ISS-206, ISS-201): the OBX-5 of an OBX whose OBX-2 is exactly NM or NA (the benchmark's gate, as every contestant)
+    // goes through the parse_plan routing: PlanExtractor::plan with the benchmark profile's value_rules names the plan, whose engine decodes the
+    // tokens (f32 engine for na_f32 = waveform NA, each float widened for the sum only; f64 engine for nm_f64); each number is added to one running
+    // double sum (message order, token order). Every other OBX-2 adds nothing. Nothing is committed when the parse fails.
     static bool process_eq(State& st, sv rec, Checks& c) {
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
         const hl7core::Message& m = st.msg;
@@ -372,6 +390,38 @@ struct Hl7coreRunner {
         std::uint64_t numeric = 0, touched = 0;
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
+#if !HL7CORE_RUNNER_LEGACY_LIB
+        if (!st.ex) {
+            st.ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
+            st.ex->set_value_rules(extract_profile());
+        }
+        st.ex->begin(m);   // once per message: resets the value_rules per-message cache (Resolver::begin_message)
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint32_t tg = m.tag(i);
+            if (tg == kObx && m.is_segment(i, kObx)) {
+                ++obx;
+                const sv v = m.field(i, 5);
+                if (v.empty()) continue;
+                const long seps = count_rep_comp(v);
+                val += 1 + seps;   // the lexical `values` check (tokens = separators + 1)
+                const sv ty = m.field(i, 2);
+                if (ty != "NM" && ty != "NA") continue;
+                const hl7core::PlanRef& plan = st.ex->plan(m, i, 5);   // value_rules route (has_rules: the profile always has them)
+                if (plan.n != 1 || plan.e[0].comp != 0) continue;
+                if (plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
+                    if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
+                    hl7core::NumberCount nc;
+                    const std::size_t k = hl7core::decode_numbers(v, sp, st.nums.data(), st.nums.size(), nc);
+                    for (std::size_t j = 0; j < k; ++j) sum += static_cast<double>(st.nums[j]);   // sequential, not sum_array
+                    numeric += k;
+                } else if (plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f64)) {
+                    hl7core::for_each_number_f64(v, sp, [&](double d) { sum += d; ++numeric; });
+                }
+            } else if ((tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
+                m.for_each_field(i, [&](std::size_t, sv v) { touched += v.size(); });
+            }
+        }
+#else   // the legacy tree has no plan routing: the extract/3 rule (no OBX-2 gate, recbench::number), rows not comparable with extract/4
         for (std::size_t i = 0; i < n; ++i) {
             const std::uint32_t tg = m.tag(i);
             if (tg == kObx && m.is_segment(i, kObx)) {
@@ -391,6 +441,7 @@ struct Hl7coreRunner {
                 m.for_each_field(i, [&](std::size_t, sv v) { touched += v.size(); });
             }
         }
+#endif
         c.seg += (long)n; c.obx += obx; c.val += val;
         st.eq_numeric += numeric; st.eq_touched += touched; st.eq_sum = sum;
         g_sink = g_sink + sum;

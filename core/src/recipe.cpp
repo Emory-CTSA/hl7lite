@@ -80,7 +80,10 @@ Resolver::Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& h
       default: break;
     }
     rule_single_.push_back(e);
+    test_base_.push_back(static_cast<std::uint32_t>(ntests_));
+    ntests_ += r.tests.size();
   }
+  test_cache_.assign(ntests_, 0);
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
   memos_.resize(prof_->recipes.size());
@@ -443,11 +446,21 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
     for (const FieldRef& fr : r.fields) named = named || (fr.tag == tag && fr.field == field);
     if (!named) continue;
     bool all = true;
+    const std::size_t ri = static_cast<std::size_t>(&r - prof_->value_rules.data());
     for (const ValueTest& t : r.tests) {
       std::size_t at = m.segment_count();
+      std::uint8_t* memo = nullptr;   // tests on another segment depend only on the message: once per message (begin_message)
       if (t.field.tag == tag) {
         at = seg;
-      } else {
+      } else if (cache_msg_ == &m) {
+        memo = &test_cache_[test_base_[ri] + static_cast<std::size_t>(&t - r.tests.data())];
+        if (*memo) {
+          all = *memo == 1;
+          if (!all) break;
+          continue;
+        }
+      }
+      if (t.field.tag != tag) {
         for (std::size_t i = 0; i < m.segment_count(); ++i)
           if (m.is_segment(i, t.field.tag)) {
             at = i;
@@ -456,10 +469,12 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
       }
       if (at == m.segment_count()) {
         all = false;
+        if (memo) *memo = 2;
         break;
       }
       split(f, m.field(at, t.field.field), m.separators().comp);
       all = f.ncomp <= kMaxComponents && eval(t.when, f, false);
+      if (memo) *memo = all ? 1 : 2;
       if (!all) break;
     }
     if (all) {
@@ -468,6 +483,11 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
     }
   }
   return nullptr;
+}
+
+void Resolver::begin_message(const Message& m) {
+  if (ntests_) std::fill(test_cache_.begin(), test_cache_.end(), std::uint8_t{0});
+  cache_msg_ = &m;
 }
 
 // frugal: DES-041

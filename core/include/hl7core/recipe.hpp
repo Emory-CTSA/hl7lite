@@ -136,6 +136,10 @@ class Resolver {
   // frugal: DES-041
   // frugal: REQ-055
   PlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
+  // Opt-in per-message cache: after begin_message(m), value_rule tests on a segment other than the queried one are evaluated once
+  // for `m` (PlanExtractor::begin calls it). Call again for every new message (or an edited one); without a call nothing is cached.
+  // frugal: REQ-055
+  void begin_message(const Message& m);
   // The vendor layer selected by message content (its `match`), else the default vendor, else nullptr.
   const Vendor* vendor_for(const Message& m);
 
@@ -177,7 +181,11 @@ class Resolver {
   const ValueRule* rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index);
 
   std::shared_ptr<const Profile> prof_;
-  std::vector<PlanEntry> rule_single_;        // [value rule]: the single-stream plan of an `engine` rule
+  std::vector<std::uint32_t> test_base_;      // [value rule]: first slot of its tests in test_cache_
+  std::vector<std::uint8_t> test_cache_;      // per message: 0 unknown, 1 holds, 2 fails
+  std::size_t ntests_ = 0;
+  const Message* cache_msg_ = nullptr;
+  std::vector<PlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::vector<std::vector<HookFn>> hook_fn_;  // [set][rule]
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<Memo> memos_;                   // [set]

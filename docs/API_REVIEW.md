@@ -173,7 +173,7 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | `floats_bench`, `ints_bench`, `doubles_bench`, `time_bench`, `engines_bench`, `router_bench` | core/bench/*.cpp | cycles/token micro-benchmarks of one engine each | prof | prof | developers, tools/*_report.py | `doubles_bench` uses the deprecated `for_each_number` names (comment :3) |
 | `hl7bench::run`, `Checks`, `rss_kb`, `cpu_model`, `count_segments`, `has_full/has_untimed/has_records` | bench/runners/cpp/harness.hpp:30-330 | shared CLI, threading, timing and JSON report for every C++ contestant | bench | bench | runners (cpp, hl7core) | - |
 | runner `process` | bench/runners/hl7core/hl7core_runner.cpp:306-363 | tokenize (parse only) or extract (NM/NA OBX-5 decoded by f32 / `--f64` callback / `--f64-bulk` array; other fields' sizes summed) | bench | bench | run_bench | NAME (one function, 5 tasks/modes); DUP of bench_c scan extract |
-| runner `process_eq` | :369-400 | equal-work extract/3: split OBX-5 by hand, `recbench::number` per token | bench | bench (ISS-196: through engines) | run_bench extract | DUP number parser (recbench::number) |
+| runner `process_eq` | :383-460 | equal-work extract/4: OBX-2 NM/NA gate, `PlanExtractor::plan` with the value_rules of bench/profiles/extract4.profile.json, then the plan's engine (f32 `decode_numbers` / f64 `for_each_number_f64`); legacy tree keeps the extract/3 loop | bench | bench (ISS-201/206 done) | run_bench extract | OK (recbench::number left for `records` and the legacy tree) |
 | runner `process_records` | :413-456 | equal-work records task with the shared epoch/number routines | bench | bench (ISS-194: TimeParser) | run_bench records | DUP epoch routine |
 | runner `process_full` | :463-476 | `BedRowBuilder.add` per message, `take` every N (512; `full-take --group N`) | bench | bench | run_bench full/full-take | - |
 | runner `process_router` / `router_slice` | :481-550 | extract with OBX-5 typed by `PlanExtractor::obx5()`; f32 plans decoded by `decode_numbers`, others only sliced | bench | bench | run_bench `--router` | does not call `PlanExtractor::put`, so no f64 entry is ever decoded |
@@ -374,7 +374,7 @@ Only names that mislead. "py" = public Python API (not C ABI but a user-visible 
 | `Rows` / `hl7c_extract_message` | legacy hl7lite rows | no rename: deprecated, remove at ABI 6 | - | ABI |
 | `parse_message(prof, text, stream=)` | adds to `stream` and takes its whole pending batches | drop `stream` (use Session directly) or rename `add_and_take` | compat, tests | py |
 | runner `process` | tokenize, or extract with NM/NA gate and three number modes | split: `process_tokenize`, `process_extract_typed` | runner only | bench |
-| runner `process_eq` | equal-work extract/3 | `process_extract_equal_work` | runner | bench |
+| runner `process_eq` | equal-work extract/4 | `process_extract_equal_work` | runner | bench |
 | runner `process_router` | extract with OBX-5 plan lookup (f32 decoded, others sliced) | `process_extract_routed` | runner | bench |
 | runner `process_full` | Session-equivalent add/take | `process_session` | runner | bench |
 | runner `checksum_mode` (`--checksum`; moved to `core/tests/number_digest.cpp`, ctest `number_digest`) | FNV-1a over decoded number bits (cross-build identity) | `number_digest` tool (ISS-197) | e2e_bench.sh (not verified), docs | tool |

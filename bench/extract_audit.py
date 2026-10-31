@@ -27,8 +27,6 @@ def main(argv=None):
     if a.contestant in CANNOT_MEET or a.contestant not in run_bench.MAKERS:
         print(f"{a.contestant}: cannot meet the extract/4 definition", file=sys.stderr)
         return 3
-    if a.contestant == "hl7core-py":  # frugal: ISS-206  pending step 5: still the extract/3 rule (no OBX-2 gate)
-        print("hl7core-py: PENDING extract/4 (ISS-206 step 5): this line follows extract/3, not comparable", file=sys.stderr)
     if a.contestant in run_bench.BASELINES:
         run_bench._check_ref()  # HL7LITE_REF set: hl7lite must come from that checkout
     fn = run_bench.MAKERS[a.contestant]("extract")

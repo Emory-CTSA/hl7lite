@@ -83,6 +83,7 @@ class PlanExtractor {
   // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
   // one comparison).
   void begin(const Message& m) {
+    if (rules_) rules_->begin_message(m);
     const std::string_view v = m.segment_count() ? m.field(0, 12) : std::string_view();
     // last_n_ > 8: nothing cached. A text of up to 8 bytes is compared as one packed word (two overlapping loads).
     const std::uint64_t key = v.size() <= 8 ? pack8(v.data(), v.size()) : 0;

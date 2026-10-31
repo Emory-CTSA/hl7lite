@@ -6,7 +6,9 @@
   "impl_seeds": {},
   "impl_component": {},
   "class_rules": {
-    "all": [],
+    "all": [
+      "bench/profiles/extract4.profile.json"
+    ],
     "none": [
       "AGENTS.md",
       "bench/results/summary.md",
