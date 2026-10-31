@@ -57,6 +57,7 @@ type row struct {
 MsgsSubset bool    `json:"msgs_subset,omitempty"`
 	ErrPos     [][4]int `json:"error_positions,omitempty"`
 	RecCk      *recCk   `json:"records_checksum,omitempty"` // frugal: ISS-168 task records only
+	Group      int      `json:"group"`                      // frugal: ISS-189 messages per timed call
 }
 
 // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
@@ -342,6 +343,7 @@ func main() {
 	var listPath string
 	budget := math.Inf(1) // optional --budget SECS: stop after a pass once timed total >= budget
 	threads := runtime.NumCPU()
+	grp := 1
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -358,6 +360,12 @@ func main() {
 		case "--threads":
 			i++
 			threads, _ = strconv.Atoi(args[i])
+		case "--group": // frugal: ISS-189 messages per timed call (batches never span files)
+			i++
+			grp, _ = strconv.Atoi(args[i])
+			if grp < 1 {
+				grp = 1
+			}
 		case "--budget":
 			i++
 			budget, _ = strconv.ParseFloat(args[i], 64)
@@ -452,6 +460,7 @@ func main() {
 				var ex extractSum
 				var cs checks
 				var rs recSum
+				var oks []bool
 				for atomic.LoadInt32(&cutFlag) == 0 {
 					if expired() {
 						atomic.StoreInt32(&cutFlag, 1)
@@ -468,37 +477,39 @@ func main() {
 					}
 					recs := splitRecords(data)
 					var dur time.Duration
-					for ri, r := range recs {
+					for g0 := 0; g0 < len(recs); g0 += grp {
 						if atomic.LoadInt32(&cutFlag) != 0 || expired() {
 							atomic.StoreInt32(&cutFlag, 1)
 							break
 						}
-						p.bytes += int64(len(r))
-						p.msgs++
+						g1 := g0 + grp // frugal: ISS-189 one clock pair per call of grp records; the file's last call takes the remainder
+						if g1 > len(recs) {
+							g1 = len(recs)
+						}
+						oks = oks[:0]
 						t0 := time.Now()
-						var ok bool
-						if records {
-							ok = processRecords(r, &rs)
-						} else {
-							ok = process(r, extract, &cs, &ex)
-						}
-						var d time.Duration
-						if records { // frugal: ISS-168 the timer stops before the (untimed) counts of an accepted record
-							d = time.Since(t0)
-							if ok {
-								lexCounts(r, &cs)
+						for _, r := range recs[g0:g1] {
+							if records {
+								oks = append(oks, processRecords(r, &rs))
+							} else {
+								oks = append(oks, process(r, extract, &cs, &ex))
 							}
 						}
-						if !ok {
-							p.errs++
-							if keep && len(p.ep) < 20 {
-								p.ep = append(p.ep, [4]int{fi, ri, len(r), segCount(r)})
-							}
-						}
-						if !records {
-							d = time.Since(t0)
-							if ok {
-								rawValues(r, &cs) // frugal: ISS-169 ISS-173  the lexical value count is an equivalence count: untimed (extract and tokenize)
+						d := time.Since(t0)
+						for k, r := range recs[g0:g1] { // untimed: the equivalence counts of accepted records and the error accounting
+							p.bytes += int64(len(r))
+							p.msgs++
+							if oks[k] {
+								if records {
+									lexCounts(r, &cs) // frugal: ISS-168
+								} else {
+									rawValues(r, &cs) // frugal: ISS-169 ISS-173
+								}
+							} else {
+								p.errs++
+								if keep && len(p.ep) < 20 {
+									p.ep = append(p.ep, [4]int{fi, g0 + k, len(r), segCount(r)})
+								}
 							}
 						}
 						dur += d
@@ -522,7 +533,7 @@ func main() {
 		atomic.StoreInt64(&nextFile, 0)
 		atomic.StoreInt32(&cutFlag, 0)
 		atomic.StoreInt32(&anyDone, 0)
-		if math.IsInf(budget, 1) || budget > 1e9 {
+		if math.IsInf(budget, 1) || budget >= 1e9 || budget <= 0 { // ISS-187: --budget 0 = no time stop
 			deadline = time.Time{}
 		} else {
 			deadline = time.Now().Add(time.Duration(budget * float64(time.Second)))
@@ -623,7 +634,7 @@ func main() {
 		}
 	}
 	rows = append(rows, row{"hl7bench/1", contestant, version, task, cls, m.msgs, m.bytes, len(passes), m.secs,
-		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, mc, pc, mach, subset, ep, rck})
+		float64(m.msgs) / m.secs, float64(m.bytes) / 1e6 / m.secs, pct(0.5), pct(0.99), peakRSS(), m.T, m.errs, mc, pc, mach, subset, ep, rck, grp})
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", " ")

@@ -106,6 +106,7 @@ def env(tmp_path, monkeypatch):
         (d / f"f{k}.hl7").write_text(MSG.format(i=k) + "\n\n")
     man = {"cpp-split-baseline": {"cmd": ["x"], "tier": "frozen"}, "cpp-measured": {"cmd": ["x"], "tier": "measured"}}
     monkeypatch.setattr(run_bench, "load_manifest", lambda: man)
+    monkeypatch.setattr(run_bench, "DEFAULT_CALL_MODES", (1,))  # frugal: ISS-189  these tests count per-message calls (batched mode: test_bench_group.py)
     monkeypatch.setattr(run_bench, "preflight", lambda names: [])
     st = {"calls": [], "threads": [], "active": 0, "peak": 0, "groups": [], "lock": threading.Lock(), "sleep": 0.0}
 

@@ -99,6 +99,18 @@ def cell(row):
     return key(row)[:6]
 
 
+# frugal: ISS-189
+def cells(rows):
+    """{cell: row} over current rows. A cell can hold several rows (one per group size); the per-message row (group 1 or none)
+    represents it whatever the order, so --resume and the frozen-tier rule never depend on the batched row's position."""
+    out = {}
+    for r in rows:
+        c = cell(r)
+        if c not in out or (r.get("group") or 1) == 1:
+            out[c] = r
+    return out
+
+
 # frugal: REQ-040
 def current(rows):
     """Latest row per key (a later row wins, skipped or not), in first-appearance key order."""

@@ -128,6 +128,18 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
   REQUIRE(parse(text, m).ok());
   cached.begin_message(m);
   CHECK(cached.engine_for(m, 3, 5) == EngineId::f32);
+  // same object re-parsed, NO begin_message: the generation counter drops the cache
+  const char* obr[] = {"GLU", "NA", "GLU", "NA"};
+  const char* mh[] = {"ORU^R01", "ORU^R01", "ADT^A01", "ORU^R01"};
+  cached.begin_message(m);
+  for (int i = 0; i < 4; ++i) {
+    text = string("MSH|^~\\&|A|F|A|B|20240101||") + mh[i] + "|1|P|2.5.1\rPID|1||123\rOBR|1|||" + obr[i] + "\rOBX|1|NM|BIG||1\r";
+    REQUIRE(parse(text, m).ok());
+    const PlanRef a = cached.plan_for(m, 3, 5), b = plain.plan_for(m, 3, 5);
+    INFO("reparse " << i);
+    CHECK(a.n == b.n);
+    CHECK(a.single_engine() == b.single_engine());
+  }
 }
 
 // frugal: verifies REQ-055

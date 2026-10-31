@@ -222,6 +222,10 @@ class Message {
 
   void clear();
 
+  // Incremented by every parse and clear(): lets a cache keyed on a Message detect a re-parse at the same address (Resolver::begin_message).
+  // frugal: REQ-055
+  std::uint64_t generation() const { return generation_; }
+
  private:
   friend Status parse(std::string_view, Message&);
   friend Status parse(std::string_view, Message&, ParseOptions);
@@ -263,6 +267,7 @@ class Message {
   detail::IndexBuf seg_begin_, seg_end_, seg_term_;  // start, end (terminator excluded), terminator run length
   detail::IndexBuf first_;                           // segment_count()+1 prefix into field_begin_
   detail::IndexBuf field_begin_;                     // start offset of each token (after the separator)
+  std::uint64_t generation_ = 0;                     // parse/clear counter
   bool has_escape_ = false;                          // the escape character occurs outside MSH-2
   // frugal: ISS-163  the repetition separator occurs outside MSH-2 (rep_any_; seg_rep_ per segment, filled only then), or
   // was not scanned for (rep_all_)

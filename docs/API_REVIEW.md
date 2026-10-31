@@ -1,7 +1,7 @@
 # API/ABI review: inventory, naming, deprecation (ISS-190, ISS-191, ISS-192)
 
-Status: report only, 2026-10-31, branch p0-hl7core-plan (working tree, uncommitted ISS-182/184 moves included). Nothing has been moved
-or renamed. Every proposal here waits for the owner's decision and becomes its own item.
+Status: report only, 2026-10-31, branch p0-hl7core-plan, updated to HEAD bcaa6d8 (a8b7962, 5190b3c, bcaa6d8). Resolved findings are marked
+"done <commit>"; no placement or name proposal has been applied. Every proposal here waits for the owner's decision and becomes its own item.
 
 Classes used (owner's framing): **core** (the product pipeline and its C ABI), **binding** (Python product API), **compat**
 (hl7lite-shaped layers kept for old callers or parity), **prim** (primitive parsers: token and field value decoders), **test**
@@ -37,12 +37,12 @@ All rows are ABI-visible (yes). Current location: core.
 | `hl7c_column_info/validity/data/offsets` | :85-88 | read-only access to a column's null bitmap, values and offsets (zero copy) | core | B (`Batch.*`, numpy views), T | - |
 | `hl7c_extractor` (opaque), `hl7c_column_spec`, `hl7c_report` | :96-114 | generic plan extractor handle; caller-defined column; cumulative counters (rounded, too_wide, bad, first too_wide position) | core | B (`Extractor`), T, Bn (records/extract glue) | - |
 | `hl7c_batch_create_columns` | :116 | empty batch with a caller-defined column table | core | B (`new_batch`), T, Bn | - |
-| `hl7c_extractor_create/free` | :119-120 | extractor with a profile (time zone only) | core | B, T, Bn | - |
+| `hl7c_extractor_create/free` | :119-120 | extractor with a profile: time zone, and the profile's `value_rules` (`set_value_rules`, c_api.cpp; behavior only, no ABI change) | core | B, T, Bn | - |
 | `hl7c_extractor_bind` | :122 | map (segment, field) to N consecutive columns; values decoded by that field's routing plan | core | B, T, Bn | - |
 | `HL7C_ITEM_*` defines (5), `hl7c_extractor_bind_kind` | :125-130 | bind special items: dictionary index of OBX-3/OBX-6/MSH-3/MSH-4, partition key | core | B, T | - |
 | `hl7c_extractor_set_dictionaries/clear_dictionaries/dictionary_text` | :132-135 | interning of repeated texts into uint16 indexes | core | B, T | - |
 | `hl7c_extractor_set_extras` | :136 | the column that receives every field not bound to a typed column ("extras": raw text with its position) | core | B, T, Bn | - |
-| `hl7c_extractor_store_message` | :138 | parse one message, append one row | core | B, T, Bn (records, extract/3 glue) | NAME (minor) |
+| `hl7c_extractor_store_message` | :138 | parse one message, append one row | core | B, T, Bn (records glue; extract/4 no longer uses it, see `EqExtract`) | NAME (minor) |
 | `hl7c_extractor_store_rows` | :140 | parse one message, append one row per OBX (or other row segment) | core | B, T | NAME (minor) |
 | `hl7c_extractor_report/reset_report` | :141-142 | read/zero counters | core | B, T | - |
 | `hl7c_rows` (opaque), `HL7C_ROWS_*` defines (9) | :149-158 | legacy hl7lite row builder (4 kinds + pat_infos) and its site options | compat | T only (legacy_rows_test, compat_client); B `Rows` (deprecated, warns) | see 2(d) |
@@ -80,10 +80,11 @@ ABI-visible: no for all (header-only or C++ API). Current location: core (produc
 |---|---|---|---|---|---|
 | `Status`, `status_name`, `ParseOptions` | message.hpp:36-53 | parse result; option to skip the escape scan | core | P, Bn, T | - |
 | `detail::Scan`, `parse_as`, `scan_available` | message.hpp:109-124 | force the scalar/SSE2/AVX2 tokenizer path | core (keep as test hook) | T, MB | DUP enum of `SimdTier` (engine.hpp:47); NAME (`Scan` collides with `hl7c_scan_*`) |
-| `Message` | message.hpp:129-272 | one parsed message: segment/field offsets into the original text, zero copy | core | P, B (indirect), Bn, T | - |
+| `Message` | message.hpp:129-275 | one parsed message: segment/field offsets into the original text, zero copy | core | P, B (indirect), Bn, T | - |
+| `Message::generation()` (new, 5190b3c) | message.hpp:225-227 | counter incremented by every parse and `clear()`; lets a cache detect a re-parse at the same address | core | P (`Resolver::begin_message`), T (router_test) | - |
 | `parse(buf, Message&[, opts])` | message.hpp:302-303 | tokenize one message into a reused Message | core | P, Bn, bench_c, T | - |
 | `segment_tag` | message.hpp:277-282 | 3-letter segment id as an integer for fast compare | core | P, Bn | - |
-| `Quarantine`, `BatchReport`, `parse_batch` | message.hpp:307-369 | parse many records; collect failures | core (doubtful) | T only (e2e, engine, fuzz, message tests); `BatchReport` also used by PlanExtractor | product API with test-only callers (not verified for out-of-tree use) |
+| `Quarantine`, `BatchReport`, `parse_batch` | message.hpp:307-369 | parse many records; collect failures | core (doubtful; D4 open) | T only (e2e, engine, fuzz, message tests); `BatchReport` also used by PlanExtractor | documented public C++ API since ISS-204 (docs/HL7CORE_PY.md 4b; contract comment at message.hpp:348-352); not in the ABI snapshot or compat tests; test-only callers |
 | `Separators` | separators.hpp:11-17 | field/component/repetition/escape/subcomponent characters | core | all | - |
 | `for_each_split`, `for_each_repetition/component/subcomponent` | text.hpp:148-162 | call f for each piece between one separator | prim | P, Bn, T | - |
 | `unescape` | text.hpp:177-220 | decode HL7 escape sequences | prim | P, T | - |
@@ -98,9 +99,9 @@ ABI-visible: no for all (header-only or C++ API). Current location: core (produc
 | `detail::float_token`, `detail::fs_*` | text.hpp:1979, :2046-2081 | one token -> float with ok/rounded/too_wide/bad status | prim (make public) | P: bed_rows.cpp:974, :1130, :1162; cmp.hpp:127; T | DETAIL-LEAK; NAME |
 | `decode_floats` | text.hpp:2691-2707 | walk a field, store float32 (D2 rules) | prim | P via `F32` engine and bed_rows.cpp:1145; bench_c scan; MB; T | NAME |
 | `decode_numbers(float*)` | text.hpp:2715-2718 | alias of `decode_floats` | prim (alias) | Bn runner, bench_c scan, MB, T | NAME (says "numbers", means float32) |
-| `decode_numbers(double*)` [[deprecated]] | text.hpp:2721-2725 | forwarder to `decode_numbers_f64` | deprecate/remove | T (deprecated_api_test, no_double_number_api.cmake), runner legacy-lib build | - |
-| `for_each_number` [[deprecated]] | text.hpp:2728-2732 | forwarder to `for_each_number_f64` | deprecate/remove | T, runner legacy-lib build | - |
-| `TimeValue`, `TimeParser`, `TimeResolver`, `TimeBrief`, `TimeCount`, `time_err_name` | time.hpp:53-165 | HL7 DTM text -> UTC ns with the profile zone, DST fold/gap rules | prim | P (bed_rows, extract), B (indirect), T | the one timestamp routine (copies: see 2(e)) |
+| `decode_numbers(double*)` (no longer `[[deprecated]]`: done a8b7962, ISS-198/DES-034) | text.hpp:2720-2723 | forwarder to `decode_numbers_f64` | forwarder (owner: keep or remove, section 3) | T (deprecated_api_test, no_double_number_api.cmake adjusted), runner legacy-lib build | - |
+| `for_each_number` (no longer `[[deprecated]]`: done a8b7962) | text.hpp:2727-2729 | forwarder to `for_each_number_f64` | forwarder (as above) | T, runner legacy-lib build | - |
+| `TimeValue` (new field `gap_seconds`, a8b7962, ISS-199: C++ API only, layout change before `utc_ns`; not in the C ABI), `TimeParser`, `TimeResolver`, `TimeBrief`, `TimeCount`, `time_err_name` | time.hpp:56-168 | HL7 DTM text -> UTC ns with the profile zone, DST fold/gap rules | prim | P (bed_rows, extract), B (indirect), T (time_test) | the one timestamp routine (copies: see 2(e)) |
 | `decode_times`, `decode_times_brief` | time.hpp:222-229 | walk a field of timestamps into ns | prim | P via `DtEngine`, MB, T | - |
 | `TodValue`, `parse_tod`, `parse_tod_reference`, `TodCount`, `TodOut`, `decode_tods(_brief)` | time.hpp:240-416 | time-of-day (TM) tokens | prim | P via `Tod` engine, MB, T | `*_reference` TEST-IN-PRODUCT |
 | `I64Parse`, `i64_parse`, `i64_parse_reference`, `DecValue`, `DecParse`, `dec_parse`, `dec_parse_reference` | dec.hpp:33-194 | int64 and exact decimal (mantissa + scale) tokens | prim | P via `I64`/`Dec` engines; T, MB | `*_reference` TEST-IN-PRODUCT |
@@ -112,13 +113,14 @@ ABI-visible: no for all (header-only or C++ API). Current location: core (produc
 | `engine_name`, `engine_from_name`, `EngineOps`, `EngineList`, `engine_ops`, `engine_instantiated` | engine.hpp:592-691 | type-erased engine table indexed by `EngineId` | core | P (extract.cpp:202), T | - |
 | `PlanEntry`, `plan_shape`, `plan_maxc`, `PlanRef`, `Routing*Spec`, `routing_key`, `RoutingTable`, `routing_version_index`, `engine_plan`, `obx5_plan`, `routing_err_name`, `build_routing` | router.hpp:26-207 | the schema-based parse plan: (version, segment, field) or OBX-2 type -> list of (component, engine, target) | core | P (extract, recipe value rules), Bn (`--router`), MB, T | - |
 | `SliceRec`, `slice_field`, `slice_into` | slicer.hpp:34-292 | cut a field into the pieces a plan names | core | P (extract), Bn, MB, T (`slice_into` T only) | - |
-| `TextDictionary`, `PlanExtractor` | extract.hpp:51-295 | generic extractor: plan-dispatched typed columns + extras + dictionaries | core | P (C ABI extractor), Bn (`--router` uses `obx5()` lookup only), T | - |
+| `TextDictionary`, `PlanExtractor` | extract.hpp:51-295 | generic extractor: plan-dispatched typed columns + extras + dictionaries | core | P (C ABI extractor), Bn (`--router` uses `obx5()` lookup only; `process_eq` and `EqExtract` use `plan()`), T | - |
+| `PlanExtractor::set_value_rules(shared_ptr<const Profile>)`, `has_rules()` (new, 5190b3c) | extract.hpp:104-110 | opt-in per-thread rule router: builds a `Resolver` only if the profile has `value_rules`; `plan()` then answers from the rules (else unchanged, one branch); `obx5(ty)` never consults rules | core | P (`hl7c_extractor_create`, c_api.cpp), Bn (process_eq, EqExtract), T (router_test, extract_test) | not thread-safe: one extractor per thread; a loop using `obx5()` must test `has_rules()` |
 | `Profile` structs (`ProfileError`..`LoadResult`), `profile_err_name`, `load_profile`, `regex_in_subset` | profile.hpp:58-316 | site Profile model and loader | core | P, tools/profile, T | - |
-| `Result`, `HookOutputs`, `HookArgs`, `HookFn`, `HookRegistry`, `Resolver`, `code_name` | recipe.hpp:42-190 | evaluates the Profile's recipes/dispatch rules on a message | core | P (bed_rows, legacy_rows), T | - |
+| `Result`, `HookOutputs`, `HookArgs`, `HookFn`, `HookRegistry`, `Resolver` (+ `begin_message`, new 5190b3c: per-message cache of value_rule tests, keyed on message address and `Message::generation()`), `code_name` | recipe.hpp:42-195 | evaluates the Profile's recipes/dispatch rules on a message | core | P (bed_rows, legacy_rows, PlanExtractor), T | - |
 | `ExampleFailure`, `check_examples` | recipe.hpp:193-198 | run the Profile's embedded examples | core (tool support) | tools/profile, T | - |
 | `Sha256`, `sha256_hex`, `Coding*`, `CsvError`, `compile_coding_csv`, `LoadedCoding`, `load_coding` | coding.hpp:30-181 | site code-mapping tables (CSV -> compiled), integrity hash | core | P (profile load), tools/profile, T | - |
 | `fixed_width`, `is_varlen`, `TargetColumns`, `target_columns`, `Column`, `RunCol`, `ReserveHint`, `utf8_decode`, `valid_utf8`, `RecordBatch` | batch.hpp:29-264 | columnar record batch (struct of arrays) and append helpers | core | P, B (via C ABI), T | - |
-| `BedOptions`, `BedReport`, `BedOutputs`, `BedRowBuilder`, `bed_err_name`, `bed_schema_kind` | bed_rows.hpp:77-281 | the streaming bed-centric builder behind `hl7c_session_*` | core | P (C ABI session), Bn (runner `full`), T | numbers bypass the plan (2(b)); timestamps parsed twice (ISS-199) |
+| `BedOptions`, `BedReport`, `BedOutputs`, `BedRowBuilder`, `bed_err_name`, `bed_schema_kind` | bed_rows.hpp:77-281 | the streaming bed-centric builder behind `hl7c_session_*` | core | P (C ABI session), Bn (runner `full`), T | numbers bypass the plan (2(b)); timestamps parsed twice: done a8b7962 (ISS-199, `TimeValue::gap_seconds`) |
 | `LegacyOptions`, `LegacyRowBuilder`, `legacy_kind_name`, `legacy_columns`, `legacy_err_name` | legacy_rows.hpp:30-125 | hl7lite-parity row builder (adt/vitals/alarm/waveform + pat_infos) | compat | C ABI `hl7c_rows_*`; T (legacy_rows_test; bed_rows_test differential oracle :979) | see 2(d) |
 | `json::Error`, `json::Value`, `json::Document`, `json::equal`, `json::error_name` | json.hpp:38-114 | small JSON reader for the Profile | core | P | - |
 | `write_canonical`, `fnv1a64`, `digest_hex` | canonical.hpp:21-23 | deterministic text dump of a batch and its hash (golden tests) | test | T (batch, canonical, capi, e2e tests; canon_dump) | TEST-IN-PRODUCT (built into the product library) |
@@ -135,11 +137,12 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 |---|---|---|---|---|---|---|
 | `_core.ABI_VERSION`, `abi_version`, `schema_json`, `kind_names` | src/bindings.cpp:472-480 | C ABI version check, schema text, kind list | binding | binding | `__init__._check_abi`, T | - |
 | `Batch` (`rows`, `column_count`, `column_info(s)`, `strings`, `validity`, `data`, `offsets`) | src/bindings.cpp:486-529 | numpy views onto a C batch's buffers (zero copy) | binding | binding | session.KindBatch, Bn, T | - |
-| `Batch.extras_table` | src/bindings.cpp:297-338, :507 | pivot the extras entries of one segment into a set_id x field table of raw texts | binding | binding (pending owner; ISS-193 left it open) | Bn (run_bench.py:406-415), T (test_extras_select) | NAME |
-| `Batch.extras_numbers` + `decimal_token` (DONE ISS-193: now `hl7core.bench.extras_numbers`, src/bench.cpp, over `decode_numbers_f64`) | src/bindings.cpp:346-377, :125-153 (removed) | split extras entries into tokens and convert each with the benchmark number rule | binding | bench (ISS-193) | Bn (run_bench.py:416), T | DUP (recbench::number, bench/records.py); BENCH-IN-PRODUCT |
-| `Batch.extras_epoch_ns` + `epoch_token` (DONE ISS-193/194: now `hl7core.bench.extras_epoch_ns` over `TimeParser`; `epoch_token` deleted) | src/bindings.cpp:384-406, :161-212 (removed) | convert extras timestamps with the benchmark epoch rule (no zone) | binding | remove (ISS-194) or bench (ISS-193) | Bn (records glue: not verified which), T | DUP of TimeParser and recbench::epoch_parts; BENCH-IN-PRODUCT |
+| `Batch.extras_table` | src/bindings.cpp:151-200, :298 (`ExtrasView` now in src/extras_view.hpp, shared with bench.cpp) | pivot the extras entries of one segment into a set_id x field table of raw texts | binding | binding (pending owner D3; ISS-193 left it open) | Bn (run_bench.py), T (test_extras_select) | NAME |
+| `Batch.extras_numbers` + `decimal_token` (done a8b7962, ISS-193: removed from bindings.cpp; now `hl7core.bench.extras_numbers`, src/bench.cpp:71-100, over `decode_numbers_f64`) | src/bench.cpp:71-100 | split extras entries into tokens and convert each | bench | bench (done) | Bn (run_bench.py), T (test_bench_extras) | no longer in product bindings |
+| `Batch.extras_epoch_ns` + `epoch_token` (done a8b7962, ISS-193/194: `hl7core.bench.extras_epoch_ns` over `TimeParser`, src/bench.cpp:101-128; `epoch_token` deleted) | src/bench.cpp:101-128 | convert extras timestamps (no zone) | bench | bench (done) | Bn (records glue), T (test_bench_extras) | no longer in product bindings |
+| `hl7core.bench.EqExtract(profile_json).run(msg)` (new, 5190b3c, ISS-206) | src/bench.cpp:129-200, :237; hl7core/bench/__init__.py:20-24 | extract/4 for hl7core-py: same route as the C++ `process_eq` (PlanExtractor `plan()` with `bench/profiles/extract4.profile.json`); returns (touched, tokens, one ndarray per decoded OBX-5); glue only sums | bench | bench | Bn (run_bench.py), T (test_bench_eq_extract) | - |
 | `new_batch` | src/bindings.cpp:531 | batch with a caller-defined column table | binding | binding | Bn, T | - |
-| `Extractor` (`bind`, `bind_kind`, `set_dictionaries`, `clear_dictionaries`, `dictionary_text`, `set_extras`, `store_message`, `store_rows`, `report`, `reset_report`) | src/bindings.cpp:549-610 | generic plan extractor (C ABI `hl7c_extractor_*`) | binding | binding | Bn (records glue, extract/3 glue), T | NAME (minor) |
+| `Extractor` (`bind`, `bind_kind`, `set_dictionaries`, `clear_dictionaries`, `dictionary_text`, `set_extras`, `store_message`, `store_rows`, `report`, `reset_report`) | src/bindings.cpp:549-610 | generic plan extractor (C ABI `hl7c_extractor_*`) | binding | binding | Bn (records glue; extract/3 glue removed, a8b7962/5190b3c), T | NAME (minor) |
 | `_core.Rows` (`option`, `kind_names`, `error_name`, `new_batches`, `extract`) | src/bindings.cpp:615-660 | legacy rows (C ABI `hl7c_rows_*`) | binding | compat (deprecate) | `hl7core.Rows` subclass only | - |
 | `hl7core.Rows` | hl7core/__init__.py:16-22 | same, warns DeprecationWarning (ISS-135) | binding | compat (remove at ABI 6) | T (test_session.py:17-25 smoke) | - |
 | `_core.Profile`, `profile_load`, `bed_error_names` | src/bindings.cpp:667-692 | site Profile handle | binding | binding | session.py | - |
@@ -154,7 +157,7 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | `MessageRecords`, `parse_message` | session.py:534-560 | one-message convenience; with `stream=` it **takes that stream's pending batches** | binding | binding | compat, T | NAME (side effect on `stream`) |
 | `format_time` | session.py:579-593 | ns -> ISO text in the profile zone | binding | binding | compat, T | formatting only, no parser |
 | `canonical_text`, `fnv1a64` | hl7core/canonical.py:48-88; exported in `__init__.py:3,7` | Python twin of the C++ canonical dump (golden digests) | binding (public) | test (`hl7core.testing`) | T (test_canonical, test_e2e, test_extract) | TEST-IN-PRODUCT (public names) |
-| `HAS_EXTRAS_TABLE`, `HAS_EXTRAS_EPOCH` (DONE ISS-193: `HAS_EXTRAS_EPOCH` and `HAS_EXTRAS_NUMBERS` live in `hl7core.bench`; `HAS_EXTRAS_TABLE` covers `extras_table` only) | __init__.py:33-34 | feature flags for the ISS-181 accessors | binding | bench (move with ISS-193) | Bn (run_bench.py:398) | `HAS_EXTRAS_TABLE` also covers `extras_numbers` (NAME) |
+| `HAS_EXTRAS_TABLE` (done a8b7962, ISS-193: `HAS_EXTRAS_EPOCH`, `HAS_EXTRAS_NUMBERS` (and `HAS_EQ_EXTRACT`) live in `hl7core.bench`; `HAS_EXTRAS_TABLE` covers `extras_table` only) | __init__.py:34 | feature flag for `Batch.extras_table` | binding | binding (follows D3) | Bn (run_bench.py) | - |
 | `_bench.scan`, `scan_one`, `scan_buffer`, `SCAN_MODES` | src/bench.cpp:63-98 | Python access to `hl7c_scan_*` | bench (ISS-184) | bench | hl7core.bench | - |
 | `hl7core.bench.ScanCounts`, `scan`, `scan_buffer` | hl7core/bench/__init__.py:17-42 | named-tuple results of the scan hooks | bench | bench | Bn (run_bench.py:485-593), T (test_scan) | NAME (mode names) |
 | `_testing.fixture_batch` / `hl7core.testing.fixture_batch` | src/testing.cpp:17; testing/__init__.py:11-14 | seeded synthetic batch | test (ISS-182) | test | T | - |
@@ -169,32 +172,35 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 |---|---|---|---|---|---|---|
 | `hl7core-profile` (`check`, `examples`, `resolve`, `table compile/verify`) | core/tools/profile/cli.cpp:111-344, main.cpp:5 | site Profile authoring CLI | core tool | core (tool) | users, T (profile_tool_test) | NAME risk: "profile" vs profiling |
 | `schemagen` | core/tools/schemagen/schemagen.cpp | schema/*.yaml -> hl7core_schema.h, records.hpp | core tool | core (build tool) | build | - |
+| `tools/gen_field_engines.py`, `tools/render_field_tables.py` | tools/gen_field_engines.py:79, :512; render_field_tables.py:127 | generate routing/field tables from the HL7 spec checkout; since a8b7962 they refuse to write when the spec commit differs from schema/hl7_spec.lock unless `--allow-lock-mismatch` | core tool | core (build tool) | build, developers | - |
+| `number_digest` (new, a8b7962, ISS-197; replaces runner `checksum_mode`) | core/tests/number_digest.cpp; ctest `number_digest` (core/tests/CMakeLists.txt:30-34, number_digest.cmake) | FNV-1a over decoded number bits of a fixture: proves two builds decode the same values; not in the library or C ABI | test + prof | test + prof (placement per ISS-190 owner review) | ctest, tools/e2e_bench.sh | - |
 | `simd_bench` | core/bench/simd_bench.cpp (2177 lines) | ns/token of number walk, split, tokenizer paths | prof | prof | developers, docs/SIMD_BASELINE.md | - |
 | `floats_bench`, `ints_bench`, `doubles_bench`, `time_bench`, `engines_bench`, `router_bench` | core/bench/*.cpp | cycles/token micro-benchmarks of one engine each | prof | prof | developers, tools/*_report.py | `doubles_bench` uses the deprecated `for_each_number` names (comment :3) |
 | `hl7bench::run`, `Checks`, `rss_kb`, `cpu_model`, `count_segments`, `has_full/has_untimed/has_records` | bench/runners/cpp/harness.hpp:30-330 | shared CLI, threading, timing and JSON report for every C++ contestant | bench | bench | runners (cpp, hl7core) | - |
 | runner `process` | bench/runners/hl7core/hl7core_runner.cpp:306-363 | tokenize (parse only) or extract (NM/NA OBX-5 decoded by f32 / `--f64` callback / `--f64-bulk` array; other fields' sizes summed) | bench | bench | run_bench | NAME (one function, 5 tasks/modes); DUP of bench_c scan extract |
-| runner `process_eq` | :383-460 | equal-work extract/4: OBX-2 NM/NA gate, `PlanExtractor::plan` with the value_rules of bench/profiles/extract4.profile.json, then the plan's engine (f32 `decode_numbers` / f64 `for_each_number_f64`); legacy tree keeps the extract/3 loop | bench | bench (ISS-201/206 done) | run_bench extract | OK (recbench::number left for `records` and the legacy tree) |
-| runner `process_records` | :413-456 | equal-work records task with the shared epoch/number routines | bench | bench (ISS-194: TimeParser) | run_bench records | DUP epoch routine |
-| runner `process_full` | :463-476 | `BedRowBuilder.add` per message, `take` every N (512; `full-take --group N`) | bench | bench | run_bench full/full-take | - |
-| runner `process_router` / `router_slice` | :481-550 | extract with OBX-5 typed by `PlanExtractor::obx5()`; f32 plans decoded by `decode_numbers`, others only sliced | bench | bench | run_bench `--router` | does not call `PlanExtractor::put`, so no f64 entry is ever decoded |
+| runner `process_eq` | :385-460 | equal-work extract/4 (bench/SPEC.md): OBX-2 NM/NA gate, `PlanExtractor::plan` with the value_rules of bench/profiles/extract4.profile.json, then the plan's engine (f32 `decode_numbers` / f64 `for_each_number_f64`); replaces extract/3 for all contestants (done 5190b3c, ISS-201/206) | bench | bench | run_bench extract | OK (recbench::number left for `records` and the legacy tree) |
+| runner `process_records` | :462-510 | equal-work records task with `recbench::epoch_wrap` (core `TimeParser`, explicit offsets) and `recbench::number` | bench | bench | run_bench records | epoch DUP removed (a8b7962, ISS-194) |
+| runner `process_full` | :512-537 | `BedRowBuilder.add` per message, `take` every N (512; `full-take --group N`) | bench | bench | run_bench full/full-take | - |
+| runner `process_router` / `router_slice` | :539-610 | extract with OBX-5 typed by `PlanExtractor::obx5()`; f32 plans decoded by `decode_numbers`, others only sliced | bench | bench | run_bench `--router` | does not call `PlanExtractor::put`, so no f64 entry is ever decoded |
 | runner `sum_array` (2), `count_rep_comp`, `lexical_counts`, `column_bytes`, `batch_bytes`, `full_profile` | :82-250 | benchmark sinks and untimed counts | bench | bench | runner | `count_rep_comp` DUP of scan.cpp `rep_comp_count` |
 | runner `print_number_stats` (`--number-stats`) | :122-172 | print `NumberStats` after a run | prof | prof | developers | - |
-| runner `checksum_mode` (`--checksum`, `--cast-f32`) | :578-648 | FNV-1a over bit patterns of all decoded numbers: proves two builds decode the same values | bench | test + prof (ISS-197) | tools/e2e_bench.sh (not verified), docs | NAME |
+| runner `checksum_mode` (`--checksum`, `--cast-f32`) (done a8b7962, ISS-197: removed from the runner; now `number_digest`, see section 1.5 above) | hl7core_runner.cpp:44 (pointer comment) | FNV-1a over bit patterns of all decoded numbers | test + prof | test + prof | tools/e2e_bench.sh, docs | - |
 | runner `digit_stats_mode` (`--digit-stats`) + `Tally`, `KeySplit`, `LocStat`, `load_field_types`, `field_type` | :671-1096 | data survey: digits/significant figures per field type (counts only) | bench | prof | owner surveys, tools/hl7_field_types.py | - |
-| runner `epoch_mode` (`--epoch-ns`) (DONE ISS-194: removed; also in the Go/Rust/Java runners) | :1107-1114 | print epoch ns per line for the golden table | bench | remove (ISS-194) | tests (records_golden.json) | - |
+| runner `epoch_mode` (`--epoch-ns`) (done a8b7962, ISS-194: removed; also in the Go/Rust/Java runners) | (removed) | print epoch ns per line for the golden table | bench | removed | tests (tests/fixtures/profile/time_utc_table.json) | - |
 | runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string`, `rec_string` | :401-457, :1118-1173 | equal-work audit strings, compared with the Python glue | bench | bench | bench/extract_audit.py, tests/test_bench_*.py | NAME ("checksum" used for 3 different things) |
-| `recbench::epoch_parts/epoch_wrap/epoch_text` | bench/runners/hl7core/records.hpp:20-84 | benchmark epoch rule | bench | remove (ISS-194) | runner, floor.cpp | DUP |
-| `recbench::number` | records.hpp:88-110 | benchmark number rule (shape test + from_chars) | bench | bench (ISS-195 simplifies; ISS-196 replaces in hl7core) | runner `process_eq`, `process_records` | DUP of parse_double/decimal_token |
-| `recbench::Checksum` | records.hpp:113-124 | records task accumulator | bench | bench | runner | - |
-| `run_bench.py` | bench/run_bench.py | orchestrator: contestants, tasks, groups, report | bench | bench | users | - |
+| `recbench::epoch_parts/epoch_text` (done a8b7962, ISS-194: removed); `epoch_wrap` kept as a thin wrapper over core `TimeParser` | bench/runners/hl7core/records.hpp:20-33 | benchmark epoch (explicit offsets, no local epoch routine) | bench | bench | runner | DUP removed |
+| `recbench::number` | records.hpp:34-58 | benchmark number rule (shape test + from_chars) | bench | bench (ISS-195 simplified) | runner `process_records`, legacy tree | DUP of parse_double (`process_eq` no longer uses it, 5190b3c) |
+| `recbench::Checksum` | records.hpp:59-70 | records task accumulator | bench | bench | runner | - |
+| `run_bench.py` | bench/run_bench.py | orchestrator: contestants, tasks, groups, report; `--call-modes 1 100` batched call mode (done bcaa6d8, ISS-189); `--budget 0` = no time stop | bench | bench | users | - |
+| runner `--group N`, `--budget` | harness.hpp:92-101, :238; Go main.go, Rust main.rs, Java Runner.java | messages per timed call (batched mode) in the C++, hl7core, Go, Rust and Java runners; `--budget 0` = no time stop in all (done bcaa6d8, ISS-189/187; bench/SPEC.md) | bench | bench | run_bench, tests/test_bench_group.py | - |
 | `summarize.py`, `ledger.py`, `import_reports.py`, `group_report.py` | bench/*.py | reports and results ledger | bench | bench | users | - |
-| `records.py`, `records_glue.py`, `records_golden.json` (DONE ISS-194: epoch routine and golden table removed; table moved to tests/fixtures/profile/time_utc_table.json) | bench/ | shared records rule and per-contestant glue | bench | bench (epoch parts removed by ISS-194) | run_bench | DUP epoch/number |
+| `records.py`, `records_glue.py`, `records_golden.json` (done a8b7962, ISS-194: epoch routine removed, `timestamp_ns` in records.py uses `datetime`; native facilities in Go/Java, hand-written `epoch_parts` kept in Rust; golden table moved to tests/fixtures/profile/time_utc_table.json) | bench/ | shared records rule and per-contestant glue | bench | bench | run_bench | DUP number |
 | `extract_audit.py`, `debug_records.py`, `extract_records.py`, `inspect_record.py`, `gen_corpus.py` | bench/ | audit, failure reproduction, PHI-safe record inspection, synthetic corpus | bench | bench | users | - |
 | `tools/perf_stage.sh`, `tools/e2e_bench.sh`, `tools/*_report.py` | tools/ | per-stage profiling, before/after e2e runs, micro-bench reports | prof | prof | developers | out of the requested scope; listed for completeness, not reviewed |
 
 ### 1.6 Counts per recommended class (rows above; a row may group several symbols)
 
-139 rows in total; qualified recommendations ("core (doubtful)", "bench (ISS-196: ...)") are counted under their main class.
+Counts below are of the original review; rows added since (`Message::generation`, `set_value_rules/has_rules`, `EqExtract`, `number_digest`, the generator tools, `--group/--budget`) are not yet in the table (core +2, bench +3, test + prof +1, core tool +1), and rows now done (epoch, extras_numbers/epoch_ns, `checksum_mode`, `[[deprecated]]` forwarders) stay counted. 139 rows in total; qualified recommendations ("core (doubtful)", "bench (ISS-196: ...)") are counted under their main class.
 
 | Class | Rows |
 |---|---|
@@ -210,18 +216,18 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 
 ### 1.7 Misplaced items (summary)
 
-1. `Batch.extras_numbers` + `decimal_token` and `Batch.extras_epoch_ns` + `epoch_token` (bindings.cpp:125-212, :346-406): benchmark
-   rules in the product binding (ISS-193, ISS-194).
-2. `HAS_EXTRAS_TABLE` / `HAS_EXTRAS_EPOCH` (hl7core/__init__.py:33-34): benchmark feature flags in the public namespace.
+1. `Batch.extras_numbers` + `decimal_token` and `Batch.extras_epoch_ns` + `epoch_token`: benchmark rules in the product binding:
+   done a8b7962 (ISS-193/194; now in hl7core.bench).
+2. `HAS_EXTRAS_EPOCH` / `HAS_EXTRAS_NUMBERS`: done a8b7962 (moved to `hl7core.bench`); `HAS_EXTRAS_TABLE` stays (follows D3).
 3. `canonical_text`, `fnv1a64` exported from `hl7core` (__init__.py:3,7) and `write_canonical`/`fnv1a64`/`digest_hex` compiled into the
    product library (canonical.hpp): golden-test helpers.
 4. Legacy rows (`hl7c_rows_*`, `hl7c_extract_message`, `LegacyRowBuilder`, `hl7core.Rows`): compat code inside the core library and
    ABI with only test users.
-5. `checksum_mode` and `digit_stats_mode` in the benchmark runner: test/profiling tools (ISS-197 covers the first).
+5. `checksum_mode`: done a8b7962 (`number_digest`, ISS-197). `digit_stats_mode` in the benchmark runner: still open (profiling tool).
 6. `detail::float_token` used by bed_rows.cpp and cmp.hpp: a primitive parser hidden in `detail` but used as public API.
 7. Oracles (`*_reference`, `detail::ref_f32`, `detail::ref_int`) in product headers: test code. Low priority: they are the
    `reference()` half of the `Engine` concept, compiled only when called.
-8. `parse_batch`/`Quarantine` (message.hpp:307-369): product API whose only callers are tests (not verified for out-of-tree users).
+8. `parse_batch`/`Quarantine` (message.hpp:307-369): documented public API (ISS-204, docs/HL7CORE_PY.md 4b), not in the ABI snapshot or compat tests; only callers are tests; placement still D4.
 9. `SeparatorCounts` (corpus.hpp:11-15): only corpus_test uses it.
 10. bench_c scan extract duplicates the runner's `process()` loop.
 
@@ -242,7 +248,7 @@ ABI-visible: no (Python API; they call the C ABI). "py API" marks public Python 
 | Sign | `-`; `+` only before a digit or `.` | same | same | `+`/`-` | same |
 | Counters | none | `NumberCount{parsed, bad}` (too_wide/rounded stay 0) | same, counts continue past cap; slots `[stored, cap)` may hold scratch | `parsed, bad, too_wide, rounded` | status per token |
 
-`for_each_number` and `decode_numbers(double*)` are deprecated forwarders to the `_f64` forms; `decode_numbers(float*)` is
+`for_each_number` and `decode_numbers(double*)` are forwarders to the `_f64` forms (no longer `[[deprecated]]`, a8b7962, DES-034); `decode_numbers(float*)` is
 `decode_floats`. The two engines therefore disagree on exponent forms and on what out of range means: a token the f32 engine calls
 `bad` (`1e3`) the f64 engine accepts. Any f32-to-f64 fallback has to pick one grammar (ISS-195 moves exponent forms to tests).
 
@@ -323,11 +329,11 @@ the DV register are retired (owner).
 
 | # | Where | Duplicates | Minimal relocation |
 |---|---|---|---|
-| 1 | bindings.cpp:125-153 `decimal_token`, used by `extras_numbers` :346-377 | recbench::number (records.hpp:88), bench/records.py `number`, Go/Rust/Java glue; differs from both core engines (no exponent; out of range -> CPython `float()`, i.e. inf) | ISS-193: move `extras_numbers` to the `_bench` extension; decode with `decode_numbers_f64` (or the plan engines); delete `decimal_token` |
-| 2 | bindings.cpp:161-212 `epoch_token`, used by `extras_epoch_ns` :384-406 | recbench::epoch_parts (records.hpp:20), bench/records.py `epoch_ns`, Go/Rust/Java; core `TimeParser` | ISS-194: delete; contestants use TimeParser |
-| 3 | hl7core_runner.cpp:383-391 `process_eq` hand split + recbench::number | core engines | ISS-196 (after D1) |
+| 1 | `decimal_token` / `extras_numbers` | recbench::number, bench/records.py `number`, Go/Rust/Java glue | done a8b7962 (ISS-193): `extras_numbers` in `hl7core.bench` over `decode_numbers_f64`; `decimal_token` deleted |
+| 2 | `epoch_token` / `extras_epoch_ns` | benchmark epoch routine, Go/Rust/Java; core `TimeParser` | done a8b7962 (ISS-194): `epoch_token` and the benchmark epoch routine deleted; contestants use explicit offsets / native facilities (Rust keeps hand-written `epoch_parts`) |
+| 3 | `process_eq` hand split + recbench::number | core engines | done 5190b3c (ISS-201/206): extract/4 goes through `PlanExtractor::plan`; Python twin `EqExtract` |
 | 4 | bench_c scan.cpp:60-95 vs hl7core_runner.cpp:306-363 | same NM/NA walk twice; `rep_comp_count` vs `count_rep_comp` | one shared bench header in bench/runners/hl7core, or the runner calls `hl7c_scan_*` |
-| 5 | bed_rows.cpp:504, :526, :911 | timestamp parsed twice for the gap check | ISS-199 |
+| 5 | bed_rows.cpp:495-509 | timestamp parsed twice for the gap check | done a8b7962 (ISS-199): gap read from `TimeValue::gap_seconds` |
 | 6 | token splitters: `for_each_split` (text.hpp:148), `detail::for_each_token_at` (engine.hpp:258), `each_token` (extract.cpp:68), `sample_tokens` + hand loops (bed_rows.cpp:79, :1123, :1153) | the same rep/comp split rule, four times | product code, not benchmark; optional: one `for_each_token(field, seps, f)` in text.hpp |
 | 7 | `detail::Scan` (message.hpp:109) vs `SimdTier` (engine.hpp:47) | same scalar/sse2/avx2 enum | keep `SimdTier`, alias the other |
 | 8 | `canonical.py` vs canonical.cpp | intentional cross-language twin | move the Python exports to `hl7core.testing` |
@@ -360,24 +366,24 @@ Only names that mislead. "py" = public Python API (not C ABI but a user-visible 
 | `decode_numbers_f64` | walk a field into a double array | `decode_f64` | F64 engine, runner, micro-benches, tests | C++ |
 | `decode_floats` | walk a field into a float array | `decode_f32` | F32 engine, bed_rows, bench_c, tests | C++ |
 | `decode_numbers(float*)` | alias of decode_floats | remove after one release (alias `decode_f32`) | runner, bench_c, simd_bench, tests | C++ |
-| `for_each_number`, `decode_numbers(double*)` | deprecated forwarders | remove | deprecated_api_test, no_double_number_api.cmake, doubles_bench comment, runner legacy-lib build | C++ |
+| `for_each_number`, `decode_numbers(double*)` | forwarders to `_f64` (no longer `[[deprecated]]`, a8b7962) | remove, or keep as aliases (owner) | deprecated_api_test, no_double_number_api.cmake, doubles_bench comment, runner legacy-lib build | C++ |
 | `NumberCount` | counters of one field walk (too_wide/rounded only for f32) | keep; document per field | - | C++ |
 | `detail::CallSink` / `ArraySink` | where decoded values go: callback / array | `ValueCallback` / `ValueArray` | text.hpp only | internal |
 | "sink" in the runner/harness (`g_sink`), scan counts (`sink` field), slicer (`Sink&& sink`) | a value kept alive so the compiler cannot delete the timed work; in the slicer: the per-slice callback | `g_keep` / `keep_alive`; scan field `checksum_sum`; slicer `on_slice` | runner, bench_c, `_bench` ScanCounts, slicer callers | bench only; `hl7c_scan_counts.sink` is bench-lib |
 | `detail::Scan`, `parse_as(Scan, ...)` | tokenizer SIMD tier | `SimdTier` (one enum) | message tests, simd_bench | C++ |
 | `hl7c_scan_messages/buffer`, `HL7C_SCAN_TOKENIZE`, `TOKENIZE_PURE`, `EXTRACT`; Python `scan` modes `tokenize`, `tokenize-pure`, `extract` | parse + count values / parse only / parse + decode NM/NA f32 and sum | prefix `hl7cb_` (bench lib); modes `COUNT_VALUES`, `PARSE_ONLY`, `SUM_NUMBERS` (keep old strings as aliases for the bench fallbacks) | bench_c, `_bench`, run_bench, test_scan, test_abi | bench lib, not ABI |
 | `Batch.extras_table` | pivot one segment's extras into set_id x field raw text | `extras_pivot` (if kept in binding) | run_bench, test_extras_select | py |
-| `Batch.extras_numbers` | split extras tokens, benchmark number rule | moves to bench (ISS-193): `hl7core.bench.extras_decimal_tokens` | run_bench, tests | py |
-| `HAS_EXTRAS_TABLE` | covers extras_table **and** extras_numbers | moves with ISS-193; split into one flag per accessor | run_bench | py |
+| `extras_numbers` | split extras tokens, benchmark number rule | done a8b7962 (ISS-193): now `hl7core.bench.extras_numbers`; rename to `extras_decimal_tokens` optional | run_bench, tests | bench |
+| `HAS_EXTRAS_TABLE` | covers `extras_table` only | done a8b7962: one flag per accessor (`HAS_EXTRAS_NUMBERS`, `HAS_EXTRAS_EPOCH`, `HAS_EQ_EXTRACT` in `hl7core.bench`) | run_bench | py |
 | `Extractor` (py) | generic plan extractor with caller-defined columns | `PlanExtractor` (py name only; keep C `hl7c_extractor_*`) | run_bench, records_glue, tests | py |
 | `hl7c_extractor_store_message` / `store_rows` | one row per message / one row per row segment | keep (ABI cost); document | - | ABI |
 | `Rows` / `hl7c_extract_message` | legacy hl7lite rows | no rename: deprecated, remove at ABI 6 | - | ABI |
 | `parse_message(prof, text, stream=)` | adds to `stream` and takes its whole pending batches | drop `stream` (use Session directly) or rename `add_and_take` | compat, tests | py |
 | runner `process` | tokenize, or extract with NM/NA gate and three number modes | split: `process_tokenize`, `process_extract_typed` | runner only | bench |
-| runner `process_eq` | equal-work extract/4 | `process_extract_equal_work` | runner | bench |
+| runner `process_eq`; py `hl7core.bench.EqExtract` | equal-work extract/4 | `process_extract_equal_work`; `EqExtract` fine | runner | bench |
 | runner `process_router` | extract with OBX-5 plan lookup (f32 decoded, others sliced) | `process_extract_routed` | runner | bench |
 | runner `process_full` | Session-equivalent add/take | `process_session` | runner | bench |
-| runner `checksum_mode` (`--checksum`; moved to `core/tests/number_digest.cpp`, ctest `number_digest`) | FNV-1a over decoded number bits (cross-build identity) | `number_digest` tool (ISS-197) | e2e_bench.sh (not verified), docs | tool |
+| runner `checksum_mode` (done a8b7962, ISS-197: moved to `core/tests/number_digest.cpp`, target and ctest `number_digest`) | FNV-1a over decoded number bits (cross-build identity) | `number_digest` tool (name applied) | e2e_bench.sh, docs | tool |
 | runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string` | equal-work audit strings | `records_audit`, `extract_audit`, `extract_audit_string` | extract_audit.py, test_bench_* | bench |
 | `hl7core-profile` | site Profile CLI | keep; say "site profile" in help text to avoid confusion with profiling | - | tool |
 | `testing.files.read_hl7_file` vs `testing.compat.read_hl7_file` | file -> Outputs vs hl7lite signature | `files.read_outputs` | tests | test |
@@ -393,38 +399,38 @@ Only names that mislead. "py" = public Python API (not C ABI but a user-visible 
 | `hl7c_rows_*`, `hl7c_extract_message`, `HL7C_ROWS_*`, `LegacyRowBuilder`, `_core.Rows`, `hl7core.Rows` | deprecate (Python already warns) | remove at ABI 6; builder to core/testing or golden files (D2) | removal = ABI bump 6; update core/tests/abi_surface.txt (ISS-185), drop compat_client.c ABI 4 section, keep abi5 pinned header for the detect path (ISS-186); docs/ABI_CHANGES.md "ABI 6" |
 | `hl7core.testing.compat` | keep (test-only compat) | when tests/hl7lite retire | none |
 | scan hooks (`hl7c_scan_*`, `hl7core.bench`) | keep in bench (done, ISS-184) | optional prefix rename | not ABI |
-| `Batch.extras_numbers`, `decimal_token` | move | `hl7core._bench` / `hl7core.bench` (ISS-193) | none (binding) |
-| `Batch.extras_epoch_ns`, `epoch_token`, `HAS_EXTRAS_EPOCH` | remove | ISS-194 | none |
+| `Batch.extras_numbers`, `decimal_token` | done a8b7962 (ISS-193) | `hl7core.bench.extras_numbers`; `decimal_token` deleted | none (binding) |
+| `Batch.extras_epoch_ns`, `epoch_token`, `HAS_EXTRAS_EPOCH` | done a8b7962 (ISS-193/194) | `hl7core.bench.extras_epoch_ns` over `TimeParser`; `epoch_token` deleted | none |
 | `Batch.extras_table` | keep in binding as a selection helper (owner) or move to bench | D3 | none |
-| `HAS_EXTRAS_TABLE` | move with ISS-193 | `hl7core.bench` | none |
-| `for_each_number`, `decode_numbers(double*)` | remove (already deprecated, `-Werror`) | with ISS-198 | C++ only |
-| `for_each_number_f64`, `decode_numbers_f64`, `F64` | keep (f64 engine; ISS-198 drops deprecation) | renamed per section 3 with aliases | C++ only |
+| `HAS_EXTRAS_TABLE` | stays (covers `extras_table` only) | follows D3 | none |
+| `for_each_number`, `decode_numbers(double*)` | no longer deprecated (a8b7962, ISS-198); forwarders remain | remove or keep as aliases: owner | C++ only |
+| `for_each_number_f64`, `decode_numbers_f64`, `F64` | keep (f64 engine; deprecation dropped a8b7962) | renamed per section 3 with aliases | C++ only |
 | `decode_numbers(float*)` | deprecate alias | one release after `decode_f32` exists | C++ only |
 | `detail::float_token` | promote to public `parse_f32_token` | - | C++ only |
 | `parse_double` | keep (prim), rename | - | C++ only |
 | `canonical_text`, `fnv1a64` (py public) | move to `hl7core.testing`; keep top-level aliases with DeprecationWarning for one release | next release | py |
 | `write_canonical`, `fnv1a64`, `digest_hex` (C++) | move to core/testing library | with the fixtures move pattern (ISS-182) | not ABI |
-| `parse_batch`, `Quarantine` | owner: keep as public batch API or move to tests | D4 | C++ only |
+| `parse_batch`, `Quarantine` | owner: keep as public batch API or move to tests (documented public since ISS-204, docs/HL7CORE_PY.md 4b; not in ABI snapshot/compat tests) | D4 | C++ only |
 | `SeparatorCounts` | move to tests (or delete) | - | C++ only |
 | `*_reference` oracles, `detail::ref_*` | keep (Engine contract); optional move to core/testing later | - | C++ only |
 | `NumberStats` | keep (profiling, compiled out) | - | C++ only |
-| runner `checksum_mode` | move to test + profiling tool | ISS-197 | none |
+| runner `checksum_mode` | done a8b7962 (ISS-197): `number_digest` | - | none |
 | runner `digit_stats_mode` | move to a profiling tool (core/tools or tools/) | same pattern as ISS-197 | none |
-| runner `epoch_mode`, `recbench::epoch_*`, records_golden.json epoch table | remove | ISS-194 | none |
-| runner `process_eq` number path | through engines | ISS-196 after D1 | none |
+| runner `epoch_mode`, `recbench::epoch_*`, records_golden.json epoch table | done a8b7962 (ISS-194); table now tests/fixtures/profile/time_utc_table.json | - | none |
+| runner `process_eq` number path | done 5190b3c (ISS-201/206): through `PlanExtractor::plan` engines | - | none |
 | bench_c scan extract vs runner `process` | share one bench header | low priority | none |
 | `detail::Scan` | alias to `SimdTier` | - | C++ only |
-| bed_rows double timestamp parse | fix | ISS-199 | none |
+| bed_rows double timestamp parse | done a8b7962 (ISS-199, `TimeValue::gap_seconds`) | - | none |
 
 ### 4.2 Staged plan, ordered by risk
 
 1. **Decisions** (no code): D1 (f64 fallback vs REQ-053), D2 (legacy differential), D3 (`extras_table`), D4 (`parse_batch`).
-2. **Benchmark-side only, no ABI, no product behaviour** (lowest risk): ISS-194, ISS-195, ISS-193 (extras_numbers, flags), ISS-197
-   and the same move for `digit_stats_mode`, ISS-189 (group 100). Checksums stay bit-identical except where ISS-195 re-pins fixtures.
+2. **Benchmark-side only, no ABI, no product behaviour** (lowest risk): ISS-194, ISS-195, ISS-193, ISS-197, ISS-189 done (a8b7962,
+   bcaa6d8); open: the same move for `digit_stats_mode`. Checksums stay bit-identical except where ISS-195 re-pins fixtures.
 3. **Python surface** (public names, warn one release): move `canonical_text`/`fnv1a64` to `hl7core.testing` with aliases;
    `parse_message(stream=)` change; `Extractor` alias `PlanExtractor`.
-4. **C++ headers** (internal callers, tests; no ABI): ISS-198 (drop deprecation of the `_f64` engine, delete the deprecated
-   forwarders, adjust `no_double_number_api`), section 3 renames with aliases, public `parse_f32_token`, `SimdTier` unification,
+4. **C++ headers** (internal callers, tests; no ABI): ISS-198 deprecation drop done a8b7962 (forwarders remain; deletion is the owner's),
+   ISS-199 done a8b7962, section 3 renames with aliases, public `parse_f32_token`, `SimdTier` unification,
    canonical to core/testing, ISS-199. Then ISS-196 on the runner once D1 is settled.
 5. **C ABI removal** (highest risk): legacy rows removal at ABI 6 with abi_surface.txt, compat_client.c, docs/ABI_CHANGES.md and the
    binding updated in one change.
@@ -433,7 +439,7 @@ Only names that mislead. "py" = public Python API (not C ABI but a user-visible 
 
 - ISS-184 (scan hooks out of the ABI: done), ISS-185 (ABI surface snapshot: every ABI row above is in core/tests/abi_surface.txt),
   ISS-186 (compatibility test: the ABI 6 removal must update it), ISS-182 (fixtures to core/testing: the pattern for canonical).
-- ISS-189 (batched mode, group 100): benchmark only, unaffected by the moves.
+- ISS-189 (batched mode, group 100): done bcaa6d8; benchmark only, unaffected by the moves.
 - ISS-193 (extras_numbers/extras_epoch_ns to the benchmark side; extras_table pending this review: D3).
 - ISS-194 (no benchmark epoch rule; remove copies).
 - ISS-195 (exponents and out-of-range out of the benchmark rule): also removes the f32/f64 exponent disagreement from benchmark data.

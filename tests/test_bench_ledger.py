@@ -240,3 +240,16 @@ def test_cli_note_applies_to_every_row(tmp_path):
     import_reports.main([str(p), "--ledger", str(led2)])
     assert all("corpus_note" not in r for r in ledger.read(led2))
     assert "corpus_note" in ledger.PROVENANCE_KEYS
+
+
+# frugal: verifies ISS-189
+def test_ledger_key_includes_group_and_cells_prefer_the_per_message_row():
+    one, hundred = _row(group=1, mb_per_s=1), _row(group=100, mb_per_s=2)
+    assert ledger.key(one) != ledger.key(hundred) and ledger.key(hundred)[-1] == 100
+    assert ledger.current([one, hundred]) == [one, hundred]  # both modes stay current: no collision
+    assert ledger.current([one, hundred, _row(group=100, mb_per_s=3)])[1]["mb_per_s"] == 3
+    assert ledger.cell(one) == ledger.cell(hundred)
+    sk = _row(group=100, skipped=True, skip_reason="unsupported_group")
+    for rows in ([one, sk], [sk, one]):  # order of the batched row never changes the cell's representative
+        assert ledger.cells(ledger.current(rows))[ledger.cell(one)] == one
+    assert ledger.cells([sk])[ledger.cell(sk)] == sk

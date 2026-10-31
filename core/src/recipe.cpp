@@ -452,7 +452,7 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
       std::uint8_t* memo = nullptr;   // tests on another segment depend only on the message: once per message (begin_message)
       if (t.field.tag == tag) {
         at = seg;
-      } else if (cache_msg_ == &m) {
+      } else if (cache_msg_ == &m && cache_gen_ == m.generation()) {
         memo = &test_cache_[test_base_[ri] + static_cast<std::size_t>(&t - r.tests.data())];
         if (*memo) {
           all = *memo == 1;
@@ -488,6 +488,7 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
 void Resolver::begin_message(const Message& m) {
   if (ntests_) std::fill(test_cache_.begin(), test_cache_.end(), std::uint8_t{0});
   cache_msg_ = &m;
+  cache_gen_ = m.generation();
 }
 
 // frugal: DES-041

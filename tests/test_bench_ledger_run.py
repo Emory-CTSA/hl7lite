@@ -39,17 +39,18 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_bench, "preflight", lambda names: [])
     st = {"calls": [], "seen": [], "skip": set(), "mb": 1.0}
 
-    def child(args, name, task, group, th, tmp):
-        st["calls"].append((name, th))
+    def child(args, name, task, group, th, tmp, *extra):
+        st["calls"].append((name, th) + extra)
         st["seen"].append(len(ledger.read(st["path"])) if Path(st["path"]).exists() else 0)
         if (name, th) in st["skip"]:
             return None, run_bench.skipped_row(name, task, group[0], "timeout")
-        return {"row": _ok(name, task, group[0], th, st["mb"])}, None
+        return {"row": {**_ok(name, task, group[0], th, st["mb"]), "group": extra[0] if extra else 1}}, None
 
-    def ext(args, name, spec, task, group, th, tmp):
-        st["calls"].append((name, th))
+    def ext(args, name, spec, task, group, th, tmp, *extra):
+        st["calls"].append((name, th) + extra)
         st["seen"].append(len(ledger.read(st["path"])) if Path(st["path"]).exists() else 0)
-        return [{k: v for k, v in _ok(name, task, group[0], th, st["mb"]).items() if k != "threads"}]
+        return [{**{k: v for k, v in _ok(name, task, group[0], th, st["mb"]).items() if k != "threads"},
+                 "group": extra[0] if extra else 1}]
 
     monkeypatch.setattr(run_bench, "run_child", child)
     monkeypatch.setattr(run_bench, "run_external", ext)
@@ -59,6 +60,8 @@ def env(tmp_path, monkeypatch):
         st["calls"].clear()
         st["seen"].clear()
         argv = ["--group", "g", str(d), "--task", "tokenize", "--threads", "3", "--contestants", *NAMES, *extra]
+        if "--call-modes" not in extra:
+            argv += ["--call-modes", "1"]  # frugal: ISS-189  one row per combination unless a test asks for both modes
         if ledger_arg:
             argv += ["--ledger", str(st["path"])]
         assert run_bench.main(argv) == 0

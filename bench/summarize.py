@@ -81,6 +81,9 @@ def table(rows, foot=None, vs=True):
     for r in sorted(rows, key=lambda r: (BASES.index(r["contestant"]) if r["contestant"] in BASES else len(BASES), r["contestant"], r["threads"])):
         sp = " | ".join(ratio(r, bases[n].get(r["threads"])) for n in BASES)
         notes = []
+        if (r.get("group") or 1) > 1 and r.get("p50_us") is not None:  # frugal: ISS-189  p50/p99 are per call: show per message too
+            p99m = f"; p99 {r['p99_us'] / r['group']:.1f} us/msg" if r.get("p99_us") is not None else ""
+            notes.append(f"p50/p99 per call of {r['group']} msgs; p50 {r['p50_us'] / r['group']:.1f} us/msg{p99m} (per-message = per call / {r['group']})")
         if r.get("msgs_subset"):
             notes.append(f"first {r['messages']} msgs only (time budget)")
         if r.get("errors"):
@@ -131,7 +134,8 @@ def failing_section(ok):
     multi = defaultdict(dict)  # (class, file, record) -> {contestant: (bytes, segments)}
     for r in bad:
         pos = _positions(r)
-        head = f"{r['contestant']} / {r['task']} / {r['class']} / {r['threads']} threads: "
+        head = f"{r['contestant']} / {r['task']} / {r['class']} / {r['threads']} threads" \
+               + (f" / group {r['group']}" if (r.get("group") or 1) > 1 else "") + ": "
         if not pos:
             L.append(f"- {head}{r['errors']} errors, no positions recorded (older report or runner without locator)")
             continue
@@ -545,8 +549,13 @@ def main():
             crow = [r for r in trows if r["class"] == cls]
             for lay in layer_order(crow):  # frugal: ISS-177  never mix layers in one table
                 lrow = [r for r in crow if (r.get("layer") or "") == lay]
-                L += [f"### {task} / {cls}" + (f" / layer {lay}" if lay else " / layer (none, legacy rows)"), ""] \
-                    + table(lrow, foot, vs=task != "full") + [""]
+                L += [f"### {task} / {cls}" + (f" / layer {lay}" if lay else " / layer (none, legacy rows)"), ""]
+                modes = sorted({r.get("group") or 1 for r in lrow})
+                for g in modes:  # frugal: ISS-189  per message (group 1) and batched tables, never mixed in one table
+                    grow = [r for r in lrow if (r.get("group") or 1) == g]
+                    if len(modes) > 1:
+                        L += [f"#### {'per message (group 1)' if g == 1 else f'batched (group {g})'}", ""]
+                    L += table(grow, foot, vs=task != "full") + [""]
         if task == "full":
             L += ["`vs hl7lite*` is `n/c` here: hl7lite `full` builds row dicts, hl7core `full` is columnar; compare hl7lite "
                   "with hl7core-py under `full-rows`.", ""]
@@ -564,12 +573,15 @@ def main():
         agg = defaultdict(set)
         for r in skipped:
             why = r.get("skip_reason", "?") + (f" ({r['skip_detail']})" if r.get("skip_detail") else "")
+            if (r.get("group") or 1) > 1 and f"group {r['group']}" not in why:
+                why += f" [group {r['group']}]"  # frugal: ISS-189
             agg[(r["contestant"], r["task"], why)].add(r.get("class", "?"))
         L += ["| contestant | task | reason | classes |", "|---|---|---|---|"]
         for (c, t, why), cls in sorted(agg.items()):
             L.append(f"| {c} | {t} | {why} | {', '.join(sorted(cls))} |")
         L += ["", "`unsupported_task`: the contestant has no `full` (typed-record) implementation. `timeout`: the run "
-              "exceeded its time limit."]
+              "exceeded its time limit. `unsupported_group`: the runner cannot take a batched call (`group` > 1) yet "
+              "(ISS-189); its per-message rows are unaffected."]
     else:
         L.append("None.")
     L.append("")

@@ -368,6 +368,7 @@ public class Runner {
         double budget = Double.POSITIVE_INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
         int minPasses = 3; // optional --min-passes N: the early-stop rule is passes >= N and timed total >= 2.0 s
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
+        int grp = 1;
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
                 case "--records-checksum": System.exit(recordsChecksumMode(a, i + 1)); break;  // frugal: ISS-168
@@ -375,6 +376,7 @@ public class Runner {
                 case "--task": task = a[++i]; break;
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
+                case "--group": grp = Math.max(1, Integer.parseInt(a[++i])); break;  // frugal: ISS-189
                 case "--budget": budget = Double.parseDouble(a[++i]); break;
                 case "--min-passes": minPasses = Math.max(1, Integer.parseInt(a[++i])); break;
                 case "--corpus-list": listPath = a[++i]; break;
@@ -392,6 +394,7 @@ public class Runner {
             System.err.println("usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
             System.exit(2);
         }
+        final int G = grp;
         final boolean extract = task.equals("extract");
         final boolean records = task.equals("records");  // frugal: ISS-168
         String os = "Linux " + new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/osrelease"))).trim();
@@ -439,7 +442,7 @@ public class Runner {
         java.util.function.Function<Boolean, Pass> runPass = (keep) -> {
             final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
             cutFlag.set(false); anyDone.set(false);
-            limited[0] = !Double.isInfinite(budgetF) && budgetF < 1e9;
+            limited[0] = !Double.isInfinite(budgetF) && budgetF < 1e9 && budgetF > 0;
             dl[0] = System.nanoTime() + (limited[0] ? (long) (budgetF * 1e9) : 0L);
             final Pass[] res = new Pass[Tmax];
             List<Future<?>> fs = new ArrayList<>();
@@ -465,27 +468,35 @@ public class Runner {
                         }
                         raw = null;
                         if (keep && nl + recs.length > lat.length) lat = Arrays.copyOf(lat, Math.max(lat.length * 2, nl + recs.length));
-                        for (int k = 0; k < recs.length; k++) {
+                        final boolean[] oks = new boolean[G];
+                        for (int g0 = 0; g0 < recs.length; g0 += G) {
                             if (cutFlag.get() || expired.getAsBoolean()) { cutFlag.set(true); break; }
-                            p.bytes += idx.get(k)[1];
-                            p.msgs++;
+                            final int g1 = Math.min(recs.length, g0 + G);  // frugal: ISS-189 one clock pair per call of G records; the file's last call takes the remainder
                             long t0 = System.nanoTime();
-                            boolean accepted = true;
-                            try {
-                                Message m = parsers[ww].parse(recs[k]);
-                                if (records) {
-                                    processRecords(m, rs);
-                                } else {
-                                    walkMsg(m, extract, p.c, wex);
+                            for (int k = g0; k < g1; k++) {
+                                boolean accepted = true;
+                                try {
+                                    Message m = parsers[ww].parse(recs[k]);
+                                    if (records) {
+                                        processRecords(m, rs);
+                                    } else {
+                                        walkMsg(m, extract, p.c, wex);
+                                    }
+                                } catch (Exception e) {
+                                    accepted = false;
                                 }
-                            } catch (Exception e) {
-                                accepted = false;
-                                p.errs++;
-                                if (keep && p.ep.size() < 20) p.ep.add(new int[]{fi, k, idx.get(k)[1], segCount(recs[k])});
+                                oks[k - g0] = accepted;
                             }
                             long d = System.nanoTime() - t0;
-                            if (records && accepted) lexCounts(recs[k], p.c);  // frugal: ISS-168 untimed: counts of an accepted record
-                            if (!records && accepted) rawValues(recs[k], p.c);  // frugal: ISS-169 ISS-173 untimed: the lexical value count (extract and tokenize)
+                            for (int k = g0; k < g1; k++) {  // untimed: error accounting and the equivalence counts of accepted records
+                                p.bytes += idx.get(k)[1];
+                                p.msgs++;
+                                if (!oks[k - g0]) {
+                                    p.errs++;
+                                    if (keep && p.ep.size() < 20) p.ep.add(new int[]{fi, k, idx.get(k)[1], segCount(recs[k])});
+                                } else if (records) lexCounts(recs[k], p.c);  // frugal: ISS-168
+                                else rawValues(recs[k], p.c);  // frugal: ISS-169 ISS-173
+                            }
                             dur += d;
                             if (keep) lat[nl++] = d / 1000.0;
                             if (!anyDone.get()) anyDone.set(true);
@@ -555,9 +566,9 @@ public class Runner {
         double p50 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.5 * m.lat.length))];
         double p99 = m.lat.length == 0 ? 0 : m.lat[Math.min(m.lat.length - 1, (int) (0.99 * m.lat.length))];
         rows.append(String.format(Locale.ROOT,
-            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s%s%s}",
+            "{\"schema\":\"hl7bench/1\",\"contestant\":\"%s\",\"version\":\"%s\",\"task\":\"%s\",\"class\":\"%s\",\"messages\":%d,\"bytes\":%d,\"passes\":%d,\"seconds\":%.6f,\"msgs_per_s\":%.2f,\"mb_per_s\":%.2f,\"p50_us\":%.3f,\"p99_us\":%.3f,\"peak_rss_kb\":%d,\"threads\":%d,\"errors\":%d,\"checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"prefix_checks\":{\"segments\":%d,\"obx\":%d,\"values\":%s},\"machine\":{\"cpu_model\":\"%s\",\"cores\":%d,\"os\":\"%s\"}%s%s%s,\"group\":%d}",
             CONTESTANT, esc(version), task, esc(base), m.msgs, m.bytes, passes.size(), m.secs, m.msgs / m.secs, m.bytes / 1e6 / m.secs,
-            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, mval, pre.seg, pre.obx, pval, esc(cpuModel()), cores, esc(os), eps.toString(), subset ? ",\"msgs_subset\":true" : "", rj));
+            p50, p99, peakRss(), m.T, m.errs, m.c.seg, m.c.obx, mval, pre.seg, pre.obx, pval, esc(cpuModel()), cores, esc(os), eps.toString(), subset ? ",\"msgs_subset\":true" : "", rj, G));
         Files.write(Paths.get(out), ("[\n" + rows + "\n]\n").getBytes(StandardCharsets.UTF_8));
     }
 }

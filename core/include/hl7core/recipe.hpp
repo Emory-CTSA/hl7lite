@@ -185,6 +185,7 @@ class Resolver {
   std::vector<std::uint8_t> test_cache_;      // per message: 0 unknown, 1 holds, 2 fails
   std::size_t ntests_ = 0;
   const Message* cache_msg_ = nullptr;
+  std::uint64_t cache_gen_ = 0;   // Message::generation() at begin_message: a re-parse of the same object drops the cache
   std::vector<PlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::vector<std::vector<HookFn>> hook_fn_;  // [set][rule]
   std::deque<Frame> frames_;                  // [call depth]

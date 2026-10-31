@@ -23,6 +23,7 @@ const char* status_name(Err e) {
 }
 
 void Message::clear() {
+  ++generation_;
   body_ = {};
   seps_ = {};
   seg_begin_.clear();

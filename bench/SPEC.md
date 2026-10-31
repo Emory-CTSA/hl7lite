@@ -22,8 +22,21 @@ timed call, p50/p99 per message) and **batched** (`group` = 100: 100 consecutive
 per batch). A contestant whose API has a batch call uses it; one without runs the 100 messages in a loop inside the one timed
 region, doing the same work, so the two modes differ only in per-call overhead. A trailing partial batch is flushed and timed.
 The 512-message grouping of `full` and the 1/8/64/512 `--group-size` sweep are diagnostic only and not part of the comparable
-rows. (Harness support for `group` = 100 for every contestant is ISS-189; until then the batched rows exist only for the
-contestants listed in the task table.)
+rows.
+Rules (ISS-189): comparable tasks are `tokenize`, `extract`, `extract-np`, `records`; `run_bench.py` runs `--call-modes 1 100` by
+default (one row per value, each carrying `group`; the ledger key includes `group`, so the rows never collide). Batches never
+span files: the stream is processed file by file and the last batch of a file may be shorter than 100 (it is a call too, flushed
+and timed). In batched rows `p50_us`/`p99_us` are per call (per batch); per message = value / `group`. Counts (`checks`,
+`prefix_checks`, `records_checksum`) and `errors` are identical across group sizes (equal work); a batched call has no failing
+position for a native batch call (hl7core-py `tokenize`), while a looped batch (every other Python contestant, `extract` and
+`records` of hl7core-py) keeps the positions. `compare` also checks each contestant's group-100 row against the others. A
+runner that cannot take `--group N` is marked `"supports_group": false` plus a `group_note` in `bench/runners/manifest.json`;
+its group-100 rows are written as skipped with `skip_reason` `unsupported_group` and that note as `skip_detail`.
+Status (ISS-189 pass 2): batched rows exist for every contestant (Python, C++ `hl7core`, `cpp-split-baseline`, Go, Rust, Java);
+`unsupported_group` remains only for a future runner without `--group`. Each runner takes
+`--group N` (messages per timed call, default 1), starts one clock pair per call of N consecutive records of a file (the last
+call of a file takes the remainder), does the same per-record work and error counting inside it, emits `"group": N` in the row
+and, for a failed record, still counts the error (position optional).
 Each row carries `semantics`, a per-task version tag (`tokenize/4`, `extract/4`, `records/1`, `extract-np/3`, `full/3`,
 `full-rows/2`, `full-take/1`, `extract-scan/1`, `tokenize-scan/1`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
 `summarize.py` compares only rows with the same (task, semantics).

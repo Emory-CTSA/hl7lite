@@ -55,6 +55,11 @@ GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512}
 GROUPABLE = frozenset({("hl7core-py", "tokenize"), ("hl7core-py", "tokenize-scan"), ("hl7core-py", "extract-scan"), ("hl7core", "tokenize"), ("hl7core", "extract"),
                        ("hl7core-py", "full-take"), ("hl7core", "full-take")})  # frugal: ISS-183
 GROUP_SWEEP = (1, 8, 64, 512)
+# frugal: ISS-189  call modes (SPEC.md "Call modes"): every comparable task is measured per message (group 1) and batched
+# (group BATCH_GROUP); --call-modes overrides. The sweep and the 512 grouping of full/full-take stay diagnostic.
+BATCH_GROUP = 100
+BATCH_TASKS = ("tokenize", "extract", "extract-np", "records")
+DEFAULT_CALL_MODES = (1, BATCH_GROUP)
 
 
 def _records_glue():
@@ -78,7 +83,8 @@ def stamp(row, contestant):
 
 CHECK_KEYS = ("segments", "obx", "values")
 MAX_ERROR_POSITIONS = 20
-SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task")
+SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_output", "unsupported_task",
+                "unsupported_group")  # frugal: ISS-189  a runner that cannot take --group N yet (manifest supports_group)
 # hl7lite baselines (ISS-134): each runs in its OWN child process with PYTHONPATH = the pinned checkout printed by
 # tools/hl7lite_ref.sh VERSION, so the repo's hl7lite/ is never imported. "hl7lite" keeps its ledger identity and is v0.1.0.
 BASELINES = {"hl7lite": "0.1.0", "hl7lite-0.1.5": "0.1.5", "hl7lite-0.2.0": "0.2.0"}
@@ -611,7 +617,7 @@ def _work(recs, a, b, deadline=None, fail=None):
     """Process recs[a:b]; `fail`, if a list, receives the index of every record that raised."""
     fn = _FN
     if getattr(fn, "group", 1) > 1:  # frugal: ISS-166
-        return _work_groups(recs, a, b, deadline)
+        return _work_groups(recs, a, b, deadline, fail)
     seg = obx = vals = errs = 0
     times = array("d")
     pc = time.perf_counter
@@ -639,7 +645,37 @@ def _work(recs, a, b, deadline=None, fail=None):
     return seg + x[0], obx + x[1], vals + x[2], errs, times, done - a
 
 
-def _work_groups(recs, a, b, deadline=None):
+def _batched(fn, g):
+    """frugal: ISS-189  a contestant without a native batch call: one timed call = `g` messages run in a loop (the same work as
+    per message: same counts, same error rule, an exception is one error and leaves the counts untouched). Returns a callable
+    with .group/.batch for _work_groups; `.bad` = chunk offsets of the failed messages of the last call (positions, untimed use)."""
+    def batch(chunk):
+        seg = obx = vals = errs = 0
+        bad = []
+        for k, m in enumerate(chunk):
+            try:
+                s, o, v = fn(m)
+                seg += s
+                obx += o
+                vals += v or 0
+            except Exception:
+                errs += 1
+                bad.append(k)
+        errs += _EXTRA_ERRS[0]
+        _EXTRA_ERRS[0] = 0
+        x = _EXTRA_COUNTS
+        x[0] += seg; x[1] += obx; x[2] += vals
+        wrapped.bad = bad
+        return errs
+
+    def wrapped(m):
+        return fn(m)
+
+    wrapped.group, wrapped.batch, wrapped.bad = g, batch, []
+    return wrapped
+
+
+def _work_groups(recs, a, b, deadline=None, fail=None):
     """frugal: ISS-166  _work for a contestant that takes `fn.group` messages per call (`fn.batch(chunk)` -> rejected
     count, counts to _EXTRA_COUNTS): the sample is one per CALL (slicing the group included), so p50/p99 are per call;
     a rejected message counts as an error but has no failing position (SPEC.md). The trailing partial group is a call too."""
@@ -655,6 +691,8 @@ def _work_groups(recs, a, b, deadline=None):
         t0 = pc()
         errs += fn.batch(recs[i:j])
         times.append(pc() - t0)
+        if fail is not None and getattr(fn, "bad", None):  # frugal: ISS-189  looped (non-native) batches know which messages failed
+            fail.extend(i + k for k in fn.bad)
         done = j
     x = _drain_counts()
     return x[0], x[1], x[2], errs, times, done - a
@@ -794,7 +832,8 @@ def child_run(a):
         raise SystemExit(3)
     _FLUSH_FN = getattr(fn, "flush", None)
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
-    _FN = fn
+    # frugal: ISS-189  batched mode for a comparable task whose contestant has no native batch call: loop the group in one timed call
+    _FN = _batched(fn, _GROUP[0]) if (_GROUP[0] > 1 and a.task in BATCH_TASKS and getattr(fn, "group", 1) <= 1) else fn
     workers = max(1, min(a.threads, len(paths)))
     # prefix checks: deterministic bounded prefix of the stream in file order (untimed, in the parent)
     head = select_prefix(paths)
@@ -864,7 +903,7 @@ def child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
-    if (a.contestant, a.task) in GROUPABLE:
+    if (a.contestant, a.task) in GROUPABLE or a.task in BATCH_TASKS:
         row["group"] = _GROUP[0]  # frugal: ISS-166  messages per call of this row
     stamp(row, a.contestant)
     if a.task == "records":  # frugal: ISS-167  untimed checksum of the whole stream (a cut pass has none: it is a subset)
@@ -1035,6 +1074,9 @@ def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None):
     cls, lst, files = group
     if task not in spec.get("tasks", ["tokenize", "extract"]):
         return [skipped_row(name, task, cls, "unsupported_task")]
+    if per_call and per_call > 1 and not spec.get("supports_group"):  # frugal: ISS-189  explicit, never silent
+        return [skipped_row(name, task, cls, "unsupported_group",
+                            spec.get("group_note") or f"group {per_call} not supported by this runner yet (ISS-189 pass 2)")]
     tmpl = spec["cmd"] if isinstance(spec["cmd"], list) else shlex.split(spec["cmd"])
     exe = Path(tmpl[0]) if os.path.isabs(tmpl[0]) else ROOT / tmpl[0]
     if "/" in tmpl[0] and not exe.exists():
@@ -1079,7 +1121,9 @@ def compare(rows, equivs=None):
         groups.setdefault((r["class"], r["task"], r["messages"], sub), []).append(r)
     for (cls, task, n, _), rs in groups.items():
         for key in CHECK_KEYS:
-            vals = {r["contestant"]: r["checks"].get(key) for r in rs if r["checks"].get(key) is not None}
+            # frugal: ISS-189  rows of one contestant at different group sizes are compared too (equal work)
+            vals = {r["contestant"] + (f"@g{r['group']}" if (r.get("group") or 1) > 1 else ""): r["checks"].get(key)
+                    for r in rs if r["checks"].get(key) is not None}
             if len(set(vals.values())) > 1:
                 out.append({"scope": "full", "class": cls, "task": task, "check": key, "values": vals})
     pg = {}
@@ -1306,7 +1350,9 @@ def select_rerun(a, old, matrix):
     a.rerun_reasons (exact thread count if the row has one, else any). A combo skipped for another reason is kept.
     Kept rows: old rows minus the skipped rows a target replaces."""
     reasons = set(a.rerun_reasons)
-    ok = {(r.get("contestant"), r.get("task"), r.get("class"), r.get("threads")) for r in old if not r.get("skipped")}
+    # frugal: ISS-189  ok rows and skips are keyed by group too: a group-100 timeout is retried although the group-1 row is ok
+    ok = {(r.get("contestant"), r.get("task"), r.get("class"), r.get("threads"), r.get("group") or 1)
+          for r in old if not r.get("skipped")}
     skips = [r for r in old if r.get("skipped")]
     listed = [r for r in skips if r.get("skip_reason") in reasons]
     labels = {l for l, _ in a.groups}
@@ -1318,22 +1364,26 @@ def select_rerun(a, old, matrix):
                  "give the same groups again")
     targets, replaced = [], set()
     for t in matrix:
-        if t in ok:
+        todo = [g or 1 for g in call_modes(a, t[0], t[1]) if t + (g or 1,) not in ok]  # groups with no ok row
+        if not todo:
             continue
         mine = [r for r in skips if (r.get("contestant"), r.get("task"), r.get("class")) == t[:3]
                 and r.get("threads") in (None, t[3])]
-        take = [r for r in mine if r.get("skip_reason") in reasons]
-        if mine and not take:
+        take = [r for r in mine if r.get("skip_reason") in reasons and (r.get("group") or 1) in todo]
+        seen = {r.get("group") or 1 for r in mine}
+        if not take and all(g in seen for g in todo):  # every missing group is skipped for a reason that is kept
             continue
         targets.append(t)
-        replaced.update(id(r) for r in take)
+        # the rerun runs every call mode of the combination, so its old rows (ok or skipped) are replaced as a whole
+        replaced.update(id(r) for r in old if (r.get("contestant"), r.get("task"), r.get("class")) == t[:3]
+                        and r.get("threads") in (None, t[3]) and (not r.get("skipped") or r in mine))
     return targets, [r for r in old if id(r) not in replaced]
 
 
 def superseded(row, target, reasons):
-    """True if `row` is an old skipped row (listed reason) that a finished rerun of `target` replaces."""
-    return bool(row.get("skipped") and row.get("skip_reason") in reasons
-                and (row.get("contestant"), row.get("task"), row.get("class")) == target[:3]
+    """True if `row` is an old row of `target` (ok or skipped) that a finished rerun of it replaces."""
+    # frugal: ISS-189  an ok row of the combination goes too: the rerun re-measures every call mode
+    return bool((row.get("contestant"), row.get("task"), row.get("class")) == target[:3]
                 and row.get("threads") in (None, target[3]))
 
 
@@ -1383,6 +1433,16 @@ def print_rerun_plan(a, targets, kept):
     return 0
 
 
+def call_modes(a, name, task):
+    """frugal: ISS-189  messages-per-call values to run for one (contestant, task): the --group-size sweep for a GROUPABLE pair;
+    else (1, BATCH_GROUP) for a comparable task (--call-modes overrides); else [None] = the task's default call shape."""
+    if (name, task) in GROUPABLE and getattr(a, "group_size", None):
+        return list(a.group_size)
+    if task in BATCH_TASKS:  # group 1 is the default call shape: no per-call value is passed
+        return [None if g == 1 else g for g in (getattr(a, "call_modes", None) or DEFAULT_CALL_MODES)]
+    return [None]
+
+
 def run_one(a, manifest, name, task, c, th, tmp):
     """-> new rows (all stamped with threads and the stream identity; capped_bytes when the stream was capped)."""
     t_start = time.perf_counter()
@@ -1396,13 +1456,18 @@ def run_one(a, manifest, name, task, c, th, tmp):
     c, cap = stream_for(a, manifest, name, c, th, tmp)
     rows = []
     # frugal: ISS-166  --group-size sweep: one run per messages-per-call value (only the GROUPABLE pairs); default: one run
-    for g in (a.group_size if (name, task) in GROUPABLE and getattr(a, "group_size", None) else [None]):
+    for g in call_modes(a, name, task):
         extra = (g,) if g else ()  # the default call shape is unchanged (no per-call value)
+        new = []
         if name in PY_CONTESTANTS:
             d, skip = run_child(a, name, task, c, th, tmp, *extra)
-            rows.append(skip if skip else d["row"])
+            new.append(skip if skip else d["row"])
         else:
-            rows += run_external(a, name, manifest[name], task, c, th, tmp, *extra)
+            new += run_external(a, name, manifest[name], task, c, th, tmp, *extra)
+        for r in new:
+            if r.get("skipped") and (g or task in BATCH_TASKS):
+                r.setdefault("group", g or 1)  # frugal: ISS-189  a skipped batched row must not share the per-message ledger key
+        rows += new
     n, b = _identity(c[2])
     for r in rows:
         r.setdefault("threads", th)
@@ -1499,7 +1564,7 @@ def filter_plan(a, plan, groups, ctx, cid_of=None):
     forced = set(a.refresh or ())
     if not a.resume:
         return [t for t in plan if t[0] in forced], 0
-    cur = {ledger.cell(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    cur = ledger.cells(ledger.current(ledger.read(ctx["path"])))  # frugal: ISS-189  one representative row per cell
     cid = {label: ledger.corpus_id(label, *_identity(files)) for label, files in groups}
     host = ledger.host({"machine": ctx["mach"]})
     reasons = set(a.rerun_reasons)
@@ -1517,7 +1582,7 @@ def tier_filter(plan, manifest, ctx, cid_of):
     """Ledger tiers -> (plan to run, count skipped as current). Measured contestants always run; a frozen contestant's
     combination runs only when it has no current non-skipped ledger row for its key (the --resume key rule)."""
     import ledger
-    cur = {ledger.cell(r): r for r in ledger.current(ledger.read(ctx["path"]))}
+    cur = ledger.cells(ledger.current(ledger.read(ctx["path"])))  # frugal: ISS-189  one representative row per cell
     host = ledger.host({"machine": ctx["mach"]})
     todo = []
     for t in plan:
@@ -1707,6 +1772,9 @@ def main(argv=None):
     ap.add_argument("--budget", type=float, default=60.0, help="per-run time budget (s); big files are cut to a prefix")
     ap.add_argument("--corpus-list", dest="corpus_list", help=argparse.SUPPRESS)
     ap.add_argument("--label", default="corpus", help=argparse.SUPPRESS)
+    ap.add_argument("--call-modes", dest="call_modes", type=int, nargs="+", default=None, metavar="N",
+                    help="messages per timed call of the comparable tasks (tokenize, extract, extract-np, records): one row "
+                    "per value (default: 1 100 = per message and batched; see bench/SPEC.md 'Call modes')")
     ap.add_argument("--child-group", dest="child_group", type=int, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--contestant", help=argparse.SUPPRESS)
@@ -1720,6 +1788,8 @@ def main(argv=None):
         ap.error("--parallel, --min-passes and --cap-bytes must be >= 1")
     if a.group_size is not None and (any(g < 1 for g in a.group_size) or not a.no_ledger or not a.out):
         ap.error("--group-size N [N ...] needs N >= 1 and --no-ledger --out FILE (a sweep writes a report only)")
+    if a.call_modes is not None and (any(g < 1 for g in a.call_modes) or len(set(a.call_modes)) != len(a.call_modes)):
+        ap.error("--call-modes N [N ...] needs distinct values >= 1")
     if a.no_ledger and a.ledger:
         ap.error("--no-ledger and --ledger are exclusive")
     if not a.out and not a.plan and a.no_ledger:

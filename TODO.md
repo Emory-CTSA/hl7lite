@@ -12,3 +12,12 @@
 
 ## Roadmap
 Order of work, owner decisions and open questions: `.frugal/plans/roadmap-2026-10-31.md` (items ISS-189 to ISS-208; API placement, names and deprecations: `docs/API_REVIEW.md`; renames: `docs/GLOSSARY.md`). The reorganization bullets above (packages, directories, engine split, documentation) belong to phase D of that roadmap and have no items yet.
+
+## Status 2026-10-31 (phases A and B committed at `bcaa6d8`)
+Done: ISS-198, 199, 204, 205, 195 (A); ISS-194, 193, 197, 201, 206, 189 and the `--budget 0` fix (B). Details and owner decisions: `.frugal/plans/roadmap-2026-10-31.md`, `.frugal/plans/phase-b.md`.
+Next, in order:
+1. Phase C (owner): review `docs/API_REVIEW.md` (ISS-190 placements, ISS-191 names, ISS-192 deprecations); `docs/GLOSSARY.md` renames before ISS-200.
+2. Read-only audit of `core/src/c_api.cpp` (binding-specific vs core logic; the C ABI gets its own directory); recorded in ISS-207 (`.frugal/items/ISS-207.md`).
+3. Phase D: ISS-200, 203, 202 (design first), 207, 208 (ABI policy incl. C++-only API: `docs/HL7CORE_PY.md` 4b, `docs/ABI_CHANGES.md`); register items for the reorganization bullets above after step 1.
+4. Phase E (owner, idle pinned core): Q6 = ISS-170 (also ISS-073, 100, 025); include ISS-199 before/after for `bed_rows`, hl7core-py `extract/4` timing, group 1 vs 100 contrast; pre-flight in the roadmap file; copy the built `_bench` (and `_testing`) extensions into the venv after each reinstall (`bench/RESULTS_NOTES.md`).
+Open: ISS-196 retired; REQ-053 reworded (`.frugal/items/REQ-053.md`); Session/`bed_rows` too_wide has a count but no error flag or position (verified in `core/src/bed_rows.cpp`; fix plan in the roadmap file; propose an issue via frugal-capture, ABI addition bundled with ISS-208). `docs/API_REVIEW.md` is updated to the current code and awaits your phase C review.

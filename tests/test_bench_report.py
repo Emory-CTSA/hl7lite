@@ -375,7 +375,7 @@ def test_single_file_group_has_only_threads_1_row(tmp_path):
     f.write_text("\n\n".join(_msg(i) for i in range(20)) + "\n\n")
     out = tmp_path / "r.json"
     p = subprocess.run([sys.executable, str(RUN), "--corpus", str(f), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "8", "--out", str(out)],
+                        "hl7lite", "--budget", "0.3", "--threads", "8", "--call-modes", "1", "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     rows = json.loads(out.read_text())
@@ -628,6 +628,7 @@ def _sk(c, t, label, reason="timeout", th=None):
 @pytest.fixture
 def rr(tmp_path, monkeypatch):
     """4-file group g (real fixtures), fake runners recording (contestant, threads); manifest has cpp-split-baseline."""
+    monkeypatch.setattr(run_bench, "DEFAULT_CALL_MODES", (1,))  # frugal: ISS-189  per-message calls only (batched: test_bench_group.py)
     d = tmp_path / "g"
     d.mkdir()
     for k in range(4):
@@ -819,7 +820,7 @@ def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     d = _tiny_dir(tmp_path, 3)
     out = tmp_path / "r.json"
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "1", "--out", str(out)],
+                        "hl7lite", "--budget", "0.3", "--threads", "1", "--call-modes", "1", "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     r = json.loads(out.read_text())[0]
@@ -827,7 +828,7 @@ def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     rows = json.loads(out.read_text())
     out.write_text(json.dumps([_sk("hl7lite", "tokenize", "g", "timeout", 1)]))
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "1", "--rerun-from", str(out), "--out", str(out)],
+                        "hl7lite", "--budget", "0.3", "--threads", "1", "--call-modes", "1", "--rerun-from", str(out), "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     new = json.loads(out.read_text())
@@ -1182,3 +1183,46 @@ def test_default_glob_takes_only_hl7_files_from_directories_in_every_cli(tmp_pat
     assert f"file name: {d / 'a.txt'}" in q.stdout.splitlines()
     assert f"file name: {d / 'a.txt'}" in _inspect("--corpus", d / "a.txt", "--file-index", 0,
                                                     "--record-index", 0).stdout.splitlines()
+
+
+# frugal: verifies ISS-189
+def test_default_run_has_per_message_and_batched_rows_with_equal_counts(tmp_path):
+    """Real run, --budget 0: one row per call mode for a comparable task; a trailing partial batch (137 = 100 + 37) is flushed."""
+    f = tmp_path / "one.hl7"
+    f.write_text("\n\n".join(_msg(i) for i in range(137)) + "\n\n")
+    out = tmp_path / "r.json"
+    p = subprocess.run([sys.executable, str(RUN), "--corpus", str(f), "--task", "tokenize", "extract", "--contestants",
+                        "python-hl7", "--budget", "0", "--threads", "1", "--no-ledger", "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-300:]
+    rows = json.loads(out.read_text())
+    assert sorted((r["task"], r["group"]) for r in rows) == [("extract", 1), ("extract", 100), ("tokenize", 1), ("tokenize", 100)]
+    for t in ("tokenize", "extract"):
+        a, b = [r for r in rows if r["task"] == t]
+        assert a["messages"] == b["messages"] == 137 and a["errors"] == b["errors"]
+        assert a["checks"] == b["checks"] and a["prefix_checks"] == b["prefix_checks"]
+        assert run_bench.compare(rows) == []  # the checks agree across group sizes
+
+
+# frugal: verifies ISS-189
+def test_summarize_shows_both_modes_and_the_unsupported_group_reason(tmp_path):
+    m = {"cpu_model": "X", "cores": 2, "os": "L"}
+
+    def row(c, g, mps, **kw):
+        return {"schema": "hl7bench/1", "contestant": c, "version": "1", "task": "tokenize", "class": "adt", "threads": 1,
+                "messages": 137, "bytes": 9, "msgs_per_s": mps, "mb_per_s": 1.0, "p50_us": 200.0, "p99_us": 300.0,
+                "peak_rss_kb": 2048, "errors": 0, "checks": {"segments": 1, "obx": 1, "values": None},
+                "prefix_checks": {"segments": 1, "obx": 1, "values": None}, "machine": m, "group": g,
+                "semantics": "tokenize/4", "layer": "lib", **kw}
+    rows = [row("hl7lite", 1, 10.0), row("hl7lite", 100, 20.0),
+            {"schema": "hl7bench/1", "contestant": "go-esequiel378-hl7", "task": "tokenize", "class": "adt", "skipped": True,
+             "skip_reason": "unsupported_group", "skip_detail": "group 100 not yet supported: Go runner has no --group", "group": 100}]
+    rep = tmp_path / "rep.json"
+    rep.write_text(json.dumps(rows))
+    md = tmp_path / "rep.md"
+    p = subprocess.run([sys.executable, str(RUN.parent / "summarize.py"), str(rep), "--out", str(md)], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-300:]
+    t = md.read_text()
+    assert "#### per message (group 1)" in t and "#### batched (group 100)" in t
+    assert "p50/p99 per call of 100 msgs; p50 2.0 us/msg; p99 3.0 us/msg (per-message = per call / 100)" in t
+    assert "unsupported_group (group 100 not yet supported: Go runner has no --group)" in t

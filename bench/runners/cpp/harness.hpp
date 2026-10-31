@@ -117,7 +117,7 @@ int run(int argc, char** argv) {
     }
     bool extract = task == "extract";
     if (task == "full") grp = 1;  // full groups internally (its own take interval): not a sweep task
-    if (task == "records") grp = 1;  // frugal: ISS-168  records is per message
+    // frugal: ISS-189  records takes --group like tokenize/extract (batched mode: same per-message work, one clock pair per group)
     std::string rec_prefix;  // frugal: ISS-168  records checksum of the prefix / whole stream (untimed); empty = none
     std::string rec_full;
     utsname un; uname(&un);

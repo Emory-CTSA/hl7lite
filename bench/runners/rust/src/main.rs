@@ -225,12 +225,14 @@ fn main() {
     let mut threads = cores;
     let mut list_path = String::new();
     let mut budget = f64::INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
+    let mut grp = 1usize;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--task" => { i += 1; task = args[i].clone(); }
             "--out" => { i += 1; out = args[i].clone(); }
             "--threads" => { i += 1; threads = args[i].parse().unwrap_or(1).max(1); }
+            "--group" => { i += 1; grp = args[i].parse().unwrap_or(1).max(1); } // frugal: ISS-189
             "--budget" => { i += 1; budget = args[i].parse().unwrap_or(f64::INFINITY); }
             "--corpus-list" => { i += 1; list_path = args[i].clone(); }
             "--corpus" => {
@@ -325,27 +327,38 @@ fn main() {
                     };
                     if kp { w.lat.reserve(recs.len()); }
                     let mut dur = 0f64;
-                    for (ri, &(o, l)) in recs.iter().enumerate() {
+                    let mut oks: Vec<bool> = Vec::with_capacity(grp);
+                    let mut g0 = 0usize;
+                    while g0 < recs.len() {
                         if cut.load(Ordering::Relaxed) || expired() { cut.store(true, Ordering::SeqCst); break; }
-                        w.bytes += l;
-                        w.msgs += 1;
-                        let lossy;
-                        let r: &str = match &rawk {
-                            Some(b) => { lossy = String::from_utf8_lossy(b.get(o..o + l).unwrap_or(&[])); &lossy }
-                            None => text.get(o..o + l).unwrap_or(""),
-                        };
+                        // frugal: ISS-189 one clock pair per call of `grp` records; the file's last call takes the remainder
+                        let g1 = (g0 + grp).min(recs.len());
+                        let gr: Vec<std::borrow::Cow<str>> = recs[g0..g1].iter().map(|&(o, l)| match &rawk {
+                            Some(b) => String::from_utf8_lossy(b.get(o..o + l).unwrap_or(&[])),
+                            None => std::borrow::Cow::Borrowed(text.get(o..o + l).unwrap_or("")),
+                        }).collect();
+                        oks.clear();
                         let t0 = Instant::now();
-                        let ok = if records { process_records(r, &mut rs) } else { process(r, extract, &mut w.c, &mut ex) };
-                        let d_rec = t0.elapsed().as_secs_f64(); // the timer stops before the untimed counts of an accepted record
-                        if records && ok { lex_counts(r.as_bytes(), &mut w.c.seg, &mut w.c.obx); }
-                        if !records && !extract && ok { raw_values(r, &mut w.c); } // frugal: ISS-173  tokenize: untimed lexical value count
-                        if !ok {
-                            w.errs += 1;
-                            if kp && w.ep.len() < 20 {
-                                let rb: &[u8] = match &rawk { Some(b) => b.get(o..o + l).unwrap_or(&[]), None => &text.as_bytes()[o..o + l] };
-                                w.ep.push([fi, ri, l, seg_count(rb)]);
+                        for r in &gr {
+                            oks.push(if records { process_records(r, &mut rs) } else { process(r, extract, &mut w.c, &mut ex) });
+                        }
+                        let d_rec = t0.elapsed().as_secs_f64(); // the timer stops before the untimed counts of accepted records
+                        for (k, r) in gr.iter().enumerate() {
+                            let (o, l) = recs[g0 + k];
+                            w.bytes += l;
+                            w.msgs += 1;
+                            let ok = oks[k];
+                            if records && ok { lex_counts(r.as_bytes(), &mut w.c.seg, &mut w.c.obx); }
+                            if !records && !extract && ok { raw_values(r, &mut w.c); } // frugal: ISS-173  tokenize: untimed lexical value count
+                            if !ok {
+                                w.errs += 1;
+                                if kp && w.ep.len() < 20 {
+                                    let rb: &[u8] = match &rawk { Some(b) => b.get(o..o + l).unwrap_or(&[]), None => &text.as_bytes()[o..o + l] };
+                                    w.ep.push([fi, g0 + k, l, seg_count(rb)]);
+                                }
                             }
                         }
+                        g0 = g1;
                         let d = d_rec;
                         dur += d;
                         if kp { w.lat.push(d * 1e6); }
@@ -363,7 +376,7 @@ fn main() {
             cut.store(false, Ordering::SeqCst);
             any_done.store(false, Ordering::SeqCst);
             deadline_ns.store(
-                if budget.is_finite() && budget < 1e9 { t_base.elapsed().as_nanos() as u64 + (budget * 1e9) as u64 } else { u64::MAX },
+                if budget.is_finite() && budget < 1e9 && budget > 0.0 { t_base.elapsed().as_nanos() as u64 + (budget * 1e9) as u64 } else { u64::MAX },
                 Ordering::SeqCst);
             keep.store(kp, Ordering::SeqCst);
             start_b.wait();
@@ -423,10 +436,10 @@ fn main() {
         format!(",\"records_checksum\":{{\"prefix\":\"{}\",\"full\":{}}}", pre_rec.text(), full)
     } else { String::new() };
     rows.push(format!(
-        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"prefix_checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}{}{}{}}}",
+        "{{\"schema\":\"hl7bench/1\",\"contestant\":\"{}\",\"version\":\"{}\",\"task\":\"{}\",\"class\":\"{}\",\"messages\":{},\"bytes\":{},\"passes\":{},\"seconds\":{:.6},\"msgs_per_s\":{:.2},\"mb_per_s\":{:.2},\"p50_us\":{:.3},\"p99_us\":{:.3},\"peak_rss_kb\":{},\"threads\":{},\"errors\":{},\"checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"prefix_checks\":{{\"segments\":{},\"obx\":{},\"values\":{}}},\"machine\":{{\"cpu_model\":\"{}\",\"cores\":{},\"os\":\"{}\"}}{}{}{},\"group\":{}}}",
         CONTESTANT, VERSION, task, jesc(&base), msgs, nbytes, np, m.secs, n / m.secs, nbytes as f64 / 1e6 / m.secs,
         pct(0.5), pct(0.99), peak_rss(), t_n, m.errs, m.c.seg, m.c.obx, mv, pre.seg, pre.obx, pv, jesc(&cpu_model()), cores, jesc(&os),
-        eps, if subset { ",\"msgs_subset\":true" } else { "" }, rj
+        eps, if subset { ",\"msgs_subset\":true" } else { "" }, rj, grp
     ));
     fs::write(&out, format!("[\n{}\n]\n", rows.join(",\n"))).unwrap_or_else(|_| std::process::exit(1));
 }
