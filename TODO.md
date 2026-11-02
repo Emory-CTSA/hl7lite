@@ -13,7 +13,7 @@
 ## Roadmap
 Order of work, owner decisions and open questions: `.frugal/plans/roadmap-2026-10-31.md` (items ISS-189 to ISS-208; API placement, names and deprecations: `docs/API_REVIEW.md`; renames: `docs/GLOSSARY.md`). The reorganization bullets above (packages, directories, engine split, documentation) belong to phase D of that roadmap and have no items yet.
 
-## Status 2026-10-31 (phases A and B committed at `bcaa6d8`)
+## Status 2026-10-31 (phases A and B committed at `17114ba`)
 Done: ISS-198, 199, 204, 205, 195 (A); ISS-194, 193, 197, 201, 206, 189 and the `--budget 0` fix (B). Details and owner decisions: `.frugal/plans/roadmap-2026-10-31.md`, `.frugal/plans/phase-b.md`.
 Next, in order:
 1. Phase C (owner): review `docs/API_REVIEW.md` (ISS-190 placements, ISS-191 names, ISS-192 deprecations); `docs/GLOSSARY.md` renames before ISS-200.
