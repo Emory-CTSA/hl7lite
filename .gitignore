@@ -74,6 +74,9 @@ bench/third_party/
 bench/results/phi_*
 .venv
 
+# generated from docs/API_REVIEW.md (headless Chromium print)
+docs/API_REVIEW.pdf
+
 # python binding build output
 bindings/python/build/
 *.egg-info/
