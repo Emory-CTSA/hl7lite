@@ -645,7 +645,7 @@ def test_dv31_baseline_verify_message_runs(v, tmp_path):
 # frugal: verifies ISS-147
 def test_dv31_core_verify_message_warns_and_continues(tmp_path):
     """DV-31 (core side): compat warns that verify_message is unsupported and still reads the file."""
-    from hl7core.testing import compat
+    from tests.hl7core_py import compat
     p = tmp_path / "f-1.hl7"
     p.write_text(vitals() + "\n\n")
     with pytest.warns(UserWarning, match="verify_message is not supported by hl7core"):
@@ -664,7 +664,7 @@ def test_dv33_seg_id_is_not_a_core_row_column():
 # frugal: verifies ISS-147
 def test_dv33_compat_extract_has_no_seg_id():
     """DV-33 (core side): compat extract_bed_channel_data adds dir/file but no seg_id."""
-    from hl7core.testing import compat
+    from tests.hl7core_py import compat
     compat.get_profile()
     rows = compat.extract_bed_channel_data(compat.hl7_data_factory(compat.HierarchicalMessage(vitals())), "d", "f-5.hl7", 5)
     assert rows and not any("seg_id" in r for r in rows) and rows[0]["dir"] == "d"
@@ -673,7 +673,7 @@ def test_dv33_compat_extract_has_no_seg_id():
 # frugal: verifies ISS-147
 def test_dv17_compat_one_row_per_obx():
     """DV-17 (core side): compat keeps both same-code OBX (the baselines keep only the last)."""
-    from hl7core.testing import compat
+    from tests.hl7core_py import compat
     compat.get_profile()
     rows = compat.hl7_data_factory(compat.HierarchicalMessage(vitals(obx=(nm("39.1"), nm("40.2"))))).to_row_dicts()
     assert [r["values"] for r in rows] == [["39.1"], ["40.2"]]
@@ -682,8 +682,8 @@ def test_dv17_compat_one_row_per_obx():
 # frugal: verifies ISS-147
 def test_dv09_compat_update_patient_info_passes_through():
     """DV-09 (core side): compat update_patient_info keeps every observation; stays are neither closed nor first-only."""
-    from hl7core.testing import compat
-    base = {"hospital": "H", "bed_unit": "U", "bed_id": "B", "visit_id": "V", "first_name": "", "last_name": "",
+    from tests.hl7core_py import compat
+    base ={"hospital": "H", "bed_unit": "U", "bed_id": "B", "visit_id": "V", "first_name": "", "last_name": "",
             "middle_initial": "", "end_t": NA}
     obs = [dict(base, pid=p, start_t=t) for p, t in (("P1", 1), ("P2", 2), ("P1", 3))]
     hist, cur, nxt = compat.update_patient_info(None, None, obs)

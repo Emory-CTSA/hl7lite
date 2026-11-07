@@ -265,13 +265,12 @@ TEST_CASE("time: threads share one immutable Profile with a time parser and per-
   const RecipeSet* rs = p->recipe("pv1_3");
   REQUIRE(rs != nullptr);
   const std::uint32_t bed = rs->output_index("bed");
-  static const HookRegistry no_hooks;
   std::atomic<std::size_t> bad{0}, checked{0};
   constexpr int kThreads = 8;
   std::vector<std::thread> ts;
   for (int t = 0; t < kThreads; ++t)
     ts.emplace_back([&, t] {
-      Resolver r(p, no_hooks);
+      Resolver r(p);
       for (int round = 0; round < 3; ++round)
         for (std::size_t i = static_cast<std::size_t>(t); i < cases.size(); i += 2) {
           const Case& c = cases[i];

@@ -1,6 +1,6 @@
 // Engine router, levels 1 and 2 (D11, REQ-055): which value engine decodes a field, from OBX.2 for OBX.5 (level 1) and from the
 // HL7 version, segment and field number (level 2, generated tables, tools/gen_field_engines.py). Level 0 (profile value_rules) is
-// Resolver::engine_for in recipe.hpp. Opt-in extraction layer: parse(), the tokenizer and the index never call it.
+// Resolver::plan_for in recipe.hpp. Opt-in extraction layer: parse(), the tokenizer and the index never call it.
 #pragma once
 
 #include <bit>
@@ -54,7 +54,7 @@ struct PlanRef {
   bool none() const { return n == 0; }
   const PlanEntry* begin() const { return e; }
   const PlanEntry* end() const { return e + n; }
-  // The engine of a plan with exactly one entry (Resolver::engine_for), else none.
+  // The engine of a plan with exactly one entry else none.
   EngineId single_engine() const { return n == 1 && e[0].engine < kEngineIdCount ? static_cast<EngineId>(e[0].engine) : EngineId::none; }
 };
 
@@ -109,17 +109,13 @@ class RoutingTable {
   static const RoutingTable& builtin();   // generated/routing_tables.hpp
 
   bool empty() const { return vers_.empty(); }
-  std::span<const std::uint8_t> bytes() const { return {b_, n_}; }
   unsigned version_count() const { return static_cast<unsigned>(vers_.size()); }
-  std::string_view version_name(unsigned v) const { return v < vers_.size() ? std::string_view(vers_[v].name) : std::string_view(); }
   // Table for an MSH-12 text ("2.5.1", "2.5" -> v25, "2.5.1^x" -> v251); empty or unknown gives v251 (the last one if the table has none).
   unsigned version_index(std::string_view msh12) const;
 
   unsigned plan_count() const { return static_cast<unsigned>(plans_.size()); }
   std::string_view plan_name(unsigned id) const { return id < plans_.size() ? std::string_view(plans_[id].name) : std::string_view(); }
   int plan_id(std::string_view name) const;   // -1 when unknown
-  bool plan_unbuilt(unsigned id) const { return id < plans_.size() && plans_[id].unbuilt; }
-  bool plan_narrowing(unsigned id) const { return id < plans_.size() && plans_[id].narrowing; }
   PlanRef plan(unsigned id) const { return id < plans_.size() ? plans_[id].ref : PlanRef{}; }
 
   // Segment entry of a version (null when the segment has no parsed field), then a field of it: the plan id (0 = none).

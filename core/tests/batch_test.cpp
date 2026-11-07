@@ -250,7 +250,7 @@ TEST_CASE("misuse is rejected without echoing input", "[batch][errors]") {
     CHECK(std::string(e.what()).find("column 1") != std::string::npos);
   }
   CHECK_THROWS_AS(RecordBatch(-1), std::out_of_range);
-  CHECK_THROWS_AS(RecordBatch(int{HL7C_KIND_COUNT}), std::out_of_range);
+  CHECK_THROWS_AS(RecordBatch(int{HL7C_RECORD_COUNT}), std::out_of_range);
 
   RecordBatch c{std::span<const ColumnDesc>(kNulls)};
   c.append_int(0, 1);
@@ -350,25 +350,25 @@ TEST_CASE("append_bytes_trusted stores what append_bytes stores, column checks k
 }
 
 TEST_CASE("generated tables agree with the row structs and batches", "[batch][schema]") {
-  // 5 `common` kinds keep 0..4; the H2 bed_common/patient_common kinds follow (REQ-068); the message_common kinds are
-  // appended as 10, 11 (ISS-146): no earlier id moves
-  REQUIRE(HL7C_KIND_COUNT == 12);
-  CHECK(HL7C_KIND_WAVEFORM_SEGMENT == 4);
-  CHECK(HL7C_KIND_PATIENT_TO_BED == 9);
-  CHECK(HL7C_KIND_MESSAGE_ERROR == 10);
-  CHECK(HL7C_KIND_MESSAGE_UNROUTED == 11);
-  CHECK(std::string(schema::kinds[HL7C_KIND_PATIENT_TO_BED].name) == "patient_to_bed");
-  CHECK(std::string(schema::kinds[HL7C_KIND_MESSAGE_UNROUTED].name) == "message_unrouted");
-  for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
+  // ABI 6 (R18): the five `common` records (ids 0..4) are gone; records are ordered by column group (bed_common,
+  // patient_common, message_common), then by name, from 0
+  REQUIRE(HL7C_RECORD_COUNT == 7);
+  CHECK(HL7C_RECORD_ADT_EVENT == 0);
+  CHECK(HL7C_RECORD_WAVEFORM_SEGMENT == 3);
+  CHECK(HL7C_RECORD_PATIENT_TO_BED == 4);
+  CHECK(HL7C_RECORD_MESSAGE_ERROR == 5);
+  CHECK(HL7C_RECORD_MESSAGE_UNROUTED == 6);
+  CHECK(std::string(schema::kinds[HL7C_RECORD_PATIENT_TO_BED].name) == "patient_to_bed");
+  CHECK(std::string(schema::kinds[HL7C_RECORD_MESSAGE_UNROUTED].name) == "message_unrouted");
+  for (int k = 0; k < HL7C_RECORD_COUNT; ++k) {
     RecordBatch b(k);
     CHECK(b.column_count() == schema::kinds[k].column_count);
     CHECK(b.kind() == k);
     CHECK(b.rows() == 0);
-    // the `common` kinds end with extras; the named-group kinds (bed_common/patient_common) have none (ISS-144)
+    // only the `common` group ends with extras; no record uses it since ABI 6, so none has an extras column (ISS-144)
     bool ex = false;
     for (std::size_t c = 0; c < schema::kinds[k].column_count; ++c) ex = ex || std::string(schema::kinds[k].columns[c].name) == "extras";
-    CHECK(ex == (k < HL7C_KIND_BED_ALARM));
-    if (ex) CHECK(std::string(schema::kinds[k].columns[schema::kinds[k].column_count - 1].name) == "extras");
+    CHECK_FALSE(ex);
   }
   schema::AdtEventRow row;  // row structs compile; nullable columns are optional
   row.event_code = "A01";

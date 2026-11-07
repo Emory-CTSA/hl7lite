@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
 #include "profile_yaml.hpp"
 
@@ -20,8 +21,8 @@ namespace {
 
 const char* kUsage =
     "usage: hl7core-profile <command> ...\n"
-    "  check FILE.yaml [--profiles DIR] [--hook NAME]...        validate (compile to memory, load, run examples)\n"
-    "  compile FILE.yaml -o OUT.json [--profiles DIR] [--hook NAME]...   write the canonical compiled profile\n"
+    "  check FILE.yaml [--profiles DIR] validate (compile to memory, load, run examples)\n"
+    "  compile FILE.yaml -o OUT.json [--profiles DIR] write the canonical compiled profile\n"
     "  examples FILE.(yaml|json) [--profiles DIR]                run the profile's examples; exit 1 on any difference\n"
     "  resolve PROFILE --set RECIPE_SET LIST.txt [--out CSV] [--show] [--first N] [--profiles DIR]\n"
     "                                                            one input per line; counts and positions (values only with --show/--out)\n"
@@ -32,7 +33,6 @@ const char* kUsage =
 
 struct Args {
   std::vector<std::string> pos;
-  std::vector<std::string> hooks;
   std::string profiles, out_file, set, csv_out, expect_sha, bad;
   long long version = 1, first = 10, expect_version = -1;
   bool show = false, force = false;
@@ -59,7 +59,6 @@ bool parse_args(int argc, const char* const* argv, int from, Args& a) {
     else if (s == "--profiles") { if (!val(a.profiles)) return false; }
     else if (s == "--set") { if (!val(a.set)) return false; }
     else if (s == "--out") { if (!val(a.csv_out)) return false; }
-    else if (s == "--hook") { if (!val(tmp)) return false; a.hooks.push_back(tmp); }
     else if (s == "--expect-sha256") { if (!val(a.expect_sha)) return false; }
     else if (s == "--version") { if (!val(tmp) || !parse_int(tmp, a.version)) { a.bad = s; return false; } }
     else if (s == "--first") { if (!val(tmp) || !parse_int(tmp, a.first)) { a.bad = s; return false; } }
@@ -90,7 +89,6 @@ void print_error(std::ostream& err, const ToolError& e) {
 Options make_options(const Args& a) {
   Options o;
   if (!a.profiles.empty()) o.search_dirs = {a.profiles};
-  o.extra_known_hooks = a.hooks;
   return o;
 }
 
@@ -129,7 +127,7 @@ int cmd_check(const Args& a, bool write, std::ostream& out, std::ostream& err) {
     }
   }
   out << "ok: " << c.profile->name << ", layers " << c.layers.size() << ", examples "
-      << (c.examples_skipped ? std::string("skipped (hook not registered)") : std::to_string(c.examples_run)) << "\n";
+      << c.examples_run << "\n";
   return 0;
 }
 
@@ -173,12 +171,7 @@ int cmd_resolve(const Args& a, std::ostream& out, std::ostream& err) {
     print_error(err, e);
     return 1;
   }
-  static const HookRegistry none;
-  Resolver r(c.profile, none);
-  if (!r.ready()) {
-    err << "error: hook_unbound (the profile names a hook this tool cannot run)\n";
-    return 2;
-  }
+  Resolver r(c.profile);
   const std::uint32_t set = r.find(a.set);
   if (set == kNone) {
     err << "error: unknown_recipe\n";

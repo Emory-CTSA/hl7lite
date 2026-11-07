@@ -1,9 +1,9 @@
 # hl7core: C++20 library with no third-party dependencies, plus its plain-C ABI.
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
-add_library(hl7core src/batch.cpp src/canonical.cpp src/message.cpp src/corpus.cpp
-            src/json.cpp src/profile.cpp src/recipe.cpp src/coding.cpp src/time.cpp src/router.cpp src/extract.cpp
-            src/legacy_rows.cpp src/bed_rows.cpp)
+add_library(hl7core src/batch.cpp src/message.cpp src/corpus.cpp
+            src/json.cpp src/profile.cpp src/recipe_compile.cpp src/recipe.cpp src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
+            src/bed_rows.cpp)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
@@ -33,8 +33,8 @@ endif()
 if(HL7CORE_BUILD_SCHEMAGEN)
     add_subdirectory(tools/schemagen)
 endif()
-if(HL7CORE_BUILD_PROFILE_TOOL)
-    add_subdirectory(tools/profile)
+if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS)
+    add_subdirectory(tools/profile)   # ISS-207: the coding compiler lib builds for tests; the yaml tool only with HL7CORE_BUILD_PROFILE_TOOL
 endif()
 if(HL7CORE_BUILD_MICROBENCH)
     add_executable(hl7core_simd_bench bench/simd_bench.cpp)

@@ -34,10 +34,8 @@ enum class Code : std::uint8_t {
   ok,
   no_match,        // no rule's `when` held
   rule_failed,     // an explicit `fail` rule fired, or a strict recipe() call inside a template found no rule
-  hook_failed,     // a hook returned false
   input_too_wide,  // more than kMaxComponents components
   unknown_recipe,  // resolve() with an id the profile does not have
-  not_ready,       // the Resolver could not bind a hook the profile uses
 };
 const char* code_name(Code c);  // fixed ASCII, static storage
 
@@ -55,41 +53,6 @@ struct Result {
   }
 };
 
-// What a hook sees and may change: the outputs produced so far.
-class HookOutputs {
- public:
-  explicit HookOutputs(Result& r) : r_(r) {}
-  std::size_t size() const { return r_.outputs.size(); }
-  std::string_view get(std::size_t i) const { return r_.get(i); }
-  void set(std::size_t i, std::string_view v) {
-    if (i < r_.outputs.size()) r_.outputs[i].assign(v);
-  }
-  std::size_t index_of(std::string_view name) const { return r_.set ? r_.set->output_index(name) : kNone; }
-
- private:
-  Result& r_;
-};
-
-struct HookArgs {
-  std::span<const std::string_view> components;  // the split input
-  std::string_view text;                         // the whole input
-  HookOutputs& out;
-};
-// Returns false to fail the rule (Code::hook_failed). Plain function pointer: no state, no allocation by the engine.
-using HookFn = bool (*)(HookArgs&);
-
-class HookRegistry {
- public:
-  // False when the name is empty or already registered.
-  bool add(std::string name, HookFn fn);
-  HookFn find(std::string_view name) const;
-  // Names to pass as LoadOptions::known_hooks.
-  std::vector<std::string> names() const;
-
- private:
-  std::vector<std::pair<std::string, HookFn>> fns_;
-};
-
 // Memo capacity is entries per recipe set; it is workload-sized (distinct input strings), not a hardware constant.
 inline constexpr std::size_t kDefaultMemoEntries = 4096;
 
@@ -97,14 +60,9 @@ inline constexpr std::size_t kDefaultMemoEntries = 4096;
 // frugal: REQ-033
 class Resolver {
  public:
-  Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& hooks,
-           std::size_t memo_entries = kDefaultMemoEntries);
+  explicit Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries = kDefaultMemoEntries);
   Resolver(const Resolver&) = delete;
   Resolver& operator=(const Resolver&) = delete;
-
-  // False when a hook named by the profile is not in the registry (resolve() then gives Code::not_ready).
-  bool ready() const { return ready_; }
-  const std::string& unbound_hook() const { return unbound_hook_; }
 
   const Profile& profile() const { return *prof_; }
   std::uint32_t find(std::string_view recipe_name) const { return prof_->recipe_index(recipe_name); }
@@ -124,12 +82,6 @@ class Resolver {
   // segment, the others on the first segment with their tag. kind_for(m) equals kind_for(m, first segment of each rule's tag).
   // frugal: REQ-068
   std::string_view kind_for(const Message& m, std::size_t seg);
-  // The value engine for `field` of segment `seg` of this message (router, REQ-055): the first profile value_rule that names the
-  // field and whose tests hold, else OBX.2's engine for OBX.5, else the generated table for the message's HL7 version (MSH-12).
-  // Never called by parse(); no value_rules means no rule evaluation.
-  // frugal: DES-041
-  // The legacy single-engine answer: the engine of plan_for() when that plan has exactly one entry, else none.
-  EngineId engine_for(const Message& m, std::size_t seg, std::uint32_t field);
   // The plan (D15) for `field` of segment `seg`: the first value_rule that names the field and whose tests hold (its `plan`, or its
   // `engine` as a single-stream plan), else the type plan of OBX.2 for OBX.5, else the built-in table of the message's version
   // (MSH-12). Empty plan = leave the field as text. The reference stays valid for the Resolver's and the table's lifetime.
@@ -153,7 +105,7 @@ class Resolver {
     std::size_t depth = 0;  // index in frames_
     std::string_view text;
     Result res;
-    std::string val, subj, tmp, arg;     // scratch, capacity reused
+    std::string val, subj, tmp;          // scratch, capacity reused
     std::string cap_subj;                // copy of the text the last successful regex predicate matched
     std::vector<std::pair<int, int>> cap;  // (offset, length) per group in cap_subj; offset -1 = unmatched
     bool has_cap = false;
@@ -187,23 +139,12 @@ class Resolver {
   const Message* cache_msg_ = nullptr;
   std::uint64_t cache_gen_ = 0;   // Message::generation() at begin_message: a re-parse of the same object drops the cache
   std::vector<PlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
-  std::vector<std::vector<HookFn>> hook_fn_;  // [set][rule]
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<Memo> memos_;                   // [set]
   std::size_t cap_;
   char comp_sep_ = '^';
-  bool ready_ = true;
-  std::string unbound_hook_;
   std::uint64_t hits_ = 0, misses_ = 0;
-  Result not_ready_, unknown_;
+  Result unknown_;
 };
-
-// Runs a profile's `examples` and reports the ones that disagree (an example index and what differed).
-struct ExampleFailure {
-  enum class What : std::uint8_t { code, rule, output } what;
-  std::size_t index;
-};
-// frugal: DES-021
-std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile, const HookRegistry& hooks);
 
 }  // namespace hl7core

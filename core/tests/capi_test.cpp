@@ -25,10 +25,16 @@ TEST_CASE("c abi: identity, schema and kinds", "[capi]") {
   CHECK(n == static_cast<int64_t>(std::strlen(js)));
   CHECK(std::string(js, static_cast<size_t>(n)) == hl7core::schema::schema_json);
   CHECK(js[0] == '{');
-  CHECK(hl7c_kind_count() == HL7C_KIND_COUNT);
-  CHECK(std::string(hl7c_kind_name(0)) == "adt_event");
-  CHECK(hl7c_kind_name(-1) == nullptr);
-  CHECK(hl7c_kind_name(hl7c_kind_count()) == nullptr);
+  const char* name = hl7c_enum_name(HL7C_ENUM_RECORD, 0);
+  REQUIRE(name != nullptr);
+  CHECK(std::string(name) == "adt_event");
+  for (uint32_t r = 0; r < static_cast<uint32_t>(HL7C_RECORD_COUNT); ++r) {
+    name = hl7c_enum_name(HL7C_ENUM_RECORD, r);
+    REQUIRE(name != nullptr);
+    CHECK(std::string(name) == hl7core::schema::kinds[r].name);
+  }
+  CHECK(hl7c_enum_name(HL7C_ENUM_RECORD, HL7C_RECORD_COUNT) == nullptr);
+  CHECK(hl7c_enum_name(HL7C_ENUM_RECORD, UINT32_MAX) == nullptr);  // (uint32_t)-1
 }
 
 // frugal: verifies ISS-182
@@ -51,7 +57,10 @@ TEST_CASE("c abi: status codes carry positions, not text", "[capi]") {
   hl7c_span sp;
   CHECK(hl7c_column_data(b, -1, -1, &sp).position == -1);
 
-  // extras is the last column: a list with 7 children
+  hl7c_batch_free(b);
+  // an extras column (no generated record has one since ABI 6): a list with 7 children
+  const hl7c_column_spec xs[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, 0}, {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  REQUIRE(hl7c_batch_create_columns(xs, 2, &b).code == HL7C_OK);
   REQUIRE(hl7c_column_info(b, hl7c_batch_column_count(b) - 1, -1, &d).code == HL7C_OK);
   CHECK(std::string(d.name) == "extras");
   CHECK(d.is_list == 1);
@@ -61,7 +70,7 @@ TEST_CASE("c abi: status codes carry positions, not text", "[capi]") {
 
 TEST_CASE("c abi: empty batch has valid offsets", "[capi]") {
   hl7c_batch* b = nullptr;
-  REQUIRE(hl7c_batch_create(HL7C_KIND_ALARM, &b).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_ALARM, &b).code == HL7C_OK);
   CHECK(hl7c_batch_rows(b) == 0);
   hl7c_span sp;
   REQUIRE(hl7c_column_offsets(b, 2, -1, &sp).code == HL7C_OK);  // control_id: string, rows+1 == 1
@@ -307,18 +316,33 @@ struct Taken {
 };
 
 void take_all(hl7c_session* s, Taken& t) {
-  t.b.assign(static_cast<std::size_t>(hl7c_session_bed_count(s) + 2), nullptr);
+  t.b.assign(static_cast<std::size_t>(hl7c_session_bed_count(s) + HL7C_SESSION_TAKE_FIXED), nullptr);
   REQUIRE(hl7c_session_take(s, t.b.data(), static_cast<int32_t>(t.b.size())).code == HL7C_OK);
 }
 
-int64_t counter(const hl7c_session* s, int32_t group, const std::string& name) {
-  for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
-    const char* n = nullptr;
+// Counter "group.key" (or "messages") from the one enumeration, 0 when absent; *n = the number of counters.
+int64_t counter(const hl7c_session* s, const std::string& name, int32_t* n = nullptr) {
+  int64_t out = 0;
+  int32_t i = 0;
+  for (;; ++i) {
+    const char* c = nullptr;
     int64_t v = 0;
-    REQUIRE(hl7c_session_counter(s, group, i, &n, &v).code == HL7C_OK);
-    if (name == n) return v;
+    const hl7c_status st = hl7c_session_counter(s, i, &c, &v);
+    if (st.code == HL7C_E_RANGE) {
+      CHECK(st.position == i);
+      break;
+    }
+    REQUIRE(st.code == HL7C_OK);
+    if (name == c) out = v;
   }
-  return 0;
+  if (n) *n = i;
+  return out;
+}
+
+std::string bed_error_name(int32_t e) {
+  const char* n = hl7c_enum_name(HL7C_ENUM_BED_ERROR, static_cast<uint32_t>(e));
+  REQUIRE(n != nullptr);
+  return n;
 }
 
 }  // namespace
@@ -345,8 +369,8 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
     hl7c_kind_info k;
     REQUIRE(hl7c_profile_kind(p, i, &k).code == HL7C_OK);
     (k.family == HL7C_FAMILY_BED ? bed : other).push_back(k.name);
-    if (std::string(k.name) == "vitals") CHECK(k.schema_kind == HL7C_KIND_BED_NUMERIC_SAMPLE);
-    if (std::string(k.name) == "adt") CHECK((k.family == HL7C_FAMILY_ADT && k.schema_kind == HL7C_KIND_PATIENT_ADT_EVENT));
+    if (std::string(k.name) == "vitals") CHECK((k.record_id == HL7C_RECORD_NUMERIC_SAMPLE && std::string(k.record) == "numeric_sample"));
+    if (std::string(k.name) == "adt") CHECK((k.family == HL7C_FAMILY_ADT && k.record_id == HL7C_RECORD_ADT_EVENT));
   }
   CHECK(bed == std::vector<std::string>{"alarm", "vitals", "waveform"});
   hl7c_kind_info k;
@@ -358,8 +382,12 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
   const char* one[] = {"vitals"};
   REQUIRE(hl7c_session_create(p, one, 1, 0, &s).code == HL7C_OK);
   CHECK(hl7c_session_bed_count(s) == 1);
-  CHECK(std::string(hl7c_session_bed_kind(s, 0)) == "vitals");
-  CHECK(hl7c_session_bed_kind(s, 1) == nullptr);
+  const char* bk = nullptr;
+  REQUIRE(hl7c_session_bed_kind(s, 0, &bk).code == HL7C_OK);
+  CHECK(std::string(bk) == "vitals");
+  const hl7c_status bs = hl7c_session_bed_kind(s, 1, &bk);
+  CHECK((bs.code == HL7C_E_RANGE && bs.position == 1 && bk == nullptr));
+  CHECK(hl7c_session_bed_kind(s, 0, nullptr).code == HL7C_E_ARG);
   hl7c_profile_free(p);  // the session holds its own reference
   const std::string v = fixture_text("vitals.hl7");
   hl7c_outcome o;
@@ -368,72 +396,100 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
   CHECK(std::string(o.control_id, static_cast<std::size_t>(o.control_id_len)) == "SYNVIT1");
   CHECK(o.error == HL7C_BED_OK);
   CHECK(o.rows == 2);
+  CHECK(o.patient_to_bed == 1);  // the PID observation
   Taken t;
   CHECK(hl7c_session_take(s, nullptr, 3).code == HL7C_E_ARG);
   hl7c_batch* few[1];
   CHECK(hl7c_session_take(s, few, 1).code == HL7C_E_RANGE);
   take_all(s, t);
   CHECK(hl7c_batch_rows(t.b[0]) == 2);
-  CHECK(hl7c_batch_rows(t.b[1]) == 0);  // patient_adt_event
+  CHECK(hl7c_batch_rows(t.b[1]) == 0);  // adt_event
   CHECK(hl7c_batch_rows(t.b[2]) == 1);  // patient_to_bed: the PID observation
   hl7c_session_free(s);
 }
 
 // frugal: verifies ISS-132
-TEST_CASE("c abi 5: session add/add_buffer, take, report counters and resets", "[capi][bed]") {
+// ABI 6: add_many (offset = index), one counter enumeration, enum names
+// frugal: verifies ISS-208
+TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]") {
   hl7c_profile* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   REQUIRE(hl7c_session_bed_count(s) == 3);
   const std::string corpus = fixture_text("corpus_lf.hl7");
-  int64_t added = 0;
-  REQUIRE(hl7c_session_add_buffer(s, corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, &added).code ==
+  int64_t nmsg = 0;
+  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, nullptr, nullptr, 0, &nmsg).code ==
           HL7C_OK);
-  CHECK(added == 5);
+  REQUIRE(nmsg == 5);
+  std::vector<int64_t> off(5), len(5);
+  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 5, &nmsg).code ==
+          HL7C_OK);
+  std::vector<const char*> msgs;
+  std::vector<size_t> lens;
+  for (std::size_t i = 0; i < 5; ++i) {
+    msgs.push_back(corpus.data() + off[i]);
+    lens.push_back(static_cast<size_t>(len[i]));
+  }
+  hl7c_outcome oc[5];
+  CHECK(hl7c_session_add_many(nullptr, msgs.data(), lens.data(), nullptr, 5, oc).code == HL7C_E_ARG);
+  CHECK(hl7c_session_add_many(s, nullptr, lens.data(), nullptr, 5, oc).code == HL7C_E_ARG);
+  CHECK(hl7c_session_add_many(s, nullptr, nullptr, nullptr, 0, nullptr).code == HL7C_OK);
+  REQUIRE(hl7c_session_add_many(s, msgs.data(), lens.data(), nullptr, 5, oc).code == HL7C_OK);
+  int64_t p2b = 0;
+  for (const hl7c_outcome& o : oc) {
+    CHECK(o.error == HL7C_BED_OK);
+    CHECK(o.kind_len > 0);
+    p2b += o.patient_to_bed;
+  }
   const std::string bad = "XYZ|nope";
   hl7c_outcome o;
   REQUIRE(hl7c_session_add(s, bad.data(), static_cast<int64_t>(bad.size()), 0, &o).code == HL7C_OK);
   CHECK(o.error == HL7C_BED_PARSE);
-  CHECK(std::string(hl7c_bed_error_name(o.error)) == "parse");
-  CHECK(hl7c_bed_error_name(hl7c_bed_error_count()) == nullptr);
-  hl7c_session_report r;
-  REQUIRE(hl7c_session_get_report(s, &r).code == HL7C_OK);
-  CHECK(r.messages == 6);
-  CHECK(r.p2b_obs >= 2);
-  CHECK(counter(s, HL7C_COUNTERS_ERRORS, "parse") == 1);
-  CHECK(counter(s, HL7C_COUNTERS_ROWS, "adt") == 1);
-  CHECK(counter(s, HL7C_COUNTERS_ROWS, "vitals") > 0);
+  CHECK(o.patient_to_bed == 0);
+  CHECK(bed_error_name(o.error) == "parse");
+  CHECK(hl7c_enum_name(HL7C_ENUM_BED_ERROR, UINT32_MAX) == nullptr);
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(7), 0) == nullptr);
+  int32_t ncounters = 0;
+  CHECK(counter(s, "messages", &ncounters) == 6);
+  CHECK(ncounters > 10);
+  CHECK(counter(s, "patient_to_bed.obs") == p2b);
+  CHECK(p2b >= 2);
+  CHECK(counter(s, "errors.parse") == 1);
+  CHECK(counter(s, "rows.adt") == 1);
+  CHECK(counter(s, "rows.vitals") > 0);
+  CHECK(counter(s, "numbers.bad") >= 0);
   const char* n = nullptr;
   int64_t val = 0;
-  CHECK(hl7c_session_counter(s, 9, 0, &n, &val).code == HL7C_E_RANGE);
-  CHECK(hl7c_session_counter_count(s, 9) == 0);
+  CHECK(hl7c_session_counter(s, -1, &n, &val).code == HL7C_E_RANGE);
+  CHECK(hl7c_session_counter(s, 0, nullptr, &val).code == HL7C_E_ARG);
+  CHECK(hl7c_session_counter(s, 0, &n, nullptr).code == HL7C_E_ARG);
+  REQUIRE(hl7c_session_counter(s, 0, &n, &val).code == HL7C_OK);
+  CHECK(std::string(n) == "messages");  // the first counter; then numbers.*, rows.*, errors.*, time.*, patient_to_bed.*
   Taken t;
   take_all(s, t);
   int64_t bed_rows = 0;
   for (int32_t i = 0; i < 3; ++i) bed_rows += hl7c_batch_rows(t.b[static_cast<std::size_t>(i)]);
-  CHECK(bed_rows == counter(s, HL7C_COUNTERS_ROWS, "vitals") + counter(s, HL7C_COUNTERS_ROWS, "alarm") +
-                        counter(s, HL7C_COUNTERS_ROWS, "waveform"));
+  CHECK(bed_rows == counter(s, "rows.vitals") + counter(s, "rows.alarm") + counter(s, "rows.waveform"));
   CHECK(hl7c_batch_rows(t.b[3]) == 1);
-  CHECK(hl7c_batch_rows(t.b[4]) == r.p2b_obs);
+  CHECK(hl7c_batch_rows(t.b[4]) == p2b);
   Taken again;
   take_all(s, again);  // the session started new batches
   for (hl7c_batch* b : again.b) CHECK(hl7c_batch_rows(b) == 0);
   hl7c_session_reset_report(s);
   hl7c_session_reset_stream(s);
-  REQUIRE(hl7c_session_get_report(s, &r).code == HL7C_OK);
-  CHECK(r.messages == 0);
-  CHECK(hl7c_session_counter_count(s, HL7C_COUNTERS_ERRORS) == 0);
+  CHECK(counter(s, "messages") == 0);
+  CHECK(counter(s, "errors.parse") == 0);
   hl7c_session_free(s);
   hl7c_profile_free(p);
   hl7c_session_free(nullptr);
   hl7c_profile_free(nullptr);
 }
 
-// ABI 5 additive (ISS-145/146): take with the two message slots, the patient_to_bed counter group; the n = bed_count + 2
-// form still works (the message batches are discarded).
+// ISS-145/146: the message_unrouted / message_error take slots and the patient_to_bed counters; ABI 6 has one take()
+// form, n = bed_count + HL7C_SESSION_TAKE_FIXED (the old bed_count + 2 form is HL7C_E_RANGE).
 // frugal: verifies ISS-146
 // frugal: verifies ISS-145
-TEST_CASE("c abi 5: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
+TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
   hl7c_profile* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
@@ -445,31 +501,66 @@ TEST_CASE("c abi 5: message_unrouted / message_error take slots and patient_to_b
                             "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r";
   for (const std::string* m : {&bad, &orm, &nopid})
     REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 100, nullptr).code == HL7C_OK);
-  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "dropped_no_pid") == 1);
-  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "pid_conflict") == 0);
-  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "obs") == 0);
-  CHECK(hl7c_session_counter_count(s, HL7C_COUNTERS_PATIENT_TO_BED) == 5);
-  CHECK(counter(s, HL7C_COUNTERS_ERRORS, hl7c_bed_error_name(HL7C_BED_UNKNOWN_KIND)) == 1);
-  std::vector<hl7c_batch*> wrong(static_cast<std::size_t>(nb + 3), nullptr);
-  CHECK(hl7c_session_take(s, wrong.data(), nb + 3).code == HL7C_E_RANGE);
+  CHECK(counter(s, "patient_to_bed.dropped_no_pid") == 1);
+  CHECK(counter(s, "patient_to_bed.pid_conflict") == 0);
+  CHECK(counter(s, "patient_to_bed.obs") == 0);
+  CHECK(counter(s, "patient_to_bed.null_pid") == 0);
+  CHECK(counter(s, "errors." + bed_error_name(HL7C_BED_UNKNOWN_KIND)) == 1);
+  for (const int32_t wrong_n : {nb + 2, nb + 3, nb + 5}) {  // the ABI 5 dual form (nb + 2) is gone
+    std::vector<hl7c_batch*> wrong(static_cast<std::size_t>(wrong_n), nullptr);
+    const hl7c_status st = hl7c_session_take(s, wrong.data(), wrong_n);
+    CHECK((st.code == HL7C_E_RANGE && st.position == wrong_n));
+  }
   Taken t;
-  t.b.assign(static_cast<std::size_t>(nb + 2 + HL7C_SESSION_TAKE_MESSAGES), nullptr);
-  REQUIRE(hl7c_session_take(s, t.b.data(), static_cast<int32_t>(t.b.size())).code == HL7C_OK);
+  take_all(s, t);
   const hl7c_batch* unrouted = t.b[static_cast<std::size_t>(nb + 2)];
   const hl7c_batch* errors = t.b[static_cast<std::size_t>(nb + 3)];
   CHECK(hl7c_batch_column_count(unrouted) == 8);
   CHECK(hl7c_batch_column_count(errors) == 8);
   CHECK(hl7c_batch_rows(unrouted) == 1);
   CHECK(hl7c_batch_rows(errors) == 1);
-  REQUIRE(hl7c_session_add(s, bad.data(), static_cast<int64_t>(bad.size()), 0, nullptr).code == HL7C_OK);
-  Taken old;
-  take_all(s, old);  // bed_count + 2: the message_error row is dropped with the batch
   Taken after;
-  after.b.assign(t.b.size(), nullptr);
-  REQUIRE(hl7c_session_take(s, after.b.data(), static_cast<int32_t>(after.b.size())).code == HL7C_OK);
+  take_all(s, after);
   CHECK(hl7c_batch_rows(after.b[static_cast<std::size_t>(nb + 3)]) == 0);
   hl7c_session_reset_report(s);
-  CHECK(counter(s, HL7C_COUNTERS_PATIENT_TO_BED, "dropped_no_pid") == 0);
+  CHECK(counter(s, "patient_to_bed.dropped_no_pid") == 0);
+  hl7c_session_free(s);
+  hl7c_profile_free(p);
+}
+
+// add_many honours caller offsets (as hl7c_session_add); NULL offsets -> message index
+// frugal: verifies ISS-208
+TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const int32_t nb = hl7c_session_bed_count(s);
+  const std::string orm = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORM^O01|C2|P|2.6\rPV1|1|I|EUH-4TN-T434\r";
+  const char* msgs[3] = {orm.data(), orm.data(), orm.data()};
+  const size_t lens[3] = {orm.size(), orm.size(), orm.size()};
+  auto unrouted_offsets = [&] {
+    Taken t;
+    take_all(s, t);
+    const hl7c_batch* u = t.b[static_cast<std::size_t>(nb + 2)];
+    int32_t col = -1;
+    for (int32_t c = 0; c < hl7c_batch_column_count(u); ++c) {
+      hl7c_column_desc d;
+      REQUIRE(hl7c_column_info(u, c, -1, &d).code == HL7C_OK);
+      if (std::string(d.name) == "source_offset") col = c;
+    }
+    REQUIRE(col >= 0);
+    hl7c_span sp;
+    REQUIRE(hl7c_column_data(u, col, -1, &sp).code == HL7C_OK);
+    const auto* v = static_cast<const int64_t*>(sp.ptr);
+    return std::vector<int64_t>(v, v + sp.len);
+  };
+  const int64_t offs[3] = {1000, 2500, 7};
+  hl7c_outcome oc[3];
+  REQUIRE(hl7c_session_add_many(s, msgs, lens, offs, 3, oc).code == HL7C_OK);
+  for (const hl7c_outcome& o : oc) CHECK(o.error == HL7C_BED_OK);  // unknown kind: counted, not a reject
+  CHECK(unrouted_offsets() == std::vector<int64_t>{1000, 2500, 7});
+  REQUIRE(hl7c_session_add_many(s, msgs, lens, nullptr, 3, nullptr).code == HL7C_OK);
+  CHECK(unrouted_offsets() == std::vector<int64_t>{0, 1, 2});
   hl7c_session_free(s);
   hl7c_profile_free(p);
 }

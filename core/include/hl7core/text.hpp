@@ -162,64 +162,6 @@ template <class F> inline void for_each_subcomponent(std::string_view sv, char s
 template <class F> inline void for_each_subcomponent(std::string_view sv, const Separators& s, F&& f) { for_each_split(sv, s.sub, f); }
 
 namespace detail {
-inline int hex_val(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-}  // namespace detail
-
-// Decodes HL7 escapes (\F\ \S\ \T\ \R\ \E\ \.br\ \Xhh..\). Returns false and leaves `out` untouched when the field
-// has no escape character; otherwise replaces `out` with the decoded text and returns true. Unknown, invalid-hex and
-// unterminated sequences are kept literally.
-// frugal: DES-016
-inline bool unescape(std::string_view s, const Separators& seps, std::string& out) {
-  if (s.empty() || !std::memchr(s.data(), seps.esc, s.size())) return false;
-  out.clear();
-  const char esc = seps.esc;
-  std::size_t i = 0;
-  const std::size_t n = s.size();
-  while (i < n) {
-    if (s[i] != esc) {
-      const void* q = std::memchr(s.data() + i, esc, n - i);
-      const std::size_t j = q ? static_cast<std::size_t>(static_cast<const char*>(q) - s.data()) : n;
-      out.append(s.data() + i, j - i);
-      i = j;
-      continue;
-    }
-    const void* q = i + 1 < n ? std::memchr(s.data() + i + 1, esc, n - i - 1) : nullptr;
-    if (!q) {  // unterminated: rest is literal
-      out.append(s.data() + i, n - i);
-      break;
-    }
-    const std::size_t j = static_cast<std::size_t>(static_cast<const char*>(q) - s.data());
-    const std::string_view seq = s.substr(i + 1, j - i - 1);
-    bool done = true;
-    if (seq.size() == 1 && seq[0] == 'F') out.push_back(seps.field);
-    else if (seq.size() == 1 && seq[0] == 'S') out.push_back(seps.comp);
-    else if (seq.size() == 1 && seq[0] == 'T') out.push_back(seps.sub);
-    else if (seq.size() == 1 && seq[0] == 'R') out.push_back(seps.rep);
-    else if (seq.size() == 1 && seq[0] == 'E') out.push_back(esc);
-    else if (seq == ".br") out.push_back('\r');
-    else if (seq.size() >= 3 && seq[0] == 'X' && (seq.size() - 1) % 2 == 0) {
-      done = true;
-      for (std::size_t k = 1; k < seq.size(); ++k) {
-        if (detail::hex_val(seq[k]) < 0) { done = false; break; }
-      }
-      if (done) {
-        for (std::size_t k = 1; k < seq.size(); k += 2) {
-          out.push_back(static_cast<char>(detail::hex_val(seq[k]) * 16 + detail::hex_val(seq[k + 1])));
-        }
-      }
-    } else done = false;
-    if (!done) out.append(s.data() + i, j - i + 1);
-    i = j + 1;
-  }
-  return true;
-}
-
-namespace detail {
 inline constexpr double kPow10[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
                                     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
 }

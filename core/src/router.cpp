@@ -5,7 +5,7 @@
 #include <map>
 #include <set>
 
-#include "hl7core/coding.hpp"
+#include "hl7core/sha256.hpp"
 #include "hl7core/generated/routing_tables.hpp"
 
 namespace hl7core {

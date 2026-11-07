@@ -70,15 +70,6 @@ PyObject* utf8_str(std::string_view v) {
   return s;
 }
 
-// frugal: REQ-068
-struct Rows {
-  hl7c_rows* r = nullptr;
-  Rows() = default;
-  Rows(const Rows&) = delete;
-  Rows& operator=(const Rows&) = delete;
-  ~Rows() { hl7c_rows_free(r); }
-};
-
 int32_t type_from(const py::object& t) {
   if (!py::isinstance<py::str>(t)) return t.cast<int32_t>();
   static const std::pair<const char*, int32_t> names[] = {
@@ -243,15 +234,39 @@ int32_t split_mode(const std::string& s) {
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
 }
 
-py::dict counters(const hl7c_session* s, int32_t group) {
+// The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
+// goes to d[group][key], a name without a group to d[name]. frugal: ISS-208
+py::dict report(const hl7c_session* s) {
   py::dict d;
-  for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
+  for (const char* g : {"numbers", "rows", "errors", "time", "patient_to_bed"}) d[g] = py::dict();
+  for (int32_t i = 0;; ++i) {
     const char* n = nullptr;
     int64_t v = 0;
-    check(hl7c_session_counter(s, group, i, &n, &v), "report");
-    d[n] = v;
+    const hl7c_status st = hl7c_session_counter(s, i, &n, &v);
+    if (st.code == HL7C_E_RANGE && st.position == i) break;
+    check(st, "report");
+    const std::string_view name(n);
+    const auto dot = name.find('.');
+    if (dot == std::string_view::npos) {
+      d[py::str(n)] = v;
+    } else {
+      const py::str g(n, dot);
+      if (!d.contains(g)) d[g] = py::dict();
+      py::dict sub = d[g];
+      sub[py::str(n + dot + 1)] = v;
+    }
   }
   return d;
+}
+
+py::list names(hl7c_enum_group group) {
+  py::list l;
+  for (uint32_t i = 0;; ++i) {
+    const char* n = hl7c_enum_name(group, i);
+    if (!n) break;
+    l.append(n);
+  }
+  return l;
 }
 
 }  // namespace
@@ -268,11 +283,7 @@ PYBIND11_MODULE(_core, m) {
     const char* p = hl7c_schema_json(&n);
     return std::string(p, static_cast<size_t>(n));
   });
-  m.def("kind_names", [] {
-    py::list l;
-    for (int32_t k = 0; k < hl7c_kind_count(); ++k) l.append(hl7c_kind_name(k));
-    return l;
-  });
+  m.def("record_names", [] { return names(HL7C_ENUM_RECORD); });  // frugal: ISS-208  R22 (was kind_names)
 
   py::class_<Batch>(m, "Batch")
       .def_property_readonly("rows", [](Batch& s) { return hl7c_batch_rows(s.b); })
@@ -397,58 +408,6 @@ PYBIND11_MODULE(_core, m) {
       })
       .def("reset_report", [](Extractor& s) { hl7c_extractor_reset_report(s.e); });
 
-  // frugal: REQ-068
-  // Legacy rows (ABI 4): Rows(profile_json); option(name, key, value=""); new_batches() -> [Batch] by kind;
-  // extract(batches, message) -> (kind, error, rows); kind -1 / error 0 as in hl7c_extract_message.
-  py::class_<Rows>(m, "Rows")
-      .def(py::init([](const std::string& profile_json) {
-        auto x = std::make_unique<Rows>();
-        check(hl7c_rows_create(profile_json.data(), static_cast<int64_t>(profile_json.size()), &x->r), "Rows");
-        return x;
-      }), py::arg("profile_json"))
-      .def("option", [](Rows& s, const std::string& name, const std::string& key, const std::string& value) {
-        static const std::pair<const char*, int> opts[] = {
-            {"signal_type", HL7C_ROWS_OPT_SIGNAL_TYPE}, {"channel_type", HL7C_ROWS_OPT_CHANNEL_TYPE},
-            {"oru_default_type", HL7C_ROWS_OPT_ORU_DEFAULT_TYPE}, {"waveform_default_type", HL7C_ROWS_OPT_WAVEFORM_DEFAULT_TYPE},
-            {"sample_period_marker", HL7C_ROWS_OPT_SAMPLE_PERIOD_MARKER}, {"waveform_value_type", HL7C_ROWS_OPT_WAVEFORM_VALUE_TYPE}};
-        for (const auto& o : opts)
-          if (name == o.first) {
-            check(hl7c_rows_option(s.r, o.second, key.c_str(), value.c_str()), "option");
-            return;
-          }
-        throw std::invalid_argument("unknown rows option: " + name);
-      }, py::arg("name"), py::arg("key"), py::arg("value") = "")
-      .def_static("kind_names", [] {
-        py::list l;
-        for (int32_t k = 0; k < HL7C_ROWS_KIND_COUNT; ++k) l.append(hl7c_rows_kind_name(k));
-        return l;
-      })
-      .def_static("error_name", [](int32_t e) {
-        const char* n = hl7c_rows_error_name(e);
-        if (!n) throw std::invalid_argument("unknown rows error");
-        return std::string(n);
-      })
-      .def("new_batches", [](Rows&) {
-        py::list l;
-        for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) {
-          auto b = std::make_unique<Batch>();
-          check(hl7c_rows_batch_create(k, &b->b), "new_batches");
-          l.append(py::cast(std::move(b)));
-        }
-        return l;
-      })
-      .def("extract", [](Rows& s, const py::list& batches, const py::object& text) {
-        if (py::len(batches) != HL7C_ROWS_BATCH_COUNT) throw std::invalid_argument("extract: one batch per kind, then pat_infos");
-        hl7c_batch* bs[HL7C_ROWS_BATCH_COUNT];
-        for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) bs[k] = batches[static_cast<size_t>(k)].cast<Batch&>().b;
-        std::string hold;
-        const auto v = text_view(text, hold);
-        int32_t kind = -1, error = 0;
-        int64_t rows = 0;
-        check(hl7c_extract_message(s.r, bs, v.data(), static_cast<int64_t>(v.size()), &kind, &error, &rows), "extract");
-        return py::make_tuple(kind, error, rows);
-      }, py::arg("batches"), py::arg("message"));
-
   // frugal: ISS-132
   // ABI 5 (bed-centric outputs). profile_load(json) -> (Profile | None, error name, path, offset); the Python layer
   // (hl7core.session) raises ProfileError from it.
@@ -461,7 +420,7 @@ PYBIND11_MODULE(_core, m) {
           hl7c_kind_info k;
           check(hl7c_profile_kind(s.p, i, &k), "kinds");
           static const char* fam[] = {"bed", "adt", "patient"};
-          l.append(py::make_tuple(k.name, k.output, fam[k.family], k.schema_kind));
+          l.append(py::make_tuple(k.name, k.record, fam[k.family], k.record_id));
         }
         return l;
       });
@@ -473,11 +432,7 @@ PYBIND11_MODULE(_core, m) {
     check(st, "profile_load");
     return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
   }, py::arg("json"));
-  m.def("bed_error_names", [] {
-    py::list l;
-    for (int32_t e = 0; e < hl7c_bed_error_count(); ++e) l.append(hl7c_bed_error_name(e));
-    return l;
-  });
+  m.def("bed_error_names", [] { return names(HL7C_ENUM_BED_ERROR); });
   m.def("split_buffer", [](const py::object& buf, const std::string& split) {
     const std::string_view v = msg_view(buf);
     const int32_t mode = split_mode(split);
@@ -509,7 +464,11 @@ PYBIND11_MODULE(_core, m) {
       }), py::arg("profile"), py::arg("kinds") = py::none(), py::arg("patient_to_bed") = true, py::arg("adt") = true)
       .def("bed_kinds", [](const Session& s) {
         py::list l;
-        for (int32_t i = 0; i < hl7c_session_bed_count(s.s); ++i) l.append(hl7c_session_bed_kind(s.s, i));
+        for (int32_t i = 0; i < hl7c_session_bed_count(s.s); ++i) {
+          const char* n = nullptr;
+          check(hl7c_session_bed_kind(s.s, i, &n), "bed_kinds");
+          l.append(n);
+        }
         return l;
       })
       // -> (kind, error code, rows, control_id)
@@ -523,7 +482,7 @@ PYBIND11_MODULE(_core, m) {
       // frugal: ISS-138
       // Batch add: messages (sequence of str/bytes), source_offsets (sequence of int, or None = message index + base) ->
       // (kinds [str], errors [int], rows [int], patient_to_bed rows [int], control_ids [str]); one C++ loop, no per-message
-      // Python call; the patient_to_bed count is the report's obs delta, so a caller can split taken rows by message.
+      // Python call; the patient_to_bed count comes from each hl7c_outcome (ABI 6), so a caller can split taken rows by message.
       .def("add_list", [](Session& s, const py::sequence& msgs, const py::object& offsets, int64_t base) {
         const auto n = static_cast<size_t>(py::len(msgs));
         py::sequence offs;
@@ -532,36 +491,48 @@ PYBIND11_MODULE(_core, m) {
           offs = py::reinterpret_borrow<py::sequence>(offsets);
           if (static_cast<size_t>(py::len(offs)) != n) throw std::invalid_argument("add_list: one source offset per message");
         }
-        py::list kinds(n), errors(n), rows(n), p2b(n), cids(n);
-        hl7c_session_report r;
-        check(hl7c_session_get_report(s.s, &r), "add_list");
-        int64_t obs = r.p2b_obs;
+        // one hl7c_session_add_many call with the real offsets; keep each item alive while its view is in use
+        std::vector<py::object> keep(n);
+        std::vector<const char*> ptrs(n);
+        std::vector<size_t> lens(n);
+        std::vector<int64_t> sos(n);
         for (size_t i = 0; i < n; ++i) {
-          const py::object m = msgs[i];
-          const std::string_view v = msg_view(m);
-          const int64_t so = have_offs ? offs[i].cast<int64_t>() : base + static_cast<int64_t>(i);
-          hl7c_outcome o;
-          check(hl7c_session_add(s.s, v.data(), static_cast<int64_t>(v.size()), so, &o), "add_list");
-          check(hl7c_session_get_report(s.s, &r), "add_list");
+          keep[i] = msgs[i];
+          const std::string_view v = msg_view(keep[i]);
+          ptrs[i] = v.data();
+          lens[i] = v.size();
+          sos[i] = have_offs ? offs[i].cast<int64_t>() : base + static_cast<int64_t>(i);
+        }
+        std::vector<hl7c_outcome> oc(n);
+        check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), sos.data(), n, oc.data()), "add_list");
+        py::list kinds(n), errors(n), rows(n), p2b(n), cids(n);
+        for (size_t i = 0; i < n; ++i) {
+          const hl7c_outcome& o = oc[i];
           kinds[i] = py::str(o.kind, static_cast<size_t>(o.kind_len));
           errors[i] = o.error;
           rows[i] = o.rows;
-          p2b[i] = r.p2b_obs - obs;
-          obs = r.p2b_obs;
+          p2b[i] = o.patient_to_bed;
           cids[i] = py::str(o.control_id, static_cast<size_t>(o.control_id_len));
         }
         return py::make_tuple(kinds, errors, rows, p2b, cids);
       }, py::arg("messages"), py::arg("source_offsets") = py::none(), py::arg("base") = 0)
+      // hl7c_split_buffer, then one add per message with its byte offset (hl7c_session_add_buffer is gone at ABI 6, R17)
       .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {
         const std::string_view v = msg_view(buf);
+        const int32_t mode = split_mode(split);
         int64_t n = 0;
-        check(hl7c_session_add_buffer(s.s, v.data(), static_cast<int64_t>(v.size()), split_mode(split), &n), "add_buffer");
+        check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, nullptr, nullptr, 0, &n), "add_buffer");
+        std::vector<int64_t> off(static_cast<size_t>(n)), len(static_cast<size_t>(n));
+        check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, off.data(), len.data(), n, &n), "add_buffer");
+        for (int64_t i = 0; i < n; ++i)
+          check(hl7c_session_add(s.s, v.data() + off[static_cast<size_t>(i)], len[static_cast<size_t>(i)], off[static_cast<size_t>(i)],
+                                 nullptr), "add_buffer");
         return n;
       }, py::arg("buffer"), py::arg("split") = "auto")
       .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
-      // -> [Batch] : bed kinds (bed_kinds() order), then patient_adt_event, patient_to_bed, message_unrouted, message_error
+      // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
-        const int32_t n = hl7c_session_bed_count(s.s) + 2 + HL7C_SESSION_TAKE_MESSAGES;  // frugal: ISS-146
+        const int32_t n = hl7c_session_bed_count(s.s) + HL7C_SESSION_TAKE_FIXED;  // frugal: ISS-208
         std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
         check(hl7c_session_take(s.s, out.data(), n), "take");
         std::vector<std::unique_ptr<Batch>> own;
@@ -573,19 +544,7 @@ PYBIND11_MODULE(_core, m) {
         for (auto& b : own) l.append(py::cast(std::move(b)));
         return l;
       })
-      .def("report", [](const Session& s) {
-        hl7c_session_report r;
-        check(hl7c_session_get_report(s.s, &r), "report");
-        py::dict d, num;
-        d["messages"] = r.messages;
-        d["rows"] = counters(s.s, HL7C_COUNTERS_ROWS);
-        d["errors"] = counters(s.s, HL7C_COUNTERS_ERRORS);
-        d["time"] = counters(s.s, HL7C_COUNTERS_TIME);
-        num["rounded"] = r.rounded; num["too_wide"] = r.too_wide; num["bad"] = r.bad; num["empty"] = r.empty;
-        d["numbers"] = num;
-        // frugal: ISS-145: obs, null_pid, null_time, dropped_no_pid, pid_conflict
-        d["patient_to_bed"] = counters(s.s, HL7C_COUNTERS_PATIENT_TO_BED);
-        return d;
-      })
+      // frugal: ISS-145: patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
+      .def("report", [](const Session& s) { return report(s.s); })
       .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });
 }

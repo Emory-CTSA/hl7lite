@@ -1,4 +1,4 @@
-"""Whole-app parity (ISS-140, REQ-068): read file -> rows -> stays -> parquet, hl7core binding (hl7core.testing.compat)
+"""Whole-app parity (ISS-140, REQ-068): read file -> rows -> stays -> parquet, hl7core binding (tests/hl7core_py/compat.py)
 versus the hl7lite baselines (v0.1.0, v0.1.5, v0.2.0 read_hl7_file, via tools/hl7lite_ref.sh).
 
 Each file is summarised per side; every difference is classified to a register row (DV id) and the set of
@@ -48,7 +48,7 @@ def _write(path, tmp):
 
 
 def _core_app(f, tmp):
-    from hl7core.testing import compat
+    from tests.hl7core_py import compat
     import pandas as pd
     compat.set_profile(H.EMORY)
     h, c = tmp / "h.parquet", tmp / "c.parquet"

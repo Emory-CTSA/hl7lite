@@ -4,6 +4,7 @@
 // text from the profile's strings.
 #pragma once
 
+#include <cstdint>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -13,6 +14,13 @@
 #include "hl7core/recipe.hpp"
 
 namespace hl7core::profile_tool {
+
+// Runs a profile's `examples` and reports the ones that disagree (an example index and what differed).
+struct ExampleFailure {
+  enum class What : std::uint8_t { code, rule, output } what;
+  std::size_t index;
+};
+std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile);
 
 struct ToolError {
   std::string code;    // a class name: unquoted_coercible_scalar, unknown_extends, ... or a ProfileErr / CodingErr name
@@ -24,8 +32,6 @@ struct ToolError {
 
 struct Options {
   std::vector<std::string> search_dirs;       // where `extends` names and coding `file`s are looked up; empty = derive
-  std::vector<std::string> extra_known_hooks;  // names accepted by validation although nothing is registered
-  const HookRegistry* hooks = nullptr;         // registered hooks: their names are known and examples can run
   bool run_examples = true;                    // compile/check also run the profile's examples (REQ-039)
 };
 
@@ -33,7 +39,6 @@ struct Compiled {
   std::string json;                  // canonical JSON of the merged profile
   std::vector<std::string> layers;   // layer names in application order
   std::shared_ptr<const Profile> profile;  // loaded from `json` (set when validation passed)
-  bool examples_skipped = false;     // examples not run because a hook named by the profile is not registered
   std::size_t examples_run = 0;
 };
 
@@ -47,7 +52,6 @@ ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c);
 ToolError load_any(const std::string& path, const Options& opt, Compiled& c);
 
 // Runs the profile's examples. Failures name the example id (author's text) or its index only; never inputs.
-// A profile naming a hook that is not registered cannot run them: the error code is hook_unbound.
 ToolError run_examples(const Compiled& c, const Options& opt, std::vector<ExampleFailure>& fails);
 
 // True for a plain scalar that a YAML 1.1 or 1.2 reader would turn into a non-string (bool, null, number, date ...).

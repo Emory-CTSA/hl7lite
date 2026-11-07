@@ -62,7 +62,7 @@ void run_text(const string& cls, const string& text, std::vector<string>& out) {
   while (sp.next(r)) rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
   const BedOutputs o = rb.take();
   for (std::size_t i = 0; i < o.bed.size(); ++i) out.push_back(cls + " " + line(o.bed_kinds[i], o.bed[i]));
-  out.push_back(cls + " " + line("patient_adt_event", o.adt_events));
+  out.push_back(cls + " " + line("adt_event", o.adt_events));
   out.push_back(cls + " " + line("patient_to_bed", o.patient_to_bed));
   out.push_back(cls + " " + line("message_error", o.message_error));
   out.push_back(cls + " " + line("message_unrouted", o.message_unrouted));

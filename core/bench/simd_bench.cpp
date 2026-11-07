@@ -42,6 +42,7 @@
 #include "hl7core/profile.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
+#include "../tests/text_helpers.hpp"  // unescape() left the product API (R13)
 
 using namespace hl7core;
 using std::size_t;
@@ -657,7 +658,7 @@ std::uint64_t unescape_fields(const Message& m) {
   std::uint64_t n = 0;
   string out;
   for (size_t i = 0; i < m.segment_count(); ++i)
-    m.for_each_field(i, [&](size_t, string_view f) { n += unescape(f, m.separators(), out); });
+    m.for_each_field(i, [&](size_t, string_view f) { n += testutil::unescape(f, m.separators(), out); });
   return n;
 }
 void bench_escape() {

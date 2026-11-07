@@ -17,7 +17,7 @@
     {
      "id": "a",
      "take": {
-      "o": "$1 | upper("
+      "o": "$1 | take_before("
      }
     }
    ]

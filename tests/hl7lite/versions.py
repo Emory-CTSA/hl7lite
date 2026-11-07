@@ -51,7 +51,7 @@ SKIP = {
     "0.1.5": {},
 }
 
-# --backend=hl7core (hl7core.testing.compat, B6): where hl7core intentionally differs. Every reason names a row of
+# --backend=hl7core (tests/hl7core_py/compat.py, B6): where hl7core intentionally differs. Every reason names a row of
 # docs/HL7LITE_HL7CORE_DIVERGENCES.md (status pending until the owner decides). Never weaken an assertion to clear one.
 # Modules that skip at import (compat raises a skip naming DV-B6-01): test_bed_id, test_datatypes, test_leap_second_refs,
 # test_string_utils, test_time_dst, test_time_fast, test_tokenizer (hl7lite internals with no hl7core counterpart).

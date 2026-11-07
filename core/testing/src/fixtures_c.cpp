@@ -9,7 +9,7 @@
 extern "C" hl7c_status hl7c_fixture_batch(int32_t kind, uint64_t seed, hl7c_batch** out) {
   if (!out) return {HL7C_E_ARG, 1};
   *out = nullptr;
-  if (kind < 0 || kind >= HL7C_KIND_COUNT) return {HL7C_E_RANGE, kind};
+  if (kind < 0 || kind >= HL7C_RECORD_COUNT) return {HL7C_E_RANGE, kind};
   try {
     *out = new hl7c_batch{hl7core::fixture_batch(kind, seed), {}};
   } catch (const std::bad_alloc&) {

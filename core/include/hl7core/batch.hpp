@@ -170,7 +170,7 @@ class RecordBatch {
  public:
   // Batch over an arbitrary column table; the table (and its names) must outlive the batch.
   explicit RecordBatch(std::span<const ColumnDesc> cols, ReserveHint hint = {});
-  // Batch for a generated kind (hl7c_kind value).
+  // Batch for a generated record (hl7c_record value).
   explicit RecordBatch(int kind, ReserveHint hint = {});
 
   int kind() const { return kind_; }  // -1 for a custom table

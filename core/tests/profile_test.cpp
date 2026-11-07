@@ -18,12 +18,6 @@ string read_profile_fixture(const char* name) {
   return string(std::istreambuf_iterator<char>(f), {});
 }
 
-LoadOptions hooks(std::vector<string> h = {"swap_hook"}) {
-  LoadOptions o;
-  o.known_hooks = std::move(h);
-  return o;
-}
-
 // One recipe set `r` (output o by default) with the given rules; extra is appended at top level (starts with ',').
 string rules_doc(const string& rules, const string& outputs = R"(["o"])", const string& extra = "") {
   return R"({"profile_format":1,"name":"t","tables":{"t":{"k":["v","w"]}},"recipes":{"r":{"outputs":)" + outputs +
@@ -40,7 +34,7 @@ string take(const string& tmpl) { return R"({"id":"a","take":{"o":")" + tmpl + R
 TEST_CASE("profile loads the valid fixture and exposes its compiled content") {
   const string text = read_profile_fixture("site_a.json");
   REQUIRE(!text.empty());
-  const LoadResult r = load_profile(text, hooks());
+  const LoadResult r = load_profile(text);
   INFO(profile_err_name(r.error.code) << " " << r.error.path);
   REQUIRE(r.ok());
   const Profile& p = *r.profile;
@@ -77,19 +71,8 @@ TEST_CASE("profile loads the valid fixture and exposes its compiled content") {
   CHECK(p.dispatch.size() == 4);
   CHECK(p.dispatch[0].kind == "waveform");
   CHECK(p.examples.size() == 21);
-  CHECK(p.hooks == std::vector<string>{"swap_hook"});
   REQUIRE(p.coding.size() == 1);
   CHECK(p.coding[0].id == "hl7-values");
-}
-
-// frugal: verifies REQ-019
-TEST_CASE("profile loader rejects an unknown hook against the registered names") {
-  const string text = read_profile_fixture("site_a.json");
-  const LoadResult r = load_profile(text, hooks({"other_hook"}));
-  CHECK(!r.ok());
-  CHECK(r.error.code == ProfileErr::unknown_hook);
-  CHECK(r.error.path == "/hooks/0");
-  CHECK(!load_profile(text).ok());  // no known hooks at all
 }
 
 namespace {
@@ -109,7 +92,6 @@ TEST_CASE("profile validator fixtures each fail with their own code and path") {
       {"err_shadowed_rule.json", ProfileErr::shadowed_rule, "/recipes/[0]/rules/1"},
       {"err_bad_regex.json", ProfileErr::bad_regex, "/recipes/[0]/rules/0/when/c1/regex"},
       {"err_unknown_transform.json", ProfileErr::unknown_transform, "/recipes/[0]/rules/0/take/[0]"},
-      {"err_unknown_hook.json", ProfileErr::unknown_hook, "/recipes/[0]/rules/0/hook"},
       {"err_undefined_output.json", ProfileErr::undefined_output, "/recipes/[0]/rules/0/take/[0]"},
       {"err_component_range.json", ProfileErr::component_range, "/recipes/[0]/rules/0/take/[0]"},
       {"err_wrong_type.json", ProfileErr::wrong_type, "/recipes/[0]/max_components"},
@@ -127,7 +109,7 @@ TEST_CASE("profile validator fixtures each fail with their own code and path") {
     const string text = read_profile_fixture(c.file);
     INFO(c.file);
     REQUIRE(!text.empty());
-    const LoadResult r = load_profile(text, hooks());
+    const LoadResult r = load_profile(text);
     CHECK(!r.ok());
     CHECK(string(profile_err_name(r.error.code)) == profile_err_name(c.code));
     CHECK(r.error.path == c.path);
@@ -157,21 +139,28 @@ TEST_CASE("profile validator classifies template transform and predicate defects
       {rules_doc(take("$65")), ProfileErr::component_range},
       {rules_doc(take("{o}")), ProfileErr::undefined_output},
       {rules_doc(R"({"id":"a","take":{"zz":"x"}})"), ProfileErr::undefined_output},
-      {rules_doc(take("$1 | upper(1)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | take_before('a', 'b')")), ProfileErr::bad_template},
       {rules_doc(take("$1 | ")), ProfileErr::bad_template},
-      {rules_doc(take("$1 | upper(")), ProfileErr::bad_template},
-      {rules_doc(take("$1 | prefix('x)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | take_before(")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | take_before('x)")), ProfileErr::bad_template},
       {rules_doc(take("$1 | nope")), ProfileErr::unknown_transform},
-      {rules_doc(take("$1 | replace('', 'x')")), ProfileErr::bad_value},
-      {rules_doc(take("$1 | zero_pad(0)")), ProfileErr::bad_value},
-      {rules_doc(take("$1 | zero_pad(300)")), ProfileErr::bad_value},
-      {rules_doc(take("$1 | zero_pad('3')")), ProfileErr::bad_template},
-      {rules_doc(take("$1 | int_pad(x)")), ProfileErr::bad_template},
+      // R7: steps outside the fixed vocabulary are unknown transforms
+      {rules_doc(take("$1 | trim")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | upper")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | lower")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | prefix('x')")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | suffix('x')")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | replace('a', 'b')")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | zero_pad(3)")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | int_pad(3)")), ProfileErr::unknown_transform},
+      {rules_doc(take("$1 | take_after('-')")), ProfileErr::unknown_transform},
       {rules_doc(take("$1 | take_before('')")), ProfileErr::bad_value},
       {rules_doc(take("$1 | table_lookup('t', '', 5000)")), ProfileErr::bad_value},
-      {rules_doc(take("$1 | table_lookup('t', '', 1) | trim")), ProfileErr::ok},
+      {rules_doc(take("$1 | table_lookup('t', '', '1')")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | table_lookup('t', '', x)")), ProfileErr::bad_template},
+      {rules_doc(take("$1 | table_lookup('t', '', 1) | take_before('-')")), ProfileErr::ok},
       {rules_doc(take("$1 | regex_rewrite('(', 'x')")), ProfileErr::bad_regex},
-      {rules_doc(take("$1 | prefix('{nope}')")), ProfileErr::undefined_output},
+      {rules_doc(take("$1 | table_lookup('t', '{nope}')")), ProfileErr::undefined_output},
       // regex subset
       {rules_doc(R"j({"id":"a","when":{"c1":{"regex":"(?=a)"}},"take":{"o":"x"}})j"), ProfileErr::bad_regex},
       {rules_doc(R"j({"id":"a","when":{"c1":{"regex":"(?!a)"}},"take":{"o":"x"}})j"), ProfileErr::bad_regex},
@@ -209,7 +198,7 @@ TEST_CASE("profile validator classifies template transform and predicate defects
       {rules_doc(R"({"id":"","take":{"o":"x"}})"), ProfileErr::bad_value},
       {rules_doc(R"({"take":{"o":"x"}})"), ProfileErr::missing_key},
       {rules_doc(R"({"id":["a"],"take":{"o":"x"}})"), ProfileErr::wrong_type},
-      {rules_doc(R"({"id":"a","take":{"o":"x"},"hook":""})"), ProfileErr::bad_value},
+      {rules_doc(R"({"id":"a","take":{"o":"x"},"hook":"h"})"), ProfileErr::unknown_key},   // hooks were removed (R13)
       {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"when":{"o":"x"}}]})"), ProfileErr::missing_key},
       {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"set":{}}]})"), ProfileErr::bad_value},
       {rules_doc(R"({"id":"a","take":{"o":"x"},"then":[{"set":{"o":"{o}!"},"bogus":1}]})"), ProfileErr::unknown_key},
@@ -256,20 +245,21 @@ TEST_CASE("profile validator classifies template transform and predicate defects
       {top(R"(,"kinds":{})"), ProfileErr::ok},
       {top(R"(,"kinds":[])"), ProfileErr::wrong_type},
       {top(R"(,"kinds":{"v":{}})"), ProfileErr::missing_key},
-      {top(R"(,"kinds":{"v":{"output":"nope"}})"), ProfileErr::bad_value},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","x":1}})"), ProfileErr::unknown_key},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","rows":"per_sample_obx"}})"), ProfileErr::bad_value},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","family":"adt"}})"), ProfileErr::bad_value},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","map":["header","pid"]}})"), ProfileErr::bad_value},
-      {top(R"(,"kinds":{"a":{"output":"adt_event","map":["obx_codes"]}})"), ProfileErr::bad_value},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","channel_type":{"table":"none"}}})"), ProfileErr::unknown_table},
-      {top(R"(,"kinds":{"v":{"output":"numeric_sample","sample_value_type":"NA"}})"), ProfileErr::unknown_key},
-      {top(R"(,"kinds":{"w":{"output":"waveform_segment","sample_period":{"name_contains":"P","unit":"s"}}})"),
+      {top(R"(,"kinds":{"v":{"record":"nope"}})"), ProfileErr::bad_value},
+      {top(R"(,"kinds":{"v":{"output":"numeric_sample"}})"), ProfileErr::unknown_key},   // ABI 6 (R22): the key is `record`
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","x":1}})"), ProfileErr::unknown_key},
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","rows":"per_sample_obx"}})"), ProfileErr::bad_value},
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","family":"adt"}})"), ProfileErr::bad_value},
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","map":["header","pid"]}})"), ProfileErr::bad_value},
+      {top(R"(,"kinds":{"a":{"record":"adt_event","map":["obx_codes"]}})"), ProfileErr::bad_value},
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","channel_type":{"table":"none"}}})"), ProfileErr::unknown_table},
+      {top(R"(,"kinds":{"v":{"record":"numeric_sample","sample_value_type":"NA"}})"), ProfileErr::unknown_key},
+      {top(R"(,"kinds":{"w":{"record":"waveform_segment","sample_period":{"name_contains":"P","unit":"s"}}})"),
        ProfileErr::bad_value},
-      {top(R"(,"kinds":{"w":{"output":"waveform_segment","sample_period":{}}})"), ProfileErr::missing_key},
-      {top(R"(,"tables":{"c":{}},"kinds":{"w":{"output":"waveform_segment","rows":"per_sample_obx","map":"header",)"
+      {top(R"(,"kinds":{"w":{"record":"waveform_segment","sample_period":{}}})"), ProfileErr::missing_key},
+      {top(R"(,"tables":{"c":{}},"kinds":{"w":{"record":"waveform_segment","rows":"per_sample_obx","map":"header",)"
            R"("channel_type":{"table":"c","default":"x"},"sample_value_type":"NA","sample_period":{"name_contains":"P"}},)"
-           R"("l":{"output":"lab_result","family":"patient"}})"),
+           R"("l":{"record":"lab_result","family":"patient"}})"),
        ProfileErr::ok},
       {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"nope","in":"x"}])"), ProfileErr::unknown_recipe},
       {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","out":{"zz":"x"}}])"),
@@ -288,10 +278,10 @@ TEST_CASE("profile validator classifies template transform and predicate defects
       {R"([])", ProfileErr::wrong_type},
       {top(R"(,"extra":1)"), ProfileErr::unknown_key},
       {top(R"(,"layers":[""])"), ProfileErr::bad_value},
-      {top(R"(,"hooks":["swap_hook"])"), ProfileErr::ok},
+      {top(R"(,"hooks":["swap_hook"])"), ProfileErr::unknown_key},
   };
   for (const auto& c : cases) {
-    const LoadResult r = load_profile(c.doc, hooks());
+    const LoadResult r = load_profile(c.doc);
     INFO(c.doc);
     INFO("got " << profile_err_name(r.error.code) << " at " << r.error.path);
     CHECK(string(profile_err_name(r.error.code)) == profile_err_name(c.code));
@@ -375,7 +365,7 @@ TEST_CASE("profile errors never carry text from the profile") {
       R"({"profile_format":")" + c + R"(","name":"t"})",
   };
   for (const auto& d : docs) {
-    const LoadResult r = load_profile(d, hooks());
+    const LoadResult r = load_profile(d);
     INFO(d);
     REQUIRE(!r.ok());
     CHECK(r.error.path.find(canary) == string::npos);

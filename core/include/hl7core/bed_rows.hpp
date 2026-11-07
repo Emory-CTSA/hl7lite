@@ -1,9 +1,9 @@
 // Bed-centric row builder (ISS-131 / H2, REQ-068; docs/HL7CORE_PY.md sections 2, 3, 7). Per message it emits, by the
 // profile's `dispatch` (per OBR, Resolver::kind_for(m, seg)) and `kinds` (KindSpec), with no site literal in code:
-//  - bed rows per bed kind (output numeric_sample, alarm, waveform_segment -> the generated kinds bed_numeric_sample,
-//    bed_alarm, bed_waveform_segment): bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per
-//    sample OBX (waveform, period from the same OBR);
-//  - adt_event rows (output adt_event -> patient_adt_event), one per ADT message;
+//  - bed rows per bed kind (record numeric_sample, alarm, waveform_segment: the generated records of the same names):
+//    bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per sample OBX (waveform, period from
+//    the same OBR);
+//  - adt_event rows (record adt_event), one per ADT message;
 //  - patient_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
 //    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null time is kept and counted.
 //    No-pid policy (ISS-145, DV-12/DV-36, O-5): an observation whose OWN source gives no patient id (no PID segment, PID-3
@@ -107,11 +107,11 @@ struct BedReport {
 // frugal: REQ-068
 struct BedOutputs {
   std::vector<std::string> bed_kinds;  // profile kind names
-  std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (a generated bed_* kind)
-  RecordBatch adt_events{static_cast<int>(HL7C_KIND_PATIENT_ADT_EVENT)};
-  RecordBatch patient_to_bed{static_cast<int>(HL7C_KIND_PATIENT_TO_BED)};
-  RecordBatch message_unrouted{static_cast<int>(HL7C_KIND_MESSAGE_UNROUTED)};  // frugal: ISS-146
-  RecordBatch message_error{static_cast<int>(HL7C_KIND_MESSAGE_ERROR)};
+  std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (its generated record)
+  RecordBatch adt_events{static_cast<int>(HL7C_RECORD_ADT_EVENT)};
+  RecordBatch patient_to_bed{static_cast<int>(HL7C_RECORD_PATIENT_TO_BED)};
+  RecordBatch message_unrouted{static_cast<int>(HL7C_RECORD_MESSAGE_UNROUTED)};  // frugal: ISS-146
+  RecordBatch message_error{static_cast<int>(HL7C_RECORD_MESSAGE_ERROR)};
   const RecordBatch* find(std::string_view kind) const;  // a bed kind's batch, or null
 };
 
@@ -179,7 +179,7 @@ struct Obr {
 };
 }  // namespace bed_detail
 
-// The generated kind (hl7c_kind) of a `kinds.<k>.output` name, or -1.
+// The generated record (hl7c_record) of a `kinds.<k>.record` name, or -1.
 int bed_schema_kind(std::string_view output);
 
 // frugal: REQ-068

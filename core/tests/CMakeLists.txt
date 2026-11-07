@@ -6,8 +6,8 @@ find_package(Threads REQUIRED)
 add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp
                message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp
                json_test.cpp profile_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp decode_ints_test.cpp decode_floats_test.cpp tiny_fields_test.cpp engine_test.cpp tod_test.cpp code_test.cpp cmp_test.cpp dec_test.cpp router_test.cpp slicer_test.cpp extract_test.cpp e2e_test.cpp deprecated_api_test.cpp
-               legacy_rows_test.cpp bed_rows_test.cpp perf_hash_test.cpp)
-target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c hl7core_testing Catch2::Catch2WithMain Threads::Threads)
+               bed_rows_test.cpp perf_hash_test.cpp conformance/conformance_test.cpp)
+target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c hl7core_testing hl7core_coding_compile Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
                            HL7CORE_PERF_HASHES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/perf_hashes.txt"
                            HL7CORE_PERF_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/perf"
@@ -46,6 +46,19 @@ set_target_properties(c_abi_test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 add_executable(canon_dump canon_dump.cpp)
 target_link_libraries(canon_dump PRIVATE hl7core hl7core_testing)
 
+# R26 conformance suite, plain-C layer (the C++ layer is "conformance: ..." in hl7core_tests, Python is
+# bindings/python/tests/test_conformance.py): same fixtures, same expected canonical text (tests/fixtures/conformance).
+# frugal: verifies REQ-069
+add_executable(conformance_client c/conformance_client.c)
+target_link_libraries(conformance_client PRIVATE hl7core_c)
+set_target_properties(conformance_client PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+add_test(NAME conformance_c
+    COMMAND ${CMAKE_COMMAND} -DC_EXE=$<TARGET_FILE:conformance_client>
+            -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json
+            -DFIXTURES=${PROJECT_SOURCE_DIR}/tests/fixtures/conformance
+            -DEXPECTED=${PROJECT_SOURCE_DIR}/tests/fixtures/conformance/expected
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/conformance -P ${CMAKE_CURRENT_SOURCE_DIR}/c/conformance.cmake)
+
 # C ABI surface lock (ISS-185): header text + layout probe + exported symbols vs abi_surface.txt.
 # Intended change: cmake --build <dir> --target abi_surface_update (additive / version bump), then docs/ABI_CHANGES.md.
 set(ABI_SNAPSHOT ${CMAKE_CURRENT_SOURCE_DIR}/abi_surface.txt)
@@ -72,7 +85,15 @@ add_custom_target(abi_surface_update_breaking COMMAND abi_surface_test update --
 # is where breaking changes are allowed): pin the new baseline then.
 set(HL7C_LIVE_ABI "")
 file(STRINGS ${PROJECT_SOURCE_DIR}/core/include/hl7core/hl7core_c.h _abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
-string(REGEX MATCH "[0-9]+" HL7C_LIVE_ABI "${_abi_line}")
+# the number after the name (a bare "[0-9]+" matched the 7 of "HL7C", so every baseline looked current; ISS-208)
+string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _m "${_abi_line}")
+set(HL7C_LIVE_ABI "${CMAKE_MATCH_1}")
+# frugal: verifies REQ-069
+# regression for the parse above: the configured ABI must equal hl7c_abi_version() of the built library
+add_executable(abi_version_check c/abi_version_check.c)
+target_link_libraries(abi_version_check PRIVATE hl7core_c)
+set_target_properties(abi_version_check PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+add_test(NAME abi_version_configured_matches_library COMMAND abi_version_check "${HL7C_LIVE_ABI}")
 file(GLOB _compat_dirs RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/compat ${CMAKE_CURRENT_SOURCE_DIR}/compat/abi*)
 foreach(tag IN LISTS _compat_dirs)
     set(dir ${CMAKE_CURRENT_SOURCE_DIR}/compat/${tag})
@@ -80,13 +101,16 @@ foreach(tag IN LISTS _compat_dirs)
         continue()
     endif()
     file(STRINGS ${dir}/hl7core_c.h _pin_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
-    string(REGEX MATCH "[0-9]+" pin_abi "${_pin_line}")
+    string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _m "${_pin_line}")
+    set(pin_abi "${CMAKE_MATCH_1}")
     if(NOT pin_abi STREQUAL HL7C_LIVE_ABI)
         message(STATUS "compat baseline ${tag} (ABI ${pin_abi}) skipped: live ABI is ${HL7C_LIVE_ABI}")
         continue()
     endif()
-    # Only the pinned dir is on the include path; the library is linked by LINK_ONLY (no live include directories).
-    add_executable(compat_client_${tag} compat/compat_client.c)
+    # Each baseline keeps its own old client (compat/abiN/compat_client.c) and stand-ins (compat/abiN/stand_ins.cmake), so
+    # the client of an earlier ABI stays as it was written. Only the pinned dir is on the include path; the library is linked
+    # by LINK_ONLY (no live include directories).
+    add_executable(compat_client_${tag} ${dir}/compat_client.c)
     target_include_directories(compat_client_${tag} PRIVATE ${dir})
     target_link_libraries(compat_client_${tag} PRIVATE $<LINK_ONLY:hl7core_c>)
     set_target_properties(compat_client_${tag} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF LINKER_LANGUAGE CXX)
@@ -97,27 +121,10 @@ foreach(tag IN LISTS _compat_dirs)
                 $<TARGET_FILE:hl7core_c> ${HL7C_NM})
     add_test(NAME abi_compat_${tag}_detects_break
         COMMAND abi_surface_test compat --selftest $<TARGET_FILE:compat_client_${tag}> ${dir}/hl7core_c.h ${dir}/hl7core_schema.h)
-    # Older-library stand-ins for the feature-detection test (built against the pinned header).
-    foreach(v IN ITEMS abi4:4:0 abi5_old:5:0 abi5_cur:5:1)
-        string(REPLACE ":" ";" vp ${v})
-        list(GET vp 0 vname)
-        list(GET vp 1 vabi)
-        list(GET vp 2 vslots)
-        add_library(compat_shim_${vname} MODULE compat/older_lib_shim.c)
-        target_include_directories(compat_shim_${vname} PRIVATE ${dir})
-        target_compile_definitions(compat_shim_${vname} PRIVATE SHIM_ABI=${vabi} SHIM_TAKE_SLOTS=${vslots})
-        set_target_properties(compat_shim_${vname} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF PREFIX "" C_VISIBILITY_PRESET hidden)
-    endforeach()
+    # Older-library stand-ins and the live client's feature-detection test (ctest abi_compat_older_library_detection).
     add_library(compat_shim_notlib MODULE compat/notlib.c)
     set_target_properties(compat_shim_notlib PROPERTIES PREFIX "")
-    add_executable(compat_detect_client compat/detect_client.c)
-    target_include_directories(compat_detect_client PRIVATE ${PROJECT_SOURCE_DIR}/core/include ${HL7CORE_GENERATED_DIR})
-    target_link_libraries(compat_detect_client PRIVATE ${CMAKE_DL_LIBS})
-    set_target_properties(compat_detect_client PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
-    add_dependencies(compat_detect_client compat_shim_abi4 compat_shim_abi5_old compat_shim_abi5_cur compat_shim_notlib)
-    add_test(NAME abi_compat_older_library_detection
-        COMMAND compat_detect_client $<TARGET_FILE:compat_shim_abi4> $<TARGET_FILE:compat_shim_abi5_old>
-                $<TARGET_FILE:compat_shim_abi5_cur> $<TARGET_FILE:compat_shim_notlib>)
+    include(${dir}/stand_ins.cmake)
 endforeach()
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DIGESTS_FILE})

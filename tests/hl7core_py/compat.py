@@ -1,6 +1,6 @@
 """hl7lite-shaped test API on top of the hl7core binding (docs/HL7CORE_PY.md section 5; ISS-128, B6).
 
-Test-only: runs tests/hl7lite against hl7core (`pytest tests/hl7lite --backend=hl7core`). It implements the hl7lite
+Test-only (moved from hl7core.testing.compat at ABI 6, R19): runs tests/hl7lite against hl7core (`pytest tests/hl7lite --backend=hl7core`). It implements the hl7lite
 functions those tests call (read_hl7_file, hl7_data_factory/to_row_dicts, update_patient_info, parquet writers and
 loaders, convert_msg_to_json, get_file_list, ...) with no import of hl7lite, io_utils or emory. `install()` registers
 them as modules under those names, so the test files run unchanged.
@@ -26,8 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .. import _core
-from ..session import INT64_MIN, Profile, Session, load_profile, parse_message
+from hl7core.session import INT64_MIN, Profile, Session, load_profile, parse_message
 
 log = logging.getLogger(__name__)
 

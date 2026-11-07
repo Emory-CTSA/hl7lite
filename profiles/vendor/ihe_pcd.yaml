@@ -14,15 +14,15 @@ dispatch:
   - {id: waveform, field: OBR.4, when: {c1: "69121"}, kind: waveform, requires: {field: MSH.9, when: {c1: ORU}}}
   - {id: unknown, field: MSH.9, kind: unknown}
 kinds:
-  adt: {output: adt_event, map: header}
+  adt: {record: adt_event, map: header}
   vitals:
-    output: numeric_sample
+    record: numeric_sample
     rows: per_obx
     map: [header, obx_codes]
     channel_type: {table: channel_to_type, default: other}
-  alarm: {output: alarm, rows: per_obx, map: header, channel_type: {table: channel_to_type, default: other}}
+  alarm: {record: alarm, rows: per_obx, map: header, channel_type: {table: channel_to_type, default: other}}
   waveform:
-    output: waveform_segment
+    record: waveform_segment
     rows: per_sample_obx
     map: header
     sample_value_type: NA

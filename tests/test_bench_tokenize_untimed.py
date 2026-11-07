@@ -33,7 +33,7 @@ def test_cpp_tokenize_returns_before_any_value_count():
     for fn in ("static bool process(State& st, sv rec, bool extract, Checks& c)", "static bool process_router(State& st, sv rec, bool extract, Checks& c)"):
         a = s.index(fn)
         assert s.index("if (!extract) { g_sink", a) < s.index("count_rep_comp(v)", a), fn
-    assert re.search(r"untimed_counts\(sv rec, Checks& c\) \{ if \(g_full \|\| g_records \|\| g_tokenize\) lexical_counts", s)
+    assert re.search(r"untimed_counts\(sv rec, Checks& c\) \{ if \(g_full \|\| g_records \|\| g_tokenize[^)]*\) lexical_counts", s)  # ISS-218 adds g_bed
     assert '"tokenize") g_tokenize = true' in s
     h = _text("cpp", "harness.hpp")  # the grouped path counts after its clock pair too
     g = h.index("auto g1 = clk::now();")
@@ -46,7 +46,8 @@ def test_go_tokenize_counts_values_after_the_clock():
     body = s[s.index("func process(rec []byte"):]
     body = body[:body.index("\nfunc ", 10)]
     assert "rawValues" not in body
-    assert re.search(r"d = time\.Since\(t0\)\s*\n\s*if ok \{\s*\n\s*rawValues\(r, &cs\)", s)
+    # ISS-189: the untimed loop over the call's records follows the clock stop
+    assert re.search(r"d := time\.Since\(t0\)[\s\S]{0,500}?if oks\[k\] \{[\s\S]{0,200}?rawValues\(r, &cs\)", s)
     assert re.search(r"if process\(r, extract, &pre, &pex\) \{\s*\n\s*rawValues\(r, &pre\)", s)
 
 
@@ -55,7 +56,8 @@ def test_rust_tokenize_counts_values_after_the_clock():
     s = _text("rust", "src", "main.rs")
     body = s[s.index("fn process(rec: &str"):s.index("fn raw_values(")]
     assert "raw_values(" not in body and "bytes().filter" not in body
-    assert re.search(r"let d_rec = t0\.elapsed\(\)[^\n]*\n[^\n]*\n\s*if !records && !extract && ok \{ raw_values\(r, &mut w\.c\); \}", s)
+    # ISS-189: the untimed loop over the call's records follows the clock stop
+    assert re.search(r"let d_rec = t0\.elapsed\(\)[\s\S]{0,600}?if !records && !extract && ok \{ raw_values\(r, &mut w\.c\); \}", s)
     assert "let d = d_rec;" in s
 
 

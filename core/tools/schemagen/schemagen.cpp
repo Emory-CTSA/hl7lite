@@ -311,9 +311,10 @@ std::string emit_c_header(const Schema& s) {
   n += 2;
   for (std::size_t i = kTypesBeforeList; i < std::size(kTypes); ++i)
     o << "  " << kTypes[i].enum_name << " = " << n++ << (i + 1 < std::size(kTypes) ? ",\n" : "\n");
-  o << "} hl7c_type;\n\ntypedef enum hl7c_kind {\n";
-  for (size_t i = 0; i < s.kinds.size(); ++i) o << "  HL7C_KIND_" << upper(s.kinds[i].name) << " = " << i << ",\n";
-  o << "  HL7C_KIND_COUNT = " << s.kinds.size() << "\n} hl7c_kind;\n\n#endif\n";
+  // frugal: ISS-208  R22: the output layouts are records (hl7c_record); "kind" is the profile's message kind
+  o << "} hl7c_type;\n\n/* Record layouts (one per schema YAML file), ids by column group, then name. */\ntypedef enum hl7c_record {\n";
+  for (size_t i = 0; i < s.kinds.size(); ++i) o << "  HL7C_RECORD_" << upper(s.kinds[i].name) << " = " << i << ",\n";
+  o << "  HL7C_RECORD_COUNT = " << s.kinds.size() << "\n} hl7c_record;\n\n#endif\n";
   return o.str();
 }
 

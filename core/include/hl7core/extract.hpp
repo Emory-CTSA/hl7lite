@@ -105,7 +105,7 @@ class PlanExtractor {
   // extractor behaves exactly as without a call. Not thread-safe: one extractor per thread, as for the rest of this class.
   void set_value_rules(std::shared_ptr<const Profile> profile) {
     rules_.reset();
-    if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile), HookRegistry{});
+    if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile));
   }
   bool has_rules() const { return rules_ != nullptr; }
   static std::uint64_t pack8(const char* p, std::size_t n) {   // n <= 8; reads only inside [p, p + n)

@@ -35,7 +35,7 @@ string oru(const string& version, const string& obx2, const string& obx3 = "X", 
 // frugal: verifies REQ-055
 TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as 2.5.1") {
   const RoutingTable& t = RoutingTable::builtin();
-  const auto at = [&](const char* v) { return t.version_name(t.version_index(v)); };
+  const auto at = [&](const char* v) { return std::string_view(generated::kRoutingVersions[t.version_index(v)]); };
   CHECK(at("2.3") == "v23");
   CHECK(at("2.5") == "v25");
   CHECK(at("2.5.1") == "v251");
@@ -49,50 +49,48 @@ TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1
 }
 
 // frugal: verifies REQ-055
-TEST_CASE("engine_for: no rules means the level-1 answer, per OBX.2 code") {
+TEST_CASE("plan_for single engine: no rules means the level-1 answer, per OBX.2 code") {
   const auto p = load("[]");
-  HookRegistry h;
-  Resolver r(p, h, 4);
+  Resolver r(p, 4);
   Message m;
   string text;
   text = oru("2.5.1", "NM");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::f32);
-  CHECK(r.engine_for(m, 0, 7) == EngineId::dt);
-  CHECK(r.engine_for(m, 1, 7) == EngineId::dt);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::f32);
+  CHECK(r.plan_for(m, 0, 7).single_engine() == EngineId::dt);
+  CHECK(r.plan_for(m, 1, 7).single_engine() == EngineId::dt);
   for (const char* t : {"ST", "CWE", "", "QQ"}) {
     text = oru("2.5.1", t);
   REQUIRE(parse(text, m).ok());
-    CHECK(r.engine_for(m, 3, 5) == EngineId::none);
+    CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::none);
   }
   text = oru("2.5.1", "DTM");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::dt);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::dt);
 }
 
 // frugal: verifies REQ-055
-TEST_CASE("engine_for: value_rules by MSH.9 and OBX.3, first match wins") {
+TEST_CASE("plan_for single engine: value_rules by MSH.9 and OBX.3, first match wins") {
   const auto p = load(R"j([
     {"id":"wide","engine":"f64","tests":[{"field":"MSH.9","when":{"c1":"ORU"}},{"field":"OBX.3","when":{"c1":"BIG"}}]},
     {"id":"adt_i","engine":"i32","fields":["OBX.5"],"tests":[{"field":"MSH.9","when":{"c1":"ADT"}}]},
     {"id":"any","engine":"i16","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]}])j");
-  HookRegistry h;
-  Resolver r(p, h, 4);
+  Resolver r(p, 4);
   Message m;
   string text;
   text = oru("2.5.1", "NM", "BIG");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::f64);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::f64);
   text = oru("2.5.1", "NM", "SMALL");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::f32);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::f32);
   text = oru("2.5.1", "NM", "SMALL", "ADT^A01");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::i32);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::i32);
   text = oru("2.5.1", "NM", "BIG", "ADT^A01");
   REQUIRE(parse(text, m).ok());
-  CHECK(r.engine_for(m, 3, 5) == EngineId::i32);   // rule order: adt_i before any
-  CHECK(r.engine_for(m, 1, 7) == EngineId::dt);    // rules name OBX.5 only
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::i32);   // rule order: adt_i before any
+  CHECK(r.plan_for(m, 1, 7).single_engine() == EngineId::dt);    // rules name OBX.5 only
 }
 
 // frugal: verifies REQ-055
@@ -101,8 +99,7 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
     {"id":"lab","engine":"f64","fields":["OBX.5"],"tests":[{"field":"MSH.9","when":{"c1":"ORU"}},{"field":"OBR.4","when":{"c1":"GLU"}},{"field":"OBX.3","when":{"c1":"BIG"}}]},
     {"id":"adt","engine":"i32","fields":["OBX.5"],"tests":[{"field":"MSH.9","when":{"c1":"ADT"}}]},
     {"id":"nobr","engine":"i16","fields":["OBX.5"],"tests":[{"field":"OBR.4","when":{"c1":"NOPE"}}]}])j");
-  HookRegistry h;
-  Resolver cached(p, h, 4), plain(p, h, 4);
+  Resolver cached(p, 4), plain(p, 4);
   Message m;
   string text;
   const char* obr4[] = {"GLU", "NA", "GLU", "GLU"};
@@ -123,11 +120,11 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
   text = string("MSH|^~\\&|A|F|A|B|20240101||ORU^R01|1|P|2.5.1\rPID|1||123\rOBR|1|||GLU\rOBX|1|NM|BIG||1\r");
   REQUIRE(parse(text, m).ok());
   cached.begin_message(m);
-  CHECK(cached.engine_for(m, 3, 5) == EngineId::f64);
+  CHECK(cached.plan_for(m, 3, 5).single_engine() == EngineId::f64);
   text = string("MSH|^~\\&|A|F|A|B|20240101||ORU^R01|1|P|2.5.1\rPID|1||123\rOBR|1|||NA\rOBX|1|NM|BIG||1\r");
   REQUIRE(parse(text, m).ok());
   cached.begin_message(m);
-  CHECK(cached.engine_for(m, 3, 5) == EngineId::f32);
+  CHECK(cached.plan_for(m, 3, 5).single_engine() == EngineId::f32);
   // same object re-parsed, NO begin_message: the generation counter drops the cache
   const char* obr[] = {"GLU", "NA", "GLU", "NA"};
   const char* mh[] = {"ORU^R01", "ORU^R01", "ADT^A01", "ORU^R01"};
@@ -228,7 +225,6 @@ TEST_CASE("routing file: the committed .h7fe equals the compiled-in bytes and lo
   CHECK(t.version_count() == generated::kRoutingVersionCount);
   CHECK(t.plan_count() == generated::kRoutingPlanCount);
   for (unsigned i = 0; i < t.plan_count(); ++i) CHECK(t.plan_name(i) == generated::kRoutingPlanNames[i]);
-  for (unsigned i = 0; i < t.version_count(); ++i) CHECK(t.version_name(i) == generated::kRoutingVersions[i]);
 }
 
 // frugal: verifies REQ-064
@@ -243,7 +239,7 @@ TEST_CASE("routing: loader and built-in view answer like an independent linear r
   static const char* const kTypes[] = {"NM", "NA", "MA", "NR", "SN", "CQ", "MO", "CP", "TS", "DT", "DTM", "DR", "TM", "SI", "XCN", "XPN", "XAD", "ST", "CWE", "ED", "ZZ", ""};
   std::size_t checked = 0;
   for (unsigned v = 0; v < nf.nver; ++v) {
-    CHECK(nf.vname(v) == bi.version_name(v));
+    CHECK(nf.vname(v) == generated::kRoutingVersions[v]);
     const auto tags = nf.tags(v);
     CHECK(!tags.empty());
     for (const std::uint32_t tag : tags)
@@ -298,7 +294,6 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   for (const char* u : {"date32_whole", "b64_whole"}) {
     const int id = t.plan_id(u);
     REQUIRE(id > 0);
-    CHECK(t.plan_unbuilt(static_cast<unsigned>(id)));
     CHECK(t.plan(static_cast<unsigned>(id)).none());
   }
   CHECK(name(obx5_plan(v251, "SN")) == "sn_cmp");   // cmp is built (ISS-081): comparator, then the numbers through f32
@@ -306,13 +301,11 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   for (const char* b : {"nm_i64", "nm_dec", "sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
     const int id = t.plan_id(b);
     REQUIRE(id > 0);
-    CHECK(!t.plan_unbuilt(static_cast<unsigned>(id)));
     CHECK(!t.plan(static_cast<unsigned>(id)).none());
   }
   const PlanRef cp = t.plan(static_cast<unsigned>(t.plan_id("cp_f64")));
   REQUIRE(cp.n == 3);
   CHECK((cp.e[0].comp == 1 && cp.e[0].sub == 1 && cp.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
-  CHECK(t.plan_narrowing(static_cast<unsigned>(t.plan_id("nm_i16"))));
   CHECK(t.plan_id("nope") == -1);
   CHECK(t.version_index("") == t.version_index("2.5.1"));
   CHECK(t.version_index("9.9") == t.version_index("2.5.1"));
@@ -408,8 +401,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
     {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]},
     {"id":"cq","plan":"cq_f32","fields":["OBX.5"],"tests":[{"field":"OBX.3","when":{"c1":"CQX"}}]},
     {"id":"old","engine":"i32","tests":[{"field":"OBX.3","when":{"c1":"OLD"}}]}])j");
-  HookRegistry h;
-  Resolver r(p, h, 4);
+  Resolver r(p, 4);
   Message m;
   string text = oru("2.5.1", "NM", "BIG");
   REQUIRE(parse(text, m).ok());
@@ -417,7 +409,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   REQUIRE(pl.n == 1);
   CHECK((pl.e[0].comp == 0 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
   CHECK(RoutingTable::builtin().plan_name(pl.id) == "nm_f64");
-  CHECK(r.engine_for(m, 3, 5) == EngineId::f64);
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::f64);
   text = oru("2.5.1", "NM", "CQX");
   REQUIRE(parse(text, m).ok());
   pl = r.plan_for(m, 3, 5);
@@ -437,7 +429,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   text = oru("2.5.1", "SN", "SMALL");
   REQUIRE(parse(text, m).ok());
   CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "sn_cmp");      // SN: comparator through cmp, the numbers through f32
-  CHECK(r.engine_for(m, 3, 5) == EngineId::none);                                    // a three-entry plan has no single engine
+  CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::none);                                    // a three-entry plan has no single engine
 }
 
 // frugal: verifies REQ-062

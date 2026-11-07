@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "hl7core/text.hpp"
+#include "text_helpers.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -47,7 +48,7 @@ TEST_CASE("text repetition component and subcomponent walks") {
 
 static string unesc(string_view in, const Separators& s = Separators()) {
   string out = "UNTOUCHED";
-  if (!unescape(in, s, out)) {
+  if (!testutil::unescape(in, s, out)) {
     REQUIRE(out == "UNTOUCHED");
     return string(in);
   }
@@ -75,11 +76,11 @@ TEST_CASE("text unescape decodes each escape sequence") {
 // frugal: verifies DES-016
 TEST_CASE("text unescape returns false and leaves the output untouched without an escape character") {
   string out = "keep";
-  CHECK_FALSE(unescape("plain text", Separators(), out));
+  CHECK_FALSE(testutil::unescape("plain text", Separators(), out));
   CHECK(out == "keep");
-  CHECK_FALSE(unescape("", Separators(), out));
+  CHECK_FALSE(testutil::unescape("", Separators(), out));
   CHECK(out == "keep");
-  CHECK(unescape("x\\E\\", Separators(), out));
+  CHECK(testutil::unescape("x\\E\\", Separators(), out));
   CHECK(out == "x\\");
 }
 

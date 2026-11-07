@@ -1,4 +1,4 @@
-// Deterministic mutation fuzzing of parse(), emit(), unescape() and for_each_number() (no libFuzzer here).
+// Deterministic mutation fuzzing of parse(), the index emit helper, unescape() and for_each_number() (no libFuzzer here).
 // Run under the asan preset so out-of-bounds reads abort: every mutated buffer is copied into an exactly sized heap
 // allocation before parsing.
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +14,7 @@
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #include "test_util.hpp"
+#include "text_helpers.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -122,7 +123,7 @@ void exercise_text(const Message& m, string& scratch) {
       std::unique_ptr<char[]> exact(new char[f.size() ? f.size() : 1]);
       if (!f.empty()) std::memcpy(exact.get(), f.data(), f.size());
       const string_view g(exact.get(), f.size());
-      if (unescape(g, sp, scratch)) {
+      if (testutil::unescape(g, sp, scratch)) {
         REQUIRE(scratch.size() <= g.size() * 2 + 1);
       }
       double sum = 0;
@@ -168,7 +169,7 @@ TEST_CASE("fuzz mutated messages keep index invariants and round trip whenever p
     REQUIRE(inside(in, m.body()));
     check_index(m);
     out.clear();
-    m.emit(out);
+    testutil::emit(m, out);
     REQUIRE(out == m.body());
     exercise_text(m, scratch);
   }

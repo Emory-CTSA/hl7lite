@@ -14,7 +14,7 @@ pin. A worked example is `core/tests/fixtures/profile/site_a.json` (compiled) an
 
 Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables), [Recipe sets](#recipe-sets),
 [Rules](#rules), [Predicates](#predicates-when), [Templates](#templates), [Transforms](#transforms),
-[then and post](#then-and-post), [Hooks](#hooks), [Vendors](#vendors), [Dispatch](#dispatch),
+[then and post](#then-and-post), [Vendors](#vendors), [Dispatch](#dispatch),
 [Examples](#examples), [Errors](#errors-and-validation), [Resolver](#running-a-profile),
 [Authoring in YAML](#authoring-in-yaml), [Layers and merge](#layers-and-merge), [The hl7core-profile tool](#the-hl7core-profile-tool),
 [Coding tables](#coding-tables), [The Emory profile](#the-emory-profile), [Verifying your own data](#verifying-your-own-data),
@@ -40,7 +40,6 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
   "name": "site_a",
   "layers": ["base", "vendor/alpha", "site/a"],
   "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
-  "hooks": ["swap_hook"],
   "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "kinds": {}, "value_rules": [], "examples": [], "coding": []
 }
 ```
@@ -51,15 +50,14 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `name` | string, required | the profile's name |
 | `layers` | array of strings | informational: the layers merged into this file, in order (base first) |
 | `tz` | object | time-zone policy, see below; consumed by `TimeParser` (`core/include/hl7core/time.hpp`) |
-| `hooks` | array of strings | hook names the profile needs; each must be registered by the embedding program |
 | `tables` | object | [tables](#tables) |
 | `recipes` | object | [recipe sets](#recipe-sets) keyed by name; by convention `pv1_3`, `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6` |
 | `vendors` | array | [vendor layers](#vendors) with per-vendor code tables |
 | `dispatch` | array | [kind dispatch](#dispatch) rules |
-| `kinds` | object | [output kinds](#kinds) of the dispatched kind names (bed-centric row builder) |
+| `kinds` | object | [records and options](#kinds) of the dispatched kind names (bed-centric row builder) |
 | `options` | object | builder options (ISS-146): `error_text_max_bytes` (integer 0..2147483647, default 1048576) caps the `text` of `message_unrouted` / `message_error` rows (`truncated` set); layers merge it by key |
 | `examples` | array | [executable examples](#examples) |
-| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; `load_coding()` opens and verifies the files |
+| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
 
 `tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
 (integer, -1439..1439, for hosts without tzdata). Real UTC offsets are multiples of 15 minutes (`-0500`, `+0530`,
@@ -132,7 +130,7 @@ escapes) into components numbered from 1. More than 64 components gives the resu
 ```json
 {"id": "epic", "when": {"components": 11, "c11": "DEPID"},
  "take": {"hospital": "$4", "unit": "$9", "bed": "$3"},
- "hook": "name", "then": [ ... ]}
+ "then": [ ... ]}
 ```
 
 | key | meaning |
@@ -140,11 +138,10 @@ escapes) into components numbered from 1. More than 64 components gives the resu
 | `id` | required, unique in the set; reported as the rule that fired |
 | `when` | [predicate](#predicates-when); absent or `{}` always holds |
 | `take` | object output name -> [template](#templates); assigned in key order, a template may read the outputs assigned before it |
-| `hook` | name of a [hook](#hooks) run after `take` and before `then` |
 | `then` | ordered [rewrite steps](#then-and-post) |
-| `fail` | `true`: an explicit error rule; the result is `rule_failed` (use for the shapes the legacy code rejected). Excludes `take`, `hook` and `then` |
+| `fail` | `true`: an explicit error rule; the result is `rule_failed` (use for the shapes the legacy code rejected). Excludes `take` and `then` |
 
-A rule needs `take`, `hook` or `fail`. The first rule whose `when` holds fires; later rules are not looked at. No rule
+A rule needs `take` or `fail`. The first rule whose `when` holds fires; later rules are not looked at. No rule
 matching is the result code `no_match`. A rule whose `when` is identical to an earlier rule's can never fire and is
 rejected as `shadowed_rule`.
 
@@ -183,7 +180,7 @@ A template is a string: a head, then optional transforms separated by `|`.
 
 ```
 "MHPICUL1%1"                     head only
-"$2 | trim | upper | prefix('X')"    head, then three transforms
+"$2 | take_before(' ') | table_lookup('units', '$2')"    head, then two transforms
 ```
 
 Head forms:
@@ -202,23 +199,26 @@ quotes is literal.
 
 ## Transforms
 
-Applied left to right to the value built so far. The vocabulary is fixed; an unknown name is `unknown_transform`.
+Applied left to right to the value built so far. The vocabulary is fixed at these four (R7: exactly what the shipped
+profiles use); any other name, including the removed `trim`, `upper`, `lower`, `prefix`, `suffix`, `replace`,
+`zero_pad`, `int_pad` and `take_after`, is `unknown_transform` from both `load_profile` and `hl7core-profile`.
 
 | transform | effect |
 |---|---|
-| `trim` | remove leading and trailing whitespace |
-| `upper`, `lower` | ASCII case |
-| `prefix(t)`, `suffix(t)` | add text; `t` is a quoted head (it may use `$n`, `{name}`, `%n`) |
-| `replace('a', 'b')` | replace every literal occurrence of `a` (non-empty) |
+| `take_before('s')` | keep the text before the first `s` (non-empty); unchanged when absent |
 | `regex_rewrite('re', 'repl')` | `std::regex_replace` on every match; `repl` uses `$1`, `$&` (ECMAScript format) |
-| `zero_pad(w)` | left-pad with `0` to width w (1..256) when shorter; any text |
-| `int_pad(w)` | if the value is all decimal digits, drop leading zeros and left-pad with `0` to width w (`6` -> `06`, `0042` -> `042`); other values unchanged |
-| `take_before('s')` | keep the text before the first `s`; unchanged when absent |
-| `take_after('s')` | keep the text after the first `s`; empty when absent |
 | `table_lookup('table', 'default', col)` | the value as a key: column `col` (default 0) of its row; otherwise the default (a quoted head, default empty) |
 | `recipe('set', 'output', 'default')` | run another recipe set with the value as its input and take its output; with a default, a failure of that set gives the default; without one, the failure fails the calling rule (`rule_failed`) |
 
-`recipe()` calls may nest but not recurse (`recipe_cycle`).
+`recipe()` calls may nest but not recurse (`recipe_cycle`). What a removed transform did is written with the rest of
+the language: affixes are literal head text (`X$2`, `%1-0%2`), padding or case variants are a `regex` predicate in a
+`then` step that rewrites the output (`{"when": {"bed": {"regex": "^(410[78])-(\\d)$"}}, "set": {"bed": "%1-0%2"}}`),
+and text after a separator is a `regex` capture (`{"c1": {"regex": "-(.*)$"}}` then `%1`).
+
+The whole rule vocabulary is: rule keys `id`, `when`, `take`, `then`, `fail`, `note`; set keys `outputs`,
+`max_components`, `rules`, `post`, `select`; predicate keys `components`, `c<N>`, `text`, `test` (`of`), output names,
+`all`, `any`, `not`; string tests `equals` (or a plain string), `starts_with`, `ends_with`, `contains`, `regex`, `one_of`,
+`in_table`, `icase`; template heads `$n`, `{name}`, `%n`, literal text; and the four transforms above.
 
 ## then and post
 
@@ -236,14 +236,6 @@ the earlier ones, and inside one `set` the assignments also run in key order. Ou
 `post` on the recipe set has the same form and runs after the winning rule's `then`. It is where a canonicalisation
 that every shape shares lives (the unit and hospital tables, the "likely ADT" test). `post` does not run when no rule
 fired or the rule failed.
-
-## Hooks
-
-Logic the language cannot express is a C++ function registered by name in a `HookRegistry` (plain function pointer
-`bool(*)(HookArgs&)`). A rule names it with `hook`; it runs after `take` and before `then`, receives the split
-components, the whole text and the outputs so far (`HookOutputs::get/set/index_of`), and returns false to fail the rule
-(`hook_failed`). The profile lists the names it needs in `hooks`; loading fails with `unknown_hook` for any name the
-embedding program did not pass in `LoadOptions::known_hooks`.
 
 ## Vendors
 
@@ -272,23 +264,23 @@ with their tag; the bed-centric builder calls it once per OBR, so one message ma
 
 ## Kinds
 
-`kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch kind name to its output layout and options, read by the
-bed-centric row builder (`core/include/hl7core/bed_rows.hpp`); `load_profile` does not require it, the builder does.
+`kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch (message) kind name to the record it fills and its options,
+read by the bed-centric row builder (`core/include/hl7core/bed_rows.hpp`); `load_profile` does not require it, the builder does.
 
 ```json
 "kinds": {
-  "vitals":   {"output": "numeric_sample", "rows": "per_obx", "map": ["header", "obx_codes"],
+  "vitals":   {"record": "numeric_sample", "rows": "per_obx", "map": ["header", "obx_codes"],
                "channel_type": {"table": "channel_to_type", "default": "other"}},
-  "waveform": {"output": "waveform_segment", "rows": "per_sample_obx", "map": "header", "sample_value_type": "NA",
+  "waveform": {"record": "waveform_segment", "rows": "per_sample_obx", "map": "header", "sample_value_type": "NA",
                "sample_period": {"name_contains": "TIME_PD_SAMP", "unit": "ms"}},
-  "adt":      {"output": "adt_event", "map": "header"},
-  "lab":      {"output": "lab_result", "family": "patient"}
+  "adt":      {"record": "adt_event", "map": "header"},
+  "lab":      {"record": "lab_result", "family": "patient"}
 }
 ```
 
 | key | meaning |
 |---|---|
-| `output` | required: `numeric_sample`, `alarm`, `waveform_segment` (family `bed`), `adt_event` (family `adt`), `lab_result` (family `patient`: reserved, counted `delayed_kind`, no rows); anything else is `bad_value` |
+| `record` | (`output` until ABI 6, R22: an `output` key is now `unknown_key`) required: `numeric_sample`, `alarm`, `waveform_segment` (family `bed`), `adt_event` (family `adt`), `lab_result` (family `patient`: reserved, counted `delayed_kind`, no rows); anything else is `bad_value` |
 | `family` | optional; must equal the output's family (`bed`, `adt`, `patient`), else `bad_value` |
 | `rows` | optional; must equal the output's granularity: `per_obx` (numeric_sample, alarm, lab_result), `per_sample_obx` (waveform_segment), `per_message` (adt_event) |
 | `map` | `header` (a patient_to_bed observation from PID/PV1 at MSH-7) and/or `obx_codes` (bed kinds only: one from the vendor OBX patient codes at OBR-7); a string or a list |
@@ -305,15 +297,16 @@ that has no `kinds` key at all.
 level-1 answer (OBX.2 for OBX.5, else the generated table by HL7 version): `{"id", "engine": "f64", "fields": ["OBX.5"],
 "tests": [{"field": "MSH.9", "when": predicate}, {"field": "OBX.3", "when": predicate}]}`. `fields` defaults to OBX.5; every test
 must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), any other reads the first
-segment with that tag (MSH.9). `Resolver::engine_for(message, segment, field)` returns the engine of the first rule that holds, else
-the level-1 engine. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
+segment with that tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the plan of the first rule that holds, else
+the level-1 plan; `plan_for(...).single_engine()` is its engine when the plan is a single stream. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
 reviewed approval of that use. No rules means no evaluation; `parse()` never calls the router.
 
 ## Examples
 
 `examples` are executable tests carried with the profile: `{"id"?, "set", "in", "code"?, "rule"?, "out"?}` where `in`
 is the input text, `code` the expected result code (default `ok`), `rule` the expected rule id, and `out` expected
-output values. `check_examples(profile, hooks)` runs them and lists the ones that differ.
+output values. `check_examples(profile)` (profile tool library, `core/tools/profile/profile_yaml.hpp`) runs them and
+lists the ones that differ; nothing at run time calls it.
 
 ## Errors and validation
 
@@ -328,7 +321,7 @@ per defect class:
 | `wrong_type`, `missing_key`, `unknown_key`, `bad_value` | structural |
 | `bad_format` | `profile_format` is not 1 |
 | `reserved_name` | an output name that is a predicate keyword |
-| `unknown_table`, `unknown_recipe`, `unknown_hook`, `unknown_transform` | a reference to something that does not exist |
+| `unknown_table`, `unknown_recipe`, `unknown_transform` | a reference to something that does not exist (`unknown_transform`: a step name outside the [fixed vocabulary](#transforms)) |
 | `duplicate_id` | the same rule, vendor, dispatch or example id twice, or an output declared twice |
 | `shadowed_rule` | a rule whose `when` equals an earlier rule's |
 | `bad_regex` | not valid ECMAScript, or outside the subset: no backreferences (`\1`, `\k`), no lookahead or lookbehind, no named groups, no inline flags; only `(?:...)` is allowed after `(?` |
@@ -337,14 +330,13 @@ per defect class:
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
 | `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
 | `recipe_cycle` | `recipe()` calls that recurse |
-| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by `load_coding()`, not `load_profile()` (see [Coding tables](#coding-tables)) |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_coding()` (`core/tools/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
 
 ## Running a profile
 
 ```cpp
-LoadOptions opt; opt.known_hooks = hooks.names();
-LoadResult lr = load_profile(json, opt);          // lr.profile is shared_ptr<const Profile>, immutable
-Resolver r(lr.profile, hooks);                    // one per thread; memo of 4096 inputs per recipe set
+LoadResult lr = load_profile(json);               // lr.profile is shared_ptr<const Profile>, immutable
+Resolver r(lr.profile);                           // one per thread; memo of 4096 inputs per recipe set
 const Result& res = r.resolve("pv1_3", field_text, msg.separators());
 if (res.ok()) use(res.get("unit"));               // res.code, res.rule_id: codes and ids only
 ```
@@ -403,7 +395,6 @@ Merge semantics, per section:
 | section | rule |
 |---|---|
 | `name`, `profile_format`, `tz`, unknown keys | the later layer's value replaces (a `tz` replaces as a whole) |
-| `hooks` | union, in order of first appearance |
 | `tables` | merge by table name, then by key: a later key replaces the whole row, new keys are added |
 | `recipes` | by set name; within a set `outputs`, `max_components` and `post` are replaced when given; `rules` merge by rule `id` through ops (below) |
 | `kinds` | merge by kind name, then by key: a later key replaces that key, new kinds are added |
@@ -430,9 +421,9 @@ Built with `-DHL7CORE_BUILD_PROFILE_TOOL=ON` (needs yaml-cpp; ON in the `dev` pr
 links yaml-cpp). The logic is in the static library `hl7core_profile_yaml`, which the CLI and the tests share.
 
 ```
-hl7core-profile check FILE.yaml [--profiles DIR] [--hook NAME]...
-hl7core-profile compile FILE.yaml -o OUT.json [--profiles DIR] [--hook NAME]...
-hl7core-profile examples FILE.(yaml|json) [--profiles DIR] [--hook NAME]...
+hl7core-profile check FILE.yaml [--profiles DIR]
+hl7core-profile compile FILE.yaml -o OUT.json [--profiles DIR]
+hl7core-profile examples FILE.(yaml|json) [--profiles DIR]
 hl7core-profile resolve PROFILE.(yaml|json) --set RECIPE_SET LIST.txt [--out CSV] [--show] [--first N]
 hl7core-profile table compile|overlay-compile SRC.csv -o OUT.h7ct [--version N] [--force]
 hl7core-profile table verify FILE.h7ct [--expect-sha256 HEX] [--expect-version N]
@@ -447,9 +438,8 @@ classes and index paths only.
 - YAML-layer classes: `yaml_syntax` (detail has line and column), `duplicate_key`, `unsupported_tag`,
   `unquoted_coercible_scalar`, `bad_scalar_type`, `wrong_type`, `unknown_extends`, `extends_cycle`, `missing_rule_target`,
   `bad_merge_op`, `unreadable_file`; then the loader's classes, `coding_*`, and `example_mismatch` (REQ-039).
-- Hooks are C++ functions registered by the embedding program. The tool has none: `--hook NAME` only makes a name valid.
-  A profile that names a hook then validates but its examples are skipped (`check`, `compile`) or cannot run (`examples`
-  exits 2: `hook_unbound`).
+- A removed transform (`trim`, `upper`, `lower`, `prefix`, `suffix`, `replace`, `zero_pad`, `int_pad`, `take_after`) is
+  `unknown_transform` at its template's path, like any other unknown step name.
 - `examples` runs every example through the Resolver and reports only the example id and what differed
   (`FAIL example ID: code|rule|output differs`), never input text; exit 1 on any difference.
 - `resolve` is the user-run real-data parity tool: one input per line (a trailing CR is dropped). Default output is
@@ -507,7 +497,7 @@ still pinned to it.
 `profiles/site/emory.yaml` extends `base`, `vendor/default`, `vendor/ge_carescape`, `vendor/ge_unity`, `vendor/philips_iic`,
 `vendor/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
 YAML and requires the identical file; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
-profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with no C++ hook.
+profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own).
 
 | file | content |
 |---|---|

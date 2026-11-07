@@ -13,6 +13,7 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
 
 namespace hl7core::profile_tool {
@@ -98,7 +99,7 @@ class Conv {
     if (!root.IsMap()) fail("wrong_type");
     return map(root, false, [&](const std::string& key, const YAML::Node& v) -> Val {
       if (key == "profile_format") return int_val(v);
-      if (key == "extends" || key == "layers" || key == "hooks") return seq(v, [&](const YAML::Node& n) { return str(n); });
+      if (key == "extends" || key == "layers") return seq(v, [&](const YAML::Node& n) { return str(n); });
       if (key == "tz") return tz(v);
       if (key == "options") return map(v, true, [&](const std::string&, const YAML::Node& x) { return int_val(x); });  // frugal: ISS-146
       if (key == "tables")
@@ -260,7 +261,7 @@ class Conv {
       if (key == "take") return map(v, true, [&](const std::string&, const YAML::Node& x) { return str(x); });
       if (key == "then") return seq(v, [&](const YAML::Node& r) { return then_step(r); });
       if (key == "fail") return bool_val(v);
-      return str(v);  // id, hook, note, op, before
+      return str(v);  // id, note, op, before
     });
   }
 
@@ -449,19 +450,7 @@ void merge_layer(Val& acc, Val&& layer, const std::string& file) {
   };
   for (auto& [key, v] : layer.map) {
     if (key == "extends" || key == "layers") continue;
-    if (key == "hooks") {
-      if (v.k != Val::K::seq) wrong("/hooks");
-      Val* h = acc.get("hooks");
-      if (!h) {
-        acc.set("hooks", std::move(v));
-        continue;
-      }
-      for (Val& n : v.seq) {
-        bool have = false;
-        for (const Val& e : h->seq) have = have || (e.k == n.k && e.s == n.s);
-        if (!have) h->seq.push_back(std::move(n));
-      }
-    } else if (key == "tables") {
+    if (key == "tables") {
       if (v.k != Val::K::map) wrong("/tables");
       Val* t = acc.get("tables");
       if (!t) {
@@ -721,15 +710,6 @@ ToolError from_profile_error(const ProfileError& pe) {
   return e;
 }
 
-std::vector<std::string> known_hooks(const Options& opt) {
-  std::vector<std::string> k = opt.extra_known_hooks;
-  if (opt.hooks) {
-    const auto n = opt.hooks->names();
-    k.insert(k.end(), n.begin(), n.end());
-  }
-  return k;
-}
-
 }  // namespace
 
 // ---- public API -------------------------------------------------------------------------------------------------------
@@ -765,9 +745,7 @@ ToolError compile_yaml(const std::string& path, const Options& opt, Compiled& c)
 // frugal: REQ-038
 ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   if (ToolError e = compile_yaml(path, opt, c); !e.ok()) return e;
-  LoadOptions lo;
-  lo.known_hooks = known_hooks(opt);
-  LoadResult lr = load_profile(c.json, lo);
+  LoadResult lr = load_profile(c.json);
   if (!lr.ok()) return from_profile_error(lr.error);
   c.profile = lr.profile;
   const std::vector<std::string> dirs = default_dirs(path, opt);
@@ -776,9 +754,8 @@ ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   if (opt.run_examples) {
     std::vector<ExampleFailure> fails;
     const ToolError re = run_examples(c, opt, fails);
-    if (re.code == "hook_unbound") c.examples_skipped = true;  // a hook the tool cannot run: examples are not run
-    else if (!re.ok()) return re;
-    c.examples_run = c.examples_skipped ? 0 : c.profile->examples.size();
+    if (!re.ok()) return re;
+    c.examples_run = c.profile->examples.size();
     if (!fails.empty()) {
       ToolError e;
       e.code = "example_mismatch";
@@ -800,9 +777,7 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
       return e;
     }
     c.json.assign(std::istreambuf_iterator<char>(f), {});
-    LoadOptions lo;
-    lo.known_hooks = known_hooks(opt);
-    LoadResult lr = load_profile(c.json, lo);
+    LoadResult lr = load_profile(c.json);
     if (!lr.ok()) {
       ToolError e = from_profile_error(lr.error);
       e.file = path;
@@ -819,20 +794,33 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
   return check_yaml(path, opt, c);
 }
 
-// frugal: REQ-039
-ToolError run_examples(const Compiled& c, const Options& opt, std::vector<ExampleFailure>& fails) {
-  fails.clear();
-  static const HookRegistry none;
-  const HookRegistry& reg = opt.hooks ? *opt.hooks : none;
-  for (const std::string& h : c.profile->hooks) {
-    if (!reg.find(h)) {  // the examples need every hook the profile names; the tool cannot run an unregistered one
-      ToolError e;
-      e.code = "hook_unbound";
-      e.path = "/hooks";
-      return e;
+// frugal: DES-021
+std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile) {
+  std::vector<ExampleFailure> bad;
+  Resolver r(profile, 0);
+  for (std::size_t i = 0; i < profile->examples.size(); ++i) {
+    const Example& x = profile->examples[i];
+    const Result& res = r.resolve(x.set, x.input);
+    if (x.expect_code != code_name(res.code)) {
+      bad.push_back({ExampleFailure::What::code, i});
+      continue;
     }
+    if (!x.expect_rule.empty() && x.expect_rule != res.rule_id) {
+      bad.push_back({ExampleFailure::What::rule, i});
+      continue;
+    }
+    for (const auto& [o, v] : x.out)
+      if (res.get(o) != v) {
+        bad.push_back({ExampleFailure::What::output, i});
+        break;
+      }
   }
-  fails = check_examples(c.profile, reg);
+  return bad;
+}
+
+// frugal: REQ-039
+ToolError run_examples(const Compiled& c, const Options&, std::vector<ExampleFailure>& fails) {
+  fails = check_examples(c.profile);
   return {};
 }
 

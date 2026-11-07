@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "golden_replay.hpp"
+#include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/json.hpp"
@@ -54,13 +55,6 @@ string slurp(const string& path) {
   return string(std::istreambuf_iterator<char>(f), {});
 }
 
-bool hook_swap(HookArgs& a) {
-  if (a.components.size() < 2) return false;
-  a.out.set(a.out.index_of("a"), a.components[1]);
-  a.out.set(a.out.index_of("b"), a.components[0]);
-  return true;
-}
-
 struct Run {
   int rc;
   string out, err;
@@ -100,10 +94,7 @@ TEST_CASE("profile tool: yaml_coercible flags what a YAML reader would coerce", 
 // frugal: verifies REQ-019
 // frugal: verifies DES-020
 TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[profile_tool]") {
-  HookRegistry reg;
-  REQUIRE(reg.add("swap_hook", hook_swap));
   Options opt;
-  opt.hooks = &reg;
   Compiled c;
   const ToolError e = check_yaml(kFix + "/site_a.yaml", opt, c);
   INFO(e.code << " " << e.path << " " << e.file);
@@ -132,33 +123,21 @@ TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[pro
   CHECK(again.json == c.json);
 
   // through the loader the two profiles behave the same: same examples pass, same sizes
-  LoadOptions lo;
-  lo.known_hooks = reg.names();
-  LoadResult ref = load_profile(slurp(kFix + "/site_a.json"), lo);
+  LoadResult ref = load_profile(slurp(kFix + "/site_a.json"));
   REQUIRE(ref.ok());
   CHECK(ref.profile->recipes.size() == c.profile->recipes.size());
   CHECK(ref.profile->tables.size() == c.profile->tables.size());
   CHECK(ref.profile->vendors.size() == c.profile->vendors.size());
   CHECK(ref.profile->dispatch.size() == c.profile->dispatch.size());
-  CHECK(check_examples(ref.profile, reg).empty());
-  CHECK(check_examples(c.profile, reg).empty());
-
-  // without the hook registered the profile still validates; its examples are skipped, not silently passed
-  Options plain;
-  plain.extra_known_hooks = {"swap_hook"};
-  Compiled c2;
-  REQUIRE(check_yaml(kFix + "/site_a.yaml", plain, c2).ok());
-  CHECK(c2.examples_skipped);
-  // an unknown hook name is a validation error
-  Compiled c3;
-  CHECK(check_yaml(kFix + "/site_a.yaml", Options{}, c3).code == "unknown_hook");
+  CHECK(check_examples(ref.profile).empty());   // frugal: verifies REQ-021 (the fixture examples cover every legacy construct)
+  CHECK(check_examples(c.profile).empty());
 }
 
 // frugal: verifies REQ-018
 TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
   TmpDir t;
   t.write("base.yaml",
-          "name: base\ntz: {zone: UTC}\nhooks: [h1]\n"
+          "name: base\ntz: {zone: UTC}\n"
           "tables:\n  u: {a: [1x], b: [2x]}\n  v: {k: [one]}\n"
           "recipes:\n  r:\n    outputs: [o]\n    max_components: 3\n    rules:\n"
           "      - {id: a, when: {components: 1}, take: {o: \"$1\"}}\n"
@@ -175,7 +154,7 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
           "      - {op: insert_before, before: b, id: a2, when: {components: 3}, take: {o: \"$3\"}}\n"
           "      - {op: disable, id: c}\n");
   t.write("site.yaml",
-          "name: site\nextends: [base, mid]\ntz: {zone: America/New_York}\nhooks: [h2, h1]\n"
+          "name: site\nextends: [base, mid]\ntz: {zone: America/New_York}\n"
           "tables:\n  u: {a: [1z]}\n"
           "recipes:\n  r:\n"
           "    rules:\n"
@@ -188,7 +167,6 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
           "dispatch:\n  - {id: d1, field: OBR.4, when: {c2: W2}, kind: wave2}\n  - {op: disable, id: d1}\n"
           "value_rules:\n  - {id: w1, engine: i32, tests: [{field: MSH.9, when: {c1: ADT}}]}\n  - {op: disable, id: w2}\n");
   Options opt;
-  opt.extra_known_hooks = {"h1", "h2"};
   Compiled c;
   const ToolError e = check_yaml(t.path("site.yaml"), opt, c);
   INFO(e.code << " " << e.path << " " << e.file);
@@ -199,9 +177,8 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
   // rules: base a,b,c -> mid: a, a2, b (c gone) -> site: a replaced in place, then z, y appended, pre_z before z
   CHECK(rule_ids(p) == std::vector<string>{"a", "a2", "b", "pre_z", "z", "last"});
   CHECK(p.recipe("r")->max_components == 3);  // later layers that do not say keep the earlier value
-  // tz: the later layer wins as a whole; hooks: union in order of first appearance
+  // tz: the later layer wins as a whole
   CHECK(p.tz.zone == "America/New_York");
-  CHECK(p.hooks == std::vector<string>{"h1", "h2"});
   // tables merge by key, later wins
   const Table* u = p.table("u");
   REQUIRE(u);
@@ -273,12 +250,12 @@ TEST_CASE("profile tool: kinds merge by name then key, requires compiles", "[pro
   t.write("vendor.yaml",
           "name: vendor\ntz: {zone: UTC}\ntables:\n  ct: {}\n"
           "dispatch:\n  - {id: v, field: OBR.4, when: {c1: \"1\"}, kind: vitals, requires: {field: MSH.9, when: {c1: ORU}}}\n"
-          "kinds:\n  vitals: {output: numeric_sample, map: [header, obx_codes], channel_type: {table: ct, default: other}}\n"
-          "  wave: {output: waveform_segment, sample_value_type: NA}\n");
+          "kinds:\n  vitals: {record: numeric_sample, map: [header, obx_codes], channel_type: {table: ct, default: other}}\n"
+          "  wave: {record: waveform_segment, sample_value_type: NA}\n");
   t.write("site.yaml",
           "name: site\nextends: [vendor]\ntz: {zone: UTC}\ntables:\n  ct: {HR: [NUM]}\n"
           "dispatch:\n  - {op: insert_before, before: v, id: neuro, field: OBR.4, when: {c1: \"9\"}, kind: neuro}\n"
-          "kinds:\n  vitals: {map: header}\n  neuro: {output: numeric_sample}\n");
+          "kinds:\n  vitals: {map: header}\n  neuro: {record: numeric_sample}\n");
   Compiled c;
   const ToolError e = check_yaml(t.path("site.yaml"), Options{}, c);
   INFO(e.code << " " << e.path << " " << e.file);
@@ -332,7 +309,7 @@ TEST_CASE("profile tool: each defect class has its own code", "[profile_tool]") 
       {"err_shadowed_rule.yaml", "shadowed_rule"},
       {"err_bad_regex.yaml", "bad_regex"},
       {"err_unknown_table.yaml", "unknown_table"},
-      {"err_unknown_hook.yaml", "unknown_hook"},
+      {"err_removed_step.yaml", "unknown_transform"},
       {"err_duplicate_id.yaml", "duplicate_id"},
       {"err_wrong_example.yaml", "example_mismatch"},
   };
@@ -419,20 +396,18 @@ TEST_CASE("profile tool: a wrong example fails and names only its id", "[profile
 TEST_CASE("profile tool: compile writes canonical json the loader accepts", "[profile_tool]") {
   TmpDir t;
   const string out = t.path("site.json");
-  const Run r = cli({"compile", kFix + "/site_a.yaml", "-o", out, "--hook", "swap_hook"});
+  const Run r = cli({"compile", kFix + "/site_a.yaml", "-o", out});
   INFO(r.err);
   REQUIRE(r.rc == 0);
-  CHECK(r.out.find("ok: site_a, layers 3, examples skipped") != string::npos);
+  CHECK(r.out.find("ok: site_a, layers 3, examples 21") != string::npos);
   const string js = slurp(out);
-  LoadOptions lo;
-  lo.known_hooks = {"swap_hook"};
-  CHECK(load_profile(js, lo).ok());
+  CHECK(load_profile(js).ok());
   // a failing compile leaves no file
   const string bad = t.path("bad.json");
   CHECK(cli({"compile", kFix + "/yaml/err_bad_regex.yaml", "-o", bad}).rc == 1);
   CHECK_FALSE(fs::exists(bad));
-  // the compiled file also feeds `examples` (hook not registered in the tool: reported, exit 2)
-  CHECK(cli({"examples", out, "--hook", "swap_hook"}).rc == 2);
+  // the compiled file also feeds `examples`
+  CHECK(cli({"examples", out}).rc == 0);
   CHECK(cli({"nonsense"}).rc == 2);
   CHECK(cli({"check"}).rc == 2);
 }
@@ -585,7 +560,6 @@ TEST_CASE("profile tool: emory.yaml runs its examples and replays every legacy g
   REQUIRE(c.profile);
   CHECK(c.examples_run >= 30);
   CHECK(c.examples_run == c.profile->examples.size());
-  CHECK(c.profile->hooks.empty());  // nothing needed a C++ hook
 
   std::size_t total = 0, ok = 0, err = 0;
   for (const char* f : {"location.json", "wildcard.json", "pid.json", "obx.json"}) {

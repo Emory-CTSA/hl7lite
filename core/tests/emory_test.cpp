@@ -66,7 +66,7 @@ TEST_CASE("emory: vendor code tables select by OBR.21 and equal the legacy table
   CHECK(fails.empty());
 
   // the three R-21 cases, spelled out: these differ from the legacy lookup on purpose
-  Resolver r(p, HookRegistry{});
+  Resolver r(p);
   Message m;
   auto id = [&](const string& obr21) {
     const string msg = golden::obr_message("1^x^y", obr21);
@@ -85,7 +85,7 @@ TEST_CASE("emory: vendor code tables select by OBR.21 and equal the legacy table
 // frugal: verifies REQ-021
 TEST_CASE("emory: OBR.4 and message type dispatch to a kind", "[emory]") {
   const auto p = emory();
-  Resolver r(p, HookRegistry{});
+  Resolver r(p);
   Message m;
   auto kind = [&](const string& text) {
     REQUIRE(parse(text, m).ok());
@@ -193,7 +193,7 @@ TEST_CASE("emory: no site or vendor literal appears in core/include or core/src"
 // frugal: verifies REQ-021
 TEST_CASE("emory: obx_3 and obx_6 are total over standard component counts (ISS-142, F4)", "[emory][iss142]") {
   const auto p = emory();
-  Resolver r(p, HookRegistry{});
+  Resolver r(p);
   auto get = [&](const char* set, const string& in, const char* out) {
     const Result& res = r.resolve(set, in);
     REQUIRE(res.ok());

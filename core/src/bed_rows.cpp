@@ -18,7 +18,7 @@ namespace hl7core {
 
 namespace {
 
-// Every column of the generated bed_* / patient_to_bed kinds, by name; a Layout maps them to column indexes.
+// Every column of the generated records (numeric_sample, alarm, waveform_segment, adt_event, patient_to_bed, message_*), by name; a Layout maps them to column indexes.
 // frugal: ISS-144
 #define HL7CORE_BED_FIELDS(X)                                                                                              \
   X(msg_time_ns) X(msg_tz_offset_min) X(control_id) X(seq) X(hl7_type) X(sending_app) X(sending_facility) X(processing_id)   \
@@ -53,10 +53,9 @@ struct Layout {
 // Built once per kind; a schema column the builder does not know is a programming error (caught by the tests).
 const Layout& layout(int kind) {
   static const auto all = [] {
-    std::array<Layout, HL7C_KIND_COUNT> ls{};
-    for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
+    std::array<Layout, HL7C_RECORD_COUNT> ls{};
+    for (int k = 0; k < HL7C_RECORD_COUNT; ++k) {
       ls[k].pos.fill(kNoCol);
-      if (k < HL7C_KIND_BED_ALARM) continue;  // the `common` kinds are not written here
       const auto& kd = schema::kinds[k];
       for (std::size_t c = 0; c < kd.column_count; ++c) {
         std::size_t f = 0;
@@ -349,10 +348,10 @@ const char* bed_err_name(BedErr e) {
 }
 
 int bed_schema_kind(std::string_view output) {
-  if (output == "numeric_sample") return HL7C_KIND_BED_NUMERIC_SAMPLE;
-  if (output == "alarm") return HL7C_KIND_BED_ALARM;
-  if (output == "waveform_segment") return HL7C_KIND_BED_WAVEFORM_SEGMENT;
-  if (output == "adt_event") return HL7C_KIND_PATIENT_ADT_EVENT;
+  if (output == "numeric_sample") return HL7C_RECORD_NUMERIC_SAMPLE;
+  if (output == "alarm") return HL7C_RECORD_ALARM;
+  if (output == "waveform_segment") return HL7C_RECORD_WAVEFORM_SEGMENT;
+  if (output == "adt_event") return HL7C_RECORD_ADT_EVENT;
   return -1;
 }
 
@@ -389,7 +388,7 @@ ProfileError BedRowBuilder::check(const Profile& p) {
 }
 
 BedRowBuilder::BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions opt)
-    : prof_(std::move(profile)), opt_(std::move(opt)), tp_(*prof_), res_(prof_, HookRegistry{}) {
+    : prof_(std::move(profile)), opt_(std::move(opt)), tp_(*prof_), res_(prof_) {
   if (!check(*prof_).ok()) throw std::invalid_argument("bed rows: the profile has no kinds block");
   for (const KindSpec& k : prof_->kinds) {
     if (k.family != KindSpec::Family::bed) continue;
@@ -835,7 +834,7 @@ void BedRowBuilder::obx_code(bed_detail::ObxRow& row, const Vendor& v, ObxPat& p
 // One patient_to_bed observation. pat: the source of the patient columns (null: the header's PID); cand: the OBX codes
 // of the message (patient_id_obx on every row, Q9).
 void BedRowBuilder::put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
-  Row w(out_.patient_to_bed, HL7C_KIND_PATIENT_TO_BED, trusted_);
+  Row w(out_.patient_to_bed, HL7C_RECORD_PATIENT_TO_BED, trusted_);
   w.str(f_hospital, h.hospital);
   w.str(f_bed_unit, h.unit);
   w.str(f_bed_id, h.bed);
@@ -993,7 +992,7 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
   const int kind = b.kind();
   const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
   const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
-  const bool alarm = kind == HL7C_KIND_BED_ALARM;
+  const bool alarm = kind == HL7C_RECORD_ALARM;
   std::vector<bed_detail::ObxRow>& rows = obx_rows_;
   rows.clear();
   obr_rows_.clear();
@@ -1269,7 +1268,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
         h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
     h.event_code = !msh.empty() ? msh : evn;
     if (opt_.adt) {
-      Row w(out_.adt_events, HL7C_KIND_PATIENT_ADT_EVENT, trusted_);
+      Row w(out_.adt_events, HL7C_RECORD_ADT_EVENT, trusted_);
       put_bed_common(w, h, msg.size());
       w.i32(f_seq, 0);
       w.field(f_event_code, h.event_code);

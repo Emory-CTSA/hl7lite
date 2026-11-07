@@ -5,6 +5,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -104,13 +105,25 @@ nb::list columns(nb::handle owner, const hl7c_batch* b) {
   return cols;
 }
 
-nb::dict counters(const hl7c_session* s, int32_t group) {
+// The one counter enumeration (ABI 6): "group.key" -> d[group][key], a name without a group -> d[name].
+nb::dict report(const hl7c_session* s) {
   nb::dict d;
-  for (int32_t i = 0; i < hl7c_session_counter_count(s, group); ++i) {
+  for (const char* g : {"numbers", "rows", "errors", "time", "patient_to_bed"}) d[g] = nb::dict();
+  for (int32_t i = 0;; ++i) {
     const char* n = nullptr;
     int64_t v = 0;
-    check(hl7c_session_counter(s, group, i, &n, &v), "report");
-    d[n] = v;
+    const hl7c_status st = hl7c_session_counter(s, i, &n, &v);
+    if (st.code == HL7C_E_RANGE) break;
+    check(st, "report");
+    const char* dot = std::strchr(n, '.');
+    if (!dot) {
+      d[n] = v;
+      continue;
+    }
+    const nb::str g(n, static_cast<size_t>(dot - n));
+    if (!d.contains(g)) d[g] = nb::dict();
+    nb::dict sub = nb::borrow<nb::dict>(d[g]);
+    sub[dot + 1] = v;
   }
   return d;
 }
@@ -132,29 +145,32 @@ NB_MODULE(_core_nb, m) {
       }, nb::arg("message"), nb::arg("source_offset") = 0)
       .def("add_list", [](Session& s, nb::list msgs, int64_t base) {
         const size_t n = nb::len(msgs);
-        nb::list kinds, errors, rows, p2b, cids;
-        hl7c_session_report r;
-        check(hl7c_session_get_report(s.s, &r), "add_list");
-        int64_t obs = r.p2b_obs;
+        // one hl7c_session_add_many call (as the pybind add_list); the list keeps its items alive
+        std::vector<const char*> ptrs(n);
+        std::vector<size_t> lens(n);
+        std::vector<int64_t> sos(n);
         for (size_t i = 0; i < n; ++i) {
-          const char* p;
           int64_t len;
-          msg_view(msgs[i], p, len);
-          hl7c_outcome o;
-          check(hl7c_session_add(s.s, p, len, base + static_cast<int64_t>(i), &o), "add_list");
-          check(hl7c_session_get_report(s.s, &r), "add_list");
+          msg_view(msgs[i], ptrs[i], len);
+          lens[i] = static_cast<size_t>(len);
+          sos[i] = base + static_cast<int64_t>(i);
+        }
+        std::vector<hl7c_outcome> oc(n);
+        check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), sos.data(), n, oc.data()), "add_list");
+        nb::list kinds, errors, rows, p2b, cids;
+        for (size_t i = 0; i < n; ++i) {
+          const hl7c_outcome& o = oc[i];
           kinds.append(nb::str(o.kind, static_cast<size_t>(o.kind_len)));
           errors.append(o.error);
           rows.append(o.rows);
-          p2b.append(r.p2b_obs - obs);
-          obs = r.p2b_obs;
+          p2b.append(o.patient_to_bed);   // ABI 6: from the outcome, no per-message report read
           cids.append(nb::str(o.control_id, static_cast<size_t>(o.control_id_len)));
         }
         return nb::make_tuple(kinds, errors, rows, p2b, cids);
       }, nb::arg("messages"), nb::arg("base") = 0)
-      // -> [(Batch, [[arrays] per column])]: bed kinds, patient_adt_event, patient_to_bed, message_unrouted, message_error
+      // -> [(Batch, [[arrays] per column])]: bed kinds, adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
-        const int32_t n = hl7c_session_bed_count(s.s) + 2 + HL7C_SESSION_TAKE_MESSAGES;
+        const int32_t n = hl7c_session_bed_count(s.s) + HL7C_SESSION_TAKE_FIXED;
         std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
         check(hl7c_session_take(s.s, out.data(), n), "take");
         std::vector<nb::object> owners;
@@ -163,17 +179,5 @@ NB_MODULE(_core_nb, m) {
         for (size_t i = 0; i < out.size(); ++i) l.append(nb::make_tuple(owners[i], columns(owners[i], out[i])));
         return l;
       })
-      .def("report", [](const Session& s) {
-        hl7c_session_report r;
-        check(hl7c_session_get_report(s.s, &r), "report");
-        nb::dict d, num;
-        d["messages"] = r.messages;
-        d["rows"] = counters(s.s, HL7C_COUNTERS_ROWS);
-        d["errors"] = counters(s.s, HL7C_COUNTERS_ERRORS);
-        d["time"] = counters(s.s, HL7C_COUNTERS_TIME);
-        num["rounded"] = r.rounded; num["too_wide"] = r.too_wide; num["bad"] = r.bad; num["empty"] = r.empty;
-        d["numbers"] = num;
-        d["patient_to_bed"] = counters(s.s, HL7C_COUNTERS_PATIENT_TO_BED);
-        return d;
-      });
+      .def("report", [](const Session& s) { return report(s.s); });
 }

@@ -1,0 +1,7 @@
+# Failing fixture: a step removed from the vocabulary in R7 (int_pad) is an unknown transform.
+name: t
+recipes:
+  r:
+    outputs: [o]
+    rules:
+      - {id: a, take: {o: "$1 | int_pad(2)"}}

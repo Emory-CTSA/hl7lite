@@ -46,7 +46,7 @@ inline const char* status_name(Status s) { return status_name(s.code); }
 
 class Message;
 // Parse options. escape_flag = false skips the escape scan (about 8% of the parse time on long, mostly numeric messages such as waveforms);
-// Message::has_escape() then reports true, so a handler that guards unescape() with it still unescapes. It skips the repetition scan
+// Message::has_escape() then reports true, so a handler that guards its unescaping with it still unescapes. It skips the repetition scan
 // too: Message::has_rep() then reports true for every segment (frugal: ISS-163).
 struct ParseOptions {
   bool escape_flag = true;
@@ -209,12 +209,8 @@ class Message {
     }
   }
 
-  // Rebuilds the body from the index alone (names, field slices joined by the field separator, recorded terminator
-  // runs). Equal to body() unless the index is wrong. Appends to out.
-  void emit(std::string& out) const;
-
   // True when the escape character (separators().esc) occurs in the body outside the encoding-characters field (MSH-2, which holds it by
-  // definition). Set by the parse scan, equal to a search of body() from the end of MSH-2. A handler can skip unescape() and its memchr for the
+  // definition). Set by the parse scan, equal to a search of body() from the end of MSH-2. A handler can skip unescaping and its memchr for the
   // whole message when it is false. After a parse with ParseOptions::escape_flag = false it is always true ("may contain": nothing was scanned for).
   // frugal: REQ-046
   // frugal: DES-025

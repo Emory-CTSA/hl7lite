@@ -94,7 +94,7 @@ def main():
         out = run([vpy, "-c",
                    "import hl7core, json; "
                    "assert hl7core.ABI_VERSION>=2; json.loads(hl7core.schema_json());"
-                   "print('hl7core', hl7core.__version__, 'abi', hl7core.ABI_VERSION, 'kinds', len(hl7core.kind_names()))"],
+                   "print('hl7core', hl7core.__version__, 'abi', hl7core.ABI_VERSION, 'records', len(hl7core.record_names()))"],
                   cwd=work)
         print("    " + out.strip())
 

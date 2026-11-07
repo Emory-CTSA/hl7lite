@@ -51,18 +51,6 @@ void Message::fill_rep(std::size_t ek) {
   seg_rep_.set_size(ns);
 }
 
-void Message::emit(std::string& out) const {
-  out.reserve(out.size() + body_.size());
-  for (std::size_t i = 0; i < seg_begin_.size(); ++i) {
-    out.append(segment_name(i));
-    for (std::size_t j = 0, t = tokens(i); j < t; ++j) {
-      out.push_back(seps_.field);
-      out.append(token(i, j));
-    }
-    out.append(body_.substr(seg_end_[i], seg_term_[i]));
-  }
-}
-
 static bool is_alnum(unsigned char c) {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }

@@ -1,10 +1,11 @@
 # C ABI change log (hl7core_c.h)
 
-Stability is not yet declared (owner decision 2026-10-30): ABI 5 may still change without a version bump. Once declared, any
-removal or layout change needs a bump, and additive items are recorded here (see ISS-185 surface snapshot, ISS-186 compatibility test).
+Stability is not yet declared (owner decision 2026-10-30; ABI 6 does not declare it either): the current ABI may still change
+without a version bump. Once declared, any removal or layout change needs a bump, and additive items are recorded here (see
+ISS-185 surface snapshot, ISS-186 compatibility test).
 
 ## Surface lock (ISS-185)
-`core/tests/abi_surface.txt` records the surface of `hl7core_c.h` (and the `hl7c_type`/`hl7c_kind` enums of `hl7core_schema.h`):
+`core/tests/abi_surface.txt` records the surface of `hl7core_c.h` (and the `hl7c_type`/`hl7c_record` enums of `hl7core_schema.h`):
 function signatures, struct fields/sizes/offsets, enumerators, `#define` values, `HL7C_ABI_VERSION`; ctest `abi_surface` also
 checks the library's exported `hl7c_*` symbols (nm). Any difference fails and says ADDITIVE, BREAKING (removed/changed item, no
 version bump) or VERSION CHANGED. Intended change: `cmake --build <dir> --target abi_surface_update`, review the diff of
@@ -13,26 +14,71 @@ version bump) or VERSION CHANGED. Intended change: `cmake --build <dir> --target
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
-Baseline: `core/tests/compat/abi5/` holds the frozen `hl7core_c.h` / `hl7core_schema.h` of ABI 5 (README there). ctest entries:
-- `abi_compat_abi5`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
-  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `tests/fixtures` (identity, error
-  codes, empty batch, profile load/free, session create/add/add_buffer/take/counters/resets, batch info/data/offsets/validity,
-  split_buffer, extractor bind/store_message/store_rows/report/dictionaries, legacy rows) and asserts the same values as the live
-  `c abi` tests. It does not use `hl7core_testing` or `hl7core_bench_c`.
-- `abi_compat_abi5_surface`: `abi_surface_test compat` compares the pinned header (functions, structs, enumerators, defines, and
+Baseline: `core/tests/compat/abi6/` holds the frozen `hl7core_c.h` / `hl7core_schema.h` of ABI 6 and, since ABI 6, its own old
+client and stand-ins (README there); `compat/abi5/` (headers, client, stand-ins as written for ABI 5) is skipped from ABI 6 on.
+ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
+- `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
+  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `tests/fixtures` (identity and enum
+  names, error codes, empty batch, profile load/free, session create/add/add_many/take/counters/resets, batch
+  info/data/offsets/validity, split_buffer, extractor bind/store_message/store_rows/report/dictionaries) and asserts the same
+  values as the live `c abi` tests. It does not use `hl7core_testing` or `hl7core_bench_c`.
+- `abi_compat_abi6_surface`: `abi_surface_test compat` compares the pinned header (functions, structs, enumerators, defines, and
   struct sizes/offsets compiled into the client) with the live header and library exports. New items are ADDITIVE (pass, listed);
-  a removed or changed item, a grown or moved struct, or a version change is a COMPAT BREAK (fail). `abi_compat_abi5_detects_break`
+  a removed or changed item, a grown or moved struct, or a version change is a COMPAT BREAK (fail). `abi_compat_abi6_detects_break`
   is its in-process negative test.
-- `abi_compat_older_library_detection`: a client on the live header against stand-in older libraries (`older_lib_shim.c`: ABI 4;
-  ABI 5 without the newer additions; ABI 5 current; and a non-hl7core module). Detection order: (1) `hl7c_abi_version` missing or
-  too low -> refuse/fall back; (2) an item added without a bump -> `dlsym` presence before use; (3) a behavior added to an existing
-  call (e.g. `hl7c_session_take` with `bed_count + 4`) -> the documented `HL7C_E_RANGE`, retry the old form.
+- `abi_compat_older_library_detection`: a client on the live header against stand-in older libraries (`abi6/older_lib_shim.c`: ABI 5;
+  ABI 6 without `hl7c_session_add_many` and the `HL7C_ENUM_BED_ERROR` group; ABI 6 current; and a non-hl7core module). Detection
+  order: (1) `hl7c_abi_version` missing or too low -> refuse/fall back; (2) an item added without a bump -> `dlsym` presence before
+  use (no `hl7c_session_add_many` -> one `hl7c_session_add` per message); (3) a behavior added to an existing call -> its documented
+  return value, then the old form (an `hl7c_enum_name` group the library does not know -> NULL).
+- The skip rule had a bug until ABI 6 (ISS-208): the CMake check read the first digits of the `#define HL7C_ABI_VERSION` line, the 7
+  of `HL7C`, so every baseline looked current; it now reads the number after the name (core/tests/CMakeLists.txt).
 - Python: `bindings/python/tests/test_abi.py` (older library refused by `abi_version`; bench/testing extensions optional) and
   `tests/test_bench_tokenize_pure.py` (bench harness on an install without `SCAN_MODES` or `hl7core.bench`).
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 5 (current, `HL7C_ABI_VERSION` 5)
+## ABI 6 (current, `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
+53 -> 41 functions. Snapshot `core/tests/abi_surface.txt` re-pinned; compat baseline `core/tests/compat/abi6/` added.
+- Removed, legacy rows (R3): `hl7c_rows` and `hl7c_rows_create`, `hl7c_rows_free`, `hl7c_rows_option`, `hl7c_rows_kind_name`,
+  `hl7c_rows_error_name`, `hl7c_rows_batch_create`, `hl7c_extract_message`; `HL7C_ROWS_KIND_COUNT`, `HL7C_ROWS_PAT`,
+  `HL7C_ROWS_BATCH_COUNT`, `HL7C_ROWS_OPT_*` (6). C++: `LegacyRowBuilder` and `hl7core/legacy_rows.hpp` deleted. Python:
+  `hl7core.Rows` / `_core.Rows` removed; `hl7core.testing.compat` moved to the test tree as `tests/hl7core_py/compat.py` (R19).
+- Removed, the five legacy records (R18): ids 0..4 `adt_event`, `alarm`, `lab_result`, `numeric_sample`, `waveform_segment` (the
+  `common` column group with `extras`; schema/*.yaml deleted). 12 -> 7 records.
+- Renamed records (R18), renumbered from 0 by column group then name: `patient_adt_event` -> `adt_event` (0), `bed_alarm` ->
+  `alarm` (1), `bed_numeric_sample` -> `numeric_sample` (2), `bed_waveform_segment` -> `waveform_segment` (3); `patient_to_bed` (4),
+  `message_error` (5), `message_unrouted` (6) keep their names (ids were 9, 10, 11). Fixture digests (core/tests/digests.txt) and
+  the conformance label `# take adt_event` changed accordingly.
+- Renamed, records vs message kinds (R22): enum `hl7c_kind` -> `hl7c_record`, `HL7C_KIND_*` -> `HL7C_RECORD_*`,
+  `HL7C_KIND_COUNT` -> `HL7C_RECORD_COUNT` (generated, `hl7core_schema.h`); `hl7c_kind_info.output` -> `.record`,
+  `.schema_kind` -> `.record_id` (same layout; the struct keeps its name: it describes a profile message kind); profile YAML/JSON
+  key `kinds.<k>.output` -> `kinds.<k>.record` (an `output` key is now `unknown_key`; profiles/vendor/ihe_pcd.yaml and the
+  compiled profiles/site/emory.profile.json updated). Python: `kind_names` -> `record_names`, `KindBatch` -> `Records`
+  (`KindBatch` kept as a deprecated alias for one release), `Records.schema_kind` -> `.record` and `KindInfo.output` -> `.record`
+  (old names kept as deprecated properties). The profile's `kinds:`, `KindSpec` and `hl7c_profile_kind*` keep "kind".
+- Renamed: `hl7c_code` -> `hl7c_result` (the `HL7C_OK` / `HL7C_E_*` enumerators are unchanged).
+- One name enumeration (R9): `hl7c_kind_count`, `hl7c_kind_name`, `hl7c_bed_error_count`, `hl7c_bed_error_name` removed; added
+  `const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index)` with `hl7c_enum_group` {`HL7C_ENUM_RECORD`,
+  `HL7C_ENUM_BED_ERROR`}: index 0.. until NULL; NULL for an unknown group or an index out of range. It is a plain value-return
+  getter like the other name getters (`hl7c_profile_name`, ...): value-return getters are exempt from the one-status-style rule.
+- One counter enumeration (R9): `hl7c_session_get_report`, `hl7c_session_report`, `hl7c_session_counter_count` and
+  `HL7C_COUNTERS_*` (4) removed; `hl7c_session_counter(s, i, &name, &value)` enumerates every counter as "group.key" (`messages`,
+  `numbers.*`, `rows.*`, `errors.*`, `time.*`, `patient_to_bed.*`) until `HL7C_E_RANGE`.
+- One error style (R9): `hl7c_session_bed_kind` returns `hl7c_status` with the name in an out-parameter (was a NULL-returning
+  `const char*`); every fallible call returns `hl7c_status`; `hl7c_session_add` / `hl7c_session_add_many` report a message's own
+  problems in `hl7c_outcome`. The plain getters (`hl7c_batch_rows`, `hl7c_batch_column_count`, `hl7c_profile_name`, `_zone`,
+  `_kind_count`, `hl7c_session_bed_count`, `hl7c_enum_name`) keep their value returns (NULL / 0 for a bad handle or index):
+  value-return getters are exempt from the one-status-style rule.
+- One `take()` form (R9): `n` must be `bed_count + HL7C_SESSION_TAKE_FIXED` (4: adt_event, patient_to_bed, message_unrouted,
+  message_error); the ABI 5 `bed_count + 2` form and `HL7C_SESSION_TAKE_MESSAGES` are gone.
+- Framing (R17): `hl7c_session_add_buffer` removed (`hl7c_split_buffer` stays; Python `Session.add_buffer` = split + add).
+- Added: `hl7c_session_add_many(s, msgs, lens, offsets, n, out)` (message i gets source_offset `offsets[i]`, as `hl7c_session_add`;
+  `offsets` NULL: source_offset i; the glue bench, ISS-219, showed cffi needs a batch add; pybind `Session.add_list` now makes one
+  add_many call with its real offsets); `hl7c_outcome.patient_to_bed` (observations stored by the message; replaces the per-message report read of
+  `add_list`; `hl7c_outcome` grows 48 -> 56 bytes).
+
+## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).
 - Added, additive items kept in ABI 5 without a bump: `patient_to_bed` and counters (ISS-145), unrouted/error outputs (ISS-146),
   scan calls `hl7c_scan_messages`/`hl7c_scan_buffer` (ISS-157) and the pure tokenize mode `HL7C_SCAN_TOKENIZE_PURE` (ISS-180).

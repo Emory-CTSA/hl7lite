@@ -16,7 +16,6 @@
 #include "hl7core/bed_rows.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/legacy_rows.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/text.hpp"
@@ -37,11 +36,6 @@ struct hl7c_extractor {
   std::int64_t records = 0, rows = 0, typed = 0, extras = 0;
 };
 
-// frugal: REQ-068
-struct hl7c_rows {
-  hl7core::LegacyRowBuilder rb;
-};
-
 // Immutable once loaded; sessions hold their own reference. frugal: ISS-132, REQ-033
 struct hl7c_profile {
   std::shared_ptr<const hl7core::Profile> p;
@@ -51,8 +45,11 @@ struct hl7c_profile {
 struct hl7c_session {
   explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::BedOptions o) : rb(std::move(p), std::move(o)) {}
   hl7core::BedRowBuilder rb;
-  hl7core::BedRowBuilder::Outcome last;  // backs hl7c_outcome's pointers until the next add
-  mutable std::map<std::string, std::uint64_t> p2b;  // HL7C_COUNTERS_PATIENT_TO_BED view (fixed keys: names stay valid)
+  hl7core::BedRowBuilder::Outcome last;            // backs hl7c_outcome's pointers until the next add
+  std::vector<hl7core::BedRowBuilder::Outcome> many;  // the same for hl7c_session_add_many
+  // hl7c_session_counter: "group.key" = value, rebuilt after a change (add, take, reset_report). frugal: ISS-208
+  mutable std::vector<std::pair<std::string, std::int64_t>> counters;
+  mutable bool counters_stale = true;
 };
 
 namespace {
@@ -65,7 +62,7 @@ hl7c_status err(int32_t code, std::int64_t pos) { return {code, pos}; }
 hl7c_status create(int32_t kind, hl7c_batch** out) {
   if (!out) return err(HL7C_E_ARG, 1);
   *out = nullptr;
-  if (kind < 0 || kind >= HL7C_KIND_COUNT) return err(HL7C_E_RANGE, kind);
+  if (kind < 0 || kind >= HL7C_RECORD_COUNT) return err(HL7C_E_RANGE, kind);
   try {
     *out = new hl7c_batch{hl7core::RecordBatch(kind), {}};
   } catch (const std::bad_alloc&) {
@@ -218,24 +215,40 @@ bool split_spans(std::string_view buf, int32_t mode, std::vector<std::pair<std::
   }
 }
 
-const std::map<std::string, std::uint64_t>* counters(const hl7c_session* s, int32_t group) {
-  if (!s) return nullptr;
+// The one counter enumeration (ABI 6, R9): messages, numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted
+// within a group. frugal: ISS-208, ISS-145
+void build_counters(const hl7c_session* s) {
   const hl7core::BedReport& r = s->rb.report();
-  switch (group) {
-    case HL7C_COUNTERS_ROWS: return &r.rows;
-    case HL7C_COUNTERS_ERRORS: return &r.errors;
-    case HL7C_COUNTERS_TIME: return &r.time;
-    case HL7C_COUNTERS_PATIENT_TO_BED: {  // frugal: ISS-145: a name view of BedReport::P2b, rebuilt per call
-      auto& m = s->p2b;
-      m["obs"] = r.patient_to_bed.obs;
-      m["null_pid"] = r.patient_to_bed.null_pid;
-      m["null_time"] = r.patient_to_bed.null_time;
-      m["dropped_no_pid"] = r.patient_to_bed.dropped_no_pid;
-      m["pid_conflict"] = r.patient_to_bed.pid_conflict;
-      return &m;
-    }
-    default: return nullptr;
-  }
+  auto& c = s->counters;
+  c.clear();
+  auto put = [&](const char* g, const std::string& k, std::uint64_t v) {
+    c.emplace_back(*g ? std::string(g) + "." + k : k, static_cast<std::int64_t>(v));
+  };
+  put("", "messages", r.messages);
+  put("numbers", "bad", r.numbers.bad);
+  put("numbers", "empty", r.numbers.empty);
+  put("numbers", "rounded", r.numbers.rounded);
+  put("numbers", "too_wide", r.numbers.too_wide);
+  for (const auto& [k, v] : r.rows) put("rows", k, v);
+  for (const auto& [k, v] : r.errors) put("errors", k, v);
+  for (const auto& [k, v] : r.time) put("time", k, v);
+  const auto& p = r.patient_to_bed;
+  put("patient_to_bed", "dropped_no_pid", p.dropped_no_pid);
+  put("patient_to_bed", "null_pid", p.null_pid);
+  put("patient_to_bed", "null_time", p.null_time);
+  put("patient_to_bed", "obs", p.obs);
+  put("patient_to_bed", "pid_conflict", p.pid_conflict);
+  s->counters_stale = false;
+}
+
+void fill_outcome(const hl7core::BedRowBuilder::Outcome& o, std::uint64_t p2b, hl7c_outcome* out) {
+  out->kind = o.kind.data();
+  out->kind_len = static_cast<int64_t>(o.kind.size());
+  out->control_id = o.control_id.data();
+  out->control_id_len = static_cast<int64_t>(o.control_id.size());
+  out->error = static_cast<int32_t>(o.err);
+  out->rows = static_cast<int64_t>(o.rows);
+  out->patient_to_bed = static_cast<int64_t>(p2b);
 }
 
 }  // namespace
@@ -250,10 +263,17 @@ const char* hl7c_schema_json(int64_t* len) {
   return hl7core::schema::schema_json;
 }
 
-int32_t hl7c_kind_count(void) { return HL7C_KIND_COUNT; }
-
-const char* hl7c_kind_name(int32_t kind) {
-  return kind < 0 || kind >= HL7C_KIND_COUNT ? nullptr : hl7core::schema::kinds[kind].name;
+// frugal: ISS-208
+const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
+  switch (group) {
+    case HL7C_ENUM_RECORD:
+      return index < static_cast<uint32_t>(HL7C_RECORD_COUNT) ? hl7core::schema::kinds[index].name : nullptr;
+    case HL7C_ENUM_BED_ERROR:
+      return index < static_cast<uint32_t>(hl7core::kBedErrCount)
+                 ? hl7core::bed_err_name(static_cast<hl7core::BedErr>(index))
+                 : nullptr;
+    default: return nullptr;
+  }
 }
 
 hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return create(kind, out); }
@@ -418,102 +438,6 @@ void hl7c_extractor_reset_report(hl7c_extractor* e) {
   e->records = e->rows = e->typed = e->extras = 0;
 }
 
-// frugal: REQ-068
-hl7c_status hl7c_rows_create(const char* profile_json, int64_t len, hl7c_rows** out) {
-  if (!out) return err(HL7C_E_ARG, 2);
-  *out = nullptr;
-  if (!profile_json) return err(HL7C_E_ARG, 0);
-  try {
-    const std::string_view js = len < 0 ? std::string_view(profile_json) : std::string_view(profile_json, static_cast<std::size_t>(len));
-    const hl7core::LoadResult lr = hl7core::load_profile(js);
-    if (!lr.ok()) return err(HL7C_E_PROFILE, -1);
-    *out = new hl7c_rows{hl7core::LegacyRowBuilder(lr.profile)};
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
-}
-void hl7c_rows_free(hl7c_rows* r) { delete r; }
-
-hl7c_status hl7c_rows_option(hl7c_rows* r, int32_t option, const char* key, const char* value) {
-  if (!r) return err(HL7C_E_ARG, 0);
-  if (!key) return err(HL7C_E_ARG, 2);
-  try {
-    hl7core::LegacyOptions& o = r->rb.options();
-    switch (option) {
-      case HL7C_ROWS_OPT_SIGNAL_TYPE: o.signal_types.emplace_back(key); break;
-      case HL7C_ROWS_OPT_CHANNEL_TYPE:
-        if (!value) return err(HL7C_E_ARG, 3);
-        o.channel_type[key] = value;
-        break;
-      case HL7C_ROWS_OPT_ORU_DEFAULT_TYPE: o.oru_default_type = key; break;
-      case HL7C_ROWS_OPT_WAVEFORM_DEFAULT_TYPE: o.waveform_default_type = key; break;
-      case HL7C_ROWS_OPT_SAMPLE_PERIOD_MARKER: o.sample_period_marker = key; break;
-      case HL7C_ROWS_OPT_WAVEFORM_VALUE_TYPE: o.waveform_value_type = key; break;
-      default: return err(HL7C_E_RANGE, option);
-    }
-  } catch (...) {
-    return err(HL7C_E_NOMEM, -1);
-  }
-  return ok();
-}
-
-const char* hl7c_rows_kind_name(int32_t kind) { return hl7core::legacy_kind_name(kind); }
-
-const char* hl7c_rows_error_name(int32_t error) {
-  if (error < 0 || error > static_cast<int32_t>(hl7core::LegacyErr::profile_field)) return nullptr;
-  return hl7core::legacy_err_name(static_cast<hl7core::LegacyErr>(error));
-}
-
-hl7c_status hl7c_rows_batch_create(int32_t kind, hl7c_batch** out) {
-  if (!out) return err(HL7C_E_ARG, 1);
-  *out = nullptr;
-  if (kind < 0 || kind >= HL7C_ROWS_BATCH_COUNT) return err(HL7C_E_RANGE, kind);
-  try {
-    *out = new hl7c_batch{hl7core::RecordBatch(hl7core::legacy_columns(kind)), {}};
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
-}
-
-// frugal: REQ-068
-hl7c_status hl7c_extract_message(hl7c_rows* r, hl7c_batch* const* batches, const char* msg, int64_t len, int32_t* kind,
-                                 int32_t* error, int64_t* rows) {
-  if (!r) return err(HL7C_E_ARG, 0);
-  if (!batches) return err(HL7C_E_ARG, 1);
-  if (!msg || len < 0) return err(HL7C_E_ARG, 2);
-  if (!kind || !error || !rows) return err(HL7C_E_ARG, 4);
-  static_assert(HL7C_ROWS_PAT == hl7core::kLegacyPat && HL7C_ROWS_KIND_COUNT == hl7core::kLegacyKinds);
-  hl7core::RecordBatch* bs[HL7C_ROWS_BATCH_COUNT];
-  for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) {
-    bs[k] = nullptr;
-    if (!batches[k]) {
-      if (k == HL7C_ROWS_PAT) continue;
-      return err(HL7C_E_ARG, 1);
-    }
-    const auto cols = hl7core::legacy_columns(k);
-    const hl7core::RecordBatch& b = batches[k]->b;
-    if (b.column_count() != cols.size() || b.column(0).desc.name != cols[0].name) return err(HL7C_E_BINDING, k);
-    bs[k] = &batches[k]->b;
-  }
-  try {
-    const auto o = r->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), bs);
-    *kind = o.kind;
-    *error = static_cast<int32_t>(o.err);
-    *rows = static_cast<int64_t>(o.rows);
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
-}
-
 // ---- ABI 5: bed-centric sessions ----
 
 // frugal: ISS-132
@@ -561,11 +485,11 @@ hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* 
   if (i < 0 || static_cast<std::size_t>(i) >= p->p->kinds.size()) return err(HL7C_E_RANGE, i);
   const hl7core::KindSpec& k = p->p->kinds[static_cast<std::size_t>(i)];
   out->name = k.name.c_str();
-  out->output = k.output.c_str();
+  out->record = k.output.c_str();
   out->family = k.family == hl7core::KindSpec::Family::bed   ? HL7C_FAMILY_BED
                 : k.family == hl7core::KindSpec::Family::adt ? HL7C_FAMILY_ADT
                                                              : HL7C_FAMILY_PATIENT;
-  out->schema_kind = k.family == hl7core::KindSpec::Family::patient ? -1 : hl7core::bed_schema_kind(k.output);
+  out->record_id = k.family == hl7core::KindSpec::Family::patient ? -1 : hl7core::bed_schema_kind(k.output);
   return ok();
 }
 
@@ -598,21 +522,21 @@ void hl7c_session_free(hl7c_session* s) { delete s; }
 int32_t hl7c_session_bed_count(const hl7c_session* s) {
   return s ? static_cast<int32_t>(s->rb.outputs().bed_kinds.size()) : 0;
 }
-const char* hl7c_session_bed_kind(const hl7c_session* s, int32_t i) {
-  if (!s || i < 0 || i >= hl7c_session_bed_count(s)) return nullptr;
-  return s->rb.outputs().bed_kinds[static_cast<std::size_t>(i)].c_str();
-}
-
-int32_t hl7c_bed_error_count(void) { return hl7core::kBedErrCount; }
-const char* hl7c_bed_error_name(int32_t error) {
-  if (error < 0 || error >= hl7core::kBedErrCount) return nullptr;
-  return hl7core::bed_err_name(static_cast<hl7core::BedErr>(error));
+hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name) {
+  if (!s) return err(HL7C_E_ARG, 0);
+  if (!name) return err(HL7C_E_ARG, 2);
+  *name = nullptr;
+  if (i < 0 || i >= hl7c_session_bed_count(s)) return err(HL7C_E_RANGE, i);
+  *name = s->rb.outputs().bed_kinds[static_cast<std::size_t>(i)].c_str();
+  return ok();
 }
 
 // frugal: ISS-132
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out) {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!msg || len < 0) return err(HL7C_E_ARG, 1);
+  const std::uint64_t obs = s->rb.report().patient_to_bed.obs;
+  s->counters_stale = true;
   try {
     s->last = s->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), source_offset);
   } catch (const std::bad_alloc&) {
@@ -620,13 +544,34 @@ hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int6
   } catch (...) {
     return err(HL7C_E_INTERNAL, -1);
   }
-  if (out) {
-    out->kind = s->last.kind.data();
-    out->kind_len = static_cast<int64_t>(s->last.kind.size());
-    out->control_id = s->last.control_id.data();
-    out->control_id_len = static_cast<int64_t>(s->last.control_id.size());
-    out->error = static_cast<int32_t>(s->last.err);
-    out->rows = static_cast<int64_t>(s->last.rows);
+  if (out) fill_outcome(s->last, s->rb.report().patient_to_bed.obs - obs, out);
+  return ok();
+}
+
+// Batch add (the glue bench: one call for n messages from cffi). frugal: ISS-208
+hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens, const int64_t* offsets,
+                                  size_t n, hl7c_outcome* out) {
+  if (!s) return err(HL7C_E_ARG, 0);
+  if (n > 0 && (!msgs || !lens)) return err(HL7C_E_ARG, 1);
+  for (size_t i = 0; i < n; ++i)
+    if (!msgs[i] && lens[i] != 0) return err(HL7C_E_ARG, 1);
+  s->counters_stale = true;
+  size_t i = 0;
+  try {
+    if (out) s->many.resize(n);
+    for (; i < n; ++i) {
+      const std::uint64_t obs = s->rb.report().patient_to_bed.obs;
+      auto o = s->rb.add(std::string_view(msgs[i] ? msgs[i] : "", lens[i]),
+                         offsets ? offsets[i] : static_cast<std::int64_t>(i));
+      if (out) {
+        s->many[i] = std::move(o);
+        fill_outcome(s->many[i], s->rb.report().patient_to_bed.obs - obs, out + i);
+      }
+    }
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, static_cast<std::int64_t>(i));
+  } catch (...) {
+    return err(HL7C_E_INTERNAL, static_cast<std::int64_t>(i));
   }
   return ok();
 }
@@ -652,24 +597,6 @@ hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64
   return ok();
 }
 
-// frugal: ISS-132
-hl7c_status hl7c_session_add_buffer(hl7c_session* s, const char* buf, int64_t len, int32_t split, int64_t* messages) {
-  if (!s) return err(HL7C_E_ARG, 0);
-  if ((!buf && len != 0) || len < 0) return err(HL7C_E_ARG, 1);
-  try {
-    std::vector<std::pair<std::int64_t, std::int64_t>> sp;
-    const std::string_view all(buf ? buf : "", static_cast<std::size_t>(len));
-    if (!split_spans(all, split, sp)) return err(HL7C_E_RANGE, split);
-    for (const auto& [o, l] : sp) s->last = s->rb.add(all.substr(static_cast<std::size_t>(o), static_cast<std::size_t>(l)), o);
-    if (messages) *messages = static_cast<int64_t>(sp.size());
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
-  return ok();
-}
-
 void hl7c_session_reset_stream(hl7c_session* s) {
   if (s) s->rb.reset_stream();
 }
@@ -679,8 +606,9 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!out) return err(HL7C_E_ARG, 1);
   const int32_t nb = hl7c_session_bed_count(s);
-  if (n != nb + 2 && n != nb + 2 + HL7C_SESSION_TAKE_MESSAGES) return err(HL7C_E_RANGE, n);  // frugal: ISS-146
+  if (n != nb + HL7C_SESSION_TAKE_FIXED) return err(HL7C_E_RANGE, n);  // frugal: ISS-208  one form (ABI 6)
   std::vector<std::unique_ptr<hl7c_batch>> hold;
+  s->counters_stale = true;
   try {
     hold.reserve(static_cast<std::size_t>(n));
     hl7core::BedOutputs o = s->rb.take();
@@ -688,10 +616,8 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
       hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.bed[static_cast<std::size_t>(i)]), {}}));
     hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.adt_events), {}}));
     hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.patient_to_bed), {}}));
-    if (n > nb + 2) {
-      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_unrouted), {}}));
-      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_error), {}}));
-    }
+    hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_unrouted), {}}));
+    hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.message_error), {}}));
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
@@ -701,41 +627,27 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   return ok();
 }
 
-hl7c_status hl7c_session_get_report(const hl7c_session* s, hl7c_session_report* out) {
+// frugal: ISS-208
+hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value) {
   if (!s) return err(HL7C_E_ARG, 0);
-  if (!out) return err(HL7C_E_ARG, 1);
-  const hl7core::BedReport& r = s->rb.report();
-  out->messages = static_cast<int64_t>(r.messages);
-  out->rounded = static_cast<int64_t>(r.numbers.rounded);
-  out->too_wide = static_cast<int64_t>(r.numbers.too_wide);
-  out->bad = static_cast<int64_t>(r.numbers.bad);
-  out->empty = static_cast<int64_t>(r.numbers.empty);
-  out->p2b_obs = static_cast<int64_t>(r.patient_to_bed.obs);
-  out->p2b_null_pid = static_cast<int64_t>(r.patient_to_bed.null_pid);
-  out->p2b_null_time = static_cast<int64_t>(r.patient_to_bed.null_time);
-  return ok();
-}
-
-int32_t hl7c_session_counter_count(const hl7c_session* s, int32_t group) {
-  const auto* m = counters(s, group);
-  return m ? static_cast<int32_t>(m->size()) : 0;
-}
-
-hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t group, int32_t i, const char** name, int64_t* value) {
-  if (!s) return err(HL7C_E_ARG, 0);
-  if (!name || !value) return err(HL7C_E_ARG, 3);
-  const auto* m = counters(s, group);
-  if (!m) return err(HL7C_E_RANGE, group);
-  if (i < 0 || static_cast<std::size_t>(i) >= m->size()) return err(HL7C_E_RANGE, i);
-  auto it = m->begin();
-  std::advance(it, i);
-  *name = it->first.c_str();
-  *value = static_cast<int64_t>(it->second);
+  if (!name) return err(HL7C_E_ARG, 2);
+  if (!value) return err(HL7C_E_ARG, 3);
+  try {
+    if (s->counters_stale) build_counters(s);
+  } catch (const std::bad_alloc&) {
+    return err(HL7C_E_NOMEM, -1);
+  }
+  if (i < 0 || static_cast<std::size_t>(i) >= s->counters.size()) return err(HL7C_E_RANGE, i);
+  const auto& c = s->counters[static_cast<std::size_t>(i)];
+  *name = c.first.c_str();
+  *value = c.second;
   return ok();
 }
 
 void hl7c_session_reset_report(hl7c_session* s) {
-  if (s) s->rb.reset_report();
+  if (!s) return;
+  s->rb.reset_report();
+  s->counters_stale = true;
 }
 
 }  // extern "C"

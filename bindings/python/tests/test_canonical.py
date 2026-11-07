@@ -45,7 +45,7 @@ def test_python_matches_cpp_and_c(kind, seed, tmp_path):
 # frugal: verifies REQ-035
 # frugal: verifies ISS-182
 def test_kinds_and_schema():
-    assert hl7core.kind_names()[0] == "adt_event"
+    assert hl7core.record_names()[0] == "adt_event"
     assert fixture_batch(0, 1).rows == fixture_batch("adt_event", 1).rows == 64
     assert hl7core.schema_json().lstrip().startswith("{")
     with pytest.raises(ValueError):

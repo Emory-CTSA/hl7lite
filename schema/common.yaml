@@ -26,8 +26,9 @@ common:
 trailer:   # appended to the `common` kinds only; the named groups below carry no extras (ISS-144)
   - {name: extras, type: extras, doc: "unmapped fields and segments, retained positionally (DES-010)"}
 # Named column groups (REQ-068, docs/HL7CORE_PY.md section 3): a kind file with `common: bed_common` (or patient_common)
-# takes that group instead of `common`. The H2 bed-centric kinds are additions (REQ-024 additive-only evolution): the
-# kinds above keep `common` until the owner retires them (H6). `W` = the whole field, all repetitions, one string.
+# takes that group instead of `common`. ABI 6 (R18) retired the five records that used `common` (ids 0..4) and dropped
+# the bed_/patient_ prefixes; `common` and `trailer` stay for a future generic record. `W` = the whole field, all
+# repetitions, one string.
 # In the named-group kinds HL7 `""` (explicit null) and "" are null in every nullable string column (ISS-144, O-8).
 groups:
   bed_common:   # msg_header: bed-centric rows and adt_event: bed identity, no patient columns (3.1)

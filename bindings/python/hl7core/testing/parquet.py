@@ -1,16 +1,16 @@
 """Parquet writers for tests (pyarrow; ISS-132). Typed layout of the hl7core batches: timestamp[ns, UTC] for timestamps,
 nullable columns as arrow nulls, list<float32> samples, extras as list<struct>. Not the hl7lite parquet layouts (those
-belong to the compat layer, hl7core.testing.compat, B6)."""
+belong to the test-only compat layer, tests/hl7core_py/compat.py, B6)."""
 from __future__ import annotations
 
 import os
 import re
 
-from ..session import KindBatch, Outputs
+from ..session import Outputs, Records
 
 
 # frugal: ISS-132
-def write_batch_parquet(batch: KindBatch, path) -> str:
+def write_batch_parquet(batch: Records, path) -> str:
     import pyarrow.parquet as pq
     path = os.fspath(path)
     pq.write_table(batch.to_arrow(), path)

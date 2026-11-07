@@ -413,8 +413,7 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
     {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]}]})j";
   LoadResult lr = load_profile(doc);
   REQUIRE(lr.ok());
-  HookRegistry hooks;
-  Resolver res(lr.profile, hooks, 4);
+  Resolver res(lr.profile, 4);
   Rig r;
   r.load(msg("2.6", "OBX|1|NM|BIG||123456789012.25"));
   std::size_t obx = 0;
@@ -1009,4 +1008,23 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
   CHECK(valid(rb2, 0, 0));
   CHECK_FALSE(valid(rb2, 1, 0));
   CHECK(at(extras_of(rb2, 2, 0), "OBX", 1, 6).size() == 1);
+}
+
+// frugal: verifies REQ-067
+TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is filled per OBX row") {
+  constexpr ColumnDesc cols[] = {kU16, kExtras};
+  using K = PlanExtractor::StoreBinding;
+  Rig r;
+  r.ex.set_dictionaries({true, false, false, false});
+  r.load(msg99("AL", "Y", "ORU^R01", "APP", "OBX|1|NM|8867-4^HR^LN||60|bpm\rOBX|2|NM|9279-1^RR^LN||15|/min\r"));
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  K sb;
+  sb.items = {{0, 0, 0, 1, K::dict_obx3}};
+  sb.extras_col = 1;
+  r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+  REQUIRE(b.rows() == 2);
+  REQUIRE((valid(b, 0, 0) && valid(b, 0, 1)));
+  CHECK(cell<std::uint16_t>(b, 0, 0) != cell<std::uint16_t>(b, 0, 1));
+  CHECK(r.ex.dictionary(K::dict_obx3).text(cell<std::uint16_t>(b, 0, 0)) == "8867-4^HR^LN");
+  CHECK(r.ex.dictionary(K::dict_obx3).text(cell<std::uint16_t>(b, 0, 1)) == "9279-1^RR^LN");
 }

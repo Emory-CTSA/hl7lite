@@ -90,5 +90,5 @@ here are some tasks that need to be done to improve performance
 
 ## hl7core engine (ISS-093, partial; also ISS-010 note)
 In tags up to `v0.2.0`, `hl7lite.hl7_core_path` ran extraction through `hl7core` (`HL7LITE_ENGINE=auto|hl7core|python`).
-On `main` that bridge is gone: use the `hl7core` binding (`bindings/python`; `hl7core.testing.compat` offers the old
-`read_hl7_file` API); the profile is `profiles/site/emory.profile.json`. See docs/EXTRACT_WIRING.md "Legacy rows".
+On `main` that bridge is gone: use the `hl7core` binding (`bindings/python`; the test-only `tests/hl7core_py/compat.py` rebuilds the old
+`read_hl7_file` API for parity tests); the profile is `profiles/site/emory.profile.json`. See docs/EXTRACT_WIRING.md "Legacy rows".

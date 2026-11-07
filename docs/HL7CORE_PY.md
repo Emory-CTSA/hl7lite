@@ -27,6 +27,7 @@ Non-goals
 - Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
 - Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it, not removes it).
 - Deprecation (H6, ISS-135): `hl7core.Rows(...)` emits a `DeprecationWarning` on construction pointing to `hl7core.Session`; the class and ABI 4 stay.
+  Removed at ABI 6 (R3, ISS-208): `hl7core.Rows`, `hl7c_rows_*`, `LegacyRowBuilder` (docs/ABI_CHANGES.md).
 
 ## 2. Python API
 
@@ -191,17 +192,17 @@ dispatch:                                    # per OBR for OBR.* rules (Q19), pe
   - {id: alarm,    field: OBR.4, when: {c1: "196616"},    kind: alarm,    requires: {field: MSH.9, when: {c1: ORU}}}
   - {id: waveform, field: OBR.4, when: {c1: "69121"},     kind: waveform, requires: {field: MSH.9, when: {c1: ORU}}}
   - {id: unknown,  field: MSH.9, kind: unknown}
-kinds:                                       # new top-level key: kind name -> output layout and its options
-  adt:      {output: adt_event, map: header}
-  vitals:   {output: numeric_sample, rows: per_obx, map: [header, obx_codes],
+kinds:                                       # new top-level key: message kind name -> record and its options
+  adt:      {record: adt_event, map: header}
+  vitals:   {record: numeric_sample, rows: per_obx, map: [header, obx_codes],
              channel_type: {table: channel_to_type, default: other}}
-  alarm:    {output: alarm, rows: per_obx, map: header, channel_type: {table: channel_to_type, default: other}}
-  waveform: {output: waveform_segment, rows: per_sample_obx, map: header, sample_value_type: NA,
+  alarm:    {record: alarm, rows: per_obx, map: header, channel_type: {table: channel_to_type, default: other}}
+  waveform: {record: waveform_segment, rows: per_sample_obx, map: header, sample_value_type: NA,
              sample_period: {name_contains: TIME_PD_SAMP, unit: ms}, channel_type: {table: channel_to_type, default: other_waveform}}
-  lab:      {output: lab_result, family: patient}     # reserved: counted delayed_kind, no rows
+  lab:      {record: lab_result, family: patient}     # reserved: counted delayed_kind, no rows
 ```
 - `requires` (optional): a second predicate on another field (restores hl7lite's MSH-9 ORU guard, Q20).
-- `kinds.<k>.output` names a schema kind; `rows`, `map` (`header`: PID/PV1 at MSH-7; `obx_codes`: vendor OBX patient
+- `kinds.<k>.record` (`output` until ABI 6, R22) names a record; `rows`, `map` (`header`: PID/PV1 at MSH-7; `obx_codes`: vendor OBX patient
   codes at OBR-7), `channel_type` (a profile table), `sample_*` replace `LegacyOptions` and `hl7_waveform.channel_to_type`.
   A site adds a service type with one `dispatch` rule (+ a `kinds` entry if it needs new options); no code change.
 - Where the codes move: the three OBR-4 codes are IHE PCD-01 / IEEE 11073 / SNOMED standard codes, not Emory literals:
@@ -214,10 +215,12 @@ kinds:                                       # new top-level key: kind name -> o
 
 Types: `ts` = timestamp_ns int64 UTC (nullable via validity), `str` = string, `?` = nullable.
 
-Schema kind naming: bed kinds are `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed`;
-the legacy kinds `numeric_sample`, `alarm`, `waveform_segment`, `adt_event`, `lab_result` are unchanged (ids 0..4). Bed kind ids
-(sorted by group, then name): bed_alarm 5, bed_numeric_sample 6, bed_waveform_segment 7, patient_adt_event 8, patient_to_bed 9.
-The profile `output` names (`adt_event` etc.) are unchanged; `adt_event` maps to `patient_adt_event`.
+Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0, `alarm` 1, `numeric_sample` 2,
+`waveform_segment` 3, `patient_to_bed` 4, `message_error` 5, `message_unrouted` 6 (ids by column group, then name). Renamed:
+`patient_adt_event` -> `adt_event`, `bed_alarm` -> `alarm`, `bed_numeric_sample` -> `numeric_sample`, `bed_waveform_segment` ->
+`waveform_segment`; the five legacy records of those names (ids 0..4 until ABI 5, with `lab_result`) are gone. A profile kind
+names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
+"Kind" is the profile's message kind; the Python batch class is `Records` (`KindBatch` is a deprecated alias for one release).
 
 Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
@@ -314,7 +317,7 @@ binding can be reconsidered later.
   within each key block (O((n+m) log m)).
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
 - hl7lite stay logic (`update_patient_info`, history/current, A,B,A first-stay, `own` header-first fill) is not in the
-  binding; it lives in `hl7core.testing.compat` (section 5) for parity tests only.
+  binding; it lives in `tests/hl7core_py/compat.py` (section 5) for parity tests only.
 
 ## 4b. C++ batch API: `parse_batch` and `Quarantine` (public, C++ only; ISS-204, owner decision D4)
 
@@ -330,7 +333,7 @@ so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ AP
 C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
 - ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. `BedRowBuilder` counts `gap_shifted` from it instead of parsing twice.
 
-## 5. Compat layer for B6 (`hl7core.testing.compat`)
+## 5. Compat layer for B6 (`tests/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
 
 Test files using hl7lite API: tests/differential/{test_baseline_dv,test_app_parity}.py (the earlier names test_core_rows, test_engine_parity_app, test_time_engines never existed),
 tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtrip,test_smoke,test_time_dst}.py.
@@ -426,7 +429,7 @@ R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in
 R2. Three association outputs, no run/stay: `patient_to_bed`, `bed_to_observation`, `patient_to_segment` (reserved; the
     interpretation in 3.9 is to be confirmed, Q37). `consolidate`, 'runs' mode and `patient_bed_map` removed.
 R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core.testing only); hl7lite stay logic is in
-    `hl7core.testing.compat`, test-only.
+    `tests/hl7core_py/compat.py`, test-only.
 R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
 
 Open questions

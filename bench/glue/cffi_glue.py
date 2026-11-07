@@ -1,7 +1,7 @@
 """ISS-219 (R23) prototype: cffi ABI-mode glue over libhl7core_c.so (CON-011), no compiler at install time.
 
-Same work per call as the pybind11 _core Session: add -> (kind, error, rows, control_id); add_list -> 5 lists with
-the per-message report read for the patient_to_bed delta; take -> zero-copy numpy views; report -> dict.
+Same work per call as the pybind11 _core Session: add -> (kind, error, rows, control_id); add_list -> 5 lists (ABI 6: one
+hl7c_session_add_many call, the patient_to_bed count from each outcome); take -> zero-copy numpy views; report -> dict.
 Declarations are copied from core/include/hl7core/hl7core_c.h (HL7C_API stripped); only what the Session needs.
 """
 
@@ -41,17 +41,15 @@ void hl7c_session_free(hl7c_session* s);
 int32_t hl7c_session_bed_count(const hl7c_session* s);
 typedef struct hl7c_outcome {
   const char* kind; int64_t kind_len; const char* control_id; int64_t control_id_len; int32_t error; int64_t rows;
+  int64_t patient_to_bed;
 } hl7c_outcome;
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
+hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,
+                                  const int64_t* offsets, size_t n, hl7c_outcome* out);
 hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths,
                               int64_t cap, int64_t* n);
 hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
-typedef struct hl7c_session_report {
-  int64_t messages; int64_t rounded, too_wide, bad, empty; int64_t p2b_obs, p2b_null_pid, p2b_null_time;
-} hl7c_session_report;
-hl7c_status hl7c_session_get_report(const hl7c_session* s, hl7c_session_report* out);
-int32_t hl7c_session_counter_count(const hl7c_session* s, int32_t group);
-hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t group, int32_t i, const char** name, int64_t* value);
+hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 """
 )
 
@@ -63,7 +61,7 @@ lib = ffi.dlopen(os.path.abspath(LIB_PATH))
 
 # hl7c_type -> numpy dtype (schema/generated/hl7core_schema.h); default uint8 (bool, uint8, arenas, list/extras)
 _DTYPES = {1: np.int8, 2: np.int16, 3: np.int32, 4: np.int64, 5: np.float32, 6: np.float64, 9: np.int64, 13: np.uint16}
-_TAKE_MESSAGES = 2  # HL7C_SESSION_TAKE_MESSAGES
+_TAKE_FIXED = 4  # HL7C_SESSION_TAKE_FIXED: adt_event, patient_to_bed, message_unrouted, message_error
 _U8 = np.dtype(np.uint8)
 _I64 = np.dtype(np.int64)
 
@@ -129,7 +127,6 @@ class Session:
         _check(lib.hl7c_session_create(self._p, ffi.NULL, 0, 0, sp), "Session")
         self._s = ffi.gc(sp[0], lib.hl7c_session_free)
         self._o = ffi.new("hl7c_outcome*")
-        self._r = ffi.new("hl7c_session_report*")
 
     def add(self, msg: bytes, source_offset: int = 0):
         o = self._o
@@ -142,27 +139,21 @@ class Session:
         )
 
     def add_list(self, msgs: list[bytes], base: int = 0):
-        s, o, r = self._s, self._o, self._r
-        add, rep, unpack = lib.hl7c_session_add, lib.hl7c_session_get_report, ffi.unpack
-        kinds, errors, rows, p2b, cids = [], [], [], [], []
-        _check(rep(s, r), "add_list")
-        obs = r.p2b_obs
-        for i, m in enumerate(msgs):
-            st = add(s, m, len(m), base + i, o)
-            if st.code:
-                _check(st, "add_list")
-            _check(rep(s, r), "add_list")
-            kinds.append(unpack(o.kind, o.kind_len).decode())
-            errors.append(o.error)
-            rows.append(o.rows)
-            p2b.append(r.p2b_obs - obs)
-            obs = r.p2b_obs
-            cids.append(unpack(o.control_id, o.control_id_len).decode())
-        return kinds, errors, rows, p2b, cids
+        """One hl7c_session_add_many call (source_offset = base + index; offsets NULL when base == 0)."""
+        s, unpack = self._s, ffi.unpack
+        n = len(msgs)
+        oc = ffi.new("hl7c_outcome[]", n)
+        keep = [ffi.from_buffer(m) for m in msgs]
+        offs = ffi.NULL if base == 0 else ffi.new("int64_t[]", list(range(base, base + n)))
+        _check(lib.hl7c_session_add_many(s, ffi.new("const char*[]", keep), ffi.new("size_t[]", [len(m) for m in msgs]),
+                                         offs, n, oc), "add_list")
+        kinds = [unpack(o.kind, o.kind_len).decode() for o in oc]
+        cids = [unpack(o.control_id, o.control_id_len).decode() for o in oc]
+        return kinds, [o.error for o in oc], [o.rows for o in oc], [o.patient_to_bed for o in oc], cids
 
     def take(self):
-        """-> [(owner, [[arrays] per column])]: bed kinds, patient_adt_event, patient_to_bed, unrouted, error."""
-        n = lib.hl7c_session_bed_count(self._s) + 2 + _TAKE_MESSAGES
+        """-> [(owner, [[arrays] per column])]: bed kinds, adt_event, patient_to_bed, unrouted, error."""
+        n = lib.hl7c_session_bed_count(self._s) + _TAKE_FIXED
         out = ffi.new("hl7c_batch*[]", n)
         _check(lib.hl7c_session_take(self._s, out, n), "take")
         res = []
@@ -172,23 +163,21 @@ class Session:
             res.append((owner, _columns(owner, keep)))
         return res
 
-    def _counters(self, group: int) -> dict:
+    def report(self) -> dict:
+        """The one counter enumeration (ABI 6): "group.key" -> d[group][key], "messages" -> d["messages"]."""
         name = ffi.new("const char**")
         val = ffi.new("int64_t*")
-        d = {}
-        for i in range(lib.hl7c_session_counter_count(self._s, group)):
-            _check(lib.hl7c_session_counter(self._s, group, i, name, val), "report")
-            d[ffi.string(name[0]).decode()] = val[0]
+        d = {g: {} for g in ("numbers", "rows", "errors", "time", "patient_to_bed")}
+        i = 0
+        while True:
+            st = lib.hl7c_session_counter(self._s, i, name, val)
+            if st.code == 2:  # HL7C_E_RANGE: past the last counter
+                break
+            _check(st, "report")
+            g, sep, k = ffi.string(name[0]).decode().partition(".")
+            if sep:
+                d.setdefault(g, {})[k] = val[0]
+            else:
+                d[g] = val[0]
+            i += 1
         return d
-
-    def report(self) -> dict:
-        r = self._r
-        _check(lib.hl7c_session_get_report(self._s, r), "report")
-        return {
-            "messages": r.messages,
-            "rows": self._counters(0),
-            "errors": self._counters(1),
-            "time": self._counters(2),
-            "numbers": {"rounded": r.rounded, "too_wide": r.too_wide, "bad": r.bad, "empty": r.empty},
-            "patient_to_bed": self._counters(3),
-        }

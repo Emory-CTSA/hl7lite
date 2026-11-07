@@ -18,9 +18,10 @@ PYBIND11_MODULE(_testing, m) {
     int32_t k = -1;
     if (py::isinstance<py::str>(kind)) {
       std::string name = kind.cast<std::string>();
-      for (int32_t i = 0; i < hl7c_kind_count(); ++i)
-        if (name == hl7c_kind_name(i)) k = i;
-      if (k < 0) throw std::invalid_argument("unknown kind: " + name);
+      const char* n = nullptr;
+      for (uint32_t i = 0; (n = hl7c_enum_name(HL7C_ENUM_RECORD, i)) != nullptr; ++i)
+        if (name == n) k = static_cast<int32_t>(i);
+      if (k < 0) throw std::invalid_argument("unknown record: " + name);
     } else {
       k = kind.cast<int32_t>();
     }

@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   int kind = -1;
-  for (int i = 0; i < HL7C_KIND_COUNT; ++i)
+  for (int i = 0; i < HL7C_RECORD_COUNT; ++i)
     if (std::strcmp(hl7core::schema::kinds[i].name, argv[1]) == 0) kind = i;
   if (kind < 0) {
     std::fputs("canon_dump: unknown kind\n", stderr);

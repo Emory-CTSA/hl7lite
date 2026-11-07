@@ -28,7 +28,7 @@ TEST_CASE("fnv1a64 known vectors", "[canonical]") {
 
 // frugal: verifies REQ-022
 TEST_CASE("fixtures are deterministic and seed dependent", "[fixtures]") {
-  for (int k = 0; k < HL7C_KIND_COUNT; ++k) {
+  for (int k = 0; k < HL7C_RECORD_COUNT; ++k) {
     const std::string a = canon(fixture_batch(k, 1));
     CHECK(a == canon(fixture_batch(k, 1)));
     CHECK(a != canon(fixture_batch(k, 2)));
@@ -39,7 +39,12 @@ TEST_CASE("fixtures are deterministic and seed dependent", "[fixtures]") {
 
 TEST_CASE("fixtures cover the edge cases", "[fixtures]") {
   std::string all;
-  for (int k = 0; k < HL7C_KIND_COUNT; ++k) all += canon(fixture_batch(k, 1));
+  for (int k = 0; k < HL7C_RECORD_COUNT; ++k) all += canon(fixture_batch(k, 1));
+  // no generated record has extras, bytes or float64 columns since ABI 6 (R18): a custom table covers them
+  constexpr ColumnDesc kMore[] = {{"b", HL7C_T_BYTES, HL7C_T_BYTES, true},     {"d", HL7C_T_FLOAT64, HL7C_T_FLOAT64, true},
+                                  {"i", HL7C_T_INT64, HL7C_T_INT64, false},    {"l", HL7C_T_LIST, HL7C_T_FLOAT32, true},
+                                  {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false}};
+  all += canon(fixture_batch(std::span<const ColumnDesc>(kMore), 1));
   const auto has = [&](const char* s) { return all.find(s) != std::string::npos; };
   CHECK(has(":null"));                     // nulls
   CHECK(has(":[]"));                       // empty lists
@@ -88,13 +93,13 @@ TEST_CASE("committed digests match the reference writer", "[canonical][digest]")
   std::string seen_kinds;
   while (f >> kind >> seed >> digest) {
     int k = -1;
-    for (int i = 0; i < HL7C_KIND_COUNT; ++i)
+    for (int i = 0; i < HL7C_RECORD_COUNT; ++i)
       if (kind == schema::kinds[i].name) k = i;
     REQUIRE(k >= 0);
     CHECK(digest_hex(fnv1a64(canon(fixture_batch(k, seed)))) == digest);
     seen_kinds += kind + " ";
     ++lines;
   }
-  CHECK(lines >= HL7C_KIND_COUNT);
-  for (int i = 0; i < HL7C_KIND_COUNT; ++i) CHECK(seen_kinds.find(schema::kinds[i].name) != std::string::npos);
+  CHECK(lines >= HL7C_RECORD_COUNT);
+  for (int i = 0; i < HL7C_RECORD_COUNT; ++i) CHECK(seen_kinds.find(schema::kinds[i].name) != std::string::npos);
 }

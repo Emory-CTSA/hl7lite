@@ -297,7 +297,7 @@ RecordBatch::RecordBatch(std::span<const ColumnDesc> cols, ReserveHint hint) {
 }
 
 RecordBatch::RecordBatch(int kind, ReserveHint hint) : kind_(kind) {
-  if (kind < 0 || kind >= HL7C_KIND_COUNT) throw std::out_of_range("kind " + std::to_string(kind));
+  if (kind < 0 || kind >= HL7C_RECORD_COUNT) throw std::out_of_range("kind " + std::to_string(kind));
   const auto& k = schema::kinds[kind];
   cols_.reserve(k.column_count);
   for (std::size_t i = 0; i < k.column_count; ++i) cols_.push_back(make_column(k.columns[i], hint));

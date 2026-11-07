@@ -573,8 +573,10 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
     for (std::size_t k = 0; k < sb.items.size(); ++k) {   // ISS-099: dictionary and partition-key items; their field is fixed by the kind
       const StoreBinding::Item& it = sb.items[k];
-      if (!it.kind || done_[k] || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+      if (!it.kind || done_[k]) continue;
       const bool msh = it.kind == StoreBinding::dict_msh3 || it.kind == StoreBinding::dict_msh4 || it.kind == StoreBinding::partition_key;
+      // kind items ignore it.tag (== 0): their effective tag is fixed by the kind (REQ-067)
+      if (row_tag != 0 && (segment_tag(msh ? "MSH" : "OBX") == row_tag) != row_items) continue;
       const unsigned want = it.kind == StoreBinding::dict_obx3 || it.kind == StoreBinding::dict_msh3 ? 3 : it.kind == StoreBinding::dict_obx6 ? 6 : it.kind == StoreBinding::dict_msh4 ? 4 : 9;
       if (tag != segment_tag(msh ? "MSH" : "OBX") || n != want) continue;
       if (store_special(m, it, f, b, x, extras, rep)) {

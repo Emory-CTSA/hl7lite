@@ -47,8 +47,7 @@ inline Replay replay(std::shared_ptr<const hl7core::Profile> prof, const std::st
   }
   const json::Value root = doc.root();
   const std::string_view file_set = root.find("set").as_string();
-  static const HookRegistry none;
-  Resolver r(prof, none);
+  Resolver r(prof);
   std::size_t i = 0;
   root.find("cases").each([&](json::Value c) {
     const std::size_t idx = i++;
@@ -113,8 +112,7 @@ inline std::size_t check_vendors(std::shared_ptr<const hl7core::Profile> prof, c
     fails.push_back("vendor golden does not parse");
     return 0;
   }
-  static const HookRegistry none;
-  Resolver r(prof, none);
+  Resolver r(prof);
   Message m;
   std::size_t n = 0;
   doc.root().find("cases").each([&](json::Value c) {

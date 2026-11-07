@@ -209,14 +209,10 @@ std::vector<Probe> probes() {
       {"hl7c_profile_error", sizeof(hl7c_profile_error), alignof(hl7c_profile_error),
        {F(hl7c_profile_error, code), F(hl7c_profile_error, name), F(hl7c_profile_error, offset), F(hl7c_profile_error, path)}},
       {"hl7c_kind_info", sizeof(hl7c_kind_info), alignof(hl7c_kind_info),
-       {F(hl7c_kind_info, name), F(hl7c_kind_info, output), F(hl7c_kind_info, family), F(hl7c_kind_info, schema_kind)}},
+       {F(hl7c_kind_info, name), F(hl7c_kind_info, record), F(hl7c_kind_info, family), F(hl7c_kind_info, record_id)}},
       {"hl7c_outcome", sizeof(hl7c_outcome), alignof(hl7c_outcome),
        {F(hl7c_outcome, kind), F(hl7c_outcome, kind_len), F(hl7c_outcome, control_id), F(hl7c_outcome, control_id_len),
-        F(hl7c_outcome, error), F(hl7c_outcome, rows)}},
-      {"hl7c_session_report", sizeof(hl7c_session_report), alignof(hl7c_session_report),
-       {F(hl7c_session_report, messages), F(hl7c_session_report, rounded), F(hl7c_session_report, too_wide),
-        F(hl7c_session_report, bad), F(hl7c_session_report, empty), F(hl7c_session_report, p2b_obs),
-        F(hl7c_session_report, p2b_null_pid), F(hl7c_session_report, p2b_null_time)}},
+        F(hl7c_outcome, error), F(hl7c_outcome, rows), F(hl7c_outcome, patient_to_bed)}},
   };
 }
 

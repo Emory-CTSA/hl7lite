@@ -8,6 +8,7 @@
 
 #include "hl7core/message.hpp"
 #include "test_util.hpp"
+#include "text_helpers.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -15,7 +16,7 @@ using std::string_view;
 
 static string emitted(const Message& m) {
   string s;
-  m.emit(s);
+  testutil::emit(m, s);
   return s;
 }
 

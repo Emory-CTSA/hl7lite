@@ -1,6 +1,7 @@
 /* ISS-219 (R23): pure-C reference for glue_bench.py. Same messages (hl7c_split_buffer BLANK, first N), same per-message
- * work as the glues: "single" = hl7c_session_add with an outcome; "group" = add + hl7c_session_get_report (the per-message
- * patient_to_bed delta add_list reads); "take" = hl7c_session_take of all batches (free untimed). Fresh session per repeat.
+ * work as the glues: "single" = hl7c_session_add with an outcome; "group" = one hl7c_session_add_many call with outcomes
+ * (ABI 6; the outcome carries the per-message patient_to_bed count add_list reads); "take" = hl7c_session_take of all
+ * batches (free untimed). Fresh session per repeat.
  * usage: c_ref PROFILE CORPUS N REPEATS  ->  one line: single_us=.. group_us=.. take_us=.. messages=..  (us per message) */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,15 @@ static void die(const char* what, hl7c_status s) {
   if (s.code) { fprintf(stderr, "c_ref: %s: code %d position %lld\n", what, s.code, (long long)s.position); exit(2); }
 }
 
+/* mode 0: one add per message; mode 1: one add_many for all n (source_offset = index in both) */
+static void add_all(hl7c_session* s, int mode, const char* const* msgs, const size_t* lens, int64_t n, hl7c_outcome* oc) {
+  if (mode == 1) {
+    die("add_many", hl7c_session_add_many(s, msgs, lens, NULL, (size_t)n, oc));
+    return;
+  }
+  for (int64_t i = 0; i < n; ++i) die("add", hl7c_session_add(s, msgs[i], (int64_t)lens[i], i, oc));
+}
+
 int main(int argc, char** argv) {
   if (argc != 5) { fprintf(stderr, "usage: c_ref PROFILE CORPUS N REPEATS\n"); return 2; }
   long plen = 0, blen = 0;
@@ -43,6 +53,17 @@ int main(int argc, char** argv) {
   int64_t* len = malloc(sizeof(int64_t) * (size_t)total);
   die("split", hl7c_split_buffer(buf, blen, HL7C_SPLIT_BLANK, off, len, total, &total));
   const int64_t n = want < total ? want : total;
+  const char** msgs = malloc(sizeof(char*) * (size_t)(n ? n : 1));
+  const char** tiny_msgs = malloc(sizeof(char*) * (size_t)(n ? n : 1));
+  size_t* lens = malloc(sizeof(size_t) * (size_t)(n ? n : 1));
+  size_t* tiny_lens = malloc(sizeof(size_t) * (size_t)(n ? n : 1));
+  hl7c_outcome* oc = malloc(sizeof(hl7c_outcome) * (size_t)(n ? n : 1));
+  for (int64_t i = 0; i < n; ++i) {
+    msgs[i] = buf + off[i];
+    lens[i] = (size_t)len[i];
+    tiny_msgs[i] = "X";
+    tiny_lens[i] = 1;
+  }
   hl7c_profile* p = NULL;
   hl7c_profile_error pe;
   die("profile", hl7c_profile_load(prof, plen, &p, &pe));
@@ -51,17 +72,12 @@ int main(int argc, char** argv) {
     for (int mode = 0; mode < 2; ++mode) {
       hl7c_session* s = NULL;
       die("session", hl7c_session_create(p, NULL, 0, 0, &s));
-      hl7c_outcome o;
-      hl7c_session_report rep;
       double t0 = now();
-      for (int64_t i = 0; i < n; ++i) {
-        die("add", hl7c_session_add(s, buf + off[i], len[i], i, &o));
-        if (mode == 1) die("report", hl7c_session_get_report(s, &rep));
-      }
+      add_all(s, mode, msgs, lens, n, oc);
       double t1 = now();
       if (t1 - t0 < best[mode]) best[mode] = t1 - t0;
       if (mode == 1) {
-        const int32_t nb = hl7c_session_bed_count(s) + 2 + HL7C_SESSION_TAKE_MESSAGES;
+        const int32_t nb = hl7c_session_bed_count(s) + HL7C_SESSION_TAKE_FIXED;
         hl7c_batch* out[64];
         double t2 = now();
         die("take", hl7c_session_take(s, out, nb));
@@ -78,13 +94,8 @@ int main(int argc, char** argv) {
     for (int mode = 0; mode < 2; ++mode) {
       hl7c_session* s = NULL;
       die("session", hl7c_session_create(p, NULL, 0, 0, &s));
-      hl7c_outcome o;
-      hl7c_session_report rep;
       double t0 = now();
-      for (int64_t i = 0; i < n; ++i) {
-        die("add", hl7c_session_add(s, "X", 1, i, &o));
-        if (mode == 1) die("report", hl7c_session_get_report(s, &rep));
-      }
+      add_all(s, mode, tiny_msgs, tiny_lens, n, oc);
       double t1 = now();
       if (t1 - t0 < tiny[mode]) tiny[mode] = t1 - t0;
       hl7c_session_free(s);
@@ -94,6 +105,7 @@ int main(int argc, char** argv) {
          1e6 * best[0] / (double)n, 1e6 * best[1] / (double)n, 1e6 * best[2] / (double)n, 1e6 * tiny[0] / (double)n,
          1e6 * tiny[1] / (double)n, (long long)n);
   hl7c_profile_free(p);
+  free(oc); free(tiny_lens); free(lens); free(tiny_msgs); free(msgs);
   free(off); free(len); free(buf); free(prof);
   return 0;
 }

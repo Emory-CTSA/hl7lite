@@ -1,10 +1,11 @@
+// frugal: ISS-207 (R8: run-time reader only; SHA-256 is sha256.hpp, the CSV compiler and pin loader are in core/tools/profile)
 // Coding tables: immutable, versioned, content-pinned lookup files (REQ-038). Dependency-free.
 //
 // A table is authored as a sorted CSV (see compile_coding_csv), compiled once into a `.h7ct` file and then only ever
 // read: a new release is a new file, never an edit. The file is built for memory-mapped reads: a fixed header, a
 // row index of u32 offsets and a string arena, rows sorted by their key columns, so lookup() is a binary search with
 // no allocation. The header carries the format version, the table's own release number and the SHA-256 of everything
-// after the header; a Profile pins a table by {id, version, sha256, file} and load_coding() rejects any difference.
+// after the header; a Profile pins a table by {id, version, sha256, file} and the pin loader (core/tools/profile/coding_compile.hpp) rejects any difference.
 // An institution changes or extends a table only through an overlay table that CodingSet consults first; the base
 // file is never opened for writing. docs/PROFILES.md specifies the file layout and the pin workflow.
 //
@@ -15,31 +16,13 @@
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "hl7core/corpus.hpp"
-#include "hl7core/profile.hpp"
 
 namespace hl7core {
-
-// ---- SHA-256 (FIPS 180-4) ------------------------------------------------------------------------------------------
-
-class Sha256 {
- public:
-  Sha256();
-  void update(const void* data, std::size_t n);
-  void final(std::uint8_t out[32]);  // the object is spent afterwards
- private:
-  void block(const std::uint8_t* p);
-  std::uint32_t h_[8];
-  std::uint8_t buf_[64];
-  std::uint64_t total_ = 0;
-  std::size_t fill_ = 0;
-};
-std::string sha256_hex(std::string_view data);  // 64 lowercase hex characters
 
 // ---- compiled file ---------------------------------------------------------------------------------------------------
 
@@ -89,6 +72,8 @@ class CodingTable {
   // Maps the file and checks magic, format version and the layout against the file size. With an expectation it also
   // checks the release number and recomputes the body hash (the whole body is read once). The table is open only on ok.
   CodingErr open(const char* path, const CodingExpect& expect = {});
+  // Same checks over a caller-owned buffer holding the whole file (no copy); the buffer must outlive the table.
+  CodingErr load(const std::uint8_t* data, std::size_t size, const CodingExpect& expect = {});
   CodingErr verify() const;  // recompute the body hash against the header (ok / hash_mismatch)
   bool is_open() const { return open_; }
 
@@ -108,9 +93,10 @@ class CodingTable {
  private:
   friend class CodingRow;
   std::string_view cell(std::size_t r, std::size_t c) const;
-  const unsigned char* body() const { return reinterpret_cast<const unsigned char*>(file_.view().data()) + kCodingHeaderSize; }
+  const unsigned char* body() const { return data_ + kCodingHeaderSize; }
 
-  MappedFile file_;
+  MappedFile file_;                    // only when opened by path
+  const unsigned char* data_ = nullptr;  // the file bytes: file_'s mapping or the caller's buffer
   bool open_ = false;
   std::uint32_t version_ = 0;
   std::uint32_t ncols_ = 0, nkeys_ = 0;
@@ -135,49 +121,11 @@ class CodingSet {
   std::vector<CodingTable> tables_;  // [0] base, then overlays oldest to newest
 };
 
-// ---- compile from CSV ------------------------------------------------------------------------------------------------
-
-enum class CsvErr : std::uint8_t {
-  ok,
-  empty,          // no header row
-  bad_header,     // empty or duplicate column name, no key column, or a key column after a non-key column
-  bad_quote,      // malformed RFC 4180 quoting
-  bad_row_width,  // a row with a different number of cells than the header
-  unsorted,       // key smaller than the previous row's key
-  duplicate_key,  // key equal to the previous row's key
-  too_large,      // the arena would exceed 4 GiB
-};
-const char* csv_err_name(CsvErr e);
-
-struct CsvError {
-  CsvErr code = CsvErr::ok;
-  std::size_t row = 0;  // 1-based record number in the file (the header is record 1); 0 when not row-specific
-  bool ok() const { return code == CsvErr::ok; }
-};
-
-// Compiles a sorted CSV (UTF-8 bytes, RFC 4180 quoting, header row, key columns marked by a trailing `*` and leading)
-// into the bytes of a `.h7ct` file with the given release number. Rows must be strictly sorted by the composite key,
-// column by column, bytewise. Never throws on bad input.
+// Run-time reader over a byte buffer: the whole of a `.h7ct` file already in memory (a mapping, an embedded resource).
+// The buffer must outlive `out`. The authoring side (CSV compiler, profile pin loader) is core/tools/profile/coding_compile.hpp.
 // frugal: REQ-038
-CsvError compile_coding_csv(std::string_view csv, std::uint32_t version, std::string& out);
-
-// A profile's pinned coding tables, opened and verified. Entries with the same id chain: the first is the base and
-// each later one is an overlay (overlay-only changes, REQ-038).
-struct LoadedCoding {
-  std::vector<std::string> ids;
-  std::vector<CodingSet> sets;  // parallel to ids
-  const CodingSet* find(std::string_view id) const {
-    for (std::size_t i = 0; i < ids.size(); ++i)
-      if (ids[i] == id) return &sets[i];
-    return nullptr;
-  }
-};
-
-// Opens every `coding` entry of the profile that names a `file` (a pin without one is a placeholder and is skipped),
-// resolving the file against the first directory in `dirs` that has it (absolute paths as they are). Fails with
-// coding_missing, coding_version_mismatch or coding_hash_mismatch and the path "/coding/<index>". The `version` of a pin
-// is the decimal release number of the table. Never throws.
-// frugal: REQ-038
-ProfileError load_coding(const Profile& profile, std::span<const std::string> dirs, LoadedCoding& out);
+inline CodingErr load_coding(const std::uint8_t* data, std::size_t size, CodingTable& out, const CodingExpect& expect = {}) {
+  return out.load(data, size, expect);
+}
 
 }  // namespace hl7core

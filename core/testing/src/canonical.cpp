@@ -1,3 +1,4 @@
+// frugal: ISS-207
 #include "hl7core/canonical.hpp"
 
 #include <cstring>

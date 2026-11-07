@@ -1,3 +1,4 @@
+// frugal: ISS-207 (R8: test support, moved out of hl7core; lives in hl7core_testing, include path unchanged)
 // Canonical JSON-lines text of a batch and its FNV-1a 64 digest (DES-012, REQ-035).
 // One record per line; keys in schema order; missing values are `null`.
 //   bool: true/false; integers and timestamps: decimal

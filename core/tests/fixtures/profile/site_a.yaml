@@ -4,7 +4,6 @@
 name: site_a
 extends: [base, "vendor/alpha"]
 tz: {zone: "America/New_York", repair: [{snap_offset_minutes: 1}]}
-hooks: [swap_hook]
 tables:
   hospital_to_canonical:
     "Alpha General Hospital": [AGH]
@@ -129,7 +128,8 @@ recipes:
       -
         id: icu41_fix
         when: {components: 2, c1: {in_table: canon_hospitals}, c2: {regex: "^(410[78])-(\\d{1,2})$"}}
-        take: {hospital: "$1", unit: 41ICU, bed: "%2 | int_pad(2) | prefix('%1-')"}
+        take: {hospital: "$1", unit: 41ICU, bed: "$2"}
+        then: [{when: {bed: {regex: "^(410[78])-(\\d)$"}}, set: {bed: "%1-0%2"}}]
       -
         id: icu41
         when:
@@ -182,8 +182,7 @@ recipes:
       -
         id: swap
         when: {components: 2}
-        take: {a: "$1"}
-        hook: swap_hook
+        take: {a: "$2", b: "$1"}
         then: [{when: {a: Z}, set: {b: "{b}{a}"}}]
   pid_3: {rules: [{op: replace, id: plain, when: {components: [1, 5]}, take: {mrn: "$1"}}]}
   pid_5: {rules: [{op: disable, id: junk}]}

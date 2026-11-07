@@ -1,10 +1,11 @@
-"""hl7core bed-centric binding (ABI 5; ISS-132, REQ-068; docs/HL7CORE_PY.md sections 2-4).
+"""hl7core bed-centric binding (ABI 6; ISS-132, REQ-068; docs/HL7CORE_PY.md sections 2-4).
 
-Message in -> typed columnar batches per profile kind (numpy views over hl7core record batches), row dicts only on request.
-Kinds come from the profile `dispatch` + `kinds` blocks (any ORU service type, plus ADT); no site literal here. Three
+Message in -> typed columnar batches (Records) per profile message kind (numpy views over hl7core record batches), row dicts
+only on request. Message kinds come from the profile `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
+the record it fills (`kinds.<k>.record`); no site literal here. Three
 association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds), patient_to_segment (reserved, empty);
 plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per take()/add_list() (ISS-145).
-Times are int64 UTC epoch ns; `KindBatch.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
+Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
 Threading (REQ-033, docs/DESIGN.md): a Profile is immutable and shared by any number of threads; a Session (message buffer,
 resolver, DST fold stream, batches, report) belongs to one thread. Every call holds the GIL (Q27).
@@ -30,7 +31,7 @@ _T_STRING, _T_BYTES, _T_TS, _T_LIST, _T_EXTRAS, _T_UINT8, _T_UINT16 = 7, 8, 9, 1
 TYPE_NAMES = {0: "bool", 1: "int8", 2: "int16", 3: "int32", 4: "int64", 5: "float32", 6: "float64", 7: "string",
               8: "bytes", 9: "timestamp_ns", 10: "list", 11: "extras", 12: "uint8", 13: "uint16"}
 EXTRAS_FIELDS = ("segment", "set_id", "field", "repetition", "component", "subcomponent", "raw")
-_KIND_NAMES = list(_core.kind_names())
+_RECORD_NAMES = list(_core.record_names())
 _ERR_NAMES = list(_core.bed_error_names())
 
 
@@ -71,9 +72,15 @@ def _warn_counts(r: dict) -> dict:
 
 
 class KindInfo(NamedTuple):
+    """A message kind of the profile (`kinds.<name>`): the record it fills and its family."""
     name: str
-    output: str
+    record: str  # numeric_sample, alarm, waveform_segment, adt_event, lab_result (YAML `record:`, was `output:`)
     family: str  # bed | adt | patient
+
+    @property
+    def output(self) -> str:
+        """Deprecated (ABI 6, R22): use `record`."""
+        return self.record
 
 
 class Outcome(NamedTuple):
@@ -128,8 +135,9 @@ class Profile:
     def kinds(self) -> list[KindInfo]:
         return [KindInfo(n, o, f) for n, o, f, _ in self._raw.kinds()]
 
-    def _schema_kinds(self) -> dict[str, str]:
-        return {n: _KIND_NAMES[k] for n, _, _, k in self._raw.kinds() if k >= 0}
+    def _records(self) -> dict[str, str]:
+        """profile kind name -> record name, for the kinds that have batches."""
+        return {n: _RECORD_NAMES[k] for n, _, _, k in self._raw.kinds() if k >= 0}
 
     def __repr__(self):
         return f"Profile({self.name!r}, zone={self.zone!r})"
@@ -170,13 +178,19 @@ def _objects(items: list) -> np.ndarray:
 
 # frugal: ISS-132
 # frugal: REQ-068
-class KindBatch:
-    """One batch of a kind (docs/HL7CORE_PY.md section 2, Batch). `.raw` is the underlying hl7core.Batch (ABI view)."""
+class Records:
+    """One batch of records (docs/HL7CORE_PY.md section 2, Batch): `.kind` = the profile message kind that filled it,
+    `.record` = its record layout (numeric_sample, ...). `.raw` is the underlying hl7core.Batch (ABI view)."""
 
-    def __init__(self, raw, kind: str, schema_kind: str, _info=None):
-        self.raw, self.kind, self.schema_kind = raw, kind, schema_kind
+    def __init__(self, raw, kind: str, record: str, _info=None):
+        self.raw, self.kind, self.record = raw, kind, record
         self._info = raw.column_infos() if _info is None else _info  # Session.take caches it per kind (ISS-138)
         self._idx = {d["name"]: c for c, d in enumerate(self._info)}
+
+    @property
+    def schema_kind(self) -> str:
+        """Deprecated (ABI 6, R22): use `record`."""
+        return self.record
 
     @property
     def rows(self) -> int:
@@ -197,7 +211,7 @@ class KindBatch:
         try:
             return self._idx[name]
         except KeyError:
-            raise KeyError(f"{self.schema_kind} has no column {name!r}") from None
+            raise KeyError(f"{self.record} has no column {name!r}") from None
 
     def type(self, name: str) -> str:
         return TYPE_NAMES[self._info[self._col(name)]["type"]]
@@ -387,7 +401,10 @@ class KindBatch:
             return pd.DataFrame(self.to_columns())
 
     def __repr__(self):
-        return f"KindBatch({self.kind!r}, {self.schema_kind}, rows={self.rows})"
+        return f"Records({self.kind!r}, {self.record}, rows={self.rows})"
+
+
+KindBatch = Records  # deprecated alias (ABI 6, R22), kept for one release
 
 
 def _time_out(ns: np.ndarray, time: str):
@@ -410,8 +427,8 @@ class Outputs:
 
     # frugal: ISS-144
     # frugal: ISS-146
-    def __init__(self, bed: dict, adt_events: KindBatch, patient_to_bed: KindBatch, profile: str | None = None,
-                 message_unrouted: KindBatch | None = None, message_error: KindBatch | None = None):
+    def __init__(self, bed: dict, adt_events: Records, patient_to_bed: Records, profile: str | None = None,
+                 message_unrouted: Records | None = None, message_error: Records | None = None):
         self.profile = profile
         self.bed = bed
         self.bed_to_observation = bed  # the same objects, no copy (section 3.8)
@@ -424,7 +441,7 @@ class Outputs:
     # frugal: ISS-156
     def to_arrow(self, copy: bool = False) -> dict:
         """kind name -> pyarrow.Table for every bed kind, adt_events, patient_to_bed, message_unrouted, message_error
-        (zero-copy by default; see KindBatch.to_arrow)."""
+        (zero-copy by default; see Records.to_arrow)."""
         bs = {**self.bed, "adt_events": self.adt_events, "patient_to_bed": self.patient_to_bed}
         for n in ("message_unrouted", "message_error"):
             if getattr(self, n) is not None:
@@ -452,7 +469,7 @@ class Session:
             self._s = _core.Session(prof._raw, None if kinds is None else list(kinds), patient_to_bed, adt)
         except ValueError as e:
             raise Error(str(e)) from None
-        self._schema = prof._schema_kinds()
+        self._records = prof._records()
         self._adt_kind = next((k.name for k in prof.kinds() if k.family == "adt"), "adt")
         self._names = self._infos = None
         self._warned = dict.fromkeys(_WARN_KEYS, 0)  # counts already warned about (ISS-145)
@@ -510,11 +527,11 @@ class Session:
             self._names = self.bed_kinds
             self._infos = [r.column_infos() for r in raws]
         names, inf = self._names, self._infos
-        bed = {n: KindBatch(r, n, self._schema[n], i) for n, r, i in zip(names, raws, inf)}
-        out = Outputs(bed, KindBatch(raws[-4], self._adt_kind, "patient_adt_event", inf[-4]),
-                      KindBatch(raws[-3], "patient_to_bed", "patient_to_bed", inf[-3]), self.profile.name,
-                      KindBatch(raws[-2], "message_unrouted", "message_unrouted", inf[-2]),  # frugal: ISS-146
-                      KindBatch(raws[-1], "message_error", "message_error", inf[-1]))
+        bed = {n: Records(r, n, self._records[n], i) for n, r, i in zip(names, raws, inf)}
+        out = Outputs(bed, Records(raws[-4], self._adt_kind, "adt_event", inf[-4]),
+                      Records(raws[-3], "patient_to_bed", "patient_to_bed", inf[-3]), self.profile.name,
+                      Records(raws[-2], "message_unrouted", "message_unrouted", inf[-2]),  # frugal: ISS-146
+                      Records(raws[-1], "message_error", "message_error", inf[-1]))
         self._warn("take")
         return out
 

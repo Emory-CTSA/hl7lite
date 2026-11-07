@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..session import INT64_MIN, KindBatch
+from ..session import INT64_MIN, Records
 
 BED_KEYS = ("hospital", "bed_unit", "bed_id")
 # ISS-144: patient_id_raw, patient_name added
@@ -17,7 +17,7 @@ PATIENT_COLUMNS = ("patient_id", "patient_id_raw", "visit_id", "visit_id_pid18",
 
 
 def _cols(x) -> dict:
-    return x.to_columns(time="ns") if isinstance(x, KindBatch) else dict(x)
+    return x.to_columns(time="ns") if isinstance(x, Records) else dict(x)
 
 
 def _codes(cols: dict, n: int, table: dict) -> np.ndarray:
@@ -34,7 +34,7 @@ def _codes(cols: dict, n: int, table: dict) -> np.ndarray:
 
 # frugal: ISS-132
 def assign_patients(bed_batch, patient_to_bed, *, at: str = "obr_start_ns") -> dict:
-    """bed_batch, patient_to_bed: KindBatch or dict of columns (to_columns(time="ns")). Returns a new dict of columns =
+    """bed_batch, patient_to_bed: Records or dict of columns (to_columns(time="ns")). Returns a new dict of columns =
     the bed columns + PATIENT_COLUMNS (object arrays, None where unmatched) + `patient_to_bed_row` (int64, -1 none).
     Inputs are unchanged. O((n + m) log m)."""
     b, p = _cols(bed_batch), _cols(patient_to_bed)

@@ -53,7 +53,7 @@ def test_main_module_has_no_scan_hooks():
 @needs_bench
 def test_scan_modes_feature_detection():
     assert {"tokenize", "extract"} <= set(MODES)
-    assert hl7core.ABI_VERSION == 5  # ISS-184: the hooks left the ABI without a bump (5 not yet declared stable)
+    assert hl7core.ABI_VERSION >= 5  # ISS-184: the hooks left the ABI without a bump (5 not yet declared stable); 6: ISS-208
     if not PURE:
         with pytest.raises(ValueError):
             hb.scan([A], "tokenize-pure")

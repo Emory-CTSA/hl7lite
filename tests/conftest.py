@@ -15,7 +15,7 @@ def pytest_addoption(parser):
     g = parser.getgroup("hl7lite")
     g.addoption("--hl7lite-ref", default=None, help="hl7lite backend for tests/hl7lite: 0.1.0|0.1.5|0.2.0|PATH "
                 "(env HL7LITE_REF; default 0.2.0)")
-    g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: hl7core.testing.compat; run tests/hl7lite on its own)")
+    g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: tests/hl7core_py/compat.py; run tests/hl7lite on its own)")
 
 
 def _covers_hl7lite_dir(config):
@@ -25,8 +25,8 @@ def _covers_hl7lite_dir(config):
 
 def pytest_configure(config):
     if config.getoption("--backend") == "hl7core":
-        # tests/hl7lite import hl7lite / io_utils / emory by name: bind those names to hl7core.testing.compat (B6).
-        from hl7core.testing import compat
+        # tests/hl7lite import hl7lite / io_utils / emory by name: bind those names to tests/hl7core_py/compat.py (B6, R19).
+        from tests.hl7core_py import compat
         compat.install(_ROOT / "profiles" / "site" / "emory.profile.json")
         config._hl7lite_version = "hl7core"
         return

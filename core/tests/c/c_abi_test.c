@@ -104,8 +104,9 @@ int main(int argc, char** argv) {
   if (argc != 4) { fputs("usage: c_abi_test KIND SEED OUTFILE\n", stderr); return 2; }
   if (hl7c_abi_version() != HL7C_ABI_VERSION) { fputs("c_abi_test: ABI version mismatch\n", stderr); return 2; }
   int32_t kind = -1;
-  for (int32_t k = 0; k < hl7c_kind_count(); ++k)
-    if (strcmp(hl7c_kind_name(k), argv[1]) == 0) kind = k;
+  const char* rn = NULL;
+  for (uint32_t k = 0; (rn = hl7c_enum_name(HL7C_ENUM_RECORD, k)) != NULL; ++k)
+    if (strcmp(rn, argv[1]) == 0) kind = (int32_t)k;
   if (kind < 0) { fprintf(stderr, "c_abi_test: unknown kind\n"); return 2; }
   uint64_t seed = strtoull(argv[2], NULL, 10);
 

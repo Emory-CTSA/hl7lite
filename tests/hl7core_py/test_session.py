@@ -11,19 +11,15 @@ from ._msgs import EMORY, adt, fixture_bytes, oru
 
 # frugal: verifies ISS-132
 # frugal: verifies REQ-069
-def test_abi_version_is_5_and_abi4_rows_stay():
-    assert hc.ABI_VERSION == 5
-    assert hc._core.abi_version() == 5
-    assert hasattr(hc, "Rows") and hc.Rows.kind_names() == ["adt", "vitals", "alarm", "waveform"]
-    for k in ("bed_alarm", "bed_numeric_sample", "bed_waveform_segment", "patient_adt_event", "patient_to_bed"):
-        assert k in hc.kind_names()
-
-
-# frugal: verifies ISS-135
-def test_rows_construction_is_deprecated(emory_json):
-    with pytest.warns(DeprecationWarning, match="hl7core.Session"):
-        r = hc.Rows(emory_json)
-    assert isinstance(r.new_batches(), list)
+# frugal: verifies ISS-208
+def test_abi_version_is_6_legacy_rows_and_records_are_gone():
+    assert hc.ABI_VERSION == 6
+    assert hc._core.abi_version() == 6
+    assert not hasattr(hc, "Rows") and not hasattr(hc._core, "Rows")  # R3: removed with LegacyRowBuilder
+    assert not hasattr(hc, "kind_names") and not hasattr(hc._core, "kind_names")  # R22: record_names
+    assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "patient_to_bed",
+                                 "message_error", "message_unrouted"]  # R18: the five legacy records are gone
+    assert hc.KindBatch is hc.Records  # deprecated alias, one release
 
 
 # frugal: verifies ISS-132
@@ -33,7 +29,8 @@ def test_load_profile_sources_and_errors(emory_json):
         assert (p.name, p.zone) == ("emory", "America/New_York")
     kinds = {k.name: k for k in p.kinds()}
     assert kinds["adt"] == hc.KindInfo("adt", "adt_event", "adt")
-    assert kinds["vitals"].family == "bed" and kinds["vitals"].output == "numeric_sample"
+    assert kinds["vitals"].family == "bed" and kinds["vitals"].record == "numeric_sample"
+    assert kinds["vitals"].output == "numeric_sample"  # deprecated alias of record
     with pytest.raises(hc.ProfileError) as e:
         hc.load_profile({"profile_format": 1, "name": "t"})
     assert (e.value.code, e.value.path) == ("missing_key", "/kinds")
@@ -56,9 +53,10 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
                                                          ("adt", None, 1)]
     out = s.take()
     assert out.bed_to_observation is out.bed and out.patient_to_segment == {}
-    assert {k: (b.schema_kind, b.rows) for k, b in out.bed.items()} == {
-        "alarm": ("bed_alarm", 1), "vitals": ("bed_numeric_sample", 2), "waveform": ("bed_waveform_segment", 1)}
-    assert (out.adt_events.schema_kind, out.adt_events.rows) == ("patient_adt_event", 1)
+    assert {k: (b.record, b.rows) for k, b in out.bed.items()} == {
+        "alarm": ("alarm", 1), "vitals": ("numeric_sample", 2), "waveform": ("waveform_segment", 1)}
+    assert (out.adt_events.record, out.adt_events.rows) == ("adt_event", 1)
+    assert out.adt_events.schema_kind == "adt_event"  # deprecated alias of record
     v = out.bed["vitals"]
     # bed kinds carry no patient columns (G3)
     for b in out.bed.values():
@@ -163,7 +161,7 @@ def test_message_unrouted_and_message_error_tables(prof):
     bad_adt = adt(cid="A9").replace("PID|", "XID|")
     s.add_list([orm, "garbage", b"\xffMSH|", bad_adt], [10, 20, 30, 40])
     out = s.take()
-    assert ("message_unrouted", "message_error") == (out.message_unrouted.schema_kind, out.message_error.schema_kind)
+    assert ("message_unrouted", "message_error") == (out.message_unrouted.record, out.message_error.record)
     cols = ["control_id", "msg_time_ns", "hl7_type", "code", "source_offset", "source_length", "text", "truncated"]
     assert out.message_unrouted.columns == cols and out.message_error.columns == cols
     assert out.message_unrouted.type("truncated") == "bool"
@@ -238,7 +236,7 @@ def test_kinds_come_from_the_profile_any_oru_service_type(neuro_prof, prof):
     o = s.add(oru(code="99999"))
     assert (o.kind, o.rows) == ("neuro", 1)
     out = s.take()
-    assert out.bed["neuro"].schema_kind == "bed_numeric_sample"
+    assert out.bed["neuro"].record == "numeric_sample"
     assert out.bed["neuro"].strings("service_code").tolist() == ["99999"]
     # the same message on the plain profile is not a bed kind
     assert hc.Session(prof).add(oru(code="99999")).rows == 0

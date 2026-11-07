@@ -26,5 +26,5 @@ def neuro_prof(emory_json):
     d = json.loads(emory_json)
     d["dispatch"].insert(0, {"id": "neuro", "field": "OBR.4", "when": {"c1": "99999"}, "kind": "neuro",
                              "requires": {"field": "MSH.9", "when": {"c1": "ORU"}}})
-    d["kinds"]["neuro"] = {"output": "numeric_sample", "map": "header"}
+    d["kinds"]["neuro"] = {"record": "numeric_sample", "map": "header"}
     return hc.load_profile(d)

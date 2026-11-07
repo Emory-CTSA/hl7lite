@@ -41,14 +41,14 @@ enum class ProfileErr : std::uint8_t {
   shadowed_rule,       // a rule whose `when` is identical to an earlier rule's
   bad_regex,           // not valid ECMAScript, or outside the RE2-compatible subset
   unknown_transform,   // a transform name outside the fixed vocabulary
-  unknown_hook,        // a hook not in LoadOptions::known_hooks
   undefined_output,    // a reference to an output that is not declared or not yet produced
   component_range,     // $n beyond the rule's declared component count
   bad_capture,         // %n with no regex group n in the rule's `when`
   bad_template,        // template syntax error, or a transform with wrong arguments
   bad_predicate,       // a `when` clause that is not well formed
   recipe_cycle,        // recipe() calls that recurse
-  // Coding-table pins (REQ-038), reported by load_coding() (coding.hpp), never by load_profile().
+  // Coding-table pins (REQ-038), reported by the pin loader load_coding() in core/tools/profile/coding_compile.hpp,
+  // never by load_profile(). The run-time reader CodingTable::load(ptr, size, expect) is in coding.hpp.
   coding_missing,           // a pinned table file cannot be found or opened (or is not a .h7ct file)
   coding_hash_mismatch,     // the file's body hash differs from the pin, or the file is damaged
   coding_version_mismatch,  // the file's table version differs from the pin
@@ -87,16 +87,14 @@ struct Part {
   std::string text;     // literal
 };
 
+// A transform step; the fixed vocabulary (R7) is these four.
 struct Step {
-  enum class Op : std::uint8_t {
-    trim, upper, lower, prefix, suffix, replace, regex_rewrite, zero_pad, int_pad, take_before, take_after,
-    table_lookup, recipe
-  };
-  Op op = Op::trim;
-  std::string a, b;                 // replace: from, to | regex_rewrite: replacement | take_*: separator
-  std::vector<Part> arg;            // prefix/suffix operand; table_lookup/recipe default (a template head)
+  enum class Op : std::uint8_t { take_before, regex_rewrite, table_lookup, recipe };
+  Op op = Op::take_before;
+  std::string text;                 // take_before: separator | regex_rewrite: replacement
+  std::vector<Part> arg;            // table_lookup/recipe default (a template head)
   bool has_default = false;         // table_lookup always; recipe only when a default was given (lenient)
-  std::uint32_t n = 0;              // zero_pad/int_pad width, table_lookup column
+  std::uint32_t n = 0;              // table_lookup column
   std::uint32_t ref = kNone;        // table_lookup: table; recipe: recipe set
   std::uint32_t out = kNone;        // recipe: output index in the called set
   std::regex re;                    // regex_rewrite
@@ -142,7 +140,6 @@ struct Rule {
   Cond when;
   bool fail = false;           // matching ends in Code::rule_failed (an explicit error rule)
   std::vector<Assign> take;
-  std::string hook;            // optional hook name, run after take and before then
   std::vector<ThenStep> then;
 };
 
@@ -259,7 +256,8 @@ struct TzSpec {
   int ambiguous_walkback_minutes = 5;  // 0..60: TimeResolver's walk-back tolerance in a DST fold (ISS-119)
 };
 
-// A pinned coding table (REQ-038): load_coding() in coding.hpp opens `file` and checks version and hash.
+// A pinned coding table (REQ-038): the pin loader load_coding() (core/tools/profile/coding_compile.hpp) opens `file` and
+// checks version and hash; the run-time reader is CodingTable::load(ptr, size, expect) in coding.hpp.
 struct CodingRef {
   std::string id, version, sha256, file;
 };
@@ -280,7 +278,6 @@ struct Profile {
   bool has_kinds = false;           // the `kinds` key was present (the bed-centric builder requires it)
   std::vector<KindSpec> kinds;      // in document order (canonical JSON: sorted by name)
   std::vector<ValueRule> value_rules;
-  std::vector<std::string> hooks;   // hook names the profile needs (each is also checked against known_hooks)
   std::vector<Example> examples;
   std::vector<CodingRef> coding;
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
@@ -296,10 +293,6 @@ struct Profile {
   std::uint32_t max_call_depth() const;  // frames a Resolver needs below the top-level call
 };
 
-struct LoadOptions {
-  std::vector<std::string> known_hooks;  // hook names the embedding program registers; others are rejected
-};
-
 struct LoadResult {
   std::shared_ptr<const Profile> profile;  // set on success
   ProfileError error;                      // set on failure
@@ -309,7 +302,7 @@ struct LoadResult {
 // Parses and validates compiled profile JSON. Never throws.
 // frugal: DES-020
 // frugal: REQ-019
-LoadResult load_profile(std::string_view json, const LoadOptions& opt = {});
+LoadResult load_profile(std::string_view json);
 
 // RE2-compatible subset check used by the loader: no backreferences, no lookahead or lookbehind, no named groups,
 // no inline flags. Does not compile the pattern.

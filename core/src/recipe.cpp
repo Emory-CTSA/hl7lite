@@ -13,28 +13,10 @@ const char* code_name(Code c) {
     case Code::ok: return "ok";
     case Code::no_match: return "no_match";
     case Code::rule_failed: return "rule_failed";
-    case Code::hook_failed: return "hook_failed";
     case Code::input_too_wide: return "input_too_wide";
     case Code::unknown_recipe: return "unknown_recipe";
-    case Code::not_ready: return "not_ready";
   }
   return "unknown";
-}
-
-bool HookRegistry::add(std::string name, HookFn fn) {
-  if (name.empty() || !fn || find(name)) return false;
-  fns_.emplace_back(std::move(name), fn);
-  return true;
-}
-HookFn HookRegistry::find(std::string_view name) const {
-  for (const auto& f : fns_)
-    if (f.first == name) return f.second;
-  return nullptr;
-}
-std::vector<std::string> HookRegistry::names() const {
-  std::vector<std::string> out;
-  for (const auto& f : fns_) out.push_back(f.first);
-  return out;
 }
 
 namespace {
@@ -59,11 +41,9 @@ bool ci_contains(std::string_view s, std::string_view p) {
   return false;
 }
 
-bool is_ws(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
-
 }  // namespace
 
-Resolver::Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& hooks, std::size_t memo_entries)
+Resolver::Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries)
     : prof_(std::move(profile)), cap_(memo_entries) {
   for (const ValueRule& r : prof_->value_rules) {
     PlanEntry e;
@@ -87,20 +67,6 @@ Resolver::Resolver(std::shared_ptr<const Profile> profile, const HookRegistry& h
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
   memos_.resize(prof_->recipes.size());
-  hook_fn_.resize(prof_->recipes.size());
-  for (std::size_t s = 0; s < prof_->recipes.size(); ++s) {
-    const auto& rules = prof_->recipes[s].rules;
-    hook_fn_[s].assign(rules.size(), nullptr);
-    for (std::size_t r = 0; r < rules.size(); ++r) {
-      if (rules[r].hook.empty()) continue;
-      hook_fn_[s][r] = hooks.find(rules[r].hook);
-      if (!hook_fn_[s][r]) {
-        ready_ = false;
-        unbound_hook_ = rules[r].hook;
-      }
-    }
-  }
-  not_ready_.code = Code::not_ready;
   unknown_.code = Code::unknown_recipe;
 }
 
@@ -213,80 +179,20 @@ bool Resolver::render(const Template& t, Frame& f, std::size_t depth, std::strin
   for (const Step& s : t.steps) {
     using Op = Step::Op;
     switch (s.op) {
-      case Op::trim: {
-        std::size_t b = 0, e = dst.size();
-        while (b < e && is_ws(dst[b])) ++b;
-        while (e > b && is_ws(dst[e - 1])) --e;
-        dst.erase(e);
-        dst.erase(0, b);
-        break;
-      }
-      case Op::upper:
-        for (char& c : dst) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        break;
-      case Op::lower:
-        for (char& c : dst) c = lc(c);
-        break;
-      case Op::prefix:
-        f.arg.clear();
-        emit(s.arg, f, f.arg);
-        dst.insert(0, f.arg);
-        break;
-      case Op::suffix:
-        f.arg.clear();
-        emit(s.arg, f, f.arg);
-        dst += f.arg;
-        break;
-      case Op::replace: {
-        f.tmp.clear();
-        std::size_t b = 0;
-        for (;;) {
-          const std::size_t p = dst.find(s.a, b);
-          if (p == std::string::npos) {
-            f.tmp.append(dst, b, std::string::npos);
-            break;
-          }
-          f.tmp.append(dst, b, p - b);
-          f.tmp += s.b;
-          b = p + s.a.size();
-        }
-        dst.swap(f.tmp);
+      case Op::take_before: {
+        const auto p = dst.find(s.text);
+        if (p != std::string::npos) dst.erase(p);
         break;
       }
       case Op::regex_rewrite:
         f.tmp.clear();
         try {
-          std::regex_replace(std::back_inserter(f.tmp), dst.begin(), dst.end(), s.re, s.b);
+          std::regex_replace(std::back_inserter(f.tmp), dst.begin(), dst.end(), s.re, s.text);
         } catch (const std::regex_error&) {
           return false;
         }
         dst.swap(f.tmp);
         break;
-      case Op::zero_pad:
-        if (dst.size() < s.n) dst.insert(0, s.n - dst.size(), '0');
-        break;
-      case Op::int_pad: {
-        const bool digits = !dst.empty() && dst.size() <= 18 &&
-                            std::all_of(dst.begin(), dst.end(), [](char c) { return c >= '0' && c <= '9'; });
-        if (digits) {
-          std::size_t z = 0;
-          while (z + 1 < dst.size() && dst[z] == '0') ++z;
-          dst.erase(0, z);
-          if (dst.size() < s.n) dst.insert(0, s.n - dst.size(), '0');
-        }
-        break;
-      }
-      case Op::take_before: {
-        const auto p = dst.find(s.a);
-        if (p != std::string::npos) dst.erase(p);
-        break;
-      }
-      case Op::take_after: {
-        const auto p = dst.find(s.a);
-        if (p == std::string::npos) dst.clear();
-        else dst.erase(0, p + s.a.size());
-        break;
-      }
       case Op::table_lookup: {
         const auto* row = prof_->tables[s.ref].find(dst);
         if (row && s.n < row->size()) {
@@ -358,11 +264,6 @@ Code Resolver::exec(std::uint32_t si, std::string_view text, std::size_t depth) 
     res.rule_id = r.id;
     if (r.fail) return done(Code::rule_failed);
     if (!apply(r.take, f, depth)) return done(Code::rule_failed);
-    if (const HookFn fn = hook_fn_[si][i]) {
-      HookOutputs ho(res);
-      HookArgs args{std::span<const std::string_view>(f.comp.data(), f.ncomp), text, ho};
-      if (!fn(args)) return done(Code::hook_failed);
-    }
     if (!run_then(r.then, f, depth) || !run_then(set.post, f, depth)) return done(Code::rule_failed);
     return done(Code::ok);
   }
@@ -372,7 +273,6 @@ Code Resolver::exec(std::uint32_t si, std::string_view text, std::size_t depth) 
 // frugal: DES-021
 // frugal: REQ-018
 const Result& Resolver::resolve(std::uint32_t id, std::string_view text, const Separators& seps) {
-  if (!ready_) return not_ready_;
   if (id >= memos_.size()) return unknown_;
   if (seps.comp != comp_sep_) {
     for (auto& m : memos_) {
@@ -504,12 +404,6 @@ PlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t fiel
   return rt.engine_plan(v, tag, field);
 }
 
-// frugal: DES-041
-// frugal: REQ-055
-EngineId Resolver::engine_for(const Message& m, std::size_t seg, std::uint32_t field) {
-  return plan_for(m, seg, field).single_engine();
-}
-
 // frugal: DES-020
 // frugal: REQ-018
 const Vendor* Resolver::vendor_for(const Message& m) {
@@ -528,30 +422,6 @@ const Vendor* Resolver::vendor_for(const Message& m) {
     }
   }
   return fallback;
-}
-
-// frugal: DES-021
-std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile, const HookRegistry& hooks) {
-  std::vector<ExampleFailure> bad;
-  Resolver r(profile, hooks, 0);
-  for (std::size_t i = 0; i < profile->examples.size(); ++i) {
-    const Example& x = profile->examples[i];
-    const Result& res = r.resolve(x.set, x.input);
-    if (x.expect_code != code_name(res.code)) {
-      bad.push_back({ExampleFailure::What::code, i});
-      continue;
-    }
-    if (!x.expect_rule.empty() && x.expect_rule != res.rule_id) {
-      bad.push_back({ExampleFailure::What::rule, i});
-      continue;
-    }
-    for (const auto& [o, v] : x.out)
-      if (res.get(o) != v) {
-        bad.push_back({ExampleFailure::What::output, i});
-        break;
-      }
-  }
-  return bad;
 }
 
 }  // namespace hl7core

@@ -68,30 +68,8 @@ string read_profile_fixture(const char* name) {
   return string(std::istreambuf_iterator<char>(f), {});
 }
 
-bool hook_swap(HookArgs& a) {  // a = component 2, b = component 1
-  if (a.components.size() < 2) return false;
-  a.out.set(a.out.index_of("a"), a.components[1]);
-  a.out.set(a.out.index_of("b"), a.components[0]);
-  return true;
-}
-bool hook_fail(HookArgs&) { return false; }
-bool hook_echo_text(HookArgs& a) {  // o = whole text, sees outputs made by take
-  a.out.set(a.out.index_of("o"), string(a.out.get(a.out.index_of("o"))) + "|" + string(a.text));
-  return true;
-}
-
-HookRegistry registry() {
-  HookRegistry h;
-  h.add("swap_hook", hook_swap);
-  h.add("fail_hook", hook_fail);
-  h.add("echo_hook", hook_echo_text);
-  return h;
-}
-
 std::shared_ptr<const Profile> must_load(const string& doc) {
-  LoadOptions o;
-  o.known_hooks = registry().names();
-  LoadResult r = load_profile(doc, o);
+  LoadResult r = load_profile(doc);
   INFO(profile_err_name(r.error.code) << " " << r.error.path << "\n" << doc);
   REQUIRE(r.ok());
   return r.profile;
@@ -127,24 +105,10 @@ string tpl_doc(const string& when_json, const string& tmpl_json_body) {
 
 }  // namespace
 
-// ---- fixture examples -------------------------------------------------------------------------------------------
-
-// frugal: verifies REQ-021
-// frugal: verifies DES-021
-TEST_CASE("recipe fixture examples cover every legacy construct and all pass") {
-  const auto p = site_a();
-  const HookRegistry h = registry();
-  const auto bad = check_examples(p, h);
-  for (const auto& f : bad) INFO("example " << p->examples[f.index].id << " differs in " << static_cast<int>(f.what));
-  CHECK(bad.empty());
-  CHECK(p->examples.size() == 21);
-}
-
 // frugal: verifies REQ-021
 TEST_CASE("recipe wildcard rewrite family maps bed ids to wildcard forms") {
   const auto p = site_a();
-  const HookRegistry h = registry();
-  Resolver r(p, h, 16);
+  Resolver r(p, 16);
   const std::pair<const char*, const char*> cases[] = {
       {"T434-01", "T4?" "?-01"}, {"T434", "T4??"},   {"PA05-01", "PA?" "?-01"}, {"ER12-01", "ER?" "?-01"},
       {"ER1201", "ER??01"},   {"NICU1-02", "NICU1-??"}, {"NICU1-01", "NICU1-??"}, {"NICU21A", "NICU2??"},
@@ -166,8 +130,7 @@ TEST_CASE("recipe wildcard rewrite family maps bed ids to wildcard forms") {
 // frugal: verifies REQ-021
 TEST_CASE("recipe location shapes dispatch by component count and legacy rewrites") {
   const auto p = site_a();
-  const HookRegistry h = registry();
-  Resolver r(p, h, 64);
+  Resolver r(p, 64);
   auto loc = [&](const string& in) {
     const Result& res = r.resolve("pv1_3", in);
     return res.ok() ? string(res.get("hospital")) + "/" + string(res.get("unit")) + "/" + string(res.get("bed"))
@@ -247,17 +210,14 @@ TEST_CASE("recipe predicates cover counts equality affixes regex and combinators
       {R"j({"any":[{"all":[{"c1":"a"},{"not":{"c2":"b"}}]},{"components":3}]})j", "a^b", false},
       {R"j({"c1":{"in_table":"t"}})j", "k", true},
       {R"j({"c1":{"in_table":"t"}})j", "z", false},
-      {R"j({"test":{"of":"$1 | upper","equals":"ABC"}})j", "abc", true},
-      {R"j({"test":{"of":"$1 | upper","equals":"ABC"}})j", "abd", false},
       {R"j({"test":[{"of":"$1","starts_with":"a"},{"of":"$2","equals":"b"}]})j", "a^b", true},
       {R"j({"test":[{"of":"$1","starts_with":"a"},{"of":"$2","equals":"b"}]})j", "a^c", false},
       {R"j({"test":{"of":"$1 | take_before('-')","in_table":"t"}})j", "k-3", true},
       {"{}", "anything", true},
   };
-  const HookRegistry h = registry();
   for (const auto& c : cases) {
     const auto p = must_load(set_doc(R"(["o"])", R"j({"id":"a","when":)j" + c.when + R"j(,"take":{"o":"Y"}})j"));
-    Resolver r(p, h, 0);
+    Resolver r(p, 0);
     INFO(c.when << " on '" << c.input << "'");
     const Result& res = r.resolve("r", c.input);
     CHECK(res.ok() == c.match);
@@ -291,16 +251,15 @@ TEST_CASE("recipe templates substitute components outputs captures and literals"
       {R"j({"c1":{"regex":"^(a)(b)?$"}})j", "%1[%2]", "a", "a[]"},
       {R"j({"c1":{"starts_with":"x"},"c2":{"regex":"^(.)(.)$"}})j", "%2%1", "xy^pq", "qp"},  // last regex wins
   };
-  const HookRegistry h = registry();
   for (const auto& c : cases) {
     const auto p = must_load(tpl_doc(c.when, c.tmpl));
-    Resolver r(p, h, 0);
+    Resolver r(p, 0);
     INFO(c.tmpl << " on '" << c.input << "'");
     CHECK(run(r, "r", c.input) == c.want);
   }
   // {name} reads an earlier output of the same take
   const auto p = must_load(set_doc(R"(["o","p"])", R"j({"id":"a","take":{"o":"$1","p":"{o}-{o}"}})j"));
-  Resolver r(p, h, 0);
+  Resolver r(p, 0);
   CHECK(run(r, "r", "a", "p") == "a-a");
 }
 
@@ -313,29 +272,11 @@ struct TfCase {
 // frugal: verifies DES-021
 TEST_CASE("recipe transforms compose left to right") {
   const std::vector<TfCase> cases = {
-      {"$1 | trim", "  a b \t^x", "a b"},
-      {"$1 | trim", "   ", ""},
-      {"$1 | upper", "aBc", "ABC"},
-      {"$1 | lower", "aBc", "abc"},
-      {"$1 | prefix('p-')", "x", "p-x"},
-      {"$1 | suffix('-s')", "x", "x-s"},
-      {"$1 | prefix('[$2]')", "x^y", "[y]x"},
-      {"$1 | replace('a', 'bb')", "banana", "bbbnbbnbb"},
-      {"$1 | replace('|', '/')", "a|b", "a/b"},
       {"$1 | regex_rewrite('(\\\\d+)-(\\\\d+)', '$2:$1')", "12-34", "34:12"},
       {"$1 | regex_rewrite('\\\\d+', '#')", "a1b22", "a#b#"},
       {"$1 | regex_rewrite('\\\\d+', '#')", "abc", "abc"},
-      {"$1 | zero_pad(5)", "42", "00042"},
-      {"$1 | zero_pad(5)", "123456", "123456"},
-      {"$1 | int_pad(3)", "7", "007"},
-      {"$1 | int_pad(3)", "0042", "042"},
-      {"$1 | int_pad(3)", "0", "000"},
-      {"$1 | int_pad(3)", "x7", "x7"},
-      {"$1 | int_pad(3)", "", ""},
       {"$1 | take_before('-')", "a-b-c", "a"},
       {"$1 | take_before('-')", "abc", "abc"},
-      {"$1 | take_after('-')", "a-b-c", "b-c"},
-      {"$1 | take_after('-')", "abc", ""},
       {"$1 | take_before('--')", "a--b", "a"},
       {"$1 | table_lookup('t', 'dflt')", "k", "v"},
       {"$1 | table_lookup('t', 'dflt')", "z", "dflt"},
@@ -343,21 +284,20 @@ TEST_CASE("recipe transforms compose left to right") {
       {"$1 | table_lookup('t', 'dflt', 1)", "k", "w"},
       {"$1 | table_lookup('t', 'dflt', 1)", "a", "dflt"},  // column beyond the row falls to the default
       {"$1 | table_lookup('t', '$2')", "z^dd", "dd"},
-      {"$1 | trim | upper | prefix('X')", "  ab ", "XAB"},
-      {"$1 | prefix('it\\\\'s ')", "x", "it's x"},
+      {"$1 | table_lookup('t', 'it\\\\'s')", "z", "it's"},
       {"$1 | take_before('^')", "ab", "ab"},
-      {"$1 | upper | table_lookup('t', 'miss') | lower", "K", "miss"},
+      {"$1 | take_before('-') | table_lookup('t', 'miss')", "k-1", "v"},
+      {"$1 | table_lookup('t', 'miss') | take_before('s')", "z", "mi"},
   };
-  const HookRegistry h = registry();
   for (const auto& c : cases) {
     const auto p = must_load(tpl_doc("", c.tmpl));
-    Resolver r(p, h, 0);
+    Resolver r(p, 0);
     INFO(c.tmpl << " on '" << c.input << "'");
     CHECK(run(r, "r", c.input) == c.want);
   }
 }
 
-// ---- rule order, then, post, nested recipes, hooks -----------------------------------------------------------------
+// ---- rule order, then, post, nested recipes -----------------------------------------------------------------
 
 // frugal: verifies DES-021
 TEST_CASE("recipe first matching rule wins and no match is a code not an exception") {
@@ -366,8 +306,7 @@ TEST_CASE("recipe first matching rule wins and no match is a code not an excepti
                            {"id":"r2","when":{"c1":{"starts_with":"ab"}},"take":{"o":"second"}},
                            {"id":"boom","when":{"c1":"zz"},"fail":true},
                            {"id":"r3","when":{"c1":"never"},"take":{"o":"third"}})j"));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 0);
+  Resolver r(p, 0);
   const Result& a = r.resolve("r", "abc");
   CHECK(a.ok());
   CHECK(a.rule_id == "r1");  // r2 also matches but comes later
@@ -394,8 +333,7 @@ TEST_CASE("recipe then steps apply in order each seeing the earlier rewrites") {
           {"when":{"o":"a"},"set":{"o":"b"}},
           {"when":{"o":"b"},"set":{"p":"saw-b"}},
           {"when":{"o":"a"},"set":{"p":"saw-a"}}]})j"));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 0);
+  Resolver r(p, 0);
   const Result& a = r.resolve("r", "q");
   CHECK(a.get("o") == "b");
   CHECK(a.get("p") == "saw-b");
@@ -403,7 +341,7 @@ TEST_CASE("recipe then steps apply in order each seeing the earlier rewrites") {
   const auto p2 = must_load(set_doc(
       R"(["o","p"])", R"j({"id":"cap","take":{"o":"xy"},"then":[
           {"when":{"o":{"regex":"^(\\w)(\\w)$"}},"set":{"o":"%2%1","p":"%1"}}]})j"));
-  Resolver r2(p2, h, 0);
+  Resolver r2(p2, 0);
   const Result& c = r2.resolve("r", "q");
   CHECK(c.get("o") == "yx");
   CHECK(c.get("p") == "x");
@@ -416,8 +354,7 @@ TEST_CASE("recipe post steps run after the winning rule only and not on failure"
       R"j({"id":"a","when":{"c1":"a"},"take":{"o":"A"},"then":[{"set":{"p":"then"}}]},
          {"id":"f","when":{"c1":"f"},"fail":true})j",
       R"j([{"when":{"o":"A"},"set":{"p":"{p}+post"}},{"when":{"o":""},"set":{"p":"post-on-empty"}}])j"));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 0);
+  Resolver r(p, 0);
   CHECK(r.resolve("r", "a").get("p") == "then+post");
   const Result& f = r.resolve("r", "f");
   CHECK(f.code == Code::rule_failed);
@@ -430,71 +367,28 @@ TEST_CASE("recipe nested recipe calls are strict without a default and lenient w
   const string more = R"j(,"w":{"outputs":["x"],"rules":[
       {"id":"bad","when":{"c1":"boom"},"fail":true},
       {"id":"ok","take":{"x":"<$1>"}}]},
-    "deep":{"outputs":["x"],"rules":[{"id":"d","take":{"x":"$1 | recipe('w', 'x') | suffix('!')"}}]})j";
+    "deep":{"outputs":["x"],"rules":[{"id":"d","take":{"x":"$1 | recipe('w', 'x') | take_before('>')"}}]})j";
   const string rules = R"j({"id":"s","when":{"c2":"strict"},"take":{"o":"$1 | recipe('w', 'x')"}},
       {"id":"l","when":{"c2":"lenient"},"take":{"o":"$1 | recipe('w', 'x', 'dflt-$2')"}},
       {"id":"n","when":{"c2":"deep"},"take":{"o":"$1 | recipe('deep', 'x')"}})j";
   // more_sets starts with a comma that set_doc places after the "r" set
   const auto p = must_load(set_doc(R"(["o"])", rules, "[]", R"j({"t":{}})j", more));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 0);
+  Resolver r(p, 0);
   CHECK(run(r, "r", "v^strict") == "<v>");
   CHECK(run(r, "r", "boom^strict") == "!rule_failed");
   CHECK(run(r, "r", "boom^lenient") == "dflt-lenient");
   CHECK(run(r, "r", "v^lenient") == "<v>");
-  CHECK(run(r, "r", "v^deep") == "<v>!");
+  CHECK(run(r, "r", "v^deep") == "<v");
   CHECK(run(r, "r", "boom^deep") == "!rule_failed");
   CHECK(p->recipe("deep")->call_depth == 1);
   CHECK(p->recipe("r")->call_depth == 2);
 }
 
 // frugal: verifies DES-021
-TEST_CASE("recipe hooks run after take before then and can fail the rule") {
-  const auto p = must_load(set_doc(
-      R"(["o","a","b"])",
-      R"j({"id":"echo","when":{"c1":"e"},"take":{"o":"T"},"hook":"echo_hook","then":[{"when":{"o":"T|e^x"},"set":{"b":"then-saw-hook"}}]},
-         {"id":"swap","when":{"c1":"s"},"take":{"a":"$1"},"hook":"swap_hook"},
-         {"id":"nope","when":{"c1":"n"},"take":{"o":"x"},"hook":"fail_hook"})j"));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 0);
-  REQUIRE(r.ready());
-  const Result& e = r.resolve("r", "e^x");
-  CHECK(e.get("o") == "T|e^x");
-  CHECK(e.get("b") == "then-saw-hook");
-  const Result& s = r.resolve("r", "s^Q");
-  CHECK(s.get("a") == "Q");
-  CHECK(s.get("b") == "s");
-  const Result& n = r.resolve("r", "n");
-  CHECK(n.code == Code::hook_failed);
-  CHECK(n.rule_id == "nope");
-  CHECK(r.resolve("r", "s").code == Code::hook_failed);  // swap_hook needs two components
-}
-
-// frugal: verifies DES-021
-TEST_CASE("recipe resolver with an unregistered hook is not ready and says so") {
-  const auto p = must_load(set_doc(R"(["o"])", R"j({"id":"a","take":{"o":"x"},"hook":"echo_hook"})j"));
-  HookRegistry empty;
-  Resolver r(p, empty, 8);
-  CHECK(!r.ready());
-  CHECK(r.unbound_hook() == "echo_hook");
-  CHECK(r.resolve("r", "x").code == Code::not_ready);
-  const HookRegistry full = registry();
-  Resolver ok(p, full, 8);
-  CHECK(ok.ready());
-  CHECK(ok.resolve("r", "x").ok());
-  HookRegistry dup;
-  CHECK(dup.add("h", hook_fail));
-  CHECK(!dup.add("h", hook_fail));
-  CHECK(!dup.add("", hook_fail));
-  CHECK(!dup.add("z", nullptr));
-}
-
-// frugal: verifies DES-021
 TEST_CASE("recipe components follow the message separators and the memo respects them") {
   const auto p = must_load(set_doc(R"(["o"])", R"j({"id":"two","when":{"components":2},"take":{"o":"2:$2"}},
                                                   {"id":"one","when":{"components":1},"take":{"o":"1:$1"}})j"));
-  const HookRegistry h = registry();
-  Resolver r(p, h, 8);
+  Resolver r(p, 8);
   Separators caret;
   Separators hash;
   hash.comp = '#';
@@ -542,10 +436,9 @@ std::vector<string> random_locations(std::size_t n, std::uint64_t seed) {
 // frugal: verifies DES-021
 TEST_CASE("recipe memoized results equal unmemoized results over random inputs") {
   const auto p = site_a();
-  const HookRegistry h = registry();
-  Resolver plain(p, h, 0);
-  Resolver tiny(p, h, 7);  // evicts constantly
-  Resolver big(p, h, 4096);
+  Resolver plain(p, 0);
+  Resolver tiny(p, 7);  // evicts constantly
+  Resolver big(p, 4096);
   const auto inputs = random_locations(6000, 20260421);
   std::size_t ok = 0, failed = 0, nomatch = 0;
   const std::uint32_t id = plain.find("pv1_3");
@@ -580,8 +473,7 @@ TEST_CASE("recipe memoized results equal unmemoized results over random inputs")
 // frugal: verifies CON-009
 TEST_CASE("recipe memo hit path allocates nothing") {
   const auto p = site_a();
-  const HookRegistry h = registry();
-  Resolver r(p, h, 1024);
+  Resolver r(p, 1024);
   const auto inputs = random_locations(200, 99);
   const std::uint32_t id = r.find("pv1_3");
   for (const auto& in : inputs) r.resolve(id, in);  // warm: misses allocate
@@ -599,11 +491,10 @@ TEST_CASE("recipe memo hit path allocates nothing") {
 // frugal: verifies REQ-033
 TEST_CASE("recipe one shared profile serves several threads each with its own resolver") {
   const auto p = site_a();
-  const HookRegistry h = registry();
   const auto inputs = random_locations(1500, 7);
   std::vector<string> want;
   {
-    Resolver ref(p, h, 0);
+    Resolver ref(p, 0);
     for (const auto& in : inputs) want.push_back(sig(ref.resolve("pv1_3", in)));
   }
   const unsigned n = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
@@ -611,7 +502,7 @@ TEST_CASE("recipe one shared profile serves several threads each with its own re
   std::vector<std::thread> threads;
   for (unsigned t = 0; t < n; ++t) {
     threads.emplace_back([&, t] {
-      Resolver r(p, h, 64);  // small memo: hits, misses and evictions all happen
+      Resolver r(p, 64);  // small memo: hits, misses and evictions all happen
       std::vector<std::size_t> order(inputs.size());
       for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
       std::mt19937 rng(t + 1);
@@ -644,8 +535,7 @@ string obr_msg(const string& obr4, const string& obr21) {
 // frugal: verifies REQ-018
 TEST_CASE("profile selects the message kind and vendor code table from message content") {
   const auto p = site_a();
-  const HookRegistry h = registry();
-  Resolver r(p, h, 8);
+  Resolver r(p, 8);
   Message m;
   auto kind = [&](const string& text) {
     REQUIRE(parse(text, m).ok());
@@ -675,9 +565,8 @@ TEST_CASE("profile selects the message kind and vendor code table from message c
 // frugal: verifies CON-009
 TEST_CASE("recipe timing report prints per-resolve cost when HL7CORE_TIMING is set") {
   const auto p = site_a();
-  const HookRegistry h = registry();
   const auto inputs = random_locations(256, 5);
-  Resolver cached(p, h, 4096), cold(p, h, 0);
+  Resolver cached(p, 4096), cold(p, 0);
   const std::uint32_t id = cached.find("pv1_3");
   for (const auto& in : inputs) cached.resolve(id, in);
   CHECK(cached.memo_misses() > 0);

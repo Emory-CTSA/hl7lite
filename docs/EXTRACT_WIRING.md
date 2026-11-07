@@ -73,7 +73,7 @@
 - `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
   `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
 - Removed from main (ISS-129; history and baselines via tags): `hl7lite.hl7_core_path` (`HL7LITE_ENGINE`, `extract_obx_numbers`, `CoreRows`).
-- Legacy rows (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the
+- Legacy rows: REMOVED at ABI 6 (R3, ISS-208; docs/ABI_CHANGES.md); the text below describes ABI 4/5 for the history. (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the
   pure-Python `HL7*Data.to_row_dicts()` rows and `get_pid_loc_mapping()` entries from one message: kinds adt/vitals/alarm/waveform by the
   profile's `kind_for` plus the legacy MSH-9/OBR-4 shape guards, header via the recipes `pv1_3`/`pid_3`/`pid_5`/`pid_18` and the legacy time
   rules, OBR/OBX rows via `obx_3`/`obx_6` (attributes by name, R-22), waveform NA/sample-period selection, vendor OBX patient codes. Values are
