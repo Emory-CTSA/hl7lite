@@ -8,6 +8,8 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <atomic>
+#include <span>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -72,6 +74,8 @@ bool g_full = false;           // --task full: the profile-driven bed-centric bu
 bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is the parse only; the lexical counts are untimed_counts
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
+bool g_bed = false;            // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
+std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
@@ -284,6 +288,12 @@ struct Hl7coreRunner {
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
 #if !HL7CORE_RUNNER_LEGACY_LIB
+        // frugal: ISS-218  --extract-bed: one extractor bound to the bed columns, two batch shapes (OBX-5 as a float column / as a float list), taken every g_take_every
+        std::unique_ptr<hl7core::TimeParser> bed_tp;
+        std::unique_ptr<hl7core::PlanExtractor> bed_ex;
+        std::unique_ptr<hl7core::RecordBatch> bed_num, bed_wave;
+        hl7core::BatchReport bed_rep;
+        unsigned bed_n = 0;
         std::unique_ptr<hl7core::PlanExtractor> ex;   // --router and --eq (with the extract4 value_rules): version selected once per message, then plan lookups
 #endif
         State() = default;
@@ -321,6 +331,9 @@ struct Hl7coreRunner {
         const hl7core::Message& m = st.msg;
         if (g_records) return process_records(st, rec);
         if (g_eq && extract) return process_eq(st, rec, c);
+#if !HL7CORE_RUNNER_LEGACY_LIB
+        if (g_bed && extract) return process_bed(st, rec);   // frugal: ISS-218
+#endif
 #if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
 #else
@@ -507,7 +520,7 @@ struct Hl7coreRunner {
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
     // frugal: ISS-150  called by the harness after the timer stops, for a message `process` accepted
-    static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize) lexical_counts(rec, c); }  // frugal: ISS-173
+    static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize || g_bed) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
         if (!st.bed) st.bed = std::make_unique<hl7core::BedRowBuilder>(full_profile());
@@ -521,6 +534,79 @@ struct Hl7coreRunner {
             acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
         }
         g_sink = g_sink + acc;  // frugal: ISS-150  lexical counts: untimed_counts, after the timer
+        return true;
+    }
+
+    // frugal: ISS-218
+    // --extract-bed (extract task): Session's work as far as PlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
+    // (dt), MSH-9 (partition_key: MSH-9.1/9.2 codes), MSH-3, MSH-4, OBX-3, OBX-6 (text dictionaries), MSH-11 and OBX-11 (code, if the version has a table), OBX-5 by
+    // OBX-2 through the built-in router (NM -> float column; NA -> float list column). The extractor has no string target: MSH-10, PV1-3, OBX-2, -4, -7, -8, -21 (and any
+    // field it cannot type) go as text to the extras column of their row. No value_rules (the emory profile has none; Session routes by its own kind rules). The
+    // shape of OBX-5 differs per row (float vs list), so a message goes to the list batch when its first OBX-2 is NA, else the float batch (one scan, in the timed
+    // region). Batches are replaced every g_take_every messages (--group), summing their bytes as `full` does.
+    static const std::vector<hl7core::schema::ColumnDesc>& bed_cols(bool wave) {
+        using hl7core::schema::ColumnDesc;
+        static const auto mk = [](bool w) {
+            std::vector<ColumnDesc> v = {
+                {"msh7_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"msh7_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh7_z", HL7C_T_INT16, HL7C_T_INT16, true},
+                {"msh9_1", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh9_1s", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"msh9_2", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh9_2s", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"msh3", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"msh4", HL7C_T_UINT16, HL7C_T_UINT16, true},
+                {"obx3", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"obx6", HL7C_T_UINT16, HL7C_T_UINT16, true},
+                {"obx14_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obx14_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx14_z", HL7C_T_INT16, HL7C_T_INT16, true},
+                {"msh11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh11s", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"obx11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx11s", HL7C_T_STRING, HL7C_T_STRING, true},
+            };
+            if (w) v.push_back({"obx5", HL7C_T_LIST, HL7C_T_FLOAT32, false});
+            else v.push_back({"obx5", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true});
+            v.push_back({"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false});
+            return v;
+        };
+        static const std::vector<ColumnDesc> num = mk(false), wave_ = mk(true);
+        return wave ? wave_ : num;
+    }
+    static const hl7core::PlanExtractor::StoreBinding& bed_binding(bool wave) {
+        using SB = hl7core::PlanExtractor::StoreBinding;
+        static const auto mk = [](bool w) {
+            const std::uint32_t msh = hl7core::segment_tag("MSH");
+            SB sb;
+            sb.items = {{msh, 7, 0, 3}, {0, 0, 3, 4, SB::partition_key}, {0, 0, 7, 1, SB::dict_msh3}, {0, 0, 8, 1, SB::dict_msh4},
+                        {kObx, 0, 9, 1, SB::dict_obx3}, {kObx, 0, 10, 1, SB::dict_obx6}, {kObx, 14, 11, 3}, {msh, 11, 14, 2}, {kObx, 11, 16, 2},
+                        {kObx, 5, 18, 1}};
+            sb.extras_col = 19;
+            (void)w;
+            return sb;
+        };
+        static const SB num = mk(false), wave_ = mk(true);
+        return wave ? wave_ : num;
+    }
+    static bool process_bed(State& st, sv rec) {
+        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        const hl7core::Message& m = st.msg;
+        if (!st.bed_ex) {
+            st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
+            st.bed_ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{*st.bed_tp});
+            st.bed_ex->set_dictionaries({true, true, true, true});
+        }
+        bool wave = false;
+        for (std::size_t i = 0, n = m.segment_count(); i < n; ++i)
+            if (m.tag(i) == kObx && m.is_segment(i, kObx)) { wave = m.field(i, 2) == "NA"; break; }
+        auto& slot = wave ? st.bed_wave : st.bed_num;
+        if (!slot) slot = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(wave)));
+        const std::int64_t before = slot->rows();
+        const auto r = st.bed_ex->store_rows(m, *slot, bed_binding(wave), kObx, st.bed_rep);
+        g_bed_rows.fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);
+        g_bed_msgs.fetch_add(1, std::memory_order_relaxed);
+        g_bed_typed.fetch_add(r.typed, std::memory_order_relaxed);
+        g_bed_extras.fetch_add(r.extras, std::memory_order_relaxed);
+        double acc = double(slot->rows() - before);
+        if (++st.bed_n >= g_take_every) {
+            st.bed_n = 0;
+            for (auto* b : {&st.bed_num, &st.bed_wave})
+                if (*b) { acc += batch_bytes(**b); b->reset(); }
+            st.bed_ex->clear_dictionaries();
+        }
+        g_sink = g_sink + acc;
         return true;
     }
 
@@ -1146,6 +1232,7 @@ int main(int argc, char** argv) {
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
         if (a == "--router") g_router = true;
         if (a == "--eq") g_eq = true;
+        if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
@@ -1154,12 +1241,15 @@ int main(int argc, char** argv) {
         if (a == "--records-checksum") return records_checksum_mode(argc, argv);
         if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }
-    if (take_task) g_take_every = take_group;   // frugal: ISS-183
+    if (take_task || g_bed) g_take_every = take_group;   // frugal: ISS-183, ISS-218  (--extract-bed: --group = the take interval, as full-take)
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;
 #endif
     if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
+    if (g_bed)   // frugal: ISS-218  over all passes (warm-up included): rows per message is the comparable figure
+        std::fprintf(stderr, "extract-bed: msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_bed_msgs.load(), g_bed_rows.load(),
+                     g_bed_msgs ? double(g_bed_rows) / double(g_bed_msgs) : 0.0, g_bed_typed.load(), g_bed_extras.load());
     if (stats && rc == 0) print_number_stats();
     return rc;
 }

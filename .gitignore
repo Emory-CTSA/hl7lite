@@ -77,8 +77,13 @@ bench/results/phi_*
 # generated from docs/API_REVIEW.md (headless Chromium print)
 docs/API_REVIEW.pdf
 
+# agent test environment (owner's .venv is read-only to agents)
+.venv-agent/
+
 # python binding build output
 bindings/python/build/
 *.egg-info/
 _skbuild/
 __pycache__/
+
+bench/data/synth/

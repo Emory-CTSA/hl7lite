@@ -62,9 +62,10 @@ def test_rust_tokenize_counts_values_after_the_clock():
 # frugal: verifies ISS-173
 def test_java_tokenize_counts_values_after_the_clock():
     s = _text("java", "Runner.java")
-    timed = re.search(r"long t0 = System\.nanoTime\(\);\s*boolean accepted = true;.*?long d = System\.nanoTime\(\) - t0;", s, re.S)
+    # ISS-189: the timed region is one clock pair around a loop over the G records of a call.
+    timed = re.search(r"long t0 = System\.nanoTime\(\);\s*(for \([^\n]*\{\s*)?boolean accepted = true;.*?long d = System\.nanoTime\(\) - t0;", s, re.S)
     assert timed and "rawValues" not in timed.group(0)
-    assert "if (!records && accepted) rawValues(recs[k], p.c);" in s[timed.end():timed.end() + 300]
+    assert re.search(r"else rawValues\(recs\[k\], p\.c\);", s[timed.end():timed.end() + 700])
     walk = s[s.index("static void walk(Structure s"):s.index("static void rawValues(")]
     assert "rawValues" not in walk.replace("// Lexical OBX.5 value count", "")
 

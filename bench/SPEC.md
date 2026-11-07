@@ -11,6 +11,14 @@ path on the command line by the user; reports contain only the whitelisted field
   ~50-200 KB, lab ~2-5 KB. Include extras: Z-segments, escape sequences, repeated OBX analytes, empty fields.
 - Message count per file chosen so each file is >= ~20 MB but total corpus <= ~200 MB.
 
+### Synthetic corpus (ISS-221)
+`python bench/gen_synth_corpus.py [--seed 20260101] [--per-kind 10000] [--mixed 50000] [--out bench/data/synth]` writes
+`vitals`, `alarm`, `waveform`, `adt` (10000 messages each: vitals 1-4 NM OBX, alarm 1-3 ST OBX, waveform one sample-period OBX
+plus 1-4 NA OBX of 125-500 integer samples, ADT A01/A02/A03/A08) and `mixed` (50000 at waveform 60%, vitals 30%, alarm 5%,
+adt 5%) as `.hl7` (CR segments, `\n\n` separator) into `bench/data/synth/` (gitignored). Deterministic from the seed; every
+timestamp has an explicit offset; waveform tokens are float32-exact integers (ISS-206). For the R2/R23 benches (plan
+`.frugal/plans/r2-r23-bench.md`).
+
 ## Tasks (ISS-165)
 Every task states its input (one record = one message, per the record-splitting rule below), the work inside the timed
 region, the output the runner accumulates, and what counts as an error. All tasks: the timed region excludes file read
@@ -69,6 +77,8 @@ computed and the row is flagged "different message counts". Differences that are
 | `full` | one message, in groups | **NON-COMPARABLE** (hl7core only; hl7lite rows are row dicts): typed bed rows, columnar. hl7core-py: every 512 messages one `Session.add_list` + one `take()`, every column buffer (validity/offsets/data numpy views) summed into a sink, no rows built. C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json`, pending batches taken every 512 messages, every column buffer summed into a sink | lexical segments/obx/values, counted outside the timed region | rejected message (utf8, parse, multiple_msh, missing_pid); a group call reports per-message outcomes |
 | `full-take` | one take of N messages (`--group-size`) | **NON-COMPARABLE** (ISS-183, layer `app`, `full-take/1`; hl7core-py and C++ hl7core only; run only when named) the cost of `add` + `take()` at N messages per take: hl7core-py `Session.add` per message then `take()` with every column buffer touched as in `full`; C++ `BedRowBuilder::add` per message, `take()` after every N (`--task full-take --group N`; a trailing partial group stays pending in the builder). `group` = messages per take; a call = N adds + one take, so p50/p99 are per take. `group_report.py` fits `ns/msg = work + take_ns / N` (the per-take overhead) | lexical segments/obx/values, outside the timed region | rejected message; counts are identical for every N |
 | `full-rows` | one message | **NON-COMPARABLE** whole-record build as row dicts. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py (ISS-138): per message `Session.add`, every 512 `take()` and `to_row_dicts(lists="numpy")` | lexical segments/obx/values | message the library rejects |
+
+`--extract-bed` (ISS-218, C++ hl7core only, run by hand, not in `SEMANTICS`): `hl7core_runner --task extract --extract-bed --group N` replaces the equal-work extract with `PlanExtractor::store_rows` bound to the bed-kind columns (MSH-7/OBX-14 dt, MSH-9 partition key, MSH-3/-4/OBX-3/-6 dictionaries, MSH-11/OBX-11 code, OBX-5 float or float list by OBX-2; every other field as text in extras), a take (batch replace) every N messages like `full-take`. Compare with `--task full-take --group N` on the same file; rows/message is printed to stderr. NON-COMPARABLE with the `extract` task. Details: `.frugal/plans/night/iss-218.md`.
 
 Per-message calls are primary (ISS-166): hl7core-py `tokenize`/`tokenize-scan`/`extract-scan` and C++ hl7core `tokenize`/`extract` run with `group` = 1 (hl7core-py
 `hl7core.bench.scan_one`, C++ one timed `parse` per record; p50/p99 per message). `run_bench.py --group-size 1 8 64 512 --no-ledger

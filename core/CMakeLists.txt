@@ -51,6 +51,8 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_engines_bench PRIVATE hl7core)
     add_executable(hl7core_router_bench bench/router_bench.cpp)
     target_link_libraries(hl7core_router_bench PRIVATE hl7core)
+    add_executable(hl7core_dispatch_bench bench/dispatch_bench.cpp)   # ISS-217
+    target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
 endif()
 if(HL7CORE_BUILD_TESTS)
     add_subdirectory(tests)
