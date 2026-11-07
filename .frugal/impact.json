@@ -7,7 +7,9 @@
   "impl_component": {},
   "class_rules": {
     "all": [
-      "bench/profiles/extract4.profile.json"
+      "bench/profiles/extract4.profile.json",
+      "tools/data/engine_ids.yaml",
+      "tools/data/engine_policy.yaml"
     ],
     "none": [
       "AGENTS.md",

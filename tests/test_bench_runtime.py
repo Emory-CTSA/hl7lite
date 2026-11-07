@@ -533,6 +533,21 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     rows = {t: run_bench.run_external(a, "hl7core", spec, t, ("g", lst, [f]), 1, tmp_path)[0] for t in ("extract", "full")}
     assert not rows["full"].get("skipped"), rows["full"]
     assert rows["full"]["checks"] == rows["extract"]["checks"] and rows["full"]["checks"]["obx"] > 0
+    # frugal: verifies ISS-228  Session rows/msg per kind (full) next to the extract-bed rows/msg, same corpus
+    errs = {}
+    for name, extra in (("full", []), ("bed", ["--extract-bed"])):
+        task = "full" if name == "full" else "extract"
+        p = subprocess.run([str(exe), "--task", task, *extra, "--corpus", str(f), "--budget", "0", "--out", str(tmp_path / f"{name}.json")],
+                           capture_output=True, text=True, timeout=120)
+        errs[name] = p.stderr
+    # counts sum every pass (labelled all-pass; a multiple of the corpus), rows/msg is the comparable figure
+    n = f.read_bytes().count(b"MSH|")
+    sess = re.search(r"^session: all-pass msgs=(\d+) rows=(\d+) rows/msg=([\d.]+)$", errs["full"], re.M)
+    assert sess and int(sess[1]) % n == 0 and int(sess[1]) >= n and int(sess[2]) > 0
+    assert re.search(r"^session kind \w+: all-pass rows=\d+ rows/msg=[\d.]+$", errs["full"], re.M)
+    bed = re.search(r"^extract-bed: all-pass msgs=(\d+) rows=\d+ rows/msg=[\d.]+ ", errs["bed"], re.M)
+    assert bed and int(bed[1]) % n == 0
+    assert re.search(r"^extract-bed shape: all-pass float rows=\d+ list rows=\d+$", errs["bed"], re.M)
 
 
 def _hl7core_py_ready():

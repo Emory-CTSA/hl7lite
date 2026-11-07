@@ -76,6 +76,10 @@ bool g_records = false;        // --task records: the equal-work records task (I
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_bed = false;            // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
+// frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's BedReport when it ends
+constexpr std::size_t kSessKinds = 16;
+std::atomic<unsigned long long> g_sess_msgs{0}, g_sess_rows[kSessKinds];
+std::atomic<unsigned long long> g_bed_rows_shape[2];   // frugal: ISS-228  extract-bed rows by batch shape: [0] float column, [1] float list
 bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
@@ -301,6 +305,11 @@ struct Hl7coreRunner {
         State& operator=(const State&) = delete;
         ~State() {  // ends on its worker thread: hand this thread's number-decode counters to the total
 #if !HL7CORE_RUNNER_LEGACY_LIB
+            if (bed) {   // frugal: ISS-228
+                const auto& r = bed->report();
+                g_sess_msgs.fetch_add(r.messages, std::memory_order_relaxed);
+                for (std::size_t i = 0; i < r.rows.size() && i < kSessKinds; ++i) g_sess_rows[i].fetch_add(r.rows[i], std::memory_order_relaxed);
+            }
             if constexpr (hl7core::kNumberStats) {
                 std::lock_guard<std::mutex> lk(g_stats_mu);
                 g_stats += hl7core::number_stats();
@@ -540,7 +549,8 @@ struct Hl7coreRunner {
     // frugal: ISS-218
     // --extract-bed (extract task): Session's work as far as PlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
     // (dt), MSH-9 (partition_key: MSH-9.1/9.2 codes), MSH-3, MSH-4, OBX-3, OBX-6 (text dictionaries), MSH-11 and OBX-11 (code, if the version has a table), OBX-5 by
-    // OBX-2 through the built-in router (NM -> float column; NA -> float list column). The extractor has no string target: MSH-10, PV1-3, OBX-2, -4, -7, -8, -21 (and any
+    // OBX-2 through the built-in router (NM -> float column; NA -> float list column); ISS-228 adds OBR-7/OBR-8 (dt, first OBR). Not mirrored (5a/5b/5c): string
+    // columns, message-level/OBR-group scope, one row per OBX instead of per routed OBX, sibling typing of OBX-5 by OBX-2, value_text/samples_text. The extractor has no string target: MSH-10, PV1-3, OBX-2, -4, -7, -8, -21 (and any
     // field it cannot type) go as text to the extras column of their row. No value_rules (the emory profile has none; Session routes by its own kind rules). The
     // shape of OBX-5 differs per row (float vs list), so a message goes to the list batch when its first OBX-2 is NA, else the float batch (one scan, in the timed
     // region). Batches are replaced every g_take_every messages (--group), summing their bytes as `full` does.
@@ -556,6 +566,9 @@ struct Hl7coreRunner {
                 {"obx14_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obx14_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx14_z", HL7C_T_INT16, HL7C_T_INT16, true},
                 {"msh11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh11s", HL7C_T_STRING, HL7C_T_STRING, true},
                 {"obx11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx11s", HL7C_T_STRING, HL7C_T_STRING, true},
+                // frugal: ISS-228  OBR-7 / OBR-8 (Session's obr_start_ns / obr_end_ns; the first OBR of the message, as Session's first routed OBR for a 1-OBR message)
+                {"obr7_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr7_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obr7_z", HL7C_T_INT16, HL7C_T_INT16, true},
+                {"obr8_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr8_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obr8_z", HL7C_T_INT16, HL7C_T_INT16, true},
             };
             if (w) v.push_back({"obx5", HL7C_T_LIST, HL7C_T_FLOAT32, false});
             else v.push_back({"obx5", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true});
@@ -572,8 +585,9 @@ struct Hl7coreRunner {
             SB sb;
             sb.items = {{msh, 7, 0, 3}, {0, 0, 3, 4, SB::partition_key}, {0, 0, 7, 1, SB::dict_msh3}, {0, 0, 8, 1, SB::dict_msh4},
                         {kObx, 0, 9, 1, SB::dict_obx3}, {kObx, 0, 10, 1, SB::dict_obx6}, {kObx, 14, 11, 3}, {msh, 11, 14, 2}, {kObx, 11, 16, 2},
-                        {kObx, 5, 18, 1}};
-            sb.extras_col = 19;
+                        {kObr, 7, 18, 3}, {kObr, 8, 21, 3},   // frugal: ISS-228
+                        {kObx, 5, 24, 1}};
+            sb.extras_col = 25;
             (void)w;
             return sb;
         };
@@ -596,6 +610,7 @@ struct Hl7coreRunner {
         const std::int64_t before = slot->rows();
         const auto r = st.bed_ex->store_rows(m, *slot, bed_binding(wave), kObx, st.bed_rep);
         g_bed_rows.fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);
+        g_bed_rows_shape[wave ? 1 : 0].fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);   // frugal: ISS-228
         g_bed_msgs.fetch_add(1, std::memory_order_relaxed);
         g_bed_typed.fetch_add(r.typed, std::memory_order_relaxed);
         g_bed_extras.fetch_add(r.extras, std::memory_order_relaxed);
@@ -1248,8 +1263,23 @@ int main(int argc, char** argv) {
     if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
     if (g_bed)   // frugal: ISS-218  over all passes (warm-up included): rows per message is the comparable figure
-        std::fprintf(stderr, "extract-bed: msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_bed_msgs.load(), g_bed_rows.load(),
+        std::fprintf(stderr, "extract-bed: all-pass msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_bed_msgs.load(), g_bed_rows.load(),
                      g_bed_msgs ? double(g_bed_rows) / double(g_bed_msgs) : 0.0, g_bed_typed.load(), g_bed_extras.load());
+    if (g_bed)   // frugal: ISS-228  by batch shape, the rows of one message go to one shape
+        std::fprintf(stderr, "extract-bed shape: all-pass float rows=%llu list rows=%llu\n", g_bed_rows_shape[0].load(), g_bed_rows_shape[1].load());
+#if !HL7CORE_RUNNER_LEGACY_LIB
+    if (g_full && !g_bed && g_sess_msgs) {   // frugal: ISS-228  Session rows per message, total and per profile kind (equal-work check against extract-bed)
+        // msgs/rows sum every pass the harness drives (prefix checks, warm-up, measured passes; the runner cannot tell them
+        // apart), so they are multiples of the corpus; rows/msg is the comparable figure. Labelled like the extract-bed line.
+        unsigned long long tot = 0;
+        for (auto& r : g_sess_rows) tot += r.load();
+        const double msgs = double(g_sess_msgs.load());
+        std::fprintf(stderr, "session: all-pass msgs=%llu rows=%llu rows/msg=%.3f\n", g_sess_msgs.load(), tot, double(tot) / msgs);
+        const auto& kinds = full_profile()->kinds;
+        for (std::size_t i = 0; i < kinds.size() && i < kSessKinds; ++i)
+            if (g_sess_rows[i]) std::fprintf(stderr, "session kind %s: all-pass rows=%llu rows/msg=%.3f\n", kinds[i].name.c_str(), g_sess_rows[i].load(), double(g_sess_rows[i]) / msgs);
+    }
+#endif
     if (stats && rc == 0) print_number_stats();
     return rc;
 }
