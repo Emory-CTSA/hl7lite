@@ -1,0 +1,22 @@
+[
+  {"ref": "$1", "type": "issue", "title": "dispatch_bench: direct vs routed vs PlanExtractor decode of the same OBX-5 fields (R2 measurement)",
+   "tags": ["task"],
+   "body": "eval/benches/micro (today core/bench). (a) detail::float_token/decode_floats as bed_rows does; (b) RoutingTable::obx5 lookup + engine decode, with and without a per-message-type plan cache; (c) PlanExtractor::store_rows with bed-kind StoreBindings. ns/OBX and ns/message, group 1 and 100, pinned core, --budget 0. Rule: (b) within ~5% of (a) -> Session on PlanExtractor; else cheaper lookup first. Plan: .frugal/plans/r2-r23-bench.md A.",
+   "links": {"part_of": ["ISS-202"]}},
+  {"ref": "$2", "type": "issue", "title": "session_vs_extractor: runner full/full-take vs extract with the same bed columns (--extract-bed)",
+   "tags": ["task"],
+   "body": "hl7core_runner gains --extract-bed (PlanExtractor configured with the bed-kind columns); same synthetic corpus, group 1 and 100; ns/message, ns/OBX, rows/s, peak RSS. End-to-end gap that dispatch_bench explains. Plan B.",
+   "links": {"part_of": ["ISS-202"], "depends_on": ["$1"]}},
+  {"ref": "$3", "type": "issue", "title": "glue_bench: Session.add/take overhead through pybind11, nanobind and cffi ABI-mode prototypes (R23)",
+   "tags": ["task"],
+   "body": "eval/benches/python. Prototypes _core_nb (nanobind) and _core_cffi (generated from hl7core_c.h, numpy views via np.frombuffer) with create/add/take/report; us/call overhead over the C ABI time from session_vs_extractor, group 1 and 100; import time, wheel size, build requirements. Decides the glue (CON-011) and whether the C ABI stays (rule in API_REVIEW.md R23). Plan C.",
+   "links": {"part_of": ["ISS-208"], "depends_on": ["$2"]}},
+  {"ref": "$4", "type": "issue", "title": "kernel_bench: per-kernel, per-ISA-level selection table from measurements of every tier (R24)",
+   "tags": ["task"],
+   "body": "eval/benches/micro. Every implementation of every tiered kernel (API_REVIEW.md 5.4.1) on short fields, long NA lists, long messages; v2 build (scalar/SSE2/SSE4) and v3 build (+AVX2). Output: checked-in selection table {v2, v3} per kernel with its measurements; at least two v3 machines before an entry is fixed (CON-007). Plan D.",
+   "links": {"part_of": ["REQ-058"]}},
+  {"ref": "$5", "type": "issue", "title": "Synthetic PHI-free bench corpus per kind and mixed (gen_corpus.py, seeded, explicit offsets, float32-exact waveform)",
+   "tags": ["task"],
+   "body": "10k messages per kind (vitals, alarm, waveform, ADT), 50k mixed at production ratio; ISS-206 token rules; used by all four benches. Plan: Corpus.",
+   "links": {"part_of": ["CAP-006"]}}
+]
