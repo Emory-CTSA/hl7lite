@@ -8,6 +8,20 @@ def test_abi_version_matches_headers():
     assert hl7core._core.abi_version() == hl7core.ABI_VERSION
 
 
+# frugal: verifies ISS-225
+def test_enum_name_groups_are_exposed():
+    c = hl7core._core
+    assert c.take_names() == ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
+    assert c.item_kind_names()[0] == "none" and "partition_key" in c.item_kind_names()
+    assert c.split_names() == ["auto", "blank", "mllp", "msh"]
+    assert c.type_names()[:2] == ["bool", "int8"] and "extras" in c.type_names()
+    assert c.profile_error_names()[0] == "ok" and "json_syntax" in c.profile_error_names()
+    t = c.time_error_names()  # index = TimeErr; retired slots 7 and 8 are None
+    assert len(t) == 10 and t[7] is None and t[8] is None and t[9] == "no_zone" and t[1] == "too_short"
+    from hl7core.session import TYPE_NAMES
+    assert TYPE_NAMES[11] == "extras"
+
+
 # frugal: verifies ISS-186
 def test_older_library_is_refused_by_abi_version(monkeypatch):
     """A binding built against the live header, run against an older library: the import-time check refuses it, naming both

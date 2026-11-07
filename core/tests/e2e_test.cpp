@@ -208,7 +208,7 @@ TEST_CASE("e2e: OBX.5 typed values per data type, 2.3 and 2.6") {
       CHECK_FALSE(valid(t, 0, 0));
     }
     CHECK(r.rep.undecoded == 0);
-    CHECK(r.rep.bad == 0);
+    CHECK(r.rep.values.bad == 0);
     // SN "<^5": comparator "<" (op lt), num1 5, no num2 -> null
     constexpr ColumnDesc kCmp[] = {{"op", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
                                    {"n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
@@ -260,9 +260,9 @@ TEST_CASE("e2e: ORU store_rows, 2.3 and 2.6: typed columns, extras positions, co
     // counters: typed = OBX1.5, OBX1.14, MSH.7, OBX3.5 (first repetition), OBX6.5 (SN number)
     CHECK(res.typed == 5);
     CHECK(r.rep.undecoded == res.extras);
-    CHECK(r.rep.bad == 0);
-    CHECK(r.rep.rounded == 0);
-    CHECK(r.rep.too_wide == 0);
+    CHECK(r.rep.values.bad == 0);
+    CHECK(r.rep.values.rounded == 0);
+    CHECK(r.rep.values.too_wide == 0);
     CHECK_FALSE(r.rep.error);
     CHECK(res.typed + res.extras == r.want_values({{kObx, 5}, {kObx, 14}, {kMsh, 7}}));
     // extras, per row. Row 0: message-level extras plus OBX 1's own undecoded fields (1 id, 2 type, 3 identifier, 6 units, 11 status)
@@ -371,7 +371,7 @@ TEST_CASE("e2e: ADT PID/PV1, 2.3 and 2.6: TS and money columns, version-specific
     CHECK(at(e, "PV1", 1, 47).empty());
     CHECK(r.rep.undecoded == res.extras);
     CHECK(res.typed + res.extras == r.want_values({{kMsh, 7}, {kPid, 7}, {kPid, 29}, {kPid, 33}, {kPv1, 44}, {kPv1, 47}}));
-    CHECK(r.rep.bad == 0);
+    CHECK(r.rep.values.bad == 0);
     // the router tables differ by version: XPN (PID-5) has a date plan only from 2.5 (its components 12-13 are new there)
     if (v26) CHECK(RoutingTable::builtin().plan_name(r.ex.plan(r.m, r.first(kPid), 5).id) == "xpn_dates");
     CHECK(r.ex.plan(r.m, r.first(kPid), 5).none() == !v26);
@@ -434,11 +434,11 @@ TEST_CASE("e2e: parse_batch of ADT 2.3, 2.6, garbage and a bad date: BatchReport
   CHECK(idx == std::vector<std::size_t>{0, 1, 3});
   CHECK(b.rows() == 3);
   // the "1980XX03" PID-7 is one bad token (not a decoded value): counted once, row 2's PID-7 is null and kept raw
-  CHECK(rep.bad == 1);
-  CHECK(rep.rounded == 0);
-  CHECK(rep.too_wide == 0);
+  CHECK(rep.values.bad == 1);
+  CHECK(rep.values.rounded == 0);
+  CHECK(rep.values.too_wide == 0);
   CHECK_FALSE(rep.error);
-  CHECK(rep.undecoded + rep.bad == extras);   // the bad token is kept as an extra but counted as bad, not undecoded
+  CHECK(rep.undecoded + rep.values.bad == extras);   // the bad token is kept as an extra but counted as bad, not undecoded
   CHECK(typed == std::vector<std::size_t>{5, 6, 5});   // 2.3 has no PID-33; the bad date is not typed
   CHECK((valid(b, 3, 0) && valid(b, 3, 1) && !valid(b, 3, 2)));
   const auto e2 = extras_of(b, 17, 2);

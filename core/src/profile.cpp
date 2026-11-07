@@ -16,32 +16,14 @@ namespace hl7core {
 
 // frugal: REQ-036
 const char* profile_err_name(ProfileErr e) {
-  switch (e) {
-    case ProfileErr::ok: return "ok";
-    case ProfileErr::json_syntax: return "json_syntax";
-    case ProfileErr::wrong_type: return "wrong_type";
-    case ProfileErr::missing_key: return "missing_key";
-    case ProfileErr::unknown_key: return "unknown_key";
-    case ProfileErr::bad_format: return "bad_format";
-    case ProfileErr::bad_value: return "bad_value";
-    case ProfileErr::reserved_name: return "reserved_name";
-    case ProfileErr::unknown_table: return "unknown_table";
-    case ProfileErr::unknown_recipe: return "unknown_recipe";
-    case ProfileErr::duplicate_id: return "duplicate_id";
-    case ProfileErr::shadowed_rule: return "shadowed_rule";
-    case ProfileErr::bad_regex: return "bad_regex";
-    case ProfileErr::unknown_transform: return "unknown_transform";
-    case ProfileErr::undefined_output: return "undefined_output";
-    case ProfileErr::component_range: return "component_range";
-    case ProfileErr::bad_capture: return "bad_capture";
-    case ProfileErr::bad_template: return "bad_template";
-    case ProfileErr::bad_predicate: return "bad_predicate";
-    case ProfileErr::recipe_cycle: return "recipe_cycle";
-    case ProfileErr::coding_missing: return "coding_missing";
-    case ProfileErr::coding_hash_mismatch: return "coding_hash_mismatch";
-    case ProfileErr::coding_version_mismatch: return "coding_version_mismatch";
-  }
-  return "unknown";
+  static constexpr const char* kNames[] = {
+#define HL7CORE_X(n) #n,
+      HL7CORE_PROFILE_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+  };
+  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(kProfileErrCount));
+  const auto i = static_cast<unsigned>(e);
+  return i < static_cast<unsigned>(kProfileErrCount) ? kNames[i] : "unknown";
 }
 
 const std::vector<std::string>* Table::find(std::string_view key) const {

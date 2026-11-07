@@ -26,33 +26,43 @@ inline constexpr std::size_t kMaxComponents = 64;  // widest field the recipe en
 inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
 // One code per validation class (REQ-019) plus the structural failures that precede them.
+// The one list (frugal: ISS-225): enum, count and names derive from it; append only.
+// The last three are coding-table pins (REQ-038), reported by the pin loader load_coding() in
+// core/tools/profile/coding_compile.hpp, never by load_profile(); the run-time reader CodingTable::load is in coding.hpp.
+#define HL7CORE_PROFILE_ERRORS(X) \
+  X(ok) \
+  X(json_syntax)         /* not valid JSON (offset is set) */ \
+  X(wrong_type)          /* a value of the wrong JSON type */ \
+  X(missing_key)         /* a required key is absent */ \
+  X(unknown_key)         /* a key the format does not define */ \
+  X(bad_format)          /* profile_format is not kProfileFormat */ \
+  X(bad_value)           /* right type, unacceptable value (range, empty, malformed name) */ \
+  X(reserved_name)       /* an output name that collides with a predicate keyword */ \
+  X(unknown_table)       /* a table reference with no such table */ \
+  X(unknown_recipe)      /* a recipe-set reference with no such set */ \
+  X(duplicate_id)        /* two rules, vendors, dispatch rules or examples with the same id */ \
+  X(shadowed_rule)       /* a rule whose `when` is identical to an earlier rule's */ \
+  X(bad_regex)           /* not valid ECMAScript, or outside the RE2-compatible subset */ \
+  X(unknown_transform)   /* a transform name outside the fixed vocabulary */ \
+  X(undefined_output)    /* a reference to an output that is not declared or not yet produced */ \
+  X(component_range)     /* $n beyond the rule's declared component count */ \
+  X(bad_capture)         /* %n with no regex group n in the rule's `when` */ \
+  X(bad_template)        /* template syntax error, or a transform with wrong arguments */ \
+  X(bad_predicate)       /* a `when` clause that is not well formed */ \
+  X(recipe_cycle)        /* recipe() calls that recurse */ \
+  X(coding_missing)           /* a pinned table file cannot be found or opened (or is not a .h7ct file) */ \
+  X(coding_hash_mismatch)     /* the file's body hash differs from the pin, or the file is damaged */ \
+  X(coding_version_mismatch)  /* the file's table version differs from the pin */
 enum class ProfileErr : std::uint8_t {
-  ok,
-  json_syntax,         // not valid JSON (offset is set)
-  wrong_type,          // a value of the wrong JSON type
-  missing_key,         // a required key is absent
-  unknown_key,         // a key the format does not define
-  bad_format,          // profile_format is not kProfileFormat
-  bad_value,           // right type, unacceptable value (range, empty, malformed name)
-  reserved_name,       // an output name that collides with a predicate keyword
-  unknown_table,       // a table reference with no such table
-  unknown_recipe,      // a recipe-set reference with no such set
-  duplicate_id,        // two rules, vendors, dispatch rules or examples with the same id
-  shadowed_rule,       // a rule whose `when` is identical to an earlier rule's
-  bad_regex,           // not valid ECMAScript, or outside the RE2-compatible subset
-  unknown_transform,   // a transform name outside the fixed vocabulary
-  undefined_output,    // a reference to an output that is not declared or not yet produced
-  component_range,     // $n beyond the rule's declared component count
-  bad_capture,         // %n with no regex group n in the rule's `when`
-  bad_template,        // template syntax error, or a transform with wrong arguments
-  bad_predicate,       // a `when` clause that is not well formed
-  recipe_cycle,        // recipe() calls that recurse
-  // Coding-table pins (REQ-038), reported by the pin loader load_coding() in core/tools/profile/coding_compile.hpp,
-  // never by load_profile(). The run-time reader CodingTable::load(ptr, size, expect) is in coding.hpp.
-  coding_missing,           // a pinned table file cannot be found or opened (or is not a .h7ct file)
-  coding_hash_mismatch,     // the file's body hash differs from the pin, or the file is damaged
-  coding_version_mismatch,  // the file's table version differs from the pin
+#define HL7CORE_X(n) n,
+  HL7CORE_PROFILE_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
 };
+inline constexpr int kProfileErrCount = 0
+#define HL7CORE_X(n) +1
+    HL7CORE_PROFILE_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+    ;
 
 // Fixed ASCII name (static storage, never profile text).
 const char* profile_err_name(ProfileErr e);

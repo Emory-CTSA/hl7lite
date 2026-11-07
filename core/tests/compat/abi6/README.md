@@ -17,3 +17,7 @@ Pin the next baseline at the next bump (`HL7C_ABI_VERSION` N -> N+1): `mkdir cor
 `core/include/hl7core/hl7core_c.h` and `schema/generated/hl7core_schema.h` into it, and add a `compat_client.c`,
 `stand_ins.cmake` (and the shim / detect client it builds) written against that header. Additive changes inside an ABI never
 touch this directory.
+
+Exception, owner decision 2026-11-07: ABI 6 was unreleased when step 4 (ISS-222..225: `hl7c_extractor_counter`, enum groups
+PROFILE_ERROR..TIME, the first-too_wide counters) grew it, so both headers were re-pinned from the live ones. From the first
+release of ABI 6 on, the rule above holds without exception.

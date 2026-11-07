@@ -50,7 +50,8 @@ def run_session(fx):
     r = s.report()
     n = r["numbers"]
     out.append(f"# report messages={r['messages']} rounded={n['rounded']} too_wide={n['too_wide']} bad={n['bad']} "
-               f"empty={n['empty']}\n")
+               f"empty={n['empty']} first_too_wide_index={n['first_too_wide_index']} "
+               f"first_too_wide_pos={n['first_too_wide_pos']}\n")
     for g in ("rows", "errors", "time", "patient_to_bed"):
         out.append(_group(g, r[g]))
     return "".join(out)
@@ -98,6 +99,7 @@ def _first_diff(want: str, got: str) -> str:
 # frugal: verifies REQ-069
 # frugal: verifies REQ-068
 # frugal: verifies REQ-067
+# frugal: verifies ISS-223
 @pytest.mark.parametrize("name,run", [("session", run_session), ("extract", run_extract)])
 def test_conformance_matches_expected(name, run):
     fx = _fixtures()

@@ -86,15 +86,24 @@ static void abi_extras(const hl7c_batch* message_error) {
   }
   free(empty.p);
   /* hl7c_enum_name: names for 0.. until NULL; NULL for (uint32_t)-1 and for an unknown group */
-  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_BED_ERROR; ++g) {
-    uint32_t n = 0;
+  /* ISS-225: every group up to the last is contiguous from 0 and non-empty; HL7C_ENUM_TIME alone has a gap
+   * (retired slots 7 and 8 -> NULL, 9 "no_zone") */
+  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_TIME; ++g) {
+    uint32_t n = 0, names = 0, nulls = 0;
     const char* nm;
-    while (n < 1000 && (nm = hl7c_enum_name((hl7c_enum_group)g, n)) != NULL) {
+    for (; n < 64; ++n) {
+      nm = hl7c_enum_name((hl7c_enum_group)g, n);
+      if (!nm) { if (g == HL7C_ENUM_TIME && n < 10) { ++nulls; continue; } break; }
       if (nm[0] == '\0') { fputs("conformance_client: hl7c_enum_name: empty name\n", stderr); exit(1); }
-      ++n;
+      ++names;
     }
-    if (n < 1 || n >= 1000 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
-        (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT)) {
+    if (names < 1 || n >= 64 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
+        (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT) ||
+        (g == HL7C_ENUM_TAKE && n != (uint32_t)HL7C_SESSION_TAKE_FIXED) ||
+        (g == HL7C_ENUM_ITEM_KIND && n != 6) || (g == HL7C_ENUM_SPLIT && n != 4) ||
+        (g == HL7C_ENUM_TIME && (n != 10 || nulls != 2 || hl7c_enum_name(HL7C_ENUM_TIME, 7) || hl7c_enum_name(HL7C_ENUM_TIME, 8) ||
+                                 !hl7c_enum_name(HL7C_ENUM_TIME, 9))) ||
+        (g != HL7C_ENUM_TIME && nulls != 0)) {
       fputs("conformance_client: hl7c_enum_name: bad range\n", stderr);
       exit(1);
     }
@@ -136,9 +145,8 @@ static void run_session(const char* profile_path, int nfx, char** fx, char** msg
   hl7c_batch** bs = calloc((size_t)n, sizeof *bs);
   if (!bs) exit(2);
   CW_CHECK(hl7c_session_take(s, bs, n));
-  static const char* const fixed[] = {"adt_event", "patient_to_bed", "message_unrouted", "message_error"};
   for (int32_t i = 0; i < n; ++i) {
-    const char* label = i < nbed ? NULL : fixed[i - nbed];
+    const char* label = i < nbed ? NULL : hl7c_enum_name(HL7C_ENUM_TAKE, (uint32_t)(i - nbed));   /* frugal: ISS-225 */
     if (i < nbed) CW_CHECK(hl7c_session_bed_kind(s, i, &label));
     take_line(out, label, bs[i]);
   }
@@ -146,9 +154,10 @@ static void run_session(const char* profile_path, int nfx, char** fx, char** msg
   for (int32_t i = 0; i < n; ++i) hl7c_batch_free(bs[i]);
   free(bs);
   /* the one counter enumeration -> "# report" (messages, numbers.*) and one line per group, keys in enumeration order */
-  static const char* const rep[] = {"messages", "numbers.rounded", "numbers.too_wide", "numbers.bad", "numbers.empty"};
+  static const char* const rep[] = {"messages", "numbers.rounded", "numbers.too_wide", "numbers.bad", "numbers.empty",
+                                    "numbers.first_too_wide_index", "numbers.first_too_wide_pos"};   /* ISS-223 */
   cw_puts(out, "# report");
-  for (int k = 0; k < 5; ++k) {
+  for (int k = 0; k < 7; ++k) {
     const char* name = NULL;
     int64_t v = 0;
     int32_t i = 0;

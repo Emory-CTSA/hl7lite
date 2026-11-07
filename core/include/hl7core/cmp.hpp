@@ -87,13 +87,10 @@ inline SnSep sn_sep(std::string_view t) {
 }
 
 // Counters of one decode_sn call, in the style of TimeCount. Tallies count accepted repetitions only.
-struct SnCount {
-  std::size_t parsed = 0;          // repetitions that parsed (stored up to the capacity)
-  std::size_t bad = 0;             // non-empty repetitions that did not
+// frugal: ISS-222  parsed (repetitions), bad, too_wide (numbers outside the f32 rules), rounded: the NumberCounts base
+struct SnCount : NumberCounts {
   std::size_t first_bad_pos = 0;   // byte offset in the field of the first bad repetition; meaningful when bad > 0
   SnErr first_err = SnErr::ok;
-  std::size_t too_wide = 0;        // numbers outside the f32 rules (stored as the nearest float)
-  std::size_t rounded = 0;         // numbers stored as the nearest float
   std::uint32_t err[6] = {};       // bad repetitions per SnErr (index = enumerator; [0] stays 0)
   std::uint32_t ops[7] = {};       // accepted repetitions per CmpOp
   std::uint32_t with_num2 = 0;     // accepted repetitions with a second number

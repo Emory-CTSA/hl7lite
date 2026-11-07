@@ -131,8 +131,8 @@ TEST_CASE("extract: NA waveform -> list<float32>, counters feed BatchReport") {
     CHECK(list_at(b, 0, 0, 1) == 2.5f);
     CHECK(list_at(b, 0, 0, 2) == -3.0f);
     CHECK(list_at(b, 0, 0, 3) == 16777216.0f);   // 2^24+1 rounds to the nearest float
-    CHECK(r.rep.rounded == 1);
-    CHECK(r.rep.too_wide == 0);
+    CHECK(r.rep.values.rounded == 1);
+    CHECK(r.rep.values.too_wide == 0);
     CHECK_FALSE(r.rep.error);
   }
 }
@@ -149,10 +149,10 @@ TEST_CASE("extract: a too_wide token is stored (nearest float), counted, and fla
   CHECK(r.ex.put(r.ex.plan(r.m, obx, 5), r.m.field(obx, 5), r.m, b, 0, 1, 7, 42, rep) == 1);
   b.end_row();
   CHECK(cell<float>(b, 0, 0) == 123456789012.0f);
-  CHECK(rep.too_wide == 1);
+  CHECK(rep.values.too_wide == 1);
   CHECK(rep.error);
-  CHECK(rep.first_too_wide_index == 7);
-  CHECK(rep.first_too_wide_pos == 42);
+  CHECK(rep.first_too_wide.index == 7);
+  CHECK(rep.first_too_wide.pos == 42);
 }
 
 // frugal: verifies REQ-053
@@ -186,27 +186,27 @@ TEST_CASE("extract: float32 boundaries (int32, 2^24, 8/9 digits, 30 digits) coun
   };
   // beyond int32: too_wide + error with record index and field offset; stored as the nearest float
   Out o = run("2147483648", "nm_f32", kF32);
-  CHECK(o.rep.too_wide == 1);
+  CHECK(o.rep.values.too_wide == 1);
   CHECK(o.rep.error);
-  CHECK(o.rep.first_too_wide_index == 3);
-  CHECK(o.rep.first_too_wide_pos == 17);
+  CHECK(o.rep.first_too_wide.index == 3);
+  CHECK(o.rep.first_too_wide.pos == 17);
   CHECK(o.stored);
   CHECK(o.f == 2147483648.0f);
   // int32 max: inside the range rules (rounded to the nearest float), no error
   o = run("2147483647", "nm_f32", kF32);
-  CHECK(o.rep.too_wide == 0);
+  CHECK(o.rep.values.too_wide == 0);
   CHECK_FALSE(o.rep.error);
-  CHECK(o.rep.rounded == 1);
+  CHECK(o.rep.values.rounded == 1);
   // 2^24 exact; 2^24 + 1 is rounded, not an error
   o = run("16777216", "nm_f32", kF32);
-  CHECK((o.rep.too_wide == 0 && o.rep.rounded == 0 && o.f == 16777216.0f));
+  CHECK((o.rep.values.too_wide == 0 && o.rep.values.rounded == 0 && o.f == 16777216.0f));
   o = run("16777217", "nm_f32", kF32);
-  CHECK((o.rep.too_wide == 0 && o.rep.rounded == 1 && o.f == 16777216.0f));
+  CHECK((o.rep.values.too_wide == 0 && o.rep.values.rounded == 1 && o.f == 16777216.0f));
   // decimals: 8 digits pass, 9 digits are too wide
   o = run("1234567.8", "nm_f32", kF32);
-  CHECK((o.rep.too_wide == 0 && !o.rep.error));
+  CHECK((o.rep.values.too_wide == 0 && !o.rep.error));
   o = run("1234567.89", "nm_f32", kF32);
-  CHECK((o.rep.too_wide == 1 && o.rep.error && o.stored));
+  CHECK((o.rep.values.too_wide == 1 && o.rep.error && o.stored));
   // 30 digits, and a token beyond float range (stored as +inf), through the NA list plan
   for (const char* tok : {"123456789012345678901234567890", "1234567890123456789012345678901234567890123"}) {
     Rig r;
@@ -219,17 +219,17 @@ TEST_CASE("extract: float32 boundaries (int32, 2^24, 8/9 digits, 30 digits) coun
     r.ex.put(r.ex.plan(r.m, obx, 5), r.m.field(obx, 5), r.m, b, 0, 1, 5, 9, rep);
     b.end_row();
     REQUIRE(list_len(b, 0, 0) == 2);
-    CHECK(rep.too_wide == 1);
+    CHECK(rep.values.too_wide == 1);
     CHECK(rep.error);
-    CHECK(rep.first_too_wide_index == 5);
-    CHECK(rep.first_too_wide_pos == 9);
+    CHECK(rep.first_too_wide.index == 5);
+    CHECK(rep.first_too_wide.pos == 9);
     CHECK(list_at(b, 0, 0, 1) == std::strtof(tok, nullptr));   // nearest float, +inf beyond range
   }
   // exponent forms: f32 counts them bad (nothing stored); f64 accepts them via parse_double
   o = run("1e3", "nm_f32", kF32);
-  CHECK((o.rep.bad == 1 && !o.stored && !o.rep.error));
+  CHECK((o.rep.values.bad == 1 && !o.stored && !o.rep.error));
   o = run("1e3", "nm_f64", kF64);
-  CHECK((o.rep.bad == 0 && o.stored && o.d == 1000.0));
+  CHECK((o.rep.values.bad == 0 && o.stored && o.d == 1000.0));
 }
 
 // frugal: verifies REQ-053
@@ -290,13 +290,13 @@ TEST_CASE("REQ-053 boundary tokens classify identically in decode_floats (window
     BatchReport rep;
     r.ex.put(r.ex.plan(r.m, obx, 5), r.m.field(obx, 5), r.m, b, 0, 1, 3, 17, rep);
     b.end_row();
-    CHECK(rep.too_wide == (t.f32 == wide ? 1u : 0u));
-    CHECK(rep.rounded == (t.f32 == rounded ? 1u : 0u));
-    CHECK(rep.bad == (t.f32 == bad ? 1u : 0u));
+    CHECK(rep.values.too_wide == (t.f32 == wide ? 1u : 0u));
+    CHECK(rep.values.rounded == (t.f32 == rounded ? 1u : 0u));
+    CHECK(rep.values.bad == (t.f32 == bad ? 1u : 0u));
     CHECK(rep.error == (t.f32 == wide));
     if (t.f32 == wide) {
-      CHECK(rep.first_too_wide_index == 3);
-      CHECK(rep.first_too_wide_pos == 17);
+      CHECK(rep.first_too_wide.index == 3);
+      CHECK(rep.first_too_wide.pos == 17);
     }
     CHECK(valid(b, 0, 0) == (t.f32 != bad));
     if (t.f32 != bad) CHECK(cell<float>(b, 0, 0) == want);
@@ -355,7 +355,7 @@ TEST_CASE("extract: TS dates in MSH-7, PID-7 and PV1-44 -> dt group (UTC ns, dig
     RecordBatch b{std::span<const ColumnDesc>(kDt)};
     CHECK(r.put(segment_tag("MSH"), 7, b, 3) == 0);
     CHECK_FALSE(valid(b, 0, 0));
-    CHECK(r.rep.bad == 1);
+    CHECK(r.rep.values.bad == 1);
   }
 }
 
@@ -425,7 +425,7 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
   RecordBatch b{std::span<const ColumnDesc>(kF64)};
   CHECK(r.put(kObx, 5, b, 1, ruled) == 1);
   CHECK(cell<double>(b, 0, 0) == 123456789012.25);   // exact in a double, which float32 would round
-  CHECK(r.rep.too_wide == 0);
+  CHECK(r.rep.values.too_wide == 0);
 }
 
 // frugal: verifies REQ-055
@@ -600,7 +600,7 @@ TEST_CASE("store: whole message, 2.3 and 2.6: decoded values typed and absent fr
       });
     CHECK(s.res.typed + s.res.extras == want);
     CHECK(r.rep.undecoded == s.res.extras);
-    CHECK(r.rep.bad == 0);
+    CHECK(r.rep.values.bad == 0);
   }
 }
 
@@ -616,7 +616,7 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     REQUIRE(e.size() == 2);
     CHECK((e[0].raw == "x" && e[0].rep == 1 && e[0].comp == 0 && e[0].sub == -1));
     CHECK((e[1].raw == "7" && e[1].rep == 2 && e[1].comp == 0 && e[1].sub == -1));
-    CHECK(r.rep.bad == 1);   // the counter is unchanged by keeping the text
+    CHECK(r.rep.values.bad == 1);   // the counter is unchanged by keeping the text
     // a single bad token is the whole field
     RecordBatch c{std::span<const ColumnDesc>(kF32X)};
     Rig r2;
@@ -625,7 +625,7 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     const auto g = at(t.ex, "OBX", 1, 5);
     REQUIRE(g.size() == 1);
     CHECK((g[0].raw == "12abc" && g[0].rep == -1 && g[0].comp == -1 && g[0].sub == -1));
-    CHECK(r2.rep.bad == 1);
+    CHECK(r2.rep.values.bad == 1);
   }
 }
 
@@ -660,7 +660,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     CHECK(r.put(kPv1, 47, d, 2) == 1);
     CHECK(cell<std::int64_t>(d, 0, 0) == c.mant);
     CHECK(cell<std::int8_t>(d, 1, 0) == c.scale);
-    CHECK(r.rep.too_wide == 0);
+    CHECK(r.rep.values.too_wide == 0);
   }
   {   // a token that is not a number: null, counted bad
     Rig r;
@@ -669,7 +669,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     CHECK(r.put(kPv1, 47, d, 2) == 0);
     CHECK_FALSE(valid(d, 0, 0));
     CHECK_FALSE(valid(d, 1, 0));
-    CHECK(r.rep.bad == 1);
+    CHECK(r.rep.values.bad == 1);
   }
   {   // 21 digits: stored to 18 digits, counted too_wide with the batch error flag, and the exact text is kept in extras
     Rig r;
@@ -677,7 +677,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     const Stored s = store(r, msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "123456789012345678901.5"), kDecX,
                            {{kPv1, 47, 0, 2}}, d);
     CHECK(cell<std::int64_t>(d, 0, 0) == 123456789012345679LL);   // 18 digits, rounded half away from zero
-    CHECK(r.rep.too_wide == 1);
+    CHECK(r.rep.values.too_wide == 1);
     CHECK(r.rep.error);
     const auto e = at(s.ex, "PV1", 1, 47);
     REQUIRE(e.size() == 1);

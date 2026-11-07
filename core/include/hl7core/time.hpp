@@ -36,20 +36,26 @@
 
 namespace hl7core {
 
+// The one list (frugal: ISS-225): X(name, value). 7, 8 retired (ISS-119: gap and fold local times resolve; they were
+// nonexistent_local, ambiguous_local). The numbers stay reserved: TimeCount::err and the dt err_class of the C ABI index
+// by enumerator. A later enumeration group (HL7C_ENUM_TIME) is one enumerator over kTimeErrSlots / time_err_name.
+#define HL7CORE_TIME_ERRORS(X) \
+  X(ok, 0) \
+  X(too_short, 1)     /* a digit count that is neither 14 nor 4, 6, 8, 10, 12 (the short forms) */ \
+  X(bad_char, 2)      /* anything but digits, one '.' plus 1..9 digits, and a trailing +/-HHMM */ \
+  X(bad_date, 3)      /* year 0, month, or day out of range (leap years honoured) */ \
+  X(bad_time, 4)      /* hour > 23, minute > 59 or second > 59 */ \
+  X(bad_offset, 5)    /* offset hour > 23, minute > 59, or off the 15-minute grid beyond the repair tolerance */ \
+  X(out_of_range, 6)  /* the instant does not fit int64 nanoseconds */ \
+  X(no_zone, 9)       /* the profile names a zone this system's tzdb does not know (or has no tzdb) */
 enum class TimeErr : std::uint8_t {
-  ok = 0,
-  too_short,          // a digit count that is neither 14 nor 4, 6, 8, 10, 12 (the short forms)
-  bad_char,           // anything but digits, one '.' plus 1..9 digits, and a trailing +/-HHMM
-  bad_date,           // year 0, month, or day out of range (leap years honoured)
-  bad_time,           // hour > 23, minute > 59 or second > 59
-  bad_offset,         // offset hour > 23, minute > 59, or off the 15-minute grid beyond the repair tolerance
-  out_of_range,       // the instant does not fit int64 nanoseconds
-  // 7, 8 retired (ISS-119: gap and fold local times resolve; they were nonexistent_local, ambiguous_local). The numbers stay
-  // reserved: TimeCount::err and the dt err_class of the C ABI index by enumerator.
-  no_zone = 9,        // the profile names a zone this system's tzdb does not know (or has no tzdb)
+#define HL7CORE_X(n, v) n = v,
+  HL7CORE_TIME_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
 };
+inline constexpr int kTimeErrSlots = static_cast<int>(TimeErr::no_zone) + 1;  // slots 0..9; 7 and 8 retired (no name)
 
-// Fixed ASCII name (static storage).
+// Fixed ASCII name (static storage); "?" for a retired or unknown slot.
 const char* time_err_name(TimeErr e);
 
 // frugal: REQ-036

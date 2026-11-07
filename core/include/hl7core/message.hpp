@@ -13,6 +13,8 @@
 #include <cstring>
 #include <memory>
 #include <span>
+
+#include "hl7core/report.hpp"
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -319,27 +321,36 @@ inline constexpr std::size_t kNoOffset = static_cast<std::size_t>(-1);
 // ValueCount it got from the engine). Only integers and positions are held: no input text.
 // frugal: REQ-066
 struct BatchReport {
-  std::size_t records = 0, parsed = 0, quarantined = 0;
-  std::size_t too_wide = 0, rounded = 0, bad = 0;   // summed over the values reported by the callbacks
-  std::size_t undecoded = 0;                        // plan entries / extra tokens the extract layer could not store (no column for the target, P6b)
+  std::size_t records = 0, parsed = 0, quarantined = 0;   // parsed = messages (NumberCounts::parsed = values: why `values` is a member)
+  NumberCounts values;                              // summed over the values reported by the callbacks (frugal: ISS-222)
+  std::size_t undecoded = 0;                       // plan entries / extra tokens the extract layer could not store (no column for the target, P6b)
   std::size_t escaped_names = 0;                    // segment names with invalid UTF-8 stored with `\xNN` escapes (extras child; per store call)
   bool error = false;                            // too_wide > 0
-  std::size_t first_too_wide_index = kNoIndex;      // batch position of the first message with a too_wide value
-  std::uint32_t first_too_wide_pos = 0;             // byte offset of its field in that record (field start: ValueCount holds no token position)
-  static constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
+  FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
+  static constexpr std::size_t kNoIndex = FirstTooWide::kNoIndex;
   // frugal: REQ-053
+  void add_values(std::size_t record_index, std::uint32_t field_pos, const NumberCounts& n) {
+    values.add(n);
+    if (!n.too_wide) return;
+    error = true;
+    first_too_wide.note(record_index, field_pos);
+  }
+  // Legacy shape (rounded, too_wide, bad); the engines' decode results convert via NumberCounts.
   void add_values(std::size_t record_index, std::uint32_t field_pos, std::size_t rounded_n, std::size_t too_wide_n, std::size_t bad_n) {
-    rounded += rounded_n;
-    bad += bad_n;
-    if (!too_wide_n) return;
-    if (!error) {
-      error = true;
-      first_too_wide_index = record_index;
-      first_too_wide_pos = field_pos;
-    }
-    too_wide += too_wide_n;
+    NumberCounts n;
+    n.rounded = rounded_n, n.too_wide = too_wide_n, n.bad = bad_n;
+    add_values(record_index, field_pos, n);
   }
 };
+
+// The counters the extract layer owns, by name (frugal: ISS-222, ISS-224): undecoded, escaped_names, then numbers.*.
+// fn(group, key, int64); group "" = no group. The extractor handle adds its own records/rows/typed/extras.
+template <class F>
+void for_each_counter(const BatchReport& r, F&& fn) {
+  fn("", "undecoded", static_cast<std::int64_t>(r.undecoded));
+  fn("", "escaped_names", static_cast<std::int64_t>(r.escaped_names));
+  for_each_number_counter(r.values, r.first_too_wide, false, fn);
+}
 
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad
 // record never stops the batch. `base` is only used to compute Quarantine::offset. on_ok may take a third

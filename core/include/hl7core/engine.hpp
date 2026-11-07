@@ -50,11 +50,8 @@ enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 // Result of one decode call. Fields an engine cannot produce stay 0. first_bad_pos is a byte offset into the field (never
 // input text), meaningful only when bad > 0 and the engine's caps.reports_bad_pos is set. err_class: dt only, the TimeErr
 // of the first bad token.
-struct ValueCount {
-  std::size_t parsed = 0;         // tokens that parsed (stored up to the capacity)
-  std::size_t bad = 0;            // non-empty tokens that did not parse
-  std::size_t too_wide = 0;       // valid but outside the type's range rules (f32: stored as the nearest float and also in parsed)
-  std::size_t rounded = 0;        // stored as the nearest representable value (float32 mantissa above 2^24)
+// frugal: ISS-222  the counts are a NumberCounts base (parsed, bad, too_wide, rounded, empty); one counting type
+struct ValueCount : NumberCounts {
   std::size_t first_bad_pos = 0;
   std::uint8_t err_class = 0;
   std::size_t unknown = 0;        // code: tokens not in the table (stored as index 1, also in parsed)
@@ -205,7 +202,7 @@ class IntEngine {
   ValueCount decode(std::string_view field, const Separators& seps, I* out, std::size_t cap) const {
     NumberCount c;
     decode_ints<I>(field, seps, out, cap, c);
-    return ValueCount{c.parsed, c.bad, 0, 0, 0, 0};
+    return ValueCount{c};
   }
   EngineResult<I> reference(std::string_view token) const { return detail::ref_int<I>(token); }
 };
@@ -227,7 +224,7 @@ class F32 {
   ValueCount decode(std::string_view field, const Separators& seps, float* out, std::size_t cap) const {
     NumberCount c;
     decode_floats(field, seps, out, cap, c);
-    return ValueCount{c.parsed, c.bad, c.too_wide, c.rounded, 0, 0};
+    return ValueCount{c};
   }
   EngineResult<float> reference(std::string_view token) const { return detail::ref_f32(token); }
 };
@@ -243,7 +240,7 @@ class F64 {
   ValueCount decode(std::string_view field, const Separators& seps, double* out, std::size_t cap) const {
     NumberCount c;
     decode_numbers_f64(field, seps, out, cap, c);
-    return ValueCount{c.parsed, c.bad, 0, 0, 0, 0};
+    return ValueCount{c};
   }
   EngineResult<double> reference(std::string_view token) const {
     EngineResult<double> r;

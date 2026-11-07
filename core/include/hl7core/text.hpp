@@ -12,6 +12,8 @@
 #include <limits>
 #include <string>
 #include <string_view>
+
+#include "hl7core/report.hpp"
 #include <type_traits>
 
 #include "message.hpp"
@@ -213,12 +215,8 @@ inline bool parse_double(std::string_view t, double& v) {
   return true;
 }
 
-struct NumberCount {
-  std::size_t parsed = 0;  // tokens that parsed as numbers (f was called for each)
-  std::size_t bad = 0;     // non-empty tokens that did not parse
-  std::size_t too_wide = 0;  // decode_floats only: valid numbers outside the float32 rules (stored as the nearest float, also in parsed)
-  std::size_t rounded = 0;   // decode_floats only: stored, but as the nearest float (counted in parsed too)
-};
+// frugal: ISS-222  the one counting type (report.hpp). too_wide / rounded: decode_floats only; `empty` is not set by the decoders.
+using NumberCount = NumberCounts;
 
 // Shape counters of the number decode (for_each_number, decode_numbers): which kernel took how many tokens, how often
 // a shape was sniffed, locked and lost. Counted only when the build defines HL7CORE_NUMBER_STATS=1 (every counting

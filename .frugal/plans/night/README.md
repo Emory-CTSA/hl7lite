@@ -32,12 +32,12 @@ order: `docs/API_REVIEW.md` section 5 (5.3 order, 5.4.5 measurements). Per-task 
 - The commit hook needs `frugal test --changed` run as its own command first.
 
 ## Owner decisions still open
-- R2/R10/R23 confirmation of the 5.4.5 readings (Session on PlanExtractor after the three store_rows costs are removed;
-  nanobind glue; C ABI stays).
-- R24 kernel selection table needs kernel_bench on two v3 machines.
+- Decided 2026-11-07: R2 accepted (Session on PlanExtractor after the three store_rows costs are removed); R23 pybind11 now,
+  nanobind revisited later; R24 table from the owner's one machine, re-measured on a second v3 machine later.
+- R10 waits for R2 to land.
 - Step 10 (directory move) prepared only after steps 4-9; not started.
 
 ## Next steps (5.3 order)
-4. R4 reports + R5 generated tables (ISS-210, ISS-213). 5. Session-on-PlanExtractor design (`session-on-planextractor.md`,
-not written yet) + R25 parity rules (ISS-211, ISS-212, ISS-215). 7b. R11/R12 binding slimming with nanobind. 8. R14/R24
+4. R4 reports + R5 generated tables (no items yet; plan `r4-r5-reports-tables.md`). 5. Session-on-PlanExtractor design
+(`session-on-planextractor.md`) + R25 parity rules (ISS-211, ISS-212, ISS-213, ISS-215). ISS-210 belongs to step 8 (R24). 7b. R11/R12 binding slimming (pybind11; nanobind revisited later). 8. R14/R24
 SIMD tiers (ISS-216, ISS-220). 9. R17/R21 framing and targets. 10. ISS-207 move. 11. R16 docs.

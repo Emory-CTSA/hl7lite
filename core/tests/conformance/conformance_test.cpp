@@ -102,13 +102,15 @@ string run_session(const std::vector<Fixture>& fx) {
   const BedReport& r = rb.report();
   out += "# report messages=" + std::to_string(r.messages) + " rounded=" + std::to_string(r.numbers.rounded) +
          " too_wide=" + std::to_string(r.numbers.too_wide) + " bad=" + std::to_string(r.numbers.bad) +
-         " empty=" + std::to_string(r.numbers.empty) + "\n";
-  group(out, "rows", r.rows);
-  group(out, "errors", r.errors);
-  group(out, "time", r.time);
-  const auto& p = r.patient_to_bed;
-  group(out, "patient_to_bed", {{"obs", p.obs}, {"null_pid", p.null_pid}, {"null_time", p.null_time},
-                                {"dropped_no_pid", p.dropped_no_pid}, {"pid_conflict", p.pid_conflict}});
+         " empty=" + std::to_string(r.numbers.empty) + " first_too_wide_index=" + std::to_string(r.first_too_wide.index_or_none()) +
+         " first_too_wide_pos=" + std::to_string(r.first_too_wide.pos_or_none()) + "\n";
+  // the groups come from the one counter enumeration (ISS-222), keys in enumeration order
+  std::map<string, std::map<string, std::uint64_t>> g;
+  for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) g[name];
+  for_each_counter(r, rb.profile(), [&g](const char* grp, std::string_view k, std::int64_t v) {
+    if (auto it = g.find(grp); it != g.end()) it->second[string(k)] = static_cast<std::uint64_t>(v);
+  });
+  for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) group(out, name, g[name]);
   return out;
 }
 
@@ -153,8 +155,8 @@ string run_extract(const std::vector<Fixture>& fx) {
     write_canonical(b, out);
   }
   out += "# report records=" + std::to_string(records) + " rows=" + std::to_string(rows) + " typed=" + std::to_string(typed) +
-         " extras=" + std::to_string(extras) + " rounded=" + std::to_string(rep.rounded) + " too_wide=" + std::to_string(rep.too_wide) +
-         " bad=" + std::to_string(rep.bad) + " undecoded=" + std::to_string(rep.undecoded) +
+         " extras=" + std::to_string(extras) + " rounded=" + std::to_string(rep.values.rounded) + " too_wide=" + std::to_string(rep.values.too_wide) +
+         " bad=" + std::to_string(rep.values.bad) + " undecoded=" + std::to_string(rep.undecoded) +
          " escaped_names=" + std::to_string(rep.escaped_names) + "\n";
   out += "# dict_obx3";
   TextDictionary& d = ex.dictionary(K::dict_obx3);
@@ -189,6 +191,7 @@ std::map<string, string> digests() {
 // frugal: verifies REQ-069
 // frugal: verifies REQ-068
 // frugal: verifies REQ-067
+// frugal: verifies ISS-223
 TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures equal the expected canonical text", "[conformance]") {
   const auto fx = fixtures();
   REQUIRE(fx.size() >= 10);

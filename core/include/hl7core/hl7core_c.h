@@ -82,10 +82,21 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
 
 /* Names of the ABI's enumerations (static text, valid for the life of the library): index 0.. until NULL. NULL for an
  * unknown group or an index out of range. A plain value-return getter, like hl7c_profile_name: value-return getters
- * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status). */
+ * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status).
+ * Every group is contiguous from 0 and non-empty except HL7C_ENUM_TIME, which has retired slots (see there): for it a
+ * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225). */
 typedef enum hl7c_enum_group {
-  HL7C_ENUM_RECORD = 0,     /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
-  HL7C_ENUM_BED_ERROR = 1   /* HL7C_BED_* codes of hl7c_outcome.error */
+  HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
+  HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
+  HL7C_ENUM_PROFILE_ERROR = 2, /* hl7c_profile_error.code (ProfileErr) */
+  HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
+  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key") */
+  HL7C_ENUM_SPLIT = 5,         /* HL7C_SPLIT_* (0 "auto", "blank", "mllp", "msh") */
+  HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
+                                  message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
+  HL7C_ENUM_TIME = 7           /* time error codes (TimeErr, the dt err_class and session time.* names), values 0..9;
+                                  slots 7 and 8 are retired (ISS-119) and return NULL while 9 "no_zone" is a name: the one
+                                  group with a gap. 0 is "ok" (never counted). */
 } hl7c_enum_group;
 HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
 
@@ -150,7 +161,15 @@ HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
 HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);
 /* One row per occurrence of row_segment (OBX); a message without it gives one row. */
 HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
+/* Superseded by hl7c_extractor_counter (ABI 6, ISS-224); kept until ABI 7. */
 HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
+/* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)
+ * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, then
+ * numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
+ * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none).
+ * The same values as hl7c_report (error = too_wide > 0). *name is valid until the next store, reset_report or counter call
+ * that rebuilds the list. Added in ABI 6 (additive). */
+HL7C_API hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
 
 /* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/bed_rows.hpp, docs/HL7CORE_PY.md) ----
@@ -246,8 +265,10 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
 
 /* Cumulative counters until hl7c_session_reset_report (docs/HL7CORE_PY.md section 2, Report), one enumeration: counter i
  * (0.. until HL7C_E_RANGE, position = i) as "group.key" = value. Groups in this order, keys sorted within a group:
- *   messages (no group: add calls); numbers.{bad,empty,rounded,too_wide} (float32 rounding, too wide, not numeric, empty
- *   OBX-5 = null); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second);
+ *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
+ *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
+ *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
+ *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
  *   different). *name is valid until the next add, take or reset_report. */

@@ -103,13 +103,24 @@ bool has_col(const RecordBatch& b, const char* name) {
     if (string(b.column(c).desc.name) == name) return true;
   return false;
 }
-std::uint64_t err(const BedRowBuilder& rb, BedErr e) {
-  const auto it = rb.report().errors.find(bed_err_name(e));
-  return it == rb.report().errors.end() ? 0 : it->second;
-}
+std::uint64_t err(const BedRowBuilder& rb, BedErr e) { return rb.report().errors[static_cast<std::size_t>(e)]; }
 std::uint64_t terr(const BedRowBuilder& rb, const char* k) {
-  const auto it = rb.report().time.find(k);
-  return it == rb.report().time.end() ? 0 : it->second;
+  for (int i = 0; i < kTimeCounterCount; ++i)
+    if (string(time_counter_name(i)) == k) return rb.report().time[static_cast<std::size_t>(i)];
+  return 0;
+}
+// rows stored to a profile kind (by name); the report indexes by profile kind
+std::uint64_t rows_of(const BedRowBuilder& rb, const char* kind) {
+  const auto& ks = rb.profile().kinds;
+  for (std::size_t i = 0; i < ks.size(); ++i)
+    if (ks[i].name == kind) return rb.report().rows[i];
+  return ~std::uint64_t{0};
+}
+bool rows_touched(const BedRowBuilder& rb, const char* kind) {
+  const auto& ks = rb.profile().kinds;
+  for (std::size_t i = 0; i < ks.size(); ++i)
+    if (ks[i].name == kind) return rb.report().rows_touched[i] != 0;
+  return false;
 }
 
 const string kPid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
@@ -205,7 +216,7 @@ TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_row
     CHECK(str(v, "status", 1) == std::nullopt);
     CHECK(i32(v, "obx_seg", 0) == 4);  // MSH PID PV1 OBR OBX
     CHECK(i32(v, "obx_seg", 2) == 6);
-    CHECK(rb.report().rows.at("vitals") == 3);
+    CHECK(rows_of(rb, "vitals") == 3);
     std::int16_t off;
     std::memcpy(&off, v.column(col(v, "msg_tz_offset_min")).data.data(), 2);
     CHECK(off == -300);
@@ -296,6 +307,60 @@ TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR
   CHECK(rb.report().numbers.too_wide == 1);
   CHECK(rb.report().numbers.empty == 1);
   CHECK(err(rb, BedErr::shape) == 0);  // OBX-5 is split on both separators (decode_floats), not cut at the repetition
+}
+
+// frugal: verifies ISS-223
+TEST_CASE("bed rows: the first too_wide value records message ordinal and field byte offset", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  CHECK_FALSE(rb.report().first_too_wide.seen());
+  const string head = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
+  REQUIRE(rb.add(head + "OBX|1|NM|1^SP^MDC||70|bpm\r").err == BedErr::ok);
+  CHECK_FALSE(rb.report().first_too_wide.seen());
+  const string wide = head + "OBX|1|NM|1^SP^MDC||70|bpm\rOBX|2|NM|2^SP^MDC||12345678901|bpm\r";
+  REQUIRE(rb.add(wide).err == BedErr::ok);
+  REQUIRE(rb.add(wide).err == BedErr::ok);  // a later too_wide does not move the first
+  CHECK(rb.report().numbers.too_wide == 2);
+  CHECK(rb.report().first_too_wide.index == 1);
+  CHECK(rb.report().first_too_wide.pos == wide.find("12345678901"));
+  rb.reset_report();
+  CHECK_FALSE(rb.report().first_too_wide.seen());
+  CHECK(rb.report().numbers.too_wide == 0);
+  REQUIRE(rb.add(wide).err == BedErr::ok);
+  CHECK(rb.report().first_too_wide.index == 0);  // ordinal restarts with the report
+}
+
+// frugal: verifies ISS-226
+TEST_CASE("schema: generated column indexes and field tables agree with the record columns", "[bed_rows][schema]") {
+  for (std::size_t k = 0; k < schema::kRecordCount; ++k) {
+    const auto& kd = schema::kinds[k];
+    for (std::size_t c = 0; c < kd.column_count; ++c) {
+      const std::size_t f = schema::field_of[k][c];
+      REQUIRE(f < schema::kFieldCount);
+      CHECK(string(schema::field_names[f]) == kd.columns[c].name);
+      CHECK(schema::field_pos[k][f] == c);
+    }
+    for (std::size_t c = kd.column_count; c < schema::kFieldCount; ++c) CHECK(schema::field_of[k][c] == schema::kNoCol);
+  }
+  static_assert(schema::col::numeric_sample::value == schema::field_pos[HL7C_RECORD_NUMERIC_SAMPLE][schema::f_value]);
+  static_assert(schema::col::message_error::code == schema::field_pos[HL7C_RECORD_MESSAGE_ERROR][schema::f_code]);
+  static_assert(schema::field_pos[HL7C_RECORD_ALARM][schema::f_samples] == schema::kNoCol);
+}
+
+// frugal: verifies ISS-222
+TEST_CASE("bed rows: a kind stored to with 0 rows keeps its key (touched), an untouched kind has none", "[bed_rows]") {
+  BedRowBuilder rb(emory());
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr()).err == BedErr::ok);  // an OBR without OBX: 0 rows
+  CHECK(rows_of(rb, "vitals") == 0);
+  CHECK(rows_touched(rb, "vitals"));
+  CHECK_FALSE(rows_touched(rb, "alarm"));
+  std::map<string, std::int64_t> c;
+  for_each_counter(rb.report(), rb.profile(), [&c](const char* g, std::string_view k, std::int64_t v) {
+    c[string(g) + "." + string(k)] = v;
+  });
+  CHECK(c.count("rows.vitals") == 1);
+  CHECK(c.at("rows.vitals") == 0);
+  CHECK(c.count("rows.alarm") == 0);
+  CHECK(c.at("numbers.first_too_wide_index") == -1);
 }
 
 namespace {
@@ -555,7 +620,7 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   CHECK(str(e, "visit_id_pid18", 0) == "V77");
   CHECK(str(e, "visit_id_pv119", 0) == "VPV1");
   CHECK(str(e, "bed_id", 0) == "T434-01");
-  CHECK(rb.report().rows.at("adt") == 4);
+  CHECK(rows_of(rb, "adt") == 4);
   const RecordBatch& p = rb.outputs().patient_to_bed;
   REQUIRE(p.rows() == 4);
   for (std::size_t r = 0; r < 4; ++r) {
@@ -910,7 +975,7 @@ TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream"
   CHECK(msh_at("20161231235960") == at("20170101000000-0500"));       // offset-less: profile zone
   rb.reset_stream();
   CHECK(msh_at("20241103010000") == at("20241103010000-0400"));
-  CHECK(rb.report().errors.at("multiple_msh") == 1);
+  CHECK(err(rb, BedErr::multiple_msh) == 1);
   CHECK(rb.outputs().adt_events.rows() == static_cast<std::int64_t>(row));
   // take() hands over the batches and starts new ones
   const BedOutputs o = rb.take();
@@ -1267,7 +1332,10 @@ TEST_CASE("bed rows: time counters equal the old time path on DST streams (ISS-1
     INFO(r);
     REQUIRE(i64(e, "msg_time_ns", r) == want_ns[r]);
   }
-  CHECK(rb.report().time == want);
+  std::map<string, std::uint64_t> got;
+  for (int i = 0; i < kTimeCounterCount; ++i)
+    if (rb.report().time[static_cast<std::size_t>(i)]) got[time_counter_name(i)] = rb.report().time[static_cast<std::size_t>(i)];
+  CHECK(got == want);
   CHECK(want["fold_second"] > 0);
   CHECK(want["gap_shifted"] > 0);
 }
@@ -1452,7 +1520,7 @@ string alarm_obx(int k) {  // OBX-14 = 03:05:<k % 60>
 // Every message in order through one builder, and each through a builder of its own: same outcomes, errors and rows.
 void check_against_fresh(const std::vector<string>& msgs) {
   BedRowBuilder warm(emory());
-  std::map<std::string, std::uint64_t> errors;
+  std::array<std::uint64_t, kBedErrCount> errors{};
   std::vector<std::int64_t> rows(warm.outputs().bed.size(), 0);
   std::int64_t unrouted = 0, p2b = 0;
   for (std::size_t i = 0; i < msgs.size(); ++i) {
@@ -1463,7 +1531,7 @@ void check_against_fresh(const std::vector<string>& msgs) {
     CHECK(a.kind == b.kind);
     CHECK(a.err == b.err);
     CHECK(a.rows == b.rows);
-    for (const auto& [k, n] : cold.report().errors) errors[k] += n;
+    for (std::size_t k = 0; k < errors.size(); ++k) errors[k] += cold.report().errors[k];
     for (std::size_t j = 0; j < rows.size(); ++j) rows[j] += cold.outputs().bed[j].rows();
     unrouted += cold.outputs().message_unrouted.rows();
     p2b += cold.outputs().patient_to_bed.rows();

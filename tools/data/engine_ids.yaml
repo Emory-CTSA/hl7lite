@@ -2,3 +2,27 @@
 # (profiles/field_engines/*.h7fe) and generated into core/include/hl7core/generated/engine_ids.hpp. Never reorder or reuse a name.
 # `dec` holds 7 since the first generator reserved it; `dec` and `i64` are built (ISS-078, ISS-097).
 engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32, tod, code, cmp]
+
+# Plan targets (ISS-227): the stored form of a plan entry's target and the engine that decodes it. Order = engine_policy.yaml
+# `targets` = generated::kRoutingTargets (tools/tests/test_engine_ids.py); append-only like the ids (a target's position is its
+# number in the runtime tables). sym: the C++ enumerator t_<sym> (Tgt); engine: a name of `engines`; columns: the consecutive
+# batch columns a value occupies (hl7c_type names, none = no column: a plan using it is a load error); elem: the element type
+# when the first column is a list, else the first column's type. The float_list comp-0 rule and the code index u8/u16 rule
+# stay in core/src/extract.cpp (supported, group_ok).
+targets:
+  - {name: none, sym: none, engine: none, columns: []}
+  - {name: int16, sym: i16, engine: i16, columns: [int16]}
+  - {name: int32, sym: i32, engine: i32, columns: [int32]}
+  - {name: int64, sym: i64, engine: i64, columns: [int64]}
+  - {name: uint16, sym: u16, engine: u16, columns: [uint16]}
+  - {name: float, sym: float, engine: f32, columns: [float32]}
+  - {name: double, sym: double, engine: f64, columns: [float64]}
+  - {name: dt, sym: dt, engine: dt, columns: [timestamp_ns, uint8, int16]}
+  - {name: tod, sym: tod, engine: tod, columns: [int64, uint8, int16]}
+  - {name: code, sym: code, engine: code, columns: [uint8, string]}
+  - {name: tristate, sym: tri, engine: code, columns: [uint8]}
+  - {name: cmp, sym: cmp, engine: cmp, columns: [uint8, float32, float32]}
+  - {name: float_list, sym: flist, engine: f32, columns: [list], elem: float32}
+  - {name: date32, sym: date32, engine: none, columns: []}
+  - {name: b64, sym: b64, engine: none, columns: []}
+  - {name: dec, sym: dec, engine: dec, columns: [int64, int8]}

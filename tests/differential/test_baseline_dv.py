@@ -408,7 +408,7 @@ PINS = {
         '0.1.0': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
         '0.1.5': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
         '0.2.0': ('vitals', 1, ['P1', ''], {'values': ['123456789012']}),
-        'core': ('vitals', None, 1, ['P1'], {'value_text': '123456789012', 'value': 123456790528.0}, {'numbers': {'too_wide': 1}}),
+        'core': ('vitals', None, 1, ['P1'], {'value_text': '123456789012', 'value': 123456790528.0}, {'numbers': {'first_too_wide_pos': 261, 'too_wide': 1}}),  # ISS-223 (index 0 hidden as zero)
     },
     # DV-19
     'non_numeric_nm': {

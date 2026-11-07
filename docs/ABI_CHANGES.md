@@ -77,6 +77,20 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `offsets` NULL: source_offset i; the glue bench, ISS-219, showed cffi needs a batch add; pybind `Session.add_list` now makes one
   add_many call with its real offsets); `hl7c_outcome.patient_to_bed` (observations stored by the message; replaces the per-message report read of
   `add_list`; `hl7c_outcome` grows 48 -> 56 bytes).
+- Added, additive in ABI 6 without a bump (step 4, R4/R5, ISS-222..227; `abi_surface.txt` regenerated, `abi_compat_abi6*` unchanged):
+  - `hl7c_extractor_counter(e, i, &name, &value)`: the plan extractor's named-counter enumeration (shape of `hl7c_session_counter`):
+    `records`, `rows`, `typed`, `extras`, `undecoded`, `escaped_names`, `numbers.{bad,first_too_wide_index,first_too_wide_pos,
+    rounded,too_wide}`. `hl7c_report` and `hl7c_extractor_report` stay, superseded; removal is an ABI 7 compat break.
+  - `hl7c_enum_group` gains `HL7C_ENUM_PROFILE_ERROR` (2), `_TYPE` (3), `_ITEM_KIND` (4), `_SPLIT` (5), `_TAKE` (6: adt_event,
+    patient_to_bed, message_unrouted, message_error) and `_TIME` (7: TimeErr 0..9, retired slots 7 and 8 return NULL: the one
+    group with a gap).
+  - Session counters gain `numbers.first_too_wide_index` / `numbers.first_too_wide_pos` (ISS-223; -1 when none; index = message
+    ordinal since `reset_report`, pos = byte offset of the OBX-5 field in that message). Old clients ignore unknown names.
+  - C++ only (outside the C snapshot): `BatchReport` holds `NumberCounts values` + `FirstTooWide first_too_wide` (was `rounded`,
+    `too_wide`, `bad`, `first_too_wide_index`, `first_too_wide_pos`); `ValueCount`, `SnCount` derive from `NumberCounts`
+    (`NumberCount` is an alias; new `hl7core/report.hpp`); `BedReport` counters are enum-indexed arrays (`errors`, `time`) and vectors
+    (`rows`, by profile kind index), read through `for_each_counter(report, profile, fn)`; `BedErr`/`ProfileErr`/`TimeErr` come
+    from X-macros; `BedOutputs::fixed()`.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

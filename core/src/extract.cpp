@@ -9,11 +9,9 @@
 namespace hl7core {
 namespace {
 
-// Indexes into generated::kRoutingTargets (checked below).
-enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec };
-static_assert(std::string_view(generated::kRoutingTargets[t_flist]) == "float_list" && std::string_view(generated::kRoutingTargets[t_cmp]) == "cmp" &&
-              std::string_view(generated::kRoutingTargets[t_u16]) == "uint16" && std::string_view(generated::kRoutingTargets[t_dt]) == "dt" &&
-              std::string_view(generated::kRoutingTargets[t_dec]) == "dec" && std::string_view(generated::kRoutingTargets[t_i64]) == "int64");
+// Tgt (the index into generated::kRoutingTargets) and kTargets come from engine_ids.yaml (ISS-227); the order is checked by
+// tests/unit/test_engine_ids.py and the count here.
+static_assert(kTargetCount == std::size(generated::kRoutingTargets));
 
 struct Slot {
   bool have = false;
@@ -31,23 +29,13 @@ struct Slot {
 };
 
 // The target this extract layer can decode with the given engine, else t_none (date32, b64, mismatches).
+// frugal: ISS-227  a table lookup (kTargets[t].engine; none = no decoder here) plus the one kept rule: float_list takes whole fields (comp 0)
 Tgt supported(const PlanEntry& e) {
-  switch (e.target) {
-    case t_float: return e.engine == static_cast<std::uint8_t>(EngineId::f32) ? t_float : t_none;
-    case t_flist: return e.engine == static_cast<std::uint8_t>(EngineId::f32) && e.comp == 0 ? t_flist : t_none;
-    case t_double: return e.engine == static_cast<std::uint8_t>(EngineId::f64) ? t_double : t_none;
-    case t_i16: return e.engine == static_cast<std::uint8_t>(EngineId::i16) ? t_i16 : t_none;
-    case t_i32: return e.engine == static_cast<std::uint8_t>(EngineId::i32) ? t_i32 : t_none;
-    case t_u16: return e.engine == static_cast<std::uint8_t>(EngineId::u16) ? t_u16 : t_none;
-    case t_dt: return e.engine == static_cast<std::uint8_t>(EngineId::dt) ? t_dt : t_none;
-    case t_tod: return e.engine == static_cast<std::uint8_t>(EngineId::tod) ? t_tod : t_none;
-    case t_cmp: return e.engine == static_cast<std::uint8_t>(EngineId::cmp) ? t_cmp : t_none;
-    case t_i64: return e.engine == static_cast<std::uint8_t>(EngineId::i64) ? t_i64 : t_none;
-    case t_dec: return e.engine == static_cast<std::uint8_t>(EngineId::dec) ? t_dec : t_none;
-    case t_code: return e.engine == static_cast<std::uint8_t>(EngineId::code) ? t_code : t_none;
-    case t_tri: return e.engine == static_cast<std::uint8_t>(EngineId::code) ? t_tri : t_none;
-    default: return t_none;
-  }
+  if (e.target >= kTargetCount) return t_none;
+  const EngineId want = kTargets[e.target].engine;
+  if (want == EngineId::none || e.engine != static_cast<std::uint8_t>(want)) return t_none;
+  if (e.target == t_flist && e.comp != 0) return t_none;
+  return static_cast<Tgt>(e.target);
 }
 
 bool group_ok(const RecordBatch& b, std::size_t pos, const TargetColumns& tc) {
@@ -151,7 +139,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     }
   }
   Slot slot[kMax];
-  std::size_t rounded = 0, too_wide = 0, bad = 0;
+  NumberCounts nc;   // frugal: ISS-222
   const Separators& seps = m.separators();
   list_.clear();
   // Positions are 0-based; -1 = the whole (repetition: all of them; component / subcomponent: the whole field / component).
@@ -168,7 +156,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
   if (x && plan.n == 0 && !field.empty()) push(-1, -1, -1, field, false);   // no plan: the whole field as text
   if ((any || x) && !field.empty()) {
     const auto count = [&](const ValueCount& c) {
-      rounded += c.rounded, too_wide += c.too_wide, bad += c.bad;
+      nc.add(c);
     };
     // P6c: one token of entry k decoded on its own into `o`; false = rejected (the caller keeps the text).
     // stored: the token becomes the slot's value (a dt value then advances the fold stream, ISS-119)
@@ -431,7 +419,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     if (b.column(c).desc.type == HL7C_T_LIST) b.end_list(c);
     else b.append_null(c);
   }
-  rep.add_values(record, pos, rounded, too_wide, bad);
+  rep.add_values(record, pos, nc);
   rep.undecoded += undec;
   return stored;
 }

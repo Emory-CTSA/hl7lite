@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <limits>
 #include <cstddef>
@@ -11,17 +12,15 @@
 namespace hl7core {
 
 const char* time_err_name(TimeErr e) {
-  switch (e) {
-    case TimeErr::ok: return "ok";
-    case TimeErr::too_short: return "too_short";
-    case TimeErr::bad_char: return "bad_char";
-    case TimeErr::bad_date: return "bad_date";
-    case TimeErr::bad_time: return "bad_time";
-    case TimeErr::bad_offset: return "bad_offset";
-    case TimeErr::out_of_range: return "out_of_range";
-    case TimeErr::no_zone: return "no_zone";
-  }
-  return "?";
+  static constexpr auto kNames = [] {  // retired slots 7, 8 stay null
+    std::array<const char*, kTimeErrSlots> a{};
+#define HL7CORE_X(n, v) a[v] = #n;
+    HL7CORE_TIME_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+    return a;
+  }();
+  const auto i = static_cast<unsigned>(e);
+  return i < static_cast<unsigned>(kTimeErrSlots) && kNames[i] ? kNames[i] : "?";
 }
 
 namespace {

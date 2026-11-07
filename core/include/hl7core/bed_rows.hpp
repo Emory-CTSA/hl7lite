@@ -34,6 +34,7 @@
 // Profile is shared.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -56,24 +57,34 @@
 namespace hl7core {
 
 // Why a message stored nothing (rejects) or what was counted while keeping it (the rest). Names: bed_err_name().
+// The one list of codes (frugal: ISS-225): enum, count and names derive from it; append only (values are ABI).
+#define HL7CORE_BED_ERRORS(X) \
+  X(ok)               \
+  X(utf8)             /* reject: not valid UTF-8 */ \
+  X(parse)            /* reject: parse() failed or the first segment is not MSH */ \
+  X(multiple_msh)     /* reject: more than one MSH */ \
+  X(missing_segment)  /* counted: no PV1 (null bed) in a bed or ADT message */ \
+  X(unknown_kind)     /* counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry (+ a message_unrouted row) */ \
+  X(delayed_kind)     /* counted: a patient-centric kind (no rows yet) */ \
+  X(recipe)           /* counted: a recipe rule failed (outputs null) */ \
+  X(shape)            /* counted: a field with repetitions (the first one is used) */ \
+  X(obx_before_obr)   /* counted: OBX segments before the first OBR (skipped) */ \
+  X(empty_channel)    /* counted: an empty OBX-3 (null channel, row kept) */ \
+  X(missing_pid)      /* reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only drops its PID observation (dropped_no_pid) */ \
+  X(no_period)        /* counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms) */ \
+  X(period_unit)      /* counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null) */ \
+  X(skipped_obx)      /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */
+// frugal: ISS-225
 enum class BedErr : int {
-  ok = 0,
-  utf8,             // reject: not valid UTF-8
-  parse,            // reject: parse() failed or the first segment is not MSH
-  multiple_msh,     // reject: more than one MSH
-  missing_segment,  // counted: no PV1 (null bed) in a bed or ADT message
-  unknown_kind,     // counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry (+ a message_unrouted row)
-  delayed_kind,     // counted: a patient-centric kind (no rows yet)
-  recipe,           // counted: a recipe rule failed (outputs null)
-  shape,            // counted: a field with repetitions (the first one is used)
-  obx_before_obr,   // counted: OBX segments before the first OBR (skipped)
-  empty_channel,    // counted: an empty OBX-3 (null channel, row kept)
-  missing_pid,      // reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only drops its PID observation (dropped_no_pid)
-  no_period,        // counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms)
-  period_unit,      // counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null)
-  skipped_obx,      // counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX
+#define HL7CORE_X(n) n,
+  HL7CORE_BED_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
 };
-inline constexpr int kBedErrCount = 15;
+inline constexpr int kBedErrCount = 0
+#define HL7CORE_X(n) +1
+    HL7CORE_BED_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+    ;
 const char* bed_err_name(BedErr e);  // fixed ASCII, static storage
 
 // patient_to_bed `source` values.
@@ -86,16 +97,30 @@ struct BedOptions {
   bool adt = true;
 };
 
-// Cumulative counters until reset_report() (docs/HL7CORE_PY.md section 2, Report).
-// frugal: REQ-068
+// The time counters: TimeErr values 0..kTimeErrSlots-1 (names: time_err_name; 7, 8 retired, never counted), then the two
+// non-error events. frugal: ISS-222
+enum class TimeCounter : int { gap_shifted = kTimeErrSlots, fold_second, count_ };
+inline constexpr int kTimeCounterCount = static_cast<int>(TimeCounter::count_);
+const char* time_counter_name(int i);  // "" for a retired slot or out of range
+
+// Cumulative counters until reset_report() (docs/HL7CORE_PY.md section 2, Report). No strings: arrays indexed by enum
+// (names only in for_each_counter). frugal: REQ-068, ISS-222
 struct BedReport {
-  std::uint64_t messages = 0;                    // add() calls
-  std::map<std::string, std::uint64_t> rows;     // rows stored, by profile kind name (bed kinds and the ADT kind)
-  std::map<std::string, std::uint64_t> errors;   // by bed_err_name (rejects and counted problems)
-  std::map<std::string, std::uint64_t> time;     // by time_err_name, plus gap_shifted, fold_second
-  struct Numbers {
-    std::uint64_t rounded = 0, too_wide = 0, bad = 0, empty = 0;
-  } numbers;
+  std::uint64_t messages = 0;                          // add() calls
+  std::vector<std::uint64_t> rows;                     // rows stored, by profile kind index (bed kinds and the ADT kind); sized by init_kinds
+  std::vector<std::uint8_t> rows_touched;              // 1: the kind was stored to, even with 0 rows (the sparse rule of the enumeration)
+  std::array<std::uint64_t, kBedErrCount> errors{};    // by BedErr (rejects and counted problems)
+  std::array<std::uint64_t, kTimeCounterCount> time{};  // by TimeCounter index (TimeErr value or gap_shifted / fold_second)
+  NumberCounts numbers;                                // parsed stays 0 until step 5 (PlanExtractor counts it)
+  FirstTooWide first_too_wide;                         // index = message ordinal since reset_report (0 based), pos = field byte offset
+  void init_kinds(std::size_t n) {
+    rows.assign(n, 0);
+    rows_touched.assign(n, 0);
+  }
+  void add_rows(std::size_t kind, std::uint64_t n) {
+    rows[kind] += n;
+    rows_touched[kind] = 1;
+  }
   struct P2b {
     // null_pid: 0 since ISS-145 (an observation without a pid is dropped, counted dropped_no_pid); kept for ABI 5
     std::uint64_t obs = 0, null_pid = 0, null_time = 0;
@@ -103,9 +128,50 @@ struct BedReport {
   } patient_to_bed;
 };
 
+// The one counter enumeration of a Session report (ABI 6, R9; frugal: ISS-222): fn(group, key, int64) for messages (group ""),
+// numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted within a group. Sparse: rows only for touched kinds,
+// errors and time only when counted (so the output equals the string-map report it replaces). Kind names come from `prof`.
+template <class F>
+void for_each_counter(const BedReport& r, const Profile& prof, F&& fn) {
+  const auto v = [](std::uint64_t x) { return static_cast<std::int64_t>(x); };
+  std::vector<std::pair<std::string_view, std::int64_t>> t;
+  const auto flush = [&](const char* group) {
+    std::sort(t.begin(), t.end());
+    for (const auto& [k, n] : t) fn(group, k, n);
+    t.clear();
+  };
+  fn("", std::string_view("messages"), v(r.messages));
+  for_each_number_counter(r.numbers, r.first_too_wide, true, fn);
+  for (std::size_t i = 0; i < r.rows.size() && i < prof.kinds.size(); ++i)
+    if (r.rows_touched[i]) t.emplace_back(prof.kinds[i].name, v(r.rows[i]));
+  flush("rows");
+  for (int i = 0; i < kBedErrCount; ++i)
+    if (r.errors[static_cast<std::size_t>(i)]) t.emplace_back(bed_err_name(static_cast<BedErr>(i)), v(r.errors[static_cast<std::size_t>(i)]));
+  flush("errors");
+  for (int i = 0; i < kTimeCounterCount; ++i)
+    if (r.time[static_cast<std::size_t>(i)]) t.emplace_back(time_counter_name(i), v(r.time[static_cast<std::size_t>(i)]));
+  flush("time");
+  const auto& p = r.patient_to_bed;
+  fn("patient_to_bed", std::string_view("dropped_no_pid"), v(p.dropped_no_pid));
+  fn("patient_to_bed", std::string_view("null_pid"), v(p.null_pid));
+  fn("patient_to_bed", std::string_view("null_time"), v(p.null_time));
+  fn("patient_to_bed", std::string_view("obs"), v(p.obs));
+  fn("patient_to_bed", std::string_view("pid_conflict"), v(p.pid_conflict));
+}
+
 // The batches of take(): bed kinds in profile `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
 // frugal: REQ-068
+struct BedOutputs;
+// frugal: ISS-225  one fixed (non-bed-kind) output of take(): its name and member
+struct BedFixedOutput {
+  const char* name;
+  RecordBatch BedOutputs::*batch;
+};
+inline constexpr std::size_t kBedFixedOutputs = 4;
 struct BedOutputs {
+  // The fixed outputs in take() order, after the bed kinds: adt_event, patient_to_bed, message_unrouted, message_error
+  // (names = HL7C_ENUM_TAKE; count = HL7C_SESSION_TAKE_FIXED).
+  static const std::array<BedFixedOutput, kBedFixedOutputs>& fixed();
   std::vector<std::string> bed_kinds;  // profile kind names
   std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (its generated record)
   RecordBatch adt_events{static_cast<int>(HL7C_RECORD_ADT_EVENT)};
@@ -205,7 +271,10 @@ class BedRowBuilder {
   BedOutputs take();  // the batches so far; the builder starts new ones
   const BedOutputs& outputs() const { return out_; }
   const BedReport& report() const { return rep_; }
-  void reset_report() { rep_ = {}; }
+  void reset_report() {
+    rep_ = {};
+    rep_.init_kinds(prof_->kinds.size());
+  }
   const Profile& profile() const { return *prof_; }
 
  private:
@@ -218,7 +287,11 @@ class BedRowBuilder {
   std::string_view first_rep(bool rep, std::string_view field) { return rep ? first_rep(field) : field; }
   std::string_view select_rep(std::string_view set, std::string_view field);  // frugal: ISS-142
   void header(Header& h);
-  void count(BedErr e, std::uint64_t n = 1) { rep_.errors[bed_err_name(e)] += n; }
+  void count(BedErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
+  void count_time(int c) { ++rep_.time[static_cast<std::size_t>(c)]; }
+  // frugal: ISS-223  a too_wide value in `field` (a slice of the message body): the first one records message ordinal + byte offset
+  void note_too_wide(std::string_view field);
+  void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
   BedOutputs fresh() const;
   // frugal: ISS-164  the rows of consecutive OBRs [first, last) of one bed kind: one walk each, then the message columns
   // once and one Run for all their rows; pat: the first OBR scans the vendor patient codes (its OBR-7 in pat->obr_time)

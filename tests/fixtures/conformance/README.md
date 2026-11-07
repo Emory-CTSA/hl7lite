@@ -32,6 +32,11 @@ review the diff, and add an entry under "Expected-file history".
 
 ## Expected-file history
 
+- ISS-223 (step 4): `session.canon` `# report` line gains `first_too_wide_index=1 first_too_wide_pos=534` (the Session now records
+  the first too_wide value: index = message ordinal since reset_report, pos = byte offset of its OBX-5 field in that message;
+  all three printers print `numbers.first_too_wide_index/_pos`, -1 when none). `digests.txt`: the `session` digest follows
+  (e660d76c30ab4aee -> d46e772776121de5). Nothing else changed; `extract.canon` untouched.
+
 - ABI 6 (ISS-208): `session.canon` label `# take patient_adt_event` -> `# take adt_event` (record rename, R18). Nothing else.
 - REQ-067 row-mode dictionaries (step 7 Task A, core/src/extract.cpp `PlanExtractor::store_segment`, now line 579):
   `extract.canon` vs the 02:18 build/a-suite output (build/a-suite/core/tests/conformance/extract.canon). Root cause of the

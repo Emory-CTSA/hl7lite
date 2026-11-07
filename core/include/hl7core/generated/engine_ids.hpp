@@ -4,11 +4,53 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "hl7core_schema.h"
+
 namespace hl7core {
 
 enum class EngineId : std::uint8_t { none = 0, i16 = 1, i32 = 2, i64 = 3, f32 = 4, f64 = 5, dt = 6, dec = 7, u16 = 8, u32 = 9, tod = 10, code = 11, cmp = 12 };
 
 inline constexpr std::size_t kEngineIdCount = 13;
 inline constexpr std::array<const char*, kEngineIdCount> kEngineNames{"none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"};
+
+// Stored form of a plan target (DES-043, REQ-062): the consecutive columns a value of that target occupies, starting at the column the
+// appender is given. n == 0: the target has no column (none, date32, b64) and a plan using it is a load error.
+//   dec : int64 mantissa, int8 scale (value = mantissa * 10^-scale; ISS-078)
+//   dt  : timestamp_ns, uint8 precision (digits given), int16 zone minutes      tod : int64 ns since midnight, uint8, int16
+//   code: uint8 (uint16 for tables over 255 values) index, string raw text (set only for index 1)
+//   tristate: uint8 (0 false, 1 true, 2 unknown)        cmp: uint8 comparator, float32, float32
+//   float_list: list<float32>. Scalars: one column of the matching type.
+struct TargetColumns {
+  std::uint8_t n = 0;
+  hl7c_type type[3] = {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL};
+  hl7c_type elem = HL7C_T_BOOL;   // element type when type[0] is a list
+};
+
+// Plan targets, in the order of generated::kRoutingTargets: Tgt is the index (the PlanEntry::target value).
+enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec };
+inline constexpr std::size_t kTargetCount = 16;
+struct TargetDef {
+  const char* name;
+  EngineId engine;   // the engine that decodes it (none: no decoder in the extract layer)
+  TargetColumns columns;
+};
+inline constexpr std::array<TargetDef, kTargetCount> kTargets{{
+    {"none", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"int16", EngineId::i16, TargetColumns{1, {HL7C_T_INT16, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT16}},
+    {"int32", EngineId::i32, TargetColumns{1, {HL7C_T_INT32, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT32}},
+    {"int64", EngineId::i64, TargetColumns{1, {HL7C_T_INT64, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
+    {"uint16", EngineId::u16, TargetColumns{1, {HL7C_T_UINT16, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT16}},
+    {"float", EngineId::f32, TargetColumns{1, {HL7C_T_FLOAT32, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
+    {"double", EngineId::f64, TargetColumns{1, {HL7C_T_FLOAT64, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT64}},
+    {"dt", EngineId::dt, TargetColumns{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_TIMESTAMP_NS}},
+    {"tod", EngineId::tod, TargetColumns{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_INT64}},
+    {"code", EngineId::code, TargetColumns{2, {HL7C_T_UINT8, HL7C_T_STRING, HL7C_T_BOOL}, HL7C_T_UINT8}},
+    {"tristate", EngineId::code, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
+    {"cmp", EngineId::cmp, TargetColumns{3, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_FLOAT32}, HL7C_T_UINT8}},
+    {"float_list", EngineId::f32, TargetColumns{1, {HL7C_T_LIST, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
+    {"date32", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL}, HL7C_T_INT64}},
+}};
 
 }  // namespace hl7core

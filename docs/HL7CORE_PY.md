@@ -173,7 +173,7 @@ the copying path (`string` / `binary` / `list_`). `Outputs.to_arrow()` and `Sess
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), ...), `time[err]` (`bad_time`, `bad_offset`,
-`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`), `patient_to_bed` (`obs`,
+`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
 Per-message problems are values (Outcome/Report), never exceptions. `take()` and `add_list()` each issue at most one
@@ -323,7 +323,7 @@ binding can be reconsidered later.
 
 `hl7core/message.hpp`. `BatchReport parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&&, OnError&&, ParseOptions = {})`
 parses each record into the caller's reused `Message m`: `on_ok(index, const Message&)` per good record (optionally a third `BatchReport&`
-parameter to feed `add_values`, REQ-066), `on_error(const Quarantine&)` per bad one; a bad record never stops the batch. `m` is valid only
+parameter to feed `add_values`, REQ-066; since step 4 `BatchReport` holds `NumberCounts values` (`parsed`, `bad`, `too_wide`, `rounded`, `empty`) and `FirstTooWide first_too_wide` {`index`, `pos`}, `hl7core/report.hpp`, ISS-222), `on_error(const Quarantine&)` per bad one; a bad record never stops the batch. `m` is valid only
 inside `on_ok` (the next record overwrites it); the callbacks run on the calling thread, in record order. `Quarantine` is `{index, offset,
 length, Status}`, plain integers plus a `Status` (trivially copyable, no input text held): `offset` is the record start relative to `base`
 (`kNoOffset` when the record is not inside `base`; `base` may be empty), `index` the batch position. It is not part of the C ABI (`hl7core_c.h`),

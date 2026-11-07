@@ -348,17 +348,17 @@ TEST_CASE("parse_batch reports too_wide count and the batch error flag; parsing 
   CHECK(r.parsed == 3);
   CHECK(r.quarantined == 1);
   CHECK(decoded == 2 + 3 + 2);                 // every OBX.5 of every parsed record, the wide one included (stored as the nearest float)
-  CHECK(r.too_wide == 1);
-  CHECK(r.rounded == 2);                       // 16777217 in both good records
-  CHECK(r.bad == 0);
+  CHECK(r.values.too_wide == 1);
+  CHECK(r.values.rounded == 2);                       // 16777217 in both good records
+  CHECK(r.values.bad == 0);
   CHECK(r.error);
-  CHECK(r.first_too_wide_index == 1);
-  CHECK(recs[1].substr(r.first_too_wide_pos, 6) == "123456");   // the field of the first too_wide value
+  CHECK(r.first_too_wide.index == 1);
+  CHECK(recs[1].substr(r.first_too_wide.pos, 6) == "123456");   // the field of the first too_wide value
   const std::vector<string_view> clean{good, good};
   r = run(clean);
-  CHECK(r.too_wide == 0);
+  CHECK(r.values.too_wide == 0);
   CHECK_FALSE(r.error);
-  CHECK(r.first_too_wide_index == BatchReport::kNoIndex);
+  CHECK(r.first_too_wide.index == BatchReport::kNoIndex);
   CHECK(r.parsed == 2);
   // plain two-argument callbacks still compile and the report counts records
   const BatchReport r2 = parse_batch(string_view(), std::span<const string_view>(clean), m, [](std::size_t, const Message&) {}, [](const Quarantine&) {});

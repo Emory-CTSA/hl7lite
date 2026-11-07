@@ -172,12 +172,43 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
     hl7c_report r;
     REQUIRE(hl7c_extractor_report(e, &r).code == HL7C_OK);
     CHECK(r.undecoded == static_cast<int64_t>(rep.undecoded));
-    CHECK(r.bad == static_cast<int64_t>(rep.bad));
-    CHECK(r.rounded == static_cast<int64_t>(rep.rounded));
-    CHECK(r.too_wide == static_cast<int64_t>(rep.too_wide));
+    CHECK(r.bad == static_cast<int64_t>(rep.values.bad));
+    CHECK(r.rounded == static_cast<int64_t>(rep.values.rounded));
+    CHECK(r.too_wide == static_cast<int64_t>(rep.values.too_wide));
     CHECK(r.escaped_names == static_cast<int64_t>(rep.escaped_names));
     CHECK(r.undecoded > 0);
     CHECK(r.rows == rb.rows());
+    {  // frugal: ISS-224  the named counters equal hl7c_report field by field
+      std::map<std::string, int64_t> c;
+      for (int32_t i = 0;; ++i) {
+        const char* nm = nullptr;
+        int64_t v = 0;
+        const hl7c_status st = hl7c_extractor_counter(e, i, &nm, &v);
+        if (st.code == HL7C_E_RANGE) {
+          CHECK(st.position == i);
+          break;
+        }
+        REQUIRE(st.code == HL7C_OK);
+        c[nm] = v;
+      }
+      CHECK(c["records"] == r.records);
+      CHECK(c["rows"] == r.rows);
+      CHECK(c["typed"] == r.typed);
+      CHECK(c["extras"] == r.extras);
+      CHECK(c["undecoded"] == r.undecoded);
+      CHECK(c["escaped_names"] == r.escaped_names);
+      CHECK(c["numbers.bad"] == r.bad);
+      CHECK(c["numbers.rounded"] == r.rounded);
+      CHECK(c["numbers.too_wide"] == r.too_wide);
+      CHECK(c["numbers.first_too_wide_index"] == r.first_too_wide_index);
+      CHECK(c["numbers.first_too_wide_pos"] == r.first_too_wide_pos);
+      CHECK(c.size() == 11);
+      const char* nm = nullptr;
+      int64_t v = 0;
+      CHECK(hl7c_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);
+      CHECK(hl7c_extractor_counter(e, 0, nullptr, &v).code == HL7C_E_ARG);
+      CHECK(hl7c_extractor_counter(e, -1, &nm, &v).code == HL7C_E_RANGE);
+    }
     hl7c_extractor_reset_report(e);
     hl7c_batch_free(cb);
   }
@@ -448,7 +479,7 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   CHECK(o.patient_to_bed == 0);
   CHECK(bed_error_name(o.error) == "parse");
   CHECK(hl7c_enum_name(HL7C_ENUM_BED_ERROR, UINT32_MAX) == nullptr);
-  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(7), 0) == nullptr);
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(99), 0) == nullptr);
   int32_t ncounters = 0;
   CHECK(counter(s, "messages", &ncounters) == 6);
   CHECK(ncounters > 10);
@@ -489,6 +520,53 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
 // form, n = bed_count + HL7C_SESSION_TAKE_FIXED (the old bed_count + 2 form is HL7C_E_RANGE).
 // frugal: verifies ISS-146
 // frugal: verifies ISS-145
+// frugal: verifies ISS-225
+TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
+  const struct { hl7c_enum_group g; uint32_t n; } want[] = {
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, 14},
+      {HL7C_ENUM_ITEM_KIND, 6}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED}};
+  for (const auto& w : want) {
+    INFO("group " << w.g);
+    for (uint32_t i = 0; i < w.n; ++i) {
+      const char* n = hl7c_enum_name(w.g, i);
+      REQUIRE(n != nullptr);
+      CHECK(n[0] != '\0');
+    }
+    CHECK(hl7c_enum_name(w.g, w.n) == nullptr);
+  }
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 0)) == "none");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TAKE, 3)) == "message_error");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PROFILE_ERROR, 1)) == "json_syntax");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, 11)) == "extras");
+  for (uint32_t i = 0; i < 10; ++i) CHECK((hl7c_enum_name(HL7C_ENUM_TIME, i) == nullptr) == (i == 7 || i == 8));
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TIME, 9)) == "no_zone");
+  CHECK(hl7c_enum_name(HL7C_ENUM_TIME, 10) == nullptr);
+}
+
+// frugal: verifies ISS-223
+TEST_CASE("c abi 6: session counters carry the first too_wide message ordinal and field offset", "[capi][bed]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  CHECK(counter(s, "numbers.first_too_wide_index") == -1);  // none: -1, listed even when 0 messages
+  CHECK(counter(s, "numbers.first_too_wide_pos") == -1);
+  const std::string good = fixture_text("vitals.hl7");
+  const std::string wide =
+      "MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20000101120000-0500||ORU^R01|W1|P|2.3\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||"
+      "19000101|M\rPV1|1|I|UNIT-A-BED1\rOBR|1||OBS1|182777000^monitoring of patient^SCT|||20000101120000-0500|20000101120001-0500|||"
+      "UNIT-A-BED1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||12345678901|bpm||N|||F|||20000101120000-0500\r";
+  REQUIRE(hl7c_session_add(s, good.data(), static_cast<int64_t>(good.size()), 0, nullptr).code == HL7C_OK);
+  REQUIRE(hl7c_session_add(s, wide.data(), static_cast<int64_t>(wide.size()), 1, nullptr).code == HL7C_OK);
+  REQUIRE(hl7c_session_add(s, wide.data(), static_cast<int64_t>(wide.size()), 2, nullptr).code == HL7C_OK);
+  CHECK(counter(s, "numbers.too_wide") == 2);
+  CHECK(counter(s, "numbers.first_too_wide_index") == 1);
+  CHECK(counter(s, "numbers.first_too_wide_pos") == static_cast<int64_t>(wide.find("12345678901")));
+  hl7c_session_reset_report(s);
+  CHECK(counter(s, "numbers.first_too_wide_index") == -1);
+  hl7c_session_free(s);
+  hl7c_profile_free(p);
+}
+
 TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
   hl7c_profile* p = load_emory();
   hl7c_session* s = nullptr;

@@ -337,9 +337,9 @@ def test_built_plan_with_a_target_without_a_column_is_rejected():  # frugal: ver
     r = raw()                                                   # an unbuilt plan may keep such a target
     r["plans"]["date32_whole"]["entries"][0]["target"] = "date32"
     assert G.check_policy(r)["plans"]["date32_whole"]["unbuilt"]
-    hpp = (Path(__file__).resolve().parents[2] / "core/include/hl7core/batch.hpp").read_text()
-    for t in G.COLUMN_TARGETS:                                  # the C++ table names the same targets
-        assert f'(t == "{t}")' in hpp
+    hpp = (Path(__file__).resolve().parents[2] / "core/include/hl7core/generated/engine_ids.hpp").read_text()
+    for t in G.COLUMN_TARGETS:                                  # the generated kTargets table names the same targets (ISS-227)
+        assert f'{{"{t}", EngineId::' in hpp
 
 
 @pytest.mark.parametrize("edit,match", [

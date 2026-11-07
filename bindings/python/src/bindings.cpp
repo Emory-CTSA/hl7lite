@@ -70,16 +70,20 @@ PyObject* utf8_str(std::string_view v) {
   return s;
 }
 
+// Index of `name` in an hl7c_enum_name group (gaps allowed up to 64 slots), or -1. frugal: ISS-225
+int32_t enum_index(hl7c_enum_group group, const std::string& name) {
+  for (uint32_t i = 0; i < 64; ++i) {
+    const char* n = hl7c_enum_name(group, i);
+    if (n && name == n) return static_cast<int32_t>(i);
+  }
+  return -1;
+}
+
 int32_t type_from(const py::object& t) {
   if (!py::isinstance<py::str>(t)) return t.cast<int32_t>();
-  static const std::pair<const char*, int32_t> names[] = {
-      {"bool", HL7C_T_BOOL}, {"int8", HL7C_T_INT8}, {"int16", HL7C_T_INT16}, {"int32", HL7C_T_INT32}, {"int64", HL7C_T_INT64},
-      {"float32", HL7C_T_FLOAT32}, {"float64", HL7C_T_FLOAT64}, {"string", HL7C_T_STRING}, {"bytes", HL7C_T_BYTES},
-      {"timestamp_ns", HL7C_T_TIMESTAMP_NS}, {"list", HL7C_T_LIST}, {"extras", HL7C_T_EXTRAS}, {"uint8", HL7C_T_UINT8},
-      {"uint16", HL7C_T_UINT16}};
   const std::string n = t.cast<std::string>();
-  for (const auto& p : names)
-    if (n == p.first) return p.second;
+  const int32_t v = enum_index(HL7C_ENUM_TYPE, n);  // frugal: ISS-225  names from the ABI
+  if (v >= 0) return v;
   throw std::invalid_argument("unknown column type: " + n);
 }
 
@@ -227,10 +231,7 @@ std::string_view msg_view(const py::handle& o) {
 }
 
 int32_t split_mode(const std::string& s) {
-  if (s == "auto") return HL7C_SPLIT_AUTO;
-  if (s == "blank") return HL7C_SPLIT_BLANK;
-  if (s == "mllp") return HL7C_SPLIT_MLLP;
-  if (s == "msh") return HL7C_SPLIT_MSH;
+  if (const int32_t v = enum_index(HL7C_ENUM_SPLIT, s); v >= 0) return v;  // frugal: ISS-225
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
 }
 
@@ -246,6 +247,8 @@ py::dict report(const hl7c_session* s) {
     if (st.code == HL7C_E_RANGE && st.position == i) break;
     check(st, "report");
     const std::string_view name(n);
+    // frugal: ISS-223  numbers.first_too_wide_* are -1 in C when nothing was too wide; the Python report omits them then
+    if (v == -1 && name.rfind("numbers.first_too_wide_", 0) == 0) continue;
     const auto dot = name.find('.');
     if (dot == std::string_view::npos) {
       d[py::str(n)] = v;
@@ -360,13 +363,11 @@ PYBIND11_MODULE(_core, m) {
         check(hl7c_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, py::arg("segment"), py::arg("field"), py::arg("col"), py::arg("ncols") = 1)
       .def("bind_kind", [](Extractor& s, const std::string& kind, int col) {
-        static const std::pair<const char*, int> kinds[] = {{"dict_obx3", HL7C_ITEM_DICT_OBX3}, {"dict_obx6", HL7C_ITEM_DICT_OBX6},
-            {"dict_msh3", HL7C_ITEM_DICT_MSH3}, {"dict_msh4", HL7C_ITEM_DICT_MSH4}, {"partition_key", HL7C_ITEM_PARTITION_KEY}};
-        for (const auto& k : kinds)
-          if (kind == k.first) {
-            check(hl7c_extractor_bind_kind(s.e, k.second, col, k.second == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
-            return;
-          }
+        const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, kind);  // frugal: ISS-225  0 is "none": not bindable
+        if (k > 0) {
+          check(hl7c_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
+          return;
+        }
         throw std::invalid_argument("unknown item kind: " + kind);
       }, py::arg("kind"), py::arg("col"))
       .def("set_dictionaries", [](Extractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
@@ -374,15 +375,14 @@ PYBIND11_MODULE(_core, m) {
       }, py::arg("obx3") = false, py::arg("obx6") = false, py::arg("msh3") = false, py::arg("msh4") = false)
       .def("clear_dictionaries", [](Extractor& s) { hl7c_extractor_clear_dictionaries(s.e); })
       .def("dictionary_text", [](Extractor& s, const std::string& kind, uint32_t index) {
-        static const std::pair<const char*, int> kinds[] = {{"obx3", HL7C_ITEM_DICT_OBX3}, {"obx6", HL7C_ITEM_DICT_OBX6},
-                                                            {"msh3", HL7C_ITEM_DICT_MSH3}, {"msh4", HL7C_ITEM_DICT_MSH4}};
-        for (const auto& k : kinds)
-          if (kind == k.first) {
-            const char* t = nullptr;
-            int64_t n = 0;
-            check(hl7c_extractor_dictionary_text(s.e, k.second, index, &t, &n), "dictionary_text");
-            return std::string(t ? t : "", static_cast<size_t>(n));
-          }
+        // "obx3" .. "msh4" = the dict_* item kinds without the prefix (frugal: ISS-225)
+        const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, "dict_" + kind);
+        if (k > 0) {
+          const char* t = nullptr;
+          int64_t n = 0;
+          check(hl7c_extractor_dictionary_text(s.e, k, index, &t, &n), "dictionary_text");
+          return std::string(t ? t : "", static_cast<size_t>(n));
+        }
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, py::arg("kind"), py::arg("index"))
       .def("set_extras", [](Extractor& s, int col) { check(hl7c_extractor_set_extras(s.e, col), "set_extras"); })
@@ -397,13 +397,21 @@ PYBIND11_MODULE(_core, m) {
         check(hl7c_extractor_store_rows(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str()), "store_rows");
       }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX")
       .def("report", [](Extractor& s) {
-        hl7c_report r;
-        check(hl7c_extractor_report(s.e, &r), "report");
+        // frugal: ISS-224  from the named-counter enumeration; "numbers." keys lose the prefix, error = too_wide > 0
         py::dict d;
-        d["records"] = r.records; d["rows"] = r.rows; d["typed"] = r.typed; d["extras"] = r.extras;
-        d["rounded"] = r.rounded; d["too_wide"] = r.too_wide; d["bad"] = r.bad; d["undecoded"] = r.undecoded;
-        d["escaped_names"] = r.escaped_names; d["error"] = r.error != 0;
-        d["first_too_wide_index"] = r.first_too_wide_index; d["first_too_wide_pos"] = r.first_too_wide_pos;
+        int64_t too_wide = 0;
+        for (int32_t i = 0;; ++i) {
+          const char* n = nullptr;
+          int64_t v = 0;
+          const hl7c_status st = hl7c_extractor_counter(s.e, i, &n, &v);
+          if (st.code == HL7C_E_RANGE && st.position == i) break;
+          check(st, "report");
+          std::string_view name(n);
+          if (name.rfind("numbers.", 0) == 0) name.remove_prefix(8);
+          if (name == "too_wide") too_wide = v;
+          d[py::str(name.data(), name.size())] = v;
+        }
+        d["error"] = too_wide > 0;
         return d;
       })
       .def("reset_report", [](Extractor& s) { hl7c_extractor_reset_report(s.e); });
@@ -433,6 +441,22 @@ PYBIND11_MODULE(_core, m) {
     return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
   }, py::arg("json"));
   m.def("bed_error_names", [] { return names(HL7C_ENUM_BED_ERROR); });
+  // frugal: ISS-225  the other groups of hl7c_enum_name
+  m.def("profile_error_names", [] { return names(HL7C_ENUM_PROFILE_ERROR); });
+  m.def("type_names", [] { return names(HL7C_ENUM_TYPE); });
+  m.def("item_kind_names", [] { return names(HL7C_ENUM_ITEM_KIND); });
+  m.def("split_names", [] { return names(HL7C_ENUM_SPLIT); });
+  m.def("take_names", [] { return names(HL7C_ENUM_TAKE); });
+  m.def("time_error_names", [] {  // index = TimeErr value; None for the retired slots 7 and 8
+    py::list l;
+    for (uint32_t i = 0; i < 64; ++i) {
+      const char* n = hl7c_enum_name(HL7C_ENUM_TIME, i);
+      if (n) l.append(n);
+      else if (i < 10) l.append(py::none());
+      else break;
+    }
+    return l;
+  });
   m.def("split_buffer", [](const py::object& buf, const std::string& split) {
     const std::string_view v = msg_view(buf);
     const int32_t mode = split_mode(split);
