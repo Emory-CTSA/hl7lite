@@ -95,6 +95,11 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   text item (all repetitions; `""`, empty and absent -> null; UTF-8 validated; no plan lookup); before it was always null with the field
   in extras. A non-nullable string column or `ncols > 1` behaves as before. C++: `StoreBinding::Item` kind `text` (`first_rep`, `comp`) and
   `PlanExtractor::set_trusted_text`.
+- Behaviour only, no signature change (step 5c, ISS-231): a second `hl7c_extractor_bind` on the same (segment, field) now forms a sibling
+  group with the first: the field is decoded once, the plan's target picks the binding whose columns fit (else the first), the other binding
+  gets null. Before, the second binding took the field's second occurrence (store_message) and the first its first. A single binding per
+  field is unchanged. No caller in core/tests, core/tests/c, core/tests/compat, bindings/python, bench or tests/ binds a field twice.
+  C++: `StoreBinding::Item::when` (`inexact`: raw-text sibling), widening into float columns inside sibling groups.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

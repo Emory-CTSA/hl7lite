@@ -1175,6 +1175,25 @@ TEST_CASE("store_unbound: default keeps every unbound field in extras; false ski
   CHECK(extras_n[1] == 1);
 }
 
+// frugal: verifies ISS-231
+TEST_CASE("store_unbound: a bound field whose value is not stored (OBX-5 ST on a lone f32 item) goes whole to extras either way") {
+  for (const bool unbound : {true, false}) {
+    Rig r;
+    r.load(msg("2.6", "OBX|1|ST|X||abc"));
+    RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+    SBk sb;
+    sb.items = {{kObx, 5, 0, 1}};
+    sb.extras_col = 1;
+    sb.store_unbound = unbound;
+    r.ex.store_message(r.m, b, sb, r.rep);
+    b.end_row();
+    CHECK_FALSE(valid(b, 0, 0));
+    const auto e = at(extras_of(b, 1, 0), "OBX", 1, 5);
+    REQUIRE(e.size() == 1);
+    CHECK((e[0].rep == -1 && e[0].comp == -1 && e[0].raw == "abc"));
+  }
+}
+
 // frugal: verifies ISS-229
 TEST_CASE("store_rows: a message-level text item over N rows does not grow extras (its leftover repetitions are stored once)") {
   const string obx = "OBX|1|NM|X||5\rOBX|2|NM|X||6\rOBX|3|NM|X||7";
@@ -1453,4 +1472,115 @@ TEST_CASE("store_rows: scratch members are reused across messages (an N-row mess
     for (std::size_t c = 0; c < a.column_count(); ++c) CHECK(a.column(c).validity == f.b.column(c).validity);
     CHECK(rep.values.bad == f.rep.values.bad);
   }
+}
+
+namespace {
+// OBX-5 sibling group: 0 value f32 | 1 samples list<f32> | 2 raw text (when = inexact) | 3 extras
+constexpr ColumnDesc kSib[] = {kF32[0], kList[0], {"raw", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+constexpr ColumnDesc kSibN[] = {kF32[0], kList[0], kExtras};   // no raw sibling: 2 extras
+SBk sib_binding(bool raw = true) {
+  SBk sb;
+  sb.items = {{kObx, 5, 0, 1}, {kObx, 5, 1, 1}};
+  if (raw) sb.items.push_back({kObx, 5, 2, 1, SBk::text, false, 0, SBk::row, SBk::inexact});
+  sb.extras_col = raw ? 3 : 2;
+  return sb;
+}
+struct Sib {
+  explicit Sib(bool raw = true) : b(raw ? std::span<const ColumnDesc>(kSib) : std::span<const ColumnDesc>(kSibN)) {}
+  RecordBatch b;
+  BatchReport rep;
+};
+// one row per OBX (OBX-2 type, OBX-5 value)
+void sib_store(Sib& s, const std::vector<std::pair<string, string>>& obx, const SBk& sb) {
+  Rig r;
+  string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r";
+  int k = 0;
+  for (const auto& [ty, v] : obx) text += "OBX|" + std::to_string(++k) + "|" + ty + "|X||" + v + "\r";
+  r.load(text);
+  r.ex.store_rows(r.m, s.b, sb, kObx, s.rep);
+}
+}  // namespace
+
+// frugal: verifies ISS-231
+TEST_CASE("siblings: the OBX-2 plan picks value (NM) or samples (NA) in one message; the other sibling is null; exact values leave the raw text null") {
+  Sib s;
+  sib_store(s, {{"NM", "12.5"}, {"NA", "1^2^3"}, {"NM", ""}}, sib_binding());
+  REQUIRE(s.b.rows() == 3);
+  CHECK(valid(s.b, 0, 0));
+  CHECK(cell<float>(s.b, 0, 0) == 12.5f);
+  CHECK(list_len(s.b, 1, 0) == 0);
+  CHECK_FALSE(valid(s.b, 2, 0));
+  CHECK_FALSE(valid(s.b, 0, 1));
+  REQUIRE(list_len(s.b, 1, 1) == 3);
+  CHECK(list_at(s.b, 1, 1, 2) == 3.0f);
+  CHECK_FALSE(valid(s.b, 2, 1));
+  CHECK_FALSE(valid(s.b, 0, 2));   // an empty field: every sibling null
+  CHECK(list_len(s.b, 1, 2) == 0);
+  CHECK_FALSE(valid(s.b, 2, 2));
+  for (std::size_t row = 0; row < 3; ++row) CHECK(at(extras_of(s.b, 3, row), "OBX", static_cast<int>(row) + 1, 5).empty());
+  // without a raw sibling the same holds for the typed siblings
+  Sib n(false);
+  sib_store(n, {{"NM", "12.5"}, {"NA", "1^2^3"}}, sib_binding(false));
+  CHECK(cell<float>(n.b, 0, 0) == 12.5f);
+  CHECK(list_len(n.b, 1, 1) == 3);
+  CHECK_FALSE(valid(n.b, 0, 1));
+}
+
+// frugal: verifies ISS-231
+TEST_CASE("siblings: the raw text sibling holds the field whole when the value is bad, rounded, partly undecoded or has no column") {
+  Sib s;
+  sib_store(s, {{"NM", "x"}, {"NM", "16777217"}, {"NM", "1^2"}, {"ST", "abc"}, {"NA", "1^x^3"}, {"NM", "\"\""}}, sib_binding());
+  REQUIRE(s.b.rows() == 6);
+  CHECK_FALSE(valid(s.b, 0, 0));   // bad: null value, raw text
+  CHECK(str_at(s.b, 2, 0) == "x");
+  CHECK(valid(s.b, 0, 1));         // rounded: the nearest float, raw text
+  CHECK(cell<float>(s.b, 0, 1) == 16777216.0f);
+  CHECK(str_at(s.b, 2, 1) == "16777217");
+  CHECK(cell<float>(s.b, 0, 2) == 1.0f);   // a second token: partly undecoded
+  CHECK(str_at(s.b, 2, 2) == "1^2");
+  CHECK_FALSE(valid(s.b, 0, 3));   // ST: no sibling fits, the raw text keeps it
+  CHECK(list_len(s.b, 1, 3) == 0);
+  CHECK(str_at(s.b, 2, 3) == "abc");
+  CHECK(list_len(s.b, 1, 4) == 2);   // NA with a bad token (the list rule is ISS-233's, 5d)
+  CHECK(str_at(s.b, 2, 4) == "1^x^3");
+  CHECK_FALSE(valid(s.b, 2, 5));   // "" (HL7 null): the raw text is null too
+  CHECK(s.rep.values.rounded == 1);
+  // the raw text keeps what is undecoded: nothing of OBX-5 in extras
+  for (std::size_t row = 0; row < 6; ++row) CHECK(at(extras_of(s.b, 3, row), "OBX", static_cast<int>(row) + 1, 5).empty());
+  // no raw sibling: the undecoded parts go to extras, an ST field whole (a bound field is kept)
+  Sib n(false);
+  sib_store(n, {{"NM", "1^2"}, {"ST", "abc"}}, sib_binding(false));
+  CHECK(at(extras_of(n.b, 2, 0), "OBX", 1, 5).size() == 1);
+  const auto st = at(extras_of(n.b, 2, 1), "OBX", 2, 5);
+  REQUIRE(st.size() == 1);
+  CHECK(st[0].raw == "abc");
+}
+
+// frugal: verifies ISS-231
+TEST_CASE("siblings: an integer value converts into the float column; an inexact conversion counts rounded and keeps the value; a single item is unchanged") {
+  Sib s;
+  sib_store(s, {{"SI", "3"}}, sib_binding());
+  REQUIRE(valid(s.b, 0, 0));   // SI -> si_u16, stored into the f32 sibling
+  CHECK(cell<float>(s.b, 0, 0) == 3.0f);
+  CHECK_FALSE(valid(s.b, 2, 0));   // exact: no raw text
+  CHECK(s.rep.values.rounded == 0);
+  // a double (INV-7, nm_f64) into a float32 sibling: 0.1 is inexact (rounded, raw text kept), 0.5 is exact
+  constexpr ColumnDesc kInv[] = {kF32[0], {"raw", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+  const std::uint32_t inv = segment_tag("INV");
+  const std::vector<SBk::Item> items = {{inv, 7, 0, 1}, {inv, 7, 1, 1, SBk::text, false, 0, SBk::row, SBk::inexact}};
+  for (const auto& [v, exact] : {std::pair<string, bool>{"0.1", false}, {"0.5", true}}) {
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(kInv)};
+    store(r, "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rINV|1||||||" + v + "\r", kInv, items, b);
+    REQUIRE(valid(b, 0, 0));
+    CHECK(cell<float>(b, 0, 0) == std::stof(v));
+    CHECK(r.rep.values.rounded == (exact ? 0u : 1u));
+    CHECK(valid(b, 1, 0) == !exact);
+  }
+  // one plan item (no sibling, no raw sibling): as before ISS-231, SI does not fit a float column (undecoded, in extras)
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  const Stored one = store(r, "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|SI|X||3\r", kF32X, {{kObx, 5, 0, 1}}, b);
+  CHECK_FALSE(valid(b, 0, 0));
+  CHECK(at(one.ex, "OBX", 1, 5).size() == 1);
 }

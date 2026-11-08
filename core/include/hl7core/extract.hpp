@@ -215,9 +215,18 @@ class PlanExtractor {
       // cell repeated down every row. parent: the item's segment is the parent (OBR) of the row; decoded once per parent and repeated
       // for the rows of that parent (rows with no parent get null). Kind items (dict_*, partition_key) keep their kind's scope.
       std::uint8_t scope = 0;
+      // frugal: ISS-231  sibling groups. Several plan items may bind one (tag, field, scope): the field is decoded once and the plan's
+      // target picks the sibling whose column group fits (exact group first, else a numeric scalar into a nullable float32/float64
+      // column: the value converts to the column's type, an inexact conversion counts `rounded`); the other siblings get null. When
+      // nothing fits, the first sibling takes it as a single item would (what fits typed, the rest extras), unless a raw sibling exists.
+      // A text item with when = inexact bound to the same (tag, field, scope) is the raw sibling: the field whole (`""` -> null) when
+      // the typed value is null, rounded, too wide, bad or partly undecoded, else null; with a raw sibling the field's undecoded parts
+      // do not also go to extras (the raw text keeps them). A single plan item (no sibling, no raw sibling) behaves as before.
+      std::uint8_t when = 0;   // text items only: When
     };
     enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill };
     enum Scope : std::uint8_t { row = 0, message, parent };
+    enum When : std::uint8_t { always = 0, inexact };
     std::vector<Item> items;
     std::size_t extras_col = 0;
     // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
@@ -290,6 +299,28 @@ class PlanExtractor {
   struct Group {
     std::size_t seg, first, count;
   };
+  // frugal: ISS-231  per call: the bound fields of each segment tag (bit n = field n < 64; `wide` = a field >= 64 is bound), and
+  // the items of that tag in binding order, so a segment visits only its bound fields and a field scans only its tag's items.
+  struct TagIdx {
+    std::uint32_t tag = 0;
+    bool wide = false;
+    std::uint64_t bits = 0;
+    std::uint32_t first = 0, count = 0;
+  };
+  void index_items(const StoreBinding& sb);
+  bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
+  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag);
+  std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (tag, field, kind, scope per item)
+  std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows
+  std::uint32_t prep_row_tag_ = 0;
+  std::vector<TagIdx> tidx_;
+  std::vector<std::uint32_t> titems_;
+  std::vector<unsigned> ifield_;   // per item: its effective field number (0 = none)
+  std::vector<std::uint32_t> scratch_tags_;   // index_items: per item, its effective tag
+  std::vector<std::size_t> sib_;
+  std::vector<std::uint32_t> by_scope_[3];   // store_rows: item indexes per effective scope (row, message, parent)
+  bool widen_ = false;      // put(): a numeric scalar may convert into a float32/float64 column (sibling groups, ISS-231)
+  bool last_exact_ = false; // put(): the last call stored a value with no bad, rounded, too wide or undecoded part
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
   std::vector<unsigned char> esc_;       // per item: effective scope
@@ -349,7 +380,6 @@ class PlanExtractor {
   unsigned char last_n_ = 255;
   std::uint64_t last_key_ = 0;
   std::vector<std::uint64_t> buf_;
-  std::vector<float> list_;
   struct CodeSlot {   // one engine per generated dictionary (the hash is built once)
     const std::string_view* strings;
     const std::uint16_t* refs;

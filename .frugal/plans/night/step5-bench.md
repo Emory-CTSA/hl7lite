@@ -124,3 +124,52 @@ MSH-7 plus two OBX items with store_unbound=1 (not re-measured with 0), so its c
 message re-decode; the runner rows above show the gain with store_unbound=0. Wave c_store -12% vs 5.0 (message extras no longer re-walked per row).
 Unit test (extract_test.cpp, "store_rows scopes: ..."): 20-OBX message vs 1-OBX: `decodes()` 42 vs 4 (MSH-7 and OBR-7 once, OBX-5/OBX-14 per row), counters equal.
 Conformance: ctest 427/427; extract.canon, session.canon, digests untouched. C ABI header untouched.
+
+## 5c (ISS-231): sibling groups, numeric widening, raw-text sibling, store-path cost fixes; uncommitted tree on 552fa6b
+Change: `StoreBinding::Item::when` (text item `inexact` = raw sibling); several plan items on one (tag, field, scope) form a sibling group, the OBX-2 plan
+target picks the fitting one (exact group, else a numeric scalar into a nullable f32/f64 column, inexact conversion counts `rounded`), the others null;
+the raw sibling holds the field whole when the value is null/bad/rounded/too wide/partly undecoded (then no OBX-5 extras). Widening applies inside sibling
+groups only: a single plan item keeps its pre-5c behaviour, so extract.canon (02_vitals_types SI -> f32 `value` null) is unchanged.
+Runner extract-bed: OBX-5 = value f32 + samples list<f32> (waveform batch) + value_text / samples_text; take() reserves the next batch like the old one.
+dispatch_bench: waveform binding f32 + list siblings, known_gap exemption removed, new variant c_store0 (store_unbound=false).
+
+### g100 cost breakdown (perf record -F 20000, cycles:u, mixed, taskset -c 2, whole process; lexical_counts is untimed in both)
+| | 5b extract-bed unb0 | Session full-take | 5c extract-bed unb0 |
+|---|---|---|---|
+| total samples (lexical_counts) | 8970 (962) at -F default, x1.5 Session | 31483 (4390) | 32314 (4608) |
+| RecordBatch::list_push_f32 (per-sample push via scratch vector) | 16.8% | 0 (grow_f32 + decode in place, ISS-152) | 0 |
+| store_segment field loop (every field x every item) + plan() per field | 17.1% + 1.7% | n/a (oru 7.3%, walk 1.8%) | 7.3% + 3.8% |
+| malloc / free / memmove (batch rebuilt from empty every take) | ~5% | ~6% (take() reserve_like) | ~3% |
+| per-call setup (esc_, index, scope loops over all items) | 2.8% | - | 2.4% (cached per binding) |
+Root causes fixed in core (generic store path, no bench rule): list<f32> decodes straight into the open list (list_grow_f32 / list_trim_f32, Session's
+ISS-152 path); a per-binding field index (bound-field bitmask per tag, items sorted by field, forward cursor) so store_rows visits only bound fields with
+store_unbound=0 and never runs plan() for an unbound field; scope item lists and the index cached per binding (key: tag/field/kind/scope per item, mode, row
+tag); trusted text skips the per-segment name UTF-8 check. Bench: take() reserves like Session's. Timed-region cycles (total minus lexical_counts):
+extract-bed 27706 vs Session 27093 = 0.98x by cycles.
+
+### Runner, msgs/s (host load average ~12 on 8 cores during the run: absolute numbers ~4-5x below the 5b run; ratios only)
+step5_baseline.py, 5 repeats, median (min-max):
+| corpus | full-take g1 | full-take g100 | bed g1 unb1 | bed g100 unb1 | bed g1 unb0 | bed g100 unb0 | extras/msg unb1 / unb0 |
+|---|---|---|---|---|---|---|---|
+| mixed | 5608 (5438-6468) | 17982 (15056-18343) | 5062 (4830-6628) 0.90x | 16313 (15512-18337) 0.91x | 7864 (7121-8397) 1.40x | 24204 (21558-25638) 1.35x | 24.8 / 0.0 |
+| vitals | 8655 (8115-9360) | 41065 (35726-43019) | 12529 (11278-13516) 1.45x | 26175 (22023-30913) 0.64x | 9843 (9410-11986) 1.14x | 26923 (20216-32341) 0.66x | 21.0 / 0.0 |
+| waveform | 5236 (5081-5492) | 14621 (12858-15157) | 6911 (6187-7141) 1.32x | 11694 (9687-12951) 0.80x | 7883 (7166-8624) 1.51x | 15703 (13219-16656) 1.07x | 28.0 / 0.0 |
+The spreads above overlap by 20-40% (load), so the unb0 gate was rerun as 7 interleaved pairs (Session, extract-bed alternating), ratio per pair:
+| corpus/group | full-take | extract-bed unb0 | pair ratio median (min-max) |
+|---|---|---|---|
+| mixed g1 | 9051 (7818-12490) | 12879 (9849-14645) | 1.22x (1.03-1.66) |
+| mixed g100 | 26266 (23842-39503) | 26399 (25901-36920) | 1.01x (0.93-1.29) |
+| vitals g1 | 10431 (9440-14550) | 19370 (13786-21316) | 1.80x (1.20-2.07) |
+| vitals g100 | 44050 (31777-50124) | 50963 (43676-56667) | 1.21x (0.96-1.60) |
+| waveform g1 | 5484 (4340-7480) | 8229 (7014-11489) | 1.58x (1.44-2.02) |
+| waveform g100 | 16261 (13098-22925) | 15244 (14494-24069) | 1.02x (0.89-1.16) |
+5c gate (>= 0.95x at g1 and g100, store_unbound=0): met at the median on every corpus (mixed g100 1.01x, cycles 0.98x); g100 margin is thin and the
+min pairs dip below 0.95 under load: owner rerun on an idle core is the deciding run. Waveform does 3.5 rows/msg vs Session's 2.5 (period OBX is a row).
+store_unbound=1 stays below the gate at g100 (unbound fields to extras; not gated).
+
+### dispatch_bench --reps=11, ns/msg median (min-max) of 5 (same loaded host)
+c_store mixed vitals 23808 (17549-29856), c_store0 8073 (6099-10666); mixed wave c_store 58298, c_store0 39630; vitals c_store 12787, c_store0 4048;
+waveform c_store 32622, c_store0 16637. a_direct mixed vitals 1691, vitals 494, waveform 8674 (host ~3-4x slower than 5b). c_store0 / c_store: 0.32-0.51x
+(the unbound-field extras were most of c_store's cost, as 5b suspected). PARITY same on every group, wave included, with no known_gap exemption.
+Tests: extract_test.cpp 3 new cases (siblings: NM/NA pick; raw text when bad/rounded/multi-token/ST/NA-bad/"", extras vs raw; SI widening, f64 -> f32
+rounded counted, single item unchanged). ctest 430/430; extract.canon, session.canon, digests untouched; C ABI header untouched.

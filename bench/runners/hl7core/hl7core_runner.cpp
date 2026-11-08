@@ -551,9 +551,12 @@ struct Hl7coreRunner {
     // --extract-bed (extract task): Session's work as far as PlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
     // (dt), MSH-9 (partition_key: MSH-9.1/9.2 codes), MSH-3, MSH-4, OBX-3, OBX-6 (text dictionaries), MSH-11 and OBX-11 (code, if the version has a table), OBX-5 by
     // OBX-2 through the built-in router (NM -> float column; NA -> float list column); ISS-228 adds OBR-7/OBR-8 (dt, first OBR); ISS-229 binds 11 string columns as text items (MSH-10, PV1-3, PID-3, PID-5, OBR-4, OBR-21,
-    // OBX-2, -4, -7, -8, -21; the message is UTF-8 validated once, text items run trusted). Not mirrored (5b/5c): message-level/OBR-group scope, one row per OBX instead of per routed OBX, sibling typing of OBX-5 by OBX-2, value_text/samples_text. Any field with no binding (or one it cannot type) goes as text to the extras column of their row. No value_rules (the emory profile has none; Session routes by its own kind rules). The
-    // shape of OBX-5 differs per row (float vs list), so a message goes to the list batch when its first OBX-2 is NA, else the float batch (one scan, in the timed
-    // region). Batches are replaced every g_take_every messages (--group), summing their bytes as `full` does.
+    // OBX-2, -4, -7, -8, -21; the message is UTF-8 validated once, text items run trusted); ISS-230 scopes (MSH/PID/PV1 message, OBR parent); ISS-231 OBX-5 as a
+    // sibling group picked by the OBX-2 plan (value f32, samples list<f32> in the waveform batch) plus the raw-text sibling (value_text / samples_text). Not mirrored:
+    // one row per OBX instead of per routed OBX (the waveform period OBX is its own row), recipes, rejects. Any field with no binding (or one it cannot type) goes as
+    // text to the extras column of their row (store_unbound=1). No value_rules (the emory profile has none; Session routes by its own kind rules). A message goes to
+    // the waveform batch when its first OBX-2 is NA, else the numeric batch (one scan, in the timed region). Batches are taken every g_take_every messages (--group),
+    // summing their bytes as `full` does; the next batch is reserved like the one taken (Session's take(), ISS-154).
     static const std::vector<hl7core::schema::ColumnDesc>& bed_cols(bool wave) {
         using hl7core::schema::ColumnDesc;
         static const auto mk = [](bool w) {
@@ -577,9 +580,12 @@ struct Hl7coreRunner {
                 {"obx21", HL7C_T_STRING, HL7C_T_STRING, true},
                 {"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},   // 33, 34 (Session's patient-id inputs, as text)
             };
-            if (w) v.push_back({"obx5", HL7C_T_LIST, HL7C_T_FLOAT32, false});
-            else v.push_back({"obx5", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true});
-            v.push_back({"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false});
+            // frugal: ISS-231  OBX-5 sibling group (Session's columns): value f32 (numeric kind's value; waveform kind's period NM OBX),
+            // samples list<f32> (waveform only), and the raw-text sibling (value_text / samples_text) when the typed value is not exact
+            v.push_back({"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true});   // 35
+            if (w) v.push_back({"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false});   // 36 (wave)
+            v.push_back({w ? "samples_text" : "value_text", HL7C_T_STRING, HL7C_T_STRING, true});   // 36 / 37
+            v.push_back({"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false});   // 37 / 38
             return v;
         };
         static const std::vector<ColumnDesc> num = mk(false), wave_ = mk(true);
@@ -597,7 +603,11 @@ struct Hl7coreRunner {
                         {kObx, 2, 28, 1, SB::text}, {kObx, 4, 29, 1, SB::text}, {kObx, 7, 30, 1, SB::text}, {kObx, 8, 31, 1, SB::text}, {kObx, 21, 32, 1, SB::text},
                         {msh, 10, 24, 1, SB::text}, {hl7core::segment_tag("PID"), 3, 33, 1, SB::text}, {hl7core::segment_tag("PID"), 5, 34, 1, SB::text},
                         {kObx, 5, 35, 1}};
-            sb.extras_col = 36;
+            // frugal: ISS-231  OBX-5 siblings: the OBX-2 plan picks value (NM, SI, ...) or samples (NA); the raw text when not exact
+            const std::size_t raw = w ? 37 : 36;
+            if (w) sb.items.push_back({kObx, 5, 36, 1});
+            sb.items.push_back({kObx, 5, raw, 1, SB::text, false, 0, SB::row, SB::inexact});
+            sb.extras_col = raw + 1;
             sb.store_unbound = g_store_unbound;   // frugal: ISS-229
             // frugal: ISS-230  scopes: MSH/PID/PV1 fields once per message, OBR fields once per OBR group, OBX fields per row
             for (auto& it : sb.items) {
@@ -605,7 +615,6 @@ struct Hl7coreRunner {
                 if (it.tag == msh || it.tag == hl7core::segment_tag("PID") || it.tag == kPv1) it.scope = SB::message;
                 else if (it.tag == kObr) it.scope = SB::parent;
             }
-            (void)w;
             return sb;
         };
         static const SB num = mk(false), wave_ = mk(true);
@@ -645,7 +654,12 @@ struct Hl7coreRunner {
         if (++st.bed_n >= g_take_every) {
             st.bed_n = 0;
             for (auto* b : {&st.bed_num, &st.bed_wave})
-                if (*b) { acc += batch_bytes(**b); b->reset(); }
+                if (*b) {   // frugal: ISS-231  as Session's take(): the next batch starts reserved like the one handed out (ISS-154)
+                    acc += batch_bytes(**b);
+                    auto next = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(b == &st.bed_wave)));
+                    next->reserve_like(**b);
+                    *b = std::move(next);
+                }
             st.bed_ex->clear_dictionaries();
         }
         g_sink = g_sink + acc;

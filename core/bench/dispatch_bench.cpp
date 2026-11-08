@@ -7,7 +7,9 @@
 //   b_cached    as b_routed, the plan cached per (MSH-9 message type, OBX-2) in a small direct-mapped table across messages
 //   b_extobx5   PlanExtractor::begin + PlanExtractor::obx5 (the extractor's own type cache), then the engine decode()
 //   c_store     PlanExtractor::store_rows (one row per OBX) with bed-kind-like StoreBindings: MSH-7 dt, OBX-14 dt, OBX-5 as f32
-//               (vitals) or list<f32> (waveform), extras; the binding is picked per message outside the timed region
+//               (vitals) or the sibling group f32 + list<f32> picked by OBX-2 (waveform, ISS-231), extras; the binding is picked
+//               per message outside the timed region
+//   c_store0    as c_store with store_unbound = false (unbound fields skipped, not stored in extras; ISS-229)
 // Messages are split (RecordSplitter) and parsed (parse()) before timing; every variant walks the same segments. Values go to an
 // output array (a, b) or a RecordBatch (c); a checksum over the stored values (order-independent, plus the count) is compared
 // across variants: PARITY same/different.
@@ -284,7 +286,7 @@ struct PlanCache {
   }
 };
 
-enum class V { a_direct, b_fixed, b_routed, b_cached, b_extobx5, c_store };
+enum class V { a_direct, b_fixed, b_routed, b_cached, b_extobx5, c_store, c_store0 };
 const char* vname(V v) {
   switch (v) {
     case V::a_direct: return "a_direct";
@@ -293,6 +295,7 @@ const char* vname(V v) {
     case V::b_cached: return "b_cached";
     case V::b_extobx5: return "b_extobx5";
     case V::c_store: return "c_store";
+    case V::c_store0: return "c_store0";
   }
   return "?";
 }
@@ -303,30 +306,38 @@ constexpr ColumnDesc kVit[] = {{"msh7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS
                                {"msh7_z", HL7C_T_INT16, HL7C_T_INT16, true},             {"obx14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
                                {"obx14_p", HL7C_T_UINT8, HL7C_T_UINT8, true},             {"obx14_z", HL7C_T_INT16, HL7C_T_INT16, true},
                                {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},           kExtras};
-constexpr ColumnDesc kWav[] = {kVit[0], kVit[1], kVit[2], kVit[3], kVit[4], kVit[5], {"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false}, kExtras};
-constexpr std::size_t kValCol = 6;
+// ISS-231: the waveform batch has OBX-5 as a sibling group: `value` (f32: the NM period OBX of a waveform message) and
+// `samples` (list<f32>: NA); the OBX-2 plan picks the column per OBX
+constexpr ColumnDesc kWav[] = {kVit[0], kVit[1], kVit[2], kVit[3], kVit[4], kVit[5], kVit[6], {"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false}, kExtras};
+constexpr std::size_t kValCol = 6, kSamplesCol = 7;
 
-PlanExtractor::StoreBinding binding() {
+// frugal: ISS-231
+PlanExtractor::StoreBinding binding(bool wave, bool store_unbound) {
   PlanExtractor::StoreBinding sb;
   sb.items = {{segment_tag("MSH"), 7, 0, 3}, {kObx, 14, 3, 3}, {kObx, 5, kValCol, 1}};
-  sb.extras_col = 7;
+  if (wave) sb.items.push_back({kObx, 5, kSamplesCol, 1});
+  sb.extras_col = wave ? 8 : 7;
+  sb.store_unbound = store_unbound;
   return sb;
 }
 
 void sum_batch(const RecordBatch& b, Sum& s) {
-  const Column& c = b.column(kValCol);
-  for (std::int64_t r = 0; r < b.rows(); ++r) {
-    const auto row = static_cast<std::size_t>(r);
-    if (c.desc.type == HL7C_T_LIST) {
-      for (auto j = c.offsets[row]; j < c.offsets[row + 1]; ++j) {
+  for (const std::size_t col : {kValCol, kSamplesCol}) {
+    if (col + 1 >= b.column_count()) break;   // the last column is extras
+    const Column& c = b.column(col);
+    for (std::int64_t r = 0; r < b.rows(); ++r) {
+      const auto row = static_cast<std::size_t>(r);
+      if (c.desc.type == HL7C_T_LIST) {
+        for (auto j = c.offsets[row]; j < c.offsets[row + 1]; ++j) {
+          float v;
+          std::memcpy(&v, c.children[0].data.data() + static_cast<std::size_t>(j) * 4, 4);
+          s.add(v);
+        }
+      } else if (c.validity.empty() || (c.validity[row / 8] >> (row % 8) & 1)) {
         float v;
-        std::memcpy(&v, c.children[0].data.data() + static_cast<std::size_t>(j) * 4, 4);
+        std::memcpy(&v, c.data.data() + row * 4, 4);
         s.add(v);
       }
-    } else if (c.validity.empty() || (c.validity[row / 8] >> (row % 8) & 1)) {
-      float v;
-      std::memcpy(&v, c.data.data() + row * 4, 4);
-      s.add(v);
     }
   }
 }
@@ -359,18 +370,25 @@ struct Bench {
   // One pass over the group; returns elapsed ns and fills `s` with the stored values.
   std::uint64_t pass(V v, const Group& g, Sum& s, Counts& c, PlanCache& pc, std::unique_ptr<RecordBatch>& vb, std::unique_ptr<RecordBatch>& wb) {
     using clk = std::chrono::steady_clock;
-    if (v == V::c_store) {
-      const PlanExtractor::StoreBinding sb = binding();
+    if (v == V::c_store || v == V::c_store0) {
+      const bool unbound = v == V::c_store;   // c_store0: store_unbound = false (ISS-229), the cost without the unbound-field extras
+      const PlanExtractor::StoreBinding sbv = binding(false, unbound), sbw = binding(true, unbound);
       auto nvb = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(kVit));
       auto nwb = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(kWav));
       if (vb) nvb->reserve_like(*vb), nwb->reserve_like(*wb);
       std::vector<RecordBatch*> dst;
+      std::vector<const PlanExtractor::StoreBinding*> bnd;
       dst.reserve(g.msgs.size());
-      for (const auto& m : g.msgs) dst.push_back(is_wave(*m) ? nwb.get() : nvb.get());
+      bnd.reserve(g.msgs.size());
+      for (const auto& m : g.msgs) {
+        const bool w = is_wave(*m);
+        dst.push_back(w ? nwb.get() : nvb.get());
+        bnd.push_back(w ? &sbw : &sbv);
+      }
       BatchReport rep;
       ex->reset_time_stream();
       const auto t0 = clk::now();
-      for (std::size_t i = 0; i < g.msgs.size(); ++i) ex->store_rows(*g.msgs[i], *dst[i], sb, kObx, rep, i);
+      for (std::size_t i = 0; i < g.msgs.size(); ++i) ex->store_rows(*g.msgs[i], *dst[i], *bnd[i], kObx, rep, i);
       const auto t1 = clk::now();
       sum_batch(*nvb, s);
       sum_batch(*nwb, s);
@@ -544,9 +562,9 @@ int main(int argc, char** argv) {
     double base_msg = 0, base_unit = 0;
     Sum ref;
     bool same = true;
-    std::string diff, known;
+    std::string diff;
     // variants interleaved within each rep (round-robin), so clock or load drift hits every variant alike; min over reps
-    constexpr V kAll[] = {V::a_direct, V::b_fixed, V::b_routed, V::b_cached, V::b_extobx5, V::c_store};
+    constexpr V kAll[] = {V::a_direct, V::b_fixed, V::b_routed, V::b_cached, V::b_extobx5, V::c_store, V::c_store0};
     constexpr std::size_t kN = sizeof kAll / sizeof kAll[0];
     double bests[kN];
     Sum sums[kN];
@@ -578,22 +596,14 @@ int main(int argc, char** argv) {
         std::printf("%-6s %-10s %10zu %10.1f %12.2f %+9.2f %+5.1f%%  %016llx/%llu\n", g.name.c_str(), vname(v), g.msgs.size(), per_msg, per_unit,
                     per_unit - base_unit, 100.0 * (per_msg - base_msg) / base_msg, static_cast<unsigned long long>(s0.h),
                     static_cast<unsigned long long>(s0.n));
-        // Known gap until step 5c (ISS-231): one StoreBinding cannot type OBX-5 by OBX-2, so c_store's list<f32> binding of a
-        // waveform message drops its NM OBX values; exactly g.nm values short is that gap, reported but not a failure.
-        const bool known_gap = v == V::c_store && g.samples > 0 && s0.n + g.nm == ref.n;
-        if (!(s0 == ref)) {
-          if (known_gap) {
-            known += std::string(known.empty() ? "" : ",") + vname(v);
-          } else {
-            same = false;
-            diff += std::string(diff.empty() ? "" : ",") + vname(v);
-          }
+        if (!(s0 == ref)) {   // ISS-231: c_store's sibling group types the NM OBX of a waveform message too (no known-gap exemption)
+          same = false;
+          diff += std::string(diff.empty() ? "" : ",") + vname(v);
         }
       }
     }
-    std::printf("PARITY %s: %s%s%s%s (%zu obx, %zu NM obx, %zu samples, %u passes/rep, min of %d reps)\n", g.name.c_str(), same ? "same" : "different: ",
-                diff.c_str(), known.empty() ? "" : "; known gap (NM OBX of waveform messages, ISS-231): ", known.c_str(), g.obx, g.nm,
-                g.samples, iters, reps);
+    std::printf("PARITY %s: %s%s (%zu obx, %zu NM obx, %zu samples, %u passes/rep, min of %d reps)\n", g.name.c_str(), same ? "same" : "different: ",
+                diff.c_str(), g.obx, g.nm, g.samples, iters, reps);
     all_same = all_same && same;
   }
   return all_same ? 0 : 1;
