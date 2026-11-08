@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "hl7core/batch.hpp"
@@ -1728,4 +1729,65 @@ TEST_CASE("5d: SN through the sn_cmp plan: comparator, num1, separator/suffix co
   CHECK(a.put(kObx, 5, o, 2) == 2);
   CHECK(cell<float>(o, 0, 0) == 3.0f);
   CHECK(cell<std::uint8_t>(o, 1, 0) == static_cast<std::uint8_t>(SnSep::plus));
+}
+
+namespace {
+constexpr ColumnDesc kU32 = {"n", HL7C_T_UINT32, HL7C_T_UINT32, true};
+constexpr ColumnDesc kU16X[] = {kU16, kExtras};
+constexpr ColumnDesc kU32X[] = {kU32, kExtras};
+// a 2.6 message whose PID-25 (birth order, NM 2: nm_u16) and SPM-13 (grouped specimen count, NM 6: nm_u32) hold the given text
+string int_nm_msg(const string& pid25, const string& spm13) {
+  return "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + string(25, '|') + pid25 + "\rSPM" + string(13, '|') + spm13 + "\r";
+}
+}  // namespace
+
+// frugal: verifies ISS-212
+TEST_CASE("store: integer NM overrides are unsigned: PID-25 -> uint16 (nm_u16), SPM-13 -> uint32 (nm_u32); negative or too large is bad, raw kept") {
+  constexpr std::uint32_t kSpm = segment_tag("SPM");
+  {
+    Rig r;
+    r.load(int_nm_msg("3", "1"));
+    for (const auto& [tag, field, eng] : {std::tuple{kPid, 25u, EngineId::u16}, std::tuple{kSpm, 13u, EngineId::u32}}) {
+      for (std::size_t i = 0; i < r.m.segment_count(); ++i) {
+        if (!r.m.is_segment(i, tag)) continue;
+        const PlanRef p = r.ex.plan(r.m, i, field);
+        REQUIRE(p.n == 1);
+        CHECK(p.e[0].engine == static_cast<std::uint8_t>(eng));
+        CHECK(p.e[0].target == (eng == EngineId::u16 ? t_u16 : t_u32));
+      }
+    }
+  }
+  struct Case {
+    string pid25, spm13;
+    bool ok16, ok32;
+    std::uint64_t v16, v32;
+  };
+  for (const Case& c : {Case{"0", "0", true, true, 0, 0}, Case{"65535", "4294967295", true, true, 65535, 4294967295ull},
+                        Case{"+07", "000123456", true, true, 7, 123456}, Case{"-1", "-1", false, false, 0, 0},
+                        Case{"65536", "4294967296", false, false, 0, 0}, Case{"1.5", "2.0", false, false, 0, 0}}) {
+    INFO(c.pid25 << " / " << c.spm13);
+    const string text = int_nm_msg(c.pid25, c.spm13);
+    Rig r16, r32;
+    RecordBatch b16{std::span<const ColumnDesc>(kU16X)}, b32{std::span<const ColumnDesc>(kU32X)};
+    const Stored s16 = store(r16, text, kU16X, {{kPid, 25, 0, 1}}, b16);
+    const Stored s32 = store(r32, text, kU32X, {{kSpm, 13, 0, 1}}, b32);
+    CHECK(valid(b16, 0, 0) == c.ok16);
+    CHECK(valid(b32, 0, 0) == c.ok32);
+    if (c.ok16) CHECK(cell<std::uint16_t>(b16, 0, 0) == c.v16);
+    if (c.ok32) CHECK(cell<std::uint32_t>(b32, 0, 0) == c.v32);
+    CHECK(r16.rep.values.bad == (c.ok16 ? 0u : 1u));
+    CHECK(r32.rep.values.bad == (c.ok32 ? 0u : 1u));
+    const auto x16 = at(s16.ex, "PID", 1, 25);
+    const auto x32 = at(s32.ex, "SPM", 1, 13);
+    CHECK(x16.size() == (c.ok16 ? 0u : 1u));   // a bad value: null, its text in extras
+    CHECK(x32.size() == (c.ok32 ? 0u : 1u));
+    if (!c.ok16 && !x16.empty()) CHECK(x16[0].raw == c.pid25);
+    if (!c.ok32 && !x32.empty()) CHECK(x32[0].raw == c.spm13);
+  }
+  // Q3: a uint32 value bound to a float32 column converts; 2^24 + 1 is inexact and counted rounded
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  store(r, int_nm_msg("", "16777217"), kF32X, {{kSpm, 13, 0, 1}}, b);
+  CHECK(cell<float>(b, 0, 0) == 16777216.0f);
+  CHECK(r.rep.values.rounded == 1);
 }

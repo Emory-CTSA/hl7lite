@@ -1,4 +1,4 @@
-// Integer-engine micro-benchmark of hl7core::decode_ints<int16_t|uint16_t|int32_t> in its own program (no other kernels, so
+// Integer-engine micro-benchmark of hl7core::decode_ints<int16_t|uint16_t|int32_t|uint32_t> in its own program (no other kernels, so
 // layout is not perturbed). Rows are named <kind>/<engine>/<shape>: tiny (one token per field, < 16 bytes), short4 (4 tokens joined
 // by '~', < 16 bytes), mid (16..40 bytes), long (300 tokens per field). Output: id  tokens/field  min cycles/token (TSC reference
 // cycles, minimum over reps). Usage: hl7core_ints_bench [--reps=N] [--filter=SUBSTR] [--cpu=N] [--list]
@@ -36,7 +36,7 @@ struct Rng {  // splitmix64
 };
 
 enum Sign { kNone, kNeg, kMix, kPlusMix };
-enum Eng { kI16, kU16, kI32 };   // no u32 rows (the engine is retired, ISS-212)
+enum Eng { kI16, kU16, kI32, kU32 };   // u32 rows back with the engine (nm_u32, ISS-212)
 
 // frugal: ISS-212
 struct EngInfo {
@@ -44,7 +44,7 @@ struct EngInfo {
   bool is_signed;
   unsigned long long max;
 };
-const EngInfo kEng[3] = {{"i16", true, 32767}, {"u16", false, 65535}, {"i32", true, 2147483647ull}};
+const EngInfo kEng[4] = {{"i16", true, 32767}, {"u16", false, 65535}, {"i32", true, 2147483647ull}, {"u32", false, 4294967295ull}};
 
 // Token of n digits (no leading zero except for n = 1) whose value fits the engine (n digits capped at the engine maximum, so a
 // five-digit i16 token is 10000..32767); a sign per `sg` (kPlusMix: '+' on half of the unsigned tokens).
@@ -148,27 +148,29 @@ void check(const Row& r) {
   switch (r.eng) {
     case kI16: check_t<std::int16_t>(r); break;
     case kU16: check_t<std::uint16_t>(r); break;
-    default: check_t<std::int32_t>(r); break;
+    case kI32: check_t<std::int32_t>(r); break;
+    default: check_t<std::uint32_t>(r); break;
   }
 }
 double run(const Row& r, int reps) {
   switch (r.eng) {
     case kI16: return run_t<std::int16_t>(r, reps);
     case kU16: return run_t<std::uint16_t>(r, reps);
-    default: return run_t<std::int32_t>(r, reps);
+    case kI32: return run_t<std::int32_t>(r, reps);
+    default: return run_t<std::uint32_t>(r, reps);
   }
 }
 
 // Row-id prefixes as literals: the parity matrix (tools/data/engine_parity.yaml) names them as bench evidence.
-const char* const kTinyPrefix[3] = {"tiny/i16/", "tiny/u16/", "tiny/i32/"};
-const char* const kShortPrefix[3] = {"short4/i16/", "short4/u16/", "short4/i32/"};
-const char* const kMidPrefix[3] = {"mid/i16/", "mid/u16/", "mid/i32/"};
-const char* const kLongPrefix[3] = {"long/i16/", "long/u16/", "long/i32/"};
+const char* const kTinyPrefix[4] = {"tiny/i16/", "tiny/u16/", "tiny/i32/", "tiny/u32/"};
+const char* const kShortPrefix[4] = {"short4/i16/", "short4/u16/", "short4/i32/", "short4/u32/"};
+const char* const kMidPrefix[4] = {"mid/i16/", "mid/u16/", "mid/i32/", "mid/u32/"};
+const char* const kLongPrefix[4] = {"long/i16/", "long/u16/", "long/i32/", "long/u32/"};
 
 std::vector<Row> rows() {
   std::vector<Row> v;
   std::uint64_t seed = 1;
-  for (int ei = 0; ei < 3; ++ei) {
+  for (int ei = 0; ei < 4; ++ei) {
     const Eng e = static_cast<Eng>(ei);
     const bool sgd = kEng[e].is_signed;
     const Sign mixed = sgd ? kMix : kPlusMix;  // unsigned engines get '+' prefixes instead of '-'

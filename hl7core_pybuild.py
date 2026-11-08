@@ -72,3 +72,12 @@ def select(env=None, root=ROOT):
     _drop_editable_finders()
     sys.path.insert(0, str(stage))
     return stage
+
+
+# frugal: REQ-073
+def select_or_error(env=None, root=ROOT):
+    """select() for a conftest at import time: (stage, None), (None, None) for `installed`, or (None, message) if stale."""
+    try:
+        return select(env, root), None
+    except RuntimeError as e:
+        return None, str(e)

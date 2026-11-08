@@ -28,8 +28,8 @@ struct TargetColumns {
 };
 
 // Plan targets, in the order of generated::kRoutingTargets: Tgt is the index (the PlanEntry::target value).
-enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec, t_sep };
-inline constexpr std::size_t kTargetCount = 17;
+enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec, t_sep, t_u32 };
+inline constexpr std::size_t kTargetCount = 18;
 struct TargetDef {
   const char* name;
   EngineId engine;   // the engine that decodes it (none: no decoder in the extract layer)
@@ -53,6 +53,7 @@ inline constexpr std::array<TargetDef, kTargetCount> kTargets{{
     {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
     {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
     {"sn_sep", EngineId::cmp, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
+    {"uint32", EngineId::u32, TargetColumns{1, {HL7C_T_UINT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT32}},
 }};
 
 // Code tables (engine_ids.yaml `code_tables`, ISS-232): index = the u8 code stored in the column, 0 = none (empty text). Not HL7

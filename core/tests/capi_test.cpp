@@ -234,6 +234,56 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
   CHECK(hl7c_extractor_create("{", -1, &bad).code == HL7C_E_PROFILE);
 }
 
+// frugal: verifies ISS-212
+TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / uint32, negative or too large -> null + bad", "[capi]") {
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, HL7C_T_UINT32)) == "uint32");
+  CHECK(hl7c_enum_name(HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1) == nullptr);
+  const hl7c_column_spec cols[] = {{"pid25", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"spm13", HL7C_T_UINT32, HL7C_T_UINT32, 1},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_batch* bad = nullptr;
+  const hl7c_column_spec past[] = {{"x", HL7C_T_UINT32 + 1, HL7C_T_UINT32 + 1, 1}};
+  CHECK(hl7c_batch_create_columns(past, 1, &bad).code == HL7C_E_RANGE);
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_bind(e, "PID", 25, 0, 1).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_bind(e, "SPM", 13, 1, 1).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 3, &cb).code == HL7C_OK);
+  const auto put = [&](const std::string& pid25, const std::string& spm13) {
+    const std::string t = "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + std::string(25, '|') + pid25 + "\rSPM" +
+                          std::string(13, '|') + spm13 + "\r";
+    REQUIRE(hl7c_extractor_store_message(e, cb, t.data(), static_cast<int64_t>(t.size())).code == HL7C_OK);
+  };
+  put("12", "4294967295");
+  put("-1", "4294967296");
+  put("65535", "0");
+  REQUIRE(hl7c_batch_rows(cb) == 3);
+  hl7c_column_desc d;
+  REQUIRE(hl7c_column_info(cb, 1, -1, &d).code == HL7C_OK);
+  CHECK((d.type == HL7C_T_UINT32 && d.elem_type == HL7C_T_UINT32 && d.elem_width == 4 && d.nullable == 1 && d.is_list == 0));
+  hl7c_span s16, s32, v16, v32;
+  REQUIRE(hl7c_column_data(cb, 0, -1, &s16).code == HL7C_OK);
+  REQUIRE(hl7c_column_data(cb, 1, -1, &s32).code == HL7C_OK);
+  REQUIRE(hl7c_column_validity(cb, 0, &v16).code == HL7C_OK);
+  REQUIRE(hl7c_column_validity(cb, 1, &v32).code == HL7C_OK);
+  CHECK((s16.len == 3 && s16.elem_size == 2 && s32.len == 3 && s32.elem_size == 4));
+  std::uint16_t a[3];
+  std::uint32_t b[3];
+  std::memcpy(a, s16.ptr, sizeof a);
+  std::memcpy(b, s32.ptr, sizeof b);
+  const auto bits = [](const hl7c_span& v) { return static_cast<const std::uint8_t*>(v.ptr)[0] & 7u; };
+  CHECK(bits(v16) == 0b101);   // row 1: -1 is bad
+  CHECK(bits(v32) == 0b101);   // row 1: 2^32 is bad
+  CHECK((a[0] == 12 && a[2] == 65535));
+  CHECK((b[0] == 4294967295u && b[2] == 0));
+  hl7c_report r;
+  REQUIRE(hl7c_extractor_report(e, &r).code == HL7C_OK);
+  CHECK(r.bad == 2);
+  hl7c_batch_free(cb);
+  hl7c_extractor_free(e);
+}
+
 // frugal: verifies REQ-067
 // frugal: verifies ISS-108
 TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ PlanExtractor output (dictionaries default off)", "[capi]") {
@@ -525,7 +575,7 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
 // frugal: verifies ISS-225
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, 14},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 6}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED}};
   for (const auto& w : want) {
     INFO("group " << w.g);

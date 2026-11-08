@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import gen_engine_ids as E  # noqa: E402
 import gen_field_engines as G  # noqa: E402
 
-PINNED = ["none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"]   # ids stored in the committed .h7fe file: append-only; "u32" (9) is retired, no engine, id reserved (ISS-212)
+PINNED = ["none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"]   # ids stored in the committed .h7fe file: append-only; "u32" (9) built again 2026-11-08 (ISS-212)
 
 
 def test_header_is_current():  # frugal: verifies REQ-060
@@ -34,6 +34,26 @@ def test_targets_match_policy_and_routing_tables():  # frugal: verifies ISS-227
 def test_first_generation_type_map_follows_the_policy():  # frugal: verifies ISS-212
     assert G.TYPE_ENGINE["SI"] == "u16" and G.TYPE_ENGINE["NM"] == "f32" and G.COMPONENT["CQ"] == (1, "f32")
     assert G.TYPE_ENGINE["SN"] == "cmp" and G.COMPONENT["SN"] == (1, "cmp")
+
+
+def test_retired_engine_is_rejected_by_the_policy_check(tmp_path):  # frugal: verifies ISS-212
+    """Regression (5d): a plan naming an id with no C++ engine passed the generator and failed only at router load. u32 is built again."""
+    import copy, pytest, yaml
+    assert G.RETIRED == E.retired() and "u32" not in G.RETIRED
+    hpp = (ROOT / "core/include/hl7core/engine.hpp").read_text()
+    assert "U32 = IntEngine<std::uint32_t, EngineId::u32" in hpp and re.search(r"EngineList<[^>]*\bU32\b", hpp)
+    raw = yaml.safe_load((ROOT / "tools/data/engine_policy.yaml").read_text())
+    assert G.check_policy(copy.deepcopy(raw))["plans"]["nm_u32"]["entries"][0]["engine"] == "u32"
+    with pytest.raises(G.PolicyError, match="'u32' is retired"):   # synthetic retired entry
+        G.check_policy(copy.deepcopy(raw), retired=["u32"])
+    ids = yaml.safe_load((ROOT / "tools/data/engine_ids.yaml").read_text())
+    f = tmp_path / "ids.yaml"
+    f.write_text(yaml.safe_dump({**ids, "retired": ["u32"]}))
+    assert E.retired(f) == ["u32"]   # the retired set is read from engine_ids.yaml
+    for bad in (["none"], ["f16"], ["u32", "u32"]):   # a retired name is an existing id other than none, listed once
+        f.write_text(yaml.safe_dump({**ids, "retired": bad}))
+        with pytest.raises(AssertionError):
+            E.retired(f)
 
 
 def test_sn_code_tables_generated():  # frugal: verifies ISS-232

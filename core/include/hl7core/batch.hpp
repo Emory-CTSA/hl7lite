@@ -33,7 +33,7 @@ constexpr std::size_t fixed_width(hl7c_type t) {
   switch (t) {
     case HL7C_T_BOOL: case HL7C_T_INT8: case HL7C_T_UINT8: return 1;
     case HL7C_T_INT16: case HL7C_T_UINT16: return 2;
-    case HL7C_T_INT32: case HL7C_T_FLOAT32: return 4;
+    case HL7C_T_INT32: case HL7C_T_UINT32: case HL7C_T_FLOAT32: return 4;
     case HL7C_T_INT64: case HL7C_T_FLOAT64: case HL7C_T_TIMESTAMP_NS: return 8;
     default: return 0;  // string, bytes, list, extras
   }
@@ -194,6 +194,7 @@ class RecordBatch {
   void append_i16(std::size_t c, std::int16_t v);
   void append_u16(std::size_t c, std::uint16_t v);
   void append_i32(std::size_t c, std::int32_t v);
+  void append_u32(std::size_t c, std::uint32_t v);   // frugal: ISS-212
   void append_f32(std::size_t c, float v);
   void append_u8(std::size_t c, std::uint8_t v);
   void append_i64(std::size_t c, std::int64_t v);

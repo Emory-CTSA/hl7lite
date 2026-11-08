@@ -81,7 +81,7 @@ bool group_ok(const RecordBatch& b, std::size_t pos, const TargetColumns& tc) {
 }
 
 // frugal: ISS-231  a numeric scalar target that converts into a float column (Q3: a value takes its column's type). dec stays exact-only.
-bool widens(Tgt t) { return t == t_i16 || t == t_u16 || t == t_i32 || t == t_i64 || t == t_float || t == t_double; }
+bool widens(Tgt t) { return t == t_i16 || t == t_u16 || t == t_i32 || t == t_u32 || t == t_i64 || t == t_float || t == t_double; }
 // HL7C_T_FLOAT32 / HL7C_T_FLOAT64 for a nullable scalar float column at `pos`, else 0
 std::uint8_t float_col(const RecordBatch& b, std::size_t pos) {
   if (pos >= b.column_count()) return 0;
@@ -313,6 +313,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
             case t_i16: { std::int16_t v; std::memcpy(&v, out, 2); o.i = v; break; }
             case t_u16: { std::uint16_t v; std::memcpy(&v, out, 2); o.i = v; break; }
             case t_i32: std::memcpy(&o.i, out, 4); break;
+            case t_u32: { std::uint32_t v; std::memcpy(&v, out, 4); o.l = v; break; }   // frugal: ISS-212  held in the int64 slot
             case t_cmp: std::memcpy(&o.op, out, 1); break;
             case t_i64: std::memcpy(&o.l, out, 8); break;
             case t_dec: { DecValue v; std::memcpy(&v, out, sizeof v); o.l = v.mantissa, o.scale = v.scale, o.wide = c.too_wide != 0; break; }
@@ -464,6 +465,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         case t_i16: { std::int16_t v; std::memcpy(&v, out, 2); s.i = v; break; }
         case t_u16: { std::uint16_t v; std::memcpy(&v, out, 2); s.i = v; break; }
         case t_i32: std::memcpy(&s.i, out, 4); break;
+        case t_u32: { std::uint32_t v; std::memcpy(&v, out, 4); s.l = v; break; }   // frugal: ISS-212
         case t_cmp: std::memcpy(&s.op, out, 1); break;
         case t_i64: std::memcpy(&s.l, out, 8); break;
         case t_dec: { DecValue v; std::memcpy(&v, out, sizeof v); s.l = v.mantissa, s.scale = v.scale; break; }
@@ -524,7 +526,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         b.append_null(g.at);
         continue;
       }
-      const double v = g.tgt == t_float ? s.f : g.tgt == t_double ? s.d : g.tgt == t_i64 ? static_cast<double>(s.l) : static_cast<double>(s.i);
+      const double v = g.tgt == t_float ? s.f : g.tgt == t_double ? s.d : g.tgt == t_i64 || g.tgt == t_u32 ? static_cast<double>(s.l) : static_cast<double>(s.i);
       // int64 -> double is exact below 2^53; 2^63 itself is out of int64 range (no cast then)
       const bool src_exact = g.tgt != t_i64 || (v < 9223372036854775808.0 && static_cast<std::int64_t>(v) == s.l);
       if (g.conv == HL7C_T_FLOAT32) {
@@ -543,6 +545,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       case t_i16: if (s.have) b.append_i16(g.at, static_cast<std::int16_t>(s.i)); else b.append_null(g.at); break;
       case t_u16: if (s.have) b.append_u16(g.at, static_cast<std::uint16_t>(s.i)); else b.append_null(g.at); break;
       case t_i32: if (s.have) b.append_i32(g.at, s.i); else b.append_null(g.at); break;
+      case t_u32: if (s.have) b.append_u32(g.at, static_cast<std::uint32_t>(s.l)); else b.append_null(g.at); break;   // frugal: ISS-212
       case t_dt: if (s.have) b.append_dt(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
       case t_tod: if (s.have) b.append_tod(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
       case t_cmp: {   // frugal: ISS-232  columns: comparator, SN.2, SN.3 separator, SN.4

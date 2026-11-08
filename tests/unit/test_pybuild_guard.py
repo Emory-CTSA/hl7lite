@@ -38,3 +38,17 @@ def test_stale(tmp_path):  # frugal: verifies REQ-073
 
 def test_installed_optout():  # frugal: verifies REQ-073
     assert pb.select({"HL7CORE_PY_BUILD": "installed"}) is None
+
+
+def test_direct_path_run_uses_the_staged_build():  # frugal: verifies REQ-073
+    """Regression: a pytest run on a tests/hl7core_py path (as frugal test runs it) loads that directory's conftest,
+    which imports hl7core; binding must already have happened (root conftest import), else the stale installed _core
+    is used and the conftest's Profile is a second class."""
+    import subprocess
+    root = Path(__file__).resolve().parents[2]
+    if os.environ.get("HL7CORE_PY_BUILD") == "installed" or pb.check(os.environ.get("HL7CORE_PY_BUILD", "build"), root):
+        import pytest
+        pytest.skip("no fresh staged build to bind to")
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/hl7core_py/test_pybuild_probe.py"],
+                       cwd=root, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]

@@ -119,6 +119,14 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
     regenerated, and the pinned `core/tests/compat/abi6/hl7core_c.h` re-pinned from the live header (owner decision 2026-11-07
     exception: ABI 6 unreleased). Python: `_core.sn_comparator_names()`, `_core.sn_separator_names()`. C++ only:
     `RecordBatch::append_cmp` takes the separator (`std::optional<uint8_t>`) between the numbers.
+  - Column type `HL7C_T_UINT32 = 14` (ISS-212, owner 2026-11-08; additive within unreleased ABI 6, no C signature change): appended to
+    `hl7c_type` (schemagen; `hl7c_enum_name(HL7C_ENUM_TYPE, 14)` = "uint32", 4-byte values, `hl7c_batch_create_columns` accepts it).
+    The integer NM field overrides are unsigned: 41 fields (spec length <= 4: counts, sequence numbers, sub-IDs, days, minutes, refills;
+    plan `nm_u16`) store uint16 (were int16), ARQ-3, SCH-3, SPM-13 (plan `nm_u32`) store uint32 (were int32); a negative or out-of-range
+    value is null + `bad`, its text kept in extras / the raw sibling. New plan target `uint32` (index 17) and engine `u32` (id 9, built
+    again; it was dropped earlier in step 5d, never released). abi_surface.txt regenerated; the pinned
+    `core/tests/compat/abi6/hl7core_schema.h` re-pinned (same exception). Python: numpy `uint32` columns. C++ only:
+    `RecordBatch::append_u32`.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

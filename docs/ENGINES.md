@@ -5,7 +5,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 | id | value_type | wraps | notes |
 |---|---|---|---|
-| `i16`, `i32`, `u16` | `int16_t`, `int32_t`, `uint16_t` | `decode_ints<I>` | out-of-range integers are `bad`; id 9 (`u32`) is retired, no engine, never reused (ISS-212) |
+| `i16`, `i32`, `u16`, `u32` | `int16_t`, `int32_t`, `uint16_t`, `uint32_t` | `decode_ints<I>` | out-of-range integers are `bad` (also negatives for `u16`/`u32`); `u16`/`u32` take the unsigned integer NM overrides `nm_u16`/`nm_u32` (ISS-212). A retired id (engine_ids.yaml `retired`, none today) has no engine and is rejected by the generator |
 | `f32` | `float` | `decode_floats` | D2 range rules: an integer beyond int32 or a decimal of more than 8 significant digits is `too_wide`: stored as the nearest float (`from_chars<float>`; beyond the float range +-infinity), counted in `parsed` and `too_wide`, so the output stays aligned with the tokens and the caller decides what `too_wide > 0` means; exponent forms are `bad` (not stored); an integer above 2^24 or a decimal with at most 8 digits and a mantissa above 2^24 is `rounded`: stored as the nearest float and counted |
 | `f64` | `double` | `decode_numbers_f64` (`decode_numbers(double*)` / `for_each_number` forward to it; `decode_numbers(float*)` is `decode_floats`) | selected by the parse_plan for float64 fields |
 | `dt` | `int64_t` UTC ns | `decode_times_brief` over `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division; `decode_times` adds a `TimeCount` (errors by class, accepted shapes by digit count, fractions, offsets, first bad position); a separator byte is never part of a token |

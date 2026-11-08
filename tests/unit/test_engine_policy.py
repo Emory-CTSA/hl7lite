@@ -127,7 +127,7 @@ def test_reader_agrees_with_policy_for_every_field_and_type(sdir, pol, built, rd
     ("v23", "OBX", 2, "code_hl7"), ("v291", "OBX", 2, "code_hl7"),                                    # closed table 0125: code index (pending engine code)
     ("v251", "OBX", 5, "none"), ("v251", "OBX", 3, "none"), ("v251", "OBX", 4, "none"),
     ("v23", "FT1", 22, "nm_f32"), ("v251", "FT1", 22, "cp_dec"), ("v251", "DG1", 15, "cp_dec"),      # the NM override of FT1.22 is for 2.2 only
-    ("v23", "PID", 1, "si_u16"), ("v291", "PID", 25, "nm_i16"), ("v251", "PID", 24, "tristate"),
+    ("v23", "PID", 1, "si_u16"), ("v291", "PID", 25, "nm_u16"), ("v251", "PID", 24, "tristate"),
     ("v251", "PID", 8, "none"), ("v251", "PV1", 2, "none"),                                           # open (user) tables are not code-indexed
     ("v23", "PV1", 7, "none"), ("v251", "PV1", 7, "xcn_dates"), ("v291", "PV1", 7, "xcn_dates.c"),    # XCN.19/20 exist in 2.5+, XCN.17 (DR) until 2.6
     ("v23", "PID", 5, "none"), ("v251", "PID", 5, "xpn_dates"), ("v291", "PID", 5, "xpn_dates.c"),
@@ -168,9 +168,10 @@ def test_golden_plan_entries(pol, built, rd):  # frugal: verifies REQ-064
 def test_unbuilt_engines_are_marked_and_accepted(pol, rd):  # frugal: verifies REQ-064
     for name in ("date32_whole", "b64_whole"):
         assert rd.flags(name) & 1, name
-    for name in ("nm_dec", "nm_i64", "sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "cp_f64", "xcn_dates", "na_f32"):
+    for name in ("nm_dec", "nm_i64", "sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "nm_u16", "nm_u32", "si_u16", "dt_whole", "ts_c1", "cp_f64", "xcn_dates", "na_f32"):
         assert not rd.flags(name) & 1, name
-    assert rd.flags("nm_i16") & 2 and not rd.flags("nm_f64") & 2   # narrowing flag
+    assert rd.flags("nm_i16") & 2 and rd.flags("nm_u16") & 2 and rd.flags("nm_u32") & 2 and not rd.flags("nm_f64") & 2   # narrowing flag
+    assert rd.entries("nm_u32")[0][2] == pol["engines"].index("u32") != G.UNBUILT_ID and "u32" not in G.RETIRED   # u32 is back (ISS-212)
     assert rd.entries("tod_whole")[0][2] == pol["engines"].index("tod") != G.UNBUILT_ID    # tod is built: a real id
     assert rd.entries("code_hl7")[0][2] == pol["engines"].index("code") != G.UNBUILT_ID    # code is built too
     assert rd.entries("date32_whole")[0][2] == G.UNBUILT_ID                                # an engine without an id
@@ -288,8 +289,17 @@ def test_policy_file_is_valid(pol):  # frugal: verifies REQ-064
 
 
 def test_narrowing_overrides_name_the_owner(pol):  # frugal: verifies REQ-064
-    nar = [o for o in pol["overrides"] if o["plan"] in ("nm_i16", "nm_i32")]
+    nar = [o for o in pol["overrides"] if pol["plans"][o["plan"]]["narrowing"]]
     assert nar and all("owner approved" in o["approved"] and "Tony Pan" in o["approved"] for o in nar)
+
+
+def test_integer_nm_overrides_are_unsigned(pol):  # frugal: verifies ISS-212
+    """Owner 2026-11-08: the 41 integer NM fields (spec length <= 4) -> nm_u16, ARQ-3 / SCH-3 / SPM-13 -> nm_u32; no override is signed."""
+    fields = lambda plan: sorted((o["seg"], n) for o in pol["overrides"] if o["plan"] == plan for n in o["fields"])
+    assert len(fields("nm_u16")) == 41 and fields("nm_u32") == [("ARQ", 3), ("SCH", 3), ("SPM", 13)]
+    assert not fields("nm_i16") and not fields("nm_i32")
+    assert pol["plans"]["nm_u16"]["entries"][0]["target"] == "uint16" and pol["plans"]["nm_u32"]["entries"][0]["target"] == "uint32"
+    assert all("2026-11-08" in o["approved"] for o in pol["overrides"] if o["plan"] in ("nm_u16", "nm_u32"))
 
 
 def test_unknown_plan_is_rejected():  # frugal: verifies REQ-064
@@ -305,7 +315,7 @@ def test_unknown_plan_is_rejected():  # frugal: verifies REQ-064
 
 def test_narrowing_needs_an_approval_entry():  # frugal: verifies REQ-064
     r = raw()
-    i = next(i for i, o in enumerate(r["overrides"]) if o["plan"] == "nm_i16")
+    i = next(i for i, o in enumerate(r["overrides"]) if o["plan"] == "nm_u16")
     del r["overrides"][i]["approved"]
     with pytest.raises(G.PolicyError, match="approved"):
         G.check_policy(r)

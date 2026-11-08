@@ -36,11 +36,13 @@ Float32 and float64 (ISS-201, REQ-053): the static plans are float32 (`nm_f32`, 
 | 24 | xcn_dates | 17.1 dt → dt, 17.2 dt → dt, 19.1 dt → dt, 20.1 dt → dt | built |
 | 25 | xpn_dates | 10.1 dt → dt, 10.2 dt → dt, 12.1 dt → dt, 13.1 dt → dt | built |
 | 26 | xad_dates | 12.1 dt → dt, 12.2 dt → dt, 13.1 dt → dt, 14.1 dt → dt | built |
-| 27 | xcn_dates.3 | 17.1 dt → dt, 17.2 dt → dt | built |
-| 28 | xad_dates.3 | 12.1 dt → dt, 12.2 dt → dt | built |
-| 29 | xcn_dates.c | 19.1 dt → dt, 20.1 dt → dt | built |
-| 30 | xpn_dates.c | 12.1 dt → dt, 13.1 dt → dt | built |
-| 31 | xad_dates.c | 13.1 dt → dt, 14.1 dt → dt | built |
+| 27 | nm_u16 | stream u16 → uint16 | built; narrowing (approved override only) |
+| 28 | nm_u32 | stream u32 → uint32 | built; narrowing (approved override only) |
+| 29 | xcn_dates.3 | 17.1 dt → dt, 17.2 dt → dt | built |
+| 30 | xad_dates.3 | 12.1 dt → dt, 12.2 dt → dt | built |
+| 31 | xcn_dates.c | 19.1 dt → dt, 20.1 dt → dt | built |
+| 32 | xpn_dates.c | 12.1 dt → dt, 13.1 dt → dt | built |
+| 33 | xad_dates.c | 13.1 dt → dt, 14.1 dt → dt | built |
 
 ## Type to plan, by version (the common table: fields of the type and OBX.5 through OBX.2)
 
@@ -100,37 +102,37 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | RXG | 5, 6, 17 | all | NM | nm_f64 | NM(20) give amounts / strength |
 | RXO | 2, 3, 11, 18, 28 | all | NM | nm_f64 | NM(20) requested amounts / strength / interval |
 | SAC | 16, 17, 18, 19, 21, 22, 23, 32, 34, 36, 38 | all | NM | nm_f64 | NM(20) specimen container measures and indexes |
-| OM1 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM2 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM3 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM4 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM5 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM6 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OM7 | 1 | all | NM | nm_i16 | sequence number (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RXA | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RXD | 1 | all | NM | nm_i16 | sub-ID counter (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RXG | 1, 2 | all | NM | nm_i16 | sub-ID counters (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| AUT | 8, 9 | all | NM | nm_i16 | number of treatments (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| OBR | 37 | all | NM | nm_i16 | number of sample containers (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| SPM | 26 | all | NM | nm_i16 | number of specimen containers (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| PSH | 13, 14 | all | NM | nm_i16 | report counts (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| PV2 | 10, 11, 20 | all | NM | nm_i16 | days of stay / number of plans (NM 3, 1) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RDF | 1 | all | NM | nm_i16 | number of columns per row (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| UB2 | 17 | all | NM | nm_i16 | special visit count (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| UB1 | 6, 8, 9, 11 | all | NM | nm_i16 | days (NM 2-3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| GT1 | 15, 28 | all | NM | nm_i16 | priority / household size (NM 2-3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| PES | 6 | all | NM | nm_i16 | sender sequence number (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| PID | 25 | all | NM | nm_i16 | birth order (NM 2) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| DG1 | 12 | all | NM | nm_i16 | outlier days (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| DRG | 6 | all | NM | nm_i16 | outlier days (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| IN1 | 33, 34, 39 | all | NM | nm_i16 | days (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| PR1 | 7, 10 | all | NM | nm_i16 | minutes (NM 4) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RXE | 12 | all | NM | nm_i16 | number of refills (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| RXO | 13 | all | NM | nm_i16 | number of refills (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| ABS | 12 | all | NM | nm_i16 | gestation period in weeks (NM 3) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| ARQ | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| SCH | 3 | all | NM | nm_i32 | occurrence number (NM 5) (approved: owner approved 2026-10-27 (Tony Pan)) |
-| SPM | 13 | all | NM | nm_i32 | grouped specimen count (NM 6) (approved: owner approved 2026-10-27 (Tony Pan)) |
+| OM1 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM2 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM3 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM4 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM5 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM6 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OM7 | 1 | all | NM | nm_u16 | sequence number (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RXA | 1, 2 | all | NM | nm_u16 | sub-ID counters (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RXD | 1 | all | NM | nm_u16 | sub-ID counter (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RXG | 1, 2 | all | NM | nm_u16 | sub-ID counters (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| AUT | 8, 9 | all | NM | nm_u16 | number of treatments (NM 2) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| OBR | 37 | all | NM | nm_u16 | number of sample containers (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| SPM | 26 | all | NM | nm_u16 | number of specimen containers (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| PSH | 13, 14 | all | NM | nm_u16 | report counts (NM 2) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| PV2 | 10, 11, 20 | all | NM | nm_u16 | days of stay / number of plans (NM 3, 1) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RDF | 1 | all | NM | nm_u16 | number of columns per row (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| UB2 | 17 | all | NM | nm_u16 | special visit count (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| UB1 | 6, 8, 9, 11 | all | NM | nm_u16 | days (NM 2-3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| GT1 | 15, 28 | all | NM | nm_u16 | priority / household size (NM 2-3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| PES | 6 | all | NM | nm_u16 | sender sequence number (NM 2) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| PID | 25 | all | NM | nm_u16 | birth order (NM 2) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| DG1 | 12 | all | NM | nm_u16 | outlier days (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| DRG | 6 | all | NM | nm_u16 | outlier days (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| IN1 | 33, 34, 39 | all | NM | nm_u16 | days (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| PR1 | 7, 10 | all | NM | nm_u16 | minutes (NM 4) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RXE | 12 | all | NM | nm_u16 | number of refills (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| RXO | 13 | all | NM | nm_u16 | number of refills (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| ABS | 12 | all | NM | nm_u16 | gestation period in weeks (NM 3) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| ARQ | 3 | all | NM | nm_u32 | occurrence number (NM 5) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| SCH | 3 | all | NM | nm_u32 | occurrence number (NM 5) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
+| SPM | 13 | all | NM | nm_u32 | grouped specimen count (NM 6) (approved: owner approved 2026-11-08 (Tony Pan), unsigned) |
 
 ## Exclusions (not converted)
 
@@ -150,8 +152,6 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | nm_f32 | 41 | 34 | 32 | 41 | 57 | 57 | 89 | 89 | 89 | 103 | 103 | 106 | 113 | 113 |
 | nm_f64 | 15 | 36 | 36 | 51 | 53 | 53 | 53 | 52 | 52 | 52 | 52 | 52 | 52 | 52 |
-| nm_i16 | 19 | 38 | 38 | 40 | 41 | 41 | 40 | 34 | 34 | 34 | 34 | 34 | 34 | 34 |
-| nm_i32 |  | 2 | 2 | 2 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
 | nm_dec | 15 | 8 | 8 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
 | na_f32 |  |  |  | 2 | 2 | 2 | 3 | 4 | 4 | 5 | 5 | 6 | 6 | 6 |
 | si_u16 | 18 | 28 | 28 | 33 | 43 | 43 | 55 | 56 | 56 | 61 | 61 | 62 | 66 | 69 |
@@ -169,6 +169,8 @@ Closed tables (`kind: hl7` in tables.yaml): ID → code_hl7, IS → code_hl7, CE
 | xcn_dates |  |  |  |  | 72 | 73 | 79 |  |  |  |  |  |  |  |
 | xpn_dates |  |  |  |  | 27 | 27 | 29 |  |  |  |  |  |  |  |
 | xad_dates |  |  |  |  | 35 | 36 | 44 |  |  |  |  |  |  |  |
+| nm_u16 | 19 | 38 | 38 | 40 | 41 | 41 | 40 | 34 | 34 | 34 | 34 | 34 | 34 | 34 |
+| nm_u32 |  | 2 | 2 | 2 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
 | xcn_dates.3 |  |  |  | 65 |  |  |  |  |  |  |  |  |  |  |
 | xad_dates.3 |  |  |  | 28 |  |  |  |  |  |  |  |  |  |  |
 | xcn_dates.c |  |  |  |  |  |  |  | 80 | 80 | 84 | 84 | 84 | 82 | 83 |
@@ -188,7 +190,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | ABS | 7 | TS → dt_whole (v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | ABS | 8 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | ABS | 10 | ID → tristate (v24-v291) |
-| ABS | 12 | NM → nm_i16 (v24-v291) |
+| ABS | 12 | NM → nm_u16 (v24-v291) |
 | ABS | 14 | ID → tristate (v24-v291) |
 | ACC | 1 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | ACC | 5 | ID → tristate (v24-v291) |
@@ -231,7 +233,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | AL1 | 1 | SI → si_u16 (v22-v291) |
 | AL1 | 6 | DT → dt_whole (v22-v291) |
 | APR | 4 | NM → nm_f32 (v23-v291) |
-| ARQ | 3 | NM → nm_i32 (v23-v291) |
+| ARQ | 3 | NM → nm_u32 (v23-v291) |
 | ARQ | 9 | NM → nm_f64 (v23-v291) |
 | ARQ | 11 | DR → dr_dates (v23-v291) |
 | ARQ | 15 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
@@ -243,8 +245,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | AUT | 4 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | AUT | 5 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | AUT | 7 | CP → cp_dec (v23-v291) |
-| AUT | 8 | NM → nm_i16 (v23-v26); CQ → cq_f32 (v27-v291) |
-| AUT | 9 | NM → nm_i16 (v23-v26); CQ → cq_f32 (v27-v291) |
+| AUT | 8 | NM → nm_u16 (v23-v26); CQ → cq_f32 (v27-v291) |
+| AUT | 9 | NM → nm_u16 (v23-v26); CQ → cq_f32 (v27-v291) |
 | AUT | 10 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | AUT | 11 | CWE → code_c1 (v29-v291) |
 | AUT | 12 | CWE → code_c1 (v29-v291) |
@@ -404,7 +406,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | DG1 | 2 | ID → code_hl7 (v23-v231) |
 | DG1 | 5 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | DG1 | 9 | ID → tristate (v24-v251) |
-| DG1 | 12 | NM → nm_i16 (v22-v251) |
+| DG1 | 12 | NM → nm_u16 (v22-v251) |
 | DG1 | 13 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | DG1 | 15 | NM → nm_f32 (v22-v23); ID → code_hl7 (v25-v26); NM → nm_f32 (v27-v291) |
 | DG1 | 16 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
@@ -450,7 +452,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | DPS | 5 | CNE → code_c1 (v282-v291) |
 | DRG | 2 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | DRG | 3 | ID → tristate (v24-v291) |
-| DRG | 6 | NM → nm_i16 (v23-v291) |
+| DRG | 6 | NM → nm_u16 (v23-v291) |
 | DRG | 7 | CP → cp_dec (v23-v291) |
 | DRG | 9 | CP → cp_dec (v23-v291) |
 | DRG | 10 | ID → tristate (v24-v291) |
@@ -557,7 +559,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | GT1 | 8 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | GT1 | 13 | DT → dt_whole (v22-v291) |
 | GT1 | 14 | DT → dt_whole (v22-v291) |
-| GT1 | 15 | NM → nm_i16 (v22-v291) |
+| GT1 | 15 | NM → nm_u16 (v22-v291) |
 | GT1 | 16 | XPN → xpn_dates (v25-v26); XPN → xpn_dates.c (v27-v291) |
 | GT1 | 17 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | GT1 | 22 | ID → tristate (v24-v291) |
@@ -565,7 +567,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | GT1 | 25 | ID → tristate (v24-v291) |
 | GT1 | 26 | CWE → code_c1 (v29) |
 | GT1 | 27 | CP → cp_dec (v23-v291) |
-| GT1 | 28 | NM → nm_i16 (v23-v291) |
+| GT1 | 28 | NM → nm_u16 (v23-v291) |
 | GT1 | 31 | DT → dt_whole (v23-v291) |
 | GT1 | 32 | DT → dt_whole (v23-v291) |
 | GT1 | 37 | CWE → code_c1 (v29) |
@@ -613,11 +615,11 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | IN1 | 26 | DT → dt_whole (v22-v291) |
 | IN1 | 29 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | IN1 | 30 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
-| IN1 | 33 | NM → nm_i16 (v22-v291) |
-| IN1 | 34 | NM → nm_i16 (v22-v291) |
+| IN1 | 33 | NM → nm_u16 (v22-v291) |
+| IN1 | 34 | NM → nm_u16 (v22-v291) |
 | IN1 | 37 | NM → nm_dec (v22); CP → cp_dec (v23-v291) |
 | IN1 | 38 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
-| IN1 | 39 | NM → nm_i16 (v22-v291) |
+| IN1 | 39 | NM → nm_u16 (v22-v291) |
 | IN1 | 40 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | IN1 | 41 | NM → nm_dec (v22); CP → cp_dec (v23-v251) |
 | IN1 | 44 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
@@ -827,7 +829,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | OBR | 28 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | OBR | 30 | ID → code_hl7 (v24-v291) |
 | OBR | 36 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
-| OBR | 37 | NM → nm_i16 (v23-v291) |
+| OBR | 37 | NM → nm_u16 (v23-v291) |
 | OBR | 38 | CWE → code_c1 (v29-v291) |
 | OBR | 39 | CWE → code_c1 (v29-v291) |
 | OBR | 40 | CWE → code_c1 (v29-v291) |
@@ -889,7 +891,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | OH4 | 3 | DT → dt_whole (v29-v291) |
 | OH4 | 4 | DT → dt_whole (v29-v291) |
 | OH4 | 5 | DT → dt_whole (v29-v291) |
-| OM1 | 1 | NM → nm_i16 (v23-v291) |
+| OM1 | 1 | NM → nm_u16 (v23-v291) |
 | OM1 | 2 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
 | OM1 | 3 | ID → code_hl7 (v24-v291) |
 | OM1 | 4 | ID → tristate (v24-v291) |
@@ -925,20 +927,20 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | OM1 | 56 | CWE → code_c1 (v29-v291) |
 | OM1 | 57 | CQ → cq_f32 (v282-v291) |
 | OM1 | 59 | NR → na_f32 (v282-v291) |
-| OM2 | 1 | NM → nm_i16 (v23-v291) |
+| OM2 | 1 | NM → nm_u16 (v23-v291) |
 | OM2 | 2 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
 | OM2 | 3 | NM → nm_f32 (v23-v291) |
 | OM2 | 4 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
 | OM2 | 10 | NM → nm_f64 (v23-v291) |
 | OM2 | 11 | NM → nm_f32 (v22) |
-| OM3 | 1 | NM → nm_i16 (v23-v291) |
+| OM3 | 1 | NM → nm_u16 (v23-v291) |
 | OM3 | 2 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
 | OM3 | 3 | CWE → code_c1 (v29-v291) |
 | OM3 | 4 | CWE → code_c1 (v29-v291) |
 | OM3 | 5 | CWE → code_c1 (v29-v291) |
 | OM3 | 6 | CWE → code_c1 (v29-v291) |
 | OM3 | 7 | ID → code_hl7 (v24-v291) |
-| OM4 | 1 | NM → nm_i16 (v23-v291) |
+| OM4 | 1 | NM → nm_u16 (v23-v291) |
 | OM4 | 2 | NM → nm_f32 (v22); ID → code_hl7 (v24-v291) |
 | OM4 | 4 | NM → nm_f64 (v23-v291) |
 | OM4 | 5 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
@@ -953,11 +955,11 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | OM4 | 16 | ID → code_hl7 (v28-v291) |
 | OM4 | 17 | NM → nm_f32 (v28-v291) |
 | OM4 | 18 | CWE → code_c1 (v29-v291) |
-| OM5 | 1 | NM → nm_i16 (v23-v291) |
+| OM5 | 1 | NM → nm_u16 (v23-v291) |
 | OM5 | 2 | NM → nm_f32 (v22); CWE → code_c1 (v29-v291) |
-| OM6 | 1 | NM → nm_i16 (v23-v291) |
+| OM6 | 1 | NM → nm_u16 (v23-v291) |
 | OM6 | 2 | NM → nm_f32 (v22) |
-| OM7 | 1 | NM → nm_i16 (v24-v291) |
+| OM7 | 1 | NM → nm_u16 (v24-v291) |
 | OM7 | 6 | TS → dt_whole (v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | OM7 | 7 | TS → dt_whole (v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | OM7 | 8 | NM → nm_f32 (v24-v291) |
@@ -1083,7 +1085,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PEO | 25 | ID → code_hl7 (v24-v291) |
 | PES | 2 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PES | 3 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
-| PES | 6 | NM → nm_i16 (v23-v291) |
+| PES | 6 | NM → nm_u16 (v23-v291) |
 | PES | 9 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PES | 10 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PES | 11 | ID → code_hl7 (v24-v291) |
@@ -1096,7 +1098,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PID | 9 | XPN → xpn_dates (v25-v26) |
 | PID | 11 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | PID | 24 | ID → tristate (v24-v291) |
-| PID | 25 | NM → nm_i16 (v22-v291) |
+| PID | 25 | NM → nm_u16 (v22-v291) |
 | PID | 29 | TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PID | 30 | ID → tristate (v24-v291) |
 | PID | 31 | ID → tristate (v24-v291) |
@@ -1131,9 +1133,9 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PMT | 6 | CP → cp_dec (v26-v291) |
 | PR1 | 1 | SI → si_u16 (v22-v291) |
 | PR1 | 5 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
-| PR1 | 7 | NM → nm_i16 (v22-v291) |
+| PR1 | 7 | NM → nm_u16 (v22-v291) |
 | PR1 | 8 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v251) |
-| PR1 | 10 | NM → nm_i16 (v22-v291) |
+| PR1 | 10 | NM → nm_u16 (v22-v291) |
 | PR1 | 11 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v251) |
 | PR1 | 12 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v251) |
 | PR1 | 14 | NM → nm_f32 (v22-v231); ID → code_hl7 (v24-v26); NM → nm_f32 (v27-v291) |
@@ -1191,8 +1193,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PSH | 8 | ID → code_hl7 (v24-v291) |
 | PSH | 10 | CQ → cq_f32 (v23-v291) |
 | PSH | 11 | ID → code_hl7 (v24-v291) |
-| PSH | 13 | NM → nm_i16 (v23-v291) |
-| PSH | 14 | NM → nm_i16 (v23-v291) |
+| PSH | 13 | NM → nm_u16 (v23-v291) |
+| PSH | 14 | NM → nm_u16 (v23-v291) |
 | PSL | 3 | SI → si_u16 (v26-v291) |
 | PSL | 6 | CWE → code_c1 (v29) |
 | PSL | 10 | DTM → dt_whole (v26-v291) |
@@ -1251,14 +1253,14 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | PV1 | 52 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PV2 | 8 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | PV2 | 9 | DT → dt_whole (v22); TS → dt_whole (v23-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
-| PV2 | 10 | NM → nm_i16 (v23-v291) |
-| PV2 | 11 | NM → nm_i16 (v23-v291) |
+| PV2 | 10 | NM → nm_u16 (v23-v291) |
+| PV2 | 11 | NM → nm_u16 (v23-v291) |
 | PV2 | 13 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | PV2 | 14 | DT → dt_whole (v23-v291) |
 | PV2 | 15 | ID → tristate (v24-v291) |
 | PV2 | 17 | DT → dt_whole (v23-v291) |
 | PV2 | 19 | ID → tristate (v24-v291) |
-| PV2 | 20 | NM → nm_i16 (v23-v291) |
+| PV2 | 20 | NM → nm_u16 (v23-v291) |
 | PV2 | 21 | CWE → code_c1 (v29) |
 | PV2 | 22 | ID → tristate (v24-v291) |
 | PV2 | 26 | DT → dt_whole (v23-v291) |
@@ -1304,7 +1306,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RCP | 4 | TS → dt_whole (v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | RCP | 5 | ID → code_hl7 (v251-v291) |
 | RCP | 7 | ID → code_hl7 (v26-v291) |
-| RDF | 1 | NM → nm_i16 (v23-v291) |
+| RDF | 1 | NM → nm_u16 (v23-v291) |
 | REL | 1 | SI → si_u16 (v26-v291) |
 | REL | 7 | XCN → xcn_dates (v26); XCN → xcn_dates.c (v27-v291) |
 | REL | 9 | XAD → xad_dates (v26); XAD → xad_dates.c (v27-v291) |
@@ -1350,8 +1352,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RQD | 6 | CWE → code_c1 (v29-v291) |
 | RQD | 9 | CWE → code_c1 (v29-v291) |
 | RQD | 10 | DT → dt_whole (v22-v291) |
-| RXA | 1 | NM → nm_i16 (v22-v291) |
-| RXA | 2 | NM → nm_i16 (v22-v291) |
+| RXA | 1 | NM → nm_u16 (v22-v291) |
+| RXA | 2 | NM → nm_u16 (v22-v291) |
 | RXA | 3 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | RXA | 4 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | RXA | 5 | CE → code_c1 (v23-v251) |
@@ -1385,7 +1387,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RXC | 9 | CWE → code_c1 (v29-v291) |
 | RXC | 10 | NM → nm_f32 (v28-v291) |
 | RXC | 11 | CWE → code_c1 (v29-v291) |
-| RXD | 1 | NM → nm_i16 (v22-v291) |
+| RXD | 1 | NM → nm_u16 (v22-v291) |
 | RXD | 2 | CE → code_c1 (v23-v251) |
 | RXD | 3 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | RXD | 4 | NM → nm_f64 (v22-v291) |
@@ -1423,7 +1425,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RXE | 9 | ID → code_hl7 (v24-v291) |
 | RXE | 10 | NM → nm_f64 (v22-v291) |
 | RXE | 11 | CWE → code_c1 (v29-v291) |
-| RXE | 12 | NM → nm_i16 (v22-v291) |
+| RXE | 12 | NM → nm_u16 (v22-v291) |
 | RXE | 13 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | RXE | 14 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | RXE | 16 | NM → nm_f64 (v22-v291) |
@@ -1451,8 +1453,8 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RXE | 41 | XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | RXE | 43 | XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
 | RXE | 44 | ID → code_hl7 (v25-v291) |
-| RXG | 1 | NM → nm_i16 (v22-v291) |
-| RXG | 2 | NM → nm_i16 (v22-v291) |
+| RXG | 1 | NM → nm_u16 (v22-v291) |
+| RXG | 2 | NM → nm_u16 (v22-v291) |
 | RXG | 4 | CE → code_c1 (v23-v251) |
 | RXG | 5 | NM → nm_f64 (v22-v291) |
 | RXG | 6 | NM → nm_f64 (v22-v291) |
@@ -1487,7 +1489,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | RXO | 10 | CWE → code_c1 (v29-v291) |
 | RXO | 11 | NM → nm_f64 (v22-v291) |
 | RXO | 12 | CWE → code_c1 (v29-v291) |
-| RXO | 13 | NM → nm_i16 (v22-v291) |
+| RXO | 13 | NM → nm_u16 (v22-v291) |
 | RXO | 14 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v282) |
 | RXO | 15 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | RXO | 16 | ID → tristate (v24-v291) |
@@ -1591,7 +1593,7 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | SCD | 35 | SN → sn_cmp (v26-v291) |
 | SCD | 36 | CQ → cq_f32 (v26-v291) |
 | SCD | 37 | CQ → cq_f32 (v26-v291) |
-| SCH | 3 | NM → nm_i32 (v23-v291) |
+| SCH | 3 | NM → nm_u32 (v23-v291) |
 | SCH | 9 | NM → nm_f64 (v23-v26) |
 | SCH | 12 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26); XCN → xcn_dates.c (v27-v291) |
 | SCH | 14 | XAD → xad_dates.3 (v24); XAD → xad_dates (v25-v26); XAD → xad_dates.c (v27-v291) |
@@ -1617,14 +1619,14 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | SPM | 7 | CWE → code_c1 (v25-v291) |
 | SPM | 8 | CWE → code_c1 (v29-v291) |
 | SPM | 12 | CQ → cq_f32 (v25-v291) |
-| SPM | 13 | NM → nm_i32 (v25-v291) |
+| SPM | 13 | NM → nm_u32 (v25-v291) |
 | SPM | 17 | DR → dr_dates (v25-v291) |
 | SPM | 18 | TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | SPM | 19 | TS → ts_c1 (v25-v251); DTM → dt_whole (v26-v291) |
 | SPM | 20 | ID → tristate (v25-v291) |
 | SPM | 21 | CWE → code_c1 (v25-v291) |
 | SPM | 25 | CQ → cq_f32 (v25-v291) |
-| SPM | 26 | NM → nm_i16 (v25-v291) |
+| SPM | 26 | NM → nm_u16 (v25-v291) |
 | SPM | 27 | CWE → code_c1 (v29-v291) |
 | SPM | 28 | CWE → code_c1 (v27-v282) |
 | SPM | 29 | CWE → code_c1 (v25-v291) |
@@ -1713,17 +1715,17 @@ A field with no row is text. Consecutive versions with the same type and plan ar
 | UB1 | 3 | NM → nm_f32 (v22-v26) |
 | UB1 | 4 | NM → nm_f32 (v22-v26) |
 | UB1 | 5 | NM → nm_f32 (v22-v26) |
-| UB1 | 6 | NM → nm_i16 (v22-v26) |
-| UB1 | 8 | NM → nm_i16 (v22-v26) |
-| UB1 | 9 | NM → nm_i16 (v22-v26) |
-| UB1 | 11 | NM → nm_i16 (v22-v26) |
+| UB1 | 6 | NM → nm_u16 (v22-v26) |
+| UB1 | 8 | NM → nm_u16 (v22-v26) |
+| UB1 | 9 | NM → nm_u16 (v22-v26) |
+| UB1 | 11 | NM → nm_u16 (v22-v26) |
 | UB1 | 14 | DT → dt_whole (v22-v26) |
 | UB1 | 15 | DT → dt_whole (v22-v26) |
 | UB1 | 17 | CE → code_c1 (v25-v251); CWE → code_c1 (v26) |
 | UB1 | 18 | DT → dt_whole (v22-v26) |
 | UB1 | 19 | DT → dt_whole (v22-v26) |
 | UB2 | 1 | SI → si_u16 (v22-v291) |
-| UB2 | 17 | NM → nm_i16 (v23-v291) |
+| UB2 | 17 | NM → nm_u16 (v23-v291) |
 | URD | 1 | TS → dt_whole (v22-v24); TS → ts_c1 (v25-v251); DTM → dt_whole (v26) |
 | URD | 2 | ID → code_hl7 (v24-v26) |
 | URD | 3 | XCN → xcn_dates.3 (v24); XCN → xcn_dates (v25-v26) |

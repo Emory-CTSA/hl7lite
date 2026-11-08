@@ -1,9 +1,12 @@
 # Engine ids: the single source (REQ-060). Append-only: an id's position is its number, stored in the runtime table file
 # (profiles/field_engines/*.h7fe) and generated into core/include/hl7core/generated/engine_ids.hpp. Never reorder or reuse a name.
 # `dec` holds 7 since the first generator reserved it; `dec` and `i64` are built (ISS-078, ISS-097).
-# frugal: ISS-212  `u32` (id 9) is retired (2026-11-08): no engine (no HL7 type maps to it; SI is si_u16). The id stays reserved, never
-# reused; C++ has no engine for it (engine_instantiated false), so a profile that names it fails to load.
+# `u32` (id 9) is built again (owner 2026-11-08; retired for a few hours in step 5d, never released): plan nm_u32, target uint32.
 engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32, tod, code, cmp]
+
+# frugal: ISS-212  Retired ids: names of `engines` that have no C++ engine (engine_instantiated false). The id stays reserved, never reused;
+# tools/gen_field_engines.py check_policy rejects a plan naming one (the router could not load it). Empty: every id is built.
+retired: []
 
 # Plan targets (ISS-227): the stored form of a plan entry's target and the engine that decodes it. Order = engine_policy.yaml
 # `targets` = generated::kRoutingTargets (tools/tests/test_engine_ids.py); append-only like the ids (a target's position is its
@@ -31,6 +34,8 @@ targets:
   # frugal: ISS-232  SN.3 (owner 2026-11-08): a u8 sn_separator code, decoded by the SN engine (cmp); inside a cmp group it is the group's
   # third column, alone it takes one uint8 column. Empty -> null; a value outside the table -> null, counted bad, text kept.
   - {name: sn_sep, sym: sep, engine: cmp, columns: [uint8]}
+  # frugal: ISS-212  5-9 digit integer NM overrides (owner 2026-11-08): nm_u32 -> one uint32 column (HL7C_T_UINT32, ABI 6 additive)
+  - {name: uint32, sym: u32, engine: u32, columns: [uint32]}
 
 # frugal: ISS-232  SN code tables (owner 2026-11-08). Not HL7 numbered tables: the values come from the SN data type (SN.1
 # comparator, SN.3 separator/suffix). Index = the u8 code stored in the column; 0 = none (an absent comparator; an empty SN.3 is

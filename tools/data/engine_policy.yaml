@@ -12,7 +12,7 @@ format: 1
 unbuilt_engines: [date32, b64]
 
 # Stored form of a value (D20). Append-only; the schema column type follows it.
-targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec, sn_sep]
+targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec, sn_sep, uint32]
 
 plans:
   none: {entries: []}
@@ -49,6 +49,10 @@ plans:
   xcn_dates:  {entries: [{comp: 17, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 17, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 19, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 20, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
   xpn_dates:  {entries: [{comp: 10, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 10, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 12, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 13, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
   xad_dates:  {entries: [{comp: 12, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 12, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 13, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 14, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
+  # frugal: ISS-212  integer NM overrides are unsigned (owner 2026-11-08; appended, plan ids are positions): a negative or out-of-range
+  # value is bad (null, raw text kept); nm_i16 / nm_i32 stay for profile value_rules
+  nm_u16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: u16, target: uint16}]}
+  nm_u32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: u32, target: uint32}]}
 
 # Type-to-plan table (D15): used for fields of that type and for OBX.5 through OBX.2 (the OBX.2 type-name hash). A type absent here is text.
 # `primitive` names the plan used in versions where the type is a primitive (TS is a plain 26-character string through 2.4).
@@ -81,8 +85,8 @@ tables:
 
 # Field overrides (R4): (segment, fields[, versions][, dt guard]) -> plan. First the fields a type cannot decide. `dt` limits an override to
 # versions where the field has that type; `versions` (labels such as v22) limits it by version; both optional. A narrowing plan (nm_i16,
-# nm_i32) needs an `approved` entry. Decision 2 (spec length <= 4 integer-only -> int16, 5-9 -> int32); the owner (Tony Pan) approved every entry below on
-# 2026-10-27, no longer conditional on digit stats.
+# nm_i32, nm_u16, nm_u32) needs an `approved` entry. Decision 2 (spec length <= 4 integer-only -> uint16, 5-9 -> uint32); the owner (Tony Pan)
+# approved every entry below on 2026-10-27 (signed), no longer conditional on digit stats, and made them unsigned on 2026-11-08 (ISS-212).
 overrides:
   # identifiers typed NM: never numbers
   - {seg: MSH, fields: [12], versions: [v22], plan: none, reason: "version id typed NM in 2.1/2.2: an identifier"}
@@ -117,39 +121,41 @@ overrides:
   - {seg: RXG, fields: [5, 6, 17], dt: [NM], plan: nm_f64, reason: "NM(20) give amounts / strength"}
   - {seg: RXO, fields: [2, 3, 11, 18, 28], dt: [NM], plan: nm_f64, reason: "NM(20) requested amounts / strength / interval"}
   - {seg: SAC, fields: [16, 17, 18, 19, 21, 22, 23, 32, 34, 36, 38], dt: [NM], plan: nm_f64, reason: "NM(20) specimen container measures and indexes"}
-  # small integers (decision 2): integer by definition (counter, sequence, count, days, minutes); spec length <= 4
-  - {seg: OM1, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM2, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM3, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM4, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM5, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM6, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: OM7, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sequence number (NM 4)"}
-  - {seg: RXA, fields: [1, 2], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sub-ID counters (NM 4)"}
-  - {seg: RXD, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sub-ID counter (NM 4)"}
-  - {seg: RXG, fields: [1, 2], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sub-ID counters (NM 4)"}
-  - {seg: AUT, fields: [8, 9], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of treatments (NM 2)"}
-  - {seg: OBR, fields: [37], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of sample containers (NM 4)"}
-  - {seg: SPM, fields: [26], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of specimen containers (NM 4)"}
-  - {seg: PSH, fields: [13, 14], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "report counts (NM 2)"}
-  - {seg: PV2, fields: [10, 11, 20], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "days of stay / number of plans (NM 3, 1)"}
-  - {seg: RDF, fields: [1], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of columns per row (NM 3)"}
-  - {seg: UB2, fields: [17], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "special visit count (NM 3)"}
-  - {seg: UB1, fields: [6, 8, 9, 11], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "days (NM 2-3)"}
-  - {seg: GT1, fields: [15, 28], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "priority / household size (NM 2-3)"}
-  - {seg: PES, fields: [6], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "sender sequence number (NM 2)"}
-  - {seg: PID, fields: [25], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "birth order (NM 2)"}
-  - {seg: DG1, fields: [12], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "outlier days (NM 3)"}
-  - {seg: DRG, fields: [6], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "outlier days (NM 3)"}
-  - {seg: IN1, fields: [33, 34, 39], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "days (NM 4)"}
-  - {seg: PR1, fields: [7, 10], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "minutes (NM 4)"}
-  - {seg: RXE, fields: [12], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of refills (NM 3)"}
-  - {seg: RXO, fields: [13], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "number of refills (NM 3)"}
-  - {seg: ABS, fields: [12], dt: [NM], plan: nm_i16, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "gestation period in weeks (NM 3)"}
-  # 5-9 digits, integer by definition -> int32
-  - {seg: ARQ, fields: [3], dt: [NM], plan: nm_i32, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "occurrence number (NM 5)"}
-  - {seg: SCH, fields: [3], dt: [NM], plan: nm_i32, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "occurrence number (NM 5)"}
-  - {seg: SPM, fields: [13], dt: [NM], plan: nm_i32, approved: "owner approved 2026-10-27 (Tony Pan)", reason: "grouped specimen count (NM 6)"}
+  # small integers (decision 2; unsigned, owner 2026-11-08, ISS-212): integer by definition (counter, sequence, count, days, minutes);
+  # spec length <= 4 -> uint16 (nm_u16), 5-9 digits -> uint32 (nm_u32). Negative or too large: bad, null, raw text kept
+  # frugal: ISS-212
+  - {seg: OM1, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM2, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM3, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM4, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM5, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM6, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM7, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: RXA, fields: [1, 2], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counters (NM 4)"}
+  - {seg: RXD, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counter (NM 4)"}
+  - {seg: RXG, fields: [1, 2], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counters (NM 4)"}
+  - {seg: AUT, fields: [8, 9], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of treatments (NM 2)"}
+  - {seg: OBR, fields: [37], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of sample containers (NM 4)"}
+  - {seg: SPM, fields: [26], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of specimen containers (NM 4)"}
+  - {seg: PSH, fields: [13, 14], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "report counts (NM 2)"}
+  - {seg: PV2, fields: [10, 11, 20], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days of stay / number of plans (NM 3, 1)"}
+  - {seg: RDF, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of columns per row (NM 3)"}
+  - {seg: UB2, fields: [17], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "special visit count (NM 3)"}
+  - {seg: UB1, fields: [6, 8, 9, 11], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days (NM 2-3)"}
+  - {seg: GT1, fields: [15, 28], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "priority / household size (NM 2-3)"}
+  - {seg: PES, fields: [6], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sender sequence number (NM 2)"}
+  - {seg: PID, fields: [25], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "birth order (NM 2)"}
+  - {seg: DG1, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "outlier days (NM 3)"}
+  - {seg: DRG, fields: [6], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "outlier days (NM 3)"}
+  - {seg: IN1, fields: [33, 34, 39], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days (NM 4)"}
+  - {seg: PR1, fields: [7, 10], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "minutes (NM 4)"}
+  - {seg: RXE, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of refills (NM 3)"}
+  - {seg: RXO, fields: [13], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of refills (NM 3)"}
+  - {seg: ABS, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "gestation period in weeks (NM 3)"}
+  # 5-9 digits, integer by definition -> uint32
+  - {seg: ARQ, fields: [3], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "occurrence number (NM 5)"}
+  - {seg: SCH, fields: [3], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "occurrence number (NM 5)"}
+  - {seg: SPM, fields: [13], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "grouped specimen count (NM 6)"}
 
 # Not converted, with the reason (D19.6). The generator checks that nothing excluded is mapped in `types` or planned in the named components.
 exclusions:

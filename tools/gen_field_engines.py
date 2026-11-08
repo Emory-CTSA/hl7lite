@@ -16,9 +16,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
-from gen_engine_ids import engines as _engines, targets as _targets
+from gen_engine_ids import engines as _engines, retired as _retired, targets as _targets
 
 ENGINES = _engines()   # tools/data/engine_ids.yaml, the single source of ids (REQ-060)
+RETIRED = _retired(names=ENGINES)   # ids with no C++ engine (engine_ids.yaml `retired`, ISS-212)
 # TYPE_ENGINE / COMPONENT (the first-generation type map) are derived from engine_policy.yaml below (type_map, ISS-212).
 OVERRIDE_NONE = {("OBX", 5)}
 VERSION_ORDER = "v22 v23 v231 v24 v25 v251 v26 v27 v271 v28 v281 v282 v29 v291".split()   # no v21 (dropped)
@@ -174,9 +175,11 @@ def _is_unbuilt(entries, unbuilt, engines):
     return any(e["engine"] in unbuilt or e["engine"] not in engines for e in entries)
 
 
-def check_policy(raw, engines=None):  # frugal: REQ-064
-    """Validate a parsed engine_policy.yaml and return the normalised policy; raises PolicyError (WidthError for a width)."""
+def check_policy(raw, engines=None, retired=None):  # frugal: REQ-064, ISS-212
+    """Validate a parsed engine_policy.yaml and return the normalised policy; raises PolicyError (WidthError for a width).
+    retired: engine names with an id but no C++ engine (default engine_ids.yaml `retired`); a plan naming one is rejected."""
     engines = list(engines or ENGINES)
+    retired = set(RETIRED if retired is None else retired)
     bad = lambda msg: (_ for _ in ()).throw(PolicyError(msg))
     if raw.get("format") != 1:
         bad("format must be 1")
@@ -191,6 +194,8 @@ def check_policy(raw, engines=None):  # frugal: REQ-064
         for e in p.get("entries") or []:
             if e["engine"] not in engines and e["engine"] not in unbuilt:
                 bad(f"plan {name}: unknown engine id {e['engine']!r} (not in engine_ids.yaml or unbuilt_engines)")
+            if e["engine"] in retired:   # frugal: ISS-212  the id exists but no engine does: the router would refuse the table
+                bad(f"plan {name}: engine {e['engine']!r} is retired (engine_ids.yaml `retired`)")
             if e["target"] not in targets:
                 bad(f"plan {name}: unknown target {e['target']!r}")
             fit(e["comp"], 8, f"plan {name} comp")

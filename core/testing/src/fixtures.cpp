@@ -31,7 +31,7 @@ std::int64_t gen_int(Rng& r, hl7c_type t) {
   if (t == HL7C_T_BOOL) return static_cast<std::int64_t>(r.below(2));
   int bits = static_cast<int>(fixed_width(t)) * 8;
   std::uint64_t pick = r.next();
-  const bool uns = t == HL7C_T_UINT8 || t == HL7C_T_UINT16;
+  const bool uns = t == HL7C_T_UINT8 || t == HL7C_T_UINT16 || t == HL7C_T_UINT32;
   std::int64_t lo = uns ? 0 : bits == 64 ? std::numeric_limits<std::int64_t>::min() : -(std::int64_t{1} << (bits - 1));
   std::int64_t hi = uns ? (std::int64_t{1} << bits) - 1
                         : bits == 64 ? std::numeric_limits<std::int64_t>::max() : (std::int64_t{1} << (bits - 1)) - 1;

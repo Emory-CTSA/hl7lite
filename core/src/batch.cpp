@@ -93,6 +93,7 @@ bool int_fits(hl7c_type t, std::int64_t v) {
     case HL7C_T_INT32: return v >= INT32_MIN && v <= INT32_MAX;
     case HL7C_T_UINT8: return v >= 0 && v <= UINT8_MAX;
     case HL7C_T_UINT16: return v >= 0 && v <= UINT16_MAX;
+    case HL7C_T_UINT32: return v >= 0 && v <= UINT32_MAX;
     case HL7C_T_INT64: case HL7C_T_TIMESTAMP_NS: return true;
     default: return false;
   }
@@ -119,6 +120,7 @@ void put_int(Column& c, std::size_t idx, std::int64_t v) {
     case HL7C_T_INT32: store<std::int32_t>(c, static_cast<std::int32_t>(v)); break;
     case HL7C_T_UINT8: store<std::uint8_t>(c, static_cast<std::uint8_t>(v)); break;
     case HL7C_T_UINT16: store<std::uint16_t>(c, static_cast<std::uint16_t>(v)); break;
+    case HL7C_T_UINT32: store<std::uint32_t>(c, static_cast<std::uint32_t>(v)); break;
     default: store<std::int64_t>(c, v); break;
   }
   ++c.length;
@@ -219,6 +221,7 @@ void put_int_n(Column& c, std::size_t idx, std::int64_t v, std::size_t n) {
     case HL7C_T_INT16: rep(static_cast<std::int16_t>(v)); break;
     case HL7C_T_INT32: rep(static_cast<std::int32_t>(v)); break;
     case HL7C_T_UINT16: rep(static_cast<std::uint16_t>(v)); break;
+    case HL7C_T_UINT32: rep(static_cast<std::uint32_t>(v)); break;
     default: rep(v); break;
   }
   c.length += static_cast<std::int64_t>(n);
@@ -335,6 +338,8 @@ void RecordBatch::append_bytes_trusted(std::size_t c, std::string_view v) { put_
 void RecordBatch::append_i16(std::size_t c, std::int16_t v) { put_typed(cols_.at(c), c, HL7C_T_INT16, v); }
 void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT16, v); }
 void RecordBatch::append_i32(std::size_t c, std::int32_t v) { put_typed(cols_.at(c), c, HL7C_T_INT32, v); }
+// frugal: ISS-212
+void RecordBatch::append_u32(std::size_t c, std::uint32_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT32, v); }
 void RecordBatch::append_f32(std::size_t c, float v) { put_typed(cols_.at(c), c, HL7C_T_FLOAT32, v); }
 void RecordBatch::append_u8(std::size_t c, std::uint8_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT8, v); }
 // frugal: ISS-097

@@ -18,6 +18,14 @@ def engines(path=IDS):
     return names
 
 
+def retired(path=IDS, names=None):  # frugal: ISS-212
+    """The `retired:` block: engine names whose id is reserved but has no C++ engine (none is never retired)."""
+    names = names or engines(path)
+    r = list(yaml.safe_load(Path(path).read_text()).get("retired") or [])
+    assert len(set(r)) == len(r) and all(n in names and n != "none" for n in r), f"retired: distinct names of `engines`, not none: {r}"
+    return r
+
+
 MAX_COLUMNS = 4   # TargetColumns::type: the cmp group (SN.1..SN.4, ISS-232) is the widest
 
 

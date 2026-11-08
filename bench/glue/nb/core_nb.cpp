@@ -60,6 +60,7 @@ nb::dlpack::dtype dtype_for(int32_t type) {
     case HL7C_T_INT16: return nb::dtype<int16_t>();
     case HL7C_T_UINT16: return nb::dtype<uint16_t>();
     case HL7C_T_INT32: return nb::dtype<int32_t>();
+    case HL7C_T_UINT32: return nb::dtype<uint32_t>();
     case HL7C_T_INT64:
     case HL7C_T_TIMESTAMP_NS: return nb::dtype<int64_t>();
     case HL7C_T_FLOAT32: return nb::dtype<float>();

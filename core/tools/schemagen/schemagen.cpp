@@ -39,6 +39,8 @@ const TypeInfo kTypes[] = {
     // Added after the first ten, which keep their enum values (LIST and EXTRAS follow them, so the later scalars come last).
     {"uint8", "HL7C_T_UINT8", "uint8_t", "SMALLINT", "smallint", "INT32", "INT(8,false)", "H5T_STD_U8LE"},
     {"uint16", "HL7C_T_UINT16", "uint16_t", "INTEGER", "int", "INT32", "INT(16,false)", "H5T_STD_U16LE"},
+    // uint32: ABI 6 additive (owner 2026-11-08, ISS-212): the nm_u32 plan target
+    {"uint32", "HL7C_T_UINT32", "uint32_t", "BIGINT", "bigint", "INT32", "INT(32,false)", "H5T_STD_U32LE"},
 };
 constexpr std::size_t kTypesBeforeList = 10;
 

@@ -161,3 +161,26 @@ def test_na_list_keeps_positions_nan_for_bad_and_null_tokens():
     r = e.report()
     assert (r["bad"], r["empty"]) == (1, 1)
     assert b"x" in b.data(1, 6).tobytes()   # the bad token's text is kept in extras
+
+
+def _int_nm(pid25, spm13):   # PID-25 (NM 2) -> nm_u16, SPM-13 (NM 6) -> nm_u32
+    return "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + "|" * 25 + pid25 + "\rSPM" + "|" * 13 + spm13 + "\r"
+
+
+# frugal: verifies ISS-212
+def test_uint32_column_and_unsigned_integer_nm_overrides():
+    assert hl7core._core.type_names()[14] == "uint32"
+    b = hl7core.new_batch([("pid25", "uint16", True), ("spm13", "uint32", True), ("ex", "extras")])
+    e = hl7core.Extractor()
+    e.bind("PID", 25, 0)
+    e.bind("SPM", 13, 1)
+    e.set_extras(2)
+    for p, s in (("12", "4294967295"), ("-1", "4294967296"), ("65535", "0")):
+        e.store_message(b, _int_nm(p, s))
+    assert b.data(0).dtype == np.uint16 and b.data(1).dtype == np.uint32
+    assert b.data(0)[[0, 2]].tolist() == [12, 65535] and b.data(1)[[0, 2]].tolist() == [4294967295, 0]
+    assert b.validity(0)[0] & 0b111 == 0b101 and b.validity(1)[0] & 0b111 == 0b101   # negative / 2^32: null
+    assert e.report()["bad"] == 2
+    raw = b.data(2, 6).tobytes()
+    assert b"-1" in raw and b"4294967296" in raw   # the bad text is kept in extras
+    assert "4294967295" in hl7core.canonical_text(b)

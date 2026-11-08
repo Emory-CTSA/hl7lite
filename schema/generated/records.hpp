@@ -50,7 +50,7 @@ struct Extra {
   std::vector<uint8_t> raw;
 };
 
-inline constexpr const char* type_names[] = {"bool", "int8", "int16", "int32", "int64", "float32", "float64", "string", "bytes", "timestamp_ns", "list", "extras", "uint8", "uint16"};
+inline constexpr const char* type_names[] = {"bool", "int8", "int16", "int32", "int64", "float32", "float64", "string", "bytes", "timestamp_ns", "list", "extras", "uint8", "uint16", "uint32"};
 inline constexpr std::size_t type_count = sizeof type_names / sizeof type_names[0];
 
 inline constexpr ColumnDesc adt_event_columns[] = {

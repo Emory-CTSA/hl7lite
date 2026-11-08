@@ -66,6 +66,7 @@ enumerator hl7c_type.HL7C_T_LIST = 10
 enumerator hl7c_type.HL7C_T_STRING = 7
 enumerator hl7c_type.HL7C_T_TIMESTAMP_NS = 9
 enumerator hl7c_type.HL7C_T_UINT16 = 13
+enumerator hl7c_type.HL7C_T_UINT32 = 14
 enumerator hl7c_type.HL7C_T_UINT8 = 12
 field hl7c_column_desc.child_count = int32_t
 field hl7c_column_desc.elem_type = int32_t

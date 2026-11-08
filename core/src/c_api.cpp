@@ -370,7 +370,7 @@ hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, h
     std::vector<hl7core::schema::ColumnDesc> d;
     for (int32_t i = 0; i < n; ++i) {
       if (!cols[i].name) return err(HL7C_E_ARG, i);
-      if (cols[i].type < 0 || cols[i].type > HL7C_T_UINT16) return err(HL7C_E_RANGE, i);
+      if (cols[i].type < 0 || cols[i].type > HL7C_T_UINT32) return err(HL7C_E_RANGE, i);   // frugal: ISS-212  the last hl7c_type
       b->names.emplace_back(cols[i].name);
       d.push_back({b->names.back().c_str(), static_cast<hl7c_type>(cols[i].type),
                    static_cast<hl7c_type>(cols[i].type == HL7C_T_LIST ? cols[i].elem_type : cols[i].type), cols[i].nullable != 0});

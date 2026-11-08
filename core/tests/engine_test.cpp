@@ -257,7 +257,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   const Engines::Set set{test_context(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
-  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::i64, EngineId::u16, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::dec, EngineId::tod, EngineId::code, EngineId::cmp}) {
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::i64, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::dec, EngineId::tod, EngineId::code, EngineId::cmp}) {
     const EngineOps* o = engine_ops(id);
     REQUIRE(o != nullptr);
     alignas(8) unsigned char raw[16 * 8] = {};   // up to 16-byte elements (dec)
@@ -301,6 +301,39 @@ TEST_CASE("engines: generic conformance over every registered engine", "[engine]
     conformance(Code8(test_codes()), fails);
     for (const string& f : fails) std::fprintf(stderr, "  %s\n", f.c_str());
     CHECK(fails.empty());
+  }
+}
+
+// frugal: verifies ISS-212
+TEST_CASE("engines: u16 / u32 edges (unsigned integer NM overrides)", "[engine]") {
+  CHECK(engine_instantiated(EngineId::u32));
+  CHECK(engine_from_name("u32") == EngineId::u32);
+  CHECK(static_cast<int>(EngineId::u32) == 9);   // the unreleased id it had before step 5d
+  const auto one = [](const auto& e, string_view tok) {
+    using T = typename std::decay_t<decltype(e)>::value_type;
+    const auto in = std::make_unique<char[]>(tok.size());   // exact-size input (ASan)
+    std::memcpy(in.get(), tok.data(), tok.size());
+    T v{};
+    const ValueCount c = e.decode(string_view(in.get(), tok.size()), Separators{}, &v, 1);
+    return std::pair<bool, std::uint64_t>{c.parsed == 1 && c.bad == 0, static_cast<std::uint64_t>(v)};
+  };
+  using P = std::pair<bool, std::uint64_t>;
+  const U16 u16;
+  const U32 u32;
+  // accepted: 0, max, a leading '+' and leading zeros (the decode_ints grammar; -0 is 0)
+  for (const auto& [t, v] : std::vector<std::pair<string_view, std::uint64_t>>{{"0", 0}, {"65535", 65535}, {"+7", 7}, {"007", 7}, {"-0", 0}})
+    CHECK(one(u16, t) == P{true, v});
+  for (const auto& [t, v] : std::vector<std::pair<string_view, std::uint64_t>>{
+           {"0", 0}, {"4294967295", 4294967295ull}, {"+12345", 12345}, {"000123456", 123456}, {"65536", 65536}, {"-0", 0}})
+    CHECK(one(u32, t) == P{true, v});
+  // bad: negative, max + 1, junk, decimals (never too_wide: the int engines keep their exact range)
+  for (const string_view t : {"-1", "65536", "-65535", "1.5", "1e3", "+", "12a"}) {
+    INFO(t);
+    CHECK(!one(u16, t).first);
+  }
+  for (const string_view t : {"-1", "4294967296", "-4294967295", "99999999999", "1.0", "+"}) {
+    INFO(t);
+    CHECK(!one(u32, t).first);
   }
 }
 

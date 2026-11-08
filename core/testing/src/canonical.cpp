@@ -53,6 +53,7 @@ void write_scalar(std::string& o, const Column& c, std::int64_t i) {
     case HL7C_T_UINT8: o += std::to_string(load<std::uint8_t>(c, i)); break;
     case HL7C_T_UINT16: o += std::to_string(load<std::uint16_t>(c, i)); break;
     case HL7C_T_INT32: o += std::to_string(load<std::int32_t>(c, i)); break;
+    case HL7C_T_UINT32: o += std::to_string(load<std::uint32_t>(c, i)); break;
     case HL7C_T_INT64: case HL7C_T_TIMESTAMP_NS: o += std::to_string(load<std::int64_t>(c, i)); break;
     case HL7C_T_FLOAT32: case HL7C_T_FLOAT64: {
       double d = c.desc.type == HL7C_T_FLOAT32 ? static_cast<double>(load<float>(c, i)) : load<double>(c, i);

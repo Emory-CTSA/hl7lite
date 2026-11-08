@@ -27,7 +27,7 @@ def first_generation(sdir, version, out):
          "A field is parsed only when its engine is not `none`; every other field stays tokenized text. OBX.5 is typed per segment by OBX.2, not by this table.", "",
          "## Data type to engine", "", "| data type | engine | component | parsed as |", "|---|---|---:|---|"]
     # frugal: ISS-212  engines as the policy names them (no hand-kept type list)
-    why = {"f32": "float32", "f64": "float64", "i16": "int16", "i32": "int32", "i64": "int64", "u16": "uint16", "dt": "int64 UTC epoch ns",
+    why = {"f32": "float32", "f64": "float64", "i16": "int16", "i32": "int32", "i64": "int64", "u16": "uint16", "u32": "uint32", "dt": "int64 UTC epoch ns",
            "tod": "int64 ns since midnight", "dec": "int64 mantissa + int8 scale (exact)", "cmp": "SN: comparator code (the plan adds SN.2-SN.4)",
            "code": "code index"}
     for t in types:

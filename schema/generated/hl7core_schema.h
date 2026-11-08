@@ -19,7 +19,8 @@ typedef enum hl7c_type {
   HL7C_T_LIST = 10,
   HL7C_T_EXTRAS = 11,
   HL7C_T_UINT8 = 12,
-  HL7C_T_UINT16 = 13
+  HL7C_T_UINT16 = 13,
+  HL7C_T_UINT32 = 14
 } hl7c_type;
 
 /* Record layouts (one per schema YAML file), ids by column group, then name. */
