@@ -24,13 +24,31 @@ reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs
   `# store <file> code=<C status> rows=<n>` + canonical lines; then `# report ...` and `# dict_obx3 <i>=<text> ...`.
 - `digests.txt`: FNV-1a 64 of each `.canon` file (every runner checks both the file and its digest).
 
-**These files record the current behaviour, not the R25 rules.** Examples visible in them today: the Extractor counts an
-NM `""` as `bad` while the Session nulls it (counted `empty`; ISS-211); DTM, TM, CWE and CE OBX-5 values get a numeric
+**These files record the current behaviour, not the R25 rules.** Since step 5d the Extractor follows the R25 null, list and
+conversion rules; the Session follows them from step 5e. Examples visible in them today: DTM, TM, CWE and CE OBX-5 values get a numeric
 `value` in the Session while TS does not; the Extractor stores a duplicate-MSH message the Session rejects; with this binding
 set NA/SN/TS/TM OBX-5 values go to extras as text. When R25 (or any deliberate behaviour change) lands, regenerate and
 review the diff, and add an entry under "Expected-file history".
 
 ## Expected-file history
+
+- Step 5d (ISS-232: ISS-211 `""` -> null, ISS-233 list positions, Q3 everywhere; owner review of build/5d-expected/*.diff before
+  regenerating). `extract.canon`, compared column by column: 01_vitals_nm OBX 2 NM `""`: `value` stays null, its extras entry (`""`) is
+  gone, counted `empty` instead of `bad`; 02_vitals_types OBX 2 SI `3`: `value` null -> 3.0 (Q3: an integer converts into the float32
+  column), its extras entry gone. `# report`: bad 2 -> 1, typed +1, extras -2, undecoded -1 on the old fixtures. New fixtures (additions,
+  both files): 13_types_numeric (NM / SI / CQ x value, `""` field / repetition / component, empty, bad, escape, rounded, u16 range),
+  14_types_sn (comparator, num1, separator/suffix, num2, `""`, bad comparator / number, repetitions), 15_types_list (NA / NR / MA:
+  bad token, empty token, `""` token, `""` field), 16_types_time (DTM / TS / DT / TM / DR: `""`, bad, TS.2), 17_types_coded_text
+  (CWE / CNE / ID / IS / ST / TX / FT / MO / CP: `""`, `""` component, repetition, escapes stored raw), 18_waveform_nan (NA samples
+  `1^^3^""^5` and `""` in a waveform). `session.canon` (Session unchanged until 5e): only the new fixtures' lines and the summed
+  counters. With this binding set NA, DTM/TM and coded `""` fields have no column and stay text in extras.
+  SN.3 column (ISS-232, owner 2026-11-08; reviewed as build/5d-expected -> build/5d-expected2): `sn_cmp` gains the SN.3 entry
+  (target `sn_sep`, a uint8 SnSep code; the cmp group is comparator, SN.2, SN.3, SN.4). This binding set has no cmp group, so SN.3
+  stays text: `extract.canon` 14_types_sn OBX 1/2/4 list their SN.3 and SN.4 extras in component order (SN.3 is now a plan entry,
+  sliced in order, instead of an unplanned part appended last); two new rows, OBX 10 `^1^.^5` and OBX 11 `^1^x^2` (bad separator).
+  `# report`: rows 73 -> 75, typed 179 -> 185, extras 801 -> 815, undecoded 795 -> 809. `session.canon`: fixture 14 rows 9 -> 11
+  (`source_length` of its rows follows the longer message), `take vitals` 62 -> 64, report bad 24 -> 26 (the Session counts the two
+  new SN fields bad until 5e). Digests follow.
 
 - ISS-223 (step 4): `session.canon` `# report` line gains `first_too_wide_index=1 first_too_wide_pos=534` (the Session now records
   the first too_wide value: index = message ordinal since reset_report, pos = byte offset of its OBX-5 field in that message;

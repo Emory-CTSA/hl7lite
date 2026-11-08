@@ -257,7 +257,7 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
   const Engines::Set set{test_context(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
-  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::i64, EngineId::u16, EngineId::u32, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::dec, EngineId::tod, EngineId::code, EngineId::cmp}) {
+  for (const EngineId id : {EngineId::i16, EngineId::i32, EngineId::i64, EngineId::u16, EngineId::f32, EngineId::f64, EngineId::dt, EngineId::dec, EngineId::tod, EngineId::code, EngineId::cmp}) {
     const EngineOps* o = engine_ops(id);
     REQUIRE(o != nullptr);
     alignas(8) unsigned char raw[16 * 8] = {};   // up to 16-byte elements (dec)

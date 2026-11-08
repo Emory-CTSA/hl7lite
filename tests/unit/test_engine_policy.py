@@ -160,7 +160,8 @@ def test_golden_plan_entries(pol, built, rd):  # frugal: verifies REQ-064
     assert rd.entries("cp_f64") == [(1, 1, f64, t("double")), (3, 0, f32, t("float")), (4, 0, f32, t("float"))]    # CP.1.1 is the amount
     assert rd.entries("mo_f64") == [(1, 0, f64, t("double"))] and rd.entries("cq_f32") == [(1, 0, f32, t("float"))]
     assert rd.entries("xcn_dates")[2:] == [(19, 1, dt, t("dt")), (20, 1, dt, t("dt"))] and rd.entries("xcn_dates.c") == rd.entries("xcn_dates")[2:]
-    assert rd.entries("sn_cmp")[1:] == [(2, 0, f32, t("float")), (4, 0, f32, t("float"))] and rd.entries("sn_cmp")[0][:2] == (1, 0)
+    cmp = E.index("cmp")   # ISS-232: SN.3 -> sn_sep between the numbers
+    assert rd.entries("sn_cmp")[1:] == [(2, 0, f32, t("float")), (3, 0, cmp, t("sn_sep")), (4, 0, f32, t("float"))] and rd.entries("sn_cmp")[0][:2] == (1, 0)
     assert rd.entries("ts_c1") == [(1, 0, dt, t("dt"))] and rd.entries("nm_f32") == [(0, 0, f32, t("float"))] and rd.entries("none") == []
 
 
@@ -262,7 +263,7 @@ def test_build_is_deterministic(sdir, pol, built, tmp_path):  # frugal: verifies
     for i in range(2):
         o = tmp_path / str(i)
         o.mkdir()
-        subprocess.run([sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(o / "l"), "--header", str(o / "a.hpp"), "--types-header", str(o / "b.hpp"),
+        subprocess.run([sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(o / "l"), "--types-header", str(o / "b.hpp"),
                         "--table", str(o / "t1"), "--routing-header", str(o / "r.hpp"), "--routing-table", str(o / "t2"), "--allow-lock-mismatch"], check=True, cwd=ROOT, capture_output=True)
         outs.append({f.name: f.read_bytes() for f in o.iterdir()})
     assert outs[0] == outs[1] and outs[0]["t2"] == built["file"]

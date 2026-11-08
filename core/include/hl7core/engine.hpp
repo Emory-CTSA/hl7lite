@@ -43,7 +43,7 @@
 namespace hl7core {
 
 // EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
-enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op, dec };
+enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, tod_ns, code_idx, cmp_op, dec };
 enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 
 
@@ -209,7 +209,7 @@ class IntEngine {
 using I16 = IntEngine<std::int16_t, EngineId::i16, ValueKind::i16>;
 using I32 = IntEngine<std::int32_t, EngineId::i32, ValueKind::i32>;
 using U16 = IntEngine<std::uint16_t, EngineId::u16, ValueKind::u16>;
-using U32 = IntEngine<std::uint32_t, EngineId::u32, ValueKind::u32>;
+// frugal: ISS-212  no U32 engine: id 9 (`u32`) is retired and stays reserved in engine_ids.yaml (never reused).
 
 // float32: wraps decode_floats with the D2 range rules (REQ-059). A too_wide token is stored as the nearest float (also in parsed, output
 // aligned with the tokens); the caller decides what too_wide > 0 means.
@@ -540,7 +540,7 @@ using Code16 = CodeEngine<std::uint16_t, ValueKind::code_idx>;
 using Code8 = CodeEngine<std::uint8_t, ValueKind::code_idx>;
 
 // cmp: the SN comparator (SN.1) -> u8 CmpOp (1 < , 2 <=, 3 =, 4 >=, 5 >, 6 <>; cmp.hpp). Tokens are split on seps.rep / seps.comp like the other
-// engines (the plan `sn_cmp` hands it SN.1 alone; the numbers SN.2/SN.4 go to f32 and the whole-field form is decode_sn in cmp.hpp). Empty tokens are
+// engines (the plan `sn_cmp` hands it SN.1 alone; the numbers SN.2/SN.4 go to f32, SN.3 stays text). Empty tokens are
 // skipped (no comparator = CmpOp::none, the column default); a token that is not one of the six texts is `bad`.
 // frugal: ISS-081
 class Cmp {
@@ -681,12 +681,12 @@ struct EngineList {
   }
 };
 
-// The registered engines (every id of engine_ids.yaml except none).
-using Engines = EngineList<I16, I32, I64, U16, U32, F32, F64, Dt, Dec, Tod, Code16, Cmp>;
+// The registered engines (every id of engine_ids.yaml except none and the retired `u32`, id 9: a profile naming it fails to load).
+using Engines = EngineList<I16, I32, I64, U16, F32, F64, Dt, Dec, Tod, Code16, Cmp>;
 
 inline const EngineOps* engine_ops(EngineId id) { return Engines::ops(id); }
 inline bool engine_instantiated(EngineId id) { return Engines::has(id); }
 
-static_assert(Engine<I16> && Engine<I32> && Engine<U16> && Engine<U32> && Engine<F32> && Engine<F64> && Engine<Dt> && Engine<Tod> && Engine<I64> && Engine<Dec> && Engine<Code16> && Engine<Code8> && Engine<Cmp>);
+static_assert(Engine<I16> && Engine<I32> && Engine<U16> &&Engine<F32> && Engine<F64> && Engine<Dt> && Engine<Tod> && Engine<I64> && Engine<Dec> && Engine<Code16> && Engine<Code8> && Engine<Cmp>);
 
 }  // namespace hl7core

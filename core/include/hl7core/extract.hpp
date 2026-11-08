@@ -320,7 +320,6 @@ class PlanExtractor {
   std::vector<std::uint32_t> scratch_tags_;   // index_items: per item, its effective tag
   std::vector<std::size_t> sib_;
   std::vector<std::uint32_t> by_scope_[3];   // store_rows: item indexes per effective scope (row, message, parent)
-  bool widen_ = false;      // put(): a numeric scalar may convert into a float32/float64 column (sibling groups, ISS-231)
   bool last_exact_ = false; // put(): the last call stored a value with no bad, rounded, too wide or undecoded part
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent

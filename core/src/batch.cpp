@@ -394,15 +394,21 @@ void RecordBatch::append_tri(std::size_t c, std::uint8_t v) {
 }
 
 // frugal: REQ-062
-void RecordBatch::append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<float> n2) {
+// frugal: ISS-232  SN.3 separator column (c + 2) between the numbers
+void RecordBatch::append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<std::uint8_t> sep, std::optional<float> n2) {
   Column& a = cols_.at(c);
   Column& x = cols_.at(c + 1);
-  Column& y = cols_.at(c + 2);
-  need(a, c, HL7C_T_UINT8), need(x, c + 1, HL7C_T_FLOAT32), need(y, c + 2, HL7C_T_FLOAT32);
+  Column& s = cols_.at(c + 2);
+  Column& y = cols_.at(c + 3);
+  need(a, c, HL7C_T_UINT8), need(x, c + 1, HL7C_T_FLOAT32), need(s, c + 2, HL7C_T_UINT8), need(y, c + 3, HL7C_T_FLOAT32);
   if ((!n1 && !x.desc.nullable) || (!n2 && !y.desc.nullable)) bad("absent number in a non-nullable column", c + 1);
+  if (!sep && !s.desc.nullable) bad("absent separator in a non-nullable column", c + 2);
+  if (sep && (*sep == 0 || *sep >= kSnSepCount)) bad("separator code outside 1..5", c + 2);
+  if (op >= kCmpOpCount) bad("comparator code above 6", c);
   put_typed(a, c, HL7C_T_UINT8, op);
   if (n1) put_typed(x, c + 1, HL7C_T_FLOAT32, *n1); else put_null(x, c + 1);
-  if (n2) put_typed(y, c + 2, HL7C_T_FLOAT32, *n2); else put_null(y, c + 2);
+  if (sep) put_typed(s, c + 2, HL7C_T_UINT8, *sep); else put_null(s, c + 2);
+  if (n2) put_typed(y, c + 3, HL7C_T_FLOAT32, *n2); else put_null(y, c + 3);
 }
 
 void RecordBatch::list_push_int(std::size_t c, std::int64_t v) {

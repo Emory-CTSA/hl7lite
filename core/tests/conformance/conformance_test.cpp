@@ -2,7 +2,8 @@
 // (tests/fixtures/conformance/*.hl7) go through Session (BedRowBuilder) and a PlanExtractor with a fixed binding set; the
 // canonical text (DES-012) must equal tests/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
 // client (core/tests/c/conformance_client.c) and Python (bindings/python/tests/test_conformance.py) write the same text.
-// Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]".
+// Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]"; for a review copy
+// elsewhere (suite untouched): HL7CORE_CONFORMANCE_OUT=<dir> hl7core_tests "[conformance]".
 // Protocol (identical in the three runners; see tests/fixtures/conformance/README.md):
 //   fixtures: *.hl7 sorted by file name; message = file bytes with CRLF/LF -> CR, trailing CRs dropped
 //   session.canon: "# add <file> kind=<k> error=<name> rows=<n> cid=<id>" per fixture (source_offset = index), then per taken
@@ -196,15 +197,18 @@ TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures 
   const auto fx = fixtures();
   REQUIRE(fx.size() >= 10);
   const std::pair<const char*, string> runs[] = {{"session", run_session(fx)}, {"extract", run_extract(fx)}};
-  if (std::getenv("HL7CORE_CONFORMANCE_UPDATE")) {
-    fs::create_directories(kExpected);
+  // HL7CORE_CONFORMANCE_OUT=<dir>: write the would-be expected files there for review, the suite untouched (ISS-232)
+  const char* const out_dir = std::getenv("HL7CORE_CONFORMANCE_OUT");
+  if (std::getenv("HL7CORE_CONFORMANCE_UPDATE") || out_dir) {
+    const string dir = out_dir ? string(out_dir) : kExpected;
+    fs::create_directories(dir);
     string dig;
     for (const auto& [name, text] : runs) {
-      std::ofstream(kExpected + "/" + name + ".canon", std::ios::binary) << text;
+      std::ofstream(dir + "/" + name + ".canon", std::ios::binary) << text;
       dig += string(name) + " " + digest_hex(fnv1a64(text)) + "\n";
     }
-    std::ofstream(kExpected + "/digests.txt", std::ios::binary) << dig;
-    WARN("conformance: expected files rewritten in " << kExpected);
+    std::ofstream(dir + "/digests.txt", std::ios::binary) << dig;
+    WARN("conformance: expected files written in " << dir);
     return;
   }
   const auto dig = digests();

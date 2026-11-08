@@ -100,6 +100,25 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   gets null. Before, the second binding took the field's second occurrence (store_message) and the first its first. A single binding per
   field is unchanged. No caller in core/tests, core/tests/c, core/tests/compat, bindings/python, bench or tests/ binds a field twice.
   C++: `StoreBinding::Item::when` (`inexact`: raw-text sibling), widening into float columns inside sibling groups.
+- Behaviour only, no signature change (step 5d, ISS-232; R25 rules in the extractor, `hl7c_extractor_*`; `hl7c_session_*` unchanged
+  until 5e):
+  - `""` (HL7 null) -> null for a typed binding at every level (whole field, repetition, component, list token; ISS-211): no longer
+    counted `bad` and no longer in extras; counted `numbers.empty`, a counter added to the `hl7c_extractor_counter` enumeration (12
+    counters, was 11; after `numbers.bad`). A `""` field no column takes stays text in extras, as before.
+  - list<float32> bindings keep every token position (ISS-233): a bad, empty or `""` token is NaN (bad counted `bad`, its text in extras
+    as before; empty / `""` counted `empty`). Before, bad tokens were dropped (later positions shifted) and empty ones skipped.
+  - A numeric scalar (SI, NM-as-integer, double) bound to one float32/float64 column converts (Q3; inexact counts `rounded`) for every
+    binding, not only sibling groups; before it was null + extras.
+  - Escapes stay raw everywhere (Q1; no change). The C++ `decode_sn` / `SnValue` / `SnCount` helpers (cmp.hpp, not in the C header)
+    were removed (ISS-215); SN goes through the `sn_cmp` plan.
+  - SN.3 column and SN code tables (ISS-232, owner 2026-11-08; additive within unreleased ABI 6, no C signature change). The cmp target
+    group is four columns: uint8 comparator, float32 SN.2, uint8 SN.3 separator (1 `-`, 2 `+`, 3 `/`, 4 `.`, 5 `:`; empty -> null, any
+    other text -> null + `bad`, text kept in extras / the raw sibling), float32 SN.4; a three-column cmp group no longer fits (SN then
+    falls back as with no group). New plan target `sn_sep` (index 16, a lone uint8 column). `hl7c_enum_group` gains
+    `HL7C_ENUM_SN_COMPARATOR = 8` and `HL7C_ENUM_SN_SEPARATOR = 9` (the text by code, 0 = ""; out of range -> NULL); abi_surface.txt
+    regenerated, and the pinned `core/tests/compat/abi6/hl7core_c.h` re-pinned from the live header (owner decision 2026-11-07
+    exception: ABI 6 unreleased). Python: `_core.sn_comparator_names()`, `_core.sn_separator_names()`. C++ only:
+    `RecordBatch::append_cmp` takes the separator (`std::optional<uint8_t>`) between the numbers.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

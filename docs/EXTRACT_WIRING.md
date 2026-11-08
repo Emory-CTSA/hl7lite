@@ -48,7 +48,8 @@
 - Money (PV1-47 etc., `nm_dec`, target dec; ISS-098, docs/BATCH_TARGETS.md): typed when the binding has an (int64, int8) nullable group;
   more than 18 digits are rounded, counted `too_wide`, and the exact text is also an extra. With any other column it is stored as text.
   int64 (`nm_i64`) through a value rule is exact. NM(20) quantities keep `nm_f64` (double). No column is added to any kind.
-- SN (`sn_cmp`): a cmp group (u8, f32, f32) takes SN.1/2/4; with only a float32 column, SN.2 fills it, the comparator and SN.4 are text.
+- SN (`sn_cmp`): a cmp group (u8, f32, u8, f32) takes SN.1/2/3/4 (SN.3 a separator code, ISS-232); with only a float32 column, SN.2 fills
+  it, the comparator, SN.3 and SN.4 are text.
 - CQ -> CQ.1 as float32 (units are text). TS -> TS.1 (`ts_c1`) into the dt group (UTC ns, digits given, zone applied; no zone = profile zone).
 - Scalar groups must be nullable (missing/bad -> null).
 - The runner's `process_router` keeps summing only (no batch, no extras).

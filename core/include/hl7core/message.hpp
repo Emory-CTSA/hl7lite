@@ -349,7 +349,7 @@ template <class F>
 void for_each_counter(const BatchReport& r, F&& fn) {
   fn("", "undecoded", static_cast<std::int64_t>(r.undecoded));
   fn("", "escaped_names", static_cast<std::int64_t>(r.escaped_names));
-  for_each_number_counter(r.values, r.first_too_wide, false, fn);
+  for_each_number_counter(r.values, r.first_too_wide, true, fn);   // frugal: ISS-211  numbers.empty: `""` and empty list tokens (Q9)
 }
 
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad

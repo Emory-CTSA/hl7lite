@@ -207,8 +207,9 @@ class RecordBatch {
   // Column c is uint8 or uint16 and the index must fit.
   void append_code(std::size_t c, std::uint32_t index, std::string_view raw = {});
   void append_tri(std::size_t c, std::uint8_t v);          // 0 false, 1 true, 2 unknown
-  // c: uint8 comparator; c+1, c+2: float32 numbers, null (nullable columns) when nullopt.
-  void append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<float> n2);
+  // SN (ISS-232): c uint8 CmpOp (SN.1, 0 none); c+1 float32 SN.2; c+2 uint8 SnSep (SN.3, 1..5); c+3 float32 SN.4. nullopt: null
+  // (nullable columns). Codes and texts: kCmpOpText / kSnSepText (engine_ids.yaml code_tables).
+  void append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<std::uint8_t> sep, std::optional<float> n2);
   // Lists and extras: push items, then end_list(c) closes the row's value (an empty list is end_list alone).
   void list_push_int(std::size_t c, std::int64_t v);
   void list_push_f64(std::size_t c, double v);   // list<float64> only

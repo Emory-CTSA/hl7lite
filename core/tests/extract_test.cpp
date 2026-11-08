@@ -41,7 +41,7 @@ constexpr ColumnDesc kList[] = {{"samples", HL7C_T_LIST, HL7C_T_FLOAT32, false}}
 constexpr ColumnDesc kDt[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
                               {"z", HL7C_T_INT16, HL7C_T_INT16, true}};
 constexpr ColumnDesc kCmp[] = {{"op", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
-                               {"n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
+                               {"sep", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
 
 template <class T>
 T cell(const RecordBatch& b, std::size_t col, std::size_t row) {
@@ -308,15 +308,16 @@ TEST_CASE("extract: SN -> cmp group when the binding has one; otherwise the firs
   Rig r;
   r.load(msg("2.6", "OBX|1|SN|X||>=^2^-^3"));
   RecordBatch b{std::span<const ColumnDesc>(kCmp)};
-  CHECK(r.put(kObx, 5, b, 3) == 1);
+  CHECK(r.put(kObx, 5, b, 4) == 1);
   CHECK(cell<std::uint8_t>(b, 0, 0) == static_cast<std::uint8_t>(CmpOp::ge));
   CHECK(cell<float>(b, 1, 0) == 2.0f);
-  CHECK(cell<float>(b, 2, 0) == 3.0f);
+  CHECK(cell<std::uint8_t>(b, 2, 0) == static_cast<std::uint8_t>(SnSep::dash));
+  CHECK(cell<float>(b, 3, 0) == 3.0f);
   CHECK(r.rep.undecoded == 0);
   RecordBatch v{std::span<const ColumnDesc>(kF32)};
   CHECK(r.put(kObx, 5, v, 1) == 1);
   CHECK(cell<float>(v, 0, 0) == 2.0f);
-  CHECK(r.rep.undecoded == 2);   // the comparator (no cmp group) and SN.4 (no second float column)
+  CHECK(r.rep.undecoded == 3);   // the comparator (no cmp group), SN.3 (no uint8 column) and SN.4 (no second float column)
 }
 
 // frugal: verifies REQ-064
@@ -482,7 +483,7 @@ constexpr ColumnDesc kAll[] = {kF32[0], {"m", HL7C_T_FLOAT32, HL7C_T_FLOAT32, tr
 constexpr ColumnDesc kF32X[] = {kF32[0], kExtras};
 constexpr ColumnDesc kF64X[] = {kF64[0], kExtras};
 constexpr ColumnDesc kDecX[] = {kDec[0], kDec[1], kExtras};
-constexpr ColumnDesc kCmpX[] = {kCmp[0], kCmp[1], kCmp[2], kExtras};
+constexpr ColumnDesc kCmpX[] = {kCmp[0], kCmp[1], kCmp[2], kCmp[3], kExtras};
 
 struct Ex {
   string seg;
@@ -718,16 +719,15 @@ TEST_CASE("store: money with a dec group is typed and not duplicated; SN keeps w
       CHECK((x.comp == 0 || x.comp == 2 || x.comp == 3));
     }
     CHECK((e[0].comp != e[1].comp && e[1].comp != e[2].comp && e[0].comp != e[2].comp));
-    // with a cmp group the same field leaves nothing for extras except the separator
+    // with a cmp group the same field leaves nothing for extras (SN.3 has its column, ISS-232)
     Rig r3;
     RecordBatch c{std::span<const ColumnDesc>(kCmpX)};
-    const Stored sc = store(r3, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kCmpX, {{kObx, 5, 0, 3}}, c);
+    const Stored sc = store(r3, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kCmpX, {{kObx, 5, 0, 4}}, c);
     CHECK(cell<std::uint8_t>(c, 0, 0) == static_cast<std::uint8_t>(CmpOp::ge));
     CHECK(cell<float>(c, 1, 0) == 2.0f);
-    CHECK(cell<float>(c, 2, 0) == 3.0f);
-    const auto k = at(sc.ex, "OBX", 1, 5);
-    REQUIRE(k.size() == 1);
-    CHECK((k[0].raw == "-" && k[0].rep == 0 && k[0].comp == 2 && k[0].sub == -1));
+    CHECK(cell<std::uint8_t>(c, 2, 0) == static_cast<std::uint8_t>(SnSep::dash));
+    CHECK(cell<float>(c, 3, 0) == 3.0f);
+    CHECK(at(sc.ex, "OBX", 1, 5).empty());
     // CQ.1 typed, CQ.2 (units) text
     Rig r4;
     RecordBatch q{std::span<const ColumnDesc>(kF32X)};
@@ -1541,7 +1541,8 @@ TEST_CASE("siblings: the raw text sibling holds the field whole when the value i
   CHECK_FALSE(valid(s.b, 0, 3));   // ST: no sibling fits, the raw text keeps it
   CHECK(list_len(s.b, 1, 3) == 0);
   CHECK(str_at(s.b, 2, 3) == "abc");
-  CHECK(list_len(s.b, 1, 4) == 2);   // NA with a bad token (the list rule is ISS-233's, 5d)
+  REQUIRE(list_len(s.b, 1, 4) == 3);   // NA with a bad token: its position kept as NaN (ISS-233, 5d)
+  CHECK(std::isnan(list_at(s.b, 1, 4, 1)));
   CHECK(str_at(s.b, 2, 4) == "1^x^3");
   CHECK_FALSE(valid(s.b, 2, 5));   // "" (HL7 null): the raw text is null too
   CHECK(s.rep.values.rounded == 1);
@@ -1577,10 +1578,154 @@ TEST_CASE("siblings: an integer value converts into the float column; an inexact
     CHECK(r.rep.values.rounded == (exact ? 0u : 1u));
     CHECK(valid(b, 1, 0) == !exact);
   }
-  // one plan item (no sibling, no raw sibling): as before ISS-231, SI does not fit a float column (undecoded, in extras)
+  // one plan item (no sibling, no raw sibling): Q3 everywhere (ISS-232, owner 2026-11-08), SI converts into the float column too
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
   const Stored one = store(r, "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|SI|X||3\r", kF32X, {{kObx, 5, 0, 1}}, b);
-  CHECK_FALSE(valid(b, 0, 0));
-  CHECK(at(one.ex, "OBX", 1, 5).size() == 1);
+  REQUIRE(valid(b, 0, 0));
+  CHECK(cell<float>(b, 0, 0) == 3.0f);
+  CHECK(at(one.ex, "OBX", 1, 5).empty());
+}
+
+// ---- step 5d (ISS-232): R25 rules in the shared store path ----
+
+namespace {
+string obx_msg(const string& obx) { return "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r" + obx + "\r"; }
+}  // namespace
+
+// frugal: verifies ISS-211
+TEST_CASE("5d: \"\" is the HL7 null at every level (field, repetition, component), typed and counted empty, nothing to extras") {
+  struct Case { const char* obx5; bool have; float v; std::size_t empty; };
+  for (const Case& c : {Case{"\"\"", false, 0, 1}, Case{"\"\"~73", true, 73, 1}, Case{"74~\"\"", true, 74, 1}, Case{"75^\"\"", true, 75, 1}}) {
+    INFO(c.obx5);
+    for (const bool extras : {true, false}) {
+      Rig r;
+      RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+      if (extras) {
+        const Stored s = store(r, obx_msg(string("OBX|1|NM|X||") + c.obx5), kF32X, {{kObx, 5, 0, 1}}, b);
+        CHECK(at(s.ex, "OBX", 1, 5).empty());
+      } else {
+        r.load(obx_msg(string("OBX|1|NM|X||") + c.obx5));
+        RecordBatch v{std::span<const ColumnDesc>(kF32)};
+        r.put(kObx, 5, v, 1);
+        b = std::move(v);
+      }
+      REQUIRE(valid(b, 0, 0) == c.have);
+      if (c.have) CHECK(cell<float>(b, 0, 0) == c.v);
+      CHECK(r.rep.values.bad == 0);
+      CHECK(r.rep.values.empty == c.empty);
+    }
+  }
+  // a dt and a code target too; a field no column takes stays text (extras), as a field with no plan does
+  Rig r;
+  RecordBatch d{std::span<const ColumnDesc>(kDt)};
+  r.load(obx_msg("OBX|1|DTM|X||\"\""));
+  CHECK(r.put(kObx, 5, d, 3) == 0);
+  CHECK_FALSE(valid(d, 0, 0));
+  CHECK(r.rep.values.bad == 0);
+  Rig q;
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  const Stored s = store(q, obx_msg("OBX|1|NA|X||\"\""), kF32X, {{kObx, 5, 0, 1}}, b);   // NA: no list column here
+  REQUIRE(at(s.ex, "OBX", 1, 5).size() == 1);
+  CHECK(at(s.ex, "OBX", 1, 5)[0].raw == "\"\"");
+}
+
+// frugal: verifies ISS-233
+TEST_CASE("5d: a float list keeps every position; a bad, empty or \"\" token is NaN, counted; the bad token's text goes to extras") {
+  constexpr ColumnDesc kListX[] = {kList[0], kExtras};
+  struct Case { const char* obx5; std::vector<float> want; std::size_t bad, empty; std::vector<string> ex; };
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  for (const Case& c : {Case{"1^2^x^-4^5", {1, 2, nan, -4, 5}, 1, 0, {"x"}}, Case{"1^^3", {1, nan, 3}, 0, 1, {}},
+                        Case{"1^\"\"^3^", {1, nan, 3, nan}, 0, 2, {}}, Case{"1~2^3", {1, 2, 3}, 0, 0, {}}, Case{"\"\"", {}, 0, 1, {}}}) {
+    INFO(c.obx5);
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(kListX)};
+    const Stored s = store(r, obx_msg(string("OBX|1|NA|X||") + c.obx5), kListX, {{kObx, 5, 0, 1}}, b);
+    REQUIRE(list_len(b, 0, 0) == c.want.size());
+    for (std::size_t i = 0; i < c.want.size(); ++i) {
+      INFO(i);
+      if (std::isnan(c.want[i])) CHECK(std::isnan(list_at(b, 0, 0, i)));
+      else CHECK(list_at(b, 0, 0, i) == c.want[i]);
+    }
+    CHECK(r.rep.values.bad == c.bad);
+    CHECK(r.rep.values.empty == c.empty);
+    const auto ex = at(s.ex, "OBX", 1, 5);
+    REQUIRE(ex.size() == c.ex.size());
+    for (std::size_t i = 0; i < ex.size(); ++i) CHECK(ex[i].raw == c.ex[i]);
+    // without extras (put alone, the raw-text sibling form): the same list
+    Rig q;
+    q.load(obx_msg(string("OBX|1|NA|X||") + c.obx5));
+    RecordBatch l{std::span<const ColumnDesc>(kList)};
+    q.put(kObx, 5, l, 1);
+    REQUIRE(list_len(l, 0, 0) == c.want.size());
+    if (c.want.size() == 5) CHECK(std::isnan(list_at(l, 0, 0, 2)));
+  }
+}
+
+// frugal: verifies ISS-215
+// frugal: verifies ISS-232
+// frugal: verifies ISS-232
+TEST_CASE("5d: SN through the sn_cmp plan: comparator, num1, separator/suffix code, num2 typed; codes round-trip through the tables") {
+  struct Case { const char* obx5; CmpOp op; bool h1; float n1; SnSep sep; bool h2; float n2; };
+  for (const Case& c : {Case{">=^2^-^3", CmpOp::ge, true, 2, SnSep::dash, true, 3}, Case{"^1^/^128", CmpOp::none, true, 1, SnSep::slash, true, 128},
+                        Case{"^100^+", CmpOp::none, true, 100, SnSep::plus, false, 0}, Case{"<>^0^:^1", CmpOp::ne, true, 0, SnSep::colon, true, 1},
+                        Case{"^1^.^5", CmpOp::none, true, 1, SnSep::dot, true, 5}, Case{"<=^4", CmpOp::le, true, 4, SnSep::none, false, 0},
+                        Case{"<^5", CmpOp::lt, true, 5, SnSep::none, false, 0}, Case{"=^-2.5", CmpOp::eq, true, -2.5f, SnSep::none, false, 0},
+                        Case{">^7^^8", CmpOp::gt, true, 7, SnSep::none, true, 8}}) {   // empty SN.3: null
+    INFO(c.obx5);
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(kCmpX)};
+    const Stored s = store(r, obx_msg(string("OBX|1|SN|X||") + c.obx5), kCmpX, {{kObx, 5, 0, 4}}, b);
+    REQUIRE(valid(b, 0, 0));
+    CHECK(cell<std::uint8_t>(b, 0, 0) == static_cast<std::uint8_t>(c.op));
+    CHECK(valid(b, 1, 0) == c.h1);
+    if (c.h1) CHECK(cell<float>(b, 1, 0) == c.n1);
+    CHECK(valid(b, 2, 0) == (c.sep != SnSep::none));
+    if (c.sep != SnSep::none) CHECK(cell<std::uint8_t>(b, 2, 0) == static_cast<std::uint8_t>(c.sep));
+    CHECK(valid(b, 3, 0) == c.h2);
+    if (c.h2) CHECK(cell<float>(b, 3, 0) == c.n2);
+    CHECK(at(s.ex, "OBX", 1, 5).empty());   // every part typed
+    CHECK(r.rep.values.bad == 0);
+    // code -> text through the generated tables (the C ABI names the same: HL7C_ENUM_SN_COMPARATOR / _SEPARATOR) gives the SN back
+    std::vector<std::string> comp(4);
+    for (std::size_t i = 0, j = 0; c.obx5[i]; ++i) (c.obx5[i] == '^') ? void(++j) : void(comp[j] += c.obx5[i]);
+    CHECK(kCmpOpText[cell<std::uint8_t>(b, 0, 0)] == comp[0]);
+    CHECK((valid(b, 2, 0) ? kSnSepText[cell<std::uint8_t>(b, 2, 0)] : "") == comp[2]);
+  }
+  // each code decodes from its own text (table round trip, every entry)
+  for (std::size_t i = 1; i < kCmpOpCount; ++i) CHECK(cmp_op(kCmpOpText[i]) == static_cast<int>(i));
+  for (std::size_t i = 1; i < kSnSepCount; ++i) CHECK(sn_sep(kSnSepText[i]) == static_cast<int>(i));
+  // a bad comparator or number is counted bad and kept as text; "" is null
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(kCmpX)};
+  const Stored s = store(r, obx_msg("OBX|1|SN|X||=<^x"), kCmpX, {{kObx, 5, 0, 4}}, b);
+  CHECK(r.rep.values.bad == 2);
+  CHECK(at(s.ex, "OBX", 1, 5).size() == 2);
+  Rig q;
+  RecordBatch n{std::span<const ColumnDesc>(kCmpX)};
+  store(q, obx_msg("OBX|1|SN|X||\"\""), kCmpX, {{kObx, 5, 0, 4}}, n);
+  for (std::size_t c = 0; c < 4; ++c) CHECK_FALSE(valid(n, c, 0));
+  CHECK(q.rep.values.empty == 1);
+  // a bad SN.3: null, counted bad, its text kept in extras at SN.3; the rest typed
+  for (const char* bad : {"x", "--", "="}) {
+    INFO(bad);
+    Rig w;
+    RecordBatch t{std::span<const ColumnDesc>(kCmpX)};
+    const Stored sw = store(w, obx_msg(string("OBX|1|SN|X||^1^") + bad + "^2"), kCmpX, {{kObx, 5, 0, 4}}, t);
+    CHECK(cell<float>(t, 1, 0) == 1.0f);
+    CHECK_FALSE(valid(t, 2, 0));
+    CHECK(cell<float>(t, 3, 0) == 2.0f);
+    CHECK(w.rep.values.bad == 1);
+    const auto ex = at(sw.ex, "OBX", 1, 5);
+    REQUIRE(ex.size() == 1);
+    CHECK((ex[0].rep == 0 && ex[0].comp == 2 && ex[0].raw == bad));
+  }
+  // SN.3 alone (a uint8 column, no cmp group): the sn_sep target's own column
+  constexpr ColumnDesc kSep[] = {{"n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, {"sep", HL7C_T_UINT8, HL7C_T_UINT8, true}};
+  Rig a;
+  a.load(msg("2.6", "OBX|1|SN|X||^3^+"));
+  RecordBatch o{std::span<const ColumnDesc>(kSep)};
+  CHECK(a.put(kObx, 5, o, 2) == 2);
+  CHECK(cell<float>(o, 0, 0) == 3.0f);
+  CHECK(cell<std::uint8_t>(o, 1, 0) == static_cast<std::uint8_t>(SnSep::plus));
 }

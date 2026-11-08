@@ -1,0 +1,74 @@
+"""Select the hl7core Python package for pytest: the one staged by a local CMake build (default), or the installed one.
+
+HL7CORE_PY_BUILD names the build tree (default `build`); `installed` opts out. The staged package
+<tree>/python/hl7core is symlinks to bindings/python/hl7core plus the built extensions (bindings/python/CMakeLists.txt).
+Used by the root conftest.py before anything imports hl7core.
+"""
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SOURCE_DIRS = ("core/include", "core/src", "core/bench_c", "core/testing", "bindings/python/src")
+SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
+MODULES = ("_core", "_bench")
+
+
+def _newest_source(root):
+    best, best_t = None, -1.0
+    for d in SOURCE_DIRS:
+        for p in (root / d).rglob("*"):
+            if p.suffix in SOURCE_SUFFIXES and p.is_file():
+                t = p.stat().st_mtime
+                if t > best_t:
+                    best, best_t = p, t
+    return best, best_t
+
+
+# frugal: REQ-073
+def check(tree, root=ROOT):
+    """Return None if the staged build under `tree` is fresh, else a one-line failure message."""
+    tree = Path(tree)
+    if not tree.is_absolute():
+        tree = root / tree
+    stage = tree / "python" / "hl7core"
+    cmd = f"cmake --build {os.path.relpath(tree, root)}"
+    mods = []
+    for m in MODULES:
+        found = sorted(stage.glob(m + ".*.so")) + sorted(stage.glob(m + ".*.pyd"))
+        if not found:
+            return (f"hl7core.{m} missing in {stage} (tree not configured with -DHL7CORE_BUILD_PYTHON=ON, or not built): "
+                    f"run `{cmd}` (or set HL7CORE_PY_BUILD=installed)")
+        mods.append(found[0])
+    mod = min(mods, key=lambda p: p.stat().st_mtime)
+    src, src_t = _newest_source(root)
+    if src is not None and src_t > mod.stat().st_mtime:
+        return f"{mod.name} is older than {src.relative_to(root)}: run `{cmd}` (or set HL7CORE_PY_BUILD=installed)"
+    return None
+
+
+def _drop_editable_finders():
+    sys.meta_path[:] = [f for f in sys.meta_path
+                        if not (type(f).__name__ == "ScikitBuildRedirectingFinder"
+                                and "hl7core" in getattr(f, "known_source_files", {}))]
+    for name in [n for n in sys.modules if n == "hl7core" or n.startswith("hl7core.")]:
+        del sys.modules[name]
+
+
+# frugal: REQ-073
+def select(env=None, root=ROOT):
+    """Bind hl7core to the staged build. Returns the staged dir, or None for `installed`. Raises RuntimeError if stale."""
+    env = os.environ if env is None else env
+    tree = env.get("HL7CORE_PY_BUILD", "build")
+    if tree == "installed":
+        return None
+    msg = check(tree, root)
+    if msg:
+        raise RuntimeError(msg)
+    tree = Path(tree)
+    stage = (tree if tree.is_absolute() else root / tree) / "python"
+    if str(stage) in sys.path:   # both conftests (repo root and bindings/python/tests) may call this: bind once
+        return stage
+    _drop_editable_finders()
+    sys.path.insert(0, str(stage))
+    return stage

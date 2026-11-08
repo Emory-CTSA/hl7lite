@@ -2,12 +2,17 @@
 
 #include <bit>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
 
 #include "hl7core/generated/routing_tables.hpp"
+
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace hl7core {
 namespace {
@@ -113,6 +118,44 @@ void each_token(std::string_view t, const Separators& s, F&& f) {
   }
 }
 
+// frugal: ISS-211  `""` is the HL7 null: a whole field, repetition, component or list token that spells it is no value (counted empty)
+bool hl7_null(std::string_view t) { return t.size() == 2 && t[0] == '"' && t[1] == '"'; }
+
+// frugal: ISS-211  an engine decode of `text` counted each `""` token bad: move those to empty (looked for only when something was bad)
+void null_tokens(std::string_view text, const Separators& s, NumberCounts& c) {
+  if (c.bad == 0 || text.find('"') == std::string_view::npos) return;
+  each_token(text, s, [&](std::string_view tok) {
+    if (c.bad && hl7_null(tok)) --c.bad, ++c.empty;
+  });
+}
+
+// frugal: ISS-233  list positions: separators (rep, comp) + 1, empty tokens included (Session's sample_tokens rule); SSE2 (x86-64
+// baseline) counts 16 bytes per compare, the scalar loop takes the tail and any other target
+std::size_t list_tokens(std::string_view t, const Separators& s) {
+  std::size_t n = 1, i = 0;
+#if defined(__SSE2__)
+  const __m128i vr = _mm_set1_epi8(s.rep), vc = _mm_set1_epi8(s.comp);
+  for (; i + 16 <= t.size(); i += 16) {
+    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t.data() + i));
+    n += static_cast<std::size_t>(std::popcount(static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, vr), _mm_cmpeq_epi8(v, vc))))));
+  }
+#endif
+  for (; i < t.size(); ++i) n += static_cast<std::size_t>((t[i] == s.rep) | (t[i] == s.comp));
+  return n;
+}
+
+// frugal: ISS-233  every list position of `t` (split on rep and comp), empty ones included, in order
+template <class F>
+void each_position(std::string_view t, const Separators& s, F&& f) {
+  for (std::size_t i = 0;;) {
+    std::size_t e = i;
+    while (e < t.size() && t[e] != s.rep && t[e] != s.comp) ++e;
+    f(t.substr(i, e - i));
+    if (e >= t.size()) return;
+    i = e + 1;
+  }
+}
+
 std::uint8_t digits_given(std::string_view t) {
   unsigned n = 0;
   for (const char c : t) {
@@ -132,6 +175,9 @@ std::uint8_t digits_given(std::string_view t) {
 // frugal: ISS-098
 // frugal: REQ-053
 // frugal: ISS-231
+// frugal: ISS-211
+// frugal: ISS-233
+// frugal: ISS-232
 std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   constexpr unsigned kMax = 8;
@@ -144,8 +190,9 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     std::size_t at = 0;
     Tgt tgt = t_none;
     bool used = false, absorbed = false;
-    std::uint8_t conv = 0;            // ISS-231: HL7C_T_FLOAT32/64 = the value converts into that one column (widen_)
+    std::uint8_t conv = 0;            // ISS-231: HL7C_T_FLOAT32/64 = the value converts into that one column
     unsigned num[2] = {kMax, kMax};   // cmp: entries holding the two numbers
+    unsigned sep = kMax;              // cmp: the entry holding SN.3 (ISS-232)
     TargetColumns tc{};
   };
   FirstN<Asg, kMax> a(n);   // frugal: ISS-236  entries k < n only (absorbed / used are read below n)
@@ -171,7 +218,8 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     g.tc = target_columns(generated::kRoutingTargets[e.target]);
     if (at + g.tc.n > end || !group_ok(b, at, g.tc) ||
         (g.tgt == t_code && b.column(at).desc.type == HL7C_T_UINT8 && code_width(ctab) != 1)) {   // a u8 index column cannot hold this table
-      if (widen_ && at < end && widens(g.tgt) && (g.conv = float_col(b, at)) != 0) {   // frugal: ISS-231
+      // frugal: ISS-232  Q3 everywhere (owner 2026-11-08): a numeric scalar converts into a float column for every item, not only siblings
+      if (at < end && widens(g.tgt) && (g.conv = float_col(b, at)) != 0) {   // frugal: ISS-231
         g.tc.n = 1;
       } else {
         undec += !x;
@@ -183,11 +231,14 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     at += g.tc.n;
     g.used = any = true;
     if (g.tgt == t_flist) list_k = k;
-    if (g.tgt == t_cmp) {
-      for (unsigned j = k + 1, s = 0; j < n && s < 2 && plan.e[j].target == t_float && supported(plan.e[j]) == t_float; ++j, ++s) {
+    if (g.tgt == t_cmp) {   // the group's columns take the entries that follow: up to two numbers and one SN.3 (ISS-232), in plan order
+      for (unsigned j = k + 1, s = 0; j < n; ++j) {
+        const Tgt t = supported(plan.e[j]);
+        if (t == t_float && s < 2) g.num[s++] = j;
+        else if (t == t_sep && g.sep == kMax) g.sep = j;
+        else break;
         a[j].absorbed = true;
-        a[j].tgt = t_float;
-        g.num[s] = j;
+        a[j].tgt = t;
       }
     }
   }
@@ -206,6 +257,12 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     if (e.comp == 0) return push(-1, -1, -1, t, is_bad);
     push(static_cast<std::int32_t>(rp), static_cast<std::int32_t>(e.comp) - 1, e.sub ? static_cast<std::int32_t>(e.sub) - 1 : -1, t, is_bad);
   };
+  // frugal: ISS-211  the whole field is the HL7 null: every column of the item null, nothing to extras. With no column taking any
+  // entry the field stays text (extras), as a field with no plan does.
+  if (any && hl7_null(field)) {
+    ++nc.empty;
+    field = {};
+  }
   if (x && plan.n == 0 && !field.empty()) push(-1, -1, -1, field, false);   // no plan: the whole field as text
   if ((any || x) && !field.empty()) {
     const auto count = [&](const ValueCount& c) {
@@ -239,6 +296,11 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         ok = true;
         c.parsed = 1;
         o.idx = static_cast<std::uint32_t>(ix), o.raw = tok;
+      } else if (tgt == t_sep) {   // frugal: ISS-232  SN.3: one of the five texts, else bad
+        const int v = sn_sep(tok);
+        ok = v > 0;
+        if (ok) c.parsed = 1, o.op = static_cast<std::uint8_t>(v);
+        else c.bad = 1, c.first_bad_pos = 0;
       } else {
         if (buf_.size() < 2) buf_.resize(2);
         c = engine_ops(id)->decode(set_.erased(id), tok, seps, buf_.data(), 1);
@@ -275,30 +337,46 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       }
       push(static_cast<std::int32_t>(reps), static_cast<std::int32_t>(comps), -1, tok, is_bad);
     };
-    // frugal: ISS-231  the list decodes straight into the column's open list (Session's ISS-152 path): grow by a token bound, decode,
-    // trim the unused tail; no copy through a scratch vector and no per-item push
-    const auto list_decode = [&](unsigned k, std::string_view text) {
-      const std::size_t cap = (text.size() + 1) / 2 + 1;
-      float* const out = b.list_grow_f32(a[k].at, cap);
-      const ValueCount c = engine_ops(EngineId::f32)->decode(set_.erased(EngineId::f32), text, seps, out, cap);
-      b.list_trim_f32(a[k].at, cap - (c.parsed < cap ? c.parsed : cap));
+    // frugal: ISS-231  the list decodes straight into the column's open list (Session's ISS-152 path): grow by the token count, decode;
+    // no copy through a scratch vector and no per-item push
+    // frugal: ISS-233  every position is kept (Q4): when a token is empty, `""` (counted empty) or bad (counted bad; with `keep_bad` its
+    // text goes to extras at its position), the list is redone token by token with NaN at that position
+    const auto list_decode = [&](unsigned k, std::string_view text, std::uint32_t rp, bool keep_bad) {
+      const std::size_t nt = list_tokens(text, seps);
+      float* const out = b.list_grow_f32(a[k].at, nt);
+      const EngineOps* const f32 = engine_ops(EngineId::f32);
+      ValueCount c = f32->decode(set_.erased(EngineId::f32), text, seps, out, nt);
+      if (c.parsed != nt || c.bad != 0) {
+        c = ValueCount{};
+        std::size_t j = 0;
+        each_position(text, seps, [&](std::string_view tok) {
+          float v = std::numeric_limits<float>::quiet_NaN();
+          if (tok.empty() || hl7_null(tok)) {
+            ++c.empty;
+          } else {
+            std::uint64_t one[2];
+            const ValueCount t = f32->decode(set_.erased(EngineId::f32), tok, seps, one, 1);
+            if (t.parsed != 0) std::memcpy(&v, one, sizeof v);
+            else if (keep_bad) push_tok(k, rp, text, tok, true);
+            c.add(t);
+          }
+          out[j++] = v;
+        });
+      }
       slot[k].have = true;
       count(c);
-      return c;
     };
     const auto decode_store = [&](unsigned k, std::uint32_t rp, std::string_view text) {
       Slot& s = slot[k];
       if (a[k].tgt == t_flist) {
         if (s.have) return push_tok(k, rp, text, text, false);   // one list per field: a further slice is text
-        const ValueCount c = list_decode(k, text);
-        if (c.bad)   // find the rejected tokens again, one by one (the bulk decode does not say where they were)
-          each_token(text, seps, [&](std::string_view tok) {
-            std::uint64_t one[2];
-            if (engine_ops(EngineId::f32)->decode(set_.erased(EngineId::f32), tok, seps, one, 1).parsed == 0) push_tok(k, rp, text, tok, true);
-          });
-        return;
+        return list_decode(k, text, rp, true);
       }
       each_token(text, seps, [&](std::string_view tok) {
+        if (hl7_null(tok)) {   // frugal: ISS-211  a `""` repetition or component: no value, nothing to extras
+          ++nc.empty;
+          return;
+        }
         Slot t;
         if (!tok_decode(k, tok, t, !s.have)) {
           push_tok(k, rp, text, tok, true);
@@ -320,15 +398,19 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         return;
       }
       if (tgt == t_flist) {
-        list_decode(k, text);
+        list_decode(k, text, 0, false);
         return;
       }
-      if (tgt == t_code || tgt == t_tri) {
+      if (tgt == t_code || tgt == t_tri || tgt == t_sep) {   // frugal: ISS-232  t_sep: token by token like a code
         each_token(text, seps, [&](std::string_view tok) {
+          if (hl7_null(tok)) {   // frugal: ISS-211
+            ++nc.empty;
+            return;
+          }
           Slot t;
           tok_decode(k, tok, t);
           if (!s.have) s = t;
-          else ++undec;
+          else if (t.have) ++undec;   // a rejected token is counted bad, not also undecoded (ISS-232; code tokens always decode)
         });
         return;
       }
@@ -338,6 +420,10 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       ValueCount c;
       if (tgt == t_dt) {
         each_token(text, seps, [&](std::string_view tok) {
+          if (hl7_null(tok)) {   // frugal: ISS-211
+            ++c.empty;
+            return;
+          }
           TimeValue v = ctx_.time->parse(tok);
           if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
             ++c.bad;
@@ -362,11 +448,13 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
         if (st) s.have = true, s.ns = ns, s.prec = dg, s.zone = off == kNoZone ? 0 : off;
         undec += tc.parsed > 1 ? tc.parsed - 1 : 0;
         c.bad = tc.bad;
+        null_tokens(text, seps, c);   // frugal: ISS-211
         count(c);
         return;
       }
       c = engine_ops(id)->decode(set_.erased(id), text, seps, out, 1);
       undec += c.parsed > 1 ? c.parsed - 1 : 0;
+      null_tokens(text, seps, c);   // frugal: ISS-211
       count(c);
       if (c.parsed == 0) return;
       s.have = true;
@@ -457,18 +545,21 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       case t_i32: if (s.have) b.append_i32(g.at, s.i); else b.append_null(g.at); break;
       case t_dt: if (s.have) b.append_dt(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
       case t_tod: if (s.have) b.append_tod(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
-      case t_cmp: {
+      case t_cmp: {   // frugal: ISS-232  columns: comparator, SN.2, SN.3 separator, SN.4
         const Slot& n1 = slot[g.num[0] < kMax ? g.num[0] : 0];
         const Slot& n2 = slot[g.num[1] < kMax ? g.num[1] : 0];
-        const bool h1 = g.num[0] < kMax && n1.have, h2 = g.num[1] < kMax && n2.have;
-        if (!s.have && !h1 && !h2) {
-          for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j);
+        const Slot& sp = slot[g.sep < kMax ? g.sep : 0];
+        const bool h1 = g.num[0] < kMax && n1.have, h2 = g.num[1] < kMax && n2.have, hs = g.sep < kMax && sp.have;
+        if (!s.have && !h1 && !h2 && !hs) {
+          for (unsigned j = 0; j < 4; ++j) b.append_null(g.at + j);
         } else {
-          stored += (h1 || h2) && !s.have;
-          b.append_cmp(g.at, s.have ? s.op : 0, h1 ? std::optional<float>(n1.f) : std::nullopt, h2 ? std::optional<float>(n2.f) : std::nullopt);
+          stored += (h1 || h2 || hs) && !s.have;
+          b.append_cmp(g.at, s.have ? s.op : 0, h1 ? std::optional<float>(n1.f) : std::nullopt,
+                       hs ? std::optional<std::uint8_t>(sp.op) : std::nullopt, h2 ? std::optional<float>(n2.f) : std::nullopt);
         }
         break;
       }
+      case t_sep: if (s.have) b.append_u8(g.at, s.op); else b.append_null(g.at); break;   // SN.3 alone (no cmp group)
       case t_i64: if (s.have) b.append_i64(g.at, s.l); else b.append_null(g.at); break;
       case t_dec: if (s.have) b.append_dec(g.at, s.l, s.scale); else for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j); break;
       case t_code:
@@ -755,9 +846,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     if (pick == kNone && p.n && raw == kNone) pick = sib_[0];   // nothing fits, no raw sibling: the first sibling, as a single item
     bool exact = false;
     if (pick != kNone) {
-      widen_ = true;
       typed += decode(sb.items[pick], extras && raw == kNone ? &x : nullptr);   // with a raw sibling the raw text keeps what is undecoded
-      widen_ = false;
       exact = last_exact_;
     } else if (raw == kNone && extras) {   // no plan: a bound field is kept whole
       whole(n, f);

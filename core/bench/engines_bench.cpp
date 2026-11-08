@@ -1,6 +1,6 @@
 // Micro-benchmark of the P5 engines (tod, code, cmp, i64, dec), in their own program (no other kernels, so layout is not perturbed). Rows are
 // <engine>/<variant>/<shape>: variant `ref` = the scalar oracle loop (what the SWAR/table path must beat or the engine keeps the oracle),
-// `eng` = Engine::decode (the array sink), `full` = the companion/tally form (tod: decode_full; cmp: decode_sn). Output: id  tokens/field
+// `eng` = Engine::decode (the array sink), `full` = the companion/tally form (tod: decode_full; the cmp/sn rows went with decode_sn, ISS-215). Output: id  tokens/field
 // min cycles/token (TSC reference cycles, minimum over reps).
 // Usage: hl7core_engines_bench [--reps=N] [--filter=SUBSTR] [--cpu=N] [--list]
 // Each row is checked against the scalar oracle (values and counts) before timing; a mismatch aborts.
@@ -220,7 +220,7 @@ std::size_t cmp_ref_loop(std::string_view field, const Separators& seps, std::ui
   return parsed;
 }
 
-// Comparator tokens (`tok` shapes; a tenth are not comparators in `bad`) and whole SN fields (`sn` shapes: decode_sn with the f32 numbers).
+// Comparator tokens (`tok` shapes; a tenth are not comparators in `bad`).
 void add_cmp(std::vector<Row>& rows, const char* shape, unsigned tokens, std::uint64_t seed, bool bad_tenth) {
   const Cmp cmp;
   const Separators seps;
@@ -249,25 +249,6 @@ void add_cmp(std::vector<Row>& rows, const char* shape, unsigned tokens, std::ui
     };
     rows.push_back(std::move(row));
   }
-}
-
-void add_sn(std::vector<Row>& rows, const char* shape, unsigned tokens, std::uint64_t seed, const std::function<std::string(Rng&)>& g) {
-  const Separators seps;
-  Row row;
-  row.id = std::string("cmp/sn/") + shape;
-  fill(row, tokens, tokens == 1 ? 8192u : 2048u, seed, g);
-  row.fn = [seps](std::string_view f) -> std::size_t {
-    SnValue out[16];
-    SnCount c;
-    return decode_sn(f, seps, out, 16, c) + c.bad;
-  };
-  row.check = [seps](std::string_view f) {  // every generated repetition is a valid SN
-    SnValue out[16];
-    SnCount c;
-    decode_sn(f, seps, out, 16, c);
-    return c.bad == 0 && c.parsed >= 1;
-  };
-  rows.push_back(std::move(row));
 }
 
 // i64 and dec (ISS-097, ISS-078): `ref` = the oracle (reference() per token), `eng` = Engine::decode. Rows are checked value for value.
@@ -345,9 +326,6 @@ std::vector<Row> make_rows() {
   add_cmp(v, "tok", 1, seed++, false);
   add_cmp(v, "tokbad", 1, seed++, true);
   add_cmp(v, "m4", 4, seed++, false);
-  add_sn(v, "lt5", 1, seed++, [](Rng& r) { return std::string(r.below(2) ? "<" : ">=") + "^" + std::to_string(1 + r.below(99)); });
-  add_sn(v, "range", 1, seed++, [](Rng& r) { return "^" + std::to_string(r.below(100)) + "^-^" + std::to_string(100 + r.below(100)); });
-  add_sn(v, "dec", 1, seed++, [](Rng& r) { return ">=^" + std::to_string(r.below(100)) + "." + std::to_string(r.below(100)) + "^/^" + std::to_string(1 + r.below(256)); });
   add_code(v, "tri", "v251", 136, 1, seed++);        // Y/N: 2 codes
   add_code(v, "t", "v251", 125, 1, seed++);          // OBX.2 value types
   add_code(v, "t", "v251", 119, 1, seed++);          // ORC.1 order control: tens of codes

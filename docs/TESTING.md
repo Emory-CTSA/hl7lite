@@ -86,7 +86,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 ## C++ and binding tests
 
 - Configure and build: `cmake --preset dev`, `cmake --build build`; run `ctest --test-dir build`. The `asan` preset builds with sanitizers.
-- Binding: `pip install -e bindings/python --no-build-isolation`, then `pytest bindings/python/tests`.
+- Binding: no install needed. With `-DHL7CORE_BUILD_PYTHON=ON` the build stages `<tree>/python/hl7core` (symlinks to `bindings/python/hl7core` plus built `_core`, `_bench`, `_testing`). The root `conftest.py` (`hl7core_pybuild.py`) binds `hl7core` to `$HL7CORE_PY_BUILD/python` (default `build`; the installed editable copy is bypassed), so `cmake --build <tree>` updates C++, C ABI and Python together. If `_core`/`_bench` is missing or older than `core/{include,src,bench_c,testing}` or `bindings/python/src`, pytest stops with the `cmake --build` line to run. `HL7CORE_PY_BUILD=installed` opts out. `pytest bindings/python/tests` uses the same hook. One-time: `cmake -S . -B build -DHL7CORE_BUILD_PYTHON=ON`.
 - ctest test names equal the Catch2 `TEST_CASE` names, so `frugal test` can select them.
 - Regenerate the committed schema outputs with the `schemagen_regen` target, then rebuild and rerun the digest tests.
 

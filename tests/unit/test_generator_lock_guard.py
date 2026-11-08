@@ -26,7 +26,7 @@ def repo(tmp_path):
 def _gen_args(tmp, sdir, lock):
     o = tmp / "out"
     o.mkdir(exist_ok=True)
-    return [sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(lock), "--header", str(o / "fe.hpp"),
+    return [sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(lock),
             "--types-header", str(o / "ft.hpp"), "--table", str(o / "v1.h7fe"), "--routing-header", str(o / "rt.hpp"), "--routing-table", str(o / "v2.h7fe")]
 
 
@@ -76,4 +76,4 @@ def test_gen_writes_when_lock_matches(tmp_path, repo):  # frugal: verifies ISS-0
     lock.write_text(f"hl7spec {head}\n")
     r = subprocess.run(_gen_args(tmp_path, sdir, lock), capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stderr[-300:]
-    assert (tmp_path / "out/fe.hpp").exists() and lock.read_text().startswith("# generated") and head in lock.read_text()
+    assert (tmp_path / "out/ft.hpp").exists() and lock.read_text().startswith("# generated") and head in lock.read_text()

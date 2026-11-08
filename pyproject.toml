@@ -2,6 +2,6 @@
 # scikit-build-core, no Cython). hl7lite baselines run from tools/hl7lite_ref.sh worktrees (which build their own Cython).
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "bindings/python/tests"]
 addopts = "-v -m 'not slow'"
 markers = ["slow: takes more than about 10 seconds; excluded by default, run with -m slow"]

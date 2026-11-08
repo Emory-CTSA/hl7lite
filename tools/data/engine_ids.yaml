@@ -1,6 +1,8 @@
 # Engine ids: the single source (REQ-060). Append-only: an id's position is its number, stored in the runtime table file
 # (profiles/field_engines/*.h7fe) and generated into core/include/hl7core/generated/engine_ids.hpp. Never reorder or reuse a name.
 # `dec` holds 7 since the first generator reserved it; `dec` and `i64` are built (ISS-078, ISS-097).
+# frugal: ISS-212  `u32` (id 9) is retired (2026-11-08): no engine (no HL7 type maps to it; SI is si_u16). The id stays reserved, never
+# reused; C++ has no engine for it (engine_instantiated false), so a profile that names it fails to load.
 engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32, tod, code, cmp]
 
 # Plan targets (ISS-227): the stored form of a plan entry's target and the engine that decodes it. Order = engine_policy.yaml
@@ -21,8 +23,18 @@ targets:
   - {name: tod, sym: tod, engine: tod, columns: [int64, uint8, int16]}
   - {name: code, sym: code, engine: code, columns: [uint8, string]}
   - {name: tristate, sym: tri, engine: code, columns: [uint8]}
-  - {name: cmp, sym: cmp, engine: cmp, columns: [uint8, float32, float32]}
+  - {name: cmp, sym: cmp, engine: cmp, columns: [uint8, float32, uint8, float32]}   # SN.1 comparator, SN.2, SN.3 separator, SN.4 (ISS-232)
   - {name: float_list, sym: flist, engine: f32, columns: [list], elem: float32}
   - {name: date32, sym: date32, engine: none, columns: []}
   - {name: b64, sym: b64, engine: none, columns: []}
   - {name: dec, sym: dec, engine: dec, columns: [int64, int8]}
+  # frugal: ISS-232  SN.3 (owner 2026-11-08): a u8 sn_separator code, decoded by the SN engine (cmp); inside a cmp group it is the group's
+  # third column, alone it takes one uint8 column. Empty -> null; a value outside the table -> null, counted bad, text kept.
+  - {name: sn_sep, sym: sep, engine: cmp, columns: [uint8]}
+
+# frugal: ISS-232  SN code tables (owner 2026-11-08). Not HL7 numbered tables: the values come from the SN data type (SN.1
+# comparator, SN.3 separator/suffix). Index = the u8 code stored in the column; 0 = none (an absent comparator; an empty SN.3 is
+# stored null). Append-only. Generated into engine_ids.hpp (enum class <enum>, k<enum>Text) and named by hl7c_enum_name (group).
+code_tables:
+  - {name: sn_comparator, enum: CmpOp, group: HL7C_ENUM_SN_COMPARATOR, values: [[none, ""], [lt, "<"], [le, "<="], [eq, "="], [ge, ">="], [gt, ">"], [ne, "<>"]]}
+  - {name: sn_separator, enum: SnSep, group: HL7C_ENUM_SN_SEPARATOR, values: [[none, ""], [dash, "-"], [plus, "+"], [slash, "/"], [dot, "."], [colon, ":"]]}

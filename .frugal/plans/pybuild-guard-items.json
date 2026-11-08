@@ -1,0 +1,6 @@
+[
+  {"ref": "$1", "type": "req", "title": "Python tests import the extension from the local CMake build and fail fast when it is stale",
+   "body": "pytest imports hl7core (_core, _bench, _testing) from the staged package of the build tree named by HL7CORE_PY_BUILD (default build/), ahead of any installed copy. A missing extension, or one older than the newest C/C++ source under core/ or bindings/python/src, stops the session with one line naming the cmake --build command; HL7CORE_PY_BUILD=installed opts out explicitly. Never a silent fallback to the installed extension.\n\nAcceptance: tests/unit/test_pybuild_guard.py covers fresh, missing, stale and the installed opt-out; the pytest header names the imported path.",
+   "needs": ["impl", "test"],
+   "links": {"part_of": ["CAP-006"]}}
+]

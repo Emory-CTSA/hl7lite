@@ -144,6 +144,17 @@ f32 `value` converts; inexact counts `rounded`, never null). Q8 changed: remove 
 after the 5d SN fixtures (comparator, num1, separator/suffix, num2) pass through the `sn_cmp` plan; otherwise give it the
 SN caller. Section 6 clean-up follows this.
 
+5e (owner, 2026-11-08): check why 05_waveform and 18_waveform_nan count `errors.no_period` although a period OBX
+(`0^MDC_ATTR_TIME_PD_SAMP`) is present (existing Session behaviour; fixture OBX-3 code vs profile mismatch, or a bug).
+
+5d (owner, 2026-11-08): integer NM overrides become unsigned: the 41 `nm_i16` entries (engine_policy.yaml overrides, spec
+length <= 4, counts/sequences/durations) -> `nm_u16` (uint16); ARQ-3, SCH-3 (NM 5), SPM-13 (NM 6) -> `nm_u32` (new uint32
+target; the u32 engine returns under its unreleased id 9). Negative or too-large -> bad, raw kept. `nm_i16`/`nm_i32` stay for
+value_rules. check_policy rejects retired engines, u32 not among them. build/ is configured HL7CORE_BUILD_PYTHON=ON (REQ-073).
+
+5d (owner, 2026-11-08): SN.3 (ST; standard values - + / . :) gets its own u8 code column in the sn_cmp group (bad value:
+raw kept); SI stays si_u16 (standard: <= 4 digits), u32 stays retired and the generator rejects retired engines.
+
 5d (owner, 2026-11-08): Q3 applies everywhere, extract.canon included (fixture 02 SI `value` null -> 3.0; show the diff
 before regenerating).
 

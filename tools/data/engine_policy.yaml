@@ -12,7 +12,7 @@ format: 1
 unbuilt_engines: [date32, b64]
 
 # Stored form of a value (D20). Append-only; the schema column type follows it.
-targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec]
+targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec, sn_sep]
 
 plans:
   none: {entries: []}
@@ -39,7 +39,8 @@ plans:
   code_c1:    {entries: [{comp: 1, sub: 0, engine: code, target: code}]}   # CE/CWE/CNE.1
   tristate:   {entries: [{comp: 0, sub: 0, engine: code, target: tristate}]}   # tables 0136, 0532
   # composites
-  sn_cmp:     {entries: [{comp: 1, sub: 0, engine: cmp, target: cmp}, {comp: 2, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}
+  # SN.1 comparator, SN.2, SN.3 separator/suffix (sn_sep, ISS-232), SN.4: the cmp group's four columns
+  sn_cmp:     {entries: [{comp: 1, sub: 0, engine: cmp, target: cmp}, {comp: 2, sub: 0, engine: f32, target: float}, {comp: 3, sub: 0, engine: cmp, target: sn_sep}, {comp: 4, sub: 0, engine: f32, target: float}]}
   cq_f32:     {entries: [{comp: 1, sub: 0, engine: f32, target: float}]}   # CQ.1; the units text stays text
   mo_f64:     {entries: [{comp: 1, sub: 0, engine: f64, target: double}]}  # MO.1 amount (decision 3)
   mo_dec:     {entries: [{comp: 1, sub: 0, engine: dec, target: dec}]}     # MO.1 amount, exact (ISS-098)

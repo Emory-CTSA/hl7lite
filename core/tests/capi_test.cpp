@@ -203,7 +203,8 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
       CHECK(c["numbers.too_wide"] == r.too_wide);
       CHECK(c["numbers.first_too_wide_index"] == r.first_too_wide_index);
       CHECK(c["numbers.first_too_wide_pos"] == r.first_too_wide_pos);
-      CHECK(c.size() == 11);
+      CHECK(c["numbers.empty"] == 0);   // ISS-211 (5d): `""` -> null is counted here
+      CHECK(c.size() == 12);
       const char* nm = nullptr;
       int64_t v = 0;
       CHECK(hl7c_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);
@@ -544,6 +545,23 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   CHECK(hl7c_enum_name(HL7C_ENUM_TIME, 10) == nullptr);
 }
 
+// frugal: verifies ISS-232
+TEST_CASE("c abi 6: SN code tables: comparator and separator texts by code, 0 is empty, out of range is NULL", "[capi]") {
+  const struct { hl7c_enum_group g; std::vector<std::string> want; } groups[] = {
+      {HL7C_ENUM_SN_COMPARATOR, {"", "<", "<=", "=", ">=", ">", "<>"}}, {HL7C_ENUM_SN_SEPARATOR, {"", "-", "+", "/", ".", ":"}}};
+  for (const auto& w : groups) {
+    INFO("group " << w.g);
+    for (uint32_t i = 0; i < w.want.size(); ++i) {
+      const char* n = hl7c_enum_name(w.g, i);
+      REQUIRE(n != nullptr);
+      CHECK(std::string(n) == w.want[i]);
+    }
+    CHECK(hl7c_enum_name(w.g, static_cast<uint32_t>(w.want.size())) == nullptr);
+    CHECK(hl7c_enum_name(w.g, UINT32_MAX) == nullptr);
+  }
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(10), 0) == nullptr);   // the next group does not exist
+}
+
 // frugal: verifies ISS-223
 TEST_CASE("c abi 6: session counters carry the first too_wide message ordinal and field offset", "[capi][bed]") {
   hl7c_profile* p = load_emory();
@@ -697,6 +715,41 @@ TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whol
   REQUIRE(hl7c_extractor_report(e, &rp).code == HL7C_OK);
   CHECK(rp.typed == 2);
   CHECK(rp.extras >= 1);
+  hl7c_batch_free(b);
+  hl7c_extractor_free(e);
+}
+
+// frugal: verifies ISS-233
+// frugal: verifies ISS-211
+TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions, NaN at index 2; \"\" is null, counted empty", "[capi]") {
+  const hl7c_column_spec cols[] = {{"samples", HL7C_T_LIST, HL7C_T_FLOAT32, 0}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_set_extras(e, 1).code == HL7C_OK);
+  hl7c_batch* b = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 2, &b).code == HL7C_OK);
+  const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NA|X||1^2^x^-4^5\rOBX|2|NA|X||1^\"\"^3\r";
+  REQUIRE(hl7c_extractor_store_rows(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX").code == HL7C_OK);
+  hl7c_span d{}, off{};
+  REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
+  REQUIRE(hl7c_column_data(b, 0, 0, &d).code == HL7C_OK);
+  const auto* o = static_cast<const int64_t*>(off.ptr);
+  const auto* f = static_cast<const float*>(d.ptr);
+  REQUIRE(o[1] - o[0] == 5);
+  CHECK((f[0] == 1.0f && f[1] == 2.0f && f[3] == -4.0f && f[4] == 5.0f));
+  CHECK(f[2] != f[2]);   // NaN
+  REQUIRE(o[2] - o[1] == 3);
+  CHECK(f[o[1] + 1] != f[o[1] + 1]);
+  int64_t bad = -1, empty = -1;
+  const char* name = nullptr;
+  int64_t v = 0;
+  for (int32_t i = 0; hl7c_extractor_counter(e, i, &name, &v).code == HL7C_OK; ++i) {
+    if (std::string(name) == "numbers.bad") bad = v;
+    if (std::string(name) == "numbers.empty") empty = v;
+  }
+  CHECK(bad == 1);
+  CHECK(empty == 1);
   hl7c_batch_free(b);
   hl7c_extractor_free(e);
 }

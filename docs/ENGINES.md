@@ -5,13 +5,13 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 | id | value_type | wraps | notes |
 |---|---|---|---|
-| `i16`, `i32`, `u16`, `u32` | `int16_t`, `int32_t`, `uint16_t`, `uint32_t` | `decode_ints<I>` | out-of-range integers are `bad` |
+| `i16`, `i32`, `u16` | `int16_t`, `int32_t`, `uint16_t` | `decode_ints<I>` | out-of-range integers are `bad`; id 9 (`u32`) is retired, no engine, never reused (ISS-212) |
 | `f32` | `float` | `decode_floats` | D2 range rules: an integer beyond int32 or a decimal of more than 8 significant digits is `too_wide`: stored as the nearest float (`from_chars<float>`; beyond the float range +-infinity), counted in `parsed` and `too_wide`, so the output stays aligned with the tokens and the caller decides what `too_wide > 0` means; exponent forms are `bad` (not stored); an integer above 2^24 or a decimal with at most 8 digits and a mantissa above 2^24 is `rounded`: stored as the nearest float and counted |
 | `f64` | `double` | `decode_numbers_f64` (`decode_numbers(double*)` / `for_each_number` forward to it; `decode_numbers(float*)` is `decode_floats`) | selected by the parse_plan for float64 fields |
 | `dt` | `int64_t` UTC ns | `decode_times_brief` over `TimeParser::parse` | `DtEngine<Div>` gives s/ms by floor division; `decode_times` adds a `TimeCount` (errors by class, accepted shapes by digit count, fractions, offsets, first bad position); a separator byte is never part of a token |
 | `tod` | `int64_t` ns since midnight | `parse_tod` (SWAR for HHMMSS) over `decode_tods_brief` | TM; see "P5 engines" |
 | `code` | `uint16_t` (`Code16`; `Code8` for `uint8_t`) | `CodeEngine` over a generated dictionary | closed HL7 tables, 0136/0532 tri-state; see "P5 engines" |
-| `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through `decode_sn`; see "P5 engines" |
+| `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through the `sn_cmp` plan; see "P5 engines" |
 | `i64` | `int64_t` | `i64_parse` (`dec.hpp`) | decimal integers that fit int64; a value beyond the range is `bad`; see "i64 and dec" |
 | `dec` | `DecValue{int64_t mantissa; int8_t scale}` (16 bytes) | `dec_parse` (`dec.hpp`) | exact scaled decimal; more than 18 significant digits is `too_wide`; see "i64 and dec" |
 | `date32`, `b64` | | none | target names only (docs/BATCH_TARGETS.md); no engine and no id; plans naming them are `unbuilt` |
@@ -35,7 +35,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
    pool in `core/tests/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of
    2..64 tokens, with one corrupted token at every position, as random soup, at six capacities, in exact-size buffers
    (run the `asan` preset) with a canary past `cap`. Counts, values (bitwise) and, for `dt`, first bad position and `TimeErr` must equal the oracle's.
-5. Add the data types it serves to the map in `tools/gen_field_engines.py` (when that exists) and its benchmark rows
+5. Add the data types it serves to `tools/data/engine_policy.yaml` (plans; `tools/gen_field_engines.py` compiles it) and its benchmark rows
    `engine/<name>/<regime>`; check that the adapter inlines (benchmark rows unchanged within noise).
 6. Register the requirement/design items first (`frugal-capture`), then put `frugal: REQ-nnn` on the type.
 
@@ -81,14 +81,16 @@ grows; the header repeats the total). In the pinned spec only 14 of the 279 tabl
 0125 has none there: reported to hl7spec).
 
 **cmp** (`cmp.hpp`, `Cmp` in `engine.hpp`). The engine decodes one SN.1 comparator token to a `uint8_t` `CmpOp`: 1 `<`, 2 `<=`, 3 `=`, 4 `>=`, 5 `>`,
-6 `<>` (0 = none/absent, the column default; anything else is `bad`). The routing plan `sn_cmp` slices SN and sends SN.2/SN.4 to `f32`. `decode_sn`
-is the same composition in one pass for a caller holding the whole SN: per repetition (split on `~`) the components SN.1 comparator, SN.2 number, SN.3
-separator/suffix (`SnSep`: `-` `+` `/` `.` `:`, else `other`), SN.4 number -> `SnValue{op, sep, flags, num1, num2}` with float32 numbers through the
-f32 token helper (D2: `too_wide` stored as the nearest float and flagged/counted, `rounded` counted, exponent forms bad). A repetition is valid when
-SN.1 is a comparator or empty, SN.2 is present and a number, SN.4 is empty or a number and then SN.3 is present, and there are at most four components
-(`SnErr`: `bad_comparator`, `bad_number`, `no_number`, `no_separator`, `too_many`). A bare number without the leading `^` ("5") is `bad_comparator`
-(SN.1 is the comparator). `SnCount`: parsed, bad (by class, first position), too_wide, rounded, accepted per comparator, with second number, other
-separators. A test pins `decode_sn` to the plan composition (Cmp + F32) on random SN text.
+6 `<>` (0 = none/absent, the column default; anything else is `bad`). The routing plan `sn_cmp` slices SN and sends SN.1 to `cmp`, SN.2/SN.4 to `f32`
+and SN.3 to the target `sn_sep` (engine `cmp`, `sn_sep()` in cmp.hpp; ISS-232, owner decision 2026-11-08). The cmp group is four columns: uint8
+comparator, float32 SN.2, uint8 separator, float32 SN.4. SN.3 (HL7 type ST) codes: 1 `-`, 2 `+`, 3 `/`, 4 `.`, 5 `:`; an empty SN.3 is null; any
+other text is null, counted `bad`, and kept as text (extras at its position, or the raw-text sibling) like other undecodable parts. With no cmp
+group a lone uint8 column takes SN.3 (`sn_sep` alone). Both code tables (SN.1 comparator, SN.3 separator; not HL7 numbered tables, the values come
+from the SN definition) are declared once in `tools/data/engine_ids.yaml` `code_tables`, generated into `engine_ids.hpp` (`CmpOp`/`kCmpOpText`,
+`SnSep`/`kSnSepText`; cmp.hpp static_asserts its switches against them) and named through the C ABI by `hl7c_enum_name(HL7C_ENUM_SN_COMPARATOR /
+HL7C_ENUM_SN_SEPARATOR, code)` (code 0 = ""; Python `_core.sn_comparator_names()` / `sn_separator_names()`). The plan is the one SN path: the whole-field `decode_sn` (with `SnValue`, `SnCount`,
+`SnErr`) was removed in step 5d after the SN fixtures (comparator, num1, separator/suffix, num2) passed through `sn_cmp` (ISS-215; extract_test.cpp
+"5d: SN through the sn_cmp plan", tests/fixtures/conformance/14_types_sn.hl7).
 
 ## i64 and dec (ISS-097, ISS-078; owner approval 2026-10-27)
 

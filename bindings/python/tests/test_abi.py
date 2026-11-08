@@ -22,6 +22,13 @@ def test_enum_name_groups_are_exposed():
     assert TYPE_NAMES[11] == "extras"
 
 
+# frugal: verifies ISS-232
+def test_sn_code_tables_are_exposed():
+    c = hl7core._core
+    assert c.sn_comparator_names() == ["", "<", "<=", "=", ">=", ">", "<>"]
+    assert c.sn_separator_names() == ["", "-", "+", "/", ".", ":"]
+
+
 # frugal: verifies ISS-186
 def test_older_library_is_refused_by_abi_version(monkeypatch):
     """A binding built against the live header, run against an older library: the import-time check refuses it, naming both

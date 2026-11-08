@@ -17,7 +17,8 @@ string, bytes, timestamp_ns, list<scalar>, extras. Appenders write straight into
 | tod | int64 ns since midnight, uint8 precision, int16 zone | `append_tod` |
 | code | uint8 (uint16 when the table has >255 entries) index, string raw text | `append_code` (0 absent, 1 not in table + raw text) |
 | tristate | uint8 (0 false, 1 true, 2 unknown) | `append_tri` |
-| cmp | uint8 comparator, float32, float32 (numbers nullable) | `append_cmp` |
+| cmp | uint8 comparator (SN.1), float32 SN.2, uint8 separator (SN.3, 1..5; null when empty or bad), float32 SN.4 (numbers nullable; ISS-232) | `append_cmp` |
+| sn_sep | uint8 separator code (SN.3 alone, no cmp group; ISS-232) | `append_u8` |
 | double | float64, **no column in any kind yet**; no longer used for money (ISS-098), still for NM(20) durations/quantities | `append_f64` |
 | dec | int64 mantissa, int8 scale (value = mantissa * 10^-scale) | `append_dec` |
 | none, date32, b64 | no column: a plan using them is rejected | - |

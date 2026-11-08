@@ -303,6 +303,11 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
       const char* n = hl7core::time_err_name(static_cast<hl7core::TimeErr>(index));
       return n[0] == '?' ? nullptr : n;
     }
+    // frugal: ISS-232  SN code tables (engine_ids.yaml code_tables): the text by code, 0 = ""
+    case HL7C_ENUM_SN_COMPARATOR:
+      return index < hl7core::kCmpOpCount ? hl7core::kCmpOpText[index] : nullptr;
+    case HL7C_ENUM_SN_SEPARATOR:
+      return index < hl7core::kSnSepCount ? hl7core::kSnSepText[index] : nullptr;
     default: return nullptr;
   }
 }

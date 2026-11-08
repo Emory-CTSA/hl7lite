@@ -2,7 +2,7 @@
 # status: done | partial | missing | n.a. | unverified. done/partial need evidence; n.a. and unverified carry a note.
 # evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in core/bench/simd_bench.cpp, floats_bench.cpp, ints_bench.cpp or doubles_bench.cpp).
 # opt: scalar SWAR SSE2 AVX2 benchmarked. p12: order a gap is needed in plan step P1.2 (1 = first).
-columns: [i16, u16, i32, u32, f32, f64, dt]
+columns: [i16, u16, i32, f32, f64, dt]
 rows:
   - {id: scalar, title: Scalar tier, p12: 1}
   - {id: tiny, title: "Tiny fields (<16 bytes)", p12: 2}
@@ -32,7 +32,6 @@ cells:
     i16: {<<: *ints_scalar, evidence: ["sym:int_token", "test:decode_ints: boundaries, junk and scalar tier", "bench:prod_i16"]}
     u16: {<<: *ints_scalar, evidence: ["sym:int_token", "test:decode_ints: boundaries, junk and scalar tier", "bench:prod_u16"]}
     i32: {<<: *ints_scalar, evidence: ["sym:int_token", "test:decode_ints: boundaries, junk and scalar tier", "bench:prod_i32"]}
-    u32: {<<: *ints_scalar, evidence: ["sym:int_token", "test:decode_ints: boundaries, junk and scalar tier", "bench:prod_u32"]}
     f32: {status: done, opt: [scalar, benchmarked], evidence: ["sym:float_token", "test:decode_floats: boundaries, junk and scalar tier", "bench:prod_f32_scalar"]}
     f64: {status: done, opt: [scalar, benchmarked], evidence: ["sym:parse_double", "test:simd parity: randomized fields", "bench:split_ref"]}
     dt: {status: done, opt: [scalar, SWAR, benchmarked], evidence: ["sym:parse_reference", "test:time: parity with legacy fix_time", "bench:ts14_offset"]}
@@ -40,7 +39,6 @@ cells:
     i16: &tiny_i {status: done, opt: [scalar, benchmarked], evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/i16/"]}
     u16: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/u16/"]}
     i32: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/i32/"]}
-    u32: {<<: *tiny_i, evidence: ["sym:ints_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:tiny/u32/"]}
     f32: {status: done, opt: [scalar, benchmarked], evidence: ["sym:floats_tiny", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:b + \"f32\""]}
     f64: {status: done, opt: [scalar, benchmarked], evidence: ["sym:number_walk", "test:tiny fields: every string of length 1..5 over the alphabet", "bench:b + \"cb\""]}
     dt: *na
@@ -48,7 +46,6 @@ cells:
     i16: &na_w16 {status: n.a., note: "not worth it (ISS-072, SSE2 build, docs/SIMD_BASELINE.md 2026-10-26 integer section): a 16-byte SSE2 window (kept in no tree) was bit-identical and won on variable rows (long/*/real -47..-55%, var -45..-54%, mid/var -22..-33%, uniform dN/p0 -8..-23%) but lost long/i32/wide +20% and long/u32/wide +15% (6..10-digit values; 5 more variants did not remove it) and moved tiny/* and short4/* rows -25..+30% with code layout alone; CON-009: a kernel is kept only if no row loses. AVX2 builds take these fields with the 32-byte window."}
     u16: *na_w16
     i32: *na_w16
-    u32: *na_w16
     f32: {status: n.a., note: "not worth it (ISS-072, SSE2 build, docs/SIMD_BASELINE.md 2026-10-26): a 16-byte SWAR window (kept in no tree) won 5-17% on variable-length rows (long/wave -8%, long/f7 -12%, long/wide9 -12%, fix/i4f3/p100 -17%) but lost 15-38% on short uniform rows (long/d1 +30%, int/i2/p0 +38%, short4/f1 +20%, fix/i1f1/p0 +15%, mixrun/i1f2/p0 +17%): about 19 cycles per token whatever the shape (no pshufb/maddubs/BMI in SSE2) against 14 for the scalar byte loop; sampling-and-backoff variants did not remove the loss; CON-009. AVX2 builds: no row gained from it."}
     f64: {status: done, opt: [SSE2, benchmarked], evidence: ["sym:number_window16", "test:simd parity: curated tokens at every window offset", "bench:{\"w16\""]}
     dt: *na
@@ -56,7 +53,6 @@ cells:
     i16: &w32_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_window", "test:decode_ints: mixed lengths and signs (typed window path)", "bench:prod_i16"]}
     u16: {<<: *w32_i, evidence: ["sym:ints_window", "test:decode_ints: mixed lengths and signs (typed window path)", "bench:prod_u16"]}
     i32: {<<: *w32_i, evidence: ["sym:ints_window", "test:decode_ints: mixed lengths and signs (typed window path)", "bench:prod_i32"]}
-    u32: {<<: *w32_i, evidence: ["sym:ints_window", "test:decode_ints: mixed lengths and signs (typed window path)", "bench:prod_u32"]}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_window", "test:decode_floats: mixed shapes at every window offset", "bench:f32_win"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:number_window32", "test:simd parity: curated tokens at every window offset", "bench:{\"w32\""]}
     dt: *na
@@ -64,7 +60,6 @@ cells:
     i16: &na_stride {status: n.a., note: "locks subsume it (ISS-072, ints_bench): the locks take every equal-length run of 16+ tokens at 1.3-2.6 cycles per token (long/*/dN/p0 and p100, AVX2), the 32-byte window the rest (9-19); a stride kernel is window-class (about 8 cycles per token), so it cannot beat the locks where they engage; not built"}
     u16: *na_stride
     i32: *na_stride
-    u32: *na_stride
     f32: {status: n.a., note: "locks subsume it (ISS-072): the f32 locks (K = 0 and K > 0) take every equal-shape run of 16+ tokens at 2-4 cycles per token, the 32-byte window the rest; the real waveform data sends 1.6% of tokens through the double stride kernel, so a stride kernel could save at most 1.6% x (window ~20 - stride ~8 cycles) = 0.2 cycles per token, under 1% of long/wave (37) and below the 3% noise gate; not built"}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:stride_groups", "test:simd parity: uniform-length runs", "bench:{\"w32\""]}
     dt: *na
@@ -72,7 +67,6 @@ cells:
     i16: &locks_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i16"]}
     u16: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u16"]}
     i32: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i32"]}
-    u32: {<<: *locks_i, evidence: ["sym:ints_lock", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u32"]}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_ilock_run", "test:decode_floats: integer-shape locks (K = 0)", "test:decode_floats: locked shapes changing mid-field", "bench:int/i"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:number_lock", "test:simd parity: locked uniform runs, tails and offsets", "bench:{\"lock4\""]}
     dt: *na
@@ -80,7 +74,6 @@ cells:
     i16: &na_int {status: n.a., note: integer engine}
     u16: *na_int
     i32: *na_int
-    u32: *na_int
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_lock", "test:decode_floats: locked-style uniform arrays, every shape and tail", "bench:prod_f32"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:number_dlock", "test:simd parity: locked decimal shapes", "test:number stats: decode_numbers locks fixed-width decimals", "bench:fix/i2f2/pp"], note: "2026-10-26: fixed decimals 23-39 -> 2.7-4.7 cycles per token (-87..-92%), pm/i1f2 42 -> 4.3; both sinks (number_dlock_as); constant sign and per-token sign"}
     dt: *na
@@ -88,7 +81,6 @@ cells:
     i16: &n8_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_conv8", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i16"]}
     u16: {<<: *n8_i, evidence: ["sym:ints_conv8", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u16"]}
     i32: {<<: *n8_i, evidence: ["sym:ints_conv8", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_i32"]}
-    u32: {<<: *n8_i, evidence: ["sym:ints_conv8", "test:decode_ints: locked uniform arrays, every shape and tail", "bench:prod_u32"]}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_conv8", "test:decode_floats: locked-style uniform arrays, every shape and tail", "bench:prod_f32"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:tok_lock8", "test:simd parity: locked uniform runs, tails and offsets", "bench:{\"lock8\""]}
     dt: *na
@@ -96,7 +88,6 @@ cells:
     i16: &sign_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:lock_pm_ok", "test:number stats: decode_ints locks a per-token sign shape", "bench:prod_i16"]}
     u16: {status: n.a., note: unsigned; no sign byte is accepted as a shape}
     i32: {<<: *sign_i, evidence: ["sym:lock_pm_ok", "test:number stats: decode_ints locks a per-token sign shape", "bench:prod_i32"]}
-    u32: {status: n.a., note: unsigned}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:lock_pm_vec_dot", "test:decode_floats: locked-style uniform arrays, every shape and tail", "bench:prod_f32"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:lock_pm_ok", "sym:number_lock_pm", "test:simd parity: locked per-token sign shapes", "bench:pm/i"]}
     dt: *na
@@ -104,7 +95,6 @@ cells:
     i16: &sniff_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:ints_window_fails", "test:decode_ints: corrupted tokens inside locked arrays", "bench:prod_i16"]}
     u16: {<<: *sniff_i, evidence: ["sym:ints_window_fails", "test:decode_ints: corrupted tokens inside locked arrays", "bench:prod_u16"]}
     i32: {<<: *sniff_i, evidence: ["sym:ints_window_fails", "test:decode_ints: corrupted tokens inside locked arrays", "bench:prod_i32"]}
-    u32: {<<: *sniff_i, evidence: ["sym:ints_window_fails", "test:decode_ints: corrupted tokens inside locked arrays", "bench:prod_u32"]}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:floats_window_fails", "test:decode_floats: corrupted tokens inside locked decimal runs", "bench:prod_f32"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:sniff_backoffs", "test:simd parity: deviating token at sniff boundaries", "bench:{\"lock4\""]}
     dt: *na
@@ -112,7 +102,6 @@ cells:
     i16: &tails_i {status: done, opt: [AVX2], evidence: ["sym:ints_lock_run", "test:decode_ints: locked uniform arrays, every shape and tail"]}
     u16: *tails_i
     i32: *tails_i
-    u32: *tails_i
     f32: {status: done, opt: [AVX2], evidence: ["sym:floats_lock_run", "test:decode_floats: locked-style uniform arrays, every shape and tail"]}
     f64: {status: done, opt: [AVX2], evidence: ["sym:lock_run", "test:simd parity: locked uniform runs, tails and offsets"]}
     dt: *na
@@ -120,7 +109,6 @@ cells:
     i16: &cnt_i {status: done, opt: [scalar], evidence: ["sym:ints_sniffs", "test:number stats: decode_ints tokens are counted once"]}
     u16: *cnt_i
     i32: *cnt_i
-    u32: *cnt_i
     f32: {status: done, opt: [scalar], evidence: ["sym:floats_sniffs", "test:number stats: decode_floats tokens are counted once"]}
     f64: {status: done, opt: [scalar], evidence: ["sym:number_stats", "test:number stats: token counts sum to parsed + bad"]}
     dt: {status: done, opt: [scalar, benchmarked], evidence: ["sym:decode_times", "test:time: decode_times counters", "bench:hl7core_time_bench"], note: "TimeCount tallies (per TimeErr, per digit shape, fraction, offset) bumped outside parse(); DtEngine::decode uses decode_times_brief (no tallies)"}
@@ -128,7 +116,6 @@ cells:
     i16: &sep_i {status: done, opt: [scalar], evidence: ["test:decode_ints: number characters as separators and other separators", "sym:is_number_char"]}
     u16: *sep_i
     i32: *sep_i
-    u32: *sep_i
     f32: {status: done, opt: [scalar], evidence: ["test:decode_floats: number characters as separators", "sym:is_number_char"]}
     f64: {status: done, opt: [scalar], evidence: ["test:simd parity: number characters as separators", "sym:is_number_char"]}
     dt: {status: done, opt: [scalar], evidence: ["sym:decode_times", "test:time: number characters as separators"], note: "rule: a separator byte is never part of a token, so a digit/'+'/'-'/'.'/' ' separator cuts the timestamp there; pinned against a hand split"}
@@ -136,7 +123,6 @@ cells:
     i16: &bulk_i {status: done, opt: [AVX2, benchmarked], evidence: ["sym:decode_ints", "test:decode_ints: capacity limits and no write past capacity", "bench:prod_i16"]}
     u16: {<<: *bulk_i, evidence: ["sym:decode_ints", "test:decode_ints: capacity limits and no write past capacity", "bench:prod_u16"]}
     i32: {<<: *bulk_i, evidence: ["sym:decode_ints", "test:decode_ints: capacity limits and no write past capacity", "bench:prod_i32"]}
-    u32: {<<: *bulk_i, evidence: ["sym:decode_ints", "test:decode_ints: capacity limits and no write past capacity", "bench:prod_u32"]}
     f32: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:decode_floats", "test:decode_floats: capacity limits", "bench:prod_f32"]}
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:decode_numbers_f64", "test:simd parity: randomized fields", "bench:{\"bulk_w32\""]}
     dt: {status: done, opt: [scalar, benchmarked], evidence: ["sym:DtEngine", "test:engines: generic conformance over every registered engine", "bench:ts14_offset"]}
@@ -144,7 +130,6 @@ cells:
     i16: &na_cb {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044); a callback form only if a caller needs it (P1.3 timing check then)"}
     u16: *na_cb
     i32: *na_cb
-    u32: *na_cb
     f32: *na_cb
     f64: {status: done, opt: [AVX2, benchmarked], evidence: ["sym:for_each_number_f64", "test:simd parity: randomized fields", "bench:{\"w32\""]}
     dt: *na_cb
@@ -152,7 +137,6 @@ cells:
     i16: &in_i {status: done, opt: [], evidence: ["test:decode_ints: capacity limits and no write past capacity", "test:tiny fields: random strings of length 6..15"], note: "exact-size ASan inputs; symbols carry no 'frugal: REQ-045' marker (REQ-045 lists only f64 symbols)"}
     u16: *in_i
     i32: *in_i
-    u32: *in_i
     f32: {status: done, opt: [], evidence: ["test:decode_floats: capacity limits", "test:tiny fields: random strings of length 6..15"], note: "exact-size ASan inputs; no 'frugal: REQ-045' marker on floats symbols"}
     f64: {status: done, opt: [], evidence: ["sym:number_walk", "test:simd parity: curated tokens at every window offset"]}
     dt: {status: done, opt: [], evidence: ["sym:parse_impl", "test:time: reads stay inside the buffer"], note: "exact-size heap buffers for every accepted length, prefixes and 3000 garbage strings; no read past the end found"}
@@ -160,7 +144,6 @@ cells:
     i16: {status: done, opt: [benchmarked], evidence: ["bench:prod_i16", "bench:b + \"i16\"", "bench:tiny/i16/"]}
     u16: {status: done, opt: [benchmarked], evidence: ["bench:prod_u16", "bench:tiny/u16/"]}
     i32: {status: done, opt: [benchmarked], evidence: ["bench:prod_i32", "bench:b + \"i32\"", "bench:tiny/i32/"]}
-    u32: {status: done, opt: [benchmarked], evidence: ["bench:prod_u32", "bench:tiny/u32/"]}
     f32: {status: done, opt: [benchmarked], evidence: ["bench:prod_f32", "bench:prod_f32_scalar", "bench:b + \"f32\""]}
     f64: {status: done, opt: [benchmarked], evidence: ["bench:{\"w16\"", "bench:{\"w32\"", "bench:{\"lock8\"", "bench:dec_embed_int", "bench:b + \"cb\""]}
     dt: {status: done, opt: [benchmarked], evidence: ["bench:ts14_offset", "bench:ts14_local_NY"]}
@@ -168,7 +151,6 @@ cells:
     i16: {status: done, evidence: ["sym:I16", "test:engines: generic conformance over every registered engine"]}
     u16: {status: done, evidence: ["sym:U16", "test:engines: generic conformance over every registered engine"]}
     i32: {status: done, evidence: ["sym:I32", "test:engines: generic conformance over every registered engine"]}
-    u32: {status: done, evidence: ["sym:U32", "test:engines: generic conformance over every registered engine"]}
     f32: {status: done, evidence: ["sym:F32", "test:engines: generic conformance over every registered engine"]}
     f64: {status: done, evidence: ["sym:F64", "test:engines: generic conformance over every registered engine"]}
     dt: {status: done, evidence: ["sym:DtEngine", "test:engines: generic conformance over every registered engine"]}
@@ -216,7 +198,7 @@ engines:
     bench: {status: done, opt: [benchmarked], evidence: ["bench:code/", "bench:\"ref\", \"eng\""]}
     adapter: {status: done, evidence: ["sym:Code16", "test:engines: generic conformance over every registered engine"], note: "Code16 is registered; Code8 (u8 column, dictionaries of at most 254 codes) is the same template, conformance-tested in the same test case"}
   cmp:
-    scalar: {status: done, opt: [scalar, benchmarked], evidence: ["sym:cmp_op_reference", "test:cmp: the six comparators, case by case, and the near misses", "bench:cmp/"], note: "oracle: compare against the six texts; cmp_op switches on length and bytes (tok 49 -> 30 cycles per token, m4 39 -> 31); decode_sn adds the f32 token helper for SN.2/SN.4 (lt5 124, range 141, dec 187 cycles per SN field)"}
+    scalar: {status: done, opt: [scalar, benchmarked], evidence: ["sym:cmp_op_reference", "sym:sn_sep", "test:cmp: the six comparators, case by case, and the near misses", "bench:cmp/"], note: "oracle: compare against the six texts of the generated kCmpOpText (engine_ids.yaml code_tables, ISS-232); cmp_op switches on length and bytes (tok 49 -> 30 cycles per token, m4 39 -> 31); sn_sep (SN.3, target sn_sep) switches on the one byte; a static_assert checks both switches against the tables; decode_sn (removed, ISS-215) added the f32 token helper for SN.2/SN.4 (lt5 124, range 141, dec 187 cycles per SN field)"}
     tiny: {status: n.a., note: single-token lookup; no field-level tiers}
     w16: *na_kernel
     w32: *na_kernel
@@ -227,11 +209,11 @@ engines:
     sign: *na_kernel
     sniff: *na_kernel
     tails: *na_kernel
-    counters: {status: done, opt: [scalar], evidence: ["sym:SnCount", "test:cmp: SN fields"], note: "ValueCount (parsed, bad, first_bad_pos) for the comparator token; SnCount for whole SN fields: bad per SnErr, accepted per CmpOp, second numbers, other separators, too_wide, rounded"}
+    counters: {status: done, opt: [scalar], evidence: ["sym:Cmp", "test:cmp: the six comparators, case by case, and the near misses"], note: "ValueCount (parsed, bad, first_bad_pos) for the comparator token; whole SN fields go through the sn_cmp plan (SN.2/SN.4 counted by f32, SN.3 parsed / bad by the sn_sep target, ISS-232); SnCount went with decode_sn (ISS-215)"}
     numsep: {status: done, opt: [scalar], evidence: ["sym:Cmp", "test:engines: generic conformance over every registered engine"], note: "a separator byte is never part of a token (conformance runs '.' and '-' as separators)"}
-    bulk: {status: done, opt: [scalar, benchmarked], evidence: ["sym:decode_sn", "test:cmp: SN fields", "bench:cmp/"]}
+    bulk: {status: done, opt: [scalar, benchmarked], evidence: ["sym:Cmp", "test:cmp: the six comparators, case by case, and the near misses", "bench:cmp/"], note: "Engine::decode array sink; whole SN fields through the sn_cmp plan (decode_sn removed, ISS-215)"}
     callback: {status: n.a., note: "decided 2026-10-26: bulk decode is the extraction API (REQ-044)"}
-    inside: {status: done, opt: [], evidence: ["sym:sn_parse", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the parsers read only inside the token or component (float_token reads only inside the token)"}
+    inside: {status: done, opt: [], evidence: ["sym:cmp_op", "test:engines: generic conformance over every registered engine"], note: "exact-size heap inputs in the conformance test (ASan preset); the comparator parser reads only inside the token"}
     bench: {status: done, opt: [benchmarked], evidence: ["bench:cmp/", "bench:\"ref\", \"eng\""]}
     adapter: {status: done, evidence: ["sym:Cmp", "test:engines: generic conformance over every registered engine"]}
   i64:

@@ -447,6 +447,9 @@ PYBIND11_MODULE(_core, m) {
   m.def("item_kind_names", [] { return names(HL7C_ENUM_ITEM_KIND); });
   m.def("split_names", [] { return names(HL7C_ENUM_SPLIT); });
   m.def("take_names", [] { return names(HL7C_ENUM_TAKE); });
+  // frugal: ISS-232  SN code tables: the text by code (0 = "")
+  m.def("sn_comparator_names", [] { return names(HL7C_ENUM_SN_COMPARATOR); });
+  m.def("sn_separator_names", [] { return names(HL7C_ENUM_SN_SEPARATOR); });
   m.def("time_error_names", [] {  // index = TimeErr value; None for the retired slots 7 and 8
     py::list l;
     for (uint32_t i = 0; i < 64; ++i) {

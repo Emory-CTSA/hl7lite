@@ -27,7 +27,7 @@ Float32 and float64 (ISS-201, REQ-053): the static plans are float32 (`nm_f32`, 
 | 15 | code_hl7 | stream code → code | built |
 | 16 | code_c1 | 1 code → code | built |
 | 17 | tristate | stream code → tristate | built |
-| 18 | sn_cmp | 1 cmp → cmp, 2 f32 → float, 4 f32 → float | built |
+| 18 | sn_cmp | 1 cmp → cmp, 2 f32 → float, 3 cmp → sn_sep, 4 f32 → float | built |
 | 19 | cq_f32 | 1 f32 → float | built |
 | 20 | mo_f64 | 1 f64 → double | built |
 | 21 | mo_dec | 1 dec → dec | built |

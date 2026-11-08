@@ -133,7 +133,7 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
 
 Detail lives in the linked docs; this is the map.
 - Router (REQ-055, REQ-064): per-version tables generated from `tools/data/engine_policy.yaml` map (segment, field) and OBX.2 type to a plan (a list of engine-decoded components); `slice_field` dispatches by `PlanRef` shape (ISS-085). See docs/ROUTER_DESIGN_DISCUSSION.md, docs/FIELD_PLANS.md.
-- Engines: i16, i32, u16, u32, f32, f64, dt, tod, code, cmp, i64, dec. `date32` and `b64` are target names with no engine. See docs/ENGINES.md. Money is stored as `dec` (ISS-098; docs/BATCH_TARGETS.md).
+- Engines: i16, i32, u16, f32, f64, dt, tod, code, cmp, i64, dec. `date32` and `b64` are target names with no engine. See docs/ENGINES.md. Money is stored as `dec` (ISS-098; docs/BATCH_TARGETS.md).
 - Plan extractor (REQ-055, REQ-066): `PlanExtractor` decodes into typed batch columns and stores everything else as text. Extras convention: one `{segment, set_id, field, repetition, component, subcomponent, raw}` child per undecoded value, 0-based repetition/component/subcomponent, -1 = the whole. See docs/EXTRACT_WIRING.md.
 - Bindings: C ABI version 2 (`hl7c_extractor_*`) and Python `Extractor` (ISS-092); the `hl7lite.hl7_core_path` router (`HL7LITE_ENGINE`) was removed from main (ISS-129). Install/export and wheel ABI check: ISS-094.
 - Measurements: docs/SIMD_BASELINE.md (quiet-machine section: f32 e2e waveform 1.99 and mixed 1.17 against gates 2.0 and 1.2; router off/on 0.949-1.0).

@@ -173,7 +173,7 @@ TEST_CASE("typed appenders write the value into the column bytes", "[batch][type
       {"code", HL7C_T_UINT8, HL7C_T_UINT8, false}, {"code_raw", HL7C_T_STRING, HL7C_T_STRING, true},
       {"tri", HL7C_T_UINT8, HL7C_T_UINT8, false},
       {"cmp", HL7C_T_UINT8, HL7C_T_UINT8, false}, {"cmp_n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
-      {"cmp_n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+      {"cmp_sep", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"cmp_n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
       {"lf", HL7C_T_LIST, HL7C_T_FLOAT32, false},  {"li", HL7C_T_LIST, HL7C_T_INT32, false},
   };
   RecordBatch b{std::span<const ColumnDesc>(cols)};
@@ -182,17 +182,17 @@ TEST_CASE("typed appenders write the value into the column bytes", "[batch][type
   b.append_tod(7, 3'600'000'000'000LL, 6, 60);
   b.append_code(10, 1, "XYZ");
   b.append_tri(12, 2);
-  b.append_cmp(13, 1, 5.0f, std::nullopt);
-  b.list_push_f32(16, 1.5f); b.list_push_f32(16, -2.0f); b.end_list(16);
-  b.list_push_i32(17, 7); b.end_list(17);
+  b.append_cmp(13, 1, 5.0f, std::nullopt, std::nullopt);
+  b.list_push_f32(17, 1.5f); b.list_push_f32(17, -2.0f); b.end_list(17);
+  b.list_push_i32(18, 7); b.end_list(18);
   b.end_row();
   b.append_i16(0, 1); b.append_u16(1, 0); b.append_i32(2, 0); b.append_f32(3, 0.0f);
   b.append_dt(4, 0, 4, 0);
   b.append_tod(7, 0, 2, 0);
   b.append_code(10, 7);   // table entry: no raw text
   b.append_tri(12, 0);
-  b.append_cmp(13, 0, 1.0f, 2.0f);
-  b.end_list(16); b.end_list(17);
+  b.append_cmp(13, 0, 1.0f, static_cast<std::uint8_t>(SnSep::colon), 2.0f);   // ISS-232: SN.3 code
+  b.end_list(17); b.end_list(18);
   b.end_row();
   auto at = [&](std::size_t c, auto v) {
     std::memcpy(&v, b.column(c).data.data(), sizeof v);
@@ -208,27 +208,33 @@ TEST_CASE("typed appenders write the value into the column bytes", "[batch][type
   CHECK(at(10, std::uint8_t{}) == 1);
   CHECK(b.column(11).offsets == BufVec<std::int64_t>{0, 3, 3});
   CHECK(b.column(11).validity[0] == 1);   // row 0 has raw text, row 1 is null
-  CHECK(b.column(14).validity[0] == 3);   // cmp_n1 present in both rows; n2 absent in row 0
+  CHECK(b.column(14).validity[0] == 3);   // cmp_n1 present in both rows; sep and n2 absent in row 0
   CHECK(b.column(15).validity[0] == 2);
-  CHECK(b.column(16).children[0].data.size() == 8);
+  CHECK(b.column(15).data[1] == static_cast<std::uint8_t>(SnSep::colon));
+  CHECK(b.column(16).validity[0] == 2);
+  CHECK(b.column(17).children[0].data.size() == 8);
   // type and range misuse throws without echoing input
   CHECK_THROWS_AS(b.append_i16(1, 0), std::logic_error);          // column is uint16
   CHECK_THROWS_AS(b.append_f32(2, 0.f), std::logic_error);        // column is int32
-  CHECK_THROWS_AS(b.list_push_f32(17, 0.f), std::logic_error);    // list<int32>
+  CHECK_THROWS_AS(b.list_push_f32(18, 0.f), std::logic_error);    // list<int32>
+  CHECK_THROWS_AS(b.append_cmp(13, 0, 1.0f, std::uint8_t{6}, 2.0f), std::logic_error);   // SN.3 code outside 1..5 (ISS-232)
+  CHECK_THROWS_AS(b.append_cmp(13, 7, 1.0f, std::nullopt, 2.0f), std::logic_error);      // comparator code above 6
   CHECK_THROWS_AS(b.append_dt(3, 0, 4, 0), std::logic_error);     // not a dt column group
   CHECK_THROWS_AS(b.append_dt(4, 0, 4, 1441), std::logic_error);  // zone range
   CHECK_THROWS_AS(b.append_tod(7, 86'400'000'000'000LL, 2, 0), std::logic_error);
   CHECK_THROWS_AS(b.append_code(10, 256), std::logic_error);      // uint8 column
   CHECK_THROWS_AS(b.append_tri(12, 3), std::logic_error);
-  CHECK_THROWS_AS(b.append_dt(16, 0, 4, 0), std::out_of_range);   // group runs past the last column
+  CHECK_THROWS_AS(b.append_dt(17, 0, 4, 0), std::out_of_range);   // group runs past the last column
 }
 
 // frugal: verifies REQ-062
 TEST_CASE("a plan target without a column is rejected; every built plan target has one", "[batch][targets]") {
   for (const char* t : {"none", "date32", "b64", "nonsense"}) CHECK(target_columns(t).n == 0);
-  for (const char* t : {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list", "dec"})
+  for (const char* t : {"int16", "int32", "int64", "uint16", "float", "double", "dt", "tod", "code", "tristate", "cmp", "float_list", "dec", "sn_sep"})
     CHECK(target_columns(t).n > 0);
   CHECK(target_columns("dt").n == 3);
+  CHECK(target_columns("cmp").n == 4);   // ISS-232: comparator, SN.2, SN.3 separator, SN.4
+  CHECK(target_columns("cmp").type[2] == HL7C_T_UINT8);
   CHECK(target_columns("float_list").type[0] == HL7C_T_LIST);
   CHECK(target_columns("float_list").elem == HL7C_T_FLOAT32);
 }

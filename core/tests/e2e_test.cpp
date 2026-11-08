@@ -211,12 +211,13 @@ TEST_CASE("e2e: OBX.5 typed values per data type, 2.3 and 2.6") {
     CHECK(r.rep.values.bad == 0);
     // SN "<^5": comparator "<" (op lt), num1 5, no num2 -> null
     constexpr ColumnDesc kCmp[] = {{"op", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"n1", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
-                                   {"n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
+                                   {"sep", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"n2", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}};
     RecordBatch sn{std::span<const ColumnDesc>(kCmp)};
-    CHECK(r.put(r.nth(kObx, 5), 5, sn, 3) == 1);   // one cmp-group entry
+    CHECK(r.put(r.nth(kObx, 5), 5, sn, 4) == 1);   // one cmp-group entry
     CHECK(cell<std::uint8_t>(sn, 0, 0) == static_cast<std::uint8_t>(CmpOp::lt));
     CHECK(cell<float>(sn, 1, 0) == 5.0f);
-    CHECK_FALSE(valid(sn, 2, 0));
+    CHECK_FALSE(valid(sn, 2, 0));   // no SN.3 (ISS-232)
+    CHECK_FALSE(valid(sn, 3, 0));
     // TS in OBX.5: 20240315083000+0100 = 2024-03-15 07:30:00 UTC = 1710487800 s, 14 digits, zone +60 min
     r.load(msh("ORU^R01", "C2", ver) + seg("OBX", {{1, "1"}, {2, "TS"}, {3, "T1^Onset"}, {5, "20240315083000+0100"}}));
     RecordBatch ts{std::span<const ColumnDesc>(kDt)};

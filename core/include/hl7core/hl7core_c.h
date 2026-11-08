@@ -84,7 +84,7 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
  * unknown group or an index out of range. A plain value-return getter, like hl7c_profile_name: value-return getters
  * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status).
  * Every group is contiguous from 0 and non-empty except HL7C_ENUM_TIME, which has retired slots (see there): for it a
- * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225). */
+ * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232). */
 typedef enum hl7c_enum_group {
   HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
   HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
@@ -94,9 +94,13 @@ typedef enum hl7c_enum_group {
   HL7C_ENUM_SPLIT = 5,         /* HL7C_SPLIT_* (0 "auto", "blank", "mllp", "msh") */
   HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
                                   message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
-  HL7C_ENUM_TIME = 7           /* time error codes (TimeErr, the dt err_class and session time.* names), values 0..9;
+  HL7C_ENUM_TIME = 7,          /* time error codes (TimeErr, the dt err_class and session time.* names), values 0..9;
                                   slots 7 and 8 are retired (ISS-119) and return NULL while 9 "no_zone" is a name: the one
                                   group with a gap. 0 is "ok" (never counted). */
+  HL7C_ENUM_SN_COMPARATOR = 8, /* SN.1 comparator codes of an SN column group (not an HL7 numbered table): the text by code,
+                                  0 "" (none), 1 "<", 2 "<=", 3 "=", 4 ">=", 5 ">", 6 "<>" */
+  HL7C_ENUM_SN_SEPARATOR = 9   /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
+                                  3 "/", 4 ".", 5 ":" */
 } hl7c_enum_group;
 HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
 

@@ -18,39 +18,52 @@ inline constexpr std::array<const char*, kEngineIdCount> kEngineNames{"none", "i
 //   dec : int64 mantissa, int8 scale (value = mantissa * 10^-scale; ISS-078)
 //   dt  : timestamp_ns, uint8 precision (digits given), int16 zone minutes      tod : int64 ns since midnight, uint8, int16
 //   code: uint8 (uint16 for tables over 255 values) index, string raw text (set only for index 1)
-//   tristate: uint8 (0 false, 1 true, 2 unknown)        cmp: uint8 comparator, float32, float32
+//   tristate: uint8 (0 false, 1 true, 2 unknown)        cmp: uint8 CmpOp (SN.1), float32 SN.2, uint8 SnSep (SN.3), float32 SN.4
+//   sn_sep: uint8 SnSep (SN.3)
 //   float_list: list<float32>. Scalars: one column of the matching type.
 struct TargetColumns {
   std::uint8_t n = 0;
-  hl7c_type type[3] = {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL};
+  hl7c_type type[4] = {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL};
   hl7c_type elem = HL7C_T_BOOL;   // element type when type[0] is a list
 };
 
 // Plan targets, in the order of generated::kRoutingTargets: Tgt is the index (the PlanEntry::target value).
-enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec };
-inline constexpr std::size_t kTargetCount = 16;
+enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec, t_sep };
+inline constexpr std::size_t kTargetCount = 17;
 struct TargetDef {
   const char* name;
   EngineId engine;   // the engine that decodes it (none: no decoder in the extract layer)
   TargetColumns columns;
 };
 inline constexpr std::array<TargetDef, kTargetCount> kTargets{{
-    {"none", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"int16", EngineId::i16, TargetColumns{1, {HL7C_T_INT16, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT16}},
-    {"int32", EngineId::i32, TargetColumns{1, {HL7C_T_INT32, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT32}},
-    {"int64", EngineId::i64, TargetColumns{1, {HL7C_T_INT64, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
-    {"uint16", EngineId::u16, TargetColumns{1, {HL7C_T_UINT16, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT16}},
-    {"float", EngineId::f32, TargetColumns{1, {HL7C_T_FLOAT32, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
-    {"double", EngineId::f64, TargetColumns{1, {HL7C_T_FLOAT64, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT64}},
-    {"dt", EngineId::dt, TargetColumns{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_TIMESTAMP_NS}},
-    {"tod", EngineId::tod, TargetColumns{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16}, HL7C_T_INT64}},
-    {"code", EngineId::code, TargetColumns{2, {HL7C_T_UINT8, HL7C_T_STRING, HL7C_T_BOOL}, HL7C_T_UINT8}},
-    {"tristate", EngineId::code, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
-    {"cmp", EngineId::cmp, TargetColumns{3, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_FLOAT32}, HL7C_T_UINT8}},
-    {"float_list", EngineId::f32, TargetColumns{1, {HL7C_T_LIST, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
-    {"date32", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL}, HL7C_T_INT64}},
+    {"none", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"int16", EngineId::i16, TargetColumns{1, {HL7C_T_INT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT16}},
+    {"int32", EngineId::i32, TargetColumns{1, {HL7C_T_INT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT32}},
+    {"int64", EngineId::i64, TargetColumns{1, {HL7C_T_INT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
+    {"uint16", EngineId::u16, TargetColumns{1, {HL7C_T_UINT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT16}},
+    {"float", EngineId::f32, TargetColumns{1, {HL7C_T_FLOAT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
+    {"double", EngineId::f64, TargetColumns{1, {HL7C_T_FLOAT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT64}},
+    {"dt", EngineId::dt, TargetColumns{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_TIMESTAMP_NS}},
+    {"tod", EngineId::tod, TargetColumns{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_INT64}},
+    {"code", EngineId::code, TargetColumns{2, {HL7C_T_UINT8, HL7C_T_STRING, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
+    {"tristate", EngineId::code, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
+    {"cmp", EngineId::cmp, TargetColumns{4, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_UINT8, HL7C_T_FLOAT32}, HL7C_T_UINT8}},
+    {"float_list", EngineId::f32, TargetColumns{1, {HL7C_T_LIST, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
+    {"date32", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
+    {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
+    {"sn_sep", EngineId::cmp, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
 }};
+
+// Code tables (engine_ids.yaml `code_tables`, ISS-232): index = the u8 code stored in the column, 0 = none (empty text). Not HL7
+// numbered tables: the values come from the data type definition. hl7c_enum_name names them (the group given per table).
+// sn_comparator: hl7c_enum_name(HL7C_ENUM_SN_COMPARATOR, code)
+enum class CmpOp : std::uint8_t { none = 0, lt = 1, le = 2, eq = 3, ge = 4, gt = 5, ne = 6 };
+inline constexpr std::size_t kCmpOpCount = 7;
+inline constexpr const char* kCmpOpText[kCmpOpCount] = {"", "<", "<=", "=", ">=", ">", "<>"};
+// sn_separator: hl7c_enum_name(HL7C_ENUM_SN_SEPARATOR, code)
+enum class SnSep : std::uint8_t { none = 0, dash = 1, plus = 2, slash = 3, dot = 4, colon = 5 };
+inline constexpr std::size_t kSnSepCount = 6;
+inline constexpr const char* kSnSepText[kSnSepCount] = {"", "-", "+", "/", ".", ":"};
 
 }  // namespace hl7core

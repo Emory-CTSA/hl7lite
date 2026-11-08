@@ -140,3 +140,24 @@ def test_extractor_profile_value_rules_route_to_float64():
         b2 = hl7core.new_batch([("v", "float32", True), ("ex", "extras")])
         e2.store_message(b2, BIG)
         assert e2.report()["too_wide"] == 1 and e2.report()["error"]
+
+
+# frugal: verifies ISS-233
+# frugal: verifies ISS-211
+def test_na_list_keeps_positions_nan_for_bad_and_null_tokens():
+    b = hl7core.new_batch([("samples", "list", False, "float32"), ("ex", "extras")])
+    e = hl7core.Extractor()
+    e.bind("OBX", 5, 0)
+    e.set_extras(1)
+    msg = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NA|X||1^2^x^-4^5\rOBX|2|NA|X||1^\"\"^3\r"
+    e.store_rows(b, msg.encode(), "OBX")
+    off = b.offsets(0)
+    v = b.data(0, 0).view("float32")
+    first = v[off[0]:off[1]]
+    assert len(first) == 5 and np.isnan(first[2])
+    assert first[[0, 1, 3, 4]].tolist() == [1.0, 2.0, -4.0, 5.0]
+    second = v[off[1]:off[2]]
+    assert len(second) == 3 and np.isnan(second[1]) and second[[0, 2]].tolist() == [1.0, 3.0]
+    r = e.report()
+    assert (r["bad"], r["empty"]) == (1, 1)
+    assert b"x" in b.data(1, 6).tobytes()   # the bad token's text is kept in extras

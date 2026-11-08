@@ -60,8 +60,13 @@ def test_untyped_fields_stay_within_the_recorded_baseline():  # D12: empty dt in
 
 AGREE_EXCEPT = {   # fields where the engine differs between the spec YAML and the HAPI-derived YAML, each reviewed 2026-10-26
     "v251": set(), "v26": set(),
-    "v281": {("AL1", 6), ("RF1", 18), ("RF1", 21), ("RF1", 22)},   # HAPI: NULLDT / XON / DTM / XTN; spec: DT / MO / ST / DTM
-    "v23": {("FT1", 22), ("RXA", 1), ("RXD", 12), ("RXG", 1)}}     # HAPI: NM / ID / CQ / ID; spec: CP / NM / NM / NM
+    "v281": {("AL1", 6), ("RF1", 18), ("RF1", 21), ("RF1", 22),    # HAPI: NULLDT / XON / DTM / XTN; spec: DT / MO / ST / DTM
+             # reviewed 2026-11-08 (owner): visible once the type map covers XCN/XPN/XAD dates (ISS-212); spec wins
+             ("PV1", 52), ("RF1", 19), ("RF1", 20)},                # HAPI: NULLDT / XCN / ST; spec: XCN / XON / XCN
+    "v23": {("FT1", 22), ("RXA", 1), ("RXD", 12), ("RXG", 1),      # HAPI: NM / ID / CQ / ID; spec: CP / NM / NM / NM
+            # reviewed 2026-11-08 (owner): HAPI keeps the pre-2.3 CN/AD where the 2.3 spec has XCN/XAD; spec wins
+            ("EVN", 5), ("RXE", 13), ("RXE", 14), ("RXO", 14), ("RXO", 15),   # HAPI: CN; spec: XCN
+            ("OM1", 28), ("STF", 11), ("IN1", 30)}}                # HAPI: AD / AD / XPN; spec: XAD / XAD / XCN
 
 
 @pytest.mark.skipif(not (HAPI / "v251.yaml").exists(), reason="HAPI YAML not present")
