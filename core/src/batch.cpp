@@ -474,18 +474,29 @@ namespace {
 bool valid_at(const Column& c, std::size_t i) { return !c.desc.nullable || ((c.validity[i / 8] >> (i % 8)) & 1); }
 
 // frugal: ISS-230  one more copy of element e (a list item): the child of a list is a fixed-width or string column
-void copy_elem(Column& ch, std::size_t e) {
-  if (!valid_at(ch, e)) return put_null(ch, 0);
+// frugal: ISS-236  copy_elem for the range [lo, lo + k) in bulk; all source indices are read after each growth
+void copy_elems(Column& ch, std::size_t lo, std::size_t k) {
+  if (ch.desc.nullable)
+    for (std::size_t i = 0; i < k; ++i) {
+      push_validity(ch, valid_at(ch, lo + i));
+      ++ch.length;
+    }
+  else
+    ch.length += static_cast<std::int64_t>(k);
+  const std::size_t at = ch.data.size();
   if (is_varlen(ch.desc.type)) {
-    const std::string tmp(reinterpret_cast<const char*>(ch.data.data()) + ch.offsets[e], static_cast<std::size_t>(ch.offsets[e + 1] - ch.offsets[e]));
-    return put_bytes(ch, 0, tmp, false);
+    const auto b0 = static_cast<std::size_t>(ch.offsets[lo]), nb = static_cast<std::size_t>(ch.offsets[lo + k]) - b0;
+    ch.data.resize(at + nb);
+    if (nb) std::memcpy(ch.data.data() + at, ch.data.data() + b0, nb);
+    const std::size_t o = ch.offsets.size();
+    ch.offsets.resize(o + k);
+    for (std::size_t i = 0; i < k; ++i)
+      ch.offsets[o + i] = static_cast<std::int64_t>(at) + (ch.offsets[lo + i + 1] - static_cast<std::int64_t>(b0));
+    return;
   }
   const std::size_t w = fixed_width(ch.desc.type);
-  std::uint8_t tmp[8];
-  std::memcpy(tmp, ch.data.data() + e * w, w);
-  push_validity(ch, true);
-  ch.data.insert(ch.data.end(), tmp, tmp + w);
-  ++ch.length;
+  ch.data.resize(at + k * w);
+  std::memcpy(ch.data.data() + at, ch.data.data() + lo * w, k * w);
 }
 }  // namespace
 
@@ -502,7 +513,7 @@ void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
       Column& ch = col.children[0];
       const auto lo = static_cast<std::size_t>(col.offsets[last]), hi = static_cast<std::size_t>(col.offsets[last + 1]);
       for (std::size_t r = 0; r < n; ++r) {
-        for (std::size_t e = lo; e < hi; ++e) copy_elem(ch, e);
+        if (hi > lo) copy_elems(ch, lo, hi - lo);
         push_validity(col, true);
         col.offsets.push_back(ch.length);
         ++col.length;
@@ -510,9 +521,27 @@ void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
       return;
     }
     case HL7C_T_STRING: case HL7C_T_BYTES: {
-      const std::string tmp(reinterpret_cast<const char*>(col.data.data()) + col.offsets[last],
-                            static_cast<std::size_t>(col.offsets[last + 1] - col.offsets[last]));
-      return put_bytes_n(col, c, tmp, n, false);
+      // frugal: ISS-236  copy in place from offsets[last] (below at, no overlap); re-read the pointer after the resize
+      const auto w = col.offsets[last + 1] - col.offsets[last];
+      const auto ws = static_cast<std::size_t>(w);
+      const auto src = static_cast<std::size_t>(col.offsets[last]);
+      const std::size_t at = col.data.size();
+      push_validity_n(col, true, n);
+      if (ws) {
+        col.data.resize(at + ws * n);
+        std::uint8_t* d = col.data.data();
+        std::memcpy(d + at, d + src, ws);
+        for (std::size_t done = ws, total = ws * n; done < total;) {
+          const std::size_t k = std::min(done, total - done);
+          std::memcpy(d + at + done, d + at, k);
+          done += k;
+        }
+      }
+      const std::size_t o = col.offsets.size();
+      col.offsets.resize(o + n);
+      fill_arith(col.offsets.data() + o, n, static_cast<std::int64_t>(at) + w, w);
+      col.length += static_cast<std::int64_t>(n);
+      return;
     }
     default: {
       const std::size_t w = fixed_width(col.desc.type);

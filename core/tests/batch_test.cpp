@@ -635,7 +635,7 @@ bool same_col(const Column& a, const Column& b) {
 TEST_CASE("append_last_repeat: n copies of the last value equal n single appends (null, fixed, string, list, empty list)") {
   const ColumnDesc cols[] = {{"i", HL7C_T_INT32, HL7C_T_INT32, true},   {"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
                              {"s", HL7C_T_STRING, HL7C_T_STRING, true}, {"l", HL7C_T_LIST, HL7C_T_FLOAT32, false},
-                             {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}};
+                             {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"ls", HL7C_T_LIST, HL7C_T_STRING, false}};
   for (const bool nul : {false, true})
     for (const std::size_t listn : {0u, 3u})
       for (const std::size_t n : {0u, 1u, 7u, 70u}) {
@@ -643,15 +643,17 @@ TEST_CASE("append_last_repeat: n copies of the last value equal n single appends
         const auto put = [&](RecordBatch& x) {
           if (nul) x.append_null(0); else x.append_i32(0, -5);
           if (nul) x.append_null(1); else x.append_f32(1, 2.5f);
-          if (nul) x.append_null(2); else x.append_bytes(2, "h\xC3\xA9llo");
+          if (nul) x.append_null(2); else x.append_bytes(2, "h\xC3\xA9llo, a string well over fifteen bytes");  // frugal: verifies ISS-236
           for (std::size_t k = 0; k < listn; ++k) x.list_push_f32(3, static_cast<float>(k) + 0.5f);
           x.end_list(3);
           if (nul) x.append_null(4); else x.append_int(4, 1704182645LL * 1000000000LL);
+          for (std::size_t k = 0; k < listn; ++k) x.list_push_bytes(5, k == 1 ? "" : "element longer than fifteen bytes");
+          x.end_list(5);
         };
         for (int k = 0; k < 3; ++k) put(a), put(r);   // earlier rows, so the repeat starts mid-byte
-        for (std::size_t c = 0; c < 5; ++c) a.append_last_repeat(c, n);
+        for (std::size_t c = 0; c < 6; ++c) a.append_last_repeat(c, n);
         for (std::size_t k = 0; k < n; ++k) put(r);
-        for (std::size_t c = 0; c < 5; ++c) CHECK(same_col(a.column(c), r.column(c)));
+        for (std::size_t c = 0; c < 6; ++c) CHECK(same_col(a.column(c), r.column(c)));
       }
   RecordBatch e{std::span<const ColumnDesc>(cols)};
   CHECK_THROWS_AS(e.append_last_repeat(0, 1), std::logic_error);   // no value yet

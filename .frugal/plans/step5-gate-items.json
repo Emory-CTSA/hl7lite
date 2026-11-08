@@ -1,0 +1,10 @@
+[
+  {"ref": "$1", "type": "issue", "title": "extract-bed below 0.95x Session at group 100, store_unbound=0",
+   "tags": ["bug"],
+   "body": "Core 7, 1 thread, sequential, 5 repeats (2026-11-08): mixed 0.94x, vitals 0.91x, waveform 0.99x; group 1 passes (1.10-1.58x).\n\nProfile (mixed g100 u0 vs Session): row building +120 ms (store_segment item loop, put, store_rows/set_ids/null_item vs BedRowBuilder + Resolver), column writes +53 ms (TextDictionary intern 25 ms), append_last_repeat 40 ms (copies the last string/list element through a temporary std::string).\n\nAcceptance: extract-bed store_unbound=0 >= 0.95x Session full-take at g1 and g100 on mixed, vitals, waveform (core-pinned, single thread, sequential).",
+   "links": {"part_of": ["ISS-231"]}},
+  {"ref": "$2", "type": "issue", "title": "Reuse batch buffers across take() instead of reallocating",
+   "tags": ["feature"],
+   "body": "At take every message (group 1), malloc/free/vector insert is 40-45% of run time in both Session and PlanExtractor (mixed: 1677 / 1433 ms of 3733 / 3393): take() builds a new RecordBatch reserved like the old one (ISS-154) and frees the old.\n\nFix direction: hand back buffers (a take into a caller-owned batch, or a recycled-buffer pool) so a take reuses capacity.\n\nAcceptance: g1 malloc/free share below 10% in both engines; no change in batch contents.",
+   "links": {"part_of": ["REQ-034"]}}
+]

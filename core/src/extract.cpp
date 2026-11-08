@@ -2,8 +2,10 @@
 
 #include <bit>
 #include <cstring>
+#include <new>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 #include "hl7core/generated/routing_tables.hpp"
 
@@ -27,6 +29,26 @@ struct Slot {
   bool wide = false;           // dec: more than 18 significant digits (stored rounded, the raw text is also kept)
   std::uint32_t idx = 0;       // code index
   std::string_view raw;        // code: the token (stored when idx == 1)
+};
+
+// frugal: ISS-236
+// Up to N elements of T on the stack, only the first n value-initialized (put() reads entries below the plan size only): a call no
+// longer zeroes all N whatever the plan size. T is trivially destructible, so nothing is destroyed.
+template <class T, unsigned N>
+class FirstN {
+ public:
+  explicit FirstN(unsigned n) {
+    for (unsigned k = 0; k < n; ++k) ::new (static_cast<void*>(&u_[k].v)) T();
+  }
+  T& operator[](std::size_t k) { return u_[k].v; }
+  const T& operator[](std::size_t k) const { return u_[k].v; }
+
+ private:
+  static_assert(std::is_trivially_destructible_v<T>);
+  union U {
+    U() {}
+    T v;
+  } u_[N];
 };
 
 // The target this extract layer can decode with the given engine, else t_none (date32, b64, mismatches).
@@ -125,7 +147,8 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     std::uint8_t conv = 0;            // ISS-231: HL7C_T_FLOAT32/64 = the value converts into that one column (widen_)
     unsigned num[2] = {kMax, kMax};   // cmp: entries holding the two numbers
     TargetColumns tc{};
-  } a[kMax];
+  };
+  FirstN<Asg, kMax> a(n);   // frugal: ISS-236  entries k < n only (absorbed / used are read below n)
   std::size_t undec = plan.n > kMax && !x ? plan.n - kMax : 0, at = col;
   const std::size_t end = col + ncols;
   unsigned list_k = kMax;
@@ -168,7 +191,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       }
     }
   }
-  Slot slot[kMax];
+  FirstN<Slot, kMax> slot(n);   // frugal: ISS-236  read only for used / absorbed entries, all below n
   NumberCounts nc;   // frugal: ISS-222
   const Separators& seps = m.separators();
   // Positions are 0-based; -1 = the whole (repetition: all of them; component / subcomponent: the whole field / component).
