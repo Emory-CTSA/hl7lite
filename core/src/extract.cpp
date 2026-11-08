@@ -56,6 +56,16 @@ class FirstN {
   } u_[N];
 };
 
+// frugal: ISS-236  plan target ids index kTargets directly (no per-call name lookup on the store path): the routing table's target
+// names (engine_policy.yaml targets) and kTargets (engine_ids.yaml targets) must be the same list in the same order.
+constexpr bool routing_targets_match() {
+  if (std::size(generated::kRoutingTargets) != kTargetCount) return false;
+  for (std::size_t i = 0; i < kTargetCount; ++i)
+    if (std::string_view(generated::kRoutingTargets[i]) != std::string_view(kTargets[i].name)) return false;
+  return true;
+}
+static_assert(routing_targets_match(), "routing_tables.hpp targets and engine_ids.hpp kTargets differ: regenerate both");
+
 // The target this extract layer can decode with the given engine, else t_none (date32, b64, mismatches).
 // frugal: ISS-227  a table lookup (kTargets[t].engine; none = no decoder here) plus the one kept rule: float_list takes whole fields (comp 0)
 Tgt supported(const PlanEntry& e) {
@@ -96,7 +106,7 @@ int fit(const PlanRef& p, const RecordBatch& b, std::size_t col, std::size_t nco
     Tgt t = supported(p.e[k]);
     if (t == t_dt && !have_time) t = t_none;
     if (t == t_none) continue;
-    const TargetColumns tc = target_columns(generated::kRoutingTargets[p.e[k].target]);
+    const TargetColumns tc = kTargets[p.e[k].target].columns;   // frugal: ISS-236  supported() checked the id
     if (tc.n <= ncols && group_ok(b, col, tc)) return 2;
     return ncols >= 1 && widens(t) && float_col(b, col) ? 1 : 0;
   }
@@ -215,7 +225,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       undec += !x;
       continue;
     }
-    g.tc = target_columns(generated::kRoutingTargets[e.target]);
+    g.tc = kTargets[e.target].columns;   // frugal: ISS-236  g.tgt != t_none: supported() checked the id
     if (at + g.tc.n > end || !group_ok(b, at, g.tc) ||
         (g.tgt == t_code && b.column(at).desc.type == HL7C_T_UINT8 && code_width(ctab) != 1)) {   // a u8 index column cannot hold this table
       // frugal: ISS-232  Q3 everywhere (owner 2026-11-08): a numeric scalar converts into a float column for every item, not only siblings
