@@ -213,6 +213,10 @@ class RecordBatch {
   void append_int_repeat(std::size_t c, std::int64_t v, std::size_t n);          // as append_int
   void append_bytes_repeat(std::size_t c, std::string_view v, std::size_t n);    // as append_bytes (validated once)
   void append_bytes_repeat_trusted(std::size_t c, std::string_view v, std::size_t n);  // as append_bytes_trusted
+  // frugal: ISS-230  n more copies of the column's last value (any column but extras: a null, a typed value, a string, a whole
+  // list). For a value already decoded once (a message or parent scoped cell repeated down the rows of its scope). Throws
+  // std::logic_error on an empty or extras column.
+  void append_last_repeat(std::size_t c, std::size_t n);
   // Closes n rows: every column must have exactly n values more than rows(). Throws std::logic_error otherwise.
   void end_rows(std::size_t n);
   // The invariant of end_rows(n) without closing: every column not marked in skip (skip[i] != 0; skip may be shorter than

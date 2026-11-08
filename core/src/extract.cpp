@@ -433,8 +433,9 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   StoreResult r;
   const std::size_t before = pushed_;
   done_.assign(sb.items.size(), 0);
+  esc_.assign(sb.items.size(), StoreBinding::message);
   set_ids(m);
-  for (std::size_t i = 0; i < m.segment_count(); ++i) r.typed += store_segment(m, i, b, sb, rep, record, 0, false, true);
+  for (std::size_t i = 0; i < m.segment_count(); ++i) r.typed += store_segment(m, i, b, sb, rep, record, 7, true);
   finish_row(b, sb);
   r.extras = pushed_ - before;
   return r;
@@ -572,10 +573,10 @@ void PlanExtractor::set_ids(const Message& m) {
   }
 }
 
-// Items bound to row_tag (when row_tag != 0) are the "row items"; row_items selects which kind this call may fill. With !extras a field
+// Only items whose effective scope bit is set in `mask` may take a field (ISS-230; esc_ holds each item's scope). With !extras a field
 // that no eligible binding takes is skipped (its text is stored elsewhere) and put() runs without ExtraCtx.
 std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
-                                         std::size_t record, std::uint32_t row_tag, bool row_items, bool extras) {
+                                         std::size_t record, unsigned mask, bool extras) {
   std::size_t typed = 0;
   const std::uint32_t tag = m.tag(i);
   const std::int32_t set_id = sets_[i];
@@ -608,9 +609,9 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
     for (std::size_t k = 0; k < sb.items.size(); ++k) {   // ISS-099: dictionary and partition-key items; their field is fixed by the kind
       const StoreBinding::Item& it = sb.items[k];
-      if (!it.kind || done_[k]) continue;
+      if (!it.kind || it.kind == StoreBinding::fill || done_[k] || !((mask >> esc_[k]) & 1)) continue;
       if (it.kind == StoreBinding::text) {   // ISS-229: bound like a plan item, stored without a plan
-        if (it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+        if (it.tag != tag || it.field != n) continue;
         if (store_text(m, it, f, b, x, extras, rep)) {
           done_[k] = 1;
           ++typed;
@@ -620,7 +621,6 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       }
       const bool msh = it.kind == StoreBinding::dict_msh3 || it.kind == StoreBinding::dict_msh4 || it.kind == StoreBinding::partition_key;
       // kind items ignore it.tag (== 0): their effective tag is fixed by the kind (REQ-067)
-      if (row_tag != 0 && (segment_tag(msh ? "MSH" : "OBX") == row_tag) != row_items) continue;
       const unsigned want = it.kind == StoreBinding::dict_obx3 || it.kind == StoreBinding::dict_msh3 ? 3 : it.kind == StoreBinding::dict_obx6 ? 6 : it.kind == StoreBinding::dict_msh4 ? 4 : 9;
       if (tag != segment_tag(msh ? "MSH" : "OBX") || n != want) continue;
       if (store_special(m, it, f, b, x, extras, rep)) {
@@ -633,8 +633,9 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     if (p.n) {
       for (std::size_t k = 0; k < sb.items.size(); ++k) {
         const StoreBinding::Item& it = sb.items[k];
-        if (done_[k] || it.kind || it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+        if (done_[k] || it.kind || it.tag != tag || it.field != n || !((mask >> esc_[k]) & 1)) continue;
         done_[k] = 1;
+        ++decodes_;
         CodeTableView tv;
         for (unsigned k = 0; k < p.n && tv.empty(); ++k)
           if (p.e[k].target == t_code || p.e[k].target == t_tri) tv = code_table_for_field(ver_, tag, static_cast<unsigned>(n));
@@ -663,35 +664,148 @@ void PlanExtractor::finish_row(RecordBatch& b, const StoreBinding& sb) {
 
 // frugal: REQ-055
 // frugal: REQ-066
+// frugal: ISS-230
+// n nulls in every column of the item (an empty list per row for a list column)
+void PlanExtractor::null_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
+  for (std::size_t c = it.col; c < it.col + it.ncols; ++c) {
+    if (b.column(c).desc.type == HL7C_T_LIST) {
+      for (std::size_t k = 0; k < n; ++k) b.end_list(c);
+    } else if (n == 1) {
+      b.append_null(c);
+    } else {
+      b.append_null_repeat(c, n);
+    }
+  }
+}
+
+// frugal: ISS-230
+// n more copies of the one value just stored in every column of the item
+void PlanExtractor::repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
+  if (n == 0) return;
+  for (std::size_t c = it.col; c < it.col + it.ncols; ++c) b.append_last_repeat(c, n);
+}
+
+// frugal: REQ-055
+// frugal: REQ-066
 PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
-                                                     BatchReport& rep, std::size_t record, const RowFill& fill) {
+                                                     BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill) {
+  rowlist_.clear();
+  for (std::size_t i = 0; i < m.segment_count(); ++i)
+    if (m.tag(i) == row_tag) rowlist_.push_back({i, kNoSegment});
+  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, fill, sfill);
+}
+
+// frugal: ISS-230
+PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows,
+                                                     BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill) {
+  const std::uint32_t row_tag = rows.empty() || rows.front().seg >= m.segment_count() ? 0 : m.tag(rows.front().seg);
+  return store_rows_impl(m, b, sb, row_tag, rows, rep, record, fill, sfill);
+}
+
+// frugal: ISS-230
+// Three scopes, each decoded once. Message items and the extras of every non-row segment: one pass over the non-row segments in order
+// (the extras all land in row 0, as before), the message cells repeated after it. Parent items: reset at each parent segment, settled
+// (repeated for the group's rows, or null) right after it. Row items: per row. All columns are written column-wise; the rows are closed
+// once at the end, so no column is touched out of its own row order.
+PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
+                                                          std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
+                                                          const RowFill& fill, const ScopeFill& sfill) {
+  const std::size_t nseg = m.segment_count();
+  const std::size_t nrows = rows.empty() ? 1 : rows.size();
+  // validate the row list before anything is written
+  role_.assign(nseg, 0);
+  groups_.clear();
+  for (std::size_t j = 0; j < rows.size(); ++j) {
+    const RowRef& w = rows[j];
+    const bool has_parent = w.parent != kNoSegment;
+    if (w.seg >= nseg || role_[w.seg] != 0 || (j && w.seg <= rows[j - 1].seg)) throw std::invalid_argument("store_rows: rows must be ascending segment indexes");
+    if (has_parent && (w.parent >= w.seg || role_[w.parent] == 1)) throw std::invalid_argument("store_rows: a parent precedes its row and is not a row");
+    if (groups_.empty() || groups_.back().seg != w.parent) {
+      if (!has_parent && !groups_.empty()) throw std::invalid_argument("store_rows: rows without a parent come first");
+      if (has_parent && !groups_.empty() && groups_.back().seg != kNoSegment && w.parent < groups_.back().seg)
+        throw std::invalid_argument("store_rows: parents must ascend");
+      groups_.push_back({w.parent, j, 0});
+    }
+    ++groups_.back().count;
+    role_[w.seg] = 1;
+    if (has_parent) role_[w.parent] = 2;
+  }
+  if (rows.empty()) groups_.push_back({kNoSegment, 0, 1});
+
   begin(m);
   StoreResult r;
   const std::size_t before = pushed_;
   set_ids(m);
-  std::vector<std::size_t> rows;
-  for (std::size_t i = 0; i < m.segment_count(); ++i)
-    if (m.tag(i) == row_tag) rows.push_back(i);
-  const std::size_t nrows = rows.empty() ? 1 : rows.size();
-  BatchReport scratch;
-  for (std::size_t j = 0; j < nrows; ++j) {
-    done_.assign(sb.items.size(), 0);
-    // message-level segments: row 0 stores them whole (typed + extras); later rows repeat only the typed values (counters go to a scratch
-    // report, nothing more is written to extras)
-    for (std::size_t i = 0; i < m.segment_count(); ++i) {
-      if (m.tag(i) == row_tag) continue;
-      if (j == 0) {
-        r.typed += store_segment(m, i, b, sb, rep, record, row_tag, false, true);
+  const std::size_t ni = sb.items.size();
+  esc_.resize(ni);
+  for (std::size_t k = 0; k < ni; ++k) {
+    const StoreBinding::Item& it = sb.items[k];
+    if (it.scope != StoreBinding::row && it.kind != StoreBinding::dict_obx3 && it.kind != StoreBinding::dict_obx6 &&
+        it.kind != StoreBinding::dict_msh3 && it.kind != StoreBinding::dict_msh4 && it.kind != StoreBinding::partition_key) {
+      esc_[k] = it.scope;
+      continue;
+    }
+    // kind items: the kind fixes the tag (REQ-067); a plan/text/fill item of default scope is a row item when it is bound to the row tag
+    const bool msh = it.kind == StoreBinding::dict_msh3 || it.kind == StoreBinding::dict_msh4 || it.kind == StoreBinding::partition_key;
+    const std::uint32_t tag = it.kind == StoreBinding::plan || it.kind == StoreBinding::text ? it.tag
+                              : it.kind == StoreBinding::fill ? row_tag : segment_tag(msh ? "MSH" : "OBX");
+    esc_[k] = tag == row_tag ? StoreBinding::row : StoreBinding::message;
+  }
+  done_.assign(ni, 0);
+
+  auto settle = [&](std::uint8_t scope, std::size_t seg, std::size_t count) {   // scope cells after their segment(s) were stored
+    for (std::size_t k = 0; k < ni; ++k) {
+      if (esc_[k] != scope) continue;
+      const StoreBinding::Item& it = sb.items[k];
+      if (it.kind == StoreBinding::fill) {
+        if (!sfill) {
+          null_item(b, it, count);
+          continue;
+        }
+        sfill(k, seg);
+        repeat_item(b, it, count - 1);
+      } else if (done_[k]) {
+        repeat_item(b, it, count - 1);
       } else {
-        scratch = BatchReport{};
-        store_segment(m, i, b, sb, scratch, record, row_tag, false, false);
+        null_item(b, it, count);
       }
     }
-    if (!rows.empty()) r.typed += store_segment(m, rows[j], b, sb, rep, record, row_tag, true, true);
-    finish_row(b, sb);
-    if (fill) fill(j, rows.empty() ? kNoSegment : rows[j]);
-    b.end_row();
+  };
+
+  std::size_t gi = 0;
+  if (groups_[0].seg == kNoSegment) settle(StoreBinding::parent, kNoSegment, groups_[gi++].count);   // rows before any parent
+  for (std::size_t i = 0; i < nseg; ++i) {
+    if (role_[i] == 1) continue;
+    const bool par = role_[i] == 2;
+    if (par)
+      for (std::size_t k = 0; k < ni; ++k)
+        if (esc_[k] == StoreBinding::parent) done_[k] = 0;
+    r.typed += store_segment(m, i, b, sb, rep, record, par ? 6u : 2u, true);
+    if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
   }
+  settle(StoreBinding::message, kNoSegment, nrows);
+
+  for (std::size_t j = 0; j < nrows; ++j) {
+    const std::size_t seg = rows.empty() ? kNoSegment : rows[j].seg;
+    for (std::size_t k = 0; k < ni; ++k) {
+      if (esc_[k] != StoreBinding::row) continue;
+      done_[k] = 0;
+    }
+    if (seg != kNoSegment) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, true);
+    for (std::size_t k = 0; k < ni; ++k) {
+      if (esc_[k] != StoreBinding::row) continue;
+      const StoreBinding::Item& it = sb.items[k];
+      if (it.kind == StoreBinding::fill) {
+        if (sfill) sfill(k, seg);
+        else null_item(b, it, 1);
+      } else if (!done_[k]) {
+        null_item(b, it, 1);
+      }
+    }
+    b.end_list(sb.extras_col);
+    if (fill) fill(j, seg);
+  }
+  b.end_rows(nrows);
   r.extras = pushed_ - before;
   return r;
 }

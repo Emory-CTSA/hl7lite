@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -205,11 +206,18 @@ class PlanExtractor {
       //          `comp` 0 = the whole text, c = component c (1-based) of the first repetition. "" (HL7 null), an empty or absent
       //          slice -> null. UTF-8 is validated unless set_trusted_text(true). Text this item does not store (later repetitions,
       //          other components) goes to extras like any unbound text. A column of another shape leaves the field to extras.
+      //  fill (ISS-230): `col`/`ncols` are columns the caller fills (store_rows' ScopeFill), once per scope instance; `tag`/`field` unused.
       std::uint8_t kind = 0;
       bool first_rep = false;      // text items only
       std::uint8_t comp = 0;       // text items only
+      // ISS-230, store_rows only (store_message has one row, so every scope is the same). row (default): decoded per row; an item whose
+      // tag is not the row tag is message level (today's behaviour). message: the first occurrence in the message is decoded ONCE and its
+      // cell repeated down every row. parent: the item's segment is the parent (OBR) of the row; decoded once per parent and repeated
+      // for the rows of that parent (rows with no parent get null). Kind items (dict_*, partition_key) keep their kind's scope.
+      std::uint8_t scope = 0;
     };
-    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text };
+    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill };
+    enum Scope : std::uint8_t { row = 0, message, parent };
     std::vector<Item> items;
     std::size_t extras_col = 0;
     // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
@@ -246,14 +254,47 @@ class PlanExtractor {
   // values are not counted again). Nothing is dropped. store_message() stays the one-row-per-message default (caller ends the row).
   static constexpr std::size_t kNoSegment = static_cast<std::size_t>(-1);
   using RowFill = std::function<void(std::size_t row, std::size_t segment)>;
+  // frugal: ISS-230  ScopeFill: called once per scope instance and `fill` item (item = index into sb.items; segment = the row segment for
+  // row scope, the parent segment for parent scope, kNoSegment for message scope or a row with no parent). It appends exactly ONE value
+  // to each column of the item; the extractor repeats it down the rows of the scope. Without a ScopeFill a fill item is null.
+  using ScopeFill = std::function<void(std::size_t item, std::size_t segment)>;
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
-                         std::size_t record = 0, const RowFill& fill = {});
+                         std::size_t record = 0, const RowFill& fill = {}, const ScopeFill& sfill = {});
+  // A row: its segment index and the segment index of its parent (OBR) or kNoSegment.
+  struct RowRef {
+    std::size_t seg = 0;
+    std::size_t parent = kNoSegment;
+  };
+  // Explicit row list (ISS-230): the caller chooses which segments are rows. `rows` ascending by seg; parent < seg and not itself a row;
+  // the rows of one parent adjacent, parents ascending, rows without a parent first (else std::invalid_argument, nothing written). Items
+  // whose tag is the tag of rows.front().seg are row items. Same row/extras rules as above; an empty list gives one row with no segment (no
+  // row tag is known, so default-scope items are message level; parent items are null).
+  // Every column gets its values per row, but the rows are closed once at the end (b.rows() grows by the row count when this returns;
+  // `fill(row, segment)` runs per row, in order, before that).
+  StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, BatchReport& rep,
+                         std::size_t record = 0, const RowFill& fill = {}, const ScopeFill& sfill = {});
+  // Diagnostic: put() calls issued by store_message/store_rows since construction (one per decoded bound field). A scoped item of an
+  // N-row message counts once per scope, not N times. Not reset.
+  std::size_t decodes() const { return decodes_; }
 
  private:
   void set_ids(const Message& m);
+  // mask: bit s set = items of effective scope s (StoreBinding::Scope, esc_) may be filled by this call.
   std::size_t store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
-                            std::uint32_t row_tag, bool row_items, bool extras);
+                            unsigned mask, bool extras);
   void finish_row(RecordBatch& b, const StoreBinding& sb);
+  StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
+                              BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill);
+  void null_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n);
+  void repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n);
+  struct Group {
+    std::size_t seg, first, count;
+  };
+  std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
+  std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
+  std::vector<unsigned char> esc_;       // per item: effective scope
+  std::vector<Group> groups_;
+  std::size_t decodes_ = 0;
   const PlanRef& other(std::uint32_t tag, unsigned field) {
     SegSlot& s = segs_[(tag ^ (tag >> 8) ^ (tag >> 16)) & (kSlots - 1)];
     if (s.tag != tag || tag == 0) {

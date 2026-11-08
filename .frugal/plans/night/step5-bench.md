@@ -93,3 +93,34 @@ Other corpora (g1 / g100 msgs/s): vitals unbound1 42021 / 83956, unbound0 47063 
 (baseline 26295 / 37220). g100 stays about 0.5x of Session full-take: per-row re-store of message-level segments (5b), not extras.
 dispatch_bench: a_direct mixed vitals 495 (478-516), wave 4412, vitals 240, waveform 4468 (one outlier spread 4264-8809, shared host); b_fixed 482 / 3830 / 208;
 c_store mixed vitals 6251: unchanged vs the first 5a run, +7% on mixed vitals vs 5.0 across all variants (host drift).
+
+## 5b (ISS-230): scopes, row-list overload, fill items, scratch members; same host and protocol (taskset -c 2, 5 repeats, median (min-max)), uncommitted tree on eb264f0
+Change: `StoreBinding::Item::scope` (row | message | parent), kind `fill` + `ScopeFill`, `store_rows(span<RowRef>)` overload (legacy `row_tag` overload builds the
+list), `RecordBatch::append_last_repeat`, `PlanExtractor::decodes()` (diagnostic counter, one add per decoded field). store_rows now writes column-wise and
+closes the rows once (`end_rows`): message cells are decoded once and repeated, parent cells once per OBR group, row cells per row; the extras of all non-row
+segments land in row 0 (as before) with no per-row re-walk and no scratch report. `done_`, row list, role/scope/group vectors are members.
+Extract-bed (runner) now passes a row list (every OBX + the OBR it follows) and binds MSH/PID/PV1 items message scope, OBR items parent scope.
+Rows/msg unchanged (2.994 mixed, 2.486 vitals, 3.500 waveform); extras/msg unchanged (mixed 25.5 / 0.6).
+Session (same run): mixed full 104366 (91214-113010), full-take g1 32393 (30452-33022), g100 110874 (109997-112203). Session moved +3-8% vs the 5a run (host drift).
+| extract-bed, mixed | extras/msg | g1 msgs/s | g1 / full-take | g100 msgs/s | g100 / full-take |
+|---|---|---|---|---|---|
+| 5.0 baseline | 36.2 | 33382 (29207-33973) | 1.16x | 48708 (47805-49615) | 0.50x |
+| 5a store_unbound=1 | 25.5 | 26826 (25890-28844) | 0.86x | 45477 (38470-47021) | 0.44x |
+| 5a store_unbound=0 | 0.6 | 31140 (25965-31627) | 1.00x | 51006 (46765-51508) | 0.50x |
+| 5b store_unbound=1 | 25.5 | 33826 (33605-33950) | 1.04x | 54647 (54418-54981) | 0.49x |
+| 5b store_unbound=0 | 0.6 | 38810 (38116-38958) | 1.20x | 64072 (63744-64310) | 0.58x |
+Other corpora, msgs/s median (min-max), ratio to this run's full-take (g1 / g100):
+| corpus | full-take g1 | full-take g100 | bed g1 unb1 | bed g100 unb1 | bed g1 unb0 | bed g100 unb0 | extras/msg unb1 / unb0 |
+|---|---|---|---|---|---|---|---|
+| vitals | 41161 (40355-41250) | 186025 (183059-189271) | 48103 (47975-48593) 1.17x | 102960 (102027-103226) 0.55x | 57947 (57797-58128) 1.41x | 132461 (129737-133380) 0.71x | 21.0 / 0.0 |
+| waveform | 32245 (32053-32584) | 90567 (87860-91273) | 28493 (28351-28606) 0.88x | 44129 (43683-44296) 0.49x | 32305 (32251-32380) 1.00x | 48992 (48734-50342) 0.54x | 29.0 / 1.0 |
+vs 5a (store_unbound=0): mixed g1 +25%, g100 +26% (Session drift +3-8%); vs the 5.0 baseline g1 +16%, g100 +32%. The g100 gap to Session full-take (0.54-0.71x) stays:
+per-row cost is now typed OBX decode, text items, RunCol-less appends and the per-take batch cost; 5c (siblings) and the Session-shaped site layer are not in this step.
+dispatch_bench --reps=11, ns/msg (5a rerun in brackets): a_direct mixed vitals 492 (489-496) [495], wave 4362 [4412], vitals 222 [240], waveform 4308 [4468];
+b_fixed 477 [482] / 3788 [3830] / 196 [208] / 3728; b_routed 530 / 3905 / 242 / 3828; b_cached 519 / 3873 / 224 / 3807; b_extobx5 477 / 3803 / 199 / 3752.
+All a/b variants within 5% of the 5a run (faster, host drift). c_store: mixed vitals 6418 (6365-6449) [6251, +2.7%], mixed wave 19242 (19052-19323) [21834 in 5.0],
+vitals 7107 (6982-7159) [7199 in 5.0], waveform 17678 (17586-17808) [19391 in 5.0]. (c) vitals / (a): 13.0x (mixed), 32x (vitals) vs 14x / 31x: the c_store binding is
+MSH-7 plus two OBX items with store_unbound=1 (not re-measured with 0), so its cost is most likely the per-row unbound-field extras (OBX-1/2/3/6/..), not the
+message re-decode; the runner rows above show the gain with store_unbound=0. Wave c_store -12% vs 5.0 (message extras no longer re-walked per row).
+Unit test (extract_test.cpp, "store_rows scopes: ..."): 20-OBX message vs 1-OBX: `decodes()` 42 vs 4 (MSH-7 and OBR-7 once, OBX-5/OBX-14 per row), counters equal.
+Conformance: ctest 427/427; extract.canon, session.canon, digests untouched. C ABI header untouched.

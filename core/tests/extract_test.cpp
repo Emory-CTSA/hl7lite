@@ -1201,3 +1201,256 @@ TEST_CASE("store_rows: a message-level text item over N rows does not grow extra
     CHECK(n == 1);   // "456", once, in the first row
   }
 }
+
+// ---- ISS-230: scopes (message / parent / row), explicit row list, fill items ----
+
+namespace {
+constexpr std::uint32_t kObr = segment_tag("OBR");
+// 0-2 MSH-7 dt (message) | 3 PID-3 text (message) | 4-6 OBR-7 dt (parent) | 7 OBR-4 text (parent) | 8 OBX-5 f32 (row) | 9-11 OBX-14 dt (row)
+// 12 fill (message) | 13 fill (parent) | 14 fill (row, per row) | 15 extras
+constexpr ColumnDesc kScoped[] = {
+    {"mt", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"mp", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"mz", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"pid", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"ot", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"op", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"oz", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+    {"xt", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"xp", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"xz", HL7C_T_INT16, HL7C_T_INT16, true},
+    {"fm", HL7C_T_STRING, HL7C_T_STRING, true}, {"fp", HL7C_T_STRING, HL7C_T_STRING, true}, {"fr", HL7C_T_STRING, HL7C_T_STRING, true},
+    kExtras};
+std::string str_at(const RecordBatch& b, std::size_t col, std::size_t row) {
+  const Column& k = b.column(col);
+  return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[row], static_cast<std::size_t>(k.offsets[row + 1] - k.offsets[row]));
+}
+SBk scoped_binding(std::uint8_t msg_scope, std::uint8_t parent_scope) {
+  SBk sb;
+  SBk::Item msh7{segment_tag("MSH"), 7, 0, 3};
+  SBk::Item pid3{kPid, 3, 3, 1, SBk::text};
+  SBk::Item obr7{kObr, 7, 4, 3};
+  SBk::Item obr4{kObr, 4, 7, 1, SBk::text, false, 1};
+  SBk::Item obx5{kObx, 5, 8, 1};
+  SBk::Item obx14{kObx, 14, 9, 3};
+  msh7.scope = pid3.scope = msg_scope;
+  obr7.scope = obr4.scope = parent_scope;
+  SBk::Item fm{0, 0, 12, 1, SBk::fill}, fp{0, 0, 13, 1, SBk::fill}, fr{0, 0, 14, 1, SBk::fill};   // null unless a ScopeFill is given
+  fm.scope = SBk::message;
+  fp.scope = SBk::parent;
+  sb.items = {msh7, pid3, obr7, obr4, obx5, obx14, fm, fp, fr};
+  sb.extras_col = 15;
+  return sb;
+}
+// MSH, PID, then groups of (OBR, n OBX): returns the text; row/parent segment indexes follow the order written
+struct Oru {
+  string text;
+  std::vector<PlanExtractor::RowRef> rows;
+};
+Oru oru(const std::vector<int>& groups, const string& msh7 = "20240102030405") {
+  Oru o;
+  o.text = "MSH|^~\\&|APP|FAC|A|B|" + msh7 + "||ORU^R01|1|P|2.6\rPID|1||123~456||N^M\r";
+  std::size_t seg = 2;
+  int g = 0;
+  for (const int n : groups) {
+    const std::size_t parent = seg++;
+    o.text += "OBR|" + std::to_string(g + 1) + "|||PANEL" + std::to_string(g) + "^X|||2024010" + std::to_string(g + 3) + "0000\r";
+    for (int k = 0; k < n; ++k) {
+      o.text += "OBX|" + std::to_string(k + 1) + "|NM|X||" + std::to_string(k + 1) + "|u||||||||2024020" + std::to_string(g + 1) + "1200" + std::to_string(10 + k) + "\r";
+      o.rows.push_back({seg++, parent});
+    }
+    ++g;
+  }
+  return o;
+}
+struct Scoped {
+  RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+  BatchReport rep;
+  PlanExtractor::StoreResult res;
+  std::size_t decodes = 0;
+};
+Scoped scoped_store(const Oru& o, const SBk& sb, const PlanExtractor::ScopeFill& sf = {}) {
+  Rig r;
+  r.load(o.text);
+  Scoped s;
+  const std::size_t d0 = r.ex.decodes();
+  s.res = r.ex.store_rows(r.m, s.b, sb, std::span<const PlanExtractor::RowRef>(o.rows), s.rep, 0, {}, sf);
+  s.decodes = r.ex.decodes() - d0;
+  return s;
+}
+}  // namespace
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows scopes: message and parent items are decoded once; an N-row message costs N-1 extra rows of row items only") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  const Scoped one = scoped_store(oru({1}), sb), many = scoped_store(oru({20}), sb);
+  REQUIRE(one.b.rows() == 1);
+  REQUIRE(many.b.rows() == 20);
+  // decodes: MSH-7 + OBR-7 (once each) + OBX-5 and OBX-14 per row
+  CHECK(one.decodes == 2 + 2 * 1);
+  CHECK(many.decodes == 2 + 2 * 20);
+  CHECK(many.decodes - one.decodes == 2 * 19);
+  // counters and typed/extras totals of the scoped items do not depend on N
+  CHECK(many.rep.values.bad == one.rep.values.bad);
+  CHECK(many.rep.values.rounded == one.rep.values.rounded);
+  CHECK(many.res.typed == one.res.typed + 2 * 19);
+  // values repeated down every row
+  for (std::size_t row = 0; row < 20; ++row) {
+    for (const std::size_t c : {0u, 1u, 2u, 4u, 5u, 6u}) CHECK(valid(many.b, c, row) == valid(one.b, c, 0));
+    CHECK(cell<std::int64_t>(many.b, 0, row) == cell<std::int64_t>(one.b, 0, 0));
+    CHECK(cell<std::int64_t>(many.b, 4, row) == cell<std::int64_t>(one.b, 4, 0));
+    CHECK(str_at(many.b, 3, row) == "123~456");
+    CHECK(str_at(many.b, 7, row) == "PANEL0");
+    CHECK(cell<float>(many.b, 8, row) == static_cast<float>(row + 1));
+    CHECK(valid(many.b, 9, row));
+    CHECK(cell<std::int64_t>(many.b, 9, row) != cell<std::int64_t>(many.b, 9, (row + 1) % 20));   // OBX-14 differs per row
+  }
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows scopes: a bad message timestamp counts once whatever the row count, and its null is repeated") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  const Scoped one = scoped_store(oru({1}, "2024xx"), sb), many = scoped_store(oru({20}, "2024xx"), sb);
+  CHECK(one.rep.values.bad >= 1);
+  CHECK(many.rep.values.bad == one.rep.values.bad);
+  for (std::size_t row = 0; row < 20; ++row) CHECK_FALSE(valid(many.b, 0, row));
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows scopes: parent scope follows the OBR boundaries of a 2-OBR message; unselected OBX and extras stay in row 0") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  Oru o = oru({3, 2});
+  o.rows.erase(o.rows.begin() + 1);   // OBX segment 4 is not a row: its fields go to extras of row 0
+  const Scoped s = scoped_store(o, sb);
+  REQUIRE(s.b.rows() == 4);
+  const char* want[] = {"PANEL0", "PANEL0", "PANEL1", "PANEL1"};
+  for (std::size_t row = 0; row < 4; ++row) CHECK(str_at(s.b, 7, row) == want[row]);
+  CHECK(cell<std::int64_t>(s.b, 4, 0) == cell<std::int64_t>(s.b, 4, 1));
+  CHECK(cell<std::int64_t>(s.b, 4, 2) == cell<std::int64_t>(s.b, 4, 3));
+  CHECK(cell<std::int64_t>(s.b, 4, 1) != cell<std::int64_t>(s.b, 4, 2));   // OBR-7 of the second OBR
+  // decodes: MSH-7 once, OBR-7 once per OBR, two per row
+  CHECK(s.decodes == 1 + 2 + 2 * 4);
+  CHECK(cell<float>(s.b, 8, 0) == 1.0f);
+  CHECK(cell<float>(s.b, 8, 1) == 3.0f);   // the OBX 2 segment was skipped
+  const auto e0 = extras_of(s.b, 15, 0);
+  CHECK_FALSE(at(e0, "OBX", 2, 5).empty());
+  CHECK_FALSE(at(e0, "MSH", 1, 3).empty());
+  for (std::size_t row = 1; row < 4; ++row) {   // message-level extras are stored once, in row 0
+    const auto e = extras_of(s.b, 15, row);
+    CHECK(at(e, "MSH", 1, 3).empty());
+    CHECK(at(e, "OBX", 2, 5).empty());
+  }
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows scopes: default scope keeps today's behaviour (message-level item once per call, row items per row); rows without a parent are null") {
+  const SBk sb = scoped_binding(SBk::row, SBk::row);   // default scopes: non-row tags are message level
+  const Scoped s = scoped_store(oru({4}), sb);
+  CHECK(s.decodes == 2 + 2 * 4);   // MSH-7, OBR-7 (message level: first OBR), then per row
+  for (std::size_t row = 0; row < 4; ++row) {
+    CHECK(str_at(s.b, 7, row) == "PANEL0");
+    CHECK(str_at(s.b, 3, row) == "123~456");
+  }
+  // explicit parent scope with rows that name no parent: the cells are null
+  Oru o = oru({3});
+  for (auto& w : o.rows) w.parent = PlanExtractor::kNoSegment;
+  const Scoped np = scoped_store(o, scoped_binding(SBk::message, SBk::parent));
+  for (std::size_t row = 0; row < 3; ++row) {
+    CHECK_FALSE(valid(np.b, 7, row));
+    CHECK_FALSE(valid(np.b, 4, row));
+    CHECK(valid(np.b, 3, row));
+  }
+  // the legacy overload (row_tag) gives the same rows as the list of every OBX
+  Rig r;
+  r.load(oru({3}).text);
+  RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+  BatchReport rep;
+  r.ex.store_rows(r.m, b, scoped_binding(SBk::message, SBk::row), kObx, rep);
+  REQUIRE(b.rows() == 3);
+  CHECK(str_at(b, 3, 2) == "123~456");
+  CHECK(cell<float>(b, 8, 2) == 3.0f);
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows scopes: fill items run once per scope instance and their cell is repeated; no callback gives null") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  const std::size_t im = sb.items.size() - 3;
+  std::vector<std::size_t> calls;   // item * 1000 + segment (kNoSegment as 999)
+  const Oru o = oru({2, 3});
+  RecordBatch* bp = nullptr;
+  const auto sf = [&](std::size_t item, std::size_t seg) {
+    calls.push_back(item * 1000 + (seg == PlanExtractor::kNoSegment ? 999 : seg));
+    const std::size_t col = sb.items[item].col;
+    bp->append_bytes(col, item == im ? "M" : "S" + std::to_string(seg));
+  };
+  Rig r;
+  r.load(o.text);
+  RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+  bp = &b;
+  BatchReport rep;
+  r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep, 0, {}, sf);
+  REQUIRE(b.rows() == 5);
+  // message fill once, parent fill once per OBR (segments 2 and 5), row fill once per row
+  std::size_t nm = 0, np = 0, nr = 0;
+  for (const std::size_t c : calls) (c / 1000 == im ? nm : c / 1000 == im + 1 ? np : nr)++;
+  CHECK(nm == 1);
+  CHECK(np == 2);
+  CHECK(nr == 5);
+  for (std::size_t row = 0; row < 5; ++row) {
+    CHECK(str_at(b, 12, row) == "M");
+    CHECK(str_at(b, 13, row) == (row < 2 ? "S2" : "S5"));
+    CHECK(str_at(b, 14, row) == "S" + std::to_string(o.rows[row].seg));
+  }
+  // without a callback every fill column is null
+  Rig r2;
+  r2.load(o.text);
+  RecordBatch b2{std::span<const ColumnDesc>(kScoped)};
+  BatchReport rep2;
+  r2.ex.store_rows(r2.m, b2, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep2);
+  for (std::size_t row = 0; row < 5; ++row)
+    for (const std::size_t c : {12u, 13u, 14u}) CHECK_FALSE(valid(b2, c, row));
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows row list: an invalid list throws before anything is written; an empty list gives one row") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  Rig r;
+  r.load(oru({2, 2}).text);   // segments: MSH PID OBR OBX OBX OBR OBX OBX
+  using RR = PlanExtractor::RowRef;
+  const std::vector<std::vector<RR>> bad = {
+      {{4, 2}, {3, 2}},             // not ascending
+      {{3, 3}},                     // parent not before the row
+      {{3, 2}, {4, 3}},             // parent is a row
+      {{99, 2}},                    // out of range
+      {{6, 5}, {7, 2}},             // parents descend
+      {{3, 2}, {4, PlanExtractor::kNoSegment}},   // rows without a parent come first
+  };
+  for (const auto& rows : bad) {
+    RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+    BatchReport rep;
+    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const RR>(rows), rep), std::invalid_argument);
+    CHECK(b.rows() == 0);
+    for (std::size_t c = 0; c < b.column_count(); ++c) CHECK(b.column(c).length == 0);
+  }
+  RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+  BatchReport rep;
+  r.ex.store_rows(r.m, b, sb, std::span<const RR>{}, rep);
+  REQUIRE(b.rows() == 1);
+  CHECK(str_at(b, 3, 0) == "123~456");
+  CHECK(valid(b, 8, 0));         // no row tag is known: the default-scope OBX-5 item is message level (first OBX)
+  CHECK_FALSE(valid(b, 7, 0));   // a parent item has no parent: null
+}
+
+// frugal: verifies ISS-230
+TEST_CASE("store_rows: scratch members are reused across messages (an N-row message after a 1-row one gives the same rows as a fresh extractor)") {
+  const SBk sb = scoped_binding(SBk::message, SBk::parent);
+  Rig shared;
+  for (const std::vector<int>& groups : {std::vector<int>{3, 2}, std::vector<int>{1}, std::vector<int>{4}, std::vector<int>{2, 2, 2}}) {
+    const Oru o = oru(groups);
+    shared.load(o.text);
+    RecordBatch a{std::span<const ColumnDesc>(kScoped)};
+    BatchReport rep;
+    shared.ex.store_rows(shared.m, a, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep);
+    const Scoped f = scoped_store(o, sb);
+    REQUIRE(a.rows() == f.b.rows());
+    for (std::size_t c = 0; c < a.column_count(); ++c) CHECK(a.column(c).data == f.b.column(c).data);
+    for (std::size_t c = 0; c < a.column_count(); ++c) CHECK(a.column(c).validity == f.b.column(c).validity);
+    CHECK(rep.values.bad == f.rep.values.bad);
+  }
+}

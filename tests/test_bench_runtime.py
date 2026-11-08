@@ -545,7 +545,7 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     sess = re.search(r"^session: all-pass msgs=(\d+) rows=(\d+) rows/msg=([\d.]+)$", errs["full"], re.M)
     assert sess and int(sess[1]) % n == 0 and int(sess[1]) >= n and int(sess[2]) > 0
     assert re.search(r"^session kind \w+: all-pass rows=\d+ rows/msg=[\d.]+$", errs["full"], re.M)
-    bed = re.search(r"^extract-bed: all-pass msgs=(\d+) rows=\d+ rows/msg=[\d.]+ ", errs["bed"], re.M)
+    bed = re.search(r"^extract-bed: (?:store_unbound=\d )?all-pass msgs=(\d+) rows=\d+ rows/msg=[\d.]+ ", errs["bed"], re.M)
     assert bed and int(bed[1]) % n == 0
     assert re.search(r"^extract-bed shape: all-pass float rows=\d+ list rows=\d+$", errs["bed"], re.M)
 

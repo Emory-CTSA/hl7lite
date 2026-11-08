@@ -599,6 +599,12 @@ struct Hl7coreRunner {
                         {kObx, 5, 35, 1}};
             sb.extras_col = 36;
             sb.store_unbound = g_store_unbound;   // frugal: ISS-229
+            // frugal: ISS-230  scopes: MSH/PID/PV1 fields once per message, OBR fields once per OBR group, OBX fields per row
+            for (auto& it : sb.items) {
+                if (it.kind != SB::plan && it.kind != SB::text) continue;
+                if (it.tag == msh || it.tag == hl7core::segment_tag("PID") || it.tag == kPv1) it.scope = SB::message;
+                else if (it.tag == kObr) it.scope = SB::parent;
+            }
             (void)w;
             return sb;
         };
@@ -621,7 +627,15 @@ struct Hl7coreRunner {
         auto& slot = wave ? st.bed_wave : st.bed_num;
         if (!slot) slot = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(wave)));
         const std::int64_t before = slot->rows();
-        const auto r = st.bed_ex->store_rows(m, *slot, bed_binding(wave), kObx, st.bed_rep);
+        // frugal: ISS-230  row list: every OBX, with the OBR it follows as its parent (the site layer's job; Session's walk does the same)
+        static thread_local std::vector<hl7core::PlanExtractor::RowRef> rows;
+        rows.clear();
+        std::size_t obr = hl7core::PlanExtractor::kNoSegment;
+        for (std::size_t i = 0, n = m.segment_count(); i < n; ++i) {
+            if (m.tag(i) == kObr) obr = i;
+            else if (m.tag(i) == kObx) rows.push_back({i, obr});
+        }
+        const auto r = st.bed_ex->store_rows(m, *slot, bed_binding(wave), std::span<const hl7core::PlanExtractor::RowRef>(rows), st.bed_rep);
         g_bed_rows.fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);
         g_bed_rows_shape[wave ? 1 : 0].fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);   // frugal: ISS-228
         g_bed_msgs.fetch_add(1, std::memory_order_relaxed);

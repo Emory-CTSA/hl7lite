@@ -621,3 +621,38 @@ TEST_CASE("run writes reject list columns and a missed non-nullable row", "[batc
   want[std::endian::native == std::endian::little ? 8 : 15] = 5;
   CHECK(b.column(2).data == want);
 }
+
+namespace {
+bool same_col(const Column& a, const Column& b) {
+  if (a.length != b.length || a.validity != b.validity || a.data != b.data || a.offsets != b.offsets || a.children.size() != b.children.size()) return false;
+  for (std::size_t i = 0; i < a.children.size(); ++i)
+    if (!same_col(a.children[i], b.children[i])) return false;
+  return true;
+}
+}  // namespace
+
+// frugal: verifies ISS-230
+TEST_CASE("append_last_repeat: n copies of the last value equal n single appends (null, fixed, string, list, empty list)") {
+  const ColumnDesc cols[] = {{"i", HL7C_T_INT32, HL7C_T_INT32, true},   {"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+                             {"s", HL7C_T_STRING, HL7C_T_STRING, true}, {"l", HL7C_T_LIST, HL7C_T_FLOAT32, false},
+                             {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}};
+  for (const bool nul : {false, true})
+    for (const std::size_t listn : {0u, 3u})
+      for (const std::size_t n : {0u, 1u, 7u, 70u}) {
+        RecordBatch a{std::span<const ColumnDesc>(cols)}, r{std::span<const ColumnDesc>(cols)};
+        const auto put = [&](RecordBatch& x) {
+          if (nul) x.append_null(0); else x.append_i32(0, -5);
+          if (nul) x.append_null(1); else x.append_f32(1, 2.5f);
+          if (nul) x.append_null(2); else x.append_bytes(2, "h\xC3\xA9llo");
+          for (std::size_t k = 0; k < listn; ++k) x.list_push_f32(3, static_cast<float>(k) + 0.5f);
+          x.end_list(3);
+          if (nul) x.append_null(4); else x.append_int(4, 1704182645LL * 1000000000LL);
+        };
+        for (int k = 0; k < 3; ++k) put(a), put(r);   // earlier rows, so the repeat starts mid-byte
+        for (std::size_t c = 0; c < 5; ++c) a.append_last_repeat(c, n);
+        for (std::size_t k = 0; k < n; ++k) put(r);
+        for (std::size_t c = 0; c < 5; ++c) CHECK(same_col(a.column(c), r.column(c)));
+      }
+  RecordBatch e{std::span<const ColumnDesc>(cols)};
+  CHECK_THROWS_AS(e.append_last_repeat(0, 1), std::logic_error);   // no value yet
+}

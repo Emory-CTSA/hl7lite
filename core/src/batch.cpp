@@ -470,6 +470,61 @@ void RecordBatch::append_bytes_repeat_trusted(std::size_t c, std::string_view v,
   put_bytes_n(cols_.at(c), c, v, n, false);
 }
 
+namespace {
+bool valid_at(const Column& c, std::size_t i) { return !c.desc.nullable || ((c.validity[i / 8] >> (i % 8)) & 1); }
+
+// frugal: ISS-230  one more copy of element e (a list item): the child of a list is a fixed-width or string column
+void copy_elem(Column& ch, std::size_t e) {
+  if (!valid_at(ch, e)) return put_null(ch, 0);
+  if (is_varlen(ch.desc.type)) {
+    const std::string tmp(reinterpret_cast<const char*>(ch.data.data()) + ch.offsets[e], static_cast<std::size_t>(ch.offsets[e + 1] - ch.offsets[e]));
+    return put_bytes(ch, 0, tmp, false);
+  }
+  const std::size_t w = fixed_width(ch.desc.type);
+  std::uint8_t tmp[8];
+  std::memcpy(tmp, ch.data.data() + e * w, w);
+  push_validity(ch, true);
+  ch.data.insert(ch.data.end(), tmp, tmp + w);
+  ++ch.length;
+}
+}  // namespace
+
+// frugal: ISS-230
+void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
+  Column& col = cols_.at(c);
+  if (col.desc.type == HL7C_T_EXTRAS) bad("repeat of an extras column", c);
+  if (col.length == 0) bad("repeat of a column with no value", c);
+  if (n == 0) return;
+  const auto last = static_cast<std::size_t>(col.length - 1);
+  if (!valid_at(col, last)) return put_null_n(col, c, n);
+  switch (col.desc.type) {
+    case HL7C_T_LIST: {
+      Column& ch = col.children[0];
+      const auto lo = static_cast<std::size_t>(col.offsets[last]), hi = static_cast<std::size_t>(col.offsets[last + 1]);
+      for (std::size_t r = 0; r < n; ++r) {
+        for (std::size_t e = lo; e < hi; ++e) copy_elem(ch, e);
+        push_validity(col, true);
+        col.offsets.push_back(ch.length);
+        ++col.length;
+      }
+      return;
+    }
+    case HL7C_T_STRING: case HL7C_T_BYTES: {
+      const std::string tmp(reinterpret_cast<const char*>(col.data.data()) + col.offsets[last],
+                            static_cast<std::size_t>(col.offsets[last + 1] - col.offsets[last]));
+      return put_bytes_n(col, c, tmp, n, false);
+    }
+    default: {
+      const std::size_t w = fixed_width(col.desc.type);
+      std::uint8_t tmp[8];
+      std::memcpy(tmp, col.data.data() + last * w, w);
+      push_validity_n(col, true, n);
+      repeat(col.data, tmp, w, n);
+      col.length += static_cast<std::int64_t>(n);
+    }
+  }
+}
+
 void RecordBatch::check_rows(std::size_t n, std::span<const std::uint8_t> skip) const {
   const std::int64_t want = rows_ + static_cast<std::int64_t>(n);
   for (std::size_t i = 0; i < cols_.size(); ++i)
