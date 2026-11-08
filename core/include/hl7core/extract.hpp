@@ -182,6 +182,7 @@ class PlanExtractor {
     std::int32_t field = 0;         // 1-based HL7 field number (MSH-aware: MSH-1 is the field separator, as Message::field)
     // Stored positions of an extra: repetition, component and subcomponent are 0-BASED; -1 = the whole (repetition -1: the field spans all
     // repetitions; component -1: the whole field; subcomponent -1: the whole component). A whole field is therefore (-1, -1, -1).
+    bool trusted = false;           // frugal: ISS-236  segment is known valid UTF-8: extras skip its check (list_push_extra_trusted)
   };
   std::size_t put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                   std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr,

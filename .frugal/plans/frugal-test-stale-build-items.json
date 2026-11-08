@@ -1,0 +1,6 @@
+[
+  {"ref": "$1", "type": "issue", "title": "frugal test runs ctest on a stale build tree without rebuilding or saying so",
+   "tags": ["bug"],
+   "body": "Found in hl7lite 2026-11-08: `frugal test --changed` runs `ctest --test-dir build` without building first. After a source edit the run passed against binaries from the night before; only a manual `cmake --build build` made the run test the edited code.\n\nFix: build the ctest tree (cmake --build) before running, or fail (exit 2, as a missing prerequisite) when a test binary is older than the sources it was built from; say which in the summary line.\n\nAcceptance: a regression test edits a C++ source in a fixture project, runs `frugal test`, and sees either a rebuild or exit 2 naming the stale tree, never a pass on old binaries.",
+   "links": {"part_of": ["REQ-033"]}}
+]

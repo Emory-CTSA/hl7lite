@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cfloat>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -56,10 +57,32 @@ inline void push_validity(Column& c, bool valid) {
   if (valid) c.validity.back() = static_cast<std::uint8_t>(c.validity.back() | (1u << (c.length % 8)));
 }
 
+// frugal: ISS-236  n bytes at p appended to d: resize + memcpy (a fixed n inlines to a store), not vector::insert's generic
+// range path (a memmove call per value)
+inline void append_raw(BufVec<std::uint8_t>& d, const void* p, std::size_t n) {
+  if (n == 0) return;
+  const std::size_t at = d.size();
+  d.resize(at + n);
+  std::memcpy(d.data() + at, p, n);
+}
+
+// frugal: ISS-236
 template <class T>
 inline void store(Column& c, T v) {
-  const auto* p = reinterpret_cast<const std::uint8_t*>(&v);
-  c.data.insert(c.data.end(), p, p + sizeof(T));
+  append_raw(c.data, &v, sizeof(T));
+}
+
+// frugal: ISS-236  one value of a non-nullable string/bytes column, no checks (the caller did them)
+inline void put_varlen_unchecked(Column& c, std::string_view v) {
+  append_raw(c.data, v.data(), v.size());
+  c.offsets.push_back(static_cast<std::int64_t>(c.data.size()));
+  ++c.length;
+}
+
+// frugal: ISS-236  one value of a non-nullable int32 column, no checks
+inline void put_i32_unchecked(Column& c, std::int32_t v) {
+  append_raw(c.data, &v, sizeof v);
+  ++c.length;
 }
 
 bool int_fits(hl7c_type t, std::int64_t v) {
@@ -128,8 +151,7 @@ void put_bytes(Column& c, std::size_t idx, std::string_view v, bool check = true
   if (check && c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
   assert(check || c.desc.type != HL7C_T_STRING || valid_utf8(v));
   push_validity(c, true);
-  const auto* b = reinterpret_cast<const std::uint8_t*>(v.data());  // same element type: one bulk copy (ISS-151)
-  c.data.insert(c.data.end(), b, b + v.size());
+  append_raw(c.data, v.data(), v.size());  // one bulk copy (ISS-151, ISS-236)
   c.offsets.push_back(static_cast<std::int64_t>(c.data.size()));
   ++c.length;
 }
@@ -152,7 +174,7 @@ void push_validity_n(Column& c, bool valid, std::size_t n) {
 }
 
 // n copies of the w bytes at p appended to d
-void repeat(std::vector<std::uint8_t>& d, const void* p, std::size_t w, std::size_t n) {
+void repeat(BufVec<std::uint8_t>& d, const void* p, std::size_t w, std::size_t n) {
   if (w == 0 || n == 0) return;
   const std::size_t at = d.size();
   d.resize(at + w * n);
@@ -406,7 +428,7 @@ float* RecordBatch::list_grow_f32(std::size_t c, std::size_t n) {
   Column& it = col.children[0];
   if (it.desc.type != HL7C_T_FLOAT32) bad("column type does not match the typed appender", c);
   const std::size_t at = it.data.size();
-  it.data.resize(at + n * sizeof(float));
+  it.data.resize(at + n * sizeof(float), 0);   // frugal: ISS-236  zeroed items (the documented contract)
   it.length += static_cast<std::int64_t>(n);
   return reinterpret_cast<float*>(it.data.data() + at);
 }
@@ -434,19 +456,45 @@ void RecordBatch::list_push_bytes(std::size_t c, std::string_view v) {
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_bytes(col.children[0], c, v);
 }
+namespace {
+static_assert(std::size(schema::extra_columns) == 7);
+static_assert(schema::extra_columns[0].type == HL7C_T_STRING && !schema::extra_columns[0].nullable);
+static_assert(schema::extra_columns[1].type == HL7C_T_INT32 && !schema::extra_columns[1].nullable);
+static_assert(schema::extra_columns[2].type == HL7C_T_INT32 && !schema::extra_columns[2].nullable);
+static_assert(schema::extra_columns[3].type == HL7C_T_INT32 && !schema::extra_columns[3].nullable);
+static_assert(schema::extra_columns[4].type == HL7C_T_INT32 && !schema::extra_columns[4].nullable);
+static_assert(schema::extra_columns[5].type == HL7C_T_INT32 && !schema::extra_columns[5].nullable);
+static_assert(schema::extra_columns[6].type == HL7C_T_BYTES && !schema::extra_columns[6].nullable);
+// frugal: ISS-236  one column check, then the 7 children written directly: their types are fixed by schema::extra_columns (all
+// non-nullable, so no validity bits; int32 arguments always fit), as put_bytes / put_int would write them. Inlined into both
+// appenders (an out-of-line call re-pushes the 9 arguments).
+[[gnu::always_inline]] inline void push_extra(Column& col, std::size_t c, std::string_view segment, std::int32_t set_id,
+                                              std::int32_t field, std::int32_t repetition, std::int32_t component,
+                                              std::int32_t subcomponent, std::string_view raw, bool check) {
+  if (col.desc.type != HL7C_T_EXTRAS) bad("not an extras column", c);
+  if (check && !valid_utf8(segment)) bad("invalid UTF-8", c);
+  assert(check || valid_utf8(segment));
+  Column* ch = col.children.data();
+  put_varlen_unchecked(ch[0], segment);
+  put_i32_unchecked(ch[1], set_id);
+  put_i32_unchecked(ch[2], field);
+  put_i32_unchecked(ch[3], repetition);
+  put_i32_unchecked(ch[4], component);
+  put_i32_unchecked(ch[5], subcomponent);
+  put_varlen_unchecked(ch[6], raw);
+}
+}  // namespace
+
 void RecordBatch::list_push_extra(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                                   std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
                                   std::string_view raw) {
-  Column& col = cols_.at(c);
-  if (col.desc.type != HL7C_T_EXTRAS) bad("not an extras column", c);
-  auto& ch = col.children;
-  put_bytes(ch[0], c, segment);
-  put_int(ch[1], c, set_id);
-  put_int(ch[2], c, field);
-  put_int(ch[3], c, repetition);
-  put_int(ch[4], c, component);
-  put_int(ch[5], c, subcomponent);
-  put_bytes(ch[6], c, raw);
+  push_extra(cols_.at(c), c, segment, set_id, field, repetition, component, subcomponent, raw, true);
+}
+// frugal: ISS-236
+void RecordBatch::list_push_extra_trusted(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
+                                          std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
+                                          std::string_view raw) {
+  push_extra(cols_.at(c), c, segment, set_id, field, repetition, component, subcomponent, raw, false);
 }
 void RecordBatch::end_list(std::size_t c) {
   Column& col = cols_.at(c);

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <span>
 #include <string>
 
 #include <vector>
@@ -82,7 +83,7 @@ namespace {
 
 using hl7core::Column;
 
-bool same_bytes(const void* p, std::size_t n, const std::vector<std::uint8_t>& v) {
+bool same_bytes(const void* p, std::size_t n, std::span<const std::uint8_t> v) {   // frugal: ISS-236  any byte buffer
   return v.size() == n && (n == 0 || std::memcmp(p, v.data(), n) == 0);
 }
 
@@ -98,7 +99,7 @@ void compare_col(const hl7c_batch* cb, int32_t col, int32_t child, const Column&
   if (child == -1) {
     hl7c_span v;
     REQUIRE(hl7c_column_validity(cb, col, &v).code == HL7C_OK);
-    CHECK(same_bytes(v.ptr, static_cast<std::size_t>(v.len), c.desc.nullable ? c.validity : std::vector<std::uint8_t>{}));
+    CHECK(same_bytes(v.ptr, static_cast<std::size_t>(v.len), c.desc.nullable ? std::span<const std::uint8_t>(c.validity) : std::span<const std::uint8_t>{}));
     for (std::size_t k = 0; k < c.children.size(); ++k) compare_col(cb, col, static_cast<int32_t>(k), c.children[k]);
   }
 }

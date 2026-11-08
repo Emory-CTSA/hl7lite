@@ -15,9 +15,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "hl7core/generated/engine_ids.hpp"
@@ -47,12 +49,32 @@ constexpr TargetColumns target_columns(std::string_view t) {
   return TargetColumns{};
 }
 
+// frugal: ISS-236  std::allocator whose value construction (resize(n), emplace_back()) default-initializes: a trivial element is
+// left unwritten, so resize() does not zero bytes the caller overwrites at once. A resize or insert that must zero passes the
+// value explicitly (resize(n, 0)); every other construction forwards as std::allocator does.
+template <class T>
+struct DefaultInitAllocator : std::allocator<T> {
+  using value_type = T;
+  template <class U>
+  struct rebind { using other = DefaultInitAllocator<U>; };
+  DefaultInitAllocator() noexcept = default;
+  template <class U>
+  DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept {}
+  template <class U, class... Args>
+  void construct(U* p, Args&&... a) {
+    if constexpr (sizeof...(Args) == 0) ::new (static_cast<void*>(p)) U;
+    else ::new (static_cast<void*>(p)) U(std::forward<Args>(a)...);
+  }
+};
+template <class T>
+using BufVec = std::vector<T, DefaultInitAllocator<T>>;  // frugal: ISS-236  a Column buffer
+
 struct Column {
   ColumnDesc desc{};
   std::int64_t length = 0;            // values appended (rows for a top-level column, items for a child)
-  std::vector<std::uint8_t> validity; // empty unless desc.nullable
-  std::vector<std::uint8_t> data;
-  std::vector<std::int64_t> offsets;
+  BufVec<std::uint8_t> validity;      // empty unless desc.nullable
+  BufVec<std::uint8_t> data;          // resize() leaves new bytes unwritten (DefaultInitAllocator): write or zero them
+  BufVec<std::int64_t> offsets;
   std::vector<Column> children;
 };
 
@@ -202,6 +224,11 @@ class RecordBatch {
   void list_push_extra(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                        std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
                        std::string_view raw);
+  // list_push_extra without the segment's UTF-8 check, for a name already known valid (as append_bytes_trusted).
+  // frugal: ISS-236
+  void list_push_extra_trusted(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
+                               std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
+                               std::string_view raw);
   void end_list(std::size_t c);
   void end_row();  // every column must have received exactly one value
 

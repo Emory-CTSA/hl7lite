@@ -196,7 +196,8 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
   const Separators& seps = m.separators();
   // Positions are 0-based; -1 = the whole (repetition: all of them; component / subcomponent: the whole field / component).
   const auto push = [&](std::int32_t rep0, std::int32_t comp0, std::int32_t sub0, std::string_view t, bool is_bad) {
-    b.list_push_extra(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);
+    if (x->trusted) b.list_push_extra_trusted(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);   // frugal: ISS-236
+    else b.list_push_extra(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);
     ++pushed_;
     if (!is_bad) ++undec;   // a rejected token is counted `bad` by the engine, not `undecoded`
   };
@@ -687,7 +688,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     }
   if (!ti && !all) return 0;   // frugal: ISS-231  nothing bound in this segment and nothing to keep
   const auto whole = [&](std::size_t n, std::string_view f) {   // the field whole in extras
-    b.list_push_extra(sb.extras_col, name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);
+    b.list_push_extra_trusted(sb.extras_col, name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);   // frugal: ISS-236  name checked above
     ++pushed_;
     ++rep.undecoded;
   };
@@ -696,7 +697,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   // Fields come in ascending order and the tag's items are sorted by field: `cur` only moves forward.
   std::uint32_t cur = ti ? ti->first : 0;
   const auto one = [&](std::size_t n, std::string_view f) {
-    const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n)};
+    const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n), extras};   // frugal: ISS-236  with extras the name is valid UTF-8
     sib_.clear();
     std::size_t raw = kNone;
     unsigned sc = 255;   // the scope of the first plan / raw candidate: siblings share it

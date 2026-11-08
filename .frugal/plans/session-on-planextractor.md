@@ -144,6 +144,9 @@ f32 `value` converts; inexact counts `rounded`, never null). Q8 changed: remove 
 after the 5d SN fixtures (comparator, num1, separator/suffix, num2) pass through the `sn_cmp` plan; otherwise give it the
 SN caller. Section 6 clean-up follows this.
 
+5d (owner, 2026-11-08): Q3 applies everywhere, extract.canon included (fixture 02 SI `value` null -> 3.0; show the diff
+before regenerating).
+
 5a (owner, 2026-11-07): `StoreBinding::store_unbound` (default true: unbound fields to extras; false: skipped; Session uses
 false in 5e). Measurement rule for every later sub-step: extract-bed is measured with store_unbound=1 and =0 (runner
 `--store-unbound`), both reported; gates (5a extras <= 5, 5c >= 0.95x full-take) apply to store_unbound=0.

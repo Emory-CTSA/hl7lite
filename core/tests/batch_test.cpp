@@ -141,11 +141,11 @@ TEST_CASE("every type and edge value has an exact canonical form", "[batch][cano
 
   // layout: string offsets are rows+1 into one arena; list offsets index the item column
   const Column& s = b.column(7);
-  CHECK(s.offsets == std::vector<std::int64_t>{0, 10, 10});
-  CHECK(b.column(10).offsets == std::vector<std::int64_t>{0, 0, 2});
+  CHECK(s.offsets == BufVec<std::int64_t>{0, 10, 10});
+  CHECK(b.column(10).offsets == BufVec<std::int64_t>{0, 0, 2});
   CHECK(b.column(10).children[0].length == 2);
-  CHECK(b.column(11).offsets == std::vector<std::int64_t>{0, 2, 2});
-  CHECK(b.column(12).offsets == std::vector<std::int64_t>{0, 1, 1});
+  CHECK(b.column(11).offsets == BufVec<std::int64_t>{0, 2, 2});
+  CHECK(b.column(12).offsets == BufVec<std::int64_t>{0, 1, 1});
   CHECK(b.column(12).children.size() == 7);
   CHECK(b.column(7).desc.nullable);
 }
@@ -206,7 +206,7 @@ TEST_CASE("typed appenders write the value into the column bytes", "[batch][type
   CHECK(at(5, std::uint8_t{}) == 14);
   CHECK(at(6, std::int16_t{}) == -300);
   CHECK(at(10, std::uint8_t{}) == 1);
-  CHECK(b.column(11).offsets == std::vector<std::int64_t>{0, 3, 3});
+  CHECK(b.column(11).offsets == BufVec<std::int64_t>{0, 3, 3});
   CHECK(b.column(11).validity[0] == 1);   // row 0 has raw text, row 1 is null
   CHECK(b.column(14).validity[0] == 3);   // cmp_n1 present in both rows; n2 absent in row 0
   CHECK(b.column(15).validity[0] == 2);
@@ -347,6 +347,57 @@ TEST_CASE("append_bytes_trusted stores what append_bytes stores, column checks k
   CHECK_THROWS_AS(t.append_bytes_trusted(2, "x"), std::logic_error);   // not a string/bytes column
   CHECK_THROWS_AS(t.append_bytes_trusted(3, "x"), std::out_of_range);  // no such column
   CHECK_THROWS_AS(a.append_bytes(0, "\xC3"), std::logic_error);         // the checked appender still rejects
+}
+
+// frugal: verifies ISS-236
+TEST_CASE("list_push_extra_trusted stores what list_push_extra stores; checks kept", "[batch][extras][iss236]") {
+  RecordBatch a{std::span<const ColumnDesc>(kAll)}, t{std::span<const ColumnDesc>(kAll)};
+  const std::string raw("\xFF\x00\x80z", 4);   // raw is bytes: no UTF-8 rule, an embedded NUL
+  for (int r = 0; r < 11; ++r) {               // > 8 extras rows and a mix of empty / several extras per row
+    for (RecordBatch* b : {&a, &t}) {
+      b->append_null(0), b->append_int(1, 0), b->append_null(2), b->append_int(3, 0), b->append_int(4, 0);
+      b->append_f32(5, 0.f), b->append_null(6), b->append_null(7), b->append_bytes(8, ""), b->append_null(9);
+      b->end_list(10), b->end_list(11);
+    }
+    for (int k = 0; k < r % 4; ++k) {
+      const std::string seg = k ? "OBX" : "Z\xC3\xA9";
+      const std::string v = raw.substr(0, static_cast<std::size_t>(k + r) % 5);
+      a.list_push_extra(12, seg, r, k, -1, INT32_MIN, INT32_MAX, v);
+      t.list_push_extra_trusted(12, seg, r, k, -1, INT32_MIN, INT32_MAX, v);
+    }
+    a.end_list(12), t.end_list(12);
+    a.end_row(), t.end_row();
+  }
+  CHECK(canon(a) == canon(t));
+  const Column& ea = a.column(12);
+  const Column& et = t.column(12);
+  CHECK(ea.offsets == et.offsets);
+  REQUIRE(ea.children.size() == 7);
+  for (std::size_t k = 0; k < 7; ++k) {
+    CHECK(ea.children[k].length == et.children[k].length);
+    CHECK(ea.children[k].data == et.children[k].data);
+    CHECK(ea.children[k].offsets == et.children[k].offsets);
+    CHECK(et.children[k].validity.empty());   // children are not nullable
+  }
+  std::int32_t v = 0;
+  std::memcpy(&v, et.children[4].data.data(), 4);
+  CHECK(v == INT32_MIN);
+  CHECK_THROWS_AS(a.list_push_extra(12, "\xC3", 1, 1, 1, 1, 1, ""), std::logic_error);   // checked: invalid UTF-8 name
+  CHECK_THROWS_AS(t.list_push_extra_trusted(11, "ZXX", 1, 1, 1, 1, 1, ""), std::logic_error);   // not an extras column
+  CHECK_THROWS_AS(t.list_push_extra_trusted(13, "ZXX", 1, 1, 1, 1, 1, ""), std::out_of_range);  // no such column
+}
+
+// frugal: verifies ISS-236
+TEST_CASE("list_grow_f32 items are zero after the buffer held other values (default-init buffers)", "[batch][iss236]") {
+  constexpr ColumnDesc cols[] = {{"l", HL7C_T_LIST, HL7C_T_FLOAT32, false}};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  float* p = b.list_grow_f32(0, 64);
+  for (int i = 0; i < 64; ++i) p[i] = 7.5f;   // dirty the capacity, then give it back
+  b.list_trim_f32(0, 64);
+  p = b.list_grow_f32(0, 64);
+  for (int i = 0; i < 64; ++i) CHECK(p[i] == 0.0f);
+  b.end_list(0);
+  b.end_row();
 }
 
 TEST_CASE("generated tables agree with the row structs and batches", "[batch][schema]") {
@@ -491,8 +542,8 @@ TEST_CASE("bulk repeat appends keep the type rules; end_rows and check_rows catc
   CHECK_THROWS_AS(b.end_rows(3), std::logic_error);  // more values than rows
   b.end_rows(4);
   CHECK(b.rows() == 4);
-  CHECK(b.column(2).offsets == std::vector<std::int64_t>{0, 0, 0, 0, 0});
-  CHECK(b.column(2).validity == std::vector<std::uint8_t>{0x0F});
+  CHECK(b.column(2).offsets == BufVec<std::int64_t>{0, 0, 0, 0, 0});
+  CHECK(b.column(2).validity == BufVec<std::uint8_t>{0x0F});
   b.end_rows(0);
   CHECK(b.rows() == 4);
 }
@@ -616,8 +667,8 @@ TEST_CASE("run writes reject list columns and a missed non-nullable row", "[batc
   CHECK_THROWS_AS(b.run_close(s), std::logic_error);  // row 1 has no value
   v.put<std::int64_t>(1, 5);
   b.run_close(v);
-  CHECK(b.column(2).validity == std::vector<std::uint8_t>{0x02});
-  std::vector<std::uint8_t> want(16, 0);  // row 0 null: zero slot
+  CHECK(b.column(2).validity == BufVec<std::uint8_t>{0x02});
+  BufVec<std::uint8_t> want(16, 0);  // row 0 null: zero slot
   want[std::endian::native == std::endian::little ? 8 : 15] = 5;
   CHECK(b.column(2).data == want);
 }
