@@ -91,6 +91,10 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
     (`NumberCount` is an alias; new `hl7core/report.hpp`); `BedReport` counters are enum-indexed arrays (`errors`, `time`) and vectors
     (`rows`, by profile kind index), read through `for_each_counter(report, profile, fn)`; `BedErr`/`ProfileErr`/`TimeErr` come
     from X-macros; `BedOutputs::fixed()`.
+- Behaviour only, no signature change (step 5a, ISS-229): `hl7c_extractor_bind` on a single nullable string column is now a whole-field
+  text item (all repetitions; `""`, empty and absent -> null; UTF-8 validated; no plan lookup); before it was always null with the field
+  in extras. A non-nullable string column or `ncols > 1` behaves as before. C++: `StoreBinding::Item` kind `text` (`first_rep`, `comp`) and
+  `PlanExtractor::set_trusted_text`.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

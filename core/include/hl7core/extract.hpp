@@ -200,11 +200,21 @@ class PlanExtractor {
       //          is on (default off: the field then goes whole to extras, as before).
       //  partition_key: ncols == 4 = two `code` groups (index uint8/uint16 + raw string) for MSH-9.1 (table 0076) and MSH-9.2 (table 0003);
       //          MSH-9.3 and later components go to extras as text.
+      //  text (ISS-229): `tag`/`field` bind as for a plan item, ncols == 1, one nullable string column; the field text is stored
+      //          directly (no plan lookup). `first_rep`: only the first repetition (else the whole field, all repetitions);
+      //          `comp` 0 = the whole text, c = component c (1-based) of the first repetition. "" (HL7 null), an empty or absent
+      //          slice -> null. UTF-8 is validated unless set_trusted_text(true). Text this item does not store (later repetitions,
+      //          other components) goes to extras like any unbound text. A column of another shape leaves the field to extras.
       std::uint8_t kind = 0;
+      bool first_rep = false;      // text items only
+      std::uint8_t comp = 0;       // text items only
     };
-    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key };
+    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text };
     std::vector<Item> items;
     std::size_t extras_col = 0;
+    // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
+    // caller that reads only its bound fields, e.g. Session). Undecoded parts of a BOUND field still go to extras either way.
+    bool store_unbound = true;
   };
   struct StoreResult {
     std::size_t typed = 0;    // plan entries stored in typed columns
@@ -221,6 +231,9 @@ class PlanExtractor {
   void clear_dictionaries() {
     for (TextDictionary& d : dicts_) d.clear();
   }
+
+  // The caller guarantees the message passed valid_utf8 with ASCII separators: text items then skip their own UTF-8 check (ISS-151, ISS-229).
+  void set_trusted_text(bool on) { trusted_text_ = on; }
 
   StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0);
 
@@ -288,6 +301,8 @@ class PlanExtractor {
     return kind == StoreBinding::dict_obx3 ? dopt_.obx3 : kind == StoreBinding::dict_obx6 ? dopt_.obx6 : kind == StoreBinding::dict_msh3 ? dopt_.msh3 : dopt_.msh4;
   }
   bool store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
+  bool store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
+  bool trusted_text_ = false;
   unsigned ver_ = 0;
   bool have_ver_ = false;
   unsigned char last_n_ = 255;

@@ -668,3 +668,34 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
   CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
   CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
 }
+
+// frugal: verifies ISS-229
+TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whole-field text item (no longer null + extras)", "[capi]") {
+  const hl7c_column_spec cols[] = {{"obx2", HL7C_T_STRING, HL7C_T_STRING, 1}, {"obx6", HL7C_T_STRING, HL7C_T_STRING, 1},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 2, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 6, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_batch* b = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 3, &b).code == HL7C_OK);
+  const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X|7|5|bpm\r";
+  REQUIRE(hl7c_extractor_store_message(e, b, t.data(), static_cast<int64_t>(t.size())).code == HL7C_OK);
+  hl7c_span d{}, off{}, v{};
+  REQUIRE(hl7c_column_data(b, 0, -1, &d).code == HL7C_OK);
+  REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
+  REQUIRE(hl7c_column_validity(b, 0, &v).code == HL7C_OK);
+  const auto* o = static_cast<const int64_t*>(off.ptr);
+  CHECK((static_cast<const uint8_t*>(v.ptr)[0] & 1) == 1);
+  CHECK(std::string(static_cast<const char*>(d.ptr), static_cast<size_t>(o[1] - o[0])) == "NM");
+  REQUIRE(hl7c_column_validity(b, 1, &v).code == HL7C_OK);
+  CHECK((static_cast<const uint8_t*>(v.ptr)[0] & 1) == 1);   // OBX-6 "bpm"
+  // OBX-1, -3, -4, -5 are unbound: extras; the two text items are typed
+  hl7c_report rp{};
+  REQUIRE(hl7c_extractor_report(e, &rp).code == HL7C_OK);
+  CHECK(rp.typed == 2);
+  CHECK(rp.extras >= 1);
+  hl7c_batch_free(b);
+  hl7c_extractor_free(e);
+}

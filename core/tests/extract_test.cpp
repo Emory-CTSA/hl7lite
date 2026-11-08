@@ -1028,3 +1028,176 @@ TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is fille
   CHECK(r.ex.dictionary(K::dict_obx3).text(cell<std::uint16_t>(b, 0, 0)) == "8867-4^HR^LN");
   CHECK(r.ex.dictionary(K::dict_obx3).text(cell<std::uint16_t>(b, 0, 1)) == "9279-1^RR^LN");
 }
+
+// ---- ISS-229: text items (a single nullable string column takes the field text, no plan lookup) ----
+
+namespace {
+constexpr ColumnDesc kTextX[] = {{"s", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+using SBk = PlanExtractor::StoreBinding;
+// One text item (PID, `field`) into column 0 of kTextX; the message is stored as one row. Returns the cell (nullopt = null).
+struct TextOut {
+  bool null = true;
+  string text;
+  std::vector<Ex> ex;
+  PlanExtractor::StoreResult res;
+};
+TextOut text_store(const string& pid, unsigned field, bool first_rep, unsigned comp, bool trusted = false) {
+  Rig r;
+  r.ex.set_trusted_text(trusted);
+  RecordBatch b{std::span<const ColumnDesc>(kTextX)};
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r" + pid + "\r";
+  SBk::Item it{kPid, field, 0, 1, SBk::text, first_rep, static_cast<std::uint8_t>(comp)};
+  TextOut o;
+  Stored s = store(r, text, kTextX, {it}, b);
+  o.res = s.res;
+  o.ex = s.ex;
+  o.null = !valid(b, 0, 0);
+  if (!o.null) {
+    const Column& k = b.column(0);
+    o.text = string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[0], static_cast<std::size_t>(k.offsets[1] - k.offsets[0]));
+  }
+  return o;
+}
+}  // namespace
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: whole field keeps every repetition; typed, not in extras, no plan lookup") {
+  const TextOut o = text_store("PID|1||123^AB~456^CD||N^M", 3, false, 0);
+  CHECK_FALSE(o.null);
+  CHECK(o.text == "123^AB~456^CD");
+  CHECK(o.res.typed == 1);
+  CHECK(at(o.ex, "PID", 1, 3).empty());
+  // PID-5 has an XPN plan: the text item still stores the raw field (no plan)
+  const TextOut n = text_store("PID|1||123||Doe^Jo^Q", 5, false, 0);
+  CHECK(n.text == "Doe^Jo^Q");
+  CHECK(at(n.ex, "PID", 1, 5).empty());
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: first repetition; later repetitions go to extras with their 0-based position") {
+  const TextOut o = text_store("PID|1||123^AB~456^CD~789", 3, true, 0);
+  CHECK(o.text == "123^AB");
+  const auto e = at(o.ex, "PID", 1, 3);
+  REQUIRE(e.size() == 2);
+  CHECK((e[0].rep == 1 && e[0].comp == -1 && e[0].raw == "456^CD"));
+  CHECK((e[1].rep == 2 && e[1].raw == "789"));
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: component c of the first repetition; the rest goes to extras; a missing component is null") {
+  const TextOut o = text_store("PID|1||123^AB^x&y~456^CD", 3, false, 2);
+  CHECK(o.text == "AB");
+  const auto e = at(o.ex, "PID", 1, 3);
+  REQUIRE(e.size() == 3);
+  CHECK((e[0].rep == 0 && e[0].comp == 0 && e[0].raw == "123"));
+  CHECK((e[1].rep == 0 && e[1].comp == 2 && e[1].raw == "x&y"));
+  CHECK((e[2].rep == 1 && e[2].comp == -1 && e[2].raw == "456^CD"));
+  const TextOut sub = text_store("PID|1||123^AB^x&y", 3, true, 3);   // subcomponents stay in the text
+  CHECK(sub.text == "x&y");
+  const TextOut miss = text_store("PID|1||123^AB", 3, false, 5);
+  CHECK(miss.null);
+  const TextOut empty = text_store("PID|1||123^^C", 3, false, 2);
+  CHECK(empty.null);
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: \"\" (HL7 null), an empty and an absent field are null; a null component too") {
+  CHECK(text_store("PID|1|\"\"|123", 2, false, 0).null);
+  CHECK(text_store("PID|1||123", 2, false, 0).null);          // empty
+  CHECK(text_store("PID|1||123", 30, false, 0).null);         // absent
+  CHECK(text_store("PID|1||123^\"\"^x", 3, false, 2).null);   // "" component
+  CHECK(text_store("PID|1||\"\"~x", 3, true, 0).null);        // "" first repetition
+  CHECK_FALSE(text_store("PID|1|\"\"x|123", 2, false, 0).null);   // only the whole token is the null
+  // a null field leaves nothing typed and nothing extra
+  const TextOut o = text_store("PID|1|\"\"|123", 2, false, 0);
+  CHECK(at(o.ex, "PID", 1, 2).empty());
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: UTF-8 is validated unless the caller trusts the message") {
+  CHECK(text_store("PID|1||h\xC3\xA9llo", 3, false, 0).text == "h\xC3\xA9llo");
+  CHECK(text_store("PID|1||h\xC3\xA9llo", 3, false, 0, true).text == "h\xC3\xA9llo");
+  CHECK_THROWS(text_store("PID|1||a\xFF" "b", 3, false, 0));
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("text items: a column that is not a nullable string leaves the field to extras; store_rows repeats a message item per row") {
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  const Stored s = store(r, msg("2.6", "OBX|1|NM|X||5"), kF32X, {{kPid, 3, 0, 1, SBk::text}}, b);
+  CHECK_FALSE(valid(b, 0, 0));
+  CHECK(s.res.typed == 0);
+  CHECK(at(s.ex, "PID", 1, 3).size() == 1);
+
+  constexpr ColumnDesc cols[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, true}, {"ty", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+  Rig r2;
+  r2.load(msg("2.6", "OBX|1|NM|X||5\rOBX|2|ST|X||hi"));
+  RecordBatch b2{std::span<const ColumnDesc>(cols)};
+  SBk sb;
+  sb.items = {{kPid, 3, 0, 1, SBk::text}, {kObx, 2, 1, 1, SBk::text}};
+  sb.extras_col = 2;
+  r2.ex.store_rows(r2.m, b2, sb, kObx, r2.rep);
+  REQUIRE(b2.rows() == 2);
+  const auto cs = [&](std::size_t c, std::size_t row) {
+    const Column& k = b2.column(c);
+    return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[row], static_cast<std::size_t>(k.offsets[row + 1] - k.offsets[row]));
+  };
+  CHECK((cs(0, 0) == "123" && cs(0, 1) == "123"));
+  CHECK((cs(1, 0) == "NM" && cs(1, 1) == "ST"));
+  CHECK(at(extras_of(b2, 2, 1), "PID", 1, 3).empty());
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("store_unbound: default keeps every unbound field in extras; false skips them, bound and text items unchanged") {
+  const string text = msg("2.6", "OBX|1|NM|X||5~x");
+  std::size_t extras_n[2] = {0, 0};
+  for (const bool unbound : {true, false}) {
+    Rig r;
+    r.load(text);
+    constexpr ColumnDesc cols[] = {kF32[0], {"id", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    SBk sb;
+    sb.items = {{kObx, 5, 0, 1}, {kPid, 3, 1, 1, SBk::text}};
+    sb.extras_col = 2;
+    sb.store_unbound = unbound;
+    const auto res = r.ex.store_message(r.m, b, sb, r.rep);
+    b.end_row();
+    const auto ex = extras_of(b, 2, 0);
+    extras_n[unbound ? 0 : 1] = ex.size();
+    CHECK(res.typed == 2);                                 // bound items identical
+    CHECK(cell<float>(b, 0, 0) == 5.0f);
+    CHECK(valid(b, 1, 0));
+    CHECK(at(ex, "OBX", 1, 5).size() == 1);               // the undecoded repeat of a BOUND field stays in extras
+    CHECK(at(ex, "PID", 1, 1).size() == (unbound ? 1u : 0u));   // PID-1 is unbound
+    CHECK(at(ex, "MSH", 1, 3).size() == (unbound ? 1u : 0u));
+  }
+  CHECK(extras_n[0] > extras_n[1]);
+  CHECK(extras_n[1] == 1);
+}
+
+// frugal: verifies ISS-229
+TEST_CASE("store_rows: a message-level text item over N rows does not grow extras (its leftover repetitions are stored once)") {
+  const string obx = "OBX|1|NM|X||5\rOBX|2|NM|X||6\rOBX|3|NM|X||7";
+  for (const bool unbound : {true, false}) {
+    Rig r;
+    r.load(msg("2.6", obx));
+    // PID-3 is "123"; use a message with a repeated PID-3 instead
+    string t = r.text;
+    const auto p = t.find("PID|1||123");
+    REQUIRE(p != string::npos);
+    t.replace(p, 10, "PID|1||123~456");
+    Rig r2;
+    r2.load(t);
+    constexpr ColumnDesc cols[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    SBk sb;
+    sb.items = {{kPid, 3, 0, 1, SBk::text, true}};
+    sb.extras_col = 1;
+    sb.store_unbound = unbound;
+    r2.ex.store_rows(r2.m, b, sb, kObx, r2.rep);
+    REQUIRE(b.rows() == 3);
+    std::size_t n = 0;
+    for (std::size_t row = 0; row < 3; ++row) n += at(extras_of(b, 1, row), "PID", 1, 3).size();
+    CHECK(n == 1);   // "456", once, in the first row
+  }
+}

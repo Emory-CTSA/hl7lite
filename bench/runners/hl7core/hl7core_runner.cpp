@@ -74,7 +74,8 @@ bool g_full = false;           // --task full: the profile-driven bed-centric bu
 bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is the parse only; the lexical counts are untimed_counts
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
-bool g_bed = false;            // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
+bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
+bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's BedReport when it ends
 constexpr std::size_t kSessKinds = 16;
@@ -549,9 +550,8 @@ struct Hl7coreRunner {
     // frugal: ISS-218
     // --extract-bed (extract task): Session's work as far as PlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
     // (dt), MSH-9 (partition_key: MSH-9.1/9.2 codes), MSH-3, MSH-4, OBX-3, OBX-6 (text dictionaries), MSH-11 and OBX-11 (code, if the version has a table), OBX-5 by
-    // OBX-2 through the built-in router (NM -> float column; NA -> float list column); ISS-228 adds OBR-7/OBR-8 (dt, first OBR). Not mirrored (5a/5b/5c): string
-    // columns, message-level/OBR-group scope, one row per OBX instead of per routed OBX, sibling typing of OBX-5 by OBX-2, value_text/samples_text. The extractor has no string target: MSH-10, PV1-3, OBX-2, -4, -7, -8, -21 (and any
-    // field it cannot type) go as text to the extras column of their row. No value_rules (the emory profile has none; Session routes by its own kind rules). The
+    // OBX-2 through the built-in router (NM -> float column; NA -> float list column); ISS-228 adds OBR-7/OBR-8 (dt, first OBR); ISS-229 binds 11 string columns as text items (MSH-10, PV1-3, PID-3, PID-5, OBR-4, OBR-21,
+    // OBX-2, -4, -7, -8, -21; the message is UTF-8 validated once, text items run trusted). Not mirrored (5b/5c): message-level/OBR-group scope, one row per OBX instead of per routed OBX, sibling typing of OBX-5 by OBX-2, value_text/samples_text. Any field with no binding (or one it cannot type) goes as text to the extras column of their row. No value_rules (the emory profile has none; Session routes by its own kind rules). The
     // shape of OBX-5 differs per row (float vs list), so a message goes to the list batch when its first OBX-2 is NA, else the float batch (one scan, in the timed
     // region). Batches are replaced every g_take_every messages (--group), summing their bytes as `full` does.
     static const std::vector<hl7core::schema::ColumnDesc>& bed_cols(bool wave) {
@@ -569,6 +569,13 @@ struct Hl7coreRunner {
                 // frugal: ISS-228  OBR-7 / OBR-8 (Session's obr_start_ns / obr_end_ns; the first OBR of the message, as Session's first routed OBR for a 1-OBR message)
                 {"obr7_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr7_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obr7_z", HL7C_T_INT16, HL7C_T_INT16, true},
                 {"obr8_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr8_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obr8_z", HL7C_T_INT16, HL7C_T_INT16, true},
+                // frugal: ISS-229  text items (24..32): MSH-10, PV1-3, OBR-4, OBR-21, OBX-2, OBX-4, OBX-7, OBX-8, OBX-21
+                {"msh10", HL7C_T_STRING, HL7C_T_STRING, true}, {"pv1_3", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"obr4", HL7C_T_STRING, HL7C_T_STRING, true}, {"obr21", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"obx2", HL7C_T_STRING, HL7C_T_STRING, true}, {"obx4", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"obx7", HL7C_T_STRING, HL7C_T_STRING, true}, {"obx8", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"obx21", HL7C_T_STRING, HL7C_T_STRING, true},
+                {"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},   // 33, 34 (Session's patient-id inputs, as text)
             };
             if (w) v.push_back({"obx5", HL7C_T_LIST, HL7C_T_FLOAT32, false});
             else v.push_back({"obx5", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true});
@@ -586,8 +593,12 @@ struct Hl7coreRunner {
             sb.items = {{msh, 7, 0, 3}, {0, 0, 3, 4, SB::partition_key}, {0, 0, 7, 1, SB::dict_msh3}, {0, 0, 8, 1, SB::dict_msh4},
                         {kObx, 0, 9, 1, SB::dict_obx3}, {kObx, 0, 10, 1, SB::dict_obx6}, {kObx, 14, 11, 3}, {msh, 11, 14, 2}, {kObx, 11, 16, 2},
                         {kObr, 7, 18, 3}, {kObr, 8, 21, 3},   // frugal: ISS-228
-                        {kObx, 5, 24, 1}};
-            sb.extras_col = 25;
+                        {kPv1, 3, 25, 1, SB::text}, {kObr, 4, 26, 1, SB::text}, {kObr, 21, 27, 1, SB::text},   // frugal: ISS-229 (whole-field text items)
+                        {kObx, 2, 28, 1, SB::text}, {kObx, 4, 29, 1, SB::text}, {kObx, 7, 30, 1, SB::text}, {kObx, 8, 31, 1, SB::text}, {kObx, 21, 32, 1, SB::text},
+                        {msh, 10, 24, 1, SB::text}, {hl7core::segment_tag("PID"), 3, 33, 1, SB::text}, {hl7core::segment_tag("PID"), 5, 34, 1, SB::text},
+                        {kObx, 5, 35, 1}};
+            sb.extras_col = 36;
+            sb.store_unbound = g_store_unbound;   // frugal: ISS-229
             (void)w;
             return sb;
         };
@@ -595,12 +606,14 @@ struct Hl7coreRunner {
         return wave ? wave_ : num;
     }
     static bool process_bed(State& st, sv rec) {
+        if (!hl7core::valid_utf8(rec)) return false;   // frugal: ISS-229  once per message, as Session does; text items then run trusted
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
         const hl7core::Message& m = st.msg;
         if (!st.bed_ex) {
             st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
             st.bed_ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{*st.bed_tp});
             st.bed_ex->set_dictionaries({true, true, true, true});
+            st.bed_ex->set_trusted_text(true);
         }
         bool wave = false;
         for (std::size_t i = 0, n = m.segment_count(); i < n; ++i)
@@ -1247,6 +1260,8 @@ int main(int argc, char** argv) {
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
         if (a == "--router") g_router = true;
         if (a == "--eq") g_eq = true;
+        if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
+        if (a == "--store-unbound=1") g_store_unbound = true;
         if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
@@ -1263,7 +1278,7 @@ int main(int argc, char** argv) {
     if (digit_stats) return digit_stats_mode(argc, argv);
     const int rc = hl7bench::run<Hl7coreRunner>(argc, argv);
     if (g_bed)   // frugal: ISS-218  over all passes (warm-up included): rows per message is the comparable figure
-        std::fprintf(stderr, "extract-bed: all-pass msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_bed_msgs.load(), g_bed_rows.load(),
+        std::fprintf(stderr, "extract-bed: store_unbound=%d all-pass msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_store_unbound ? 1 : 0, g_bed_msgs.load(), g_bed_rows.load(),
                      g_bed_msgs ? double(g_bed_rows) / double(g_bed_msgs) : 0.0, g_bed_typed.load(), g_bed_extras.load());
     if (g_bed)   // frugal: ISS-228  by batch shape, the rows of one message go to one shape
         std::fprintf(stderr, "extract-bed shape: all-pass float rows=%llu list rows=%llu\n", g_bed_rows_shape[0].load(), g_bed_rows_shape[1].load());

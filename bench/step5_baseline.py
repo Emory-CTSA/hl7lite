@@ -19,8 +19,11 @@ DISPATCH = ROOT / "build/release/core/hl7core_dispatch_bench"
 ROWS = (("full", ["--task", "full"]),
         ("full-take g1", ["--task", "full-take", "--group", "1"]),
         ("full-take g100", ["--task", "full-take", "--group", "100"]),
-        ("extract-bed g1", ["--task", "extract", "--extract-bed", "--group", "1"]),
-        ("extract-bed g100", ["--task", "extract", "--extract-bed", "--group", "100"]))
+        # frugal: ISS-229  owner rule 2026-11-07: extract-bed always both store_unbound=1 and =0
+        ("extract-bed g1 unbound1", ["--task", "extract", "--extract-bed", "--group", "1", "--store-unbound=1"]),
+        ("extract-bed g100 unbound1", ["--task", "extract", "--extract-bed", "--group", "100", "--store-unbound=1"]),
+        ("extract-bed g1 unbound0", ["--task", "extract", "--extract-bed", "--group", "1", "--store-unbound=0"]),
+        ("extract-bed g100 unbound0", ["--task", "extract", "--extract-bed", "--group", "100", "--store-unbound=0"]))
 
 
 def spread(v):
@@ -32,7 +35,10 @@ def runner(core, corpus, args, out):
                        capture_output=True, text=True, check=True)
     r = json.loads(out.read_text())[0]
     rpm = re.search(r"^(?:session|extract-bed): .*rows/msg=([\d.]+)", p.stderr, re.M)
-    return r["msgs_per_s"], r["p50_us"], rpm[1] if rpm else "-"
+    ex = re.search(r"^extract-bed: .*typed=(\d+) extras=(\d+)", p.stderr, re.M)
+    msgs = re.search(r"^extract-bed: .*msgs=(\d+)", p.stderr, re.M)
+    epm = f"{int(ex[2]) / int(msgs[1]):.1f}" if ex and msgs and int(msgs[1]) else "-"
+    return r["msgs_per_s"], r["p50_us"], rpm[1] if rpm else "-", epm
 
 
 def main():
@@ -45,10 +51,10 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "r.json"
         for c in a.corpus:
-            print(f"\n### {c}: runner, median (min-max) of {a.repeats}\n\n| row | msgs/s | p50 us | rows/msg |\n|---|---|---|---|")
+            print(f"\n### {c}: runner, median (min-max) of {a.repeats}\n\n| row | msgs/s | p50 us | rows/msg | extras/msg |\n|---|---|---|---|---|")
             for name, args in ROWS:
                 res = [runner(a.core, ROOT / c, args, out) for _ in range(a.repeats)]
-                print(f"| {name} | {spread([x[0] for x in res])} | {st.median(x[1] for x in res):.1f} | {res[0][2]} |")
+                print(f"| {name} | {spread([x[0] for x in res])} | {st.median(x[1] for x in res):.1f} | {res[0][2]} | {res[0][3]} |")
         print(f"\n### dispatch_bench --reps={a.reps}, ns/msg, median (min-max) of {a.repeats}\n\n| corpus | variant | ns/msg |\n|---|---|---|")
         for c in a.corpus:
             runs = []

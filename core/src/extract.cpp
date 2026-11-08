@@ -502,6 +502,53 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
   return true;
 }
 
+// frugal: ISS-229
+// Text item (cost 1): the field text goes straight into its nullable string column, no plan lookup. false = the column has another shape
+// and the caller stores the field whole in extras. Text the item does not store (other repetitions, other components) goes to extras.
+bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
+                               BatchReport& rep) {
+  if (it.ncols != 1 || it.col >= b.column_count()) return false;
+  const ColumnDesc& d = b.column(it.col).desc;
+  if (d.type != HL7C_T_STRING || !d.nullable) return false;
+  const Separators& seps = m.separators();
+  std::string_view txt = f;
+  std::size_t rest = std::string_view::npos;   // start of the second repetition
+  if (it.first_rep || it.comp) {
+    const std::size_t r = f.find(seps.rep);
+    txt = f.substr(0, r);
+    if (r != std::string_view::npos) rest = r + 1;
+  }
+  if (it.comp) {
+    const std::string_view first = txt;
+    txt = {};
+    std::size_t s = 0;
+    for (std::size_t j = 0; s <= first.size(); ++j) {
+      std::size_t e = first.find(seps.comp, s);
+      if (e == std::string_view::npos) e = first.size();
+      if (j + 1 == it.comp) txt = first.substr(s, e - s);
+      else if (extras && e > s) {
+        b.list_push_extra(x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(j), -1, first.substr(s, e - s));
+        ++pushed_, ++rep.undecoded;
+      }
+      s = e + 1;
+    }
+  }
+  if (txt.empty() || txt == std::string_view("\"\"")) b.append_null(it.col);   // "" is the HL7 null (ISS-211)
+  else if (trusted_text_) b.append_bytes_trusted(it.col, txt);
+  else b.append_bytes(it.col, txt);
+  if (extras)
+    for (std::size_t s = rest, k = 1; s != std::string_view::npos && s < f.size(); ++k) {
+      std::size_t e = f.find(seps.rep, s);
+      if (e == std::string_view::npos) e = f.size();
+      if (e > s) {
+        b.list_push_extra(x.col, x.segment, x.set_id, x.field, static_cast<std::int32_t>(k), -1, -1, f.substr(s, e - s));
+        ++pushed_, ++rep.undecoded;
+      }
+      s = e + 1;
+    }
+  return true;
+}
+
 const Code16& PlanExtractor::code_engine(const CodeTableView& v) {
   for (const auto& c : codes_)
     if (c->strings == v.strings && c->refs == v.refs && c->count == v.count && c->table == v.table) return c->eng;
@@ -562,6 +609,15 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     for (std::size_t k = 0; k < sb.items.size(); ++k) {   // ISS-099: dictionary and partition-key items; their field is fixed by the kind
       const StoreBinding::Item& it = sb.items[k];
       if (!it.kind || done_[k]) continue;
+      if (it.kind == StoreBinding::text) {   // ISS-229: bound like a plan item, stored without a plan
+        if (it.tag != tag || it.field != n || (row_tag != 0 && (it.tag == row_tag) != row_items)) continue;
+        if (store_text(m, it, f, b, x, extras, rep)) {
+          done_[k] = 1;
+          ++typed;
+          return;
+        }
+        continue;
+      }
       const bool msh = it.kind == StoreBinding::dict_msh3 || it.kind == StoreBinding::dict_msh4 || it.kind == StoreBinding::partition_key;
       // kind items ignore it.tag (== 0): their effective tag is fixed by the kind (REQ-067)
       if (row_tag != 0 && (segment_tag(msh ? "MSH" : "OBX") == row_tag) != row_items) continue;
@@ -586,7 +642,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
         return;
       }
     }
-    if (!extras) return;
+    if (!extras || !sb.store_unbound) return;   // frugal: ISS-229
     b.list_push_extra(sb.extras_col, name, set_id, x.field, -1, -1, -1, f);   // unbound, no plan, or the binding is used
     ++pushed_;
     ++rep.undecoded;

@@ -37,6 +37,20 @@ def test_extract_matches_cpp_digest(mode):
     assert (r["rounded"], r["too_wide"], r["bad"], r["escaped_names"], r["error"]) == (0, 0, 0, 0, False)
 
 
+# frugal: verifies ISS-229
+def test_string_column_bind_is_a_whole_field_text_item():
+    b = hl7core.new_batch([("obx2", "string", True), ("obx7", "string", True), ("ex", "extras")])
+    e = hl7core.Extractor()
+    e.bind("OBX", 2, 0)
+    e.bind("OBX", 7, 1)
+    e.set_extras(2)
+    e.store_message(b, MSG)   # OBX-2 "NM" (first OBX); OBX-7 empty -> null
+    assert b.validity(0)[0] & 1 == 1 and b.validity(1)[0] & 1 == 0
+    off = b.offsets(0)
+    assert b.data(0).tobytes()[off[0]:off[1]] == b"NM"
+    assert e.report()["typed"] == 1
+
+
 # frugal: verifies REQ-067
 def test_typed_columns_and_extras():
     b, _ = _run("rows")

@@ -118,7 +118,7 @@ tests/fixtures/conformance/README.md "Expected-file history")
   unreleased, append the entry to the ABI 6 section of docs/ABI_CHANGES.md; else a behaviour-only note without a bump
   (ISS-201 precedent). No ABI 7 needed for step 5 (Q6).
 - `hl7c_extractor_*`: behaviour change only: a string column bound with `hl7c_extractor_bind` becomes a whole-field text
-  item (today always null + the field in extras); `""` -> null. Scopes, siblings, text options are C++-only in step 5.
+  item (today always null + the field in extras); `""` -> null. Scopes, siblings, text options are C++-only in step 5. `StoreBinding::store_unbound` (ISS-229, default true; false skips unbound fields) is C++-only too; exposing it through the C ABI is an R10 question.
 - R10 (not decided here): after R2 the Extractor and Session are one engine. Keeping the 12 functions as public API
   implies ABI 7 additions to reach parity (text options, sibling/alternative binding, scope); bench-only moves them with
   `hl7c_scan_*` and the bench binds through C++. Decide once 5f lands.
@@ -143,6 +143,10 @@ f32 `value` converts; inexact counts `rounded`, never null). Q8 changed: remove 
 (alternative DT target) and `b64` (ED/RP encapsulated data) stay as declared unbuilt targets. `decode_sn`: delete only
 after the 5d SN fixtures (comparator, num1, separator/suffix, num2) pass through the `sn_cmp` plan; otherwise give it the
 SN caller. Section 6 clean-up follows this.
+
+5a (owner, 2026-11-07): `StoreBinding::store_unbound` (default true: unbound fields to extras; false: skipped; Session uses
+false in 5e). Measurement rule for every later sub-step: extract-bed is measured with store_unbound=1 and =0 (runner
+`--store-unbound`), both reported; gates (5a extras <= 5, 5c >= 0.95x full-take) apply to store_unbound=0.
 
 ## 9a. Open questions as asked (each with a recommendation)
 

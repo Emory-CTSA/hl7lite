@@ -146,6 +146,13 @@ hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
   if (auto s = check_bindings(e, b); s.code) return s;
   e->counters_stale = true;
+  // frugal: ISS-229  a plan binding (ncols == 1) on a nullable string column is a whole-field text item for this batch
+  for (auto& it : e->sb.items) {
+    using SB = hl7core::PlanExtractor::StoreBinding;
+    if (it.kind != SB::plan && it.kind != SB::text) continue;
+    const auto& d = b->b.column(it.col).desc;
+    it.kind = it.ncols == 1 && d.type == HL7C_T_STRING && d.nullable ? SB::text : SB::plan;
+  }
   try {
     const hl7core::Status ps = hl7core::parse(std::string_view(msg, static_cast<std::size_t>(len)), e->msg);
     if (!ps.ok()) return err(HL7C_E_PARSE, ps.pos);

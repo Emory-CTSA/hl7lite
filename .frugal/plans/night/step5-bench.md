@@ -1,5 +1,7 @@
 # Step 5.0 baseline (ISS-228): Session vs extract-bed
 
+Measurement rule (owner 2026-11-07): extract-bed always both store_unbound=1 and =0 (runner `--store-unbound=1|0`, default 1; bench/step5_baseline.py prints both).
+
 Baseline commit: 99c01f2 (step 4 landed) plus the ISS-228 bench-only edits (runner rows/msg print, OBR-7/OBR-8 in the extract-bed binding,
 bench/step5_baseline.py). Release build. Agent run on a shared WSL2 host (i7-11850H, `taskset -c 2`): indicative only; the owner reruns on an idle core.
 Regression rule (plan section 4): a Session median below baseline median minus the baseline min-max spread is a regression.
@@ -61,3 +63,33 @@ Variants a_direct, b_fixed, b_routed, b_cached, b_extobx5 and c_store (store_row
 | vitals | vitals | 234 (228-304) | 195 (191-210) | 251 (250-267) | 238 (232-252) | 211 (206-222) | 7199 (7006-7879) |
 | waveform | wave | 4565 (4457-4823) | 3948 (3891-4040) | 3992 (3969-4011) | 3995 (3981-4091) | 4003 (3972-4055) | 19391 (19047-19891) |
 (c) vitals / (a): 14x (mixed), 31x (vitals); wave 4.9x (mixed), 4.2x (waveform). Noise: mixed a_direct and vitals a_direct spreads are 5-30%.
+
+## 5a (ISS-229): text items; same host and protocol (taskset -c 2, 5 repeats, median (min-max)), uncommitted tree on 57a92a4
+Change: `StoreBinding::Item` kind `text` (first_rep, comp), `store_text` in extract.cpp, `set_trusted_text`; C ABI `hl7c_extractor_bind` on a nullable
+string column = text item (behaviour only). Extract-bed binds 11 string columns as text items (MSH-10, PV1-3, PID-3, PID-5, OBR-4, OBR-21, OBX-2/-4/-7/-8/-21),
+validates each message once (valid_utf8) and runs trusted. Rows/msg unchanged (2.994 mixed).
+- extras/msg, mixed: 36.2 -> 25.5 (typed 13.9 -> 24.6). EXIT CRITERION (<= 5) NOT MET: the remaining ~25 are fields Session does not read and the
+  extractor keeps by contract (nothing dropped): OBX-1 2.9, OBX-9/-12/-15 1.5 each, MSH-2/5/6/12, PID-1/2/7/8, PV1-1/2, OBR-1/3/11/23 ~1 each.
+  Binding them as text would only be a sink; <= 5 needs a "drop unbound" option (core feature, not in 5a) or those fields bound too.
+- Runner, mixed msgs/s: extract-bed g1 29319 (29159-29452) vs 33382 (29207-33973); g100 47265 (47242-47669) vs 48708 (47805-49615). Not up: the binding
+  now materializes 11 more string columns per row (message-level ones repeated per row) and validates the whole message; extras were never the only cost.
+  Session rows moved with the host (full 111864 vs 93097, full-take g1 32567 vs 28802, g100 109159 vs 97787): extract-bed / full-take g1 0.90x, g100 0.43x.
+  vitals extract-bed g1 42219 vs 49055; others in the script output.
+- dispatch_bench (ns/msg, mixed vitals / mixed wave / vitals / waveform): a_direct 497 (490-506) vs 464; 4388 vs 4458; 227 vs 234; 4394 vs 4565.
+  b_fixed 482 vs 437 (+10%); b_routed 548 vs 511; b_cached 532 vs 489; b_extobx5 500 vs 456 (mixed vitals only, +7-10% on every variant, including
+  put() paths this change does not touch: host drift; all other rows within 5%, mostly faster). c_store mixed vitals 6292 vs 6596.
+  Rerun mixed vitals on an idle core to confirm.
+- Conformance: ctest 417/417; extract.canon, session.canon, digests untouched.
+
+### 5a update: `StoreBinding::store_unbound` (owner decision, A); both variants, mixed.hl7 (rerun, same protocol; Session rows drifted again)
+Session: full 100760, full-take g1 31082 (29542-31749), g100 102902 (97756-107064).
+| extract-bed | extras/msg | g1 msgs/s | g1 / full-take | g100 msgs/s | g100 / full-take |
+|---|---|---|---|---|---|
+| 5.0 baseline | 36.2 | 33382 (29207-33973) | 1.16x (of 28802) | 48708 (47805-49615) | 0.50x (of 97787) |
+| store_unbound=1 | 25.5 | 26826 (25890-28844) | 0.86x | 45477 (38470-47021) | 0.44x |
+| store_unbound=0 | 0.6 | 31140 (25965-31627) | 1.00x | 51006 (46765-51508) | 0.50x |
+Exit criterion (applies to store_unbound=0): extras/msg 0.6 <= 5 MET. The 0.6 left are undecoded parts of bound fields (they stay in extras by contract).
+Other corpora (g1 / g100 msgs/s): vitals unbound1 42021 / 83956, unbound0 47063 / 96871 (baseline 49055 / 94331); waveform unbound1 20521 / 37311, unbound0 26023 / 39547
+(baseline 26295 / 37220). g100 stays about 0.5x of Session full-take: per-row re-store of message-level segments (5b), not extras.
+dispatch_bench: a_direct mixed vitals 495 (478-516), wave 4412, vitals 240, waveform 4468 (one outlier spread 4264-8809, shared host); b_fixed 482 / 3830 / 208;
+c_store mixed vitals 6251: unchanged vs the first 5a run, +7% on mixed vitals vs 5.0 across all variants (host drift).
