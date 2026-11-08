@@ -139,31 +139,46 @@ void null_tokens(std::string_view text, const Separators& s, NumberCounts& c) {
   });
 }
 
-// frugal: ISS-233  list positions: separators (rep, comp) + 1, empty tokens included (Session's sample_tokens rule); SSE2 (x86-64
-// baseline) counts 16 bytes per compare, the scalar loop takes the tail and any other target
-std::size_t list_tokens(std::string_view t, const Separators& s) {
-  std::size_t n = 1, i = 0;
+// frugal: ISS-236  the list positions (separators + 1, empty ones included: Session's sample_tokens rule, ISS-233) the bulk decode stored nothing for, in order, each as position * 2 + is_bad: an empty
+// one (a separator at either end or two in a row; looked for only with `empties`) and a rejected one (`bad`: the start offsets of the bad
+// tokens, ascending, from decode_floats_marked). SSE2 tests 16 bytes per compare and counts the separators of a chunk with no gap at once.
+void list_gaps(std::string_view t, const Separators& s, const std::vector<std::size_t>& bad, bool empties, std::vector<std::uint64_t>& g) {
+  g.clear();
+  std::size_t nb = 0, seps = 0, i = 0;
+  bool prev = true;   // the byte before i is a separator; true at the start, where a separator ends an empty first position
 #if defined(__SSE2__)
   const __m128i vr = _mm_set1_epi8(s.rep), vc = _mm_set1_epi8(s.comp);
   for (; i + 16 <= t.size(); i += 16) {
+    if (!empties && nb == bad.size()) return;
     const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t.data() + i));
-    n += static_cast<std::size_t>(std::popcount(static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, vr), _mm_cmpeq_epi8(v, vc))))));
+    const unsigned m = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, vr), _mm_cmpeq_epi8(v, vc))));
+    unsigned em = empties ? m & ((m << 1) | static_cast<unsigned>(prev)) : 0u;   // separators that end an empty position
+    for (;;) {   // the gaps of this chunk in byte order (an empty one ends at a separator, a bad one starts at a non-separator)
+      const unsigned be = em ? static_cast<unsigned>(std::countr_zero(em)) : 16u;
+      const unsigned bb = nb < bad.size() && bad[nb] < i + 16 ? static_cast<unsigned>(bad[nb] - i) : 16u;
+      if (be == bb) break;   // both 16: none left
+      const unsigned at = be < bb ? be : bb;
+      g.push_back((seps + static_cast<std::size_t>(std::popcount(m & ((1u << at) - 1u)))) * 2 + (be < bb ? 0u : 1u));
+      if (be < bb) em &= em - 1u;
+      else ++nb;
+    }
+    seps += static_cast<std::size_t>(std::popcount(m));
+    prev = (m >> 15) & 1u;
   }
 #endif
-  for (; i < t.size(); ++i) n += static_cast<std::size_t>((t[i] == s.rep) | (t[i] == s.comp));
-  return n;
-}
-
-// frugal: ISS-233  every list position of `t` (split on rep and comp), empty ones included, in order
-template <class F>
-void each_position(std::string_view t, const Separators& s, F&& f) {
-  for (std::size_t i = 0;;) {
-    std::size_t e = i;
-    while (e < t.size() && t[e] != s.rep && t[e] != s.comp) ++e;
-    f(t.substr(i, e - i));
-    if (e >= t.size()) return;
-    i = e + 1;
+  for (; i < t.size(); ++i) {
+    if (!empties && nb == bad.size()) return;
+    const bool sep = t[i] == s.rep || t[i] == s.comp;
+    if (sep) {
+      if (prev && empties) g.push_back(seps * 2);
+      ++seps;
+    } else if (prev && nb < bad.size() && bad[nb] == i) {
+      g.push_back(seps * 2 + 1);
+      ++nb;
+    }
+    prev = sep;
   }
+  if (empties && prev) g.push_back(seps * 2);   // a trailing separator (or no text): the last position is empty
 }
 
 std::uint8_t digits_given(std::string_view t) {
@@ -350,30 +365,61 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     };
     // frugal: ISS-231  the list decodes straight into the column's open list (Session's ISS-152 path): grow by the token count, decode;
     // no copy through a scratch vector and no per-item push
-    // frugal: ISS-233  every position is kept (Q4): when a token is empty, `""` (counted empty) or bad (counted bad; with `keep_bad` its
-    // text goes to extras at its position), the list is redone token by token with NaN at that position
+    // frugal: ISS-233  every position is kept (Q4): an empty or `""` token (counted empty) and a bad one (counted bad; with `keep_bad` its
+    // text goes to extras at its position) hold NaN
+    // frugal: ISS-236  one bulk decode for every list: it packs the stored values and reports where each bad token starts; only then are
+    // the gaps found (list_gaps) and the values moved apart from the back, run by run, with NaN in each gap. No token is decoded twice.
     const auto list_decode = [&](unsigned k, std::string_view text, std::uint32_t rp, bool keep_bad) {
-      const std::size_t nt = list_tokens(text, seps);
-      float* const out = b.list_grow_f32(a[k].at, nt);
-      const EngineOps* const f32 = engine_ops(EngineId::f32);
-      ValueCount c = f32->decode(set_.erased(EngineId::f32), text, seps, out, nt);
-      if (c.parsed != nt || c.bad != 0) {
-        c = ValueCount{};
-        std::size_t j = 0;
-        each_position(text, seps, [&](std::string_view tok) {
-          float v = std::numeric_limits<float>::quiet_NaN();
-          if (tok.empty() || hl7_null(tok)) {
-            ++c.empty;
-          } else {
-            std::uint64_t one[2];
-            const ValueCount t = f32->decode(set_.erased(EngineId::f32), tok, seps, one, 1);
-            if (t.parsed != 0) std::memcpy(&v, one, sizeof v);
-            else if (keep_bad) push_tok(k, rp, text, tok, true);
-            c.add(t);
+      // frugal: ISS-236  grow by a bound on the stored values ((size + 1) / 2 non-empty tokens) plus 16 spare slots, trim to the positions
+      // after: the window and lock kernels run only with 16 free slots (cap - j >= 16), so with an exact capacity the last 16 tokens of
+      // every list went to the scalar tier. The decode counts the positions (parsed + bad + empty), so no separate pass counts them.
+      constexpr std::size_t kSpare = 16;
+      const std::size_t cap = (text.size() + 1) / 2 + 1 + kSpare;
+      float* out = b.list_grow_f32(a[k].at, cap);
+      bad_at_.clear();
+      std::size_t empties = 0;
+      ValueCount c = set_.get<F32>().decode_marked(text, seps, out, cap, bad_at_, empties);
+      const std::size_t nt = c.parsed + c.bad + empties;
+      if (nt > cap) out = b.list_grow_f32(a[k].at, nt - cap) - cap;   // mostly empty positions: room for every one
+      if (c.parsed != nt) {
+        list_gaps(text, seps, bad_at_, empties != 0, gaps_);
+        std::size_t j = nt, v = c.parsed;   // positions [0, j) still to place, values out[0, v) still packed
+        for (std::size_t q = gaps_.size(); q-- > 0;) {
+          const std::size_t p = static_cast<std::size_t>(gaps_[q] >> 1), run = j - p - 1;
+          v -= run;
+          std::memmove(out + p + 1, out + v, run * sizeof(float));
+          out[p] = std::numeric_limits<float>::quiet_NaN();
+          j = p;
+        }
+        c.empty += empties;
+        // the bad tokens in text order: `""` is no value (empty, nothing to extras); the others go to extras at their position (push_tok's
+        // rule, with the repetition / component count of a stream entry carried from one bad token to the next)
+        const PlanEntry& e = plan.e[k];
+        std::size_t scan = 0;
+        std::uint32_t reps = 0, comps = 0;
+        for (const std::size_t o : bad_at_) {
+          std::size_t end_o = o;
+          while (end_o < text.size() && text[end_o] != seps.rep && text[end_o] != seps.comp) ++end_o;
+          const std::string_view tok = text.substr(o, end_o - o);
+          if (hl7_null(tok)) {
+            --c.bad, ++c.empty;
+            continue;
           }
-          out[j++] = v;
-        });
+          if (!keep_bad) continue;
+          if (e.comp != 0) {
+            push_entry(e, rp, tok, true);
+          } else if (tok.size() == text.size()) {
+            push(-1, -1, -1, tok, true);
+          } else {
+            for (; scan < o; ++scan) {
+              if (text[scan] == seps.rep) ++reps, comps = 0;
+              else if (text[scan] == seps.comp) ++comps;
+            }
+            push(static_cast<std::int32_t>(reps), static_cast<std::int32_t>(comps), -1, tok, true);
+          }
+        }
       }
+      if (cap > nt) b.list_trim_f32(a[k].at, cap - nt);
       slot[k].have = true;
       count(c);
     };

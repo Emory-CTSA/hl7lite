@@ -1663,6 +1663,122 @@ TEST_CASE("5d: a float list keeps every position; a bad, empty or \"\" token is 
   }
 }
 
+// frugal: verifies ISS-236
+// Long float lists: the one-pass decode with its gaps placed afterwards equals a token-by-token reference (each position decoded on its
+// own, NaN for empty / `""` / bad, the bad token's text to extras at its repetition / component) in every value bit, every counter and
+// every extras entry; gaps at the start, the end, the middle, adjacent, everywhere and nowhere, behind runs the lock and window kernels take.
+TEST_CASE("5d: long float lists with gaps equal the per-token reference (values, counters, extras)") {
+  constexpr ColumnDesc kListX[] = {kList[0], kExtras};
+  const Separators sp;
+  const auto bits = [](float f) {
+    std::uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+  };
+  struct Want {
+    std::vector<float> v;
+    NumberCounts c;
+    std::vector<std::tuple<int, int, string>> ex;   // rep, comp, raw
+  };
+  const auto reference = [&](const string& t) {
+    Want w;
+    int reps = 0, comps = 0;
+    std::size_t i = 0;
+    for (;;) {
+      std::size_t e = i;
+      while (e < t.size() && t[e] != '~' && t[e] != '^') ++e;
+      const string tok = t.substr(i, e - i);
+      float v = std::numeric_limits<float>::quiet_NaN();
+      if (tok.empty() || tok == "\"\"") {
+        ++w.c.empty;
+      } else {
+        float one[1];
+        NumberCount c;
+        if (decode_floats(tok, sp, one, 1, c) == 1) v = one[0];
+        else if (tok.size() == t.size()) w.ex.emplace_back(-1, -1, tok);
+        else w.ex.emplace_back(reps, comps, tok);
+        w.c.add(c);
+      }
+      w.v.push_back(v);
+      if (e >= t.size()) break;
+      if (t[e] == '~') ++reps, comps = 0;
+      else ++comps;
+      i = e + 1;
+    }
+    return w;
+  };
+  // the lists: n tokens, token i from `tok(i)`, separators mostly '~' with '^' now and then
+  std::vector<std::pair<string, string>> cases;
+  const auto list = [&](const char* name, std::size_t n, auto tok) {
+    string s;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (i) s += (i % 37 == 0) ? '^' : '~';
+      s += tok(i);
+    }
+    cases.emplace_back(name, s);
+  };
+  const auto good = [](std::size_t i) { return (i / 1000) % 2 ? std::to_string(static_cast<int>(i % 2000) - 1000) : std::to_string(i % 100) + "." + std::to_string(i % 10); };
+  constexpr std::size_t kN = 10000;
+  list("none bad", kN, good);
+  list("bad first", kN, [&](std::size_t i) { return i == 0 ? string("x") : good(i); });
+  list("bad last", kN, [&](std::size_t i) { return i == kN - 1 ? string("1e5") : good(i); });
+  list("bad middle", kN, [&](std::size_t i) { return i == kN / 2 ? string("1.2.3") : good(i); });
+  list("adjacent bad, empty and \"\"", kN, [&](std::size_t i) {
+    const std::size_t r = i % 1500;
+    return r == 700 ? string("abc") : r == 701 ? string() : r == 702 ? string("\"\"") : r == 703 ? string("-") : r == 704 ? string("--5") : good(i);
+  });
+  list("all bad", kN, [](std::size_t i) { return i % 3 ? string("x") + std::to_string(i) : string("NaN"); });
+  list("all empty", kN, [](std::size_t) { return string(); });
+  list("all \"\"", kN, [](std::size_t) { return string("\"\""); });
+  list("empty ends", kN, [&](std::size_t i) { return i == 0 || i == kN - 1 || i == 17 ? string() : good(i); });
+  list("\"\" ends", kN, [&](std::size_t i) { return i == 0 || i == kN - 1 ? string("\"\"") : good(i); });
+  list("wide and rounded", kN, [&](std::size_t i) {
+    return i % 501 == 0 ? string("99999999999999999999999999999999999999999") : i % 333 == 0 ? string("16777217") : i % 777 == 0 ? string("x") : good(i);
+  });
+  std::uint64_t seed = 0x236;
+  list("random mix", kN, [&](std::size_t i) {
+    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+    switch ((seed >> 33) % 23) {
+      case 0: return string();
+      case 1: return string("\"\"");
+      case 2: return string("x");
+      case 3: return string("2e3");
+      default: return good(i);
+    }
+  });
+  for (const char* t : {"x", "\"\"~", "~", "^^", "1~x", "x^1", "~1", "1~", "1^\"\"^x^", "12345678901234567890~a~b~c"}) cases.emplace_back(t, t);
+  for (const auto& [name, text] : cases) {
+    INFO(name);
+    const Want w = reference(text);
+    for (const bool with_extras : {true, false}) {
+      INFO(with_extras);
+      Rig r;
+      RecordBatch b{with_extras ? std::span<const ColumnDesc>(kListX) : std::span<const ColumnDesc>(kList)};
+      std::vector<Ex> ex;
+      if (with_extras) {
+        ex = at(store(r, obx_msg("OBX|1|NA|X||" + text), kListX, {{kObx, 5, 0, 1}}, b).ex, "OBX", 1, 5);
+      } else {
+        r.load(obx_msg("OBX|1|NA|X||" + text));
+        r.put(kObx, 5, b, 1);
+      }
+      REQUIRE(list_len(b, 0, 0) == w.v.size());
+      std::size_t diff = 0;
+      for (std::size_t i = 0; i < w.v.size(); ++i) diff += bits(list_at(b, 0, 0, i)) != bits(w.v[i]);
+      CHECK(diff == 0);
+      CHECK(r.rep.values == w.c);
+      if (!with_extras) continue;
+      REQUIRE(ex.size() == w.ex.size());
+      for (std::size_t i = 0; i < ex.size(); ++i) {
+        INFO(i);
+        CHECK(ex[i].rep == std::get<0>(w.ex[i]));
+        CHECK(ex[i].comp == std::get<1>(w.ex[i]));
+        CHECK(ex[i].sub == -1);
+        CHECK(ex[i].raw == std::get<2>(w.ex[i]));
+      }
+    }
+  }
+}
+
 // frugal: verifies ISS-215
 // frugal: verifies ISS-232
 // frugal: verifies ISS-232

@@ -227,6 +227,14 @@ class F32 {
     decode_floats(field, seps, out, cap, c);
     return ValueCount{c};
   }
+  // frugal: ISS-236  decode() that also reports the bad token starts and the empty positions (decode_floats_marked); out of line, as
+  // decode() is behind the engine table, so the decode loops stay out of the caller
+  HL7CORE_NOINLINE ValueCount decode_marked(std::string_view field, const Separators& seps, float* out, std::size_t cap,
+                                            std::vector<std::size_t>& bad_at, std::size_t& empty) const {
+    NumberCount c;
+    decode_floats_marked(field, seps, out, cap, c, bad_at, empty);
+    return ValueCount{c};
+  }
   EngineResult<float> reference(std::string_view token) const { return detail::ref_f32(token); }
 };
 

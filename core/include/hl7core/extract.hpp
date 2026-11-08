@@ -380,6 +380,8 @@ class PlanExtractor {
   unsigned char last_n_ = 255;
   std::uint64_t last_key_ = 0;
   std::vector<std::uint64_t> buf_;
+  std::vector<std::size_t> bad_at_;   // frugal: ISS-236  list decode: start offsets of the bad tokens
+  std::vector<std::uint64_t> gaps_;   // frugal: ISS-236  list decode: positions with no stored value (list_gaps)
   struct CodeSlot {   // one engine per generated dictionary (the hash is built once)
     const std::string_view* strings;
     const std::uint16_t* refs;

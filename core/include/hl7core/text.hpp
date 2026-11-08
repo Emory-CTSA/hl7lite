@@ -12,6 +12,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "hl7core/report.hpp"
 #include <type_traits>
@@ -2456,12 +2457,20 @@ HL7CORE_NOINLINE bool floats_lock(const char*& p, const char* end, char rep, cha
 namespace detail {
 // Tiny fields (under 16 bytes, S3a): one fused pass per token, no vector setup; at most 15 digits, so the mantissa cannot overflow a uint64_t.
 // A plain decimal of at most 8 digits with m <= 2^24 is converted at once, everything else is float_slow's (from_chars) to decide.
+// frugal: ISS-236  the default token marker of the float decoders: nothing. decode_floats_marked passes one that records the start of
+// each bad token (bad) and counts the empty positions the scalar loops skip (empty: a separator where a token would start).
+struct NoMark {
+  void bad(const char*) const {}
+  void empty() const {}
+};
 // frugal: REQ-050
 // frugal: DES-027
-HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, char comp, float* out, std::size_t cap, NumberCount& c) {
+template <class Mark = NoMark>
+HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, char comp, float* out, std::size_t cap, NumberCount& c, Mark mark = {}) {
   std::size_t j = 0;
   while (p != end) {
     if (*p == rep || *p == comp) {  // empty token
+      mark.empty();
       ++p;
       continue;
     }
@@ -2501,6 +2510,7 @@ HL7CORE_HOT std::size_t floats_tiny(const char* p, const char* end, char rep, ch
       if (j < cap) out[j++] = v;
     } else {
       ++c.bad;
+      mark.bad(t);
     }
     if (p != end) ++p;
   }
@@ -2538,9 +2548,11 @@ HL7CORE_HOT bool float_one(const char* t, std::size_t n, float& v) {
 }  // namespace detail
 
 namespace detail {
-// UseWindow false: the scalar tier only, with the 16-byte token-end search (benchmark baseline).
-template <bool UseWindow>
-inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c) {
+// UseWindow false: the scalar tier only, with the 16-byte token-end search (benchmark baseline). mark.bad(t): the start of every bad token;
+// mark.empty(): every empty position but a trailing one (only the scalar tier rejects a token or skips an empty one; the window and lock
+// kernels decline a window that holds either).
+template <bool UseWindow, class Mark = NoMark>
+inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c, Mark mark = {}) {
   c = NumberCount{};
   const char* p = obx5.data();
   const char* const end = p + obx5.size();
@@ -2555,6 +2567,7 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
 #endif
   while (p != end) {
     if (*p == rep || *p == comp) {  // empty token
+      mark.empty();
       ++p;
       continue;
     }
@@ -2614,10 +2627,11 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
         if (j < cap) out[j++] = v;
       } else {
         ++c.bad;
+        mark.bad(t);
       }
       if (p != end) ++p;
       ++done;
-      while (p != end && (*p == rep || *p == comp)) ++p;  // empty tokens
+      while (p != end && (*p == rep || *p == comp)) mark.empty(), ++p;  // empty tokens
     } while (done < burst && p != end);
 #if HL7CORE_NUMBER_WINDOW32
     skip -= skip < done ? skip : done;
@@ -2644,6 +2658,39 @@ inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, 
     return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
   }
   return detail::decode_floats_impl<true>(obx5, seps, out, cap, c);
+}
+
+// frugal: ISS-236  decode_floats (the same values, counts and result) that also reports what a list caller needs to keep every position
+// without decoding token by token again: bad_at gets the byte offset in obx5 of the start of every bad token, in text order (c.bad of
+// them), and `empty` the number of empty positions (a separator at either end or two in a row; an empty text is one). Positions (the
+// separators + 1) = c.parsed + c.bad + empty.
+namespace detail {
+struct ListMark {
+  const char* base;
+  std::vector<std::size_t>* bad_at;
+  std::size_t* empties;
+  void bad(const char* t) const { bad_at->push_back(static_cast<std::size_t>(t - base)); }
+  void empty() const { ++*empties; }
+};
+}  // namespace detail
+inline std::size_t decode_floats_marked(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCount& c,
+                                        std::vector<std::size_t>& bad_at, std::size_t& empty) {
+  empty = obx5.empty() || obx5.back() == seps.rep || obx5.back() == seps.comp;   // the trailing position (the loops do not see it)
+  const detail::ListMark mark{obx5.data(), &bad_at, &empty};
+  if (obx5.size() < 16) {
+    if (obx5.size() - 1 < 8 && cap && !detail::is_number_char(seps.rep) && !detail::is_number_char(seps.comp)) {
+      float v;
+      if (detail::float_one(obx5.data(), obx5.size(), v)) {
+        HL7CORE_NSTAT(floats_scalar_tok, 1);
+        out[0] = v;
+        c = NumberCount{1, 0, 0, 0};
+        return 1;
+      }
+    }
+    c = NumberCount{};
+    return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c, mark);
+  }
+  return detail::decode_floats_impl<true>(obx5, seps, out, cap, c, mark);
 }
 
 // ---- the number API names (ISS-074, ISS-198, DES-034): float32 is the default; the double engine is the f64 engine ----

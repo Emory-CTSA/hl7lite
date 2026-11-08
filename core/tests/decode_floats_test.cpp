@@ -30,6 +30,7 @@ namespace {
 struct Ref {
   std::vector<float> v;
   NumberCount c;
+  std::vector<std::size_t> bad_at;   // start offsets of the bad tokens (decode_floats_marked, ISS-236)
 };
 
 bool is_dig(char ch) { return ch >= '0' && ch <= '9'; }
@@ -103,6 +104,7 @@ Ref reference(string_view s, const Separators& sp) {
       ++r.c.too_wide;
     } else {
       ++r.c.bad;
+      r.bad_at.push_back(i);
     }
     i = e;
   }
@@ -116,6 +118,7 @@ std::uint32_t bits(float f) {
 }
 
 // frugal: verifies REQ-051
+// frugal: verifies ISS-236
 // Runs decode_floats on an exact-size copy of `s` with an exact-size output of `cap` floats and compares with the reference.
 void check(string_view s, const Separators& sp, std::size_t cap, const char* what) {
   const auto in = std::make_unique<char[]>(s.size() ? s.size() : 1);
@@ -138,6 +141,21 @@ void check(string_view s, const Separators& sp, std::size_t cap, const char* wha
     std::fprintf(stderr, "  input: %.200s\n", string(s).c_str());
   }
   REQUIRE(same);
+  // decode_floats_marked: the same result, counts and values, the start of every bad token in order and the empty positions (ISS-236)
+  const auto out2 = std::make_unique<float[]>(cap ? cap : 1);
+  NumberCount c2;
+  std::vector<std::size_t> marks;
+  std::size_t empty = 99;
+  const std::size_t n2 = decode_floats_marked(string_view(in.get(), s.size()), sp, out2.get(), cap, c2, marks, empty);
+  std::size_t want_empty = 0;
+  for (std::size_t i = 0; i <= s.size(); ++i)   // a position that ends (at a separator or the end) where it starts
+    want_empty += (i == s.size() || s[i] == sp.rep || s[i] == sp.comp) && (i == 0 || s[i - 1] == sp.rep || s[i - 1] == sp.comp);
+  INFO(what);
+  REQUIRE(n2 == n);
+  REQUIRE(c2 == c);
+  REQUIRE(marks == ref.bad_at);
+  REQUIRE(empty == want_empty);
+  for (std::size_t k = 0; k < n; ++k) REQUIRE(bits(out2[k]) == bits(out[k]));
 }
 void check(string_view s, const char* what) {
   const Separators sp;
