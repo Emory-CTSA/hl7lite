@@ -1,0 +1,6 @@
+[
+  {"ref": "$1", "type": "issue", "title": "frugal index reports edited C++ files unchanged, so test selection never narrows",
+   "tags": ["bug"],
+   "body": "Found in hl7lite 2026-11-08: after edits to core/src/batch.cpp and extract.cpp, `frugal index` printed `parsed: 0  unchanged: 383`, and every `frugal test --changed` printed \"selected test names not found in ctest -N (stale index or renamed test)\" and ran the whole ctest suite. Runs pass but cost the full suite each time.\n\nFix plan: check the indexer's change detection for edited C++ files (mtime/hash stamp), and how selected test names map to `ctest -N` names; report which in the summary.\n\nAcceptance: regression test indexes a fixture C++ file, edits it, asserts `parsed: 1`; a narrow selection on a ctest project runs only the selected tests.",
+   "links": {"part_of": ["REQ-060"]}}
+]
