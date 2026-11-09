@@ -207,6 +207,8 @@ class PlanExtractor {
       //          `comp` 0 = the whole text, c = component c (1-based) of the first repetition. "" (HL7 null), an empty or absent
       //          slice -> null. UTF-8 is validated unless set_trusted_text(true). Text this item does not store (later repetitions,
       //          other components) goes to extras like any unbound text. A column of another shape leaves the field to extras.
+      //          Several text items may bind one field (ISS-234: OBR-4 whole and OBR-4.1): each stores its part; only the first one's
+      //          leftover text goes to extras. A plan item of a field a text item took stays null.
       //  fill (ISS-230): `col`/`ncols` are columns the caller fills (store_rows' ScopeFill), once per scope instance; `tag`/`field` unused.
       std::uint8_t kind = 0;
       bool first_rep = false;      // text items only
@@ -221,7 +223,8 @@ class PlanExtractor {
       // column: the value converts to the column's type, an inexact conversion counts `rounded`); the other siblings get null. When
       // nothing fits, the first sibling takes it as a single item would (what fits typed, the rest extras), unless a raw sibling exists.
       // A text item with when = inexact bound to the same (tag, field, scope) is the raw sibling: the field whole (`""` -> null) when
-      // the typed value is null, rounded, too wide, bad or partly undecoded, else null; with a raw sibling the field's undecoded parts
+      // the typed value is null, rounded, too wide, bad or partly undecoded (ISS-234: or has text in a component / subcomponent no plan
+      // entry names, e.g. the CQ unit), else null; with a raw sibling the field's undecoded parts
       // do not also go to extras (the raw text keeps them). A single plan item (no sibling, no raw sibling) behaves as before.
       std::uint8_t when = 0;   // text items only: When
     };
@@ -229,6 +232,10 @@ class PlanExtractor {
     enum Scope : std::uint8_t { row = 0, message, parent };
     enum When : std::uint8_t { always = 0, inexact };
     std::vector<Item> items;
+    // frugal: ISS-234  kNoExtras: the batch has no extras column (Session's bed records): nothing is pushed to extras (undecoded parts
+    // are only counted, as without ExtraCtx) and no extras list is closed per row. A text item may then also bind a NON-nullable string
+    // column: the text as is ("" and `""` included), an absent field the empty string.
+    static constexpr std::size_t kNoExtras = static_cast<std::size_t>(-1);
     std::size_t extras_col = 0;
     // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
     // caller that reads only its bound fields, e.g. Session). Undecoded parts of a BOUND field still go to extras either way.
@@ -375,6 +382,7 @@ class PlanExtractor {
   bool store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
   bool store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
   bool trusted_text_ = false;
+  bool no_extras_ = false;   // frugal: ISS-234  the store call in hand has a kNoExtras binding
   unsigned ver_ = 0;
   bool have_ver_ = false;
   unsigned char last_n_ = 255;

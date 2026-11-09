@@ -30,21 +30,28 @@ trailer:   # appended to the `common` kinds only; the named groups below carry n
 # the bed_/patient_ prefixes; `common` and `trailer` stay for a future generic record. `W` = the whole field, all
 # repetitions, one string.
 # In the named-group kinds HL7 `""` (explicit null) and "" are null in every nullable string column (ISS-144, O-8).
+# `source:` (Q5, ISS-234; emitted by schemagen as schema::column_source): the HL7 field a bed-kind column is filled from, read
+# by the Session site layer to bind the column to a PlanExtractor item. Grammar: SEG-N (the whole field, all repetitions),
+# SEG-N[1] (the first repetition), SEG-N.C (component C of the first repetition), each optionally followed by " inexact" (the
+# raw-text sibling: the whole field when the typed value of the same field is not exact). A string column takes the text, a
+# timestamp_ns column the parsed time (Session time rules), any other type the value decoded by the field's router plan.
+# A column with no source is derived by the site layer (recipes, row ordinals, offsets). The scope follows the segment:
+# MSH/PID/PV1/EVN once per message, OBR once per OBR, OBX per row.
 groups:
   bed_common:   # msg_header: bed-centric rows and adt_event: bed identity, no patient columns (3.1)
-    - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7 message time, UTC"}
+    - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, source: MSH-7, doc: "MSH-7 message time, UTC"}
     - {name: msg_tz_offset_min, type: int16, nullable: true, unit: min, doc: "source UTC offset of msg_time_ns"}
-    - {name: control_id, type: string, doc: "MSH-10 message control id"}
+    - {name: control_id, type: string, source: "MSH-10[1]", doc: "MSH-10 message control id"}
     - {name: seq, type: int32, doc: "row ordinal within the message, 0-based"}
-    - {name: hl7_type, type: string, doc: "MSH-9 W (dispatch reads components 1 and 2)"}
-    - {name: sending_app, type: string, nullable: true, doc: "MSH-3 W sending application"}
-    - {name: sending_facility, type: string, nullable: true, doc: "MSH-4 W sending facility"}
-    - {name: processing_id, type: string, nullable: true, doc: "MSH-11 component 1"}
-    - {name: msg_profile, type: string, nullable: true, doc: "MSH-21 W message profile identifier"}
+    - {name: hl7_type, type: string, source: MSH-9, doc: "MSH-9 W (dispatch reads components 1 and 2)"}
+    - {name: sending_app, type: string, nullable: true, source: MSH-3, doc: "MSH-3 W sending application"}
+    - {name: sending_facility, type: string, nullable: true, source: MSH-4, doc: "MSH-4 W sending facility"}
+    - {name: processing_id, type: string, nullable: true, source: MSH-11.1, doc: "MSH-11 component 1"}
+    - {name: msg_profile, type: string, nullable: true, source: MSH-21, doc: "MSH-21 W message profile identifier"}
     - {name: hospital, type: string, nullable: true, doc: "PV1-3 hospital (recipe pv1_3)"}
     - {name: bed_unit, type: string, nullable: true, doc: "PV1-3 unit (recipe pv1_3)"}
     - {name: bed_id, type: string, nullable: true, doc: "PV1-3 bed (recipe pv1_3)"}
-    - {name: bed_raw, type: string, nullable: true, doc: "PV1-3 W"}
+    - {name: bed_raw, type: string, nullable: true, source: PV1-3, doc: "PV1-3 W"}
     - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
     - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
   patient_common:   # patient_to_bed and future patient-centric kinds (3.2)

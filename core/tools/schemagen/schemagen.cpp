@@ -54,6 +54,7 @@ struct Field {
   std::string name, type, doc, unit;
   bool nullable = false;
   std::string elem;  // list<T>: T, else empty
+  std::string source;  // frugal: ISS-234  the HL7 field the column is filled from (Q5; grammar: schema/common.yaml), empty = none
   bool is_list() const { return !elem.empty(); }
   bool is_extras() const { return type == "extras"; }
 };
@@ -72,10 +73,10 @@ struct Schema {
 
 // The fixed Extra struct (DES-010), flattened into child columns by the batch.
 const Field kExtra[] = {
-    {"segment", "string", "", "", false, ""}, {"set_id", "int32", "", "", false, ""},
-    {"field", "int32", "", "", false, ""},    {"repetition", "int32", "", "", false, ""},
-    {"component", "int32", "", "", false, ""}, {"subcomponent", "int32", "", "", false, ""},
-    {"raw", "bytes", "", "", false, ""},
+    {"segment", "string", "", "", false, "", ""}, {"set_id", "int32", "", "", false, "", ""},
+    {"field", "int32", "", "", false, "", ""},    {"repetition", "int32", "", "", false, "", ""},
+    {"component", "int32", "", "", false, "", ""}, {"subcomponent", "int32", "", "", false, "", ""},
+    {"raw", "bytes", "", "", false, "", ""},
 };
 
 [[noreturn]] void fail(const std::string& file, const std::string& msg) {
@@ -90,6 +91,29 @@ bool valid_name(const std::string& s) {
   return true;
 }
 
+// frugal: ISS-234  `source:` grammar (schema/common.yaml): SEG-N, SEG-N[1] or SEG-N.C, optionally followed by " inexact";
+// SEG = an upper-case letter and two upper-case letters or digits, N and C positive decimals
+bool valid_source(const std::string& s) {
+  std::size_t i = 0;
+  const auto up = [&](bool digit) {
+    if (i >= s.size()) return false;
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (!(std::isupper(c) || (digit && std::isdigit(c)))) return false;
+    ++i;
+    return true;
+  };
+  const auto num = [&] {
+    if (i >= s.size() || s[i] < '1' || s[i] > '9') return false;
+    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
+    return true;
+  };
+  if (!up(false) || !up(true) || !up(true) || i >= s.size() || s[i++] != '-' || !num()) return false;
+  if (s.compare(i, 3, "[1]") == 0) i += 3;
+  else if (i < s.size() && s[i] == '.' && (++i, !num())) return false;
+  if (s.compare(i, std::string::npos, " inexact") == 0) i = s.size();
+  return i == s.size();
+}
+
 void check_keys(const YAML::Node& n, const std::set<std::string>& allowed, const std::string& file) {
   for (auto it = n.begin(); it != n.end(); ++it) {
     auto k = it->first.as<std::string>();
@@ -99,7 +123,7 @@ void check_keys(const YAML::Node& n, const std::set<std::string>& allowed, const
 
 Field parse_field(const YAML::Node& n, const std::string& file) {
   if (!n.IsMap()) fail(file, "field entry is not a map");
-  check_keys(n, {"name", "type", "nullable", "doc", "unit"}, file);
+  check_keys(n, {"name", "type", "nullable", "doc", "unit", "source"}, file);
   Field f;
   if (!n["name"] || !n["type"]) fail(file, "field needs name and type");
   f.name = n["name"].as<std::string>();
@@ -107,7 +131,9 @@ Field parse_field(const YAML::Node& n, const std::string& file) {
   f.nullable = n["nullable"] ? n["nullable"].as<bool>() : false;
   f.doc = n["doc"] ? n["doc"].as<std::string>() : "";
   f.unit = n["unit"] ? n["unit"].as<std::string>() : "";
+  f.source = n["source"] ? n["source"].as<std::string>() : "";
   if (!valid_name(f.name)) fail(file, "bad column name '" + f.name + "'");
+  if (!f.source.empty() && !valid_source(f.source)) fail(file, "column '" + f.name + "': bad source '" + f.source + "'");
   if (f.type.rfind("list<", 0) == 0 && f.type.back() == '>') {
     f.elem = f.type.substr(5, f.type.size() - 6);
     if (!scalar(f.elem)) fail(file, "column '" + f.name + "': list element must be a scalar type");
@@ -401,6 +427,23 @@ std::string emit_records(const Schema& s, const std::string& json) {
       o << (c ? ", " : "");
       if (c < k.cols.size()) o << "f_" << k.cols[c].name;
       else o << "kNoCol";
+    }
+    o << "}},\n";
+  }
+  o << "}};\n";
+  // frugal: ISS-234  Q5: the `source:` key of each column (the site layer binds sourced columns to PlanExtractor items)
+  std::size_t maxc = 0;
+  for (const auto& k : s.kinds) maxc = std::max(maxc, k.cols.size());
+  o << "// column_source[record][column] = the column's `source:` in its record YAML (grammar: schema/common.yaml), nullptr when\n"
+       "// it has none (the site layer derives the value) or past the record's last column.\n"
+       "inline constexpr std::size_t kMaxColumns = " << maxc << ";\n"
+       "inline constexpr std::array<std::array<const char*, kMaxColumns>, kRecordCount> column_source = {{\n";
+  for (const auto& k : s.kinds) {
+    o << "    {{";
+    for (std::size_t c = 0; c < maxc; ++c) {
+      o << (c ? ", " : "");
+      if (c < k.cols.size() && !k.cols[c].source.empty()) o << "\"" << k.cols[c].source << "\"";
+      else o << "nullptr";
     }
     o << "}},\n";
   }

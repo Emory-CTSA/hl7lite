@@ -1,0 +1,6 @@
+[
+  {"ref": "$1", "type": "issue", "title": "Single named engine: fold the Session site layer into PlanExtractor as profile features",
+   "tags": ["feature"],
+   "body": "Owner 2026-11-08: wanted, deferred until after 5f/R10. Today (5e, option 1) Session is a thin site layer on PlanExtractor. Later: one named engine with profile-declared multi-output dispatch, reject rules, waveform walk (sample selection, period back-fill), recipes as fill rules, patient_to_bed and ADT outputs; hl7c_session_* and Python Session become facades (C names kept, or renamed while ABI 6 is unreleased). Staged with the 5e differential test as the check at each stage; owner speed gate as in step 5.\n\nOpen at planning time: profile schema for dispatch/rejects/walk/recipes, engine name, facade vs rename, R10 (public vs bench C ABI).",
+   "links": {"part_of": ["ISS-202"], "depends_on": ["ISS-235"]}}
+]

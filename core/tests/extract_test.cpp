@@ -1148,6 +1148,53 @@ TEST_CASE("text items: a column that is not a nullable string leaves the field t
   CHECK(at(extras_of(b2, 2, 1), "PID", 1, 3).empty());
 }
 
+// frugal: verifies ISS-234
+TEST_CASE("kNoExtras binding: no extras column, non-nullable text columns, two text items on one field") {
+  Rig r;
+  r.load(msg("2.6", "OBX|1|NM|X^Y~Z||5\rOBX|2|NM|||6"));
+  constexpr ColumnDesc cols[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, false}, {"obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx3_1", HL7C_T_STRING, HL7C_T_STRING, true}, {"must", HL7C_T_STRING, HL7C_T_STRING, false}, kF32[0]};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  SBk sb;
+  sb.items = {{kPid, 3, 0, 1, SBk::text}, {kObx, 3, 1, 1, SBk::text}, {kObx, 3, 2, 1, SBk::text, false, 1}, {kObx, 3, 3, 1, SBk::text},
+              {kObx, 5, 4, 1}};
+  sb.items[0].scope = SBk::message;
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+  REQUIRE(b.rows() == 2);
+  const auto cs = [&](std::size_t c, std::size_t row) {
+    const Column& k = b.column(c);
+    return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[row], static_cast<std::size_t>(k.offsets[row + 1] - k.offsets[row]));
+  };
+  CHECK((cs(0, 0) == "123" && cs(0, 1) == "123"));    // a non-nullable text column (message scope, repeated)
+  CHECK(cs(1, 0) == "X^Y~Z");                           // both text items of OBX-3 store their part
+  CHECK(cs(2, 0) == "X");
+  CHECK(cs(3, 0) == "X^Y~Z");
+  CHECK_FALSE(valid(b, 1, 1));                          // absent OBX-3: null in a nullable column ...
+  CHECK(cs(3, 1).empty());                              // ... and "" in a non-nullable one (no validity bitmap)
+  CHECK((cell<float>(b, 4, 0) == 5.0f && cell<float>(b, 4, 1) == 6.0f));
+}
+
+// frugal: verifies ISS-234
+TEST_CASE("raw-text sibling: text in a component no plan entry names (CQ unit) makes the value inexact; a `\"\"` one does not") {
+  for (const auto& [v5, text] : {std::pair<string, bool>{"12.5^bpm", true}, {"12.5^\"\"", false}, {"12.5", false}}) {
+    Rig r;
+    r.load(msg("2.6", "OBX|1|CQ|X||" + v5));
+    constexpr ColumnDesc cols[] = {kF32[0], {"value_text", HL7C_T_STRING, HL7C_T_STRING, true}};
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    SBk sb;
+    sb.items = {{kObx, 5, 0, 1}, {kObx, 5, 1, 1, SBk::text, false, 0, SBk::row, SBk::inexact}};
+    sb.extras_col = SBk::kNoExtras;
+    sb.store_unbound = false;
+    r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+    REQUIRE(b.rows() == 1);
+    INFO(v5);
+    CHECK(cell<float>(b, 0, 0) == 12.5f);
+    CHECK(valid(b, 1, 0) == text);
+  }
+}
+
 // frugal: verifies ISS-229
 TEST_CASE("store_unbound: default keeps every unbound field in extras; false skips them, bound and text items unchanged") {
   const string text = msg("2.6", "OBX|1|NM|X||5~x");

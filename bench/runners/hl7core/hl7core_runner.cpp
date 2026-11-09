@@ -22,6 +22,7 @@
 #include "hl7core/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
 #include "hl7core/bed_rows.hpp"
+#include "hl7core/session.hpp"
 #include "hl7core/generated/field_types.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/router.hpp"
@@ -75,6 +76,7 @@ bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
+bool g_new_session = false;   // frugal: ISS-234  --new-session: full / full-take drive the step-5e Session (session.hpp), not BedRowBuilder
 bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's BedReport when it ends
@@ -285,6 +287,7 @@ struct Hl7coreRunner {
         hl7core::Message msg;
 #if !HL7CORE_RUNNER_LEGACY_LIB
         std::unique_ptr<hl7core::BedRowBuilder> bed;   // full task only
+        std::unique_ptr<hl7core::Session> sess;        // full task with --new-session (ISS-234)
         unsigned bed_pending = 0;
 #endif
         recbench::Checksum rec;       // records task: checksum of the messages this worker accepted
@@ -306,8 +309,8 @@ struct Hl7coreRunner {
         State& operator=(const State&) = delete;
         ~State() {  // ends on its worker thread: hand this thread's number-decode counters to the total
 #if !HL7CORE_RUNNER_LEGACY_LIB
-            if (bed) {   // frugal: ISS-228
-                const auto& r = bed->report();
+            if (bed || sess) {   // frugal: ISS-228, ISS-234
+                const auto& r = bed ? bed->report() : sess->report();
                 g_sess_msgs.fetch_add(r.messages, std::memory_order_relaxed);
                 for (std::size_t i = 0; i < r.rows.size() && i < kSessKinds; ++i) g_sess_rows[i].fetch_add(r.rows[i], std::memory_order_relaxed);
             }
@@ -533,13 +536,18 @@ struct Hl7coreRunner {
     static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize || g_bed) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
-        if (!st.bed) st.bed = std::make_unique<hl7core::BedRowBuilder>(full_profile());
-        const auto o = st.bed->add(rec);
+        if (g_new_session) return process_full_on(st.sess, st, rec);   // frugal: ISS-234
+        return process_full_on(st.bed, st, rec);
+    }
+    template <class B>
+    static bool process_full_on(std::unique_ptr<B>& b, State& st, sv rec) {
+        if (!b) b = std::make_unique<B>(full_profile());
+        const auto o = b->add(rec);
         if (o.err != hl7core::BedErr::ok) return false;
         double acc = double(o.rows);
         if (++st.bed_pending >= g_take_every) {  // frugal: ISS-183
             st.bed_pending = 0;
-            const hl7core::BedOutputs out = st.bed->take();
+            const hl7core::BedOutputs out = b->take();
             for (const auto& b : out.bed) acc += batch_bytes(b);
             acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
         }
@@ -1291,6 +1299,7 @@ int main(int argc, char** argv) {
         if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
         if (a == "--store-unbound=1") g_store_unbound = true;
         if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
+        if (a == "--new-session") g_new_session = true;   // frugal: ISS-234
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));

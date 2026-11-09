@@ -30,6 +30,7 @@
 #include "hl7core/hl7core_c.h"   // status codes only (HL7C_E_PARSE = what hl7c_extractor_store_rows returns)
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
+#include "hl7core/session.hpp"
 #include "hl7core/time.hpp"
 
 using namespace hl7core;
@@ -84,10 +85,12 @@ void take(string& out, const char* label, const RecordBatch& b) {
   write_canonical(b, out);
 }
 
+// B: BedRowBuilder (the expected files) or Session (step 5e review copy: HL7CORE_CONFORMANCE_OUT with HL7CORE_CONFORMANCE_SESSION=new)
+template <class B>
 string run_session(const std::vector<Fixture>& fx) {
   const LoadResult lr = load_profile(slurp(kProfile));
   REQUIRE(lr.ok());
-  BedRowBuilder rb(lr.profile);
+  B rb(lr.profile);
   string out;
   for (std::size_t i = 0; i < fx.size(); ++i) {
     const auto o = rb.add(fx[i].msg, static_cast<std::int64_t>(i));
@@ -196,9 +199,13 @@ std::map<string, string> digests() {
 TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures equal the expected canonical text", "[conformance]") {
   const auto fx = fixtures();
   REQUIRE(fx.size() >= 10);
-  const std::pair<const char*, string> runs[] = {{"session", run_session(fx)}, {"extract", run_extract(fx)}};
   // HL7CORE_CONFORMANCE_OUT=<dir>: write the would-be expected files there for review, the suite untouched (ISS-232)
   const char* const out_dir = std::getenv("HL7CORE_CONFORMANCE_OUT");
+  // frugal: ISS-234  with HL7CORE_CONFORMANCE_SESSION=new (review copies only) session.canon comes from the new Session (step 5e)
+  const char* const which = std::getenv("HL7CORE_CONFORMANCE_SESSION");
+  const bool new_session = out_dir && which && string(which) == "new";
+  const std::pair<const char*, string> runs[] = {{"session", new_session ? run_session<Session>(fx) : run_session<BedRowBuilder>(fx)},
+                                                 {"extract", run_extract(fx)}};
   if (std::getenv("HL7CORE_CONFORMANCE_UPDATE") || out_dir) {
     const string dir = out_dir ? string(out_dir) : kExpected;
     fs::create_directories(dir);

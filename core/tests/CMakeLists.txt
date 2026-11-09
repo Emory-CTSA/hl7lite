@@ -6,7 +6,7 @@ find_package(Threads REQUIRED)
 add_executable(hl7core_tests batch_test.cpp canonical_test.cpp capi_test.cpp
                message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp
                json_test.cpp profile_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp decode_ints_test.cpp decode_floats_test.cpp tiny_fields_test.cpp engine_test.cpp tod_test.cpp code_test.cpp cmp_test.cpp dec_test.cpp router_test.cpp slicer_test.cpp extract_test.cpp e2e_test.cpp deprecated_api_test.cpp
-               bed_rows_test.cpp perf_hash_test.cpp conformance/conformance_test.cpp)
+               bed_rows_test.cpp perf_hash_test.cpp conformance/conformance_test.cpp session_diff_test.cpp)
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_c hl7core_testing hl7core_coding_compile Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
                            HL7CORE_PERF_HASHES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/perf_hashes.txt"
@@ -15,7 +15,8 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
                            HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
                            HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
                            HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/profile"
-                           HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core")
+                           HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core"
+                           HL7CORE_SYNTH_DIR="${PROJECT_SOURCE_DIR}/bench/data/synth")
 include(Catch)
 catch_discover_tests(hl7core_tests)   # one ctest entry per TEST_CASE, named as in the source (frugal selects by name)
 

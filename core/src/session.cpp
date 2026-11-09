@@ -1,0 +1,1200 @@
+// Session site layer on PlanExtractor (step 5e, ISS-234, REQ-068). Semantics: core/include/hl7core/session.hpp and the rules in
+// bed_rows.hpp. The site logic (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, patient_to_bed, ADT and message
+// rows) follows BedRowBuilder; the bed-kind rows are stored by PlanExtractor::store_rows through one StoreBinding per bed record.
+#include "hl7core/session.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "hl7core/extract.hpp"
+#include "hl7core/text.hpp"
+
+namespace hl7core {
+
+namespace {
+
+using schema::Field;
+using enum schema::Field;
+using F = schema::Field;
+using SB = PlanExtractor::StoreBinding;
+constexpr std::size_t kNoCol = schema::kNoCol;
+constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"),
+                        kEvn = segment_tag("EVN"), kObr = segment_tag("OBR"), kObx = segment_tag("OBX");
+
+// HL7 explicit null `""` (O-8): no value.
+std::string_view nul(std::string_view v) { return v == "\"\"" ? std::string_view() : v; }
+
+// Component n (1-based) of a first-repetition text.
+std::string_view comp(std::string_view s, std::size_t n, char sep) {
+  for (std::size_t i = 1; i < n; ++i) {
+    const std::size_t k = s.find(sep);
+    if (k == std::string_view::npos) return {};
+    s.remove_prefix(k + 1);
+  }
+  return s.substr(0, s.find(sep));
+}
+
+// "" and the legacy missing-name markers `""` and `U` are no name.
+std::string_view name_or_empty(std::string_view v) { return v == "\"\"" || v == "U" ? std::string_view() : v; }
+
+// The message text of message_unrouted / message_error (ISS-146): at most cap bytes on a UTF-8 boundary, invalid bytes U+FFFD.
+bool error_text(std::string_view msg, std::size_t cap, std::string& out) {
+  out.clear();
+  if (valid_utf8(msg)) {
+    if (msg.size() <= cap) {
+      out.assign(msg);
+      return false;
+    }
+    std::size_t n = cap;
+    while (n > 0 && (static_cast<unsigned char>(msg[n]) & 0xC0) == 0x80) --n;
+    out.assign(msg.substr(0, n));
+    return true;
+  }
+  static constexpr std::string_view kRepl = "\xEF\xBF\xBD";
+  for (std::size_t i = 0; i < msg.size();) {
+    const unsigned char c = static_cast<unsigned char>(msg[i]);
+    const std::size_t len = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+    const bool ok = len != 0 && i + len <= msg.size() && valid_utf8(msg.substr(i, len));
+    const std::string_view piece = ok ? msg.substr(i, len) : kRepl;
+    if (out.size() + piece.size() > cap) return true;
+    out.append(piece);
+    i += ok ? len : 1;
+  }
+  return false;
+}
+
+// Multiply-xorshift hash of the whole text (every byte counts), as BedRowBuilder's memos.
+inline std::uint64_t text_hash(std::string_view s) {
+  constexpr std::uint64_t kM = 0x9E3779B97F4A7C15ull;
+  std::uint64_t h = 0x243F6A8885A308D3ull ^ (s.size() * kM);
+  std::size_t i = 0;
+  for (; i + 8 <= s.size(); i += 8) {
+    std::uint64_t w;
+    std::memcpy(&w, s.data() + i, 8);
+    h = (h ^ w) * kM;
+    h ^= h >> 31;
+  }
+  if (i < s.size()) {
+    const char* const e = s.data() + s.size();
+    std::uint64_t w;
+    if (s.size() >= 8) {
+      std::memcpy(&w, e - 8, 8);
+    } else if (s.size() >= 4) {
+      std::uint32_t a, b;
+      std::memcpy(&a, s.data(), 4);
+      std::memcpy(&b, e - 4, 4);
+      w = a | (static_cast<std::uint64_t>(b) << 32);
+    } else {
+      w = static_cast<unsigned char>(s[0]) | (static_cast<std::uint64_t>(static_cast<unsigned char>(s[s.size() / 2])) << 8) |
+          (static_cast<std::uint64_t>(static_cast<unsigned char>(e[-1])) << 16);
+    }
+    h = (h ^ w) * kM;
+  }
+  h ^= h >> 29;
+  h *= 0xBF58476D1CE4E5B9ull;
+  return h ^ (h >> 32);
+}
+
+// A bounded text-keyed memo (REQ-033: a member): open addressing over entries in a deque (references stay valid until clear()).
+template <class V>
+struct TextMemo {
+  struct Entry {
+    std::string key;
+    std::uint64_t hash = 0;
+    V v{};
+  };
+  std::deque<Entry> e;
+  std::vector<std::uint32_t> slot;
+  V* find(std::string_view key, std::uint64_t h) {
+    if (slot.empty()) return nullptr;
+    const std::size_t mask = slot.size() - 1;
+    for (std::size_t s = static_cast<std::size_t>(h) & mask; slot[s] != 0; s = (s + 1) & mask) {
+      Entry& x = e[slot[s] - 1];
+      if (x.hash == h && x.key == key) return &x.v;
+    }
+    return nullptr;
+  }
+  V& add(std::string_view key, std::uint64_t h) {
+    if (2 * (e.size() + 1) > slot.size()) {
+      slot.assign(slot.empty() ? 16 : 2 * slot.size(), 0u);
+      const std::size_t mask = slot.size() - 1;
+      for (std::uint32_t i = 0; i < e.size(); ++i) {
+        std::size_t t = static_cast<std::size_t>(e[i].hash) & mask;
+        while (slot[t]) t = (t + 1) & mask;
+        slot[t] = i + 1;
+      }
+    }
+    Entry& x = e.emplace_back();
+    x.key.assign(key);
+    x.hash = h;
+    const std::size_t mask = slot.size() - 1;
+    std::size_t t = static_cast<std::size_t>(h) & mask;
+    while (slot[t]) t = (t + 1) & mask;
+    slot[t] = static_cast<std::uint32_t>(e.size());
+    return x.v;
+  }
+  void clear() {
+    e.clear();
+    std::fill(slot.begin(), slot.end(), 0u);
+  }
+};
+
+// A condition whose value depends only on the field text and its components: kind_for answers for it are a function of the
+// dispatch field texts (the dispatch memo key).
+bool text_only(const Cond& c) {
+  if (c.type == Cond::Type::term) return c.term.src == Term::Src::text || c.term.src == Term::Src::component;
+  for (const Cond& k : c.kids)
+    if (!text_only(k)) return false;
+  return true;
+}
+
+// Index of the first byte equal to a or b (else f.size()), 8 bytes at a time.
+inline std::size_t find_either(std::string_view f, char a, char b) {
+  constexpr std::uint64_t kOne = 0x0101010101010101ull, kHi = 0x8080808080808080ull;
+  const std::uint64_t ka = kOne * static_cast<unsigned char>(a), kb = kOne * static_cast<unsigned char>(b);
+  const std::size_t n = f.size();
+  std::size_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    std::uint64_t w;
+    std::memcpy(&w, f.data() + i, 8);
+    const std::uint64_t xa = w ^ ka, xb = w ^ kb;
+    const std::uint64_t z = (((xa - kOne) & ~xa) | ((xb - kOne) & ~xb)) & kHi;
+    if (z) return i + static_cast<std::size_t>(std::countr_zero(z)) / 8;
+  }
+  for (; i < n; ++i)
+    if (f[i] == a || f[i] == b) return i;
+  return n;
+}
+
+struct Tm {
+  std::optional<std::int64_t> ns;
+  std::optional<std::int16_t> off;
+};
+
+// One site-written row (adt_event, patient_to_bed, message_*): values by field; unwritten nullable columns get null.
+class Row {
+ public:
+  Row(RecordBatch& b, int kind, bool trusted = false)
+      : b_(b), pos_(schema::field_pos[static_cast<std::size_t>(kind)].data()), n_(b.column_count()), trusted_(trusted) {}
+  bool has(F f) const { return pos_[f] != kNoCol; }
+  void str(F f, std::string_view v) { put(f, v, false); }       // derived text: validated
+  void field(F f, std::string_view v) { put(f, v, trusted_); }  // a slice of the message
+  void ts(F f, const std::optional<std::int64_t>& v) {
+    if (has(f) && v) b_.append_int(pos_[f], *v), done_[pos_[f]] = 1;
+  }
+  void i16(F f, const std::optional<std::int16_t>& v) {
+    if (has(f) && v) b_.append_i16(pos_[f], *v), done_[pos_[f]] = 1;
+  }
+  void i32(F f, std::int32_t v) {
+    if (has(f)) b_.append_i32(pos_[f], v), done_[pos_[f]] = 1;
+  }
+  void i64(F f, std::int64_t v) {
+    if (has(f)) b_.append_i64(pos_[f], v), done_[pos_[f]] = 1;
+  }
+  void u8(F f, std::uint8_t v) {
+    if (has(f)) b_.append_u8(pos_[f], v), done_[pos_[f]] = 1;
+  }
+  void b8(F f, bool v) {
+    if (has(f)) b_.append_int(pos_[f], v ? 1 : 0), done_[pos_[f]] = 1;
+  }
+  void end() {
+    for (std::size_t c = 0; c < n_; ++c) {
+      if (done_[c]) continue;
+      const hl7c_type t = b_.column(c).desc.type;
+      if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) b_.end_list(c);
+      else b_.append_null(c);
+    }
+    b_.end_row();
+  }
+
+ private:
+  void put(F f, std::string_view v, bool trust) {  // "" and `""` -> null in a nullable column (ISS-144, O-8)
+    if (!has(f)) return;
+    const std::size_t c = pos_[f];
+    if (nul(v).empty() && b_.column(c).desc.nullable) b_.append_null(c);
+    else if (trust) b_.append_bytes_trusted(c, v);
+    else b_.append_bytes(c, v);
+    done_[c] = 1;
+  }
+  RecordBatch& b_;
+  const std::size_t* pos_;
+  std::size_t n_;
+  std::array<std::uint8_t, schema::kMaxColumns> done_{};
+  bool trusted_;
+};
+
+// frugal: ISS-234  a bed column's `source:` (schema/common.yaml grammar, checked by schemagen): SEG-N, SEG-N[1], SEG-N.C, " inexact"
+struct Source {
+  std::uint32_t tag = 0;
+  unsigned field = 0;
+  bool first_rep = false;
+  std::uint8_t comp = 0;
+  bool inexact = false;
+};
+Source parse_source(std::string_view s) {
+  Source o;
+  const std::size_t dash = s.find('-');
+  if (dash == std::string_view::npos || dash < 3 || dash > 4) throw std::logic_error("session: bad column source");
+  for (std::size_t i = 0; i < dash; ++i) o.tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);  // segment_tag()
+  std::size_t i = dash + 1;
+  const auto num = [&] {
+    unsigned v = 0;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') v = v * 10 + static_cast<unsigned>(s[i++] - '0');
+    return v;
+  };
+  o.field = num();
+  if (s.substr(i, 3) == "[1]") o.first_rep = true, i += 3;
+  else if (i < s.size() && s[i] == '.') ++i, o.comp = static_cast<std::uint8_t>(num());
+  if (s.substr(i) == " inexact") o.inexact = true, i = s.size();
+  if (i != s.size() || o.field == 0) throw std::logic_error("session: bad column source");
+  return o;
+}
+
+// frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance
+enum class Fill : std::uint8_t {
+  none, seq, obx_seg, obx_time, channel, channel_type, period,   // row
+  obr_start, obr_end,                                            // parent (OBR)
+  msg_time, msg_tz, hospital, bed_unit, bed_id, source_offset, source_length  // message
+};
+
+// The header recipe slots: set name and the outputs read
+enum : int { kHdrPv13 = 0, kHdrPid3 = 1, kHdrPid5 = 2, kHdrPid18 = 3 };
+constexpr const char* kHdrSet[4] = {"pv1_3", "pid_3", "pid_5", "pid_18"};
+constexpr const char* kHdrOut[4][3] = {
+    {"hospital", "unit", "bed"}, {"mrn", nullptr, nullptr}, {"last_name", "first_name", "middle_initial"}, {"visit", nullptr, nullptr}};
+
+struct Obx3 {
+  std::string key;
+  std::uint64_t hash = 0;
+  bool ok = false;
+  bool name_utf8 = false;
+  std::string name, code;
+  const KindSpec* ct_kind = nullptr;
+  std::string_view ct;
+  const Vendor* role_vendor = nullptr;
+  int role = -1;
+};
+constexpr std::size_t kObxFields = 22;  // OBX-21 is the highest field read
+constexpr std::uint32_t kObx3Unset = 0xFFFFFFFFu, kObx3None = 0xFFFFFFFEu;
+// One row OBX of an OBR: its fields from one walk, the waveform period, and the site values of its fill items
+struct ObxRow {
+  std::size_t at = 0;
+  std::uint32_t e3 = kObx3Unset;
+  bool rep = true;
+  std::optional<float> period;
+  std::array<std::string_view, kObxFields> f{};
+  Tm t;                       // OBX-14
+  std::uint32_t chan = kObx3None;  // channel: the OBX-3 cache entry (an index: the cache vector may grow before the row is filled)
+  std::string_view ct;             // channel_type (profile text)
+  bool has_ct = false;
+};
+struct HdrRes {
+  bool ok = false;
+  std::array<std::string, 3> out;
+};
+struct Disp {
+  std::string_view kind;
+  const KindSpec* spec = nullptr;
+};
+struct Obr {
+  std::size_t at, end;
+  const KindSpec* spec;
+  std::size_t bed;
+};
+struct Header {
+  std::size_t pid = kNoCol, pv1 = kNoCol, evn = kNoCol;
+  std::int64_t offset = 0;
+  Tm msh_time;
+  std::string_view hl7_type, control_id, processing_id, bed_raw, patient_class, pv119, pid3_raw, pid5_raw, event_code;
+  std::string_view hospital, unit, bed;
+  std::string_view mrn, last, first, middle, visit18;
+};
+struct ObxPat {
+  bool found = false;
+  std::optional<std::string_view> mrn, visit, first, last, middle;
+  Tm obr_time;
+};
+
+}  // namespace
+
+// frugal: ISS-234
+// frugal: REQ-068
+struct Session::State {
+  // One bed record: its binding (built once from the column sources), the fill meaning of each item, its own extractor (so the
+  // prepared binding and the router caches are not rebuilt when the message kinds alternate)
+  struct Bind {
+    SB sb;
+    std::vector<Fill> what;
+    std::unique_ptr<PlanExtractor> ex;
+  };
+
+  std::shared_ptr<const Profile> prof_;
+  BedOptions opt_;
+  TimeParser tp_;
+  TimeResolver tres_{tp_};  // one fold stream (MSH-7, EVN-2, per emitted OBR: OBR-7, OBR-8, its OBX-14); a reject restores it
+  Resolver res_;
+  Message msg_;
+  bool trusted_ = false;
+  std::array<Bind, schema::kRecordCount> bind_;
+  BatchReport xrep_;  // the extractor's counts of one store call, merged into rep_
+  std::vector<Obx3> obx3_;
+  std::vector<std::uint32_t> obx3_slot_;
+  std::uint32_t obx3_set_ = kNone;
+  char obx3_comp_ = 0;
+  std::vector<ObxRow> rows_;
+  std::vector<std::uint32_t> tags_;
+  std::array<std::uint32_t, 4> hset_{};
+  std::array<TextMemo<HdrRes>, 4> hmemo_;
+  std::vector<FieldRef> disp_refs_;
+  bool disp_on_ = false;
+  TextMemo<Disp> disp_;
+  std::string disp_key_;
+  std::vector<Obr> obrs_;
+  std::vector<std::size_t> obr_rows_;
+  std::vector<std::array<Tm, 2>> obrt_;           // OBR-7 / OBR-8 of the group's OBRs
+  std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX) or OBR index (group OBR)
+  std::vector<PlanExtractor::RowRef> refs_;       // the group's row list
+  // the group in hand (read by fill())
+  const Bind* cur_ = nullptr;
+  RecordBatch* curb_ = nullptr;
+  const Header* curh_ = nullptr;
+  int seq0_ = 0;
+  std::size_t len_ = 0;
+  PlanExtractor::ScopeFill sfill_;
+  BedReport rep_;
+  BedOutputs out_;
+  std::vector<std::string> bed_names_;
+  std::vector<const KindSpec*> bed_specs_;
+
+  State(std::shared_ptr<const Profile> p, BedOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
+    if (!BedRowBuilder::check(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
+    for (const KindSpec& k : prof_->kinds) {
+      if (k.family != KindSpec::Family::bed) continue;
+      if (!opt_.kinds.empty() && std::find(opt_.kinds.begin(), opt_.kinds.end(), k.name) == opt_.kinds.end()) continue;
+      bed_names_.push_back(k.name);
+      bed_specs_.push_back(&k);
+    }
+    rep_.init_kinds(prof_->kinds.size());
+    for (const std::string& n : opt_.kinds) {
+      const KindSpec* k = prof_->kind(n);
+      if (!k || k->family != KindSpec::Family::bed) throw std::invalid_argument("session: an option names no bed kind");
+    }
+    for (const KindSpec* k : bed_specs_) {
+      const int rec = bed_schema_kind(k->output);
+      if (rec < 0) throw std::invalid_argument("session: a bed kind has no record");
+      if (!bind_[static_cast<std::size_t>(rec)].ex) make_bind(rec);
+    }
+    obx3_set_ = res_.find("obx_3");
+    for (int s = 0; s < 4; ++s) hset_[s] = res_.find(kHdrSet[s]);
+    disp_on_ = true;
+    auto ref = [this](const FieldRef& fr) {
+      for (const FieldRef& x : disp_refs_)
+        if (x.tag == fr.tag && x.field == fr.field) return;
+      disp_refs_.push_back(fr);
+    };
+    for (const DispatchRule& d : prof_->dispatch) {
+      ref(d.field);
+      disp_on_ = disp_on_ && text_only(d.when);
+      if (d.has_requires) {
+        ref(d.req_field);
+        disp_on_ = disp_on_ && text_only(d.req_when);
+      }
+    }
+    sfill_ = [this](std::size_t item, std::size_t seg) { fill(item, seg); };
+    out_ = fresh();
+  }
+
+  // frugal: ISS-234  Q5: the binding of bed record `rec` from the generated column indexes and column sources
+  void make_bind(int rec) {
+    Bind& bd = bind_[static_cast<std::size_t>(rec)];
+    const schema::KindDesc& kd = schema::kinds[static_cast<std::size_t>(rec)];
+    for (std::size_t c = 0; c < kd.column_count; ++c) {
+      const schema::ColumnDesc& d = kd.columns[c];
+      const char* src = schema::column_source[static_cast<std::size_t>(rec)][c];
+      SB::Item it;
+      it.col = c;
+      it.ncols = 1;
+      Fill w = Fill::none;
+      if (src) {
+        const Source s = parse_source(src);
+        it.scope = s.tag == kObx ? SB::row : s.tag == kObr ? SB::parent : SB::message;
+        if (d.type == HL7C_T_TIMESTAMP_NS) {  // Session time rules (TimeErr counters, fold order): written by the site layer
+          it.kind = SB::fill;
+          w = s.tag == kMsh && s.field == 7 ? Fill::msg_time
+              : s.tag == kObr && s.field == 7 ? Fill::obr_start
+              : s.tag == kObr && s.field == 8 ? Fill::obr_end
+              : s.tag == kObx && s.field == 14 ? Fill::obx_time
+                                                : Fill::none;
+          if (w == Fill::none) throw std::logic_error(std::string("session: no time rule for source ") + src);
+        } else {
+          it.tag = s.tag;
+          it.field = s.field;
+          it.kind = d.type == HL7C_T_STRING ? SB::text : SB::plan;
+          it.first_rep = s.first_rep;
+          it.comp = s.comp;
+          it.when = s.inexact ? SB::inexact : SB::always;
+          if (it.kind == SB::plan && (s.first_rep || s.comp || s.inexact)) throw std::logic_error(std::string("session: typed source ") + src);
+        }
+      } else {
+        it.kind = SB::fill;
+        switch (schema::field_of[static_cast<std::size_t>(rec)][c]) {
+          case f_seq: w = Fill::seq; break;
+          case f_obx_seg: w = Fill::obx_seg; break;
+          case f_channel: w = Fill::channel; break;
+          case f_channel_type: w = Fill::channel_type; break;
+          case f_sample_period_ms: w = Fill::period; break;
+          case f_msg_tz_offset_min: w = Fill::msg_tz; break;
+          case f_hospital: w = Fill::hospital; break;
+          case f_bed_unit: w = Fill::bed_unit; break;
+          case f_bed_id: w = Fill::bed_id; break;
+          case f_source_offset: w = Fill::source_offset; break;
+          case f_source_length: w = Fill::source_length; break;
+          default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
+        }
+        it.scope = w <= Fill::period ? SB::row : SB::message;
+      }
+      bd.sb.items.push_back(it);
+      bd.what.push_back(w);
+    }
+    bd.sb.extras_col = SB::kNoExtras;
+    bd.sb.store_unbound = false;
+    bd.ex = std::make_unique<PlanExtractor>(EngineContext(tp_));
+  }
+
+  BedOutputs fresh() const {
+    BedOutputs o;
+    o.bed_kinds = bed_names_;
+    for (const KindSpec* k : bed_specs_) o.bed.emplace_back(bed_schema_kind(k->output));
+    return o;
+  }
+
+  BedOutputs take() {
+    BedOutputs o = std::move(out_);
+    out_ = fresh();
+    for (std::size_t i = 0; i < out_.bed.size() && i < o.bed.size(); ++i) out_.bed[i].reserve_like(o.bed[i]);
+    out_.adt_events.reserve_like(o.adt_events);
+    out_.patient_to_bed.reserve_like(o.patient_to_bed);
+    out_.message_unrouted.reserve_like(o.message_unrouted);
+    out_.message_error.reserve_like(o.message_error);
+    return o;
+  }
+
+  void count(BedErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
+  void count_time(int c) { ++rep_.time[static_cast<std::size_t>(c)]; }
+  void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
+
+  std::string_view first_rep(std::string_view f) {
+    const std::size_t k = f.find(msg_.separators().rep);
+    if (k == std::string_view::npos) return f;
+    count(BedErr::shape);
+    return f.substr(0, k);
+  }
+  std::string_view first_rep(bool rep, std::string_view f) { return rep ? first_rep(f) : f; }
+
+  // frugal: ISS-142  the repetition of a recipe input field by the set's select rule
+  std::string_view select_rep(std::string_view set, std::string_view field) {
+    const RecipeSet* rs = prof_->recipe(set);
+    if (!rs || rs->select_component == 0) return first_rep(field);
+    const char rep = msg_.separators().rep, cs = msg_.separators().comp;
+    std::string_view first = field.substr(0, field.find(rep));
+    for (const std::string& want : rs->select_prefer) {
+      std::string_view rest = field;
+      for (;;) {
+        const std::size_t k = rest.find(rep);
+        const std::string_view one = rest.substr(0, k);
+        if (comp(one, rs->select_component, cs) == want) return one;
+        if (k == std::string_view::npos) break;
+        rest.remove_prefix(k + 1);
+      }
+    }
+    return first;
+  }
+
+  void note_too_wide(std::string_view field) {
+    const std::string_view body = msg_.body();
+    const bool in = field.data() >= body.data() && field.data() <= body.data() + body.size();
+    rep_.first_too_wide.note(static_cast<std::size_t>(rep_.messages - 1), in ? static_cast<std::uint32_t>(field.data() - body.data()) : 0);
+  }
+
+  // Session time rules (ISS-119, ISS-199): first repetition's component 1 (errors.shape when the field repeats), `""` null,
+  // counted by TimeErr name, gap_shifted, fold_second; one resolver per session.
+  Tm time(std::string_view field) {
+    Tm out;
+    const Separators& sp = msg_.separators();
+    const std::size_t e = find_either(field, sp.rep, sp.comp);
+    if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
+    const std::string_view s = nul(field.substr(0, e));
+    if (s.empty()) return out;
+    const TimeValue v = tp_.parse(s);
+    if (!v.ok()) {
+      count_time(static_cast<int>(v.err));
+      return out;
+    }
+    if (v.gap_seconds > 0) count_time(static_cast<int>(TimeCounter::gap_shifted));
+    const TimeValue r = tres_.resolve(v);
+    if (r.utc_ns != v.utc_ns) count_time(static_cast<int>(TimeCounter::fold_second));
+    out.ns = r.utc_ns;
+    out.off = static_cast<std::int16_t>(r.offset_minutes);
+    return out;
+  }
+
+  const HdrRes* hrecipe(int s, std::string_view text) {
+    const std::uint32_t id = hset_[s];
+    if (id == kNone) return nullptr;
+    TextMemo<HdrRes>& memo = hmemo_[s];
+    const std::uint64_t h = text_hash(text);
+    HdrRes* r = memo.find(text, h);
+    if (!r) {
+      const Result& x = res_.resolve(id, text, msg_.separators());
+      r = &memo.add(text, h);
+      r->ok = x.ok();
+      if (r->ok)
+        for (int i = 0; i < 3 && kHdrOut[s][i]; ++i) r->out[i].assign(x.get(kHdrOut[s][i]));
+    }
+    if (r->ok) return r;
+    count(BedErr::recipe);
+    return nullptr;
+  }
+
+  Disp dispatch(std::size_t seg) {
+    const Message& m = msg_;
+    Disp d;
+    if (!disp_on_) {
+      d.kind = res_.kind_for(m, seg);
+      d.spec = prof_->kind(d.kind);
+      return d;
+    }
+    const std::size_t ns = m.segment_count();
+    const std::uint32_t own = seg < ns ? m.tag(seg) : 0;
+    std::string& key = disp_key_;
+    key.clear();
+    for (const FieldRef& fr : disp_refs_) {
+      std::size_t at = ns;
+      if (own && fr.tag == own) {
+        at = seg;
+      } else if (fr.tag != 0) {
+        for (std::size_t i = 0; i < ns; ++i)
+          if (tags_[i] == fr.tag) {
+            at = i;
+            break;
+          }
+      } else {
+        for (std::size_t i = 0; i < ns; ++i)
+          if (m.is_segment(i, fr.tag)) {
+            at = i;
+            break;
+          }
+      }
+      if (at == ns) {
+        key.push_back('\0');
+        continue;
+      }
+      const std::string_view v = m.field(at, fr.field);
+      const std::uint32_t n = static_cast<std::uint32_t>(v.size());
+      key.push_back('\1');
+      key.append(reinterpret_cast<const char*>(&n), sizeof n);
+      key.append(v);
+    }
+    const std::uint64_t h = text_hash(key);
+    if (const Disp* c = disp_.find(key, h)) return *c;
+    d.kind = res_.kind_for(m, seg);
+    d.spec = prof_->kind(d.kind);
+    disp_.add(key, h) = d;
+    return d;
+  }
+
+  void obx3_clear() {
+    obx3_.clear();
+    std::fill(obx3_slot_.begin(), obx3_slot_.end(), 0u);
+  }
+  std::uint32_t obx3(std::string_view text) {
+    if (obx3_set_ == kNone) return kObx3None;
+    const std::uint64_t h = text_hash(text);
+    if (obx3_slot_.empty()) obx3_slot_.assign(64, 0u);
+    std::size_t mask = obx3_slot_.size() - 1, s = static_cast<std::size_t>(h) & mask;
+    for (std::uint32_t v; (v = obx3_slot_[s]) != 0; s = (s + 1) & mask) {
+      const Obx3& e = obx3_[v - 1];
+      if (e.hash == h && e.key == text) return v - 1;
+    }
+    const Result& r = res_.resolve(obx3_set_, text, msg_.separators());
+    Obx3 e;
+    e.key.assign(text);
+    e.hash = h;
+    e.ok = r.ok();
+    if (e.ok) {
+      e.name.assign(r.get("name"));
+      e.code.assign(r.get("code"));
+      e.name_utf8 = valid_utf8(e.name);
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(obx3_.size());
+    obx3_.push_back(std::move(e));
+    if (2 * obx3_.size() > obx3_slot_.size()) {
+      obx3_slot_.assign(2 * obx3_slot_.size(), 0u);
+      mask = obx3_slot_.size() - 1;
+      for (std::uint32_t i = 0; i < obx3_.size(); ++i) {
+        std::size_t t = static_cast<std::size_t>(obx3_[i].hash) & mask;
+        while (obx3_slot_[t]) t = (t + 1) & mask;
+        obx3_slot_[t] = i + 1;
+      }
+    } else {
+      obx3_slot_[s] = idx + 1;
+    }
+    return idx;
+  }
+  std::uint32_t obx3_of(ObxRow& r) {
+    if (r.e3 == kObx3Unset) {
+      const std::string_view f3 = r.f[3];
+      r.e3 = obx3(r.rep ? f3.substr(0, f3.find(msg_.separators().rep)) : f3);
+    }
+    return r.e3;
+  }
+
+  // The vendor patient codes of one OBX (the first value of each role over the OBR's OBX in segment order).
+  void obx_code(ObxRow& row, const Vendor& v, ObxPat& p) {
+    const std::uint32_t ei = obx3_of(row);
+    if (ei == kObx3None) return;
+    Obx3& c = obx3_[ei];
+    if (!c.ok || c.code.empty()) return;
+    if (c.role_vendor != &v) {
+      static constexpr const char* kRoles[] = {"mrn", "visit", "first_name", "last_name", "middle_initial", "name"};
+      c.role_vendor = &v;
+      c.role = -1;
+      for (int i = 0; i < 6 && c.role < 0; ++i)
+        if (const std::string_view code = v.code(kRoles[i]); !code.empty() && code == c.code) c.role = i;
+    }
+    if (c.role < 0) return;
+    std::string_view val = row.f[5];
+    if (const std::size_t k = row.rep ? val.find(msg_.separators().rep) : std::string_view::npos; k != std::string_view::npos)
+      val = val.substr(0, k);
+    p.found = true;
+    std::optional<std::string_view>* const slots[] = {&p.mrn, &p.visit, &p.first, &p.last, &p.middle};
+    if (c.role < 5) {
+      if (!*slots[c.role]) *slots[c.role] = c.role < 2 ? val : name_or_empty(val);
+      return;
+    }
+    const char cs = msg_.separators().comp;
+    if (!p.last) p.last = name_or_empty(comp(val, 1, cs));
+    if (!p.first) p.first = name_or_empty(comp(val, 2, cs));
+    if (!p.middle) p.middle = name_or_empty(comp(val, 3, cs));
+  }
+
+  void header(Header& h) {
+    const Message& m = msg_;
+    const char cs = m.separators().comp;
+    const bool r0 = m.has_rep(0);
+    h.msh_time = time(m.field(0, 7));
+    h.hl7_type = m.field(0, 9);
+    h.control_id = first_rep(r0, m.field(0, 10));  // errors.shape (the control_id text item stores the same repetition)
+    h.processing_id = comp(first_rep(r0, m.field(0, 11)), 1, cs);  // errors.shape (processing_id is the MSH-11.1 text item)
+    if (h.pv1 != kNoCol) {
+      const bool rv = m.has_rep(h.pv1);
+      h.bed_raw = m.field(h.pv1, 3);
+      if (const std::string_view b = nul(first_rep(rv, h.bed_raw)); !b.empty())
+        if (const HdrRes* r = hrecipe(kHdrPv13, b)) {
+          h.hospital = r->out[0];
+          h.unit = r->out[1];
+          h.bed = r->out[2];
+        }
+      h.patient_class = comp(first_rep(rv, m.field(h.pv1, 2)), 1, cs);
+      h.pv119 = nul(comp(first_rep(rv, m.field(h.pv1, 19)), 1, cs));
+    }
+    if (h.pid != kNoCol) {
+      const bool rp = m.has_rep(h.pid);
+      h.pid3_raw = m.field(h.pid, 3);
+      h.pid5_raw = m.field(h.pid, 5);
+      if (const HdrRes* r = hrecipe(kHdrPid3, nul(rp ? select_rep("pid_3", h.pid3_raw) : h.pid3_raw))) h.mrn = r->out[0];
+      const std::string_view p5 = nul(rp ? select_rep("pid_5", h.pid5_raw) : h.pid5_raw);
+      if (const HdrRes* r = hrecipe(kHdrPid5, p5)) {
+        h.last = r->out[0];
+        h.first = r->out[1];
+        h.middle = r->out[2];
+      } else {
+        h.middle = comp(p5, 3, cs);
+      }
+      if (const HdrRes* r = hrecipe(kHdrPid18, nul(first_rep(rp, m.field(h.pid, 18))))) h.visit18 = nul(r->out[0]);
+    }
+  }
+
+  void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
+    Row w(out_.patient_to_bed, HL7C_RECORD_PATIENT_TO_BED, trusted_);
+    w.str(f_hospital, h.hospital);
+    w.str(f_bed_unit, h.unit);
+    w.str(f_bed_id, h.bed);
+    w.field(f_bed_raw, h.bed_raw);
+    w.i64(f_source_offset, h.offset);
+    w.field(f_event_code, h.event_code);
+    w.field(f_patient_id_raw, h.pid3_raw);
+    w.field(f_patient_name, h.pid5_raw);
+    w.str(f_visit_id_pid18, h.visit18);
+    w.field(f_visit_id_pv119, h.pv119);
+    std::string_view pid;
+    if (pat) {
+      pid = pat->mrn.value_or(std::string_view());
+      w.field(f_patient_id, pid);
+      w.field(f_visit_id, pat->visit.value_or(std::string_view()));
+      w.field(f_given_name, pat->first.value_or(std::string_view()));
+      w.field(f_family_name, pat->last.value_or(std::string_view()));
+      w.field(f_middle_initial, pat->middle.value_or(std::string_view()));
+    } else {
+      pid = h.mrn;
+      w.str(f_patient_id, pid);
+      w.str(f_visit_id, !h.visit18.empty() ? h.visit18 : h.pv119);
+      w.str(f_given_name, h.first);
+      w.str(f_family_name, h.last);
+      w.str(f_middle_initial, h.middle);
+    }
+    w.field(f_patient_class, h.patient_class);
+    w.ts(f_time_ns, t.ns);
+    w.u8(f_source, static_cast<std::uint8_t>(src));
+    w.field(f_control_id, h.control_id);
+    w.i32(f_seq, seq);
+    w.str(f_patient_id_pid, h.mrn);
+    w.field(f_patient_id_obx, cand.mrn.value_or(std::string_view()));
+    w.end();
+    ++rep_.patient_to_bed.obs;
+    if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
+    if (!t.ns) ++rep_.patient_to_bed.null_time;
+  }
+
+  // One message_unrouted / message_error row; MSH-7 parsed without the fold stream and without counting.
+  void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed) {
+    Row w(b, b.kind());
+    if (parsed) {
+      const Separators& sp = msg_.separators();
+      const std::string_view c = msg_.field(0, 10);
+      w.str(f_control_id, c.substr(0, c.find(sp.rep)));
+      const std::string_view t7 = msg_.field(0, 7);
+      const std::string_view s = nul(comp(t7.substr(0, t7.find(sp.rep)), 1, sp.comp));
+      if (!s.empty())
+        if (const TimeValue v = tp_.parse(s); v.ok()) w.ts(f_msg_time_ns, v.utc_ns);
+      w.str(f_hl7_type, msg_.field(0, 9));
+    }
+    w.str(f_code, bed_err_name(code));
+    w.i64(f_source_offset, source_offset);
+    w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+    std::string text;
+    const bool cut = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
+    w.str(f_text, text);
+    w.b8(f_truncated, cut);
+    w.end();
+  }
+
+  // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the f32
+  // engine when the OBX-2 plan is an f32 one (NM); any other plan is no number (counted bad). Counted into numbers.*.
+  std::optional<float> period_value(PlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
+    const Message& m = msg_;
+    const Separators& sp = m.separators();
+    const std::string_view t = comp(first_rep(cur.rep, cur.f[5]), 1, sp.comp);
+    if (t.empty()) {
+      ++rep_.numbers.empty;
+      return std::nullopt;
+    }
+    const PlanRef& p = ex.plan(m, seg, 5);
+    bool f32 = false;
+    for (unsigned k = 0; k < p.n && !f32; ++k) f32 = p.e[k].engine == static_cast<std::uint8_t>(EngineId::f32);
+    float v = 0;
+    const ValueCount c = f32 ? F32().decode(t, sp, &v, 1) : ValueCount{};
+    if (!f32 || c.parsed != 1) {
+      ++rep_.numbers.bad;
+      return std::nullopt;
+    }
+    rep_.numbers.parsed += 1;
+    rep_.numbers.rounded += c.rounded;
+    if (c.too_wide) ++rep_.numbers.too_wide, note_too_wide(cur.f[5]);
+    // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the profile's unit (ms)
+    const std::string_view f6 = first_rep(cur.rep, cur.f[6]);
+    std::string u(comp(f6, 1, sp.comp));
+    if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
+    for (char& ch : u) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    double ms = -1;
+    if (u.empty() || u == "ms" || u == "msec") ms = v;
+    else if (u == "s" || u == "sec") ms = static_cast<double>(v) * 1000.0;
+    else if (u == "us" || u == "\xC2\xB5s") ms = static_cast<double>(v) / 1000.0;
+    else if (u == "hz" || u == "/s") ms = v > 0 ? 1000.0 / static_cast<double>(v) : -1;
+    if (ms > 0 && std::isfinite(ms)) return static_cast<float>(ms);
+    count(BedErr::period_unit);
+    return std::nullopt;
+  }
+
+  // The row OBX of one OBR into rows_ (BedRowBuilder::walk): every OBX of a per_obx kind; waveform: the sample OBX, the period OBX
+  // applying to the samples since the previous period OBX (ISS-143), skipped_obx / no_period counted.
+  void walk(const Obr& ob, ObxPat* pat, PlanExtractor& ex) {
+    const Message& m = msg_;
+    const KindSpec& k = *ob.spec;
+    const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
+    const Vendor* const vend = pat && obx3_set_ != kNone ? res_.vendor_for(m) : nullptr;
+    std::vector<ObxRow>& rows = rows_;
+    std::size_t pending = rows.size();
+    ObxRow cur;
+    for (std::size_t j = ob.at + 1; j < ob.end; ++j) {
+      if (tags_[j] != kObx) continue;
+      if (!wave) {
+        ObxRow& x = rows.emplace_back();
+        x.at = j;
+        x.rep = m.has_rep(j);
+        m.for_each_field(j, [&x](std::size_t n, std::string_view v) {
+          if (n < kObxFields) x.f[n] = v;
+        });
+        if (vend) obx_code(x, *vend, *pat);
+        continue;
+      }
+      cur = ObxRow{};
+      cur.at = j;
+      cur.rep = m.has_rep(j);
+      m.for_each_field(j, [&cur](std::size_t n, std::string_view v) {
+        if (n < kObxFields) cur.f[n] = v;
+      });
+      if (vend) obx_code(cur, *vend, *pat);
+      const std::string_view f3 = first_rep(cur.rep, cur.f[3]);
+      const std::uint32_t i3 = k.sample_period_contains.empty() || f3.empty() ? kObx3None
+                               : cur.e3 != kObx3Unset                          ? cur.e3
+                                                                               : (cur.e3 = obx3(f3));
+      const Obx3* r3 = i3 == kObx3None ? nullptr : &obx3_[i3];
+      if (r3 && r3->ok && r3->name.find(k.sample_period_contains) != std::string_view::npos) {
+        const std::optional<float> pv = period_value(ex, j, cur);
+        for (std::size_t i = pending; i < rows.size(); ++i) rows[i].period = pv;
+        pending = rows.size();
+        continue;
+      }
+      if (k.sample_value_type.empty() || first_rep(cur.rep, cur.f[2]) == k.sample_value_type) rows.push_back(cur);
+      else count(BedErr::skipped_obx);
+    }
+    if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
+  }
+
+  // frugal: ISS-234  the rows of consecutive OBRs [first, last) of one bed kind: the walk, then the site values in the fold
+  // order (per OBR: OBR-7, OBR-8, its rows' OBX-14) with the recipe memos, then one store_rows over the row list (message
+  // items once, OBR items once per OBR, OBX items per row; fill items from fill()).
+  std::size_t group(const Obr* first, const Obr* last, const Header& h, int& seq, std::size_t len, ObxPat* pat) {
+    const Message& m = msg_;
+    const Separators& sp = m.separators();
+    const KindSpec& k = *first->spec;
+    RecordBatch& b = out_.bed[first->bed];
+    Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
+    PlanExtractor& ex = *bd.ex;
+    const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
+    const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
+    const bool alarm = b.kind() == HL7C_RECORD_ALARM;
+    if (wave) ex.begin(m);  // the period OBX's plan() below
+    std::vector<ObxRow>& rows = rows_;
+    rows.clear();
+    obr_rows_.clear();
+    for (const Obr* ob = first; ob != last; ++ob) {
+      obr_rows_.push_back(rows.size());
+      walk(*ob, ob == first ? pat : nullptr, ex);
+    }
+    obr_rows_.push_back(rows.size());
+    const std::size_t nobr = static_cast<std::size_t>(last - first), total = rows.size();
+    obrt_.resize(nobr);
+    auto channel_type = [&](std::string_view name) {
+      const std::vector<std::string>* row = ct->find(name);
+      return row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default);
+    };
+    refs_.clear();
+    for (std::size_t oi = 0; oi < nobr; ++oi) {
+      const std::size_t obr = first[oi].at;
+      const bool robr = m.has_rep(obr);
+      (void)first_rep(robr, m.field(obr, 21));  // errors.shape of src (OBR-21[1])
+      (void)first_rep(robr, m.field(obr, 4));   // errors.shape of service_code (OBR-4.1)
+      const Tm st = time(m.field(obr, 7));
+      const std::string_view o8 = m.field(obr, 8);
+      const Tm en = nul(comp(robr ? o8.substr(0, o8.find(sp.rep)) : o8, 1, sp.comp)).empty() ? st : time(o8);  // ISS-143 (W11)
+      obrt_[oi] = {st, en};
+      at_[obr] = static_cast<std::uint32_t>(oi);
+      if (pat && oi == 0) pat->obr_time = st;
+      for (std::size_t r = obr_rows_[oi]; r < obr_rows_[oi + 1]; ++r) {
+        ObxRow& x = rows[r];
+        (void)first_rep(x.rep, x.f[2]);  // errors.shape of value_type (OBX-2[1])
+        const std::string_view f3 = nul(first_rep(x.rep, x.f[3]));
+        Obx3* e = nullptr;
+        if (f3.empty()) {
+          count(BedErr::empty_channel);
+        } else if (const std::uint32_t ei = x.e3 != kObx3Unset ? x.e3 : (x.e3 = obx3(f3)); ei != kObx3None) {
+          e = &obx3_[ei];
+          if (!e->ok) count(BedErr::recipe);
+        }
+        const std::string_view name = e && e->ok ? std::string_view(e->name) : std::string_view();
+        x.chan = e && e->ok ? static_cast<std::uint32_t>(e - obx3_.data()) : kObx3None;
+        x.has_ct = ct != nullptr;
+        if (ct) {
+          if (e && e->ct_kind != &k) {
+            e->ct = channel_type(name);
+            e->ct_kind = &k;
+          }
+          x.ct = e ? e->ct : channel_type(name);
+        }
+        x.t = time(x.f[14]);
+        if (!alarm && x.f[5].empty()) ++rep_.numbers.empty;  // an absent OBX-5 (the extractor sees no field)
+        at_[x.at] = static_cast<std::uint32_t>(r);
+        refs_.push_back({x.at, obr});
+      }
+    }
+    if (total == 0) return 0;
+    cur_ = &bd;
+    curb_ = &b;
+    curh_ = &h;
+    seq0_ = seq;
+    len_ = len;
+    ex.set_trusted_text(trusted_);
+    xrep_ = {};
+    ex.store_rows(m, b, bd.sb, std::span<const PlanExtractor::RowRef>(refs_), xrep_, static_cast<std::size_t>(rep_.messages - 1), {}, sfill_);
+    rep_.numbers.add(xrep_.values);
+    if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
+    seq += static_cast<int>(total);
+    return total;
+  }
+
+  // frugal: ISS-234  ScopeFill: one value per column of a fill item for its scope instance (seg: the row OBX, the OBR, or none)
+  static void text(RecordBatch& b, std::size_t c, std::string_view v, bool trusted) {
+    if (nul(v).empty()) b.append_null(c);
+    else if (trusted) b.append_bytes_trusted(c, v);
+    else b.append_bytes(c, v);
+  }
+  static void ts(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v) {
+    if (v) b.append_int(c, *v);
+    else b.append_null(c);
+  }
+  void fill(std::size_t item, std::size_t seg) {
+    RecordBatch& b = *curb_;
+    const std::size_t c = cur_->sb.items[item].col;
+    const Header& h = *curh_;
+    switch (cur_->what[item]) {
+      case Fill::seq: b.append_i32(c, seq0_ + static_cast<int>(at_[seg])); return;
+      case Fill::obx_seg: b.append_i32(c, static_cast<std::int32_t>(seg)); return;
+      case Fill::obx_time: return ts(b, c, rows_[at_[seg]].t.ns);
+      case Fill::channel: {
+        const ObxRow& x = rows_[at_[seg]];
+        if (x.chan == kObx3None) return b.append_null(c);
+        const Obx3& e = obx3_[x.chan];
+        return text(b, c, e.name, e.name_utf8);  // ISS-163: validated once at cache insert
+      }
+      case Fill::channel_type: {
+        const ObxRow& x = rows_[at_[seg]];
+        if (x.has_ct) text(b, c, x.ct, true);  // profile text: UTF-8 checked at load
+        else b.append_null(c);
+        return;
+      }
+      case Fill::period: {
+        const std::optional<float>& p = rows_[at_[seg]].period;
+        if (p) b.append_f32(c, *p);
+        else b.append_null(c);
+        return;
+      }
+      case Fill::obr_start: return ts(b, c, obrt_[at_[seg]][0].ns);
+      case Fill::obr_end: return ts(b, c, obrt_[at_[seg]][1].ns);
+      case Fill::msg_time: return ts(b, c, h.msh_time.ns);
+      case Fill::msg_tz:
+        if (h.msh_time.off) b.append_i16(c, *h.msh_time.off);
+        else b.append_null(c);
+        return;
+      case Fill::hospital: return text(b, c, h.hospital, false);
+      case Fill::bed_unit: return text(b, c, h.unit, false);
+      case Fill::bed_id: return text(b, c, h.bed, false);
+      case Fill::source_offset: b.append_i64(c, h.offset); return;
+      case Fill::source_length: b.append_i32(c, static_cast<std::int32_t>(len_)); return;
+      case Fill::none: break;
+    }
+    b.append_null(c);
+  }
+
+  Outcome add(std::string_view msg, std::int64_t source_offset) {
+    Outcome o;
+    ++rep_.messages;
+    const TimeResolver saved = tres_;
+    auto reject = [&](BedErr e) {
+      o.err = e;
+      count(e);
+      tres_ = saved;
+      put_message(out_.message_error, msg, source_offset, e, e != BedErr::utf8 && e != BedErr::parse);
+      return o;
+    };
+    if (!valid_utf8(msg)) return reject(BedErr::utf8);
+    if (!parse(msg, msg_).ok() || msg_.segment_count() == 0 || !msg_.is_segment(0, kMsh)) return reject(BedErr::parse);
+    const Message& m = msg_;
+    {
+      const Separators& s = m.separators();
+      trusted_ = ((static_cast<unsigned char>(s.field) | static_cast<unsigned char>(s.comp) | static_cast<unsigned char>(s.rep) |
+                   static_cast<unsigned char>(s.esc) | static_cast<unsigned char>(s.sub)) & 0x80) == 0;
+      const bool sep = s.comp != obx3_comp_;
+      if (sep || obx3_.size() >= kDefaultMemoEntries) obx3_clear();
+      for (TextMemo<HdrRes>& hm : hmemo_)
+        if (sep || hm.e.size() >= kDefaultMemoEntries) hm.clear();
+      if (sep || disp_.e.size() >= kDefaultMemoEntries) disp_.clear();
+      obx3_comp_ = s.comp;
+    }
+    Header h;
+    std::size_t first_obr = kNoCol;
+    bool obx_early = false;
+    const std::size_t nseg = m.segment_count();
+    tags_.resize(nseg);
+    at_.resize(nseg);
+    tags_[0] = kMsh;
+    for (std::size_t i = 1; i < nseg; ++i) {
+      const std::uint32_t t = tags_[i] = m.exact_tag(i);
+      if (t == kMsh) return reject(BedErr::multiple_msh);
+      if (t == kPid) {
+        if (h.pid == kNoCol) h.pid = i;
+      } else if (t == kPv1) {
+        if (h.pv1 == kNoCol) h.pv1 = i;
+      } else if (t == kEvn) {
+        if (h.evn == kNoCol) h.evn = i;
+      } else if (t == kObr) {
+        if (first_obr == kNoCol) first_obr = i;
+      } else if (t == kObx && first_obr == kNoCol) {
+        obx_early = true;
+      }
+    }
+    const Disp md = dispatch(nseg);
+    const std::string_view mkind = md.kind;
+    const KindSpec* mspec = md.spec;
+    const bool adt = mspec && mspec->family == KindSpec::Family::adt;
+    if (adt && h.pid == kNoCol) return reject(BedErr::missing_pid);
+    {
+      const std::string_view c = m.field(0, 10);
+      o.control_id.assign(m.has_rep(0) ? c.substr(0, c.find(m.separators().rep)) : c);
+    }
+    std::vector<Obr>& obrs = obrs_;
+    obrs.clear();
+    bool unrouted = false;
+    if (!adt) {
+      if (first_obr == kNoCol) {
+        const bool delayed = mspec && mspec->family == KindSpec::Family::patient;
+        count(delayed ? BedErr::delayed_kind : BedErr::unknown_kind);
+        unrouted = !delayed;
+      }
+      for (std::size_t i = first_obr; first_obr != kNoCol && i < nseg; ++i) {
+        if (tags_[i] != kObr) continue;
+        std::size_t end = i + 1;
+        while (end < nseg && tags_[end] != kObr) ++end;
+        const KindSpec* k = dispatch(i).spec;
+        if (!k || k->family == KindSpec::Family::adt) {
+          count(BedErr::unknown_kind);
+          unrouted = true;
+        } else if (k->family == KindSpec::Family::patient) {
+          count(BedErr::delayed_kind);
+        } else if (const auto it = std::find(bed_specs_.begin(), bed_specs_.end(), k); it != bed_specs_.end()) {
+          obrs.push_back({i, end, k, static_cast<std::size_t>(it - bed_specs_.begin())});
+        }
+        i = end - 1;
+      }
+    }
+    o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
+    if (unrouted) put_message(out_.message_unrouted, msg, source_offset, BedErr::unknown_kind, true);
+    const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
+    if (!want_adt && obrs.empty()) return o;
+    if (obx_early) count(BedErr::obx_before_obr);
+    if (h.pv1 == kNoCol) count(BedErr::missing_segment);
+    header(h);
+    h.offset = source_offset;
+
+    const ObxPat none;
+    if (adt) {
+      const char cs = m.separators().comp;
+      const Tm et = h.evn != kNoCol ? time(m.field(h.evn, 2)) : Tm{};
+      const std::string_view msh = nul(comp(first_rep(m.has_rep(0), h.hl7_type), 2, cs));
+      const std::string_view evn =
+          h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
+      h.event_code = !msh.empty() ? msh : evn;
+      if (opt_.adt) {
+        Row w(out_.adt_events, HL7C_RECORD_ADT_EVENT, trusted_);
+        w.ts(f_msg_time_ns, h.msh_time.ns);
+        w.i16(f_msg_tz_offset_min, h.msh_time.off);
+        w.field(f_control_id, h.control_id);
+        w.field(f_hl7_type, h.hl7_type);
+        w.field(f_sending_app, m.field(0, 3));
+        w.field(f_sending_facility, m.field(0, 4));
+        w.field(f_processing_id, h.processing_id);
+        w.field(f_msg_profile, m.field(0, 21));
+        w.str(f_hospital, h.hospital);
+        w.str(f_bed_unit, h.unit);
+        w.str(f_bed_id, h.bed);
+        w.field(f_bed_raw, h.bed_raw);
+        w.i64(f_source_offset, h.offset);
+        w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+        w.i32(f_seq, 0);
+        w.field(f_event_code, h.event_code);
+        w.ts(f_event_time_ns, et.ns);
+        w.i16(f_event_tz_offset_min, et.off);
+        w.str(f_patient_id, h.mrn);
+        w.str(f_visit_id, !h.visit18.empty() ? h.visit18 : h.pv119);
+        w.str(f_visit_id_pid18, h.visit18);
+        w.field(f_visit_id_pv119, h.pv119);
+        if (h.pv1 != kNoCol) {
+          const std::string_view p6raw = m.field(h.pv1, 6);
+          w.field(f_prior_bed_raw, p6raw);
+          if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), p6raw)); !p6.empty())
+            if (const HdrRes* r = hrecipe(kHdrPv13, p6)) {
+              w.str(f_prior_hospital, r->out[0]);
+              w.str(f_prior_bed_unit, r->out[1]);
+              w.str(f_prior_bed_id, r->out[2]);
+            }
+        }
+        w.end();
+        o.rows = 1;
+        add_rows(*mspec, 1);
+      }
+      if (opt_.patient_to_bed && mspec->map_header) {
+        if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, none, h.msh_time, 0);
+        else ++rep_.patient_to_bed.dropped_no_pid;
+      }
+      return o;
+    }
+
+    ObxPat pat;
+    bool header_obs = false, codes = false;
+    int seq = 0;
+    for (std::size_t g = 0; g < obrs.size();) {
+      std::size_t e = g + 1;
+      while (e < obrs.size() && obrs[e].bed == obrs[g].bed) ++e;
+      const KindSpec& spec = *obrs[g].spec;
+      const bool scan = spec.map_obx_codes && !codes;
+      codes = codes || scan;
+      header_obs = header_obs || spec.map_header;
+      const std::size_t n = group(obrs.data() + g, obrs.data() + e, h, seq, msg.size(), scan ? &pat : nullptr);
+      o.rows += n;
+      add_rows(spec, n);
+      g = e;
+    }
+    if (opt_.patient_to_bed) {
+      const std::string_view pid_id = h.pid != kNoCol ? nul(h.mrn) : std::string_view();
+      const std::string_view obx_id = pat.mrn ? nul(*pat.mrn) : std::string_view();
+      int pseq = 0;
+      if (header_obs) {
+        if (!pid_id.empty()) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time, pseq++);
+        else ++rep_.patient_to_bed.dropped_no_pid;
+      }
+      if (pat.found) {
+        if (!obx_id.empty()) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, pseq++);
+        else ++rep_.patient_to_bed.dropped_no_pid;
+      }
+      if (!pid_id.empty() && !obx_id.empty() && pid_id != obx_id) ++rep_.patient_to_bed.pid_conflict;
+    }
+    return o;
+  }
+};
+
+Session::Session(std::shared_ptr<const Profile> profile, BedOptions opt) : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
+Session::~Session() = default;
+Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) { return s_->add(msg, source_offset); }
+void Session::reset_stream() { s_->tres_.reset(); }
+BedOutputs Session::take() { return s_->take(); }
+const BedOutputs& Session::outputs() const { return s_->out_; }
+const BedReport& Session::report() const { return s_->rep_; }
+void Session::reset_report() {
+  s_->rep_ = {};
+  s_->rep_.init_kinds(s_->prof_->kinds.size());
+}
+const Profile& Session::profile() const { return *s_->prof_; }
+
+}  // namespace hl7core

@@ -2,22 +2,22 @@ schema_version: 1
 kind: alarm
 common: bed_common
 record_version: 2
-fields:   # one row per OBX (docs/HL7CORE_PY.md 3.4); W = whole field (ISS-144)
-  - {name: src, type: string, nullable: true, doc: "OBR-21"}
-  - {name: service, type: string, nullable: true, doc: "OBR-4 W universal service identifier"}
-  - {name: service_code, type: string, nullable: true, doc: "OBR-4 component 1 (dispatch key)"}
-  - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-7 observation start, UTC"}
-  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBR-8 observation end, UTC; empty OBR-8 = OBR-7"}
-  - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "OBX-14 observation time, UTC"}
-  - {name: obx_id, type: string, nullable: true, doc: "OBX-3 W observation identifier (the alarm identity)"}
-  - {name: obx_subid, type: string, nullable: true, doc: "OBX-4 W observation sub-id"}
-  - {name: obx_instance_id, type: string, nullable: true, doc: "OBX-21 W observation instance identifier"}
+fields:   # one row per OBX (docs/HL7CORE_PY.md 3.4); W = whole field (ISS-144); source: schema/common.yaml (Q5, ISS-234)
+  - {name: src, type: string, nullable: true, source: "OBR-21[1]", doc: "OBR-21"}
+  - {name: service, type: string, nullable: true, source: OBR-4, doc: "OBR-4 W universal service identifier"}
+  - {name: service_code, type: string, nullable: true, source: OBR-4.1, doc: "OBR-4 component 1 (dispatch key)"}
+  - {name: obr_start_ns, type: timestamp_ns, nullable: true, unit: ns, source: OBR-7, doc: "OBR-7 observation start, UTC"}
+  - {name: obr_end_ns, type: timestamp_ns, nullable: true, unit: ns, source: OBR-8, doc: "OBR-8 observation end, UTC; empty OBR-8 = OBR-7"}
+  - {name: obx_time_ns, type: timestamp_ns, nullable: true, unit: ns, source: OBX-14, doc: "OBX-14 observation time, UTC"}
+  - {name: obx_id, type: string, nullable: true, source: OBX-3, doc: "OBX-3 W observation identifier (the alarm identity)"}
+  - {name: obx_subid, type: string, nullable: true, source: OBX-4, doc: "OBX-4 W observation sub-id"}
+  - {name: obx_instance_id, type: string, nullable: true, source: OBX-21, doc: "OBX-21 W observation instance identifier"}
   - {name: channel, type: string, nullable: true, doc: "OBX-3 name (recipe obx_3)"}
   - {name: channel_type, type: string, nullable: true, doc: "profile kinds channel_type table"}
-  - {name: value_type, type: string, nullable: true, doc: "OBX-2"}
-  - {name: unit, type: string, nullable: true, doc: "OBX-6 W"}
-  - {name: ref_range, type: string, nullable: true, doc: "OBX-7 W"}
-  - {name: abnormal_flag, type: string, nullable: true, doc: "OBX-8 W"}
-  - {name: status, type: string, nullable: true, doc: "OBX-11 W observation result status"}
+  - {name: value_type, type: string, nullable: true, source: "OBX-2[1]", doc: "OBX-2"}
+  - {name: unit, type: string, nullable: true, source: OBX-6, doc: "OBX-6 W"}
+  - {name: ref_range, type: string, nullable: true, source: OBX-7, doc: "OBX-7 W"}
+  - {name: abnormal_flag, type: string, nullable: true, source: OBX-8, doc: "OBX-8 W"}
+  - {name: status, type: string, nullable: true, source: OBX-11, doc: "OBX-11 W observation result status"}
   - {name: obx_seg, type: int32, doc: "0-based segment index of the OBX in the message"}
-  - {name: value_text, type: string, nullable: true, doc: "OBX-5 W (alarm text)"}
+  - {name: value_text, type: string, nullable: true, source: OBX-5, doc: "OBX-5 W (alarm text)"}

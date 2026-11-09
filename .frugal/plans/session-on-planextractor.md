@@ -144,6 +144,14 @@ f32 `value` converts; inexact counts `rounded`, never null). Q8 changed: remove 
 after the 5d SN fixtures (comparator, num1, separator/suffix, num2) pass through the `sn_cmp` plan; otherwise give it the
 SN caller. Section 6 clean-up follows this.
 
+5e phase 1 review (owner, 2026-11-09): session.canon diff accepted as planned (applied in phase 2). no_period in
+05/18 is the decided ISS-143 F1 rule (period OBX before its samples); fixtures stay as they are. `1^`, `2~`, `3^^`, `^5`:
+the R25 raw-sibling rule holds (an empty component is not undecoded content; no value_text) - the differential test's
+`b_empty_tokens` becomes an allowed rule. Timestamps must go through the dt engine, not Session's TimeParser as fill
+items: the dt path gains what Session needs (a timestamp-only column group for records without precision/zone columns,
+TimeErr-named counters, gap_shifted, fold_second, the fold stream order) before phase 2. Phase 1 committed; profile and
+optimize the new Session to the phase-2 gate (new >= old median - spread for full, full-take g1/g100) before phase 2.
+
 5e (owner, 2026-11-08): check why 05_waveform and 18_waveform_nan count `errors.no_period` although a period OBX
 (`0^MDC_ATTR_TIME_PD_SAMP`) is present (existing Session behaviour; fixture OBX-3 code vs profile mismatch, or a bug).
 
