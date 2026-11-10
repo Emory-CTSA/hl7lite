@@ -2,54 +2,14 @@
 Python contestants' agreement on the committed fixtures (incl. rejected messages). frugal: verifies ISS-167
 """
 import argparse
-import importlib.util
 import json
-import os
 import re
 import struct
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-BENCH = ROOT / "bench"
-FIX = ROOT / "tests" / "fixtures"
-sys.path.insert(0, str(BENCH))
-import records as R  # noqa: E402
-import records_glue as G  # noqa: E402
-import run_bench  # noqa: E402
-
-EDGE = FIX / "records_edge.hl7"
-# edge file: 7 messages, 3 accepted (E1 E2 E7) with 13 OBX; E3 (no MSH-12), MSH-10 empty, MSH-7 invalid, MSH-7 empty are rejected (4 errors)
-EDGE_SUM = "3:13:4043400000000000:11050428599373000000:194"  # numeric sum 38.5 checked by hand; rest agreed by all contestants
-FIXTURES = ("adt", "alarm", "lab", "vitals", "waveform", "repeats", "corpus_lf", "corpus_crlf", "records_edge")
-CORPUS = ("adt", "alarm", "lab", "vitals", "waveform", "mixed")  # bench/corpus (generated, not committed): first records
-
-
-def _ref(version):
-    p = ROOT / "build" / "refs" / f"hl7lite-{version}"
-    return p if (p / "hl7lite").is_dir() else None
-
-
-def _run_glue(contestant, files, limit=None, ref=None):
-    env = dict(os.environ)
-    if ref:
-        env["PYTHONPATH"] = str(ref) + os.pathsep + env.get("PYTHONPATH", "")
-        env["HL7LITE_REF"] = str(ref)
-    else:
-        env.pop("HL7LITE_REF", None)
-    cmd = [sys.executable, str(BENCH / "records_glue.py"), contestant, *map(str, files)]
-    if limit:
-        cmd += ["--limit", str(limit)]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
-    assert p.returncode == 0, p.stderr[-300:]
-    return {line.split()[1]: line.split()[2:] for line in p.stdout.splitlines()}  # file -> [checksum, errors]
-
-
-def _inproc():
-    return ("python-hl7", "hl7apy") + (("hl7core-py",) if importlib.util.find_spec("hl7core") else ())
+from tests import bench_support as S
+from tests.bench_support import BENCH, FIX, G, R, REC_EDGE as EDGE, EDGE_SUM, run_bench
 
 
 # ---------------------------------------------------------------- timestamp, number rule, checksum
@@ -110,62 +70,10 @@ def test_checksum_format_and_order():
 
 
 # ---------------------------------------------------------------- the glue
-def test_hl7core_py_has_a_records_glue():
-    """frugal: verifies ISS-167  hl7core-py meets the definition through the generic Extractor (no bindings, extras column)."""
-    pytest.importorskip("hl7core")
-    assert G.make("hl7core-py") is not None and G.make("nope") is None
-    assert run_bench.MAKERS["hl7core-py"]  # still a measured contestant for the other tasks
-
-
-def test_accepts_and_rejects_per_the_definition():
-    for name in _inproc():
-        fn = G.make(name)
-        c, e = G.stream_checksum(fn, [run_bench.load_records(str(EDGE))])
-        assert (c, e) == (EDGE_SUM, 4), name
-
-
-def test_contestants_agree_on_fixtures():
-    files = [FIX / f"{n}.hl7" for n in FIXTURES]
-    got = {}
-    for name in _inproc():
-        got[name] = _run_glue(name, files)
-    for v in ("0.1.0", "0.1.5", "0.2.0"):
-        ref = _ref(v)
-        if ref is not None:
-            got[f"hl7lite-{v}"] = _run_glue("hl7lite", files, ref=ref)
-    assert len(got) >= 2
-    first = next(iter(got.values()))
-    for name, per in got.items():
-        assert per == first, (name, {k: (per[k], first[k]) for k in per if per[k] != first[k]})
-    assert first["records_edge.hl7"] == [EDGE_SUM, "4"]
-    assert all(first[f"{n}.hl7"][1] == "0" for n in FIXTURES if n != "records_edge")
-
-
-def test_contestants_agree_on_corpus_heads():
-    files = [BENCH / "corpus" / f"{n}.hl7" for n in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench/corpus not generated")
-    got = {name: _run_glue(name, files, 10) for name in _inproc()}
-    for v in ("0.1.0", "0.1.5", "0.2.0"):
-        ref = _ref(v)
-        if ref is not None:
-            got[f"hl7lite-{v}"] = _run_glue("hl7lite", files, 10, ref=ref)
-    first = next(iter(got.values()))
-    for name, per in got.items():
-        assert per == first, name
-    assert all(v[1] == "0" for v in first.values())
-
-
-def test_documented_library_limits(tmp_path):
-    """RESULTS_NOTES.md: hl7lite's HierarchicalMessage needs PID, PV1 and an OBR before any OBX (its extract has the same limit):
-    such a message is one error there and accepted by the others; the row then differs in `messages` (not comparable)."""
-    f = tmp_path / "noperson.hl7"
-    f.write_bytes(b"MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|N1|P|2.3\rOBX|1|NM|x^y||1|u\n\n")
-    for name in _inproc():
-        assert _run_glue(name, [f])["noperson.hl7"][1] == "0", name
-    ref = _ref("0.2.0")
-    if ref is not None:
-        assert _run_glue("hl7lite", [f], ref=ref)["noperson.hl7"][1] == "1"
+def test_reference_reads_the_edge_fixture_per_the_definition():
+    """The lexical reference of tests/bench_support.py (bench/records.py pieces, no library) gives the hand-checked edge checksum: the
+    per-contestant agreement tests in tests/test_bench_{ext_python,hl7core_py}.py compare against it."""
+    assert S.records_reference(run_bench.load_records(str(EDGE))) == (EDGE_SUM, 4)
 
 
 def test_compare_flags_a_mismatch_never_hides_it():
@@ -198,38 +106,7 @@ def test_child_run_row_carries_the_checksum(tmp_path):
     assert "records_checksum" in run_bench.ROW_KEYS and run_bench.clean_row(row)["records_checksum"]
 
 
-def test_hl7core_py_obx_row_counting(tmp_path):
-    """frugal: verifies ISS-167  the Extractor stores only non-empty fields: empty OBX segments are still rows when the message has
-    another OBX (store_rows has one row per OBX); a message whose only OBX is entirely empty counts 0 rows (RESULTS_NOTES.md)."""
-    pytest.importorskip("hl7core")
-    hdr = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|%s|P|2.3\r"
-    msgs = [hdr % "R1" + "OBX|1|NM|a||1\rOBX\rOBX||||\rOBX|4|ST|b||x", hdr % "R2" + "PID|1||p", hdr % "R3" + "OBX|"]
-    fn = G.make("hl7core-py")
-    c, e = G.stream_checksum(fn, [msgs])
-    assert c.split(":")[:2] == ["3", "4"] and e == 0  # R1: 4 rows, R2: 0, R3: the documented 0 (python-hl7 would count 1)
-    assert G.stream_checksum(G.make("python-hl7"), [msgs])[0].split(":")[:2] == ["3", "5"]
-
-
-def test_msh12_is_required_for_every_contestant():
-    """frugal: verifies ISS-167  owner decision: MSH-7, MSH-10 and MSH-12 are required; a message missing MSH-12 (absent or empty) is one error."""
-    ok = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P|2.3\rOBX|1|NM|x^y||1|u"
-    no12 = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P\rOBX|1|NM|x^y||1|u"
-    empty12 = "MSH|^~\\&|A|B|C|D|20200101120000-0500||ORU^R01|M1|P|\rOBX|1|NM|x^y||1|u"
-    for name in _inproc():
-        c, e = G.stream_checksum(G.make(name), [[ok, no12, empty12]])
-        assert (c.split(":")[:2], e) == (["1", "1"], 2), name
+def test_msh12_is_required_by_the_shared_rule():
+    """frugal: verifies ISS-167  the shared required-field rule rejects an empty MSH-12 (the per-contestant checks are in the family files)."""
     with pytest.raises(ValueError):
         R.check_required("M1", "20200101120000", "")
-
-
-def test_hl7apy_rep_handles_an_unnamed_component():
-    """frugal: verifies REQ-034  hl7apy_text.rep used to raise AttributeError on a component whose name is None (the third
-    component of MSH-9 `ORU^R01^ORU_R01`); it must return the field text unchanged."""
-    pytest.importorskip("hl7apy")
-    from hl7apy.parser import parse_message
-
-    txt = "MSH|^~\\&|A|B|C|D|20200101000000+0000||ORU^R01^ORU_R01|1|P|2.5\rPID|1\r"
-    m = parse_message(txt, find_groups=False)
-    _, rep, er7 = G.hl7apy_text()
-    field = next(c for c in m.msh.children if c.name == "MSH_9")
-    assert rep(field) == "ORU^R01^ORU_R01" == er7(field)

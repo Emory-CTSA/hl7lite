@@ -15,6 +15,11 @@ inline std::string read_fixture(const char* name) {
   return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
+inline std::string read_text(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
 inline std::vector<std::string> fixture_records(const char* name) {
   const std::string data = read_fixture(name);
   std::vector<std::string> out;

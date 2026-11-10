@@ -14,10 +14,7 @@
 - Prefer fresh subagents with self-contained prompts over forks (a fork re-reads the whole conversation on every
   tool call); everyone, lead included, runs only the tests a change reaches (full suite only when selection says `full`, is
   empty or ambiguous, or before a release); at most two agents in flight. When a phase ends: `frugal usage collect`, then label it (`frugal usage phase set NAME ...`
-  or a `Phase: NAME` commit trailer), and run `tools/test_matrix.sh asan` (ASan+UBSan full suite; owner 2026-11-10; a CI job
-  takes this over once a CI service exists).
-- One heavy job at a time: never start a `frugal test`, build or measurement while another is still running, including
-  one Bash moved to the background (after 3 minutes); wait for its completion notification, never rerun or poll it.
+  or a `Phase: NAME` commit trailer).
 - Do not commit generated caches, build trees, or secrets.
 
 ## Agent rules (frugal)
@@ -111,3 +108,13 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
   brevity: read what is needed to verify, and say why.
 - If `frugal status` shows a file stale or a query returns nothing, read the file directly instead of re-querying.
 <!-- frugal:agents-md:end -->
+
+## hl7lite rules (owner; outside the frugal-managed block)
+
+- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh asan` (ASan+UBSan full suite;
+  owner 2026-11-10; a CI job takes this over once a CI service exists, ISS-247) and the slow tests
+  (`frugal test --cmd-file tools/slow_tests.cmd`, i.e. `pytest -m slow`).
+- Packaging (`frugal test --cmd-file tools/packaging_test.cmd`) runs at release, at phase close-out and when a packaging
+  input changes (`cmake/*`, `bindings/python/{pyproject.toml,CMakeLists.txt}`, `tests/packaging/*`, install rules).
+- One heavy job at a time: never start a `frugal test`, build or measurement while another is still running, including
+  one Bash moved to the background (after 3 minutes); wait for its completion notification, never rerun or poll it.

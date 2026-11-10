@@ -814,6 +814,16 @@ def stream_pass(paths, pool, deadline):
 # frugal: REQ-032
 # frugal: REQ-041
 def child_run(a):
+    """Run one child row (see _child_run); the process-global _GROUP is restored afterwards so an in-process caller (a test)
+    does not leak this row's group size into later runs."""
+    old = _GROUP[0]
+    try:
+        _child_run(a)
+    finally:
+        _GROUP[0] = old
+
+
+def _child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""

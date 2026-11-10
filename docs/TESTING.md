@@ -50,13 +50,32 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 |---|---|---|
 | Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
 | Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests pass `--budget 0.3`, use small corpora and make no throughput claims | bench files (7): about 130 s |
-| Slow correctness | `pytest -m slow` (overrides the default; run before a release) | bench files: about 90 s (3 tests) |
+| Slow correctness | `pytest -m slow` (overrides the default), or `frugal test --cmd-file tools/slow_tests.cmd`; run at phase close-out (next to `tools/test_matrix.sh asan`) and before a release | 17 tests, about 6 min serial (2026-11-10) |
 | Packaging (opt-in) | `cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging` (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)`, wheel + sdist, fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
 | Benchmarks | `python bench/run_bench.py ...`, the ledger and `bench/summarize.py` only; real-data runs are the data owner's | hours |
 
-A test slower than about 10 s carries `@pytest.mark.slow`. Tests that assert pass counts or a throughput ratio keep
-their own budget (they test budget behaviour). `frugal test` picks the marker setting up from `pyproject.toml`, so
-slow tests show as `deselected` in its log. Times measured 2026-10-21 on WSL2 with the aecg env.
+Slow is a classification, not a runtime constant: a test that measured over about 10 s serial (`pytest --durations=0 -o addopts=""`)
+when it was classified carries `@pytest.mark.slow` (or a `pytest.param(..., marks=pytest.mark.slow)` for one variant; never a
+node-id hook). Exempt: the PHI canaries in `tests/test_bench_report.py` (`test_leak_markers_only_in_out_file`, fixture `run`), which
+stay in the default set whatever their time. Tests that assert pass counts or a throughput ratio keep their own budget (they test
+budget behaviour); count-only runner tests pass `--budget 0` (one measured pass) and assert `passes == 1`. `frugal test` picks the
+marker setting up from `pyproject.toml`, so slow tests show as `deselected` in its log. Times measured 2026-11-10 on WSL2.
+
+### Module test sets (REQ-074, DES-048)
+
+A change runs the tests of the module it touches (C++ by include graph, Python by name graph), not the whole suite:
+core (`core:` Catch cases, `number_digest`, `no_double_number_api`), cabi (`cabi:` cases, `c_abi_*`, `abi_*`, `conformance_c`),
+scan-hooks (`scan:`), profile-tool (`profile:`, `profile_parity_script_*`), schemagen, spec-tools (`tests/unit`), pybind
+(`bindings/python/tests`, `tests/hl7core_py`), hl7lite-legacy (`tests/hl7lite`), differential, bench-harness (the harness-only
+`tests/test_bench_*.py`), and one bench file per contestant: `tests/test_bench_{runner_hl7core,hl7core_py,ext_python,ext_java,
+ext_rust,ext_go,ext_cppsplit}.py` (bodies in `tests/bench_support.py`). Catch cases are prefixed per binary (`ctest -R '^cabi:'`).
+Fast per-change coverage of core behaviour without the bench: the `extract/4` case of `core/tests/extract_test.cpp` against the
+pinned `core/tests/extract_oracle.txt`, `python_contestant_matches_oracle[*-hl7core-py]`, `scan:` cases, `test_dv_pin`.
+
+Scenarios that run everything (not a module subset): `tools/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `schema/generated/*`,
+`hl7core_c.h`, `bench/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `tests/conftest.py`,
+`hl7core_pybuild.py`, `requirements.txt`, `environment.yml`. Phase close-out: all tests, the slow tests, `tools/test_matrix.sh asan`.
+Packaging (`tools/packaging_test.sh`) runs at release, at phase close-out and on a packaging-input edit.
 
 ## Benchmark run tiers (REQ-041; contract in `bench/SPEC.md`)
 
@@ -101,7 +120,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 - `message_test.cpp` (parse/emit round trip, numbering, errors), `text_test.cpp` (components, escapes, numeric decode), `corpus_test.cpp` (record splitting), `fuzz_test.cpp` (`kFuzzIterations` = 20000 parse/emit iterations; about 1 s dev, 5.7 s under ASan). Shared helpers: `test_util.hpp`.
 - Scalar-reference tests (DES-017): `fuzz_test.cpp` compares every vector scan path in the build (SSE2, AVX2) with the scalar reference (`detail::parse_as`) on the raw index arrays, for samples, fixtures, seeded fuzz mutations and edge shapes (lengths 0..130, a delimiter at every offset, CR/LF runs across vector boundaries, BOM/MLLP); `text_test.cpp` compares the fused number scan with split-then-parse. DES-018 adds: every field/terminator density per 32-byte block against the scalar reference; the windowed SWAR number scan against split-then-parse for every token length, sign, shape and offset (exact-size buffers, so the asan builds catch over-reads); `for_each_field` against `field()`. The dev/asan presets build for baseline x86-64 (SSE2 only), so the AVX2 code and its over-read guards (REQ-045) are compiled and checked only by the `asan-avx2` preset (`-march=x86-64-v3 -O1`, asan+ubsan); the `scalar` preset is the scalar-only build.
 - DES-019 tests (`fuzz_test.cpp`): single-pass index vs scalar reference (lengths 0..200, capacity growth, second fuzz seed), Message reuse large/small/large with copy and move, MLLP framing combinations, lazy tag vs byte loop for names 0..6 at every offset on exact-size buffers. Test matrix before finishing a change to the scan or the number decode: `tools/test_matrix.sh` (one line per preset; a preset name argument runs just that one; wraps the sanitizer presets in `setarch -R`, no CI service exists in this repo and a CI job would call this script): `scalar` (build/scalar), `sse2` (build/sse2, `HL7CORE_MARCH=x86-64`, Debug), `test-avx2` (build/avx2, Release, -march=x86-64-v3, no schemagen so fewer tests), `asan` (SSE2), `asan-avx2` and `tsan`. Sanitizer builds are for testing only, never for benchmarking. End-to-end before/after of the number and parse work: `tools/e2e_bench.sh [--corpus PATH... | --group LABEL PATH...] [--glob PATTERN] [--no-recursive] [--cpu N] [--repeat N] [--out DIR] [--stats-only]` (corpus arguments as `bench/run_bench.py`; default: the synthetic set) (builds the pre-SIMD library as a reference tree, runs the hl7core runner at one thread, pinned, and prints numbers-only tables by `tools/e2e_report.py`; results in docs/SIMD_BASELINE.md, S6).
-- Benchmark runner: `cmake --preset release && cmake --build build/release --target hl7core_runner`. Conformance against the malformed-form matrix: `frugal test tests/test_bench_conformance.py` (hl7core is in `ALL`/`EXT`/`EXPECT`; the runner lists there are hard-coded, not manifest-driven).
+- Benchmark runner: `cmake --preset release && cmake --build build/release --target hl7core_runner`. Conformance against the malformed-form matrix: `frugal test tests/test_bench_runner_hl7core.py` (and the other `tests/test_bench_{ext_*}.py` per contestant; the forms table `EXPECT` and the runner lists are in `tests/bench_support.py`, hard-coded, not manifest-driven).
 - Benchmark: `python bench/run_bench.py --task tokenize extract --contestants hl7core hl7lite ...` (see `bench/SPEC.md`), then `python bench/summarize.py FILE`.
 
 ## Profile tool and coding tables (P3: S3, S3b)

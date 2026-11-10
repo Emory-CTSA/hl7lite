@@ -3,32 +3,14 @@
 frugal: verifies ISS-166
 """
 import argparse
-import importlib.util
-import json
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-BENCH = ROOT / "bench"
-sys.path.insert(0, str(BENCH))
-import group_report  # noqa: E402
-import run_bench  # noqa: E402
+from tests.bench_support import group_corpus as _corpus, run_bench
+import group_report  # noqa: E402  (bench/ is on sys.path through tests/bench_support.py)
 
-RUNNER = ROOT / "build" / "release" / "bench" / "runners" / "hl7core" / "hl7core_runner"
-
-
-def _corpus(tmp_path, n=37):
-    from tests.hl7core_py._msgs import adt, oru
-    msgs = [oru(cid=f"C{i}", obx=("147842^HR^MDC||72~73^74|bpm", "1^X^L||7|x")) if i % 2 else adt(cid=f"A{i}")
-            for i in range(n)]
-    p = tmp_path / "g.hl7"
-    p.write_bytes(("\n\n".join(m.replace("\r", "\n") for m in msgs) + "\n\n").encode())
-    lst = tmp_path / "g.lst"
-    lst.write_text(str(p) + "\n")
-    return p, lst
+# The per-contestant group checks (hl7core-py, the C++ runner, the external runners, the batched rows) are in
+# tests/test_bench_{hl7core_py,runner_hl7core,ext_*}.py; this file keeps the harness-level group behaviour.
 
 
 def test_default_group_is_per_message_and_only_full_is_grouped():
@@ -68,55 +50,6 @@ def test_sweep_table_groups_rows_by_combination():
     assert list(t) == [("c", "tokenize", "x", 1)] and [r["group"] for r in t[("c", "tokenize", "x", 1)]] == [1, 8]
 
 
-def test_hl7core_py_counts_agree_across_group_sizes(tmp_path):
-    pytest.importorskip("hl7core")
-    _, lst = _corpus(tmp_path)
-    for task in ("tokenize", "extract-scan"):  # frugal: verifies ISS-172  the grouped engine is the scan task
-        seen = {}
-        for g in (None, 1, 8, 512):
-            out = tmp_path / f"{task}{g}.json"
-            run_bench.child_run(argparse.Namespace(contestant="hl7core-py", task=task, corpus=None, corpus_list=str(lst),
-                                                   label="g", threads=1, budget=0, min_passes=1, child_group=g,
-                                                   out=str(out)))
-            r = json.loads(out.read_text())["row"]
-            assert r["group"] == (g or 1) and r["errors"] == 0 and r["messages"] == 37
-            seen[g] = (r["checks"], r["prefix_checks"])
-        assert len({json.dumps(v, sort_keys=True) for v in seen.values()}) == 1, seen
-        assert seen[1][0]["segments"] > 0 and (task == "tokenize" or seen[1][0]["values"] > 0)
-
-
-def test_scan_one_matches_scan_of_one():
-    hc = run_bench._scan_api()
-    if hc is None or not hasattr(hc, "scan_one"):
-        pytest.skip("installed hl7core has no scan_one (hl7core.bench missing; build bindings/python)")
-    from tests.hl7core_py._msgs import oru
-    m = oru(obx=("147842^HR^MDC||72~73^74|bpm",))
-    for mode in ("tokenize", "extract"):
-        assert tuple(hc.scan([m], mode)) == hc.scan_one(m, mode)
-        assert hc.scan_one(m.encode(), mode) == hc.scan_one(m, mode)
-    assert hc.scan_one("not hl7", "tokenize")[1] == 1  # rejected: errors = 1
-    with pytest.raises(ValueError):
-        hc.scan_one(m, "bogus")
-
-
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built (cmake --build build/release --target hl7core_runner)")
-def test_cpp_runner_group_sweep_same_counts(tmp_path):
-    p, _ = _corpus(tmp_path)
-    got = {}
-    for g in (1, 8, 512):
-        out = tmp_path / f"c{g}.json"
-        subprocess.run([str(RUNNER), "--task", "extract", "--corpus", str(p), "--out", str(out), "--threads", "1",
-                        "--budget", "0.2", "--group", str(g)], check=True, capture_output=True)
-        r = json.loads(out.read_text())[0]
-        assert r["group"] == g and r["errors"] == 0 and r["messages"] == 37
-        got[g] = (r["checks"], r["prefix_checks"])
-    assert got[1] == got[8] == got[512]
-    out = tmp_path / "f.json"  # full groups on its own: the runner reports no `group`, run_bench stamps 512
-    subprocess.run([str(RUNNER), "--task", "full", "--corpus", str(p), "--out", str(out), "--threads", "1", "--budget",
-                    "0.2", "--group", "8"], check=True, capture_output=True)
-    assert "group" not in json.loads(out.read_text())[0]
-
-
 def test_full_take_registration_and_option_parsing():  # frugal: verifies ISS-183
     for c in ("hl7core-py", "hl7core"):
         assert (c, "full-take") in run_bench.GROUPABLE
@@ -138,64 +71,7 @@ def test_full_take_fit_line_names_the_per_take_overhead():  # frugal: verifies I
     assert "needs 2+" in group_report.fit_line("full-take", None)
 
 
-@pytest.mark.skipif(importlib.util.find_spec("hl7core") is None, reason="hl7core not installed")
-def test_hl7core_py_full_take_counts_agree_across_take_sizes(tmp_path):  # frugal: verifies ISS-183
-    _, lst = _corpus(tmp_path)
-    seen = {}
-    for g in (None, 1, 8, 512):
-        out = tmp_path / f"ft{g}.json"
-        run_bench.child_run(argparse.Namespace(contestant="hl7core-py", task="full-take", corpus=None, corpus_list=str(lst),
-                                               label="g", threads=1, budget=0, min_passes=1, child_group=g, out=str(out)))
-        r = json.loads(out.read_text())["row"]
-        assert r["group"] == (g or 1) and r["errors"] == 0 and r["messages"] == 37 and r["task"] == "full-take"
-        assert r["semantics"] == "full-take/1" and r["layer"] == "app"
-        seen[g] = (r["checks"], r["prefix_checks"])
-    assert len({json.dumps(v, sort_keys=True) for v in seen.values()}) == 1, seen
-    assert seen[1][0]["segments"] > 0
-
-
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built (cmake --build build/release --target hl7core_runner)")
-def test_cpp_runner_full_take_same_counts(tmp_path):  # frugal: verifies ISS-183
-    p, _ = _corpus(tmp_path)
-    got = {}
-    for g in (1, 8, 512):
-        out = tmp_path / f"t{g}.json"
-        subprocess.run([str(RUNNER), "--task", "full-take", "--corpus", str(p), "--out", str(out), "--threads", "1",
-                        "--budget", "0", "--group", str(g)], check=True, capture_output=True)
-        r = json.loads(out.read_text())[0]
-        assert r["group"] == g and r["errors"] == 0 and r["messages"] == 37
-        got[g] = (r["checks"], r["prefix_checks"])
-    assert got[1] == got[8] == got[512]
-
-
 # ---------------------------------------------------------------- ISS-189 batched mode (group 100) next to per message
-def _child(tmp_path, lst, contestant, task, g):
-    out = tmp_path / f"{contestant}.{task}.{g}.json"
-    run_bench.child_run(argparse.Namespace(contestant=contestant, task=task, corpus=None, corpus_list=str(lst), label="g",
-                                           threads=1, budget=0, min_passes=1, child_group=g, out=str(out)))
-    return json.loads(out.read_text())["row"]
-
-
-@pytest.mark.parametrize("contestant", ["hl7lite", "python-hl7", "hl7apy", "hl7core-py"])
-@pytest.mark.parametrize("task", ["tokenize", "extract", "records"])
-def test_batched_row_equals_per_message_row(tmp_path, contestant, task):  # frugal: verifies ISS-189
-    """137 messages = one batch of 100 + a trailing batch of 37: same messages, errors, counts and checksums as group 1."""
-    if contestant == "hl7core-py":
-        pytest.importorskip("hl7core")
-    _, lst = _corpus(tmp_path, 137)
-    rows = {}
-    for g in (None, run_bench.BATCH_GROUP):
-        try:
-            rows[g or 1] = _child(tmp_path, lst, contestant, task, g)
-        except SystemExit as e:  # the contestant has no such task on this install
-            pytest.skip(f"unsupported ({e.code})")
-    a, b = rows[1], rows[100]
-    assert (a["group"], b["group"]) == (1, 100) and a["task"] == b["task"]
-    assert a["messages"] == b["messages"] == 137
-    for k in ("errors", "checks", "prefix_checks", "records_checksum"):
-        assert a.get(k) == b.get(k), k
-
-
 def test_looped_batch_flushes_the_partial_tail_and_keeps_failure_positions(monkeypatch):  # frugal: verifies ISS-189
     def fn(m):
         if m in ("bad5", "bad120"):
@@ -261,67 +137,6 @@ def test_run_one_emits_group_1_and_100_rows_and_skips_unsupported_cleanly(tmp_pa
     rows = run_bench.run_one(a, {"ext": spec}, "ext", "tokenize", c, 1, tmp_path)
     assert [(r["group"], r["skip_reason"]) for r in rows] == [(1, "missing_runner"), (100, "unsupported_group")]
     assert rows[1]["skip_detail"] == "group 100 not yet supported: test"
-
-
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built (cmake --build build/release --target hl7core_runner)")
-@pytest.mark.parametrize("task", ["tokenize", "extract", "records"])
-def test_cpp_runner_batched_equals_per_message(tmp_path, task):  # frugal: verifies ISS-189
-    p, _ = _corpus(tmp_path, 137)  # 100 + trailing 37
-    got = {}
-    for g in (1, 100):
-        out = tmp_path / f"b{task}{g}.json"
-        subprocess.run([str(RUNNER), "--task", task, "--corpus", str(p), "--out", str(out), "--threads", "1",
-                        "--budget", "0", "--group", str(g), "--eq"], check=True, capture_output=True)
-        r = json.loads(out.read_text())[0]
-        assert r["group"] == g and r["messages"] == 137
-        got[g] = (r["errors"], r["checks"], r["prefix_checks"], r.get("records_checksum"))
-    assert got[1] == got[100]
-
-
-def _runner_cmd(name, task, lst, out, budget="0"):
-    import shlex
-    spec = run_bench.load_manifest()[name]
-    cmd = shlex.split(spec["cmd"].format(task=task, corpus_list=lst, out=out, threads=1, budget="@"))
-    k = cmd.index("--budget")
-    cmd = cmd[:k] + cmd[k + 2:] if budget is None else cmd[:k + 1] + [budget] + cmd[k + 2:]  # None: flag omitted
-    return cmd if (ROOT / cmd[0]).exists() or name.startswith("java") else None
-
-
-@pytest.mark.parametrize("name,tasks", [("go-esequiel378-hl7", ("tokenize", "extract", "records")),
-                                        ("rust-hl7-parser", ("tokenize", "extract", "records")),
-                                        ("java-hapi-hl7v2", ("tokenize", "extract", "records")),
-                                        ("cpp-split-baseline", ("tokenize", "extract"))])
-def test_external_runners_batched_equal_per_message(tmp_path, name, tasks):  # frugal: verifies ISS-189
-    _, lst = _corpus(tmp_path, 137)  # 100 + trailing 37: the tail call is flushed and timed
-    for task in tasks:
-        got = {}
-        for g in (1, 100):
-            out = tmp_path / f"{name}{task}{g}.json"
-            cmd = _runner_cmd(name, task, lst, out)
-            if cmd is None:
-                pytest.skip(f"{name} not built")
-            subprocess.run(cmd + ["--group", str(g)], check=True, capture_output=True, cwd=ROOT)
-            r = json.loads(out.read_text())[0]
-            assert r["group"] == g and r["messages"] == 137 and r["seconds"] > 0
-            got[g] = (r["errors"], r["checks"], r["prefix_checks"], r.get("records_checksum"))
-        assert got[1] == got[100], (name, task)
-
-
-@pytest.mark.parametrize("name", ["go-esequiel378-hl7", "rust-hl7-parser", "java-hapi-hl7v2", "cpp-split-baseline"])
-def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # frugal: verifies ISS-187
-    _, lst = _corpus(tmp_path, 137)
-    for g in (1, 100):
-        got = {}
-        for label, b in (("zero", "0"), ("default", None)):
-            out = tmp_path / f"{name}{g}{label}.json"
-            cmd = _runner_cmd(name, "extract", lst, out, budget=b)
-            if cmd is None:
-                pytest.skip(f"{name} not built")
-            subprocess.run(cmd + ["--group", str(g)], check=True, capture_output=True, cwd=ROOT)
-            r = json.loads(out.read_text())[0]
-            assert r["messages"] == 137, (name, g, label)
-            got[label] = (r["errors"], r["checks"], r["prefix_checks"], r.get("records_checksum"))
-        assert got["zero"] == got["default"], (name, g)
 
 
 def test_select_rerun_is_keyed_by_group(tmp_path):  # frugal: verifies ISS-189

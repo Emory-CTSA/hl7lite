@@ -7,104 +7,17 @@ A runner whose toolchain or binary is absent (or predates ISS-169) is skipped, n
 such: hl7lite's HierarchicalMessage rejects a message without PID/PV1/OBR-before-OBX and HAPI rejects a message without MSH-12. hl7core-py
 (ISS-172) meets the definition through the generic Extractor (as `records`); its legacy C ABI scan is the non-comparable task `extract-scan`.
 frugal: verifies ISS-169, verifies ISS-172
+
+This file keeps the harness part (oracle pins, bulk number helpers, semantics tags, float32 data guards); the per-contestant checks live
+in tests/test_bench_{runner_hl7core,hl7core_py,ext_*}.py with their bodies in tests/bench_support.py (REQ-074).
 """
-import argparse
-import importlib.util
-import os
 import re
-import shutil
 import struct
-import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-BENCH = ROOT / "bench"
-FIX = ROOT / "tests" / "fixtures"
-sys.path.insert(0, str(BENCH))
-import run_bench  # noqa: E402
-
-EDGE = FIX / "extract_edge.hl7"
-FIXTURES = ("adt", "alarm", "lab", "vitals", "waveform", "repeats", "corpus_lf", "corpus_crlf", "records_edge", "extract_edge",
-            "extract4_edge")
-PENDING = ()  # ISS-206: no contestant is still on the extract/3 rule (oracle v4=False)
-
-
-def _v4(name):
-    return name not in PENDING
-CORPUS = ("adt", "alarm", "lab", "vitals", "mixed", "waveform")  # bench/corpus (generated, not committed): first records
-LIMIT = 40
-HAPI = BENCH / "third_party" / "hapi"
-NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z", re.ASCII)
-
-
-# ---------------------------------------------------------------- independent oracle (no library: raw text only)
-def _f32(t):
-    """The nearest float32 of the number text (exact on the benchmark's float32-exact waveform tokens), widened to a double."""
-    return struct.unpack("f", struct.pack("f", float(t)))[0]
-
-
-def oracle(recs, v4=True):
-    """-> (numeric, touched, sum, segments, obx, values) of the records, by the definition on the raw text (segments split on CR/LF,
-    fields on `|`, OBX-5 tokens on `~` and `^`; the sum is one sequential double sum in message and token order).
-    v4 (extract/4, ISS-206): only OBX-2 NM or NA tokens are converted; NA in the waveform class (first MSH-9 ORU^R01[^...] and first
-    OBR-4 starting `69121^MDC_OBS_WAVE_`) as float32, the rest as double. v4=False: the extract/3 rule hl7core and hl7core-py still
-    follow until ISS-206 step 5 (no OBX-2 gate, every token a double)."""
-    numeric = touched = nseg = nobx = nval = 0
-    total = 0.0
-    for rec in recs:
-        segs = [s.split("|") for s in re.split(r"[\r\n]", rec) if s]
-        msh9 = next((f[8] for f in segs if f[0] == "MSH" and len(f) > 8), "")
-        obr4 = next((f[4] if len(f) > 4 else "" for f in segs if f[0] == "OBR"), "")
-        wave = (msh9 == "ORU^R01" or msh9.startswith("ORU^R01^")) and obr4.startswith("69121^MDC_OBS_WAVE_")
-        for f in segs:
-            nseg += 1
-            if f[0] in ("PID", "PV1", "OBR"):
-                touched += sum(len(x) for x in f[1:])
-            elif f[0] == "OBX":
-                nobx += 1
-                if len(f) > 5 and f[5]:
-                    toks = re.split(r"[~^]", f[5])
-                    nval += len(toks)
-                    t2 = f[2] if len(f) > 2 else ""
-                    if v4 and t2 not in ("NM", "NA"):
-                        continue
-                    conv = _f32 if (v4 and t2 == "NA" and wave) else float
-                    for t in toks:
-                        if NUM.match(t):
-                            numeric += 1
-                            total += conv(t)
-    return numeric, touched, total, nseg, nobx, nval
-
-
-def _want(path, limit=None, v4=True):
-    n, t, s, *_ = oracle(run_bench.load_records(str(path))[:limit], v4)
-    return f"{n}:{t}:{struct.pack('>d', s).hex()}"
-
-
-_CR_COPIES = {}
-
-
-def _fix(name):
-    """The fixture path. `extract4_edge` is committed with LF segment ends (`extract4_lf_edge.hl7`, readable and diffable; the `_edge.hl7`
-    suffix keeps it out of the differential sweeps); the contestants need HL7's CR, so a CR copy named extract4_edge.hl7 is written once
-    to a temp directory."""
-    lf = FIX / f"{name.replace('4_edge', '4_lf_edge')}.hl7"
-    if lf.name == f"{name}.hl7":
-        return FIX / f"{name}.hl7"
-    if name not in _CR_COPIES:
-        import tempfile
-        d = Path(tempfile.mkdtemp(prefix="hl7fix_"))
-        (d / f"{name}.hl7").write_bytes(_lf_to_cr(lf.read_bytes()))
-        _CR_COPIES[name] = d / f"{name}.hl7"
-    return _CR_COPIES[name]
-
-
-def _lf_to_cr(b):
-    """Segments end with CR, messages are separated by a blank line (LF LF), as in the other fixtures."""
-    return b"\n\n".join(m.strip(b"\n").replace(b"\n", b"\r") + b"\r" for m in b.split(b"\n\n")).rstrip(b"\n") + b"\n"
+from tests.bench_support import BENCH, EDGE, NUM, _f32, _fix, oracle, run_bench
 
 
 def test_oracle_pins_the_edge_fixture():
@@ -133,70 +46,14 @@ def test_float32_class_changes_the_sum_where_a_token_is_not_float32_exact():
     assert _f32("0.1") != 0.1 and _f32("1") == 1.0 and _f32("16777216") == 16777216.0 and _f32("16777217") != 16777217.0
 
 
-# ---------------------------------------------------------------- Python contestants, in-process
-def _inproc():
-    out = []
-    for name, mod in (("python-hl7", "hl7"), ("hl7apy", "hl7apy"), ("hl7lite", "hl7lite"), ("hl7core-py", "hl7core")):
-        if importlib.util.find_spec(mod):
-            out.append(name)
-    return out
-
-
-def _fn(name, task="extract"):
-    if name == "hl7lite" and not hasattr(__import__("hl7lite.hl7_ds", fromlist=["x"]), "HierarchicalMessage"):
-        pytest.skip("hl7lite without HierarchicalMessage")
-    return run_bench.MAKERS[name](task)
-
-
-@pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7lite", "hl7core-py"])
-@pytest.mark.parametrize("fix", FIXTURES)
-def test_python_contestant_matches_oracle(name, fix):
-    if name not in _inproc():
-        pytest.skip(f"{name} not installed")
-    ck, errs = run_bench.extract_checksum(_fn(name), run_bench.load_records(str(_fix(fix))))
-    if name == "hl7lite" and fix == "records_edge":
-        assert errs == 3  # HierarchicalMessage limit (RESULTS_NOTES.md): no PID/PV1/OBR before an OBX raises
-        return
-    assert errs == 0
-    assert ck == _want(_fix(fix), v4=_v4(name))
-
-
-@pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7lite", "hl7core-py"])
-def test_no_error_on_non_numeric_text_or_short_obx(name):
-    """Gap (extract/2): float() on NM text that is not a number raised (message counted as an error) and a short OBX raised IndexError."""
-    if name not in _inproc():
-        pytest.skip(f"{name} not installed")
-    fn = _fn(name)
-    for m in run_bench.load_records(str(EDGE)):
-        fn(m)  # must not raise
-    x1 = run_bench.load_records(str(EDGE))[0]
-    if name != "hl7core-py":  # its timed call reports (0, 0, values): segments/obx are counted lexically after the timer (ISS-172)
-        assert fn(x1)[1] == 11  # all 11 OBX counted, the non-numeric ones add nothing
-
-
-@pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7lite", "hl7core-py"])
-def test_commit_only_for_completed_messages(name):
-    """A message that raises leaves the accumulators untouched (the `records` rule)."""
-    if name not in _inproc():
-        pytest.skip(f"{name} not installed")
-    fn = _fn(name)
-    run_bench._XC[:] = [0, 0]
-    run_bench._ACC[0] = 0.0
-    with pytest.raises(Exception):
-        fn("not an HL7 message")
-    assert run_bench._XC == [0, 0] and run_bench._ACC[0] == 0.0
-
-
-def test_extract_np_counts_like_extract():
-    if "hl7lite" not in _inproc():
-        pytest.skip("hl7lite not installed")
-    np = pytest.importorskip("numpy")  # noqa: F841
-    recs = run_bench.load_records(str(EDGE))
-    a, ea = run_bench.extract_checksum(_fn("hl7lite"), recs)
-    b, eb = run_bench.extract_checksum(_fn("hl7lite", "extract-np"), recs)
-    assert (ea, eb) == (0, 0) and a.split(":")[:2] == b.split(":")[:2]
-    assert float(struct.unpack(">d", bytes.fromhex(a.split(":")[2]))[0]) == pytest.approx(
-        struct.unpack(">d", bytes.fromhex(b.split(":")[2]))[0])
+def test_core_pinned_oracle_table_equals_the_python_oracle():
+    """frugal: verifies REQ-074, verifies ISS-206  core/tests/extract_oracle.txt (the table core/tests/extract_test.cpp pins the plan route
+    to) holds exactly the independent oracle's numeric:touched:sum_bits of every fixture: the table cannot drift from the definition."""
+    from tests.bench_support import FIXTURES, ROOT, _want
+    rows = [ln.split() for ln in (ROOT / "core" / "tests" / "extract_oracle.txt").read_text().splitlines() if ln and not ln.startswith("#")]
+    assert [r[0] for r in rows] == list(FIXTURES)
+    for name, ck in rows:
+        assert ck == _want(_fix(name)), name
 
 
 def test_semantics_tags_bumped():
@@ -211,200 +68,6 @@ def test_semantics_tags_bumped():
     hc = [r for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"] if r["name"] == "hl7core"]
     assert hc and "extract/4" in hc[0]["task_notes"]["extract"] and "PENDING" not in hc[0]["task_notes"]["extract"]
     assert run_bench.stamp({"task": "extract"}, "go-esequiel378-hl7")["semantics"] == "extract/4"
-
-
-# ---------------------------------------------------------------- pinned hl7lite checkouts (child process, PYTHONPATH = the checkout)
-def _ref(version):
-    p = ROOT / "build" / "refs" / f"hl7lite-{version}"
-    return p if (p / "hl7lite").is_dir() else None
-
-
-@pytest.mark.parametrize("version,name", [("0.1.0", "hl7lite"), ("0.1.5", "hl7lite-0.1.5"), ("0.2.0", "hl7lite-0.2.0")])
-def test_pinned_hl7lite_matches_oracle(version, name):
-    ref = _ref(version)
-    if ref is None:
-        pytest.skip(f"build/refs/hl7lite-{version} not built (tools/hl7lite_ref.sh {version})")
-    files = [_fix(f) for f in FIXTURES]
-    env = dict(os.environ, PYTHONPATH=str(ref), HL7LITE_REF=str(ref))
-    p = subprocess.run([sys.executable, str(BENCH / "extract_audit.py"), name, *map(str, files)], env=env, capture_output=True,
-                       text=True, timeout=600)
-    assert p.returncode == 0, p.stderr[-300:]
-    got = {ln.split()[1]: ln.split()[2:] for ln in p.stdout.splitlines()}
-    for f in FIXTURES:
-        want = _want(_fix(f))
-        ck, errs = got[f"{f}.hl7"]
-        if f == "records_edge":
-            assert int(errs) == 3  # HierarchicalMessage limit
-        else:
-            assert (ck, errs) == (want, "0"), f
-
-
-def test_hl7core_py_extract_agrees_with_the_definition():
-    """frugal: verifies ISS-172  hl7core-py extract is equal work through the Extractor: the audit CLI runs it (no refusal) and its
-    checksum equals the lexical oracle's on the committed fixtures (incl. extract_edge/records_edge), errors 0."""
-    pytest.importorskip("hl7core")
-    p = subprocess.run([sys.executable, str(BENCH / "extract_audit.py"), "hl7core-py", *[str(_fix(f)) for f in FIXTURES]],
-                       capture_output=True, text=True, timeout=600)
-    assert p.returncode == 0, p.stderr[-300:]
-    got = {ln.split()[1]: ln.split()[2:] for ln in p.stdout.splitlines()}
-    for f in FIXTURES:
-        assert got[f"{f}.hl7"] == [_want(_fix(f)), "0"], f
-
-
-def test_hl7core_py_extract_values_count_and_group():
-    """frugal: verifies ISS-172  the timed call reports (0, 0, values) with values = the oracle's token count; extract is per message
-    (not in the group sweep) while the scan engine is."""
-    pytest.importorskip("hl7core")
-    recs = run_bench.load_records(str(EDGE))
-    fn = run_bench.MAKERS["hl7core-py"]("extract")
-    assert not hasattr(fn, "group") and ("hl7core-py", "extract") not in run_bench.GROUPABLE
-    assert ("hl7core-py", "extract-scan") in run_bench.GROUPABLE
-    got = [fn(m) for m in recs]
-    assert all(g[:2] == (0, 0) for g in got) and sum(g[2] for g in got) == oracle(recs)[5]
-
-
-def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
-    """frugal: verifies ISS-206  hl7core-py extract/4 (hl7core.bench.EqExtract, the core plan route) equals the oracle (numeric:touched:
-    sum_bits, errors 0) on the first 300 messages of every generated corpus class."""
-    pytest.importorskip("hl7core")
-    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench corpus not generated")
-    fn = run_bench.MAKERS["hl7core-py"]("extract")
-    if fn is None:
-        pytest.skip("hl7core.bench.EqExtract not installed")
-    for f in files:
-        ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f))[:300])
-        assert (ck, errs) == (_want(f, 300), 0), f.name
-
-
-def test_hl7core_py_scan_is_a_separate_non_comparable_task():
-    """frugal: verifies ISS-172  the legacy type-gated float32 C ABI scan stays as `extract-scan` (own tag): its `numbers` differ from
-    the definition's numeric tokens on the edge fixture (it decodes by OBX-2 type, not by the shared rule); the counts still agree."""
-    pytest.importorskip("hl7core")
-    hc = run_bench._scan_api()  # ISS-184: hl7core.bench
-    if hc is None:
-        pytest.skip("no scan hooks installed (hl7core.bench missing)")
-    assert run_bench.SEMANTICS["extract-scan"] == "extract-scan/1" != run_bench.SEMANTICS["extract"]
-    recs = run_bench.load_records(str(EDGE))
-    fn = run_bench.MAKERS["hl7core-py"]("extract-scan")
-    assert fn is not None and fn.group == 1
-    _, _, _, seg, obx, val = oracle(recs)
-    assert [sum(x) for x in zip(*[fn(m) for m in recs])] == [seg, obx, val]
-    assert sum(hc.scan([m], "extract")[5] for m in recs) != oracle(recs, v4=False)[0]
-
-
-# ---------------------------------------------------------------- native runners
-def _cpp():
-    p = Path(os.environ.get("HL7BENCH_CPP_BIN", ROOT / "build" / "release" / "bench" / "runners" / "hl7core" / "hl7core_runner"))
-    return [str(p)] if p.exists() else None
-
-
-def _go():
-    p = BENCH / "runners" / "go" / "build" / "hl7bench-go"
-    return [str(p)] if p.exists() else None
-
-
-def _rust():
-    p = Path(os.environ.get("HL7BENCH_RUST_BIN", BENCH / "third_party" / "rust-target" / "release" / "hl7bench-rust"))
-    return [str(p)] if p.exists() else None
-
-
-def _java():
-    d = Path(os.environ.get("HL7BENCH_JAVA_CLASSES", BENCH / "runners" / "java" / "build"))
-    if not shutil.which("java") or not (d / "Runner.class").exists() or not HAPI.is_dir():
-        return None
-    return ["java", "-cp", f"{d}{os.pathsep}{HAPI}/*", "Runner"]
-
-
-RUNNERS = {"cpp": _cpp, "go": _go, "rust": _rust, "java": _java}
-TAG = {"cpp": "hl7core", "go": "go", "rust": "rust", "java": "java"}
-MANIFEST = {"cpp": "hl7core", "go": "go-esequiel378-hl7", "rust": "rust-hl7-parser", "java": "java-hapi-hl7v2"}
-
-
-def _cmd(name):
-    cmd = RUNNERS[name]()
-    if cmd is None:
-        pytest.skip(f"{name} runner not built")
-    p = subprocess.run(cmd + ["--extract-checksum", str(EDGE)], capture_output=True, text=True, timeout=300)
-    if p.returncode != 0 or TAG[name] not in p.stdout:
-        pytest.skip(f"{name} runner predates ISS-169 (rebuild it with its bench/runners/manifest.json build command)")
-    return cmd
-
-
-def _checksums(name, cmd, files, limit=None):
-    p = subprocess.run(cmd + ["--extract-checksum"] + (["--limit", str(limit)] if limit else []) + [str(f) for f in files],
-                       capture_output=True, text=True, timeout=600, cwd=ROOT)
-    assert p.returncode == 0, (name, p.stderr[-300:])
-    out = {}
-    for ln in p.stdout.splitlines():
-        t = ln.split()
-        if len(t) == 4 and t[0] == TAG[name]:
-            out[t[1]] = (t[2], int(t[3]))
-    return out
-
-
-@pytest.mark.parametrize("name", list(RUNNERS))
-def test_native_runner_matches_oracle_on_fixtures(name):
-    cmd = _cmd(name)
-    got = _checksums(name, cmd, [_fix(f) for f in FIXTURES])
-    assert set(got) == {f"{f}.hl7" for f in FIXTURES}
-    for f in FIXTURES:
-        ck, errs = got[f"{f}.hl7"]
-        if name == "java" and f == "records_edge":
-            assert errs == 1  # HAPI limit: a message without MSH-12 (E3) is not parsed; the rest equal the oracle's per-message values
-            continue
-        assert (ck, errs) == (_want(_fix(f), v4=_v4(name)), 0), (name, f)  # cpp: extract/3 until ISS-206 step 5
-
-
-@pytest.mark.parametrize("name", list(RUNNERS))
-def test_native_runner_matches_oracle_on_corpus_heads(name):
-    cmd = _cmd(name)
-    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench corpus not generated")
-    got = _checksums(name, cmd, files, limit=LIMIT)
-    for f in files:
-        assert got[f.name] == (_want(f, LIMIT, _v4(name)), 0), (name, f.name)
-
-
-def test_python_contestants_match_native_on_corpus_heads():
-    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench corpus not generated")
-    for name in _inproc():
-        fn = _fn(name)
-        for f in files[:3]:  # hl7apy is slow: three corpus files, 40 messages each
-            ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f))[:LIMIT])
-            assert (ck, errs) == (_want(f, LIMIT, _v4(name)), 0), (name, f.name)
-
-
-@pytest.mark.parametrize("name", list(RUNNERS))
-def test_native_extract_row_counts_and_errors(name, tmp_path):
-    """A smoke `--task extract` row through the manifest command: no errors, equivalence counts (segments/obx/values, taken after the timer)
-    equal the oracle's lexical counts, and the hl7core runner is started with --eq (the equal-work path, not the f32 engine)."""
-    _cmd(name)
-    spec = run_bench.load_manifest()[MANIFEST[name]]
-    if name == "cpp":
-        assert "--eq" in spec["cmd"]
-    lst = run_bench.write_list("g", [EDGE], tmp_path)
-    a = argparse.Namespace(budget=0.2, min_passes=1)
-    row = run_bench.run_external(a, MANIFEST[name], spec, "extract", ("g", lst, [EDGE]), 1, tmp_path)[0]
-    assert not row.get("skipped"), row
-    _, _, _, seg, obx, val = oracle(run_bench.load_records(str(EDGE)))
-    assert row["errors"] == 0 and row["semantics"] == ("extract/4" if _v4(name) else "extract/3")  # ISS-206: cpp pending step 5
-    assert row["checks"] == {"segments": seg, "obx": obx, "values": val}
-    assert row["prefix_checks"] == {"segments": seg, "obx": obx, "values": val}
-
-
-def test_python_extract_row_counts_agree_with_native():
-    """The Python contestants report the same equivalence counts as the oracle (library tokens vs lexical)."""
-    recs = run_bench.load_records(str(EDGE))
-    _, _, _, seg, obx, val = oracle(recs)
-    for name in _inproc():
-        fn = _fn(name)
-        got = [sum(x) for x in zip(*[fn(m) for m in recs])]
-        assert got == ([0, 0, val] if name == "hl7core-py" else [seg, obx, val]), name  # frugal: verifies ISS-172
 
 
 # ---------------------------------------------------------------- ISS-179: the bulk number helpers are the definition, exactly
@@ -501,78 +164,6 @@ def test_bulk_helpers_fuzz_against_the_definition():
         comp, rep = rnd.choice([("^", "~"), ("^", "~"), ("#", "$"), ("^", "^")])
         got, want = records.numbers_in_texts(texts, comp, rep, start), _ref_texts(texts, comp, rep, start)
         assert got[:2] == want[:2] and _bits(got[2]) == _bits(want[2]), (texts, comp, rep, start)
-
-
-READBACK_MSGS = [
-    "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\rPID|1||123^^^X||N^M\rPV1|1|I|W^1\rOBR|1|a|b\rOBX|1|NM|x||1^2~3.5|u\rOBX|2|ST|y||abc^1x3~7\r",  # no exponent token: those are the f64 engine's (tested in bindings/python/tests/test_bench_extras.py)
-    "MSH|#$\\&|A|B|C|D|20250101120000||ORU#R01|C1|P|2.5\rPID|1||123\rOBX|1|NM|x||1#2$3.5|u\rOBX|2|ST|y||1^2#4$x\r",
-    "MSH|-+\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|NM|x||5-2+3.5|u\rOBX|2|NM|x||1.5\r",
-    "MSH|^.\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|NM|x||5.2^3|u\rOBX|2|NM|x||1.5\r",
-    "MSH|^~\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|NM|x||\rOBX|2|NM|x||^|u\rOBX|3|NM|x||1^^2\r",
-    "MSH|^~\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rPID|1||1\rPID|2||22\rOBR|1|a\rOBR|2|bb|c\r",
-    "MSH|^~\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|ST|x||café^12\rOBX|2|NM|x||3^4\r",
-]
-
-
-def _all_msgs():
-    msgs = list(READBACK_MSGS)
-    for f in FIXTURES:
-        msgs += run_bench.load_records(str(_fix(f)))[:LIMIT]
-    return msgs
-
-
-def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):
-    """frugal: verifies ISS-181  the records glue with Batch.extras_table gives the same checksum string and error count as the
-    ISS-167/179 loop (flag hidden) on every fixture (incl. records_edge) and the number-character-separator messages."""
-    hc = pytest.importorskip("hl7core")
-    if not getattr(hc, "HAS_EXTRAS_TABLE", False):
-        pytest.skip("installed hl7core predates ISS-181")
-    import records_glue
-    fast = records_glue.make("hl7core-py")
-    hb = pytest.importorskip("hl7core.bench")
-    monkeypatch.setattr(hb, "HAS_EXTRAS_EPOCH", False)
-    no_epoch = records_glue.make("hl7core-py")  # table read, Python datetime per row (ISS-181 part 1, ISS-194)
-    monkeypatch.undo()
-    monkeypatch.setattr(hc, "HAS_EXTRAS_TABLE", False)
-    slow = records_glue.make("hl7core-py")
-    monkeypatch.undo()
-    assert fast.table_read is not None and slow.table_read is None
-    msgs = _all_msgs()
-    sets = [msgs] + [run_bench.load_records(str(_fix(f)))[:LIMIT] for f in FIXTURES]
-    for recs in sets:
-        want = records_glue.stream_checksum(slow, [recs])
-        assert records_glue.stream_checksum(fast, [recs]) == want
-        assert records_glue.stream_checksum(no_epoch, [recs]) == want
-
-
-def test_hl7core_py_records_epoch_accessor_is_optional(monkeypatch):
-    """frugal: verifies ISS-193  an install with extras_table but without hl7core.bench.extras_epoch_ns (HAS_EXTRAS_EPOCH absent) still
-    gives the definition's checksum on records_edge (rejected messages, odd timestamps): timestamp_ns stays the Python datetime."""
-    hc = pytest.importorskip("hl7core")
-    if not getattr(hc, "HAS_EXTRAS_TABLE", False):
-        pytest.skip("installed hl7core predates ISS-181")
-    import records_glue
-    hb = pytest.importorskip("hl7core.bench")
-    monkeypatch.delattr(hb, "HAS_EXTRAS_EPOCH", raising=False)
-    fn = records_glue.make("hl7core-py")
-    recs = run_bench.load_records(str(_fix("records_edge")))
-    assert records_glue.stream_checksum(fn, [recs])[0] == "3:13:4043400000000000:11050428599373000000:194"
-
-
-def test_hl7core_py_records_waveform_is_not_an_error_path():
-    """frugal: verifies ISS-181  the waveform corpus records (about 16 600 samples in one OBX-5, which records keeps as a string and
-    never number-tests) produce no errors for hl7core-py and the same checksum as python-hl7: its low us/msg is the absence of number
-    work, not rejected messages (a misreading in the first ISS-181 profile). Skipped when the corpus or a library is missing."""
-    pytest.importorskip("hl7core")
-    pytest.importorskip("hl7")
-    path = BENCH / "corpus" / "waveform.hl7"
-    if not path.exists():
-        pytest.skip("bench/corpus/waveform.hl7 not generated")
-    import records_glue
-    recs = run_bench.load_records(str(path))[:12]
-    a = records_glue.stream_checksum(records_glue.make("hl7core-py"), [recs])
-    b = records_glue.stream_checksum(records_glue.make("python-hl7"), [recs])
-    assert a == b and a[1] == 0 and a[0].startswith("12:")
 
 
 # ---------------------------------------------------------------- ISS-206: extract/4 float32 data restriction and conversion

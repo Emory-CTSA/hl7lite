@@ -744,7 +744,7 @@ def _sweep_files():
 
 
 # frugal: verifies ISS-133
-@pytest.mark.parametrize("v", H.VERSIONS)
+@pytest.mark.parametrize("v", [pytest.param(x, marks=pytest.mark.slow) for x in H.VERSIONS])  # ~14 s each
 def test_corpus_sweep_every_difference_is_a_register_row(v):
     seen, unclassified = set(), []
     for f in _sweep_files():

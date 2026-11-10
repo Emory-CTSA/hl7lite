@@ -2,8 +2,11 @@
 // appenders -> batch columns, with the counters in BatchReport. The tests build their own column tables; the shipped kinds gain no column.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <tuple>
@@ -16,6 +19,7 @@
 #include "hl7core/recipe.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
+#include "test_util.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -2614,4 +2618,83 @@ TEST_CASE("store_rows: one extractor alternating two bindings equals one extract
   CHECK(ev.prepares() == 1);
   CHECK(ew.prepares() == 1);
   CHECK(shared.prepares() == 2 * kMsgs);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// extract/4 equal-work checksum per tests/fixtures file against a committed table (core/tests/extract_oracle.txt), the fast per-change
+// check of the core extract route without the bench: the same walk and plan route as the bench runner's process_eq (benchmark profile
+// bench/profiles/extract4.profile.json value_rules, PlanExtractor::plan, f32/f64 engines, one sequential double sum).
+namespace {
+std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
+  const LoadResult lr = load_profile(testutil::read_text(string(HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json"));
+  REQUIRE(lr.ok());
+  REQUIRE(!lr.profile->value_rules.empty());
+  PlanExtractor ex{EngineContext{}};
+  ex.set_value_rules(lr.profile);
+  constexpr std::uint32_t kObx = segment_tag("OBX"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"), kObr = segment_tag("OBR");
+  double sum = 0;
+  std::uint64_t numeric = 0, touched = 0;
+  std::vector<float> f32buf;
+  Message m;
+  errors = 0;
+  for (const string& rec : recs) {
+    if (!parse(rec, m).ok()) { ++errors; continue; }
+    const Separators& sp = m.separators();
+    double s = sum;
+    std::uint64_t n = 0, t = 0;
+    ex.begin(m);
+    for (std::size_t i = 0; i < m.segment_count(); ++i) {
+      const std::uint32_t tg = m.tag(i);
+      if (tg == kObx && m.is_segment(i, kObx)) {
+        const std::string_view v = m.field(i, 5), ty = m.field(i, 2);
+        if (v.empty() || (ty != "NM" && ty != "NA")) continue;
+        const PlanRef& plan = ex.plan(m, i, 5);
+        if (plan.n != 1 || plan.e[0].comp != 0) continue;
+        if (plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32)) {
+          f32buf.assign(v.size() + 1, 0.0f);
+          NumberCount nc;
+          const std::size_t k = decode_numbers(v, sp, f32buf.data(), f32buf.size(), nc);
+          for (std::size_t j = 0; j < k; ++j) s += static_cast<double>(f32buf[j]);
+          n += k;
+        } else if (plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)) {
+          for_each_number_f64(v, sp, [&](double d) { s += d; ++n; });
+        }
+      } else if ((tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
+        m.for_each_field(i, [&](std::size_t, std::string_view f) { t += f.size(); });
+      }
+    }
+    sum = s;
+    numeric += n;
+    touched += t;
+  }
+  std::uint64_t bits;
+  std::memcpy(&bits, &sum, 8);
+  char b[96];
+  std::snprintf(b, sizeof b, "%llu:%llu:%016llx", static_cast<unsigned long long>(numeric), static_cast<unsigned long long>(touched),
+                static_cast<unsigned long long>(bits));
+  return b;
+}
+}  // namespace
+
+// frugal: verifies REQ-074, ISS-206
+TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_bits of every tests/fixtures file") {
+  std::ifstream tf(HL7CORE_EXTRACT_ORACLE_FILE);
+  REQUIRE(tf.good());
+  int checked = 0;
+  for (string line; std::getline(tf, line);) {
+    if (line.empty() || line[0] == '#') continue;
+    const auto sp = line.find(' ');
+    REQUIRE(sp != string::npos);
+    const string name = line.substr(0, sp), want = line.substr(sp + 1);
+    // extract4_edge is committed with LF segment ends (extract4_lf_edge.hl7); the parser wants CR
+    const bool lf = name == "extract4_edge";
+    std::vector<string> recs = testutil::fixture_records((lf ? "extract4_lf_edge.hl7" : (name + ".hl7").c_str()));
+    if (lf) for (string& r : recs) std::replace(r.begin(), r.end(), '\n', '\r');
+    long errors = 0;
+    INFO(name);
+    CHECK(eq_checksum(recs, errors) == want);
+    CHECK(errors == 0);
+    ++checked;
+  }
+  CHECK(checked == 11);
 }

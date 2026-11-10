@@ -4,7 +4,7 @@ One fixture set and one expected-output set, consumed by three runners that must
 
 | Layer | Runner | Run |
 |---|---|---|
-| C++ (reference) | `core/tests/conformance/conformance_test.cpp` (in `hl7core_tests`, tag `[conformance]`) | `ctest -R conformance` |
+| C++ (reference) | `core/tests/conformance/conformance_test.cpp` (in `hl7core_cabi_tests`, tag `[conformance]`) | `ctest -R conformance` |
 | plain C | `core/tests/c/conformance_client.c` (only `hl7core_c.h`; writer `core/tests/c/canon_writer.h`) | ctest `conformance_c` (`core/tests/c/conformance.cmake`) |
 | Python | `bindings/python/tests/test_conformance.py` (`hl7core.Session`, `Extractor`, `canonical_text`) | `pytest bindings/python/tests/test_conformance.py` |
 
@@ -71,8 +71,8 @@ review the diff, and add an entry under "Expected-file history".
 
 ## Regenerating
 
-    cmake --build build/a-suite --target hl7core_tests
-    HL7CORE_CONFORMANCE_UPDATE=1 build/a-suite/core/tests/hl7core_tests "[conformance]"
+    cmake --build build/a-suite --target hl7core_cabi_tests
+    HL7CORE_CONFORMANCE_UPDATE=1 build/a-suite/core/tests/hl7core_cabi_tests "[conformance]"
     git diff tests/fixtures/conformance/expected      # review: every changed line is a behaviour change
     ctest --test-dir build/a-suite -R conformance && pytest bindings/python/tests/test_conformance.py
 

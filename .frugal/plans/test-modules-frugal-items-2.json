@@ -1,0 +1,8 @@
+[
+  {"ref": "$1", "type": "issue", "title": "F11: map a non-code path to several components (impl_component list or path_components)", "tags": ["feature"],
+   "body": "impl_component maps one file to exactly one component, and the index has no edges from data files (`frugal affected tests/fixtures/adt.hl7` returns 0). Shared data and build files used by several components (hl7lite: tests/fixtures/*.hl7 used by 2-6 components, profiles/site/emory.profile.json by ~10, core/tests/CMakeLists.txt defining targets of 4 components) can only be class `all` or mapped to one component (under-testing). Fix: allow `impl_component` values to be a list, or add `path_components: {glob: [components]}`; selection runs full of each listed component. Test: a policy where a data path lists two components selects exactly those two.",
+   "links": {"part_of": ["REQ-004"]}},
+  {"ref": "$2", "type": "issue", "title": "F12: a non-test data path under a python_dir runs the whole pytest suite", "tags": ["bug"],
+   "body": "In hl7lite, `frugal select --policy` on tests/fixtures/golden/adt.json (mapped to component hl7lite-legacy) gives python filter `(all)`: tests/ is in python_dirs and no test file is touched, so the whole suite runs. Fix: for a non-test path, derive the python tests from its component(s) (that component's test files) instead of the python_dir fallback. Test: data file under a python_dir mapped to one component selects only that component's python tests.",
+   "links": {"part_of": ["REQ-004"]}}
+]
