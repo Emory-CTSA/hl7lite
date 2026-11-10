@@ -357,7 +357,7 @@ def _rows(tmp_path, d, threads, name="r.json", budget="0.3"):
 
 
 # frugal: verifies REQ-032
-@pytest.mark.slow  # ~43 s: budget 2 per task is needed for the throughput-ratio assertion
+@pytest.mark.slow  # ~132 s serial (measured 2026-11-10): budget 2 per task is needed for the throughput-ratio assertion
 def test_file_level_parallelism_same_results_and_effective_threads(tmp_path):
     """frugal: verifies ISS-004. 50 tiny files: threads 1 and 4 agree on messages/checks; (c) t4 not far below t1."""
     # budget 2 kept: this test asserts a (loose) throughput ratio, so it needs real timed passes

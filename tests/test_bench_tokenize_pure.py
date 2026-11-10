@@ -81,7 +81,7 @@ def test_pure_mode_tokenize_counts_equal_lexical_and_calls_only_the_pure_mode(tm
         assert row["errors"] == 1 and row["messages"] == len(recs), row
         assert row["checks"] == {"segments": seg, "obx": obx, "values": None}, (group, row["checks"])
         assert row["prefix_checks"]["segments"] == seg and row["prefix_checks"]["obx"] == obx
-    run_bench._GROUP[0] = 1
+    assert run_bench._GROUP[0] == 1  # the grouped child runs above restored it
     seen = []
     real_one, real_scan = hc.scan_one, hc.scan
     monkeypatch.setattr(hc, "scan_one", lambda m, md: (seen.append(md), real_one(m, md))[1])

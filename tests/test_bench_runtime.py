@@ -673,7 +673,7 @@ def test_hl7core_py_scan_tasks_group_counts_and_errors_like_the_cpp_runner(tmp_p
         want = {"segments": seg, "obx": obx, "values": val if t != "tokenize" else None}
         assert row["errors"] == 1 and row["messages"] == len(recs), (t, row)
         assert row["checks"] == want and row["prefix_checks"]["segments"] > 0, (t, row)
-    run_bench._GROUP[0] = 1  # frugal: verifies ISS-166  per message by default: counts returned by the call, a reject raises
+    assert run_bench._GROUP[0] == 1  # frugal: verifies ISS-166  per message by default: counts returned by the call, a reject raises
     fn = run_bench._make_hl7core_py("extract-scan")
     assert sum(fn(r)[0] for r in good[:7]) == sum(run_bench._lexical_counts(r)[0] for r in good[:7])
     with pytest.raises(ValueError):

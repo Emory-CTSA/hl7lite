@@ -40,7 +40,7 @@ def test_hl7core_py_is_a_measured_python_contestant():
 
 def test_hl7core_py_maker_counts_match_lexical_checks():
     pytest.importorskip("hl7core")
-    run_bench._GROUP[0] = 1  # ISS-166: child_run of another test may have left a group size
+    assert run_bench._GROUP[0] == 1  # ISS-166: child_run restores the group size (no leak from another test)
     recs = run_bench.load_records(str(BENCH / "corpus" / "vitals.hl7"))[:5]
     want = (sum(len([s for s in m.replace("\n", "\r").split("\r") if s]) for m in recs),
             sum(m.count("\rOBX|") + m.startswith("OBX|") for m in recs))
