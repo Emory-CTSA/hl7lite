@@ -351,7 +351,7 @@ struct Session::State {
   BedOptions opt_;
   TimeParser tp_;
   // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream): MSH-7, EVN-2, then per emitted OBR:
-  // OBR-7, OBR-8, its OBX-14 in segment order (store_rows without extras stores rows right after their parent); a reject restores it
+  // OBR-7, OBR-8, its OBX-14 in segment order (store_rows without extras stores rows right after their parent); a reject comes before any time
   TimeResolver tres_{tp_};
   std::unique_ptr<PlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
   BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
@@ -494,7 +494,8 @@ struct Session::State {
     }
     bd.sb.extras_col = SB::kNoExtras;
     bd.sb.store_unbound = false;
-    bd.ex = std::make_unique<PlanExtractor>(EngineContext(tp_));
+    bd.sb.version = 1;   // frugal: ISS-234  fixed for the session's life (one extractor per binding): prepared without a compare
+    bd.ex =std::make_unique<PlanExtractor>(EngineContext(tp_));
     bd.ex->set_time_stream(&tres_);   // frugal: ISS-234  one fold stream; time.* apart from numbers.*
     bd.ex->set_time_apart(true);
   }
@@ -1060,11 +1061,11 @@ struct Session::State {
   Outcome add(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
     ++rep_.messages;
-    const TimeResolver saved = tres_;
+    // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before header(), the first time
+    // decode (no copy of the stream to restore)
     auto reject = [&](BedErr e) {
       o.err = e;
       count(e);
-      tres_ = saved;
       put_message(out_.message_error, msg, source_offset, e, e != BedErr::utf8 && e != BedErr::parse);
       return o;
     };
@@ -1086,8 +1087,7 @@ struct Session::State {
     std::size_t first_obr = kNoCol;
     bool obx_early = false;
     const std::size_t nseg = m.segment_count();
-    tags_.resize(nseg);
-    at_.resize(nseg);
+    if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
     tags_[0] = kMsh;
     for (std::size_t i = 1; i < nseg; ++i) {
       const std::uint32_t t = tags_[i] = m.exact_tag(i);

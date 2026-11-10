@@ -206,6 +206,16 @@ class PlanExtractor {
                                   std::size_t record, std::uint32_t pos, BatchReport& rep, std::size_t& stored);
   std::size_t put_general(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                           std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes);
+  // frugal: ISS-234  put_fast's shape: fast_f32 / fast_dt (sub: the dt group_sub bits, 0 = all three columns); comp1 = the entry is
+  // component 1 (the whole field only when it has no repetition or component separator); fast_none = not that shape
+  enum : std::uint8_t { fast_none = 0, fast_f32, fast_dt };
+  struct FastFit {
+    std::uint8_t kind = fast_none, sub = 0;
+    bool comp1 = false;
+  };
+  FastFit fast_fit(const PlanRef& plan, const RecordBatch& b, std::size_t col, std::size_t ncols) const;
+  std::size_t put_fit(const FastFit& ff, const PlanEntry& e, std::string_view field, bool clean, const Separators& seps, RecordBatch& b,
+                      std::size_t col, std::size_t ncols, std::size_t record, std::uint32_t pos, BatchReport& rep);
 
  public:
 
@@ -255,6 +265,7 @@ class PlanExtractor {
       // repeats when it has no value of its own (field absent, or an empty / `""` first_rep / comp part), e.g. "an empty OBR-8 is OBR-7".
       // Fixed-width columns only (RecordBatch::append_copy_last). Last member: positional initializers keep their meaning.
       std::uint16_t empty_from = 0;
+      friend bool operator==(const Item&, const Item&) = default;   // frugal: ISS-234  every member (the prepare key)
     };
     enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill };
     enum Scope : std::uint8_t { row = 0, message, parent };
@@ -268,6 +279,11 @@ class PlanExtractor {
     // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
     // caller that reads only its bound fields, e.g. Session). Undecoded parts of a BOUND field still go to extras either way.
     bool store_unbound = true;
+    // frugal: ISS-234  0 (default): each store call compares the binding with the one the extractor prepared, item by item. Nonzero:
+    // the owner's promise that this binding object, at this version, is the one the extractor last prepared (bump it after any change
+    // in place; never give another binding object the same address and version): the call then reuses the prepared index without
+    // comparing (debug builds still compare and assert).
+    std::uint64_t version = 0;
   };
   struct StoreResult {
     std::size_t typed = 0;    // plan entries stored in typed columns
@@ -330,9 +346,10 @@ class PlanExtractor {
 
  private:
   void set_ids(const Message& m);
-  // mask: bit s set = items of effective scope s (StoreBinding::Scope, esc_) may be filled by this call.
+  struct TagIdx;
+  // mask: bit s set = items of effective scope s (StoreBinding::Scope, esc_) may be filled by this call. ti: find_tag(m.tag(i)).
   std::size_t store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
-                            unsigned mask, bool extras);
+                            unsigned mask, bool extras, const TagIdx* ti);
   void finish_row(RecordBatch& b, const StoreBinding& sb);
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
                               BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill);
@@ -355,6 +372,7 @@ class PlanExtractor {
   // frugal: ISS-234  the dt rule of one text (each token; the first good one is the value, resolved on the fold stream): counts into c
   // (parsed, bad, empty) and rep.time; true = a value in v / digits
   bool dt_text(std::string_view text, const Separators& s, TimeValue& v, std::uint8_t& digits, ValueCount& c, BatchReport& rep);
+  bool dt_one(std::string_view text, TimeValue& v, std::uint8_t& digits, ValueCount& c, BatchReport& rep);
   bool dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep);
   void repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n);
   struct Group {
@@ -368,21 +386,47 @@ class PlanExtractor {
     std::uint64_t bits = 0;
     std::uint32_t first = 0, count = 0;
     std::uint32_t op_first = 0, op_count = kNoProg;   // frugal: ISS-234  its fops_ range; kNoProg = no program (the item scan)
+    std::uint8_t scopes = 0;   // frugal: ISS-234  bit s = an item of effective scope s (esc_) binds this tag
   };
+  // frugal: ISS-234  tag -> tidx_ index + 1 (0 empty), linear probing; built by index_items (tidx_ of up to kTagSlots / 2 tags, else
+  // find_tag scans tidx_)
+  static constexpr unsigned kTagSlots = 32;
+  std::uint8_t tmap_[kTagSlots] = {};
+  bool tmap_on_ = false;
+  static unsigned tag_slot(std::uint32_t tag) { return (tag * 0x9E3779B1u) >> 27; }
+  const TagIdx* find_tag(std::uint32_t tag) const {
+    if (!tmap_on_) {
+      for (const TagIdx& t : tidx_)
+        if (t.tag == tag) return &t;
+      return nullptr;
+    }
+    for (unsigned s = tag_slot(tag);; s = (s + 1) & (kTagSlots - 1)) {
+      const unsigned v = tmap_[s];
+      if (v == 0) return nullptr;
+      if (tidx_[v - 1].tag == tag) return &tidx_[v - 1];
+    }
+  }
   static constexpr std::uint32_t kNoProg = static_cast<std::uint32_t>(-1);
   // frugal: ISS-234  a kNoExtras binding (Session): per tag, its bound fields as a flat program built at prepare time, run by
   // store_segment in one loop (no item scan, no per-field closure). op_text: every item of the field is a text item (when = always),
   // each stores its own part; op_plan: one plan item alone (its plan and code table cached per router version); op_general: the
-  // item scan of the extras path (sibling groups, raw siblings, kind items).
-  enum : std::uint8_t { op_text = 0, op_plan, op_general };
+  // item scan of the extras path (sibling groups, raw siblings, kind items). op_sib: a whole-field plan item and its raw text sibling
+  // (when = inexact) of the same scope, nothing else (Session's OBX-5): the scan's sibling-group rule with the fit of the plan in hand
+  // cached (plan, fit, fast shape, code table: valid while plan.e / plan.n, gen and fkey match).
+  enum : std::uint8_t { op_text = 0, op_plan, op_general, op_sib };
   struct FieldOp {
     std::uint32_t first = 0;   // titems_ index of the field's first item (count items, binding order)
     std::uint16_t field = 0, count = 0;
     std::uint8_t kind = op_general;
-    std::uint32_t gen = 0;     // op_plan: plan / codes valid when gen == gen_ (0 = not cached)
+    std::uint8_t sib_plan = 0;   // op_sib: titems_[first + sib_plan] is the plan item, the other one the raw sibling
+    std::int8_t fit = 0;         // op_sib: fit() of `plan` in the plan item's columns
+    std::uint32_t gen = 0;     // op_plan: plan / codes / ff valid when gen == gen_ (0 = not cached) and fkey == shape_key_
+    std::uint32_t fkey = 0;
     PlanRef plan;
     CodeTableView codes;
+    FastFit ff;                // frugal: ISS-234  put_fast's shape of the plan in the item's columns
   };
+  std::uint32_t shape_key_ = 0;   // frugal: ISS-234  bumped when text_shapes recomputes (another column table)
   std::vector<FieldOp> fops_;
   std::uint32_t gen_ = 1;                 // bumped by clear_caches (a router version change)
   std::vector<std::uint32_t> titext_;     // text items of a kNoExtras binding (their column shape is checked once per store call)
@@ -398,9 +442,14 @@ class PlanExtractor {
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
   void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag);
-  std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (tag, field, kind, scope per item)
+  std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (every item, whole, and the extras column)
+  std::size_t prep_x_ = 0;
+  const StoreBinding* prep_sb_ = nullptr;  // frugal: ISS-234  the binding object last seen and its version (StoreBinding::version)
+  std::uint64_t prep_ver_ = 0;
   std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows
   std::uint32_t prep_row_tag_ = 0;
+  int tshape_kind_ = -1;                   // frugal: ISS-234  tshape_ holds the shapes of this generated record kind (-1: none)
+  std::size_t tshape_prep_ = 0;            // ... for the prepare of this prepares_ count
   std::vector<TagIdx> tidx_;
   std::vector<std::uint32_t> titems_;
   std::vector<unsigned> ifield_;   // per item: its effective field number (0 = none)

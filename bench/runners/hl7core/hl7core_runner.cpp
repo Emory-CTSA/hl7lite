@@ -618,6 +618,7 @@ struct Hl7coreRunner {
             sb.items.push_back({kObx, 5, raw, 1, SB::text, false, 0, SB::row, SB::inexact});
             sb.extras_col = raw + 1;
             sb.store_unbound = g_store_unbound;   // frugal: ISS-229
+            sb.version = 1;   // frugal: ISS-234  a static binding, never changed (StoreBinding::version)
             // frugal: ISS-230  scopes: MSH/PID/PV1 fields once per message, OBR fields once per OBR group, OBX fields per row
             for (auto& it : sb.items) {
                 if (it.kind != SB::plan && it.kind != SB::text) continue;

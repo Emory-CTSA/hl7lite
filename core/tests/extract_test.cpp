@@ -1271,6 +1271,210 @@ TEST_CASE("kNoExtras field program: the same typed cells as the item scan of an 
 }
 
 // frugal: verifies ISS-234
+// The prepare key is every member of every item: a binding changed in place (`when`, `comp`) is prepared again. Two text items of OBX-5,
+// both when = always, are one text op (each stores the field); the second flipped to inexact makes it a raw sibling of a field a text
+// item took (null). A plan item's comp set in place on an extras binding is validated again (rejected).
+TEST_CASE("prepare key: a binding changed in place (when, comp) is prepared again") {
+  constexpr ColumnDesc cols[] = {{"t5", HL7C_T_STRING, HL7C_T_STRING, true}, {"raw5", HL7C_T_STRING, HL7C_T_STRING, true}};
+  SBk sb;
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1, .kind = SBk::text}, {.tag = kObx, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  Rig r;
+  r.load(msg("2.6", "OBX|1|NM|HR||72|bpm"));
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  sb.items[1].when = SBk::inexact;
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  REQUIRE(b.rows() == 2);
+  CHECK(valid(b, 1, 0));         // when = always: the second text item stores the field too
+  CHECK_FALSE(valid(b, 1, 1));   // inexact: a raw sibling of a field a text item took stays null
+  CHECK(valid(b, 0, 1));
+  CHECK(r.ex.prepares() == 2);
+
+  SBk xb;
+  xb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+  xb.extras_col = 1;
+  constexpr ColumnDesc xcols[] = {kF32[0], kExtras};
+  RecordBatch x{std::span<const ColumnDesc>(xcols)};
+  r.ex.store_message(r.m, x, xb, r.rep);
+  x.end_row();
+  xb.items[0].comp = 1;
+  CHECK_THROWS_AS(r.ex.store_message(r.m, x, xb, r.rep), std::invalid_argument);
+
+  // a versioned binding (StoreBinding::version): reused without a compare at the same version, prepared again once bumped
+  Rig v;
+  v.load(msg("2.6", "OBX|1|NM|HR||72|bpm"));
+  SBk vb = sb;
+  vb.items[1].when = SBk::always;
+  vb.version = 7;
+  RecordBatch c{std::span<const ColumnDesc>(cols)};
+  for (int k = 0; k < 2; ++k) {
+    v.ex.store_message(v.m, c, vb, v.rep);
+    c.end_row();
+  }
+  CHECK(v.ex.prepares() == 1);
+  vb.items[1].when = SBk::inexact;
+  ++vb.version;
+  v.ex.store_message(v.m, c, vb, v.rep);
+  c.end_row();
+  CHECK(v.ex.prepares() == 2);
+  CHECK(valid(c, 1, 1));
+  CHECK_FALSE(valid(c, 1, 2));
+}
+
+// frugal: verifies ISS-234
+// The field program caches put_fast's shape of an op_plan item per router version and column table: one binding stored into batches of
+// alternating column types (a dt group, a timestamp alone, a string column it cannot type) decodes into each as put() would, with the
+// precision of each time text (digits given, fraction and offset excluded).
+TEST_CASE("field program: the cached fast shape follows the batch's column table") {
+  constexpr ColumnDesc dt3[] = {kDt[0], kDt[1], kDt[2]};
+  constexpr ColumnDesc ts1[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
+                                {"x", HL7C_T_STRING, HL7C_T_STRING, true}};
+  constexpr ColumnDesc str[] = {{"s", HL7C_T_STRING, HL7C_T_STRING, true}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
+                                {"x", HL7C_T_STRING, HL7C_T_STRING, true}};
+  SBk sb;
+  sb.items = {{.tag = kObx, .field = 14, .col = 0, .ncols = 3, .first_rep = true, .comp = 1}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  Rig r;
+  RecordBatch a{std::span<const ColumnDesc>(dt3)}, t{std::span<const ColumnDesc>(ts1)}, s{std::span<const ColumnDesc>(str)};
+  const struct {
+    const char* ts;
+    int prec;
+  } cases[] = {{"20240103000001", 14}, {"20240103000001.25-0500", 16}, {"202401030000+0100", 12}, {"20240103~x", 8}};
+  std::size_t row = 0;
+  for (const auto& c : cases) {
+    INFO(c.ts);
+    r.load(msg("2.6", string("OBX|1|NM|HR||72|bpm||||||||") + c.ts));
+    for (RecordBatch* b : {&a, &t, &s}) {
+      r.ex.store_message(r.m, *b, sb, r.rep);
+      b->end_row();
+    }
+    CHECK(valid(a, 0, row));
+    CHECK(cell<std::uint8_t>(a, 1, row) == c.prec);
+    CHECK(valid(t, 0, row));
+    CHECK(cell<std::uint8_t>(t, 1, row) == c.prec);
+    CHECK(cell<std::int64_t>(t, 0, row) == cell<std::int64_t>(a, 0, row));
+    CHECK_FALSE(valid(s, 0, row));
+    ++row;
+  }
+  CHECK(r.ex.prepares() == 1);
+}
+
+// frugal: verifies ISS-234
+// op_sib: a whole-field plan item and its raw text sibling (Session's OBX-5) in a kNoExtras binding store the cells the item scan of an
+// extras binding stores, row after row as the OBX-2 type (and so the cached fit) changes: exact numbers (raw null), inexact ones (CQ
+// unit, a repetition, a bad number: raw text), a type with no fitting column (value null, raw text), `""`, a non-string raw column.
+TEST_CASE("op_sib: the OBX-5 sibling pair equals the item scan across OBX-2 types") {
+  constexpr ColumnDesc cols[] = {kF32[0], {"raw5", HL7C_T_STRING, HL7C_T_STRING, true}, kF32[0], {"raw_i", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 kExtras};
+  constexpr std::size_t kTyped = std::size(cols) - 1;
+  SBk sb;
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = kObx, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.tag = kObx, .field = 3, .col = 2, .ncols = 1}};
+  sb.store_unbound = false;
+  SBk nx = sb;
+  nx.extras_col = SBk::kNoExtras;
+  sb.extras_col = kTyped;
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
+  RecordBatch ba{std::span<const ColumnDesc>(cols)}, bb{std::span<const ColumnDesc>(cols, kTyped)};
+  BatchReport ra, rb;
+  const string obx = "\rOBX|1|NM|A||61|bpm\rOBX|2|NM|B||1.5^mg\rOBX|3|ST|C||text\rOBX|4|NM|D||\"\"\rOBX|5|NM|E||7~8\rOBX|6|NM|F||x1"
+                     "\rOBX|7|SN|G||>^5\rOBX|8|NM|H||16777217\rOBX|9|CE|I||C^D\rOBX|10|NM|J||62";
+  for (const char* ver : {"2.6", "2.3"}) {
+    const string t = string("MSH|^~\\&|A|F|R|F|20240102030405||ORU^R01|1|P|") + ver + obx;
+    Message m;
+    REQUIRE(parse(t, m).ok());
+    ea.store_rows(m, ba, sb, kObx, ra);
+    eb.store_rows(m, bb, nx, kObx, rb);
+  }
+  REQUIRE(bb.rows() == 20);
+  for (std::size_t c = 0; c < kTyped; ++c) {
+    INFO(cols[c].name);
+    CHECK(same_cells(ba.column(c), bb.column(c)));
+  }
+  CHECK(ea.decodes() == eb.decodes());
+  CHECK(ra.values == rb.values);
+  CHECK(ra.undecoded == rb.undecoded);
+  CHECK(cell<float>(bb, 0, 0) == 61.0f);
+  CHECK_FALSE(valid(bb, 1, 0));   // exact: no raw text
+  CHECK(valid(bb, 1, 1));         // the CQ unit: raw text
+  CHECK(valid(bb, 1, 2));         // ST: no fitting column, raw text
+}
+
+// frugal: verifies ISS-234
+// B1: store_rows visits only the segments whose tag has items of the scopes in hand: the OBR / OBX of a group outside the row list
+// (row and parent items only) cost no decode and change no cell; the same holds with an extras column when unbound fields are not kept.
+// More bound tags than the tag map holds (find_tag's scan) give the same cells.
+TEST_CASE("store_rows: segments outside the row list with no eligible item are not decoded; many bound tags") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, kF32[0],
+                                 {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+  constexpr std::size_t kTyped = std::size(cols) - 1;
+  SBk base;
+  base.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kObrT, .field = 4, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+                {.tag = kObrT, .field = 7, .col = 2, .ncols = 1, .scope = SBk::parent},
+                {.tag = kObx, .field = 5, .col = 3, .ncols = 1},
+                {.tag = kObx, .field = 3, .col = 4, .ncols = 1, .kind = SBk::text}};
+  base.store_unbound = false;
+  const string g1 = "MSH|^~\\&|A|F|R|F|20240102030405||ORU^R01|1|P|2.6\rPID|1||M1\rOBR|1|||P^X|||20240103000001\rOBX|1|NM|HR||61\rOBX|2|NM|RR||12";
+  const string g2 = "\rOBR|2|||Q^Y|||20240103000002\rOBX|1|NM|SP||97";
+  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}};
+  for (const bool extras : {false, true}) {
+    INFO("extras " << extras);
+    SBk sb = base;
+    sb.extras_col = extras ? kTyped : SBk::kNoExtras;
+    const std::span<const ColumnDesc> cs(cols, extras ? std::size(cols) : kTyped);
+    const auto prof = utc_profile();
+    TimeParser tp{*prof};
+    PlanExtractor e1{EngineContext(tp)}, e2{EngineContext(tp)};
+    e1.set_trusted_text(true), e2.set_trusted_text(true);
+    RecordBatch b1{cs}, b2{cs};
+    BatchReport r1, r2;
+    Message m1, m2;
+    const string t1 = g1, t2 = g1 + g2;
+    REQUIRE(parse(t1, m1).ok());
+    REQUIRE(parse(t2, m2).ok());
+    e1.store_rows(m1, b1, sb, std::span<const PlanExtractor::RowRef>(rows), r1);
+    e2.store_rows(m2, b2, sb, std::span<const PlanExtractor::RowRef>(rows), r2);
+    CHECK(e1.decodes() == e2.decodes());
+    REQUIRE(b2.rows() == 2);
+    for (std::size_t c = 0; c < cs.size(); ++c) {
+      INFO(cols[c].name);
+      CHECK(same_cells(b1.column(c), b2.column(c)));
+    }
+    CHECK(cell<float>(b2, 3, 1) == 12.0f);
+  }
+  // 20 bound tags (Z00..Z19, text items) and the OBX-5 item: more tags than the tag map takes (find_tag scans)
+  std::vector<ColumnDesc> tcols = {kF32[0]};
+  SBk many;
+  many.extras_col = SBk::kNoExtras;
+  many.store_unbound = false;
+  for (std::size_t z = 0; z < 20; ++z) {
+    const std::uint32_t tag = 'Z' | static_cast<std::uint32_t>('0' + z / 10) << 8 | static_cast<std::uint32_t>('0' + z % 10) << 16;   // "Zdd"
+    tcols.push_back({"z", HL7C_T_STRING, HL7C_T_STRING, true});
+    many.items.push_back({.tag = tag, .field = 1, .col = 1 + z, .ncols = 1, .kind = SBk::text, .scope = SBk::message});
+  }
+  many.items.push_back({.tag = kObx, .field = 5, .col = 0, .ncols = 1});
+  Rig r;
+  r.load("MSH|^~\\&|A|F|R|F|20240102030405||ORU^R01|1|P|2.6\rZ17|zz\rOBX|1|NM|HR||61");
+  RecordBatch tb{std::span<const ColumnDesc>(tcols)};
+  r.ex.store_rows(r.m, tb, many, kObx, r.rep);
+  REQUIRE(tb.rows() == 1);
+  CHECK(cell<float>(tb, 0, 0) == 61.0f);
+  CHECK(valid(tb, 1 + 17, 0));
+  CHECK_FALSE(valid(tb, 1 + 3, 0));
+}
+
+// frugal: verifies ISS-234
 // kNoExtras store_rows writes a message / parent text cell once with its row count, and a ScopeFill may do the same (fill_rows()): the
 // cells equal those of a ScopeFill that appends one value (repeated by the extractor).
 TEST_CASE("kNoExtras scope cells: written once with the row count; a ScopeFill of fill_rows() values equals one repeated value") {
@@ -2378,8 +2582,9 @@ TEST_CASE("store_rows: one extractor alternating two bindings equals one extract
   BatchReport rsv, rsw, rdv, rdw;
   constexpr int kMsgs = 6;
   for (int i = 0; i < kMsgs; ++i) {
+    const string text = msg(i);   // the Message views its text: keep it alive (a temporary here was a use after free)
     Message m;
-    REQUIRE(parse(msg(i), m).ok());
+    REQUIRE(parse(text, m).ok());
     shared.store_rows(m, sv, vit, kObx, rsv);   // alternating: a prepare-cache miss each call
     shared.store_rows(m, sw, wav, kObx, rsw);
     ev.store_rows(m, dv, vit, kObx, rdv);
