@@ -23,6 +23,16 @@ def test_packaging_runs_only_when_selected(argv, want, monkeypatch):
     assert guard.requested(argv) is want
 
 
+def test_sdist_tree_keeps_nested_bench_headers(tmp_path):
+    """Regression: the staged sdist dropped every directory named `bench`, including core/bench_c/include/hl7core/bench
+    (scan_c.h), so the sdist could not build a wheel."""
+    guard.stage_sdist_tree(tmp_path)
+    assert (tmp_path / "core/bench_c/include/hl7core/bench/scan_c.h").is_file()
+    assert (tmp_path / "core/bench_c/src/scan.cpp").is_file()
+    assert not (tmp_path / "core/bench").exists() and not (tmp_path / "core/tests").exists()
+    assert not (tmp_path / "core/tools").exists()
+
+
 def test_packaging_env_forces_a_run(monkeypatch):
     monkeypatch.setenv("HL7CORE_PKG_RUN", "1")
     assert guard.requested([b"/usr/bin/ctest"]) is True
