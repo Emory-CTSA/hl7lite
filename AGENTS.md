@@ -16,6 +16,8 @@
   empty or ambiguous, or before a release); at most two agents in flight. When a phase ends: `frugal usage collect`, then label it (`frugal usage phase set NAME ...`
   or a `Phase: NAME` commit trailer), and run `tools/test_matrix.sh asan` (ASan+UBSan full suite; owner 2026-11-10; a CI job
   takes this over once a CI service exists).
+- One heavy job at a time: never start a `frugal test`, build or measurement while another is still running, including
+  one Bash moved to the background (after 3 minutes); wait for its completion notification, never rerun or poll it.
 - Do not commit generated caches, build trees, or secrets.
 
 ## Agent rules (frugal)
