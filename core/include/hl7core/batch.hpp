@@ -246,6 +246,9 @@ class RecordBatch {
   // list). For a value already decoded once (a message or parent scoped cell repeated down the rows of its scope). Throws
   // std::logic_error on an empty or extras column.
   void append_last_repeat(std::size_t c, std::size_t n);
+  // frugal: ISS-234  n copies of the last value of column src (a null or a fixed-width value) into column dst of the same type
+  // (StoreBinding::Item::empty_from). Throws std::logic_error on a type mismatch, a variable-width/list column or an empty src.
+  void append_copy_last(std::size_t dst, std::size_t src, std::size_t n);
   // Closes n rows: every column must have exactly n values more than rows(). Throws std::logic_error otherwise.
   void end_rows(std::size_t n);
   // The invariant of end_rows(n) without closing: every column not marked in skip (skip[i] != 0; skip may be shorter than

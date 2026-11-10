@@ -613,6 +613,24 @@ void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
   }
 }
 
+// frugal: ISS-234
+void RecordBatch::append_copy_last(std::size_t dst, std::size_t src, std::size_t n) {
+  Column& s = cols_.at(src);
+  Column& d = cols_.at(dst);
+  const hl7c_type t = s.desc.type;
+  if (t != d.desc.type || is_varlen(t) || t == HL7C_T_LIST || t == HL7C_T_EXTRAS) bad("copy between columns of another or variable-width type", dst);
+  if (s.length == 0) bad("copy from a column with no value", src);
+  if (n == 0) return;
+  const auto last = static_cast<std::size_t>(s.length - 1);
+  if (!valid_at(s, last)) return put_null_n(d, dst, n);
+  const std::size_t w = fixed_width(t);
+  std::uint8_t tmp[8];
+  std::memcpy(tmp, s.data.data() + last * w, w);
+  push_validity_n(d, true, n);
+  repeat(d.data, tmp, w, n);
+  d.length += static_cast<std::int64_t>(n);
+}
+
 void RecordBatch::check_rows(std::size_t n, std::span<const std::uint8_t> skip) const {
   const std::int64_t want = rows_ + static_cast<std::int64_t>(n);
   for (std::size_t i = 0; i < cols_.size(); ++i)

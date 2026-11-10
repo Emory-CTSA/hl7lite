@@ -555,7 +555,9 @@ TEST_CASE("store: whole message, 2.3 and 2.6: decoded values typed and absent fr
     Rig r;
     const string text = msg(ver, "OBX|1|NM|X||72.5|bpm") + "OBX|2|ST|X||hello\\F\\world||\rZXY|1|a^b|c~d\r";
     RecordBatch b{std::span<const ColumnDesc>(kAll)};
-    const Stored s = store(r, text, kAll, {{kObx, 5, 0, 1}, {kPv1, 47, 1, 1}, {segment_tag("MSH"), 7, 2, 3}}, b);
+    const Stored s = store(r, text, kAll, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+                                                    {.tag = kPv1, .field = 47, .col = 1, .ncols = 1},
+                                                    {.tag = segment_tag("MSH"), .field = 7, .col = 2, .ncols = 3}}, b);
     CHECK(s.res.typed == 2);   // OBX.5 and MSH.7
     CHECK(valid(b, 0, 0));
     CHECK(cell<float>(b, 0, 0) == 72.5f);
@@ -612,7 +614,7 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     INFO(ver);
     Rig r;
     RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-    const Stored s = store(r, msg(ver, "OBX|1|NM|X||5~x~7"), kF32X, {{kObx, 5, 0, 1}}, b);
+    const Stored s = store(r, msg(ver, "OBX|1|NM|X||5~x~7"), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);
     CHECK(cell<float>(b, 0, 0) == 5.0f);
     const auto e = at(s.ex, "OBX", 1, 5);
     REQUIRE(e.size() == 2);
@@ -622,7 +624,7 @@ TEST_CASE("store: bad token and a second repetition of a scalar target are kept 
     // a single bad token is the whole field
     RecordBatch c{std::span<const ColumnDesc>(kF32X)};
     Rig r2;
-    const Stored t = store(r2, msg(ver, "OBX|1|NM|X||12abc"), kF32X, {{kObx, 5, 0, 1}}, c);
+    const Stored t = store(r2, msg(ver, "OBX|1|NM|X||12abc"), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, c);
     CHECK_FALSE(valid(c, 0, 0));
     const auto g = at(t.ex, "OBX", 1, 5);
     REQUIRE(g.size() == 1);
@@ -639,7 +641,7 @@ TEST_CASE("store: a segment name with an invalid UTF-8 byte is stored escaped as
     RecordBatch b{std::span<const ColumnDesc>(kF32X)};
     const string text = msg(ver, string("Z\xFF") + "Z|a^b|c");
     Stored s;
-    REQUIRE_NOTHROW(s = store(r, text, kF32X, {{kObx, 5, 0, 1}}, b));
+    REQUIRE_NOTHROW(s = store(r, text, kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b));
     const auto e1 = at(s.ex, "Z\\xFFZ", 1, 1);
     REQUIRE(e1.size() == 1);
     CHECK(e1[0].raw == "a^b");
@@ -677,7 +679,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     Rig r;
     RecordBatch d{std::span<const ColumnDesc>(kDecX)};
     const Stored s = store(r, msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "123456789012345678901.5"), kDecX,
-                           {{kPv1, 47, 0, 2}}, d);
+                           {{.tag = kPv1, .field = 47, .col = 0, .ncols = 2}}, d);
     CHECK(cell<std::int64_t>(d, 0, 0) == 123456789012345679LL);   // 18 digits, rounded half away from zero
     CHECK(r.rep.values.too_wide == 1);
     CHECK(r.rep.error);
@@ -702,14 +704,14 @@ TEST_CASE("store: money with a dec group is typed and not duplicated; SN keeps w
     INFO(ver);
     Rig r;
     RecordBatch d{std::span<const ColumnDesc>(kDecX)};
-    const Stored m = store(r, msg(ver, "OBX|1|NM|X||1"), kDecX, {{kPv1, 47, 0, 2}}, d);
+    const Stored m = store(r, msg(ver, "OBX|1|NM|X||1"), kDecX, {{.tag = kPv1, .field = 47, .col = 0, .ncols = 2}}, d);
     CHECK(cell<std::int64_t>(d, 0, 0) == 12345);
     CHECK(cell<std::int8_t>(d, 1, 0) == 1);
     CHECK(at(m.ex, "PV1", 1, 47).empty());
     // SN with only a float32 column: SN.2 typed; the comparator, the separator and SN.4 are text
     Rig r2;
     RecordBatch f{std::span<const ColumnDesc>(kF32X)};
-    const Stored sn = store(r2, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kF32X, {{kObx, 5, 0, 1}}, f);
+    const Stored sn = store(r2, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, f);
     CHECK(cell<float>(f, 0, 0) == 2.0f);
     const auto e = at(sn.ex, "OBX", 1, 5);
     REQUIRE(e.size() == 3);
@@ -723,7 +725,7 @@ TEST_CASE("store: money with a dec group is typed and not duplicated; SN keeps w
     // with a cmp group the same field leaves nothing for extras (SN.3 has its column, ISS-232)
     Rig r3;
     RecordBatch c{std::span<const ColumnDesc>(kCmpX)};
-    const Stored sc = store(r3, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kCmpX, {{kObx, 5, 0, 4}}, c);
+    const Stored sc = store(r3, msg(ver, "OBX|1|SN|X||>=^2^-^3"), kCmpX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 4}}, c);
     CHECK(cell<std::uint8_t>(c, 0, 0) == static_cast<std::uint8_t>(CmpOp::ge));
     CHECK(cell<float>(c, 1, 0) == 2.0f);
     CHECK(cell<std::uint8_t>(c, 2, 0) == static_cast<std::uint8_t>(SnSep::dash));
@@ -732,7 +734,7 @@ TEST_CASE("store: money with a dec group is typed and not duplicated; SN keeps w
     // CQ.1 typed, CQ.2 (units) text
     Rig r4;
     RecordBatch q{std::span<const ColumnDesc>(kF32X)};
-    const Stored cq = store(r4, msg(ver, "OBX|1|CQ|X||12.5^mg"), kF32X, {{kObx, 5, 0, 1}}, q);
+    const Stored cq = store(r4, msg(ver, "OBX|1|CQ|X||12.5^mg"), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, q);
     CHECK(cell<float>(q, 0, 0) == 12.5f);
     const auto u = at(cq.ex, "OBX", 1, 5);
     REQUIRE(u.size() == 1);
@@ -748,7 +750,7 @@ TEST_CASE("store: position convention, repetition/component/subcomponent 0-based
     Rig r;
     // CQ in two repetitions: CQ.1 typed (first), later pieces text; "mg&x" has a subcomponent separator inside the unplanned CQ.2
     RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-    const Stored s = store(r, msg(ver, "OBX|1|CQ|X||12.5^mg&x~3^ml") + "ZXY|1|a^b\r", kF32X, {{kObx, 5, 0, 1}}, b);
+    const Stored s = store(r, msg(ver, "OBX|1|CQ|X||12.5^mg&x~3^ml") + "ZXY|1|a^b\r", kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);
     CHECK(cell<float>(b, 0, 0) == 12.5f);
     const auto e = at(s.ex, "OBX", 1, 5);
     bool whole_comp = false, rep1 = false;
@@ -785,7 +787,9 @@ TEST_CASE("store_rows: one row per OBX, typed OBX.5 per row, message-level typed
     r.load(text);
     RecordBatch b{std::span<const ColumnDesc>(kAll)};
     PlanExtractor::StoreBinding sb;
-    sb.items = {{kObx, 5, 0, 1}, {kPv1, 47, 1, 1}, {segment_tag("MSH"), 7, 2, 3}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+                {.tag = kPv1, .field = 47, .col = 1, .ncols = 1},
+                {.tag = segment_tag("MSH"), .field = 7, .col = 2, .ncols = 3}};
     sb.extras_col = 5;
     std::vector<std::size_t> segs;
     const auto res = r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t row, std::size_t seg) {
@@ -843,7 +847,7 @@ TEST_CASE("store_rows: a message without the row segment gives one row; bindings
   r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\r");
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
   PlanExtractor::StoreBinding sb;
-  sb.items = {{kObx, 5, 0, 1}};
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
   sb.extras_col = 1;
   std::size_t called = 99;
   r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t, std::size_t seg) { called = seg; });
@@ -882,7 +886,7 @@ TEST_CASE("store: a closed-table field fills a code group (index, raw only when 
   constexpr ColumnDesc cols[] = {kCode[0], kCode[1], kTri, kExtras};
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(cols)};
-  const Stored a = store(r, msg99("AL", "Y"), cols, {{kMshTag, 15, 0, 2}, {kPidTag, 24, 2, 1}}, b);
+  const Stored a = store(r, msg99("AL", "Y"), cols, {{.tag = kMshTag, .field = 15, .col = 0, .ncols = 2}, {.tag = kPidTag, .field = 24, .col = 2, .ncols = 1}}, b);
   CHECK(a.res.typed == 2);
   CHECK(cell<std::uint8_t>(b, 0, 0) == code_index_reference(ack, "AL"));
   CHECK_FALSE(valid(b, 1, 0));   // a code in the table keeps no raw text
@@ -892,7 +896,7 @@ TEST_CASE("store: a closed-table field fills a code group (index, raw only when 
   // second row: not in the table (index 1 + raw text), tri-state token outside {N, Y}: unknown + exact text kept in extras
   r.load(msg99("QQ", "X"));
   PlanExtractor::StoreBinding sb;
-  sb.items = {{kMshTag, 15, 0, 2}, {kPidTag, 24, 2, 1}};
+  sb.items = {{.tag = kMshTag, .field = 15, .col = 0, .ncols = 2}, {.tag = kPidTag, .field = 24, .col = 2, .ncols = 1}};
   sb.extras_col = 3;
   r.ex.store_message(r.m, b, sb, r.rep);
   b.end_row();
@@ -911,7 +915,7 @@ TEST_CASE("store: a closed-table field fills a code group (index, raw only when 
   constexpr ColumnDesc narrow[] = {kCode[0], kCode[1], kExtras};
   RecordBatch nb{std::span<const ColumnDesc>(narrow)};
   Rig r2;
-  const Stored n = store(r2, msg99("AL", "Y", "ADT^A01"), narrow, {{kMshTag, 9, 0, 2}}, nb);
+  const Stored n = store(r2, msg99("AL", "Y", "ADT^A01"), narrow, {{.tag = kMshTag, .field = 9, .col = 0, .ncols = 2}}, nb);
   CHECK(n.res.typed == 0);
   CHECK_FALSE(valid(nb, 0, 0));
 }
@@ -925,7 +929,7 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
   const auto want = [](const CodeTableView& t, std::string_view s) { return t.empty() ? std::size_t{1} : code_index_reference(t, s); };
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(cols)};
-  const Stored a = store(r, msg99("AL", "Y", "ADT^A01^ADT_A01"), cols, {{0, 0, 0, 4, PlanExtractor::StoreBinding::partition_key}}, b);
+  const Stored a = store(r, msg99("AL", "Y", "ADT^A01^ADT_A01"), cols, {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = PlanExtractor::StoreBinding::partition_key}}, b);
   CHECK(cell<std::uint8_t>(b, 0, 0) == want(t76, "ADT"));
   CHECK(cell<std::uint16_t>(b, 2, 0) == want(t3, "A01"));
   CHECK(scell(b, 1, 0) == (want(t76, "ADT") == 1 ? "ADT" : ""));
@@ -935,7 +939,7 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
   // a repeated MSH-9 is not a key: null group, the field whole in extras
   r.load(msg99("AL", "Y", "ADT^A01~ORU^R01"));
   PlanExtractor::StoreBinding sb;
-  sb.items = {{0, 0, 0, 4, PlanExtractor::StoreBinding::partition_key}};
+  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = PlanExtractor::StoreBinding::partition_key}};
   sb.extras_col = 4;
   r.ex.store_message(r.m, b, sb, r.rep);
   b.end_row();
@@ -956,7 +960,7 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
   {
     Rig r;
     RecordBatch b{std::span<const ColumnDesc>(one)};
-    const Stored s = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{0, 0, 0, 1, K::dict_msh3}}, b);
+    const Stored s = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{.tag = 0, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_msh3}}, b);
     CHECK_FALSE(valid(b, 0, 0));
     REQUIRE(at(s.ex, "MSH", 1, 3).size() == 1);
     CHECK(at(s.ex, "MSH", 1, 3)[0].raw == "APP");
@@ -966,13 +970,13 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
   Rig r;
   r.ex.set_dictionaries({true, true, true, false});
   RecordBatch b{std::span<const ColumnDesc>(one)};
-  const Stored s1 = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{0, 0, 0, 1, K::dict_msh3}}, b);
+  const Stored s1 = store(r, msg99("AL", "Y", "ORU^R01", "APP"), one, {{.tag = 0, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_msh3}}, b);
   CHECK(at(s1.ex, "MSH", 1, 3).empty());
   const auto i1 = cell<std::uint16_t>(b, 0, 0);
   CHECK(r.ex.dictionary(K::dict_msh3).text(i1) == "APP");
   r.load(msg99("AL", "Y", "ORU^R01", "OTHER"));
   K sb;
-  sb.items = {{0, 0, 0, 1, K::dict_msh3}};
+  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_msh3}};
   sb.extras_col = 1;
   r.ex.store_message(r.m, b, sb, r.rep);
   b.end_row();
@@ -987,7 +991,8 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
   RecordBatch rb{std::span<const ColumnDesc>(cols)};
   r.load(msg99("AL", "Y", "ORU^R01", "APP", obx));
   K rs;
-  rs.items = {{kObx, 0, 0, 1, K::dict_obx3}, {kObx, 0, 1, 1, K::dict_obx6}};
+  rs.items = {{.tag = kObx, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_obx3},
+              {.tag = kObx, .field = 0, .col = 1, .ncols = 1, .kind = K::dict_obx6}};
   rs.extras_col = 2;
   const auto res = r.ex.store_rows(r.m, rb, rs, kObx, r.rep);
   REQUIRE(rb.rows() == 3);
@@ -1020,7 +1025,7 @@ TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is fille
   r.load(msg99("AL", "Y", "ORU^R01", "APP", "OBX|1|NM|8867-4^HR^LN||60|bpm\rOBX|2|NM|9279-1^RR^LN||15|/min\r"));
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   K sb;
-  sb.items = {{0, 0, 0, 1, K::dict_obx3}};
+  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_obx3}};
   sb.extras_col = 1;
   r.ex.store_rows(r.m, b, sb, kObx, r.rep);
   REQUIRE(b.rows() == 2);
@@ -1047,7 +1052,7 @@ TextOut text_store(const string& pid, unsigned field, bool first_rep, unsigned c
   r.ex.set_trusted_text(trusted);
   RecordBatch b{std::span<const ColumnDesc>(kTextX)};
   const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r" + pid + "\r";
-  SBk::Item it{kPid, field, 0, 1, SBk::text, first_rep, static_cast<std::uint8_t>(comp)};
+  SBk::Item it{.tag = kPid, .field = field, .col = 0, .ncols = 1, .kind = SBk::text, .first_rep = first_rep, .comp = static_cast<std::uint8_t>(comp)};
   TextOut o;
   Stored s = store(r, text, kTextX, {it}, b);
   o.res = s.res;
@@ -1125,7 +1130,7 @@ TEST_CASE("text items: UTF-8 is validated unless the caller trusts the message")
 TEST_CASE("text items: a column that is not a nullable string leaves the field to extras; store_rows repeats a message item per row") {
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-  const Stored s = store(r, msg("2.6", "OBX|1|NM|X||5"), kF32X, {{kPid, 3, 0, 1, SBk::text}}, b);
+  const Stored s = store(r, msg("2.6", "OBX|1|NM|X||5"), kF32X, {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text}}, b);
   CHECK_FALSE(valid(b, 0, 0));
   CHECK(s.res.typed == 0);
   CHECK(at(s.ex, "PID", 1, 3).size() == 1);
@@ -1135,7 +1140,8 @@ TEST_CASE("text items: a column that is not a nullable string leaves the field t
   r2.load(msg("2.6", "OBX|1|NM|X||5\rOBX|2|ST|X||hi"));
   RecordBatch b2{std::span<const ColumnDesc>(cols)};
   SBk sb;
-  sb.items = {{kPid, 3, 0, 1, SBk::text}, {kObx, 2, 1, 1, SBk::text}};
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 2, .col = 1, .ncols = 1, .kind = SBk::text}};
   sb.extras_col = 2;
   r2.ex.store_rows(r2.m, b2, sb, kObx, r2.rep);
   REQUIRE(b2.rows() == 2);
@@ -1156,8 +1162,11 @@ TEST_CASE("kNoExtras binding: no extras column, non-nullable text columns, two t
                                  {"obx3_1", HL7C_T_STRING, HL7C_T_STRING, true}, {"must", HL7C_T_STRING, HL7C_T_STRING, false}, kF32[0]};
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   SBk sb;
-  sb.items = {{kPid, 3, 0, 1, SBk::text}, {kObx, 3, 1, 1, SBk::text}, {kObx, 3, 2, 1, SBk::text, false, 1}, {kObx, 3, 3, 1, SBk::text},
-              {kObx, 5, 4, 1}};
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 1},
+              {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 5, .col = 4, .ncols = 1}};
   sb.items[0].scope = SBk::message;
   sb.extras_col = SBk::kNoExtras;
   sb.store_unbound = false;
@@ -1184,7 +1193,9 @@ TEST_CASE("raw-text sibling: text in a component no plan entry names (CQ unit) m
     constexpr ColumnDesc cols[] = {kF32[0], {"value_text", HL7C_T_STRING, HL7C_T_STRING, true}};
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     SBk sb;
-    sb.items = {{kObx, 5, 0, 1}, {kObx, 5, 1, 1, SBk::text, false, 0, SBk::row, SBk::inexact}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+                {.tag = kObx, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 0, .scope = SBk::row,
+                 .when = SBk::inexact}};
     sb.extras_col = SBk::kNoExtras;
     sb.store_unbound = false;
     r.ex.store_rows(r.m, b, sb, kObx, r.rep);
@@ -1205,7 +1216,7 @@ TEST_CASE("store_unbound: default keeps every unbound field in extras; false ski
     constexpr ColumnDesc cols[] = {kF32[0], {"id", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     SBk sb;
-    sb.items = {{kObx, 5, 0, 1}, {kPid, 3, 1, 1, SBk::text}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = kPid, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text}};
     sb.extras_col = 2;
     sb.store_unbound = unbound;
     const auto res = r.ex.store_message(r.m, b, sb, r.rep);
@@ -1230,7 +1241,7 @@ TEST_CASE("store_unbound: a bound field whose value is not stored (OBX-5 ST on a
     r.load(msg("2.6", "OBX|1|ST|X||abc"));
     RecordBatch b{std::span<const ColumnDesc>(kF32X)};
     SBk sb;
-    sb.items = {{kObx, 5, 0, 1}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
     sb.extras_col = 1;
     sb.store_unbound = unbound;
     r.ex.store_message(r.m, b, sb, r.rep);
@@ -1258,7 +1269,7 @@ TEST_CASE("store_rows: a message-level text item over N rows does not grow extra
     constexpr ColumnDesc cols[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     SBk sb;
-    sb.items = {{kPid, 3, 0, 1, SBk::text, true}};
+    sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .first_rep = true}};
     sb.extras_col = 1;
     sb.store_unbound = unbound;
     r2.ex.store_rows(r2.m, b, sb, kObx, r2.rep);
@@ -1290,15 +1301,16 @@ std::string str_at(const RecordBatch& b, std::size_t col, std::size_t row) {
 }
 SBk scoped_binding(std::uint8_t msg_scope, std::uint8_t parent_scope) {
   SBk sb;
-  SBk::Item msh7{segment_tag("MSH"), 7, 0, 3};
-  SBk::Item pid3{kPid, 3, 3, 1, SBk::text};
-  SBk::Item obr7{kObr, 7, 4, 3};
-  SBk::Item obr4{kObr, 4, 7, 1, SBk::text, false, 1};
-  SBk::Item obx5{kObx, 5, 8, 1};
-  SBk::Item obx14{kObx, 14, 9, 3};
+  SBk::Item msh7{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3};
+  SBk::Item pid3{.tag = kPid, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text};
+  SBk::Item obr7{.tag = kObr, .field = 7, .col = 4, .ncols = 3};
+  SBk::Item obr4{.tag = kObr, .field = 4, .col = 7, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 1};
+  SBk::Item obx5{.tag = kObx, .field = 5, .col = 8, .ncols = 1};
+  SBk::Item obx14{.tag = kObx, .field = 14, .col = 9, .ncols = 3};
   msh7.scope = pid3.scope = msg_scope;
   obr7.scope = obr4.scope = parent_scope;
-  SBk::Item fm{0, 0, 12, 1, SBk::fill}, fp{0, 0, 13, 1, SBk::fill}, fr{0, 0, 14, 1, SBk::fill};   // null unless a ScopeFill is given
+  SBk::Item fm{.tag = 0, .field = 0, .col = 12, .ncols = 1, .kind = SBk::fill}, fp{.tag = 0, .field = 0, .col = 13, .ncols = 1, .kind = SBk::fill},
+      fr{.tag = 0, .field = 0, .col = 14, .ncols = 1, .kind = SBk::fill};   // null unless a ScopeFill is given
   fm.scope = SBk::message;
   fp.scope = SBk::parent;
   sb.items = {msh7, pid3, obr7, obr4, obx5, obx14, fm, fp, fr};
@@ -1528,8 +1540,10 @@ constexpr ColumnDesc kSib[] = {kF32[0], kList[0], {"raw", HL7C_T_STRING, HL7C_T_
 constexpr ColumnDesc kSibN[] = {kF32[0], kList[0], kExtras};   // no raw sibling: 2 extras
 SBk sib_binding(bool raw = true) {
   SBk sb;
-  sb.items = {{kObx, 5, 0, 1}, {kObx, 5, 1, 1}};
-  if (raw) sb.items.push_back({kObx, 5, 2, 1, SBk::text, false, 0, SBk::row, SBk::inexact});
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = kObx, .field = 5, .col = 1, .ncols = 1}};
+  if (raw)
+    sb.items.push_back({.tag = kObx, .field = 5, .col = 2, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 0, .scope = SBk::row,
+                        .when = SBk::inexact});
   sb.extras_col = raw ? 3 : 2;
   return sb;
 }
@@ -1616,7 +1630,9 @@ TEST_CASE("siblings: an integer value converts into the float column; an inexact
   // a double (INV-7, nm_f64) into a float32 sibling: 0.1 is inexact (rounded, raw text kept), 0.5 is exact
   constexpr ColumnDesc kInv[] = {kF32[0], {"raw", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
   const std::uint32_t inv = segment_tag("INV");
-  const std::vector<SBk::Item> items = {{inv, 7, 0, 1}, {inv, 7, 1, 1, SBk::text, false, 0, SBk::row, SBk::inexact}};
+  const std::vector<SBk::Item> items = {
+      {.tag = inv, .field = 7, .col = 0, .ncols = 1},
+      {.tag = inv, .field = 7, .col = 1, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 0, .scope = SBk::row, .when = SBk::inexact}};
   for (const auto& [v, exact] : {std::pair<string, bool>{"0.1", false}, {"0.5", true}}) {
     Rig r;
     RecordBatch b{std::span<const ColumnDesc>(kInv)};
@@ -1629,7 +1645,7 @@ TEST_CASE("siblings: an integer value converts into the float column; an inexact
   // one plan item (no sibling, no raw sibling): Q3 everywhere (ISS-232, owner 2026-11-08), SI converts into the float column too
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-  const Stored one = store(r, "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|SI|X||3\r", kF32X, {{kObx, 5, 0, 1}}, b);
+  const Stored one = store(r, "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|SI|X||3\r", kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);
   REQUIRE(valid(b, 0, 0));
   CHECK(cell<float>(b, 0, 0) == 3.0f);
   CHECK(at(one.ex, "OBX", 1, 5).empty());
@@ -1650,7 +1666,7 @@ TEST_CASE("5d: \"\" is the HL7 null at every level (field, repetition, component
       Rig r;
       RecordBatch b{std::span<const ColumnDesc>(kF32X)};
       if (extras) {
-        const Stored s = store(r, obx_msg(string("OBX|1|NM|X||") + c.obx5), kF32X, {{kObx, 5, 0, 1}}, b);
+        const Stored s = store(r, obx_msg(string("OBX|1|NM|X||") + c.obx5), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);
         CHECK(at(s.ex, "OBX", 1, 5).empty());
       } else {
         r.load(obx_msg(string("OBX|1|NM|X||") + c.obx5));
@@ -1673,7 +1689,7 @@ TEST_CASE("5d: \"\" is the HL7 null at every level (field, repetition, component
   CHECK(r.rep.values.bad == 0);
   Rig q;
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-  const Stored s = store(q, obx_msg("OBX|1|NA|X||\"\""), kF32X, {{kObx, 5, 0, 1}}, b);   // NA: no list column here
+  const Stored s = store(q, obx_msg("OBX|1|NA|X||\"\""), kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);   // NA: no list column here
   REQUIRE(at(s.ex, "OBX", 1, 5).size() == 1);
   CHECK(at(s.ex, "OBX", 1, 5)[0].raw == "\"\"");
 }
@@ -1688,7 +1704,7 @@ TEST_CASE("5d: a float list keeps every position; a bad, empty or \"\" token is 
     INFO(c.obx5);
     Rig r;
     RecordBatch b{std::span<const ColumnDesc>(kListX)};
-    const Stored s = store(r, obx_msg(string("OBX|1|NA|X||") + c.obx5), kListX, {{kObx, 5, 0, 1}}, b);
+    const Stored s = store(r, obx_msg(string("OBX|1|NA|X||") + c.obx5), kListX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b);
     REQUIRE(list_len(b, 0, 0) == c.want.size());
     for (std::size_t i = 0; i < c.want.size(); ++i) {
       INFO(i);
@@ -1803,7 +1819,7 @@ TEST_CASE("5d: long float lists with gaps equal the per-token reference (values,
       RecordBatch b{with_extras ? std::span<const ColumnDesc>(kListX) : std::span<const ColumnDesc>(kList)};
       std::vector<Ex> ex;
       if (with_extras) {
-        ex = at(store(r, obx_msg("OBX|1|NA|X||" + text), kListX, {{kObx, 5, 0, 1}}, b).ex, "OBX", 1, 5);
+        ex = at(store(r, obx_msg("OBX|1|NA|X||" + text), kListX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b).ex, "OBX", 1, 5);
       } else {
         r.load(obx_msg("OBX|1|NA|X||" + text));
         r.put(kObx, 5, b, 1);
@@ -1839,7 +1855,7 @@ TEST_CASE("5d: SN through the sn_cmp plan: comparator, num1, separator/suffix co
     INFO(c.obx5);
     Rig r;
     RecordBatch b{std::span<const ColumnDesc>(kCmpX)};
-    const Stored s = store(r, obx_msg(string("OBX|1|SN|X||") + c.obx5), kCmpX, {{kObx, 5, 0, 4}}, b);
+    const Stored s = store(r, obx_msg(string("OBX|1|SN|X||") + c.obx5), kCmpX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 4}}, b);
     REQUIRE(valid(b, 0, 0));
     CHECK(cell<std::uint8_t>(b, 0, 0) == static_cast<std::uint8_t>(c.op));
     CHECK(valid(b, 1, 0) == c.h1);
@@ -1862,12 +1878,12 @@ TEST_CASE("5d: SN through the sn_cmp plan: comparator, num1, separator/suffix co
   // a bad comparator or number is counted bad and kept as text; "" is null
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(kCmpX)};
-  const Stored s = store(r, obx_msg("OBX|1|SN|X||=<^x"), kCmpX, {{kObx, 5, 0, 4}}, b);
+  const Stored s = store(r, obx_msg("OBX|1|SN|X||=<^x"), kCmpX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 4}}, b);
   CHECK(r.rep.values.bad == 2);
   CHECK(at(s.ex, "OBX", 1, 5).size() == 2);
   Rig q;
   RecordBatch n{std::span<const ColumnDesc>(kCmpX)};
-  store(q, obx_msg("OBX|1|SN|X||\"\""), kCmpX, {{kObx, 5, 0, 4}}, n);
+  store(q, obx_msg("OBX|1|SN|X||\"\""), kCmpX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 4}}, n);
   for (std::size_t c = 0; c < 4; ++c) CHECK_FALSE(valid(n, c, 0));
   CHECK(q.rep.values.empty == 1);
   // a bad SN.3: null, counted bad, its text kept in extras at SN.3; the rest typed
@@ -1875,7 +1891,7 @@ TEST_CASE("5d: SN through the sn_cmp plan: comparator, num1, separator/suffix co
     INFO(bad);
     Rig w;
     RecordBatch t{std::span<const ColumnDesc>(kCmpX)};
-    const Stored sw = store(w, obx_msg(string("OBX|1|SN|X||^1^") + bad + "^2"), kCmpX, {{kObx, 5, 0, 4}}, t);
+    const Stored sw = store(w, obx_msg(string("OBX|1|SN|X||^1^") + bad + "^2"), kCmpX, {{.tag = kObx, .field = 5, .col = 0, .ncols = 4}}, t);
     CHECK(cell<float>(t, 1, 0) == 1.0f);
     CHECK_FALSE(valid(t, 2, 0));
     CHECK(cell<float>(t, 3, 0) == 2.0f);
@@ -1932,8 +1948,8 @@ TEST_CASE("store: integer NM overrides are unsigned: PID-25 -> uint16 (nm_u16), 
     const string text = int_nm_msg(c.pid25, c.spm13);
     Rig r16, r32;
     RecordBatch b16{std::span<const ColumnDesc>(kU16X)}, b32{std::span<const ColumnDesc>(kU32X)};
-    const Stored s16 = store(r16, text, kU16X, {{kPid, 25, 0, 1}}, b16);
-    const Stored s32 = store(r32, text, kU32X, {{kSpm, 13, 0, 1}}, b32);
+    const Stored s16 = store(r16, text, kU16X, {{.tag = kPid, .field = 25, .col = 0, .ncols = 1}}, b16);
+    const Stored s32 = store(r32, text, kU32X, {{.tag = kSpm, .field = 13, .col = 0, .ncols = 1}}, b32);
     CHECK(valid(b16, 0, 0) == c.ok16);
     CHECK(valid(b32, 0, 0) == c.ok32);
     if (c.ok16) CHECK(cell<std::uint16_t>(b16, 0, 0) == c.v16);
@@ -1950,7 +1966,255 @@ TEST_CASE("store: integer NM overrides are unsigned: PID-25 -> uint16 (nm_u16), 
   // Q3: a uint32 value bound to a float32 column converts; 2^24 + 1 is inexact and counted rounded
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-  store(r, int_nm_msg("", "16777217"), kF32X, {{kSpm, 13, 0, 1}}, b);
+  store(r, int_nm_msg("", "16777217"), kF32X, {{.tag = kSpm, .field = 13, .col = 0, .ncols = 1}}, b);
   CHECK(cell<float>(b, 0, 0) == 16777216.0f);
   CHECK(r.rep.values.rounded == 1);
+}
+
+namespace {
+constexpr std::uint32_t kMsh = segment_tag("MSH");
+constexpr ColumnDesc kTimes[] = {{"msh7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"msh7_zone", HL7C_T_INT16, HL7C_T_INT16, true},
+                                 {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr8", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"obx14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}};
+// Session's time items (ISS-234): component 1 of the first repetition, an empty OBR-8 is OBR-7; MSH-7 whole into [timestamp, zone]
+SBk time_binding(bool msh7_item = true, std::size_t base = 0) {
+  SBk sb;
+  SBk::Item msh7{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}, obr7{.tag = kObr, .field = 7, .col = 2 - base, .ncols = 1},
+      obr8{.tag = kObr, .field = 8, .col = 3 - base, .ncols = 1}, obx14{.tag = kObx, .field = 14, .col = 4 - base, .ncols = 1};
+  msh7.scope = SBk::message;
+  obr7.scope = obr8.scope = SBk::parent;
+  for (SBk::Item* it : {&obr7, &obr8, &obx14}) it->first_rep = true, it->comp = 1;
+  if (msh7_item) {
+    obr8.empty_from = 2;   // item 1 (OBR-7)
+    sb.items = {msh7, obr7, obr8, obx14};
+  } else {
+    obr8.empty_from = 1;   // item 0 (OBR-7)
+    sb.items = {obr7, obr8, obx14};
+  }
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  return sb;
+}
+std::int64_t ns_of(const TimeParser& tp, const char* t) { return tp.parse(t).utc_ns; }
+}  // namespace
+
+// frugal: verifies ISS-234
+// frugal: verifies REQ-055
+TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_rep/comp items, empty_from, time counters apart") {
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405-0500||ORU^R01|1|P|2.6\r"
+                      "OBR|1|||P^X|||20240103000000|^x\rOBX|1|NM|X||1|u||||||||20240104000000~bad\r"
+                      "OBR|2|||P^X|||20240105000000|\"\"\rOBX|1|NM|X||2|u||||||||20241301\r"
+                      "OBR|3|||P^X|||20240106000000|20240107000000\rOBX|1|NM|X||3|u||||||||\"\"";
+  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}, {6, 5}};
+  for (const bool apart : {true, false}) {
+    INFO(apart);
+    Rig r;
+    r.load(text);
+    r.ex.set_time_apart(apart);
+    RecordBatch b{std::span<const ColumnDesc>(kTimes)};
+    r.ex.store_rows(r.m, b, time_binding(), std::span<const PlanExtractor::RowRef>(rows), r.rep);
+    REQUIRE(b.rows() == 3);
+    const auto t = [&](const char* s) { return ns_of(r.tp, s); };
+    for (std::size_t row = 0; row < 3; ++row) {   // MSH-7: instant and zone (no precision column), repeated
+      CHECK(cell<std::int64_t>(b, 0, row) == t("20240102030405-0500"));
+      CHECK(cell<std::int16_t>(b, 1, row) == -300);
+    }
+    CHECK(cell<std::int64_t>(b, 2, 0) == t("20240103000000"));
+    CHECK(cell<std::int64_t>(b, 3, 0) == t("20240103000000"));   // OBR-8 "^x": empty component 1 -> OBR-7
+    CHECK(cell<std::int64_t>(b, 4, 0) == t("20240104000000"));   // the first repetition only
+    CHECK(cell<std::int64_t>(b, 3, 1) == t("20240105000000"));   // OBR-8 `""` -> OBR-7
+    CHECK_FALSE(valid(b, 4, 1));                                  // a bad date: null, counted
+    CHECK(cell<std::int64_t>(b, 3, 2) == t("20240107000000"));
+    CHECK_FALSE(valid(b, 4, 2));                                  // `""`: null, not counted
+    std::uint64_t errs = 0;
+    for (int i = 1; i < 10; ++i) errs += r.rep.time[i];
+    CHECK(errs == 1);
+    CHECK(r.rep.time[static_cast<int>(TimeErr::bad_date)] == 1);
+    CHECK(r.rep.values.bad == (apart ? 0u : 1u));
+    CHECK(r.rep.values.parsed == (apart ? 0u : 6u));   // MSH-7, 3 x OBR-7, OBR-8 of OBR 3, OBX-14 of row 0
+  }
+  // the bindings these rules need are checked
+  {
+    Rig r;
+    r.load(text);
+    RecordBatch b{std::span<const ColumnDesc>(kTimes)};
+    SBk sb = time_binding();
+    sb.items[2].empty_from = 4;   // a later item
+    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+  }
+  {
+    Rig r;
+    r.load(text);
+    RecordBatch b{std::span<const ColumnDesc>(kTimes)};
+    SBk sb = time_binding();
+    sb.extras_col = 0;   // a narrowed plan item needs a binding without extras
+    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+  }
+  RecordBatch c{std::span<const ColumnDesc>(kTimes)};
+  c.append_int(0, 5);
+  CHECK_THROWS(c.append_copy_last(1, 0, 1));   // another type
+}
+
+// frugal: verifies ISS-234
+// frugal: verifies REQ-020
+// frugal: verifies ISS-199
+TEST_CASE("dt fold stream: store_rows without extras resolves in segment order; extractors and decode_time share one stream") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  TimeResolver shared{tp};
+  PlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)};
+  for (PlanExtractor* e : {&a, &x}) e->set_time_stream(&shared), e->set_time_apart(true);
+  // 2020-11-01 01:00-02:00 local happens twice: OBR 2's 01:10 walks back 45 min from 01:55 (second occurrence, sticky)
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+                      "OBR|1|||P^X|||202011010150\rOBX|1|NM|X||1|u||||||||202011010155\r"
+                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010156";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  a.begin(m);
+  BatchReport ra, rx;
+  const std::optional<TimeValue> msh7 = a.decode_time(m, 0, 7, m.field(0, 7), ra);
+  REQUIRE(msh7);
+  CHECK(msh7->utc_ns == tp.parse("202011010140").utc_ns);
+  CHECK(!a.decode_time(m, 0, 7, "\"\"", ra));   // `""`: no value, not counted
+  CHECK(!a.decode_time(m, 0, 10, "1", ra));     // MSH-10 (ST): no dt entry
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
+  x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+  REQUIRE(b.rows() == 2);
+  const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
+  const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
+  CHECK(cell<std::int64_t>(b, 0, 0) == first("202011010150"));
+  CHECK(cell<std::int64_t>(b, 2, 0) == first("202011010155"));   // before OBR 2 in segment order: still the first occurrence
+  CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010110"));
+  CHECK(cell<std::int64_t>(b, 2, 1) == second("202011010156"));
+  CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] == 2);
+  CHECK(rx.values.parsed == 0);
+  // gap_shifted and a TimeErr name through decode_time
+  CHECK(a.decode_time(m, 0, 7, "202003080230", ra));
+  CHECK(ra.time[static_cast<int>(TimeCounter::gap_shifted)] == 1);
+  CHECK(!a.decode_time(m, 0, 7, "2020130101", ra));
+  CHECK(ra.time[static_cast<int>(TimeErr::bad_date)] == 1);
+}
+
+// frugal: verifies ISS-234
+// frugal: verifies REQ-020
+// frugal: verifies REQ-066
+// With an extras column the rows are stored in segment order too (the fold stream is in message order), and every non-row extra still
+// lands in row 0, before row 0's own extras, also from a non-row segment after the rows (NTE): rows stored before it are buffered.
+TEST_CASE("dt fold stream with extras: store_rows resolves in segment order; non-row extras stay in row 0, before its own") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  TimeResolver shared{tp};
+  PlanExtractor y{EngineContext(tp)};
+  y.set_time_stream(&shared);
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+                      "OBR|1|||P^X|||202011010150\rOBX|1|NM|X||1|u||||||||202011010155\r"
+                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010156\rNTE|1||note";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[4], kExtras};
+  for (const bool unbound : {true, false}) {
+    INFO(unbound);
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    SBk sb;
+    sb.items = {{.tag = kObr, .field = 7, .col = 0, .ncols = 1, .scope = SBk::parent}, {.tag = kObx, .field = 14, .col = 1, .ncols = 1}};
+    sb.extras_col = 2;
+    sb.store_unbound = unbound;
+    const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
+    shared = TimeResolver{tp};
+    BatchReport rx;
+    y.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rx);
+    REQUIRE(b.rows() == 2);
+    const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
+    const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
+    CHECK(cell<std::int64_t>(b, 0, 0) == first("202011010150"));
+    CHECK(cell<std::int64_t>(b, 1, 0) == first("202011010155"));   // before OBR 2 in segment order: still the first occurrence
+    CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010110"));
+    CHECK(cell<std::int64_t>(b, 1, 1) == second("202011010156"));
+    const auto e0 = extras_of(b, 2, 0), e1 = extras_of(b, 2, 1);
+    if (!unbound) {   // bound fields decode whole: no extras anywhere
+      CHECK(e0.empty());
+      CHECK(e1.empty());
+      continue;
+    }
+    // row 0: MSH, OBR 1, OBR 2, NTE (segment order), then OBX 1; row 1: OBX 2 only
+    std::vector<string> segs;
+    for (const Ex& e : e0)
+      if (segs.empty() || segs.back() != e.seg + std::to_string(e.set)) segs.push_back(e.seg + std::to_string(e.set));
+    CHECK(segs == std::vector<string>{"MSH1", "OBR1", "OBR2", "NTE1", "OBX1"});
+    CHECK(at(e0, "NTE", 1, 3).size() == 1);
+    CHECK(at(e0, "OBX", 1, 5).size() == 1);
+    REQUIRE_FALSE(e1.empty());
+    for (const Ex& e : e1) CHECK((e.seg == "OBX" && e.set == 2));
+  }
+}
+
+// frugal: verifies ISS-236
+// The bench runner keeps one extractor per binding: a shared extractor alternating bindings rebuilds its prepare cache on every call.
+// Both must store the same batches; one extractor per binding prepares once per binding.
+TEST_CASE("store_rows: one extractor alternating two bindings equals one extractor per binding; one prepare per binding") {
+  constexpr ColumnDesc kVit[] = {kTimes[2], kTimes[4], kF32[0], {"code", HL7C_T_STRING, HL7C_T_STRING, true}};
+  constexpr ColumnDesc kWav[] = {kTimes[4], kList[0], kExtras};
+  SBk vit;   // vitals-like: OBR-7 (parent), OBX-14, OBX-5 value, OBX-3.1 text
+  vit.items = {{.tag = kObr, .field = 7, .col = 0, .ncols = 1, .scope = SBk::parent},
+               {.tag = kObx, .field = 14, .col = 1, .ncols = 1},
+               {.tag = kObx, .field = 5, .col = 2, .ncols = 1},
+               {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text, .first_rep = true, .comp = 1}};
+  vit.extras_col = SBk::kNoExtras;
+  vit.store_unbound = false;
+  SBk wav;   // waveform-like: OBX-14, OBX-5 samples, extras
+  wav.items = {{.tag = kObx, .field = 14, .col = 0, .ncols = 1}, {.tag = kObx, .field = 5, .col = 1, .ncols = 1}};
+  wav.extras_col = 2;
+  const auto msg = [](int i) {
+    string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|" + std::to_string(i) + "|P|2.6\rOBR|1|||P^X|||2024010203" +
+               std::to_string(10 + i) + "\r";
+    for (int k = 1; k <= 3; ++k)
+      t += i % 2 ? "OBX|" + std::to_string(k) + "|NA|WAVE" + std::to_string(k) + "^W||1.5^2^" + (k == 2 ? "x" : "3") + "^4|mV||||||||20240102030" +
+                       std::to_string(k) + "\r"
+                 : "OBX|" + std::to_string(k) + "|NM|HR" + std::to_string(k) + "^Heart||" + std::to_string(60 + i + k) + "|bpm||||||||20240102030" +
+                       std::to_string(k) + "\r";
+    return t;
+  };
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor shared{EngineContext(tp)}, ev{EngineContext(tp)}, ew{EngineContext(tp)};
+  RecordBatch sv{std::span<const ColumnDesc>(kVit)}, sw{std::span<const ColumnDesc>(kWav)}, dv{std::span<const ColumnDesc>(kVit)},
+      dw{std::span<const ColumnDesc>(kWav)};
+  BatchReport rsv, rsw, rdv, rdw;
+  constexpr int kMsgs = 6;
+  for (int i = 0; i < kMsgs; ++i) {
+    Message m;
+    REQUIRE(parse(msg(i), m).ok());
+    shared.store_rows(m, sv, vit, kObx, rsv);   // alternating: a prepare-cache miss each call
+    shared.store_rows(m, sw, wav, kObx, rsw);
+    ev.store_rows(m, dv, vit, kObx, rdv);
+    ew.store_rows(m, dw, wav, kObx, rdw);
+  }
+  const auto same = [](const auto& self, const Column& a, const Column& b) -> void {
+    CHECK(a.length == b.length);
+    CHECK(a.data == b.data);
+    CHECK(a.validity == b.validity);
+    CHECK(a.offsets == b.offsets);
+    REQUIRE(a.children.size() == b.children.size());
+    for (std::size_t c = 0; c < a.children.size(); ++c) self(self, a.children[c], b.children[c]);
+  };
+  for (const auto& [a, b] : {std::pair<RecordBatch*, RecordBatch*>{&sv, &dv}, {&sw, &dw}}) {
+    REQUIRE(a->rows() == b->rows());
+    REQUIRE(a->rows() == 3 * kMsgs);
+    for (std::size_t c = 0; c < a->column_count(); ++c) {
+      INFO(c);
+      same(same, a->column(c), b->column(c));
+    }
+  }
+  CHECK(rsv.values == rdv.values);
+  CHECK(rsw.values == rdw.values);
+  CHECK(rsw.undecoded == rdw.undecoded);
+  CHECK(rsw.values.bad > 0);   // the waveform `x` tokens reached the comparison
+  CHECK(shared.decodes() == ev.decodes() + ew.decodes());
+  CHECK(ev.prepares() == 1);
+  CHECK(ew.prepares() == 1);
+  CHECK(shared.prepares() == 2 * kMsgs);
 }

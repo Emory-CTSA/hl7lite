@@ -25,6 +25,7 @@ struct TargetColumns {
   std::uint8_t n = 0;
   hl7c_type type[4] = {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL};
   hl7c_type elem = HL7C_T_BOOL;   // element type when type[0] is a list
+  std::uint8_t opt = 0;           // bit j: type[j] may be absent from a binding (engine_ids.yaml `optional`, ISS-234)
 };
 
 // Plan targets, in the order of generated::kRoutingTargets: Tgt is the index (the PlanEntry::target value).
@@ -36,24 +37,24 @@ struct TargetDef {
   TargetColumns columns;
 };
 inline constexpr std::array<TargetDef, kTargetCount> kTargets{{
-    {"none", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"int16", EngineId::i16, TargetColumns{1, {HL7C_T_INT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT16}},
-    {"int32", EngineId::i32, TargetColumns{1, {HL7C_T_INT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT32}},
-    {"int64", EngineId::i64, TargetColumns{1, {HL7C_T_INT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
-    {"uint16", EngineId::u16, TargetColumns{1, {HL7C_T_UINT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT16}},
-    {"float", EngineId::f32, TargetColumns{1, {HL7C_T_FLOAT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
-    {"double", EngineId::f64, TargetColumns{1, {HL7C_T_FLOAT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT64}},
-    {"dt", EngineId::dt, TargetColumns{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_TIMESTAMP_NS}},
-    {"tod", EngineId::tod, TargetColumns{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_INT64}},
-    {"code", EngineId::code, TargetColumns{2, {HL7C_T_UINT8, HL7C_T_STRING, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
-    {"tristate", EngineId::code, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
-    {"cmp", EngineId::cmp, TargetColumns{4, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_UINT8, HL7C_T_FLOAT32}, HL7C_T_UINT8}},
-    {"float_list", EngineId::f32, TargetColumns{1, {HL7C_T_LIST, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32}},
-    {"date32", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL}},
-    {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64}},
-    {"sn_sep", EngineId::cmp, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8}},
-    {"uint32", EngineId::u32, TargetColumns{1, {HL7C_T_UINT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT32}},
+    {"none", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL, 0}},
+    {"int16", EngineId::i16, TargetColumns{1, {HL7C_T_INT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT16, 0}},
+    {"int32", EngineId::i32, TargetColumns{1, {HL7C_T_INT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT32, 0}},
+    {"int64", EngineId::i64, TargetColumns{1, {HL7C_T_INT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64, 0}},
+    {"uint16", EngineId::u16, TargetColumns{1, {HL7C_T_UINT16, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT16, 0}},
+    {"float", EngineId::f32, TargetColumns{1, {HL7C_T_FLOAT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32, 0}},
+    {"double", EngineId::f64, TargetColumns{1, {HL7C_T_FLOAT64, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT64, 0}},
+    {"dt", EngineId::dt, TargetColumns{3, {HL7C_T_TIMESTAMP_NS, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_TIMESTAMP_NS, 6}},
+    {"tod", EngineId::tod, TargetColumns{3, {HL7C_T_INT64, HL7C_T_UINT8, HL7C_T_INT16, HL7C_T_BOOL}, HL7C_T_INT64, 0}},
+    {"code", EngineId::code, TargetColumns{2, {HL7C_T_UINT8, HL7C_T_STRING, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8, 0}},
+    {"tristate", EngineId::code, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8, 0}},
+    {"cmp", EngineId::cmp, TargetColumns{4, {HL7C_T_UINT8, HL7C_T_FLOAT32, HL7C_T_UINT8, HL7C_T_FLOAT32}, HL7C_T_UINT8, 0}},
+    {"float_list", EngineId::f32, TargetColumns{1, {HL7C_T_LIST, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_FLOAT32, 0}},
+    {"date32", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL, 0}},
+    {"b64", EngineId::none, TargetColumns{0, {HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_BOOL, 0}},
+    {"dec", EngineId::dec, TargetColumns{2, {HL7C_T_INT64, HL7C_T_INT8, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_INT64, 0}},
+    {"sn_sep", EngineId::cmp, TargetColumns{1, {HL7C_T_UINT8, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT8, 0}},
+    {"uint32", EngineId::u32, TargetColumns{1, {HL7C_T_UINT32, HL7C_T_BOOL, HL7C_T_BOOL, HL7C_T_BOOL}, HL7C_T_UINT32, 0}},
 }};
 
 // Code tables (engine_ids.yaml `code_tables`, ISS-232): index = the u8 code stored in the column, 0 = none (empty text). Not HL7

@@ -89,8 +89,9 @@ enum Rule : int {
   q2_value_null,       // Q2/R25: OBX-5 routed by the whole OBX-2 text; a type with no float target (DTM, TM, CWE, CE, NA, TS, SN, ST, an
                        // empty or repeated OBX-2 that names no type, ...) -> value null
   q2_value_text,       // Q2/R25: ... and value_text = OBX-5 whole where Session had a single exact first token (TM, DTM, CWE ...)
-  b_empty_tokens,      // 5e check (b), pending owner: NM/SI with one real token and empty ones: the value is that token ("^5" -> 5, Session:
-                       // null) and, exact, has no value_text ("1^", "2~", "^5"; Session: OBX-5 whole as "more than one token")
+  r25_empty_tokens,    // R25 raw-sibling rule (owner 2026-11-09): an empty component is not undecoded content. NM/SI with one real token
+                       // and empty ones: the value is that token ("^5" -> 5, Session: null) and, exact, has no value_text ("1^", "2~",
+                       // "3^^", "^5"; Session: OBX-5 whole as "more than one token")
   r25_null_token,      // R25 ""->null (ISS-211; extract.canon 13_types_numeric since 5d): a `""` token is no value, the scalar takes the one
                        // real token (`""~73` -> value 73) and an exact value with only `""`/empty further tokens has no value_text;
                        // a waveform `""` sample is a NaN placeholder counted empty (ISS-233), not bad: no samples_text
@@ -99,7 +100,7 @@ enum Rule : int {
                        // multi-token NM counted, not only the first)
   kRuleCount
 };
-constexpr const char* kRuleNames[kRuleCount] = {"q2_value_null", "q2_value_text", "b_empty_tokens (pending owner)", "r25_null_token",
+constexpr const char* kRuleNames[kRuleCount] = {"q2_value_null", "q2_value_text", "r25_empty_tokens", "r25_null_token",
                                                 "r25_si_range", "q2_numbers"};
 
 bool numeric_type(string_view obx2) { return obx2 == "NM" || obx2 == "SI"; }  // the raw OBX-2 names a numeric scalar plan (Q3 widening)
@@ -176,7 +177,7 @@ void compare_batch(const string& where, const char* kind, const RecordBatch& a, 
         d.allow(q2_value_text, ex);
       } else if (numeric && numeric_type(vt) && ot.real == 1 && (ot.nulls > 0 || ot.empties > 0) &&
                  ((col == "value" && ov == "null") || (col == "value_text" && nv == "null" && get(cb, "value") != "null"))) {
-        d.allow(ot.nulls > 0 ? r25_null_token : b_empty_tokens, ex);
+        d.allow(ot.nulls > 0 ? r25_null_token : r25_empty_tokens, ex);
         numbers_ok = true;
       } else if (numeric && vt == "SI" && ((col == "value" && nv == "null") || (col == "value_text" && ov == "null" && get(cb, "value") == "null"))) {
         d.allow(r25_si_range, ex);
@@ -191,7 +192,8 @@ void compare_batch(const string& where, const char* kind, const RecordBatch& a, 
   }
 }
 
-void run(const string& label, const std::vector<string>& msgs, const std::shared_ptr<const Profile>& prof, Diff& d) {
+// returns the old Session's counters other than numbers.* ("group.key")
+std::map<string, std::int64_t> run(const string& label, const std::vector<string>& msgs, const std::shared_ptr<const Profile>& prof, Diff& d) {
   BedRowBuilder old_s(prof);
   Session new_s(prof);
   bool tw_moved = false;   // an allowed numbers delta changed too_wide: first_too_wide may move with it
@@ -243,6 +245,7 @@ void run(const string& label, const std::vector<string>& msgs, const std::shared
     if (tw_moved) d.allow(q2_numbers, ex);
     else d.defect(ex);
   }
+  return ca;
 }
 
 std::vector<string> conformance_messages(std::vector<string>& names) {
@@ -294,6 +297,35 @@ std::vector<string> edge_messages() {
   return m;
 }
 
+// frugal: ISS-234  time edges through the dt engine (owner 2026-11-09: strict on time). The profile zone is America/New_York:
+// 2020-11-01 01:00-02:00 local is a fold, 2020-03-08 02:00-03:00 a gap. Fold stream order (MSH-7, EVN-2, per OBR: OBR-7, OBR-8,
+// its OBX-14), fold_second, gap_shifted, TimeErr names, errors.shape of repeated times, OBR-8 empty / `""` / "^x" = OBR-7, an OBR
+// with no row inside a group, a group with no row, `""` and component / repetition times, a reject between fold times.
+std::vector<string> edge_time_messages() {
+  const string pid = "\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||19000101|M\rPV1|1|I|UNIT-A-BED1";
+  const auto msh = [](const string& t, const string& id) { return "MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|" + t + "||ORU^R01|" + id + "|P|2.6"; };
+  const auto obr = [](const string& code, const string& t7, const string& t8) {
+    return "\rOBR|1||O1|" + code + "|||" + t7 + "|" + t8 + "|||UNIT-A-BED1";
+  };
+  const auto obx = [](int i, const string& v, const string& t14) {
+    return "\rOBX|" + std::to_string(i) + "|NM|147842^MDC_ECG_HEART_RATE^MDC||" + v + "|bpm||N|||F|||" + t14;
+  };
+  const string vit = "182777000^monitoring^SCT", alm = "196616^alarm^SCT";
+  std::vector<string> m;
+  m.push_back(msh("202011010140", "T1") + pid + obr(vit, "202011010150", "") + obx(1, "60", "202011010155") + obx(2, "61", "202011010110") +
+              obr(vit, "202011010120", "\"\"") + obr(vit, "202011010125", "^x") + obx(1, "62", "2020110101") + obx(2, "63", "20201301") +
+              obr(vit, "202011010130~202011010131", "~202011010132") + obx(1, "64", "\"\"") + obx(2, "65", "202011010135^x~1"));
+  m.push_back(msh("202003080230", "T2") + pid + obr(vit, "2020030802", "20200308023000") + obx(1, "70", "20200308023000") +
+              obx(2, "71", "202003080230-0500") + obx(3, "72", "20200308023000+2500") + obx(4, "73", "202003080261") + obx(5, "74", "2020"));
+  m.push_back(msh("202011010150", "T3") + pid + obr(vit, "202011010151", "") + obx(1, "80", "202011010152") + "\rMSH|^~\\&|X");
+  m.push_back(msh("202011010110", "T4") + pid + obr(alm, "202011010111", "202011010112") + obr(vit, "bad", "") + obx(1, "81", "202011010113"));
+  m.push_back(msh("202011010159~x", "T5") + pid + obr(alm, "202011010105", "") + obr(alm, "202011010106", "") + obx(1, "82", "202011010107"));
+  m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|202011010158||ADT^A01|T6|P|2.6\rEVN|A01|202011010101~2|" + pid);
+  m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20201101015||ADT^A08|T7|P|2.3\rEVN|A08|\"\"|" + pid);
+  m.push_back(msh("20201101010000.123456789012", "T8") + pid + obr(vit, "202011010100^S", "") + obx(1, "83", "202011010100-0400&x"));
+  return m;
+}
+
 std::vector<string> split(const string& data, std::size_t max) {
   std::vector<string> out;
   RecordSplitter sp(data);
@@ -313,6 +345,15 @@ TEST_CASE("session differential: the new Session equals BedRowBuilder except the
   std::vector<string> names;
   run("conformance", conformance_messages(names), lr.profile, d);
   run("edge", edge_messages(), lr.profile, d);
+  {   // the time edges reach every time rule (else the strict comparison above proves nothing)
+    const auto c = run("edge_time", edge_time_messages(), lr.profile, d);
+    const auto at = [&](const char* k) { const auto it = c.find(k); return it == c.end() ? std::int64_t{0} : it->second; };
+    for (const char* k : {"time.fold_second", "time.gap_shifted", "time.bad_date", "time.bad_char", "time.bad_time", "time.too_short",
+                          "time.bad_offset", "errors.shape", "errors.multiple_msh"}) {
+      INFO(k);
+      CHECK(at(k) > 0);
+    }
+  }
   for (const auto& e : fs::directory_iterator(string(HL7CORE_FIXTURES_DIR)))
     if (e.is_regular_file() && e.path().extension() == ".hl7")
       run(e.path().filename().string(), split(slurp(e.path().string()), static_cast<std::size_t>(-1)), lr.profile, d);

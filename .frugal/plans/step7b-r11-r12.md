@@ -134,6 +134,11 @@ faster; `full-rows` within noise. Owner runs on an idle pinned core.
 - Q9. 5e: S3 lands after phase 1; phase 2 re-points `s->rb`. No step depends on the engine; ISS-238 is not blocked.
 - Q10. Fix the fixed-offset bug in this step. Recommend: yes.
 
+### Owner answers 2026-11-09
+Q1 yes; Q2 R11 supersedes D3 (move to the bench); Q3 yes; Q4 per-message counts in hl7c_outcome, no marker on either side, single add() warns, take() no longer warns (ISS-242 rewritten); Q5 yes;
+Q6 split records.py / session.py / profile.py, drop the R22 aliases; R12's "under 250 lines" is aspirational, not a gate;
+Q7 yes; Q8 yes; Q9 okay; Q10 yes. Items ISS-239..246 created and approved.
+
 ## 5. Trace map
 - Main chain: OBJ-001 > CAP-001 > REQ-068. Also: CON-011, CAP-004 / REQ-069, REQ-073, REQ-034. Related: ISS-138, 145,
   156, 181, 208, 219, 225, 234.

@@ -25,10 +25,19 @@
       ".frugal/items",
       ".frugal/plans"
     ],
-    "select": []
+    "select": ["schema/*.yaml", "schema/generated/*"]
   },
   "component_ctest": {},
-  "path_ctest": {},
+  "path_ctest": {
+    "schema/adt_event.yaml": ["schemagen_"],
+    "schema/alarm.yaml": ["schemagen_"],
+    "schema/common.yaml": ["schemagen_"],
+    "schema/message_error.yaml": ["schemagen_"],
+    "schema/message_unrouted.yaml": ["schemagen_"],
+    "schema/numeric_sample.yaml": ["schemagen_"],
+    "schema/patient_to_bed.yaml": ["schemagen_"],
+    "schema/waveform_segment.yaml": ["schemagen_"]
+  },
   "bench": {},
   "tests": [],
   "python_dirs": []

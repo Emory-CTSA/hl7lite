@@ -242,7 +242,9 @@ TEST_CASE("e2e: ORU store_rows, 2.3 and 2.6: typed columns, extras positions, co
     r.load(oru(ver));
     RecordBatch b{std::span<const ColumnDesc>(kOruCols)};
     PlanExtractor::StoreBinding sb;
-    sb.items = {{kObx, 5, 0, 1}, {kObx, 14, 1, 3}, {kMsh, 7, 4, 3}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+                {.tag = kObx, .field = 14, .col = 1, .ncols = 3},
+                {.tag = kMsh, .field = 7, .col = 4, .ncols = 3}};
     sb.extras_col = 7;
     const auto res = r.ex.store_rows(r.m, b, sb, kObx, r.rep);
     REQUIRE(b.rows() == 6);   // one row per OBX
@@ -319,7 +321,9 @@ std::vector<ColumnDesc> adt_cols() {
 }
 PlanExtractor::StoreBinding adt_binding() {
   PlanExtractor::StoreBinding sb;
-  sb.items = {{kMsh, 7, 0, 3}, {kPid, 7, 3, 3}, {kPid, 29, 6, 3}, {kPid, 33, 9, 3}, {kPv1, 44, 12, 3}, {kPv1, 47, 15, 2}};
+  sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 3},   {.tag = kPid, .field = 7, .col = 3, .ncols = 3},
+              {.tag = kPid, .field = 29, .col = 6, .ncols = 3},  {.tag = kPid, .field = 33, .col = 9, .ncols = 3},
+              {.tag = kPv1, .field = 44, .col = 12, .ncols = 3}, {.tag = kPv1, .field = 47, .col = 15, .ncols = 2}};
   sb.extras_col = 17;
   return sb;
 }
@@ -460,7 +464,7 @@ TEST_CASE("e2e: canonical text of a small ORU, 2.3 and 2.6") {
     constexpr ColumnDesc cols[] = {kF32, kEx};
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     PlanExtractor::StoreBinding sb;
-    sb.items = {{kObx, 5, 0, 1}};
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
     sb.extras_col = 1;
     r.ex.store_message(r.m, b, sb, r.rep);
     b.end_row();

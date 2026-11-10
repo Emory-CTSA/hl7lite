@@ -23,6 +23,12 @@ struct NumberCounts {
   friend bool operator==(const NumberCounts&, const NumberCounts&) = default;
 };
 
+// The time counters of every report (frugal: ISS-222, ISS-234): TimeErr values 0..9 (time.hpp; 7, 8 retired, never counted),
+// then the two non-error events of a stored value. Filled by the dt path of the extract layer (BatchReport::time) and summed
+// into the Session report's `time.*` group; names: time_counter_name (bed_rows.hpp).
+enum class TimeCounter : int { gap_shifted = 10, fold_second, count_ };
+inline constexpr int kTimeCounterCount = static_cast<int>(TimeCounter::count_);
+
 // Where the first too_wide value was: index = the caller's record/message ordinal, pos = byte offset of its field in that
 // record (the field start: the counts hold no token position). The rule of BatchReport::add_values: the first one wins.
 // frugal: ISS-223

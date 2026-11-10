@@ -80,6 +80,18 @@ class PlanExtractor {
   void reset_time_stream() {
     if (tres_) tres_->reset();
   }
+  // frugal: ISS-234  the fold stream of the dt values: `r` (the caller's, e.g. one stream shared by several extractors and the caller's
+  // own decode_time() calls; it must outlive the extractor and use the same TimeParser), or nullptr = the extractor's own stream.
+  void set_time_stream(TimeResolver* r) { tres_ = r ? r : own_tres_ ? &*own_tres_ : nullptr; }
+  // frugal: ISS-234  true: dt values are counted only in BatchReport::time (TimeErr names, gap_shifted, fold_second), not in
+  // BatchReport::values (a report whose numbers.* are numbers only: Session). Default false: counted in both.
+  void set_time_apart(bool on) { time_apart_ = on; }
+  // frugal: ISS-234, REQ-055, ISS-199  one time value alone (a site-written cell: Session's MSH-7, EVN-2, the OBR times of an OBR with
+  // no row) through the field's router plan and the dt engine, as a dt plan item would store it: `text` = the part to decode (the
+  // caller's slice of field `field` of segment `seg`); the first token that parses is the value (it advances the fold stream, counts
+  // gap_shifted / fold_second), every bad token is counted by TimeErr name. nullopt: no value (also: empty or `""` text, not
+  // counted; no dt entry in the field's plan). Needs begin(m) for this message.
+  std::optional<TimeValue> decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep);
 
   // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
   // one comparison).
@@ -188,6 +200,15 @@ class PlanExtractor {
                   std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr,
                   const CodeTableView* codes = nullptr);
 
+ private:
+  // frugal: ISS-234  put's one-entry float / dt fast path (false: not that shape) and its general path
+  [[gnu::noinline]] bool put_fast(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+                                  std::size_t record, std::uint32_t pos, BatchReport& rep, std::size_t& stored);
+  std::size_t put_general(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+                          std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes);
+
+ public:
+
   // Whole-message store (opt-in, REQ-055): `items` bind (segment tag, field) to `ncols` consecutive columns from `col`; `extras_col` is
   // the batch's extras column. The first non-empty occurrence of a bound field whose plan is non-empty goes through put(); every other
   // non-empty field (unbound, no plan, or a repeat of an already used binding) is stored whole in extras (-1, -1, -1). Bindings with no
@@ -211,8 +232,11 @@ class PlanExtractor {
       //          leftover text goes to extras. A plan item of a field a text item took stays null.
       //  fill (ISS-230): `col`/`ncols` are columns the caller fills (store_rows' ScopeFill), once per scope instance; `tag`/`field` unused.
       std::uint8_t kind = 0;
-      bool first_rep = false;      // text items only
-      std::uint8_t comp = 0;       // text items only
+      // Text items as above. frugal: ISS-234  A plan item with first_rep / comp decodes only that part (its plan entries apply to the
+      // part as to a whole field); an empty or `""` part is no value (null, or empty_from; not counted). Only in a kNoExtras binding
+      // (the rest of the field is not kept anywhere; std::invalid_argument otherwise).
+      bool first_rep = false;
+      std::uint8_t comp = 0;
       // ISS-230, store_rows only (store_message has one row, so every scope is the same). row (default): decoded per row; an item whose
       // tag is not the row tag is message level (today's behaviour). message: the first occurrence in the message is decoded ONCE and its
       // cell repeated down every row. parent: the item's segment is the parent (OBR) of the row; decoded once per parent and repeated
@@ -227,6 +251,10 @@ class PlanExtractor {
       // entry names, e.g. the CQ unit), else null; with a raw sibling the field's undecoded parts
       // do not also go to extras (the raw text keeps them). A single plan item (no sibling, no raw sibling) behaves as before.
       std::uint8_t when = 0;   // text items only: When
+      // frugal: ISS-234  plan items: 0, or 1 + the index of an EARLIER item of the same scope and column count whose cells this item
+      // repeats when it has no value of its own (field absent, or an empty / `""` first_rep / comp part), e.g. "an empty OBR-8 is OBR-7".
+      // Fixed-width columns only (RecordBatch::append_copy_last). Last member: positional initializers keep their meaning.
+      std::uint16_t empty_from = 0;
     };
     enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill };
     enum Scope : std::uint8_t { row = 0, message, parent };
@@ -293,6 +321,9 @@ class PlanExtractor {
   // Diagnostic: put() calls issued by store_message/store_rows since construction (one per decoded bound field). A scoped item of an
   // N-row message counts once per scope, not N times. Not reset.
   std::size_t decodes() const { return decodes_; }
+  // frugal: ISS-236  Diagnostic: prepare-cache misses since construction (store_message/store_rows calls whose binding, mode or row tag
+  // differs from the last call's, so the per-binding index is rebuilt). One extractor per binding: one miss per binding. Not reset.
+  std::size_t prepares() const { return prepares_; }
 
  private:
   void set_ids(const Message& m);
@@ -302,7 +333,26 @@ class PlanExtractor {
   void finish_row(RecordBatch& b, const StoreBinding& sb);
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
                               BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill);
+  // frugal: ISS-234  one extras entry: to the open row's list, or to the row buffer while xbuffer_ (store_rows with extras: a row stored
+  // before the last non-row segment; its entries are replayed in row order once row 0 holds every non-row extra)
+  void push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
+                  std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted);
+  struct XEntry {
+    std::string_view seg, raw;
+    std::size_t col;
+    std::int32_t set_id, field, rep0, comp0, sub0;
+    bool trusted;
+  };
+  bool xbuffer_ = false;
+  std::vector<XEntry> xbuf_;
+  std::vector<std::size_t> xrow_;          // per buffered row: its first xbuf_ entry
+  std::deque<std::string> xnames_;         // escaped segment names of buffered entries (stable storage)
   void null_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n);
+  void none_item(RecordBatch& b, const StoreBinding& sb, const StoreBinding::Item& it, std::size_t n);   // null_item or empty_from
+  // frugal: ISS-234  the dt rule of one text (each token; the first good one is the value, resolved on the fold stream): counts into c
+  // (parsed, bad, empty) and rep.time; true = a value in v / digits
+  bool dt_text(std::string_view text, const Separators& s, TimeValue& v, std::uint8_t& digits, ValueCount& c, BatchReport& rep);
+  bool dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep);
   void repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n);
   struct Group {
     std::size_t seg, first, count;
@@ -333,6 +383,7 @@ class PlanExtractor {
   std::vector<unsigned char> esc_;       // per item: effective scope
   std::vector<Group> groups_;
   std::size_t decodes_ = 0;
+  std::size_t prepares_ = 0;   // prepared() misses (prepares())
   const PlanRef& other(std::uint32_t tag, unsigned field) {
     SegSlot& s = segs_[(tag ^ (tag >> 8) ^ (tag >> 16)) & (kSlots - 1)];
     if (s.tag != tag || tag == 0) {
@@ -372,7 +423,9 @@ class PlanExtractor {
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
   // frugal: REQ-020
-  std::optional<TimeResolver> tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time) : std::nullopt;
+  std::optional<TimeResolver> own_tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time) : std::nullopt;
+  TimeResolver* tres_ = own_tres_ ? &*own_tres_ : nullptr;   // frugal: ISS-234  own_tres_ or the caller's (set_time_stream)
+  bool time_apart_ = false;
   Engines::Set set_;
   DictOptions dopt_;
   TextDictionary dicts_[4];

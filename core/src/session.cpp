@@ -261,12 +261,20 @@ Source parse_source(std::string_view s) {
   return o;
 }
 
-// frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance
+// frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance (msg_time / msg_tz: MSH-7 decoded once per
+// message by the dt engine, PlanExtractor::decode_time)
 enum class Fill : std::uint8_t {
-  none, seq, obx_seg, obx_time, channel, channel_type, period,   // row
-  obr_start, obr_end,                                            // parent (OBR)
+  none, seq, obx_seg, channel, channel_type, period,   // row
   msg_time, msg_tz, hospital, bed_unit, bed_id, source_offset, source_length  // message
 };
+
+// The timestamp_ns cell at row r of column c (nullopt: null)
+std::optional<std::int64_t> ts_at(const Column& c, std::size_t r) {
+  if (c.desc.nullable && !((c.validity[r / 8] >> (r % 8)) & 1u)) return std::nullopt;
+  std::int64_t v;
+  std::memcpy(&v, c.data.data() + r * sizeof v, sizeof v);
+  return v;
+}
 
 // The header recipe slots: set name and the outputs read
 enum : int { kHdrPv13 = 0, kHdrPid3 = 1, kHdrPid5 = 2, kHdrPid18 = 3 };
@@ -294,7 +302,6 @@ struct ObxRow {
   bool rep = true;
   std::optional<float> period;
   std::array<std::string_view, kObxFields> f{};
-  Tm t;                       // OBX-14
   std::uint32_t chan = kObx3None;  // channel: the OBX-3 cache entry (an index: the cache vector may grow before the row is filled)
   std::string_view ct;             // channel_type (profile text)
   bool has_ct = false;
@@ -337,12 +344,17 @@ struct Session::State {
     SB sb;
     std::vector<Fill> what;
     std::unique_ptr<PlanExtractor> ex;
+    std::size_t obr7 = kNoCol;   // the OBR-7 column (patient_to_bed's OBX-code time)
   };
 
   std::shared_ptr<const Profile> prof_;
   BedOptions opt_;
   TimeParser tp_;
-  TimeResolver tres_{tp_};  // one fold stream (MSH-7, EVN-2, per emitted OBR: OBR-7, OBR-8, its OBX-14); a reject restores it
+  // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream): MSH-7, EVN-2, then per emitted OBR:
+  // OBR-7, OBR-8, its OBX-14 in segment order (store_rows without extras stores rows right after their parent); a reject restores it
+  TimeResolver tres_{tp_};
+  std::unique_ptr<PlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
+  BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
   Resolver res_;
   Message msg_;
   bool trusted_ = false;
@@ -362,8 +374,7 @@ struct Session::State {
   std::string disp_key_;
   std::vector<Obr> obrs_;
   std::vector<std::size_t> obr_rows_;
-  std::vector<std::array<Tm, 2>> obrt_;           // OBR-7 / OBR-8 of the group's OBRs
-  std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX) or OBR index (group OBR)
+  std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX)
   std::vector<PlanExtractor::RowRef> refs_;       // the group's row list
   // the group in hand (read by fill())
   const Bind* cur_ = nullptr;
@@ -386,6 +397,9 @@ struct Session::State {
       bed_specs_.push_back(&k);
     }
     rep_.init_kinds(prof_->kinds.size());
+    hx_ = std::make_unique<PlanExtractor>(EngineContext(tp_));
+    hx_->set_time_stream(&tres_);
+    hx_->set_time_apart(true);
     for (const std::string& n : opt_.kinds) {
       const KindSpec* k = prof_->kind(n);
       if (!k || k->family != KindSpec::Family::bed) throw std::invalid_argument("session: an option names no bed kind");
@@ -429,14 +443,25 @@ struct Session::State {
       if (src) {
         const Source s = parse_source(src);
         it.scope = s.tag == kObx ? SB::row : s.tag == kObr ? SB::parent : SB::message;
-        if (d.type == HL7C_T_TIMESTAMP_NS) {  // Session time rules (TimeErr counters, fold order): written by the site layer
+        if (d.type == HL7C_T_TIMESTAMP_NS && s.tag == kMsh) {  // frugal: ISS-234  MSH-7: decoded once per message (header), repeated
+          if (s.field != 7) throw std::logic_error(std::string("session: no time rule for source ") + src);
           it.kind = SB::fill;
-          w = s.tag == kMsh && s.field == 7 ? Fill::msg_time
-              : s.tag == kObr && s.field == 7 ? Fill::obr_start
-              : s.tag == kObr && s.field == 8 ? Fill::obr_end
-              : s.tag == kObx && s.field == 14 ? Fill::obx_time
-                                                : Fill::none;
-          if (w == Fill::none) throw std::logic_error(std::string("session: no time rule for source ") + src);
+          w = Fill::msg_time;
+        } else if (d.type == HL7C_T_TIMESTAMP_NS) {
+          // frugal: ISS-234  REQ-055 ISS-199  a time through the dt engine (the timestamp_ns-only dt group): Session's time rule = component
+          // 1 of the first repetition; an empty OBR-8 is OBR-7 (ISS-143 W11)
+          if (s.first_rep || s.comp || s.inexact) throw std::logic_error(std::string("session: typed source ") + src);
+          it.kind = SB::plan;
+          it.tag = s.tag;
+          it.field = s.field;
+          it.first_rep = true;
+          it.comp = 1;
+          if (s.tag == kObr && s.field == 7) bd.obr7 = c;
+          if (s.tag == kObr && s.field == 8) {
+            for (std::size_t k = 0; k < bd.sb.items.size() && !it.empty_from; ++k)
+              if (bd.sb.items[k].kind == SB::plan && bd.sb.items[k].tag == kObr && bd.sb.items[k].field == 7) it.empty_from = static_cast<std::uint16_t>(k + 1);
+            if (!it.empty_from) throw std::logic_error("session: OBR-8 without an earlier OBR-7 column");
+          }
         } else {
           it.tag = s.tag;
           it.field = s.field;
@@ -470,6 +495,8 @@ struct Session::State {
     bd.sb.extras_col = SB::kNoExtras;
     bd.sb.store_unbound = false;
     bd.ex = std::make_unique<PlanExtractor>(EngineContext(tp_));
+    bd.ex->set_time_stream(&tres_);   // frugal: ISS-234  one fold stream; time.* apart from numbers.*
+    bd.ex->set_time_apart(true);
   }
 
   BedOutputs fresh() const {
@@ -491,7 +518,6 @@ struct Session::State {
   }
 
   void count(BedErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
-  void count_time(int c) { ++rep_.time[static_cast<std::size_t>(c)]; }
   void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
 
   std::string_view first_rep(std::string_view f) {
@@ -527,26 +553,30 @@ struct Session::State {
     rep_.first_too_wide.note(static_cast<std::size_t>(rep_.messages - 1), in ? static_cast<std::uint32_t>(field.data() - body.data()) : 0);
   }
 
-  // Session time rules (ISS-119, ISS-199): first repetition's component 1 (errors.shape when the field repeats), `""` null,
-  // counted by TimeErr name, gap_shifted, fold_second; one resolver per session.
-  Tm time(std::string_view field) {
+  // frugal: ISS-234  the extractor's time counters (TimeErr names, gap_shifted, fold_second) into time.*
+  void merge_time(BatchReport& r) {
+    for (int i = 0; i < kTimeCounterCount; ++i) rep_.time[static_cast<std::size_t>(i)] += r.time[i], r.time[i] = 0;
+  }
+
+  // Session time rule (ISS-119, ISS-199): errors.shape when the field repeats; component 1 of the first repetition.
+  // frugal: ISS-234  REQ-055  ISS-199  a site-written time through the dt engine (decode_time: the field's plan, TimeErr counters,
+  // gap_shifted, fold_second, the session's fold stream), as the bound time items of the bed rows
+  Tm dtime(std::size_t seg, unsigned fno) {
     Tm out;
+    const std::string_view field = msg_.field(seg, fno);
     const Separators& sp = msg_.separators();
     const std::size_t e = find_either(field, sp.rep, sp.comp);
     if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
-    const std::string_view s = nul(field.substr(0, e));
-    if (s.empty()) return out;
-    const TimeValue v = tp_.parse(s);
-    if (!v.ok()) {
-      count_time(static_cast<int>(v.err));
-      return out;
-    }
-    if (v.gap_seconds > 0) count_time(static_cast<int>(TimeCounter::gap_shifted));
-    const TimeValue r = tres_.resolve(v);
-    if (r.utc_ns != v.utc_ns) count_time(static_cast<int>(TimeCounter::fold_second));
-    out.ns = r.utc_ns;
-    out.off = static_cast<std::int16_t>(r.offset_minutes);
+    if (e == 0) return out;
+    const std::optional<TimeValue> v = hx_->decode_time(msg_, seg, fno, field.substr(0, e), hrep_);
+    merge_time(hrep_);
+    if (!v) return out;
+    out.ns = v->utc_ns;
+    out.off = static_cast<std::int16_t>(v->offset_minutes);
     return out;
+  }
+  void shape(bool rep, std::string_view f) {   // errors.shape of a bound time field (the rule of dtime)
+    if (rep && f.find(msg_.separators().rep) != std::string_view::npos) count(BedErr::shape);
   }
 
   const HdrRes* hrecipe(int s, std::string_view text) {
@@ -693,7 +723,8 @@ struct Session::State {
     const Message& m = msg_;
     const char cs = m.separators().comp;
     const bool r0 = m.has_rep(0);
-    h.msh_time = time(m.field(0, 7));
+    hx_->begin(m);
+    h.msh_time = dtime(0, 7);
     h.hl7_type = m.field(0, 9);
     h.control_id = first_rep(r0, m.field(0, 10));  // errors.shape (the control_id text item stores the same repetition)
     h.processing_id = comp(first_rep(r0, m.field(0, 11)), 1, cs);  // errors.shape (processing_id is the MSH-11.1 text item)
@@ -896,23 +927,51 @@ struct Session::State {
     }
     obr_rows_.push_back(rows.size());
     const std::size_t nobr = static_cast<std::size_t>(last - first), total = rows.size();
-    obrt_.resize(nobr);
     auto channel_type = [&](std::string_view name) {
       const std::vector<std::string>* row = ct->find(name);
       return row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default);
     };
+    cur_ = &bd;
+    curb_ = &b;
+    curh_ = &h;
+    seq0_ = seq;
+    len_ = len;
+    ex.set_trusted_text(trusted_);
     refs_.clear();
+    bool pat_row = false;   // patient_to_bed's OBR-7 is the first stored row's obr_start
+    // frugal: ISS-234  the rows so far in one store_rows call (its OBR-7 / OBR-8 / OBX-14 through the dt engine, in segment order)
+    const auto flush = [&] {
+      if (refs_.empty()) return;
+      const std::size_t r0 = static_cast<std::size_t>(b.rows());
+      xrep_ = {};
+      const std::span<const PlanExtractor::RowRef> rr(refs_);
+      ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), {}, sfill_);
+      rep_.numbers.add(xrep_.values);
+      if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
+      merge_time(xrep_);
+      refs_.clear();
+      if (pat_row) {
+        pat->obr_time.ns = bd.obr7 != kNoCol ? ts_at(b.column(bd.obr7), r0) : std::nullopt;
+        pat_row = false;
+      }
+    };
     for (std::size_t oi = 0; oi < nobr; ++oi) {
       const std::size_t obr = first[oi].at;
       const bool robr = m.has_rep(obr);
       (void)first_rep(robr, m.field(obr, 21));  // errors.shape of src (OBR-21[1])
       (void)first_rep(robr, m.field(obr, 4));   // errors.shape of service_code (OBR-4.1)
-      const Tm st = time(m.field(obr, 7));
       const std::string_view o8 = m.field(obr, 8);
-      const Tm en = nul(comp(robr ? o8.substr(0, o8.find(sp.rep)) : o8, 1, sp.comp)).empty() ? st : time(o8);  // ISS-143 (W11)
-      obrt_[oi] = {st, en};
-      at_[obr] = static_cast<std::uint32_t>(oi);
-      if (pat && oi == 0) pat->obr_time = st;
+      const bool end8 = !nul(comp(robr ? o8.substr(0, o8.find(sp.rep)) : o8, 1, sp.comp)).empty();   // else OBR-8 is OBR-7 (ISS-143 W11)
+      if (obr_rows_[oi] == obr_rows_[oi + 1]) {   // no row: its times are decoded here, in the fold order
+        flush();
+        const Tm st = dtime(obr, 7);
+        if (end8) (void)dtime(obr, 8);
+        if (pat && oi == 0) pat->obr_time = st;
+        continue;
+      }
+      shape(robr, m.field(obr, 7));
+      if (end8) shape(robr, o8);
+      if (pat && oi == 0) pat_row = true;
       for (std::size_t r = obr_rows_[oi]; r < obr_rows_[oi + 1]; ++r) {
         ObxRow& x = rows[r];
         (void)first_rep(x.rep, x.f[2]);  // errors.shape of value_type (OBX-2[1])
@@ -934,23 +993,13 @@ struct Session::State {
           }
           x.ct = e ? e->ct : channel_type(name);
         }
-        x.t = time(x.f[14]);
+        shape(x.rep, x.f[14]);
         if (!alarm && x.f[5].empty()) ++rep_.numbers.empty;  // an absent OBX-5 (the extractor sees no field)
         at_[x.at] = static_cast<std::uint32_t>(r);
         refs_.push_back({x.at, obr});
       }
     }
-    if (total == 0) return 0;
-    cur_ = &bd;
-    curb_ = &b;
-    curh_ = &h;
-    seq0_ = seq;
-    len_ = len;
-    ex.set_trusted_text(trusted_);
-    xrep_ = {};
-    ex.store_rows(m, b, bd.sb, std::span<const PlanExtractor::RowRef>(refs_), xrep_, static_cast<std::size_t>(rep_.messages - 1), {}, sfill_);
-    rep_.numbers.add(xrep_.values);
-    if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
+    flush();
     seq += static_cast<int>(total);
     return total;
   }
@@ -972,7 +1021,6 @@ struct Session::State {
     switch (cur_->what[item]) {
       case Fill::seq: b.append_i32(c, seq0_ + static_cast<int>(at_[seg])); return;
       case Fill::obx_seg: b.append_i32(c, static_cast<std::int32_t>(seg)); return;
-      case Fill::obx_time: return ts(b, c, rows_[at_[seg]].t.ns);
       case Fill::channel: {
         const ObxRow& x = rows_[at_[seg]];
         if (x.chan == kObx3None) return b.append_null(c);
@@ -991,8 +1039,6 @@ struct Session::State {
         else b.append_null(c);
         return;
       }
-      case Fill::obr_start: return ts(b, c, obrt_[at_[seg]][0].ns);
-      case Fill::obr_end: return ts(b, c, obrt_[at_[seg]][1].ns);
       case Fill::msg_time: return ts(b, c, h.msh_time.ns);
       case Fill::msg_tz:
         if (h.msh_time.off) b.append_i16(c, *h.msh_time.off);
@@ -1101,7 +1147,7 @@ struct Session::State {
     const ObxPat none;
     if (adt) {
       const char cs = m.separators().comp;
-      const Tm et = h.evn != kNoCol ? time(m.field(h.evn, 2)) : Tm{};
+      const Tm et = h.evn != kNoCol ? dtime(h.evn, 2) : Tm{};
       const std::string_view msh = nul(comp(first_rep(m.has_rep(0), h.hl7_type), 2, cs));
       const std::string_view evn =
           h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();

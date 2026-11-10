@@ -135,7 +135,10 @@ string run_extract(const std::vector<Fixture>& fx) {
   ex.set_value_rules(lr.profile);
   ex.set_dictionaries({true, false, false, false});
   K sb;
-  sb.items = {{segment_tag("MSH"), 7, 0, 3}, {segment_tag("OBX"), 2, 3, 2}, {0, 0, 5, 1, K::dict_obx3}, {segment_tag("OBX"), 5, 6, 1}};
+  sb.items = {{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3},
+              {.tag = segment_tag("OBX"), .field = 2, .col = 3, .ncols = 2},
+              {.tag = 0, .field = 0, .col = 5, .ncols = 1, .kind = K::dict_obx3},
+              {.tag = segment_tag("OBX"), .field = 5, .col = 6, .ncols = 1}};
   sb.extras_col = 7;
   BatchReport rep;
   std::int64_t records = 0, rows = 0, typed = 0, extras = 0;

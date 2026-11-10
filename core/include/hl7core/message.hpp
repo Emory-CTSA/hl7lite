@@ -327,6 +327,9 @@ struct BatchReport {
   std::size_t escaped_names = 0;                    // segment names with invalid UTF-8 stored with `\xNN` escapes (extras child; per store call)
   bool error = false;                            // too_wide > 0
   FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
+  // frugal: ISS-234  dt values by TimeCounter index (TimeErr name of each bad token, gap_shifted / fold_second of a stored value); also
+  // counted in `values` unless PlanExtractor::set_time_apart(true). Not in for_each_counter (the Session report names them `time.*`).
+  std::uint64_t time[kTimeCounterCount] = {};
   static constexpr std::size_t kNoIndex = FirstTooWide::kNoIndex;
   // frugal: REQ-053
   void add_values(std::size_t record_index, std::uint32_t field_pos, const NumberCounts& n) {

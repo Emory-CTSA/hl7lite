@@ -14,6 +14,8 @@ retired: []
 # batch columns a value occupies (hl7c_type names, none = no column: a plan using it is a load error); elem: the element type
 # when the first column is a list, else the first column's type. The float_list comp-0 rule and the code index u8/u16 rule
 # stay in core/src/extract.cpp (supported, group_ok).
+# optional (ISS-234): positions of `columns` a binding may leave out; the group then takes the columns it has, in order (dt: a record
+# with only a timestamp_ns column, or timestamp_ns + int16 zone, stores the instant without precision / zone). Never the first column.
 targets:
   - {name: none, sym: none, engine: none, columns: []}
   - {name: int16, sym: i16, engine: i16, columns: [int16]}
@@ -22,7 +24,7 @@ targets:
   - {name: uint16, sym: u16, engine: u16, columns: [uint16]}
   - {name: float, sym: float, engine: f32, columns: [float32]}
   - {name: double, sym: double, engine: f64, columns: [float64]}
-  - {name: dt, sym: dt, engine: dt, columns: [timestamp_ns, uint8, int16]}
+  - {name: dt, sym: dt, engine: dt, columns: [timestamp_ns, uint8, int16], optional: [1, 2]}
   - {name: tod, sym: tod, engine: tod, columns: [int64, uint8, int16]}
   - {name: code, sym: code, engine: code, columns: [uint8, string]}
   - {name: tristate, sym: tri, engine: code, columns: [uint8]}

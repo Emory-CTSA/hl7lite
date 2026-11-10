@@ -90,6 +90,44 @@ bool group_ok(const RecordBatch& b, std::size_t pos, const TargetColumns& tc) {
   return true;
 }
 
+// frugal: ISS-234  the columns of a group with optional members (TargetColumns::opt; dt: precision, zone) that a binding [pos, end) has:
+// bit j = target column j is bound, in order, each a nullable scalar of its type; an absent optional one is skipped. 0 = no fit.
+unsigned group_sub(const RecordBatch& b, std::size_t pos, std::size_t end, const TargetColumns& tc) {
+  if (tc.opt == 0 || end > b.column_count()) return 0;
+  unsigned bits = 0;
+  for (unsigned j = 0; j < tc.n; ++j) {
+    const ColumnDesc* d = pos < end ? &b.column(pos).desc : nullptr;
+    if (d && d->type == tc.type[j] && d->nullable && d->type != HL7C_T_LIST) {
+      bits |= 1u << j;
+      ++pos;
+    } else if (!((tc.opt >> j) & 1u)) {
+      return 0;
+    }
+  }
+  return bits;
+}
+
+// frugal: ISS-234  a dt value (or null) into its group: all three columns (sub 0), or the members a group_sub binding has (bit j)
+void append_dt_group(RecordBatch& b, std::size_t at, unsigned sub, bool have, std::int64_t ns, std::uint8_t prec, std::int16_t zone) {
+  if (sub == 0) {
+    if (have) b.append_dt(at, ns, prec, zone);
+    else for (unsigned j = 0; j < 3; ++j) b.append_null(at + j);
+    return;
+  }
+  if (have) b.append_int(at, ns);
+  else b.append_null(at);
+  ++at;
+  if (sub & 2u) {
+    if (have) b.append_u8(at, prec);
+    else b.append_null(at);
+    ++at;
+  }
+  if (sub & 4u) {
+    if (have) b.append_i16(at, zone);
+    else b.append_null(at);
+  }
+}
+
 // frugal: ISS-231  a numeric scalar target that converts into a float column (Q3: a value takes its column's type). dec stays exact-only.
 bool widens(Tgt t) { return t == t_i16 || t == t_u16 || t == t_i32 || t == t_u32 || t == t_i64 || t == t_float || t == t_double; }
 // HL7C_T_FLOAT32 / HL7C_T_FLOAT64 for a nullable scalar float column at `pos`, else 0
@@ -107,7 +145,7 @@ int fit(const PlanRef& p, const RecordBatch& b, std::size_t col, std::size_t nco
     if (t == t_dt && !have_time) t = t_none;
     if (t == t_none) continue;
     const TargetColumns tc = kTargets[p.e[k].target].columns;   // frugal: ISS-236  supported() checked the id
-    if (tc.n <= ncols && group_ok(b, col, tc)) return 2;
+    if ((tc.n <= ncols && group_ok(b, col, tc)) || group_sub(b, col, col + ncols, tc)) return 2;   // frugal: ISS-234
     return ncols >= 1 && widens(t) && float_col(b, col) ? 1 : 0;
   }
   return 0;
@@ -130,6 +168,17 @@ void each_token(std::string_view t, const Separators& s, F&& f) {
 
 // frugal: ISS-211  `""` is the HL7 null: a whole field, repetition, component or list token that spells it is no value (counted empty)
 bool hl7_null(std::string_view t) { return t.size() == 2 && t[0] == '"' && t[1] == '"'; }
+
+// frugal: ISS-234  a narrowed plan item's part: the first repetition, then component `comp` (1-based; 0 = all of it)
+std::string_view part(std::string_view f, const Separators& s, std::uint8_t comp) {
+  f = f.substr(0, f.find(s.rep));
+  for (unsigned i = 1; i < comp; ++i) {
+    const std::size_t k = f.find(s.comp);
+    if (k == std::string_view::npos) return {};
+    f.remove_prefix(k + 1);
+  }
+  return comp ? f.substr(0, f.find(s.comp)) : f;
+}
 
 // frugal: ISS-211  an engine decode of `text` counted each `""` token bad: move those to empty (looked for only when something was bad)
 void null_tokens(std::string_view text, const Separators& s, NumberCounts& c) {
@@ -205,6 +254,86 @@ std::uint8_t digits_given(std::string_view t) {
 // frugal: ISS-232
 std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
+  // frugal: ISS-234  the fast path lives apart (put_fast, not inlined) so that this function's general path keeps its inlined slicer and
+  // dt decode (gate regression: put grew past the inliner's limit and the dt path went out of line)
+  if (!x && plan.n == 1 && !m.has_escape()) {
+    std::size_t stored = 0;
+    if (put_fast(plan, field, m, b, col, ncols, record, pos, rep, stored)) return stored;
+  }
+  return put_general(plan, field, m, b, col, ncols, record, pos, rep, x, codes);
+}
+
+// frugal: ISS-234  fast path: a one-entry float or dt plan with no extras whose slice is the whole field (a stream entry, or component 1
+// of a field with no repetition or component separator; no escapes) and whose column group fits exactly. Same counts, columns and
+// last_exact_ as the general path, without its per-entry tables. false = not this shape (nothing written).
+bool PlanExtractor::put_fast(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+                             std::size_t record, std::uint32_t pos, BatchReport& rep, std::size_t& stored) {
+  {
+    const PlanEntry& e = plan.e[0];
+    const Tgt t = supported(e);
+    const Separators& seps = m.separators();
+    const auto whole_slice = [&] {
+      if (e.comp == 0) return true;
+      if (e.comp != 1 || e.sub != 0) return false;
+      for (const char ch : field)
+        if (ch == seps.rep || ch == seps.comp) return false;
+      return true;
+    };
+    unsigned sub = 0;
+    const bool fits = t == t_float ? ncols >= 1 && group_ok(b, col, kTargets[t_float].columns)
+                      : t == t_dt  ? ctx_.time && ((ncols >= 3 && group_ok(b, col, kTargets[t_dt].columns)) ||
+                                                  (sub = group_sub(b, col, col + ncols, kTargets[t_dt].columns)) != 0)
+                                   : false;
+    if (fits && whole_slice()) {
+      NumberCounts nc;
+      std::size_t undec = 0;
+      bool have = false;
+      if (hl7_null(field)) {   // frugal: ISS-211
+        ++nc.empty;
+        field = {};
+      }
+      std::size_t at = col;
+      if (t == t_float) {
+        float v = 0;
+        if (!field.empty()) {
+          if (buf_.size() < 2) buf_.resize(2);
+          ValueCount c = engine_ops(static_cast<EngineId>(e.engine))->decode(set_.erased(static_cast<EngineId>(e.engine)), field, seps, buf_.data(), 1);
+          undec += c.parsed > 1 ? c.parsed - 1 : 0;
+          null_tokens(field, seps, c);
+          nc.add(c);
+          if ((have = c.parsed != 0)) std::memcpy(&v, buf_.data(), 4);
+        }
+        if (have) b.append_f32(at, v);
+        else b.append_null(at);
+        ++at;
+      } else {
+        TimeValue v;
+        std::uint8_t dg = 0;
+        if (!field.empty()) {
+          ValueCount c;
+          have = dt_text(field, seps, v, dg, c, rep);
+          undec += c.parsed > 1 ? c.parsed - 1 : 0;
+          if (!time_apart_) nc.add(c);
+        }
+        append_dt_group(b, at, sub, have, v.utc_ns, dg, static_cast<std::int16_t>(v.offset_minutes));
+        at += sub ? static_cast<unsigned>(std::popcount(sub)) : 3u;
+      }
+      for (const std::size_t end = col + ncols; at < end; ++at) {
+        if (b.column(at).desc.type == HL7C_T_LIST) b.end_list(at);
+        else b.append_null(at);
+      }
+      rep.add_values(record, pos, nc);
+      rep.undecoded += undec;
+      last_exact_ = have && undec == 0 && nc.bad == 0 && nc.rounded == 0 && nc.too_wide == 0;
+      stored = have ? 1 : 0;
+      return true;
+    }
+  }
+  return false;
+}
+
+std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+                                       std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   constexpr unsigned kMax = 8;
   // code / tristate dictionary of this field (the caller's, else the EngineContext's); an empty one means no decoder (text)
   const CodeTableView& ctab = codes ? *codes : ctx_.code;
@@ -216,6 +345,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
     Tgt tgt = t_none;
     bool used = false, absorbed = false;
     std::uint8_t conv = 0;            // ISS-231: HL7C_T_FLOAT32/64 = the value converts into that one column
+    std::uint8_t sub = 0;             // ISS-234: 0 = the whole group, else the bound columns of an optional-member group (group_sub)
     unsigned num[2] = {kMax, kMax};   // cmp: entries holding the two numbers
     unsigned sep = kMax;              // cmp: the entry holding SN.3 (ISS-232)
     TargetColumns tc{};
@@ -242,8 +372,14 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       continue;
     }
     g.tc = kTargets[e.target].columns;   // frugal: ISS-236  g.tgt != t_none: supported() checked the id
-    if (at + g.tc.n > end || !group_ok(b, at, g.tc) ||
-        (g.tgt == t_code && b.column(at).desc.type == HL7C_T_UINT8 && code_width(ctab) != 1)) {   // a u8 index column cannot hold this table
+    if (g.tc.opt && (at + g.tc.n > end || !group_ok(b, at, g.tc))) {   // frugal: ISS-234  a group with optional members, some absent
+      if (const unsigned bits = group_sub(b, at, end, g.tc)) {
+        g.sub = static_cast<std::uint8_t>(bits);
+        g.tc.n = static_cast<std::uint8_t>(std::popcount(bits));
+      }
+    }
+    if (g.sub == 0 && (at + g.tc.n > end || !group_ok(b, at, g.tc) ||
+        (g.tgt == t_code && b.column(at).desc.type == HL7C_T_UINT8 && code_width(ctab) != 1))) {   // a u8 index column cannot hold this table
       // frugal: ISS-232  Q3 everywhere (owner 2026-11-08): a numeric scalar converts into a float column for every item, not only siblings
       if (at < end && widens(g.tgt) && (g.conv = float_col(b, at)) != 0) {   // frugal: ISS-231
         g.tc.n = 1;
@@ -273,8 +409,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
   const Separators& seps = m.separators();
   // Positions are 0-based; -1 = the whole (repetition: all of them; component / subcomponent: the whole field / component).
   const auto push = [&](std::int32_t rep0, std::int32_t comp0, std::int32_t sub0, std::string_view t, bool is_bad) {
-    if (x->trusted) b.list_push_extra_trusted(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);   // frugal: ISS-236
-    else b.list_push_extra(x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t);
+    push_extra(b, x->col, x->segment, x->set_id, x->field, rep0, comp0, sub0, t, x->trusted);   // frugal: ISS-236, ISS-234
     ++pushed_;
     if (!is_bad) ++undec;   // a rejected token is counted `bad` by the engine, not `undecoded`
   };
@@ -302,12 +437,16 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       ValueCount c;
       bool ok = false;
       if (tgt == t_dt) {
-        const TimeValue v = stored ? tres_->parse(tok) : ctx_.time->parse(tok);  // frugal: REQ-020
-        if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
+        TimeValue v;
+        if (!dt_token(tok, stored, v, rep)) {  // frugal: REQ-020, ISS-234
           ++c.bad;
         } else {
           ok = true;
           o.ns = v.utc_ns, o.zone = static_cast<std::int16_t>(v.offset_minutes), o.prec = digits_given(tok);
+        }
+        if (time_apart_) {   // frugal: ISS-234  counted in rep.time only
+          o.have = ok;
+          return ok;
         }
       } else if (tgt == t_tod) {
         std::int64_t ns = 0;
@@ -476,25 +615,12 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       void* out = buf_.data();
       const EngineId id = static_cast<EngineId>(e.engine);
       ValueCount c;
-      if (tgt == t_dt) {
-        each_token(text, seps, [&](std::string_view tok) {
-          if (hl7_null(tok)) {   // frugal: ISS-211
-            ++c.empty;
-            return;
-          }
-          TimeValue v = ctx_.time->parse(tok);
-          if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
-            ++c.bad;
-          } else if (!s.have) {
-            v = tres_->resolve(v);  // the stored value advances the fold stream, later tokens are only counted. frugal: REQ-020
-            s.have = true, s.ns = v.utc_ns, s.zone = static_cast<std::int16_t>(v.offset_minutes), s.prec = digits_given(tok);
-            ++c.parsed;
-          } else {
-            ++c.parsed;
-          }
-        });
+      if (tgt == t_dt) {   // frugal: REQ-020, ISS-234  the stored value advances the fold stream, later tokens are only counted
+        TimeValue v;
+        std::uint8_t dg = 0;
+        if (dt_text(text, seps, v, dg, c, rep)) s.have = true, s.ns = v.utc_ns, s.zone = static_cast<std::int16_t>(v.offset_minutes), s.prec = dg;
         undec += c.parsed > 1 ? c.parsed - 1 : 0;
-        count(c);
+        if (!time_apart_) count(c);
         return;
       }
       if (tgt == t_tod) {
@@ -609,7 +735,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
       case t_u16: if (s.have) b.append_u16(g.at, static_cast<std::uint16_t>(s.i)); else b.append_null(g.at); break;
       case t_i32: if (s.have) b.append_i32(g.at, s.i); else b.append_null(g.at); break;
       case t_u32: if (s.have) b.append_u32(g.at, static_cast<std::uint32_t>(s.l)); else b.append_null(g.at); break;   // frugal: ISS-212
-      case t_dt: if (s.have) b.append_dt(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
+      case t_dt: append_dt_group(b, g.at, g.sub, s.have, s.ns, s.prec, s.zone); break;
       case t_tod: if (s.have) b.append_tod(g.at, s.ns, s.prec, s.zone); else for (unsigned j = 0; j < 3; ++j) b.append_null(g.at + j); break;
       case t_cmp: {   // frugal: ISS-232  columns: comparator, SN.2, SN.3 separator, SN.4
         const Slot& n1 = slot[g.num[0] < kMax ? g.num[0] : 0];
@@ -650,6 +776,100 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
   rep.undecoded += undec;
   last_exact_ = stored > 0 && undec == 0 && !unplanned && nc.bad == 0 && nc.rounded == 0 && nc.too_wide == 0;   // frugal: ISS-231, ISS-234
   return stored;
+}
+
+// frugal: ISS-234
+// frugal: REQ-020
+// frugal: ISS-199
+[[gnu::always_inline]] inline bool PlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
+  v = ctx_.time->parse(tok);
+  if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
+    ++rep.time[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
+    return false;
+  }
+  if (!store) return true;
+  if (v.gap_seconds > 0) ++rep.time[static_cast<int>(TimeCounter::gap_shifted)];   // an offset-less wall time inside a gap, moved
+  const std::int64_t first = v.utc_ns;
+  v = tres_->resolve(v);
+  if (v.utc_ns != first) ++rep.time[static_cast<int>(TimeCounter::fold_second)];   // the second occurrence of a fold time
+  return true;
+}
+
+// frugal: ISS-234
+bool PlanExtractor::dt_text(std::string_view text, const Separators& s, TimeValue& out, std::uint8_t& digits, ValueCount& c, BatchReport& rep) {
+  bool have = false;
+  bool one = true;   // frugal: ISS-236  no repetition or component separator: the text is the only token, parsed directly
+  for (const char ch : text)
+    if (ch == s.rep || ch == s.comp) {
+      one = false;
+      break;
+    }
+  if (one) {
+    if (text.empty()) return false;
+    if (hl7_null(text)) {   // frugal: ISS-211
+      ++c.empty;
+      return false;
+    }
+    TimeValue v;
+    if (!dt_token(text, true, v, rep)) {
+      ++c.bad;
+      return false;
+    }
+    ++c.parsed;
+    out = v, digits = digits_given(text);
+    return true;
+  }
+  each_token(text, s, [&](std::string_view tok) {
+    if (hl7_null(tok)) {   // frugal: ISS-211
+      ++c.empty;
+      return;
+    }
+    TimeValue v;
+    if (!dt_token(tok, !have, v, rep)) {
+      ++c.bad;
+      return;
+    }
+    ++c.parsed;
+    if (!have) have = true, out = v, digits = digits_given(tok);
+  });
+  return have;
+}
+
+// frugal: ISS-234
+// frugal: REQ-055
+std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep) {
+  if (!ctx_.time || text.empty() || hl7_null(text)) return std::nullopt;
+  const PlanRef& p = plan(m, seg, field);
+  unsigned k = 0;
+  while (k < p.n && supported(p.e[k]) != t_dt) ++k;
+  if (k == p.n) return std::nullopt;
+  // as put() decodes a dt entry: its slices in order until one gives a value
+  const Separators& seps = m.separators();
+  ValueCount c;
+  TimeValue v;
+  std::uint8_t dg = 0;
+  bool have = false;
+  // frugal: ISS-236  one dt entry whose slice is the whole text (put_fast's shape: a stream entry, or component 1 of a text with no
+  // repetition or component separator; no escapes): dt_text directly, no slicer
+  const PlanEntry& e = p.e[k];
+  bool whole = p.n == 1 && !m.has_escape() && (e.comp == 0 || (e.comp == 1 && e.sub == 0));
+  if (whole && e.comp == 1)
+    for (const char ch : text)
+      if (ch == seps.rep || ch == seps.comp) {
+        whole = false;
+        break;
+      }
+  if (whole) {
+    have = dt_text(text, seps, v, dg, c, rep);
+  } else {
+    slice_field(text, p, seps, m.has_escape(), [&](std::uint32_t, std::uint8_t entry, std::string_view t) {
+      if (entry == k && !have) have = dt_text(t, seps, v, dg, c, rep);
+      return true;
+    });
+  }
+  if (!time_apart_) rep.values.add(c);
+  if (!have) return std::nullopt;
+  return v;
 }
 
 // frugal: REQ-055
@@ -728,7 +948,7 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
       std::size_t e = f.find(seps.comp, s);
       if (e == std::string_view::npos) e = f.size();
       if (e > s) {
-        b.list_push_extra(x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(c), -1, f.substr(s, e - s));
+        push_extra(b, x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(c), -1, f.substr(s, e - s), false);
         ++pushed_, ++rep.undecoded;
       }
       s = e + 1;
@@ -761,21 +981,26 @@ bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, s
       if (e == std::string_view::npos) e = first.size();
       if (j + 1 == it.comp) txt = first.substr(s, e - s);
       else if (extras && e > s) {
-        b.list_push_extra(x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(j), -1, first.substr(s, e - s));
+        push_extra(b, x.col, x.segment, x.set_id, x.field, 0, static_cast<std::int32_t>(j), -1, first.substr(s, e - s), false);
         ++pushed_, ++rep.undecoded;
       }
       s = e + 1;
     }
   }
-  if (d.nullable && (txt.empty() || txt == std::string_view("\"\""))) b.append_null(it.col);   // "" is the HL7 null (ISS-211)
-  else if (trusted_text_) b.append_bytes_trusted(it.col, txt);
-  else b.append_bytes(it.col, txt);
+  const bool null = d.nullable && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
+  if (null) {
+    b.append_null(it.col);
+  } else if (trusted_text_) {
+    b.append_bytes_trusted(it.col, txt);
+  } else {
+    b.append_bytes(it.col, txt);
+  }
   if (extras)
     for (std::size_t s = rest, k = 1; s != std::string_view::npos && s < f.size(); ++k) {
       std::size_t e = f.find(seps.rep, s);
       if (e == std::string_view::npos) e = f.size();
       if (e > s) {
-        b.list_push_extra(x.col, x.segment, x.set_id, x.field, static_cast<std::int32_t>(k), -1, -1, f.substr(s, e - s));
+        push_extra(b, x.col, x.segment, x.set_id, x.field, static_cast<std::int32_t>(k), -1, -1, f.substr(s, e - s), false);
         ++pushed_, ++rep.undecoded;
       }
       s = e + 1;
@@ -836,6 +1061,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       }
     }
     name = esc;
+    if (xbuffer_) name = xnames_.emplace_back(std::move(esc));   // frugal: ISS-234  a buffered extras entry outlives this call
     ++rep.escaped_names;
   }
   const bool all = extras && sb.store_unbound;   // frugal: ISS-229  unbound fields go whole to extras
@@ -847,7 +1073,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     }
   if (!ti && !all) return 0;   // frugal: ISS-231  nothing bound in this segment and nothing to keep
   const auto whole = [&](std::size_t n, std::string_view f) {   // the field whole in extras
-    b.list_push_extra_trusted(sb.extras_col, name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);   // frugal: ISS-236  name checked above
+    push_extra(b, sb.extras_col, name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f, true);   // frugal: ISS-236  name checked above
     ++pushed_;
     ++rep.undecoded;
   };
@@ -888,20 +1114,29 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       return;
     }
     const PlanRef p = plan(m, i, static_cast<unsigned>(n));
-    const auto decode = [&](const StoreBinding::Item& it, const ExtraCtx* xp) {
+    const auto decode = [&](const StoreBinding::Item& it, std::string_view t, const ExtraCtx* xp) {
       ++decodes_;
       CodeTableView tv;
       for (unsigned e = 0; e < p.n && tv.empty(); ++e)
         if (p.e[e].target == t_code || p.e[e].target == t_tri) tv = code_table_for_field(ver_, tag, static_cast<unsigned>(n));
-      return put(p, f, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(f.data() - base), rep, xp, tv.empty() ? nullptr : &tv);
+      return put(p, t, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(t.data() - base), rep, xp, tv.empty() ? nullptr : &tv);
+    };
+    // frugal: ISS-234  a narrowed plan item decodes its part only; an empty or `""` part is no value (left for none_item)
+    const auto text_of = [&](const StoreBinding::Item& it, std::string_view& t) {
+      t = f;
+      if (!it.first_rep && !it.comp) return true;
+      t = part(f, m.separators(), it.comp);
+      return !t.empty() && !hl7_null(t);
     };
     if (sib_.size() == 1 && raw == kNone) {   // one plan item: as before ISS-231
       if (!p.n) {   // frugal: ISS-231  a bound field with no plan is kept whole; store_unbound governs unbound fields only
         if (extras) whole(n, f);
         return;
       }
+      std::string_view t;
+      if (!text_of(sb.items[sib_[0]], t)) return;
       done_[sib_[0]] = 1;
-      typed += decode(sb.items[sib_[0]], extras ? &x : nullptr);
+      typed += decode(sb.items[sib_[0]], t, extras ? &x : nullptr);
       return;
     }
     // frugal: ISS-231  a sibling group: the plan's target picks the item whose columns fit; the rest are null
@@ -916,8 +1151,11 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       }
     if (pick == kNone && p.n && raw == kNone) pick = sib_[0];   // nothing fits, no raw sibling: the first sibling, as a single item
     bool exact = false;
-    if (pick != kNone) {
-      typed += decode(sb.items[pick], extras && raw == kNone ? &x : nullptr);   // with a raw sibling the raw text keeps what is undecoded
+    std::string_view pt;
+    if (pick != kNone && !text_of(sb.items[pick], pt)) {   // frugal: ISS-234  no value: settled by none_item
+      done_[pick] = 0;
+    } else if (pick != kNone) {
+      typed += decode(sb.items[pick], pt, extras && raw == kNone ? &x : nullptr);   // with a raw sibling the raw text keeps what is undecoded
       exact = last_exact_;
     } else if (raw == kNone && extras) {   // no plan: a bound field is kept whole
       whole(n, f);
@@ -946,6 +1184,18 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   return typed;
 }
 
+// frugal: ISS-234
+void PlanExtractor::push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
+                               std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted) {
+  if (xbuffer_) {
+    xbuf_.push_back({seg, raw, col, set_id, field, rep0, comp0, sub0, trusted});
+  } else if (trusted) {
+    b.list_push_extra_trusted(col, seg, set_id, field, rep0, comp0, sub0, raw);
+  } else {
+    b.list_push_extra(col, seg, set_id, field, rep0, comp0, sub0, raw);
+  }
+}
+
 // frugal: ISS-231
 void PlanExtractor::index_items(const StoreBinding& sb) {
   const std::size_t ni = sb.items.size();
@@ -956,6 +1206,15 @@ void PlanExtractor::index_items(const StoreBinding& sb) {
   tag_of.resize(ni);
   for (std::size_t k = 0; k < ni; ++k) {
     const StoreBinding::Item& it = sb.items[k];
+    if (it.kind == StoreBinding::plan) {   // frugal: ISS-234
+      if ((it.first_rep || it.comp) && sb.extras_col != StoreBinding::kNoExtras)
+        throw std::invalid_argument("store: a first_rep / comp plan item needs a binding without extras");
+      if (it.empty_from) {
+        const std::size_t s = it.empty_from - 1u;
+        if (s >= k || sb.items[s].ncols != it.ncols || sb.items[s].scope != it.scope)
+          throw std::invalid_argument("store: empty_from names an earlier item of the same scope and column count");
+      }
+    }
     std::uint32_t tag = it.tag;
     unsigned field = it.field;
     switch (it.kind) {   // kind items: the kind fixes the tag and field (REQ-067)
@@ -995,6 +1254,10 @@ void PlanExtractor::index_items(const StoreBinding& sb) {
 void PlanExtractor::finish_row(RecordBatch& b, const StoreBinding& sb) {
   for (std::size_t k = 0; k < sb.items.size(); ++k) {
     if (done_[k]) continue;
+    if (sb.items[k].empty_from) {   // frugal: ISS-234
+      none_item(b, sb, sb.items[k], 1);
+      continue;
+    }
     for (std::size_t c = sb.items[k].col; c < sb.items[k].col + sb.items[k].ncols; ++c) {
       if (b.column(c).desc.type == HL7C_T_LIST) b.end_list(c);
       else if (!b.column(c).desc.nullable && b.column(c).desc.type == HL7C_T_STRING) b.append_bytes(c, {});   // frugal: ISS-234
@@ -1020,6 +1283,14 @@ void PlanExtractor::null_item(RecordBatch& b, const StoreBinding::Item& it, std:
       b.append_null_repeat(c, n);
     }
   }
+}
+
+// frugal: ISS-234
+// an item with no value of its own: n nulls, or n copies of its empty_from item's cells
+void PlanExtractor::none_item(RecordBatch& b, const StoreBinding& sb, const StoreBinding::Item& it, std::size_t n) {
+  if (it.kind != StoreBinding::plan || !it.empty_from) return null_item(b, it, n);
+  const StoreBinding::Item& src = sb.items[it.empty_from - 1u];
+  for (std::size_t j = 0; j < it.ncols; ++j) b.append_copy_last(it.col + j, src.col + j, n);
 }
 
 // frugal: ISS-230
@@ -1058,6 +1329,7 @@ bool PlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uin
     same = a.tag == c.tag && a.field == c.field && a.kind == c.kind && a.scope == c.scope;
   }
   if (same) return true;
+  ++prepares_;
   prep_.assign(sb.items.begin(), sb.items.end());
   prep_mode_ = mode, prep_row_tag_ = row_tag;
   return false;
@@ -1088,10 +1360,10 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) 
 }
 
 // frugal: ISS-230
-// Three scopes, each decoded once. Message items and the extras of every non-row segment: one pass over the non-row segments in order
-// (the extras all land in row 0, as before), the message cells repeated after it. Parent items: reset at each parent segment, settled
-// (repeated for the group's rows, or null) right after it. Row items: per row. All columns are written column-wise; the rows are closed
-// once at the end, so no column is touched out of its own row order.
+// Three scopes, each decoded once. One pass over the segments in order (frugal: ISS-234: rows included, so the fold stream is in message
+// order; the extras of every non-row segment still land in row 0, as before), the message cells repeated after it. Parent items: reset at
+// each parent segment, settled (repeated for the group's rows, or null) right after it. Row items: per row. All columns are written
+// column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
 PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
                                                           const RowFill& fill, const ScopeFill& sfill) {
@@ -1128,6 +1400,17 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   no_extras_ = !ex;
   if (ex) set_ids(m);
 
+  // frugal: ISS-234  C per-call state, reset however the call ends
+  struct Reset {
+    PlanExtractor& e;
+    ~Reset() {
+      e.xbuffer_ = false;
+      e.xbuf_.clear();
+      e.xrow_.clear();
+      e.xnames_.clear();
+    }
+  } reset{*this};
+
   auto settle = [&](std::uint8_t scope, std::size_t seg, std::size_t count) {   // scope cells after their segment(s) were stored
     for (const std::uint32_t k : by_scope_[scope]) {
       const StoreBinding::Item& it = sb.items[k];
@@ -1141,39 +1424,83 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       } else if (done_[k]) {
         repeat_item(b, it, count - 1);
       } else {
-        null_item(b, it, count);
+        none_item(b, sb, it, count);   // frugal: ISS-234  null, or the empty_from item's cells
       }
     }
   };
-
-  std::size_t gi = 0;
-  if (groups_[0].seg == kNoSegment) settle(StoreBinding::parent, kNoSegment, groups_[gi++].count);   // rows before any parent
-  for (std::size_t i = 0; i < nseg; ++i) {
-    if (role_[i] == 1) continue;
-    const bool par = role_[i] == 2;
-    if (par)
-      for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
-    r.typed += store_segment(m, i, b, sb, rep, record, par ? 6u : 2u, ex);
-    if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
-  }
-  settle(StoreBinding::message, kNoSegment, nrows);
-
-  for (std::size_t j = 0; j < nrows; ++j) {
-    const std::size_t seg = rows.empty() ? kNoSegment : rows[j].seg;
-    for (const std::uint32_t k : by_scope_[StoreBinding::row]) done_[k] = 0;
-    if (seg != kNoSegment) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, ex);
-    for (const std::uint32_t k : by_scope_[StoreBinding::row]) {
-      const StoreBinding::Item& it = sb.items[k];
-      if (it.kind == StoreBinding::fill) {
-        if (sfill) sfill(k, seg);
-        else null_item(b, it, 1);
-      } else if (!done_[k]) {
-        null_item(b, it, 1);
+  // frugal: ISS-234  rows are stored in segment order with the rest (right after their parent), so the dt values advance the fold stream
+  // in message order (C). With extras, every non-row extra lands in row 0: a row stored before the last non-row segment buffers its
+  // extras (xbuf_), replayed in row order (row 0 after the non-row extras) once that segment is stored.
+  // frugal: ISS-236  one instance per extras mode: without an extras column no buffering state or extras test is in the row path
+  const auto run = [&](auto kx) {
+    constexpr bool EX = decltype(kx)::value;
+    std::size_t last_nr = 0;
+    std::size_t nbuf = 0;   // rows buffered so far (a prefix: rows ascend)
+    if constexpr (EX)
+      for (std::size_t i = 0; i < nseg; ++i)
+        if (role_[i] != 1) last_nr = i;
+    const auto replay = [&] {
+      xrow_.push_back(xbuf_.size());
+      for (std::size_t q = 0; q < nbuf; ++q) {
+        for (std::size_t e = xrow_[q]; e < xrow_[q + 1]; ++e) {
+          const XEntry& x = xbuf_[e];
+          if (x.trusted) b.list_push_extra_trusted(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
+          else b.list_push_extra(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
+        }
+        b.end_list(sb.extras_col);
       }
+      nbuf = 0;
+      xbuf_.clear();
+      xrow_.clear();
+    };
+    const auto row = [&](std::size_t j, std::size_t seg) {
+      [[maybe_unused]] bool buf = false;
+      if constexpr (EX) {
+        buf = seg != kNoSegment && seg < last_nr;
+        if (!buf && nbuf) replay();
+        if (buf) {
+          xrow_.push_back(xbuf_.size());
+          ++nbuf;
+        }
+        xbuffer_ = buf;
+      }
+      for (const std::uint32_t k : by_scope_[StoreBinding::row]) done_[k] = 0;
+      if (seg != kNoSegment) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, EX);
+      if constexpr (EX) xbuffer_ = false;
+      for (const std::uint32_t k : by_scope_[StoreBinding::row]) {
+        const StoreBinding::Item& it = sb.items[k];
+        if (it.kind == StoreBinding::fill) {
+          if (sfill) sfill(k, seg);
+          else null_item(b, it, 1);
+        } else if (!done_[k]) {
+          none_item(b, sb, it, 1);
+        }
+      }
+      if constexpr (EX)
+        if (!buf) b.end_list(sb.extras_col);
+      if (fill) fill(j, seg);
+    };
+
+    std::size_t gi = 0, j = 0;
+    if (groups_[0].seg == kNoSegment) settle(StoreBinding::parent, kNoSegment, groups_[gi++].count);   // rows before any parent
+    for (std::size_t i = 0; i < nseg; ++i) {
+      if (role_[i] == 1) {   // row j is segment i (rows ascend)
+        row(j++, i);
+        continue;
+      }
+      const bool par = role_[i] == 2;
+      if (par)
+        for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
+      r.typed += store_segment(m, i, b, sb, rep, record, par ? 6u : 2u, EX);
+      if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
     }
-    if (ex) b.end_list(sb.extras_col);
-    if (fill) fill(j, seg);
-  }
+    if constexpr (EX)
+      if (nbuf) replay();   // the last non-row segment came after every row
+    settle(StoreBinding::message, kNoSegment, nrows);
+    for (; j < nrows; ++j) row(j, rows.empty() ? kNoSegment : rows[j].seg);
+  };
+  if (ex) run(std::true_type{});
+  else run(std::false_type{});
   b.end_rows(nrows);
   r.extras = pushed_ - before;
   return r;

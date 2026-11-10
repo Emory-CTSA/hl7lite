@@ -97,10 +97,9 @@ struct BedOptions {
   bool adt = true;
 };
 
-// The time counters: TimeErr values 0..kTimeErrSlots-1 (names: time_err_name; 7, 8 retired, never counted), then the two
-// non-error events. frugal: ISS-222
-enum class TimeCounter : int { gap_shifted = kTimeErrSlots, fold_second, count_ };
-inline constexpr int kTimeCounterCount = static_cast<int>(TimeCounter::count_);
+// The time counters (TimeCounter, report.hpp): TimeErr values 0..kTimeErrSlots-1 (names: time_err_name; 7, 8 retired, never
+// counted), then the two non-error events. frugal: ISS-222
+static_assert(static_cast<int>(TimeCounter::gap_shifted) == kTimeErrSlots, "report.hpp TimeCounter follows the TimeErr slots");
 const char* time_counter_name(int i);  // "" for a retired slot or out of range
 
 // Cumulative counters until reset_report() (docs/HL7CORE_PY.md section 2, Report). No strings: arrays indexed by enum

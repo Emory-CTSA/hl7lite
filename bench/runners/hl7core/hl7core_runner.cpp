@@ -296,9 +296,10 @@ struct Hl7coreRunner {
         std::vector<float> nums;      // f32: decode_numbers output
         std::vector<double> nums64;   // f64-bulk: decode_numbers_f64 output
 #if !HL7CORE_RUNNER_LEGACY_LIB
-        // frugal: ISS-218  --extract-bed: one extractor bound to the bed columns, two batch shapes (OBX-5 as a float column / as a float list), taken every g_take_every
+        // frugal: ISS-218  --extract-bed: two batch shapes (OBX-5 as a float column / as a float list), taken every g_take_every; one extractor per
+        // binding ([0] numeric, [1] waveform), as Session keeps one per bed record, so each keeps its prepared binding (ISS-234)
         std::unique_ptr<hl7core::TimeParser> bed_tp;
-        std::unique_ptr<hl7core::PlanExtractor> bed_ex;
+        std::unique_ptr<hl7core::PlanExtractor> bed_ex[2];
         std::unique_ptr<hl7core::RecordBatch> bed_num, bed_wave;
         hl7core::BatchReport bed_rep;
         unsigned bed_n = 0;
@@ -632,15 +633,16 @@ struct Hl7coreRunner {
         if (!hl7core::valid_utf8(rec)) return false;   // frugal: ISS-229  once per message, as Session does; text items then run trusted
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
         const hl7core::Message& m = st.msg;
-        if (!st.bed_ex) {
-            st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
-            st.bed_ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{*st.bed_tp});
-            st.bed_ex->set_dictionaries({true, true, true, true});
-            st.bed_ex->set_trusted_text(true);
-        }
         bool wave = false;
         for (std::size_t i = 0, n = m.segment_count(); i < n; ++i)
             if (m.tag(i) == kObx && m.is_segment(i, kObx)) { wave = m.field(i, 2) == "NA"; break; }
+        if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
+        auto& ex = st.bed_ex[wave ? 1 : 0];
+        if (!ex) {
+            ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{*st.bed_tp});
+            ex->set_dictionaries({true, true, true, true});
+            ex->set_trusted_text(true);
+        }
         auto& slot = wave ? st.bed_wave : st.bed_num;
         if (!slot) slot = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(wave)));
         const std::int64_t before = slot->rows();
@@ -652,7 +654,7 @@ struct Hl7coreRunner {
             if (m.tag(i) == kObr) obr = i;
             else if (m.tag(i) == kObx) rows.push_back({i, obr});
         }
-        const auto r = st.bed_ex->store_rows(m, *slot, bed_binding(wave), std::span<const hl7core::PlanExtractor::RowRef>(rows), st.bed_rep);
+        const auto r = ex->store_rows(m, *slot, bed_binding(wave), std::span<const hl7core::PlanExtractor::RowRef>(rows), st.bed_rep);
         g_bed_rows.fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);
         g_bed_rows_shape[wave ? 1 : 0].fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);   // frugal: ISS-228
         g_bed_msgs.fetch_add(1, std::memory_order_relaxed);
@@ -668,7 +670,8 @@ struct Hl7coreRunner {
                     next->reserve_like(**b);
                     *b = std::move(next);
                 }
-            st.bed_ex->clear_dictionaries();
+            for (auto& e : st.bed_ex)
+                if (e) e->clear_dictionaries();
         }
         g_sink = g_sink + acc;
         return true;
