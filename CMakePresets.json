@@ -18,7 +18,8 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "HL7CORE_BUILD_PYTHON": "ON",
         "HL7CORE_BUILD_SCHEMAGEN": "ON",
-        "HL7CORE_BUILD_PROFILE_TOOL": "ON"
+        "HL7CORE_BUILD_PROFILE_TOOL": "ON",
+        "HL7CORE_PKG_TEST": "ON"
       }
     },
     {

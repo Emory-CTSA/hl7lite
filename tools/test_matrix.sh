@@ -23,7 +23,7 @@ for p in $presets; do
     status=1
     continue
   fi
-  summary=$($wrap ctest --test-dir "$dir" -j "$jobs" 2>&1 | grep 'tests passed')
+  summary=$($wrap ctest --test-dir "$dir" -j "$jobs" -LE packaging 2>&1 | grep 'tests passed')
   case $summary in
     100%*) echo "$p: PASS ${summary#*out of }" ;;
     *) echo "$p: FAIL ${summary:-ctest did not finish}"; status=1 ;;

@@ -126,6 +126,10 @@ condition that $7 (core oracle ctest) lands first: .cpp behaviour changes are co
 runs on header edits and at close-out. A2: surface = __init__.py, session.py, bench/__init__.py, bench.cpp; other
 bindings/python/src/* files are pybind shared (edit -> full(pybind), 117 tests) until frugal ISS-280 bridges allow
 changed(pybind). Order: this plan before F4-F10.
+4 CMake files class all until frugal ISS-288 (core/tests, core/testing, core/bench_c, core/tools/profile CMakeLists.txt).
+Packaging trigger (b): packaging_clean_install registered in build/ (dev preset), skips itself (exit 77) unless ctest
+names `packaging`; `packaging` component (component_ctest ^packaging_clean_install$) owns cmake/*, tests/packaging/*,
+bindings/python/pyproject.toml; bindings/python/CMakeLists.txt stays pybind (one file, one component).
 
 ## Open questions (owner, original)
 A1 include-graph cases in cabi/scan count as changed for a core edit (rec: yes). A2 pybind surface files

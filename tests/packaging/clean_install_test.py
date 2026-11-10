@@ -39,10 +39,28 @@ def stage_sdist_tree(dst: Path):
     (dst / "bindings/python/CMakeLists.txt").write_text((py / "CMakeLists.txt").read_text())
 
 
+def requested(argv=None) -> bool:
+    """True when this run was asked for: HL7CORE_PKG_RUN=1, run by hand, or the parent ctest names `packaging` on its command
+    line. `argv` (the parent's argv as bytes) is for tests; default: read /proc/<ppid>/cmdline."""
+    if os.environ.get("HL7CORE_PKG_RUN") == "1":
+        return True
+    if argv is None:
+        try:
+            argv = Path(f"/proc/{os.getppid()}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            return True      # no /proc: cannot tell, so run
+    if b"ctest" not in Path(argv[0].decode(errors="replace")).name.encode():
+        return True          # not started by ctest
+    return any(b"packaging" in a for a in argv[1:])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
+    if not requested():
+        print("skipped: packaging test runs only when selected (ctest -L packaging, -R packaging_clean_install, or HL7CORE_PKG_RUN=1)")
+        sys.exit(77)
     work = Path(tempfile.mkdtemp(prefix="hl7core-pkg-", dir=os.environ.get("TMPDIR")))
     try:
         build, prefix, cons = work / "build", work / "prefix", work / "consumer"

@@ -51,7 +51,7 @@ Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseli
 | Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
 | Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests pass `--budget 0.3`, use small corpora and make no throughput claims | bench files (7): about 130 s |
 | Slow correctness | `pytest -m slow` (overrides the default), or `frugal test --cmd-file tools/slow_tests.cmd`; run at phase close-out (next to `tools/test_matrix.sh asan`) and before a release | 17 tests, about 6 min serial (2026-11-10) |
-| Packaging (opt-in) | `cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging` (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)`, wheel + sdist, fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
+| Packaging (selected only) | `ctest --test-dir build -L packaging` (registered as `packaging_clean_install` in the dev preset, `HL7CORE_PKG_TEST=ON`; it exits 77 = skipped unless ctest's command line names `packaging` or `HL7CORE_PKG_RUN=1`, so plain `ctest`, `frugal test` and `tools/test_matrix.sh` (also `-LE packaging`) never run it; frugal's `packaging` component selects it on a packaging-input edit). Standalone: `tools/packaging_test.sh` (`cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging`) (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)`, wheel + sdist, fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
 | Benchmarks | `python bench/run_bench.py ...`, the ledger and `bench/summarize.py` only; real-data runs are the data owner's | hours |
 
 Slow is a classification, not a runtime constant: a test that measured over about 10 s serial (`pytest --durations=0 -o addopts=""`)
@@ -75,7 +75,8 @@ pinned `core/tests/extract_oracle.txt`, `python_contestant_matches_oracle[*-hl7c
 Scenarios that run everything (not a module subset): `tools/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `schema/generated/*`,
 `hl7core_c.h`, `bench/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `tests/conftest.py`,
 `hl7core_pybuild.py`, `requirements.txt`, `environment.yml`. Phase close-out: all tests, the slow tests, `tools/test_matrix.sh asan`.
-Packaging (`tools/packaging_test.sh`) runs at release, at phase close-out and on a packaging-input edit.
+Packaging (`tools/packaging_test.sh`) runs at release, at phase close-out and, through the `packaging` component, on a packaging-input edit
+(`cmake/*`, `bindings/python/pyproject.toml`, `tests/packaging/*`; `bindings/python/CMakeLists.txt` maps to pybind, so run it by hand there).
 
 ## Benchmark run tiers (REQ-041; contract in `bench/SPEC.md`)
 

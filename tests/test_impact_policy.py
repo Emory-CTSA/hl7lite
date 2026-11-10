@@ -14,8 +14,10 @@ LOOKUPS = select.build_lookups(CFG, ROOT)
 
 SCENARIOS = [
     "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml", "schema/numeric_sample.yaml", "schema/generated/records.hpp",
-    "core/include/hl7core/hl7core_c.h", "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "bindings/python/pyproject.toml", "conftest.py", "tests/conftest.py",
+    "core/include/hl7core/hl7core_c.h", "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
     "hl7core_pybuild.py", "environment.yml",
+    # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
+    "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/bench_c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["tests/fixtures/adt.hl7", "tests/fixtures/conformance/01_vitals_nm.hl7", "tests/fixtures/profile/time.json",
@@ -43,8 +45,7 @@ def test_shared_data_with_several_consumer_components_runs_everything(path):
     ("tests/fixtures/golden/adt.json", "hl7lite-legacy"),      # read by tests/hl7lite/test_golden.py only
     ("core/tests/fixtures/perf/adt.hl7", "core"),              # perf_hash_test only
     ("profiles/base.yaml", "profile"),                         # profile_tool_test only
-    ("core/CMakeLists.txt", "core"), ("core/tests/CMakeLists.txt", "core"), ("core/testing/CMakeLists.txt", "core"),
-    ("core/bench_c/CMakeLists.txt", "scan"), ("core/tools/profile/CMakeLists.txt", "profile"),
+    ("core/CMakeLists.txt", "core"),
     ("core/tools/schemagen/CMakeLists.txt", "schemagen"), ("bench/runners/hl7core/CMakeLists.txt", "bench-hl7core"),
     ("bindings/python/CMakeLists.txt", "pybind"),
 ])
@@ -53,9 +54,17 @@ def test_data_and_cmake_with_one_consumer_component_select_that_component(path, 
     assert select.decide(CFG, [path], {"affected": []}, lookups=LOOKUPS)["components"] == [comp]
 
 
-@pytest.mark.parametrize("path", ["bench/glue/CMakeLists.txt", "tests/packaging/CMakeLists.txt"])
-def test_glue_and_packaging_cmake_select_nothing(path):
-    assert select.classify(path, CFG["class_rules"]) == "none"
+def test_glue_cmake_selects_nothing():
+    assert select.classify("bench/glue/CMakeLists.txt", CFG["class_rules"]) == "none"
+
+
+@pytest.mark.parametrize("path", ["cmake/hl7core-config.cmake.in", "tests/packaging/CMakeLists.txt",
+                                  "tests/packaging/clean_install_test.py", "tests/packaging/consumer.c", "bindings/python/pyproject.toml"])
+def test_packaging_inputs_select_only_the_packaging_component(path):
+    assert select.classify(path, CFG["class_rules"]) == "select"
+    res = select.decide(CFG, [path], {"affected": []}, lookups=LOOKUPS)
+    assert res["components"] == ["packaging"]
+    assert CFG["component_ctest"]["packaging"] == ["^packaging_clean_install$"]
 
 
 @pytest.mark.parametrize("path,comp", [

@@ -19,7 +19,7 @@ option(HL7CORE_BUILD_PROFILE_TOOL "Build hl7core-profile, the profile and coding
 option(HL7CORE_BUILD_PYTHON    "Build the pybind11 module (bindings/python)"            OFF)
 option(HL7CORE_BUILD_MICROBENCH "Build the SIMD micro-benchmarks (core/bench, target hl7core_simd_bench)" OFF)
 option(HL7CORE_BUILD_BENCH     "Build the benchmark runner (bench/runners/hl7core)"    OFF)
-option(HL7CORE_PKG_TEST      "Register the clean-install packaging ctest (label: packaging; slow, opt-in)" OFF)
+option(HL7CORE_PKG_TEST      "Register the clean-install packaging ctest (label: packaging; slow; ON in the dev preset, skips itself unless selected)" OFF)
 option(HL7CORE_ENABLE_ASAN    "Enable AddressSanitizer + UBSan"                       OFF)
 option(HL7CORE_WERROR        "Make compiler warnings fatal (ISS-110; ON in the test-avx2 preset)" OFF)
 option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes ASan)"   OFF)
@@ -73,5 +73,8 @@ if(HL7CORE_PKG_TEST)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME packaging_clean_install
              COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packaging/clean_install_test.py)
-    set_tests_properties(packaging_clean_install PROPERTIES LABELS "packaging;slow" TIMEOUT 900)
+    # Exit 77 = skipped: the script runs only when ctest is told to (-L/-R naming packaging, or HL7CORE_PKG_RUN=1), so a
+    # plain `ctest` or an unfiltered `frugal test` never pays for it.
+    set_tests_properties(packaging_clean_install PROPERTIES LABELS "packaging;slow" TIMEOUT 900 SKIP_RETURN_CODE 77
+                         ENVIRONMENT "HL7CORE_PKG_OFFLINE=1")  # no package index: host numpy via .pth (sandbox-safe)
 endif()
