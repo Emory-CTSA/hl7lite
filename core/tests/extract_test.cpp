@@ -1200,7 +1200,7 @@ bool same_cells(const Column& a, const Column& b) {
       if (sa != sb) return false;
     } else {
       const std::size_t w = a.data.size() / n;
-      if (std::memcmp(a.data.data() + r * w, b.data.data() + r * w, w) != 0) return false;
+      if (w != 0 && std::memcmp(a.data.data() + r * w, b.data.data() + r * w, w) != 0) return false;  // empty data: null data()
     }
   }
   return true;

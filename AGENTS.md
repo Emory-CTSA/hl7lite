@@ -14,7 +14,8 @@
 - Prefer fresh subagents with self-contained prompts over forks (a fork re-reads the whole conversation on every
   tool call); everyone, lead included, runs only the tests a change reaches (full suite only when selection says `full`, is
   empty or ambiguous, or before a release); at most two agents in flight. When a phase ends: `frugal usage collect`, then label it (`frugal usage phase set NAME ...`
-  or a `Phase: NAME` commit trailer).
+  or a `Phase: NAME` commit trailer), and run `tools/test_matrix.sh asan` (ASan+UBSan full suite; owner 2026-11-10; a CI job
+  takes this over once a CI service exists).
 - Do not commit generated caches, build trees, or secrets.
 
 ## Agent rules (frugal)

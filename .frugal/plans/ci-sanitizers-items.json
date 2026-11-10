@@ -1,0 +1,5 @@
+[
+  {"ref": "$1", "type": "issue", "title": "CI job: run tools/test_matrix.sh with the sanitizer presets", "tags": ["task"],
+   "body": "Owner 2026-11-10: no CI service exists; until one does, `tools/test_matrix.sh asan` runs at phase close-out (AGENTS.md). Once a CI service exists, add a job that calls tools/test_matrix.sh (asan, asan-avx2, tsan; setarch -R where the kernel needs it) on each push, so sanitizer findings (e.g. the use-after-free fixed in 066e22f, the UBSan null memcmp in the extract_test helper) are caught without a manual run.",
+   "links": {"part_of": ["REQ-073"]}}
+]
