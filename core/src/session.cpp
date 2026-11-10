@@ -1010,14 +1010,20 @@ struct Session::State {
     else if (trusted) b.append_bytes_trusted(c, v);
     else b.append_bytes(c, v);
   }
-  static void ts(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v) {
-    if (v) b.append_int(c, *v);
-    else b.append_null(c);
+  // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (PlanExtractor::fill_rows)
+  static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n) {
+    if (nul(v).empty()) b.append_null_repeat(c, n);
+    else b.append_bytes_repeat(c, v, n);
+  }
+  static void int_n(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v, std::size_t n) {
+    if (v) b.append_int_repeat(c, *v, n);
+    else b.append_null_repeat(c, n);
   }
   void fill(std::size_t item, std::size_t seg) {
     RecordBatch& b = *curb_;
     const std::size_t c = cur_->sb.items[item].col;
     const Header& h = *curh_;
+    const std::size_t n = cur_->ex->fill_rows();
     switch (cur_->what[item]) {
       case Fill::seq: b.append_i32(c, seq0_ + static_cast<int>(at_[seg])); return;
       case Fill::obx_seg: b.append_i32(c, static_cast<std::int32_t>(seg)); return;
@@ -1039,19 +1045,16 @@ struct Session::State {
         else b.append_null(c);
         return;
       }
-      case Fill::msg_time: return ts(b, c, h.msh_time.ns);
-      case Fill::msg_tz:
-        if (h.msh_time.off) b.append_i16(c, *h.msh_time.off);
-        else b.append_null(c);
-        return;
-      case Fill::hospital: return text(b, c, h.hospital, false);
-      case Fill::bed_unit: return text(b, c, h.unit, false);
-      case Fill::bed_id: return text(b, c, h.bed, false);
-      case Fill::source_offset: b.append_i64(c, h.offset); return;
-      case Fill::source_length: b.append_i32(c, static_cast<std::int32_t>(len_)); return;
+      case Fill::msg_time: return int_n(b, c, h.msh_time.ns, n);
+      case Fill::msg_tz: return int_n(b, c, h.msh_time.off ? std::optional<std::int64_t>(*h.msh_time.off) : std::nullopt, n);
+      case Fill::hospital: return text_n(b, c, h.hospital, n);
+      case Fill::bed_unit: return text_n(b, c, h.unit, n);
+      case Fill::bed_id: return text_n(b, c, h.bed, n);
+      case Fill::source_offset: return b.append_int_repeat(c, h.offset, n);
+      case Fill::source_length: return b.append_int_repeat(c, static_cast<std::int32_t>(len_), n);
       case Fill::none: break;
     }
-    b.append_null(c);
+    b.append_null_repeat(c, n);
   }
 
   Outcome add(std::string_view msg, std::int64_t source_offset) {

@@ -888,6 +888,8 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
   if (ex) set_ids(m);
+  else text_shapes(b, sb);   // frugal: ISS-234
+  scope_n_[0] = scope_n_[1] = scope_n_[2] = 1;   // frugal: ISS-234  one row
   for (std::size_t i = 0; i < m.segment_count(); ++i) r.typed += store_segment(m, i, b, sb, rep, record, 7, ex);
   finish_row(b, sb);
   r.extras = pushed_ - before;
@@ -1168,7 +1170,14 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       else done_[raw] = 0;   // not a nullable string column: null at the end, as an unfilled item
     }
   };
-  if (all || ti->wide) {
+  if (!extras && ti->op_count != kNoProg) {   // frugal: ISS-234  a kNoExtras binding: the tag's field program (all is false)
+    // the program up to each op_general field, that field through the scan below, then on: the fields stay in ascending order
+    for (std::uint32_t q = 0; (q = store_program(m, i, b, sb, rep, record, mask, *ti, q, typed)) < ti->op_count; ++q) {
+      const FieldOp& op = fops_[ti->op_first + q];
+      const std::string_view f = m.field(i, op.field);
+      if (!f.empty()) one(op.field, f);
+    }
+  } else if (all || ti->wide) {
     m.for_each_field(i, [&](std::size_t n, std::string_view f) {
       if (f.empty()) return;
       if (ti && (ti->wide || (n < 64 && ((ti->bits >> n) & 1)))) one(n, f);
@@ -1182,6 +1191,78 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
     }
   }
   return typed;
+}
+
+// frugal: ISS-234
+// Ops [q, op_count) of the tag's program until an op_general one: its index (op_count = all done). Text ops store each text item's part
+// (store_text without extras); an op_plan decodes its one plan item as the scan's single-item path does, with the plan cached per op.
+std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                           std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed) {
+  const Separators& seps = m.separators();
+  const std::uint32_t tag = ti.tag;
+  const char* const base = m.body().data();
+  for (; q < ti.op_count; ++q) {
+    FieldOp* const op = &fops_[ti.op_first + q];
+    if (op->kind == op_general) return q;
+    const std::string_view f = m.field(i, op->field);
+    if (f.empty()) continue;
+    if (op->kind == op_text) {
+      for (std::uint32_t j = op->first, je = j + op->count; j < je; ++j) {
+        const std::uint32_t k = titems_[j];
+        if (done_[k] || !((mask >> esc_[k]) & 1) || !tshape_[k]) continue;
+        const StoreBinding::Item& it = sb.items[k];
+        const std::string_view txt = it.first_rep || it.comp ? part(f, seps, it.comp) : f;
+        const bool null = tshape_[k] == 2 && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
+        const std::size_t n = scope_n_[esc_[k]];
+        if (n == 1) {
+          if (null) b.append_null(it.col);
+          else if (trusted_text_) b.append_bytes_trusted(it.col, txt);
+          else b.append_bytes(it.col, txt);
+          done_[k] = 1;
+        } else {   // a message / parent cell: every row of its scope at once (settle repeats nothing)
+          if (null) b.append_null_repeat(it.col, n);
+          else if (trusted_text_) b.append_bytes_repeat_trusted(it.col, txt, n);
+          else b.append_bytes_repeat(it.col, txt, n);
+          done_[k] = 2;
+        }
+        ++typed;
+      }
+      continue;
+    }
+    // op_plan
+    const std::uint32_t k = titems_[op->first];
+    if (done_[k] || !((mask >> esc_[k]) & 1)) continue;
+    const StoreBinding::Item& it = sb.items[k];
+    const PlanRef* p;
+    const CodeTableView* codes = nullptr;
+    CodeTableView tv;
+    if (rules_ || (tag == kObxTag && op->field == 5)) {   // depends on the message (rules) or on OBX-2: looked up per field
+      p = &plan(m, i, op->field);
+      for (unsigned e = 0; e < p->n && tv.empty(); ++e)
+        if (p->e[e].target == t_code || p->e[e].target == t_tri) tv = code_table_for_field(ver_, tag, op->field);
+      if (!tv.empty()) codes = &tv;
+    } else {   // (tag, field, router version) only: cached in the op
+      if (op->gen != gen_) {
+        op->plan = other(tag, op->field);
+        op->codes = {};
+        for (unsigned e = 0; e < op->plan.n && op->codes.empty(); ++e)
+          if (op->plan.e[e].target == t_code || op->plan.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
+        op->gen = gen_;
+      }
+      p = &op->plan;
+      if (!op->codes.empty()) codes = &op->codes;
+    }
+    if (!p->n) continue;   // a bound field with no plan: nothing typed (no extras)
+    std::string_view t = f;
+    if (it.first_rep || it.comp) {   // a narrowed plan item decodes its part only; an empty or `""` part is no value
+      t = part(f, seps, it.comp);
+      if (t.empty() || hl7_null(t)) continue;
+    }
+    done_[k] = 1;
+    ++decodes_;
+    typed += put(*p, t, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(t.data() - base), rep, nullptr, codes);
+  }
+  return q;
 }
 
 // frugal: ISS-234
@@ -1248,6 +1329,55 @@ void PlanExtractor::index_items(const StoreBinding& sb) {
         titems_[j] = static_cast<std::uint32_t>(k);
         break;
       }
+  }
+  fops_.clear();
+  titext_.clear();
+  if (sb.extras_col == StoreBinding::kNoExtras) build_program(sb);   // frugal: ISS-234  the extras path keeps the item scan
+}
+
+// frugal: ISS-234
+// The fields of each tag in ascending order (titems_ is sorted by field), one op per field. A tag with a field >= 64 keeps the scan.
+void PlanExtractor::build_program(const StoreBinding& sb) {
+  for (std::size_t k = 0; k < sb.items.size(); ++k)
+    if (sb.items[k].kind == StoreBinding::text) titext_.push_back(static_cast<std::uint32_t>(k));
+  for (TagIdx& t : tidx_) {
+    if (t.wide) continue;
+    t.op_first = static_cast<std::uint32_t>(fops_.size());
+    for (std::uint32_t j = t.first, je = t.first + t.count; j < je;) {
+      const unsigned n = ifield_[titems_[j]];
+      std::uint32_t e = j;
+      bool text = true;
+      while (e < je && ifield_[titems_[e]] == n) {
+        const StoreBinding::Item& it = sb.items[titems_[e]];
+        text = text && it.kind == StoreBinding::text && it.when == StoreBinding::always;
+        ++e;
+      }
+      FieldOp op;
+      op.first = j;
+      op.field = static_cast<std::uint16_t>(n);
+      op.count = static_cast<std::uint16_t>(e - j);
+      if (e - j > 0xffffu) op.kind = op_general;
+      else if (text) op.kind = op_text;
+      else if (e - j == 1 && sb.items[titems_[j]].kind == StoreBinding::plan) op.kind = op_plan;
+      else op.kind = op_general;
+      fops_.push_back(op);
+      j = e;
+    }
+    t.op_count = static_cast<std::uint32_t>(fops_.size()) - t.op_first;
+  }
+}
+
+// frugal: ISS-234  store_text's column check, once per store call for every text item of a kNoExtras binding
+void PlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& sb) {
+  tshape_.resize(sb.items.size());
+  for (const std::uint32_t k : titext_) {
+    const StoreBinding::Item& it = sb.items[k];
+    unsigned char s = 0;
+    if (it.ncols == 1 && it.col < b.column_count()) {
+      const ColumnDesc& d = b.column(it.col).desc;
+      if (d.type == HL7C_T_STRING) s = d.nullable ? 2 : 1;
+    }
+    tshape_[k] = s;
   }
 }
 
@@ -1399,6 +1529,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
   if (ex) set_ids(m);
+  else text_shapes(b, sb);   // frugal: ISS-234
 
   // frugal: ISS-234  C per-call state, reset however the call ends
   struct Reset {
@@ -1408,8 +1539,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       e.xbuf_.clear();
       e.xrow_.clear();
       e.xnames_.clear();
+      e.scope_n_[0] = e.scope_n_[1] = e.scope_n_[2] = e.fill_rows_ = 1;
     }
   } reset{*this};
+  if (!ex) scope_n_[StoreBinding::message] = nrows;   // frugal: ISS-234  a message cell covers every row (written once, with the count)
 
   auto settle = [&](std::uint8_t scope, std::size_t seg, std::size_t count) {   // scope cells after their segment(s) were stored
     for (const std::uint32_t k : by_scope_[scope]) {
@@ -1419,10 +1552,20 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
           null_item(b, it, count);
           continue;
         }
+        if (ex) {
+          sfill(k, seg);
+          repeat_item(b, it, count - 1);
+          continue;
+        }
+        // frugal: ISS-234  kNoExtras: the fill may write its value for every row of the scope at once (fill_rows)
+        const std::int64_t before = it.ncols ? b.column(it.col).length : 0;
+        fill_rows_ = count;
         sfill(k, seg);
+        fill_rows_ = 1;
+        if (count > 1 && it.ncols && b.column(it.col).length - before == 1) repeat_item(b, it, count - 1);
+      } else if (done_[k] == 1) {
         repeat_item(b, it, count - 1);
-      } else if (done_[k]) {
-        repeat_item(b, it, count - 1);
+      } else if (done_[k]) {   // frugal: ISS-234  2: written with the count already
       } else {
         none_item(b, sb, it, count);   // frugal: ISS-234  null, or the empty_from item's cells
       }
@@ -1489,8 +1632,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
         continue;
       }
       const bool par = role_[i] == 2;
-      if (par)
+      if (par) {
         for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
+        if constexpr (!EX) scope_n_[StoreBinding::parent] = groups_[gi].count;   // frugal: ISS-234  this parent's rows
+      }
       r.typed += store_segment(m, i, b, sb, rep, record, par ? 6u : 2u, EX);
       if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
     }

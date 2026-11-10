@@ -1185,6 +1185,155 @@ TEST_CASE("kNoExtras binding: no extras column, non-nullable text columns, two t
   CHECK((cell<float>(b, 4, 0) == 5.0f && cell<float>(b, 4, 1) == 6.0f));
 }
 
+namespace {
+// two columns hold the same cells (length, validity, fixed-width data / string offsets and bytes)
+bool same_cells(const Column& a, const Column& b) {
+  if (a.length != b.length || a.desc.type != b.desc.type) return false;
+  const auto n = static_cast<std::size_t>(a.length);
+  for (std::size_t r = 0; r < n; ++r) {
+    const bool va = !a.desc.nullable || ((a.validity[r / 8] >> (r % 8)) & 1), vb = !b.desc.nullable || ((b.validity[r / 8] >> (r % 8)) & 1);
+    if (va != vb) return false;
+    if (!va) continue;
+    if (a.desc.type == HL7C_T_STRING) {
+      const auto sa = string(reinterpret_cast<const char*>(a.data.data()) + a.offsets[r], static_cast<std::size_t>(a.offsets[r + 1] - a.offsets[r]));
+      const auto sb = string(reinterpret_cast<const char*>(b.data.data()) + b.offsets[r], static_cast<std::size_t>(b.offsets[r + 1] - b.offsets[r]));
+      if (sa != sb) return false;
+    } else {
+      const std::size_t w = a.data.size() / n;
+      if (std::memcmp(a.data.data() + r * w, b.data.data() + r * w, w) != 0) return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+// frugal: verifies ISS-234
+// A kNoExtras binding runs each tag's field program (text ops, one-plan ops with the plan cached per router version, the item scan for a
+// sibling group); a binding with an extras column runs the item scan. Their typed columns are the same, message after message, also
+// when MSH-12 alternates (the cached plans are rebuilt) and a text item binds a column of another type (left null either way).
+TEST_CASE("kNoExtras field program: the same typed cells as the item scan of an extras binding, across version changes") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true},       {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr4_1", HL7C_T_STRING, HL7C_T_STRING, true},     {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"obx3_1", HL7C_T_STRING, HL7C_T_STRING, true},     {"obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 kF32[0],                                            {"raw5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"pid7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"obx6_int", HL7C_T_INT32, HL7C_T_INT32, true},     kExtras};
+  constexpr std::size_t kTyped = std::size(cols) - 1;
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObrT, .field = 4, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+              {.tag = kObrT, .field = 4, .col = 2, .ncols = 1, .kind = SBk::text, .first_rep = true, .comp = 1, .scope = SBk::parent},
+              {.tag = kObrT, .field = 7, .col = 3, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 4, .ncols = 1, .kind = SBk::text, .first_rep = true, .comp = 1},
+              {.tag = kObx, .field = 3, .col = 5, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 5, .col = 6, .ncols = 1},
+              {.tag = kObx, .field = 5, .col = 7, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.tag = kObx, .field = 14, .col = 8, .ncols = 1},
+              {.tag = kPid, .field = 7, .col = 9, .ncols = 1, .scope = SBk::message},
+              {.tag = kObx, .field = 6, .col = 10, .ncols = 1, .kind = SBk::text}};
+  sb.store_unbound = false;
+  SBk nx = sb;
+  nx.extras_col = SBk::kNoExtras;
+  sb.extras_col = kTyped;
+  const auto text = [](const string& ver, int i) {
+    return "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|" + std::to_string(i) + "|P|" + ver + "\rPID|1||" + (i % 2 ? "\"\"" : "12" + std::to_string(i)) +
+           "||N^M||19800203|F\rOBR|1|||P^X~Q|||2024010300000" + std::to_string(i) + "\rOBX|1|NM|HR^Heart~X||6" + std::to_string(i) +
+           "|bpm||||||||20240103000001\rOBX|2|NM|||1.5^mg|u||||||||bad\rOBR|2|||\"\"|||\rOBX|1|NM|SP^O2||x|%||||||||20240103000002";
+  };
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
+  RecordBatch ba{std::span<const ColumnDesc>(cols)}, bb{std::span<const ColumnDesc>(cols, kTyped)};
+  BatchReport ra, rb;
+  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}};
+  int i = 0;
+  for (const char* ver : {"2.3", "2.6", "2.6", "2.3", "2.5"}) {
+    const string t = text(ver, i++);
+    Message m;
+    REQUIRE(parse(t, m).ok());
+    ea.store_rows(m, ba, sb, std::span<const PlanExtractor::RowRef>(rows), ra);
+    eb.store_rows(m, bb, nx, std::span<const PlanExtractor::RowRef>(rows), rb);
+  }
+  REQUIRE(ba.rows() == 15);
+  REQUIRE(bb.rows() == 15);
+  for (std::size_t c = 0; c < kTyped; ++c) {
+    INFO(cols[c].name);
+    CHECK(same_cells(ba.column(c), bb.column(c)));
+  }
+  CHECK(ea.decodes() == eb.decodes());
+  CHECK(eb.prepares() == 1);
+  CHECK_FALSE(valid(bb, 10, 0));   // OBX-6 text into an int32 column: null
+  CHECK(valid(bb, 2, 0));          // OBR-4.1 "P"
+  CHECK_FALSE(valid(bb, 0, 3));    // PID-3 `""` (message 1): null on every row
+  CHECK(valid(bb, 7, 1));          // OBX-5 "1.5^mg": the raw sibling keeps the text
+  CHECK(cell<float>(bb, 6, 0) == 60.0f);
+}
+
+// frugal: verifies ISS-234
+// kNoExtras store_rows writes a message / parent text cell once with its row count, and a ScopeFill may do the same (fill_rows()): the
+// cells equal those of a ScopeFill that appends one value (repeated by the extractor).
+TEST_CASE("kNoExtras scope cells: written once with the row count; a ScopeFill of fill_rows() values equals one repeated value") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr4", HL7C_T_STRING, HL7C_T_STRING, true}, {"obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"msg_fill", HL7C_T_INT64, HL7C_T_INT64, true}, {"obr_fill", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true}};
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObrT, .field = 4, .col = 2, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text},
+              {.col = 4, .ncols = 1, .kind = SBk::fill, .scope = SBk::message},
+              {.col = 5, .ncols = 1, .kind = SBk::fill, .scope = SBk::parent},
+              {.col = 6, .ncols = 1, .kind = SBk::fill}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||\"\"\r"
+                      "OBR|1|||P^X\rOBX|1|NM|A||1\rOBX|2|NM|B||2\rOBR|2|||\"\"\rOBX|1|NM|C||3\rOBX|2|NM|D||4\rOBX|3|NM|E||5";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {8, 5}};
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  RecordBatch one{std::span<const ColumnDesc>(cols)}, all{std::span<const ColumnDesc>(cols)};
+  std::vector<std::size_t> seen;
+  for (const bool bulk : {false, true}) {
+    PlanExtractor ex{EngineContext(tp)};
+    RecordBatch& b = bulk ? all : one;
+    const PlanExtractor::ScopeFill sf = [&](std::size_t item, std::size_t seg) {
+      const std::size_t n = bulk ? ex.fill_rows() : 1;
+      if (bulk) seen.push_back(ex.fill_rows());
+      if (item == 4) b.append_int_repeat(4, 77, n);
+      else if (item == 5) b.append_bytes_repeat(5, seg == 2 ? "first" : "second", n);
+      else b.append_int_repeat(6, static_cast<std::int64_t>(seg), n);
+    };
+    BatchReport rep;
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, sf);
+    REQUIRE(b.rows() == 5);
+  }
+  CHECK(seen == std::vector<std::size_t>{2, 1, 1, 3, 1, 1, 1, 5});   // parent 1, its rows, parent 2, its rows, the message
+  for (std::size_t c = 0; c < std::size(cols); ++c) {
+    INFO(cols[c].name);
+    CHECK(same_cells(one.column(c), all.column(c)));
+  }
+  const auto cs = [&](std::size_t c, std::size_t row) {
+    const Column& k = all.column(c);
+    return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[row], static_cast<std::size_t>(k.offsets[row + 1] - k.offsets[row]));
+  };
+  for (std::size_t r = 0; r < 5; ++r) {
+    CHECK(cs(0, r) == "123");
+    CHECK_FALSE(valid(all, 1, r));   // `""`: null, every row
+    CHECK(cell<std::int64_t>(all, 4, r) == 77);
+    CHECK(cs(5, r) == (r < 2 ? "first" : "second"));
+  }
+  CHECK((cs(2, 0) == "P^X" && cs(2, 1) == "P^X"));
+  for (std::size_t r = 2; r < 5; ++r) CHECK_FALSE(valid(all, 2, r));
+  CHECK((cs(3, 0) == "A" && cs(3, 4) == "E"));
+  CHECK(cell<std::int32_t>(all, 6, 4) == 8);
+  CHECK(all.column(0).data.size() == 15);   // "123" five times
+}
+
 // frugal: verifies ISS-234
 TEST_CASE("raw-text sibling: text in a component no plan entry names (CQ unit) makes the value inexact; a `\"\"` one does not") {
   for (const auto& [v5, text] : {std::pair<string, bool>{"12.5^bpm", true}, {"12.5^\"\"", false}, {"12.5", false}}) {
@@ -2096,6 +2245,49 @@ TEST_CASE("dt fold stream: store_rows without extras resolves in segment order; 
   CHECK(ra.time[static_cast<int>(TimeCounter::gap_shifted)] == 1);
   CHECK(!a.decode_time(m, 0, 7, "2020130101", ra));
   CHECK(ra.time[static_cast<int>(TimeErr::bad_date)] == 1);
+}
+
+// frugal: verifies ISS-234
+// frugal: verifies REQ-020
+// frugal: verifies ISS-199
+// A repeated dt text (OBX-14 of the rows of one OBR) is resolved on the fold stream per value, never reused: the same text after a
+// walk-back is the second occurrence, and every repeat counts fold_second / gap_shifted / its error (guards any future parse or value
+// cache: TimeResolver::resolve is idempotent only for an immediately repeated value).
+TEST_CASE("dt repeated token: resolved and counted per value (fold after a walk-back, gap, bad token)") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  PlanExtractor x{EngineContext(tp)};
+  x.set_time_apart(true);
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+                      "OBR|1|||P^X|||202011010140\rOBX|1|NM|X||1|u||||||||202011010155\rOBX|2|NM|X||1|u||||||||202011010155\r"
+                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010155\rOBX|2|NM|X||2|u||||||||202011010155\r"
+                      "OBR|3|||P^X|||202003080230\rOBX|1|NM|X||3|u||||||||202003080230\rOBX|2|NM|X||3|u||||||||202003080230\r"
+                      "OBX|3|NM|X||3|u||||||||bad\rOBX|4|NM|X||3|u||||||||bad";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {5, 4}, {6, 4}, {8, 7}, {9, 7}, {10, 7}, {11, 7}};
+  BatchReport rx;
+  x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+  REQUIRE(b.rows() == 8);
+  const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
+  const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
+  CHECK(cell<std::int64_t>(b, 2, 0) == first("202011010155"));
+  CHECK(cell<std::int64_t>(b, 2, 1) == first("202011010155"));
+  CHECK(cell<std::int64_t>(b, 0, 2) == second("202011010110"));   // walked back: the stream is on the second occurrence
+  CHECK(cell<std::int64_t>(b, 2, 2) == second("202011010155"));   // the memoised text again, now the second occurrence
+  CHECK(cell<std::int64_t>(b, 2, 3) == second("202011010155"));
+  CHECK(cell<std::int64_t>(b, 2, 4) == first("202003080230"));    // in the spring gap: moved, counted per value
+  CHECK(cell<std::int64_t>(b, 2, 5) == first("202003080230"));
+  CHECK_FALSE(valid(b, 2, 6));
+  CHECK_FALSE(valid(b, 2, 7));
+  CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] == 3);   // OBR 2's OBR-7 and both of its rows
+  CHECK(rx.time[static_cast<int>(TimeCounter::gap_shifted)] == 3);   // OBR 3's OBR-7 and both of its rows
+  std::uint64_t errs = 0;
+  for (int i = 1; i < 10; ++i) errs += rx.time[i];
+  CHECK(errs == 2);   // each `bad`
 }
 
 // frugal: verifies ISS-234

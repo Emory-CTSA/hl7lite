@@ -302,7 +302,10 @@ class PlanExtractor {
   // frugal: ISS-230  ScopeFill: called once per scope instance and `fill` item (item = index into sb.items; segment = the row segment for
   // row scope, the parent segment for parent scope, kNoSegment for message scope or a row with no parent). It appends exactly ONE value
   // to each column of the item; the extractor repeats it down the rows of the scope. Without a ScopeFill a fill item is null.
+  // frugal: ISS-234  With a kNoExtras binding a ScopeFill may instead append fill_rows() values to each column of the item (the rows its
+  // one value covers, e.g. append_int_repeat): then nothing is repeated. fill_rows() is 1 for a row-scope item and with an extras column.
   using ScopeFill = std::function<void(std::size_t item, std::size_t segment)>;
+  std::size_t fill_rows() const { return fill_rows_; }
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
                          std::size_t record = 0, const RowFill& fill = {}, const ScopeFill& sfill = {});
   // A row: its segment index and the segment index of its parent (OBR) or kNoSegment.
@@ -364,7 +367,34 @@ class PlanExtractor {
     bool wide = false;
     std::uint64_t bits = 0;
     std::uint32_t first = 0, count = 0;
+    std::uint32_t op_first = 0, op_count = kNoProg;   // frugal: ISS-234  its fops_ range; kNoProg = no program (the item scan)
   };
+  static constexpr std::uint32_t kNoProg = static_cast<std::uint32_t>(-1);
+  // frugal: ISS-234  a kNoExtras binding (Session): per tag, its bound fields as a flat program built at prepare time, run by
+  // store_segment in one loop (no item scan, no per-field closure). op_text: every item of the field is a text item (when = always),
+  // each stores its own part; op_plan: one plan item alone (its plan and code table cached per router version); op_general: the
+  // item scan of the extras path (sibling groups, raw siblings, kind items).
+  enum : std::uint8_t { op_text = 0, op_plan, op_general };
+  struct FieldOp {
+    std::uint32_t first = 0;   // titems_ index of the field's first item (count items, binding order)
+    std::uint16_t field = 0, count = 0;
+    std::uint8_t kind = op_general;
+    std::uint32_t gen = 0;     // op_plan: plan / codes valid when gen == gen_ (0 = not cached)
+    PlanRef plan;
+    CodeTableView codes;
+  };
+  std::vector<FieldOp> fops_;
+  std::uint32_t gen_ = 1;                 // bumped by clear_caches (a router version change)
+  std::vector<std::uint32_t> titext_;     // text items of a kNoExtras binding (their column shape is checked once per store call)
+  std::vector<unsigned char> tshape_;     // per item, this store call: 0 not a string column, 1 non-nullable, 2 nullable
+  // frugal: ISS-234  kNoExtras store_rows: the rows one value of each scope covers (row 1, message: the row count, parent: the rows of
+  // the parent in hand); a text op writes its cell that many times at once (done_ = 2: nothing left to repeat). 1 everywhere otherwise.
+  std::size_t scope_n_[3] = {1, 1, 1};
+  std::size_t fill_rows_ = 1;
+  void text_shapes(const RecordBatch& b, const StoreBinding& sb);
+  [[gnu::noinline]] std::uint32_t store_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                                std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed);
+  void build_program(const StoreBinding& sb);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
   void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag);
@@ -411,6 +441,7 @@ class PlanExtractor {
     }
   }
   void clear_caches() {
+    ++gen_;   // frugal: ISS-234  the program's cached plans
     for (Routed& s : types_) s = Routed{};
     for (SegSlot& s : segs_) s = SegSlot{};
   }
