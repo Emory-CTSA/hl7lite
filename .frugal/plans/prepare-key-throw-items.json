@@ -1,0 +1,5 @@
+[
+  {"ref": "$bug", "type": "issue", "title": "A prepare that throws leaves the binding marked prepared", "tags": ["bug"],
+   "body": "core/src/extract.cpp: prepared() records the binding's key before index_items / prepare_rows run. If they throw (e.g. a first_rep/comp plan item with an extras column), the next call with the same binding sees it as prepared and stores with half-built tidx_/esc_ state instead of throwing again. Found by the R0 (ISS-260) agent. Fix: on an exception from the prepare, reset prep_mode_ to 0 (nothing prepared) and rethrow, in store_message and store_rows_impl. Regression test: the same invalid binding throws on every call, both entry points.",
+   "links": {"part_of": ["ISS-231"]}}
+]

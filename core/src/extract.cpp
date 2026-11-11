@@ -929,8 +929,13 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   const std::size_t before = pushed_;
   done_.assign(sb.items.size(), 0);
   if (!prepared(sb, 1, 0)) {   // frugal: ISS-231
-    esc_.assign(sb.items.size(), StoreBinding::message);
-    index_items(sb);
+    try {
+      esc_.assign(sb.items.size(), StoreBinding::message);
+      index_items(sb);
+    } catch (...) {   // frugal: ISS-266  a failed prepare leaves nothing prepared: the next call prepares (and throws) again
+      prep_mode_ = 0;
+      throw;
+    }
   }
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
@@ -1670,7 +1675,14 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag
-  if (!prepared(sb, 2, row_tag)) prepare_rows(sb, row_tag);
+  if (!prepared(sb, 2, row_tag)) {
+    try {
+      prepare_rows(sb, row_tag);
+    } catch (...) {   // frugal: ISS-266  as store_message: a failed prepare leaves nothing prepared
+      prep_mode_ = 0;
+      throw;
+    }
+  }
   StoreResult r;
   const std::size_t before = pushed_;
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234

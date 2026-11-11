@@ -1306,6 +1306,22 @@ TEST_CASE("kNoExtras field program: the same typed cells as the item scan of an 
 // The prepare key is every member of every item: a binding changed in place (`when`, `comp`) is prepared again. Two text items of OBX-5,
 // both when = always, are one text op (each stores the field); the second flipped to inexact makes it a raw sibling of a field a text
 // item took (null). A plan item's comp set in place on an extras binding is validated again (rejected).
+// frugal: verifies ISS-266
+TEST_CASE("core: prepare key: a prepare that throws leaves nothing prepared; the same binding throws again") {
+  constexpr ColumnDesc xcols[] = {kF32[0], kExtras};
+  SBk xb;   // a comp plan item with an extras column: index_items rejects it
+  xb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1, .comp = 1}};
+  xb.extras_col = 1;
+  Rig r;
+  r.load(msg("2.6", "OBX|1|NM|HR||72|bpm"));
+  RecordBatch x{std::span<const ColumnDesc>(xcols)};
+  CHECK_THROWS_AS(r.ex.store_message(r.m, x, xb, r.rep), std::invalid_argument);
+  CHECK_THROWS_AS(r.ex.store_message(r.m, x, xb, r.rep), std::invalid_argument);   // before the fix: "prepared", stored with half-built state
+  const std::vector<PlanExtractor::RowRef> rows = {{1, PlanExtractor::kNoSegment}};
+  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+}
+
 TEST_CASE("prepare key: a binding changed in place (when, comp) is prepared again") {
   constexpr ColumnDesc cols[] = {{"t5", HL7C_T_STRING, HL7C_T_STRING, true}, {"raw5", HL7C_T_STRING, HL7C_T_STRING, true}};
   SBk sb;
