@@ -294,6 +294,11 @@ std::vector<string> edge_messages() {
               "\rOBX|2|NM|" + pd + "||-1|ms");
   m.push_back(msh + "E5|P|2.6" + pid + vit + "\rOBX|1|NM|" + hr + "||72|bpm||N|||F|||2000013212~20000101" + "\rOBX|2|NM|" + hr +
               "||73|bpm||N|||F|||bad" + alm + vit);
+  // frugal: verifies ISS-234  ObxRow fields are not zeroed per row: short OBX (3, 4 and 5 fields) after a full one must read the missing
+  // OBX-5 (counted empty) and OBX-14 (no errors.shape) as empty, never as the previous row's values; a wave OBX with 3 fields after a long one
+  m.push_back(msh + "E6|P|2.6" + pid + vit + "\rOBX|1|NM|" + hr + "||72~73|bpm||N|||F|||2000013212~20000101" + "\rOBX|2|NM|" + hr +
+              "\rOBX|3|NM|" + hr + "||" + "\rOBX|4|NM|" + hr + "||80|bpm" + wav + obx(1, "NA", ecg, "1^2~3", "") + "\rOBX|2|NA|" + ecg +
+              "\rOBX|3|NA|" + ecg + "||5" + "\rOBX|4|NM|" + pd + "||4|ms" + alm + obx(1, "ST", hr, "LOW") + "\rOBX|2|ST|" + hr);
   return m;
 }
 

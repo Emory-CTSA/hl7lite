@@ -296,12 +296,27 @@ struct Obx3 {
 constexpr std::size_t kObxFields = 22;  // OBX-21 is the highest field read
 constexpr std::uint32_t kObx3Unset = 0xFFFFFFFFu, kObx3None = 0xFFFFFFFEu;
 // One row OBX of an OBR: its fields from one walk, the waveform period, and the site values of its fill items
+// frugal: ISS-234  the field array is deliberately left uninitialized (a std::string_view array would be zeroed by its constructor):
+// only slots 1..nf-1 are written (for_each_field numbers contiguously from 1; slot 0 is never written) and field() reads
+// anything else as an empty view.
 struct ObxRow {
+  struct Fv {
+    const char* p;
+    std::size_t n;
+  };
   std::size_t at = 0;
   std::uint32_t e3 = kObx3Unset;
   bool rep = true;
+  std::uint8_t nf = 0;  // one past the highest field stored
   std::optional<float> period;
-  std::array<std::string_view, kObxFields> f{};
+  Fv f_[kObxFields];  // uninitialized: valid for 1 <= n < nf
+  ObxRow() {}         // user-provided: emplace_back / ObxRow{} do not zero f_
+  void set(std::size_t n, std::string_view v) {
+    if (n == 0 || n >= kObxFields) return;
+    f_[n] = {v.data(), v.size()};
+    if (n >= nf) nf = static_cast<std::uint8_t>(n + 1);
+  }
+  std::string_view field(std::size_t n) const { return n >= 1 && n < nf ? std::string_view(f_[n].p, f_[n].n) : std::string_view(); }
   std::uint32_t chan = kObx3None;  // channel: the OBX-3 cache entry (an index: the cache vector may grow before the row is filled)
   std::string_view ct;             // channel_type (profile text)
   bool has_ct = false;
@@ -685,7 +700,7 @@ struct Session::State {
   }
   std::uint32_t obx3_of(ObxRow& r) {
     if (r.e3 == kObx3Unset) {
-      const std::string_view f3 = r.f[3];
+      const std::string_view f3 = r.field(3);
       r.e3 = obx3(r.rep ? f3.substr(0, f3.find(msg_.separators().rep)) : f3);
     }
     return r.e3;
@@ -705,7 +720,7 @@ struct Session::State {
         if (const std::string_view code = v.code(kRoles[i]); !code.empty() && code == c.code) c.role = i;
     }
     if (c.role < 0) return;
-    std::string_view val = row.f[5];
+    std::string_view val = row.field(5);
     if (const std::size_t k = row.rep ? val.find(msg_.separators().rep) : std::string_view::npos; k != std::string_view::npos)
       val = val.substr(0, k);
     p.found = true;
@@ -827,7 +842,7 @@ struct Session::State {
   std::optional<float> period_value(PlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
     const Message& m = msg_;
     const Separators& sp = m.separators();
-    const std::string_view t = comp(first_rep(cur.rep, cur.f[5]), 1, sp.comp);
+    const std::string_view t = comp(first_rep(cur.rep, cur.field(5)), 1, sp.comp);
     if (t.empty()) {
       ++rep_.numbers.empty;
       return std::nullopt;
@@ -843,9 +858,9 @@ struct Session::State {
     }
     rep_.numbers.parsed += 1;
     rep_.numbers.rounded += c.rounded;
-    if (c.too_wide) ++rep_.numbers.too_wide, note_too_wide(cur.f[5]);
+    if (c.too_wide) ++rep_.numbers.too_wide, note_too_wide(cur.field(5));
     // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the profile's unit (ms)
-    const std::string_view f6 = first_rep(cur.rep, cur.f[6]);
+    const std::string_view f6 = first_rep(cur.rep, cur.field(6));
     std::string u(comp(f6, 1, sp.comp));
     if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
     for (char& ch : u) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -868,27 +883,22 @@ struct Session::State {
     const Vendor* const vend = pat && obx3_set_ != kNone ? res_.vendor_for(m) : nullptr;
     std::vector<ObxRow>& rows = rows_;
     std::size_t pending = rows.size();
-    ObxRow cur;
     for (std::size_t j = ob.at + 1; j < ob.end; ++j) {
       if (tags_[j] != kObx) continue;
       if (!wave) {
         ObxRow& x = rows.emplace_back();
         x.at = j;
         x.rep = m.has_rep(j);
-        m.for_each_field(j, [&x](std::size_t n, std::string_view v) {
-          if (n < kObxFields) x.f[n] = v;
-        });
+        m.for_each_field(j, [&x](std::size_t n, std::string_view v) { x.set(n, v); });
         if (vend) obx_code(x, *vend, *pat);
         continue;
       }
-      cur = ObxRow{};
+      ObxRow cur;  // per OBX: nothing carries across iterations (the period lives in pending/rows[i].period)
       cur.at = j;
       cur.rep = m.has_rep(j);
-      m.for_each_field(j, [&cur](std::size_t n, std::string_view v) {
-        if (n < kObxFields) cur.f[n] = v;
-      });
+      m.for_each_field(j, [&cur](std::size_t n, std::string_view v) { cur.set(n, v); });
       if (vend) obx_code(cur, *vend, *pat);
-      const std::string_view f3 = first_rep(cur.rep, cur.f[3]);
+      const std::string_view f3 = first_rep(cur.rep, cur.field(3));
       const std::uint32_t i3 = k.sample_period_contains.empty() || f3.empty() ? kObx3None
                                : cur.e3 != kObx3Unset                          ? cur.e3
                                                                                : (cur.e3 = obx3(f3));
@@ -899,7 +909,7 @@ struct Session::State {
         pending = rows.size();
         continue;
       }
-      if (k.sample_value_type.empty() || first_rep(cur.rep, cur.f[2]) == k.sample_value_type) rows.push_back(cur);
+      if (k.sample_value_type.empty() || first_rep(cur.rep, cur.field(2)) == k.sample_value_type) rows.push_back(cur);
       else count(BedErr::skipped_obx);
     }
     if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
@@ -975,8 +985,8 @@ struct Session::State {
       if (pat && oi == 0) pat_row = true;
       for (std::size_t r = obr_rows_[oi]; r < obr_rows_[oi + 1]; ++r) {
         ObxRow& x = rows[r];
-        (void)first_rep(x.rep, x.f[2]);  // errors.shape of value_type (OBX-2[1])
-        const std::string_view f3 = nul(first_rep(x.rep, x.f[3]));
+        (void)first_rep(x.rep, x.field(2));  // errors.shape of value_type (OBX-2[1])
+        const std::string_view f3 = nul(first_rep(x.rep, x.field(3)));
         Obx3* e = nullptr;
         if (f3.empty()) {
           count(BedErr::empty_channel);
@@ -994,8 +1004,8 @@ struct Session::State {
           }
           x.ct = e ? e->ct : channel_type(name);
         }
-        shape(x.rep, x.f[14]);
-        if (!alarm && x.f[5].empty()) ++rep_.numbers.empty;  // an absent OBX-5 (the extractor sees no field)
+        shape(x.rep, x.field(14));
+        if (!alarm && x.field(5).empty()) ++rep_.numbers.empty;  // an absent OBX-5 (the extractor sees no field)
         at_[x.at] = static_cast<std::uint32_t>(r);
         refs_.push_back({x.at, obr});
       }
