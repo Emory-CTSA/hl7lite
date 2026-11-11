@@ -550,3 +550,26 @@ TEST_CASE("has_escape opt-out: escape_flag = false parses the same index and rep
   REQUIRE(parse(string("MSH|^~\\&|A|B"), m).ok());
   CHECK_FALSE(m.has_escape());
 }
+
+// frugal: verifies ISS-234
+TEST_CASE("core: FieldCursor::field matches Message::field") {
+  const std::vector<string> msgs = {
+      "MSH|^~\\&|SND|FAC|RCV|RF|20240101||ORU^R01|42|P|2.3\rPID|1||X1^^^H~Y2\rOBX|1|NM|X||1.5\r",
+      "MSH|^~\\&\rNOFIELDS\rPID||||\r",
+      "MSH|^~\\&|A\rZZZ|a\\F\\b~c|\\E\\||x",
+      "MSH|^~\\&|||\rPID|1||\rOBX|1|ST|X||last",
+  };
+  for (const string& buf : msgs) {
+    Message m;
+    REQUIRE(parse(buf, m).ok());
+    for (std::size_t i = 0; i <= m.segment_count(); ++i) {   // the last i is out of range
+      const Message::FieldCursor c = m.fields(i);
+      for (std::size_t n = 0; n <= m.field_count(i) + 2; ++n) {
+        const string_view a = c.field(n), e = m.field(i, n);
+        INFO("i=" << i << " n=" << n);
+        CHECK(a == e);
+        CHECK(a.data() == e.data());
+      }
+    }
+  }
+}

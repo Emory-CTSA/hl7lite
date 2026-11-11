@@ -1191,11 +1191,12 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       else done_[raw] = 0;   // not a nullable string column: null at the end, as an unfilled item
     }
   };
+  const Message::FieldCursor fc = m.fields(i);   // frugal: ISS-234  the segment's facts once, for every field lookup below
   if (!extras && ti->op_count != kNoProg) {   // frugal: ISS-234  a kNoExtras binding: the tag's field program (all is false)
     // the program up to each op_general field, that field through the scan below, then on: the fields stay in ascending order
-    for (std::uint32_t q = 0; (q = store_program(m, i, b, sb, rep, record, mask, *ti, q, typed)) < ti->op_count; ++q) {
+    for (std::uint32_t q = 0; (q = store_program(m, i, fc, b, sb, rep, record, mask, *ti, q, typed)) < ti->op_count; ++q) {
       const FieldOp& op = fops_[ti->op_first + q];
-      const std::string_view f = m.field(i, op.field);
+      const std::string_view f = fc.field(op.field);
       if (!f.empty()) one(op.field, f);
     }
   } else if (all || ti->wide) {
@@ -1207,7 +1208,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   } else {   // only the bound fields, in field order (an unbound one would be skipped anyway)
     for (std::uint64_t bits = ti->bits; bits; bits &= bits - 1) {
       const auto n = static_cast<std::size_t>(std::countr_zero(bits));
-      const std::string_view f = m.field(i, n);
+      const std::string_view f = fc.field(n);
       if (!f.empty()) one(n, f);
     }
   }
@@ -1217,15 +1218,15 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
 // frugal: ISS-234
 // Ops [q, op_count) of the tag's program until an op_general one: its index (op_count = all done). Text ops store each text item's part
 // (store_text without extras); an op_plan decodes its one plan item as the scan's single-item path does, with the plan cached per op.
-std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
-                                           std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed) {
+std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+                                           const StoreBinding& sb, BatchReport& rep, std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed) {
   const Separators& seps = m.separators();
   const std::uint32_t tag = ti.tag;
   const char* const base = m.body().data();
   for (; q < ti.op_count; ++q) {
     FieldOp* const op = &fops_[ti.op_first + q];
     if (op->kind == op_general) return q;
-    const std::string_view f = m.field(i, op->field);
+    const std::string_view f = fc.field(op->field);
     if (f.empty()) continue;
     if (op->kind == op_text) {
       for (std::uint32_t j = op->first, je = j + op->count; j < je; ++j) {

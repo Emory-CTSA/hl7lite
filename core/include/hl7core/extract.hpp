@@ -436,8 +436,8 @@ class PlanExtractor {
   std::size_t scope_n_[3] = {1, 1, 1};
   std::size_t fill_rows_ = 1;
   void text_shapes(const RecordBatch& b, const StoreBinding& sb);
-  [[gnu::noinline]] std::uint32_t store_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
-                                                std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed);
+  [[gnu::noinline]] std::uint32_t store_program(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+                                                const StoreBinding& sb, BatchReport& rep, std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed);
   void build_program(const StoreBinding& sb);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);

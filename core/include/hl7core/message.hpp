@@ -190,6 +190,41 @@ class Message {
     return n - 1 < t ? token(i, n - 1) : std::string_view{};
   }
 
+  // One segment's field lookup with its per-segment facts computed once: field(n) == Message::field(i, n) for every n
+  // (empty cursor for an out-of-range i). A Message must outlive and not be re-parsed under its cursors.
+  // frugal: ISS-234
+  struct FieldCursor {
+    const std::uint32_t* fb = nullptr;  // start offset of each token of the segment
+    const char* base = nullptr;         // body base
+    std::uint32_t seg_end = 0;          // end of the segment (terminator excluded)
+    std::uint32_t t = 0;                // token count
+    bool msh = false;                   // MSH numbering (token 0 is MSH-2)
+    std::string_view msh1{};            // the separator byte (MSH-1)
+    std::string_view field(std::size_t n) const {
+      if (n == 0 || t == 0) return {};
+      if (msh) {
+        if (n == 1) return msh1;
+        --n;
+      }
+      const std::size_t j = n - 1;
+      if (j >= t) return {};
+      const std::uint32_t b = fb[j];
+      const std::uint32_t e = j + 1 < t ? fb[j + 1] - 1 : seg_end;
+      return std::string_view(base + b, e - b);
+    }
+  };
+  FieldCursor fields(std::size_t i) const {
+    FieldCursor c;
+    if (i >= seg_begin_.size()) return c;
+    c.t = static_cast<std::uint32_t>(tokens(i));
+    c.fb = field_begin_.data() + first_[i];
+    c.base = body_.data();
+    c.seg_end = seg_end_[i];
+    c.msh = is_msh(i);
+    if (c.msh && c.t) c.msh1 = body_.substr(seg_begin_[i] + 3, 1);
+    return c;
+  }
+
   // Calls f(n, view) for fields n = 1..field_count(i) in order, with the numbering of field(); one running offset instead
   // of a lookup per field. Nothing is called for an out-of-range i or a segment without a field separator.
   // frugal: DES-018
