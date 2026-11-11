@@ -2860,3 +2860,88 @@ TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_b
   }
   CHECK(checked == 11);
 }
+
+// frugal: verifies ISS-259
+// The slim dt cell path (resolve in place, digits only for a group with the digits column, one null test, counts added once): dt groups
+// [ts,prec,zone], [ts], [ts,zone] and [ts,prec,zone,tail] over null / "" / malformed / zoned / unzoned / fold / gap timestamps, two per
+// message (MSH-7, OBX-14 on one fold stream), equal to the plain TimeParser::parse + TimeResolver::resolve reference: cells and counters.
+TEST_CASE("core: dt cell path equals the parse + resolve reference across group shapes (cells, time and number counters)") {
+  constexpr ColumnDesc kTs{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, kPrec{"p", HL7C_T_UINT8, HL7C_T_UINT8, true},
+      kZone{"z", HL7C_T_INT16, HL7C_T_INT16, true}, kTail{"x", HL7C_T_STRING, HL7C_T_STRING, true};
+  constexpr ColumnDesc full[] = {kTs, kPrec, kZone, kTs, kPrec, kZone}, ts_only[] = {kTs, kTs}, ts_zone[] = {kTs, kZone, kTs, kZone},
+                       tailed[] = {kTs, kPrec, kZone, kTail, kTs, kPrec, kZone, kTail};
+  const struct {
+    std::span<const ColumnDesc> cols;
+    std::size_t w;
+    bool prec, zone;
+  } shapes[] = {{full, 3, true, true}, {ts_only, 1, false, false}, {ts_zone, 2, false, true}, {tailed, 4, true, true}};
+  const std::pair<const char*, const char*> msgs[] = {
+      {"20240102030405", "20240103000001.25-0500"}, {"202401030000+0100", "2024"},   {"20241103011000", "20241103015000"},
+      {"20241103010500", "20241103013000"},         {"20240310023000", "2024XX02"}, {"20241301", ""},
+      {"\"\"", "20240101"},                         {"20241103011500", "20241103011000-0400"}};
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  for (const auto& sh : shapes) {
+    for (const bool apart : {false, true}) {
+      INFO("w=" << sh.w << " apart=" << apart);
+      Rig r(lr.profile);
+      r.ex.set_time_apart(apart);
+      SBk sb;
+      for (const std::size_t i : {std::size_t{0}, std::size_t{1}}) {
+        SBk::Item it{.tag = i == 0 ? kMsh : kObx, .field = i == 0 ? 7u : 14u, .col = i * sh.w, .ncols = sh.w};
+        it.first_rep = true, it.comp = 1;
+        sb.items.push_back(it);
+      }
+      sb.extras_col = SBk::kNoExtras;
+      sb.store_unbound = false;
+      RecordBatch b{sh.cols};
+      TimeResolver ref{r.tp};
+      std::uint64_t etime[kTimeCounterCount] = {};
+      std::size_t eparsed = 0, ebad = 0;
+      std::size_t row = 0;
+      for (const auto& [t0, t1] : msgs) {
+        r.load(string("MSH|^~\\&|APP|FAC|A|B|") + t0 + "||ORU^R01|1|P|2.6\rOBX|1|NM|HR||72|bpm||||||||" + t1);
+        r.ex.store_message(r.m, b, sb, r.rep);
+        b.end_row();
+        std::size_t g = 0;
+        for (const char* t : {t0, t1}) {
+          const std::size_t col = g++ * sh.w;
+          const string s = t;
+          bool want = false;
+          TimeValue v;
+          if (!s.empty() && s != "\"\"") {
+            v = r.tp.parse(t);
+            if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
+              ++etime[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
+              ++ebad;
+            } else {
+              if (v.gap_seconds > 0) ++etime[static_cast<int>(TimeCounter::gap_shifted)];
+              const std::int64_t first = v.utc_ns;
+              v = ref.resolve(v);
+              if (v.utc_ns != first) ++etime[static_cast<int>(TimeCounter::fold_second)];
+              ++eparsed;
+              want = true;
+            }
+          }
+          INFO(t << " row " << row);
+          CHECK(valid(b, col, row) == want);
+          if (!want) continue;
+          CHECK(cell<std::int64_t>(b, col, row) == v.utc_ns);
+          std::size_t at = col + 1;
+          if (sh.prec) {
+            const std::size_t n = s.size(), body = n >= 5 && (s[n - 5] == '+' || s[n - 5] == '-') ? n - 5 : n;
+            CHECK(cell<std::uint8_t>(b, at++, row) == (body > 14 ? body - 1 : body));
+          }
+          if (sh.zone) CHECK(cell<std::int16_t>(b, at, row) == v.offset_minutes);
+        }
+        ++row;
+      }
+      for (int i = 0; i < kTimeCounterCount; ++i) CHECK(r.rep.time[i] == etime[i]);
+      CHECK(r.rep.values.parsed == (apart ? 0u : eparsed));
+      CHECK(r.rep.values.bad == (apart ? 0u : ebad));
+      CHECK(r.rep.values.too_wide == 0);
+      CHECK(r.rep.values.rounded == 0);
+      CHECK(r.rep.undecoded == 0);
+    }
+  }
+}

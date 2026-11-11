@@ -340,16 +340,31 @@ std::size_t PlanExtractor::put_fit(const FastFit& ff, const PlanEntry& e, std::s
     else b.append_null(at);
     ++at;
   } else {
+    // frugal: ISS-259  the dt cell: one TimeValue parsed and resolved in place; one hl7_null test (above); accepted_digits only for a
+    // group with the digits column (sub 0 = all three, or bit 1); counts in locals, added to the report once; a group exactly as wide as
+    // the entry (no tail columns, no too_wide: add_values reduces to values.add) returns here
     TimeValue v;
     std::uint8_t dg = 0;
     if (!field.empty()) {
-      ValueCount c;
-      have = clean ? dt_one(field, v, dg, c, rep) : dt_text(field, seps, v, dg, c, rep);
-      undec += c.parsed > 1 ? c.parsed - 1 : 0;
-      if (!time_apart_) nc.add(c);
+      if (clean) {   // one token that is not the HL7 null
+        have = dt_token(field, true, v, rep);
+        if (!time_apart_) ++(have ? nc.parsed : nc.bad);
+        if (have && (ff.sub == 0 || (ff.sub & 2u))) dg = accepted_digits(field);
+      } else {
+        ValueCount c;
+        have = dt_text(field, seps, v, dg, c, rep);
+        undec += c.parsed > 1 ? c.parsed - 1 : 0;
+        if (!time_apart_) nc.add(c);
+      }
     }
     append_dt_group(b, at, ff.sub, have, v.utc_ns, dg, static_cast<std::int16_t>(v.offset_minutes));
     at += ff.sub ? static_cast<unsigned>(std::popcount(static_cast<unsigned>(ff.sub))) : 3u;
+    if (at == col + ncols) {
+      rep.values.add(nc);
+      rep.undecoded += undec;
+      last_exact_ = have && undec == 0 && nc.bad == 0 && nc.rounded == 0 && nc.too_wide == 0;
+      return have ? 1 : 0;
+    }
   }
   for (const std::size_t end = col + ncols; at < end; ++at) {
     if (b.column(at).desc.type == HL7C_T_LIST) b.end_list(at);
@@ -811,7 +826,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
 // frugal: REQ-020
 // frugal: ISS-199
 [[gnu::always_inline]] inline bool PlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
-  v = ctx_.time->parse(tok);
+  v = ctx_.time->parse(tok);   // frugal: ISS-259  resolved in place (resolve_inplace): no TimeValue copies
   if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
     ++rep.time[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
     return false;
@@ -819,7 +834,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
   if (!store) return true;
   if (v.gap_seconds > 0) ++rep.time[static_cast<int>(TimeCounter::gap_shifted)];   // an offset-less wall time inside a gap, moved
   const std::int64_t first = v.utc_ns;
-  v = tres_->resolve(v);
+  tres_->resolve_inplace(v);
   if (v.utc_ns != first) ++rep.time[static_cast<int>(TimeCounter::fold_second)];   // the second occurrence of a fold time
   return true;
 }

@@ -135,7 +135,8 @@ class TimeResolver {
  public:
   explicit TimeResolver(const TimeParser& tp) : tp_(&tp) {}
   TimeValue parse(std::string_view s) { return resolve(tp_->parse(s)); }
-  TimeValue resolve(TimeValue v);  // v: a TimeParser::parse() result (or a value built from an explicit offset)
+  TimeValue resolve(TimeValue v) { resolve_inplace(v); return v; }  // v: a TimeParser::parse() result (or a value built from an explicit offset)
+  void resolve_inplace(TimeValue& v);  // frugal: ISS-259  resolve() on v itself
   void reset() { have_ = sticky_ = false; }
   bool sticky() const { return sticky_; }
   const TimeParser& parser() const { return *tp_; }

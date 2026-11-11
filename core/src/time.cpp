@@ -345,13 +345,13 @@ bool TimeParser::fold_span(std::int64_t u, Fold& f, std::int64_t& lo_s, std::int
 
 // frugal: REQ-020
 // frugal: ISS-160  fold lookup through the [span_lo_, span_hi_) memo; the stream-state logic below is unchanged
-TimeValue TimeResolver::resolve(TimeValue v) {
-  if (!v.ok()) return v;
+void TimeResolver::resolve_inplace(TimeValue& v) {   // frugal: ISS-259
+  if (!v.ok()) return;
   const std::int64_t u = v.utc_ns / 1000000000 - (v.utc_ns % 1000000000 < 0);  // floor seconds, as fold_at
   if (u < span_lo_ || u >= span_hi_) span_in_ = tp_->fold_span(u, span_fold_, span_lo_, span_hi_);
   if (!span_in_) {
     reset();
-    return v;
+    return;
   }
   const TimeParser::Fold f = span_fold_;
   const bool same = have_ && window_s_ == f.transition_s;
@@ -368,7 +368,6 @@ TimeValue TimeResolver::resolve(TimeValue v) {
   }
   have_ = true;
   last_ns_ = v.utc_ns;
-  return v;
 }
 
 }  // namespace hl7core
