@@ -513,7 +513,9 @@ class PlanExtractor {
     return kind == StoreBinding::dict_obx3 ? dopt_.obx3 : kind == StoreBinding::dict_obx6 ? dopt_.obx6 : kind == StoreBinding::dict_msh3 ? dopt_.msh3 : dopt_.msh4;
   }
   bool store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
-  bool store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep);
+  // frugal: ISS-236  n > 1: the cell covers n rows (written once with the count)
+  bool store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep,
+                  std::size_t n = 1);
   bool trusted_text_ = false;
   bool no_extras_ = false;   // frugal: ISS-234  the store call in hand has a kNoExtras binding
   unsigned ver_ = 0;

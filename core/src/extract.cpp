@@ -989,7 +989,7 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
 // Text item (cost 1): the field text goes straight into its nullable string column, no plan lookup. false = the column has another shape
 // and the caller stores the field whole in extras. Text the item does not store (other repetitions, other components) goes to extras.
 bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
-                               BatchReport& rep) {
+                               BatchReport& rep, std::size_t n) {
   if (it.ncols != 1 || it.col >= b.column_count()) return false;
   const ColumnDesc& d = b.column(it.col).desc;
   if (d.type != HL7C_T_STRING || (!d.nullable && !no_extras_)) return false;   // frugal: ISS-234  non-nullable: kNoExtras only
@@ -1017,7 +1017,11 @@ bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, s
     }
   }
   const bool null = d.nullable && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
-  if (null) {
+  if (n != 1) {   // frugal: ISS-236  a message / parent cell: every row of its scope at once
+    if (null) b.append_null_repeat(it.col, n);
+    else if (trusted_text_) b.append_bytes_repeat_trusted(it.col, txt, n);
+    else b.append_bytes_repeat(it.col, txt, n);
+  } else if (null) {
     b.append_null(it.col);
   } else if (trusted_text_) {
     b.append_bytes_trusted(it.col, txt);
@@ -1124,8 +1128,9 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
         continue;
       }
       // ISS-229 text items (stored without a plan); ISS-099 dictionary and partition-key items (their field is fixed by the kind)
-      if (it.kind == StoreBinding::text ? store_text(m, it, f, b, x, extras && !took, rep) : store_special(m, it, f, b, x, extras, rep)) {
-        done_[k] = 1;
+      const std::size_t tn = it.kind == StoreBinding::text ? scope_n_[esc_[k]] : 1;   // frugal: ISS-236
+      if (it.kind == StoreBinding::text ? store_text(m, it, f, b, x, extras && !took, rep, tn) : store_special(m, it, f, b, x, extras, rep)) {
+        done_[k] = tn == 1 ? 1 : 2;
         ++typed;
         if (it.kind != StoreBinding::text) return;
         took = true;   // frugal: ISS-234  e.g. OBR-4 whole and OBR-4.1 (the first one's extras only: no part is pushed twice)
@@ -1664,7 +1669,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       e.scope_n_[0] = e.scope_n_[1] = e.scope_n_[2] = e.fill_rows_ = 1;
     }
   } reset{*this};
-  if (!ex) scope_n_[StoreBinding::message] = nrows;   // frugal: ISS-234  a message cell covers every row (written once, with the count)
+  scope_n_[StoreBinding::message] = nrows;   // frugal: ISS-234  a message cell covers every row (written once, with the count)
 
   auto settle = [&](std::uint8_t scope, std::size_t seg, std::size_t count) {   // scope cells after their segment(s) were stored
     for (const std::uint32_t k : by_scope_[scope]) {
@@ -1759,7 +1764,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       const bool par = role_[i] == 2;
       if (par) {
         for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
-        if constexpr (!EX) scope_n_[StoreBinding::parent] = groups_[gi].count;   // frugal: ISS-234  this parent's rows
+        scope_n_[StoreBinding::parent] = groups_[gi].count;   // frugal: ISS-234  this parent's rows
       }
       // frugal: ISS-234  only a segment with items of this mask's scopes (B1: a row-tag segment outside the row list with only row
       // items, a segment of a tag with no item, ... is not visited), unless unbound fields or escaped names are kept (visit_all)

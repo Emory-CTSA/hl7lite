@@ -2581,6 +2581,71 @@ TEST_CASE("dt fold stream with extras: store_rows resolves in segment order; non
 }
 
 // frugal: verifies ISS-236
+// Message- and parent-scope text and typed cells with an extras column cover every row of their scope (one null parent cell included);
+// the extras list column keeps its row-0 order.
+TEST_CASE("core: store_rows with extras: message/parent scalar and text cells repeat over their rows") {
+  Rig r;
+  constexpr ColumnDesc cols[] = {{"mt", HL7C_T_STRING, HL7C_T_STRING, true}, {"pt", HL7C_T_STRING, HL7C_T_STRING, true}, kTimes[4], kTimes[4], kTimes[4],
+                                 kExtras};
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+                      "PID|1||123\r"
+                      "PV1|1" + string(43, '|') + "202011010100\r"
+                      "OBR|1|||P1^X|||202011010150\r"
+                      "OBX|1|NM|X||1|u||||||||202011010151\rOBX|2|NM|X||2|u||||||||202011010152\rOBX|3|NM|X||3|u||||||||202011010153\r"
+                      "OBR|2|||P2\r"
+                      "OBX|1|NM|X||4|u||||||||202011010154\rOBX|2|NM|X||5|u||||||||202011010155\r";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObr, .field = 4, .col = 1, .ncols = 1, .kind = SBk::text, .first_rep = false, .comp = 1, .scope = SBk::parent},
+              {.tag = kPv1, .field = 44, .col = 2, .ncols = 1, .scope = SBk::message},
+              {.tag = kObr, .field = 7, .col = 3, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObx, .field = 14, .col = 4, .ncols = 1}};
+  sb.extras_col = 5;
+  sb.store_unbound = true;
+  const std::vector<PlanExtractor::RowRef> rows = {{4, 3}, {5, 3}, {6, 3}, {8, 7}, {9, 7}};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  BatchReport rx;
+  r.ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rx);
+  REQUIRE(b.rows() == 5);
+  const auto t = [&](const char* s) { return r.tp.parse(s).utc_ns; };
+  const char* const ptext[] = {"P1", "P1", "P1", "P2", "P2"};
+  const char* const ptime[] = {"202011010150", "202011010150", "202011010150", nullptr, nullptr};
+  const char* const rtime[] = {"202011010151", "202011010152", "202011010153", "202011010154", "202011010155"};
+  for (std::size_t i = 0; i < 5; ++i) {
+    INFO(i);
+    REQUIRE(valid(b, 0, i));
+    CHECK(str_at(b, 0, i) == "123");
+    REQUIRE(valid(b, 1, i));
+    CHECK(str_at(b, 1, i) == ptext[i]);
+    REQUIRE(valid(b, 2, i));
+    CHECK(cell<std::int64_t>(b, 2, i) == t("202011010100"));
+    CHECK(valid(b, 3, i) == (ptime[i] != nullptr));
+    if (ptime[i]) CHECK(cell<std::int64_t>(b, 3, i) == t(ptime[i]));
+    REQUIRE(valid(b, 4, i));
+    CHECK(cell<std::int64_t>(b, 4, i) == t(rtime[i]));
+  }
+  // extras: row 0 holds every non-row segment (segment order) before its own OBX; every other row only its OBX (fields 1, 2, 3, 5, 6)
+  std::vector<string> segs;
+  for (const Ex& e : extras_of(b, 5, 0))
+    if (segs.empty() || segs.back() != e.seg + std::to_string(e.set)) segs.push_back(e.seg + std::to_string(e.set));
+  CHECK(segs == std::vector<string>{"MSH1", "PID1", "PV11", "OBR1", "OBR2", "OBX1"});
+  for (std::size_t i = 1; i < 5; ++i) {
+    INFO(i);
+    const auto e = extras_of(b, 5, i);
+    REQUIRE(e.size() == 5);
+    const int set = static_cast<int>(i) + 1;   // the set id counts the OBX of the whole message
+    const int fields[] = {1, 2, 3, 5, 6};
+    for (std::size_t q = 0; q < 5; ++q) {
+      CHECK(e[q].seg == "OBX");
+      CHECK(e[q].set == set);
+      CHECK(e[q].field == fields[q]);
+    }
+  }
+}
+
+// frugal: verifies ISS-236
 // The bench runner keeps one extractor per binding: a shared extractor alternating bindings rebuilds its prepare cache on every call.
 // Both must store the same batches; one extractor per binding prepares once per binding.
 TEST_CASE("store_rows: one extractor alternating two bindings equals one extractor per binding; one prepare per binding") {
