@@ -321,12 +321,20 @@ std::size_t PlanExtractor::put_fit(const FastFit& ff, const PlanEntry& e, std::s
   if (ff.kind == fast_f32) {
     float v = 0;
     if (!field.empty()) {
-      if (buf_.size() < 2) buf_.resize(2);
-      ValueCount c = engine_ops(static_cast<EngineId>(e.engine))->decode(set_.erased(static_cast<EngineId>(e.engine)), field, seps, buf_.data(), 1);
+      ValueCount c;
+      if (e.engine == static_cast<std::uint8_t>(EngineId::f32)) {   // frugal: ISS-258  the F32 engine directly: no table call, no buf_ copy
+        c = set_.get<F32>().decode(field, seps, &v, 1);
+        // a one-token field that is not the HL7 null (tested above) has no `""` token to move from bad to empty
+        if (!clean) null_tokens(field, seps, c);
+      } else {
+        if (buf_.size() < 2) buf_.resize(2);
+        c = engine_ops(static_cast<EngineId>(e.engine))->decode(set_.erased(static_cast<EngineId>(e.engine)), field, seps, buf_.data(), 1);
+        null_tokens(field, seps, c);
+        if (c.parsed != 0) std::memcpy(&v, buf_.data(), 4);
+      }
       undec += c.parsed > 1 ? c.parsed - 1 : 0;
-      null_tokens(field, seps, c);
       nc.add(c);
-      if ((have = c.parsed != 0)) std::memcpy(&v, buf_.data(), 4);
+      have = c.parsed != 0;
     }
     if (have) b.append_f32(at, v);
     else b.append_null(at);
@@ -1099,6 +1107,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   }
   const bool all = extras && sb.store_unbound;   // frugal: ISS-229  unbound fields go whole to extras
   if (!ti && !all) return 0;   // frugal: ISS-231  nothing bound in this segment and nothing to keep
+  const Message::FieldCursor fc = m.fields(i);   // frugal: ISS-234  the segment's facts once, for every field lookup below
   const auto whole = [&](std::size_t n, std::string_view f) {   // the field whole in extras
     push_extra(b, sb.extras_col, name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f, true);   // frugal: ISS-236  name checked above
     ++pushed_;
@@ -1141,7 +1150,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       if (all) whole(n, f);
       return;
     }
-    const PlanRef p = plan(m, i, static_cast<unsigned>(n));
+    const PlanRef p = plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
     const auto decode = [&](const StoreBinding::Item& it, std::string_view t, const ExtraCtx* xp) {
       ++decodes_;
       CodeTableView tv;
@@ -1196,7 +1205,6 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       else done_[raw] = 0;   // not a nullable string column: null at the end, as an unfilled item
     }
   };
-  const Message::FieldCursor fc = m.fields(i);   // frugal: ISS-234  the segment's facts once, for every field lookup below
   if (!extras && ti->op_count != kNoProg) {   // frugal: ISS-234  a kNoExtras binding: the tag's field program (all is false)
     // the program up to each op_general field, that field through the scan below, then on: the fields stay in ascending order
     for (std::uint32_t q = 0; (q = store_program(m, i, fc, b, sb, rep, record, mask, *ti, q, typed)) < ti->op_count; ++q) {
@@ -1262,7 +1270,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
       const StoreBinding::Item& ip = sb.items[kp];
       const StoreBinding::Item& ir = sb.items[kr];
       done_[kp] = done_[kr] = 1;
-      const PlanRef& p = plan(m, i, op->field);
+      const PlanRef& p = plan_at(m, i, tag, fc, op->field);   // frugal: ISS-258
       bool exact = false;
       if (p.n && (rules_ || op->plan.e != p.e || op->plan.n != p.n || op->gen != gen_ || op->fkey != shape_key_)) {
         op->plan = p;
@@ -1311,7 +1319,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
     const FastFit* ff = nullptr;
     CodeTableView tv;
     if (rules_ || (tag == kObxTag && op->field == 5)) {   // depends on the message (rules) or on OBX-2: looked up per field
-      p = &plan(m, i, op->field);
+      p = &plan_at(m, i, tag, fc, op->field);   // frugal: ISS-258
       for (unsigned e = 0; e < p->n && tv.empty(); ++e)
         if (p->e[e].target == t_code || p->e[e].target == t_tri) tv = code_table_for_field(ver_, tag, op->field);
       if (!tv.empty()) codes = &tv;

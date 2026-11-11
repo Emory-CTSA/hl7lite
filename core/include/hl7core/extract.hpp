@@ -151,6 +151,14 @@ class PlanExtractor {
     if (tag == kObxTag && field == 5) return obx5(m.field(seg, 2)).plan;
     return other(tag, field);
   }
+  // frugal: ISS-258  plan(m, seg, field) for a caller holding the segment's tag and FieldCursor: the same answer (plan()'s inputs are the
+  // rules, the router version and, for OBX.5, the OBX.2 text: obx5() is the direct-mapped memo keyed by that text and flushed by
+  // clear_caches on a version change), without re-deriving the tag and the OBX.2 slice from the message.
+  const PlanRef& plan_at(const Message& m, std::size_t seg, std::uint32_t tag, const Message::FieldCursor& fc, unsigned field) {
+    if (rules_) return ruled_ = rules_->plan_for(m, seg, field);
+    if (tag == kObxTag && field == 5) return obx5(fc.field(2)).plan;
+    return other(tag, field);
+  }
   // OBX.5 by the OBX.2 text the caller already has (what the hot loop of an extractor uses): the plan, and whether it is the single
   // float32 stream plan (the NM default) so that a loop tests one byte.
   struct Routed {

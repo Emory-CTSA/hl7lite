@@ -2713,6 +2713,75 @@ TEST_CASE("store_rows: one extractor alternating two bindings equals one extract
   CHECK(shared.prepares() == 2 * kMsgs);
 }
 
+// frugal: verifies ISS-258
+TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and a version change equal a fresh extractor per message") {
+  constexpr ColumnDesc kVit[] = {kTimes[4], kF32[0], {"code", HL7C_T_STRING, HL7C_T_STRING, true}};
+  constexpr ColumnDesc kWav[] = {kF32[0], kExtras};
+  SBk vit;   // kNoExtras: the op_sib / op_plan program
+  vit.items = {{.tag = kObx, .field = 14, .col = 0, .ncols = 1},
+               {.tag = kObx, .field = 5, .col = 1, .ncols = 1},
+               {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text, .first_rep = true, .comp = 1}};
+  vit.extras_col = SBk::kNoExtras;
+  vit.store_unbound = false;
+  SBk ext;   // with extras: the item scan
+  ext.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+  ext.extras_col = 1;
+  const char* const types[] = {"NM", "ST", "NM", "SN", "NA", "TX", "FT", "NM", "CE"};   // 7 distinct: more than the 4 a memo holds
+  const char* const vals[] = {"61.5", "abc", "62", "^12.5", "1^2^3", "text", "note", "63.25", "x^y"};
+  const auto msg = [&](int i) {
+    string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|" + std::to_string(i) + "|P|" + (i % 2 ? "2.3" : "2.6") + "\r";
+    for (int k = 0; k < 9; ++k) {
+      const int j = (k + i) % 9;
+      t += "OBX|" + std::to_string(k + 1) + "|" + types[j] + "|C" + std::to_string(k) + "^N||" + vals[j] + "|u||||||||20240102030" +
+           std::to_string(k) + "\r";
+    }
+    return t;
+  };
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor shared_v{EngineContext(tp)}, shared_x{EngineContext(tp)};
+  RecordBatch sv{std::span<const ColumnDesc>(kVit)}, sx{std::span<const ColumnDesc>(kWav)}, dv{std::span<const ColumnDesc>(kVit)},
+      dx{std::span<const ColumnDesc>(kWav)};
+  BatchReport rsv, rsx, rdv, rdx;
+  long dec_v = 0, dec_x = 0;
+  constexpr int kMsgs = 8;
+  for (int i = 0; i < kMsgs; ++i) {
+    const string text = msg(i);
+    Message m;
+    REQUIRE(parse(text, m).ok());
+    shared_v.store_rows(m, sv, vit, kObx, rsv);
+    shared_x.store_rows(m, sx, ext, kObx, rsx);
+    PlanExtractor fv{EngineContext(tp)}, fx{EngineContext(tp)};   // fresh: nothing cached
+    fv.store_rows(m, dv, vit, kObx, rdv);
+    fx.store_rows(m, dx, ext, kObx, rdx);
+    dec_v += static_cast<long>(fv.decodes());
+    dec_x += static_cast<long>(fx.decodes());
+  }
+  const auto same = [](const auto& self, const Column& a, const Column& b) -> void {
+    CHECK(a.length == b.length);
+    CHECK(a.data == b.data);
+    CHECK(a.validity == b.validity);
+    CHECK(a.offsets == b.offsets);
+    REQUIRE(a.children.size() == b.children.size());
+    for (std::size_t c = 0; c < a.children.size(); ++c) self(self, a.children[c], b.children[c]);
+  };
+  for (const auto& [a, b] : {std::pair<RecordBatch*, RecordBatch*>{&sv, &dv}, {&sx, &dx}}) {
+    REQUIRE(a->rows() == b->rows());
+    REQUIRE(a->rows() == 9 * kMsgs);
+    for (std::size_t c = 0; c < a->column_count(); ++c) {
+      INFO(c);
+      same(same, a->column(c), b->column(c));
+    }
+  }
+  CHECK(rsv.values == rdv.values);
+  CHECK(rsx.values == rdx.values);
+  CHECK(rsv.undecoded == rdv.undecoded);
+  CHECK(rsx.undecoded == rdx.undecoded);
+  CHECK(static_cast<long>(shared_v.decodes()) == dec_v);
+  CHECK(static_cast<long>(shared_x.decodes()) == dec_x);
+  CHECK(dec_v > 0);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // extract/4 equal-work checksum per tests/fixtures file against a committed table (core/tests/extract_oracle.txt), the fast per-change
 // check of the core extract route without the bench: the same walk and plan route as the bench runner's process_eq (benchmark profile
