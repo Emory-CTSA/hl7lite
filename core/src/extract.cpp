@@ -934,7 +934,7 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
     const ColumnDesc& d = b.column(it.col).desc;
     if (d.type != HL7C_T_UINT16 || !d.nullable) return false;
     const std::uint32_t idx = dictionary(static_cast<StoreBinding::Kind>(it.kind)).intern(f);
-    if (idx == TextDictionary::kFull) return false;
+    if (idx == TextDictionary::kFull) return ++rep.dict_full, false;   // counted: the field goes whole to extras or stays null   // counted: the field goes whole to extras or stays null
     b.append_u16(it.col, static_cast<std::uint16_t>(idx));
     return true;
   }

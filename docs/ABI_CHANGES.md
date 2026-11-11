@@ -79,7 +79,7 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `add_list`; `hl7c_outcome` grows 48 -> 56 bytes).
 - Added, additive in ABI 6 without a bump (step 4, R4/R5, ISS-222..227; `abi_surface.txt` regenerated, `abi_compat_abi6*` unchanged):
   - `hl7c_extractor_counter(e, i, &name, &value)`: the plan extractor's named-counter enumeration (shape of `hl7c_session_counter`):
-    `records`, `rows`, `typed`, `extras`, `undecoded`, `escaped_names`, `numbers.{bad,first_too_wide_index,first_too_wide_pos,
+    `records`, `rows`, `typed`, `extras`, `undecoded`, `escaped_names`, `dict_full` (text-dictionary overflows, ISS-099), `numbers.{bad,first_too_wide_index,first_too_wide_pos,
     rounded,too_wide}`. `hl7c_report` and `hl7c_extractor_report` stay, superseded; removal is an ABI 7 compat break.
   - `hl7c_enum_group` gains `HL7C_ENUM_PROFILE_ERROR` (2), `_TYPE` (3), `_ITEM_KIND` (4), `_SPLIT` (5), `_TAKE` (6: adt_event,
     patient_to_bed, message_unrouted, message_error) and `_TIME` (7: TimeErr 0..9, retired slots 7 and 8 return NULL: the one

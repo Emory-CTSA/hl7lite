@@ -475,7 +475,7 @@ void hl7c_extractor_reset_report(hl7c_extractor* e) {
 }
 
 // frugal: ISS-224  the extractor counters by name, the shape of hl7c_session_counter: records, rows, typed, extras, then the
-// BatchReport visitor (undecoded, escaped_names, numbers.*)
+// BatchReport visitor (undecoded, escaped_names, dict_full, numbers.*)
 hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);

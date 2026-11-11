@@ -572,7 +572,8 @@ struct Hl7coreRunner {
             std::vector<ColumnDesc> v = {
                 {"msh7_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"msh7_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh7_z", HL7C_T_INT16, HL7C_T_INT16, true},
                 {"msh9_1", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh9_1s", HL7C_T_STRING, HL7C_T_STRING, true},
-                {"msh9_2", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh9_2s", HL7C_T_STRING, HL7C_T_STRING, true},
+                // table 0003 has 285-336 codes from v2.5: a u8 msh9_2 made store_special refuse the whole MSH-9 (ISS-099)
+                {"msh9_2", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"msh9_2s", HL7C_T_STRING, HL7C_T_STRING, true},
                 {"msh3", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"msh4", HL7C_T_UINT16, HL7C_T_UINT16, true},
                 {"obx3", HL7C_T_UINT16, HL7C_T_UINT16, true}, {"obx6", HL7C_T_UINT16, HL7C_T_UINT16, true},
                 {"obx14_t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obx14_p", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx14_z", HL7C_T_INT16, HL7C_T_INT16, true},

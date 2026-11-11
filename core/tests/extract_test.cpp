@@ -1020,6 +1020,34 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
   CHECK(at(extras_of(rb2, 2, 0), "OBX", 1, 6).size() == 1);
 }
 
+// frugal: verifies REQ-055
+// frugal: verifies ISS-099
+TEST_CASE("store_rows: a full text dictionary counts dict_full; the field goes whole to extras, or the cell stays null without an extras column") {
+  using K = PlanExtractor::StoreBinding;
+  for (const bool with_extras : {true, false}) {
+    INFO(with_extras);
+    constexpr ColumnDesc cols[] = {kU16, kExtras};
+    constexpr ColumnDesc one[] = {kU16};
+    Rig r;
+    r.ex.set_dictionaries({true, false, false, false});
+    for (std::uint32_t i = 0; i + TextDictionary::kFirst <= TextDictionary::kMaxIndex; ++i) r.ex.dictionary(K::dict_obx3).intern("t" + std::to_string(i));
+    REQUIRE(r.ex.dictionary(K::dict_obx3).intern("overflow") == TextDictionary::kFull);
+    r.load(msg99("AL", "Y", "ORU^R01", "APP", "OBX|1|NM|8867-4^HR^LN||60|bpm\r"));
+    RecordBatch b{with_extras ? std::span<const ColumnDesc>(cols) : std::span<const ColumnDesc>(one)};
+    K sb;
+    sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 1, .kind = K::dict_obx3}};
+    sb.extras_col = with_extras ? 1 : K::kNoExtras;
+    r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+    REQUIRE(b.rows() == 1);
+    CHECK_FALSE(valid(b, 0, 0));
+    CHECK(r.rep.dict_full == 1);
+    if (with_extras) {
+      REQUIRE(at(extras_of(b, 1, 0), "OBX", 1, 3).size() == 1);
+      CHECK(at(extras_of(b, 1, 0), "OBX", 1, 3)[0].raw == "8867-4^HR^LN");
+    }
+  }
+}
+
 // frugal: verifies REQ-067
 TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is filled per OBX row") {
   constexpr ColumnDesc cols[] = {kU16, kExtras};

@@ -168,8 +168,8 @@ HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b,
 /* Superseded by hl7c_extractor_counter (ABI 6, ISS-224); kept until ABI 7. */
 HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
 /* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)
- * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, then
- * numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
+ * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, dict_full (text-dictionary
+ * overflows), then numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
  * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none).
  * The same values as hl7c_report (error = too_wide > 0). *name is valid until the next store, reset_report or counter call
  * that rebuilds the list. Added in ABI 6 (additive). */

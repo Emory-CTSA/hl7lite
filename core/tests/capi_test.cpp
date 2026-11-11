@@ -204,7 +204,8 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
       CHECK(c["numbers.first_too_wide_index"] == r.first_too_wide_index);
       CHECK(c["numbers.first_too_wide_pos"] == r.first_too_wide_pos);
       CHECK(c["numbers.empty"] == 0);   // ISS-211 (5d): `""` -> null is counted here
-      CHECK(c.size() == 12);
+      CHECK(c["dict_full"] == 0);
+      CHECK(c.size() == 13);
       const char* nm = nullptr;
       int64_t v = 0;
       CHECK(hl7c_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);

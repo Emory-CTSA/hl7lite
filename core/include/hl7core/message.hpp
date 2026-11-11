@@ -325,6 +325,7 @@ struct BatchReport {
   NumberCounts values;                              // summed over the values reported by the callbacks (frugal: ISS-222)
   std::size_t undecoded = 0;                       // plan entries / extra tokens the extract layer could not store (no column for the target, P6b)
   std::size_t escaped_names = 0;                    // segment names with invalid UTF-8 stored with `\xNN` escapes (extras child; per store call)
+  std::size_t dict_full = 0;                       // dictionary fields refused because the text dictionary was full (65534 texts; frugal: ISS-099): stored whole in extras, or null without an extras column
   bool error = false;                            // too_wide > 0
   FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
   // frugal: ISS-234  dt values by TimeCounter index (TimeErr name of each bad token, gap_shifted / fold_second of a stored value); also
@@ -346,12 +347,13 @@ struct BatchReport {
   }
 };
 
-// The counters the extract layer owns, by name (frugal: ISS-222, ISS-224): undecoded, escaped_names, then numbers.*.
+// The counters the extract layer owns, by name (frugal: ISS-222, ISS-224): undecoded, escaped_names, dict_full, then numbers.*.
 // fn(group, key, int64); group "" = no group. The extractor handle adds its own records/rows/typed/extras.
 template <class F>
 void for_each_counter(const BatchReport& r, F&& fn) {
   fn("", "undecoded", static_cast<std::int64_t>(r.undecoded));
   fn("", "escaped_names", static_cast<std::int64_t>(r.escaped_names));
+  fn("", "dict_full", static_cast<std::int64_t>(r.dict_full));
   for_each_number_counter(r.values, r.first_too_wide, true, fn);   // frugal: ISS-211  numbers.empty: `""` and empty list tokens (Q9)
 }
 

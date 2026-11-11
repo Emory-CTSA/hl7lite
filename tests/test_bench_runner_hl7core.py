@@ -134,3 +134,18 @@ def test_cpp_runner_full_take_same_counts(tmp_path):  # frugal: verifies ISS-183
 @pytest.mark.parametrize("task", ["tokenize", "extract", "records"])
 def test_cpp_runner_batched_equals_per_message(tmp_path, task):  # frugal: verifies ISS-189
     S.check_cpp_runner_batched_equals_per_message(tmp_path, task)
+
+
+@pytest.mark.skipif(not S.CPP_RUNNER.exists(), reason=S.CPP_RUNNER_MISSING)
+def test_cpp_bed_msh9_trigger_event_typed_on_v25(tmp_path):  # frugal: verifies ISS-099
+    # table 0003 has 300+ codes from v2.5: the u8 msh9_2 column made store_special refuse the whole MSH-9 (both parts to extras)
+    def run(ver):
+        f = tmp_path / f"v{ver}.hl7"
+        f.write_bytes(("MSH|^~\\&|APP|FAC|RCV|FAC|20200101120000-0500||ORU^R01|X1|P|%s\rOBX|1|NM|8867-4^HR^LN||60|bpm\r" % ver).encode())
+        p = subprocess.run([str(S.CPP_RUNNER), "--task", "extract", "--extract-bed", "--corpus", str(f), "--budget", "0", "--out", str(tmp_path / f"{ver}.json")],
+                           capture_output=True, text=True, timeout=120)
+        m = re.search(r"all-pass msgs=(\d+) rows=\d+ rows/msg=[\d.]+ typed=(\d+) extras=(\d+)", p.stderr)
+        assert m, p.stderr
+        n = int(m[1])
+        return int(m[2]) // n, int(m[3]) // n
+    assert run("2.5") == run("2.3")
