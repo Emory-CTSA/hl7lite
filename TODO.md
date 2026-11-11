@@ -18,8 +18,9 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
     `.frugal/plans/roadmap-2026-10-31.md`.
     - Steps 1-4 done (R1/R20, R2/R23 `r2-r23-bench.md`, ABI 6 `night/step3-abi6.md`, R4/R5 `r4-r5-reports-tables.md`).
     - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234): `session-on-planextractor.md`,
-      `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f). Next: F4-F10 (after A.2),
-      phase-2 gate definition (owner), phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10;
+      `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f), round 1 F4-F10 (F5, F8, F9
+      kept; F4, F6, F7, F10 reverted; `step5-f4-f10.md`, docs/DESIGN.md). Next: round 2 merged plan P1-P6 (`step5-f4-f10.md`),
+      phase-2 gate decision (owner, after the frugal update), phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10;
       later ISS-238 single named engine (`single-engine-items.json`).
     - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done
       (`night/step7-r8-and-fixes.md`).
