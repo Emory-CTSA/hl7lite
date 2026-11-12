@@ -1,0 +1,14 @@
+[
+  {"ref": "$g1", "type": "issue", "tags": ["task"],
+   "title": "G1: Session::State::group reads only the OBX fields it needs, not a full ObxRow copy",
+   "body": "Profile at 4906f22 (vitals new g100, -O3 -g, instructions): group() is ~3.8% of all instructions; its hottest line is session.cpp:317 (ObxRow::set) fed by Message::for_each_field (message.hpp:240-245). Session copies every OBX field, then the extractor walks the same fields again. Read the needed fields with m.field(i, n) and drop the full copy. Expected -1.5..-2% new Session. Acceptance: keep rule (tools/pstat.py), session canon unchanged, tests green.",
+   "links": {"part_of": ["ISS-234"]}},
+  {"ref": "$g2", "type": "issue", "tags": ["task"],
+   "title": "G2: store_program reads one packed per-item record instead of six side arrays",
+   "body": "store_program is ~2% of all instructions on vitals new g100, with 18% of it on vector operator[] at extract.cpp:1341-1355 (fops_, titems_, done_, esc_, tshape_, scope_n_ per text item). Pack the per-item data into one record built at prepare, ordered by op, so the titems_ indirection goes. Expected -1..-2%. Acceptance: keep rule, extract and session canon unchanged, tests green.",
+   "links": {"part_of": ["ISS-234"]}},
+  {"ref": "$g3", "type": "issue", "tags": ["task"],
+   "title": "G3: store_rows_impl per-row costs: block offset writes in close_rows; row fills in one call per batch",
+   "body": "~1% of instructions: close_rows (batch.hpp:309-311) writes one offset per row per run column; row-scope fills call Session through std::function per item per row (extract.cpp:2027-2032). Expected ~-1%. Only if the phase-2 gate still fails after G1 and G2. Acceptance: keep rule, canon unchanged, tests green.",
+   "links": {"part_of": ["ISS-234"], "depends_on": ["$g1", "$g2"]}}
+]

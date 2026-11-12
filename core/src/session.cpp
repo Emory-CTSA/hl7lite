@@ -293,30 +293,17 @@ struct Obx3 {
   const Vendor* role_vendor = nullptr;
   int role = -1;
 };
-constexpr std::size_t kObxFields = 22;  // OBX-21 is the highest field read
 constexpr std::uint32_t kObx3Unset = 0xFFFFFFFFu, kObx3None = 0xFFFFFFFEu;
-// One row OBX of an OBR: its fields from one walk, the waveform period, and the site values of its fill items
-// frugal: ISS-234  the field array is deliberately left uninitialized (a std::string_view array would be zeroed by its constructor):
-// only slots 1..nf-1 are written (for_each_field numbers contiguously from 1; slot 0 is never written) and field() reads
-// anything else as an empty view.
+// One row OBX of an OBR: its field lookup, the waveform period, and the site values of its fill items
+// frugal: ISS-280  fields are read on demand through a FieldCursor (only OBX-2, 3, 5, 6 and 14 are read here), not copied:
+// the extractor walks the OBX fields itself. The cursor points into msg_, valid for the message being added.
 struct ObxRow {
-  struct Fv {
-    const char* p;
-    std::size_t n;
-  };
   std::size_t at = 0;
   std::uint32_t e3 = kObx3Unset;
   bool rep = true;
-  std::uint8_t nf = 0;  // one past the highest field stored
   std::optional<float> period;
-  Fv f_[kObxFields];  // uninitialized: valid for 1 <= n < nf
-  ObxRow() {}         // user-provided: emplace_back / ObxRow{} do not zero f_
-  void set(std::size_t n, std::string_view v) {
-    if (n == 0 || n >= kObxFields) return;
-    f_[n] = {v.data(), v.size()};
-    if (n >= nf) nf = static_cast<std::uint8_t>(n + 1);
-  }
-  std::string_view field(std::size_t n) const { return n >= 1 && n < nf ? std::string_view(f_[n].p, f_[n].n) : std::string_view(); }
+  Message::FieldCursor fc;
+  std::string_view field(std::size_t n) const { return fc.field(n); }
   std::uint32_t chan = kObx3None;  // channel: the OBX-3 cache entry (an index: the cache vector may grow before the row is filled)
   std::string_view ct;             // channel_type (profile text)
   bool has_ct = false;
@@ -889,14 +876,14 @@ struct Session::State {
         ObxRow& x = rows.emplace_back();
         x.at = j;
         x.rep = m.has_rep(j);
-        m.for_each_field(j, [&x](std::size_t n, std::string_view v) { x.set(n, v); });
+        x.fc = m.fields(j);
         if (vend) obx_code(x, *vend, *pat);
         continue;
       }
       ObxRow cur;  // per OBX: nothing carries across iterations (the period lives in pending/rows[i].period)
       cur.at = j;
       cur.rep = m.has_rep(j);
-      m.for_each_field(j, [&cur](std::size_t n, std::string_view v) { cur.set(n, v); });
+      cur.fc = m.fields(j);
       if (vend) obx_code(cur, *vend, *pat);
       const std::string_view f3 = first_rep(cur.rep, cur.field(3));
       const std::uint32_t i3 = k.sample_period_contains.empty() || f3.empty() ? kObx3None

@@ -238,6 +238,9 @@ class PlanExtractor {
   // the batch's extras column. The first non-empty occurrence of a bound field whose plan is non-empty goes through put(); every other
   // non-empty field (unbound, no plan, or a repeat of an already used binding) is stored whole in extras (-1, -1, -1). Bindings with no
   // occurrence get null (empty list). The caller fills its other columns and calls end_row().
+  // frugal: ISS-278  Value counts (BatchReport values.parsed / bad / empty) differ by mode, by design (owner 2026-11-12): with an
+  // extras column every token of a decoded field is counted (the sibling scan decodes the whole field); without one, only the token a
+  // cell stores is counted (put_fit). The cells are the same either way.
   struct StoreBinding {
     struct Item {
       std::uint32_t tag = 0;
