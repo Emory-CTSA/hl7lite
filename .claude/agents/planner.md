@@ -42,3 +42,5 @@ code.
 End the blueprint with one line offering to record the plan as items
 (requirements, design decisions, tasks) with the `frugal-capture` skill when
 the repo has `.frugal/`; the caller decides, you do not create items.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

@@ -39,3 +39,5 @@ which tests already cover it before adding one.
 
 After writing, run the project's test command and report pass/fail
 tersely.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

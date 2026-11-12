@@ -4,7 +4,7 @@
 // call (not just edits) is fine. opencode doesn't document the exact tool-name strings for its built-in
 // edit/write tools, so this doesn't try to filter to "just edits"; never blocks the session on failure.
 // before a tool call: ask `frugal permit --hook --format opencode` for a decision and throw (block the call)
-// only on "deny"; "ask" and no decision defer to opencode's own permission map (opencode.json, written by
+// only on "deny"; "ask" is logged as a warning and, like no decision, defers to opencode's own permission map (opencode.json, written by
 // `frugal install`). The `plan` agent gets plan semantics, every other agent acceptEdits semantics.
 // Runs in the plugin context's project `directory`, not the process cwd, with the project's
 // .venv/bin/frugal first, then `frugal` on PATH (as the claude project hooks do).
@@ -12,6 +12,7 @@ import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
 
 export default async ({ $, directory, client }) => {
+  let lastNoPlanWarn = 0; // ms; the no-plan note repeats at most once an hour, so a plan that lapses later warns again
   const cwd = directory || process.cwd();
   const venvFrugal = () => {
     const p = join(cwd, ".venv", "bin", "frugal");
@@ -44,6 +45,17 @@ export default async ({ $, directory, client }) => {
       }
       if (verdict && verdict.decision === "deny") {
         throw new Error(`frugal: ${verdict.reason || "denied by permission policy"}`);
+      }
+      if (verdict && verdict.decision === "ask" &&
+        (verdict.kind === "no_plan" || (verdict.kind === undefined && typeof verdict.reason === "string" && verdict.reason.startsWith("no plan file"))) && // an older frugal sends no kind
+        Date.now() - lastNoPlanWarn > 3600000) {
+        lastNoPlanWarn = Date.now();
+        // opencode has no hook "ask": show the reason as a warning (the plan gate's no-recent-plan note) and let the call go on
+        try {
+          await client.app.log({ body: { service: "frugal", level: "warn", message: `frugal: ${verdict.reason}` } });
+        } catch {
+          /* a log failure never blocks */
+        }
       }
     },
     // when the session goes idle (the opencode counterpart of a Claude Code Stop hook): run `frugal hook stop` --

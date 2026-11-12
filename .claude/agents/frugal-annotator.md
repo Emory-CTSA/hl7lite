@@ -52,3 +52,5 @@ item instead: put its path in the item's `references:` (file-level, hash-bound).
 Prefer precision over coverage: an unmarked symbol is cheap to add later, a wrong
 marker misleads every later query. Work component by component and report a terse
 list: items touched, markers added (file:symbol), anything left unclear.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

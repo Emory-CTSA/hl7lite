@@ -19,6 +19,9 @@
           "[\"permission\", \"bash\", \"frugal backfill status *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal backfill titles *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal bisect *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal busy end *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal busy start *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal busy status *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal callers *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal capability approve *\"]": "ask",
           "[\"permission\", \"bash\", \"frugal capability baseline *\"]": "allow",
@@ -86,6 +89,7 @@
           "[\"permission\", \"bash\", \"frugal issue show *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal issue verify *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal items apply *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal items audit *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal items link *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal items list *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal items retype *\"]": "allow",
@@ -95,6 +99,9 @@
           "[\"permission\", \"bash\", \"frugal note *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal outline *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal permit *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal plan allow *\"]": "ask",
+          "[\"permission\", \"bash\", \"frugal plan files *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal plan reconcile *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal plugin build *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal refs *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal rename *\"]": "allow",
@@ -138,6 +145,6 @@
       }
     }
   },
-  "frugal_version": "0.2.1",
+  "frugal_version": "0.3.0",
   "schema": 1
 }

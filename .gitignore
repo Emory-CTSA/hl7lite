@@ -87,3 +87,4 @@ _skbuild/
 __pycache__/
 
 bench/data/synth/
+tmp/

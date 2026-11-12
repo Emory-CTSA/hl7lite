@@ -1,26 +1,26 @@
 {
   "code-reviewer.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "c161eebc938ece227ea0333ed2c3bdc8f4acd265c4baa5ef948435d52edd8a28"
+    "frugal_version": "0.3.0",
+    "sha256": "77162ccffb397f3e9f0b158ce3845a0eff1a73c8ff1ef4ddc51bfe54e19de82a"
   },
   "frugal-annotator.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "b54b5a9fb936d03f00d0ef8e132a5588cbe277d4120351ec3734e201f209dab4"
+    "frugal_version": "0.3.0",
+    "sha256": "f89fa268ad116e44e557b0977d41e5829abf5858bf25607d90ec5d08fe213146"
   },
   "frugal-backfill-synthesizer.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "fb4e001bbc2172a07e5e548f269032ddfbb263db106f8c11529f7c8e7567f989"
+    "frugal_version": "0.3.0",
+    "sha256": "ebcb3045f74a5c4f94eb8ec48c22ec8e2d509875bc3c202fa5879e2c7b2b3008"
   },
   "frugal-navigator.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "fc15d7d13e37ae4c2a79248c3dc86f0f3a92cfd504b09d549f9fad7d3dc2fc5f"
+    "frugal_version": "0.3.0",
+    "sha256": "7b31a0dac6eac5fb1a4d5248fc41163677b25b94e16745291872ac04017514f4"
   },
   "planner.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "cf57672f3f315fdaae97b1dd847d9addfbec956a3f70c36dfa205321e9e3ebec"
+    "frugal_version": "0.3.0",
+    "sha256": "f5cde3307a5990985e1ba1b56d28f1fe00f949d396735ce9b717ef99a99e41ca"
   },
   "test-writer.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "764a433b9d2fe1398419f89a190a3e96b325ab64c1c88d0e7a2bf0d71bc4b9e8"
+    "frugal_version": "0.3.0",
+    "sha256": "b9e99974daffe766ebc40e2005bae1c025833241197bef20d868df93c57b637c"
   }
 }

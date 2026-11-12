@@ -45,3 +45,5 @@ one-line fix direction. A plausible-sounding but unverified guess is worse
 than silence -- if you're not sure a flagged line is actually reachable or
 actually wrong, say so explicitly rather than reporting it as certain.
 Don't flag style nits unless asked.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

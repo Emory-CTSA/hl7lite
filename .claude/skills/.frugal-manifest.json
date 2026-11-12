@@ -8,8 +8,8 @@
     "sha256": "655077a44541d14e6cb945cdae6a9806fa3c237ba67faac189a8bcb7759bfca2"
   },
   "frugal-capture/SKILL.md": {
-    "frugal_version": "0.2.1",
-    "sha256": "d4c6e34c0b57ae29e046e4c7a00871f2e13be23d9717667e203c57ba9750d396"
+    "frugal_version": "0.3.0",
+    "sha256": "21f0d639bd7cb1951b485ef6addeb6e8db9202d2289080421134c44b9023c3a6"
   },
   "frugal-map/SKILL.md": {
     "frugal_version": "0.2.1",

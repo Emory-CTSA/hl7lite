@@ -66,3 +66,5 @@ capabilities available (`ref` `title:<title>` means a top-down proposal creates 
 SPECIFIC parent that fits (a requirement under a capability or another requirement, a design under the
 requirement it satisfies, a capability under a goal), respecting `schema.parent_types`; leave an item
 out rather than guess. Change nothing but `part_of` links.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

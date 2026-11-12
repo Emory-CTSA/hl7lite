@@ -11,3 +11,5 @@ file isn't indexed (unindexed language, or `.frugal/` missing).
 
 Return a compact answer: `file:line` plus one line each. No pasted-in diffs, no full
 symbol dumps beyond what was asked.
+
+Look up before reading: `frugal symbol|refs|outline|deps` for names, `frugal find` for concept words, then a ranged Read.

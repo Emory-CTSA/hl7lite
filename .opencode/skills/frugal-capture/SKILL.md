@@ -35,6 +35,11 @@ the host project root; if `frugal` or `.frugal/` is missing, say so and stop.
 5. **Close the loop when implementing**: put `frugal: <ID>` marker comments on the code and
    tests that realize each item (`frugal annotate plan` / the frugal-annotator agent for
    existing code), then `frugal status` and `frugal trace-req <ID>`.
+6. **Audit a plan** (a saved plan, or all of them): `frugal items audit PLAN` (`--all`, `--json`; read-only) lists the ids
+   the plan cites, whether it has a `## Trace map`, and each open point, follow-up, deferred or decided statement with its
+   best-matching item or `no item`. For every `no item`: done, obsolete or out of scope (say so in the plan), or file it
+   (steps 2-4; one proposal per capability for a batch). Then add or refresh the plan's `## Trace map` with the ids.
+   Run it on the plan when closing the loop in step 5.
 
 Example proposal:
 

@@ -14,3 +14,6 @@ gate.json
 baseline.json
 testmap.sqlite
 /usage/turns.jsonl
+plan-scope.json
+busy.json
+busy.lock
