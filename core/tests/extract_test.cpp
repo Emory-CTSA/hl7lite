@@ -795,14 +795,9 @@ TEST_CASE("store_rows: one row per OBX, typed OBX.5 per row, message-level typed
                 {.tag = kPv1, .field = 47, .col = 1, .ncols = 1},
                 {.tag = segment_tag("MSH"), .field = 7, .col = 2, .ncols = 3}};
     sb.extras_col = 5;
-    std::vector<std::size_t> segs;
-    const auto res = r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t row, std::size_t seg) {
-      CHECK(row == segs.size());
-      segs.push_back(seg);
-    });
+    const auto res = r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+    // frugal: verifies ISS-272  one row per OBX, in message order (the per-row OBX.5 values and set ids of the extras below show the order)
     REQUIRE(b.rows() == 3);
-    REQUIRE(segs.size() == 3);
-    for (const std::size_t sg : segs) CHECK(r.m.is_segment(sg, kObx));
     // typed OBX.5 per row (ST has no plan: null, its text is in that row's extras)
     CHECK((valid(b, 0, 0) && cell<float>(b, 0, 0) == 72.5f));
     CHECK_FALSE(valid(b, 0, 1));
@@ -853,10 +848,9 @@ TEST_CASE("store_rows: a message without the row segment gives one row; bindings
   PlanExtractor::StoreBinding sb;
   sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
   sb.extras_col = 1;
-  std::size_t called = 99;
-  r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0, [&](std::size_t, std::size_t seg) { called = seg; });
+  r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+  // frugal: verifies ISS-272  the segment-less row is stored: rows() advanced to 1, its bound cell null, the message's fields in extras
   REQUIRE(b.rows() == 1);
-  CHECK(called == PlanExtractor::kNoSegment);
   CHECK_FALSE(valid(b, 0, 0));
   CHECK_FALSE(extras_of(b, 1, 0).empty());
 }
@@ -1561,7 +1555,7 @@ TEST_CASE("kNoExtras scope cells: written once with the row count; a ScopeFill o
       else b.append_int_repeat(6, static_cast<std::int64_t>(seg), n);
     };
     BatchReport rep;
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, sf);
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,sf);
     REQUIRE(b.rows() == 5);
   }
   CHECK(seen == std::vector<std::size_t>{2, 1, 1, 3, 1, 1, 1, 5});   // parent 1, its rows, parent 2, its rows, the message
@@ -1750,7 +1744,7 @@ Scoped scoped_store(const Oru& o, const SBk& sb, const PlanExtractor::ScopeFill&
   r.load(o.text);
   Scoped s;
   const std::size_t d0 = r.ex.decodes();
-  s.res = r.ex.store_rows(r.m, s.b, sb, std::span<const PlanExtractor::RowRef>(o.rows), s.rep, 0, {}, sf);
+  s.res = r.ex.store_rows(r.m, s.b, sb, std::span<const PlanExtractor::RowRef>(o.rows), s.rep, 0,sf);
   s.decodes = r.ex.decodes() - d0;
   return s;
 }
@@ -1864,7 +1858,7 @@ TEST_CASE("store_rows scopes: fill items run once per scope instance and their c
   RecordBatch b{std::span<const ColumnDesc>(kScoped)};
   bp = &b;
   BatchReport rep;
-  r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep, 0, {}, sf);
+  r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep, 0,sf);
   REQUIRE(b.rows() == 5);
   // message fill once, parent fill once per OBR (segments 2 and 5), row fill once per row
   std::size_t nm = 0, np = 0, nr = 0;
@@ -2712,6 +2706,7 @@ TEST_CASE("store_rows: one extractor alternating two bindings equals one extract
     for (std::size_t c = 0; c < a.children.size(); ++c) self(self, a.children[c], b.children[c]);
   };
   for (const auto& [a, b] : {std::pair<RecordBatch*, RecordBatch*>{&sv, &dv}, {&sw, &dw}}) {
+    a->trim_runs(), b->trim_runs();   // frugal: ISS-273  whole buffers compared: exact buffers first
     REQUIRE(a->rows() == b->rows());
     REQUIRE(a->rows() == 3 * kMsgs);
     for (std::size_t c = 0; c < a->column_count(); ++c) {
@@ -2782,6 +2777,7 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
     for (std::size_t c = 0; c < a.children.size(); ++c) self(self, a.children[c], b.children[c]);
   };
   for (const auto& [a, b] : {std::pair<RecordBatch*, RecordBatch*>{&sv, &dv}, {&sx, &dx}}) {
+    a->trim_runs(), b->trim_runs();   // frugal: ISS-273  whole buffers compared: exact buffers first
     REQUIRE(a->rows() == b->rows());
     REQUIRE(a->rows() == 9 * kMsgs);
     for (std::size_t c = 0; c < a->column_count(); ++c) {
@@ -3017,19 +3013,19 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
       if (++calls == 2) throw std::runtime_error("fill failed");
       b.append_int(3, static_cast<std::int64_t>(seg));
     };
-    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, boom), std::runtime_error);
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
     CHECK(b.rows() == 0);
     check_closed(b);
     // a first complete message, then a failing one: the cut goes back to rows() == 3, not 0
     calls = 100;
     const PlanExtractor::ScopeFill good = [&](std::size_t, std::size_t seg) { b.append_int(3, static_cast<std::int64_t>(seg)); };
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, good);
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,good);
     REQUIRE(b.rows() == 3);
     calls = 0;
-    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, boom), std::runtime_error);
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
     CHECK(b.rows() == 3);
     check_closed(b);
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, good);
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,good);
     REQUIRE(b.rows() == 6);
     check_closed(b);
     for (std::size_t r = 0; r < 6; ++r) {
@@ -3153,5 +3149,99 @@ TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or 
       if (k == "bad_utf8") seen = v;
     });
     CHECK(seen == 2);
+  }
+}
+
+// frugal: verifies ISS-273
+// The same binding with and without an extras column (store_unbound false, nullable text columns): without one the text items are run
+// items (message / parent / row text, two text items of one field, a raw OBX-5 sibling) written at open runs across calls; with one
+// every cell is appended. The bound columns hold the same cells after every call, a call that throws mid-write included, and the trimmed
+// buffers equal the appended ones byte for byte.
+TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding with an extras column, call after call") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true},   {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},   {"obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx3_1", HL7C_T_STRING, HL7C_T_STRING, true}, {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+                                 {"raw", HL7C_T_STRING, HL7C_T_STRING, true},    {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+  constexpr std::size_t kBound = std::size(cols) - 1;
+  SBk sx;
+  sx.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObrT, .field = 4, .col = 2, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 3, .col = 4, .ncols = 1, .kind = SBk::text, .comp = 1},
+              {.tag = kObx, .field = 5, .col = 5, .ncols = 1},
+              {.tag = kObx, .field = 5, .col = 6, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.col = 7, .ncols = 1, .kind = SBk::fill}};
+  sx.extras_col = kBound;
+  sx.store_unbound = false;
+  SBk sn = sx;
+  sn.extras_col = SBk::kNoExtras;
+  const string msh = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r";
+  const string t1 = msh + "PID|1||123||Doe^J\rOBR|1|||P^X\rOBX|1|NM|A^a~b||1\rOBX|2|NM|B||\rOBR|2|||\"\"\rOBX|1|NM|C||3\r"
+                          "OBX|2|NM|\"\"||4\rOBX|3|NM|E||5.5^x\rOBX|4|NM|F||abc";
+  const string t2 = msh + "PID|1||\"\"||\rOBR|1|||\xff\rOBX|1|NM|\xfe^q||1\rOBX|2|NM|||\xff\xfe";
+  const string t3 = msh + "PID|1||777||Smith";
+  Message m1, m2, m3;
+  REQUIRE(parse(t1, m1).ok());
+  REQUIRE(parse(t2, m2).ok());
+  REQUIRE(parse(t3, m3).ok());
+  using RR = PlanExtractor::RowRef;
+  const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {8, 5}, {9, 5}}, rows2 = {{3, 2}, {4, 2}}, rows3 = {};
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
+  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  BatchReport rx, rn;
+  int fills = 0, fail_at = -1;
+  const auto fill = [&](RecordBatch& b) {
+    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
+      if (++fills == fail_at) throw std::runtime_error("fill failed");
+      b.append_i32(7, static_cast<std::int32_t>(seg));
+    });
+  };
+  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const Message* ms[] = {&m1, &m2, &m3};
+  const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
+  std::size_t failed = 0;
+  for (int call = 0; call < 60; ++call) {
+    INFO("call " << call);
+    const int w = call % 7 == 3 ? 1 : call % 11 == 5 ? 2 : 0;   // mostly t1; t2 (invalid UTF-8) and t3 (no row segment) now and then
+    const bool trusted = w != 1 && call % 2 == 0;
+    const bool fail = call == 15 || call == 43;   // t1: a throw in the third row's fill, run cells of rows 0..2 already written
+    ex.set_trusted_text(trusted), en.set_trusted_text(trusted);
+    const std::span<const RR> rows(*rs[w]);
+    for (int side = 0; side < 2; ++side) {
+      fills = 0, fail_at = fail ? 3 : -1;
+      PlanExtractor& e = side ? en : ex;
+      RecordBatch& b = side ? bn : bx;
+      if (fail) {
+        CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx), std::runtime_error);
+      } else {
+        e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx);
+      }
+    }
+    failed += fail;
+    REQUIRE(bn.rows() == bx.rows());
+    for (std::size_t c = 0; c < kBound; ++c) {
+      INFO(cols[c].name);
+      CHECK(same_cells(bx.column(c), bn.column(c)));
+    }
+  }
+  CHECK(failed == 2);
+  CHECK(bn.run_token() != 0);   // the text runs were open across the calls
+  CHECK(rx.bad_utf8 == rn.bad_utf8);
+  CHECK(rn.bad_utf8 > 0);
+  bn.trim_runs();
+  check_closed(bn);
+  for (std::size_t c = 0; c < kBound; ++c) {
+    INFO(cols[c].name);
+    const Column& x = bx.column(c);
+    const Column& y = bn.column(c);
+    CHECK(x.length == y.length);
+    CHECK(x.validity == y.validity);
+    CHECK(x.offsets == y.offsets);
+    CHECK(x.data == y.data);
   }
 }

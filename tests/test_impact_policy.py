@@ -90,10 +90,11 @@ def test_source_belongs_to_its_module_and_is_not_none(path, comp):
     ("bench/runners/hl7core/hl7core_runner.cpp", "bench-hl7core"),
 ])
 def test_an_ext_runner_edit_names_only_its_own_component(path, comp):
-    """With no cross-language edge in the closure (frugal F2 is not in yet), the edit reaches exactly its component and no Python suite."""
+    """The edit reaches exactly its component and runs only that component's own Python test files (frugal ISS-296)."""
     res = select.decide(CFG, [path], {"affected": []}, lookups=LOOKUPS)
     assert res["mode"] == "narrow" and res["components"] == [comp]
-    assert res["python"] is False
+    owned = sorted(f for f, c in select.test_component(CFG, ROOT).items() if c == comp)
+    assert owned and res["python_targets"] == owned
 
 
 def test_each_contestant_test_file_is_owned_by_one_component():

@@ -920,13 +920,13 @@ std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_
 }
 
 namespace {
-// frugal: ISS-270  armed over the write phase of a store call: if the call leaves by an exception (a throwing fill callback,
+// frugal: ISS-270  armed over the write phase of a store call: if the call leaves by an exception (a throwing ScopeFill,
 // bad_alloc, a column check), the cells of the open rows are cut back to rows(). Nothing runs per cell on the normal path.
 struct OpenRowsGuard {
   RecordBatch& b;
   bool done = false;
   ~OpenRowsGuard() {
-    if (!done) b.discard_open_rows();
+    if (!done) b.discard_runs();   // frugal: ISS-273  and the run token
   }
 };
 }  // namespace
@@ -936,6 +936,7 @@ struct OpenRowsGuard {
 // frugal: REQ-066
 PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                         std::size_t record) {
+  b.trim_runs();   // frugal: ISS-273  a batch store_rows left runs open on: exact buffers for the appenders below
   begin(m);
   record_ = record;   // frugal: ISS-271
   StoreResult r;
@@ -944,6 +945,8 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   if (!prepared(sb, 1, 0)) {   // frugal: ISS-231
     try {
       esc_.assign(sb.items.size(), StoreBinding::message);
+      irun_.assign(sb.items.size(), 0);   // frugal: ISS-273  no run items here
+      run_shape_ = 0;
       index_items(sb);
     } catch (...) {   // frugal: ISS-266  a failed prepare leaves nothing prepared: the next call prepares (and throws) again
       prep_mode_ = 0;
@@ -1057,6 +1060,33 @@ namespace {
   }
   if (n == 1) b.append_bytes_trusted(col, txt);
   else b.append_bytes_repeat_trusted(col, txt, n);
+}
+
+namespace {
+// frugal: ISS-273  an invalid UTF-8 run cell: counted as bad_utf8_cell counts it; nothing written (null, or "" when not nullable)
+[[gnu::cold, gnu::noinline]] void bad_utf8_run(const Message& m, std::string_view txt, BatchReport& rep, std::size_t record) {
+  ++rep.bad_utf8;
+  rep.first_bad_utf8.note(record, static_cast<std::uint32_t>(txt.data() - m.body().data()));
+}
+}  // namespace
+
+// frugal: ISS-273  store_program's text cell of item k: at the run row of its scope when k is a run item (a null writes nothing),
+// else text_cell
+[[gnu::always_inline]] inline void PlanExtractor::text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col,
+                                                                std::string_view txt, std::size_t n, bool null, BatchReport& rep) {
+  if (const std::uint32_t r = irun_[k]) {
+    if (null) return;
+    if (!trusted_text_ && !valid_utf8(txt)) [[unlikely]] {
+      bad_utf8_run(m, txt, rep, record_);
+      return;
+    }
+    RunCol& rc = rc_[r - 1];
+    const std::size_t at = scope_k_[esc_[k]];
+    if (n == 1) rc.put_bytes(at, txt);
+    else rc.put_bytes_n(at, n, txt);
+    return;
+  }
+  text_cell(m, b, col, txt, n, null, rep);
 }
 
 // frugal: ISS-229
@@ -1305,7 +1335,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
         const std::string_view txt = it.first_rep || it.comp ? part(f, seps, it.comp) : f;
         const bool null = tshape_[k] == 2 && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
         const std::size_t n = scope_n_[esc_[k]];
-        text_cell(m, b, it.col, txt, n, null, rep);   // frugal: ISS-271
+        text_cell_run(m, b, k, it.col, txt, n, null, rep);   // frugal: ISS-271, ISS-273
         done_[k] = n == 1 ? 1 : 2;   // n > 1: a message / parent cell, every row of its scope at once (settle repeats nothing)
         ++typed;
       }
@@ -1313,6 +1343,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
     }
     if (op->kind == op_sib) {   // frugal: ISS-234  the scan's sibling-group rule for one plan item and its raw sibling
       const std::uint32_t kp = titems_[op->first + op->sib_plan], kr = titems_[op->first + 1u - op->sib_plan];
+      assert(!irun_[kr] || done_[kp] == done_[kr]);   // frugal: ISS-273  a run item never reaches the item scan's appenders
       if (done_[kp] || done_[kr] || !((mask >> esc_[kp]) & 1)) return q;   // a partly settled group: the item scan
       const StoreBinding::Item& ip = sb.items[kp];
       const StoreBinding::Item& ir = sb.items[kr];
@@ -1344,11 +1375,13 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
       } else {
         null_item(b, ip, 1);
       }
+      // frugal: ISS-273  a run raw sibling: its cell covers every row of its scope (written with the count, settle skips it)
       if (exact) {   // the raw text only when the typed value is not exact
-        null_item(b, ir, 1);
+        if (!irun_[kr]) null_item(b, ir, 1);
       } else if (tshape_[kr]) {
         const std::string_view txt = ir.first_rep || ir.comp ? part(f, seps, ir.comp) : f;
-        text_cell(m, b, ir.col, txt, 1, tshape_[kr] == 2 && (txt.empty() || hl7_null(txt)), rep);   // "" is the HL7 null (ISS-211); ISS-271
+        text_cell_run(m, b, kr, ir.col, txt, irun_[kr] ? scope_n_[esc_[kr]] : 1, tshape_[kr] == 2 && (txt.empty() || hl7_null(txt)),
+                      rep);   // "" is the HL7 null (ISS-211); ISS-271
         ++typed;
       } else {
         done_[kr] = 0;   // not a string column: null when the row is settled, as an unfilled item
@@ -1604,18 +1637,18 @@ void PlanExtractor::repeat_item(RecordBatch& b, const StoreBinding::Item& it, st
 // frugal: REQ-055
 // frugal: REQ-066
 PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
-                                                     BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill) {
+                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill) {
   rowlist_.clear();
   for (std::size_t i = 0; i < m.segment_count(); ++i)
     if (m.tag(i) == row_tag) rowlist_.push_back({i, kNoSegment});
-  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, fill, sfill);
+  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill);
 }
 
 // frugal: ISS-230
 PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows,
-                                                     BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill) {
+                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill) {
   const std::uint32_t row_tag = rows.empty() || rows.front().seg >= m.segment_count() ? 0 : m.tag(rows.front().seg);
-  return store_rows_impl(m, b, sb, row_tag, rows, rep, record, fill, sfill);
+  return store_rows_impl(m, b, sb, row_tag, rows, rep, record, sfill);
 }
 
 // frugal: ISS-231
@@ -1664,6 +1697,80 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) 
   for (auto& v : by_scope_) v.clear();   // the items of each scope, so the per-row and per-parent loops skip the others
   for (std::size_t k = 0; k < ni; ++k)
     if (esc_[k] < 3) by_scope_[esc_[k]].push_back(static_cast<std::uint32_t>(k));
+  irun_.assign(ni, 0);   // frugal: ISS-273  the run items follow from the column table (prepare_runs, kNoExtras)
+  for (auto& v : rscope_) v.clear();
+  rc_.clear();
+  run_shape_ = 0;
+  runs_view_ = true;
+}
+
+// frugal: ISS-273
+// The run items of a kNoExtras binding in this column table (tshape_): a text item of an op_text field, or the raw sibling of an
+// op_sib field, whose (string) column no other item binds. by_scope_ keeps the other items, rscope_ the run items.
+void PlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
+  const std::size_t ni = sb.items.size(), nc = b.column_count();
+  runs_view_ = true;   // rebuilt below: both views
+  irun_.assign(ni, 0);
+  alt_irun_.assign(ni, 0);
+  rc_.clear();
+  std::vector<unsigned char> uses(nc, 0);
+  for (const StoreBinding::Item& it : sb.items)
+    for (std::size_t c = it.col; c < it.col + it.ncols && c < nc; ++c) uses[c] = static_cast<unsigned char>(uses[c] < 2 ? uses[c] + 1 : 2);
+  const auto take = [&](std::uint32_t k) {
+    const StoreBinding::Item& it = sb.items[k];
+    if (it.kind != StoreBinding::text || it.ncols != 1 || !tshape_[k] || esc_[k] >= 3 || uses[it.col] != 1) return;
+    RunCol r;
+    r.index = it.col;
+    rc_.push_back(r);
+    irun_[k] = static_cast<std::uint32_t>(rc_.size());
+  };
+  for (const TagIdx& t : tidx_) {
+    if (t.op_count == kNoProg) continue;
+    for (std::uint32_t q = 0; q < t.op_count; ++q) {
+      const FieldOp& op = fops_[t.op_first + q];
+      if (op.kind == op_text)
+        for (std::uint32_t j = op.first; j < op.first + op.count; ++j) take(titems_[j]);
+      else if (op.kind == op_sib)
+        take(titems_[op.first + 1u - op.sib_plan]);
+    }
+  }
+  for (std::size_t s = 0; s < 3; ++s) {
+    by_scope_[s].clear();
+    rscope_[s].clear();
+    alt_scope_[s].clear();
+    alt_rscope_[s].clear();
+  }
+  for (std::size_t k = 0; k < ni; ++k)
+    if (esc_[k] < 3) {
+      (irun_[k] ? rscope_ : by_scope_)[esc_[k]].push_back(static_cast<std::uint32_t>(k));
+      alt_scope_[esc_[k]].push_back(static_cast<std::uint32_t>(k));
+    }
+  run_shape_ = shape_key_;
+  run_b_ = nullptr;   // reopen on the next call
+}
+
+// frugal: ISS-273  every run column opened on b (a trim first when runs are open on it: ours or another writer's)
+void PlanExtractor::open_runs(RecordBatch& b) {
+  b.trim_runs();
+  run_base_ = b.rows();
+  run_cap_ = static_cast<std::size_t>(-1);
+  for (RunCol& r : rc_) {
+    r = b.open_run(r.index);
+    run_cap_ = std::min(run_cap_, r.rows);
+  }
+  b.set_run_token(run_token());
+  run_b_ = &b;
+  rows_seen_ = static_cast<std::size_t>(b.rows());
+}
+
+// frugal: ISS-273  room for `rows` rows from run_base_ in every run column (at least doubling: amortized as push_back growth)
+void PlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
+  rows = std::max(rows, 2 * run_cap_);
+  run_cap_ = static_cast<std::size_t>(-1);
+  for (RunCol& r : rc_) {
+    b.grow_run(r, rows);
+    run_cap_ = std::min(run_cap_, r.rows);
+  }
 }
 
 // frugal: ISS-230
@@ -1673,7 +1780,7 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) 
 // column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
 PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
-                                                          const RowFill& fill, const ScopeFill& sfill) {
+                                                          const ScopeFill& sfill) {
   record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
@@ -1714,8 +1821,21 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   OpenRowsGuard guard{b};   // frugal: ISS-270  a throw before end_rows cuts every column back to rows()
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
-  if (ex) set_ids(m);
-  else text_shapes(b, sb);   // frugal: ISS-234
+  if (ex) {
+    set_ids(m);
+  } else {
+    text_shapes(b, sb);   // frugal: ISS-234
+    // frugal: ISS-273  the runs: (re)opened when the batch, its rows or its token changed since our last call; this call's rows fit.
+    // A call into a batch with no rows yet stores in append mode (set_view): nothing to open, grow or trim for a one-call batch.
+    if (run_shape_ != shape_key_) prepare_runs(b, sb);
+    if (!rc_.empty()) set_view(b.rows() != 0);
+    if (runs_view_ && !rc_.empty()) {
+      if (b.run_token() != run_token() || &b != run_b_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);
+      run_k0_ = static_cast<std::size_t>(b.rows()) - run_base_;
+      if (run_k0_ + nrows > run_cap_) grow_runs(b, run_k0_ + nrows);
+      scope_k_[StoreBinding::message] = run_k0_;
+    }
+  }
   // frugal: ISS-234  every segment is visited when its unbound fields go to extras or its name may be escaped (counted); otherwise
   // only the segments whose tag has items of the scopes in hand (store_segment does nothing for the others)
   const bool visit_all = ex && (sb.store_unbound || !trusted_text_);
@@ -1797,6 +1917,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
         xbuffer_ = buf;
       }
       for (const std::uint32_t k : by_scope_[StoreBinding::row]) done_[k] = 0;
+      if constexpr (!EX) {   // frugal: ISS-273
+        for (const std::uint32_t k : rscope_[StoreBinding::row]) done_[k] = 0;
+        scope_k_[StoreBinding::row] = run_k0_ + j;
+      }
       if (seg != kNoSegment) {
         const TagIdx* ti = find_tag(m.tag(seg));
         if (visit_all || (ti && (ti->scopes & 1u))) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, EX, ti);
@@ -1813,7 +1937,6 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       }
       if constexpr (EX)
         if (!buf) b.end_list(sb.extras_col);
-      if (fill) fill(j, seg);
     };
 
     std::size_t gi = 0, j = 0;
@@ -1827,6 +1950,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
       if (par) {
         for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
         scope_n_[StoreBinding::parent] = groups_[gi].count;   // frugal: ISS-234  this parent's rows
+        if constexpr (!EX) {   // frugal: ISS-273
+          for (const std::uint32_t k : rscope_[StoreBinding::parent]) done_[k] = 0;
+          scope_k_[StoreBinding::parent] = run_k0_ + groups_[gi].first;
+        }
       }
       // frugal: ISS-234  only a segment with items of this mask's scopes (B1: a row-tag segment outside the row list with only row
       // items, a segment of a tag with no item, ... is not visited), unless unbound fields or escaped names are kept (visit_all)
@@ -1842,7 +1969,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   };
   if (ex) run(std::true_type{});
   else run(std::false_type{});
+  if (runs_view_)
+    for (RunCol& c : rc_) RecordBatch::close_rows(c, nrows);   // frugal: ISS-273  empty with extras
   b.end_rows(nrows);
+  rows_seen_ = static_cast<std::size_t>(b.rows());
   guard.done = true;
   r.extras = pushed_ - before;
   return r;

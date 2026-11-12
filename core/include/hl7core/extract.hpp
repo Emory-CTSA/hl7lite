@@ -318,11 +318,9 @@ class PlanExtractor {
   // tag is row_tag are filled from that row's own segment (its typed value; every undecoded part goes to that row's extras). Items of any
   // other tag are message-level: their typed value is REPEATED in every row; the extras of the non-row segments (and every field with no
   // binding) are stored once, in the FIRST row (not repeated). With no row_tag segment the message gives one row. THIS FUNCTION ENDS EACH
-  // ROW (end_row); `fill(row, segment_index)` (optional) is called once per row, just before end_row, to fill the caller's other columns
-  // (segment_index = kNoSegment when the message has no row segment). The counters in `rep` count each value once (the repeated message-level
+  // ROW (end_row); the caller's other columns are filled by a ScopeFill. The counters in `rep` count each value once (the repeated message-level
   // values are not counted again). Nothing is dropped. store_message() stays the one-row-per-message default (caller ends the row).
   static constexpr std::size_t kNoSegment = static_cast<std::size_t>(-1);
-  using RowFill = std::function<void(std::size_t row, std::size_t segment)>;
   // frugal: ISS-230  ScopeFill: called once per scope instance and `fill` item (item = index into sb.items; segment = the row segment for
   // row scope, the parent segment for parent scope, kNoSegment for message scope or a row with no parent). It appends exactly ONE value
   // to each column of the item; the extractor repeats it down the rows of the scope. Without a ScopeFill a fill item is null.
@@ -331,7 +329,7 @@ class PlanExtractor {
   using ScopeFill = std::function<void(std::size_t item, std::size_t segment)>;
   std::size_t fill_rows() const { return fill_rows_; }
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
-                         std::size_t record = 0, const RowFill& fill = {}, const ScopeFill& sfill = {});
+                         std::size_t record = 0, const ScopeFill& sfill = {});
   // A row: its segment index and the segment index of its parent (OBR) or kNoSegment.
   struct RowRef {
     std::size_t seg = 0;
@@ -342,9 +340,9 @@ class PlanExtractor {
   // whose tag is the tag of rows.front().seg are row items. Same row/extras rules as above; an empty list gives one row with no segment (no
   // row tag is known, so default-scope items are message level; parent items are null).
   // Every column gets its values per row, but the rows are closed once at the end (b.rows() grows by the row count when this returns;
-  // `fill(row, segment)` runs per row, in order, before that).
+  // that).
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, BatchReport& rep,
-                         std::size_t record = 0, const RowFill& fill = {}, const ScopeFill& sfill = {});
+                         std::size_t record = 0, const ScopeFill& sfill = {});
   // Diagnostic: put() calls issued by store_message/store_rows since construction (one per decoded bound field). A scoped item of an
   // N-row message counts once per scope, not N times. Not reset.
   std::size_t decodes() const { return decodes_; }
@@ -360,7 +358,7 @@ class PlanExtractor {
                             unsigned mask, bool extras, const TagIdx* ti);
   void finish_row(RecordBatch& b, const StoreBinding& sb);
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
-                              BatchReport& rep, std::size_t record, const RowFill& fill, const ScopeFill& sfill);
+                              BatchReport& rep, std::size_t record, const ScopeFill& sfill);
   // frugal: ISS-234  one extras entry: to the open row's list, or to the row buffer while xbuffer_ (store_rows with extras: a row stored
   // before the last non-row segment; its entries are replayed in row order once row 0 holds every non-row extra)
   void push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
@@ -549,6 +547,37 @@ class PlanExtractor {
   std::vector<unsigned char> done_;
   std::vector<std::int32_t> sets_;   // set_id (1-based occurrence of the segment name) per segment of the message in hand
   std::vector<std::pair<std::uint32_t, std::int32_t>> seen_;
+
+  // frugal: ISS-273  open text runs (kNoExtras store_rows). A text item of an op_text field (or the raw sibling of an op_sib field)
+  // whose string column no other item binds is a run item (irun_ = 1 + its rc_ index, decided once per prepare and column table by
+  // prepare_runs): its cells are written at the run's row k (scope_k_) by text_cell_run, a null or "" writes nothing, and the
+  // per-row / settle loops (by_scope_) skip it (rscope_ holds the run items for the done_ resets). The runs stay open across calls on
+  // one batch (RecordBatch::run_token) and reopen when the batch, its rows or the token changed.
+  std::vector<std::uint32_t> irun_;           // per item
+  std::vector<RunCol> rc_;                    // per run column; RunCol::index = the column
+  std::vector<std::uint32_t> rscope_[3];      // run items per effective scope
+  std::size_t scope_k_[3] = {0, 0, 0};        // the run row of the scope instance in hand (row, message, parent)
+  std::size_t run_k0_ = 0;                    // the run row of this call's first row
+  std::uint32_t run_shape_ = 0;               // shape_key_ that irun_ / rc_ were computed for (0: none)
+  const RecordBatch* run_b_ = nullptr;        // the batch the runs are open on
+  std::size_t run_base_ = 0, run_cap_ = 0, rows_seen_ = 0;   // rows() at open; rows every run column holds from it; rows() after the last call
+  // The append view of the same binding (no run item: irun_ all 0, by_scope_ every item, rscope_ empty), swapped in for a call into a
+  // batch with no rows yet: one call cannot amortize opening runs (a one-message batch stays in append mode, as before runs).
+  std::vector<std::uint32_t> alt_irun_;
+  std::vector<std::uint32_t> alt_scope_[3], alt_rscope_[3];
+  bool runs_view_ = true;
+  void set_view(bool runs) {
+    if (runs == runs_view_) return;
+    irun_.swap(alt_irun_);
+    for (std::size_t s = 0; s < 3; ++s) by_scope_[s].swap(alt_scope_[s]), rscope_[s].swap(alt_rscope_[s]);
+    runs_view_ = runs;
+  }
+  std::uint64_t run_token() const { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(this)); }
+  void prepare_runs(const RecordBatch& b, const StoreBinding& sb);
+  void open_runs(RecordBatch& b);
+  void grow_runs(RecordBatch& b, std::size_t rows);
+  void text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col, std::string_view txt, std::size_t n, bool null,
+                     BatchReport& rep);
 };
 
 }  // namespace hl7core

@@ -715,3 +715,134 @@ TEST_CASE("append_last_repeat: n copies of the last value equal n single appends
   RecordBatch e{std::span<const ColumnDesc>(cols)};
   CHECK_THROWS_AS(e.append_last_repeat(0, 1), std::logic_error);   // no value yet
 }
+
+namespace {
+// frugal: ISS-273  run columns: a nullable and a non-nullable string (runs), an int64 written by its appender in the same calls
+constexpr ColumnDesc kRunCols[] = {{"ns", HL7C_T_STRING, HL7C_T_STRING, true}, {"s", HL7C_T_STRING, HL7C_T_STRING, false},
+                                   {"i", HL7C_T_INT64, HL7C_T_INT64, true}};
+
+// row g's text in column c (0 or 1); null: no value (null, or "" in the non-nullable column)
+bool run_null(std::size_t c, std::size_t g) { return c == 0 ? g % 3 == 0 : g % 4 == 0; }
+std::string run_text(std::size_t c, std::size_t g) { return c == 0 ? "v" + std::to_string(g * 37) : std::string(g % 7, 's'); }
+
+// append mode: row g of every column
+void append_row(RecordBatch& a, std::size_t g) {
+  for (std::size_t c = 0; c < 2; ++c) {
+    if (!run_null(c, g)) a.append_bytes(c, run_text(c, g));
+    else if (c == 0) a.append_null(c);
+    else a.append_bytes(c, {});
+  }
+  if (g % 5 == 1) a.append_null(2);
+  else a.append_int(2, static_cast<std::int64_t>(g));
+}
+
+// run mode: rows [g, g + n) of a call at run row k0, as PlanExtractor writes them (the int64 through its appender)
+void run_rows(RecordBatch& r, RunCol (&rc)[2], std::size_t k0, std::size_t g, std::size_t n) {
+  for (RunCol& x : rc)
+    if (x.rows < k0 + n) r.grow_run(x, k0 + n);
+  for (std::size_t j = 0; j < n; ++j) {
+    for (std::size_t c = 0; c < 2; ++c)
+      if (!run_null(c, g + j)) rc[c].put_bytes(k0 + j, run_text(c, g + j));
+    if ((g + j) % 5 == 1) r.append_null(2);
+    else r.append_int(2, static_cast<std::int64_t>(g + j));
+  }
+  for (RunCol& x : rc) RecordBatch::close_rows(x, n);
+}
+
+// the closed rows of two string columns agree (lengths, offsets, validity bits, bytes), whatever the buffers hold past them
+void same_logical(const Column& x, const Column& y) {
+  REQUIRE(y.length == x.length);
+  const auto n = static_cast<std::size_t>(x.length);
+  for (std::size_t k = 0; k <= n; ++k) CHECK(y.offsets[k] == x.offsets[k]);
+  if (x.desc.nullable)
+    for (std::size_t k = 0; k < n; ++k) CHECK(((y.validity[k / 8] >> (k % 8)) & 1) == ((x.validity[k / 8] >> (k % 8)) & 1));
+  const auto bytes = static_cast<std::size_t>(x.offsets[n]);
+  if (bytes) CHECK(std::memcmp(y.data.data(), x.data.data(), bytes) == 0);
+}
+}  // namespace
+
+// frugal: verifies ISS-273
+TEST_CASE("text runs: open_run and close_rows across calls equal append mode; the trim gives the append-mode buffers", "[batch][iss273]") {
+  const std::size_t calls[] = {1, 5, 9, 2, 17, 3};
+  for (const std::size_t pre : {0u, 3u, 8u, 13u})
+    for (const bool hint : {true, false}) {
+      INFO("pre " << pre << " hint " << hint);
+      const ReserveHint h = hint ? ReserveHint{40, 4, 0} : ReserveHint{};
+      RecordBatch a{std::span<const ColumnDesc>(kRunCols), h}, r{std::span<const ColumnDesc>(kRunCols), h};
+      std::size_t g = 0;
+      for (; g < pre; ++g) append_row(a, g), a.end_row(), append_row(r, g), r.end_row();
+      RunCol rc[2] = {r.open_run(0), r.open_run(1)};
+      r.set_run_token(7);
+      const auto base = static_cast<std::size_t>(r.rows());
+      for (const std::size_t n : calls) {
+        run_rows(r, rc, static_cast<std::size_t>(r.rows()) - base, g, n);
+        for (std::size_t j = 0; j < n; ++j) append_row(a, g + j);
+        g += n;
+        a.end_rows(n);
+        r.end_rows(n);
+        for (std::size_t c = 0; c < 2; ++c) same_logical(a.column(c), r.column(c));   // the closed rows, runs still open
+      }
+      CHECK(r.run_token() == 7);
+      r.trim_runs();
+      CHECK(r.run_token() == 0);
+      for (std::size_t c = 0; c < std::size(kRunCols); ++c) {
+        INFO("column " << c);
+        CHECK(same_col(a.column(c), r.column(c)));   // every buffer: the trim leaves exactly the append-mode bytes
+      }
+      append_row(a, g), a.end_row(), append_row(r, g), r.end_row();   // append mode again
+      for (std::size_t c = 0; c < std::size(kRunCols); ++c) CHECK(same_col(a.column(c), r.column(c)));
+    }
+}
+
+// frugal: verifies ISS-273
+TEST_CASE("text runs: a call that throws is cut back by discard_open_rows (token cleared); the reopened runs store as append mode",
+          "[batch][iss273]") {
+  for (const std::size_t pre : {0u, 5u, 8u})
+    for (const int how : {0, 1}) {
+      INFO("pre " << pre << " how " << how);
+      RecordBatch a{std::span<const ColumnDesc>(kRunCols)}, r{std::span<const ColumnDesc>(kRunCols)};
+      std::size_t g = 0;
+      for (; g < pre; ++g) append_row(a, g), a.end_row(), append_row(r, g), r.end_row();
+      RunCol rc[2];
+      std::size_t base = 0;
+      const auto open = [&] {
+        rc[0] = r.open_run(0), rc[1] = r.open_run(1);
+        r.set_run_token(3);
+        base = static_cast<std::size_t>(r.rows());
+      };
+      const auto good = [&](std::size_t n) {
+        run_rows(r, rc, static_cast<std::size_t>(r.rows()) - base, g, n);
+        for (std::size_t j = 0; j < n; ++j) append_row(a, g + j);
+        g += n;
+        a.end_rows(n), r.end_rows(n);
+      };
+      open();
+      good(3);
+      // a failed call of 11 rows, every text cell non-null: how 0 a throw mid-write (a ScopeFill), how 1 end_rows' check (10 int values)
+      const std::size_t k0 = static_cast<std::size_t>(r.rows()) - base;
+      for (RunCol& x : rc) r.grow_run(x, k0 + 11);
+      try {
+        for (std::size_t j = 0; j < 10; ++j) {
+          rc[0].put_bytes(k0 + j, "ghost value"), rc[1].put_bytes(k0 + j, "ghost");
+          r.append_int(2, 9);
+        }
+        if (how == 0) throw std::runtime_error("fill failed");
+        for (RunCol& x : rc) RecordBatch::close_rows(x, 11);
+        r.end_rows(11);
+        FAIL("end_rows passed with a column short");
+      } catch (const std::exception&) {
+        r.discard_runs();   // the extractor's OpenRowsGuard
+      }
+      CHECK(r.run_token() == 0);
+      CHECK(r.rows() == a.rows());
+      for (std::size_t c = 0; c < std::size(kRunCols); ++c) CHECK(same_col(a.column(c), r.column(c)));   // exact again
+      open();
+      good(13);
+      good(2);
+      r.trim_runs();
+      for (std::size_t c = 0; c < std::size(kRunCols); ++c) {
+        INFO("column " << c);
+        CHECK(same_col(a.column(c), r.column(c)));
+      }
+    }
+}

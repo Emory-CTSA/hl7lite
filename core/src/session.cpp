@@ -523,6 +523,7 @@ struct Session::State {
   }
 
   BedOutputs take() {
+    for (RecordBatch& b : out_.bed) b.trim_runs();   // frugal: ISS-273  the batches leave with exact buffers
     BedOutputs o = std::move(out_);
     out_ = fresh();
     for (std::size_t i = 0; i < out_.bed.size() && i < o.bed.size(); ++i) out_.bed[i].reserve_like(o.bed[i]);
@@ -956,7 +957,7 @@ struct Session::State {
       const std::size_t r0 = static_cast<std::size_t>(b.rows());
       xrep_ = {};
       const std::span<const PlanExtractor::RowRef> rr(refs_);
-      ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), {}, sfill_);
+      ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), sfill_);
       rep_.numbers.add(xrep_.values);
       if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
       merge_time(xrep_);

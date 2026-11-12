@@ -1,7 +1,7 @@
 # hl7core: C++20 library with no third-party dependencies, plus its plain-C ABI.
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
 
-add_library(hl7core src/batch.cpp src/message.cpp src/corpus.cpp
+add_library(hl7core src/batch.cpp src/batch_runs.cpp src/message.cpp src/corpus.cpp
             src/json.cpp src/profile.cpp src/recipe_compile.cpp src/recipe.cpp src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
             src/bed_rows.cpp src/session.cpp)
 target_include_directories(hl7core PUBLIC

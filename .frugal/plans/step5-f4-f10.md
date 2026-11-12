@@ -166,6 +166,39 @@ Expected cycles/msg:
 First step (~120 lines, measured alone): run API + append bridge + text sink; expected ~-1.2k cycles/msg vitals, bed flat. Then
 typed cells and repeats, then the post-loop, span fills and Q1-a kinds.
 
+Step 1 tried 2026-11-11/12 and reverted (patch scratchpad fable/r1s1.patch; profiles fable/prof_r1s1, fable/prof_h480). Canon
+identical and tests green, but vs 480a281 (perf stat, best of 9):
+- new g100: instructions +0.8..+1.8%, cycles -0.9..+1.0%;
+- new g1: cycles +5.0..+7.3%;
+- extract-bed g100: cycles +2.2..+5.8%, with no runs opened there.
+
+Profile, cycles/msg:
+- **bed:** the bridge made append_bytes_trusted too large to inline. put_bytes and append_raw went out of line (+945, against
+  -365 for the old appender); memmove +363; check_rows +194 for the run-aware length check.
+- **g1:** each take() gives a fresh batch, so runs open and finish every message: open_runs +2.5k, vector reserve +1.4k,
+  grow_runs +1.2k, finish_runs +1.1k, malloc +3.3k.
+
+Reboot, 2026-11-12: the /tmp scratchpad was wiped.
+- Lost: the saved patches (f4/f6/f7/f10a/f10b, r0, r1a, r1s1, s0), the profiles, reviews 2/3 and the runner snapshots.
+- Recovered from session transcripts into build/meas/ (ignored, persistent): pstat.py, fable/r1_redesign.md and
+  r1_redesign2.md.
+- The vitals20 corpus is rebuilt as build/meas/vitals20.hl7 (20 x bench/data/synth/vitals.hl7).
+- References above to scratchpad paths are historical. The numbers recorded here and in docs/DESIGN.md remain the record.
+
+Night of 2026-11-12, owner answers:
+- S0: remove RowFill and move its two test checks onto the stored rows.
+- Commit each kept step after green tests, both canons and the measurement.
+- Scope: S0..S6 + R5, in order.
+- On a failed invariant or a missed keep rule: revert by reverse patch, record, continue with steps that do not depend on it.
+
+Lessons for a redo:
+- No bridge in the shared appenders. Only columns that no other writer touches become runs; the binding decides that at prepare.
+  The plain appenders and check_rows stay as they are.
+- Opening a run must not allocate. Reuse the capacity reserve_like already gave, so a one-message batch pays nothing beyond a few
+  stores, or does not open runs at all.
+- Exports read the used length from offsets[rows] rather than data.size(). Then readers never mutate the batch (the C ABI thread
+  safety point).
+
 ## Invariants and measurement (unchanged)
 
 Per kept change: ctest green (build/ Debug), `frugal test --changed` green, extract.canon byte-identical, new-Session canon equals

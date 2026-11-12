@@ -99,7 +99,19 @@ bool int_fits(hl7c_type t, std::int64_t v) {
   }
 }
 
+#ifndef NDEBUG
+// frugal: ISS-273  a column's buffers hold exactly its length (debug: no append to a column with an open run, RecordBatch::open_run)
+bool exact_buffers(const Column& c) {
+  const auto n = static_cast<std::size_t>(c.length);
+  if (c.desc.nullable && c.validity.size() != (n + 7) / 8) return false;
+  if (c.desc.type == HL7C_T_LIST || c.desc.type == HL7C_T_EXTRAS) return c.offsets.size() == n + 1;
+  if (is_varlen(c.desc.type)) return c.offsets.size() == n + 1 && c.data.size() == static_cast<std::size_t>(c.offsets.back());
+  return c.data.size() == n * fixed_width(c.desc.type);
+}
+#endif
+
 void put_null(Column& c, std::size_t idx) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!c.desc.nullable) bad("null in a non-nullable column", idx);
   push_validity(c, false);
   switch (c.desc.type) {
@@ -111,6 +123,7 @@ void put_null(Column& c, std::size_t idx) {
 }
 
 void put_int(Column& c, std::size_t idx, std::int64_t v) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!int_fits(c.desc.type, v)) bad("integer does not fit the column type", idx);
   push_validity(c, true);
   switch (c.desc.type) {
@@ -127,6 +140,7 @@ void put_int(Column& c, std::size_t idx, std::int64_t v) {
 }
 
 void put_f64(Column& c, std::size_t idx, double v) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (c.desc.type == HL7C_T_FLOAT32) bad("float64 value into a float32 column (use append_f32)", idx);
   if (c.desc.type != HL7C_T_FLOAT64) bad("not a float column", idx);
   push_validity(c, true);
@@ -137,6 +151,7 @@ void put_f64(Column& c, std::size_t idx, double v) {
 // Typed value straight into the column bytes; the column type must be exactly `want`.
 template <class T>
 void put_typed(Column& c, std::size_t idx, hl7c_type want, T v) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (c.desc.type != want) bad("column type does not match the typed appender", idx);
   push_validity(c, true);
   store<T>(c, v);
@@ -149,6 +164,7 @@ void need(const Column& c, std::size_t idx, hl7c_type want) {
 
 // frugal: ISS-151  check = false: the caller guarantees valid UTF-8 (append_bytes_trusted)
 void put_bytes(Column& c, std::size_t idx, std::string_view v, bool check = true) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!is_varlen(c.desc.type)) bad("not a string/bytes column", idx);
   if (check && c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
   assert(check || c.desc.type != HL7C_T_STRING || valid_utf8(v));
@@ -200,6 +216,7 @@ void fill_arith(std::int64_t* out, std::size_t n, std::int64_t first, std::int64
 
 // frugal: ISS-153
 void put_null_n(Column& c, std::size_t idx, std::size_t n) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!c.desc.nullable) bad("null in a non-nullable column", idx);
   push_validity_n(c, false, n);
   switch (c.desc.type) {
@@ -212,6 +229,7 @@ void put_null_n(Column& c, std::size_t idx, std::size_t n) {
 
 // frugal: ISS-153  the bytes put_int stores, n times
 void put_int_n(Column& c, std::size_t idx, std::int64_t v, std::size_t n) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!int_fits(c.desc.type, v)) bad("integer does not fit the column type", idx);
   push_validity_n(c, true, n);
   auto rep = [&](auto x) { repeat(c.data, &x, sizeof x, n); };
@@ -229,6 +247,7 @@ void put_int_n(Column& c, std::size_t idx, std::int64_t v, std::size_t n) {
 
 // frugal: ISS-153  n copies of v: one UTF-8 check, one data resize, offsets computed (at + k * |v|)
 void put_bytes_n(Column& c, std::size_t idx, std::string_view v, std::size_t n, bool check) {
+  assert(exact_buffers(c));   // frugal: ISS-273
   if (!is_varlen(c.desc.type)) bad("not a string/bytes column", idx);
   if (check && c.desc.type == HL7C_T_STRING && !valid_utf8(v)) bad("invalid UTF-8", idx);
   assert(check || c.desc.type != HL7C_T_STRING || valid_utf8(v));
@@ -510,6 +529,7 @@ void RecordBatch::list_push_extra_trusted(std::size_t c, std::string_view segmen
 void RecordBatch::end_list(std::size_t c) {
   Column& col = cols_.at(c);
   if (col.desc.type != HL7C_T_LIST && col.desc.type != HL7C_T_EXTRAS) bad("not a list column", c);
+  assert(exact_buffers(col));   // frugal: ISS-273
   push_validity(col, true);
   col.offsets.push_back(col.children[0].length);
   ++col.length;
@@ -563,6 +583,7 @@ void copy_elems(Column& ch, std::size_t lo, std::size_t k) {
 void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
   Column& col = cols_.at(c);
   if (col.desc.type == HL7C_T_EXTRAS) bad("repeat of an extras column", c);
+  assert(exact_buffers(col));   // frugal: ISS-273
   if (col.length == 0) bad("repeat of a column with no value", c);
   if (n == 0) return;
   const auto last = static_cast<std::size_t>(col.length - 1);
@@ -620,6 +641,7 @@ void RecordBatch::append_copy_last(std::size_t dst, std::size_t src, std::size_t
   const hl7c_type t = s.desc.type;
   if (t != d.desc.type || is_varlen(t) || t == HL7C_T_LIST || t == HL7C_T_EXTRAS) bad("copy between columns of another or variable-width type", dst);
   if (s.length == 0) bad("copy from a column with no value", src);
+  assert(exact_buffers(d));   // frugal: ISS-273
   if (n == 0) return;
   const auto last = static_cast<std::size_t>(s.length - 1);
   if (!valid_at(s, last)) return put_null_n(d, dst, n);

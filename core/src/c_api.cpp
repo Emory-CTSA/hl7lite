@@ -337,7 +337,8 @@ hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* ou
   const Column* c;
   if (auto s = resolve(b, col, -1, c); s.code) return s;
   const bool has = c->desc.nullable;
-  *out = {has ? c->validity.data() : nullptr, has ? static_cast<int64_t>(c->validity.size()) : 0, 1};
+  // frugal: ISS-273  logical lengths: a column with an open run keeps buffers sized to their capacity
+  *out = {has ? c->validity.data() : nullptr, has ? (c->length + 7) / 8 : 0, 1};
   return ok();
 }
 
@@ -347,7 +348,7 @@ hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl
   if (auto s = resolve(b, col, child, c); s.code) return s;
   const hl7c_type t = c->desc.type;
   if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) *out = {nullptr, 0, 0};
-  else if (hl7core::is_varlen(t)) *out = {c->data.data(), static_cast<int64_t>(c->data.size()), 1};
+  else if (hl7core::is_varlen(t)) *out = {c->data.data(), c->offsets[static_cast<std::size_t>(c->length)], 1};   // frugal: ISS-273
   else *out = {c->data.data(), c->length, static_cast<int32_t>(hl7core::fixed_width(t))};
   return ok();
 }
@@ -356,7 +357,8 @@ hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child,
   if (!out) return err(HL7C_E_ARG, 3);
   const Column* c;
   if (auto s = resolve(b, col, child, c); s.code) return s;
-  *out = {c->offsets.data(), static_cast<int64_t>(c->offsets.size()), 8};
+  // frugal: ISS-273  length + 1 offsets (none for a fixed-width column)
+  *out = {c->offsets.data(), c->offsets.empty() ? 0 : c->length + 1, 8};
   return ok();
 }
 

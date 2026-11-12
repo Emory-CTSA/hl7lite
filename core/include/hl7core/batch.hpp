@@ -115,6 +115,19 @@ struct RunCol {
     next = k + 1;
     mark(k);
   }
+  // frugal: ISS-273  v in rows [k, k + n) (n >= 1)
+  void put_bytes_n(std::size_t k, std::size_t n, std::string_view v) {
+    assert(is_varlen(col->desc.type) && k >= next && n);
+    for (; next < k; ++next) off[next] = static_cast<std::int64_t>(pos);
+    if (v.size() * n > cap - pos) grow(v.size() * n);
+    for (std::size_t j = 0; j < n; ++j) {
+      if (!v.empty()) std::memcpy(data + pos, v.data(), v.size());
+      pos += v.size();
+      off[k + j] = static_cast<std::int64_t>(pos);
+      mark(k + j);
+    }
+    next = k + n;
+  }
 
  private:
   void mark(std::size_t k) {
@@ -268,6 +281,28 @@ class RecordBatch {
   void reserve_like(const RecordBatch& o) {
     for (std::size_t i = 0; i < cols_.size() && i < o.cols_.size(); ++i) reserve_like(cols_[i], o.cols_[i]);
   }
+  // frugal: ISS-273  open text runs across store calls (PlanExtractor, kNoExtras store_rows). A writer that owns some string columns
+  // opens a run per column with open_run (sized to the buffers' existing capacity: no allocation; rows written at k from the
+  // column's length at open, RunCol::put_bytes / put_bytes_n, a null writes nothing), sets its nonzero token, and before each
+  // end_rows(n) advances every run column with close_rows. Between calls the batch is closed (length == rows() for all columns) but
+  // a run column's buffers stay sized to their capacity: readers use logical lengths (offsets[length], length + 1 offsets,
+  // (length + 7) / 8 validity bytes), and any other writer must trim_runs() first (no appender may touch a run column while the
+  // token is set; debug builds assert exact buffers in the appenders). discard_runs (a failed call) and trim_runs cut back and clear the token.
+  std::uint64_t run_token() const { return run_token_; }
+  void set_run_token(std::uint64_t t) { run_token_ = t; }
+  RunCol open_run(std::size_t c);                 // a string/bytes column of a closed batch, its buffers exact
+  void grow_run(RunCol& r, std::size_t rows);     // room for `rows` rows from r.base (validity, offsets; data grows in put_bytes)
+  static void close_rows(RunCol& r, std::size_t n) {
+    assert(r.off);
+    const std::size_t end = static_cast<std::size_t>(r.col->length) - r.base + n;
+    for (; r.next < end; ++r.next) r.off[r.next] = static_cast<std::int64_t>(r.pos);
+    r.col->length += static_cast<std::int64_t>(n);
+  }
+  void trim_runs() noexcept {   // exact buffers again (a closed batch: no row open)
+    if (run_token_) discard_open_rows(), run_token_ = 0;
+  }
+  // discard_open_rows for a writer that may have runs open (a failed call): the open rows cut back, the token cleared
+  void discard_runs() noexcept { discard_open_rows(), run_token_ = 0; }
 
  private:
   static void reserve_like(Column& c, const Column& o) {
@@ -279,6 +314,7 @@ class RecordBatch {
   std::vector<Column> cols_;
   std::int64_t rows_ = 0;
   int kind_ = -1;
+  std::uint64_t run_token_ = 0;   // frugal: ISS-273  0: exact buffers
 };
 
 }  // namespace hl7core
