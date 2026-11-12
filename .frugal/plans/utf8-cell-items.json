@@ -1,0 +1,7 @@
+[
+  {"ref": "$bug", "type": "issue", "tags": ["bug"],
+   "title": "An invalid UTF-8 cell makes a store call throw instead of being counted and skipped",
+   "body": "With untrusted text, PlanExtractor passes the cell to RecordBatch's checked string appenders (batch.cpp:153/233), which throw std::logic_error(\"invalid UTF-8\"). The store call fails; since ISS-270 the batch is cut back, but the whole message is lost and the C ABI reports HL7C_E_INTERNAL.\n\nOwner decision (2026-11-11): count the cell as an error and skip it (null, or the column's empty value when not nullable); the rest of the message stores.\n\nAcceptance:\n- a message with one invalid UTF-8 cell stores every other cell;\n- the bad cell is null and counted in the BatchReport (kind and first position, like other bad cells);\n- store_message and store_rows both covered;\n- trusted text is unchanged (no per-cell cost);\n- canon unchanged.",
+   "needs": ["impl", "test"],
+   "links": {"part_of": ["REQ-034"]}}
+]

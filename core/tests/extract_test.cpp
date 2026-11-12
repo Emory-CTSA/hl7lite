@@ -1155,8 +1155,8 @@ TEST_CASE("text items: \"\" (HL7 null), an empty and an absent field are null; a
 TEST_CASE("text items: UTF-8 is validated unless the caller trusts the message") {
   CHECK(text_store("PID|1||h\xC3\xA9llo", 3, false, 0).text == "h\xC3\xA9llo");
   CHECK(text_store("PID|1||h\xC3\xA9llo", 3, false, 0, true).text == "h\xC3\xA9llo");
-  CHECK_THROWS(text_store("PID|1||a\xFF" "b", 3, false, 0));
-}
+  // frugal: ISS-271  untrusted invalid text is still validated: it no longer throws, the cell is null (counted; see the ISS-271 test)
+  CHECK(text_store("PID|1||a\xFF" "b", 3, false, 0).null);}
 
 // frugal: verifies ISS-229
 TEST_CASE("text items: a column that is not a nullable string leaves the field to extras; store_rows repeats a message item per row") {
@@ -3040,13 +3040,13 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
   }
 
   SECTION("store_message: a column write throws after earlier columns were written") {
-    // PID-5 holds bytes that are not UTF-8: column 0 (and the segment's other cells) are written before it throws
-    const string bad = head.substr(0, head.size() - 4) + "\xff\xfe\r";
-    REQUIRE(parse(bad, m).ok());
+    // (ISS-271: invalid UTF-8 no longer throws.) Column 2 is a non-nullable int32: the text item bound to it stores nothing (not a string
+    // column), so finish_row appends a null there and the column check throws after columns 0 and 1 were written.
+    REQUIRE(parse(head, m).ok());
     PlanExtractor::StoreBinding mb = sb;
     mb.items.pop_back();   // no fill item: store_message has no callback
     mb.extras_col = 3;
-    constexpr ColumnDesc mcols[] = {cols[0], cols[1], cols[2], cols[4]};
+    constexpr ColumnDesc mcols[] = {cols[0], cols[1], {"i", HL7C_T_INT32, HL7C_T_INT32, false}, cols[4]};
     RecordBatch b{std::span<const ColumnDesc>(mcols)};
     ex.set_trusted_text(false);
     bool threw = false;
@@ -3058,12 +3058,100 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
     REQUIRE(threw);
     CHECK(b.rows() == 0);
     check_closed(b);
-    REQUIRE(parse(head, m).ok());
-    (void)ex.store_message(m, b, mb, rep);
+    // the extractor still works: a batch with a string column 2 takes the message
+    constexpr ColumnDesc gcols[] = {cols[0], cols[1], cols[2], cols[4]};
+    RecordBatch g{std::span<const ColumnDesc>(gcols)};
+    (void)ex.store_message(m, g, mb, rep);
+    g.end_row();
+    REQUIRE(g.rows() == 1);
+    check_closed(g);
+    const Column& k = g.column(0);
+    CHECK(string(reinterpret_cast<const char*>(k.data.data()), static_cast<std::size_t>(k.offsets[1])) == "123");
+  }
+}
+
+// frugal: verifies ISS-271
+TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or empty), the rest of the message stores") {
+  const string bad = "\xff\xfe";
+  const string head = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||" + bad + "\r";
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor ex{EngineContext(tp)};
+  ex.set_trusted_text(false);
+  Message m;
+  BatchReport rep;
+  const auto pos5 = static_cast<std::uint32_t>(head.find(bad));
+
+  SECTION("store_message, nullable columns") {
+    constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                   {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+    SBk sb;
+    sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text}};
+    sb.extras_col = 3;
+    sb.store_unbound = true;
+    const string text = head + "OBX|1|NM|A||1";
+    REQUIRE(parse(text, m).ok());
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    REQUIRE_NOTHROW(ex.store_message(m, b, sb, rep, 4));
     b.end_row();
     REQUIRE(b.rows() == 1);
     check_closed(b);
-    const Column& k = b.column(0);
-    CHECK(string(reinterpret_cast<const char*>(k.data.data()), static_cast<std::size_t>(k.offsets[1])) == "123");
+    CHECK(str_at(b, 0, 0) == "123");
+    CHECK(!valid(b, 1, 0));
+    CHECK(str_at(b, 2, 0) == "A");
+    CHECK(rep.bad_utf8 == 1);
+    CHECK(rep.first_bad_utf8.index == 4);
+    CHECK(rep.first_bad_utf8.pos == pos5);
+  }
+
+  SECTION("store_message, non-nullable column: empty") {
+    constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, false}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, false}};
+    SBk sb;
+    sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message}};
+    sb.extras_col = SBk::kNoExtras;
+    REQUIRE(parse(head, m).ok());
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    REQUIRE_NOTHROW(ex.store_message(m, b, sb, rep));
+    b.end_row();
+    REQUIRE(b.rows() == 1);
+    CHECK(str_at(b, 0, 0) == "123");
+    CHECK(str_at(b, 1, 0).empty());
+    CHECK(rep.bad_utf8 == 1);
+    CHECK(rep.first_bad_utf8.pos == pos5);
+  }
+
+  SECTION("store_rows: a message cell (all rows) and one row cell") {
+    constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                   {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+    SBk sb;
+    sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text}};
+    sb.extras_col = 3;
+    sb.store_unbound = true;
+    const string text = head + "OBX|1|NM|A||1\rOBX|2|NM|" + bad + "||2\rOBX|3|NM|C||3";
+    REQUIRE(parse(text, m).ok());
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    REQUIRE_NOTHROW(ex.store_rows(m, b, sb, kObx, rep, 7));
+    REQUIRE(b.rows() == 3);
+    check_closed(b);
+    for (std::size_t r = 0; r < 3; ++r) {
+      CHECK(str_at(b, 0, r) == "123");
+      CHECK(!valid(b, 1, r));
+    }
+    CHECK(str_at(b, 2, 0) == "A");
+    CHECK(!valid(b, 2, 1));
+    CHECK(str_at(b, 2, 2) == "C");
+    CHECK(rep.bad_utf8 == 2);   // the PID-5 cell once (not once per row), the OBX-3 cell
+    CHECK(rep.first_bad_utf8.index == 7);
+    CHECK(rep.first_bad_utf8.pos == pos5);
+    std::int64_t seen = -2;
+    for_each_counter(rep, [&](const char*, std::string_view k, std::int64_t v) {
+      if (k == "bad_utf8") seen = v;
+    });
+    CHECK(seen == 2);
   }
 }

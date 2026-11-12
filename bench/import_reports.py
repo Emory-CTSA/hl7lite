@@ -60,7 +60,7 @@ def rescue_md(path, verified=False):
         c = [x.strip() for x in ln.strip().strip("|").split("|")]
         if len(c) not in (10, 12) or c[0] in ("contestant",) or c[0].startswith("---"):
             continue
-        threads, mps, mbs = _num(c[2]), _num(c[3]), _num(c[4])
+        threads, mbs = _num(c[2]), _num(c[4])
         if mbs is None or threads is None or not c[0]:
             continue
         r = {"schema": run_bench.SCHEMA, "contestant": c[0], "version": c[1], "task": task, "class": cls,

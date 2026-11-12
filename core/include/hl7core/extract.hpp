@@ -524,7 +524,11 @@ class PlanExtractor {
   // frugal: ISS-236  n > 1: the cell covers n rows (written once with the count)
   bool store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras, BatchReport& rep,
                   std::size_t n = 1);
+  // frugal: ISS-271  one text cell (n rows) into a string column: null cells as null; untrusted text is validated once, and an invalid
+  // cell is counted (rep.bad_utf8, first_bad_utf8) and stored as null (the column's empty value when not nullable) instead of throwing
+  void text_cell(const Message& m, RecordBatch& b, std::size_t col, std::string_view txt, std::size_t n, bool null, BatchReport& rep);
   bool trusted_text_ = false;
+  std::size_t record_ = 0;   // frugal: ISS-271  the caller's record ordinal of the store call in hand (first_bad_utf8)
   bool no_extras_ = false;   // frugal: ISS-234  the store call in hand has a kNoExtras binding
   unsigned ver_ = 0;
   bool have_ver_ = false;

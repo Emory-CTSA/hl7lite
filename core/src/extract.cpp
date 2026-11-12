@@ -937,6 +937,7 @@ struct OpenRowsGuard {
 PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                         std::size_t record) {
   begin(m);
+  record_ = record;   // frugal: ISS-271
   StoreResult r;
   const std::size_t before = pushed_;
   done_.assign(sb.items.size(), 0);
@@ -976,7 +977,7 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
     const ColumnDesc& d = b.column(it.col).desc;
     if (d.type != HL7C_T_UINT16 || !d.nullable) return false;
     const std::uint32_t idx = dictionary(static_cast<StoreBinding::Kind>(it.kind)).intern(f);
-    if (idx == TextDictionary::kFull) return ++rep.dict_full, false;   // counted: the field goes whole to extras or stays null   // counted: the field goes whole to extras or stays null
+    if (idx == TextDictionary::kFull) return ++rep.dict_full, false;   // counted: the field goes whole to extras or stays null
     b.append_u16(it.col, static_cast<std::uint16_t>(idx));
     return true;
   }
@@ -1027,6 +1028,37 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
   return true;
 }
 
+namespace {
+// frugal: ISS-271  the rare invalid-UTF-8 cell, out of the hot text path: counted, stored null (empty when not nullable)
+[[gnu::cold, gnu::noinline]] void bad_utf8_cell(const Message& m, RecordBatch& b, std::size_t col, std::string_view txt, std::size_t n,
+                                                BatchReport& rep, std::size_t record) {
+  ++rep.bad_utf8;
+  rep.first_bad_utf8.note(record, static_cast<std::uint32_t>(txt.data() - m.body().data()));
+  if (b.column(col).desc.nullable) {
+    if (n == 1) b.append_null(col);
+    else b.append_null_repeat(col, n);
+  } else {
+    b.append_bytes_repeat_trusted(col, {}, n);
+  }
+}
+}  // namespace
+
+// frugal: ISS-271
+[[gnu::always_inline]] inline void PlanExtractor::text_cell(const Message& m, RecordBatch& b, std::size_t col, std::string_view txt, std::size_t n,
+                                                            bool null, BatchReport& rep) {
+  if (null) {
+    if (n == 1) b.append_null(col);
+    else b.append_null_repeat(col, n);
+    return;
+  }
+  if (!trusted_text_ && !valid_utf8(txt)) [[unlikely]] {   // the one check of the cell; the trusted appenders below do not check again
+    bad_utf8_cell(m, b, col, txt, n, rep, record_);
+    return;
+  }
+  if (n == 1) b.append_bytes_trusted(col, txt);
+  else b.append_bytes_repeat_trusted(col, txt, n);
+}
+
 // frugal: ISS-229
 // Text item (cost 1): the field text goes straight into its nullable string column, no plan lookup. false = the column has another shape
 // and the caller stores the field whole in extras. Text the item does not store (other repetitions, other components) goes to extras.
@@ -1059,17 +1091,7 @@ bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, s
     }
   }
   const bool null = d.nullable && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
-  if (n != 1) {   // frugal: ISS-236  a message / parent cell: every row of its scope at once
-    if (null) b.append_null_repeat(it.col, n);
-    else if (trusted_text_) b.append_bytes_repeat_trusted(it.col, txt, n);
-    else b.append_bytes_repeat(it.col, txt, n);
-  } else if (null) {
-    b.append_null(it.col);
-  } else if (trusted_text_) {
-    b.append_bytes_trusted(it.col, txt);
-  } else {
-    b.append_bytes(it.col, txt);
-  }
+  text_cell(m, b, it.col, txt, n, null, rep);   // frugal: ISS-236  n != 1: a message / parent cell, every row of its scope at once
   if (extras)
     for (std::size_t s = rest, k = 1; s != std::string_view::npos && s < f.size(); ++k) {
       std::size_t e = f.find(seps.rep, s);
@@ -1283,17 +1305,8 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
         const std::string_view txt = it.first_rep || it.comp ? part(f, seps, it.comp) : f;
         const bool null = tshape_[k] == 2 && (txt.empty() || hl7_null(txt));   // "" is the HL7 null (ISS-211)
         const std::size_t n = scope_n_[esc_[k]];
-        if (n == 1) {
-          if (null) b.append_null(it.col);
-          else if (trusted_text_) b.append_bytes_trusted(it.col, txt);
-          else b.append_bytes(it.col, txt);
-          done_[k] = 1;
-        } else {   // a message / parent cell: every row of its scope at once (settle repeats nothing)
-          if (null) b.append_null_repeat(it.col, n);
-          else if (trusted_text_) b.append_bytes_repeat_trusted(it.col, txt, n);
-          else b.append_bytes_repeat(it.col, txt, n);
-          done_[k] = 2;
-        }
+        text_cell(m, b, it.col, txt, n, null, rep);   // frugal: ISS-271
+        done_[k] = n == 1 ? 1 : 2;   // n > 1: a message / parent cell, every row of its scope at once (settle repeats nothing)
         ++typed;
       }
       continue;
@@ -1335,9 +1348,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
         null_item(b, ir, 1);
       } else if (tshape_[kr]) {
         const std::string_view txt = ir.first_rep || ir.comp ? part(f, seps, ir.comp) : f;
-        if (tshape_[kr] == 2 && (txt.empty() || hl7_null(txt))) b.append_null(ir.col);   // "" is the HL7 null (ISS-211)
-        else if (trusted_text_) b.append_bytes_trusted(ir.col, txt);
-        else b.append_bytes(ir.col, txt);
+        text_cell(m, b, ir.col, txt, 1, tshape_[kr] == 2 && (txt.empty() || hl7_null(txt)), rep);   // "" is the HL7 null (ISS-211); ISS-271
         ++typed;
       } else {
         done_[kr] = 0;   // not a string column: null when the row is settled, as an unfilled item
@@ -1663,6 +1674,7 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) 
 PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
                                                           const RowFill& fill, const ScopeFill& sfill) {
+  record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
   // validate the row list before anything is written

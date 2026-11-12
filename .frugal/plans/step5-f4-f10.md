@@ -123,8 +123,48 @@ Design answers (review 3 recommendation; accepted by the owner 2026-11-11; start
 - Q3 order: R2, R3, then R0, then R1 (with Q1-a/b kinds), R6, R5, R4, then Q1-c / Q2. R1x after R1 if extract-bed still needs it.
 - Every R item is measured on extract-bed u0/u1 against the 0.95 gate as well as on Session (no > 1% regression).
 
-Items (proposed, not registered; confirm before `frugal items apply`): one issue per R0-R6 and R1x, each part_of ISS-234 (R0, R1x,
-R2, R5, R6 also reach ISS-236); Q1/Q2 as features after 7b S3.
+Items: registered 2b2fb0a as ISS-258 (R2), ISS-259 (R3), ISS-260 (R0), ISS-261 (R1), ISS-262 (R6), ISS-263 (R5), ISS-264 (R4),
+ISS-265 (R1x); Q1/Q2 as features after 7b S3.
+
+## Round 2 results (2026-11-11)
+
+perf stat per message, core 7, interleaved best-of-9, each against the previous kept build.
+
+| # | Change | Outcome | Measured |
+|---|---|---|---|
+| R2 | plan_at (OBX-5 plan from the held tag and cursor), f32 one-token direct decode, no null scan on a clean field | kept c5b015d (ISS-258) | cycles vs ddbd30e: vitals g100 new Session -1.9%, extract-bed -1.3%; mixed bed -1.0%; others -0.2..-0.8% |
+| R3 | TimeResolver::resolve_inplace; dt cell straight to dt_token; digits only with a digits column | kept bfe2480 (ISS-259) | extract-bed g100 cycles -1.0..-1.3%; new Session cycles flat (vitals instructions -1.0%) |
+| R0 | lazy per-message tags/TagIdx index | reverted, retired (ISS-260) | new g100 instructions +0.1..+0.3%, cycles +0.7 / -0.8 / +1.5% (vitals / mixed / waveform); bed flat. Roles must stay per call (the binding decides them), so only tags were cached: too thin to pay |
+| R1a | per-group run_open/run_close row pass | reverted (ISS-261 open) | new g100 instructions +0.3..+1.0%, cycles +2.4..+3.6%; bed +0.9..+1.2%. Run setup and teardown per group (~2.0k cycles/msg in the profile) outweighs the per-cell saving at ~2.5 rows per group |
+
+Also found and fixed on the way:
+- ISS-266 (dbdd7d8): a prepare that throws left the binding marked prepared.
+- ISS-270 (0b630bb): a store call that throws left partial rows in the batch; `RecordBatch::discard_open_rows`.
+
+Gates at bfe2480:
+- extract-bed g100 u0 / Session: 0.97 / 0.96 / 0.98 (pass);
+- phase-2 new/old full-take g100: 0.894 / 0.827 / 0.914 (fail).
+
+### R1 redesign (Fable, scratchpad fable/r1_redesign.md)
+
+The gain of runs is in the write, not in the visiting order. The design:
+- Keep today's row-wise visiting order, which also keeps the fold stream order. It does not depend on DES-049 or R0.
+- Replace only the sink. Every nullable or string non-list column is a run open for the whole batch, written at an absolute row
+  index k0 + j.
+- An unwritten row is null. end_rows advances every run column by n.
+- Append calls on a run column write at its cursor, so ScopeFill, store_message and the C ABI work unchanged.
+- The run mask is decided at prepare; each call does only a key compare, reserve_rows and k0.
+- There is no sizing pass: string data grows on demand, fixed-width and validity grow geometrically.
+- take() and the C ABI accessors call finish_runs. RunCol holds a column index, not a pointer, because take() moves the columns.
+- A throw cuts back via discard_open_rows.
+
+Expected cycles/msg:
+- vitals g100: -3.7..-4.3k of the 5.7k gap (new/old ~0.98-1.0);
+- mixed and waveform: -1.5..-2.5k;
+- extract-bed through R1x: -1.5..-2.5k on vitals.
+
+First step (~120 lines, measured alone): run API + append bridge + text sink; expected ~-1.2k cycles/msg vitals, bed flat. Then
+typed cells and repeats, then the post-loop, span fills and Q1-a kinds.
 
 ## Invariants and measurement (unchanged)
 

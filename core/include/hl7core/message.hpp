@@ -361,6 +361,8 @@ struct BatchReport {
   std::size_t undecoded = 0;                       // plan entries / extra tokens the extract layer could not store (no column for the target, P6b)
   std::size_t escaped_names = 0;                    // segment names with invalid UTF-8 stored with `\xNN` escapes (extras child; per store call)
   std::size_t dict_full = 0;                       // dictionary fields refused because the text dictionary was full (65534 texts; frugal: ISS-099): stored whole in extras, or null without an extras column
+  std::size_t bad_utf8 = 0;                        // frugal: ISS-271  string cells with invalid UTF-8 (untrusted text), stored as null / "" instead of failing the call
+  FirstTooWide first_bad_utf8;                      // batch position of the first one + its field's byte offset
   bool error = false;                            // too_wide > 0
   FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
   // frugal: ISS-234  dt values by TimeCounter index (TimeErr name of each bad token, gap_shifted / fold_second of a stored value); also
@@ -390,6 +392,9 @@ void for_each_counter(const BatchReport& r, F&& fn) {
   fn("", "escaped_names", static_cast<std::int64_t>(r.escaped_names));
   fn("", "dict_full", static_cast<std::int64_t>(r.dict_full));
   for_each_number_counter(r.values, r.first_too_wide, true, fn);   // frugal: ISS-211  numbers.empty: `""` and empty list tokens (Q9)
+  fn("", "bad_utf8", static_cast<std::int64_t>(r.bad_utf8));   // frugal: ISS-271  appended last: earlier counter indexes unchanged
+  fn("", "first_bad_utf8_index", r.first_bad_utf8.index_or_none());
+  fn("", "first_bad_utf8_pos", r.first_bad_utf8.pos_or_none());
 }
 
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad
