@@ -3245,3 +3245,87 @@ TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding w
     CHECK(x.data == y.data);
   }
 }
+
+// frugal: verifies ISS-274
+// Fixed-width run items (a timestamp at message / parent scope, an OBR-8 that copies OBR-7 when empty, a three-column timestamp group and
+// a float32 per row): the same binding with and without an extras column holds the same cells after every call, a throwing call
+// included, and the trimmed buffers (validity, zeroed slots) equal the appended ones byte for byte.
+TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copies equal the append path, call after call") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"obr8", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"x14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"x14p", HL7C_T_UINT8, HL7C_T_UINT8, true},              {"x14z", HL7C_T_INT16, HL7C_T_INT16, true},
+                                 {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},          {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+  constexpr std::size_t kBound = std::size(cols) - 1;
+  SBk sx;
+  sx.items = {{.tag = kPid, .field = 7, .col = 0, .ncols = 1, .scope = SBk::message},
+              {.tag = kObrT, .field = 7, .col = 1, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObrT, .field = 8, .col = 2, .ncols = 1, .scope = SBk::parent, .empty_from = 2},
+              {.tag = kObx, .field = 14, .col = 3, .ncols = 3},
+              {.tag = kObx, .field = 5, .col = 6, .ncols = 1},
+              {.col = 7, .ncols = 1, .kind = SBk::fill}};
+  sx.extras_col = kBound;
+  sx.store_unbound = false;
+  SBk sn = sx;
+  sn.extras_col = SBk::kNoExtras;
+  const string msh = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r";
+  const string t1 = msh + "PID|1||1||x|19800101\rOBR|1|||P|||20240103000000|\rOBX|1|NM|A||1.5||||||||20240104000102+0100\rOBX|2|NM|B||2||||||||\r"
+                          "OBR|2|||P|||20240105000000|20240106000000\rOBX|1|NM|C||x||||||||bad\rOBX|2|NM|D||4||||||||20240107\r"
+                          "OBR|3|||P|||\"\"|\"\"\rOBX|1|NM|E||5";
+  const string t2 = msh + "PID|1||1||x|\"\"\rOBR|1|||P|||20240108000000|\rOBX|1|NM|F||6||||||||2024010900";
+  const string t3 = msh + "PID|1||1||x|19900202";
+  Message m1, m2, m3;
+  REQUIRE(parse(t1, m1).ok());
+  REQUIRE(parse(t2, m2).ok());
+  REQUIRE(parse(t3, m3).ok());
+  using RR = PlanExtractor::RowRef;
+  const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {9, 8}}, rows2 = {{3, 2}}, rows3 = {};
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
+  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  BatchReport rx, rn;
+  int fills = 0, fail_at = -1;
+  const auto fill = [&](RecordBatch& b) {
+    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
+      if (++fills == fail_at) throw std::runtime_error("fill failed");
+      b.append_i32(7, static_cast<std::int32_t>(seg));
+    });
+  };
+  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const Message* ms[] = {&m1, &m2, &m3};
+  const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
+  for (int call = 0; call < 50; ++call) {
+    INFO("call " << call);
+    const int w = call % 7 == 3 ? 1 : call % 11 == 5 ? 2 : 0;
+    const bool fail = call == 14 || call == 36;   // t1: a throw in the third row's fill, run cells already written
+    const std::span<const RR> rows(*rs[w]);
+    for (int side = 0; side < 2; ++side) {
+      fills = 0, fail_at = fail ? 3 : -1;
+      PlanExtractor& e = side ? en : ex;
+      RecordBatch& b = side ? bn : bx;
+      if (fail) {
+        CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx), std::runtime_error);
+      } else {
+        e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx);
+      }
+    }
+    REQUIRE(bn.rows() == bx.rows());
+    for (std::size_t c = 0; c < kBound; ++c) {
+      INFO(cols[c].name);
+      CHECK(same_cells(bx.column(c), bn.column(c)));
+    }
+  }
+  CHECK(bn.run_token() != 0);
+  bn.trim_runs();
+  check_closed(bn);
+  for (std::size_t c = 0; c < kBound; ++c) {
+    INFO(cols[c].name);
+    const Column& x = bx.column(c);
+    const Column& y = bn.column(c);
+    CHECK(x.length == y.length);
+    CHECK(x.validity == y.validity);
+    CHECK(x.data == y.data);
+  }
+}

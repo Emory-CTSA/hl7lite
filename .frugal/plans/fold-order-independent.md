@@ -2,7 +2,7 @@
 
 Trace: OBJ-001 > CAP-002 > REQ-020. Builds on DES-033 / ISS-123 (stateful fold resolution), DES-022 (offset
 repair as data) and ISS-136 (state persists across take/flush). Independent of R1 (ISS-261): R1 keeps the visit
-order (fable/r1_redesign.md).
+order (.frugal/plans/r1-redesign-1.md).
 
 ## Today
 

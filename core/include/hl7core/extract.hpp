@@ -576,6 +576,18 @@ class PlanExtractor {
   void prepare_runs(const RecordBatch& b, const StoreBinding& sb);
   void open_runs(RecordBatch& b);
   void grow_runs(RecordBatch& b, std::size_t rows);
+  // frugal: ISS-274  fixed-width run items: a plan item (op_plan, or the plan item of an op_sib) whose columns are all nullable float32
+  // or a timestamp group (timestamp_ns, optional u8 precision, optional i16 zone), no other item binds them, and whose empty_from
+  // source (if any) is a run item too. irun_[k] = 1 + the rc_ index of its first column, its columns consecutive in rc_. store_program
+  // points prc_ at them (row prc_k_, the item's first column prc_col_) around put_fit / put: the cell helpers write there instead of
+  // appending (a null writes nothing). none_item / the settle repeat copy run to run. Null elsewhere.
+  RunCol* prc_ = nullptr;
+  std::size_t prc_col_ = 0, prc_k_ = 0;
+  void cell_null(RecordBatch& b, std::size_t c);
+  void cell_f32(RecordBatch& b, std::size_t c, bool have, float v);
+  void cell_dt_group(RecordBatch& b, std::size_t at, unsigned sub, bool have, std::int64_t ns, std::uint8_t prec, std::int16_t zone);
+  void run_none(const StoreBinding& sb, std::size_t k, std::size_t n);
+  void run_repeat(const StoreBinding::Item& it, std::size_t k, std::size_t n);
   void text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col, std::string_view txt, std::size_t n, bool null,
                      BatchReport& rep);
 };

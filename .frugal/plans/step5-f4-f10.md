@@ -180,10 +180,10 @@ Profile, cycles/msg:
 
 Reboot, 2026-11-12: the /tmp scratchpad was wiped.
 - Lost: the saved patches (f4/f6/f7/f10a/f10b, r0, r1a, r1s1, s0), the profiles, reviews 2/3 and the runner snapshots.
-- Recovered from session transcripts into build/meas/ (ignored, persistent): pstat.py, fable/r1_redesign.md and
-  r1_redesign2.md.
-- The vitals20 corpus is rebuilt as build/meas/vitals20.hl7 (20 x bench/data/synth/vitals.hl7).
-- References above to scratchpad paths are historical. The numbers recorded here and in docs/DESIGN.md remain the record.
+- Recovered from session transcripts: the measurement script is now `tools/pstat.py` (it builds the vitals20 corpus, 20 x
+  bench/data/synth/vitals.hl7, itself); Fable's fable/r1_redesign.md and r1_redesign2.md are now
+  .frugal/plans/r1-redesign-1.md and r1-redesign-2.md.
+- References above to scratchpad paths are historical; for "r1_redesign" read the plans above. The numbers recorded here and in docs/DESIGN.md remain the record.
 
 Night of 2026-11-12, owner answers:
 - S0: remove RowFill and move its two test checks onto the stored rows.

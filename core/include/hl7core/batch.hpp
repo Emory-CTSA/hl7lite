@@ -128,6 +128,19 @@ struct RunCol {
     }
     next = k + n;
   }
+  // frugal: ISS-274  fixed width, nullable, same type: row `src` of run column s (this one, or another) in rows [k, k + n) of this
+  // one (a null source: nothing). Rows are not written twice: with s == *this, row src itself is skipped.
+  void copy_fixed(const RunCol& s, std::size_t src, std::size_t k, std::size_t n) {
+    assert(!is_varlen(col->desc.type) && valid && s.valid && s.col->desc.type == col->desc.type);
+    const std::size_t i = s.base + src;
+    if (!((s.valid[i >> 3] >> (i & 7)) & 1u)) return;
+    const std::size_t w = fixed_width(col->desc.type);
+    for (std::size_t j = k; j < k + n; ++j) {
+      if (&s == this && j == src) continue;
+      std::memcpy(data + j * w, s.data + src * w, w);
+      mark(j);
+    }
+  }
 
  private:
   void mark(std::size_t k) {
@@ -293,9 +306,10 @@ class RecordBatch {
   RunCol open_run(std::size_t c);                 // a string/bytes column of a closed batch, its buffers exact
   void grow_run(RunCol& r, std::size_t rows);     // room for `rows` rows from r.base (validity, offsets; data grows in put_bytes)
   static void close_rows(RunCol& r, std::size_t n) {
-    assert(r.off);
-    const std::size_t end = static_cast<std::size_t>(r.col->length) - r.base + n;
-    for (; r.next < end; ++r.next) r.off[r.next] = static_cast<std::int64_t>(r.pos);
+    if (r.off) {   // frugal: ISS-274  a fixed-width run column has no offsets
+      const std::size_t end = static_cast<std::size_t>(r.col->length) - r.base + n;
+      for (; r.next < end; ++r.next) r.off[r.next] = static_cast<std::int64_t>(r.pos);
+    }
     r.col->length += static_cast<std::int64_t>(n);
   }
   void trim_runs() noexcept {   // exact buffers again (a closed batch: no row open)
