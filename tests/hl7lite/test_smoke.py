@@ -58,13 +58,13 @@ def test_cython_sanitize_unicode():
 
 
 def test_import_io_utils():
-    import io_utils
+    import io_utils  # noqa: F401  the import is the check
     from io_utils import parquet_io
     assert callable(parquet_io.write_hl7data_parquet)
     assert callable(parquet_io.load_bed_parquet)
 
 
 def test_import_emory():
-    import emory
+    import emory  # noqa: F401  the import is the check
     from emory import fs_utils
     assert callable(fs_utils.get_file_list)

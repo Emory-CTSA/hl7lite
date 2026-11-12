@@ -9,7 +9,7 @@ from functools import lru_cache
 import pytest
 
 from tests.differential import _harness as H
-from tests.differential._harness import BED, T, adt, alarm, core, core_obs, msh, oru, pid, ref, ref_obs, vitals, wave
+from tests.differential._harness import BED, T, adt, alarm, core, core_obs, msh, oru, pid, ref_obs, vitals, wave
 
 pytestmark = [H.needs_refs(), pytest.mark.skipif(__import__("importlib").util.find_spec("hl7core") is None, reason="hl7core missing")]
 

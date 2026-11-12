@@ -172,7 +172,7 @@ def split_parts(src: Path, dest: Path, part_bytes: int):
         text = f.read()
     dest.mkdir(parents=True, exist_ok=True)
     cuts = [m.end() for m in re.finditer(r"\r\n\r\n|\r\n\n|\n\n", text)]
-    start, k, last = 0, 0, 0
+    start, k = 0, 0
     for c in cuts + [len(text)]:
         if c - start >= part_bytes or c == len(text):
             if c > start:

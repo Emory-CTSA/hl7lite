@@ -2,7 +2,6 @@
 frugal: verifies ISS-134
 """
 import argparse
-import json
 import os
 import subprocess
 import sys

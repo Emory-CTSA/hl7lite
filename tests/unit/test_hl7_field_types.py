@@ -1,5 +1,4 @@
 """tools/hl7_field_types.py: conformance profile XML to the field-type table (frugal: ISS-060)."""
-import importlib.util
 import pathlib
 import subprocess
 import sys

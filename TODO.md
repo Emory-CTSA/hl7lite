@@ -20,8 +20,8 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
     - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234): `session-on-planextractor.md`,
       `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f), round 1 F4-F10 (F5, F8, F9
       kept; F4, F6, F7, F10 reverted; `step5-f4-f10.md`, docs/DESIGN.md), round 2 so far (R2, R3 kept; R0 retired, R1a
-      reverted; bugs ISS-266, ISS-270, ISS-271). Next: R1 redesign (ISS-261, batch-wide runs) then R1x/R6/R5/R4 (`step5-f4-f10.md`),
-      fold anchoring DES-049 (ISS-267..269, `fold-order-independent.md`), ISS-211, ISS-245,
+      reverted; bugs ISS-266, ISS-270, ISS-271, ISS-176, ISS-214, ISS-245 fixed, ISS-211 found done). Next: R1 redesign (ISS-261,
+      batch-wide runs) then R1x/R6/R5/R4 (`step5-f4-f10.md`), fold anchoring DES-049 (ISS-267..269, `fold-order-independent.md`),
       phase-2 gate decision (owner, after the frugal update), phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10;
       later ISS-238 single named engine (`single-engine-items.json`).
     - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done

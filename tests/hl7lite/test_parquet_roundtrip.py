@@ -1,8 +1,6 @@
 """Integration tests: Parquet write / read round-trips via io_utils.parquet_io."""
 import os
-import pytest
 import pandas as pd
-import numpy as np
 from io_utils.parquet_io import (
     write_hl7data_parquet,
     load_bed_parquet,

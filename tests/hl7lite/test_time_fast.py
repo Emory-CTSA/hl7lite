@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("hl7lite.hl7_time_fast", reason="not applicable to this hl7lite ref (no hl7_time_fast)")
 from hl7lite import hl7_time_fast
 from hl7lite.hl7_datatypes import parse_time
-from hl7lite.hl7_time import NS, TimeStream, ZoneRules, parse_legacy
+from hl7lite.hl7_time import TimeStream, ZoneRules, parse_legacy
 from hl7lite.hl7_time_fast import parse_batch_ns
 
 ZONES = ["America/New_York", "Australia/Sydney", "Australia/Lord_Howe"]

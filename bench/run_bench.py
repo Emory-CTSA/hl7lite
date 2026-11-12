@@ -15,7 +15,6 @@ import platform
 import re
 import resource
 import shlex
-import statistics
 import struct
 import subprocess
 import sys

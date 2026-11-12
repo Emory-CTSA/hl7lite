@@ -825,7 +825,6 @@ def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     assert p.returncode == 0, p.stderr[-300:]
     r = json.loads(out.read_text())[0]
     assert r["stream_files"] == 3 and r["stream_bytes"] == sum(f.stat().st_size for f in d.iterdir())
-    rows = json.loads(out.read_text())
     out.write_text(json.dumps([_sk("hl7lite", "tokenize", "g", "timeout", 1)]))
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
                         "hl7lite", "--budget", "0.3", "--threads", "1", "--call-modes", "1", "--rerun-from", str(out), "--out", str(out)],
