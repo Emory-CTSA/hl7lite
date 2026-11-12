@@ -52,6 +52,7 @@ else
     git archive "$ref" | tar -x -C build/e2e_before_src
   fi
   cp bench/runners/hl7core/hl7core_runner.cpp build/e2e_before_src/bench/runners/hl7core/hl7core_runner.cpp
+  cp bench/runners/hl7core/records.hpp build/e2e_before_src/bench/runners/hl7core/records.hpp   # frugal: ISS-176  included by the runner, absent in REF
   cp bench/runners/cpp/harness.hpp build/e2e_before_src/bench/runners/cpp/harness.hpp
   build build/e2e_before build/e2e_before_src -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_LEGACY_LIB=1
   build build/e2e_after . -DCMAKE_CXX_FLAGS=

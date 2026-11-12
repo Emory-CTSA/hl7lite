@@ -338,6 +338,15 @@ struct Hl7coreRunner {
                                    kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR"),
                                    recMsh = hl7core::segment_tag("MSH");
 
+    // frugal: ISS-176  the legacy library has no ParseOptions: its 2-argument parse (the escape flag does not exist there)
+    static bool parse_rec(sv rec, hl7core::Message& msg) {
+#if HL7CORE_RUNNER_LEGACY_LIB
+        return hl7core::parse(rec, msg).ok();
+#else
+        return hl7core::parse(rec, msg, hl7core::ParseOptions{g_escape_flag}).ok();
+#endif
+    }
+
     // A record that fails to parse is an error (false, checks untouched); the rest of the stream still runs.
     // frugal: REQ-034
     // frugal: REQ-015
@@ -410,7 +419,7 @@ struct Hl7coreRunner {
     // tokens (f32 engine for na_f32 = waveform NA, each float widened for the sum only; f64 engine for nm_f64); each number is added to one running
     // double sum (message order, token order). Every other OBX-2 adds nothing. Nothing is committed when the parse fails.
     static bool process_eq(State& st, sv rec, Checks& c) {
-        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        if (!parse_rec(rec, st.msg)) return false;
         const hl7core::Message& m = st.msg;
         const hl7core::Separators& sp = m.separators();
         double sum = st.eq_sum;
@@ -487,7 +496,7 @@ struct Hl7coreRunner {
     // epoch/number routines (records.hpp), accumulation into the worker's Checksum. A message that fails to parse, has an empty MSH-10 or MSH-12 or an
     // MSH-7 that is not a timestamp is an error and adds nothing. PID-3's first component is cut at the message's component/repetition separators.
     static bool process_records(State& st, sv rec) {
-        if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
+        if (!parse_rec(rec, st.msg)) return false;
         const hl7core::Message& m = st.msg;
         const hl7core::Separators& sp = m.separators();
         sv cid, ts7, ver, bed, pid3;

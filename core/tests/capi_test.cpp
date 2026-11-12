@@ -79,6 +79,43 @@ TEST_CASE("c abi: empty batch has valid offsets", "[capi]") {
   hl7c_batch_free(b);
 }
 
+// frugal: verifies ISS-214
+// hl7c_rows_error_name no longer exists (removed with the legacy rows in ABI 6, ISS-208): only the abi5 compat header declares it, so there
+// is nothing to call; the error-name lookup is hl7c_enum_name (tested above).
+TEST_CASE("c abi: hl7c_batch_create creates every record's empty batch and rejects bad arguments", "[capi]") {
+  for (int32_t r = 0; r < HL7C_RECORD_COUNT; ++r) {
+    CAPTURE(r);
+    hl7c_batch* b = reinterpret_cast<hl7c_batch*>(0x1);
+    REQUIRE(hl7c_batch_create(r, &b).code == HL7C_OK);
+    REQUIRE(b != nullptr);
+    CHECK(hl7c_batch_rows(b) == 0);
+    const auto& k = hl7core::schema::kinds[r];
+    REQUIRE(hl7c_batch_column_count(b) == static_cast<int32_t>(k.column_count));
+    for (int32_t c = 0; c < hl7c_batch_column_count(b); ++c) {
+      hl7c_column_desc d;
+      REQUIRE(hl7c_column_info(b, c, -1, &d).code == HL7C_OK);
+      CHECK(std::string(d.name) == k.columns[c].name);
+      CHECK(d.type == k.columns[c].type);
+      CHECK(d.nullable == (k.columns[c].nullable ? 1 : 0));
+    }
+    hl7c_batch_free(b);
+  }
+  // invalid arguments: out is reset to NULL on failure, position says which argument or index
+  hl7c_batch* b = reinterpret_cast<hl7c_batch*>(0x1);
+  auto s = hl7c_batch_create(HL7C_RECORD_COUNT, &b);
+  CHECK(s.code == HL7C_E_RANGE);
+  CHECK(s.position == HL7C_RECORD_COUNT);
+  CHECK(b == nullptr);
+  b = reinterpret_cast<hl7c_batch*>(0x1);
+  s = hl7c_batch_create(-1, &b);
+  CHECK(s.code == HL7C_E_RANGE);
+  CHECK(s.position == -1);
+  CHECK(b == nullptr);
+  s = hl7c_batch_create(0, nullptr);
+  CHECK(s.code == HL7C_E_ARG);
+  CHECK(s.position == 1);
+}
+
 namespace {
 
 using hl7core::Column;
