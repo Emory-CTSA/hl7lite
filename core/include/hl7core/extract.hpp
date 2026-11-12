@@ -455,8 +455,6 @@ class PlanExtractor {
   std::uint32_t shape_key_ = 0;   // frugal: ISS-234  bumped when text_shapes recomputes (another column table)
   std::vector<FieldOp> fops_;
   std::uint32_t gen_ = 1;                 // bumped by clear_caches (a router version change)
-  std::vector<std::uint32_t> titext_;     // text items of a kNoExtras binding (their column shape is checked once per store call)
-  std::vector<unsigned char> tshape_;     // per item, this store call: 0 not a string column, 1 non-nullable, 2 nullable
   // frugal: ISS-234  kNoExtras store_rows: the rows one value of each scope covers (row 1, message: the row count, parent: the rows of
   // the parent in hand); a text op writes its cell that many times at once (done_ = 2: nothing left to repeat). 1 everywhere otherwise.
   std::size_t scope_n_[3] = {1, 1, 1};
@@ -474,11 +472,22 @@ class PlanExtractor {
   std::uint64_t prep_ver_ = 0;
   std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows
   std::uint32_t prep_row_tag_ = 0;
-  int tshape_kind_ = -1;                   // frugal: ISS-234  tshape_ holds the shapes of this generated record kind (-1: none)
+  int tshape_kind_ = -1;                   // frugal: ISS-234  TItem::shape holds the shapes of this generated record kind (-1: none)
   std::size_t tshape_prep_ = 0;            // ... for the prepare of this prepares_ count
   std::vector<TagIdx> tidx_;
-  std::vector<std::uint32_t> titems_;
-  std::vector<unsigned> ifield_;   // per item: its effective field number (0 = none)
+  // frugal: ISS-281  one record per bound item, in tidx_ order (by tag, then field, binding order), so a field op walks its items
+  // in sequence; fixed at prepare except shape (text_shapes, per column table)
+  struct TItem {
+    std::uint32_t k = 0;            // sb.items index
+    std::uint32_t field = 0;        // effective field number
+    std::uint32_t col = 0, ncols = 0;
+    std::uint8_t comp = 0;
+    bool part = false;              // first_rep || comp: the item reads part(f, comp), else the whole field
+    std::uint8_t esc = 0;           // effective scope (esc_[k])
+    std::uint8_t shape = 0;         // text item: 0 not a string column, 1 non-nullable, 2 nullable
+  };
+  std::vector<TItem> titems_;
+  std::vector<unsigned> ifield_;   // index_items: per item, its effective field number (0 = none)
   std::vector<std::uint32_t> scratch_tags_;   // index_items: per item, its effective tag
   std::vector<std::size_t> sib_;
   std::vector<std::uint32_t> by_scope_[3];   // store_rows: item indexes per effective scope (row, message, parent)
