@@ -204,4 +204,24 @@ Lessons for a redo:
 Per kept change: ctest green (build/ Debug), `frugal test --changed` green, extract.canon byte-identical, new-Session canon equals
 build/5e-expected/session.canon, session_diff green with no new allowed differences, a unit test per new logic path.
 taskset -c 7, one thread, one heavy job at a time, never while building, load < 2; perf stat cycles and instructions per message
-(fable/pstat.py), interleaved best-of-9 wall clock (bench/gate_ab.py, scratchpad phase2.py), re-profile (fable/prof.sh, build/prof).
+(tools/pstat.py), interleaved best-of-9 wall clock (bench/gate_ab.py, tools/phase2.py), re-profile (fable/prof.sh, lost; build/prof).
+
+## Night of 2026-11-12: S0..S6 + R5
+
+Kept:
+- S0+S1 fe169c2;
+- S2 19041d4;
+- S3 450f30e;
+- S5 4906f22 (-35 lines, flat).
+
+Deferred, reasons in each item:
+- S4 ISS-276: premise false, net +1 line;
+- S6 ISS-278: +30 lines, extract-bed +2.7..3.7% cycles;
+- R5 ISS-263: no measurable change.
+
+Patches are in build/meas/{s4,s6,r5}.patch.
+
+Gates at 4906f22 (best of 9, load < 2; mixed / vitals / waveform):
+- phase-2 new/old full-take g100: 0.944 / 0.906 / 0.939, g1 0.918 / 0.932 / 0.954. Fails, except mixed g100 within its spread (60k msgs/s: noisy). It was 0.894 / 0.827 / 0.914 at bfe2480.
+- extract-bed g100 u0 / Session: 0.96 / 0.94 / 0.94. The 480a281 base measures the same in the same run (0.96 / 0.94 / 0.95), so tonight's steps did not move it. vitals and waveform sit at the 0.95 line; earlier runs gave 0.97 / 0.96 / 0.98.
+- Next: re-profile vitals and mixed new Session g100 at 4906f22 before choosing the next R item. R5's premise had gone stale.
