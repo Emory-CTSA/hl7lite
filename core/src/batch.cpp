@@ -691,4 +691,30 @@ void RecordBatch::end_rows(std::size_t n) {
   rows_ += static_cast<std::int64_t>(n);
 }
 
+namespace {
+// frugal: ISS-270  c cut back to its first n values: length, validity (bits past n cleared), fixed data, offsets, varlen data,
+// and the children of a list/extras column down to the item count n values end at
+void truncate_column(Column& c, std::int64_t n) {
+  const auto un = static_cast<std::size_t>(n);
+  if (c.length > n) c.length = n;
+  if (c.desc.nullable && c.validity.size() > (un + 7) / 8) c.validity.resize((un + 7) / 8);
+  if (c.desc.nullable && un % 8 && !c.validity.empty())
+    c.validity.back() = static_cast<std::uint8_t>(c.validity.back() & ((1u << (un % 8)) - 1));
+  if (c.desc.type == HL7C_T_LIST || c.desc.type == HL7C_T_EXTRAS) {
+    if (c.offsets.size() > un + 1) c.offsets.resize(un + 1);
+    for (auto& ch : c.children) truncate_column(ch, c.offsets.back());
+  } else if (is_varlen(c.desc.type)) {
+    if (c.offsets.size() > un + 1) c.offsets.resize(un + 1);
+    c.data.resize(static_cast<std::size_t>(c.offsets.back()));
+  } else {
+    c.data.resize(un * fixed_width(c.desc.type));
+  }
+}
+}  // namespace
+
+// frugal: ISS-270
+void RecordBatch::discard_open_rows() noexcept {
+  for (auto& c : cols_) truncate_column(c, rows_);
+}
+
 }  // namespace hl7core

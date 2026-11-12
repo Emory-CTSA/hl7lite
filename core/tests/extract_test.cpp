@@ -2961,3 +2961,109 @@ TEST_CASE("core: dt cell path equals the parse + resolve reference across group 
     }
   }
 }
+
+namespace {
+// frugal: ISS-270  every column holds exactly rows() values and its buffers agree with that length
+void check_closed(const RecordBatch& b) {
+  const auto n = b.rows();
+  for (std::size_t c = 0; c < b.column_count(); ++c) {
+    INFO("column " << c);
+    const Column& k = b.column(c);
+    const auto un = static_cast<std::size_t>(n);
+    REQUIRE(k.length == n);
+    if (k.desc.nullable) CHECK(k.validity.size() == (un + 7) / 8);
+    if (k.desc.type == HL7C_T_LIST || k.desc.type == HL7C_T_EXTRAS) {
+      REQUIRE(k.offsets.size() == un + 1);
+      for (const Column& ch : k.children) {
+        CHECK(ch.length == k.offsets.back());
+        if (is_varlen(ch.desc.type)) CHECK(ch.offsets.size() == static_cast<std::size_t>(ch.length) + 1);
+      }
+    } else if (is_varlen(k.desc.type)) {
+      REQUIRE(k.offsets.size() == un + 1);
+      CHECK(static_cast<std::int64_t>(k.data.size()) == k.offsets.back());
+    } else {
+      CHECK(k.data.size() == un * fixed_width(k.desc.type));
+    }
+  }
+}
+}  // namespace
+
+// frugal: verifies ISS-270
+TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at rows(); the next message stores correctly") {
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text},
+              {.col = 3, .ncols = 1, .kind = SBk::fill}};
+  sb.extras_col = 4;
+  sb.store_unbound = true;
+  const string head = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||Doe\r";
+  const string text = head + "OBX|1|NM|A||1\rOBX|2|NM|B||2\rOBX|3|NM|C||3";
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  PlanExtractor ex{EngineContext(tp)};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  Message m;
+  BatchReport rep;
+
+  SECTION("store_rows: a fill callback throws on the second row") {
+    REQUIRE(parse(text, m).ok());
+    const std::vector<PlanExtractor::RowRef> rows = {{2}, {3}, {4}};
+    std::size_t calls = 0;
+    const PlanExtractor::ScopeFill boom = [&](std::size_t, std::size_t seg) {
+      if (++calls == 2) throw std::runtime_error("fill failed");
+      b.append_int(3, static_cast<std::int64_t>(seg));
+    };
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, boom), std::runtime_error);
+    CHECK(b.rows() == 0);
+    check_closed(b);
+    // a first complete message, then a failing one: the cut goes back to rows() == 3, not 0
+    calls = 100;
+    const PlanExtractor::ScopeFill good = [&](std::size_t, std::size_t seg) { b.append_int(3, static_cast<std::int64_t>(seg)); };
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, good);
+    REQUIRE(b.rows() == 3);
+    calls = 0;
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, boom), std::runtime_error);
+    CHECK(b.rows() == 3);
+    check_closed(b);
+    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, {}, good);
+    REQUIRE(b.rows() == 6);
+    check_closed(b);
+    for (std::size_t r = 0; r < 6; ++r) {
+      CHECK(cell<std::int32_t>(b, 3, r) == static_cast<std::int32_t>(2 + r % 3));
+      const Column& k = b.column(0);
+      CHECK(string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[r], static_cast<std::size_t>(k.offsets[r + 1] - k.offsets[r])) == "123");
+    }
+  }
+
+  SECTION("store_message: a column write throws after earlier columns were written") {
+    // PID-5 holds bytes that are not UTF-8: column 0 (and the segment's other cells) are written before it throws
+    const string bad = head.substr(0, head.size() - 4) + "\xff\xfe\r";
+    REQUIRE(parse(bad, m).ok());
+    PlanExtractor::StoreBinding mb = sb;
+    mb.items.pop_back();   // no fill item: store_message has no callback
+    mb.extras_col = 3;
+    constexpr ColumnDesc mcols[] = {cols[0], cols[1], cols[2], cols[4]};
+    RecordBatch b{std::span<const ColumnDesc>(mcols)};
+    ex.set_trusted_text(false);
+    bool threw = false;
+    try {
+      (void)ex.store_message(m, b, mb, rep);
+    } catch (const std::exception&) {
+      threw = true;
+    }
+    REQUIRE(threw);
+    CHECK(b.rows() == 0);
+    check_closed(b);
+    REQUIRE(parse(head, m).ok());
+    (void)ex.store_message(m, b, mb, rep);
+    b.end_row();
+    REQUIRE(b.rows() == 1);
+    check_closed(b);
+    const Column& k = b.column(0);
+    CHECK(string(reinterpret_cast<const char*>(k.data.data()), static_cast<std::size_t>(k.offsets[1])) == "123");
+  }
+}

@@ -260,6 +260,9 @@ class RecordBatch {
   // Nothing else may append to column c between the two.
   RunCol run_open(std::size_t c, std::size_t n, std::size_t bytes = 0);
   void run_close(RunCol& r);
+  // frugal: ISS-270  cuts every column back to rows() values (length, validity, data, offsets, list children): drops the cells
+  // of rows a failed store left open. Only shrinks, so it does not allocate.
+  void discard_open_rows() noexcept;
   // frugal: ISS-154  reserves every buffer of this batch to the size the same buffer has in o (a batch of the same column
   // table, e.g. the one a builder's take() just handed out), so the next batch of a stream does not regrow; no values change.
   void reserve_like(const RecordBatch& o) {

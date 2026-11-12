@@ -919,6 +919,18 @@ std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_
   return v;
 }
 
+namespace {
+// frugal: ISS-270  armed over the write phase of a store call: if the call leaves by an exception (a throwing fill callback,
+// bad_alloc, a column check), the cells of the open rows are cut back to rows(). Nothing runs per cell on the normal path.
+struct OpenRowsGuard {
+  RecordBatch& b;
+  bool done = false;
+  ~OpenRowsGuard() {
+    if (!done) b.discard_open_rows();
+  }
+};
+}  // namespace
+
 // frugal: REQ-055
 // frugal: REQ-064
 // frugal: REQ-066
@@ -937,6 +949,7 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
       throw;
     }
   }
+  OpenRowsGuard guard{b};   // frugal: ISS-270  the caller's end_row() closes the row; a throw before it cuts back to rows()
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
   if (ex) set_ids(m);
@@ -947,6 +960,7 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
     if (ti || (ex && (sb.store_unbound || !trusted_text_))) r.typed += store_segment(m, i, b, sb, rep, record, 7, ex, ti);   // frugal: ISS-234
   }
   finish_row(b, sb);
+  guard.done = true;
   r.extras = pushed_ - before;
   return r;
 }
@@ -1685,6 +1699,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   }
   StoreResult r;
   const std::size_t before = pushed_;
+  OpenRowsGuard guard{b};   // frugal: ISS-270  a throw before end_rows cuts every column back to rows()
   const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
   no_extras_ = !ex;
   if (ex) set_ids(m);
@@ -1816,6 +1831,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   if (ex) run(std::true_type{});
   else run(std::false_type{});
   b.end_rows(nrows);
+  guard.done = true;
   r.extras = pushed_ - before;
   return r;
 }
