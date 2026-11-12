@@ -70,6 +70,13 @@ class TextDictionary {
   std::unordered_map<std::string_view, std::uint32_t> map_;
 };
 
+// frugal: ISS-275  per-call values of the row-metadata kinds (PlanExtractor::StoreBinding::row_ordinal ... record_length)
+struct RowMeta {
+  std::int32_t ordinal = 0;   // row_ordinal of the call's first row
+  std::int32_t length = 0;    // record_length
+  std::int64_t offset = 0;    // record_offset
+};
+
 class PlanExtractor {
  public:
   // The time parser (profile zone) outlives the extractor.
@@ -275,7 +282,12 @@ class PlanExtractor {
       std::uint16_t empty_from = 0;
       friend bool operator==(const Item&, const Item&) = default;   // frugal: ISS-234  every member (the prepare key)
     };
-    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill };
+    //  row metadata (ISS-275, store_rows only; `tag`/`field` unused, ncols == 1, one int32 column (int64 for record_offset), written by the
+    //          extractor for every row of the call): row_ordinal = RowMeta::ordinal + the row's index in the call; row_segment = the
+    //          row's segment index (-1 for a row with no segment); record_offset / record_length = RowMeta::offset / length on every
+    //          row. A run (like text items) when no other item binds the column and the binding has no extras column, else appended.
+    enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill,
+                               row_ordinal, row_segment, record_offset, record_length };
     enum Scope : std::uint8_t { row = 0, message, parent };
     enum When : std::uint8_t { always = 0, inexact };
     std::vector<Item> items;
@@ -327,9 +339,10 @@ class PlanExtractor {
   // frugal: ISS-234  With a kNoExtras binding a ScopeFill may instead append fill_rows() values to each column of the item (the rows its
   // one value covers, e.g. append_int_repeat): then nothing is repeated. fill_rows() is 1 for a row-scope item and with an extras column.
   using ScopeFill = std::function<void(std::size_t item, std::size_t segment)>;
+  using RowMeta = hl7core::RowMeta;
   std::size_t fill_rows() const { return fill_rows_; }
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
-                         std::size_t record = 0, const ScopeFill& sfill = {});
+                         std::size_t record = 0, const ScopeFill& sfill = {}, const RowMeta& meta = {});
   // A row: its segment index and the segment index of its parent (OBR) or kNoSegment.
   struct RowRef {
     std::size_t seg = 0;
@@ -342,7 +355,7 @@ class PlanExtractor {
   // Every column gets its values per row, but the rows are closed once at the end (b.rows() grows by the row count when this returns;
   // that).
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, BatchReport& rep,
-                         std::size_t record = 0, const ScopeFill& sfill = {});
+                         std::size_t record = 0, const ScopeFill& sfill = {}, const RowMeta& meta = {});
   // Diagnostic: put() calls issued by store_message/store_rows since construction (one per decoded bound field). A scoped item of an
   // N-row message counts once per scope, not N times. Not reset.
   std::size_t decodes() const { return decodes_; }
@@ -358,7 +371,9 @@ class PlanExtractor {
                             unsigned mask, bool extras, const TagIdx* ti);
   void finish_row(RecordBatch& b, const StoreBinding& sb);
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
-                              BatchReport& rep, std::size_t record, const ScopeFill& sfill);
+                              BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta);
+  void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
+  std::vector<std::uint32_t> meta_;   // frugal: ISS-275  the row-metadata items of the prepared binding (never in by_scope_)
   // frugal: ISS-234  one extras entry: to the open row's list, or to the row buffer while xbuffer_ (store_rows with extras: a row stored
   // before the last non-row segment; its entries are replayed in row order once row 0 holds every non-row extra)
   void push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,

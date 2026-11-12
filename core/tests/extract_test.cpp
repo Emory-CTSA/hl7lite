@@ -3329,3 +3329,100 @@ TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copie
     CHECK(x.data == y.data);
   }
 }
+
+// frugal: ISS-275  verifies the row-metadata kinds
+// row_ordinal, row_segment, record_offset, record_length: written by the extractor, as runs without an extras column and appended with
+// one, call after call (message with rows, a one-row call, an empty row list), a call that throws mid-write included.
+TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; runs equal appends; a throw cuts back") {
+  constexpr ColumnDesc cols[] = {{"ord", HL7C_T_INT32, HL7C_T_INT32, false},  {"seg", HL7C_T_INT32, HL7C_T_INT32, false},
+                                 {"off", HL7C_T_INT64, HL7C_T_INT64, false},  {"len", HL7C_T_INT32, HL7C_T_INT32, false},
+                                 {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, {"fill", HL7C_T_INT32, HL7C_T_INT32, true},
+                                 {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+  constexpr std::size_t kBound = std::size(cols) - 1;
+  SBk sx;
+  sx.items = {{.col = 0, .ncols = 1, .kind = SBk::row_ordinal},  {.col = 1, .ncols = 1, .kind = SBk::row_segment},
+              {.col = 2, .ncols = 1, .kind = SBk::record_offset}, {.col = 3, .ncols = 1, .kind = SBk::record_length},
+              {.tag = kObx, .field = 5, .col = 4, .ncols = 1},    {.col = 5, .ncols = 1, .kind = SBk::fill}};
+  sx.extras_col = kBound;
+  sx.store_unbound = false;
+  SBk sn = sx;
+  sn.extras_col = SBk::kNoExtras;
+  const string msh = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r";
+  const string t1 = msh + "PID|1\rOBR|1\rOBX|1|NM|A||1\rOBX|2|NM|B||2\rOBR|2\rOBX|1|NM|C||3";
+  const string t2 = msh + "PID|1\rOBR|1\rOBX|1|NM|F||6";
+  const string t3 = msh + "PID|1";
+  Message m1, m2, m3;
+  REQUIRE(parse(t1, m1).ok());
+  REQUIRE(parse(t2, m2).ok());
+  REQUIRE(parse(t3, m3).ok());
+  using RR = PlanExtractor::RowRef;
+  const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}}, rows2 = {{3, 2}}, rows3 = {};
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
+  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  BatchReport rx, rn;
+  int fills = 0, fail_at = -1;
+  const auto fill = [&](RecordBatch& b) {
+    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t) {
+      if (++fills == fail_at) throw std::runtime_error("fill failed");
+      b.append_null(5);
+    });
+  };
+  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const Message* ms[] = {&m1, &m2, &m3};
+  const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
+  std::vector<std::int32_t> eord, eseg, elen;
+  std::vector<std::int64_t> eoff;
+  const auto cell = [](const Column& c, std::size_t i, auto& out) { std::memcpy(&out, c.data.data() + i * sizeof(out), sizeof(out)); };
+  for (int call = 0; call < 40; ++call) {
+    INFO("call " << call);
+    const int w = call % 5 == 3 ? 1 : call % 7 == 4 ? 2 : 0;
+    const bool fail = call == 12 || call == 29;   // a throw in the second row's fill: the meta cells of every row already written
+    const std::span<const RR> rows(*rs[w]);
+    PlanExtractor::RowMeta meta;
+    meta.ordinal = 100 * call;   // a base per call, not a running count
+    meta.offset = 1000000007LL * (call + 1);
+    meta.length = 50 + call;
+    for (int side = 0; side < 2; ++side) {
+      fills = 0, fail_at = fail ? 2 : -1;
+      PlanExtractor& e = side ? en : ex;
+      RecordBatch& b = side ? bn : bx;
+      if (fail) {
+        CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx, meta), std::runtime_error);
+      } else {
+        e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx, meta);
+      }
+    }
+    REQUIRE(bn.rows() == bx.rows());
+    if (!fail) {
+      const std::size_t n = rows.empty() ? 1 : rows.size();
+      for (std::size_t j = 0; j < n; ++j) {
+        eord.push_back(meta.ordinal + static_cast<std::int32_t>(j));
+        eseg.push_back(rows.empty() ? -1 : static_cast<std::int32_t>(rows[j].seg));
+        eoff.push_back(meta.offset);
+        elen.push_back(meta.length);
+      }
+    }
+    for (std::size_t c = 0; c < kBound; ++c) {
+      INFO(cols[c].name);
+      CHECK(same_cells(bx.column(c), bn.column(c)));
+    }
+  }
+  CHECK(bn.run_token() != 0);   // the meta cells were runs
+  bn.trim_runs();
+  check_closed(bn);
+  check_closed(bx);
+  REQUIRE(bx.rows() == static_cast<std::int64_t>(eord.size()));
+  REQUIRE(bn.rows() == bx.rows());
+  for (RecordBatch* b : {&bx, &bn})
+    for (std::size_t i = 0; i < eord.size(); ++i) {
+      std::int32_t o = 0, s = 0, l = 0;
+      std::int64_t f = 0;
+      cell(b->column(0), i, o), cell(b->column(1), i, s), cell(b->column(2), i, f), cell(b->column(3), i, l);
+      CHECK(o == eord[i]);
+      CHECK(s == eseg[i]);
+      CHECK(f == eoff[i]);
+      CHECK(l == elen[i]);
+    }
+}

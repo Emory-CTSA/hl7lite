@@ -1691,18 +1691,18 @@ void PlanExtractor::repeat_item(RecordBatch& b, const StoreBinding::Item& it, st
 // frugal: REQ-055
 // frugal: REQ-066
 PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
-                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill) {
+                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta) {
   rowlist_.clear();
   for (std::size_t i = 0; i < m.segment_count(); ++i)
     if (m.tag(i) == row_tag) rowlist_.push_back({i, kNoSegment});
-  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill);
+  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill, meta);
 }
 
 // frugal: ISS-230
 PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows,
-                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill) {
+                                                     BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta) {
   const std::uint32_t row_tag = rows.empty() || rows.front().seg >= m.segment_count() ? 0 : m.tag(rows.front().seg);
-  return store_rows_impl(m, b, sb, row_tag, rows, rep, record, sfill);
+  return store_rows_impl(m, b, sb, row_tag, rows, rep, record, sfill, meta);
 }
 
 // frugal: ISS-231
@@ -1734,8 +1734,15 @@ bool PlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uin
 void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) {
   const std::size_t ni = sb.items.size();
   esc_.resize(ni);
+  meta_.clear();
   for (std::size_t k = 0; k < ni; ++k) {
     const StoreBinding::Item& it = sb.items[k];
+    if (it.kind >= StoreBinding::row_ordinal) {   // frugal: ISS-275  row metadata: written by write_meta, in no scope list
+      if (it.ncols != 1) throw std::invalid_argument("store_rows: a row-metadata item has one column");
+      esc_[k] = 3;
+      meta_.push_back(static_cast<std::uint32_t>(k));
+      continue;
+    }
     if (it.scope != StoreBinding::row && it.kind != StoreBinding::dict_obx3 && it.kind != StoreBinding::dict_obx6 &&
         it.kind != StoreBinding::dict_msh3 && it.kind != StoreBinding::dict_msh4 && it.kind != StoreBinding::partition_key) {
       esc_[k] = it.scope;
@@ -1821,6 +1828,16 @@ void PlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
       rc_.push_back(r);
     }
   }
+  // frugal: ISS-275  row-metadata run items: an integer column of the kind's width that no other item binds (write_meta)
+  for (const std::uint32_t k : meta_) {
+    const StoreBinding::Item& it = sb.items[k];
+    if (it.col >= nc || uses[it.col] != 1) continue;
+    if (b.column(it.col).desc.type != (it.kind == StoreBinding::record_offset ? HL7C_T_INT64 : HL7C_T_INT32)) continue;
+    RunCol r;
+    r.index = it.col;
+    rc_.push_back(r);
+    irun_[k] = static_cast<std::uint32_t>(rc_.size());
+  }
   for (std::size_t s = 0; s < 3; ++s) {
     by_scope_[s].clear();
     rscope_[s].clear();
@@ -1861,6 +1878,36 @@ void PlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
   }
 }
 
+// frugal: ISS-275
+// The row-metadata items for the nrows rows of this call: a run item at the run rows from run_k0_, else appended. Rows of one column
+// are written in order, once each.
+void PlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta) {
+  for (const std::uint32_t k : meta_) {
+    const StoreBinding::Item& it = sb.items[k];
+    RunCol* r = irun_[k] ? &rc_[irun_[k] - 1] : nullptr;
+    const auto put32 = [&](std::size_t j, std::int32_t v) {
+      if (r) r->put(run_k0_ + j, v);
+      else b.append_i32(it.col, v);
+    };
+    switch (it.kind) {
+      case StoreBinding::row_ordinal:
+        for (std::size_t j = 0; j < nrows; ++j) put32(j, meta.ordinal + static_cast<std::int32_t>(j));
+        break;
+      case StoreBinding::row_segment:
+        for (std::size_t j = 0; j < nrows; ++j) put32(j, rows.empty() ? -1 : static_cast<std::int32_t>(rows[j].seg));
+        break;
+      case StoreBinding::record_length:
+        if (r) for (std::size_t j = 0; j < nrows; ++j) put32(j, meta.length);
+        else b.append_int_repeat(it.col, meta.length, nrows);
+        break;
+      default:   // record_offset
+        if (r) for (std::size_t j = 0; j < nrows; ++j) r->put(run_k0_ + j, meta.offset);
+        else b.append_int_repeat(it.col, meta.offset, nrows);
+        break;
+    }
+  }
+}
+
 // frugal: ISS-230
 // Three scopes, each decoded once. One pass over the segments in order (frugal: ISS-234: rows included, so the fold stream is in message
 // order; the extras of every non-row segment still land in row 0, as before), the message cells repeated after it. Parent items: reset at
@@ -1868,7 +1915,7 @@ void PlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
 // column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
 PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
-                                                          const ScopeFill& sfill) {
+                                                          const ScopeFill& sfill, const RowMeta& meta) {
   record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
@@ -1941,6 +1988,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
     }
   } reset{*this};
   scope_n_[StoreBinding::message] = nrows;   // frugal: ISS-234  a message cell covers every row (written once, with the count)
+  if (!meta_.empty()) write_meta(b, sb, rows, nrows, meta);   // frugal: ISS-275
 
   auto settle = [&](std::uint8_t scope, std::size_t seg, std::size_t count) {   // scope cells after their segment(s) were stored
     for (const std::uint32_t k : by_scope_[scope]) {

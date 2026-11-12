@@ -264,8 +264,8 @@ Source parse_source(std::string_view s) {
 // frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance (msg_time / msg_tz: MSH-7 decoded once per
 // message by the dt engine, PlanExtractor::decode_time)
 enum class Fill : std::uint8_t {
-  none, seq, obx_seg, channel, channel_type, period,   // row
-  msg_time, msg_tz, hospital, bed_unit, bed_id, source_offset, source_length  // message
+  none, channel, channel_type, period,   // row
+  msg_time, msg_tz, hospital, bed_unit, bed_id  // message
 };
 
 // The timestamp_ns cell at row r of column c (nullopt: null)
@@ -395,8 +395,6 @@ struct Session::State {
   const Bind* cur_ = nullptr;
   RecordBatch* curb_ = nullptr;
   const Header* curh_ = nullptr;
-  int seq0_ = 0;
-  std::size_t len_ = 0;
   PlanExtractor::ScopeFill sfill_;
   BedReport rep_;
   BedOutputs out_;
@@ -489,8 +487,11 @@ struct Session::State {
       } else {
         it.kind = SB::fill;
         switch (schema::field_of[static_cast<std::size_t>(rec)][c]) {
-          case f_seq: w = Fill::seq; break;
-          case f_obx_seg: w = Fill::obx_seg; break;
+          // frugal: ISS-275  row metadata is written by the extractor (PlanExtractor::RowMeta)
+          case f_seq: it.kind = SB::row_ordinal; break;
+          case f_obx_seg: it.kind = SB::row_segment; break;
+          case f_source_offset: it.kind = SB::record_offset; break;
+          case f_source_length: it.kind = SB::record_length; break;
           case f_channel: w = Fill::channel; break;
           case f_channel_type: w = Fill::channel_type; break;
           case f_sample_period_ms: w = Fill::period; break;
@@ -498,8 +499,6 @@ struct Session::State {
           case f_hospital: w = Fill::hospital; break;
           case f_bed_unit: w = Fill::bed_unit; break;
           case f_bed_id: w = Fill::bed_id; break;
-          case f_source_offset: w = Fill::source_offset; break;
-          case f_source_length: w = Fill::source_length; break;
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
         it.scope = w <= Fill::period ? SB::row : SB::message;
@@ -946,8 +945,10 @@ struct Session::State {
     cur_ = &bd;
     curb_ = &b;
     curh_ = &h;
-    seq0_ = seq;
-    len_ = len;
+    PlanExtractor::RowMeta meta;   // frugal: ISS-275  the extractor writes seq, obx_seg and the source offset / length
+    meta.ordinal = seq;
+    meta.offset = h.offset;
+    meta.length = static_cast<std::int32_t>(len);
     ex.set_trusted_text(trusted_);
     refs_.clear();
     bool pat_row = false;   // patient_to_bed's OBR-7 is the first stored row's obr_start
@@ -957,7 +958,8 @@ struct Session::State {
       const std::size_t r0 = static_cast<std::size_t>(b.rows());
       xrep_ = {};
       const std::span<const PlanExtractor::RowRef> rr(refs_);
-      ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), sfill_);
+      ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), sfill_, meta);
+      meta.ordinal += static_cast<std::int32_t>(refs_.size());
       rep_.numbers.add(xrep_.values);
       if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
       merge_time(xrep_);
@@ -1037,8 +1039,6 @@ struct Session::State {
     const Header& h = *curh_;
     const std::size_t n = cur_->ex->fill_rows();
     switch (cur_->what[item]) {
-      case Fill::seq: b.append_i32(c, seq0_ + static_cast<int>(at_[seg])); return;
-      case Fill::obx_seg: b.append_i32(c, static_cast<std::int32_t>(seg)); return;
       case Fill::channel: {
         const ObxRow& x = rows_[at_[seg]];
         if (x.chan == kObx3None) return b.append_null(c);
@@ -1062,8 +1062,6 @@ struct Session::State {
       case Fill::hospital: return text_n(b, c, h.hospital, n);
       case Fill::bed_unit: return text_n(b, c, h.unit, n);
       case Fill::bed_id: return text_n(b, c, h.bed, n);
-      case Fill::source_offset: return b.append_int_repeat(c, h.offset, n);
-      case Fill::source_length: return b.append_int_repeat(c, static_cast<std::int32_t>(len_), n);
       case Fill::none: break;
     }
     b.append_null_repeat(c, n);
