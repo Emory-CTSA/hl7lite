@@ -212,6 +212,9 @@ HL7C_API hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profi
 HL7C_API void hl7c_profile_free(hl7c_profile* p); /* NULL is a no-op */
 HL7C_API const char* hl7c_profile_name(const hl7c_profile* p);  /* "" for NULL */
 HL7C_API const char* hl7c_profile_zone(const hl7c_profile* p);  /* IANA zone, "" for none or a fixed offset */
+/* frugal: ISS-245. Returns 1 and sets *minutes (-1439..1439, east of UTC positive) when the profile's zone is a fixed offset;
+ * 0 for a named zone, no zone, or NULL p / minutes (*minutes is set to 0 when non-NULL). Complements hl7c_profile_zone. */
+HL7C_API int32_t hl7c_profile_fixed_offset(const hl7c_profile* p, int32_t* minutes);
 HL7C_API int32_t hl7c_profile_kind_count(const hl7c_profile* p);
 HL7C_API hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* out);
 

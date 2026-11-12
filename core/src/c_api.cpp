@@ -542,6 +542,13 @@ hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profile** out,
 void hl7c_profile_free(hl7c_profile* p) { delete p; }
 const char* hl7c_profile_name(const hl7c_profile* p) { return p ? p->p->name.c_str() : ""; }
 const char* hl7c_profile_zone(const hl7c_profile* p) { return p && !p->p->tz.fixed ? p->p->tz.zone.c_str() : ""; }
+// frugal: ISS-245
+int32_t hl7c_profile_fixed_offset(const hl7c_profile* p, int32_t* minutes) {
+  if (!minutes) return 0;
+  const bool fx = p && p->p->tz.fixed;
+  *minutes = fx ? static_cast<int32_t>(p->p->tz.fixed_offset_minutes) : 0;
+  return fx ? 1 : 0;
+}
 int32_t hl7c_profile_kind_count(const hl7c_profile* p) { return p ? static_cast<int32_t>(p->p->kinds.size()) : 0; }
 
 hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* out) {

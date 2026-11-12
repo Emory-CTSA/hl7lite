@@ -318,6 +318,19 @@ def test_format_time(prof):
         hc.format_time(ns, prof, style="x")
 
 
+# frugal: verifies ISS-245
+def test_format_time_fixed_offset_profile(emory_json, prof):
+    d = json.loads(emory_json)
+    d["tz"] = {"fixed_offset_minutes": -300}
+    fx = hc.load_profile(d)
+    assert (fx.zone, fx.fixed_offset) == ("", -300)
+    assert prof.fixed_offset is None
+    ns = 946746000000000000  # 2000-01-01T17:00:00Z
+    assert hc.format_time(ns, fx) == "2000-01-01T12:00:00-05:00"
+    assert hc.format_time(ns, fx, style="hl7") == "20000101120000-0500"
+    assert hc.format_time(ns, fx, zone="utc") == "2000-01-01T17:00:00Z"
+
+
 # frugal: verifies ISS-132
 def test_arrow_and_pandas_views(prof):
     pa = pytest.importorskip("pyarrow")

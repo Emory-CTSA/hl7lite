@@ -135,6 +135,11 @@ class Profile:
     def zone(self) -> str:
         return self._raw.zone
 
+    @property
+    def fixed_offset(self) -> int | None:
+        """Minutes east of UTC when the profile zone is a fixed offset, else None (frugal: ISS-245)."""
+        return self._raw.fixed_offset
+
     def kinds(self) -> list[KindInfo]:
         return [KindInfo(n, o, f) for n, o, f, _ in self._raw.kinds()]
 
@@ -602,9 +607,12 @@ def format_time(ns, prof: Profile | None = None, style: str = "iso", zone: str =
     if style not in ("iso", "hl7") or zone not in ("profile", "utc"):
         raise ValueError("style: iso | hl7; zone: profile | utc")
     tz = _dt.timezone.utc
-    if zone == "profile" and prof is not None and prof.zone:
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo(prof.zone)
+    if zone == "profile" and prof is not None:
+        if prof.fixed_offset is not None:  # frugal: ISS-245
+            tz = _dt.timezone(_dt.timedelta(minutes=prof.fixed_offset))
+        elif prof.zone:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(prof.zone)
     if np.ndim(ns) == 0:
         return _fmt_one(int(ns), tz, style)
     a = np.asarray(ns, dtype=np.int64)

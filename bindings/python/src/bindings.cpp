@@ -423,6 +423,12 @@ PYBIND11_MODULE(_core, m) {
   py::class_<Profile, std::shared_ptr<Profile>>(m, "Profile")
       .def_property_readonly("name", [](const Profile& s) { return std::string(hl7c_profile_name(s.p)); })
       .def_property_readonly("zone", [](const Profile& s) { return std::string(hl7c_profile_zone(s.p)); })
+      // frugal: ISS-245. Minutes east of UTC for a fixed-offset zone, else None.
+      .def_property_readonly("fixed_offset", [](const Profile& s) -> py::object {
+        int32_t m = 0;
+        if (!hl7c_profile_fixed_offset(s.p, &m)) return py::none();
+        return py::int_(m);
+      })
       .def("kinds", [](const Profile& s) {
         py::list l;
         for (int32_t i = 0; i < hl7c_profile_kind_count(s.p); ++i) {

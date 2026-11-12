@@ -534,6 +534,30 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
 
 // frugal: verifies ISS-132
 // ABI 6: add_many (offset = index), one counter enumeration, enum names
+// frugal: verifies ISS-245
+TEST_CASE("c abi 6: hl7c_profile_fixed_offset, fixed and named zone", "[capi][bed]") {
+  std::string js = emory_profile_json();
+  const std::string named = R"("tz":{"repair":[{"snap_offset_minutes":1}],"zone":"America/New_York"})";
+  const std::size_t at = js.find(named);
+  REQUIRE(at != std::string::npos);
+  js.replace(at, named.size(), R"("tz":{"fixed_offset_minutes":-300})");
+  hl7c_profile* fx = nullptr;
+  REQUIRE(hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &fx, nullptr).code == HL7C_OK);
+  int32_t m = 99;
+  CHECK(hl7c_profile_fixed_offset(fx, &m) == 1);
+  CHECK(m == -300);
+  CHECK(std::string(hl7c_profile_zone(fx)).empty());
+  hl7c_profile_free(fx);
+
+  hl7c_profile* p = load_emory();
+  m = 99;
+  CHECK(hl7c_profile_fixed_offset(p, &m) == 0);
+  CHECK(m == 0);
+  CHECK(hl7c_profile_fixed_offset(nullptr, &m) == 0);
+  CHECK(hl7c_profile_fixed_offset(p, nullptr) == 0);
+  hl7c_profile_free(p);
+}
+
 // frugal: verifies ISS-208
 TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]") {
   hl7c_profile* p = load_emory();

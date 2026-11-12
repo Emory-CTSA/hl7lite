@@ -512,7 +512,9 @@ int run_compat(bool selftest, const std::string& client, const std::string& hdr,
         if (kv.first.rfind(prefix, 0) == 0) return kv.first;
       return std::string();
     };
-    expect("identical", live, Verdict::Same, nullptr);
+    // frugal: ISS-245  the pinned surface against itself: an additive item in the live ABI (allowed, checked by the _surface test)
+    // must not fail the selftest of the comparison
+    expect("identical", pinned, Verdict::Same, nullptr);
     { Surface l = live; l["func hl7c_new_additive"] = "void ()"; l["define HL7C_NEW"] = "1"; l["layout hl7c_new"] = "size 8 align 8";
       expect("additive items", l, Verdict::Additive, "hl7c_new_additive"); }
     { Surface l = live; std::string k = first(pinned, "func "); l.erase(k);
