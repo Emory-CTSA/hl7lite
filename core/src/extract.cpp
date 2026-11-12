@@ -983,38 +983,10 @@ struct OpenRowsGuard {
 // frugal: REQ-064
 // frugal: REQ-066
 PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
-                                                        std::size_t record) {
+                                                        std::size_t record, const RowMeta& meta) {
   b.trim_runs();   // frugal: ISS-273  a batch store_rows left runs open on: exact buffers for the appenders below
-  begin(m);
-  record_ = record;   // frugal: ISS-271
-  StoreResult r;
-  const std::size_t before = pushed_;
-  done_.assign(sb.items.size(), 0);
-  if (!prepared(sb, 1, 0)) {   // frugal: ISS-231
-    try {
-      esc_.assign(sb.items.size(), StoreBinding::message);
-      irun_.assign(sb.items.size(), 0);   // frugal: ISS-273  no run items here
-      run_shape_ = 0;
-      index_items(sb);
-    } catch (...) {   // frugal: ISS-266  a failed prepare leaves nothing prepared: the next call prepares (and throws) again
-      prep_mode_ = 0;
-      throw;
-    }
-  }
-  OpenRowsGuard guard{b};   // frugal: ISS-270  the caller's end_row() closes the row; a throw before it cuts back to rows()
-  const bool ex = sb.extras_col != StoreBinding::kNoExtras;   // frugal: ISS-234
-  no_extras_ = !ex;
-  if (ex) set_ids(m);
-  else text_shapes(b, sb);   // frugal: ISS-234
-  scope_n_[0] = scope_n_[1] = scope_n_[2] = 1;   // frugal: ISS-234  one row
-  for (std::size_t i = 0; i < m.segment_count(); ++i) {
-    const TagIdx* ti = find_tag(m.tag(i));
-    if (ti || (ex && (sb.store_unbound || !trusted_text_))) r.typed += store_segment(m, i, b, sb, rep, record, 7, ex, ti);   // frugal: ISS-234
-  }
-  finish_row(b, sb);
-  guard.done = true;
-  r.extras = pushed_ - before;
-  return r;
+  // frugal: ISS-277  store_rows with no row list, every item message scope; the row stays open (the caller's end_row() closes it)
+  return store_rows_impl(m, b, sb, 0, {}, rep, record, {}, meta, true);
 }
 
 // frugal: REQ-055
@@ -1638,22 +1610,6 @@ void PlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& sb) {
   }
 }
 
-void PlanExtractor::finish_row(RecordBatch& b, const StoreBinding& sb) {
-  for (std::size_t k = 0; k < sb.items.size(); ++k) {
-    if (done_[k]) continue;
-    if (sb.items[k].empty_from) {   // frugal: ISS-234
-      none_item(b, sb, sb.items[k], 1);
-      continue;
-    }
-    for (std::size_t c = sb.items[k].col; c < sb.items[k].col + sb.items[k].ncols; ++c) {
-      if (b.column(c).desc.type == HL7C_T_LIST) b.end_list(c);
-      else if (!b.column(c).desc.nullable && b.column(c).desc.type == HL7C_T_STRING) b.append_bytes(c, {});   // frugal: ISS-234
-      else b.append_null(c);
-    }
-  }
-  if (sb.extras_col != StoreBinding::kNoExtras) b.end_list(sb.extras_col);   // frugal: ISS-234
-}
-
 // frugal: REQ-055
 // frugal: REQ-066
 // frugal: ISS-230
@@ -1731,7 +1687,7 @@ bool PlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uin
 
 // frugal: ISS-230
 // frugal: ISS-231
-void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) {
+void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg) {
   const std::size_t ni = sb.items.size();
   esc_.resize(ni);
   meta_.clear();
@@ -1741,6 +1697,10 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag) 
       if (it.ncols != 1) throw std::invalid_argument("store_rows: a row-metadata item has one column");
       esc_[k] = 3;
       meta_.push_back(static_cast<std::uint32_t>(k));
+      continue;
+    }
+    if (msg) {   // frugal: ISS-277  store_message: every item is message scope
+      esc_[k] = StoreBinding::message;
       continue;
     }
     if (it.scope != StoreBinding::row && it.kind != StoreBinding::dict_obx3 && it.kind != StoreBinding::dict_obx6 &&
@@ -1915,11 +1875,11 @@ void PlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std::span
 // column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
 PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
-                                                          const ScopeFill& sfill, const RowMeta& meta) {
+                                                          const ScopeFill& sfill, const RowMeta& meta, bool msg) {
   record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
-  // validate the row list before anything is written
+  // validate the row list before anything is written (an empty list: nothing to check)
   role_.assign(nseg, 0);
   groups_.clear();
   for (std::size_t j = 0; j < rows.size(); ++j) {
@@ -1943,10 +1903,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag
-  if (!prepared(sb, 2, row_tag)) {
+  if (!prepared(sb, msg ? 1 : 2, row_tag)) {   // frugal: ISS-277  mode 1: store_message
     try {
-      prepare_rows(sb, row_tag);
-    } catch (...) {   // frugal: ISS-266  as store_message: a failed prepare leaves nothing prepared
+      prepare_rows(sb, row_tag, msg);
+    } catch (...) {   // frugal: ISS-266  a failed prepare leaves nothing prepared
       prep_mode_ = 0;
       throw;
     }
@@ -1962,13 +1922,16 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
     text_shapes(b, sb);   // frugal: ISS-234
     // frugal: ISS-273  the runs: (re)opened when the batch, its rows or its token changed since our last call; this call's rows fit.
     // A call into a batch with no rows yet stores in append mode (set_view): nothing to open, grow or trim for a one-call batch.
-    if (run_shape_ != shape_key_) prepare_runs(b, sb);
-    if (!rc_.empty()) set_view(b.rows() != 0);
-    if (runs_view_ && !rc_.empty()) {
-      if (b.run_token() != run_token() || &b != run_b_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);
-      run_k0_ = static_cast<std::size_t>(b.rows()) - run_base_;
-      if (run_k0_ + nrows > run_cap_) grow_runs(b, run_k0_ + nrows);
-      scope_k_[StoreBinding::message] = run_k0_;
+    // frugal: ISS-277  store_message has no run items (prepare_rows leaves rc_ empty and run_shape_ 0)
+    if (!msg) {
+      if (run_shape_ != shape_key_) prepare_runs(b, sb);
+      if (!rc_.empty()) set_view(b.rows() != 0);
+      if (runs_view_ && !rc_.empty()) {
+        if (b.run_token() != run_token() || &b != run_b_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);
+        run_k0_ = static_cast<std::size_t>(b.rows()) - run_base_;
+        if (run_k0_ + nrows > run_cap_) grow_runs(b, run_k0_ + nrows);
+        scope_k_[StoreBinding::message] = run_k0_;
+      }
     }
   }
   // frugal: ISS-234  every segment is visited when its unbound fields go to extras or its name may be escaped (counted); otherwise
@@ -2110,10 +2073,12 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   };
   if (ex) run(std::true_type{});
   else run(std::false_type{});
-  if (runs_view_)
-    for (RunCol& c : rc_) RecordBatch::close_rows(c, nrows);   // frugal: ISS-273  empty with extras
-  b.end_rows(nrows);
-  rows_seen_ = static_cast<std::size_t>(b.rows());
+  if (!msg) {   // frugal: ISS-277  store_message leaves its row open: the caller's end_row() closes it
+    if (runs_view_)
+      for (RunCol& c : rc_) RecordBatch::close_rows(c, nrows);   // frugal: ISS-273  empty with extras
+    b.end_rows(nrows);
+    rows_seen_ = static_cast<std::size_t>(b.rows());
+  }
   guard.done = true;
   r.extras = pushed_ - before;
   return r;

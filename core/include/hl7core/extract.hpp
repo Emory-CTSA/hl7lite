@@ -324,7 +324,9 @@ class PlanExtractor {
   // The caller guarantees the message passed valid_utf8 with ASCII separators: text items then skip their own UTF-8 check (ISS-151, ISS-229).
   void set_trusted_text(bool on) { trusted_text_ = on; }
 
-  StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0);
+  // The row-metadata items of sb get meta's values (row_segment: -1).
+  StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0,
+                            const hl7core::RowMeta& meta = {});
 
   // Per-segment row mode (REQ-055, REQ-066): one row per occurrence of the segment `row_tag` (e.g. segment_tag("OBX")). Items of `sb` whose
   // tag is row_tag are filled from that row's own segment (its typed value; every undecoded part goes to that row's extras). Items of any
@@ -369,9 +371,9 @@ class PlanExtractor {
   // mask: bit s set = items of effective scope s (StoreBinding::Scope, esc_) may be filled by this call. ti: find_tag(m.tag(i)).
   std::size_t store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
                             unsigned mask, bool extras, const TagIdx* ti);
-  void finish_row(RecordBatch& b, const StoreBinding& sb);
+  // frugal: ISS-277  msg: store_message (no row list, every item message scope, the row left open)
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
-                              BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta);
+                              BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
   std::vector<std::uint32_t> meta_;   // frugal: ISS-275  the row-metadata items of the prepared binding (never in by_scope_)
   // frugal: ISS-234  one extras entry: to the open row's list, or to the row buffer while xbuffer_ (store_rows with extras: a row stored
@@ -462,7 +464,7 @@ class PlanExtractor {
   void build_program(const StoreBinding& sb);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
-  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag);
+  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg);
   std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (every item, whole, and the extras column)
   std::size_t prep_x_ = 0;
   const StoreBinding* prep_sb_ = nullptr;  // frugal: ISS-234  the binding object last seen and its version (StoreBinding::version)

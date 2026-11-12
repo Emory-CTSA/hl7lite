@@ -3425,4 +3425,30 @@ TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; run
       CHECK(f == eoff[i]);
       CHECK(l == elen[i]);
     }
+
+  // the message path (store_message: one open row, closed by the caller) gets the same meta cells; row_segment is -1
+  RecordBatch mx{std::span<const ColumnDesc>(cols)}, mn{std::span<const ColumnDesc>(cols, kBound)};
+  for (int call = 0; call < 3; ++call) {
+    PlanExtractor::RowMeta meta;
+    meta.ordinal = 7 + call;
+    meta.offset = 5000000000LL + call;
+    meta.length = 90 + call;
+    ex.store_message(m1, mx, sx, rx, 0, meta);
+    mx.end_row();
+    en.store_message(m1, mn, sn, rn, 0, meta);
+    mn.end_row();
+  }
+  REQUIRE(mx.rows() == 3);
+  REQUIRE(mn.rows() == 3);
+  for (RecordBatch* b : {&mx, &mn})
+    for (std::size_t i = 0; i < 3; ++i) {
+      std::int32_t o = 0, s = 0, l = 0;
+      std::int64_t f = 0;
+      cell(b->column(0), i, o), cell(b->column(1), i, s), cell(b->column(2), i, f), cell(b->column(3), i, l);
+      CHECK(o == 7 + static_cast<int>(i));
+      CHECK(s == -1);
+      CHECK(f == 5000000000LL + static_cast<std::int64_t>(i));
+      CHECK(l == 90 + static_cast<int>(i));
+    }
+  for (std::size_t c = 0; c < kBound; ++c) CHECK(same_cells(mx.column(c), mn.column(c)));
 }
