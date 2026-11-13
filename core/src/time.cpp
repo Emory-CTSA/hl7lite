@@ -1,5 +1,7 @@
 #include "hl7core/time.hpp"
 
+#include "hl7core/router.hpp"
+
 #include <cstring>
 
 #include <algorithm>
@@ -372,22 +374,224 @@ inline void take_second(TimeValue& v) {
 TimeResolver::Rule TimeResolver::resolve_inplace(TimeValue& v) const {   // frugal: ISS-259
   if (!v.ok()) return Rule::none;
   if (v.fold_seconds <= 0) return Rule::exact;  // rule 1 (or no fold)
-  if (msg_.have && msg_.near) {
-    if (msg_.fold && v.utc_ns == msg_.first_ns) {  // MSH-7's own wall time: MSH-7's occurrence
-      if (msg_.a_ns != v.utc_ns) take_second(v);
-      return Rule::anchor;
-    }
-    const TimeParser::FoldKeys k = tp_->fold_keys(v.fold_seconds / 60);  // rule 4: (A - D_eff, A + K_eff]
-    const std::int64_t lo = msg_.a_ns - k.delay * kMinNs, hi = msg_.a_ns + k.walkback * kMinNs;
-    if (v.utc_ns > lo && v.utc_ns <= hi) return Rule::anchor;
-    const std::int64_t s = v.utc_ns + static_cast<std::int64_t>(v.fold_seconds) * kNs;
-    if (s > lo && s <= hi) {
-      take_second(v);
-      return Rule::anchor;
+  if (rule4(v)) return Rule::anchor;
+  if (tp_->ambiguous_default_second()) take_second(v);  // rule 6 (ISS-269: fold_unresolved)
+  return Rule::unresolved;
+}
+
+// frugal: ISS-268  rule 4 on an offset-less fold value: the one candidate in (A - D_eff, A + K_eff]
+bool TimeResolver::rule4(TimeValue& v) const {
+  if (!msg_.have || !msg_.near) return false;
+  if (msg_.fold && v.utc_ns == msg_.first_ns) {  // MSH-7's own wall time: MSH-7's occurrence
+    if (msg_.a_ns != v.utc_ns) take_second(v);
+    return true;
+  }
+  const TimeParser::FoldKeys k = tp_->fold_keys(v.fold_seconds / 60);
+  const std::int64_t lo = msg_.a_ns - k.delay * kMinNs, hi = msg_.a_ns + k.walkback * kMinNs;
+  if (v.utc_ns > lo && v.utc_ns <= hi) return true;
+  const std::int64_t s = v.utc_ns + static_cast<std::int64_t>(v.fold_seconds) * kNs;
+  if (s > lo && s <= hi) {
+    take_second(v);
+    return true;
+  }
+  return false;
+}
+
+// frugal: ISS-268  DES-049 rules 1, 4, 5, 6 for one content cell; the first fold cell rule 4 cannot settle scans the message
+// frugal: DES-049
+TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok) {
+  if (!v.ok()) return Rule::none;
+  if (v.fold_seconds <= 0) return Rule::exact;
+  if (rule4(v)) return Rule::anchor;
+  if (msg_ptr_ != nullptr) {
+    if (!scanned_) scan();
+    const std::string_view b = msg_ptr_->body();
+    const auto p = reinterpret_cast<std::uintptr_t>(tok.data()), b0 = reinterpret_cast<std::uintptr_t>(b.data());
+    if (!tok.empty() && p >= b0 && p - b0 < b.size() && p - b0 <= 0xffffffffu) {  // escaped (a copy): rule 6
+      const auto off = static_cast<std::uint32_t>(p - b0);
+      const auto it = std::lower_bound(memo_.begin(), memo_.end(), off, [](const Memo& e, std::uint32_t o) { return e.off < o; });
+      if (it != memo_.end() && it->off == off && it->pick != Pick::unresolved) {
+        if (it->pick == Pick::second) take_second(v);
+        return Rule::content;
+      }
     }
   }
-  if (tp_->ambiguous_default_second()) take_second(v);  // rule 6 (ISS-268: rule 5 before it; ISS-269: fold_unresolved)
+  if (tp_->ambiguous_default_second()) take_second(v);  // rule 6
   return Rule::unresolved;
+}
+
+// frugal: ISS-268  DES-049 rule 5 (plan fold-content-impl.md 2a): every start/end role cell of the saved message, decided per fold
+// window from the message and the sender's pre-message content flag; the memo holds the picks of the cells rules 1 and 4 leave
+// open. Everything is decided before anything is written; the sender's content fields are committed last.
+void TimeResolver::scan() {
+  memo_.clear();
+  scanned_ = false;
+  const Message& m = *msg_ptr_;
+  const auto found = senders_.find(key_);
+  const Sender* snd = found != senders_.end() ? &found->second : nullptr;
+  if (!pre_have_) {  // once per epoch: a rescan (begin again, resend) decides from the same state
+    pre_ns_ = snd ? snd->content_ns : 0;
+    pre_s_ = snd ? snd->content_s : 0;
+    pre_second_ = snd && snd->content_second;
+    pre_have_ = true;
+  }
+  struct Cell {
+    TimeValue v;
+    std::int64_t val = 0, w = 0, L = 0, K = 0;  // val: the value so far; w: fold window (transition_s), L, K in ns
+    std::uint32_t off = 0;
+    std::size_t seg = 0;
+    std::ptrdiff_t start = -1;  // an end's start cell
+    TimeRoleKind role = TimeRoleKind::start;
+    bool open = false, win = false;  // open: a fold value rules 1 and 4 leave to rule 5; win: in a fold window
+    Pick pick = Pick::first;
+  };
+  std::vector<Cell> cells;
+  const std::span<const TimeRole> roles = RoutingTable::builtin().time_roles();
+  const Separators& sep = m.separators();
+  const std::string_view body = m.body();
+  for (std::size_t i = 0; i < m.segment_count() && !roles.empty(); ++i) {
+    const std::uint32_t t = m.exact_tag(i);
+    if (t == 0) continue;
+    const std::size_t first = cells.size();
+    for (const TimeRole& r : roles) {
+      if (r.tag != t) continue;
+      std::string_view f = m.field(i, r.field);  // component 1 of the first repetition, as MSH-7
+      std::size_t e = 0;
+      while (e < f.size() && f[e] != sep.rep && f[e] != sep.comp) ++e;
+      f = f.substr(0, e);
+      if (f.empty() || static_cast<std::size_t>(f.data() - body.data()) > 0xffffffffu) continue;
+      Cell c;
+      c.v = tp_->parse(f);
+      if (!c.v.ok() || c.v.offset_minutes < -1440 || c.v.offset_minutes > 1440) continue;
+      c.off = static_cast<std::uint32_t>(f.data() - body.data());
+      c.seg = i;
+      c.role = r.role;
+      c.val = c.v.utc_ns;
+      if (c.v.fold_seconds > 0) {
+        TimeValue x = c.v;
+        if (rule4(x)) c.val = x.utc_ns;
+        else c.open = true;
+      }
+      TimeParser::Fold fw;
+      if (tp_->fold_at(c.open ? c.v.utc_ns : c.val, fw)) {
+        c.win = true;
+        c.w = fw.transition_s;
+        c.L = static_cast<std::int64_t>(fw.seconds) * kNs;
+        c.K = tp_->fold_keys(fw.seconds / 60).walkback * kMinNs;
+      }
+      if (c.open) c.pick = Pick::unresolved;  // until decided below
+      cells.push_back(c);
+    }
+    std::sort(cells.begin() + static_cast<std::ptrdiff_t>(first), cells.end(), [](const Cell& a, const Cell& b) { return a.off < b.off; });
+    for (std::size_t j = first; j < cells.size(); ++j) {  // an end pairs with the start of its segment; none: it is a start
+      if (cells[j].role != TimeRoleKind::end) continue;
+      for (std::size_t k = first; k < cells.size(); ++k)
+        if (cells[k].role == TimeRoleKind::start) {
+          cells[j].start = static_cast<std::ptrdiff_t>(k);
+          break;
+        }
+      if (cells[j].start < 0) cells[j].role = TimeRoleKind::start;
+    }
+  }
+  const auto gap_at = [&](std::int64_t at) -> std::optional<std::int64_t> {
+    if (!snd || snd->gap.v_ns < 0) return std::nullopt;
+    return decayed(snd->gap, at);
+  };
+  const auto set = [&](Cell& c, Pick p) {
+    c.pick = p;
+    c.val = c.v.utc_ns + (p == Pick::second || (p == Pick::unresolved && tp_->ambiguous_default_second()) ? c.L : 0);
+  };
+  const auto is_start = [](const Cell& c) { return c.role == TimeRoleKind::start; };
+  // per fold window, in order of appearance (DES-049 rule 5; plan 2a.3)
+  std::vector<std::pair<std::int64_t, bool>> wins;  // window, final state (second)
+  for (const Cell& c : cells)
+    if (c.win && std::none_of(wins.begin(), wins.end(), [&](const auto& x) { return x.first == c.w; })) wins.emplace_back(c.w, false);
+  for (auto& [w, second] : wins) {
+    if (pre_s_ == w && pre_second_) {  // a: the sender's content flag is set in this window
+      for (Cell& c : cells)
+        if (c.win && c.w == w && c.open && is_start(c)) set(c, Pick::second);
+      second = true;
+      continue;
+    }
+    // b: message-local evidence, a walk over the starts in segment order (P the last start)
+    bool have_p = false, evidence = false;
+    std::int64_t P = 0;
+    for (Cell& c : cells) {
+      if (!c.win || c.w != w || !is_start(c)) continue;
+      if (c.open) {
+        if (have_p && fold_step_of(c.v.utc_ns, P, c.L, c.K, -1, gap_at(c.v.utc_ns)) == Step::fold_step) {
+          set(c, Pick::second);
+          evidence = true;
+        } else {
+          set(c, Pick::first);
+        }
+      }
+      if (c.val >= w * kNs) second = true;  // a start at/after the transition (fixed, or a fold step)
+      P = c.val, have_p = true;
+    }
+    for (const Cell& e : cells)  // an end more than K before its start whose S is not
+      if (e.open && e.win && e.w == w && e.start >= 0) {
+        const std::int64_t lo = cells[static_cast<std::size_t>(e.start)].val - e.K;
+        if (e.v.utc_ns < lo && e.v.utc_ns + e.L >= lo) evidence = true;
+      }
+    if (evidence) continue;
+    // c: the content flag: rule 3's step on the first open start against P_c; d: no P_c in this window: rule 6
+    const auto c0 = std::find_if(cells.begin(), cells.end(), [&](const Cell& c) { return c.win && c.w == w && c.open && is_start(c); });
+    if (c0 == cells.end()) continue;
+    Pick p = Pick::unresolved;
+    if (pre_s_ == w) {
+      const std::int64_t F = c0->v.utc_ns;
+      const std::int64_t delay =
+          snd && snd->delay.v_ns >= 0 ? decayed(snd->delay, F) : tp_->fold_keys(static_cast<int>(c0->L / kMinNs)).delay * kMinNs;
+      switch (fold_step_of(F, pre_ns_, c0->L, c0->K, delay, gap_at(F))) {
+        case Step::fold_step: p = Pick::second; break;
+        case Step::in_order:
+        case Step::out_of_order: p = Pick::first; break;
+        case Step::ambiguous: p = Pick::unresolved; break;
+      }
+    }
+    for (Cell& c : cells)
+      if (c.win && c.w == w && c.open && is_start(c)) set(c, p);
+    if (p == Pick::second) second = true;
+  }
+  // ends: the earliest occurrence at or after their start - K, else rule 6 (plan 2a.4)
+  for (Cell& e : cells) {
+    if (!e.open || e.start < 0) continue;
+    const std::int64_t lo = cells[static_cast<std::size_t>(e.start)].val - e.K;
+    set(e, e.v.utc_ns >= lo ? Pick::first : e.v.utc_ns + e.L >= lo ? Pick::second : Pick::unresolved);
+  }
+  // commit: memo, then the sender (plan 2a.6: P_c = the latest start, its window, that window's final state)
+  const Cell* last = nullptr;
+  for (const Cell& c : cells) {
+    if (c.open) memo_.push_back({c.off, c.pick});
+    if (c.win && is_start(c) && (!last || c.val > last->val)) last = &c;
+  }
+  const auto [it, inserted] = senders_.try_emplace(key_);  // a scan-created entry: anchored = false
+  if (!scan_committed_) {  // the scan's own undo: the entry before the epoch's first commit (a rescan commits the same)
+    scan_undo_inserted_ = inserted;
+    scan_undo_old_ = it->second;
+  }
+  Sender& s = it->second;
+  s.content_ns = pre_ns_, s.content_s = pre_s_, s.content_second = pre_second_;
+  if (last) {
+    s.content_ns = last->val;
+    s.content_s = last->w;
+    s.content_second = std::find_if(wins.begin(), wins.end(), [&](const auto& x) { return x.first == last->w; })->second;
+  }
+  scan_committed_ = true;
+  scanned_ = true;
+}
+
+// frugal: ISS-268  undo the epoch's scan commit: the sender entry as before it (erased when the scan created it)
+void TimeResolver::undo_scan() {
+  if (!scan_committed_) return;
+  if (const auto it = senders_.find(key_); it != senders_.end()) {
+    if (scan_undo_inserted_) senders_.erase(it);
+    else it->second = scan_undo_old_;
+  }
+  scan_committed_ = false;
+  memo_.clear();
+  scanned_ = false;
 }
 
 // frugal: ISS-267  rule 2: the anchor is in a fold window, or within W (of that window's L) of one; through the ISS-160 memo
@@ -405,19 +609,35 @@ bool TimeResolver::near_window(std::int64_t a_ns) {
 }
 
 // frugal: ISS-267
+// frugal: ISS-268  saves &m for rule 5, also on the idempotent no-op path
 TimeResolver::Anchor TimeResolver::begin_message(const Message& m) {
-  if (m.segment_count() == 0) return begin_message({}, {}, {});
-  const Separators& sp = m.separators();
-  const std::string_view f7 = m.field(0, 7);
-  std::size_t e = 0;
-  while (e < f7.size() && f7[e] != sp.rep && f7[e] != sp.comp) ++e;
-  return begin_message(f7.substr(0, e), m.field(0, 3), m.field(0, 4), m.field(0, 10));
+  Anchor a = Anchor::missing;
+  if (m.segment_count() == 0) {
+    a = begin_texts({}, {}, {}, {});
+  } else {
+    const Separators& sp = m.separators();
+    const std::string_view f7 = m.field(0, 7);
+    std::size_t e = 0;
+    while (e < f7.size() && f7[e] != sp.rep && f7[e] != sp.comp) ++e;
+    a = begin_texts(f7.substr(0, e), m.field(0, 3), m.field(0, 4), m.field(0, 10));
+  }
+  msg_ptr_ = &m;
+  return a;
+}
+
+// frugal: ISS-268  no Message: rule 5 does not apply to this message
+TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4,
+                                                 std::string_view msh10) {
+  msg_ptr_ = nullptr;
+  return begin_texts(msh7, msh3, msh4, msh10);
 }
 
 // frugal: ISS-267  DES-049 rules 1-3 for MSH-7, once per message
 // frugal: DES-049
-TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4,
-                                                 std::string_view msh10) {
+TimeResolver::Anchor TimeResolver::begin_texts(std::string_view msh7, std::string_view msh3, std::string_view msh4,
+                                               std::string_view msh10) {
+  memo_.clear();  // frugal: ISS-268  rule 5 decides again (from the kept pre-message snapshot)
+  scanned_ = false;
   // frugal: ISS-267  idempotent per message: the same MSH-7, MSH-3, MSH-4 and MSH-10 (control ID) texts as the message begun last
   // (not rolled back, no reset since) are that message again, or its resend: no-op, the first outcome. A different MSH-10 is
   // another message and begins normally. MSH-10 serves identity only, never order (DES-049). An empty MSH-10 falls back to the
@@ -440,6 +660,9 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   ++epoch_;
   undo_msg_ = msg_;
   undo_sender_ = false;
+  pre_have_ = false;  // frugal: ISS-268  a new message: the next scan snapshots the sender's content fields
+  prev_scan_committed_ = scan_committed_;
+  scan_committed_ = false;
   msg_ = {};
   if (msh7.size() != msh7_n_ || std::memcmp(msh7.data(), msh7_text_, msh7.size()) != 0) {
     msh7_ = tp_->parse(msh7);
@@ -586,9 +809,14 @@ TimeResolver::SenderStats TimeResolver::sender_stats(std::string_view msh3, std:
 }
 
 // frugal: ISS-267
+// frugal: ISS-268  also the rule 5 scan: one after the mark is undone whether the mark came before or after begin_message
 bool TimeResolver::rollback(Mark m) {
-  if (epoch_ == m.epoch) return true;
-  if (epoch_ != m.epoch + 1) return false;
+  if (epoch_ == m.epoch) {  // no begin since the mark: undo a scan committed after it (the message stays begun)
+    if (!m.scanned) undo_scan();
+    return true;
+  }
+  if (epoch_ != m.epoch + 1 || (!m.scanned && prev_scan_committed_)) return false;  // or the previous message scanned after the mark
+  undo_scan();
   msg_ = undo_msg_;
   if (undo_sender_) {
     if (const auto it = senders_.find(key_); it != senders_.end()) {
@@ -599,6 +827,7 @@ bool TimeResolver::rollback(Mark m) {
   }
   epoch_ = m.epoch;
   begun_ = false;  // the message may begin again
+  forget_message();
   return true;
 }
 
@@ -608,6 +837,8 @@ void TimeResolver::reset() {
   msg_ = {};
   undo_sender_ = false;
   begun_ = false;
+  forget_message();
+  scan_committed_ = prev_scan_committed_ = false;
   epoch_ += 2;  // a mark taken before cannot roll back across a reset
 }
 

@@ -9,8 +9,10 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "golden_replay.hpp"
@@ -1408,4 +1410,279 @@ TEST_CASE("time: UTC table of the retired benchmark routine (offset-less = UTC, 
   for (const string& s : bad) std::printf("  %s\n", s.c_str());
   CHECK(bad.empty());
   CHECK(total > 70);
+}
+
+// ---- DES-049 rule 5 (ISS-268): fold times from the message content without a usable anchor ----
+
+namespace {
+// One parsed HL7 message (the Message views its text)
+struct Hl7 {
+  string text;
+  Message m;
+  explicit Hl7(string t) : text(std::move(t)) { REQUIRE(parse(text, m).ok()); }
+  Hl7(const Hl7&) = delete;
+  Hl7& operator=(const Hl7&) = delete;
+};
+// A segment: name, then fields by number
+string seg(const char* name, std::initializer_list<std::pair<std::size_t, string>> fs) {
+  std::size_t n = 0;
+  for (const auto& f : fs) n = std::max(n, f.first);
+  std::vector<string> v(n + 1);
+  v[0] = name;
+  for (const auto& f : fs) v[f.first] = f.second;
+  string s;
+  for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "|" : "") + v[i];
+  return s;
+}
+string obr(const char* start, const char* end) { return seg("OBR", {{1, "1"}, {4, "X"}, {7, start}, {8, end}}); }
+string obx(const char* t) { return seg("OBX", {{1, "1"}, {2, "NM"}, {3, "X"}, {5, "1"}, {11, "F"}, {14, t}}); }
+string hl7(const char* msh7, const char* app, std::initializer_list<string> segs, const char* ctl = "C1") {
+  string s = string("MSH|^~\\&|") + app + "|FAC|||" + msh7 + "||ORU^R01|" + ctl + "|P|2.5";
+  for (const string& x : segs) s += "\r" + x;
+  return s;
+}
+struct Got {
+  TimeResolver::Rule rule;
+  std::int64_t ns;
+  bool operator==(const Got&) const = default;
+};
+// resolve_cell on field `field` of segment `seg` (a view into the message body)
+Got cell(TimeResolver& r, const Hl7& h, std::size_t s, std::size_t field) {
+  const std::string_view f = h.m.field(s, field);
+  TimeValue v = r.parser().parse(f);
+  const TimeResolver::Rule rule = r.resolve_cell(v, f);
+  return {rule, v.utc_ns};
+}
+std::int64_t at(const TimeParser& tp, const char* local, const char* off) { return tp.parse(string(local) + off).utc_ns; }
+Got got(TimeResolver::Rule rule, std::int64_t ns) { return {rule, ns}; }
+using TR = TimeResolver::Rule;
+}  // namespace
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5: a message spanning the rollback without a usable anchor resolves from its content", "[time][fold][iss268]") {
+  // America/New_York 2020-11-01 (L 60, K 5, D_eff 55): OBX-14 01:58, 01:59, 01:00, 01:01 -> F, F, S, S (a step back of 59 min
+  // with S - P = 1 min); OBR-7 01:50 F, OBR-8 01:10 more than K before it: S. MSH-7 03:30 EST is far; an empty one is missing.
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  for (const char* msh7 : {"202011010330", ""}) {
+    INFO("MSH-7 [" << msh7 << "]");
+    const Hl7 h(hl7(msh7, "APP", {obr("202011010150", "202011010110"), obx("202011010158"), obx("202011010159"),
+                                  obx("202011010100"), obx("202011010101")}));
+    TimeResolver r(ny);
+    r.begin_message(h.m);
+    CHECK(cell(r, h, 4, 14) == got(TR::content, at(ny, "202011010100", "-0500")));  // the first cell triggers the scan
+    CHECK(cell(r, h, 1, 7) == got(TR::content, at(ny, "202011010150", "-0400")));
+    CHECK(cell(r, h, 1, 8) == got(TR::content, at(ny, "202011010110", "-0500")));
+    CHECK(cell(r, h, 2, 14) == got(TR::content, at(ny, "202011010158", "-0400")));
+    CHECK(cell(r, h, 3, 14) == got(TR::content, at(ny, "202011010159", "-0400")));
+    CHECK(cell(r, h, 5, 14) == got(TR::content, at(ny, "202011010101", "-0500")));
+  }
+  // Australia/Lord_Howe 2024-04-07 (L 30, K 5, D_eff 25): 01:58, 01:59, 01:30, 01:31 -> F, F, S, S; OBR 01:50 / 01:35 -> F, S
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  const Hl7 h(hl7("20240407033000", "APP", {obr("202404070150", "202404070135"), obx("202404070158"), obx("202404070159"),
+                                            obx("202404070130"), obx("202404070131")}));
+  TimeResolver r(lh);
+  r.begin_message(h.m);
+  CHECK(cell(r, h, 2, 14) == got(TR::content, at(lh, "202404070158", "+1100")));
+  CHECK(cell(r, h, 3, 14) == got(TR::content, at(lh, "202404070159", "+1100")));
+  CHECK(cell(r, h, 4, 14) == got(TR::content, at(lh, "202404070130", "+1030")));
+  CHECK(cell(r, h, 5, 14) == got(TR::content, at(lh, "202404070131", "+1030")));
+  CHECK(cell(r, h, 1, 7) == got(TR::content, at(lh, "202404070150", "+1100")));
+  CHECK(cell(r, h, 1, 8) == got(TR::content, at(lh, "202404070135", "+1030")));
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5: single-sided content follows the sender's content flag; no history or another window: rule 6", "[time][fold][iss268]") {
+  struct Case {
+    const char* zone;
+    const char *far, *t1, *t2, *t3, *other, *first_off, *second_off;
+  };
+  for (const Case& c : {Case{"America/New_York", "202011010330", "20201101015800", "20201101010030", "20201101010500", "20211107010500", "-0400", "-0500"},
+                        Case{"Australia/Lord_Howe", "20240407033000", "20240407015800", "20240407013030", "20240407013500", "20250406013500", "+1100", "+1030"}}) {
+    INFO(c.zone);
+    const TimeParser tp(*with_tz(string(R"({"zone":")") + c.zone + "\"}"));
+    TimeResolver r(tp);
+    // X without an anchor: 01:58 has no evidence and no P_c (rule 6, F); it sets P_c
+    const Hl7 m1(hl7("", "X", {obx(c.t1)}));
+    r.begin_message(m1.m);
+    CHECK(cell(r, m1, 1, 14) == got(TR::unresolved, at(tp, c.t1, c.first_off)));
+    // a far MSH-7: about one fold length back from P_c is a fold step: S, the flag is set
+    const Hl7 m2(hl7(c.far, "X", {obx(c.t2)}, "C2"));
+    r.begin_message(m2.m);
+    CHECK(cell(r, m2, 1, 14) == got(TR::content, at(tp, c.t2, c.second_off)));
+    const Hl7 m3(hl7("", "X", {obx(c.t3)}, "C3"));
+    r.begin_message(m3.m);
+    CHECK(cell(r, m3, 1, 14) == got(TR::content, at(tp, c.t3, c.second_off)));
+    // another sender without history: rule 6
+    const Hl7 y(hl7("", "Y", {obx(c.t3)}, "C4"));
+    r.begin_message(y.m);
+    CHECK(cell(r, y, 1, 14) == got(TR::unresolved, at(tp, c.t3, c.first_off)));
+    // X's flag is of another window (a year earlier): rule 6
+    const Hl7 x4(hl7("", "X", {obx(c.other)}, "C5"));
+    r.begin_message(x4.m);
+    CHECK(cell(r, x4, 1, 14) == got(TR::unresolved, at(tp, c.other, c.first_off)));
+  }
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5 picks do not depend on the order of the cells; begin again and a resend rescan to the same picks", "[time][fold][iss268]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  const Hl7 h(hl7("", "APP", {obr("202011010150", "202011010110"), obx("202011010158"), obx("202011010159"), obx("202011010100"),
+                              obx("202011010101")}));
+  // the content flag case: P_c 01:58 EDT from an earlier message; 01:00:30, 01:03, 01:01 -> a fold step on the first: all S
+  const Hl7 p(hl7("", "APP", {obx("202011010158")}, "P"));
+  const Hl7 c(hl7("", "APP", {obx("202011010100"), obx("202011010103"), obx("202011010101"), obr("202011010102", "202011010130")}, "C"));
+  const std::pair<std::size_t, std::size_t> hc[] = {{1, 7}, {1, 8}, {2, 14}, {3, 14}, {4, 14}, {5, 14}};
+  const std::pair<std::size_t, std::size_t> cc[] = {{1, 14}, {2, 14}, {3, 14}, {4, 7}, {4, 8}};
+  const auto run = [&](const Hl7& msg, std::span<const std::pair<std::size_t, std::size_t>> cells, bool prime) {
+    TimeResolver base(ny);
+    if (prime) {
+      base.begin_message(p.m);
+      cell(base, p, 1, 14);
+    }
+    base.begin_message(msg.m);
+    std::vector<std::size_t> order(cells.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::vector<Got> want;
+    std::size_t perms = 0;
+    do {
+      TimeResolver r = base;
+      std::vector<Got> got(cells.size(), Got{TR::none, 0});
+      for (const std::size_t i : order) got[i] = cell(r, msg, cells[i].first, cells[i].second);
+      if (want.empty()) want = got;
+      CHECK(got == want);
+      // begin again (no-op) and a resend: the decisions are dropped and the rescan gives the same picks
+      r.begin_message(msg.m);
+      for (std::size_t i = 0; i < cells.size(); ++i) CHECK(cell(r, msg, cells[i].first, cells[i].second) == want[i]);
+      const Hl7 resend(msg.text);
+      r.begin_message(resend.m);
+      for (std::size_t i = 0; i < cells.size(); ++i) CHECK(cell(r, resend, cells[i].first, cells[i].second) == want[i]);
+      ++perms;
+    } while (std::next_permutation(order.begin(), order.end()));
+    CHECK(perms >= 120);
+    return want;
+  };
+  const std::vector<Got> wh = run(h, hc, false);
+  CHECK(wh[1] == got(TR::content, at(ny, "202011010110", "-0500")));
+  CHECK(wh[4] == got(TR::content, at(ny, "202011010100", "-0500")));
+  const std::vector<Got> wc = run(c, cc, true);
+  CHECK(wc[0] == got(TR::content, at(ny, "202011010100", "-0500")));
+  CHECK(wc[1] == got(TR::content, at(ny, "202011010103", "-0500")));
+  CHECK(wc[2] == got(TR::content, at(ny, "202011010101", "-0500")));
+  CHECK(wc[3] == got(TR::content, at(ny, "202011010102", "-0500")));
+  CHECK(wc[4] == got(TR::content, at(ny, "202011010130", "-0500")));  // the end: the earliest occurrence at/after its start - K
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5 under mark/rollback: the scan's commit and a scan-created sender are undone", "[time][fold][iss268]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  const Hl7 z(hl7("", "Z", {obx("202011010158")}));
+  const Hl7 z2(hl7("", "Z", {obx("202011010100")}, "C2"));
+  // a scan-created entry rolled back: as if never seen (Z has no P_c: 01:00 is rule 6, not a fold step)
+  TimeResolver r(ny), fresh(ny);
+  TimeResolver::Mark m = r.mark();
+  r.begin_message(z.m);
+  CHECK(cell(r, z, 1, 14) == got(TR::unresolved, at(ny, "202011010158", "-0400")));
+  REQUIRE(r.rollback(m));
+  CHECK(cell(r, z, 1, 14) == got(TR::unresolved, at(ny, "202011010158", "-0400")));  // the message is forgotten: rule 6
+  r.begin_message(z2.m);
+  fresh.begin_message(z2.m);
+  CHECK(cell(r, z2, 1, 14) == cell(fresh, z2, 1, 14));
+  CHECK(cell(r, z2, 1, 14).rule == TR::unresolved);
+  // an updated entry: P_c and the flag come back. Z: 01:58 then 01:00 (S, flag set); rolled back, 01:40 is out of order against
+  // P_c 01:58 EDT (d = 18 <= delay, < L - G): F (with the flag kept it would be S)
+  TimeResolver s(ny);
+  s.begin_message(z.m);
+  cell(s, z, 1, 14);
+  m = s.mark();
+  s.begin_message(z2.m);
+  CHECK(cell(s, z2, 1, 14) == got(TR::content, at(ny, "202011010100", "-0500")));
+  REQUIRE(s.rollback(m));
+  const Hl7 z3(hl7("", "Z", {obx("202011010140")}, "C3"));
+  s.begin_message(z3.m);
+  CHECK(cell(s, z3, 1, 14) == got(TR::content, at(ny, "202011010140", "-0400")));
+  // reset forgets the message and the senders
+  s.reset();
+  CHECK(cell(s, z3, 1, 14).rule == TR::unresolved);
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5 regressions: a scan-created sender learns no gap; escaped or role-less cells take rule 6", "[time][fold][iss268]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(ny);
+  const Hl7 w(hl7("", "W", {obx("202011010158")}));
+  r.begin_message(w.m);
+  cell(r, w, 1, 14);  // the scan creates W (no MSH-7 history)
+  const Hl7 a1(hl7("202011021000", "W", {}, "A1")), a2(hl7("202011021005", "W", {}, "A2"));
+  r.begin_message(a1.m);
+  CHECK(r.sender_stats("W", "FAC", ny.parse("202011021000").utc_ns).gap_ns == -1);  // not 10:00 - epoch
+  r.begin_message(a2.m);
+  CHECK(r.sender_stats("W", "FAC", ny.parse("202011021005").utc_ns).gap_ns == 5LL * 60 * 1000000000);
+  // the acceptance message: its 01:00 cell is S by rule 5; the same text as a copy (an escaped slice) is rule 6 (F)
+  const Hl7 h(hl7("", "APP", {obx("202011010158"), obx("202011010159"), obx("202011010100"),
+                              seg("OBX", {{1, "2"}, {2, "TS"}, {3, "X"}, {5, "202011010101"}, {11, "F"}})}));
+  r.begin_message(h.m);
+  CHECK(cell(r, h, 3, 14) == got(TR::content, at(ny, "202011010100", "-0500")));
+  const string copy(h.m.field(3, 14));
+  TimeValue v = ny.parse(copy);
+  CHECK(r.resolve_cell(v, copy) == TR::unresolved);
+  CHECK(v.utc_ns == at(ny, "202011010100", "-0400"));
+  CHECK(cell(r, h, 4, 5) == got(TR::unresolved, at(ny, "202011010101", "-0400")));  // OBX-5 TS: no role
+  // the string form of begin_message saves no message: rule 6
+  r.begin_message("", "APP", "FAC", "S1");
+  CHECK(cell(r, h, 3, 14).rule == TR::unresolved);
+  // rule 4 still comes first: a near MSH-7 01:02 EST (fold step after 01:59) decides 01:58 as EDT by the anchor
+  TimeResolver q(ny);
+  q.begin_message("202011010159", "APP", "FAC");
+  const Hl7 n(hl7("202011010102", "APP", {obx("202011010105"), obx("202011010158")}, "N"));
+  REQUIRE(q.begin_message(n.m) == Anchor::fold_step);
+  CHECK(cell(q, n, 1, 14) == got(TR::anchor, at(ny, "202011010105", "-0500")));
+  CHECK(cell(q, n, 2, 14) == got(TR::anchor, at(ny, "202011010158", "-0400")));
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5: a mark taken after begin_message undoes a later scan; a scan before the mark stays", "[time][fold][iss268]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  const Hl7 z(hl7("", "Z", {obx("202011010158")}));
+  const Hl7 z2(hl7("", "Z", {obx("202011010100")}, "C2"));
+  const Hl7 z3(hl7("", "Z", {obx("202011010140")}, "C3"));
+  // begin, mark, scan, rollback: the scan-created entry is erased (Z as never seen: 01:00 next is rule 6)
+  TimeResolver r(ny), fresh(ny);
+  r.begin_message(z.m);
+  TimeResolver::Mark m = r.mark();
+  CHECK(cell(r, z, 1, 14).rule == TR::unresolved);
+  REQUIRE(r.rollback(m));
+  CHECK(r.rollback(m));  // nothing since: no-op
+  r.begin_message(z2.m);
+  fresh.begin_message(z2.m);
+  CHECK(cell(r, z2, 1, 14) == cell(fresh, z2, 1, 14));
+  CHECK(cell(r, z2, 1, 14).rule == TR::unresolved);
+  // begin, mark, scan, rollback on an updated entry: P_c 01:58 EDT, not second, comes back (01:40 then F, not the flag's S)
+  TimeResolver s(ny);
+  s.begin_message(z.m);
+  cell(s, z, 1, 14);
+  s.begin_message(z2.m);
+  m = s.mark();
+  CHECK(cell(s, z2, 1, 14) == got(TR::content, at(ny, "202011010100", "-0500")));
+  REQUIRE(s.rollback(m));
+  CHECK(cell(s, z2, 1, 14) == got(TR::content, at(ny, "202011010100", "-0500")));  // still begun: rescans to the same pick
+  REQUIRE(s.rollback(m));
+  s.begin_message(z3.m);
+  CHECK(cell(s, z3, 1, 14) == got(TR::content, at(ny, "202011010140", "-0400")));
+  // a scan before the mark stays: rollback changes nothing
+  TimeResolver t(ny);
+  t.begin_message(z.m);
+  cell(t, z, 1, 14);
+  t.begin_message(z2.m);
+  cell(t, z2, 1, 14);
+  m = t.mark();
+  REQUIRE(t.rollback(m));
+  t.begin_message(z3.m);
+  CHECK(cell(t, z3, 1, 14) == got(TR::content, at(ny, "202011010140", "-0500")));  // the flag set by z2: S
+  // mark, then the previous message scans, then a new begin: two changes since the mark, no rollback
+  TimeResolver u(ny);
+  u.begin_message(z.m);
+  m = u.mark();
+  cell(u, z, 1, 14);
+  u.begin_message(z2.m);
+  CHECK(!u.rollback(m));
 }

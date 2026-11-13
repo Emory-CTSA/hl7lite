@@ -151,7 +151,14 @@ class TimeParser {
 //    same times; a message across the rollback resolves per time):
 //    rule 1: an explicit offset or a time outside every fold is returned as is;
 //    rule 4: the one candidate in (A - D, A + K]; a value equal to MSH-7's wall time takes MSH-7's occurrence;
-//    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second). Rule 5 is ISS-268.
+//    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second).
+//  - resolve_cell(), per content cell (ISS-268), adds rule 5 between 4 and 6: the first fold cell rule 4 cannot settle scans the
+//    message begin_message(const Message&) saved (its start/end role fields, RoutingTable::builtin().time_roles(), component 1
+//    of the first repetition, segment order) and decides every role cell once (message-local start/end and step-back
+//    evidence, else the sender's content flag); each cell finds its pick by its offset in Message::body(). A token outside
+//    the body (escaped) or not at a role field's offset (no role, a later repetition) takes rule 6. The sender's content
+//    state (P_c, its window, second) is decided from the pre-message snapshot and committed by the scan; mark()/rollback()
+//    undo it. The saved Message must outlive the message's cells (rollback and reset forget it).
 // Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
 // Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. The stream's owner
 // begins each message (Session, BedRowBuilder, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
@@ -167,7 +174,8 @@ class TimeResolver {
     none,        // an error: passed through
     exact,       // rule 1: an explicit offset, or no fold
     anchor,      // rule 4
-    unresolved,  // rule 6 (rule 5, ISS-268, goes before it)
+    content,     // rule 5 (resolve_cell)  // frugal: ISS-268
+    unresolved,  // rule 6
   };
   // What begin_message() did with MSH-7 (ISS-269 hook).
   enum class Anchor : std::uint8_t {
@@ -184,6 +192,7 @@ class TimeResolver {
   };
   struct Mark {
     std::uint64_t epoch = 0;
+    bool scanned = false;  // frugal: ISS-268  a rule 5 scan had committed in this epoch
   };
   // A sender's learned statistics decayed to the MSH-7 time at_ns; -1: not learned (ISS-269 debug hook, tests)
   struct SenderStats {
@@ -198,15 +207,19 @@ class TimeResolver {
   }
   TimeValue parse(std::string_view s) { return resolve(parse_text(s)); }
   TimeValue resolve(TimeValue v) { resolve_inplace(v); return v; }  // v: a TimeParser::parse() result (or a value built from an explicit offset)
-  Rule resolve_inplace(TimeValue& v) const;  // frugal: ISS-259  resolve() on v itself
+  Rule resolve_inplace(TimeValue& v) const;  // frugal: ISS-259  resolve() on v itself (rules 1, 4, 6)
+  // frugal: ISS-268  rules 1, 4, 5, 6 for one content cell: v parsed from tok, a view into the saved Message's body()
+  Rule resolve_cell(TimeValue& v, std::string_view tok);
   // Idempotent per message: beginning the message begun last again (same MSH-7, MSH-3, MSH-4 and MSH-10 texts; an empty MSH-10
   // compares the other three only; no rollback or reset since) changes nothing and returns its outcome. MSH-10 is identity only.
-  Anchor begin_message(const Message& m);
-  // MSH-7 component 1, MSH-3, MSH-4, MSH-10 raw
+  // Either form drops the rule 5 decisions (a later cell rescans, from the same pre-message state: the same picks).
+  Anchor begin_message(const Message& m);  // frugal: ISS-268  also saves &m for rule 5
+  // MSH-7 component 1, MSH-3, MSH-4, MSH-10 raw; no Message: rule 5 does not apply
   Anchor begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4, std::string_view msh10 = {});
   // A mark before a message; rollback() restores the anchor and the sender entry as they were at the mark when at most one
-  // begin_message() ran since (true), else changes nothing (false).
-  Mark mark() const { return {epoch_}; }  // frugal: ISS-267
+  // begin_message() ran since (true), else changes nothing (false). A rule 5 scan after the mark (before or after that
+  // begin_message) is undone too; a scan of the previous message after the mark makes it false.
+  Mark mark() const { return {epoch_, scan_committed_}; }  // frugal: ISS-267
   bool rollback(Mark m);
   void reset();  // a new stream: no anchor, no senders
   SenderStats sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const;
@@ -222,6 +235,10 @@ class TimeResolver {
     bool sticky = false;
     bool anchored = false;  // frugal: ISS-268  the entry has MSH-7 history (last_ns, delay, gap are meaningful)
     Stat delay, gap;
+    // frugal: ISS-268  rule 5 content flag: P_c (the latest start of the last scanned message), its fold window (transition;
+    // 0 none), and whether that message ended on the second occurrence
+    std::int64_t content_ns = 0, content_s = 0;
+    bool content_second = false;
   };
   // frugal: ISS-268  DES-049 rule 3 inside a fold window (no sticky): F first, P last, L fold length, K walkback, delay,
   // gap (absent: none learned); G = max(gap, K)
@@ -238,6 +255,27 @@ class TimeResolver {
     std::int64_t a_ns = 0, first_ns = 0;  // A; MSH-7's first occurrence when fold
   };
   bool near_window(std::int64_t a_ns);  // rule 2
+  bool rule4(TimeValue& v) const;       // frugal: ISS-268  rule 4 on a fold value: true when it decided v
+  void scan();                          // frugal: ISS-268  rule 5: decide the saved message's role cells, commit the content flag
+  Anchor begin_texts(std::string_view msh7, std::string_view msh3, std::string_view msh4, std::string_view msh10);
+  void forget_message() { msg_ptr_ = nullptr, memo_.clear(), scanned_ = false, pre_have_ = false; }  // frugal: ISS-268  rollback, reset
+  // frugal: ISS-268  rule 5 state: the message begun last (begin_message(const Message&)); the scan's picks ascending by body
+  // offset; the sender's content fields before this message (snapshot at the first scan after begin_impl)
+  enum class Pick : std::uint8_t { first, second, unresolved };
+  struct Memo {
+    std::uint32_t off;
+    Pick pick;
+  };
+  const Message* msg_ptr_ = nullptr;
+  std::vector<Memo> memo_;
+  bool scanned_ = false, pre_have_ = false;
+  std::int64_t pre_ns_ = 0, pre_s_ = 0;
+  bool pre_second_ = false;
+  // frugal: ISS-268  the scan's undo: the sender entry before the epoch's first scan commit, and whether the scan created it;
+  // prev_: the previous epoch committed a scan (a mark before it cannot roll back across)
+  bool scan_committed_ = false, prev_scan_committed_ = false, scan_undo_inserted_ = false;
+  Sender scan_undo_old_;
+  void undo_scan();
   const TimeParser* tp_;
   Msg msg_;
   TimeValue msh7_;
