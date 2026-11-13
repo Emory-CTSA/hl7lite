@@ -1152,8 +1152,19 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
   return n;
 }
 
-// frugal: REQ-068
+// frugal: ISS-267  a message that leaves add() by an exception rolls the fold stream back (anchor, sender, statistics)
 BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t source_offset) {
+  const TimeResolver::Mark mk = tres_.mark();
+  try {
+    return add_impl(msg, source_offset);
+  } catch (...) {
+    tres_.rollback(mk);
+    throw;
+  }
+}
+
+// frugal: REQ-068
+BedRowBuilder::Outcome BedRowBuilder::add_impl(std::string_view msg, std::int64_t source_offset) {
   Outcome o;
   ++rep_.messages;
   const TimeResolver::Mark saved = tres_.mark();  // frugal: ISS-267

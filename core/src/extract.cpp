@@ -977,6 +977,15 @@ struct OpenRowsGuard {
     if (!done) b.discard_runs();   // frugal: ISS-273  and the run token
   }
 };
+// frugal: ISS-267  beside OpenRowsGuard: a store call that leaves by an exception rolls its own fold stream back to the mark
+struct FoldGuard {
+  TimeResolver* r;
+  TimeResolver::Mark m;
+  bool done = false;
+  ~FoldGuard() {
+    if (!done && r) r->rollback(m);
+  }
+};
 }  // namespace
 
 // frugal: REQ-055
@@ -1898,7 +1907,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   }
   if (rows.empty()) groups_.push_back({kNoSegment, 0, 1});
 
-  begin(m);   // frugal: ISS-267  own stream: begins the message (a throw after it does not roll it back yet: ISS-267 step 3)
+  // frugal: ISS-267  own stream: begin(m) begins the message; a throw from here on (prepare, a fill callback, a column check) rolls
+  // the anchor and the sender entry back to the mark (a message the caller had begun already stays begun: begin is idempotent)
+  FoldGuard fguard{own_tres_ && tres_ == &*own_tres_ ? tres_ : nullptr, tres_ ? tres_->mark() : TimeResolver::Mark{}};
+  begin(m);
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag
@@ -2079,6 +2091,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
     rows_seen_ = static_cast<std::size_t>(b.rows());
   }
   guard.done = true;
+  fguard.done = true;
   r.extras = pushed_ - before;
   return r;
 }

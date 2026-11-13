@@ -3009,6 +3009,122 @@ TEST_CASE("dt fold by anchor: put() and decode_time() after begin(m) use that me
   CHECK(cell<std::int64_t>(b, 0, 1) == at("202011010150-0500"));
 }
 
+namespace {
+// frugal: verifies ISS-267  a message of sender APP/FAC with MSH-7 `ts`, a PID and one OBX
+string fold_msg(const char* ts) {
+  return string("MSH|^~\\&|APP|FAC|A|B|") + ts + "||ORU^R01|1|P|2.6\rPID|1||123||Doe\rOBX|1|NM|A||1|u||||||||" + ts;
+}
+// store_message of MSH-7 alone; the MSH-7 cell
+std::int64_t store_msh7(PlanExtractor& x, const char* ts, bool begin_first = false) {
+  const string t = fold_msg(ts);
+  Message m;
+  REQUIRE(parse(t, m).ok());
+  if (begin_first) x.begin(m);
+  SBk sb;
+  sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  constexpr ColumnDesc c0[] = {kTimes[0], kTimes[1]};
+  RecordBatch b{std::span<const ColumnDesc>(c0)};
+  BatchReport rep;
+  x.store_message(m, b, sb, rep);
+  b.end_row();
+  return cell<std::int64_t>(b, 0, 0);
+}
+}  // namespace
+
+// frugal: verifies ISS-267
+// A caller's begin(m) before a store call (which begins the message itself) changes nothing: the same times and sender state as the
+// store call alone, also for a cold start taken as `second` (a rerun would make that sender sticky).
+TEST_CASE("dt fold by anchor: begin(m) before a store call is the same as the store call alone") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","ambiguous_default":"second"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  PlanExtractor a{EngineContext(tp)}, b{EngineContext(tp)};
+  for (const char* t : {"202011010130", "202011010135", "202011010059", "202011010001", "202011010159", "202011010102", "202011010140"}) {
+    INFO(t);
+    CHECK(store_msh7(a, t) == store_msh7(b, t, true));
+  }
+  // the cold start 01:30 is 01:30 EST (second) and stays not sticky: then 01:40 (d = 50 < L - G) is out of order, the first
+  PlanExtractor c{EngineContext(tp)};
+  CHECK(store_msh7(c, "202011010130", true) == tp.parse("202011010130-0500").utc_ns);
+  CHECK(store_msh7(c, "202011010140", true) == tp.parse("202011010140-0400").utc_ns);
+}
+
+// frugal: verifies ISS-267
+// Acceptance (throw half): a store call that throws after begin(m) (prepare, a fill callback, a column check) leaves the anchor and the
+// sender (statistics included) as before the call. The thrown message 00:01 would teach a 58-minute delay; with it, 01:02 after 01:59
+// is ambiguous (d = 57 <= delay, >= L - G: first), without it a fold step (second).
+TEST_CASE("dt fold by anchor: a store call that throws rolls the sender back (fill, column check, prepare)") {
+  const LoadResult lr =
+      load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","sender_stats_half_life_hours":8760}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  const auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
+  const auto bad = [&](PlanExtractor& x, const char* ts, int kind) {
+    const string t = fold_msg(ts);
+    Message m;
+    REQUIRE(parse(t, m).ok());
+    BatchReport rep;
+    SBk sb;
+    sb.store_unbound = true;
+    if (kind == 0) {   // store_rows: the fill callback throws
+      constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1], {"f", HL7C_T_INT32, HL7C_T_INT32, true}};
+      sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2, .scope = SBk::message}, {.col = 2, .ncols = 1, .kind = SBk::fill}};
+      sb.extras_col = SBk::kNoExtras;
+      sb.store_unbound = false;
+      RecordBatch b{std::span<const ColumnDesc>(cols)};
+      const std::vector<PlanExtractor::RowRef> rows = {{2}};
+      const PlanExtractor::ScopeFill boom = [](std::size_t, std::size_t) { throw std::runtime_error("fill failed"); };
+      CHECK_THROWS_AS(x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, boom), std::runtime_error);
+    } else if (kind == 1) {   // store_message: a non-nullable column gets no value: the column check throws
+      constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1], {"i", HL7C_T_INT32, HL7C_T_INT32, false}, kExtras};
+      sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}, {.tag = kMsh, .field = 10, .col = 2, .ncols = 1, .kind = SBk::text}};
+      sb.extras_col = 3;
+      RecordBatch b{std::span<const ColumnDesc>(cols)};
+      x.set_trusted_text(false);   // as the ISS-270 test (the default)
+      CHECK_THROWS(x.store_message(m, b, sb, rep));
+    } else {   // prepare: a first_rep plan item with extras
+      constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1], kExtras};
+      SBk::Item it{.tag = kMsh, .field = 7, .col = 0, .ncols = 2};
+      it.first_rep = true, it.comp = 1;
+      sb.items = {it};
+      sb.extras_col = 2;
+      RecordBatch b{std::span<const ColumnDesc>(cols)};
+      CHECK_THROWS_AS(x.store_message(m, b, sb, rep), std::invalid_argument);
+    }
+  };
+  PlanExtractor clean{EngineContext(tp)};
+  for (const char* t : {"202011010059", "202011010001", "202011010159"}) store_msh7(clean, t);
+  CHECK(store_msh7(clean, "202011010102") == at("202011010102-0400"));   // ambiguous: first
+  for (int kind = 0; kind < 3; ++kind) {
+    INFO("kind " << kind);
+    PlanExtractor x{EngineContext(tp)};
+    store_msh7(x, "202011010059");
+    bad(x, "202011010001", kind);   // rolled back: the delay is not learned
+    store_msh7(x, "202011010159");
+    CHECK(store_msh7(x, "202011010102") == at("202011010102-0500"));   // the fold step
+    PlanExtractor y{EngineContext(tp)};
+    store_msh7(y, "202011010059");
+    bad(y, "202011010001", kind);
+    store_msh7(y, "202011010001");  // re-stored: as the clean run
+    store_msh7(y, "202011010159");
+    CHECK(store_msh7(y, "202011010102") == at("202011010102-0400"));
+    // a caller's begin(m) then a throwing store call: the message stays begun (as the caller left it), the store call adds nothing
+    PlanExtractor z{EngineContext(tp)};
+    store_msh7(z, "202011010059");
+    {
+      const string t = fold_msg("202011010001");
+      Message m;
+      REQUIRE(parse(t, m).ok());
+      z.begin(m);
+    }
+    bad(z, "202011010001", kind);
+    store_msh7(z, "202011010159");
+    CHECK(store_msh7(z, "202011010102") == at("202011010102-0400"));
+  }
+}
+
 // frugal: verifies ISS-259
 // The slim dt cell path (resolve in place, digits only for a group with the digits column, one null test, counts added once): dt groups
 // [ts,prec,zone], [ts], [ts,zone] and [ts,prec,zone,tail] over null / "" / malformed / zoned / unzoned / fold / gap timestamps, two per

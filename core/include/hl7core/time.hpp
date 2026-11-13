@@ -196,8 +196,11 @@ class TimeResolver {
   TimeValue parse(std::string_view s) { return resolve(parse_text(s)); }
   TimeValue resolve(TimeValue v) { resolve_inplace(v); return v; }  // v: a TimeParser::parse() result (or a value built from an explicit offset)
   Rule resolve_inplace(TimeValue& v) const;  // frugal: ISS-259  resolve() on v itself
+  // Idempotent per message: beginning the message begun last again (same MSH-7, MSH-3, MSH-4 and MSH-10 texts; an empty MSH-10
+  // compares the other three only; no rollback or reset since) changes nothing and returns its outcome. MSH-10 is identity only.
   Anchor begin_message(const Message& m);
-  Anchor begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4);  // MSH-7 component 1, MSH-3, MSH-4 raw
+  // MSH-7 component 1, MSH-3, MSH-4, MSH-10 raw
+  Anchor begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4, std::string_view msh10 = {});
   // A mark before a message; rollback() restores the anchor and the sender entry as they were at the mark when at most one
   // begin_message() ran since (true), else changes nothing (false).
   Mark mark() const { return {epoch_}; }
@@ -233,6 +236,11 @@ class TimeResolver {
   char msh7_text_[32] = {};
   std::unordered_map<std::string, Sender> senders_;
   std::string key_;  // the last begin_message's sender key (length-prefixed MSH-3 + MSH-4)
+  // frugal: ISS-267  the message begun last (idempotent begin_message): its MSH-7 text, its outcome; next_key_: scratch
+  std::string next_key_, begun_msh7_, begun_msh10_;
+  bool begun_ = false;
+  Anchor begun_out_ = Anchor::missing;
+  Anchor begin_impl(std::string_view msh7);
   // undo of the last begin_message
   Msg undo_msg_;
   bool undo_sender_ = false, undo_inserted_ = false;

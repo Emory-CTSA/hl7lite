@@ -50,9 +50,13 @@ struct RefAnchor {
   std::map<std::string, Sender> senders;
   bool have = false, near = false, fold = false;
   std::int64_t a = 0, first = 0;
+  // the message begun last (begin is idempotent per message); a restore after a rollback clears `begun`
+  bool begun = false;
+  std::string begun_msh7, begun_key;
   void reset() {
     senders.clear();
     have = near = fold = false;
+    begun = false;
   }
   // rule 2: in a window, or some window within its W; windows are at least 60 minutes long, so 15-minute samples find each
   bool near_of(std::int64_t t) const {
@@ -67,13 +71,15 @@ struct RefAnchor {
   }
   // MSH-7 (component 1 of the first repetition), MSH-3, MSH-4
   void begin(std::string_view msh7, std::string_view msh3, std::string_view msh4) {
+    const std::string key = std::string(msh3) + '\x1f' + std::to_string(msh3.size()) + '\x1f' + std::string(msh4);
+    if (begun && begun_msh7 == msh7 && begun_key == key) return;
+    begun = true, begun_msh7 = std::string(msh7), begun_key = key;
     have = near = fold = false;
     const hl7core::TimeValue v = tp->parse_reference(msh7);
     if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) return;
     have = true;
     a = v.utc_ns;
     near = near_of(a);
-    const std::string key = std::string(msh3) + '\x1f' + std::to_string(msh3.size()) + '\x1f' + std::string(msh4);
     const bool fresh = senders.find(key) == senders.end();
     Sender& s = senders[key];
     hl7core::TimeParser::Fold f;

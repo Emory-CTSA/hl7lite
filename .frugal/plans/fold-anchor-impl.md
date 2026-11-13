@@ -130,6 +130,10 @@ message 10 min late in the fold hour flips its sender. Replaced by learned per-s
 - Also (owner Q-own-stream): an extractor that owns its stream also begins the message in `PlanExtractor::begin(m)`, so
   put()/decode_time() outside a store call use this message's anchor.
 
+Step 3 (owner, 2026-11-12): begin_message is idempotent per message. Identity = MSH-7 text + sender (MSH-3 + MSH-4) +
+MSH-10 (message control ID; a resend repeats it). A different MSH-10 is a different message. MSH-10 is used for identity
+only, never for ordering. Empty MSH-10: the three-text check.
+
 Owner answers 2026-11-12: all recommendations accepted.
 - Q1: K < d and S - P <= W.
 - Q2: W from the fold window edges, derived max(D_eff, K_eff).

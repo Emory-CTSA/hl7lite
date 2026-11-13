@@ -1054,7 +1054,18 @@ struct Session::State {
     b.append_null_repeat(c, n);
   }
 
+  // frugal: ISS-267  a message that leaves add() by an exception (after begin_message) rolls the fold stream back: anchor, sender,
+  // statistics as before the call
   Outcome add(std::string_view msg, std::int64_t source_offset) {
+    const TimeResolver::Mark mk = tres_.mark();
+    try {
+      return add_impl(msg, source_offset);
+    } catch (...) {
+      tres_.rollback(mk);
+      throw;
+    }
+  }
+  Outcome add_impl(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
     ++rep_.messages;
     // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before begin_message (ISS-267)

@@ -280,6 +280,7 @@ class BedRowBuilder {
   using Header = bed_detail::Header;
   using ObxPat = bed_detail::ObxPat;
   using Tm = bed_detail::Tm;
+  Outcome add_impl(std::string_view msg, std::int64_t source_offset);  // add() without the throw rollback (ISS-267)
   Tm time(std::string_view field);
   std::string_view first_rep(std::string_view field);
   // frugal: ISS-163  first_rep of a field of a segment whose has_rep flag is `rep` (false: the field is its only repetition)

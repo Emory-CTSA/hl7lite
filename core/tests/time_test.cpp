@@ -728,7 +728,8 @@ TEST_CASE("time: walk-back tolerance is profile data", "[time][fold]") {
   const TimeParser zero(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":0})"));
   TimeResolver a(zero);
   msh_at(a, "20241103014000", "-0400");
-  CHECK(msh_at(a, "20241103014000", "-0400") == Anchor::in_order);  // equal: not a step back
+  CHECK(msh_at(a, "20241103014000", "-0400") == Anchor::first_seen);  // the same message again: no-op (idempotent)
+  CHECK(msh_at(a, "20241103014000.0", "-0400") == Anchor::in_order);  // another message, the same instant: not a step back
   CHECK(msh_at(a, "20241103013959", "-0400") == Anchor::out_of_order);  // any step back is late (cold delay 60)
   const TimeParser wide(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":60})"));
   TimeResolver b(wide);
@@ -1100,8 +1101,10 @@ TEST_CASE("time: the anchor resolver (window memo) equals the reference on rando
         same_value(r.parse(pool[j]), ref.resolve(tp.parse(pool[j])));
       }
       if (g() % 8 == 0) {  // a rejected message
+        const bool ran = r.mark().epoch != m.epoch;  // false: the same message again (begin was a no-op)
         REQUIRE(r.rollback(m));
         ref = saved;
+        if (ran) ref.begun = false;  // a rolled-back message may begin again
       }
     }
   }
@@ -1310,6 +1313,74 @@ TEST_CASE("time: mark/rollback undoes one begin_message (sender inserted or upda
   CHECK(r.begin_message("202011010101", "A", "FAC") == Anchor::fold_step);
   TimeResolver back = snap;
   CHECK(back.begin_message("202011010101", "A", "FAC") == Anchor::in_order);  // against P = 01:05 EDT
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: begin_message is idempotent per message (cold start with ambiguous_default second included)", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York","ambiguous_default":"second"})"));
+  TimeResolver once(tp), twice(tp);
+  const char* const ts[] = {"202011010130", "202011010135", "202011010059", "202011010001", "202011010159", "202011010102"};
+  for (const char* t : ts) {
+    INFO(t);
+    const Anchor a = once.begin_message(t, "APP", "FAC");
+    const TimeResolver::Mark m = twice.mark();
+    CHECK(twice.begin_message(t, "APP", "FAC") == a);
+    const TimeResolver::Mark m1 = twice.mark();
+    CHECK(twice.begin_message(t, "APP", "FAC") == a);  // again: no-op, the first outcome
+    CHECK(twice.mark().epoch == m1.epoch);
+    CHECK(m1.epoch == m.epoch + 1);
+    CHECK(once.parse(t).utc_ns == twice.parse(t).utc_ns);
+    CHECK(once.sender_stats("APP", "FAC", tp.parse(t).utc_ns).delay_ns == twice.sender_stats("APP", "FAC", tp.parse(t).utc_ns).delay_ns);
+  }
+  // 01:30 cold is taken as second and stays not sticky: 01:35 (d = 55 = delay, >= L - G) is ambiguous, not sticky
+  TimeResolver r(tp);
+  CHECK(r.begin_message("202011010130", "APP", "FAC") == Anchor::first_seen);
+  CHECK(r.begin_message("202011010130", "APP", "FAC") == Anchor::first_seen);
+  CHECK(r.begin_message("202011010135", "APP", "FAC") == Anchor::ambiguous);
+  // after a rollback the same message begins again
+  const TimeResolver::Mark m = r.mark();
+  CHECK(r.begin_message("202011010136", "APP", "FAC") == Anchor::out_of_order);  // d = 54 < L - G
+  REQUIRE(r.rollback(m));
+  CHECK(r.begin_message("202011010136", "APP", "FAC") == Anchor::out_of_order);
+  CHECK(r.mark().epoch == m.epoch + 1);
+  // another sender with the same MSH-7 is another message
+  CHECK(r.begin_message("202011010136", "OTHER", "FAC") == Anchor::first_seen);
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: MSH-10 is part of the message identity: another control ID begins, a resend does not", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York","ambiguous_default":"second"})"));
+  // same sender, same MSH-7, different MSH-10: two messages. The cold start 01:30 is taken as second (S, not sticky); the second
+  // message (d = L > delay, S - P = 0 <= G) is then a fold step and makes the sender sticky.
+  TimeResolver r(tp);
+  CHECK(r.begin_message("202011010130", "APP", "FAC", "C1") == Anchor::first_seen);
+  TimeResolver::Mark m = r.mark();
+  CHECK(r.begin_message("202011010130", "APP", "FAC", "C1") == Anchor::first_seen);  // a resend: no-op
+  CHECK(r.mark().epoch == m.epoch);
+  CHECK(r.begin_message("202011010130", "APP", "FAC", "C2") == Anchor::fold_step);  // another message
+  CHECK(r.mark().epoch == m.epoch + 1);
+  CHECK(r.begin_message("202011010130", "APP", "FAC", "C2") == Anchor::fold_step);  // its resend: no-op
+  CHECK(r.begin_message("202011010130", "APP", "FAC") == Anchor::fold_step);        // empty MSH-10: the three texts match
+  CHECK(r.mark().epoch == m.epoch + 1);
+  CHECK(r.begin_message("202011010131", "APP", "FAC", "C3") == Anchor::sticky);
+  // outside the fold windows: a second late message with the same MSH-7 and another control ID is learned again (a no-op here:
+  // the same delay); its resend changes nothing
+  TimeResolver s(tp);
+  s.begin_message("202011010040", "APP", "FAC", "A1");
+  s.begin_message("202011010010", "APP", "FAC", "A2");  // 30 minutes late
+  const std::int64_t t = tp.parse("202011010010").utc_ns;
+  CHECK(s.sender_stats("APP", "FAC", t).delay_ns == 30LL * 60 * 1000000000);
+  m = s.mark();
+  CHECK(s.begin_message("202011010010", "APP", "FAC", "A3") == Anchor::outside);
+  CHECK(s.mark().epoch == m.epoch + 1);
+  CHECK(s.sender_stats("APP", "FAC", t).delay_ns == 30LL * 60 * 1000000000);
+  CHECK(s.begin_message("202011010040", "APP", "FAC", "A4") == Anchor::outside);  // P was kept at 00:40: in order, d = 0
+  CHECK(s.sender_stats("APP", "FAC", t).gap_ns == -1);
+  // empty MSH-10 on both: the three-text check (no-op)
+  m = s.mark();
+  s.begin_message("202011010041", "APP", "FAC");
+  s.begin_message("202011010041", "APP", "FAC");
+  CHECK(s.mark().epoch == m.epoch + 1);
 }
 
 // frugal: verifies ISS-194

@@ -410,12 +410,32 @@ TimeResolver::Anchor TimeResolver::begin_message(const Message& m) {
   const std::string_view f7 = m.field(0, 7);
   std::size_t e = 0;
   while (e < f7.size() && f7[e] != sp.rep && f7[e] != sp.comp) ++e;
-  return begin_message(f7.substr(0, e), m.field(0, 3), m.field(0, 4));
+  return begin_message(f7.substr(0, e), m.field(0, 3), m.field(0, 4), m.field(0, 10));
 }
 
 // frugal: ISS-267  DES-049 rules 1-3 for MSH-7, once per message
 // frugal: DES-049
-TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4) {
+TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4,
+                                                 std::string_view msh10) {
+  // frugal: ISS-267  idempotent per message: the same MSH-7, MSH-3, MSH-4 and MSH-10 (control ID) texts as the message begun last
+  // (not rolled back, no reset since) are that message again, or its resend: no-op, the first outcome. A different MSH-10 is
+  // another message and begins normally. MSH-10 serves identity only, never order (DES-049). An empty MSH-10 falls back to the
+  // three texts: another message with the same three (several in one MSH-7 second) is then a no-op too, which equals running
+  // it (d = 0 is in order and teaches nothing) except a cold start taken as `second`, which a rerun would make a sticky fold
+  // step with the same times.
+  make_key(next_key_, msh3, msh4);
+  if (begun_ && next_key_ == key_ && msh7 == std::string_view(begun_msh7_) &&
+      (msh10.empty() || msh10 == std::string_view(begun_msh10_)))
+    return begun_out_;
+  begun_msh7_.assign(msh7.data(), msh7.size());  // reused capacity: no allocation once grown
+  begun_msh10_.assign(msh10.data(), msh10.size());
+  key_.swap(next_key_);
+  begun_ = true;
+  return begun_out_ = begin_impl(msh7);
+}
+
+// frugal: ISS-267  DES-049 rules 1-3 for MSH-7 (key_ holds the sender)
+TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   ++epoch_;
   undo_msg_ = msg_;
   undo_sender_ = false;
@@ -435,7 +455,6 @@ TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::str
   msg_.a_ns = v.utc_ns;
   msg_.near = near_window(v.utc_ns);
   // the sender's entry (every anchor: outside the fold windows it learns delay and gap)
-  make_key(key_, msh3, msh4);
   const auto [it, inserted] = senders_.try_emplace(key_);
   Sender& s = it->second;
   undo_sender_ = true;
@@ -564,6 +583,7 @@ bool TimeResolver::rollback(Mark m) {
     undo_sender_ = false;
   }
   epoch_ = m.epoch;
+  begun_ = false;  // the message may begin again
   return true;
 }
 
@@ -572,6 +592,7 @@ void TimeResolver::reset() {
   senders_.clear();
   msg_ = {};
   undo_sender_ = false;
+  begun_ = false;
   epoch_ += 2;  // a mark taken before cannot roll back across a reset
 }
 
