@@ -39,6 +39,8 @@
 
 namespace hl7core {
 
+enum class TimeRoleKind : std::uint8_t;  // frugal: ISS-269  defined in router.hpp (which includes this header)
+
 // The one list (frugal: ISS-225): X(name, value). 7, 8 retired (ISS-119: gap and fold local times resolve; they were
 // nonexistent_local, ambiguous_local). The numbers stay reserved: TimeCount::err and the dt err_class of the C ABI index
 // by enumerator. A later enumeration group (HL7C_ENUM_TIME) is one enumerator over kTimeErrSlots / time_err_name.
@@ -267,6 +269,19 @@ class TimeResolver {
     std::uint32_t off;
     Pick pick;
   };
+  // frugal: ISS-269  a role cell of the saved message (collect_roles()); val: the value so far; w: fold window (transition_s), L, K in ns
+  struct Cell {
+    TimeValue v;
+    std::int64_t val = 0, w = 0, L = 0, K = 0;
+    std::uint32_t off = 0;
+    std::size_t seg = 0;
+    std::ptrdiff_t start = -1;  // an end's start cell
+    TimeRoleKind role{};  // set by collect_roles()
+    bool open = false, win = false;  // open: a fold value rules 1 and 4 leave to rule 5; win: in a fold window
+    Pick pick = Pick::first;
+  };
+  std::vector<Cell> cells_;  // reused buffer, filled by collect_roles()
+  void collect_roles();      // frugal: ISS-269  cells_ = the saved message's role cells (segment order, ascending offset per segment)
   const Message* msg_ptr_ = nullptr;
   std::uint64_t msg_gen_ = 0;  // msg_ptr_->generation() at begin_message: a re-parse without a new begin skips rule 5
   std::vector<Memo> memo_;

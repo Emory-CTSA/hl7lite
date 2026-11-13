@@ -420,32 +420,12 @@ TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok
   return Rule::unresolved;
 }
 
-// frugal: ISS-268  DES-049 rule 5 (plan fold-content-impl.md 2a): every start/end role cell of the saved message, decided per fold
-// window from the message and the sender's pre-message content flag; the memo holds the picks of the cells rules 1 and 4 leave
-// open. Everything is decided before anything is written; the sender's content fields are committed last.
-void TimeResolver::scan() {
-  memo_.clear();
-  scanned_ = false;
+// frugal: ISS-269  the saved message's role cells (RoutingTable::builtin().time_roles(), component 1 of the first repetition,
+// segment order) into cells_; an end is paired with its segment's first start. Shared by scan() and check_ends().
+void TimeResolver::collect_roles() {
   const Message& m = *msg_ptr_;
-  const auto found = senders_.find(key_);
-  const Sender* snd = found != senders_.end() ? &found->second : nullptr;
-  if (!pre_have_) {  // once per epoch: a rescan (begin again, resend) decides from the same state
-    pre_ns_ = snd ? snd->content_ns : 0;
-    pre_s_ = snd ? snd->content_s : 0;
-    pre_second_ = snd && snd->content_second;
-    pre_have_ = true;
-  }
-  struct Cell {
-    TimeValue v;
-    std::int64_t val = 0, w = 0, L = 0, K = 0;  // val: the value so far; w: fold window (transition_s), L, K in ns
-    std::uint32_t off = 0;
-    std::size_t seg = 0;
-    std::ptrdiff_t start = -1;  // an end's start cell
-    TimeRoleKind role = TimeRoleKind::start;
-    bool open = false, win = false;  // open: a fold value rules 1 and 4 leave to rule 5; win: in a fold window
-    Pick pick = Pick::first;
-  };
-  std::vector<Cell> cells;
+  std::vector<Cell>& cells = cells_;
+  cells.clear();
   const std::span<const TimeRole> roles = RoutingTable::builtin().time_roles();
   const Separators& sep = m.separators();
   const std::string_view body = m.body();
@@ -493,6 +473,24 @@ void TimeResolver::scan() {
       if (cells[j].start < 0) cells[j].role = TimeRoleKind::start;
     }
   }
+}
+
+// frugal: ISS-268  DES-049 rule 5 (plan fold-content-impl.md 2a): every start/end role cell of the saved message, decided per fold
+// window from the message and the sender's pre-message content flag; the memo holds the picks of the cells rules 1 and 4 leave
+// open. Everything is decided before anything is written; the sender's content fields are committed last.
+void TimeResolver::scan() {
+  memo_.clear();
+  scanned_ = false;
+  const auto found = senders_.find(key_);
+  const Sender* snd = found != senders_.end() ? &found->second : nullptr;
+  if (!pre_have_) {  // once per epoch: a rescan (begin again, resend) decides from the same state
+    pre_ns_ = snd ? snd->content_ns : 0;
+    pre_s_ = snd ? snd->content_s : 0;
+    pre_second_ = snd && snd->content_second;
+    pre_have_ = true;
+  }
+  collect_roles();
+  std::vector<Cell>& cells = cells_;
   const auto gap_at = [&](std::int64_t at) -> std::optional<std::int64_t> {
     if (!snd || snd->gap.v_ns < 0) return std::nullopt;
     return decayed(snd->gap, at);
