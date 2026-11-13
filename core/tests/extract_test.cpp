@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -365,26 +366,36 @@ TEST_CASE("extract: TS dates in MSH-7, PID-7 and PV1-44 -> dt group (UTC ns, dig
   }
 }
 
-// ISS-119: an extractor is one fold-resolution stream; MSH-7 of ordered messages across the November change.
+// ISS-119: an extractor is one fold-resolution stream; ISS-267: each store call begins the message on the extractor's own
+// stream (MSH-7 anchor per sender); MSH-7 of one sender's messages across the November change.
 // frugal: verifies REQ-020
-TEST_CASE("extract: dt values of ordered messages resolve the DST fold per extractor") {
+// frugal: verifies ISS-267
+TEST_CASE("extract: MSH-7 of a sender's messages resolves the DST fold per extractor (own stream begun per store call)") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   Rig r(lr.profile);
+  PlanExtractor::StoreBinding sb;
+  PlanExtractor::StoreBinding::Item it{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3};
+  it.first_rep = true, it.comp = 1;
+  sb.items = {it};
+  sb.extras_col = PlanExtractor::StoreBinding::kNoExtras;
+  sb.store_unbound = false;
   auto msh7 = [&](const char* ts) {
     r.load(msg("2.6", "OBX|1|NM|X||1", ts, "19800203", "20240101"));
     RecordBatch b{std::span<const ColumnDesc>(kDt)};
-    REQUIRE(r.put(segment_tag("MSH"), 7, b, 3) == 1);
+    r.ex.store_message(r.m, b, sb, r.rep);
+    b.end_row();
+    REQUIRE(b.rows() == 1);
     return std::pair{cell<std::int64_t>(b, 0, 0), static_cast<int>(cell<std::int16_t>(b, 2, 0))};
   };
   auto at = [&](const char* s) { return std::pair{r.tp.parse(s).utc_ns, r.tp.parse(s).offset_minutes}; };
   CHECK(msh7("20241103011000") == at("20241103011000-0400"));
-  CHECK(msh7("20241103015000") == at("20241103015000-0400"));
-  CHECK(msh7("20241103010500") == at("20241103010500-0500"));
+  CHECK(msh7("20241103015800") == at("20241103015800-0400"));
+  CHECK(msh7("20241103010200") == at("20241103010200-0500"));  // 56 minutes back: the fold step
   CHECK(msh7("20241103013000") == at("20241103013000-0500"));
   CHECK(msh7("20241103021000") == at("20241103021000-0500"));
-  CHECK(msh7("20240310023000") == at("20240310033000-0400"));  // gap: shifted forward
-  CHECK(msh7("20241103015000") == at("20241103015000-0400"));
+  CHECK(msh7("20240310023000") == at("20240310033000-0400"));  // gap: shifted forward (a far anchor: the sender is kept)
+  CHECK(msh7("20241103015000") == at("20241103015000-0500"));  // the sender is still on the second occurrence
   CHECK(msh7("20241103010000") == at("20241103010000-0500"));
   r.ex.reset_time_stream();
   CHECK(msh7("20241103010000") == at("20241103010000-0400"));
@@ -2391,6 +2402,21 @@ SBk time_binding(bool msh7_item = true, std::size_t base = 0) {
   return sb;
 }
 std::int64_t ns_of(const TimeParser& tp, const char* t) { return tp.parse(t).utc_ns; }
+// frugal: verifies ISS-267  a store call of a message of sender (app, FAC) with MSH-7 `msh7` only: it advances the extractor's own
+// fold stream (the sender's previous message)
+void prior_message(PlanExtractor& e, const char* msh7, const char* app = "APP") {
+  const string t = string("MSH|^~\\&|") + app + "|FAC|A|B|" + msh7 + "||ORU^R01|0|P|2.6";
+  Message m0;
+  REQUIRE(parse(t, m0).ok());
+  SBk sb0;
+  sb0.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}};
+  sb0.extras_col = SBk::kNoExtras;
+  sb0.store_unbound = false;
+  constexpr ColumnDesc c0[] = {kTimes[0], kTimes[1]};
+  RecordBatch b0{std::span<const ColumnDesc>(c0)};
+  BatchReport r0;
+  e.store_message(m0, b0, sb0, r0);
+}
 }  // namespace
 
 // frugal: verifies ISS-234
@@ -2453,24 +2479,29 @@ TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_
 // frugal: verifies ISS-234
 // frugal: verifies REQ-020
 // frugal: verifies ISS-199
-TEST_CASE("dt fold stream: store_rows without extras resolves in segment order; extractors and decode_time share one stream") {
+// frugal: verifies ISS-267
+TEST_CASE("dt fold stream: extractors and decode_time share one stream begun by its owner; cells resolve by the MSH-7 anchor") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   TimeResolver shared{tp};
   PlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)};
   for (PlanExtractor* e : {&a, &x}) e->set_time_stream(&shared), e->set_time_apart(true);
-  // 2020-11-01 01:00-02:00 local happens twice: OBR 2's 01:10 walks back 45 min from 01:55 (second occurrence, sticky)
-  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+  // 2020-11-01 01:00-02:00 local happens twice. The sender's previous MSH-7 is 01:59, so this MSH-7 01:02 is 01:02 EST (the
+  // fold step) and (A - 55 min, A + 5 min] = (01:07 EDT, 01:07 EST]: OBR 2's 01:05 is the second occurrence, the others the first
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
                       "OBR|1|||P^X|||202011010150\rOBX|1|NM|X||1|u||||||||202011010155\r"
-                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010156";
+                      "OBR|2|||P^X|||202011010105\rOBX|1|NM|X||2|u||||||||202011010156";
   Message m;
   REQUIRE(parse(text, m).ok());
+  shared.begin_message("202011010159", "APP", "FAC");
+  REQUIRE(shared.begin_message(m) == TimeResolver::Anchor::fold_step);   // the owner begins the message, not the extractors
   a.begin(m);
   BatchReport ra, rx;
   const std::optional<TimeValue> msh7 = a.decode_time(m, 0, 7, m.field(0, 7), ra);
   REQUIRE(msh7);
-  CHECK(msh7->utc_ns == tp.parse("202011010140").utc_ns);
+  CHECK(msh7->utc_ns == tp.parse("202011010102-0500").utc_ns);
+  CHECK(ra.time[static_cast<int>(TimeCounter::fold_second)] == 1);
   CHECK(!a.decode_time(m, 0, 7, "\"\"", ra));   // `""`: no value, not counted
   CHECK(!a.decode_time(m, 0, 10, "1", ra));     // MSH-10 (ST): no dt entry
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
@@ -2481,10 +2512,10 @@ TEST_CASE("dt fold stream: store_rows without extras resolves in segment order; 
   const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
   const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
   CHECK(cell<std::int64_t>(b, 0, 0) == first("202011010150"));
-  CHECK(cell<std::int64_t>(b, 2, 0) == first("202011010155"));   // before OBR 2 in segment order: still the first occurrence
-  CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010110"));
-  CHECK(cell<std::int64_t>(b, 2, 1) == second("202011010156"));
-  CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] == 2);
+  CHECK(cell<std::int64_t>(b, 2, 0) == first("202011010155"));
+  CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010105"));
+  CHECK(cell<std::int64_t>(b, 2, 1) == first("202011010156"));   // after OBR 2: still by the anchor, not by visit order
+  CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] == 1);
   CHECK(rx.values.parsed == 0);
   // gap_shifted and a TimeErr name through decode_time
   CHECK(a.decode_time(m, 0, 7, "202003080230", ra));
@@ -2496,18 +2527,19 @@ TEST_CASE("dt fold stream: store_rows without extras resolves in segment order; 
 // frugal: verifies ISS-234
 // frugal: verifies REQ-020
 // frugal: verifies ISS-199
-// A repeated dt text (OBX-14 of the rows of one OBR) is resolved on the fold stream per value, never reused: the same text after a
-// walk-back is the second occurrence, and every repeat counts fold_second / gap_shifted / its error (guards any future parse or value
-// cache: TimeResolver::resolve is idempotent only for an immediately repeated value).
-TEST_CASE("dt repeated token: resolved and counted per value (fold after a walk-back, gap, bad token)") {
+// frugal: verifies ISS-267
+// A repeated dt text (OBX-14 of the rows of one OBR, an OBR-7 equal to MSH-7) is resolved and counted per value: every repeat counts
+// fold_second / gap_shifted / its error, also the one whose parse is MSH-7's (parsed once per message, ISS-267).
+TEST_CASE("dt repeated token: resolved and counted per value (fold by the anchor, gap, bad token)") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   PlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
-  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+  prior_message(x, "202011010159");   // so this MSH-7 01:02 is 01:02 EST: (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
                       "OBR|1|||P^X|||202011010140\rOBX|1|NM|X||1|u||||||||202011010155\rOBX|2|NM|X||1|u||||||||202011010155\r"
-                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010155\rOBX|2|NM|X||2|u||||||||202011010155\r"
+                      "OBR|2|||P^X|||202011010102\rOBX|1|NM|X||2|u||||||||202011010105\rOBX|2|NM|X||2|u||||||||202011010105\r"
                       "OBR|3|||P^X|||202003080230\rOBX|1|NM|X||3|u||||||||202003080230\rOBX|2|NM|X||3|u||||||||202003080230\r"
                       "OBX|3|NM|X||3|u||||||||bad\rOBX|4|NM|X||3|u||||||||bad";
   Message m;
@@ -2522,9 +2554,9 @@ TEST_CASE("dt repeated token: resolved and counted per value (fold after a walk-
   const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
   CHECK(cell<std::int64_t>(b, 2, 0) == first("202011010155"));
   CHECK(cell<std::int64_t>(b, 2, 1) == first("202011010155"));
-  CHECK(cell<std::int64_t>(b, 0, 2) == second("202011010110"));   // walked back: the stream is on the second occurrence
-  CHECK(cell<std::int64_t>(b, 2, 2) == second("202011010155"));   // the memoised text again, now the second occurrence
-  CHECK(cell<std::int64_t>(b, 2, 3) == second("202011010155"));
+  CHECK(cell<std::int64_t>(b, 0, 2) == second("202011010102"));   // MSH-7's text (its parse reused): MSH-7's occurrence
+  CHECK(cell<std::int64_t>(b, 2, 2) == second("202011010105"));
+  CHECK(cell<std::int64_t>(b, 2, 3) == second("202011010105"));
   CHECK(cell<std::int64_t>(b, 2, 4) == first("202003080230"));    // in the spring gap: moved, counted per value
   CHECK(cell<std::int64_t>(b, 2, 5) == first("202003080230"));
   CHECK_FALSE(valid(b, 2, 6));
@@ -2539,18 +2571,19 @@ TEST_CASE("dt repeated token: resolved and counted per value (fold after a walk-
 // frugal: verifies ISS-234
 // frugal: verifies REQ-020
 // frugal: verifies REQ-066
-// With an extras column the rows are stored in segment order too (the fold stream is in message order), and every non-row extra still
+// frugal: verifies ISS-267
+// With an extras column the fold times resolve by the anchor as well, and every non-row extra still
 // lands in row 0, before row 0's own extras, also from a non-row segment after the rows (NTE): rows stored before it are buffered.
-TEST_CASE("dt fold stream with extras: store_rows resolves in segment order; non-row extras stay in row 0, before its own") {
+TEST_CASE("dt fold stream with extras: store_rows resolves by the anchor; non-row extras stay in row 0, before its own") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   TimeResolver shared{tp};
   PlanExtractor y{EngineContext(tp)};
   y.set_time_stream(&shared);
-  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010140||ORU^R01|1|P|2.6\r"
+  const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
                       "OBR|1|||P^X|||202011010150\rOBX|1|NM|X||1|u||||||||202011010155\r"
-                      "OBR|2|||P^X|||202011010110\rOBX|1|NM|X||2|u||||||||202011010156\rNTE|1||note";
+                      "OBR|2|||P^X|||202011010105\rOBX|1|NM|X||2|u||||||||202011010156\rNTE|1||note";
   Message m;
   REQUIRE(parse(text, m).ok());
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[4], kExtras};
@@ -2563,15 +2596,17 @@ TEST_CASE("dt fold stream with extras: store_rows resolves in segment order; non
     sb.store_unbound = unbound;
     const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
     shared = TimeResolver{tp};
+    shared.begin_message("202011010159", "APP", "FAC");   // ISS-267: the owner begins; MSH-7 01:02 is then 01:02 EST
+    shared.begin_message(m);
     BatchReport rx;
     y.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rx);
     REQUIRE(b.rows() == 2);
     const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
     const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
     CHECK(cell<std::int64_t>(b, 0, 0) == first("202011010150"));
-    CHECK(cell<std::int64_t>(b, 1, 0) == first("202011010155"));   // before OBR 2 in segment order: still the first occurrence
-    CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010110"));
-    CHECK(cell<std::int64_t>(b, 1, 1) == second("202011010156"));
+    CHECK(cell<std::int64_t>(b, 1, 0) == first("202011010155"));
+    CHECK(cell<std::int64_t>(b, 0, 1) == second("202011010105"));
+    CHECK(cell<std::int64_t>(b, 1, 1) == first("202011010156"));   // by the anchor (01:07 EST at most), not by segment order
     const auto e0 = extras_of(b, 2, 0), e1 = extras_of(b, 2, 1);
     if (!unbound) {   // bound fields decode whole: no extras anywhere
       CHECK(e0.empty());
@@ -2873,6 +2908,107 @@ TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_b
   CHECK(checked == 11);
 }
 
+// frugal: verifies ISS-267
+// Every permutation of OBR-7 / OBR-8 / OBX-14 around the rollback gives identical cells: they resolve by the MSH-7 anchor (01:02
+// EST after the sender's 01:59), not by visit order; the message spans the rollback and resolves per time.
+TEST_CASE("dt fold by anchor: any permutation of OBR-7, OBR-8 and OBX-14 gives the same cells") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  PlanExtractor x{EngineContext(tp)};
+  x.set_time_apart(true);
+  // (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
+  std::vector<std::pair<string, string>> cells = {
+      {"202011010105", "-0500"}, {"202011010100", "-0500"}, {"202011010158", "-0400"}, {"202011010107", "-0500"}, {"202011010108", "-0400"}};
+  std::sort(cells.begin(), cells.end());
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {4, 1}};
+  std::size_t n = 0;
+  do {
+    x.reset_time_stream();
+    prior_message(x, "202011010159");
+    const auto& c = cells;
+    const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\rOBR|1|||P^X|||" + c[0].first + "|" + c[1].first +
+                        "\rOBX|1|NM|X||1|u||||||||" + c[2].first + "\rOBX|2|NM|X||1|u||||||||" + c[3].first +
+                        "\rOBX|3|NM|X||1|u||||||||" + c[4].first;
+    Message m;
+    REQUIRE(parse(text, m).ok());
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    BatchReport rx;
+    x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+    REQUIRE(b.rows() == 3);
+    INFO(text);
+    const auto at = [&](const std::pair<string, string>& p) { return tp.parse(p.first + p.second).utc_ns; };
+    CHECK(cell<std::int64_t>(b, 0, 0) == at(c[0]));
+    CHECK(cell<std::int64_t>(b, 1, 0) == at(c[1]));
+    for (std::size_t r = 0; r < 3; ++r) CHECK(cell<std::int64_t>(b, 2, r) == at(c[2 + r]));
+    ++n;
+  } while (std::next_permutation(cells.begin(), cells.end()));
+  CHECK(n == 120);
+}
+
+// frugal: verifies ISS-267
+// ISS-205: the sender's fold flag belongs to the extractor's stream, not to a batch: a batch per message gives the cells of one batch.
+TEST_CASE("dt fold by anchor: the sender's flag survives a new batch per store call") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  const char* const ts[] = {"202011010030", "202011010150", "202011010158", "202011010102", "202011010130", "202011010210", "202011010120"};
+  const auto run = [&](bool batch_each) {
+    PlanExtractor x{EngineContext(tp)};
+    constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1]};
+    SBk sb;
+    sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}};
+    sb.extras_col = SBk::kNoExtras;
+    sb.store_unbound = false;
+    std::vector<std::int64_t> out;
+    auto one = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(cols));
+    for (const char* t : ts) {
+      Message m;
+      const string text = string("MSH|^~\\&|APP|FAC|A|B|") + t + "||ORU^R01|1|P|2.6";
+      REQUIRE(parse(text, m).ok());
+      if (batch_each) one = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(cols));
+      BatchReport rx;
+      x.store_message(m, *one, sb, rx);
+      one->end_row();
+      out.push_back(cell<std::int64_t>(*one, 0, static_cast<std::size_t>(one->rows() - 1)));
+    }
+    return out;
+  };
+  const std::vector<std::int64_t> a = run(false), b = run(true);
+  CHECK(a == b);
+  REQUIRE(a.size() == 7);
+  CHECK(a[3] == tp.parse("202011010102-0500").utc_ns);   // the fold step, across batches
+  CHECK(a[4] == tp.parse("202011010130-0500").utc_ns);
+  CHECK(a[6] == tp.parse("202011010120-0500").utc_ns);   // 02:10 EST was outside the window: the sender stays sticky
+}
+
+// frugal: verifies ISS-267
+// An extractor that owns its stream begins the message in begin(m): put() and decode_time() outside a store call use this message's
+// anchor.
+TEST_CASE("dt fold by anchor: put() and decode_time() after begin(m) use that message's anchor (own stream)") {
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  Rig r(lr.profile);   // load() calls ex.begin(m)
+  const auto dec = [&](const char* t) {
+    const std::optional<TimeValue> v = r.ex.decode_time(r.m, 0, 7, t, r.rep);
+    REQUIRE(v);
+    return v->utc_ns;
+  };
+  const auto at = [&](const char* s) { return r.tp.parse(s).utc_ns; };
+  r.load(msg("2.6", "OBX|1|NM|X||1", "202011010159"));
+  r.load(msg("2.6", "OBX|1|NM|X||1", "202011010102"));   // the fold step: A = 01:02 EST, (01:07 EDT, 01:07 EST]
+  CHECK(dec("202011010102") == at("202011010102-0500"));
+  CHECK(dec("202011010152") == at("202011010152-0400"));
+  RecordBatch b{std::span<const ColumnDesc>(kDt)};
+  REQUIRE(r.put(segment_tag("MSH"), 7, b, 3) == 1);
+  CHECK(cell<std::int64_t>(b, 0, 0) == at("202011010102-0500"));
+  r.load(msg("2.6", "OBX|1|NM|X||1", "202011010150"));   // sticky: A = 01:50 EST, (01:55 EDT, 01:55 EST]
+  CHECK(dec("202011010152") == at("202011010152-0500"));
+  REQUIRE(r.put(segment_tag("MSH"), 7, b, 3) == 1);
+  CHECK(cell<std::int64_t>(b, 0, 1) == at("202011010150-0500"));
+}
+
 // frugal: verifies ISS-259
 // The slim dt cell path (resolve in place, digits only for a group with the digits column, one null test, counts added once): dt groups
 // [ts,prec,zone], [ts], [ts,zone] and [ts,prec,zone,tail] over null / "" / malformed / zoned / unzoned / fold / gap timestamps, two per
@@ -2915,6 +3051,7 @@ TEST_CASE("core: dt cell path equals the parse + resolve reference across group 
         r.load(string("MSH|^~\\&|APP|FAC|A|B|") + t0 + "||ORU^R01|1|P|2.6\rOBX|1|NM|HR||72|bpm||||||||" + t1);
         r.ex.store_message(r.m, b, sb, r.rep);
         b.end_row();
+        ref.begin_message(t0, "APP", "FAC");   // ISS-267: the reference stream begun as the store call begins the extractor's
         std::size_t g = 0;
         for (const char* t : {t0, t1}) {
           const std::size_t col = g++ * sh.w;

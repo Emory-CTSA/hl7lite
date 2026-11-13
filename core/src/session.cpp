@@ -352,8 +352,8 @@ struct Session::State {
   std::shared_ptr<const Profile> prof_;
   BedOptions opt_;
   TimeParser tp_;
-  // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream): MSH-7, EVN-2, then per emitted OBR:
-  // OBR-7, OBR-8, its OBX-14 in segment order (store_rows without extras stores rows right after their parent); a reject comes before any time
+  // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream); ISS-267: begun once per accepted
+  // message (MSH-7 anchor, per sender), its cells resolve against that anchor in any order; a reject comes before begin_message
   TimeResolver tres_{tp_};
   std::unique_ptr<PlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
   BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
@@ -1057,8 +1057,8 @@ struct Session::State {
   Outcome add(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
     ++rep_.messages;
-    // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before header(), the first time
-    // decode (no copy of the stream to restore)
+    // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before begin_message (ISS-267)
+    // and header(), the first time decode (nothing to restore)
     auto reject = [&](BedErr e) {
       o.err = e;
       count(e);
@@ -1137,6 +1137,7 @@ struct Session::State {
     o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
     if (unrouted) put_message(out_.message_unrouted, msg, source_offset, BedErr::unknown_kind, true);
     const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
+    tres_.begin_message(m);   // frugal: ISS-267  after the last reject: every accepted message advances its sender
     if (!want_adt && obrs.empty()) return o;
     if (obx_early) count(BedErr::obx_before_obr);
     if (h.pv1 == kNoCol) count(BedErr::missing_segment);

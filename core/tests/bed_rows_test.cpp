@@ -947,8 +947,9 @@ TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observatio
   CHECK(rb.outputs().find("vitals")->rows() == 4);  // code OBX are rows too
 }
 
-// ISS-119: one fold stream per builder; ISS-136: 23:59:60.
+// ISS-119: one fold stream per builder; ISS-136: 23:59:60; ISS-267: MSH-7 anchors per sender, begun after the last reject.
 // frugal: verifies REQ-020
+// frugal: verifies ISS-267
 TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream", "[bed_rows][fold]") {
   const auto prof = emory();
   BedRowBuilder rb(prof);
@@ -964,9 +965,9 @@ TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream"
   CHECK(rb.add(msh("ADT^A01", "2.6", "20241103010000") + "MSH|^~\\&|X\r").err == BedErr::multiple_msh);
   CHECK(rb.add("MSH|^~\\&|A|B|C|D|20241103010000||ADT^A01|\xff|P|2.6\r").err == BedErr::utf8);
   CHECK(rb.add("PID|1\r").err == BedErr::parse);
-  CHECK(msh_at("20241103015500") == at("20241103015500-0400"));
+  CHECK(msh_at("20241103015800") == at("20241103015800-0400"));
   CHECK(terr(rb, "fold_second") == 0);
-  CHECK(msh_at("20241103010500") == at("20241103010500-0500"));  // walked back: the second occurrence
+  CHECK(msh_at("20241103010200") == at("20241103010200-0500"));  // the fold step: the second occurrence
   CHECK(msh_at("20241103013000") == at("20241103013000-0500"));  // stays
   CHECK(terr(rb, "fold_second") == 2);
   CHECK(msh_at("20240310023000") == at("20240310033000-0400"));  // gap: forward
@@ -987,9 +988,10 @@ TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream"
 // must give the same instants as one batch. reset_stream() is the only thing that ends it.
 // frugal: ISS-205
 // frugal: verifies REQ-020
+// frugal: verifies ISS-267
 TEST_CASE("bed rows: DST fold state survives take() across the rollback window", "[bed_rows][fold]") {
   const auto prof = emory();
-  const std::vector<string> ts = {"20241103003000", "20241103015000", "20241103015500", "20241103010500",
+  const std::vector<string> ts = {"20241103003000", "20241103015000", "20241103015800", "20241103010200",
                                   "20241103013000", "20241103021000", "20241103012000"};
   auto run = [&](bool take_each) {
     BedRowBuilder rb(prof);
@@ -1008,9 +1010,50 @@ TEST_CASE("bed rows: DST fold state survives take() across the rollback window",
   REQUIRE(one.size() == ts.size());
   CHECK(many == one);
   const TimeParser tp(*prof);
-  CHECK(one[3] == tp.parse("20241103010500-0500").utc_ns);  // 01:05 after 01:55: the second occurrence, across takes
+  CHECK(one[3] == tp.parse("20241103010200-0500").utc_ns);  // 01:02 after 01:58: the second occurrence, across takes
   CHECK(one[4] == tp.parse("20241103013000-0500").utc_ns);
-  CHECK(one[6] == tp.parse("20241103012000-0400").utc_ns);  // a fresh window entry after leaving it
+  CHECK(one[6] == tp.parse("20241103012000-0500").utc_ns);  // ISS-267: an anchor outside the window keeps the sender sticky
+}
+
+// frugal: verifies ISS-267
+// Two senders, B 20 minutes behind A; A's second message spans the rollback (OBR-7 01:58 EDT, OBR-8 01:03 EST); a reject between
+// them does not advance A; the OBX order of a message does not change its times.
+TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order and rejects do not matter", "[bed_rows][fold]") {
+  const auto prof = emory();
+  const TimeParser tp(*prof);
+  const auto oru = [](const string& app, const string& t7msh, const string& obr7, const string& obr8, const std::vector<string>& obx14) {
+    string m = "MSH|^~\\&|" + app + "|FAC|R|R|" + t7msh + "||ORU^R01|C1|P|2.6\r" + kPid + kPv1 + "OBR|1||X|182777000^monitoring of patient^SCT|||" +
+               obr7 + "|" + obr8 + string(13, '|') + "DEV_1\r";
+    for (const string& t : obx14) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + t + "\r";
+    return m;
+  };
+  const auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
+  for (const bool swap : {false, true}) {
+    INFO("swap " << swap);
+    BedRowBuilder rb(prof);
+    REQUIRE(rb.add(oru("A", "20241103015900", "20241103015000", "20241103015200", {"20241103015400"})).err == BedErr::ok);
+    REQUIRE(rb.add(oru("B", "20241103013000", "20241103012800", "20241103012900", {"20241103013000"})).err == BedErr::ok);
+    REQUIRE(rb.add(oru("A", "20241103010500", "20241103010500", "", {}) + "MSH|^~\\&|X\r").err == BedErr::multiple_msh);
+    std::vector<string> a2 = {"20241103010500", "20241103010800"};
+    if (swap) std::swap(a2[0], a2[1]);
+    // A's fold step: A = 01:02 EST, (01:07 EDT, 01:07 EST]
+    REQUIRE(rb.add(oru("A", "20241103010200", "20241103015800", "20241103010300", a2)).err == BedErr::ok);
+    REQUIRE(rb.add(oru("B", "20241103013800", "20241103013700", "", {"20241103013700"})).err == BedErr::ok);
+    const RecordBatch& v = *rb.outputs().find("vitals");
+    REQUIRE(v.rows() == 5);
+    CHECK(i64(v, "msg_time_ns", 0) == at("20241103015900-0400"));
+    CHECK(i64(v, "obx_time_ns", 0) == at("20241103015400-0400"));
+    CHECK(i64(v, "msg_time_ns", 1) == at("20241103013000-0400"));
+    CHECK(i64(v, "msg_time_ns", 2) == at("20241103010200-0500"));  // A's fold step: the reject did not advance A
+    CHECK(i64(v, "obr_start_ns", 2) == at("20241103015800-0400"));  // across the rollback: per time
+    CHECK(i64(v, "obr_end_ns", 2) == at("20241103010300-0500"));
+    const std::size_t r12 = swap ? 3 : 2, r16 = swap ? 2 : 3;
+    CHECK(i64(v, "obx_time_ns", r12) == at("20241103010500-0500"));
+    CHECK(i64(v, "obx_time_ns", r16) == at("20241103010800-0400"));
+    CHECK(i64(v, "msg_time_ns", 4) == at("20241103013800-0400"));  // B is not flipped by A
+    CHECK(i64(v, "obx_time_ns", 4) == at("20241103013700-0400"));
+    CHECK(i64(v, "obr_end_ns", 4) == at("20241103013700-0400"));    // an empty OBR-8 is OBR-7
+  }
 }
 
 // frugal: verifies REQ-068
@@ -1278,17 +1321,20 @@ TEST_CASE("bed rows: take() reserves the next batches at the previous high-water
 }
 
 // ISS-160: report.time (fold_second, gap_shifted, time.* errors) and msg_time_ns of a crafted America/New_York DST stream
-// equal the pre-ISS-160 model: parse_reference, the uncached resolver, the gap re-parse of every offset-less value.
+// equal the reference model: parse_reference, the reference anchor resolver (ISS-267: no window memo), the gap re-parse of every
+// offset-less value.
 // frugal: verifies ISS-160
-TEST_CASE("bed rows: time counters equal the old time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]") {
+// frugal: verifies ISS-267
+TEST_CASE("bed rows: time counters equal the reference time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]") {
   const auto prof = emory();
   BedRowBuilder rb(prof);
   const TimeParser tp(*prof);
-  time_ref::RefResolver ref(tp);
+  time_ref::RefAnchor ref(tp);
   std::map<string, std::uint64_t> want;
   std::vector<std::optional<std::int64_t>> want_ns;
   auto model = [&](const string& field) {
     const string s = field.substr(0, field.find_first_of("~^"));
+    ref.begin(s, "APP", "FAC");
     const TimeValue v = tp.parse_reference(s);
     if (!v.ok()) {
       ++want[time_err_name(v.err)];

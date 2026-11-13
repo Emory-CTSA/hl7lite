@@ -77,6 +77,7 @@ Australia/Lord_Howe), K is
 | `max_message_delay_minutes` | integer 0..60 | derived: `L - K_eff` | how long a sender's message may be late; effective D = `min(D, L - K_eff)` with `K_eff = min(K, L)`, so D + K never exceeds L |
 | `fold_anchor_window_minutes` | integer 0..1440 | derived: `max(D_eff, K_eff)` | width around a fold window in which the MSH-7 anchor still counts as near it |
 | `ambiguous_default` | `first` / `second` | `first` | occurrence taken when a fold time has no evidence |
+| `sender_stats_half_life_hours` | integer 1..8760 | 24 | half-life, in the sender's MSH-7 time, of its learned delay and gap (DES-049 rule 3) |
 
 A site profile must have `tz` (ISS-119): the compiler rejects a root layer that `extends` other layers without its own
 `tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_profile` rejects a compiled

@@ -314,8 +314,8 @@ class BedRowBuilder {
   std::shared_ptr<const Profile> prof_;
   BedOptions opt_;
   TimeParser tp_;
-  // One fold-resolution stream per builder (ISS-119): MSH-7, EVN-2, then per emitted OBR OBR-7, OBR-8 and each OBX-14, in
-  // segment order. A rejected message leaves it as it was.
+  // One fold-resolution stream per builder (ISS-119): begun once per accepted message (ISS-267: the MSH-7 anchor, per sender);
+  // the message's times resolve against it in any order. A rejected message leaves it as it was.
   TimeResolver tres_{tp_};
   Resolver res_;
   Message msg_;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <cstddef>
 #include <exception>
@@ -34,6 +35,7 @@ TimeParser::TimeParser(const Profile& p) {
   delay_ = p.tz.max_message_delay_minutes;
   anchor_window_ = p.tz.fold_anchor_window_minutes;
   ambiguous_second_ = p.tz.ambiguous_second;
+  half_life_h_ = p.tz.sender_stats_half_life_hours;
   if (!p.has_tz || (!p.tz.fixed && (p.tz.zone.empty() || p.tz.zone == "UTC" || p.tz.zone == "Etc/UTC"))) return;  // UTC
   if (p.tz.fixed) {
     fixed_min_ = p.tz.fixed_offset_minutes;
@@ -356,31 +358,221 @@ bool TimeParser::fold_span(std::int64_t u, Fold& f, std::int64_t& lo_s, std::int
   return true;
 }
 
+namespace {
+constexpr std::int64_t kNs = 1000000000, kMinNs = 60 * kNs;
+inline void take_second(TimeValue& v) {
+  v.utc_ns += static_cast<std::int64_t>(v.fold_seconds) * kNs;
+  v.offset_minutes -= v.fold_seconds / 60;
+}
+}  // namespace
+
+// frugal: ISS-267  DES-049 rules 1, 4 and 6 for one content value: reads the message's anchor only
 // frugal: REQ-020
-// frugal: ISS-160  fold lookup through the [span_lo_, span_hi_) memo; the stream-state logic below is unchanged
-void TimeResolver::resolve_inplace(TimeValue& v) {   // frugal: ISS-259
-  if (!v.ok()) return;
-  const std::int64_t u = v.utc_ns / 1000000000 - (v.utc_ns % 1000000000 < 0);  // floor seconds, as fold_at
-  if (u < span_lo_ || u >= span_hi_) span_in_ = tp_->fold_span(u, span_fold_, span_lo_, span_hi_);
-  if (!span_in_) {
-    reset();
-    return;
-  }
-  const TimeParser::Fold f = span_fold_;
-  const bool same = have_ && window_s_ == f.transition_s;
-  if (!same) sticky_ = false, window_s_ = f.transition_s;
-  if (v.fold_seconds > 0) {
-    const std::int64_t tol = static_cast<std::int64_t>(tp_->walkback_minutes()) * 60 * 1000000000;
-    if (same && (sticky_ || v.utc_ns < last_ns_ - tol)) {  // walked back: the second occurrence
-      v.utc_ns += static_cast<std::int64_t>(v.fold_seconds) * 1000000000;
-      v.offset_minutes -= v.fold_seconds / 60;
-      sticky_ = true;
+TimeResolver::Rule TimeResolver::resolve_inplace(TimeValue& v) const {   // frugal: ISS-259
+  if (!v.ok()) return Rule::none;
+  if (v.fold_seconds <= 0) return Rule::exact;  // rule 1 (or no fold)
+  if (msg_.have && msg_.near) {
+    if (msg_.fold && v.utc_ns == msg_.first_ns) {  // MSH-7's own wall time: MSH-7's occurrence
+      if (msg_.a_ns != v.utc_ns) take_second(v);
+      return Rule::anchor;
     }
-  } else if (v.utc_ns >= f.transition_s * 1000000000) {
-    sticky_ = true;  // an explicit offset past the transition: the stream is on the second occurrence
+    const TimeParser::FoldKeys k = tp_->fold_keys(v.fold_seconds / 60);  // rule 4: (A - D_eff, A + K_eff]
+    const std::int64_t lo = msg_.a_ns - k.delay * kMinNs, hi = msg_.a_ns + k.walkback * kMinNs;
+    if (v.utc_ns > lo && v.utc_ns <= hi) return Rule::anchor;
+    const std::int64_t s = v.utc_ns + static_cast<std::int64_t>(v.fold_seconds) * kNs;
+    if (s > lo && s <= hi) {
+      take_second(v);
+      return Rule::anchor;
+    }
   }
-  have_ = true;
-  last_ns_ = v.utc_ns;
+  if (tp_->ambiguous_default_second()) take_second(v);  // rule 6 (ISS-268: rule 5 before it; ISS-269: fold_unresolved)
+  return Rule::unresolved;
+}
+
+// frugal: ISS-267  rule 2: the anchor is in a fold window, or within W (of that window's L) of one; through the ISS-160 memo
+bool TimeResolver::near_window(std::int64_t a_ns) {
+  const std::int64_t u = a_ns / kNs - (a_ns % kNs < 0);  // floor seconds, as fold_at
+  if (u < span_lo_ || u >= span_hi_) span_in_ = tp_->fold_span(u, span_fold_, span_lo_, span_hi_);
+  if (span_in_) return true;
+  constexpr std::int64_t kMaxW = 1440 * 60;  // the largest W (seconds): a farther neighbour is never near
+  TimeParser::Fold f;
+  if (span_lo_ != std::numeric_limits<std::int64_t>::min() && u - span_lo_ <= kMaxW && tp_->fold_at((span_lo_ - 1) * kNs, f) &&
+      a_ns - (f.transition_s + f.seconds) * kNs <= tp_->fold_keys(f.seconds / 60).window * kMinNs)
+    return true;
+  return span_hi_ != std::numeric_limits<std::int64_t>::max() && span_hi_ - u <= kMaxW && tp_->fold_at(span_hi_ * kNs, f) &&
+         (f.transition_s - f.seconds) * kNs - a_ns <= tp_->fold_keys(f.seconds / 60).window * kMinNs;
+}
+
+// frugal: ISS-267
+TimeResolver::Anchor TimeResolver::begin_message(const Message& m) {
+  if (m.segment_count() == 0) return begin_message({}, {}, {});
+  const Separators& sp = m.separators();
+  const std::string_view f7 = m.field(0, 7);
+  std::size_t e = 0;
+  while (e < f7.size() && f7[e] != sp.rep && f7[e] != sp.comp) ++e;
+  return begin_message(f7.substr(0, e), m.field(0, 3), m.field(0, 4));
+}
+
+// frugal: ISS-267  DES-049 rules 1-3 for MSH-7, once per message
+// frugal: DES-049
+TimeResolver::Anchor TimeResolver::begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4) {
+  ++epoch_;
+  undo_msg_ = msg_;
+  undo_sender_ = false;
+  msg_ = {};
+  if (msh7.size() != msh7_n_ || std::memcmp(msh7.data(), msh7_text_, msh7.size()) != 0) {
+    msh7_ = tp_->parse(msh7);
+    if (msh7.size() <= sizeof msh7_text_) {
+      if (!msh7.empty()) std::memcpy(msh7_text_, msh7.data(), msh7.size());
+      msh7_n_ = msh7.size();
+    } else {
+      msh7_n_ = static_cast<std::size_t>(-1);
+    }
+  }
+  const TimeValue& v = msh7_;
+  if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) return Anchor::missing;  // as dt_token: bad_offset
+  msg_.have = true;
+  msg_.a_ns = v.utc_ns;
+  msg_.near = near_window(v.utc_ns);
+  // the sender's entry (every anchor: outside the fold windows it learns delay and gap)
+  make_key(key_, msh3, msh4);
+  const auto [it, inserted] = senders_.try_emplace(key_);
+  Sender& s = it->second;
+  undo_sender_ = true;
+  undo_inserted_ = inserted;
+  undo_old_ = s;
+  if (!span_in_) {  // outside every fold window: exact, unambiguous steps
+    const Anchor out = msg_.near ? Anchor::outside : Anchor::far;
+    if (inserted) {
+      s.last_ns = v.utc_ns;
+      return out;
+    }
+    const std::int64_t d = s.last_ns - v.utc_ns;
+    if (d > 0) {
+      const int lz = zone_fold_seconds(v.utc_ns / kNs - (v.utc_ns % kNs < 0));
+      if (d > tp_->fold_keys(lz / 60).walkback * kMinNs) {  // a late message: P kept
+        if (d < static_cast<std::int64_t>(lz) * kNs) learn(s.delay, d, v.utc_ns);  // else not learned (ISS-269 hook)
+        return out;
+      }
+    } else if (d < 0) {
+      learn(s.gap, -d, v.utc_ns);
+    }
+    s.last_ns = v.utc_ns;
+    return out;
+  }
+  // in a fold window
+  const TimeParser::Fold f = span_fold_;
+  const TimeParser::FoldKeys k = tp_->fold_keys(f.seconds / 60);
+  if (v.fold_seconds <= 0) {  // rule 1
+    s.last_ns = v.utc_ns;
+    if (v.utc_ns >= f.transition_s * kNs) s.sticky = true, s.sticky_s = f.transition_s;
+    return Anchor::exact;
+  }
+  const std::int64_t F = v.utc_ns, L = static_cast<std::int64_t>(v.fold_seconds) * kNs, S = F + L;
+  const std::int64_t K = k.walkback * kMinNs;
+  msg_.fold = true;
+  msg_.fold_seconds = v.fold_seconds;
+  msg_.first_ns = F;
+  if (inserted) {  // no history: rule 6 for MSH-7
+    msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
+    s.last_ns = msg_.a_ns;
+    return Anchor::first_seen;
+  }
+  if (s.sticky && s.sticky_s == f.transition_s) {
+    msg_.a_ns = S;
+    if (S < s.last_ns - K) return Anchor::out_of_order;  // ISS-269 hook; P kept
+    s.last_ns = S;
+    return Anchor::sticky;
+  }
+  const std::int64_t d = s.last_ns - F;
+  const std::int64_t gap = decayed(s.gap, F), G = std::max(gap, K);
+  const std::int64_t delay = s.delay.v_ns >= 0 ? decayed(s.delay, F) : k.delay * kMinNs;  // cold start: D_eff
+  Anchor out = Anchor::in_order;
+  if (d <= K) {
+    msg_.a_ns = F;
+    out = Anchor::in_order;
+  } else if (d <= delay) {  // a late message, unless it is as late as a fold step looks: then nothing tells them apart
+    if (d < L - G) {
+      msg_.a_ns = F;
+      return Anchor::out_of_order;  // ISS-269 hook; P kept, not sticky
+    }
+    msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
+    return Anchor::ambiguous;  // rule 6; P kept, not sticky
+  } else if (S - s.last_ns <= G) {
+    msg_.a_ns = S;
+    s.sticky = true, s.sticky_s = f.transition_s;
+    out = Anchor::fold_step;
+  } else {
+    msg_.a_ns = F;
+    return Anchor::out_of_order;  // ISS-269 hook; P kept, not sticky
+  }
+  s.last_ns = msg_.a_ns;
+  return out;
+}
+
+// frugal: ISS-267  a decaying maximum read at the MSH-7 time at_ns (no decay backwards); 0 when not learned
+std::int64_t TimeResolver::decayed(const Stat& s, std::int64_t at_ns) const {
+  if (s.v_ns < 0) return 0;
+  if (at_ns <= s.at_ns) return s.v_ns;
+  const double hl_ns = static_cast<double>(tp_->sender_stats_half_life_hours()) * 3600.0 * 1e9;
+  return static_cast<std::int64_t>(static_cast<double>(s.v_ns) * std::exp2(-static_cast<double>(at_ns - s.at_ns) / hl_ns));
+}
+
+// frugal: ISS-267
+void TimeResolver::learn(Stat& s, std::int64_t v_ns, std::int64_t at_ns) const {
+  if (s.v_ns < 0 || v_ns > decayed(s, at_ns)) s = {v_ns, at_ns};
+}
+
+// frugal: ISS-267  outside every window: the nearer neighbouring fold's length (the memo holds u_s), else 3600
+int TimeResolver::zone_fold_seconds(std::int64_t u_s) const {
+  TimeParser::Fold p, n;
+  const bool hp = span_lo_ != std::numeric_limits<std::int64_t>::min() && tp_->fold_at((span_lo_ - 1) * kNs, p);
+  const bool hn = span_hi_ != std::numeric_limits<std::int64_t>::max() && tp_->fold_at(span_hi_ * kNs, n);
+  if (hp && (!hn || u_s - span_lo_ <= span_hi_ - u_s)) return p.seconds;
+  return hn ? n.seconds : 3600;
+}
+
+// frugal: ISS-267  length-prefixed MSH-3, then MSH-4
+void TimeResolver::make_key(std::string& k, std::string_view msh3, std::string_view msh4) {
+  k.clear();
+  const std::uint32_t n3 = static_cast<std::uint32_t>(msh3.size());
+  k.append(reinterpret_cast<const char*>(&n3), sizeof n3).append(msh3).append(msh4);
+}
+
+// frugal: ISS-267
+TimeResolver::SenderStats TimeResolver::sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const {
+  std::string k;
+  make_key(k, msh3, msh4);
+  SenderStats out;
+  if (const auto it = senders_.find(k); it != senders_.end()) {
+    if (it->second.delay.v_ns >= 0) out.delay_ns = decayed(it->second.delay, at_ns);
+    if (it->second.gap.v_ns >= 0) out.gap_ns = decayed(it->second.gap, at_ns);
+  }
+  return out;
+}
+
+// frugal: ISS-267
+bool TimeResolver::rollback(Mark m) {
+  if (epoch_ == m.epoch) return true;
+  if (epoch_ != m.epoch + 1) return false;
+  msg_ = undo_msg_;
+  if (undo_sender_) {
+    if (const auto it = senders_.find(key_); it != senders_.end()) {
+      if (undo_inserted_) senders_.erase(it);
+      else it->second = undo_old_;
+    }
+    undo_sender_ = false;
+  }
+  epoch_ = m.epoch;
+  return true;
+}
+
+// frugal: ISS-267
+void TimeResolver::reset() {
+  senders_.clear();
+  msg_ = {};
+  undo_sender_ = false;
+  epoch_ += 2;  // a mark taken before cannot roll back across a reset
 }
 
 }  // namespace hl7core

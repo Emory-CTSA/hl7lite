@@ -28,7 +28,9 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "hl7core/message.hpp"
@@ -89,10 +91,11 @@ class TimeParser {
   int walkback_minutes() const { return walkback_; }  // tz.ambiguous_walkback_minutes (TimeResolver)
   // frugal: ISS-267  fold anchor keys: the profile values (-1 = absent), and the effective values for one fold of
   // fold_minutes (L, a window's fold_seconds / 60): K_eff = min(K, L), D_eff = min(D, L - K_eff) (D absent: L - K_eff),
-  // W = W if set, else max(D_eff, K_eff). Nothing but tests calls them yet.
+  // W = W if set, else max(D_eff, K_eff). TimeResolver calls fold_keys per fold.
   int max_message_delay_minutes() const { return delay_; }
   int fold_anchor_window_minutes() const { return anchor_window_; }
   bool ambiguous_default_second() const { return ambiguous_second_; }
+  int sender_stats_half_life_hours() const { return half_life_h_; }
   struct FoldKeys {
     int walkback = 0, delay = 0, window = 0;  // minutes
   };
@@ -126,37 +129,115 @@ class TimeParser {
   int walkback_ = 5;
   int delay_ = -1, anchor_window_ = -1;  // frugal: ISS-267  -1: absent
   bool ambiguous_second_ = false;
+  int half_life_h_ = 24;
   std::vector<Fold> folds_;  // backward transitions, ascending
 };
 
-// Per-stream fold resolution (ISS-119). TimeParser::parse() is stateless and returns the first occurrence of a local time in
-// a fold. A stream of messages is assumed to arrive in time order; a TimeResolver remembers the last resolved instant of its
-// stream and takes the second (standard-time) occurrence once the clock has walked back:
-//  - a value outside every fold window (any offset-less non-fold time, an explicit-offset instant outside the windows)
-//    clears the state; errors pass through and leave it as is;
-//  - a fold value with no state, or whose window differs from the state's, is the first occurrence;
-//  - in the same window, the second occurrence is taken when the state is sticky, or when the first occurrence precedes the
-//    last resolved instant by more than walkback_minutes() (tz.ambiguous_walkback_minutes); taking it makes the state sticky,
-//    so later fold values of that window stay on the second occurrence;
-//  - an explicit-offset instant inside a window is used as is, becomes the last resolved instant, and makes the state sticky
-//    when it lies at or after the transition.
-// Ownership: one TimeResolver per stream (file, batch, extractor), used by one thread at a time; it is a few words and
-// copyable (copy to snapshot, assign to roll back). The TimeParser is shared and must outlive it.
+// Fold resolution from the MSH-7 anchor (DES-049 rules 1-4 and 6; ISS-267). TimeParser::parse() is stateless and returns the
+// first occurrence F of a local time in a fold of L (fold_seconds); the second is S = F + L. Per fold, K = K_eff, D = D_eff and
+// W come from TimeParser::fold_keys(L).
+//  - begin_message(), once per accepted message, by the stream owner, before any cell of the message: MSH-7 (component 1 of
+//    the first repetition) is parsed once into the anchor A.
+//    rule 1: an explicit offset is exact; inside a fold window at/after the transition it makes the sender sticky;
+//    rule 2: an anchor more than W from every fold window (W of that window's L) is far: no content time uses it;
+//    rule 3: per sender (raw MSH-3 + MSH-4), P = the sender's last anchor. Outside every fold window the sender learns: a step
+//    back d = P - A > K is a `delay` (not learned when d >= the zone's fold length), an in-order step A - P > 0 a `gap`; both
+//    are decaying maxima (halved per tz.sender_stats_half_life_hours of the sender's MSH-7 time). An offset-less MSH-7 in a
+//    fold window, d = P - F, G = max(gap, K), delay = the learned one, else D_eff (cold start): no history -> ambiguous_default;
+//    sticky in this window -> S; d <= K -> F; d <= delay: d < L - G -> out of order (F, not sticky, P kept), else ambiguous
+//    (rule 6, P kept); S - P <= G -> S (sticky); else out of order (F, P kept).
+//  - resolve_inplace(), per content value, reads only the message's anchor (no cell state: any order of the cells gives the
+//    same times; a message across the rollback resolves per time):
+//    rule 1: an explicit offset or a time outside every fold is returned as is;
+//    rule 4: the one candidate in (A - D, A + K]; a value equal to MSH-7's wall time takes MSH-7's occurrence;
+//    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second). Rule 5 is ISS-268.
+// Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
+// Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. mark()/rollback()
+// undo one begin_message (a rejected message) in O(1) without allocating. The TimeParser is shared and must outlive it.
 // frugal: REQ-020
+// frugal: DES-049
+// frugal: ISS-267
 class TimeResolver {
  public:
+  // The rule that decided a value (ISS-268/269 hook).
+  enum class Rule : std::uint8_t {
+    none,        // an error: passed through
+    exact,       // rule 1: an explicit offset, or no fold
+    anchor,      // rule 4
+    unresolved,  // rule 6 (rule 5, ISS-268, goes before it)
+  };
+  // What begin_message() did with MSH-7 (ISS-269 hook).
+  enum class Anchor : std::uint8_t {
+    missing,       // empty or bad MSH-7: no anchor
+    far,           // rule 2: far from every fold window (exact; the sender learns)
+    outside,       // near a fold window, outside it (exact; the sender learns)
+    exact,         // rule 1: an explicit offset inside a fold window
+    first_seen,    // rule 3: no history: ambiguous_default
+    in_order,      // rule 3: F
+    fold_step,     // rule 3: S, the sender becomes sticky
+    sticky,        // rule 3: S
+    out_of_order,  // rule 3: a late message (F, or S when sticky); the sender's last anchor is kept
+    ambiguous,     // rule 3: the sender's delay reaches L - G: ambiguous_default; the sender's last anchor is kept
+  };
+  struct Mark {
+    std::uint64_t epoch = 0;
+  };
+  // A sender's learned statistics decayed to the MSH-7 time at_ns; -1: not learned (ISS-269 debug hook, tests)
+  struct SenderStats {
+    std::int64_t delay_ns = -1, gap_ns = -1;
+  };
+
   explicit TimeResolver(const TimeParser& tp) : tp_(&tp) {}
-  TimeValue parse(std::string_view s) { return resolve(tp_->parse(s)); }
+  // tp.parse(s), or the MSH-7 parse begin_message() kept when s is that text (MSH-7 is parsed once per message)
+  TimeValue parse_text(std::string_view s) const {
+    if (s.size() == msh7_n_ && std::memcmp(s.data(), msh7_text_, s.size()) == 0) return msh7_;
+    return tp_->parse(s);
+  }
+  TimeValue parse(std::string_view s) { return resolve(parse_text(s)); }
   TimeValue resolve(TimeValue v) { resolve_inplace(v); return v; }  // v: a TimeParser::parse() result (or a value built from an explicit offset)
-  void resolve_inplace(TimeValue& v);  // frugal: ISS-259  resolve() on v itself
-  void reset() { have_ = sticky_ = false; }
-  bool sticky() const { return sticky_; }
+  Rule resolve_inplace(TimeValue& v) const;  // frugal: ISS-259  resolve() on v itself
+  Anchor begin_message(const Message& m);
+  Anchor begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4);  // MSH-7 component 1, MSH-3, MSH-4 raw
+  // A mark before a message; rollback() restores the anchor and the sender entry as they were at the mark when at most one
+  // begin_message() ran since (true), else changes nothing (false).
+  Mark mark() const { return {epoch_}; }
+  bool rollback(Mark m);
+  void reset();  // a new stream: no anchor, no senders
+  SenderStats sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const;
   const TimeParser& parser() const { return *tp_; }
 
  private:
+  struct Stat {  // a decaying maximum: v_ns set at the MSH-7 time at_ns, halved per half-life after it; v_ns < 0: none
+    std::int64_t v_ns = -1, at_ns = 0;
+  };
+  struct Sender {
+    std::int64_t last_ns = 0;   // P
+    std::int64_t sticky_s = 0;  // the fold window (transition) the sender is sticky in, when sticky
+    bool sticky = false;
+    Stat delay, gap;
+  };
+  std::int64_t decayed(const Stat& s, std::int64_t at_ns) const;
+  void learn(Stat& s, std::int64_t v_ns, std::int64_t at_ns) const;
+  int zone_fold_seconds(std::int64_t u_s) const;  // the fold length nearest u_s (the memo's instant, outside windows), else 3600
+  static void make_key(std::string& k, std::string_view msh3, std::string_view msh4);
+  struct Msg {                  // the message's anchor
+    bool have = false, near = false, fold = false;  // fold: MSH-7 is an offset-less fold time
+    std::int32_t fold_seconds = 0;
+    std::int64_t a_ns = 0, first_ns = 0;  // A; MSH-7's first occurrence when fold
+  };
+  bool near_window(std::int64_t a_ns);  // rule 2
   const TimeParser* tp_;
-  std::int64_t last_ns_ = 0, window_s_ = 0;
-  bool have_ = false, sticky_ = false;
+  Msg msg_;
+  TimeValue msh7_;
+  std::size_t msh7_n_ = static_cast<std::size_t>(-1);
+  char msh7_text_[32] = {};
+  std::unordered_map<std::string, Sender> senders_;
+  std::string key_;  // the last begin_message's sender key (length-prefixed MSH-3 + MSH-4)
+  // undo of the last begin_message
+  Msg undo_msg_;
+  bool undo_sender_ = false, undo_inserted_ = false;
+  Sender undo_old_;
+  std::uint64_t epoch_ = 0;
   // frugal: ISS-160  memo of the last fold_span(): pure function of the instant, not stream state (reset() keeps it)
   bool span_in_ = false;
   std::int64_t span_lo_ = 0, span_hi_ = 0;

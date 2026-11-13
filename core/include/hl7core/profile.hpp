@@ -268,6 +268,7 @@ struct TzSpec {
   int max_message_delay_minutes = -1;     // 0..60
   int fold_anchor_window_minutes = -1;    // 0..1440
   bool ambiguous_second = false;          // ambiguous_default: "second" (true) or "first" (false, default)
+  int sender_stats_half_life_hours = 24;  // 1..8760: half-life of a sender's learned delay and gap (DES-049 rule 3)
 };
 
 // A pinned coding table (REQ-038): the pin loader load_coding() (core/tools/profile/coding_compile.hpp) opens `file` and

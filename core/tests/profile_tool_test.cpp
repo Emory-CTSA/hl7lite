@@ -249,13 +249,17 @@ TEST_CASE("profile tool: fold anchor tz keys in YAML", "[profile_tool]") {
   TmpDir t;
   t.write("ok.yaml",
           "name: ok\ntz: {zone: America/New_York, max_message_delay_minutes: 20, fold_anchor_window_minutes: 90, "
-          "ambiguous_default: second}\n");
+          "ambiguous_default: second, sender_stats_half_life_hours: 48}\n");
   Compiled c;
   REQUIRE(check_yaml(t.path("ok.yaml"), Options{}, c).ok());
   CHECK(c.profile->tz.max_message_delay_minutes == 20);
   CHECK(c.profile->tz.fold_anchor_window_minutes == 90);
   CHECK(c.profile->tz.ambiguous_second);
+  CHECK(c.profile->tz.sender_stats_half_life_hours == 48);
   const char* bad[][2] = {{"max_message_delay_minutes: 61", "bad_value"},
+                          {"sender_stats_half_life_hours: 0", "bad_value"},
+                          {"sender_stats_half_life_hours: 8761", "bad_value"},
+                          {"sender_stats_half_life_hours: x", "bad_scalar_type"},
                           {"fold_anchor_window_minutes: 1441", "bad_value"},
                           {"ambiguous_default: third", "bad_value"},
                           {"max_message_delay_minutes: x", "bad_scalar_type"}};

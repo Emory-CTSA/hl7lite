@@ -112,6 +112,24 @@ accepted message; Q5 who begins the message on a shared stream; Q6 `ambiguous_de
 key; Q8 start/end roles (ISS-268); Q9 ISS-267 cites ISS-136 for take/flush, should be ISS-205; Q10 public C++ TimeResolver
 API change; Q11 legacy Python hl7lite TimeStream out of scope. Risk: Session parses MSH-7 twice per message.
 
+## 7. Rule 3 refinement (owner, 2026-11-12, after step 2)
+
+Step 2 found that with the derived W, rule 3's out-of-order branch is unreachable: any step back > K is a fold step, so a
+message 10 min late in the fold hour flips its sender. Replaced by learned per-sender statistics (DES-049 rule 3):
+- Sender entry gains `delay` and `gap`, each a decaying maximum (halved per `tz.sender_stats_half_life_hours`, default
+  24, of the sender's MSH-7 time). Learned only from MSH-7 outside fold windows: a step back d > K updates `delay`
+  (unless d >= the zone's fold length at that time, or the modern fold length if none: not learned; counted for ISS-269);
+  an in-order step updates `gap`.
+- Inside a fold window, step back d, P last, S = F + L, G = max(gap, K): d <= K in order (F); d <= delay and d < L - G
+  out of order (F, not sticky); S - P <= G fold step (S, sticky); else out of order (F, not sticky). Out-of-order outcomes
+  are ISS-269 hooks.
+- Cold start: delay = `tz.max_message_delay_minutes` (its per-fold derived value), gap absent (G = K).
+- mark/rollback restores the whole sender entry, statistics included; reset() clears them.
+- New key `tz.sender_stats_half_life_hours` (1..8760, default 24): step 1 table, loader, YAML tool, PROFILES.md.
+- W keeps its rule 2 role only.
+- Also (owner Q-own-stream): an extractor that owns its stream also begins the message in `PlanExtractor::begin(m)`, so
+  put()/decode_time() outside a store call use this message's anchor.
+
 Owner answers 2026-11-12: all recommendations accepted.
 - Q1: K < d and S - P <= W.
 - Q2: W from the fold window edges, derived max(D_eff, K_eff).

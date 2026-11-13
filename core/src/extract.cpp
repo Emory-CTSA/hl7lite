@@ -874,7 +874,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
 // frugal: REQ-020
 // frugal: ISS-199
 [[gnu::always_inline]] inline bool PlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
-  v = ctx_.time->parse(tok);   // frugal: ISS-259  resolved in place (resolve_inplace): no TimeValue copies
+  v = tres_->parse_text(tok);   // frugal: ISS-259  resolved in place (resolve_inplace): no TimeValue copies; ISS-267  MSH-7's parse reused
   if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
     ++rep.time[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
     return false;
@@ -1898,7 +1898,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   }
   if (rows.empty()) groups_.push_back({kNoSegment, 0, 1});
 
-  begin(m);
+  begin(m);   // frugal: ISS-267  own stream: begins the message (a throw after it does not roll it back yet: ISS-267 step 3)
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag

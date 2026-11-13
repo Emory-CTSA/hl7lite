@@ -3,6 +3,7 @@
 // two zones in one process, repair as profile data, and a multithreaded stress test for the TSan build.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -599,6 +600,13 @@ void expect_at(TimeResolver& r, const char* local, const char* off) {
   CHECK(v.utc_ns == want.utc_ns);
   CHECK(v.offset_minutes == want.offset_minutes);
 }
+using Anchor = TimeResolver::Anchor;
+// One message of sender `app` whose MSH-7 is `ts`: its MSH-7 cell resolves to `ts` + `off` (ISS-267 rule 3); returns the outcome.
+Anchor msh_at(TimeResolver& r, const char* ts, const char* off, const char* app = "APP") {
+  const Anchor a = r.begin_message(ts, app, "FAC");
+  expect_at(r, ts, off);
+  return a;
+}
 }  // namespace
 
 // frugal: ISS-199
@@ -617,30 +625,35 @@ TEST_CASE("time: gap_seconds flags only offset-less gap times", "[time][gap]") {
 }
 
 // frugal: verifies REQ-020
-TEST_CASE("time: fold resolution in order, America/New_York 2024-11-03", "[time][fold]") {
+// frugal: verifies ISS-267
+TEST_CASE("time: MSH-7 anchors of one sender in order, America/New_York 2024-11-03", "[time][fold]") {
   const auto ny = with_tz(R"({"zone":"America/New_York"})");
   const TimeParser tp(*ny);
   REQUIRE(tp.walkback_minutes() == 5);
   TimeResolver r(tp);
-  expect_at(r, "20241103004500", "-0400");  // before the window: normal
-  expect_at(r, "20241103011000", "-0400");  // first in the window, no state: first occurrence
-  expect_at(r, "20241103014000", "-0400");
-  expect_at(r, "20241103013700", "-0400");  // 3 minutes back: within the tolerance, still DST
-  CHECK(!r.sticky());
-  expect_at(r, "20241103010500", "-0500");  // 35 minutes back: walked back, standard
-  CHECK(r.sticky());
-  expect_at(r, "20241103013000", "-0500");  // stays on standard inside the window
-  expect_at(r, "20241103010100", "-0500");
-  expect_at(r, "20241103021000", "-0500");  // after the window: normal, state cleared
-  CHECK(!r.sticky());
-  expect_at(r, "20241103012000", "-0400");  // a fresh window entry is the first occurrence again
-  // the owner's example: 01:50 then 01:00 (50 minutes back)
+  CHECK(msh_at(r, "20241103004500", "-0400") == Anchor::outside);     // 15 minutes before the window: exact, near
+  CHECK(msh_at(r, "20241103011000", "-0400") == Anchor::in_order);    // P = 00:45
+  CHECK(msh_at(r, "20241103014000", "-0400") == Anchor::in_order);
+  CHECK(msh_at(r, "20241103013700", "-0400") == Anchor::in_order);    // 3 minutes back: within K
+  CHECK(msh_at(r, "20241103011500", "-0400") == Anchor::out_of_order);  // 25 minutes late (cold delay D_eff = 55): F, P kept
+  CHECK(msh_at(r, "20241103015900", "-0400") == Anchor::in_order);
+  CHECK(msh_at(r, "20241103010030", "-0500") == Anchor::fold_step);   // d = 58.5 > delay, S - P = 1.5 <= G: second, sticky
+  CHECK(msh_at(r, "20241103013000", "-0500") == Anchor::sticky);
+  CHECK(msh_at(r, "20241103010100", "-0500") == Anchor::out_of_order);  // sticky: S, more than K behind P (P kept)
+  CHECK(msh_at(r, "20241103021000", "-0500") == Anchor::outside);     // after the window: the sticky flag is kept
+  CHECK(msh_at(r, "20241103012000", "-0500") == Anchor::out_of_order);  // still sticky in this window
+  CHECK(msh_at(r, "20240601120000", "-0400") == Anchor::far);
+  // the owner's example 01:50 then 01:00 is, with no history, a late message (d = 50 < L - G = 55); 01:59 then 01:00:30 a fold step
   TimeResolver o(tp);
-  expect_at(o, "20241103015000", "-0400");
-  expect_at(o, "20241103010000", "-0500");
+  msh_at(o, "20241103015000", "-0400");
+  CHECK(msh_at(o, "20241103010000", "-0400") == Anchor::out_of_order);
+  CHECK(msh_at(o, "20241103015900", "-0400") == Anchor::in_order);
+  CHECK(msh_at(o, "20241103010030", "-0500") == Anchor::fold_step);
   // fractions take part in the comparison and are kept
   TimeResolver fr(tp);
-  CHECK(fr.parse("20241103015000.25").utc_ns == tp.parse("20241103015000.25-0400").utc_ns);
+  fr.begin_message("20241103015959.25", "APP", "FAC");
+  CHECK(fr.parse("20241103015959.25").utc_ns == tp.parse("20241103015959.25-0400").utc_ns);
+  fr.begin_message("20241103010000.5", "APP", "FAC");
   CHECK(fr.parse("20241103010000.5").utc_ns == tp.parse("20241103010000.5-0500").utc_ns);
   // the stateless parse is the first occurrence, flagged with the fold length
   const TimeValue s = tp.parse("20241103013000");
@@ -650,51 +663,77 @@ TEST_CASE("time: fold resolution in order, America/New_York 2024-11-03", "[time]
 }
 
 // frugal: verifies REQ-020
-TEST_CASE("time: fold resolution starting out of order, offsets, reset", "[time][fold]") {
+// frugal: verifies ISS-267
+TEST_CASE("time: MSH-7 anchors starting late, explicit offsets (rule 1), far and bad MSH-7, reset", "[time][fold]") {
   const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
   TimeResolver r(tp);
-  expect_at(r, "20241103014000", "-0400");  // the stream starts late in the window: first occurrence (no state)
-  expect_at(r, "20241103011000", "-0500");  // 30 minutes back: standard
+  CHECK(msh_at(r, "20241103015800", "-0400") == Anchor::first_seen);  // the sender starts late in the window
+  CHECK(msh_at(r, "20241103010200", "-0500") == Anchor::fold_step);   // 56 minutes back: standard
   TimeResolver early(tp);
-  expect_at(early, "20241103010500", "-0400");  // a first value early in the window is the first occurrence too
-  // offset-bearing timestamps keep their offset whatever the state
-  CHECK(r.sticky());
+  msh_at(early, "20241103010500", "-0400");  // a first anchor early in the window is the first occurrence too
+  // offset-bearing timestamps keep their offset whatever the state, as anchors and as content
+  CHECK(r.begin_message("20241103013000-0400", "APP", "FAC") == Anchor::exact);
   expect_at(r, "20241103013000-0400", "");
-  CHECK(r.parse("20241103013000-0400").offset_minutes == -240);
-  // an explicit standard-time instant inside the window makes the stream sticky
+  CHECK(r.parse("20241103011000-0500").offset_minutes == -300);
+  // an explicit standard-time MSH-7 inside the window makes the sender sticky
   TimeResolver ex(tp);
-  expect_at(ex, "20241103011500-0500", "");
-  CHECK(ex.sticky());
-  expect_at(ex, "20241103012000", "-0500");
-  // an explicit instant outside every window clears the state
-  expect_at(ex, "20240715120000-0400", "");
-  CHECK(!ex.sticky());
-  expect_at(ex, "20241103012000", "-0400");
-  // reset() starts a new stream; errors pass through and keep the state
-  expect_at(ex, "20241103010000", "-0500");
+  CHECK(ex.begin_message("20241103011500-0500", "APP", "FAC") == Anchor::exact);
+  CHECK(msh_at(ex, "20241103012000", "-0500") == Anchor::sticky);
+  // a far MSH-7 never clears the sender's entry; its content fold times are unresolved (rule 6: first)
+  CHECK(ex.begin_message("20240715120000-0400", "APP", "FAC") == Anchor::far);
+  TimeValue c = tp.parse("20241103013000");
+  CHECK(ex.resolve_inplace(c) == TimeResolver::Rule::unresolved);
+  expect_at(ex, "20241103013000", "-0400");
+  CHECK(msh_at(ex, "20241103012500", "-0500") == Anchor::sticky);
+  // a bad, empty or `""` MSH-7 is no anchor: rule 6; errors pass through
+  for (const char* bad : {"2024110301300x", "", "\"\"", "20241103013000-2400"}) {
+    INFO(bad);
+    CHECK(ex.begin_message(bad, "APP", "FAC") == Anchor::missing);
+    expect_at(ex, "20241103013000", "-0400");
+  }
   CHECK(ex.parse("2024110301300x").err == TimeErr::bad_char);
-  CHECK(ex.sticky());
+  CHECK(msh_at(ex, "20241103013000", "-0500") == Anchor::sticky);  // the sender kept its state across them
+  // reset() starts a new stream
   ex.reset();
-  CHECK(!ex.sticky());
-  expect_at(ex, "20241103010000", "-0400");
-  // a fold of another year is another window: the stale state does not carry over
+  CHECK(msh_at(ex, "20241103010000", "-0400") == Anchor::first_seen);
+  // a fold of another year is another window: the stale entry does not carry over
   TimeResolver yr(tp);
-  expect_at(yr, "20231105015000", "-0400");
-  expect_at(yr, "20231105010000", "-0500");
-  expect_at(yr, "20241103015000", "-0400");
+  msh_at(yr, "20231105015800", "-0400");
+  CHECK(msh_at(yr, "20231105010200", "-0500") == Anchor::fold_step);
+  CHECK(msh_at(yr, "20241103015000", "-0400") == Anchor::in_order);  // a year after P, not sticky in this window
+  // the MSH-7 parse is kept: parse_text of the same text is that value, other texts parse
+  CHECK(yr.parse_text("20241103015000").utc_ns == tp.parse("20241103015000").utc_ns);
+  CHECK(yr.parse_text("20241103015000").fold_seconds == 3600);
+  CHECK(yr.parse_text("2024110301500").utc_ns == tp.parse("2024110301500").utc_ns);
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: rule 1 explicit MSH-7 offsets and sticky senders", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  CHECK(r.begin_message("20241103011000-0400", "APP", "FAC") == Anchor::exact);  // before the transition: not sticky
+  CHECK(msh_at(r, "20241103013000", "-0400") == Anchor::in_order);
+  CHECK(r.begin_message("20241103011000-0500", "APP", "FAC") == Anchor::exact);  // after it: sticky
+  CHECK(msh_at(r, "20241103014000", "-0500") == Anchor::sticky);
+  CHECK(msh_at(r, "20241103012000", "-0500") == Anchor::out_of_order);  // sticky, more than K behind P = 01:40 EST
+  CHECK(r.begin_message("20240310023000", "APP", "FAC") == Anchor::far);  // a gap time, far from every fold
+  CHECK(msh_at(r, "20241103014500", "-0500") == Anchor::sticky);
+  CHECK(r.begin_message("20231105013000-0500", "APP", "FAC") == Anchor::exact);  // another year's window: sticky there
+  CHECK(msh_at(r, "20231105013200", "-0500") == Anchor::sticky);
+  CHECK(msh_at(r, "20241103013000", "-0400") == Anchor::in_order);  // window differs: not sticky; a year after P
 }
 
 // frugal: verifies REQ-020
 TEST_CASE("time: walk-back tolerance is profile data", "[time][fold]") {
   const TimeParser zero(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":0})"));
   TimeResolver a(zero);
-  expect_at(a, "20241103014000", "-0400");
-  expect_at(a, "20241103014000", "-0400");  // equal: not a walk-back
-  expect_at(a, "20241103013959", "-0500");  // any step back
+  msh_at(a, "20241103014000", "-0400");
+  CHECK(msh_at(a, "20241103014000", "-0400") == Anchor::in_order);  // equal: not a step back
+  CHECK(msh_at(a, "20241103013959", "-0400") == Anchor::out_of_order);  // any step back is late (cold delay 60)
   const TimeParser wide(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":60})"));
   TimeResolver b(wide);
-  expect_at(b, "20241103015000", "-0400");
-  expect_at(b, "20241103010000", "-0400");  // 50 minutes back is within 60
+  msh_at(b, "20241103015000", "-0400");
+  CHECK(msh_at(b, "20241103010000", "-0400") == Anchor::in_order);  // 50 minutes back is within 60
   for (const char* bad : {R"({"zone":"UTC","ambiguous_walkback_minutes":-1})", R"({"zone":"UTC","ambiguous_walkback_minutes":61})"}) {
     const LoadResult lr = load_profile(string(R"({"profile_format":1,"name":"t","tz":)") + bad + "}");
     CHECK(lr.error.code == ProfileErr::bad_value);
@@ -726,6 +765,18 @@ TEST_CASE("time: fold anchor tz keys load, validate and derive per zone", "[time
   CHECK(bad.error.code == ProfileErr::bad_value);
   CHECK(bad.error.path == "/tz/ambiguous_default");
   CHECK(ld(R"({"zone":"UTC","ambiguous_default":1})").error.code == ProfileErr::wrong_type);
+  for (const char* hl : {"0", "8761"}) {
+    const LoadResult lr = ld((string(R"({"zone":"UTC","sender_stats_half_life_hours":)") + hl + "}").c_str());
+    CHECK(lr.error.code == ProfileErr::bad_value);
+    CHECK(lr.error.path == "/tz/sender_stats_half_life_hours");
+  }
+  for (const char* hl : {"1", "8760"}) {
+    const LoadResult lr = ld((string(R"({"zone":"UTC","sender_stats_half_life_hours":)") + hl + "}").c_str());
+    REQUIRE(lr.error.code == ProfileErr::ok);
+    CHECK(TimeParser(*lr.profile).sender_stats_half_life_hours() == std::stoi(hl));
+  }
+  CHECK(ld(R"({"zone":"UTC","sender_stats_half_life_hours":"24"})").error.code == ProfileErr::wrong_type);
+  CHECK(TimeParser(*ld(R"({"zone":"UTC"})").profile).sender_stats_half_life_hours() == 24);
   // derived per fold of length L (the window's fold_seconds): New York 60, Lord Howe 30
   const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
   CHECK(ny.parse("20241103013000").fold_seconds == 3600);
@@ -766,14 +817,15 @@ TEST_CASE("time: spring-forward gap shifts forward by the gap", "[time][gap]") {
   CHECK(tp.parse("20240310020000").utc_ns == tp.parse("20240310030000-0400").utc_ns);
   CHECK(tp.parse("20240310025959.5").utc_ns == tp.parse("20240310035959.5-0400").utc_ns);
   TimeResolver r(tp);
-  CHECK(r.parse("20240310023000").utc_ns == v.utc_ns);  // through a resolver: the same, no state
-  CHECK(!r.sticky());
+  CHECK(r.parse("20240310023000").utc_ns == v.utc_ns);  // through a resolver: the same (rule 1: no fold)
+  CHECK(r.begin_message("20240310023000", "APP", "FAC") == TimeResolver::Anchor::far);
+  CHECK(r.parse("20240310023000").utc_ns == v.utc_ns);
   // fixed offsets have neither gaps nor folds
   const TimeParser fx(*with_tz(R"({"fixed_offset_minutes":-300})"));
   TimeResolver f(fx);
+  CHECK(f.begin_message("20241103013000", "APP", "FAC") == TimeResolver::Anchor::far);
   CHECK(f.parse("20241103013000").utc_ns == fx.parse("20241103013000-0500").utc_ns);
   CHECK(f.parse("20241103010000").utc_ns == fx.parse("20241103010000-0500").utc_ns);
-  CHECK(!f.sticky());
 }
 
 // frugal: verifies REQ-020
@@ -782,22 +834,23 @@ TEST_CASE("time: folds and gaps in the southern hemisphere and a half-hour DST z
   const TimeParser syd(*with_tz(R"({"zone":"Australia/Sydney"})"));
   CHECK(syd.parse("20240407023000").fold_seconds == 3600);
   TimeResolver s(syd);
-  expect_at(s, "20240407021000", "+1100");
-  expect_at(s, "20240407025000", "+1100");
-  expect_at(s, "20240407020500", "+1000");
-  expect_at(s, "20240407024000", "+1000");
-  expect_at(s, "20240407031000", "+1000");
+  msh_at(s, "20240407021000", "+1100");
+  msh_at(s, "20240407025800", "+1100");
+  CHECK(msh_at(s, "20240407020200", "+1000") == Anchor::fold_step);
+  msh_at(s, "20240407024000", "+1000");
+  CHECK(msh_at(s, "20240407031000", "+1000") == Anchor::outside);
   CHECK(s.parse("20241006023000").utc_ns == syd.parse("20241006033000+1100").utc_ns);  // gap: 03:30 AEDT
   // Australia/Lord_Howe: +1100 summer, +1030 standard; DST ends 2024-04-07 02:00 -> 01:30 (a 30-minute fold), starts
   // 2024-10-06 02:00 -> 02:30 (a 30-minute gap)
   const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
   CHECK(lh.parse("20240407014500").fold_seconds == 1800);
   TimeResolver l(lh);
-  expect_at(l, "20240407013500", "+1100");
-  expect_at(l, "20240407015500", "+1100");
-  expect_at(l, "20240407014000", "+1030");  // 15 minutes back
-  expect_at(l, "20240407015000", "+1030");
-  expect_at(l, "20240407021000", "+1030");
+  msh_at(l, "20240407013500", "+1100");
+  msh_at(l, "20240407015800", "+1100");
+  CHECK(msh_at(l, "20240407014000", "+1100") == Anchor::out_of_order);  // 18 minutes late (cold delay 25)
+  CHECK(msh_at(l, "20240407013200", "+1030") == Anchor::fold_step);  // 26 minutes back, S - P = 4 <= K
+  CHECK(msh_at(l, "20240407015000", "+1030") == Anchor::sticky);
+  CHECK(msh_at(l, "20240407021000", "+1030") == Anchor::outside);
   const TimeValue g = lh.parse("20241006021500");
   CHECK(g.utc_ns == lh.parse("20241006024500+1100").utc_ns);  // shifted forward by 30 minutes
   CHECK(g.offset_minutes == 660);
@@ -824,8 +877,8 @@ TEST_CASE("time: one shared TimeParser, one TimeResolver per thread", "[time][th
     const char* in;
     const char* want;  // the same instant with an explicit offset
   };
-  static const Step seq[] = {{"20241103011000", "20241103011000-0400"}, {"20241103014000", "20241103014000-0400"},
-                             {"20241103010500", "20241103010500-0500"}, {"20241103013000", "20241103013000-0500"},
+  static const Step seq[] = {{"20241103011000", "20241103011000-0400"}, {"20241103015800", "20241103015800-0400"},
+                             {"20241103010200", "20241103010200-0500"}, {"20241103013000", "20241103013000-0500"},
                              {"20241103021000", "20241103021000-0500"}, {"20240310023000", "20240310033000-0400"}};
   std::vector<std::int64_t> want;
   for (const Step& s : seq) want.push_back(tp.parse(s.want).utc_ns);
@@ -834,9 +887,13 @@ TEST_CASE("time: one shared TimeParser, one TimeResolver per thread", "[time][th
   for (int t = 0; t < 8; ++t)
     ts.emplace_back([&] {
       TimeResolver r(tp);
-      for (int round = 0; round < 2000; ++round)
-        for (std::size_t i = 0; i < std::size(seq); ++i)
+      for (int round = 0; round < 2000; ++round) {
+        r.reset();
+        for (std::size_t i = 0; i < std::size(seq); ++i) {   // one message per step: MSH-7 = the value
+          r.begin_message(seq[i].in, "APP", "FAC");
           if (r.parse(seq[i].in).utc_ns != want[i]) ++bad;
+        }
+      }
     });
   for (auto& th : ts) th.join();
   CHECK(bad == 0);
@@ -889,21 +946,18 @@ TEST_CASE("time: a leap value is an ordinary resolved instant in a stream (ISS-1
   const auto ny = with_tz(R"({"zone":"America/New_York"})");
   const TimeParser tp(*ny);
   TimeResolver a(tp), b(tp);
+  CHECK(a.begin_message("20241231235960", "APP", "FAC") == b.begin_message("20250101000000", "APP", "FAC"));
   const TimeValue la = a.parse("20241231235960"), lb = b.parse("20250101000000");  // next-day midnight
   REQUIRE(la.ok());
   CHECK(la.utc_ns == lb.utc_ns);
-  CHECK(a.sticky() == b.sticky());
-  CHECK(!a.sticky());
-  // the state after a leap value is that of the next-day midnight: a fold stream afterwards behaves as usual
+  // a leap MSH-7 is a far anchor like the next-day midnight: a fold stream afterwards behaves as usual
   TimeResolver r(tp);
-  r.parse("20241231235960");
-  CHECK(!r.sticky());
-  expect_at(r, "20241103011000", "-0400");
-  expect_at(r, "20241103014000", "-0400");
-  expect_at(r, "20241103010500", "-0500");
-  CHECK(r.sticky());
-  r.parse("20241231235960");  // outside the window: clears the state like any other later time
-  CHECK(!r.sticky());
+  msh_at(r, "20241103011000", "-0400");
+  msh_at(r, "20241103015800", "-0400");
+  CHECK(msh_at(r, "20241103010200", "-0500") == TimeResolver::Anchor::fold_step);
+  CHECK(r.begin_message("20241231235960", "APP", "FAC") == TimeResolver::Anchor::far);  // the sender's sticky flag stays
+  CHECK(r.parse("20241231235960").utc_ns == tp.parse("20250101000000").utc_ns);
+  CHECK(msh_at(r, "20241103011000", "-0500") == TimeResolver::Anchor::out_of_order);  // sticky, far behind P
 }
 
 // ---- ISS-160: fixed-width parse fast path and the TimeResolver window cache, against the old paths ----
@@ -1011,64 +1065,251 @@ std::vector<string> ny_stream_pool() {
 }  // namespace
 
 // frugal: verifies ISS-160
-TEST_CASE("time: TimeResolver window cache equals the uncached resolver on fold/gap streams (ISS-160)", "[time][fold][iss160]") {
+// frugal: verifies ISS-267
+TEST_CASE("time: the anchor resolver (window memo) equals the reference on random message streams, rollback included", "[time][fold][iss160]") {
   const std::vector<string> pool = ny_stream_pool();
+  // three senders; ("A", "BF") and ("AB", "F") are two senders (the key is length-prefixed)
+  const char* const app[] = {"A", "AB", "A"};
+  const char* const fac[] = {"BF", "F", "F"};
   for (const char* z : {R"({"zone":"America/New_York"})", R"({"zone":"America/New_York","ambiguous_walkback_minutes":0})",
+                        R"({"zone":"America/New_York","fold_anchor_window_minutes":20,"ambiguous_default":"second"})",
+                        R"({"zone":"America/New_York","max_message_delay_minutes":10,"ambiguous_walkback_minutes":60})",
                         R"({"zone":"Australia/Lord_Howe"})", R"({"fixed_offset_minutes":-300})"}) {
     const auto prof = with_tz(z);
     const TimeParser tp(*prof);
     INFO(z);
-    TimeResolver r(tp), saved(tp);
-    time_ref::RefResolver ref(tp), ref_saved(tp);
-    std::mt19937_64 g(0x160A);
+    TimeResolver r(tp);
+    time_ref::RefAnchor ref(tp), saved(tp);
+    std::mt19937_64 g(0x267A);
     std::size_t i = 0;
-    for (unsigned step = 0; step < 200000; ++step) {
-      const unsigned k = static_cast<unsigned>(g() % 100);
-      if (k < 2) {
-        r.reset(), ref.reset();
-      } else if (k < 4) {
-        saved = r, ref_saved = ref;  // snapshot ...
-      } else if (k < 5) {
-        r = saved, ref = ref_saved;  // ... and roll back
-      }
+    const auto near_i = [&](std::size_t at) { return (at + pool.size() + static_cast<std::size_t>(g() % 9) - 4) % pool.size(); };
+    for (unsigned step = 0; step < 40000; ++step) {
+      if (g() % 100 == 0) r.reset(), ref.reset();
       if (g() % 50 == 0) i = static_cast<std::size_t>(g() % pool.size());
-      else i = (i + pool.size() + static_cast<std::size_t>(g() % 12) - 8) % pool.size();  // mostly forward, walk-backs
-      const TimeValue v = tp.parse(pool[i]);
-      const TimeValue a = r.resolve(v), b = ref.resolve(v);
-      INFO(step << " '" << pool[i] << "'");
-      same_value(a, b);
-      REQUIRE(r.sticky() == ref.sticky);
+      else i = (i + pool.size() + static_cast<std::size_t>(g() % 12) - 8) % pool.size();  // mostly forward, steps back
+      const std::size_t s = static_cast<std::size_t>(g() % 3);
+      const TimeResolver::Mark m = r.mark();
+      saved = ref;
+      r.begin_message(pool[i], app[s], fac[s]);
+      ref.begin(pool[i], app[s], fac[s]);
+      INFO(step << " MSH-7 '" << pool[i] << "' sender " << s);
+      same_value(r.parse(pool[i]), ref.resolve(tp.parse(pool[i])));  // the MSH-7 cell
+      for (int c = 0; c < 3; ++c) {
+        const std::size_t j = near_i(i);
+        INFO("cell '" << pool[j] << "'");
+        same_value(r.parse(pool[j]), ref.resolve(tp.parse(pool[j])));
+      }
+      if (g() % 8 == 0) {  // a rejected message
+        REQUIRE(r.rollback(m));
+        ref = saved;
+      }
     }
   }
 }
 
-// frugal: verifies ISS-160
-TEST_CASE("time: explicit offsets inside a fold window and sticky state across a stream (ISS-160)", "[time][fold][iss160]") {
+// frugal: verifies ISS-267
+TEST_CASE("time: rule 4 window edges A + K, A + K + 1 s, A - D_eff + 1 s, A - D_eff; ambiguous_default", "[time][fold]") {
+  using Rule = TimeResolver::Rule;
+  const auto rule = [](TimeResolver& r, const char* s) {
+    TimeValue v = r.parser().parse(s);
+    return r.resolve_inplace(v);
+  };
+  // derived keys (K 5, D_eff 55): (A - 55 min, A + 5 min] holds exactly one candidate of every fold time
   const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
   TimeResolver r(tp);
-  time_ref::RefResolver ref(tp);
-  auto step = [&](const char* s) {
-    const TimeValue v = tp.parse(s), a = r.resolve(v), b = ref.resolve(v);
-    INFO(s);
-    same_value(a, b);
-    CHECK(r.sticky() == ref.sticky);
-    return a;
+  REQUIRE(r.begin_message("20241103013000-0500", "APP", "FAC") == Anchor::exact);  // A = 01:30 EST
+  expect_at(r, "20241103013500", "-0500");  // F = A - D_eff (out), S = A + K (in)
+  expect_at(r, "20241103013501", "-0400");  // F = A - D_eff + 1 s (in), S = A + K + 1 s (out)
+  CHECK(rule(r, "20241103013500") == Rule::anchor);
+  CHECK(rule(r, "20241103013501") == Rule::anchor);
+  CHECK(rule(r, "20241103023000") == Rule::exact);
+  CHECK(rule(r, "20241103013000-0400") == Rule::exact);
+  CHECK(rule(r, "2024110301300x") == Rule::none);
+  // D = 10: (A - 10 min, A + 5 min] leaves room for rule 6
+  for (const bool second : {false, true}) {
+    INFO("ambiguous_default second " << second);
+    const TimeParser t2(*with_tz(string(R"({"zone":"America/New_York","max_message_delay_minutes":10)") +
+                                 (second ? R"(,"ambiguous_default":"second"})" : "}")));
+    TimeResolver q(t2);
+    REQUIRE(q.begin_message("20241103013000-0400", "APP", "FAC") == Anchor::exact);  // A = 01:30 EDT
+    const char* rule6 = second ? "-0500" : "-0400";
+    expect_at(q, "20241103013500", "-0400");  // A + K
+    expect_at(q, "20241103013501", rule6);    // A + K + 1 s: no candidate
+    expect_at(q, "20241103012001", "-0400");  // A - D + 1 s
+    expect_at(q, "20241103012000", rule6);    // A - D: no candidate
+    CHECK(rule(q, "20241103013501") == Rule::unresolved);
+    CHECK(rule(q, "20241103012001") == Rule::anchor);
+    // an offset-less MSH-7 with no evidence (first_seen) is ambiguous_default too; its own cell follows it
+    TimeResolver n(t2);
+    CHECK(msh_at(n, "20241103013000", rule6) == Anchor::first_seen);
+  }
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: rule 2: W gates the anchor; a far or bad MSH-7 leaves fold times to rule 6", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  CHECK(r.begin_message("20241103020900", "APP", "FAC") == Anchor::outside);  // 9 minutes after the window, W = 55
+  expect_at(r, "20241103013000", "-0500");
+  CHECK(r.begin_message("20241103005500", "APP", "FAC") == Anchor::outside);  // 5 minutes before it
+  expect_at(r, "20241103010100", "-0400");
+  const TimeParser t7(*with_tz(R"({"zone":"America/New_York","fold_anchor_window_minutes":7})"));
+  TimeResolver w(t7);
+  CHECK(w.begin_message("20241103020900", "APP", "FAC") == Anchor::far);
+  expect_at(w, "20241103013000", "-0400");  // rule 6
+  CHECK(w.begin_message("20241103020600", "APP", "FAC") == Anchor::outside);
+  expect_at(w, "20241103013000", "-0500");
+  CHECK(w.begin_message("20241104013000", "APP", "FAC") == Anchor::far);
+  expect_at(w, "20241103013000", "-0400");
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: the cells of a message resolve the same in any order; a message across the rollback resolves per time", "[time][fold]") {
+  struct Cell {
+    const char* t;
+    const char* off;
   };
-  CHECK(step("20241103011000-0400").utc_ns == tp.parse("20241103011000-0400").utc_ns);  // explicit, before the transition
-  CHECK(!r.sticky());
-  CHECK(step("20241103013000").offset_minutes == -240);  // offset-less: still the first occurrence
-  CHECK(step("20241103011000-0500").offset_minutes == -300);  // explicit, after the transition: sticky
-  CHECK(r.sticky());
-  CHECK(step("20241103014000").offset_minutes == -300);  // offset-less now on the second occurrence
-  CHECK(!step("2024110301300x").ok());                   // an error keeps the state
-  CHECK(step("20241103012000").offset_minutes == -300);
-  CHECK(step("20240310023000").offset_minutes == -240);  // gap (outside every fold): state cleared
-  CHECK(!r.sticky());
-  CHECK(step("20241103012000").offset_minutes == -240);  // fresh window entry
-  CHECK(step("20231105013000-0500").offset_minutes == -300);  // another year's window: sticky there
-  CHECK(r.sticky());
-  CHECK(step("20241103013000").offset_minutes == -240);  // window differs: first occurrence, not sticky
-  CHECK(!r.sticky());
+  const auto check_perms = [](TimeResolver& r, std::vector<Cell> cells) {
+    std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return string(a.t) < string(b.t); });
+    std::size_t n = 0;
+    do {
+      for (const Cell& c : cells) expect_at(r, c.t, c.off);
+      ++n;
+    } while (std::next_permutation(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return string(a.t) < string(b.t); }));
+    CHECK(n > 100);
+  };
+  // America/New_York 2020-11-01, L = 60: MSH-7 01:02 after 01:59 is 01:02 EST; (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(ny);
+  r.begin_message("202011010159", "APP", "FAC");
+  REQUIRE(r.begin_message("202011010102", "APP", "FAC") == Anchor::fold_step);
+  check_perms(r, {{"202011010105", "-0500"}, {"202011010100", "-0500"}, {"202011010158", "-0400"},
+                  {"202011010107", "-0500"}, {"202011010108", "-0400"}, {"202011010102", "-0500"}});
+  // Australia/Lord_Howe 2024-04-07, L = 30 (K 5, D_eff 25): MSH-7 01:32 after 01:58 is 01:32 +1030
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  TimeResolver l(lh);
+  l.begin_message("20240407015800", "APP", "FAC");
+  REQUIRE(l.begin_message("20240407013200", "APP", "FAC") == Anchor::fold_step);
+  check_perms(l, {{"20240407015800", "+1100"}, {"20240407013300", "+1030"}, {"20240407013700", "+1030"},
+                  {"20240407013701", "+1100"}, {"20240407013200", "+1030"}});
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: interleaved senders, one 20 minutes late, keep their own fold flag", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  CHECK(msh_at(r, "202011010150", "-0400", "A") == Anchor::first_seen);
+  CHECK(msh_at(r, "202011010130", "-0400", "B") == Anchor::first_seen);
+  CHECK(msh_at(r, "202011010159", "-0400", "A") == Anchor::in_order);
+  CHECK(msh_at(r, "202011010138", "-0400", "B") == Anchor::in_order);
+  CHECK(msh_at(r, "202011010101", "-0500", "A") == Anchor::fold_step);  // A crosses the rollback
+  CHECK(msh_at(r, "202011010143", "-0400", "B") == Anchor::in_order);   // B has not: one shared stream would flip it
+  expect_at(r, "202011010140", "-0400");                                // B's content
+  CHECK(msh_at(r, "202011010110", "-0500", "A") == Anchor::sticky);
+  expect_at(r, "202011010158", "-0400");                                // A's delayed content, before the rollback
+  CHECK(msh_at(r, "202011010159", "-0400", "B") == Anchor::in_order);
+  CHECK(msh_at(r, "202011010101", "-0500", "B") == Anchor::fold_step);  // B crosses it, 20 minutes later
+  CHECK(msh_at(r, "202011010115", "-0500", "A") == Anchor::sticky);
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: rule 3 per-sender statistics: learned delay, gap, decay, cold start, ambiguity", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  constexpr std::int64_t kMinNs = 60LL * 1000000000LL;
+  // a sender 10 minutes late inside the fold hour, after learning a 12-minute delay outside it: out of order, not sticky
+  TimeResolver r(tp);
+  for (const char* t : {"20201101001000", "20201101002000", "20201101003000", "20201101001800", "20201101004000"})
+    CHECK(r.begin_message(t, "APP", "FAC") == Anchor::outside);
+  CHECK(r.sender_stats("APP", "FAC", tp.parse("20201101001800").utc_ns).delay_ns == 12 * kMinNs);
+  CHECK(r.sender_stats("APP", "FAC", tp.parse("20201101004000").utc_ns).gap_ns == 10 * kMinNs);
+  msh_at(r, "202011010150", "-0400");
+  CHECK(msh_at(r, "202011010140", "-0400") == Anchor::out_of_order);  // d = 10 <= delay 12, < L - G = 50
+  CHECK(msh_at(r, "202011010151", "-0400") == Anchor::in_order);      // not sticky
+  // with no history: the cold delay (D_eff 55) makes it late as well; with a cold delay of 5 the S - P test does (50 > G)
+  TimeResolver c(tp);
+  msh_at(c, "202011010150", "-0400");
+  CHECK(msh_at(c, "202011010140", "-0400") == Anchor::out_of_order);
+  const TimeParser d5(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":5})"));
+  TimeResolver c5(d5);
+  msh_at(c5, "202011010150", "-0400");
+  CHECK(msh_at(c5, "202011010140", "-0400") == Anchor::out_of_order);
+  CHECK(msh_at(c5, "202011010151", "-0400") == Anchor::in_order);
+  // a real fold step: 01:59 EDT -> 01:00:30 EST
+  TimeResolver f(tp);
+  msh_at(f, "20201101015900", "-0400");
+  CHECK(msh_at(f, "20201101010030", "-0500") == Anchor::fold_step);
+  // a stream whose delay reaches L - G (delay 52, gap 10: L - G = 50): a step back of 51 cannot be told apart: rule 6
+  for (const bool second : {false, true}) {
+    const TimeParser t2(*with_tz(string(R"({"zone":"America/New_York","sender_stats_half_life_hours":8760)") +
+                                 (second ? R"(,"ambiguous_default":"second"})" : "}")));
+    TimeResolver a(t2);
+    for (const char* t : {"20201031220000", "20201031221000", "20201031222000", "20201031212800", "20201031223000"})
+      a.begin_message(t, "APP", "FAC");
+    REQUIRE(a.sender_stats("APP", "FAC", tp.parse("20201031212800").utc_ns).delay_ns == 52 * kMinNs);
+    msh_at(a, "202011010155", "-0400");
+    CHECK(msh_at(a, "202011010104", second ? "-0500" : "-0400") == Anchor::ambiguous);
+    CHECK(msh_at(a, "202011010156", "-0400") == Anchor::in_order);  // P kept (01:55), not sticky
+  }
+  // the statistics decay: halved per half-life (24 h) of the sender's MSH-7 time
+  TimeResolver h(tp);
+  h.begin_message("20240601120000", "APP", "FAC");
+  h.begin_message("20240601110000", "APP", "FAC");  // 60 minutes back: not learned (>= the fold length)
+  CHECK(h.sender_stats("APP", "FAC", tp.parse("20240601120000").utc_ns).delay_ns == -1);
+  h.begin_message("20240601114000", "APP", "FAC");  // 20 minutes back: delay 20
+  const std::int64_t t0 = tp.parse("20240601114000").utc_ns;
+  CHECK(h.sender_stats("APP", "FAC", t0).delay_ns == 20 * kMinNs);
+  CHECK(h.sender_stats("APP", "FAC", t0 + 24 * 60 * kMinNs).delay_ns == 10 * kMinNs);
+  CHECK(h.sender_stats("APP", "FAC", t0 + 48 * 60 * kMinNs).delay_ns == 5 * kMinNs);
+  h.begin_message("20240602114000", "APP", "FAC");   // a day later, in order: gap learned
+  h.begin_message("20240602113200", "APP", "FAC");   // 8 minutes late: below the decayed 10, the maximum stays
+  CHECK(h.sender_stats("APP", "FAC", tp.parse("20240602114000").utc_ns).delay_ns == 10 * kMinNs);
+  h.begin_message("20240602112500", "APP", "FAC");   // 15 minutes late: a new maximum
+  const std::int64_t t1 = tp.parse("20240602112500").utc_ns;
+  CHECK(h.sender_stats("APP", "FAC", t1).delay_ns == 15 * kMinNs);
+  CHECK(h.sender_stats("APP", "FAC", tp.parse("20240602114000").utc_ns).gap_ns == (23 * 60 + 40) * kMinNs);  // from 06-01 12:00
+  // mark/rollback restores the statistics
+  const TimeResolver::Mark m = h.mark();
+  h.begin_message("20240602111000", "APP", "FAC");   // 30 minutes late: a new maximum ...
+  CHECK(h.sender_stats("APP", "FAC", tp.parse("20240602111000").utc_ns).delay_ns == 30 * kMinNs);
+  REQUIRE(h.rollback(m));                            // ... undone
+  CHECK(h.sender_stats("APP", "FAC", t1).delay_ns == 15 * kMinNs);
+  h.reset();
+  CHECK(h.sender_stats("APP", "FAC", t0).delay_ns == -1);
+}
+
+// frugal: verifies ISS-267
+TEST_CASE("time: mark/rollback undoes one begin_message (sender inserted or updated, the anchor)", "[time][fold]") {
+  const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(tp);
+  msh_at(r, "202011010158", "-0400", "A");
+  TimeResolver::Mark m = r.mark();
+  CHECK(r.begin_message("202011010102", "A", "FAC") == Anchor::fold_step);  // updates A
+  CHECK(r.rollback(m));
+  expect_at(r, "202011010105", "-0400");  // the anchor is 01:58 EDT again
+  CHECK(msh_at(r, "202011010159", "-0400", "A") == Anchor::in_order);  // A as before: not sticky, P = 01:58
+  m = r.mark();
+  CHECK(r.begin_message("202011010120", "B", "FAC") == Anchor::first_seen);  // inserts B
+  CHECK(r.rollback(m));
+  CHECK(r.rollback(m));  // nothing since the mark
+  CHECK(r.begin_message("202011010105", "B", "FAC") == Anchor::first_seen);  // B's entry was removed
+  // ("A", "BF") and ("AB", "F") are two senders
+  CHECK(r.begin_message("202011010150", "A", "BF") == Anchor::first_seen);
+  CHECK(r.begin_message("202011010105", "AB", "F") == Anchor::first_seen);
+  // two messages since the mark, or a reset: no rollback
+  m = r.mark();
+  r.begin_message("202011010153", "A", "FAC");
+  r.begin_message("202011010154", "A", "FAC");
+  CHECK(!r.rollback(m));
+  m = r.mark();
+  r.reset();
+  CHECK(!r.rollback(m));
+  CHECK(r.begin_message("202011010105", "A", "FAC") == Anchor::first_seen);
+  // a copy is a snapshot
+  const TimeResolver snap = r;
+  r.begin_message("202011010159", "A", "FAC");
+  CHECK(r.begin_message("202011010101", "A", "FAC") == Anchor::fold_step);
+  TimeResolver back = snap;
+  CHECK(back.begin_message("202011010101", "A", "FAC") == Anchor::in_order);  // against P = 01:05 EDT
 }
 
 // frugal: verifies ISS-194

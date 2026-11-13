@@ -135,16 +135,17 @@ bool Loader::options(Value v) {
 // frugal: ISS-267
 bool Loader::tz(Value v) {
   if (!object_with(v, {"zone", "fixed_offset_minutes", "repair", "ambiguous_walkback_minutes", "max_message_delay_minutes",
-                       "fold_anchor_window_minutes", "ambiguous_default"}))
+                       "fold_anchor_window_minutes", "ambiguous_default", "sender_stats_half_life_hours"}))
     return false;
   p_.has_tz = true;
   std::int64_t wb = p_.tz.ambiguous_walkback_minutes, fx = 0, md = p_.tz.max_message_delay_minutes,
-               aw = p_.tz.fold_anchor_window_minutes;
+               aw = p_.tz.fold_anchor_window_minutes, hl = p_.tz.sender_stats_half_life_hours;
   std::string ad = p_.tz.ambiguous_second ? "second" : "first";
   bool has_zone, has_fx, has_ad = false;
   if (!fields(v, {Fld::whole("ambiguous_walkback_minutes", wb, 0, 60),  // frugal: REQ-020
                   Fld::whole("max_message_delay_minutes", md, 0, 60),
                   Fld::whole("fold_anchor_window_minutes", aw, 0, 1440),
+                  Fld::whole("sender_stats_half_life_hours", hl, 1, 8760),
                   Fld::text("ambiguous_default", ad, false, &has_ad),
                   Fld::text("zone", p_.tz.zone, false, &has_zone),
                   Fld::whole("fixed_offset_minutes", fx, -1439, 1439, false, &has_fx)}))
@@ -159,6 +160,7 @@ bool Loader::tz(Value v) {
   p_.tz.ambiguous_walkback_minutes = static_cast<int>(wb);
   p_.tz.max_message_delay_minutes = static_cast<int>(md);
   p_.tz.fold_anchor_window_minutes = static_cast<int>(aw);
+  p_.tz.sender_stats_half_life_hours = static_cast<int>(hl);
   if (has_fx) {
     p_.tz.fixed = true;
     p_.tz.fixed_offset_minutes = static_cast<int>(fx);

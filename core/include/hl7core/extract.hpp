@@ -97,13 +97,16 @@ class PlanExtractor {
   // no row) through the field's router plan and the dt engine, as a dt plan item would store it: `text` = the part to decode (the
   // caller's slice of field `field` of segment `seg`); the first token that parses is the value (it advances the fold stream, counts
   // gap_shifted / fold_second), every bad token is counted by TimeErr name. nullopt: no value (also: empty or `""` text, not
-  // counted; no dt entry in the field's plan). Needs begin(m) for this message.
+  // counted; no dt entry in the field's plan). Needs begin(m) for this message; fold times resolve against the stream's anchor
+  // (ISS-267: the owner of a shared stream calls TimeResolver::begin_message; an own stream is begun by begin(m)).
   std::optional<TimeValue> decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep);
 
   // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
-  // one comparison).
+  // one comparison). frugal: ISS-267  An extractor that owns its fold stream also begins the message there (the MSH-7 anchor),
+  // so put() and decode_time() use this message's anchor; every store call calls begin(m).
   void begin(const Message& m) {
     if (rules_) rules_->begin_message(m);
+    if (own_tres_ && tres_ == &*own_tres_) tres_->begin_message(m);
     const std::string_view v = m.segment_count() ? m.field(0, 12) : std::string_view();
     // last_n_ > 8: nothing cached. A text of up to 8 bytes is compared as one packed word (two overlapping loads).
     const std::uint64_t key = v.size() <= 8 ? pack8(v.data(), v.size()) : 0;

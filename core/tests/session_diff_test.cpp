@@ -328,6 +328,21 @@ std::vector<string> edge_time_messages() {
   m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|202011010158||ADT^A01|T6|P|2.6\rEVN|A01|202011010101~2|" + pid);
   m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20201101015||ADT^A08|T7|P|2.3\rEVN|A08|\"\"|" + pid);
   m.push_back(msh("20201101010000.123456789012", "T8") + pid + obr(vit, "202011010100^S", "") + obx(1, "83", "202011010100-0400&x"));
+  // frugal: verifies ISS-267  the MSH-7 anchor edges: a second sender (OTHER, 20 minutes behind SYNTH), a message across the rollback,
+  // the same OBX times permuted, a far MSH-7, a bad MSH-7, an unrouted message (it still advances its sender)
+  const auto from = [](const string& app, const string& t, const string& id) {
+    return "MSH|^~\\&|" + app + "|TESTHOSP|RECV|TESTHOSP|" + t + "||ORU^R01|" + id + "|P|2.6";
+  };
+  m.push_back(from("OTHER", "202011010130", "T9") + pid + obr(vit, "202011010128", "") + obx(1, "90", "202011010129"));
+  m.push_back(msh("202011010105", "T10") + pid + obr(vit, "202011010158", "202011010103") + obx(1, "91", "202011010112") +
+              obx(2, "92", "202011010116"));
+  m.push_back(from("OTHER", "202011010150", "T11") + pid + obr(vit, "202011010149", "") + obx(1, "93", "202011010116") +
+              obx(2, "94", "202011010112"));
+  m.push_back(from("OTHER", "202011010110", "T12") + pid + "\rOBR|1||O1|999^unknown^SCT|||202011010110");
+  m.push_back(from("OTHER", "202011010112", "T13") + pid + obr(vit, "202011010158", "202011010103") + obx(1, "95", "202011010116") +
+              obx(2, "96", "202011010112"));
+  m.push_back(msh("20201102120000", "T14") + pid + obr(vit, "202011010130", "") + obx(1, "97", "202011010110"));
+  m.push_back(msh("2020110101x", "T15") + pid + obr(vit, "202011010130", "") + obx(1, "98", "202011010110"));
   return m;
 }
 

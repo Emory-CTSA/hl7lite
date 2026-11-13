@@ -488,7 +488,7 @@ BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
   if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
   const std::string_view s = nul(field.substr(0, e));
   if (s.empty()) return out;
-  const TimeValue v = tp_.parse(s);
+  const TimeValue v = tres_.parse_text(s);  // frugal: ISS-267  MSH-7's parse reused
   if (!v.ok()) {
     count_time(static_cast<int>(v.err));
     return out;
@@ -1156,11 +1156,11 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
 BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t source_offset) {
   Outcome o;
   ++rep_.messages;
-  const TimeResolver saved = tres_;
+  const TimeResolver::Mark saved = tres_.mark();  // frugal: ISS-267
   auto reject = [&](BedErr e) {
     o.err = e;
     count(e);
-    tres_ = saved;  // a rejected message does not advance the fold stream
+    tres_.rollback(saved);  // a rejected message does not advance the fold stream (rejects come before begin_message)
     // frugal: ISS-146 (DV-22/DV-37): the rejected message is kept whole in message_error
     put_message(out_.message_error, msg, source_offset, e, e != BedErr::utf8 && e != BedErr::parse);
     return o;
@@ -1241,6 +1241,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
   o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
   if (unrouted) put_message(out_.message_unrouted, msg, source_offset, BedErr::unknown_kind, true);
   const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
+  tres_.begin_message(m);  // frugal: ISS-267  after the last reject: every accepted message advances its sender
   if (!want_adt && obrs.empty()) return o;  // nothing to emit: counted above
   if (obx_early) count(BedErr::obx_before_obr);
   if (h.pv1 == kNoCol) count(BedErr::missing_segment);
