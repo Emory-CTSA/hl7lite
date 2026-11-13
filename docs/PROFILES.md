@@ -100,7 +100,8 @@ order the cells are read in, and a message across the rollback resolves each tim
    01:00 is a 50-minute late message;
 4. a content time takes the occurrence in (A - D_eff, A + K_eff] of the anchor A (one candidate for the defaults); a
    time equal to MSH-7's wall time takes MSH-7's occurrence;
-5. (no usable anchor: message-local evidence, ISS-268, not implemented yet);
+5. (no usable anchor; ISS-268) content evidence: the start/end roles of OBR-7, OBR-8 and OBX-14 and the sender's content flag
+   (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
 6. otherwise `ambiguous_default` (counted `fold_second` when it is the second; a `fold_unresolved` counter is ISS-269).
 Session, `BedRowBuilder` and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
 throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's

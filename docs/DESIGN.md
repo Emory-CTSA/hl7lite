@@ -136,7 +136,7 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   (`tz.sender_stats_half_life_hours`); inside a window, d = P - F, G = max(gap, K): no history -> `ambiguous_default`; sticky in this
   window -> S; d <= K -> F; d <= delay (D_eff cold) -> late, F, or, when d >= L - G, ambiguous -> `ambiguous_default`; S - P <= G ->
   fold step, S, sticky; else late, F; (4) content takes the occurrence in (A - D_eff, A + K_eff], MSH-7's own wall time its
-  occurrence; (5) no usable anchor: message-local evidence (ISS-268, not implemented); (6) `ambiguous_default`, counted
+  occurrence; (5) no usable anchor: content evidence (ISS-268, below); (6) `ambiguous_default`, counted
   `fold_second` when second (`fold_unresolved` and the out-of-order counters/logs: ISS-269; today only `Rule`/`Anchor` enum hooks).
   K, D_eff and W are derived per fold from L (`TimeParser::fold_keys`), never per zone. Ownership: the stream owner calls
   `TimeResolver::begin_message` once per accepted message, after the last reject and before any cell (Session, BedRowBuilder; a
@@ -145,6 +145,22 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   entry with its statistics): on reject (BedRowBuilder), on a throwing store call (`FoldGuard` beside `OpenRowsGuard`) and on a
   throwing `Session::add` / `BedRowBuilder::add`. Defaults put a fold step within about K of the rollback (01:59 EDT -> 01:00:30
   EST); the owner's 01:50 -> 01:00 is a late message.
+  Rule 5 as built (ISS-268; plan `.frugal/plans/fold-content-impl.md`). Roles: the field plan marks the time fields that carry
+  message content: OBR-7 start, OBR-8 end, OBX-14 start (data: `tools/data/engine_policy.yaml`; H7FE2 role block through the
+  reserved header fields u16@14 count, u32@44 offset; an older file reads as no roles, so rule 5 never applies). Only the
+  resolver reads them (`RoutingTable::builtin()`), never an engine or a profile key. `TimeResolver::resolve_cell` (rule 4, rule 5,
+  rule 6) is what `PlanExtractor::dt_token` and `BedRowBuilder::time` call. The first fold cell rule 4 cannot settle triggers one scan
+  of the saved `Message` (component 1 of each role field's first repetition, in segment order): it decides every role cell and
+  memoises the picks by body offset; each cell looks itself up by its token offset and is written once, never patched. Decision per
+  fold window: message-local evidence first (a start with S - P <= max(gap, K) takes S and the state becomes second; an end more
+  than K before its start takes S if that is not more than K before the start), then the sender's content flag (`content_ns` =
+  P_c, `content_s` its window, `content_second`): "about one fold length" is S - P <= max(gap, K) by the rule 3 step helper, so a
+  first fold start against P_c is a fold step (all starts take S, flag set), in order or out of order (F), or ambiguous (rule 6).
+  P_c counts rule-6 values and moves forward only (max of the old P_c in this window and the message's latest start); it advances
+  only on scanned messages. Fold cells with no role (EVN-2, PV1-44, OBX-5 TS), an escaped token, a token not at a role field's
+  offset, and a `Message` re-parsed after `begin_message` (generation check) take rule 6. `mark()`/`rollback()` undo a scan taken
+  after the mark in either order (a scan-created sender entry is erased; it has no MSH-7 history, so a later valid MSH-7 learns no
+  gap). The saved `Message` must outlive the message's cells (`rollback`/`reset` forget it).
 - REQ-038: large coding tables are sorted-CSV sources compiled to immutable `.h7ct` files (header with format version, row count, SHA-256 of the body), pinned in a profile by id, version and hash, never edited in place; institutions change them only through an overlay table. The shipped HL7 value-coding table is empty; location tables stay inline in the Emory profile.
 
 ## Router, plan extractor and extras (hl7core)

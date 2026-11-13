@@ -141,6 +141,14 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   undo a message (reject, throw); `parse_text()` reuses the MSH-7 parse; `sender_stats()` reads a sender's learned delay and gap.
   `TimeParser` gains `fold_keys(L)`, `max_message_delay_minutes()`, `fold_anchor_window_minutes()`, `ambiguous_default_second()`,
   `sender_stats_half_life_hours()`.
+- Behaviour only, no C signature change (ISS-268, DES-049 rule 5): a fold time with no usable MSH-7 anchor resolves from the
+  message's OBR-7/OBR-8/OBX-14 content and the sender's content flag instead of always `ambiguous_default`; canon fixtures
+  unchanged. abi_surface.txt unchanged. C++ API additions: `TimeResolver::resolve_cell(TimeValue&, std::string_view)` (non-const;
+  rule 4, 5, 6; the engines call it instead of `resolve_inplace`); `Rule::content` (new enumerator before `unresolved`, which
+  shifts from 3 to 4); `RoutingTable::time_roles()` with `TimeRole`/`TimeRoleKind` (start, end) and `RoutingSpec::roles`;
+  `begin_message(const Message&)` now keeps the `Message` pointer, which must outlive the message's cells. File format: H7FE2 gains
+  a role block (8-byte records after the blocks, before the SHA trailer; header u16@14 count, u32@44 offset); an older file reads
+  as no roles. New profile keys: none.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).
