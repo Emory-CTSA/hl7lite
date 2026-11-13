@@ -403,7 +403,7 @@ TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok
   if (!v.ok()) return Rule::none;
   if (v.fold_seconds <= 0) return Rule::exact;
   if (rule4(v)) return Rule::anchor;
-  if (msg_ptr_ != nullptr) {
+  if (msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_) {  // re-parsed without a new begin: rule 6
     if (!scanned_) scan();
     const std::string_view b = msg_ptr_->body();
     const auto p = reinterpret_cast<std::uintptr_t>(tok.data()), b0 = reinterpret_cast<std::uintptr_t>(b.data());
@@ -560,7 +560,8 @@ void TimeResolver::scan() {
     const std::int64_t lo = cells[static_cast<std::size_t>(e.start)].val - e.K;
     set(e, e.v.utc_ns >= lo ? Pick::first : e.v.utc_ns + e.L >= lo ? Pick::second : Pick::unresolved);
   }
-  // commit: memo, then the sender (plan 2a.6: P_c = the latest start, its window, that window's final state)
+  // commit: memo, then the sender (plan 2a.6: P_c = the latest start, rule 6 values included, never behind the P_c of the same
+  // window; its window; that window's final state)
   const Cell* last = nullptr;
   for (const Cell& c : cells) {
     if (c.open) memo_.push_back({c.off, c.pick});
@@ -574,7 +575,7 @@ void TimeResolver::scan() {
   Sender& s = it->second;
   s.content_ns = pre_ns_, s.content_s = pre_s_, s.content_second = pre_second_;
   if (last) {
-    s.content_ns = last->val;
+    s.content_ns = pre_s_ == last->w ? std::max(pre_ns_, last->val) : last->val;  // owner 2026-11-13: forward only
     s.content_s = last->w;
     s.content_second = std::find_if(wins.begin(), wins.end(), [&](const auto& x) { return x.first == last->w; })->second;
   }
@@ -622,6 +623,7 @@ TimeResolver::Anchor TimeResolver::begin_message(const Message& m) {
     a = begin_texts(f7.substr(0, e), m.field(0, 3), m.field(0, 4), m.field(0, 10));
   }
   msg_ptr_ = &m;
+  msg_gen_ = m.generation();
   return a;
 }
 

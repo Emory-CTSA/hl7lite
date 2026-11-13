@@ -488,16 +488,17 @@ BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
   if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
   const std::string_view s = nul(field.substr(0, e));
   if (s.empty()) return out;
-  const TimeValue v = tres_.parse_text(s);  // frugal: ISS-267  MSH-7's parse reused
+  TimeValue v = tres_.parse_text(s);  // frugal: ISS-267  MSH-7's parse reused
   if (!v.ok()) {
     count_time(static_cast<int>(v.err));
     return out;
   }
   if (v.gap_seconds > 0) count_time(static_cast<int>(TimeCounter::gap_shifted));  // offset-less wall time inside a gap, moved forward (ISS-199)
-  const TimeValue r = tres_.resolve(v);
-  if (r.utc_ns != v.utc_ns) count_time(static_cast<int>(TimeCounter::fold_second));
-  out.ns = r.utc_ns;
-  out.off = static_cast<std::int16_t>(r.offset_minutes);
+  const std::int64_t first = v.utc_ns;
+  tres_.resolve_cell(v, s);  // frugal: ISS-268  s: a view into msg_.body() (rule 5 by its offset)
+  if (v.utc_ns != first) count_time(static_cast<int>(TimeCounter::fold_second));
+  out.ns = v.utc_ns;
+  out.off = static_cast<std::int16_t>(v.offset_minutes);
   return out;
 }
 

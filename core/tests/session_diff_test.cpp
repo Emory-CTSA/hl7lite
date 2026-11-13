@@ -343,6 +343,27 @@ std::vector<string> edge_time_messages() {
               obx(2, "96", "202011010112"));
   m.push_back(msh("20201102120000", "T14") + pid + obr(vit, "202011010130", "") + obx(1, "97", "202011010110"));
   m.push_back(msh("2020110101x", "T15") + pid + obr(vit, "202011010130", "") + obx(1, "98", "202011010110"));
+  // frugal: verifies ISS-268  rule 5 edges (senders with no MSH-7 history; far = 03:30 EST): an anchorless message spanning the
+  // rollback (empty and far MSH-7), an OBR end before its start, a single-sided sequence (01:58, then 01:00:30, then 01:05), two
+  // senders with far MSH-7 interleaved, the OBX-14 of the spanning message permuted
+  const string far = "202011010330";
+  const auto span = [&](const string& app, const string& t, const string& id, std::vector<string> x14) {
+    string s = from(app, t, id) + pid + obr(vit, "202011010150", "202011010110");
+    for (std::size_t i = 0; i < x14.size(); ++i) s += obx(static_cast<int>(i + 1), "1" + std::to_string(i), x14[i]);
+    return s;
+  };
+  m.push_back(span("R5A", "", "T16", {"202011010158", "202011010159", "202011010100", "202011010101"}));
+  m.push_back(span("R5B", far, "T17", {"202011010158", "202011010159", "202011010100", "202011010101"}));
+  m.push_back(from("R5C", "", "T18") + pid + obr(vit, "202011010145", "202011010105") + obx(1, "20", "202011010146"));
+  m.push_back(from("R5D", "", "T19") + pid + obr(vit, "20201101015800", "") + obx(1, "21", "20201101015800"));
+  m.push_back(from("R5D", far, "T20") + pid + obr(vit, "20201101010030", "") + obx(1, "22", "20201101010030"));
+  m.push_back(from("R5D", "", "T21") + pid + obr(vit, "20201101010500", "") + obx(1, "23", "20201101010500"));
+  m.push_back(from("R5E", far, "T22") + pid + obr(vit, "202011010158", "") + obx(1, "24", "202011010158"));
+  m.push_back(from("R5F", far, "T23") + pid + obr(vit, "202011010120", "") + obx(1, "25", "202011010120"));
+  m.push_back(from("R5E", far, "T24") + pid + obr(vit, "202011010101", "") + obx(1, "26", "202011010101"));
+  m.push_back(from("R5F", far, "T25") + pid + obr(vit, "202011010121", "") + obx(1, "27", "202011010121"));
+  m.push_back(span("R5G", "", "T26", {"202011010101", "202011010100", "202011010159", "202011010158"}));
+  m.push_back(span("R5H", "", "T27", {"202011010100", "202011010158", "202011010101", "202011010159"}));
   return m;
 }
 

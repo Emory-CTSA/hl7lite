@@ -136,3 +136,5 @@ the message (cleared on reset/rollback; documented); a rule-5 message parses its
 
 Owner answers 2026-11-12: all recommendations accepted (Q1 scan, DES-049 rule 5 text amended; Q2 S - P <= max(gap, K);
 Q3 content flag first; Q4 rule 6; Q5 OBR-7/OBR-8/OBX-14 only; Q6 scanned messages only; Q7 reserved H7FE2 fields).
+Owner 2026-11-13 (after step 3): P_c counts rule-6 values but moves forward only: P_c = max(old P_c in this window, the
+message's latest final start); a late (out-of-order or ambiguous) message cannot pull it back.

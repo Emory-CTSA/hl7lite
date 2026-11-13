@@ -874,7 +874,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
 // frugal: REQ-020
 // frugal: ISS-199
 [[gnu::always_inline]] inline bool PlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
-  v = tres_->parse_text(tok);   // frugal: ISS-259  resolved in place (resolve_inplace): no TimeValue copies; ISS-267  MSH-7's parse reused
+  v = tres_->parse_text(tok);   // frugal: ISS-259  resolved in place (resolve_cell): no TimeValue copies; ISS-267  MSH-7's parse reused
   if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
     ++rep.time[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
     return false;
@@ -882,7 +882,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
   if (!store) return true;
   if (v.gap_seconds > 0) ++rep.time[static_cast<int>(TimeCounter::gap_shifted)];   // an offset-less wall time inside a gap, moved
   const std::int64_t first = v.utc_ns;
-  tres_->resolve_inplace(v);
+  tres_->resolve_cell(v, tok);   // frugal: ISS-268  tok: a view into the begun Message's body() (rule 5 by its offset)
   if (v.utc_ns != first) ++rep.time[static_cast<int>(TimeCounter::fold_second)];   // the second occurrence of a fold time
   return true;
 }

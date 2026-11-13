@@ -1686,3 +1686,38 @@ TEST_CASE("time: rule 5: a mark taken after begin_message undoes a later scan; a
   u.begin_message(z2.m);
   CHECK(!u.rollback(m));
 }
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5: a late anchorless message does not pull the sender's P_c back", "[time][fold][iss268]") {
+  // P_c 01:58 EDT; a late message 01:30 (d = 28 <= delay, < L - G: out of order, F) leaves it; 01:00:30 is then a fold step
+  // against 01:58 (S). Had P_c moved to 01:30, 01:00:30 (d = 29.5 <= delay, < L - G) would be out of order: F.
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  const Hl7 a(hl7("", "Z", {obx("202011010158")}));
+  const Hl7 late(hl7("", "Z", {obx("202011010130"), obx("202011010125")}, "L"));
+  const Hl7 next(hl7("", "Z", {obx("20201101010030")}, "N"));
+  TimeResolver r(ny);
+  r.begin_message(a.m);
+  cell(r, a, 1, 14);
+  r.begin_message(late.m);
+  CHECK(cell(r, late, 1, 14) == got(TR::content, at(ny, "202011010130", "-0400")));
+  CHECK(cell(r, late, 2, 14) == got(TR::content, at(ny, "202011010125", "-0400")));
+  r.begin_message(late.m);  // a rescan commits the same
+  CHECK(cell(r, late, 1, 14) == got(TR::content, at(ny, "202011010130", "-0400")));
+  r.begin_message(next.m);
+  CHECK(cell(r, next, 1, 14) == got(TR::content, at(ny, "20201101010030", "-0500")));
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("time: rule 5: a Message re-parsed after begin_message without a new begin takes rule 6 and commits nothing", "[time][fold][iss268]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(ny);
+  Hl7 h(hl7("", "Z", {obx("202011010158")}));
+  r.begin_message(h.m);
+  const string other = hl7("", "Z", {obx("202011010159"), obx("202011010100")}, "C9");  // rule 5 would make 01:00 S
+  REQUIRE(parse(other, h.m).ok());
+  CHECK(cell(r, h, 2, 14) == got(TR::unresolved, at(ny, "202011010100", "-0400")));
+  // no scan commit: Z has no P_c, so 01:00:30 next is rule 6 too
+  const Hl7 next(hl7("", "Z", {obx("20201101010030")}, "N"));
+  r.begin_message(next.m);
+  CHECK(cell(r, next, 1, 14) == got(TR::unresolved, at(ny, "20201101010030", "-0400")));
+}

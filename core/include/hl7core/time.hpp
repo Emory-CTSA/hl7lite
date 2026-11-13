@@ -158,7 +158,8 @@ class TimeParser {
 //    evidence, else the sender's content flag); each cell finds its pick by its offset in Message::body(). A token outside
 //    the body (escaped) or not at a role field's offset (no role, a later repetition) takes rule 6. The sender's content
 //    state (P_c, its window, second) is decided from the pre-message snapshot and committed by the scan; mark()/rollback()
-//    undo it. The saved Message must outlive the message's cells (rollback and reset forget it).
+//    undo it. The saved Message must outlive the message's cells (rollback and reset forget it): a destroyed Message cannot be
+//    detected. A Message re-parsed or cleared after begin_message (Message::generation() changed) without a new begin takes rule 6.
 // Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
 // Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. The stream's owner
 // begins each message (Session, BedRowBuilder, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
@@ -267,6 +268,7 @@ class TimeResolver {
     Pick pick;
   };
   const Message* msg_ptr_ = nullptr;
+  std::uint64_t msg_gen_ = 0;  // msg_ptr_->generation() at begin_message: a re-parse without a new begin skips rule 5
   std::vector<Memo> memo_;
   bool scanned_ = false, pre_have_ = false;
   std::int64_t pre_ns_ = 0, pre_s_ = 0;

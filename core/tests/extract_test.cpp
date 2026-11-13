@@ -3705,3 +3705,168 @@ TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; run
     }
   for (std::size_t c = 0; c < kBound; ++c) CHECK(same_cells(mx.column(c), mn.column(c)));
 }
+
+// ---- DES-049 rule 5 (ISS-268) through the dt engine: a fold message without a usable anchor resolves from its content ----
+namespace {
+// A message spanning the rollback: OBR-7 / OBR-8 (end more than K before the start) and OBX-14 x[0..3] (two before the rollback, two
+// after it); the first and second occurrence offsets of the zone's fold
+struct FoldCase {
+  const char *zone, *far, *obr7, *obr8, *x[4], *first_off, *second_off;
+};
+constexpr FoldCase kFold[] = {
+    {"America/New_York", "202011010330", "202011010150", "202011010110",
+     {"202011010158", "202011010159", "202011010100", "202011010101"}, "-0400", "-0500"},   // L 60, K 5, D_eff 55
+    {"Australia/Lord_Howe", "20240407033000", "202404070150", "202404070135",
+     {"202404070158", "202404070159", "202404070130", "202404070131"}, "+1100", "+1030"}};   // L 30
+std::shared_ptr<const Profile> zone_profile(const char* zone) {
+  const LoadResult lr = load_profile(string(R"({"profile_format":1,"name":"t","tz":{"zone":")") + zone + "\"}}");
+  REQUIRE(lr.ok());
+  return lr.profile;
+}
+string fold_text(const FoldCase& c, const char* msh7, const char* app = "APP", const char* ctl = "1") {
+  string s = string("MSH|^~\\&|") + app + "|FAC|A|B|" + msh7 + "||ORU^R01|" + ctl + "|P|2.6\rOBR|1|||P^X|||" + c.obr7 + "|" + c.obr8;
+  for (const char* t : c.x) s += string("\rOBX|1|NM|X||1|u||||||||") + t;
+  return s;
+}
+std::int64_t at_off(const TimeParser& tp, const char* local, const char* off) { return tp.parse(string(local) + off).utc_ns; }
+const std::vector<PlanExtractor::RowRef> kFoldRows = {{2, 1}, {3, 1}, {4, 1}, {5, 1}};
+// rows r0.. of [obr7, obr8, obx14] hold the picks of fold_text: OBR F / S, OBX F, F, S, S
+void check_fold_rows(const RecordBatch& b, std::size_t r0, const TimeParser& tp, const FoldCase& c) {
+  const char* off[4] = {c.first_off, c.first_off, c.second_off, c.second_off};
+  for (std::size_t i = 0; i < 4; ++i) {
+    INFO("row " << i);
+    CHECK(cell<std::int64_t>(b, 0, r0 + i) == at_off(tp, c.obr7, c.first_off));
+    CHECK(cell<std::int64_t>(b, 1, r0 + i) == at_off(tp, c.obr8, c.second_off));
+    CHECK(cell<std::int64_t>(b, 2, r0 + i) == at_off(tp, c.x[i], off[i]));
+  }
+}
+}  // namespace
+
+// frugal: verifies ISS-268
+TEST_CASE("dt rule 5: a message spanning the rollback without a usable anchor, append and run modes", "[extract][fold][iss268]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  for (const FoldCase& c : kFold) {
+    const auto prof = zone_profile(c.zone);
+    const TimeParser tp{*prof};
+    for (const char* msh7 : {c.far, ""})
+      for (const bool run : {false, true}) {
+        INFO(c.zone << " MSH-7 [" << msh7 << "] run " << run);
+        PlanExtractor x{EngineContext(tp)};
+        x.set_time_apart(true);
+        RecordBatch b{std::span<const ColumnDesc>(cols)};
+        if (run) {   // a batch with rows: the dt items are run items (ISS-274); another sender, no fold
+          Message p;
+          REQUIRE(parse("MSH|^~\\&|PRE|FAC|A|B|20200601120000||ORU^R01|0|P|2.6\rOBR|1|||P^X|||20200601115000|20200601115500\r"
+                        "OBX|1|NM|X||1|u||||||||20200601115800", p).ok());
+          const std::vector<PlanExtractor::RowRef> pr = {{2, 1}};
+          BatchReport rp;
+          x.store_rows(p, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(pr), rp);
+          REQUIRE(b.rows() == 1);
+        }
+        const auto r0 = b.rows();
+        const string text = fold_text(c, msh7);
+        Message m;
+        REQUIRE(parse(text, m).ok());
+        BatchReport rx;
+        x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(kFoldRows), rx);
+        REQUIRE(b.rows() == r0 + 4);
+        if (run) CHECK(b.run_token() != 0);
+        b.trim_runs();
+        check_fold_rows(b, r0, tp, c);
+        CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] == 3);   // OBR-8, OBX 3 and 4 (each value once)
+      }
+  }
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("dt rule 5: two extractors on one stream and decode_time give the same picks in any order", "[extract][fold][iss268]") {
+  constexpr ColumnDesc ca[] = {kTimes[4]}, cx[] = {kTimes[2], kTimes[3]};
+  SBk sa = time_binding(false, 4), sx = time_binding(false, 2);
+  sa.items = {sa.items[2]};   // OBX-14 into column 0
+  sx.items.pop_back();        // OBR-7, OBR-8 into columns 0, 1
+  for (const FoldCase& c : kFold) {
+    const auto prof = zone_profile(c.zone);
+    const TimeParser tp{*prof};
+    const string text = fold_text(c, "");
+    Message m;
+    REQUIRE(parse(text, m).ok());
+    for (const bool a_first : {true, false})
+      for (const bool dt_first : {true, false}) {
+        INFO(c.zone << " a first " << a_first << " decode_time first " << dt_first);
+        TimeResolver shared{tp};
+        PlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)}, h{EngineContext(tp)};
+        for (PlanExtractor* e : {&a, &x, &h}) e->set_time_stream(&shared), e->set_time_apart(true);
+        shared.begin_message(m);   // the owner begins the message
+        h.begin(m);
+        std::optional<TimeValue> d4, d8;
+        BatchReport rh, ra, rx;
+        const auto dec = [&] {
+          d4 = h.decode_time(m, 4, 14, m.field(4, 14), rh);   // OBX 3: S
+          d8 = h.decode_time(m, 1, 8, m.field(1, 8), rh);     // OBR-8: S
+        };
+        RecordBatch ba{std::span<const ColumnDesc>(ca)}, bx{std::span<const ColumnDesc>(cx)};
+        if (dt_first) dec();
+        for (int k = 0; k < 2; ++k) {
+          if ((k == 0) == a_first) a.store_rows(m, ba, sa, std::span<const PlanExtractor::RowRef>(kFoldRows), ra);
+          else x.store_rows(m, bx, sx, std::span<const PlanExtractor::RowRef>(kFoldRows), rx);
+        }
+        if (!dt_first) dec();
+        REQUIRE(ba.rows() == 4);
+        REQUIRE(bx.rows() == 4);
+        const char* off[4] = {c.first_off, c.first_off, c.second_off, c.second_off};
+        for (std::size_t i = 0; i < 4; ++i) {
+          INFO("row " << i);
+          CHECK(cell<std::int64_t>(ba, 0, i) == at_off(tp, c.x[i], off[i]));
+          CHECK(cell<std::int64_t>(bx, 0, i) == at_off(tp, c.obr7, c.first_off));
+          CHECK(cell<std::int64_t>(bx, 1, i) == at_off(tp, c.obr8, c.second_off));
+        }
+        REQUIRE(d4);
+        REQUIRE(d8);
+        CHECK(d4->utc_ns == at_off(tp, c.x[2], c.second_off));
+        CHECK(d8->utc_ns == at_off(tp, c.obr8, c.second_off));
+      }
+  }
+}
+
+// frugal: verifies ISS-268
+// A store call that throws after the scan rolls its own fold stream back: the scan's content flag is not committed, so a later
+// single-sided message of the sender is rule 6 (F), as on a fresh extractor; after a call that completes it follows the flag (S).
+TEST_CASE("dt rule 5: a store call throwing after the scan rolls the scan back", "[extract][fold][iss268]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4], {"fill", HL7C_T_INT32, HL7C_T_INT32, true}};
+  SBk sb = time_binding(false, 2);
+  sb.items.push_back({.col = 3, .ncols = 1, .kind = SBk::fill});
+  const FoldCase& c = kFold[0];
+  const auto prof = zone_profile(c.zone);
+  const TimeParser tp{*prof};
+  const string t1 = fold_text(c, ""), t2 = "MSH|^~\\&|APP|FAC|A|B|||ORU^R01|2|P|2.6\rOBR|1|||P^X|||202011010105\rOBX|1|NM|X||1|u||||||||202011010105";
+  Message m1, m2;
+  REQUIRE(parse(t1, m1).ok());
+  REQUIRE(parse(t2, m2).ok());
+  const std::vector<PlanExtractor::RowRef> r2 = {{2, 1}};
+  for (const bool fail : {true, false}) {
+    INFO("fail " << fail);
+    PlanExtractor x{EngineContext(tp)};
+    x.set_time_apart(true);
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    int fills = 0;
+    const PlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
+      if (fail && ++fills == 4) throw std::runtime_error("fill failed");   // the last row: the fold cells before it are resolved
+      b.append_i32(3, static_cast<std::int32_t>(seg));
+    };
+    BatchReport rx;
+    if (fail) {
+      CHECK_THROWS_AS(x.store_rows(m1, b, sb, std::span<const PlanExtractor::RowRef>(kFoldRows), rx, 0, fill), std::runtime_error);
+      CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] > 0);   // a rule 5 pick (the scan) came before the throw
+      CHECK(b.rows() == 0);
+    } else {
+      x.store_rows(m1, b, sb, std::span<const PlanExtractor::RowRef>(kFoldRows), rx, 0, fill);
+    }
+    const auto r0 = b.rows();
+    BatchReport r;
+    x.store_rows(m2, b, sb, std::span<const PlanExtractor::RowRef>(r2), r, 0, fill);
+    REQUIRE(b.rows() == r0 + 1);
+    const char* off = fail ? c.first_off : c.second_off;
+    CHECK(cell<std::int64_t>(b, 0, r0) == at_off(tp, "202011010105", off));
+    CHECK(cell<std::int64_t>(b, 2, r0) == at_off(tp, "202011010105", off));
+  }
+}

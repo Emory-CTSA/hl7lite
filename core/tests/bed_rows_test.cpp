@@ -1748,3 +1748,42 @@ TEST_CASE("bed rows: builders in several threads on one profile give identical b
     CHECK(rbs[t]->report().errors == ref.report().errors);
   }
 }
+
+// frugal: verifies ISS-268
+// DES-049 rule 5: a message spanning the rollback without a usable anchor (a far MSH-7, an empty one) resolves from its content:
+// OBX-14 01:58, 01:59, 01:00, 01:01 -> F, F, S, S; OBR-7 01:50 F with OBR-8 01:10 (more than K before it) S. Lord_Howe: L 30.
+TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves from its content", "[bed_rows][fold][iss268]") {
+  struct Case {
+    const char *zone, *far, *obr7, *obr8, *x[4], *first_off, *second_off;
+  };
+  for (const Case& c : {Case{"America/New_York", "202011010330", "202011010150", "202011010110",
+                             {"202011010158", "202011010159", "202011010100", "202011010101"}, "-0400", "-0500"},
+                        Case{"Australia/Lord_Howe", "20240407033000", "202404070150", "202404070135",
+                             {"202404070158", "202404070159", "202404070130", "202404070131"}, "+1100", "+1030"}}) {
+    string j = emory_json();
+    const std::size_t z = j.find("\"America/New_York\"");
+    REQUIRE(z != string::npos);
+    j.replace(z, 18, string("\"") + c.zone + "\"");
+    const auto prof = load(j);
+    const TimeParser tp(*prof);
+    const auto at = [&](const char* local, const char* off) { return tp.parse(string(local) + off).utc_ns; };
+    for (const char* msh7 : {c.far, ""}) {
+      INFO(c.zone << " MSH-7 [" << msh7 << "]");
+      BedRowBuilder rb(prof);
+      string m = string("MSH|^~\\&|APP|FAC|R|R|") + msh7 + "||ORU^R01|C1|P|2.6\r" + kPid + kPv1 +
+                 "OBR|1||X|182777000^monitoring of patient^SCT|||" + c.obr7 + "|" + c.obr8 + string(13, '|') + "DEV_1\r";
+      for (const char* t : c.x) m += string("OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||") + t + "\r";
+      REQUIRE(rb.add(m).err == BedErr::ok);
+      const RecordBatch& v = *rb.outputs().find("vitals");
+      REQUIRE(v.rows() == 4);
+      const char* off[4] = {c.first_off, c.first_off, c.second_off, c.second_off};
+      for (std::size_t i = 0; i < 4; ++i) {
+        INFO("row " << i);
+        CHECK(i64(v, "obr_start_ns", i) == at(c.obr7, c.first_off));
+        CHECK(i64(v, "obr_end_ns", i) == at(c.obr8, c.second_off));
+        CHECK(i64(v, "obx_time_ns", i) == at(c.x[i], off[i]));
+      }
+      CHECK(terr(rb, "fold_second") == 3);   // OBR-8, OBX 3 and 4
+    }
+  }
+}
