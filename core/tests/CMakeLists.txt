@@ -21,14 +21,14 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
                            HL7CORE_SYNTH_DIR="${PROJECT_SOURCE_DIR}/bench/data/synth")
 include(Catch)
 # One ctest entry per TEST_CASE, named PREFIX + source name (frugal selects by name); frugal: implements ISS-248
-catch_discover_tests(hl7core_tests TEST_PREFIX "core:")
+catch_discover_tests(hl7core_tests TEST_PREFIX "core:" PROPERTIES LABELS unit)
 
 # C ABI and conformance cases: their own binary so the cabi module's tests select by prefix (ISS-248)
 add_executable(hl7core_cabi_tests capi_test.cpp conformance/conformance_test.cpp)
 target_link_libraries(hl7core_cabi_tests PRIVATE hl7core hl7core_c hl7core_testing Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_cabi_tests PRIVATE HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
                            HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
-catch_discover_tests(hl7core_cabi_tests TEST_PREFIX "cabi:")   # frugal: implements ISS-248
+catch_discover_tests(hl7core_cabi_tests TEST_PREFIX "cabi:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
 
 # ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
 add_test(NAME no_double_number_api
@@ -48,7 +48,7 @@ add_test(NAME number_digest
 add_executable(hl7core_number_stats_test number_stats_test.cpp)
 target_link_libraries(hl7core_number_stats_test PRIVATE hl7core Catch2::Catch2WithMain)
 target_compile_definitions(hl7core_number_stats_test PRIVATE HL7CORE_NUMBER_STATS=1)
-catch_discover_tests(hl7core_number_stats_test TEST_PREFIX "core:")   # frugal: implements ISS-248
+catch_discover_tests(hl7core_number_stats_test TEST_PREFIX "core:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
 
 # Plain C11 consumer + C++ reference writer, compared byte for byte per (kind, seed) in digests.txt.
 add_executable(c_abi_test c/c_abi_test.c)
@@ -198,7 +198,7 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
                                HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
                                HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
                                HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/profile")
-    catch_discover_tests(hl7core_profile_tests TEST_PREFIX "profile:")   # frugal: implements ISS-248
+    catch_discover_tests(hl7core_profile_tests TEST_PREFIX "profile:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
 
     # tools/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
     # Set HL7CORE_PARITY_PYTHON to the aecg python; by default the first python3 on PATH is tried.
@@ -220,3 +220,9 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
         set_tests_properties(profile_parity_script_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
     endforeach()
 endif()
+
+# frugal's ctest suites select by label (`ctest -L ^unit$`): every test registered here is in the unit suite (frugal's
+# integration suite is tests/integration/, which this project does not have). Catch-discovered tests carry it via
+# catch_discover_tests(... PROPERTIES LABELS unit).
+get_property(_dir_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${_dir_tests} APPEND PROPERTY LABELS unit)
