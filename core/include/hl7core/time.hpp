@@ -152,8 +152,10 @@ class TimeParser {
 //    rule 4: the one candidate in (A - D, A + K]; a value equal to MSH-7's wall time takes MSH-7's occurrence;
 //    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second). Rule 5 is ISS-268.
 // Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
-// Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. mark()/rollback()
-// undo one begin_message (a rejected message) in O(1) without allocating. The TimeParser is shared and must outlive it.
+// Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. The stream's owner
+// begins each message (Session, BedRowBuilder, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
+// MSH-3/4 + MSH-10. mark()/rollback() undo one begin_message (a rejected message, a throwing call) in O(1) without
+// allocating. The TimeParser is shared and must outlive it.
 // frugal: REQ-020
 // frugal: DES-049
 // frugal: ISS-267
@@ -203,7 +205,7 @@ class TimeResolver {
   Anchor begin_message(std::string_view msh7, std::string_view msh3, std::string_view msh4, std::string_view msh10 = {});
   // A mark before a message; rollback() restores the anchor and the sender entry as they were at the mark when at most one
   // begin_message() ran since (true), else changes nothing (false).
-  Mark mark() const { return {epoch_}; }
+  Mark mark() const { return {epoch_}; }  // frugal: ISS-267
   bool rollback(Mark m);
   void reset();  // a new stream: no anchor, no senders
   SenderStats sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const;

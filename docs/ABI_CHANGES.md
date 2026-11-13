@@ -130,6 +130,17 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
     again; it was dropped earlier in step 5d, never released). abi_surface.txt regenerated; the pinned
     `core/tests/compat/abi6/hl7core_schema.h` re-pinned (same exception). Python: numpy `uint32` columns. C++ only:
     `RecordBatch::append_u32`.
+- Behaviour only, no C signature change (ISS-267, DES-049; owner Q10 2026-11-12): offset-less times in a DST fold resolve from the MSH-7
+  anchor per sender (raw MSH-3 + MSH-4), not from the visit order of one stream: `hl7c_session_*` and `hl7c_extractor_*` can give the
+  other occurrence of a fold-hour time than before (canon fixtures unchanged: off every fold). New profile keys `tz.max_message_delay_minutes`,
+  `tz.fold_anchor_window_minutes`, `tz.ambiguous_default`, `tz.sender_stats_half_life_hours` (docs/PROFILES.md). abi_surface.txt unchanged.
+  C++ only: `TimeResolver` semantics replaced. It holds the message's anchor and a per-sender entry; the owner of a stream must call
+  `begin_message(m)` once per message before its cells (idempotent: same MSH-7 + MSH-3/4 + MSH-10 is a no-op), and Session,
+  BedRowBuilder and `PlanExtractor::begin(m)` (own stream; every store call) do. `resolve_inplace` is const and returns the deciding
+  `Rule`; `begin_message` returns an `Anchor` outcome; `sticky()` is removed; `mark()`/`rollback()` replace copying the resolver to
+  undo a message (reject, throw); `parse_text()` reuses the MSH-7 parse; `sender_stats()` reads a sender's learned delay and gap.
+  `TimeParser` gains `fold_keys(L)`, `max_message_delay_minutes()`, `fold_anchor_window_minutes()`, `ambiguous_default_second()`,
+  `sender_stats_half_life_hours()`.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

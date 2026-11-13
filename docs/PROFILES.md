@@ -66,18 +66,16 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 nearest 15-minute multiple is snapped to it (`-0359` becomes `-0400`, `+0544` becomes `+0545` with 1); any other off-grid
 offset, or one that would snap to 24 h, is `bad_offset`. Without a `repair` block the tolerance is 0, so every off-grid
 offset is `bad_offset`. The tolerance is limited to 7 so the nearest grid point is unique.
-`ambiguous_walkback_minutes` (integer 0..60, default 5) is the walk-back tolerance of the DST fold resolution below.
-Fold anchor keys (ISS-267; read and validated now, used by the fold resolution once ISS-267 step 2 lands). The defaults are
-derived per fold: L is the length in minutes of the fold window at hand (60 for America/New_York, 30 for
-Australia/Lord_Howe), K is
-`ambiguous_walkback_minutes`:
+Fold keys (DST fold resolution below; ISS-267, DES-049). The defaults are derived per fold: L is the length in minutes of
+the fold window at hand (60 for America/New_York, 30 for Australia/Lord_Howe), never per zone:
 
 | Key | Range | Default | Meaning |
 |---|---|---|---|
-| `max_message_delay_minutes` | integer 0..60 | derived: `L - K_eff` | how long a sender's message may be late; effective D = `min(D, L - K_eff)` with `K_eff = min(K, L)`, so D + K never exceeds L |
-| `fold_anchor_window_minutes` | integer 0..1440 | derived: `max(D_eff, K_eff)` | width around a fold window in which the MSH-7 anchor still counts as near it |
-| `ambiguous_default` | `first` / `second` | `first` | occurrence taken when a fold time has no evidence |
-| `sender_stats_half_life_hours` | integer 1..8760 | 24 | half-life, in the sender's MSH-7 time, of its learned delay and gap (DES-049 rule 3) |
+| `ambiguous_walkback_minutes` | integer 0..60 | 5 | K, the clock skew: how far content may run ahead of MSH-7, and the step back of a sender's MSH-7 that is still in order; `K_eff = min(K, L)` |
+| `max_message_delay_minutes` | integer 0..60 | derived: `L - K_eff` | D: how far content may lie before MSH-7 (rule 4), and a sender's delay before it has learned one (rule 3, cold start); `D_eff = min(D, L - K_eff)`, so D + K never exceeds L |
+| `fold_anchor_window_minutes` | integer 0..1440 | derived: `max(D_eff, K_eff)` | W: an MSH-7 more than W from every fold window is far and anchors nothing (rule 2) |
+| `ambiguous_default` | `first` / `second` | `first` | occurrence taken when nothing decides (rule 6) |
+| `sender_stats_half_life_hours` | integer 1..8760 | 24 | half-life, in the sender's MSH-7 time, of its learned delay and gap (rule 3) |
 
 A site profile must have `tz` (ISS-119): the compiler rejects a root layer that `extends` other layers without its own
 `tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_profile` rejects a compiled
@@ -86,16 +84,27 @@ profile whose `layers` lists two or more layers and has no `tz`. Base and other 
 DST (ISS-119, REQ-020). An offset-less local time is read in the profile zone with its DST rules; a timestamp with an
 offset keeps it; stored values are int64 UTC nanoseconds. A local time in a spring-forward gap is shifted forward by the
 gap (New York 2024-03-10 02:30 is 03:30 EDT). A local time in a fall-back fold occurs twice; `TimeParser::parse` returns
-the first (DST) occurrence and sets `fold_seconds` to the fold length. `TimeResolver`, one per stream (file, batch,
-extractor), assumes messages arrive in time order: it keeps the first occurrence until the clock walks back, i.e. until
-the first-occurrence candidate precedes the last resolved instant of the stream by more than `ambiguous_walkback_minutes`,
-then takes the standard-time occurrence and stays on it for the rest of that fold window. A value outside every fold
-window clears the state; with no state the first occurrence wins. An explicit-offset instant inside a window becomes the
-last resolved instant (and, at or after the transition, switches the stream to standard time). The default 5 tolerates
-the few minutes of disorder seen between interleaved feeds while still catching a real walk-back (a stream at 01:50 EDT
-whose next time reads 01:00 has walked back 50 minutes); a walk-back no larger than the tolerance cannot be told from
-disorder and stays on the first occurrence. `LegacyRowBuilder` (one stream over all times of all messages in call order;
-a rejected message leaves it unchanged) and `PlanExtractor` (one stream over every stored dt value) each own one.
+the first (DST) occurrence F and sets `fold_seconds` to the fold length L; the second is S = F + L. `TimeResolver`
+(DES-049, ISS-267) picks the occurrence from the message's MSH-7, the anchor, so a cell's time does not depend on the
+order the cells are read in, and a message across the rollback resolves each time on its own:
+1. an explicit offset is exact (an MSH-7 with one inside a fold window, at or after the transition, makes its sender
+   sticky in that window);
+2. an MSH-7 more than W from every fold window anchors nothing;
+3. MSH-7 per sender (raw MSH-3 + MSH-4), against P, the sender's last MSH-7. Outside the fold windows, where a step back
+   is unambiguous, the sender learns a `delay` (how far a late MSH-7 falls behind P; not learned at L or more) and a `gap`
+   (time between in-order MSH-7), each a decaying maximum. Inside a window, with d = P - F and G = max(gap, K): no history
+   -> `ambiguous_default`; sticky in this window -> S; d <= K -> F (in order); d <= delay (D_eff before one is learned) ->
+   a late message, F, unless d >= L - G: then nothing tells a late message from a fold step and `ambiguous_default`
+   decides; S - P <= G -> S, the fold step, and the sender becomes sticky; else a late message, F. With the defaults a
+   fold step therefore needs the two messages within about K of the rollback (01:59 EDT -> 01:00:30 EST), while 01:50 ->
+   01:00 is a 50-minute late message;
+4. a content time takes the occurrence in (A - D_eff, A + K_eff] of the anchor A (one candidate for the defaults); a
+   time equal to MSH-7's wall time takes MSH-7's occurrence;
+5. (no usable anchor: message-local evidence, ISS-268, not implemented yet);
+6. otherwise `ambiguous_default` (counted `fold_second` when it is the second; a `fold_unresolved` counter is ISS-269).
+Session, `BedRowBuilder` and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
+throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's
+owner to begin it.
 
 Leap second (ISS-136, REQ-020). The epoch has none, so `23:59:60` written on 06-30 or 12-31 (fractions allowed, with or
 without an offset) is 23:59:59 plus one second: next-day 00:00:00 with the same fraction, which then goes through the

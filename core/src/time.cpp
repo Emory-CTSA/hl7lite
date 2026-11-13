@@ -367,6 +367,7 @@ inline void take_second(TimeValue& v) {
 }  // namespace
 
 // frugal: ISS-267  DES-049 rules 1, 4 and 6 for one content value: reads the message's anchor only
+// frugal: DES-049
 // frugal: REQ-020
 TimeResolver::Rule TimeResolver::resolve_inplace(TimeValue& v) const {   // frugal: ISS-259
   if (!v.ok()) return Rule::none;
