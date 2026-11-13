@@ -264,6 +264,10 @@ struct TzSpec {
   int fixed_offset_minutes = 0;
   std::vector<RepairRule> repair;
   int ambiguous_walkback_minutes = 5;  // 0..60: TimeResolver's walk-back tolerance in a DST fold (ISS-119)
+  // frugal: ISS-267  fold anchor keys; -1 = absent (TimeParser derives the default per zone from its fold table)
+  int max_message_delay_minutes = -1;     // 0..60
+  int fold_anchor_window_minutes = -1;    // 0..1440
+  bool ambiguous_second = false;          // ambiguous_default: "second" (true) or "first" (false, default)
 };
 
 // A pinned coding table (REQ-038): the pin loader load_coding() (core/tools/profile/coding_compile.hpp) opens `file` and

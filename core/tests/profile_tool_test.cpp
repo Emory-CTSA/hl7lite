@@ -244,6 +244,30 @@ TEST_CASE("profile tool: a site layer without tz is rejected", "[profile_tool]")
   CHECK(check_yaml(t.path("base.yaml"), Options{}, c3).ok());  // a base layer compiled on its own
 }
 
+// frugal: verifies ISS-267
+TEST_CASE("profile tool: fold anchor tz keys in YAML", "[profile_tool]") {
+  TmpDir t;
+  t.write("ok.yaml",
+          "name: ok\ntz: {zone: America/New_York, max_message_delay_minutes: 20, fold_anchor_window_minutes: 90, "
+          "ambiguous_default: second}\n");
+  Compiled c;
+  REQUIRE(check_yaml(t.path("ok.yaml"), Options{}, c).ok());
+  CHECK(c.profile->tz.max_message_delay_minutes == 20);
+  CHECK(c.profile->tz.fold_anchor_window_minutes == 90);
+  CHECK(c.profile->tz.ambiguous_second);
+  const char* bad[][2] = {{"max_message_delay_minutes: 61", "bad_value"},
+                          {"fold_anchor_window_minutes: 1441", "bad_value"},
+                          {"ambiguous_default: third", "bad_value"},
+                          {"max_message_delay_minutes: x", "bad_scalar_type"}};
+  for (const auto& b : bad) {
+    t.write("bad.yaml", std::string("name: bad\ntz: {zone: UTC, ") + b[0] + "}\n");
+    Compiled cb;
+    const ToolError e = check_yaml(t.path("bad.yaml"), Options{}, cb);
+    INFO(b[0] << " -> " << e.code << " " << e.path);
+    CHECK(e.code == b[1]);
+  }
+}
+
 // frugal: verifies REQ-068
 TEST_CASE("profile tool: kinds merge by name then key, requires compiles", "[profile_tool]") {
   TmpDir t;

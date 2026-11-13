@@ -67,6 +67,16 @@ nearest 15-minute multiple is snapped to it (`-0359` becomes `-0400`, `+0544` be
 offset, or one that would snap to 24 h, is `bad_offset`. Without a `repair` block the tolerance is 0, so every off-grid
 offset is `bad_offset`. The tolerance is limited to 7 so the nearest grid point is unique.
 `ambiguous_walkback_minutes` (integer 0..60, default 5) is the walk-back tolerance of the DST fold resolution below.
+Fold anchor keys (ISS-267; read and validated now, used by the fold resolution once ISS-267 step 2 lands). The defaults are
+derived per fold: L is the length in minutes of the fold window at hand (60 for America/New_York, 30 for
+Australia/Lord_Howe), K is
+`ambiguous_walkback_minutes`:
+
+| Key | Range | Default | Meaning |
+|---|---|---|---|
+| `max_message_delay_minutes` | integer 0..60 | derived: `L - K_eff` | how long a sender's message may be late; effective D = `min(D, L - K_eff)` with `K_eff = min(K, L)`, so D + K never exceeds L |
+| `fold_anchor_window_minutes` | integer 0..1440 | derived: `max(D_eff, K_eff)` | width around a fold window in which the MSH-7 anchor still counts as near it |
+| `ambiguous_default` | `first` / `second` | `first` | occurrence taken when a fold time has no evidence |
 
 A site profile must have `tz` (ISS-119): the compiler rejects a root layer that `extends` other layers without its own
 `tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_profile` rejects a compiled

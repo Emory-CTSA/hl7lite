@@ -132,16 +132,33 @@ bool Loader::options(Value v) {
          fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff)});
 }
 
+// frugal: ISS-267
 bool Loader::tz(Value v) {
-  if (!object_with(v, {"zone", "fixed_offset_minutes", "repair", "ambiguous_walkback_minutes"})) return false;
+  if (!object_with(v, {"zone", "fixed_offset_minutes", "repair", "ambiguous_walkback_minutes", "max_message_delay_minutes",
+                       "fold_anchor_window_minutes", "ambiguous_default"}))
+    return false;
   p_.has_tz = true;
-  std::int64_t wb = p_.tz.ambiguous_walkback_minutes, fx = 0;
-  bool has_zone, has_fx;
+  std::int64_t wb = p_.tz.ambiguous_walkback_minutes, fx = 0, md = p_.tz.max_message_delay_minutes,
+               aw = p_.tz.fold_anchor_window_minutes;
+  std::string ad = p_.tz.ambiguous_second ? "second" : "first";
+  bool has_zone, has_fx, has_ad = false;
   if (!fields(v, {Fld::whole("ambiguous_walkback_minutes", wb, 0, 60),  // frugal: REQ-020
+                  Fld::whole("max_message_delay_minutes", md, 0, 60),
+                  Fld::whole("fold_anchor_window_minutes", aw, 0, 1440),
+                  Fld::text("ambiguous_default", ad, false, &has_ad),
                   Fld::text("zone", p_.tz.zone, false, &has_zone),
                   Fld::whole("fixed_offset_minutes", fx, -1439, 1439, false, &has_fx)}))
     return false;
+  if (has_ad) {
+    if (ad != "first" && ad != "second") {
+      Seg s(*this, "ambiguous_default");
+      return fail(ProfileErr::bad_value);
+    }
+    p_.tz.ambiguous_second = ad == "second";
+  }
   p_.tz.ambiguous_walkback_minutes = static_cast<int>(wb);
+  p_.tz.max_message_delay_minutes = static_cast<int>(md);
+  p_.tz.fold_anchor_window_minutes = static_cast<int>(aw);
   if (has_fx) {
     p_.tz.fixed = true;
     p_.tz.fixed_offset_minutes = static_cast<int>(fx);

@@ -227,8 +227,10 @@ class Conv {
 
   Val tz(const YAML::Node& n) {
     return map(n, false, [&](const std::string& key, const YAML::Node& v) -> Val {
-      if (key == "zone") return str(v);
-      if (key == "fixed_offset_minutes" || key == "ambiguous_walkback_minutes") return int_val(v);
+      if (key == "zone" || key == "ambiguous_default") return str(v);
+      if (key == "fixed_offset_minutes" || key == "ambiguous_walkback_minutes" || key == "max_message_delay_minutes" ||
+          key == "fold_anchor_window_minutes")
+        return int_val(v);
       if (key == "repair")
         return seq(v, [&](const YAML::Node& r) {
           return map(r, false, [&](const std::string& k, const YAML::Node& x) -> Val {

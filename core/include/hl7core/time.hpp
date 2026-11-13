@@ -87,6 +87,16 @@ class TimeParser {
   TimeErr setup_error() const { return setup_; }
   int repair_snap_minutes() const { return snap_; }  // the offset repair tolerance (0..7), also used by parse_tod
   int walkback_minutes() const { return walkback_; }  // tz.ambiguous_walkback_minutes (TimeResolver)
+  // frugal: ISS-267  fold anchor keys: the profile values (-1 = absent), and the effective values for one fold of
+  // fold_minutes (L, a window's fold_seconds / 60): K_eff = min(K, L), D_eff = min(D, L - K_eff) (D absent: L - K_eff),
+  // W = W if set, else max(D_eff, K_eff). Nothing but tests calls them yet.
+  int max_message_delay_minutes() const { return delay_; }
+  int fold_anchor_window_minutes() const { return anchor_window_; }
+  bool ambiguous_default_second() const { return ambiguous_second_; }
+  struct FoldKeys {
+    int walkback = 0, delay = 0, window = 0;  // minutes
+  };
+  FoldKeys fold_keys(int fold_minutes) const;
 
   // A fold window: the UTC seconds [transition_s - seconds, transition_s + seconds) whose local times occur twice (the
   // first half before the backward transition, the second after it).
@@ -114,6 +124,8 @@ class TimeParser {
   TimeErr setup_ = TimeErr::ok;
   int snap_ = 0;  // offset repair tolerance in minutes (0..7)
   int walkback_ = 5;
+  int delay_ = -1, anchor_window_ = -1;  // frugal: ISS-267  -1: absent
+  bool ambiguous_second_ = false;
   std::vector<Fold> folds_;  // backward transitions, ascending
 };
 

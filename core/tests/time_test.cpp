@@ -704,6 +704,57 @@ TEST_CASE("time: walk-back tolerance is profile data", "[time][fold]") {
   CHECK(s.error.code == ProfileErr::wrong_type);
 }
 
+// frugal: verifies ISS-267
+TEST_CASE("time: fold anchor tz keys load, validate and derive per zone", "[time][fold]") {
+  auto ld = [](const char* tz) { return load_profile(string(R"({"profile_format":1,"name":"t","tz":)") + tz + "}"); };
+  // ranges and types
+  for (const char* k : {"max_message_delay_minutes", "fold_anchor_window_minutes"}) {
+    const int hi = string(k) == "max_message_delay_minutes" ? 60 : 1440;
+    for (int v : {-1, hi + 1}) {
+      const LoadResult lr = ld((R"({"zone":"UTC",")" + string(k) + "\":" + std::to_string(v) + "}").c_str());
+      CHECK(lr.error.code == ProfileErr::bad_value);
+      CHECK(lr.error.path == "/tz/" + string(k));
+    }
+    for (int v : {0, hi}) CHECK(ld((R"({"zone":"UTC",")" + string(k) + "\":" + std::to_string(v) + "}").c_str()).error.code == ProfileErr::ok);
+    CHECK(ld((R"({"zone":"UTC",")" + string(k) + R"(":"5"})").c_str()).error.code == ProfileErr::wrong_type);
+  }
+  CHECK(ld(R"({"zone":"UTC","ambiguous_default":"first"})").error.code == ProfileErr::ok);
+  const LoadResult sec = ld(R"({"zone":"UTC","ambiguous_default":"second"})");
+  REQUIRE(sec.error.code == ProfileErr::ok);
+  CHECK(sec.profile->tz.ambiguous_second);
+  const LoadResult bad = ld(R"({"zone":"UTC","ambiguous_default":"third"})");
+  CHECK(bad.error.code == ProfileErr::bad_value);
+  CHECK(bad.error.path == "/tz/ambiguous_default");
+  CHECK(ld(R"({"zone":"UTC","ambiguous_default":1})").error.code == ProfileErr::wrong_type);
+  // derived per fold of length L (the window's fold_seconds): New York 60, Lord Howe 30
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  CHECK(ny.parse("20241103013000").fold_seconds == 3600);
+  CHECK(ny.max_message_delay_minutes() == -1);
+  CHECK(!ny.ambiguous_default_second());
+  auto keys = [](const TimeParser& t, int l, int k, int d, int w) {
+    const TimeParser::FoldKeys f = t.fold_keys(l);
+    CHECK(f.walkback == k);
+    CHECK(f.delay == d);
+    CHECK(f.window == w);
+  };
+  keys(ny, ny.parse("20241103013000").fold_seconds / 60, 5, 55, 55);  // L = 60
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  keys(lh, lh.parse("20240407014500").fold_seconds / 60, 5, 25, 25);  // L = 30
+  // K above L: K_eff = L, D_eff = 0, W = L
+  keys(TimeParser(*with_tz(R"({"zone":"Australia/Lord_Howe","ambiguous_walkback_minutes":60})")), 30, 30, 0, 30);
+  // K + D > L clamps D (K=60, D=60, L=60 -> 60, 0, 60); an explicit W is kept as given
+  const TimeParser cl(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":60,"max_message_delay_minutes":60,"fold_anchor_window_minutes":7,"ambiguous_default":"second"})"));
+  CHECK(cl.max_message_delay_minutes() == 60);
+  CHECK(cl.fold_anchor_window_minutes() == 7);
+  CHECK(cl.ambiguous_default_second());
+  keys(cl, 60, 60, 0, 7);
+  keys(TimeParser(*with_tz(R"({"zone":"America/New_York","ambiguous_walkback_minutes":60,"max_message_delay_minutes":60})")), 60, 60, 0, 60);
+  keys(TimeParser(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":10})")), 60, 5, 10, 10);
+  keys(TimeParser(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":10})")), 30, 5, 10, 10);
+  keys(TimeParser(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":50})")), 30, 5, 25, 25);  // 50 clamped to L - K
+  keys(TimeParser(*with_tz(R"({"zone":"UTC"})")), 0, 0, 0, 0);
+}
+
 // frugal: verifies REQ-020
 TEST_CASE("time: spring-forward gap shifts forward by the gap", "[time][gap]") {
   const TimeParser tp(*with_tz(R"({"zone":"America/New_York"})"));

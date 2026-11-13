@@ -31,6 +31,9 @@ TimeParser::TimeParser(const Profile& p) {
   for (const RepairRule& r : p.tz.repair)
     if (r.snap_offset_minutes > snap_) snap_ = r.snap_offset_minutes;  // several rules: the widest tolerance
   walkback_ = p.tz.ambiguous_walkback_minutes;
+  delay_ = p.tz.max_message_delay_minutes;
+  anchor_window_ = p.tz.fold_anchor_window_minutes;
+  ambiguous_second_ = p.tz.ambiguous_second;
   if (!p.has_tz || (!p.tz.fixed && (p.tz.zone.empty() || p.tz.zone == "UTC" || p.tz.zone == "Etc/UTC"))) return;  // UTC
   if (p.tz.fixed) {
     fixed_min_ = p.tz.fixed_offset_minutes;
@@ -67,6 +70,16 @@ TimeParser::TimeParser(const Profile& p) {
       year_first_.push_back(static_cast<std::uint32_t>(lo));
     }
   }
+}
+
+// frugal: ISS-267  Effective fold anchor keys for one fold of fold_minutes (L), derived per fold, never per zone.
+// K_eff = min(K, L); D_eff = min(D, L - K_eff), D absent -> L - K_eff; W absent -> max(D_eff, K_eff).
+TimeParser::FoldKeys TimeParser::fold_keys(int fold_minutes) const {
+  FoldKeys k;
+  k.walkback = std::min(walkback_, fold_minutes);
+  k.delay = delay_ < 0 ? fold_minutes - k.walkback : std::min(delay_, fold_minutes - k.walkback);
+  k.window = anchor_window_ < 0 ? std::max(k.delay, k.walkback) : anchor_window_;
+  return k;
 }
 
 namespace {
