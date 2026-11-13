@@ -465,9 +465,18 @@ inline std::size_t find_either(std::string_view f, char a, char b) {
 // check reads TimeValue::gap_seconds from the single parse (ISS-199)
 // frugal: ISS-160  word-at-a-time separator scan; offset presence read from the accepted shape (+/- only at n - 5)
 // frugal: ISS-222
+// frugal: ISS-269  the fold anomaly names
 const char* time_counter_name(int i) {
-  if (i == static_cast<int>(TimeCounter::gap_shifted)) return "gap_shifted";
-  if (i == static_cast<int>(TimeCounter::fold_second)) return "fold_second";
+  switch (static_cast<TimeCounter>(i)) {
+    case TimeCounter::gap_shifted: return "gap_shifted";
+    case TimeCounter::fold_second: return "fold_second";
+    case TimeCounter::fold_out_of_order: return "fold_out_of_order";
+    case TimeCounter::fold_ambiguous: return "fold_ambiguous";
+    case TimeCounter::fold_delay_not_learned: return "fold_delay_not_learned";
+    case TimeCounter::fold_end_before_start: return "fold_end_before_start";
+    case TimeCounter::fold_unresolved: return "fold_unresolved";
+    default: break;
+  }
   if (i <= 0 || i >= kTimeErrSlots) return "";
   const char* n = time_err_name(static_cast<TimeErr>(i));
   return n[0] == '?' ? "" : n;

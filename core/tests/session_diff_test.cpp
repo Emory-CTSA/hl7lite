@@ -343,7 +343,7 @@ std::vector<string> edge_time_messages() {
               obx(2, "96", "202011010112"));
   m.push_back(msh("20201102120000", "T14") + pid + obr(vit, "202011010130", "") + obx(1, "97", "202011010110"));
   m.push_back(msh("2020110101x", "T15") + pid + obr(vit, "202011010130", "") + obx(1, "98", "202011010110"));
-  // frugal: verifies ISS-268  rule 5 edges (senders with no MSH-7 history; far = 03:30 EST): an anchorless message spanning the
+  // ISS-268 rule 5 edges (senders with no MSH-7 history; far = 03:30 EST): an anchorless message spanning the
   // rollback (empty and far MSH-7), an OBR end before its start, a single-sided sequence (01:58, then 01:00:30, then 01:05), two
   // senders with far MSH-7 interleaved, the OBX-14 of the spanning message permuted
   const string far = "202011010330";
@@ -379,6 +379,7 @@ std::vector<string> split(const string& data, std::size_t max) {
 
 // frugal: verifies ISS-234
 // frugal: verifies REQ-068
+// frugal: verifies ISS-268  (rule 5 edges in edge_time_messages)
 TEST_CASE("session differential: the new Session equals BedRowBuilder except the listed R25 differences", "[session_diff]") {
   const LoadResult lr = load_profile(slurp(kProfile));
   REQUIRE(lr.ok());
