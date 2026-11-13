@@ -55,6 +55,18 @@ def test_hl7core_py_extract_agrees_with_the_definition():
         assert got[f"{f}.hl7"] == [_want(_fix(f)), "0"], f
 
 
+def test_bench_subprocess_binds_the_staged_build():
+    """frugal: verifies REQ-073  a bench CLI subprocess (sys.executable) imports hl7core from the same staged build as the
+    tests, with the bench extension (hl7core.bench); an installed copy without _bench must not win."""
+    import subprocess
+    import sys
+    hc = pytest.importorskip("hl7core")
+    p = subprocess.run([sys.executable, "-c", "import hl7core, hl7core.bench; print(hl7core.__file__)"],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr[-300:]
+    assert p.stdout.strip() == hc.__file__
+
+
 def test_hl7core_py_extract_values_count_and_group():
     """frugal: verifies ISS-172  the timed call reports (0, 0, values) with values = the oracle's token count; extract is per message
     (not in the group sweep) while the scan engine is."""

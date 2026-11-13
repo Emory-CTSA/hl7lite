@@ -271,8 +271,22 @@ def test_summarize_cross_section_excludes_capped_and_still_compares_prefix():
     assert "DISAGREE" not in ok
 
 
+@pytest.fixture
+def hl7lite_baseline(monkeypatch):
+    """The hl7lite 0.2.0 baseline checkout from tools/hl7lite_ref.sh, bound as HL7LITE_REF (run_bench._check_ref)."""
+    r = subprocess.run([str(Path(run_bench.ROOT) / "tools" / "hl7lite_ref.sh"), "0.2.0"], capture_output=True, text=True)
+    if r.returncode:
+        pytest.fail(f"hl7lite_ref.sh 0.2.0: {r.stderr.strip()[-300:]}")
+    path = r.stdout.strip().splitlines()[-1]
+    monkeypatch.setenv("HL7LITE_REF", path)
+    monkeypatch.syspath_prepend(path)
+    for m in [m for m in sys.modules if m == "hl7lite" or m.startswith("hl7lite.")]:
+        monkeypatch.delitem(sys.modules, m)
+    return path
+
+
 # frugal: verifies REQ-041
-def test_capped_prefix_checks_equal_uncapped_for_the_same_class(tmp_path):
+def test_capped_prefix_checks_equal_uncapped_for_the_same_class(tmp_path, hl7lite_baseline):
     recs = _records(160, pad=10)
     src = tmp_path / "wave.hl7"
     _write_records(src, recs)

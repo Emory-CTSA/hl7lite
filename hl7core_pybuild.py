@@ -71,6 +71,8 @@ def select(env=None, root=ROOT):
         return stage
     _drop_editable_finders()
     sys.path.insert(0, str(stage))
+    # subprocesses (bench CLIs run with sys.executable) bind to the same staged build, _bench included
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(stage), env.get("PYTHONPATH", "")) if p)
     return stage
 
 
