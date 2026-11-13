@@ -461,10 +461,12 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   undo_sender_ = true;
   undo_inserted_ = inserted;
   undo_old_ = s;
+  const bool fresh = inserted || !s.anchored;  // frugal: ISS-268  no MSH-7 history
   if (!span_in_) {  // outside every fold window: exact, unambiguous steps
     const Anchor out = msg_.near ? Anchor::outside : Anchor::far;
-    if (inserted) {
+    if (fresh) {
       s.last_ns = v.utc_ns;
+      s.anchored = true;
       return out;
     }
     const std::int64_t d = s.last_ns - v.utc_ns;
@@ -478,6 +480,7 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
       learn(s.gap, -d, v.utc_ns);
     }
     s.last_ns = v.utc_ns;
+    s.anchored = true;
     return out;
   }
   // in a fold window
@@ -485,6 +488,7 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   const TimeParser::FoldKeys k = tp_->fold_keys(f.seconds / 60);
   if (v.fold_seconds <= 0) {  // rule 1
     s.last_ns = v.utc_ns;
+    s.anchored = true;
     if (v.utc_ns >= f.transition_s * kNs) s.sticky = true, s.sticky_s = f.transition_s;
     return Anchor::exact;
   }
@@ -493,9 +497,10 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   msg_.fold = true;
   msg_.fold_seconds = v.fold_seconds;
   msg_.first_ns = F;
-  if (inserted) {  // no history: rule 6 for MSH-7
+  if (fresh) {  // no history: rule 6 for MSH-7
     msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
     s.last_ns = msg_.a_ns;
+    s.anchored = true;
     return Anchor::first_seen;
   }
   if (s.sticky && s.sticky_s == f.transition_s) {
@@ -504,30 +509,39 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
     s.last_ns = S;
     return Anchor::sticky;
   }
-  const std::int64_t d = s.last_ns - F;
-  const std::int64_t gap = decayed(s.gap, F), G = std::max(gap, K);
+  const std::int64_t gap = decayed(s.gap, F);
   const std::int64_t delay = s.delay.v_ns >= 0 ? decayed(s.delay, F) : k.delay * kMinNs;  // cold start: D_eff
   Anchor out = Anchor::in_order;
-  if (d <= K) {
-    msg_.a_ns = F;
-    out = Anchor::in_order;
-  } else if (d <= delay) {  // a late message, unless it is as late as a fold step looks: then nothing tells them apart
-    if (d < L - G) {
+  switch (fold_step_of(F, s.last_ns, L, K, delay, gap)) {
+    case Step::in_order:
+      msg_.a_ns = F;
+      break;
+    case Step::out_of_order:
       msg_.a_ns = F;
       return Anchor::out_of_order;  // ISS-269 hook; P kept, not sticky
-    }
-    msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
-    return Anchor::ambiguous;  // rule 6; P kept, not sticky
-  } else if (S - s.last_ns <= G) {
-    msg_.a_ns = S;
-    s.sticky = true, s.sticky_s = f.transition_s;
-    out = Anchor::fold_step;
-  } else {
-    msg_.a_ns = F;
-    return Anchor::out_of_order;  // ISS-269 hook; P kept, not sticky
+    case Step::ambiguous:
+      msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
+      return Anchor::ambiguous;  // rule 6; P kept, not sticky
+    case Step::fold_step:
+      msg_.a_ns = S;
+      s.sticky = true, s.sticky_s = f.transition_s;
+      out = Anchor::fold_step;
+      break;
   }
   s.last_ns = msg_.a_ns;
+  s.anchored = true;
   return out;
+}
+
+// frugal: ISS-268  rule 3 a-d: d <= K in order; d <= delay: out of order when d < L - G, else ambiguous; S - P <= G a fold step;
+// else out of order
+TimeResolver::Step TimeResolver::fold_step_of(std::int64_t F, std::int64_t P, std::int64_t L, std::int64_t K, std::int64_t delay,
+                                              std::optional<std::int64_t> gap) {
+  const std::int64_t d = P - F, G = std::max(gap.value_or(0), K);
+  if (d <= K) return Step::in_order;
+  if (d <= delay) return d < L - G ? Step::out_of_order : Step::ambiguous;  // as late as a fold step looks: nothing tells them apart
+  if (F + L - P <= G) return Step::fold_step;
+  return Step::out_of_order;
 }
 
 // frugal: ISS-267  a decaying maximum read at the MSH-7 time at_ns (no decay backwards); 0 when not learned

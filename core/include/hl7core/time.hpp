@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -219,8 +220,14 @@ class TimeResolver {
     std::int64_t last_ns = 0;   // P
     std::int64_t sticky_s = 0;  // the fold window (transition) the sender is sticky in, when sticky
     bool sticky = false;
+    bool anchored = false;  // frugal: ISS-268  the entry has MSH-7 history (last_ns, delay, gap are meaningful)
     Stat delay, gap;
   };
+  // frugal: ISS-268  DES-049 rule 3 inside a fold window (no sticky): F first, P last, L fold length, K walkback, delay,
+  // gap (absent: none learned); G = max(gap, K)
+  enum class Step : std::uint8_t { in_order, out_of_order, ambiguous, fold_step };
+  static Step fold_step_of(std::int64_t F, std::int64_t P, std::int64_t L, std::int64_t K, std::int64_t delay,
+                           std::optional<std::int64_t> gap);
   std::int64_t decayed(const Stat& s, std::int64_t at_ns) const;
   void learn(Stat& s, std::int64_t v_ns, std::int64_t at_ns) const;
   int zone_fold_seconds(std::int64_t u_s) const;  // the fold length nearest u_s (the memo's instant, outside windows), else 3600
