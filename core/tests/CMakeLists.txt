@@ -221,8 +221,15 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
     endforeach()
 endif()
 
-# frugal's ctest suites select by label (`ctest -L ^unit$`): every test registered here is in the unit suite (frugal's
-# integration suite is tests/integration/, which this project does not have). Catch-discovered tests carry it via
+# frugal's ctest suites select by label (`ctest -L ^unit$`, `-L ^integration$`). Every test registered here is in the unit
+# suite, because the policy's component_ctest patterns (.frugal/impact.json) narrow through the unit filter. The tests that
+# run the built library or a tool end to end (C ABI over fixtures, digest runs, ABI surface/compat, schemagen, profile
+# parity script) are also `integration`, so `ctest -L integration` runs just them. Catch-discovered tests carry `unit` via
 # catch_discover_tests(... PROPERTIES LABELS unit).
 get_property(_dir_tests DIRECTORY PROPERTY TESTS)
 set_property(TEST ${_dir_tests} APPEND PROPERTY LABELS unit)
+foreach(_t IN LISTS _dir_tests)
+    if(_t MATCHES "^(conformance_c|c_abi_|abi_surface$|abi_compat_|schemagen_|profile_parity_script_)")
+        set_property(TEST ${_t} APPEND PROPERTY LABELS integration)
+    endif()
+endforeach()

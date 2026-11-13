@@ -1,1 +1,5 @@
 # frugal config. Committed: items, notes, plans, config, baselines. Local (ignored): the DB caches.
+
+[tests.slow]
+ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `frugal test --slow exclude` leaves them out
+pytest = "slow"    # the pytest marker (tools/slow_tests.cmd runs `pytest -m slow`)
