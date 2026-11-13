@@ -371,6 +371,41 @@ def test_policy_validation_errors(edit, match):  # frugal: verifies REQ-064
         G.check_policy(r)
 
 
+# ---- time roles (ISS-268) ---------------------------------------------------------------------------------------------------------------------
+def role_block(b):
+    n, off = struct.unpack_from("<H", b, 14)[0], struct.unpack_from("<I", b, 44)[0]
+    assert (off + 8 * n if n else struct.unpack_from("<I", b, 40)[0]) == len(b) - 32 == struct.unpack_from("<I", b, 40)[0]
+    assert (off == 0) == (n == 0)
+    return [struct.unpack_from("<4sBBH", b, off + 8 * i) for i in range(n)]
+
+
+@pytest.mark.parametrize("edit,match", [
+    (lambda r: r["time_roles"][0].update(role="middle"), "start or end"),
+    (lambda r: r["time_roles"][0].update(field=0), "field must be 1..96"),
+    (lambda r: r["time_roles"][0].update(field=97), "field must be 1..96"),
+    (lambda r: r["time_roles"].append(dict(r["time_roles"][0])), "duplicate role"),
+    (lambda r: r["time_roles"].pop(0), "end role but no start")])
+def test_time_role_validation_errors(edit, match):  # frugal: verifies ISS-268
+    r = raw()
+    edit(r)
+    with pytest.raises(G.PolicyError, match=match):
+        G.check_policy(r)
+
+
+def test_time_role_field_needs_a_dt_plan(sdir, pol):  # frugal: verifies ISS-268
+    G.build_tables(sdir, {**pol, "roles": [("OBR", 7, "start"), ("OBR", 8, "end")]})   # OBR-8 is absent from the mini spec: skipped
+    with pytest.raises(G.PolicyError, match=r"PID-3 \(start\) has no dt plan entry"):
+        G.build_tables(sdir, {**pol, "roles": [("PID", 3, "start")]})
+    assert role_block(G.build_tables(sdir, {**pol, "roles": []})["file"]) == []   # no roles: count 0, offset 0
+
+
+def test_generated_file_carries_the_three_roles(pol, built):  # frugal: verifies ISS-268
+    want = [(b"OBR\0", 7, 1, 0), (b"OBR\0", 8, 2, 0), (b"OBX\0", 14, 1, 0)]
+    assert pol["roles"] == [("OBR", 7, "start"), ("OBR", 8, "end"), ("OBX", 14, "start")]
+    assert role_block(built["file"]) == want
+    assert role_block((ROOT / "profiles/field_engines/field_engines.v2.h7fe").read_bytes()) == want
+
+
 def test_every_override_names_a_reason_and_overlaps_nothing(pol):  # frugal: verifies REQ-064
     assert len(pol["ov"]) >= sum(len(o["fields"]) for o in pol["overrides"])   # one key per (segment, field, version): no silent overwrite
     ids = {(o["seg"], n) for o in pol["overrides"] if o["plan"] == "none" for n in o["fields"]}

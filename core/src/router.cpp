@@ -14,6 +14,7 @@ static_assert(std::endian::native == std::endian::little, "H7FE2 is read in plac
 
 namespace {
 
+constexpr std::size_t kRoleRec = 8;   // frugal: ISS-268
 constexpr std::size_t kHdr = 48, kPlanRec = 20, kPlanEntry = 4, kVerRec = 32, kSegEnt = 20, kTypeEnt = 5;
 constexpr char kMagic[8] = {'H', '7', 'F', 'E', '2', 0, 0, 0};
 
@@ -114,6 +115,7 @@ const char* routing_err_name(RoutingErr e) {
 }
 
 // frugal: REQ-064
+// frugal: ISS-268
 RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable& out, bool copy) {
   if (bytes.size() < kHdr + 32) return RoutingErr::truncated;
   if (std::memcmp(bytes.data(), kMagic, 8) != 0) return RoutingErr::bad_magic;
@@ -130,10 +132,14 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
   const std::uint64_t plans_off = rd<std::uint32_t>(p + 16), ents_off = rd<std::uint32_t>(p + 20), pool_off = rd<std::uint32_t>(p + 24),
                       pool_len = rd<std::uint32_t>(p + 28), vers_off = rd<std::uint32_t>(p + 32), blocks_off = rd<std::uint32_t>(p + 36),
                       body_len = rd<std::uint32_t>(p + 40);
+  const unsigned nrole = rd<std::uint16_t>(p + 14);
+  const std::uint64_t roles_off = rd<std::uint32_t>(p + 44);
   const auto fits = [&](std::uint64_t off, std::uint64_t len) { return off >= kHdr && off + len <= body; };
   if (body_len != body || nplan < 1 || nplan > 256 || !fits(plans_off, std::uint64_t{kPlanRec} * nplan) || !fits(ents_off, std::uint64_t{kPlanEntry} * nent) ||
       !fits(pool_off, pool_len) || !fits(vers_off, std::uint64_t{kVerRec} * nver) || blocks_off > body)
     return RoutingErr::bad_layout;
+  // role block (older files: both fields 0): after the blocks, inside the body
+  if (nrole == 0 ? roles_off != 0 : (roles_off < blocks_off || !fits(roles_off, std::uint64_t{kRoleRec} * nrole))) return RoutingErr::bad_layout;
 
   RoutingTable t;
   if (copy) {
@@ -190,6 +196,12 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
       const std::uint8_t* e = p + v.typ_off + kTypeEnt * s;
       if (rd<std::uint32_t>(e) != 0 && e[4] >= nplan) return RoutingErr::bad_layout;
     }
+  }
+  t.roles_.resize(nrole);
+  for (unsigned i = 0; i < nrole; ++i) {
+    const std::uint8_t* r = p + roles_off + kRoleRec * i;
+    if (rd<std::uint32_t>(r) == 0 || r[4] < 1 || r[4] > kRoutingMaxField || (r[5] != 1 && r[5] != 2) || rd<std::uint16_t>(r + 6) != 0) return RoutingErr::bad_layout;
+    t.roles_[i] = TimeRole{rd<std::uint32_t>(r), r[4], static_cast<TimeRoleKind>(r[5])};
   }
   // the table is final: re-point the refs at the (possibly moved) entry vector, then move it in
   out = std::move(t);
@@ -268,6 +280,7 @@ RoutingSpec RoutingTable::spec() const {
     }
     s.versions.push_back(std::move(vs));
   }
+  s.roles = roles_;
   return s;
 }
 
@@ -362,6 +375,15 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
     vers.push_back({v.name, si, ti, ph.m, ph.nb, tp.m, tp.nb});
   }
   if (pool.size() > 0x10000) return bad;
+  std::vector<std::uint8_t> role_bytes;   // frugal: ISS-268
+  for (const TimeRole& r : spec.roles) {
+    if (r.tag == 0 || r.field < 1 || r.field > kRoutingMaxField || (r.role != TimeRoleKind::start && r.role != TimeRoleKind::end)) return bad;
+    wr<std::uint32_t>(role_bytes, r.tag);
+    wr<std::uint8_t>(role_bytes, r.field);
+    wr<std::uint8_t>(role_bytes, static_cast<std::uint8_t>(r.role));
+    wr<std::uint16_t>(role_bytes, 0);
+  }
+  if (spec.roles.size() > 0xFFFF) return bad;
 
   std::vector<std::uint8_t> plan_recs, entry_bytes;
   std::size_t nent = 0;
@@ -387,14 +409,16 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
     at.push_back(cur);
     cur += b.size();
   }
+  const std::uint64_t roles_at = role_bytes.empty() ? 0 : cur;
+  cur += role_bytes.size();
   if (cur > 0xFFFFFFFFull) return bad;
   std::vector<std::uint8_t> o;
   o.insert(o.end(), kMagic, kMagic + 8);
   wr<std::uint16_t>(o, static_cast<std::uint16_t>(vers.size()));
   wr<std::uint16_t>(o, static_cast<std::uint16_t>(nplan));
   wr<std::uint16_t>(o, static_cast<std::uint16_t>(nent));
-  wr<std::uint16_t>(o, 0);
-  for (const std::uint64_t x : {plans_off, ents_off, pool_off, std::uint64_t{pool.size()}, vers_off, blocks_off, cur, std::uint64_t{0}}) wr<std::uint32_t>(o, static_cast<std::uint32_t>(x));
+  wr<std::uint16_t>(o, static_cast<std::uint16_t>(spec.roles.size()));
+  for (const std::uint64_t x : {plans_off, ents_off, pool_off, std::uint64_t{pool.size()}, vers_off, blocks_off, cur, roles_at}) wr<std::uint32_t>(o, static_cast<std::uint32_t>(x));
   o.insert(o.end(), plan_recs.begin(), plan_recs.end());
   o.insert(o.end(), entry_bytes.begin(), entry_bytes.end());
   o.insert(o.end(), pool.begin(), pool.end());
@@ -410,6 +434,7 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
     wr<std::uint16_t>(o, static_cast<std::uint16_t>(v.tnb));
   }
   for (const auto& b : blocks) o.insert(o.end(), b.begin(), b.end());
+  o.insert(o.end(), role_bytes.begin(), role_bytes.end());
   Sha256 h;
   h.update(o.data(), o.size());
   std::uint8_t d[32];

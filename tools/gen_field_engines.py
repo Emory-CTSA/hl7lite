@@ -133,13 +133,14 @@ def table_bytes(versions, rows):
 
 # ---- D14 per-version routing tables (REQ-064, DES-044): policy -> plans -> perfect-hash blocks -> H7FE2 bytes ----------------------------------
 # File "H7FE2\0\0\0" (little endian, offsets from the file start):
-#   header 48 B: magic[8], u16 nver, u16 nplan, u16 nentry, u16 0, u32 plans_off, entries_off, pool_off, pool_len, vers_off, blocks_off, body_len, 0
+#   header 48 B: magic[8], u16 nver, u16 nplan, u16 nentry, u16 nroles, u32 plans_off, entries_off, pool_off, pool_len, vers_off, blocks_off, body_len, roles_off
 #   plans   nplan x 20 B: name[16] NUL padded, u16 first entry, u8 entry count, u8 flags (bit0 unbuilt: the router returns none, bit1 narrowing)
 #   entries nentry x 4 B: PlanEntry {u8 comp, u8 sub, u8 engine id (255 = engine not in engine_ids.yaml), u8 target index}
 #   pool    plan-id bytes: one run per (version, segment), identical runs stored once; a field entry is pool[fs + rank]
 #   vers    nver x 32 B: name[16], u32 seg_off, u16 seg_m, u16 seg_nb, u32 typ_off, u16 typ_m, u16 typ_nb
 #   blocks  deduplicated: SegEnt[m] (20 B: u32 tag, u16 fs, u8 hi_base, u8 0, u64 lo, u32 hi) then u16 disp[nb];
 #           TypeEnt[m] (5 B: u32 packed type name, u8 plan id) then u16 disp[nb]
+#   roles   after the blocks (frugal: ISS-268): header u16@14 = count, u32@44 = offset (both 0: no roles); 8 B each: u32 tag, u8 field, u8 role (1 start, 2 end), u16 0
 #   trailer SHA-256 of everything before it
 # Field n (1-based) is parsed when bit n-1 is set: lo holds fields 1..64, hi fields 65..96 (more are none); rank = popcount of the lower bits of
 # lo, or hi_base + popcount of the lower bits of hi. Lookup of a tag (also a type name): b = mix(key ^ 0x5BD1E995) % nb; d = disp[b];
@@ -148,6 +149,7 @@ POLICY = ROOT / "tools/data/engine_policy.yaml"
 MAGIC2 = b"H7FE2\0\0\0"
 SEGENT, TYPEENT, PLANREC, PENTRY, VERREC, HDR = 20, 5, 20, 4, 32, 48
 UNBUILT_ID = 255
+ROLE_IDS = {"start": 1, "end": 2}   # frugal: ISS-268
 # Targets that have a schema column (engine_ids.yaml `targets` columns = batch.hpp target_columns; docs/BATCH_TARGETS.md). none/date32/b64
 # have none. frugal: ISS-232  derived, not hand-kept (sn_sep joined with the SN.3 column).
 COLUMN_TARGETS = {t["name"] for t in _targets(names=ENGINES) if t["columns"]}
@@ -256,8 +258,24 @@ def check_policy(raw, engines=None, retired=None):  # frugal: REQ-064, ISS-212
             for n in named:
                 hit = sorted({e["comp"] for e in plans[n]["entries"]} & set(part["components"]))
                 hit and bad(f"exclusion #{i + 1}: plan {n} of {part['type']} parses excluded component(s) {hit}")
+    roles, seen = [], set()   # frugal: ISS-268
+    for i, r in enumerate(raw.get("time_roles") or []):
+        where = f"time_roles #{i + 1} ({r.get('seg')} {r.get('field')})"
+        if r.get("role") not in ROLE_IDS:
+            bad(f"{where}: role must be start or end, not {r.get('role')!r}")
+        if not isinstance(r.get("field"), int) or isinstance(r.get("field"), bool) or not 1 <= r["field"] <= MAX_FIELD:
+            bad(f"{where}: field must be 1..{MAX_FIELD}")
+        if not isinstance(r.get("seg"), str) or not r["seg"].isascii() or not 0 < len(r["seg"]) <= 4:
+            bad(f"{where}: seg must be 1 to 4 ASCII characters")
+        if (r["seg"], r["field"]) in seen:
+            bad(f"{where}: duplicate role for {r['seg']}-{r['field']}")
+        seen.add((r["seg"], r["field"]))
+        roles.append((r["seg"], r["field"], r["role"]))
+    for seg in {s for s, _, r in roles if r == "end"}:
+        if not any(s == seg and r == "start" for s, _, r in roles):
+            bad(f"time_roles: segment {seg} has an end role but no start role")
     return {"plans": plans, "targets": targets, "unbuilt": unbuilt, "engines": engines, "types": types, "tables": tb, "ov": ov, "overrides": rows,
-            "exclusions": list(raw.get("exclusions") or [])}
+            "exclusions": list(raw.get("exclusions") or []), "roles": roles}
 
 
 def load_policy(path=POLICY, engines=None):  # frugal: REQ-064
@@ -412,8 +430,9 @@ def build_tables(sdir, pol):  # frugal: REQ-064
         return pool_at[run]
 
     for v in b.versions:
-        segs, types = {}, {}
+        segs, types, fplan = {}, {}, {}
         for seg, n, _, _, name in b.fields(v):
+            fplan[(seg, n)] = name
             if name == "none":
                 continue
             assert seg.isascii() and len(seg) <= 4, f"segment tag {seg!r} does not fit a u32"
@@ -424,6 +443,10 @@ def build_tables(sdir, pol):  # frugal: REQ-064
         for t in sorted(pol["types"]):
             if (name := b.type_plan(v, t)) != "none":
                 types[t] = name
+        for seg, n, role in pol["roles"]:   # frugal: ISS-268  a role field the version has must be a dt field
+            name = fplan.get((seg, n))
+            if name is not None and not any(e["engine"] == "dt" for e in b.plans[name]["entries"]):
+                raise PolicyError(f"time_roles: {seg}-{n} ({role}) has no dt plan entry in {v} (plan {name})")
         per_ver.append((v, segs, types))
     ids = {n: i for i, n in enumerate(b.plans)}   # reduced plans were added while resolving
     fit(len(ids) - 1, 8, "plan count with reduced plans")
@@ -479,10 +502,13 @@ def build_tables(sdir, pol):  # frugal: REQ-064
     for blk in blocks:
         at.append(cur)
         cur += len(blk)
-    body_len = fit(cur, 32, "file size")
+    roles_off, role_bytes = cur, b"".join(struct.pack("<IBBH", tag(seg), field, ROLE_IDS[role], 0) for seg, field, role in pol["roles"])   # frugal: ISS-268
+    if not role_bytes:
+        roles_off = 0
+    body_len = fit(cur + len(role_bytes), 32, "file size")
     ver_recs = b"".join(v.encode().ljust(16, b"\0") + struct.pack("<IHHIHH", at[si], m, nb, at[ti], tm, tnb) for v, si, m, nb, ti, tm, tnb in vers)
-    body = (MAGIC2 + struct.pack("<HHHHIIIIIIII", len(vers), len(names), len(entry_bytes), 0, plans_off, entries_off, pool_off_, len(pool), vers_off, blocks_off, body_len, 0)
-            + b"".join(plan_recs) + b"".join(entry_bytes) + bytes(pool) + ver_recs + b"".join(blocks))
+    body = (MAGIC2 + struct.pack("<HHHHIIIIIIII", len(vers), len(names), len(entry_bytes), fit(len(pol["roles"]), 16, "role count"), plans_off, entries_off, pool_off_, len(pool), vers_off, blocks_off, body_len, roles_off)
+            + b"".join(plan_recs) + b"".join(entry_bytes) + bytes(pool) + ver_recs + b"".join(blocks) + role_bytes)
     assert len(body) == body_len and len(body) >= HDR
     return {"file": body + hashlib.sha256(body).digest(), "versions": b.versions, "plans": names, "targets": pol["targets"], "dropped_over_96": dropped,
             "sizes": {"pool": len(pool), "blocks": len(blocks), "version_blocks": 2 * len(vers), "entries": len(entry_bytes)}, "builder": b}

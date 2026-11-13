@@ -58,6 +58,15 @@ struct PlanRef {
   EngineId single_engine() const { return n == 1 && e[0].engine < kEngineIdCount ? static_cast<EngineId>(e[0].engine) : EngineId::none; }
 };
 
+// frugal: ISS-268
+// A start/end time role of a segment field (DES-049 rule 5): data of the H7FE2 role block; the engines do not read it.
+enum class TimeRoleKind : std::uint8_t { start = 1, end = 2 };
+struct TimeRole {
+  std::uint32_t tag = 0;   // routing_key packing of the segment name
+  std::uint8_t field = 0;  // 1..kRoutingMaxField
+  TimeRoleKind role = TimeRoleKind::start;
+};
+
 enum class RoutingErr : std::uint8_t { ok, truncated, bad_magic, bad_hash, bad_layout };
 const char* routing_err_name(RoutingErr e);   // fixed ASCII
 
@@ -79,6 +88,7 @@ struct RoutingVersionSpec {
 struct RoutingSpec {
   std::vector<RoutingPlanSpec> plans;
   std::vector<RoutingVersionSpec> versions;
+  std::vector<TimeRole> roles;   // ISS-268
 };
 
 // Packs up to four ASCII characters like segment_tag(); 0 for an empty or longer name.
@@ -155,6 +165,9 @@ class RoutingTable {
   }
   PlanRef type_plan(unsigned v, std::string_view type) const { return plan(type_plan_id(v, type)); }
 
+  // frugal: ISS-268
+  std::span<const TimeRole> time_roles() const { return roles_; }   // empty for a file without a role block
+
   RoutingSpec spec() const;   // the decoded content, for a site table that extends this one (build_routing)
 
  private:
@@ -192,6 +205,7 @@ class RoutingTable {
   std::vector<Ver> vers_;
   std::vector<Plan> plans_;
   std::vector<PlanEntry> entries_;
+  std::vector<TimeRole> roles_;
 };
 
 // The built-in tables. An unknown version, tag, field or type gives the empty plan.

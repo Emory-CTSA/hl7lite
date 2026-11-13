@@ -8,6 +8,7 @@
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
 #include "hl7core/router.hpp"
+#include "hl7core/sha256.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -344,6 +345,72 @@ TEST_CASE("routing builder: spec of the built-in table rebuilds the same bytes, 
   CHECK(bi.field_plan_id(v, routing_key("ZPX"), 3) == 0);                                              // the built-in is untouched
   for (unsigned o = 0; o < bi.version_count(); ++o)
     if (o != v) CHECK(site.field_plan_id(o, routing_key("ZPX"), 3) == 0);
+}
+
+// frugal: verifies ISS-268
+TEST_CASE("routing roles: the built-in table carries OBR-7/OBX-14 start and OBR-8 end; the byte round trip keeps them; a role-less file reads empty") {
+  const RoutingTable& bi = RoutingTable::builtin();
+  const auto roles = bi.time_roles();
+  REQUIRE(roles.size() == 3);
+  const auto has = [&](const char* seg, unsigned f, TimeRoleKind k) {
+    for (const TimeRole& r : roles)
+      if (r.tag == routing_key(seg) && r.field == f && r.role == k) return true;
+    return false;
+  };
+  CHECK(has("OBR", 7, TimeRoleKind::start));
+  CHECK(has("OBR", 8, TimeRoleKind::end));
+  CHECK(has("OBX", 14, TimeRoleKind::start));
+  CHECK(bi.spec().roles.size() == 3);
+
+  // load of a copy, and build_routing(spec()) reproduces the bytes (checked against the compiled-in file above too)
+  std::vector<std::uint8_t> out;
+  REQUIRE(build_routing(bi.spec(), out) == RoutingErr::ok);
+  CHECK(out.size() == generated::kRoutingFileSize);
+  RoutingTable t;
+  REQUIRE(RoutingTable::load(out, t) == RoutingErr::ok);
+  REQUIRE(t.time_roles().size() == 3);
+  CHECK(t.time_roles()[1].field == 8);
+
+  // no roles: header count and offset 0, empty span, same lookups
+  RoutingSpec none = bi.spec();
+  none.roles.clear();
+  REQUIRE(build_routing(none, out) == RoutingErr::ok);
+  RoutingTable t0;
+  REQUIRE(RoutingTable::load(out, t0) == RoutingErr::ok);
+  CHECK(t0.time_roles().empty());
+  CHECK(t0.field_plan_id(0, segment_tag("PID"), 7) == bi.field_plan_id(0, segment_tag("PID"), 7));
+
+  // a consistent file (valid hash) whose role block lies out of bounds, or holds a bad record: bad_layout
+  const auto rehash = [](std::vector<std::uint8_t>& b) {
+    Sha256 h;
+    h.update(b.data(), b.size() - 32);
+    h.final(b.data() + b.size() - 32);
+  };
+  REQUIRE(build_routing(bi.spec(), out) == RoutingErr::ok);
+  const auto good = out;
+  const auto put32 = [](std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) { std::memcpy(b.data() + at, &v, 4); };
+  auto bad = good;
+  put32(bad, 44, static_cast<std::uint32_t>(good.size() - 32 - 8));   // block runs past the body
+  rehash(bad);
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  bad = good;
+  put32(bad, 44, 16);   // inside the header area
+  rehash(bad);
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  bad = good;
+  bad[14] = 0xFF;   // count too large for the file
+  bad[15] = 0x7F;
+  rehash(bad);
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  bad = good;
+  bad[14] = 0;   // count 0 with a non-zero offset
+  bad[15] = 0;
+  rehash(bad);
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  bad = good;
+  bad[good.size() - 32 - 8 * 3 + 5] = 3;   // role value neither start nor end
+  rehash(bad);
+  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
 }
 
 // frugal: verifies REQ-064

@@ -83,6 +83,13 @@ tables:
   tristate_plan: tristate
   coded_types: {ID: code_hl7, IS: code_hl7, CE: code_c1, CWE: code_c1, CNE: code_c1}
 
+# Start/end time roles (ISS-268, DES-049 rule 5), the same for every version; data only, engines do not read them. A role field must be a dt
+# field in every version that has it; an end needs a start in its segment. Written to the H7FE2 role block.
+time_roles:
+  - {seg: OBR, field: 7, role: start}
+  - {seg: OBR, field: 8, role: end}
+  - {seg: OBX, field: 14, role: start}
+
 # Field overrides (R4): (segment, fields[, versions][, dt guard]) -> plan. First the fields a type cannot decide. `dt` limits an override to
 # versions where the field has that type; `versions` (labels such as v22) limits it by version; both optional. A narrowing plan (nm_i16,
 # nm_i32, nm_u16, nm_u32) needs an `approved` entry. Decision 2 (spec length <= 4 integer-only -> uint16, 5-9 -> uint32); the owner (Tony Pan)
