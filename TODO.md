@@ -20,10 +20,14 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
     - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234): `session-on-planextractor.md`,
       `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f), round 1 F4-F10 (F5, F8, F9
       kept; F4, F6, F7, F10 reverted; `step5-f4-f10.md`, docs/DESIGN.md), round 2 so far (R2, R3 kept; R0 retired, R1a
-      reverted; bugs ISS-266, ISS-270, ISS-271, ISS-176, ISS-214, ISS-245 fixed, ISS-211 found done). Next: R1 redesign (ISS-261,
-      batch-wide runs) then R1x/R6/R5/R4 (`step5-f4-f10.md`), fold anchoring DES-049 (ISS-267..269, `fold-order-independent.md`),
-      phase-2 gate decision (owner, after the frugal update), phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10;
-      later ISS-238 single named engine (`single-engine-items.json`).
+      reverted; bugs ISS-266, ISS-270, ISS-271, ISS-176, ISS-214, ISS-245 fixed, ISS-211 found done). Fold anchoring DES-049
+      (`fold-order-independent.md`): ISS-267 and ISS-268 (rule 5, `fold-content-impl.md`) done; ISS-269 (anomaly counters,
+      debug log; `fold-anomaly-counters.md`) steps 1-4 committed (520b8f5, docs 50cfc76), step 5 (C ABI, Python logging,
+      extractor `time.*`) in progress. Next: S3 row-metadata kinds (ISS-275) in the C ABI and Python (ABI 6); R1 redesign
+      (ISS-261, batch-wide runs) then R1x/R6/R5/R4 (`step5-f4-f10.md`; deferred patches in `build/meas/`: S4 ISS-276, S6
+      ISS-278, R5 ISS-263, G3 ISS-282, re-measure before use); phase-2 gate decision (owner; the frugal update has landed),
+      phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10; later ISS-238 single named engine
+      (`single-engine-items.json`).
     - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done
       (`night/step7-r8-and-fixes.md`).
     - **A.1.3 Remaining steps**: 6 rest (R6/R7/R13; `night/step6.md`, `dsl-shrink-proposal.md`); 8 SIMD tiers (R14);
@@ -31,8 +35,11 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
       12 spec validation (R15, CAP-008, waits for the spec YAML).
     - **A.1.4 Parity R24-R26** alongside steps 5 and 8: `night/r26-suite.md`.
 - **A.2 Test runtime reduction** (REQ-074, DES-048): `test-modules.md`, `test-modules-items.json`; ISS-248..256 in
-  progress, ISS-257 (impact.json phase 2) waits on frugal ISS-279..287 (`test-modules-frugal-items.json`) and ISS-278
-  (`frugal-test-lock-items.json`, concurrent-run lock); CI job ISS-247 (`ci-sanitizers-items.json`) once a CI service exists.
+  progress, ISS-257 (impact.json phase 2) unblocked (frugal updated; was waiting on frugal ISS-279..287,
+  `test-modules-frugal-items.json`, and ISS-278, `frugal-test-lock-items.json`); a full run takes ~6 min, mostly serial
+  pytest bench tests (`tests/test_bench_*`, ~260 s): options pytest `-n auto`, bench corpus tests `slow`;
+  CI job ISS-247 (`ci-sanitizers-items.json`) once a CI service exists. ctest labels: every test `unit`, 36 end-to-end tests
+  also `integration`, packaging `slow` (3ee2956, e63e182); frugal's ctest suite bugs (frugal ISS-328, 330, 331, 332) fixed.
 - **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests and
   packaging (after ISS-256).
 - **Smaller follow-ups**: ISS-237 (Buffer type, take reuse); u16 dict overflow and largest u8 code table checks; mark
@@ -56,20 +63,6 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
 ## Roadmap
 Order of work, owner decisions and open questions: `.frugal/plans/roadmap-2026-10-31.md` (items ISS-189 to ISS-208; API placement, names and deprecations: `docs/API_REVIEW.md`; renames: `docs/GLOSSARY.md`). The reorganization bullets above (packages, directories, engine split, documentation) belong to phase D of that roadmap and have no items yet.
 
-## Status 2026-11-07 (phase C done: `docs/API_REVIEW.md` section 5 is the plan; commits fa53372, 1dc1fb4, 6c68fbf)
-Directory layout decided; refactor plan R1-R26 and parity assessment (5.4) written with the owner's answers; items CAP-008,
-CON-010/011, REQ-071, DES-046, ISS-209..221 registered and approved. The reorganization bullets above now map to: docs -> R16
-(ISS-200, ISS-010); packages and directories -> the Directory layout table, R17, R21 (ISS-207 after the deletions);
-engine split -> R24 and the Directory layout (core/parse/dispatch/engines); clean-up -> R3-R13.
-Next, in order: ISS-209 (owner edits OBJ-001/DES-008, retires ISS-009); benches ISS-221, 217, 218, 219, 220
-(`.frugal/plans/r2-r23-bench.md`), owner runs them on a pinned core; decisions into R2/R10/R23/R24 Review cells; ABI 6 batch
-(ISS-208: R3, R9, R18, R19, R22); then 5.3 steps 4-12. Q6 (ISS-170) folds into the bench runs.
-
-## Status 2026-11-02 (phases A and B committed at `17114ba`; API review synced at `e0cab2c`, tag `phases-ab-done`)
-Done: ISS-198, 199, 204, 205, 195 (A); ISS-194, 193, 197, 201, 206, 189 and the `--budget 0` fix (B). Details and owner decisions: `.frugal/plans/roadmap-2026-10-31.md`, `.frugal/plans/phase-b.md`.
-Next, in order:
-1. Phase C (owner): review `docs/API_REVIEW.md` (ISS-190 placements, ISS-191 names, ISS-192 deprecations); `docs/GLOSSARY.md` renames before ISS-200.
-2. Read-only audit of `core/src/c_api.cpp` (binding-specific vs core logic; the C ABI gets its own directory); recorded in ISS-207 (`.frugal/items/ISS-207.md`).
-3. Phase D: ISS-200, 203, 202 (design first), 207, 208 (ABI policy incl. C++-only API: `docs/HL7CORE_PY.md` 4b, `docs/ABI_CHANGES.md`); register items for the reorganization bullets above after step 1.
-4. Phase E (owner, idle pinned core): Q6 = ISS-170 (also ISS-073, 100, 025); include ISS-199 before/after for `bed_rows`, hl7core-py `extract/4` timing, group 1 vs 100 contrast; pre-flight in the roadmap file; copy the built `_bench` (and `_testing`) extensions into the venv after each reinstall (`bench/RESULTS_NOTES.md`).
-Open: ISS-196 retired; REQ-053 reworded (`.frugal/items/REQ-053.md`); Session/`bed_rows` too_wide has a count but no error flag or position (verified in `core/src/bed_rows.cpp`; fix plan in the roadmap file; propose an issue via frugal-capture, ABI addition bundled with ISS-208). `docs/API_REVIEW.md` is updated to the current code and awaits your phase C review.
+## History
+Earlier status notes (phases A-C, 2026-11-02 and 2026-11-07) are in git history (`git log -p TODO.md`) and
+`.frugal/plans/roadmap-2026-10-31.md`.
