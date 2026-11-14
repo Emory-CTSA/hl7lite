@@ -232,19 +232,44 @@ def parse_message(prof: Profile, text, stream: Session | None = None, *, strict:
     return rec
 
 
-def _fmt_one(ns: int, tz, style: str) -> str | None:
-    if ns == INT64_MIN:
-        return None
-    sec, frac = divmod(int(ns), 1_000_000_000)
-    d = _dt.datetime.fromtimestamp(sec, tz)
-    f = f".{frac:09d}".rstrip("0") if frac else ""
-    off = d.utcoffset() or _dt.timedelta(0)
-    m = int(off.total_seconds() // 60)
-    sign, m = ("-" if m < 0 else "+"), abs(m)
+def _offsets_s(sec: np.ndarray, tz) -> np.ndarray:
+    """UTC offset in whole seconds per epoch second: per unique UTC hour, per element only in hours with a transition."""
+    if not hasattr(tz, "key"):  # fixed offset (utc or timezone)
+        return np.full(sec.shape, int(tz.utcoffset(None).total_seconds()), dtype=np.int64)
+
+    def off(t: int) -> int:
+        return int(_dt.datetime.fromtimestamp(t, tz).utcoffset().total_seconds())
+
+    hours, inv = np.unique(sec // 3600, return_inverse=True)
+    lo = np.fromiter((off(int(h) * 3600) for h in hours), np.int64, len(hours))
+    hi = np.fromiter((off(int(h) * 3600 + 3599) for h in hours), np.int64, len(hours))
+    res = lo[inv]
+    bad = np.flatnonzero((lo != hi)[inv])
+    for i in bad:
+        res[i] = off(int(sec[i]))
+    return res
+
+
+# frugal: ISS-244
+def _format_array(a: np.ndarray, tz, style: str) -> np.ndarray:
+    out = np.full(a.shape, None, dtype=object)
+    ok = a != INT64_MIN
+    v = a[ok]
+    if v.size == 0:
+        return out
+    off = _offsets_s(v // 1_000_000_000, tz)
+    base = np.datetime_as_string((v + off * 1_000_000_000).astype("datetime64[ns]"), unit="ns")
+    # 'YYYY-MM-DDTHH:MM:SS.fffffffff' -> trim trailing zeros of the fraction, then a bare '.'
+    base = np.char.rstrip(np.char.rstrip(base, "0"), ".")
+    mins, inv = np.unique(off // 60, return_inverse=True)
     if style == "hl7":
-        return f"{d:%Y%m%d%H%M%S}{f}{sign}{m // 60:02d}{m % 60:02d}"
-    tail = "Z" if tz is _dt.timezone.utc else f"{sign}{m // 60:02d}:{m % 60:02d}"
-    return f"{d:%Y-%m-%dT%H:%M:%S}{f}{tail}"
+        base = np.char.replace(np.char.replace(np.char.replace(base, "-", ""), ":", ""), "T", "")
+        tails = [f"{'-' if m < 0 else '+'}{abs(int(m)) // 60:02d}{abs(int(m)) % 60:02d}" for m in mins]
+    else:
+        tails = ["Z" if tz is _dt.timezone.utc else f"{'-' if m < 0 else '+'}{abs(int(m)) // 60:02d}:{abs(int(m)) % 60:02d}"
+                 for m in mins]
+    out[ok] = np.char.add(base, np.array(tails)[inv.reshape(-1)]).astype(object)
+    return out
 
 
 # frugal: ISS-132
@@ -260,9 +285,5 @@ def format_time(ns, prof: Profile | None = None, style: str = "iso", zone: str =
             from zoneinfo import ZoneInfo
             tz = ZoneInfo(prof.zone)
     if np.ndim(ns) == 0:
-        return _fmt_one(int(ns), tz, style)
-    a = np.asarray(ns, dtype=np.int64)
-    out = np.empty(a.shape, dtype=object)
-    for i, v in enumerate(a.ravel()):
-        out.flat[i] = _fmt_one(int(v), tz, style)
-    return out
+        return _format_array(np.array([int(ns)], dtype=np.int64), tz, style)[0]
+    return _format_array(np.asarray(ns, dtype=np.int64), tz, style)

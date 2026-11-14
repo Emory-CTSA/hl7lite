@@ -386,6 +386,56 @@ def test_format_time_fixed_offset_profile(emory_json, prof):
     assert hc.format_time(ns, fx, zone="utc") == "2000-01-01T17:00:00Z"
 
 
+def _fmt_one_ref(ns, tz, style):  # the pre-ISS-244 per-element formatter
+    import datetime as dt
+    if ns == hc.INT64_MIN:
+        return None
+    sec, frac = divmod(int(ns), 1_000_000_000)
+    d = dt.datetime.fromtimestamp(sec, tz)
+    f = f".{frac:09d}".rstrip("0") if frac else ""
+    m = int((d.utcoffset() or dt.timedelta(0)).total_seconds() // 60)
+    sign, m = ("-" if m < 0 else "+"), abs(m)
+    if style == "hl7":
+        return f"{d:%Y%m%d%H%M%S}{f}{sign}{m // 60:02d}{m % 60:02d}"
+    tail = "Z" if tz is dt.timezone.utc else f"{sign}{m // 60:02d}:{m % 60:02d}"
+    return f"{d:%Y-%m-%dT%H:%M:%S}{f}{tail}"
+
+
+def _ns(iso):
+    return int(np.datetime64(iso, "ns").astype(np.int64))
+
+
+# frugal: verifies ISS-244
+@pytest.mark.parametrize("zone", ["America/New_York", "Africa/Monrovia", "UTC", "fixed"])
+@pytest.mark.parametrize("style", ["iso", "hl7"])
+def test_format_time_matches_reference(emory_json, zone, style):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    d = json.loads(emory_json)
+    if zone == "fixed":
+        d["tz"] = {"fixed_offset_minutes": -330}
+        tz = dt.timezone(dt.timedelta(minutes=-330))
+    else:
+        d["tz"] = {"zone": zone}
+        tz = ZoneInfo(zone)
+    p = hc.load_profile(d)
+    rng = np.random.default_rng(244)
+    parts = [
+        rng.integers(-3 * 10**18, 4 * 10**18, 2000),
+        np.array([hc.INT64_MIN, 0, 999_999_999, 1_000_000_000, -1, 1_500_000_000], dtype=np.int64),
+    ]
+    step = 60 * 10**9
+    for iso in ("2024-03-10T06:00", "2024-11-03T05:00", "1972-01-07T00:00"):  # NY gap, NY fold, Monrovia
+        t0 = _ns(iso)
+        parts.append(t0 + np.arange(-120, 121, dtype=np.int64) * step + 123_000_000)
+        parts.append(t0 + np.arange(-120, 121, dtype=np.int64) * 7 * 10**9)
+    a = np.concatenate(parts)
+    got = hc.format_time(a, p, style=style)
+    assert got.tolist() == [_fmt_one_ref(int(v), tz, style) for v in a]
+    assert hc.format_time(int(a[5]), p, style=style) == _fmt_one_ref(int(a[5]), tz, style)
+    assert hc.format_time(hc.INT64_MIN, p, style=style) is None
+
+
 # frugal: verifies ISS-132
 def test_arrow_and_pandas_views(prof):
     pa = pytest.importorskip("pyarrow")
