@@ -102,10 +102,18 @@ order the cells are read in, and a message across the rollback resolves each tim
    time equal to MSH-7's wall time takes MSH-7's occurrence;
 5. (no usable anchor; ISS-268) content evidence: the start/end roles of OBR-7, OBR-8 and OBX-14 and the sender's content flag
    (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
-6. otherwise `ambiguous_default` (counted `fold_second` when it is the second; a `fold_unresolved` counter is ISS-269).
+6. otherwise `ambiguous_default` (counted `fold_second` when it is the second, and `fold_unresolved`; ISS-269).
 Session, `BedRowBuilder` and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
 throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's
 owner to begin it.
+Fold anomaly counters (ISS-269, DES-049; `time.<name>` in every report, always on, no `tz` key): `fold_out_of_order` and
+`fold_ambiguous` (messages, per fold window), `fold_delay_not_learned` (message), `fold_end_before_start` (OBR-7/OBR-8 or
+OBX-14 start/end pair, end strictly before start, one of them a fold value), `fold_unresolved` (value). The cause counters and
+`fold_unresolved` add up independently. Counted once per message at the owner's successful end of the message; a rejected or a
+thrown (rolled-back) message counts nothing; content `fold_unresolved` is per stored value, so a throwing store call keeps it.
+The end check runs only for a message that resolved a fold cell. Debug: a sink (`set_debug_log`, docs/DESIGN.md) gets one line
+per event, `hl7core: fold_out_of_order message 41 MSH[1]-7 (rule 3d)`: the message ordinal and the field, never a time value,
+MSH-10 or sender; off by default.
 
 Leap second (ISS-136, REQ-020). The epoch has none, so `23:59:60` written on 06-30 or 12-31 (fractions allowed, with or
 without an offset) is 23:59:59 plus one second: next-day 00:00:00 with the same fraction, which then goes through the

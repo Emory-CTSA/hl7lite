@@ -149,6 +149,14 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `begin_message(const Message&)` now keeps the `Message` pointer, which must outlive the message's cells. File format: H7FE2 gains
   a role block (8-byte records after the blocks, before the SHA trailer; header u16@14 count, u32@44 offset); an older file reads
   as no roles. New profile keys: none.
+- Added, additive in ABI 6 without a bump (ISS-269, DES-049; owner Q1-Q6 2026-11-13): `hl7c_session_set_debug_log` and
+  `hl7c_extractor_set_debug_log` (a sink `void (*fn)(void* user, const char* line)` and `user`; `nullptr` off; one line per counted
+  fold anomaly, no time value; format in docs/DESIGN.md). Five counters appended to `TimeCounter`: `fold_out_of_order`,
+  `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; `hl7c_session_counter` reports them as
+  `time.<name>`. Fix: `hl7c_extractor_counter` now reports `time.<name>` for every `TimeCounter` (before, `for_each_counter(BatchReport)`
+  left out `BatchReport::time`, so an extractor never reported any `time.*` counter, `gap_shifted` and `fold_second` included).
+  abi_surface.txt regenerated (pending step 5). C++ only: `TimeResolver::take_counts(std::uint64_t* time, std::size_t message_index)`
+  and `set_debug_log` (also on Session, BedRowBuilder, PlanExtractor); `time_counter_name` is declared in `report.hpp`.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

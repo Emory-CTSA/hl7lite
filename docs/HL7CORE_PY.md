@@ -173,7 +173,7 @@ the copying path (`string` / `binary` / `list_`). `Outputs.to_arrow()` and `Sess
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), ...), `time[err]` (`bad_time`, `bad_offset`,
-`too_short`, `gap_shifted`, `fold_second`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
+`too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
 Per-message problems are values (Outcome/Report), never exceptions. `take()` and `add_list()` each issue at most one
@@ -182,6 +182,11 @@ Per-message problems are values (Outcome/Report), never exceptions. `take()` and
 Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
 ABI mismatch is `ImportError` at import (REQ-069).
+
+Fold debug (ISS-269; pending step 5 code): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly
+(`hl7core: fold_ambiguous message 7 MSH[1]-7 (rule 3)`): the message ordinal and the field, never a time value, MSH-10 or sender
+(docs/DESIGN.md). The binding installs a sink on `hl7c_session_set_debug_log` / `hl7c_extractor_set_debug_log`, no environment
+variable. The extractor's counters are `report()["time"]` too, now that `hl7c_extractor_counter` reports `time.*`.
 
 Profile: `dispatch` keeps its rule form; three additions replace hl7lite's hard-coded factory and `Signal` names.
 
