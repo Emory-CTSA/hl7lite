@@ -33,7 +33,7 @@
   {"name": "bench-ext-go", "tests": ["tests/test_bench_ext_go.py"], "srcs": ["bench/runners/go/*"], "depends_on": ["bench-harness"]},
   {"name": "bench-ext-cppsplit", "tests": ["tests/test_bench_ext_cppsplit.py"], "srcs": ["bench/runners/cpp/split_baseline.cpp"], "depends_on": ["bench-harness"]},
   {"name": "packaging", "runner": "ctest", "tests": ["tests/test_packaging_guard.py"], "shared": ["cmake/*", "tests/packaging/*", "bindings/python/pyproject.toml"], "depends_on": []},
-  {"name": "test-infra", "tests": ["tests/test_conftest_exit.py", "tests/test_impact_policy.py"], "depends_on": []}
+  {"name": "test-infra", "tests": ["tests/test_conftest_exit.py", "tests/test_impact_policy.py", "tests/unit/test_conftest_baseline.py"], "depends_on": []}
  ],
  "integration": {},
  "impl_seeds": {},

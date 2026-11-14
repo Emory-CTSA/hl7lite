@@ -14,7 +14,7 @@ LOOKUPS = select.build_lookups(CFG, ROOT)
 
 SCENARIOS = [
     "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml", "schema/numeric_sample.yaml", "schema/generated/records.hpp",
-    "core/include/hl7core/hl7core_c.h", "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
+    "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
     "hl7core_pybuild.py", "environment.yml",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
     "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/bench_c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
@@ -104,3 +104,11 @@ def test_each_contestant_test_file_is_owned_by_one_component():
                     ("tests/test_bench_ext_rust.py", "bench-ext-rust"), ("tests/test_bench_ext_go.py", "bench-ext-go"),
                     ("tests/test_bench_ext_cppsplit.py", "bench-ext-cppsplit")):
         assert owners[f] == comp
+
+
+# frugal: verifies ISS-257  the C header is the cabi surface (owner 2026-11-14), not a run-everything scenario
+def test_c_header_edit_runs_cabi_and_its_dependents():
+    path = "core/include/hl7core/hl7core_c.h"
+    assert select.classify(path, CFG["class_rules"]) != "all"
+    res = select.decide(CFG, [path], {"affected": []}, lookups=LOOKUPS)
+    assert res["mode"] == "narrow"

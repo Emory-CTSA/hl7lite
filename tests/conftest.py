@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
-_HL7LITE_DIR = Path(__file__).resolve().parent / "hl7lite"
 _REFS = ("0.1.0", "0.1.5", "0.2.0")
 
 
@@ -18,9 +17,14 @@ def pytest_addoption(parser):
     g.addoption("--backend", default="hl7lite", choices=("hl7lite", "hl7core"), help="backend for tests/hl7lite (hl7core: tests/hl7core_py/compat.py; run tests/hl7lite on its own)")
 
 
-def _covers_hl7lite_dir(config):
+def _covers_repo_tests(config):
+    """Any run that includes a repo test binds the baseline: tests/hl7lite and the bench hl7lite contestants
+    (tests/test_bench_*) import hl7lite, so a run of a bench file alone needs it as much as a full run does."""
+    tests = Path(__file__).resolve().parent
+    if not (tests.parent / "tools" / "hl7lite_ref.sh").exists():
+        return False  # a conftest copied out of the repo
     args = [a.split("::")[0] for a in config.args] or [str(config.rootpath / t) for t in config.getini("testpaths")]
-    return any(Path(a).resolve().is_relative_to(_HL7LITE_DIR) or _HL7LITE_DIR.is_relative_to(Path(a).resolve()) for a in args)
+    return any(Path(a).resolve().is_relative_to(tests) or tests.is_relative_to(Path(a).resolve()) for a in args)
 
 
 def pytest_configure(config):
@@ -32,8 +36,8 @@ def pytest_configure(config):
         return
     ref = config.getoption("--hl7lite-ref") or os.environ.get("HL7LITE_REF")
     if not ref:
-        if not _covers_hl7lite_dir(config):
-            config._hl7lite_version = "none"  # nothing under tests/hl7lite runs: no baseline is bound
+        if not _covers_repo_tests(config):
+            config._hl7lite_version = "none"  # no repo test runs (a copied conftest): no baseline is bound
             return
         ref = "0.2.0"
     if ref in _REFS:
