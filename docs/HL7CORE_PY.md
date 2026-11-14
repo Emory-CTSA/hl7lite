@@ -175,9 +175,10 @@ Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `
 `too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
-Per-message problems are values (Outcome/Report), never exceptions. `take()` and `add_list()` each issue at most one
-`hc.Hl7CoreWarning(UserWarning)` with the nonzero counts since the previous warning: `dropped_no_pid`, `pid_conflict`,
-`no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core take: dropped_no_pid=2, unknown=1`.
+Per-message problems are values (Outcome/Report), never exceptions. `add()` (that message), and `add_many()`, `add_list()`, `add_buffer()` (once per call)
+issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of that call: `dropped_no_pid`, `pid_conflict`,
+`no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
+`take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
 Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
 ABI mismatch is `ImportError` at import (REQ-069).

@@ -184,6 +184,11 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
 - ISS-241 (R11): no C ABI change. `Batch.extras_table` and `hl7core.HAS_EXTRAS_TABLE` left `hl7core._core` / `hl7core` (removed); the
   same pivot is the benchmark wrapper `hl7core.bench.segment_field_table(batch, col, segment, fields=None, row=-1)`, flag
   `hl7core.bench.HAS_SEGMENT_FIELD_TABLE`. Supersedes D3 (keep in the binding, renamed).
+- ISS-240 (R11): no C ABI change. `_core.split_buffer` and `Session.add_buffer` scan the buffer once (was twice).
+- ISS-243 (R12): no C ABI change. Python only: `Records` uses one Arrow path (`copy=True` casts to string/binary), `KindBatch` and
+  the other R22 aliases are removed, `Outputs.patient_to_segment` is removed (was always empty); `hl7core` is split into
+  `records.py`, `profile.py`, `session.py`.
+- ISS-244 (R12): no C ABI change. Python only: `format_time` is vectorized (per-hour zone offsets), same values.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

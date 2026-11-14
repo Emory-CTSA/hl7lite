@@ -4,7 +4,8 @@ Message in -> typed columnar batches (Records) per profile message kind (numpy v
 only on request. Message kinds come from the profile `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
 the record it fills (`kinds.<k>.record`); no site literal here. Two
 association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds);
-plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per take()/add_list() (ISS-145).
+plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per add/add_many/add_list/add_buffer
+call with that call's counts, none at take() (ISS-242).
 Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
 Threading (REQ-033, docs/DESIGN.md): a Profile is immutable and shared by any number of threads; a Session (message buffer,
