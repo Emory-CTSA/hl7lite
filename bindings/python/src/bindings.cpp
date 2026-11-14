@@ -255,6 +255,24 @@ int32_t split_mode(const std::string& s) {
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
 }
 
+// Message spans of a buffer: one hl7c_split_buffer call with room for len/256+1 spans, a second (exact) call only when
+// the buffer has more. frugal: ISS-240
+void split_spans(std::string_view v, int32_t mode, std::vector<int64_t>& off, std::vector<int64_t>& len, const char* what) {
+  const int64_t size = static_cast<int64_t>(v.size());
+  const int64_t cap = size / 256 + 1;
+  int64_t n = 0;
+  off.resize(static_cast<size_t>(cap));
+  len.resize(static_cast<size_t>(cap));
+  check(hl7c_split_buffer(v.data(), size, mode, off.data(), len.data(), cap, &n), what);
+  if (n > cap) {
+    off.resize(static_cast<size_t>(n));
+    len.resize(static_cast<size_t>(n));
+    check(hl7c_split_buffer(v.data(), size, mode, off.data(), len.data(), n, &n), what);
+  }
+  off.resize(static_cast<size_t>(n));
+  len.resize(static_cast<size_t>(n));
+}
+
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
 // goes to d[group][key], a name without a group to d[name]. frugal: ISS-208
 py::dict report(const hl7c_session* s) {
@@ -496,15 +514,11 @@ PYBIND11_MODULE(_core, m) {
     }
     return l;
   });
-  m.def("split_buffer", [](const py::object& buf, const std::string& split) {
-    const std::string_view v = msg_view(buf);
-    const int32_t mode = split_mode(split);
-    int64_t n = 0;
-    check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, nullptr, nullptr, 0, &n), "split_buffer");
-    py::array_t<int64_t> off(n), len(n);
-    check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, off.mutable_data(), len.mutable_data(), n, &n),
-          "split_buffer");
-    return py::make_tuple(off, len);
+  m.def("split_buffer", [](const py::object& buf, const std::string& split) {  // frugal: ISS-240
+    std::vector<int64_t> off, len;
+    split_spans(msg_view(buf), split_mode(split), off, len, "split_buffer");
+    return py::make_tuple(py::array_t<int64_t>(static_cast<py::ssize_t>(off.size()), off.data()),
+                          py::array_t<int64_t>(static_cast<py::ssize_t>(len.size()), len.data()));
   }, py::arg("buffer"), py::arg("split") = "auto");
 
   // frugal: ISS-132
@@ -581,18 +595,20 @@ PYBIND11_MODULE(_core, m) {
         }
         return py::make_tuple(kinds, errors, rows, p2b, cids);
       }, py::arg("messages"), py::arg("source_offsets") = py::none(), py::arg("base") = 0)
-      // hl7c_split_buffer, then one add per message with its byte offset (hl7c_session_add_buffer is gone at ABI 6, R17)
-      .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {
+      // split once, then one hl7c_session_add_many with the byte offsets (hl7c_session_add_buffer is gone at ABI 6, R17)
+      .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {  // frugal: ISS-240
         const std::string_view v = msg_view(buf);
-        const int32_t mode = split_mode(split);
-        int64_t n = 0;
-        check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, nullptr, nullptr, 0, &n), "add_buffer");
-        std::vector<int64_t> off(static_cast<size_t>(n)), len(static_cast<size_t>(n));
-        check(hl7c_split_buffer(v.data(), static_cast<int64_t>(v.size()), mode, off.data(), len.data(), n, &n), "add_buffer");
-        for (int64_t i = 0; i < n; ++i)
-          check(hl7c_session_add(s.s, v.data() + off[static_cast<size_t>(i)], len[static_cast<size_t>(i)], off[static_cast<size_t>(i)],
-                                 nullptr), "add_buffer");
-        return n;
+        std::vector<int64_t> off, len;
+        split_spans(v, split_mode(split), off, len, "add_buffer");
+        const size_t n = off.size();
+        std::vector<const char*> ptrs(n);
+        std::vector<size_t> lens(n);
+        for (size_t i = 0; i < n; ++i) {
+          ptrs[i] = v.data() + off[i];
+          lens[i] = static_cast<size_t>(len[i]);
+        }
+        check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), off.data(), n, nullptr), "add_buffer");
+        return static_cast<int64_t>(n);
       }, py::arg("buffer"), py::arg("split") = "auto")
       .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
