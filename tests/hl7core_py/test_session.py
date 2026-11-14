@@ -523,3 +523,30 @@ def test_waveform_period_applies_to_preceding_samples_and_empty_obr8_is_obr7(pro
     assert all(r["obr_end_ns"] == r["obr_start_ns"] is not None for r in rows)
     e = s.report().errors
     assert (e["no_period"], e["skipped_obx"], e.get("period_unit", 0)) == (1, 1, 0)
+
+
+def _fold_msg(cid, msh7):   # New_York 2020-11-01 fold window; OBR-7 and OBX-14 at 00:30 (before the fold)
+    return (f"MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|{msh7}||ORU^R01|{cid}|P|2.3\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||"
+            "19000101|M\rPV1|1|I|UNIT-A-BED1\rOBR|1||OBS1|182777000^monitoring of patient^SCT|||202011010030||||UNIT-A-BED1\r"
+            "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||N|||F|||202011010030\r")
+
+
+# frugal: verifies ISS-269
+def test_fold_anomaly_counters_and_debug_lines_on_the_hl7core_logger(prof, caplog):
+    msgs = [_fold_msg("F1", "202011010150"), _fold_msg("F2", "202011010140")]   # first seen in the window (rule 6), then rule 3b
+    with caplog.at_level("INFO", logger="hl7core"):
+        s = hc.Session(prof)
+        for m in msgs:
+            s.add(m)
+    assert not [r for r in caplog.records if r.name == "hl7core"]   # nothing at INFO
+    assert {k: v for k, v in s.report()["time"].items() if k.startswith("fold_") and k != "fold_second"} == {
+        "fold_unresolved": 1, "fold_out_of_order": 1}
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="hl7core"):
+        s = hc.Session(prof)
+        for m in msgs:
+            s.add(m)
+    lines = [r.getMessage() for r in caplog.records if r.name == "hl7core"]
+    assert lines == ["hl7core: fold_unresolved message 0 MSH[1]-7 (rule 6)", "hl7core: fold_out_of_order message 1 MSH[1]-7 (rule 3b)"]
+    assert all(r.levelname == "DEBUG" for r in caplog.records if r.name == "hl7core")
+    assert not any("2020" in x or "F1" in x or "F2" in x for x in lines)   # no time text, no MSH-10

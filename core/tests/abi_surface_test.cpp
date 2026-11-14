@@ -107,6 +107,33 @@ std::string drop_param_name(const std::string& p) {
   return join(t, n);
 }
 
+std::string normalize_params(const std::string& list);
+
+// One parameter: a function pointer "void (*fn)(void*, const char*)" -> "void (*)(void*, const char*)"; else drop_param_name.
+std::string normalize_param(const std::string& p) {
+  size_t star = p.find("(*");
+  if (star == std::string::npos) return drop_param_name(p);
+  size_t close = p.find(')', star), lp = p.find('(', close), rp = p.rfind(')');
+  if (close == std::string::npos || lp == std::string::npos || rp < lp) return drop_param_name(p);
+  return join(tokens(p.substr(0, star)), tokens(p.substr(0, star)).size()) + " (*)(" +
+         normalize_params(p.substr(lp + 1, rp - lp - 1)) + ")";
+}
+
+// Split at paren depth 0 only (a callback parameter's own commas stay inside it), normalize each, join with ", ".
+std::string normalize_params(const std::string& list) {
+  std::string out, cur;
+  int depth = 0;
+  auto flush = [&] { out += (out.empty() ? "" : ", ") + normalize_param(cur); cur.clear(); };
+  for (char c : list) {
+    if (c == '(') ++depth;
+    else if (c == ')') --depth;
+    if (c == ',' && depth == 0) flush();
+    else cur += c;
+  }
+  flush();
+  return out;
+}
+
 // frugal: ISS-185
 Surface header_surface(const std::string& hdr_path, const std::string& schema_path, bool with_defines_and_funcs) {
   Surface s;
@@ -176,9 +203,7 @@ Surface header_surface(const std::string& hdr_path, const std::string& schema_pa
       size_t lp = d.find('('), rp = d.rfind(')');
       auto head = tokens(d.substr(0, lp));
       std::string name = head.back(), ret = join(head, head.size() - 1);
-      std::string params;
-      std::istringstream ps(d.substr(lp + 1, rp - lp - 1));
-      for (std::string p; std::getline(ps, p, ',');) params += (params.empty() ? "" : ", ") + drop_param_name(p);
+      std::string params = normalize_params(d.substr(lp + 1, rp - lp - 1));
       s["func " + name] = ret + " (" + params + ")";
     }
   }
@@ -443,6 +468,16 @@ int run_selftest() {
     if (compare(s, cur).report.find("hl7c_removed_function") == std::string::npos) {
       std::cerr << "selftest FAIL: report does not name the removed item\n";
       ++bad;
+    }
+  }
+  {   // function-pointer parameter: nested comma kept, callback parameter name dropped
+    const std::string want = "hl7c_session*, void (*)(void*, const char*), void*";
+    for (const char* cb : {"fn", "other_name"}) {
+      std::string got = normalize_params(std::string("hl7c_session* s, void (*") + cb + ")(void* u, const char* m), void* ud");
+      if (got != want) {
+        std::cerr << "selftest FAIL: function-pointer parameter (" << cb << "): got '" << got << "'\n";
+        ++bad;
+      }
     }
   }
   if (bad == 0) std::cout << "abi_surface selftest: ok\n";

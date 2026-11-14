@@ -476,8 +476,15 @@ void hl7c_extractor_reset_report(hl7c_extractor* e) {
   e->counters_stale = true;
 }
 
+// frugal: ISS-269  the extractor's own fold stream debug sink (PlanExtractor::set_debug_log); NULL fn: off
+hl7c_status hl7c_extractor_set_debug_log(hl7c_extractor* e, void (*fn)(void* user, const char* line), void* user) {
+  if (!e) return err(HL7C_E_ARG, 0);
+  e->ex->set_debug_log(fn, user);
+  return ok();
+}
+
 // frugal: ISS-224  the extractor counters by name, the shape of hl7c_session_counter: records, rows, typed, extras, then the
-// BatchReport visitor (undecoded, escaped_names, dict_full, numbers.*)
+// BatchReport visitor (undecoded, escaped_names, dict_full, numbers.*, bad_utf8, time.*: ISS-269)
 hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);
@@ -720,6 +727,13 @@ void hl7c_session_reset_report(hl7c_session* s) {
   if (!s) return;
   s->rb.reset_report();
   s->counters_stale = true;
+}
+
+// frugal: ISS-269  the session's fold stream debug sink (BedRowBuilder::set_debug_log); NULL fn: off
+hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user) {
+  if (!s) return err(HL7C_E_ARG, 0);
+  s->rb.set_debug_log(fn, user);
+  return ok();
 }
 
 }  // extern "C"

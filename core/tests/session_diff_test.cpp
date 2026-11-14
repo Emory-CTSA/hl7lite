@@ -364,7 +364,7 @@ std::vector<string> edge_time_messages() {
   m.push_back(from("R5F", far, "T25") + pid + obr(vit, "202011010121", "") + obx(1, "27", "202011010121"));
   m.push_back(span("R5G", "", "T26", {"202011010101", "202011010100", "202011010159", "202011010158"}));
   m.push_back(span("R5H", "", "T27", {"202011010100", "202011010158", "202011010101", "202011010159"}));
-  // frugal: verifies ISS-269  fold anomalies: MSH-7 first seen in the window then rule 3b, a step back of L outside the windows,
+  // ISS-269 fold anomaly edges: MSH-7 first seen in the window then rule 3b, a step back of L outside the windows,
   // rule 5c ambiguous, a rule 5 end before its start
   m.push_back(from("F3A", "202011010150", "T28") + pid + obr(vit, "202011010030", "") + obx(1, "30", "202011010030"));
   m.push_back(from("F3A", "202011010140", "T29") + pid + obr(vit, "202011010030", "") + obx(1, "31", "202011010030"));
@@ -389,6 +389,7 @@ std::vector<string> split(const string& data, std::size_t max) {
 // frugal: verifies ISS-234
 // frugal: verifies REQ-068
 // frugal: verifies ISS-268  (rule 5 edges in edge_time_messages)
+// frugal: verifies ISS-269  (fold anomaly edges in edge_time_messages)
 TEST_CASE("session differential: the new Session equals BedRowBuilder except the listed R25 differences", "[session_diff]") {
   const LoadResult lr = load_profile(slurp(kProfile));
   REQUIRE(lr.ok());

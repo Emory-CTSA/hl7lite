@@ -184,3 +184,21 @@ def test_uint32_column_and_unsigned_integer_nm_overrides():
     raw = b.data(2, 6).tobytes()
     assert b"-1" in raw and b"4294967296" in raw   # the bad text is kept in extras
     assert "4294967295" in hl7core.canonical_text(b)
+
+
+# frugal: verifies ISS-269
+def test_extractor_report_time_and_fold_debug_lines(caplog):
+    prof = '{"profile_format":1,"name":"c","tz":{"zone":"America/New_York"}}'
+    e = hl7core.Extractor(prof)
+    e.bind("MSH", 7, 0, 3)
+    e.set_extras(3)
+    b = hl7core.new_batch([("t", "timestamp_ns", True), ("p", "uint8", True), ("z", "int16", True), ("ex", "extras")])
+    assert e.report()["time"] == {}
+    with caplog.at_level("DEBUG", logger="hl7core"):
+        for cid, ts in (("F1", "202011010150"), ("F2", "202011010140")):   # New_York fold: first seen (rule 6), then rule 3b
+            e.store_message(b, f"MSH|^~\\&|APP|FAC|A|B|{ts}||ORU^R01|{cid}|P|2.6\r")
+    lines = [r.getMessage() for r in caplog.records if r.name == "hl7core"]
+    assert lines == ["hl7core: fold_unresolved message 0 MSH[1]-7 (rule 6)", "hl7core: fold_out_of_order message 1 MSH[1]-7 (rule 3b)"]
+    t = e.report()["time"]
+    assert (t["fold_unresolved"], t["fold_out_of_order"]) == (1, 1) and "fold_ambiguous" not in t
+    assert not any(k.startswith("time.") for k in e.report())

@@ -55,9 +55,27 @@ py::array view(py::object self, const py::dtype& dt, const hl7c_span& sp) {
   return a;
 }
 
+// frugal: ISS-269  the fold debug sink of a Session / Extractor: logging.getLogger("hl7core").debug(line). The core calls it only
+// inside add / store (the GIL is held: no call releases it), once per counted fold anomaly; a logging error never reaches the core.
+void debug_sink(void* user, const char* line) {
+  try {
+    py::object s = py::reinterpret_steal<py::object>(PyUnicode_DecodeUTF8(line, static_cast<Py_ssize_t>(std::strlen(line)), "replace"));
+    if (!s) throw py::error_already_set();
+    (*static_cast<py::object*>(user))(s);
+  } catch (py::error_already_set& e) {
+    e.discard_as_unraisable("hl7core debug log");
+  } catch (...) {
+  }
+}
+
+// The bound `debug` of the "hl7core" logger (a module-level singleton); installed on every handle, so enabling the logger at DEBUG
+// at any time turns the lines on. frugal: ISS-269
+py::object debug_logger() { return py::module_::import("logging").attr("getLogger")("hl7core").attr("debug"); }
+
 // frugal: REQ-067
 struct Extractor {
   hl7c_extractor* e = nullptr;
+  py::object debug;   // ISS-269: debug_sink's target (~Extractor frees e before the members go)
   Extractor() = default;
   Extractor(const Extractor&) = delete;
   Extractor& operator=(const Extractor&) = delete;
@@ -208,6 +226,7 @@ struct Profile {
 // ABI 5 session: one per thread (or stream); the GIL is held for every call (never released, Q27).
 struct Session {
   hl7c_session* s = nullptr;
+  py::object debug;   // ISS-269: debug_sink's target
   Session() = default;
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
@@ -358,6 +377,8 @@ PYBIND11_MODULE(_core, m) {
           const std::string js = profile_json.cast<std::string>();
           check(hl7c_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "Extractor");
         }
+        x->debug = debug_logger();
+        check(hl7c_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor");   // frugal: ISS-269
         return x;
       }), py::arg("profile_json") = py::none())
       .def("bind", [](Extractor& s, const std::string& segment, int field, int col, int ncols) {
@@ -398,8 +419,10 @@ PYBIND11_MODULE(_core, m) {
         check(hl7c_extractor_store_rows(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str()), "store_rows");
       }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX")
       .def("report", [](Extractor& s) {
-        // frugal: ISS-224  from the named-counter enumeration; "numbers." keys lose the prefix, error = too_wide > 0
-        py::dict d;
+        // frugal: ISS-224  from the named-counter enumeration; "numbers." keys lose the prefix, error = too_wide > 0;
+        // frugal: ISS-269  "time.<name>" goes to d["time"][name] (nonzero only), as Session.report()
+        py::dict d, time;
+        d["time"] = time;
         int64_t too_wide = 0;
         for (int32_t i = 0;; ++i) {
           const char* n = nullptr;
@@ -408,6 +431,11 @@ PYBIND11_MODULE(_core, m) {
           if (st.code == HL7C_E_RANGE && st.position == i) break;
           check(st, "report");
           std::string_view name(n);
+          if (name.rfind("time.", 0) == 0) {
+            name.remove_prefix(5);
+            time[py::str(name.data(), name.size())] = v;
+            continue;
+          }
           if (name.rfind("numbers.", 0) == 0) name.remove_prefix(8);
           if (name == "too_wide") too_wide = v;
           d[py::str(name.data(), name.size())] = v;
@@ -494,6 +522,8 @@ PYBIND11_MODULE(_core, m) {
         if (st.code == HL7C_E_RANGE)
           throw std::invalid_argument("kinds: not a bed kind of the profile: " + names.at(static_cast<std::size_t>(st.position)));
         check(st, "Session");
+        x->debug = debug_logger();
+        check(hl7c_session_set_debug_log(x->s, debug_sink, &x->debug), "Session");   // frugal: ISS-269
         return x;
       }), py::arg("profile"), py::arg("kinds") = py::none(), py::arg("patient_to_bed") = true, py::arg("adt") = true)
       .def("bed_kinds", [](const Session& s) {

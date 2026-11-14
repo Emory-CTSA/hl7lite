@@ -172,11 +172,16 @@ HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report*
  * overflows), then numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
  * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none), then (ISS-271,
  * additive) bad_utf8 (string cells with invalid UTF-8 under untrusted text, stored null or empty), first_bad_utf8_index and
- * first_bad_utf8_pos (as the first_too_wide pair, -1 none).
+ * first_bad_utf8_pos (as the first_too_wide pair, -1 none), then (ISS-269, additive) time.<name> for every nonzero time counter
+ * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name.
  * The same values as hl7c_report (error = too_wide > 0). *name is valid until the next store, reset_report or counter call
  * that rebuilds the list. Added in ABI 6 (additive). */
 HL7C_API hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly of the extractor's own time
+ * stream, during the store call that counts it; line (NUL-terminated, valid only during the call) names the counter, the message
+ * (batch row) and the field, never a time value (docs/DESIGN.md). fn NULL: off (the default). NULL e: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_extractor_set_debug_log(hl7c_extractor* e, void (*fn)(void* user, const char* line), void* user);
 
 /* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/bed_rows.hpp, docs/HL7CORE_PY.md) ----
  * A profile handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
@@ -277,12 +282,16 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
- *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second);
+ *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
  *   different). *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that
+ * counts it (the message's successful end); line as hl7c_extractor_set_debug_log, the message named by its ordinal since
+ * hl7c_session_reset_report. fn NULL: off (the default). NULL s: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user);
 
 /* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
  * core/bench_c/include/hl7core/bench/scan_c.h); they are not part of this ABI. */

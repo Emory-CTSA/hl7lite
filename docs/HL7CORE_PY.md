@@ -183,10 +183,12 @@ Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` 
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
 ABI mismatch is `ImportError` at import (REQ-069).
 
-Fold debug (ISS-269; pending step 5 code): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly
+Fold debug (ISS-269): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly
 (`hl7core: fold_ambiguous message 7 MSH[1]-7 (rule 3)`): the message ordinal and the field, never a time value, MSH-10 or sender
 (docs/DESIGN.md). The binding installs a sink on `hl7c_session_set_debug_log` / `hl7c_extractor_set_debug_log`, no environment
-variable. The extractor's counters are `report()["time"]` too, now that `hl7c_extractor_counter` reports `time.*`.
+variable; the sink is installed on every `Session` and `Extractor`, so setting the logger to `DEBUG` at any time turns the lines on
+(the lines are formatted only for an anomaly, which is rare). The extractor's counters are `report()["time"]` too (nonzero keys
+only), now that `hl7c_extractor_counter` reports `time.*`.
 
 Profile: `dispatch` keeps its rule form; three additions replace hl7lite's hard-coded factory and `Signal` names.
 

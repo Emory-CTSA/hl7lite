@@ -7,6 +7,8 @@
 // while the Message is used.
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "hl7core/separators.hpp"
@@ -366,7 +369,7 @@ struct BatchReport {
   bool error = false;                            // too_wide > 0
   FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
   // frugal: ISS-234  dt values by TimeCounter index (TimeErr name of each bad token, gap_shifted / fold_second of a stored value); also
-  // counted in `values` unless PlanExtractor::set_time_apart(true). Not in for_each_counter (the Session report names them `time.*`).
+  // counted in `values` unless PlanExtractor::set_time_apart(true). for_each_counter names them `time.*` (ISS-269), as the Session report.
   std::uint64_t time[kTimeCounterCount] = {};
   static constexpr std::size_t kNoIndex = FirstTooWide::kNoIndex;
   // frugal: REQ-053
@@ -384,7 +387,8 @@ struct BatchReport {
   }
 };
 
-// The counters the extract layer owns, by name (frugal: ISS-222, ISS-224): undecoded, escaped_names, dict_full, then numbers.*.
+// The counters the extract layer owns, by name (frugal: ISS-222, ISS-224): undecoded, escaped_names, dict_full, then numbers.*,
+// bad_utf8 and its first position, then time.* (nonzero only).
 // fn(group, key, int64); group "" = no group. The extractor handle adds its own records/rows/typed/extras.
 template <class F>
 void for_each_counter(const BatchReport& r, F&& fn) {
@@ -395,6 +399,13 @@ void for_each_counter(const BatchReport& r, F&& fn) {
   fn("", "bad_utf8", static_cast<std::int64_t>(r.bad_utf8));   // frugal: ISS-271  appended last: earlier counter indexes unchanged
   fn("", "first_bad_utf8_index", r.first_bad_utf8.index_or_none());
   fn("", "first_bad_utf8_pos", r.first_bad_utf8.pos_or_none());
+  // frugal: ISS-269  appended last: time.<name>, sparse and sorted as the Session report's time group (Q4)
+  std::array<std::pair<std::string_view, std::int64_t>, kTimeCounterCount> t;
+  std::size_t n = 0;
+  for (int i = 0; i < kTimeCounterCount; ++i)
+    if (r.time[i]) t[n++] = {time_counter_name(i), static_cast<std::int64_t>(r.time[i])};
+  std::sort(t.begin(), t.begin() + static_cast<std::ptrdiff_t>(n));
+  for (std::size_t i = 0; i < n; ++i) fn("time", t[i].first, t[i].second);
 }
 
 // Parses every record; on_ok(index, const Message&) per good one, on_error(const Quarantine&) per bad one. A bad

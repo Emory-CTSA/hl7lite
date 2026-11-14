@@ -701,6 +701,67 @@ TEST_CASE("c abi 6: session counters carry the first too_wide message ordinal an
   hl7c_profile_free(p);
 }
 
+// frugal: verifies ISS-269
+// The fold debug sink through the C API (session and extractor) gets the exact lines, no time text; hl7c_extractor_counter reports
+// time.* (Q4). New_York 2020-11-01: MSH-7 01:50 first seen in the fold window (rule 6), then 01:40 (rule 3b, out of order).
+TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters report time.*", "[capi][bed][fold]") {
+  std::vector<std::string> lines;
+  const auto sink = [](void* user, const char* line) { static_cast<std::vector<std::string>*>(user)->emplace_back(line); };
+  const auto msg = [](const char* ctl, const char* msh7) {
+    return std::string("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|") + msh7 + "||ORU^R01|" + ctl +
+           "|P|2.3\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||19000101|M\rPV1|1|I|UNIT-A-BED1\rOBR|1||OBS1|182777000^"
+           "monitoring of patient^SCT|||202011010030||||UNIT-A-BED1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||N|||F|||202011010030\r";
+  };
+  const std::string m1 = msg("F1", "202011010150"), m2 = msg("F2", "202011010140");
+  const std::vector<std::string> want = {"hl7core: fold_unresolved message 0 MSH[1]-7 (rule 6)",
+                                         "hl7core: fold_out_of_order message 1 MSH[1]-7 (rule 3b)"};
+  {  // session (emory: America/New_York)
+    hl7c_profile* p = load_emory();
+    hl7c_session* s = nullptr;
+    REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+    CHECK(hl7c_session_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
+    REQUIRE(hl7c_session_set_debug_log(s, sink, &lines).code == HL7C_OK);
+    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 0, nullptr).code == HL7C_OK);
+    CHECK(lines == want);
+    CHECK(counter(s, "time.fold_unresolved") == 1);
+    CHECK(counter(s, "time.fold_out_of_order") == 1);
+    REQUIRE(hl7c_session_set_debug_log(s, nullptr, nullptr).code == HL7C_OK);   // off
+    lines.clear();
+    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 0, nullptr).code == HL7C_OK);
+    CHECK(lines.empty());
+    hl7c_session_free(s);
+    hl7c_profile_free(p);
+  }
+  {  // extractor: MSH-7 into (t, p, z); the message ordinal is the batch row
+    static const char kNy[] = R"({"profile_format":1,"name":"c","tz":{"zone":"America/New_York"}})";
+    hl7c_extractor* e = nullptr;
+    REQUIRE(hl7c_extractor_create(kNy, static_cast<int64_t>(sizeof kNy - 1), &e).code == HL7C_OK);
+    REQUIRE(hl7c_extractor_bind(e, "MSH", 7, 0, 3).code == HL7C_OK);
+    const hl7c_column_spec cols[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1},
+                                     {"z", HL7C_T_INT16, HL7C_T_INT16, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+    REQUIRE(hl7c_extractor_set_extras(e, 3).code == HL7C_OK);
+    hl7c_batch* b = nullptr;
+    REQUIRE(hl7c_batch_create_columns(cols, 4, &b).code == HL7C_OK);
+    CHECK(hl7c_extractor_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
+    REQUIRE(hl7c_extractor_set_debug_log(e, sink, &lines).code == HL7C_OK);
+    lines.clear();
+    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_extractor_store_message(e, b, m->data(), static_cast<int64_t>(m->size())).code == HL7C_OK);
+    CHECK(lines == want);
+    for (const std::string& l : lines) CHECK(l.find("2020") == std::string::npos);
+    std::map<std::string, int64_t> c;
+    const char* nm = nullptr;
+    int64_t v = 0;
+    for (int32_t i = 0; hl7c_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) c[nm] = v;
+    CHECK(c["time.fold_unresolved"] == 1);
+    CHECK(c["time.fold_out_of_order"] == 1);
+    CHECK(c.count("time.fold_ambiguous") == 0);   // sparse: zero counters are not listed
+    hl7c_extractor_reset_report(e);
+    for (int32_t i = 0; hl7c_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) CHECK(std::string(nm).rfind("time.", 0) != 0);
+    hl7c_batch_free(b);
+    hl7c_extractor_free(e);
+  }
+}
+
 TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
   hl7c_profile* p = load_emory();
   hl7c_session* s = nullptr;
