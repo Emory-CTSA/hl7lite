@@ -207,20 +207,22 @@ def make_hl7core_py():
         epoch_c = bool(getattr(hb, "HAS_EXTRAS_EPOCH", False))
     except ImportError:
         hb, epoch_c = None, False
-    fast = bool(getattr(hc, "HAS_EXTRAS_TABLE", False))  # frugal: ISS-181  Batch.extras_table present (older installs: the loop below)
+    # frugal: ISS-241  hl7core.bench.segment_field_table present (older installs or no bench extension: the loop below)
+    fast = bool(getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False))
 
     def first(tab, k):  # the entry of field column k of segment instance 1, "" if none
         ids, _, cs = tab
         return cs[k][0] if len(ids) and ids[0] == 1 else ""
 
     def table_read(b):
-        """frugal: ISS-181  the same (cid, ts7, ver, enc, bed, pid, rows, set_ids of rows) as the loop of fn, from Batch.extras_table (the
-        (segment, field) selection and the per-OBX row pivot done in C++)."""
-        msh = b.extras_table(0, "MSH", (10, 7, 12, 2))
-        ids, _, oc = b.extras_table(0, "OBX", (3, 4, 5, 6, 11, 14))
+        """frugal: ISS-181 ISS-241  the same (cid, ts7, ver, enc, bed, pid, rows, set_ids of rows) as the loop of fn, from
+        hl7core.bench.segment_field_table (the (segment, field) selection and the per-OBX row pivot done in C++)."""
+        sft = hb.segment_field_table
+        msh = sft(b, 0, "MSH", (10, 7, 12, 2))
+        ids, _, oc = sft(b, 0, "OBX", (3, 4, 5, 6, 11, 14))
         rows = list(zip(*oc)) if len(ids) else []
-        return (first(msh, 0), first(msh, 1), first(msh, 2), first(msh, 3), first(b.extras_table(0, "PV1", (3,)), 0),
-                first(b.extras_table(0, "PID", (3,)), 0), rows, ids.tolist())
+        return (first(msh, 0), first(msh, 1), first(msh, 2), first(msh, 3), first(sft(b, 0, "PV1", (3,)), 0),
+                first(sft(b, 0, "PID", (3,)), 0), rows, ids.tolist())
 
     def fn(m):
         b = hc.new_batch(cols)

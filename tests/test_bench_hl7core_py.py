@@ -131,18 +131,17 @@ def _all_msgs():
 
 
 def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):
-    """frugal: verifies ISS-181  the records glue with Batch.extras_table gives the same checksum string and error count as the
+    """frugal: verifies ISS-181  the records glue with hl7core.bench.segment_field_table (ISS-241; formerly Batch.extras_table) gives the same checksum string and error count as the
     ISS-167/179 loop (flag hidden) on every fixture (incl. records_edge) and the number-character-separator messages."""
-    hc = pytest.importorskip("hl7core")
-    if not getattr(hc, "HAS_EXTRAS_TABLE", False):
-        pytest.skip("installed hl7core predates ISS-181")
+    hb = pytest.importorskip("hl7core.bench")
+    if not getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False):
+        pytest.skip("installed hl7core predates ISS-241")
     import records_glue
     fast = records_glue.make("hl7core-py")
-    hb = pytest.importorskip("hl7core.bench")
     monkeypatch.setattr(hb, "HAS_EXTRAS_EPOCH", False)
     no_epoch = records_glue.make("hl7core-py")  # table read, Python datetime per row (ISS-181 part 1, ISS-194)
     monkeypatch.undo()
-    monkeypatch.setattr(hc, "HAS_EXTRAS_TABLE", False)
+    monkeypatch.setattr(hb, "HAS_SEGMENT_FIELD_TABLE", False)
     slow = records_glue.make("hl7core-py")
     monkeypatch.undo()
     assert fast.table_read is not None and slow.table_read is None
@@ -155,13 +154,12 @@ def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):
 
 
 def test_hl7core_py_records_epoch_accessor_is_optional(monkeypatch):
-    """frugal: verifies ISS-193  an install with extras_table but without hl7core.bench.extras_epoch_ns (HAS_EXTRAS_EPOCH absent) still
+    """frugal: verifies ISS-193  an install with segment_field_table but without hl7core.bench.extras_epoch_ns (HAS_EXTRAS_EPOCH absent) still
     gives the definition's checksum on records_edge (rejected messages, odd timestamps): timestamp_ns stays the Python datetime."""
-    hc = pytest.importorskip("hl7core")
-    if not getattr(hc, "HAS_EXTRAS_TABLE", False):
-        pytest.skip("installed hl7core predates ISS-181")
-    import records_glue
     hb = pytest.importorskip("hl7core.bench")
+    if not getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False):
+        pytest.skip("installed hl7core predates ISS-241")
+    import records_glue
     monkeypatch.delattr(hb, "HAS_EXTRAS_EPOCH", raising=False)
     fn = records_glue.make("hl7core-py")
     recs = run_bench.load_records(str(_fix("records_edge")))

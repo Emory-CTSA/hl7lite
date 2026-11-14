@@ -5,7 +5,7 @@ from .session import (INT64_MIN, Error, Hl7CoreWarning, KindBatch, KindInfo, Mes
                       Outputs, Profile, ProfileError, Records, Report, Session, format_time, load_profile, parse_message)
 
 __all__ = ["Batch", "Extractor", "new_batch", "record_names", "schema_json", "canonical_text", "fnv1a64",
-           "HAS_EXTRAS_TABLE", "INT64_MIN", "Error", "Hl7CoreWarning", "KindBatch", "KindInfo", "MessageError", "MessageRecords",
+           "INT64_MIN", "Error", "Hl7CoreWarning", "KindBatch", "KindInfo", "MessageError", "MessageRecords",
            "Outcome", "Records",
            "Outputs", "Profile", "ProfileError", "Report", "Session", "format_time", "load_profile",
            "parse_message"]
@@ -17,9 +17,6 @@ def _check_abi():
 
 
 _check_abi()
-# frugal: ISS-181 - feature detection: Batch.extras_table (bulk selection of extras entries). The benchmark number / timestamp
-# decode of extras entries is hl7core.bench.extras_numbers / extras_epoch_ns (ISS-193).
-HAS_EXTRAS_TABLE = hasattr(_core.Batch, "extras_table")
 ABI_VERSION = _core.ABI_VERSION
 try:
     from importlib.metadata import version as _v

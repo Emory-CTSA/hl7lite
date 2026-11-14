@@ -147,16 +147,16 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `validity(name) -> np.ndarray[bool]`), `strings(name) -> np.ndarray[object]`, `list_column(name) -> (offsets, values)`,
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
 
-Bulk field selection over extras (ISS-181; pybind only, no C ABI change; `hc.HAS_EXTRAS_TABLE` tells whether the install has it).
-With a generic `Extractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), a
-consumer usually wants a few fields of a few segments, not 500 `(segment, set_id, field, raw)` entries as Python objects.
-- `batch.extras_table(col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of list[R] of str)`:
-  the entries of `segment` pivoted to one row per segment instance (`set_id` ascending) and one column per requested field
-  number, `""` where the instance has no non-empty entry (extras hold only non-empty fields). `fields=None` takes every field
-  present; with `fields`, only instances that have one of them get a row. `row` limits it to one batch row (one message).
-  Example: `ids, _, (obx3, obx5) = b.extras_table(0, "OBX", (3, 5))`; `list(zip(*cols))` gives per-OBX tuples.
+Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_table` and `HAS_EXTRAS_TABLE`). With a generic
+`Extractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), read the entries back with
+`strings`/`data` of the extras children; the benchmark's pivot is `hl7core.bench.segment_field_table` below.
 - Benchmark-side wrappers (ISS-193; not product API, in the extension `hl7core.bench`, built with the tests/bench runner and never installed; flags
   `hl7core.bench.HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH`): thin wrappers over core, with no rule or parser of their own.
+  `hl7core.bench.segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of
+  list[R] of str)` (ISS-241, formerly `Batch.extras_table`; flag `HAS_SEGMENT_FIELD_TABLE`): the entries of `segment` pivoted to one row
+  per segment instance (`set_id` ascending) and one column per requested field number, `""` where the instance has no non-empty entry
+  (extras hold only non-empty fields). `fields=None` takes every field present; with `fields`, only instances that have one of them get
+  a row. `row` limits it to one batch row (one message). Example: `ids, _, (obx3, obx5) = hb.segment_field_table(b, 0, "OBX", (3, 5))`.
   `hl7core.bench.extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)` runs core's
   `decode_numbers_f64` (the f64 engine) over every entry of the field as an OBX-5 text; `values` are the parsed numbers in order, `tokens`
   counts every token including empty ones. Exponent and out-of-range handling is the engine's (off its hot path), not a benchmark rule.

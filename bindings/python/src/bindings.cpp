@@ -15,7 +15,6 @@
 #include <string>
 
 #include "batch_handle.hpp"
-#include "extras_view.hpp"
 #include "hl7core/hl7core_c.h"
 
 namespace py = pybind11;
@@ -29,7 +28,6 @@ void check(hl7c_status s, const char* what) {
 }
 
 using hl7py::Batch;
-using hl7py::ExtrasView;
 
 py::dtype dtype_for(int32_t type) {
   switch (type) {
@@ -81,13 +79,6 @@ struct Extractor {
   Extractor& operator=(const Extractor&) = delete;
   ~Extractor() { hl7c_extractor_free(e); }
 };
-
-PyObject* utf8_str(std::string_view v) {
-  if (v.empty()) return PyUnicode_New(0, 0);
-  PyObject* s = PyUnicode_DecodeUTF8(v.data(), static_cast<Py_ssize_t>(v.size()), "strict");
-  if (!s) throw py::error_already_set();
-  return s;
-}
 
 // Index of `name` in an hl7c_enum_name group (gaps allowed up to 64 slots), or -1. frugal: ISS-225
 int32_t enum_index(hl7c_enum_group group, const std::string& name) {
@@ -159,55 +150,6 @@ py::list column_strings(py::object& self, int col, int child, bool text) {
     PyList_SET_ITEM(l.ptr(), static_cast<Py_ssize_t>(i), s);
   }
   return l;
-}
-
-// frugal: ISS-181
-// Batch.extras_table(col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of list[R] of str)
-// The entries of `segment` in an extras column pivoted into a table: one row per set_id present (ascending), one column per
-// requested field number (in the given order; None = every field number present, ascending); a cell is the entry's raw text, "" when
-// the segment instance has no non-empty entry for that field (extras hold only non-empty fields); a repeated entry: the last wins.
-// With `fields` given, only a set_id that has an entry of one of them gets a row.
-py::tuple extras_table(py::object self, int col, const std::string& segment, const py::object& fields, int64_t row) {
-  const ExtrasView v(cb(self), col, row, "extras_table");
-  std::vector<int64_t> hit;
-  for (int64_t i = v.lo; i < v.hi; ++i)
-    if (v.seg_is(i, segment)) hit.push_back(i);
-  std::vector<int32_t> fl;
-  if (fields.is_none()) {
-    for (const int64_t i : hit) fl.push_back(v.fld[i]);
-    std::sort(fl.begin(), fl.end());
-    fl.erase(std::unique(fl.begin(), fl.end()), fl.end());
-  } else {
-    for (const auto& h : py::iter(fields)) fl.push_back(h.cast<int32_t>());
-    // a row exists only for a segment instance that has an entry of a requested field
-    hit.erase(std::remove_if(hit.begin(), hit.end(), [&](int64_t i) { return std::find(fl.begin(), fl.end(), v.fld[i]) == fl.end(); }),
-              hit.end());
-  }
-  std::vector<int32_t> sids;
-  for (const int64_t i : hit) sids.push_back(v.sid[i]);
-  std::sort(sids.begin(), sids.end());
-  sids.erase(std::unique(sids.begin(), sids.end()), sids.end());
-  const size_t nr = sids.size(), nc = fl.size();
-  std::vector<int64_t> cell(nr * nc, -1);
-  for (const int64_t i : hit) {
-    const auto ci = std::find(fl.begin(), fl.end(), v.fld[i]);
-    if (ci == fl.end()) continue;
-    const size_t ri = static_cast<size_t>(std::lower_bound(sids.begin(), sids.end(), v.sid[i]) - sids.begin());
-    cell[static_cast<size_t>(ci - fl.begin()) * nr + ri] = i;
-  }
-  py::list cols(static_cast<size_t>(nc));
-  for (size_t c = 0; c < nc; ++c) {
-    py::list l(nr);
-    for (size_t r = 0; r < nr; ++r) {
-      const int64_t i = cell[c * nr + r];
-      PyList_SET_ITEM(l.ptr(), static_cast<Py_ssize_t>(r), i < 0 ? PyUnicode_New(0, 0) : utf8_str(v.raw(i)));
-    }
-    PyList_SET_ITEM(cols.ptr(), static_cast<Py_ssize_t>(c), l.release().ptr());
-  }
-  py::array_t<int32_t> sa(static_cast<py::ssize_t>(nr)), fa(static_cast<py::ssize_t>(nc));
-  if (nr) std::memcpy(sa.mutable_data(), sids.data(), nr * sizeof(int32_t));
-  if (nc) std::memcpy(fa.mutable_data(), fl.data(), nc * sizeof(int32_t));
-  return py::make_tuple(sa, fa, cols);
 }
 
 // frugal: ISS-132
@@ -346,8 +288,6 @@ PYBIND11_MODULE(_core, m) {
       })
       .def("strings", [](py::object self, int col, int child, bool text) { return column_strings(self, col, child, text); },
            py::arg("col"), py::arg("child") = -1, py::arg("text") = false)
-      // frugal: ISS-181
-      .def("extras_table", &extras_table, py::arg("col"), py::arg("segment"), py::arg("fields") = py::none(), py::arg("row") = -1)
       .def("validity", [](py::object self, int col) {
         hl7c_span sp;
         check(hl7c_column_validity(cb(self), col, &sp), "validity");

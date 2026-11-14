@@ -172,6 +172,9 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
 - Fix, no C signature change (ISS-284): Session (`hl7c_session_*`) stored source_length as an unchecked int32 cast of the message
   length (wrapped above 2 GiB). A length above INT32_MAX is now stored as INT32_MAX (clamped) and counted in `numbers.too_wide`
   (`numbers.first_too_wide_*`: that message, position 0). BedRowBuilder source_length (bed, ADT and message_error/unrouted rows) is clamped and counted the same way (`clamp_source_length`).
+- ISS-241 (R11): no C ABI change. `Batch.extras_table` and `hl7core.HAS_EXTRAS_TABLE` left `hl7core._core` / `hl7core` (removed); the
+  same pivot is the benchmark wrapper `hl7core.bench.segment_field_table(batch, col, segment, fields=None, row=-1)`, flag
+  `hl7core.bench.HAS_SEGMENT_FIELD_TABLE`. Supersedes D3 (keep in the binding, renamed).
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).
@@ -188,7 +191,8 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `hl7c_column_*` accessors of an extras column); surface snapshot unchanged, no version bump.
 - ISS-193 / ISS-194: no C ABI change. `Batch.extras_numbers`, `Batch.extras_epoch_ns` and `HAS_EXTRAS_EPOCH` left `hl7core._core` / `hl7core` (removed; the
   benchmark number rule `decimal_token` and epoch rule `epoch_token` are deleted); the benchmark wrappers are `hl7core.bench.extras_numbers` (core
-  `decode_numbers_f64`) and `hl7core.bench.extras_epoch_ns` (core `TimeParser`), with `HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH` there; `hl7core.HAS_EXTRAS_TABLE` now covers `extras_table` only.
+  `decode_numbers_f64`) and `hl7core.bench.extras_epoch_ns` (core `TimeParser`), with `HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH` there; `hl7core.HAS_EXTRAS_TABLE` now covers `extras_table` only (both
+  removed by ISS-241, ABI 6).
 
 ## ABI 4
 - Legacy rows `hl7c_rows_*` (ISS-107, REQ-068).

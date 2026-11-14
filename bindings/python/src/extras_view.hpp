@@ -1,5 +1,5 @@
-// Read-only view of an extras column's flattened entries, shared by hl7core._core (extras_table) and hl7core._bench (the benchmark
-// wrappers, ISS-193). No rule lives here: selection by segment and field only.
+// Read-only view of an extras column's flattened entries, used by hl7core._bench (the benchmark
+// wrappers, ISS-193; segment_field_table, ISS-241). No rule lives here: selection by segment and field only.
 #pragma once
 
 #include <cstdint>

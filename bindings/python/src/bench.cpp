@@ -67,6 +67,62 @@ py::tuple scan_tuple(const hl7c_scan_counts& c) {
   return py::make_tuple(c.messages, c.errors, c.segments, c.obx, c.values, c.numbers, c.sink);
 }
 
+PyObject* utf8_str(std::string_view v) {
+  if (v.empty()) return PyUnicode_New(0, 0);
+  PyObject* s = PyUnicode_DecodeUTF8(v.data(), static_cast<Py_ssize_t>(v.size()), "strict");
+  if (!s) throw py::error_already_set();
+  return s;
+}
+
+// frugal: ISS-241 (formerly Batch.extras_table, ISS-181)
+// segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of list[R] of str)
+// The entries of `segment` in an extras column pivoted into a table: one row per set_id present (ascending), one column per
+// requested field number (in the given order; None = every field number present, ascending); a cell is the entry's raw text, "" when
+// the segment instance has no non-empty entry for that field (extras hold only non-empty fields); a repeated entry: the last wins.
+// With `fields` given, only a set_id that has an entry of one of them gets a row.
+py::tuple segment_field_table(py::object self, int col, const std::string& segment, const py::object& fields, int64_t row) {
+  const hl7py::ExtrasView v(self.cast<hl7py::Batch&>().b, col, row, "segment_field_table");
+  std::vector<int64_t> hit;
+  for (int64_t i = v.lo; i < v.hi; ++i)
+    if (v.seg_is(i, segment)) hit.push_back(i);
+  std::vector<int32_t> fl;
+  if (fields.is_none()) {
+    for (const int64_t i : hit) fl.push_back(v.fld[i]);
+    std::sort(fl.begin(), fl.end());
+    fl.erase(std::unique(fl.begin(), fl.end()), fl.end());
+  } else {
+    for (const auto& h : py::iter(fields)) fl.push_back(h.cast<int32_t>());
+    // a row exists only for a segment instance that has an entry of a requested field
+    hit.erase(std::remove_if(hit.begin(), hit.end(), [&](int64_t i) { return std::find(fl.begin(), fl.end(), v.fld[i]) == fl.end(); }),
+              hit.end());
+  }
+  std::vector<int32_t> sids;
+  for (const int64_t i : hit) sids.push_back(v.sid[i]);
+  std::sort(sids.begin(), sids.end());
+  sids.erase(std::unique(sids.begin(), sids.end()), sids.end());
+  const size_t nr = sids.size(), nc = fl.size();
+  std::vector<int64_t> cell(nr * nc, -1);
+  for (const int64_t i : hit) {
+    const auto ci = std::find(fl.begin(), fl.end(), v.fld[i]);
+    if (ci == fl.end()) continue;
+    const size_t ri = static_cast<size_t>(std::lower_bound(sids.begin(), sids.end(), v.sid[i]) - sids.begin());
+    cell[static_cast<size_t>(ci - fl.begin()) * nr + ri] = i;
+  }
+  py::list cols(static_cast<size_t>(nc));
+  for (size_t c = 0; c < nc; ++c) {
+    py::list l(nr);
+    for (size_t r = 0; r < nr; ++r) {
+      const int64_t i = cell[c * nr + r];
+      PyList_SET_ITEM(l.ptr(), static_cast<Py_ssize_t>(r), i < 0 ? PyUnicode_New(0, 0) : utf8_str(v.raw(i)));
+    }
+    PyList_SET_ITEM(cols.ptr(), static_cast<Py_ssize_t>(c), l.release().ptr());
+  }
+  py::array_t<int32_t> sa(static_cast<py::ssize_t>(nr)), fa(static_cast<py::ssize_t>(nc));
+  if (nr) std::memcpy(sa.mutable_data(), sids.data(), nr * sizeof(int32_t));
+  if (nc) std::memcpy(fa.mutable_data(), fl.data(), nc * sizeof(int32_t));
+  return py::make_tuple(sa, fa, cols);
+}
+
 // frugal: ISS-193
 // extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)
 // Thin wrapper over core's decode_numbers_f64 (the f64 engine): every entry of (segment, field) is decoded as an OBX-5 text with the
@@ -238,4 +294,7 @@ PYBIND11_MODULE(_bench, m) {
       .def("run", &EqExtract::run, py::arg("message"));
   m.def("extras_epoch_ns", &extras_epoch_ns, py::arg("batch"), py::arg("col"), py::arg("segment"), py::arg("field"),
         py::arg("row") = -1);
+  // frugal: ISS-241
+  m.def("segment_field_table", &segment_field_table, py::arg("batch"), py::arg("col"), py::arg("segment"),
+        py::arg("fields") = py::none(), py::arg("row") = -1);
 }

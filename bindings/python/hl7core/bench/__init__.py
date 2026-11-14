@@ -22,12 +22,17 @@ extras_epoch_ns = _bench.extras_epoch_ns
 #   float32 array, f64 for_each_number_f64 -> float64 array). touched = PID/PV1/OBR field bytes; tokens = 1 + '~'/'^' bytes per non-empty
 #   OBX-5. The caller only sums the arrays in order. ValueError when the message does not parse.
 EqExtract = _bench.EqExtract
+# frugal: ISS-241 - segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns
+#   list[F] of list[R] of str): one segment's extras entries pivoted into a set_id x field table of raw texts ("" = no entry; formerly
+#   hl7core.Batch.extras_table, ISS-181). The benchmark's `records` read-back.
+segment_field_table = _bench.segment_field_table
+HAS_SEGMENT_FIELD_TABLE = True
 HAS_EQ_EXTRACT = True
 HAS_EXTRAS_NUMBERS = True
 HAS_EXTRAS_EPOCH = True
 
 __all__ = ["ScanCounts", "scan", "scan_buffer", "scan_one", "SCAN_MODES", "extras_numbers", "extras_epoch_ns", "HAS_EXTRAS_NUMBERS",
-           "HAS_EXTRAS_EPOCH", "EqExtract", "HAS_EQ_EXTRACT"]
+           "HAS_EXTRAS_EPOCH", "EqExtract", "HAS_EQ_EXTRACT", "segment_field_table", "HAS_SEGMENT_FIELD_TABLE"]
 
 
 # frugal: ISS-184

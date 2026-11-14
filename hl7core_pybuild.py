@@ -9,12 +9,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SHARED_SOURCES = ("core/include", "core/src", "bindings/python/src/batch_handle.hpp", "bindings/python/src/extras_view.hpp")
+SHARED_SOURCES = ("core/include", "core/src", "bindings/python/src/batch_handle.hpp")
 SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
 MODULES = ("_core", "_bench")
 # What each module is built from (bindings/python/CMakeLists.txt) beyond SHARED_SOURCES; paths are dirs or files.
 MODULE_SOURCES = {"_core": ("bindings/python/src/bindings.cpp",),
-                  "_bench": ("bindings/python/src/bench.cpp", "core/bench_c")}
+                  "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "core/bench_c")}
 
 
 def _newest_source(root, module):
