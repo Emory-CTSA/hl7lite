@@ -52,3 +52,37 @@ def test_direct_path_run_uses_the_staged_build():  # frugal: verifies REQ-073
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/hl7core_py/test_pybuild_probe.py"],
                        cwd=root, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def _two_module_tree(tmp_path, core_t, bench_t, touch):
+    """Own sources per module: touch maps a source path to its mtime; others are old."""
+    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "core/bench_c/src/scan.cpp"]
+    for rel in paths:
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+        os.utime(f, (touch.get(rel, 500),) * 2)
+    stage = tmp_path / "bt/python/hl7core"
+    stage.mkdir(parents=True)
+    for m, t in (("_core", core_t), ("_bench", bench_t)):
+        f = stage / f"{m}.cpython-312-x86_64-linux-gnu.so"
+        f.write_text("")
+        os.utime(f, (t, t))
+    return tmp_path
+
+
+def test_core_only_source_does_not_flag_older_bench(tmp_path):  # frugal: verifies REQ-073
+    """Regression: bindings.cpp rebuilds only _core; _bench (older than it, not built from it) is not stale."""
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"bindings/python/src/bindings.cpp": 2000})
+    assert pb.check("bt", root) is None
+
+
+def test_bench_source_newer_than_bench_is_stale(tmp_path):  # frugal: verifies REQ-073
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/bench_c/src/scan.cpp": 2000})
+    msg = pb.check("bt", root)
+    assert "_bench" in msg and "older than core/bench_c/src/scan.cpp" in msg
+
+
+def test_shared_source_flags_the_older_module(tmp_path):  # frugal: verifies REQ-073
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/src/a.cpp": 2000})
+    assert "_bench" in pb.check("bt", root)

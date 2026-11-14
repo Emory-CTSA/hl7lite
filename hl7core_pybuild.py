@@ -9,15 +9,19 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SOURCE_DIRS = ("core/include", "core/src", "core/bench_c", "core/testing", "bindings/python/src")
+SHARED_SOURCES = ("core/include", "core/src", "bindings/python/src/batch_handle.hpp", "bindings/python/src/extras_view.hpp")
 SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
 MODULES = ("_core", "_bench")
+# What each module is built from (bindings/python/CMakeLists.txt) beyond SHARED_SOURCES; paths are dirs or files.
+MODULE_SOURCES = {"_core": ("bindings/python/src/bindings.cpp",),
+                  "_bench": ("bindings/python/src/bench.cpp", "core/bench_c")}
 
 
-def _newest_source(root):
+def _newest_source(root, module):
     best, best_t = None, -1.0
-    for d in SOURCE_DIRS:
-        for p in (root / d).rglob("*"):
+    for d in SHARED_SOURCES + MODULE_SOURCES[module]:
+        base = root / d
+        for p in (base.rglob("*") if base.is_dir() else [base]):
             if p.suffix in SOURCE_SUFFIXES and p.is_file():
                 t = p.stat().st_mtime
                 if t > best_t:
@@ -40,10 +44,10 @@ def check(tree, root=ROOT):
             return (f"hl7core.{m} missing in {stage} (tree not configured with -DHL7CORE_BUILD_PYTHON=ON, or not built): "
                     f"run `{cmd}` (or set HL7CORE_PY_BUILD=installed)")
         mods.append(found[0])
-    mod = min(mods, key=lambda p: p.stat().st_mtime)
-    src, src_t = _newest_source(root)
-    if src is not None and src_t > mod.stat().st_mtime:
-        return f"{mod.name} is older than {src.relative_to(root)}: run `{cmd}` (or set HL7CORE_PY_BUILD=installed)"
+    for m, mod in zip(MODULES, mods):
+        src, src_t = _newest_source(root, m)
+        if src is not None and src_t > mod.stat().st_mtime:
+            return f"{mod.name} is older than {src.relative_to(root)}: run `{cmd}` (or set HL7CORE_PY_BUILD=installed)"
     return None
 
 
