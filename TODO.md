@@ -37,7 +37,8 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
 - **A.2 Test runtime reduction** (REQ-074, DES-048): `test-modules.md`, `test-modules-items.json`; ISS-248..256 in
   progress, ISS-257 (impact.json phase 2) unblocked (frugal updated; was waiting on frugal ISS-279..287,
   `test-modules-frugal-items.json`, and ISS-278, `frugal-test-lock-items.json`); a full run takes ~6 min, mostly serial
-  pytest bench tests (`tests/test_bench_*`, ~260 s): options pytest `-n auto`, bench corpus tests `slow`;
+  pytest bench tests (`tests/test_bench_*`, ~260 s): reduce by `slow` tags (>10 s rule) and ISS-257 selection (owner: no
+  parallel pytest);
   CI job ISS-247 (`ci-sanitizers-items.json`) once a CI service exists. ctest labels: every test `unit`, 36 end-to-end tests
   also `integration`, packaging `slow` (3ee2956, e63e182); frugal's ctest suite bugs (frugal ISS-328, 330, 331, 332) fixed.
 - **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests and

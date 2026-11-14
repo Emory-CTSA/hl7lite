@@ -1,0 +1,10 @@
+[
+  {"ref": "$s3b", "type": "issue", "tags": ["task"],
+   "title": "S3b: C ABI and Python bind the row-metadata kinds (row_ordinal, row_segment, record_offset, record_length) and pass a source offset to the extractor's store call",
+   "body": "Plan: .frugal/plans/s3-meta-abi.md (owner answers 2026-11-14: Q1-Q6 accepted).\n\nAcceptance: HL7C_ITEM_ROW_ORDINAL..RECORD_LENGTH (8..11) bind through hl7c_extractor_bind_kind; hl7c_extractor_store(e, b, msg, len, row_segment, source_offset) writes ordinal 0.. per call, segment index (-1 none), source_offset, len; wrong column type HL7C_E_BINDING; len > INT32_MAX with record_length HL7C_E_RANGE; Python store_message/store_rows take source_offset; values equal C++ store_rows with the same RowMeta; additive in ABI 6.",
+   "links": {"part_of": ["REQ-067"], "depends_on": ["ISS-275"]}},
+  {"ref": "$trunc", "type": "issue", "tags": ["bug"],
+   "title": "Session casts the message length to int32 unchecked: source_length is wrong above 2 GiB",
+   "body": "core/src/session.cpp:938 builds RowMeta.length with an unchecked int32 cast. Owner 2026-11-14: count it (not reject).\n\nAcceptance: a message length above INT32_MAX is counted in the Session report and source_length is not a wrapped value; regression test with a fake length.",
+   "links": {"part_of": ["ISS-234"]}}
+]
