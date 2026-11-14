@@ -1,0 +1,18 @@
+[
+ {
+  "ref": "$fix",
+  "type": "issue",
+  "title": "Recover the ISS-242 per-message warning cost on Session.add / add_list (g100, full-rows gate)",
+  "tags": ["bug"],
+  "body": "Profile 2026-11-14 (matched .venv builds, base 6b12ced): g100 vitals +0.22 us/msg, full-rows vitals +0.3 us/msg. Fix: (1) session.py Session.add calls _warn only when a count is nonzero; Outcome built via tuple.__new__; (2) bindings.cpp add returns None for all-zero warn counts (Session.add maps None to a shared zero tuple; Outcome.warnings unchanged); (3) bed_rows.hpp WarnSnap snapshots the 4 counters and takes errors from the outcome (bed_err_is_reject) instead of summing 15 reject codes, both engines (bed_rows.cpp, session.cpp); check capi_test/session_diff_test; (4) a rejected message no longer costs a warnings.warn per message: Session.add warns once per call is already the contract, but add on a reject runs warnings.warn each time (4.5 vs 1.3 us): aggregate. Regression test: a batch with rejects issues one warnings.warn per add_list call and Session.add on a reject batch (warnings ignored) does not call warnings.warn per message beyond the contract. Done when: re-gate g100 not slower, full-rows within noise or the layout residue recorded.",
+  "links": {"part_of": ["ISS-246"]}
+ },
+ {
+  "ref": "$pfx",
+  "type": "issue",
+  "title": "gate_ab: g1 rows run on a corpus prefix sized to about 2 s per pass",
+  "tags": ["task"],
+  "body": "A --python comparison takes about 60 min, half of it mixed g1 (take()+touch per message, ~460 us/msg over 50,000 msgs). Run g1 on the first N messages, N derived from a measured pass rate so a pass takes about 2 s (no literal count); g100 and full-rows keep the whole corpus. Print N per corpus. Test in tests/test_bench_gate_ab.py.",
+  "links": {"part_of": ["ISS-246"]}
+ }
+]

@@ -44,6 +44,13 @@ def _warn(where: str, counts):
                       Hl7CoreWarning, stacklevel=3)
 
 
+# frugal: ISS-294  Session.add: the zero counts (the core returns None for them) and the warning text per counts tuple, so a
+# message with a nonzero count formats its text once per distinct counts (bounded), not on every add
+_ZERO = (0,) * len(_WARN_NAMES)
+_ADD_TEXT: dict = {}
+_NEW = tuple.__new__
+
+
 
 class Outcome(NamedTuple):
     kind: str
@@ -141,15 +148,25 @@ class Session:
     def add(self, message, source_offset: int = 0) -> Outcome:
         """Add one message. Warns (Hl7CoreWarning) with this message's problem counts."""
         kind, err, rows, cid, w = self._s.add(message, source_offset)  # frugal: ISS-242
-        _warn("add", w)
-        return Outcome(kind, _ERR_NAMES[err] if err else None, rows, cid, w)
+        if w is None:  # frugal: ISS-294  all counts zero: no warning, the shared zero tuple
+            w = _ZERO
+        else:
+            txt = _ADD_TEXT.get(w)
+            if txt is None:
+                txt = "hl7core add: " + ", ".join(f"{k}={v}" for k, v in zip(_WARN_NAMES, w) if v)
+                if len(_ADD_TEXT) < 256:
+                    _ADD_TEXT[w] = txt
+            warnings.warn(txt, Hl7CoreWarning, stacklevel=2)
+        return _NEW(Outcome, (kind, _ERR_NAMES[err] if err else None, rows, cid, w))
 
     def add_many(self, messages: Iterable) -> Report:
         """Add messages in order (source_offset 0). Warns (Hl7CoreWarning) once with the problem counts of the call."""
         tot = [0] * len(_WARN_NAMES)  # frugal: ISS-242
         for m in messages:
-            for i, x in enumerate(self._s.add(m, 0)[4]):
-                tot[i] += x
+            w = self._s.add(m, 0)[4]
+            if w is not None:  # frugal: ISS-294
+                for i, x in enumerate(w):
+                    tot[i] += x
         _warn("add_many", tot)
         return self.report()
 

@@ -492,13 +492,20 @@ PYBIND11_MODULE(_core, m) {
         }
         return l;
       })
-      // -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242))
+      // -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242), None when all zero (ISS-294))
       .def("add", [](Session& s, const py::object& msg, int64_t source_offset) {
         const std::string_view v = msg_view(msg);
         hl7c_outcome o;
         check(hl7c_session_add(s.s, v.data(), static_cast<int64_t>(v.size()), source_offset, &o), "add");
-        py::tuple w(HL7C_WARN_COUNT);
-        for (int i = 0; i < HL7C_WARN_COUNT; ++i) w[static_cast<size_t>(i)] = o.warn[i];
+        // frugal: ISS-294  None when every count is zero (Session.add maps it to a shared zero tuple): no tuple built per clean message
+        py::object w = py::none();
+        bool any = false;
+        for (int i = 0; i < HL7C_WARN_COUNT; ++i) any = any || o.warn[i] != 0;
+        if (any) {
+          py::tuple t(HL7C_WARN_COUNT);
+          for (int i = 0; i < HL7C_WARN_COUNT; ++i) t[static_cast<size_t>(i)] = o.warn[i];
+          w = std::move(t);
+        }
         return py::make_tuple(py::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
                               py::str(o.control_id, static_cast<size_t>(o.control_id_len)), w);
       }, py::arg("message"), py::arg("source_offset") = 0)

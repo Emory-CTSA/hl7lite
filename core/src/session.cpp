@@ -1073,7 +1073,7 @@ struct Session::State {
       throw;
     }
     tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)
-    snap.diff(rep_, o.warn, o.patient_to_bed);  // frugal: ISS-242
+    snap.diff(rep_, o.err, o.warn, o.patient_to_bed);  // frugal: ISS-242 ISS-294
     return o;
   }
   Outcome add_impl(std::string_view msg, std::int64_t source_offset) {

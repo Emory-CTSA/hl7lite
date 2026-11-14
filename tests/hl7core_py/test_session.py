@@ -135,6 +135,27 @@ def test_pid_conflict_counts_and_warns_both_observations_kept(prof):
     assert [(r["source"], r["patient_id"]) for r in out.patient_to_bed.to_row_dicts()] == [(2, "OBXMRN")]
 
 
+# frugal: verifies ISS-294
+def test_add_list_and_add_many_warn_once_for_a_batch_with_rejects(prof, recwarn):
+    msgs = ["garbage", oru(), "garbage", oru(mrn=""), "XYZ"]
+    for call in ("add_list", "add_many"):
+        recwarn.clear()
+        getattr(hc.Session(prof), call)(msgs)
+        w = [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+        assert len(w) == 1 and f"hl7core {call}: dropped_no_pid=1, errors=3" in str(w[0].message)
+
+
+# frugal: verifies ISS-294
+def test_add_all_zero_counts_no_warning_and_reject_outcome_warnings(prof, recwarn):
+    s = hc.Session(prof)
+    o = s.add(oru())
+    assert o.warnings == (0, 0, 0, 0, 0) and isinstance(o, hc.Outcome) and o._fields[-1] == "warnings"
+    assert not [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+    o = s.add("garbage")
+    assert o.error and o.warnings == (0, 0, 0, 0, 1)
+    assert [str(x.message) for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)] == ["hl7core add: errors=1"]
+
+
 # frugal: verifies ISS-145
 # frugal: verifies ISS-242
 def test_one_warning_per_call_with_the_calls_counts_none_at_take(prof, recwarn):

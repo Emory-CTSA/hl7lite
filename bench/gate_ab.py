@@ -13,11 +13,15 @@ Release configure with -DHL7CORE_BUILD_BENCH=ON. --core defaults to the highest 
 bench/run_bench.py hl7core-py full-take at group 1 and 100 and full-rows, same pinning, best of N, selecting the package
 per side with PYTHONPATH=<tree>/python. Gates: g100 not slower, g1 faster, full-rows within noise. Build a base tree like
 the runner above with -DHL7CORE_BUILD_PYTHON=ON.
-frugal: ISS-236, ISS-246
+The full-take g1 row (take() + touch per message, hundreds of us/msg) runs on a corpus prefix of N messages, N derived at
+runtime from a measured base-side pass rate so one pass takes about PASS_S seconds; g100 and full-rows keep the whole corpus.
+N is printed per corpus (ISS-295).
+frugal: ISS-236, ISS-246, ISS-295
 """
 import argparse
 import json
 import os
+import re
 import statistics as st
 import subprocess
 import sys
@@ -31,6 +35,47 @@ CFG = [(f"session g{g}", ["--task", "full-take", "--group", str(g)]) for g in (1
 PY_CFG = [("full-take g1", ["--task", "full-take", "--group-size", "1"]),
           ("full-take g100", ["--task", "full-take", "--group-size", "100"]),
           ("full-rows", ["--task", "full-rows"])]
+
+
+PASS_S = 2.0  # frugal: ISS-295  target seconds of one g1 pass
+MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # the record separator of bench/run_bench.py (SPEC.md "Record splitting")
+
+
+# frugal: ISS-295
+def prefix_count(rate, total, target_s=PASS_S):
+    """N messages that take about target_s at `rate` msgs/s, within 1..total."""
+    return max(1, min(total, round(rate * target_s)))
+
+
+# frugal: ISS-295
+def write_prefix(src, n, dst):
+    """Write the first n records of the corpus file src to dst (blank-line separated); -> records written."""
+    with open(src, "r", newline="", encoding="latin-1") as f:
+        recs = [r.strip("\r\n") for r in MSG_SEP.split(f.read())]
+    recs = [r for r in recs if r][:n]
+    with open(dst, "w", newline="", encoding="latin-1") as f:
+        f.write("\n\n".join(recs) + "\n")
+    return len(recs)
+
+
+def count_records(src):
+    with open(src, "r", newline="", encoding="latin-1") as f:
+        return sum(1 for r in MSG_SEP.split(f.read()) if r.strip("\r\n"))
+
+
+# frugal: ISS-295
+def calibrate_prefix(src, total, measure, tmp, target_s=PASS_S):
+    """N for the g1 row: measure(path) -> msgs/s of one base-side pass over the prefix file `path`. Grows the probe
+    prefix (x4 from one message) until a pass takes target_s/8, then N = prefix_count(that rate); a prefix of the
+    whole corpus ends the probe."""
+    n, probe = 1, Path(tmp) / "probe.hl7"
+    while True:
+        n = min(n, total)
+        write_prefix(src, n, probe)
+        rate = measure(probe)
+        if n >= total or n / rate >= target_s / 8:
+            return prefix_count(rate, total, target_s)
+        n *= 4
 
 
 def command(a, side, args, corpus, out):
@@ -62,13 +107,26 @@ def main(argv=None):
     bins = {"base": Path(a.base).resolve(), "head": Path(a.head).resolve()}
     out = Path(tempfile.mkdtemp()) / "r.json"
     print(f"load at start: {os.getloadavg()[0]:.2f}", flush=True)
+    tmp = tempfile.TemporaryDirectory()  # the g1 prefix files; removed at exit
     for c in a.corpus:
         corpus = ROOT / f"bench/data/synth/{c}.hl7"
         res = {(n, b): [] for n, _ in cfg for b in bins}
+        g1 = corpus
+        if a.python:  # frugal: ISS-295  g1 on a prefix sized to ~PASS_S s per pass
+            def measure(path):
+                subprocess.run(command(a, bins["base"], PY_CFG[0][1], path, out), env=run_env(a, bins["base"]),
+                               capture_output=True, check=True)
+                return json.loads(out.read_text())[0]["msgs_per_s"]
+            total = count_records(corpus)
+            n1 = calibrate_prefix(corpus, total, measure, tmp.name)
+            g1 = Path(tmp.name) / f"{c}_g1.hl7"
+            write_prefix(corpus, n1, g1)
+            print(f"{c}: full-take g1 on the first {n1} of {total} messages", flush=True)
         for _ in range(a.repeats):
             for n, args in cfg:
                 for b in bins:
-                    subprocess.run(command(a, bins[b], args, corpus, out), env=run_env(a, bins[b]),
+                    src = g1 if (a.python and n == PY_CFG[0][0]) else corpus
+                    subprocess.run(command(a, bins[b], args, src, out), env=run_env(a, bins[b]),
                                    capture_output=True, check=True)
                     res[(n, b)].append(json.loads(out.read_text())[0]["msgs_per_s"])
         best = {k: max(v) for k, v in res.items()}
@@ -84,6 +142,7 @@ def main(argv=None):
                 row += f" {best[(n, 'base')] / sb:.2f} | {best[(n, 'head')] / sh:.2f} |"
             print(row, flush=True)
     print(f"\nload at end: {os.getloadavg()[0]:.2f}")
+    tmp.cleanup()
 
 
 if __name__ == "__main__":

@@ -141,25 +141,21 @@ struct BedReport {
 };
 
 // frugal: ISS-242  the counters an Outcome reports, read before and after one message (both engines, same BedReport): WarnSnap::of(r) before
-// add(), then diff(r, o.warn, o.patient_to_bed) after it.
+// add(), then diff(r, o.err, o.warn, o.patient_to_bed) after it.
+// frugal: ISS-294  four counters only: a reject raises its own counter by exactly 1 and sets o.err, so `errors` comes from the outcome
 struct WarnSnap {
-  std::array<std::uint64_t, kWarnCount + 1> v{};  // WarnKind order, then patient_to_bed.obs
+  static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, patient_to_bed.obs
+  std::array<std::uint64_t, kN> v{};
   static WarnSnap of(const BedReport& r) {
-    WarnSnap s;
-    s.v[static_cast<std::size_t>(WarnKind::dropped_no_pid)] = r.patient_to_bed.dropped_no_pid;
-    s.v[static_cast<std::size_t>(WarnKind::pid_conflict)] = r.patient_to_bed.pid_conflict;
-    s.v[static_cast<std::size_t>(WarnKind::no_period)] = r.errors[static_cast<std::size_t>(BedErr::no_period)];
-    s.v[static_cast<std::size_t>(WarnKind::unknown)] = r.errors[static_cast<std::size_t>(BedErr::unknown_kind)];
-    for (int e = 0; e < kBedErrCount; ++e)
-      if (bed_err_is_reject(static_cast<BedErr>(e))) s.v[static_cast<std::size_t>(WarnKind::errors)] += r.errors[static_cast<std::size_t>(e)];
-    s.v[kWarnCount] = r.patient_to_bed.obs;
-    return s;
+    return {{r.patient_to_bed.dropped_no_pid, r.patient_to_bed.pid_conflict, r.errors[static_cast<std::size_t>(BedErr::no_period)],
+             r.errors[static_cast<std::size_t>(BedErr::unknown_kind)], r.patient_to_bed.obs}};
   }
-  // The deltas since *this, into warn[kWarnCount] and p2b.
-  void diff(const BedReport& r, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& p2b) const {
+  // The deltas since *this, into warn[kWarnCount] and p2b; a reject (err) counts 1 in errors.
+  void diff(const BedReport& r, BedErr err, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& p2b) const {
     const WarnSnap now = of(r);
-    for (std::size_t i = 0; i < kWarnCount; ++i) warn[i] = static_cast<std::int64_t>(now.v[i] - v[i]);
-    p2b = static_cast<std::int64_t>(now.v[kWarnCount] - v[kWarnCount]);
+    for (std::size_t i = 0; i < 4; ++i) warn[i] = static_cast<std::int64_t>(now.v[i] - v[i]);
+    warn[static_cast<std::size_t>(WarnKind::errors)] = bed_err_is_reject(err) ? 1 : 0;
+    p2b = static_cast<std::int64_t>(now.v[4] - v[4]);
   }
 };
 
