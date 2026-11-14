@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -14,12 +15,15 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
+#include "hl7core/bed_rows.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
+#include "hl7core/session.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
+#include "golden_replay.hpp"
 #include "test_util.hpp"
 
 using namespace hl7core;
@@ -3201,7 +3205,8 @@ TEST_CASE("core: dt cell path equals the parse + resolve reference across group 
         }
         ++row;
       }
-      for (int i = 0; i < kTimeCounterCount; ++i) CHECK(r.rep.time[i] == etime[i]);
+      // the reference models the per-value counters; the fold anomaly counters (ISS-269) are checked by the [iss269] cases
+      for (int i = 0; i < static_cast<int>(TimeCounter::fold_out_of_order); ++i) CHECK(r.rep.time[i] == etime[i]);
       CHECK(r.rep.values.parsed == (apart ? 0u : eparsed));
       CHECK(r.rep.values.bad == (apart ? 0u : ebad));
       CHECK(r.rep.values.too_wide == 0);
@@ -3869,4 +3874,301 @@ TEST_CASE("dt rule 5: a store call throwing after the scan rolls the scan back",
     CHECK(cell<std::int64_t>(b, 0, r0) == at_off(tp, "202011010105", off));
     CHECK(cell<std::int64_t>(b, 2, r0) == at_off(tp, "202011010105", off));
   }
+}
+
+// ---- ISS-269: fold anomaly counters through the dt engine and the stream owners ----
+namespace {
+// the five fold counters in TimeCounter order: out_of_order, ambiguous, delay_not_learned, end_before_start, unresolved
+using F5 = std::array<std::uint64_t, 5>;
+F5 f5(const std::uint64_t* t) {
+  F5 f{};
+  for (std::size_t i = 0; i < f.size(); ++i) f[i] = t[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i];
+  return f;
+}
+// MSH (sender app, MSH-7, MSH-10), OBR (OBR-7, OBR-8), one OBX per OBX-14 time; rows: the OBX segments under the OBR
+string anomaly_text(const char* app, const char* msh7, const char* ctl, const char* obr7, const char* obr8, std::vector<const char*> x14) {
+  string s = string("MSH|^~\\&|") + app + "|FAC|A|B|" + msh7 + "||ORU^R01|" + ctl + "|P|2.6\rOBR|1|||P^X|||" + obr7 + "|" + obr8;
+  for (const char* t : x14) s += string("\rOBX|1|NM|X||1|u||||||||") + t;
+  return s;
+}
+std::vector<PlanExtractor::RowRef> obx_rows(const Message& m) {
+  std::vector<PlanExtractor::RowRef> r;
+  for (std::size_t i = 2; i < m.segment_count(); ++i) r.push_back({i, 1});
+  return r;
+}
+struct AnomalyStep {
+  const char *app, *msh7, *obr7, *obr8;
+  std::vector<const char*> x14;
+  F5 want;
+};
+struct AnomalyCase {
+  const char* zone;
+  std::vector<AnomalyStep> steps;
+};
+// each kind once (rule 3b, delay not learned, rule 5d (content rule 6), rule 5c out of order, 5c ambiguous, rule 5 end before start)
+const std::vector<AnomalyCase>& anomaly_cases() {
+  static const std::vector<AnomalyCase> c = {
+      {"America/New_York",
+       {{"A", "202011010150", "", "", {"202011010030"}, {0, 0, 0, 0, 1}},   // MSH-7 first seen in the window: rule 6
+        {"A", "202011010140", "", "", {"202011010030"}, {1, 0, 0, 0, 0}},   // rule 3b
+        {"N", "20200601120000", "", "", {"20200601115000"}, {0, 0, 0, 0, 0}},
+        {"N", "20200601110000", "", "", {"20200601105000"}, {0, 0, 1, 0, 0}},   // a step back of L outside the windows
+        {"Z", "", "", "", {"202011010158"}, {0, 0, 0, 0, 1}},                   // rule 5d: content rule 6
+        {"Z", "", "", "", {"202011010130", "202011010125"}, {1, 0, 0, 0, 0}},   // rule 5c out of order
+        {"Y", "", "", "", {"202011010158"}, {0, 0, 0, 0, 1}},
+        {"Y", "", "", "", {"202011010103"}, {0, 1, 0, 0, 1}},                   // rule 5c ambiguous (d = L - G): rule 6
+        {"E", "", "202011010150", "202011010147", {""}, {0, 0, 0, 1, 1}}}},     // OBR-7 rule 6 F, OBR-8 rule 5 F: end before start
+      {"Australia/Lord_Howe",
+       {{"A", "202404070150", "", "", {"202404070030"}, {0, 0, 0, 0, 1}},
+        {"A", "202404070140", "", "", {"202404070030"}, {1, 0, 0, 0, 0}},
+        {"N", "20240601120000", "", "", {"20240601115000"}, {0, 0, 0, 0, 0}},
+        {"N", "20240601113000", "", "", {"20240601112000"}, {0, 0, 1, 0, 0}},
+        {"Z", "", "", "", {"202404070158"}, {0, 0, 0, 0, 1}},
+        {"Z", "", "", "", {"202404070145", "202404070140"}, {1, 0, 0, 0, 0}},
+        {"Y", "", "", "", {"202404070158"}, {0, 0, 0, 0, 1}},
+        {"Y", "", "", "", {"202404070133"}, {0, 1, 0, 0, 1}},
+        {"E", "", "202404070150", "202404070147", {""}, {0, 0, 0, 1, 1}}}}};
+  return c;
+}
+}  // namespace
+
+// frugal: verifies ISS-269
+TEST_CASE("dt fold counters: each kind counted once per message by a store call on the own stream, append and run modes",
+          "[extract][fold][iss269]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  const SBk sb = time_binding(false, 2);
+  for (const AnomalyCase& c : anomaly_cases()) {
+    const auto prof = zone_profile(c.zone);
+    const TimeParser tp{*prof};
+    for (const bool run : {false, true}) {
+      PlanExtractor x{EngineContext(tp)};
+      x.set_time_apart(true);
+      RecordBatch one{std::span<const ColumnDesc>(cols)};
+      int i = 0;
+      for (const AnomalyStep& st : c.steps) {
+        INFO(c.zone << " run " << run << " step " << i << " " << st.app);
+        const string text = anomaly_text(st.app, st.msh7, ("C" + std::to_string(++i)).c_str(), st.obr7, st.obr8, st.x14);
+        Message m;
+        REQUIRE(parse(text, m).ok());
+        RecordBatch fresh{std::span<const ColumnDesc>(cols)};
+        const auto rows = obx_rows(m);
+        BatchReport rep;
+        x.store_rows(m, run ? one : fresh, sb, std::span<const PlanExtractor::RowRef>(rows), rep, static_cast<std::size_t>(i));
+        CHECK(f5(rep.time) == st.want);
+      }
+    }
+  }
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("dt fold counters: an in-order stream through the fall-back counts zero", "[extract][fold][iss269]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  const SBk sb = time_binding(false, 2);
+  const std::pair<const char*, std::vector<const char*>> zones[] = {
+      {"America/New_York", {"20201101004500", "20201101011000", "20201101014000", "20201101015900", "20201101010030", "20201101013000",
+                            "20201101015500", "20201101021000"}},
+      {"Australia/Lord_Howe", {"20240407004500", "20240407013500", "20240407015900", "20240407013030", "20240407014500",
+                               "20240407015500", "20240407021000"}}};
+  for (const auto& [zone, ts] : zones) {
+    const auto prof = zone_profile(zone);
+    const TimeParser tp{*prof};
+    PlanExtractor x{EngineContext(tp)};
+    x.set_time_apart(true);
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    int i = 0;
+    for (const char* t : ts) {
+      INFO(zone << " " << t);
+      const string text = anomaly_text("APP", t, ("C" + std::to_string(++i)).c_str(), t, t, {t});
+      Message m;
+      REQUIRE(parse(text, m).ok());
+      const auto rows = obx_rows(m);
+      BatchReport rep;
+      x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep);
+      CHECK(f5(rep.time) == F5{});
+    }
+  }
+}
+
+// frugal: verifies ISS-269
+// A store call that throws is rolled back by its FoldGuard: it counts nothing; the message stored again counts once; a second store
+// call of a counted message that throws adds nothing.
+TEST_CASE("dt fold counters: a store call that throws adds nothing", "[extract][fold][iss269]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4], {"fill", HL7C_T_INT32, HL7C_T_INT32, true}};
+  SBk sb = time_binding(false, 2);
+  sb.items.push_back({.col = 3, .ncols = 1, .kind = SBk::fill});
+  const auto prof = zone_profile("America/New_York");
+  const TimeParser tp{*prof};
+  const string t1 = anomaly_text("A", "202011010150", "C1", "", "", {"202011010030"}),
+               t2 = anomaly_text("A", "202011010140", "C2", "", "", {"202011010030"});
+  Message m1, m2;   // views into t1, t2
+  REQUIRE(parse(t1, m1).ok());
+  REQUIRE(parse(t2, m2).ok());
+  PlanExtractor x{EngineContext(tp)};
+  x.set_time_apart(true);
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  bool fail = false;
+  const PlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
+    if (fail) throw std::runtime_error("fill failed");
+    b.append_i32(3, static_cast<std::int32_t>(seg));
+  };
+  const auto rows = obx_rows(m1);
+  const std::span<const PlanExtractor::RowRef> rr(rows);
+  BatchReport rep;
+  x.store_rows(m1, b, sb, rr, rep, 0, fill);
+  CHECK(f5(rep.time) == F5{0, 0, 0, 0, 1});
+  fail = true;
+  CHECK_THROWS_AS(x.store_rows(m2, b, sb, rr, rep, 1, fill), std::runtime_error);   // rolled back: nothing
+  CHECK(f5(rep.time) == F5{0, 0, 0, 0, 1});
+  fail = false;
+  x.store_rows(m2, b, sb, rr, rep, 1, fill);   // stored again: counted once
+  CHECK(f5(rep.time) == F5{1, 0, 0, 0, 1});
+  fail = true;
+  CHECK_THROWS_AS(x.store_rows(m2, b, sb, rr, rep, 1, fill), std::runtime_error);   // a second call that throws: nothing
+  fail = false;
+  x.store_rows(m2, b, sb, rr, rep, 1, fill);   // the same message again (begin is idempotent): nothing
+  CHECK(f5(rep.time) == F5{1, 0, 0, 0, 1});
+}
+
+// frugal: verifies ISS-269
+// The end check runs once per message, at its first count after a fold cell was resolved. On the own stream a decode_time() before
+// the store call does not count (the store call's cells are not resolved yet); the store call counts at the message's end; a
+// decode_time() after it counts nothing twice. The same stream through BedRowBuilder and Session counts the same.
+TEST_CASE("dt fold counters: decode_time before or after the store call; the end check runs at the message's end", "[extract][fold][iss269]") {
+  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
+  REQUIRE(prof);
+  const TimeParser tp{*prof};
+  const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
+  const auto bed = [&](const char* ctl, const char* obr7, const char* obr8, const char* x14) {
+    return string("MSH|^~\\&|APP|FAC|R|R|||ORU^R01|") + ctl + "|P|2.6\r" + pid + "OBR|1||X|182777000^monitoring of patient^SCT|||" + obr7 +
+           "|" + obr8 + string(13, '|') + "DEV_1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + x14 + "\r";
+  };
+  // rule 5 (no MSH-7): OBR-7 01:50 F (rule 6), OBR-8 01:47 F, OBX-14 01:48 F: the end before its start
+  const std::vector<string> stream = {bed("C1", "202011010150", "202011010147", "202011010148"),
+                                      bed("C2", "202011010030", "202011010035", "202011010032")};
+  // the owners
+  BedRowBuilder rb(prof);
+  Session ss(prof);
+  for (const string& t : stream) {
+    REQUIRE(rb.add(t).err == BedErr::ok);
+    REQUIRE(ss.add(t).err == BedErr::ok);
+  }
+  const std::uint64_t want = rb.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)];
+  CHECK(want == 1);
+  CHECK(ss.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
+  // the extractor on its own stream: OBR-7, OBR-8, OBX-14 of each OBX row (segments: MSH, PID, PV1, OBR, OBX)
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  SBk sb = time_binding(false, 2);
+  const std::vector<PlanExtractor::RowRef> rows = {{4, 3}};
+  for (const bool dt_first : {true, false})
+    for (const unsigned dt_field : {7u, 8u}) {
+      INFO("decode_time first " << dt_first << " OBR-" << dt_field);
+      PlanExtractor x{EngineContext(tp)};
+      x.set_time_apart(true);
+      RecordBatch b{std::span<const ColumnDesc>(cols)};
+      BatchReport rep;
+      std::size_t k = 0;
+      for (const string& t : stream) {
+        Message m;
+        REQUIRE(parse(t, m).ok());
+        const auto dec = [&] { x.decode_time(m, 3, dt_field, m.field(3, dt_field), rep); };
+        if (dt_first) {
+          x.begin(m);
+          dec();
+          if (k == 0) CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == 0);   // not counted yet
+        }
+        x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, k++);
+        if (!dt_first) dec();
+      }
+      CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
+    }
+}
+
+// frugal: verifies ISS-269
+// One message stored in two calls on the own stream: the first call's cells settle by rule 4, the second call's open pair triggers the
+// scan; the end check judges the final values once, as BedRowBuilder does for the same stream.
+TEST_CASE("dt fold counters: one message in two store calls: the end check sees the second call's open pair", "[extract][fold][iss269]") {
+  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
+  REQUIRE(prof);
+  const TimeParser tp{*prof};
+  const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
+  const auto grp = [&](const char* obr7, const char* obr8, const char* x14) {
+    return string("OBR|1||X|182777000^monitoring of patient^SCT|||") + obr7 + "|" + obr8 + string(13, '|') + "DEV_1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + x14 + "\r";
+  };
+  const auto msg = [&](const char* ctl, const char* msh7, const string& groups) {
+    return string("MSH|^~\\&|APP|FAC|R|R|") + msh7 + "||ORU^R01|" + ctl + "|P|2.6\r" + pid + groups;
+  };
+  // C2: MSH-7 01:05 EDT in order. Group 1 (rule 4): OBR-8 01:03 before OBR-7 01:04. Group 2 (open): OBR-8 01:20 is the second 01:20, not before 01:50
+  const std::vector<string> stream = {msg("C1", "202011010045", grp("202011010030", "202011010035", "202011010032")),
+                                      msg("C2", "202011010105", grp("202011010104", "202011010103", "202011010103") + grp("202011010150", "202011010120", "202011010150"))};
+  BedRowBuilder rb(prof);
+  for (const string& t : stream) REQUIRE(rb.add(t).err == BedErr::ok);
+  const std::uint64_t want = rb.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)];
+  CHECK(want == 1);
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  SBk sb = time_binding(false, 2);
+  PlanExtractor x{EngineContext(tp)};
+  x.set_time_apart(true);
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  BatchReport rep;
+  std::size_t k = 0;
+  for (const string& t : stream) {
+    Message m;
+    REQUIRE(parse(t, m).ok());
+    const std::vector<PlanExtractor::RowRef> first = {{4, 3}}, second = {{6, 5}};
+    x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(first), rep, k);
+    if (m.segment_count() > 5) x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(second), rep, k);
+    ++k;
+  }
+  CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("dt fold counters: the own stream's debug sink gets one line per counted anomaly; a shared stream's owner sets it",
+          "[extract][fold][iss269]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  const SBk sb = time_binding(false, 2);
+  const auto prof = zone_profile("America/New_York");
+  const TimeParser tp{*prof};
+  std::vector<string> lines;
+  const auto sink = [](void* user, const char* line) { static_cast<std::vector<string>*>(user)->emplace_back(line); };
+  const auto feed = [&](PlanExtractor& x) {
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    std::size_t i = 40;
+    for (const auto& [msh7, x14] : {std::pair<const char*, const char*>{"202011010150", "202011010030"}, {"202011010140", "202011010030"}}) {
+      const string t = anomaly_text("A", msh7, ("C" + std::to_string(i)).c_str(), "", "", {x14});
+      Message m;
+      REQUIRE(parse(t, m).ok());
+      const auto rows = obx_rows(m);
+      BatchReport rep;
+      x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, i++);
+    }
+  };
+  PlanExtractor x{EngineContext(tp)};
+  x.set_debug_log(sink, &lines);
+  feed(x);
+  CHECK(lines == std::vector<string>{"hl7core: fold_unresolved message 40 MSH[1]-7 (rule 6)",
+                                     "hl7core: fold_out_of_order message 41 MSH[1]-7 (rule 3b)"});
+  for (const string& l : lines) CHECK(l.find("2020") == string::npos);
+  // off again: no lines
+  lines.clear();
+  PlanExtractor y{EngineContext(tp)};
+  y.set_debug_log(sink, &lines);
+  y.set_debug_log(nullptr, nullptr);
+  feed(y);
+  CHECK(lines.empty());
+  // a shared stream: the extractor's sink is its own stream's, not the shared one's; the owner counts and logs
+  TimeResolver shared{tp};
+  PlanExtractor z{EngineContext(tp)};
+  z.set_time_stream(&shared);
+  z.set_debug_log(sink, &lines);
+  const string t = anomaly_text("A", "202011010150", "C1", "", "", {"202011010030"});
+  Message m;
+  REQUIRE(parse(t, m).ok());
+  shared.begin_message(m);
+  const auto rows = obx_rows(m);
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  BatchReport rep;
+  z.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep);
+  CHECK(f5(rep.time) == F5{});   // a shared stream is counted by its owner only
+  CHECK(lines.empty());
 }

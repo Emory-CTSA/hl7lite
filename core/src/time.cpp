@@ -973,13 +973,18 @@ void TimeResolver::take_counts(std::uint64_t* time, std::size_t message_index) {
       ev(TimeCounter::fold_delay_not_learned, "3");
     }
   }
+  const bool end_check = !parts_.counted_ends && parts_.fold_seen && msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_;
+  if (end_check && !scanned_) {  // frugal: ISS-269  an open fold cell would trigger the scan: scan first, so the check sees final values
+    collect_roles();
+    if (std::any_of(cells_.begin(), cells_.end(), [](const Cell& c) { return c.open; })) scan();
+  }
   if (!parts_.counted_scan && parts_.scan_ran) {
     parts_.counted_scan = true;
     at(TimeCounter::fold_out_of_order) += parts_.scan_out_of_order;
     at(TimeCounter::fold_ambiguous) += parts_.scan_ambiguous;
     if (dbg_fn_) dbg_ev_.insert(dbg_ev_.end(), scan_ev_.begin(), scan_ev_.end());
   }
-  if (!parts_.counted_ends && parts_.fold_seen && msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_) {
+  if (end_check) {
     parts_.counted_ends = true;
     at(TimeCounter::fold_end_before_start) += check_ends();
   }

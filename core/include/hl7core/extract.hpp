@@ -93,6 +93,11 @@ class PlanExtractor {
   // frugal: ISS-234  true: dt values are counted only in BatchReport::time (TimeErr names, gap_shifted, fold_second), not in
   // BatchReport::values (a report whose numbers.* are numbers only: Session). Default false: counted in both.
   void set_time_apart(bool on) { time_apart_ = on; }
+  // frugal: ISS-269  the debug sink of the extractor's own fold stream (TimeResolver::set_debug_log); a shared stream's sink is set
+  // by its owner. nullptr: off.
+  void set_debug_log(void (*fn)(void* user, const char* line), void* user) {
+    if (own_tres_) own_tres_->set_debug_log(fn, user);
+  }
   // frugal: ISS-234, REQ-055, ISS-199  one time value alone (a site-written cell: Session's MSH-7, EVN-2, the OBR times of an OBR with
   // no row) through the field's router plan and the dt engine, as a dt plan item would store it: `text` = the part to decode (the
   // caller's slice of field `field` of segment `seg`); the first token that parses is the value (it advances the fold stream, counts
@@ -544,6 +549,11 @@ class PlanExtractor {
   std::optional<TimeResolver> own_tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time) : std::nullopt;
   TimeResolver* tres_ = own_tres_ ? &*own_tres_ : nullptr;   // frugal: ISS-234  own_tres_ or the caller's (set_time_stream)
   bool time_apart_ = false;
+  // frugal: ISS-269  own stream: the fold anomalies are counted at the end of a successful store call (the message's end); a
+  // decode_time() counts only for the message a store call has already counted (epoch counted_epoch_), never before it, so the
+  // end check runs only after the store resolved its cells
+  bool counted_ = false;
+  std::uint64_t counted_epoch_ = 0;
   Engines::Set set_;
   DictOptions dopt_;
   TextDictionary dicts_[4];

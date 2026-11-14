@@ -1058,12 +1058,15 @@ struct Session::State {
   // statistics as before the call
   Outcome add(std::string_view msg, std::int64_t source_offset) {
     const TimeResolver::Mark mk = tres_.mark();
+    Outcome o;
     try {
-      return add_impl(msg, source_offset);
+      o = add_impl(msg, source_offset);
     } catch (...) {
       tres_.rollback(mk);
       throw;
     }
+    tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)
+    return o;
   }
   Outcome add_impl(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
@@ -1245,6 +1248,8 @@ Session::Session(std::shared_ptr<const Profile> profile, BedOptions opt) : s_(st
 Session::~Session() = default;
 Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) { return s_->add(msg, source_offset); }
 void Session::reset_stream() { s_->tres_.reset(); }
+// frugal: ISS-269
+void Session::set_debug_log(void (*fn)(void* user, const char* line), void* user) { s_->tres_.set_debug_log(fn, user); }
 BedOutputs Session::take() { return s_->take(); }
 const BedOutputs& Session::outputs() const { return s_->out_; }
 const BedReport& Session::report() const { return s_->rep_; }

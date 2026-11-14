@@ -1379,7 +1379,8 @@ TEST_CASE("bed rows: time counters equal the reference time path on DST streams 
     REQUIRE(i64(e, "msg_time_ns", r) == want_ns[r]);
   }
   std::map<string, std::uint64_t> got;
-  for (int i = 0; i < kTimeCounterCount; ++i)
+  // the reference models the per-value counters; the fold anomaly counters (ISS-269) are checked by the [iss269] cases
+  for (int i = 0; i < static_cast<int>(TimeCounter::fold_out_of_order); ++i)
     if (rb.report().time[static_cast<std::size_t>(i)]) got[time_counter_name(i)] = rb.report().time[static_cast<std::size_t>(i)];
   CHECK(got == want);
   CHECK(want["fold_second"] > 0);
@@ -1784,6 +1785,66 @@ TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves fro
         CHECK(i64(v, "obx_time_ns", i) == at(c.x[i], off[i]));
       }
       CHECK(terr(rb, "fold_second") == 3);   // OBR-8, OBX 3 and 4
+    }
+  }
+}
+
+// frugal: verifies ISS-269
+// The fold anomaly counters, one kind per message (rule 3b, delay not learned, rule 5d content rule 6, rule 5c out of order and
+// ambiguous, rule 5 end before start), counted at add()'s end; a rejected message between them adds nothing.
+TEST_CASE("bed rows: fold anomaly counters per kind; a reject adds nothing", "[bed_rows][fold][iss269]") {
+  struct Step {
+    const char *app, *msh7, *obr7, *obr8, *x14;
+    std::uint64_t ooo, amb, dnl, ebs, unr;
+  };
+  struct Case {
+    const char* zone;
+    std::vector<Step> steps;
+  };
+  const std::vector<Case> cases = {
+      {"America/New_York",
+       {{"A", "202011010150", "202011010030", "", "202011010030", 0, 0, 0, 0, 1},
+        {"A", "202011010140", "202011010030", "", "202011010030", 1, 0, 0, 0, 0},
+        {"N", "20200601120000", "20200601115000", "", "20200601115000", 0, 0, 0, 0, 0},
+        {"N", "20200601110000", "20200601105000", "", "20200601105000", 0, 0, 1, 0, 0},
+        {"Z", "", "202011010158", "", "202011010158", 0, 0, 0, 0, 2},   // rule 5d: OBR-7 and OBX-14 rule 6
+        {"Z", "", "202011010130", "", "202011010125", 1, 0, 0, 0, 0},
+        {"Y", "", "202011010158", "", "202011010158", 0, 0, 0, 0, 2},
+        {"Y", "", "202011010103", "", "202011010103", 0, 1, 0, 0, 2},
+        {"E", "", "202011010150", "202011010147", "202011010148", 0, 0, 0, 1, 2}}},
+      {"Australia/Lord_Howe",
+       {{"A", "202404070150", "202404070030", "", "202404070030", 0, 0, 0, 0, 1},
+        {"A", "202404070140", "202404070030", "", "202404070030", 1, 0, 0, 0, 0},
+        {"N", "20240601120000", "20240601115000", "", "20240601115000", 0, 0, 0, 0, 0},
+        {"N", "20240601113000", "20240601112000", "", "20240601112000", 0, 0, 1, 0, 0},
+        {"Z", "", "202404070158", "", "202404070158", 0, 0, 0, 0, 2},
+        {"Z", "", "202404070145", "", "202404070140", 1, 0, 0, 0, 0},
+        {"Y", "", "202404070158", "", "202404070158", 0, 0, 0, 0, 2},
+        {"Y", "", "202404070133", "", "202404070133", 0, 1, 0, 0, 2},
+        {"E", "", "202404070150", "202404070147", "202404070148", 0, 0, 0, 1, 2}}}};
+  const char* names[] = {"fold_out_of_order", "fold_ambiguous", "fold_delay_not_learned", "fold_end_before_start", "fold_unresolved"};
+  for (const Case& c : cases) {
+    string j = emory_json();
+    const std::size_t z = j.find("\"America/New_York\"");
+    REQUIRE(z != string::npos);
+    j.replace(z, 18, string("\"") + c.zone + "\"");
+    const auto prof = load(j);
+    BedRowBuilder rb(prof);
+    std::uint64_t sum[5] = {};
+    int i = 0;
+    for (const Step& st : c.steps) {
+      INFO(c.zone << " step " << i << " " << st.app);
+      const string m = string("MSH|^~\\&|") + st.app + "|FAC|R|R|" + st.msh7 + "||ORU^R01|C" + std::to_string(++i) + "|P|2.6\r" + kPid + kPv1 +
+                       "OBR|1||X|182777000^monitoring of patient^SCT|||" + st.obr7 + "|" + st.obr8 + string(13, '|') + "DEV_1\r" +
+                       "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + st.x14 + "\r";
+      REQUIRE(rb.add(m).err == BedErr::ok);
+      REQUIRE(rb.add(string("MSH|^~\\&|") + st.app + "|FAC|R|R|\xff").err == BedErr::utf8);   // a reject: nothing
+      const std::uint64_t want[5] = {st.ooo, st.amb, st.dnl, st.ebs, st.unr};
+      for (std::size_t k = 0; k < 5; ++k) {
+        INFO(names[k]);
+        sum[k] += want[k];
+        CHECK(terr(rb, names[k]) == sum[k]);
+      }
     }
   }
 }

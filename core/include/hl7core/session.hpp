@@ -40,6 +40,8 @@ class Session {
   // source_offset: the message's byte offset in its source (stored in source_offset; source_length = msg.size()).
   Outcome add(std::string_view msg, std::int64_t source_offset = 0);
   void reset_stream();     // a new fold-resolution stream (a new file). frugal: REQ-020
+  // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
+  void set_debug_log(void (*fn)(void* user, const char* line), void* user);
   BedOutputs take();       // the batches so far; the session starts new ones
   const BedOutputs& outputs() const;
   const BedReport& report() const;

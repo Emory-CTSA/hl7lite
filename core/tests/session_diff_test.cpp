@@ -364,6 +364,15 @@ std::vector<string> edge_time_messages() {
   m.push_back(from("R5F", far, "T25") + pid + obr(vit, "202011010121", "") + obx(1, "27", "202011010121"));
   m.push_back(span("R5G", "", "T26", {"202011010101", "202011010100", "202011010159", "202011010158"}));
   m.push_back(span("R5H", "", "T27", {"202011010100", "202011010158", "202011010101", "202011010159"}));
+  // frugal: verifies ISS-269  fold anomalies: MSH-7 first seen in the window then rule 3b, a step back of L outside the windows,
+  // rule 5c ambiguous, a rule 5 end before its start
+  m.push_back(from("F3A", "202011010150", "T28") + pid + obr(vit, "202011010030", "") + obx(1, "30", "202011010030"));
+  m.push_back(from("F3A", "202011010140", "T29") + pid + obr(vit, "202011010030", "") + obx(1, "31", "202011010030"));
+  m.push_back(from("F3N", "20200601120000", "T30") + pid + obr(vit, "20200601115000", "") + obx(1, "32", "20200601115000"));
+  m.push_back(from("F3N", "20200601110000", "T31") + pid + obr(vit, "20200601105000", "") + obx(1, "33", "20200601105000"));
+  m.push_back(from("F5Y", "", "T32") + pid + obr(vit, "202011010158", "") + obx(1, "34", "202011010158"));
+  m.push_back(from("F5Y", "", "T33") + pid + obr(vit, "202011010103", "") + obx(1, "35", "202011010103"));
+  m.push_back(from("F5E", "", "T34") + pid + obr(vit, "202011010150", "202011010147") + obx(1, "36", "202011010148"));
   return m;
 }
 
@@ -391,7 +400,8 @@ TEST_CASE("session differential: the new Session equals BedRowBuilder except the
     const auto c = run("edge_time", edge_time_messages(), lr.profile, d);
     const auto at = [&](const char* k) { const auto it = c.find(k); return it == c.end() ? std::int64_t{0} : it->second; };
     for (const char* k : {"time.fold_second", "time.gap_shifted", "time.bad_date", "time.bad_char", "time.bad_time", "time.too_short",
-                          "time.bad_offset", "errors.shape", "errors.multiple_msh"}) {
+                          "time.bad_offset", "errors.shape", "errors.multiple_msh", "time.fold_out_of_order", "time.fold_ambiguous",
+                          "time.fold_delay_not_learned", "time.fold_end_before_start", "time.fold_unresolved"}) {
       INFO(k);
       CHECK(at(k) > 0);
     }

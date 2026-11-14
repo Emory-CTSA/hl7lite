@@ -504,8 +504,9 @@ BedRowBuilder::Tm BedRowBuilder::time(std::string_view field) {
   }
   if (v.gap_seconds > 0) count_time(static_cast<int>(TimeCounter::gap_shifted));  // offset-less wall time inside a gap, moved forward (ISS-199)
   const std::int64_t first = v.utc_ns;
-  tres_.resolve_cell(v, s);  // frugal: ISS-268  s: a view into msg_.body() (rule 5 by its offset)
+  const TimeResolver::Rule rule = tres_.resolve_cell(v, s);  // frugal: ISS-268  s: a view into msg_.body() (rule 5 by its offset)
   if (v.utc_ns != first) count_time(static_cast<int>(TimeCounter::fold_second));
+  if (rule == TimeResolver::Rule::unresolved) count_time(static_cast<int>(TimeCounter::fold_unresolved));  // frugal: ISS-269  rule 6
   out.ns = v.utc_ns;
   out.off = static_cast<std::int16_t>(v.offset_minutes);
   return out;
@@ -1165,12 +1166,15 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
 // frugal: ISS-267  a message that leaves add() by an exception rolls the fold stream back (anchor, sender, statistics)
 BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t source_offset) {
   const TimeResolver::Mark mk = tres_.mark();
+  Outcome o;
   try {
-    return add_impl(msg, source_offset);
+    o = add_impl(msg, source_offset);
   } catch (...) {
     tres_.rollback(mk);
     throw;
   }
+  tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));  // frugal: ISS-269  the message's end (a reject: nothing)
+  return o;
 }
 
 // frugal: REQ-068

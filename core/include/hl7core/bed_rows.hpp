@@ -266,6 +266,8 @@ class BedRowBuilder {
   Outcome add(std::string_view msg, std::int64_t source_offset = 0);
   // Starts a new fold-resolution stream (a new file); the builder starts with none. frugal: REQ-020
   void reset_stream() { tres_.reset(); }
+  // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
+  void set_debug_log(void (*fn)(void* user, const char* line), void* user) { tres_.set_debug_log(fn, user); }
   BedOutputs take();  // the batches so far; the builder starts new ones
   const BedOutputs& outputs() const { return out_; }
   const BedReport& report() const { return rep_; }

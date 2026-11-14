@@ -1907,6 +1907,38 @@ TEST_CASE("time: fold counters: begin again, a resend and a rescan count once; a
 }
 
 // frugal: verifies ISS-269
+// The end check scans first when an open fold cell would trigger the scan: take_counts after only rule-4 cells were resolved checks
+// the message's final values, and the scan's picks and sender learning equal those of a run that resolves the open cells first.
+TEST_CASE("time: fold counters: the end check scans first when an open fold cell remains; same picks and learning as resolving first", "[time][fold][iss269]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  // MSH-7 01:05 EDT in order: pair 1 (OBR-7 01:04, OBR-8 01:03) is rule 4, an end before its start. Pair 2 (01:50, 01:20) is outside the
+  // anchor's window: open; the scan takes its end as the second 01:20 (EST), not before its start
+  const Hl7 h(hl7("202011010105", "APP", {obr("202011010104", "202011010103"), obr("202011010150", "202011010120")}));
+  const Hl7 next(hl7("", "APP", {obx("202011010158"), obx("202011010100")}, "C2"));
+  const auto run = [&](bool open_first) {
+    TimeResolver r(ny);
+    r.begin_message("202011010045", "APP", "FAC");
+    CHECK(r.begin_message(h.m) == Anchor::in_order);
+    std::array<Got, 4> g{};
+    const auto open = [&] { g[2] = cell(r, h, 2, 7), g[3] = cell(r, h, 2, 8); };
+    if (open_first) open();
+    g[0] = cell(r, h, 1, 7);
+    g[1] = cell(r, h, 1, 8);
+    CHECK(g[0].rule == TR::anchor);
+    CHECK(g[1].rule == TR::anchor);
+    CHECK(take(r) == F5{0, 0, 0, 1, 0});  // the end check, scan first: pair 1 counts, pair 2 (open) does not
+    if (!open_first) open();
+    r.begin_message(next.m);  // the sender's content state after the scan
+    const std::array<Got, 2> n{cell(r, next, 1, 14), cell(r, next, 2, 14)};
+    return std::pair{g, n};
+  };
+  const auto a = run(false), b = run(true);
+  CHECK(a.first[3].rule == TR::content);
+  CHECK(a.first == b.first);
+  CHECK(a.second == b.second);
+}
+
+// frugal: verifies ISS-269
 TEST_CASE("time: fold debug line: exact format, message index and field, no time text; no sink, no lines", "[time][fold][iss269]") {
   std::vector<string> lines;
   const auto sink = [](void* user, const char* line) { static_cast<std::vector<string>*>(user)->emplace_back(line); };

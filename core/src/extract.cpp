@@ -882,8 +882,9 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
   if (!store) return true;
   if (v.gap_seconds > 0) ++rep.time[static_cast<int>(TimeCounter::gap_shifted)];   // an offset-less wall time inside a gap, moved
   const std::int64_t first = v.utc_ns;
-  tres_->resolve_cell(v, tok);   // frugal: ISS-268  tok: a view into the begun Message's body() (rule 5 by its offset)
+  const TimeResolver::Rule rule = tres_->resolve_cell(v, tok);   // frugal: ISS-268  tok: a view into the begun Message's body() (rule 5 by its offset)
   if (v.utc_ns != first) ++rep.time[static_cast<int>(TimeCounter::fold_second)];   // the second occurrence of a fold time
+  if (rule == TimeResolver::Rule::unresolved) ++rep.time[static_cast<int>(TimeCounter::fold_unresolved)];   // frugal: ISS-269  rule 6
   return true;
 }
 
@@ -963,6 +964,8 @@ std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_
     });
   }
   if (!time_apart_) rep.values.add(c);
+  // frugal: ISS-269  own stream: only for the message a store call has counted (never before its end check)
+  if (counted_ && own_tres_ && tres_ == &*own_tres_ && tres_->mark().epoch == counted_epoch_) tres_->take_counts(rep.time, record_);
   if (!have) return std::nullopt;
   return v;
 }
@@ -2092,6 +2095,10 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   }
   guard.done = true;
   fguard.done = true;
+  if (fguard.r) {   // frugal: ISS-269  own stream: the message's successful end (a throw above rolled back: nothing counted)
+    tres_->take_counts(rep.time, record);
+    counted_ = true, counted_epoch_ = tres_->mark().epoch;
+  }
   r.extras = pushed_ - before;
   return r;
 }
