@@ -71,7 +71,10 @@ def test_contestant_agrees_with_reference_on_fixtures(label):
     S.check_records_agree_with_reference_on_fixtures(label)
 
 
-@pytest.mark.parametrize("label", [pytest.param(x, marks=pytest.mark.slow) if x == "hl7apy" else x for x in RECORDS + REFS])  # hl7apy ~30 s
+_SLOW_HEADS = ("hl7apy", "python-hl7", "hl7lite-0.1.0", "hl7lite-0.1.5", "hl7lite-0.2.0")  # >10 s each (hl7apy ~30 s)
+
+
+@pytest.mark.parametrize("label", [pytest.param(x, marks=pytest.mark.slow) if x in _SLOW_HEADS else x for x in RECORDS + REFS])
 def test_contestant_agrees_with_reference_on_corpus_heads(label):
     S.check_records_agree_with_reference_on_corpus_heads(label)
 
