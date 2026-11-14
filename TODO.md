@@ -17,15 +17,16 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
   - **A.1 Code refactor and clean-up**: `docs/API_REVIEW.md` 5.3 steps 1-12; decisions and order in
     `.frugal/plans/roadmap-2026-10-31.md`.
     - Steps 1-4 done (R1/R20, R2/R23 `r2-r23-bench.md`, ABI 6 `night/step3-abi6.md`, R4/R5 `r4-r5-reports-tables.md`).
-    - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234): `session-on-planextractor.md`,
+    - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234; HELD by the owner 2026-11-14 until the API_REVIEW
+      refresh, `.frugal/plans/api-review-refresh.md` -> `docs/API_REVIEW_2026-11-14.md`, is reviewed): `session-on-planextractor.md`,
       `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f), round 1 F4-F10 (F5, F8, F9
       kept; F4, F6, F7, F10 reverted; `step5-f4-f10.md`, docs/DESIGN.md), round 2 so far (R2, R3 kept; R0 retired, R1a
       reverted; bugs ISS-266, ISS-270, ISS-271, ISS-176, ISS-214, ISS-245 fixed, ISS-211 found done). Fold anchoring DES-049
       (`fold-order-independent.md`): ISS-267 and ISS-268 (rule 5, `fold-content-impl.md`) done; ISS-269 (anomaly counters,
       debug log; `fold-anomaly-counters.md`) steps 1-4 committed (520b8f5, docs 50cfc76), step 5 (C ABI, Python logging,
       extractor `time.*`) in progress. Next: S3 row-metadata kinds (ISS-275) in the C ABI and Python (ABI 6); R1 redesign
-      (ISS-261, batch-wide runs) then R1x/R6/R5/R4 (`step5-f4-f10.md`; deferred patches in `build/meas/`: S4 ISS-276, S6
-      ISS-278, R5 ISS-263, G3 ISS-282, re-measure before use); phase-2 gate decision (owner; the frugal update has landed),
+      (S5-R1 ISS-261, batch-wide runs) then S5-R1x/R6/R5/R4 (`step5-f4-f10.md`; step-5 labels, not API_REVIEW's R; deferred patches in `build/meas/`: S4 ISS-276, S6
+      ISS-278, S5-R5 ISS-263, G3 ISS-282, re-measure before use); phase-2 gate decision (owner; the frugal update has landed),
       phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10; later ISS-238 single named engine
       (`single-engine-items.json`).
     - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done

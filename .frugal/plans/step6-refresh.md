@@ -56,3 +56,8 @@ Q3 Accept the R6 deviation (examples in the runtime loader, shipped in emory.pro
 Q4 Close R7 at the middle option? Recommend yes.
 Q5 Rename the step-5 round-2 labels (e.g. "S5-" prefix) so R6 means one thing? Recommend yes.
 Q6 NumberStats in step 8, not now? Recommend step 8.
+
+Owner answers 2026-11-14: Q1 keep `equals`; Q2 keep `text:`; Q3 NO: examples are a profile-tool responsibility, move them
+out of the runtime loader (new item, step6-refresh-items.json `$ex`); Q4 close R7 at the middle option, annotated "may
+revisit later"; Q5 yes (ISS-261..265 retitled "S5-R1" etc.); Q6 NumberStats in step 8. Items: new leftovers item and the
+examples item, both part_of ISS-207; ISS-235 gains BedOutputs::find and the duplicate helpers.

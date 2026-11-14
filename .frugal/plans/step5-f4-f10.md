@@ -123,7 +123,7 @@ Design answers (review 3 recommendation; accepted by the owner 2026-11-11; start
 - Q3 order: R2, R3, then R0, then R1 (with Q1-a/b kinds), R6, R5, R4, then Q1-c / Q2. R1x after R1 if extract-bed still needs it.
 - Every R item is measured on extract-bed u0/u1 against the 0.95 gate as well as on Session (no > 1% regression).
 
-Items: registered 2b2fb0a as ISS-258 (R2), ISS-259 (R3), ISS-260 (R0), ISS-261 (R1), ISS-262 (R6), ISS-263 (R5), ISS-264 (R4),
+Items (titles prefixed "S5-" 2026-11-14 so they do not collide with API_REVIEW R numbers): registered 2b2fb0a as ISS-258 (R2), ISS-259 (R3), ISS-260 (R0), ISS-261 (R1), ISS-262 (R6), ISS-263 (R5), ISS-264 (R4),
 ISS-265 (R1x); Q1/Q2 as features after 7b S3.
 
 ## Round 2 results (2026-11-11)
