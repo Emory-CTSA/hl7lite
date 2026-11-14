@@ -404,7 +404,7 @@ def test_arrow_and_pandas_views(prof):
 
 # frugal: verifies ISS-156
 # frugal: verifies ISS-243
-def test_arrow_copy_has_same_types_and_values_every_kind(prof):
+def test_arrow_copy_casts_to_string_binary_same_values_every_kind(prof):
     pa = pytest.importorskip("pyarrow")
     s = hc.Session(prof)
     for m in _mixed_msgs():
@@ -414,18 +414,21 @@ def test_arrow_copy_has_same_types_and_values_every_kind(prof):
     assert set(zc) == set(cp) and "vitals" in zc and "patient_to_bed" in zc
     nulls = 0
     for k in zc:
-        assert zc[k].schema.equals(cp[k].schema) and zc[k].equals(cp[k]), k
+        assert zc[k].cast(cp[k].schema).equals(cp[k]), k
+        for f, g in zip(zc[k].schema, cp[k].schema):
+            want = {pa.large_string(): pa.string(), pa.large_binary(): pa.binary()}.get(f.type, f.type)
+            assert g.type == want and g.name == f.name, (k, f.name)
         nulls += sum(c.null_count for c in zc[k].columns)
     assert nulls > 0
     assert pa.types.is_large_list(cp["waveform"].schema.field("samples").type)
-    assert any(pa.types.is_large_string(f.type) for t in cp.values() for f in t.schema)
+    assert any(pa.types.is_string(f.type) for t in cp.values() for f in t.schema)
     # the copy owns its buffers: not the batch's
     w, wc = zc["waveform"].column("samples").chunk(0), cp["waveform"].column("samples").chunk(0)
     assert w.values.buffers()[1].address != wc.values.buffers()[1].address
     # empty batches (nothing added since the last take)
     e, ec = s.take_arrow(), s.take_arrow(copy=True)
     assert set(e) == set(zc) and all(t.num_rows == 0 for t in e.values())
-    assert all(e[k].schema.equals(ec[k].schema) for k in e)
+    assert all(e[k].cast(ec[k].schema).schema.equals(ec[k].schema) for k in e)
 
 
 # frugal: verifies ISS-243

@@ -167,7 +167,7 @@ Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per
 Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
 is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool columns are
 built by a copy) and the arrays keep the batch alive, so they stay valid after the next `take()`; `to_arrow(copy=True)` is
-the same table (same types and values) with its own copy of every buffer. `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
+the same values cast to string/binary (lists stay large_list), with its own copy of every buffer (owner Q3). `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
 (bed kinds, `adt_events`, `patient_to_bed`, `message_unrouted`, `message_error`).
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
