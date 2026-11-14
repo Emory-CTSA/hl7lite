@@ -43,8 +43,7 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
   also `integration`, packaging `slow` (3ee2956, e63e182); frugal's ctest suite bugs (frugal ISS-328, 330, 331, 332) fixed.
 - **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests and
   packaging (after ISS-256).
-- **Smaller follow-ups**: ISS-237 (Buffer type, take reuse); u16 dict overflow and largest u8 code table checks; mark
-  ISS-232/233/236 implemented (owner prompts); delete build/cmp, build/prof, build/bisect, build/5e-expected* (owner yes).
+- **Smaller follow-ups**: ISS-237 (Buffer type, take reuse); u16 dict overflow and largest u8 code table checks.
 
 ### Plan files by outline node (paths under `.frugal/plans/` unless stated)
 | Node | Plan | Items / notes |
