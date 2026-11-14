@@ -13,9 +13,9 @@ Goals
   for tests) but columnar first: numpy views over hl7core `RecordBatch`, row dicts only on request.
 - G2 No hl7lite limitations: message kinds come from the profile (`dispatch` + `kinds`), so any ORU service type
   (not only OBR-4 `182777000`/`196616`/`69121`) and ADT are handled with no code change; no site literal in the binding.
-- G3 Three association outputs, never merged inside the binding, with no notion of run or stay: (1) `patient_to_bed`
+- G3 Two association outputs, never merged inside the binding, with no notion of run or stay: (1) `patient_to_bed`
   (time-stamped patient/bed observations); (2) `bed_to_observation` (bed-centric rows: vitals/numeric, alarm, waveform and
-  profile-defined kinds; bed identity, no patient columns); (3) `patient_to_segment` (reserved, delayed). ADT yields
+  profile-defined kinds; bed identity, no patient columns). ADT yields
   `adt_event` rows and `patient_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
 - G4 Times: profile zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
   `tz` required for site profiles); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
@@ -50,7 +50,6 @@ out.bed: dict[str, Batch]                      # by profile kind name: "vitals",
 out.adt_events: Batch                          # adt_event
 out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
-out.patient_to_segment: dict[str, Batch]       # reserved, always {} until patient-centric kinds land (section 3.9)
 out.message_unrouted: Batch                    # unknown dispatch, one row per message, whole text (section 3.10, DV-22)
 out.message_error: Batch                       # rejected message (utf8, parse, multiple_msh, missing_pid), whole text
 
@@ -166,9 +165,9 @@ Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_
 Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per token; picking MSH/PID/PV1 fields of a message.
 
 Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
-is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool and extras columns are
+is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool columns are
 built by a copy) and the arrays keep the batch alive, so they stay valid after the next `take()`; `to_arrow(copy=True)` is
-the copying path (`string` / `binary` / `list_`). `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
+the same table (same types and values) with its own copy of every buffer. `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
 (bed kinds, `adt_events`, `patient_to_bed`, `message_unrouted`, `message_error`).
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
@@ -227,7 +226,7 @@ Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0,
 `patient_adt_event` -> `adt_event`, `bed_alarm` -> `alarm`, `bed_numeric_sample` -> `numeric_sample`, `bed_waveform_segment` ->
 `waveform_segment`; the five legacy records of those names (ids 0..4 until ABI 5, with `lab_result`) are gone. A profile kind
 names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
-"Kind" is the profile's message kind; the Python batch class is `Records` (`KindBatch` is a deprecated alias for one release).
+"Kind" is the profile's message kind; the Python batch class is `Records`.
 
 Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
@@ -275,9 +274,7 @@ OBRs still give their rows. message_error: the rejected messages (nothing else s
 3.8 `bed_to_observation` (association 2): the bed-centric rows themselves (numeric_sample, alarm, waveform_segment, site
 kinds), no patient columns. Key = bed identity (`hospital`, `bed_unit`, `bed_id`) + time (`obr_start_ns` for ORU kinds; the
 join column is selectable) + stable observation id (`control_id`, `seq`). Exposed as a view of `out.bed`, not a new table.
-3.9 `patient_to_segment` (association 3, reserved, delayed): API slot only, always empty now. Interpretation (to confirm
-with the owner, Q37): patient-centric segments (lab results, orders, diagnoses) keyed by patient (`patient_id`, `visit_id`)
-and the segment's own time and id. Counted `delayed_kind`, no rows.
+3.9 (removed, ISS-243) `patient_to_segment` was an always-empty slot; patient-centric segments will get their own output when a patient-centric kind lands.
 
 hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_infos last)
 
@@ -433,8 +430,8 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 
 New rulings (binding, 2026-10-29)
 R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
-R2. Three association outputs, no run/stay: `patient_to_bed`, `bed_to_observation`, `patient_to_segment` (reserved; the
-    interpretation in 3.9 is to be confirmed, Q37). `consolidate`, 'runs' mode and `patient_bed_map` removed.
+R2. Two association outputs, no run/stay: `patient_to_bed`, `bed_to_observation` (`patient_to_segment` removed, ISS-243).
+    `consolidate`, 'runs' mode and `patient_bed_map` removed.
 R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core.testing only); hl7lite stay logic is in
     `tests/hl7core_py/compat.py`, test-only.
 R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
@@ -443,4 +440,4 @@ Open questions
 - Q36 (owner; missing-PID part decided 2026-10-29, ISS-137: ADT without PID = error `missing_pid`, message dropped; vitals/
   waveform/alarm without PID = bed rows kept, no `patient_to_bed` row): does the join in section 4 apply an expiry (a `patient_to_bed` observation stops matching after a
   maximum age or at a later null-patient/other-bed observation), or persist indefinitely as now?
-- Q37 (owner): confirm `patient_to_segment` = patient-centric data referencing the patient (lab, orders, diagnoses).
+- Q37 (closed, ISS-243): `patient_to_segment` removed; reopen when a patient-centric kind lands.

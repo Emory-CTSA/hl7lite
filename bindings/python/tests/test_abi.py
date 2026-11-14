@@ -20,8 +20,8 @@ def test_enum_name_groups_are_exposed():
     assert c.profile_error_names()[0] == "ok" and "json_syntax" in c.profile_error_names()
     t = c.time_error_names()  # index = TimeErr; retired slots 7 and 8 are None
     assert len(t) == 10 and t[7] is None and t[8] is None and t[9] == "no_zone" and t[1] == "too_short"
-    from hl7core.session import TYPE_NAMES
-    assert TYPE_NAMES[11] == "extras"
+    from hl7core.session import T  # frugal: ISS-243
+    assert T(11).name == "extras" and T.extras == 11
 
 
 # frugal: verifies ISS-232

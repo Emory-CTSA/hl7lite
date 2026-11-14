@@ -19,7 +19,7 @@ def test_abi_version_is_6_legacy_rows_and_records_are_gone():
     assert not hasattr(hc, "kind_names") and not hasattr(hc._core, "kind_names")  # R22: record_names
     assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "patient_to_bed",
                                  "message_error", "message_unrouted"]  # R18: the five legacy records are gone
-    assert hc.KindBatch is hc.Records  # deprecated alias, one release
+    assert not hasattr(hc, "KindBatch")  # R22 alias removed (ISS-243)
 
 
 # frugal: verifies ISS-132
@@ -30,7 +30,6 @@ def test_load_profile_sources_and_errors(emory_json):
     kinds = {k.name: k for k in p.kinds()}
     assert kinds["adt"] == hc.KindInfo("adt", "adt_event", "adt")
     assert kinds["vitals"].family == "bed" and kinds["vitals"].record == "numeric_sample"
-    assert kinds["vitals"].output == "numeric_sample"  # deprecated alias of record
     with pytest.raises(hc.ProfileError) as e:
         hc.load_profile({"profile_format": 1, "name": "t"})
     assert (e.value.code, e.value.path) == ("missing_key", "/kinds")
@@ -52,11 +51,10 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
     assert [(o.kind, o.error, o.rows) for o in outs] == [("vitals", None, 2), ("alarm", None, 1), ("waveform", None, 1),
                                                          ("adt", None, 1)]
     out = s.take()
-    assert out.bed_to_observation is out.bed and out.patient_to_segment == {}
+    assert out.bed_to_observation is out.bed and not hasattr(out, "patient_to_segment")
     assert {k: (b.record, b.rows) for k, b in out.bed.items()} == {
         "alarm": ("alarm", 1), "vitals": ("numeric_sample", 2), "waveform": ("waveform_segment", 1)}
     assert (out.adt_events.record, out.adt_events.rows) == ("adt_event", 1)
-    assert out.adt_events.schema_kind == "adt_event"  # deprecated alias of record
     v = out.bed["vitals"]
     # bed kinds carry no patient columns (G3)
     for b in out.bed.values():
@@ -405,7 +403,8 @@ def test_arrow_and_pandas_views(prof):
 
 
 # frugal: verifies ISS-156
-def test_arrow_zero_copy_equals_copy_path_every_kind(prof):
+# frugal: verifies ISS-243
+def test_arrow_copy_has_same_types_and_values_every_kind(prof):
     pa = pytest.importorskip("pyarrow")
     s = hc.Session(prof)
     for m in _mixed_msgs():
@@ -415,19 +414,38 @@ def test_arrow_zero_copy_equals_copy_path_every_kind(prof):
     assert set(zc) == set(cp) and "vitals" in zc and "patient_to_bed" in zc
     nulls = 0
     for k in zc:
-        assert zc[k].num_rows == cp[k].num_rows and zc[k].column_names == cp[k].column_names
-        for i, name in enumerate(zc[k].column_names):
-            a, b = zc[k].column(i), cp[k].column(i)
-            nulls += a.null_count
-            assert a.cast(b.type).equals(b), (k, name)
+        assert zc[k].schema.equals(cp[k].schema) and zc[k].equals(cp[k]), k
+        nulls += sum(c.null_count for c in zc[k].columns)
     assert nulls > 0
-    assert pa.types.is_large_list(zc["waveform"].schema.field("samples").type)
-    assert any(pa.types.is_large_string(f.type) for t in zc.values() for f in t.schema)
+    assert pa.types.is_large_list(cp["waveform"].schema.field("samples").type)
+    assert any(pa.types.is_large_string(f.type) for t in cp.values() for f in t.schema)
+    # the copy owns its buffers: not the batch's
+    w, wc = zc["waveform"].column("samples").chunk(0), cp["waveform"].column("samples").chunk(0)
+    assert w.values.buffers()[1].address != wc.values.buffers()[1].address
     # empty batches (nothing added since the last take)
     e, ec = s.take_arrow(), s.take_arrow(copy=True)
     assert set(e) == set(zc) and all(t.num_rows == 0 for t in e.values())
-    for k in e:
-        assert [str(f.type).replace("large_", "") for f in e[k].schema] == [str(f.type).replace("large_", "") for f in ec[k].schema]
+    assert all(e[k].schema.equals(ec[k].schema) for k in e)
+
+
+# frugal: verifies ISS-243
+def test_to_columns_and_to_row_dicts_share_one_decoder(prof):
+    s = hc.Session(prof)
+    for m in _mixed_msgs():
+        s.add(m)
+    out = s.take()
+    for k, b in (*out.bed.items(), ("adt", out.adt_events), ("p2b", out.patient_to_bed)):
+        for time in ("ns", "iso"):
+            cols, rows = b.to_columns(time), b.to_row_dicts(time)
+            assert list(cols) == b.columns and len(rows) == b.rows
+            for name, a in cols.items():
+                got = [r[name] for r in rows]
+                if b.type(name) == "timestamp_ns" and time == "ns":
+                    got = [hc.INT64_MIN if x is None else x for x in got]  # to_columns: INT64_MIN marks null
+                want = a.tolist()
+                if b.type(name) != "timestamp_ns":  # to_columns keeps the stored value under a null (validity() is authoritative)
+                    want = [x if v else None for x, v in zip(want, b.validity(name))]
+                assert got == want, (k, name, time)
 
 
 # frugal: verifies ISS-156
