@@ -86,12 +86,18 @@ def _dv(aspect, a, b):
         return "DV-17"  # baseline dedups/collapses rows; hl7core emits one per observation (see test_baseline_dv)
     if aspect in ("n_pats", "empty_pid_stays"):
         return "DV-36"
+    if aspect == "stays":
+        ref_c, got_c = Counter(map(tuple, a)), Counter(map(tuple, b))
+        if not (ref_c - got_c) and all(s[0] == "" for s in (got_c - ref_c).elements()):
+            return "DV-38"  # baseline rejects an unparseable PV1-3; hl7core keeps a null-bed patient_to_bed row
     return None
 
 
-# whole file aborted by the baseline (v0.1.0 only): exception -> register row (DV-08 file crash on a rejected message)
+# whole file aborted by the baseline: exception -> register row (DV-08 file crash on a rejected message)
 _ABORT = {"ValueError": "DV-08", "KeyError": "DV-01", "AttributeError": "DV-02"}
-_COMMON = {("DV-17", "n_rows"), ("DV-36", "empty_pid_stays"), ("DV-36", "n_pats")}
+# v0.1.5/v0.2.0 abort records_edge.hl7: a message without PID/PV1 (DV-23) raises in HierarchicalMessage, outside the try
+_COMMON = {("DV-17", "n_rows"), ("DV-36", "empty_pid_stays"), ("DV-36", "n_pats"), ("DV-38", "stays"),
+           ("DV-08", "file_aborted:ValueError")}
 
 # What each baseline differs on across the files: new entries mean a new difference (add a DV row, then pin it here).
 PINNED = {"0.1.5": _COMMON, "0.2.0": _COMMON,
