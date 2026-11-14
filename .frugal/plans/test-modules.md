@@ -104,6 +104,31 @@ Phase 1 alone: B4-B6 rows become all; extract/java/session rows stay wide until 
 Commands: frugal select --policy ... --validate-policy; select --policy/--changed per path; ctest -N -R prefixes;
 pytest --collect-only node-id comparison per contestant.
 
+After phase 2 (ISS-257, 2026-11-14 on 71d8fe0; non-slow counts; totals 512 ctest + 1690 pytest). Policy = `select --policy`
+(hit components run in full): ctest + pytest. --changed = `select --changed PATH` with every symbol of the file edited (upper
+bound of a real edit): C++ test files + pytest tests, and tests dropped by module scope.
+| Path (kind) | Phase 2 policy | Phase 2 --changed |
+|---|---|---|
+| core/src/extract.cpp (core srcs) | core, cabi, pybind, bench-hl7core: 476 + 151 | 27 files + 24 py; 26 dropped |
+| core/include/hl7core/message.hpp (core surface) | + profile, scan: 498 + 151 | 35 files + 151 py; 2 dropped |
+| core/include/hl7core/json.hpp (core srcs header) | core, cabi, profile, pybind, bench-hl7core: 496 + 151 | 28 files + 0 py |
+| core/src/c_api.cpp (cabi srcs) | cabi: 42 + 0 | 2 files + 95 py; 30 dropped |
+| core/include/hl7core/hl7core_c.h (class all) | full: 512 + 1690 | full |
+| bindings/python/src/bindings.cpp (pybind shared) | pybind: 0 + 128 | 128 py; 34 dropped |
+| bindings/python/hl7core/session.py (pybind surface) | pybind, bench-hl7core-py, differential, hl7lite-legacy: 0 + 671 | 671 py; 351 dropped |
+| bench/run_bench.py (bench-harness surface) | bench-harness + 7 bench-*: 0 + 564 | 569 py; 256 dropped |
+| bench/runners/java/Runner.java (contestant srcs) | bench-ext-java: 0 + 19 | 1 py; 16 dropped |
+| bench/runners/hl7core/hl7core_runner.cpp (srcs) | bench-hl7core: 0 + 23 | 4 py; 52 dropped |
+| docs/DESIGN.md | none | none |
+| cmake/hl7core-config.cmake.in (packaging shared) | packaging: 1 (packaging_clean_install, slow label) + 7 | 7 py; 1 dropped |
+| schema/numeric_sample.yaml | full | full |
+| tests/conftest.py | full | full |
+Notes: (a) policy mode runs a reached dependent in full, so a core .cpp edit still runs pybind and bench-hl7core (A9 meant
+header edits only); the Stop gate's --changed mode stays narrow. (b) hl7core_c.h as cabi `surface` instead of class all would
+select cabi, scan, pybind: 44 + 128 (not applied; plan says all). (c) bench-harness declares no `depends_on` pybind (per s1),
+though bench/run_bench.py and records_glue.py import hl7core lazily for the hl7core-py contestant. (d) packaging needs
+`"runner": "ctest"`: with only .py tests frugal infers `python` and drops its component_ctest.
+
 ## 6. Time per change (serial s, no coverage; coverage ~1.33x)
 Default suite 565 -> ~289 (~225 with $5), 8-shard wall ~4.9 min -> ~1 min; extract.cpp ~510 -> ~0 Python + core;
 Runner.java ~500 -> 20-30; session.py ~500 -> 70-95; run_bench.py ~510 -> ~160; ABI/schema/conftest: under-selected
