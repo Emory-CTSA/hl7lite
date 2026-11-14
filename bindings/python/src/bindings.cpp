@@ -408,16 +408,17 @@ PYBIND11_MODULE(_core, m) {
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, py::arg("kind"), py::arg("index"))
       .def("set_extras", [](Extractor& s, int col) { check(hl7c_extractor_set_extras(s.e, col), "set_extras"); })
-      .def("store_message", [](Extractor& s, Batch& b, const py::object& text) {
+      // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
+      .def("store_message", [](Extractor& s, Batch& b, const py::object& text, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
-        check(hl7c_extractor_store_message(s.e, b.b, v.data(), static_cast<int64_t>(v.size())), "store_message");
-      }, py::arg("batch"), py::arg("message"))
-      .def("store_rows", [](Extractor& s, Batch& b, const py::object& text, const std::string& row_segment) {
+        check(hl7c_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), nullptr, source_offset), "store_message");
+      }, py::arg("batch"), py::arg("message"), py::arg("source_offset") = 0)
+      .def("store_rows", [](Extractor& s, Batch& b, const py::object& text, const std::string& row_segment, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
-        check(hl7c_extractor_store_rows(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str()), "store_rows");
-      }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX")
+        check(hl7c_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str(), source_offset), "store_rows");
+      }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX", py::arg("source_offset") = 0)
       .def("report", [](Extractor& s) {
         // frugal: ISS-224  from the named-counter enumeration; "numbers." keys lose the prefix, error = too_wide > 0;
         // frugal: ISS-269  "time.<name>" goes to d["time"][name] (nonzero only), as Session.report()

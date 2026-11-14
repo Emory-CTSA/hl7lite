@@ -90,7 +90,8 @@ typedef enum hl7c_enum_group {
   HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
   HL7C_ENUM_PROFILE_ERROR = 2, /* hl7c_profile_error.code (ProfileErr) */
   HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
-  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key") */
+  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
+                                  6 "text", 7 "fill" (not bindable), 8 "row_ordinal" .. 11 "record_length") */
   HL7C_ENUM_SPLIT = 5,         /* HL7C_SPLIT_* (0 "auto", "blank", "mllp", "msh") */
   HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
                                   message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
@@ -154,6 +155,14 @@ HL7C_API hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment,
 #define HL7C_ITEM_DICT_MSH3 3
 #define HL7C_ITEM_DICT_MSH4 4
 #define HL7C_ITEM_PARTITION_KEY 5
+/* Row metadata (ABI 6 additive; frugal: ISS-283): ncols 1, written for every row of a store call. ROW_ORDINAL (int32): 0.. per call;
+ * ROW_SEGMENT (int32): the row's segment index, -1 for a row with no segment; RECORD_OFFSET (int64): the call's source_offset;
+ * RECORD_LENGTH (int32): the call's len. Another column type: HL7C_E_BINDING at the column. 6 "text" and 7 "fill" are named by
+ * HL7C_ENUM_ITEM_KIND but not bindable (HL7C_E_RANGE, position = kind). */
+#define HL7C_ITEM_ROW_ORDINAL 8
+#define HL7C_ITEM_ROW_SEGMENT 9
+#define HL7C_ITEM_RECORD_OFFSET 10
+#define HL7C_ITEM_RECORD_LENGTH 11
 HL7C_API hl7c_status hl7c_extractor_bind_kind(hl7c_extractor* e, int32_t kind, int32_t col, int32_t ncols);
 /* Dictionary options, OFF by default: bit 0 OBX-3, 1 OBX-6, 2 MSH-3, 3 MSH-4. Dictionaries persist across messages until cleared. */
 HL7C_API hl7c_status hl7c_extractor_set_dictionaries(hl7c_extractor* e, int32_t flags);
@@ -165,6 +174,11 @@ HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
 HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);
 /* One row per occurrence of row_segment (OBX); a message without it gives one row. */
 HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
+/* store_message (row_segment NULL) or store_rows (row_segment e.g. "OBX") with the record's byte offset in its source, written to
+ * HL7C_ITEM_RECORD_OFFSET (store_message / store_rows: 0). len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
+ * position 3. ABI 6 additive. frugal: ISS-283 */
+HL7C_API hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
+                                          int64_t source_offset);
 /* Superseded by hl7c_extractor_counter (ABI 6, ISS-224); kept until ABI 7. */
 HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
 /* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)

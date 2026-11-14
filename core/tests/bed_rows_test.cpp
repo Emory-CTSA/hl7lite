@@ -1848,3 +1848,25 @@ TEST_CASE("bed rows: fold anomaly counters per kind; a reject adds nothing", "[b
     }
   }
 }
+
+// frugal: verifies ISS-284
+TEST_CASE("clamp_source_length clamps above INT32_MAX and counts too_wide", "[bed_rows][iss284]") {
+  constexpr std::size_t kMax = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  BedReport rep;
+  CHECK(clamp_source_length(kMax + 1, rep, 7) == std::numeric_limits<std::int32_t>::max());
+  CHECK(rep.numbers.too_wide == 1);
+  CHECK(rep.first_too_wide.seen());
+  CHECK(rep.first_too_wide.index == 7);
+  CHECK(rep.first_too_wide.pos == 0);
+}
+
+// frugal: verifies ISS-284
+TEST_CASE("clamp_source_length leaves INT32_MAX and small lengths unchanged", "[bed_rows][iss284]") {
+  constexpr std::size_t kMax = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  BedReport rep;
+  CHECK(clamp_source_length(kMax, rep, 0) == std::numeric_limits<std::int32_t>::max());
+  CHECK(clamp_source_length(123, rep, 1) == 123);
+  CHECK(clamp_source_length(0, rep, 2) == 0);
+  CHECK(rep.numbers.too_wide == 0);
+  CHECK_FALSE(rep.first_too_wide.seen());
+}

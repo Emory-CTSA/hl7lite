@@ -126,6 +126,10 @@ struct BedReport {
   } patient_to_bed;
 };
 
+// frugal: ISS-284  a message length as the int32 source_length column: above INT32_MAX it is clamped to INT32_MAX (never wrapped)
+// and counted once in rep.numbers.too_wide (rep.first_too_wide: message ordinal msg_index, position 0)
+std::int32_t clamp_source_length(std::size_t n, BedReport& rep, std::size_t msg_index);
+
 // The one counter enumeration of a Session report (ABI 6, R9; frugal: ISS-222): fn(group, key, int64) for messages (group ""),
 // numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted within a group. Sparse: rows only for touched kinds,
 // errors and time only when counted (so the output equals the string-map report it replaces). Kind names come from `prof`.
@@ -296,7 +300,7 @@ class BedRowBuilder {
   BedOutputs fresh() const;
   // frugal: ISS-164  the rows of consecutive OBRs [first, last) of one bed kind: one walk each, then the message columns
   // once and one Run for all their rows; pat: the first OBR scans the vendor patient codes (its OBR-7 in pat->obr_time)
-  std::size_t oru(const bed_detail::Obr* first, const bed_detail::Obr* last, const Header& h, int& seq, std::size_t len,
+  std::size_t oru(const bed_detail::Obr* first, const bed_detail::Obr* last, const Header& h, int& seq, std::int32_t len,
                   ObxPat* pat);
   void walk(const bed_detail::Obr& ob, ObxPat* pat);  // frugal: ISS-164  oru() phase 1: one OBR's row OBX into obx_rows_
   // frugal: ISS-164  header recipe slot s (kHdr*) of text through hmemo_; null: no such set (not counted) or failed (counted)
@@ -349,6 +353,7 @@ class BedRowBuilder {
   std::vector<bed_detail::Obr> obrs_;     // frugal: ISS-164  the emitted OBRs of a message (member scratch)
   std::vector<std::size_t> obr_rows_;     // frugal: ISS-164  row index where each OBR of a group starts, plus the end
   BedReport rep_;
+  std::int32_t len32_ = 0;  // frugal: ISS-284  source_length of the message in hand (clamp_source_length)
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)
   std::vector<const KindSpec*> bed_specs_;  // parallel to bed_names_

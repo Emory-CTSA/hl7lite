@@ -42,6 +42,15 @@
   message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are stored once, in the
   first row. No `row_tag` segment: one row. Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
   Segments after an OBX (NTE, ...) are not attached to that OBX's row; they sit in row 0.
+- Row metadata (ISS-275; C ABI and Python ISS-283): items of kind row_ordinal, row_segment, record_offset, record_length (ncols 1) get
+  the `RowMeta` of the store call on every row, in store_message and store_rows alike: row_ordinal = `RowMeta::ordinal` + the row's index
+  (int32), row_segment = the row's segment index or -1 (int32), record_offset = `RowMeta::offset` (int64 column in the C ABI),
+  record_length = `RowMeta::length` (int32). C ABI: `HL7C_ITEM_ROW_ORDINAL` 8 .. `HL7C_ITEM_RECORD_LENGTH` 11 with
+  `hl7c_extractor_bind_kind`, values from `hl7c_extractor_store(e, b, msg, len, row_segment, source_offset)` (ordinal from 0, offset =
+  source_offset, length = len; len > INT32_MAX with record_length bound: `HL7C_E_RANGE` position 3); a wrong column type is
+  `HL7C_E_BINDING` at the column. Python: `bind_kind("row_ordinal", col)` etc., `store_message(..., source_offset=)` /
+  `store_rows(..., source_offset=)`. Session's seq, obx_seg, source_offset, source_length are these kinds (Session clamps a length above
+  INT32_MAX to INT32_MAX and counts it `numbers.too_wide`, ISS-284).
 - Invalid-UTF-8 segment names: the extras `segment` child stays a UTF-8-validated string column (no schema/digest change), so each byte of a
   name that starts no valid UTF-8 sequence is stored as `\xNN` (uppercase hex) and `BatchReport::escaped_names` counts the segment (per store
   call; row mode may count a segment once per call). A literal backslash is not escaped, so a valid name spelling `\xFF` is indistinguishable.

@@ -100,7 +100,7 @@ static void abi_extras(const hl7c_batch* message_error) {
     if (names < 1 || n >= 64 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
         (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT) ||
         (g == HL7C_ENUM_TAKE && n != (uint32_t)HL7C_SESSION_TAKE_FIXED) ||
-        (g == HL7C_ENUM_ITEM_KIND && n != 6) || (g == HL7C_ENUM_SPLIT && n != 4) ||
+        (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SPLIT && n != 4) ||
         (g == HL7C_ENUM_TIME && (n != 10 || nulls != 2 || hl7c_enum_name(HL7C_ENUM_TIME, 7) || hl7c_enum_name(HL7C_ENUM_TIME, 8) ||
                                  !hl7c_enum_name(HL7C_ENUM_TIME, 9))) ||
         (g != HL7C_ENUM_TIME && nulls != 0)) {

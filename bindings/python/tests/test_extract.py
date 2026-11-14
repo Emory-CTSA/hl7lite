@@ -117,6 +117,33 @@ def test_item_kinds_and_dictionaries():
         e1.dictionary_text("partition_key", 0)
 
 
+# frugal: verifies ISS-283
+def test_row_metadata_kinds_and_source_offset():
+    names = hl7core._core.item_kind_names()
+    assert len(names) == 12 and names[6:] == ["text", "fill", "row_ordinal", "row_segment", "record_offset", "record_length"]
+    cols = [("value", "float32", True), ("ord", "int32", False), ("seg", "int32", False), ("off", "int64", False),
+            ("len", "int32", False), ("ex", "extras")]
+
+    def run(store):
+        b = hl7core.new_batch(cols)
+        e = hl7core.Extractor()
+        e.bind("OBX", 5, 0)
+        for col, kind in enumerate(["row_ordinal", "row_segment", "record_offset", "record_length"], start=1):
+            e.bind_kind(kind, col)
+        e.set_extras(5)
+        store(e, b)
+        return [b.data(c).view(t).tolist() for c, t in [(1, "int32"), (2, "int32"), (3, "int64"), (4, "int32")]]
+
+    n = len(MSG)
+    assert run(lambda e, b: e.store_rows(b, MSG, "OBX", source_offset=1234)) == [[0, 1, 2], [2, 3, 4], [1234] * 3, [n] * 3]
+    assert run(lambda e, b: e.store_message(b, MSG, source_offset=99)) == [[0], [-1], [99], [n]]
+    assert run(lambda e, b: e.store_rows(b, MSG)) == [[0, 1, 2], [2, 3, 4], [0] * 3, [n] * 3]
+    e = hl7core.Extractor()
+    for kind in ["text", "fill"]:   # named, not bindable
+        with pytest.raises(Exception):
+            e.bind_kind(kind, 0)
+
+
 RULES = (
     '{"profile_format":1,"name":"r","tz":{"zone":"UTC"},"value_rules":['
     '{"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]}'

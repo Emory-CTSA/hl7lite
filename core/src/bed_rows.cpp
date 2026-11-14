@@ -482,6 +482,15 @@ const char* time_counter_name(int i) {
   return n[0] == '?' ? "" : n;
 }
 
+// frugal: ISS-284
+std::int32_t clamp_source_length(std::size_t n, BedReport& rep, std::size_t msg_index) {
+  constexpr std::size_t kMax = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  if (n <= kMax) return static_cast<std::int32_t>(n);
+  ++rep.numbers.too_wide;
+  rep.first_too_wide.note(msg_index, 0);
+  return std::numeric_limits<std::int32_t>::max();
+}
+
 // frugal: ISS-223  index = message ordinal since reset_report (add() counted it first), pos = byte offset of the field in the message
 void BedRowBuilder::note_too_wide(std::string_view field) {
   const std::string_view body = msg_.body();
@@ -541,7 +550,7 @@ namespace {
 // frugal: ISS-144  the message columns of a bed/ADT row except seq; W: Row (one row) or Bulk (every row of an OBR, ISS-153)
 // frugal: ISS-153
 template <class W>
-void put_bed_common(W& w, const bed_detail::Header& h, std::size_t len) {
+void put_bed_common(W& w, const bed_detail::Header& h, std::int32_t len) {
   w.ts(f_msg_time_ns, h.msh_time.ns);
   w.i16(f_msg_tz_offset_min, h.msh_time.off);
   w.field(f_control_id, h.control_id);
@@ -555,7 +564,7 @@ void put_bed_common(W& w, const bed_detail::Header& h, std::size_t len) {
   w.str(f_bed_id, h.bed);
   w.field(f_bed_raw, h.bed_raw);
   w.i64(f_source_offset, h.offset);
-  w.i32(f_source_length, static_cast<std::int32_t>(len));
+  w.i32(f_source_length, len);   // frugal: ISS-284
 }
 
 }  // namespace
@@ -892,7 +901,7 @@ void BedRowBuilder::put_message(RecordBatch& b, std::string_view msg, std::int64
   }
   w.str(f_code, bed_err_name(code));
   w.i64(f_source_offset, source_offset);
-  w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+  w.i32(f_source_length, len32_);   // frugal: ISS-284
   std::string text;
   const bool cut = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
   w.str(f_text, text);
@@ -983,7 +992,7 @@ void BedRowBuilder::walk(const bed_detail::Obr& ob, ObxPat* pat) {
 // one Run for all rows and, per OBR in segment order, resolves OBR-7, OBR-8, then each row's OBX-14 (the fold stream order
 // of the per-OBR path) and bulk-writes the OBR columns
 std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::Obr* last, const Header& h, int& seq,
-                               std::size_t len, ObxPat* pat) {
+                               std::int32_t len, ObxPat* pat) {
   const Message& m = msg_;
   const Separators& sp = m.separators();
   const KindSpec& k = *first->spec;
@@ -1181,6 +1190,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
 BedRowBuilder::Outcome BedRowBuilder::add_impl(std::string_view msg, std::int64_t source_offset) {
   Outcome o;
   ++rep_.messages;
+  len32_ = clamp_source_length(msg.size(), rep_, static_cast<std::size_t>(rep_.messages - 1));  // frugal: ISS-284
   const TimeResolver::Mark saved = tres_.mark();  // frugal: ISS-267
   auto reject = [&](BedErr e) {
     o.err = e;
@@ -1284,7 +1294,7 @@ BedRowBuilder::Outcome BedRowBuilder::add_impl(std::string_view msg, std::int64_
     h.event_code = !msh.empty() ? msh : evn;
     if (opt_.adt) {
       Row w(out_.adt_events, HL7C_RECORD_ADT_EVENT, trusted_);
-      put_bed_common(w, h, msg.size());
+      put_bed_common(w, h, len32_);
       w.i32(f_seq, 0);
       w.field(f_event_code, h.event_code);
       w.ts(f_event_time_ns, et.ns);
@@ -1326,7 +1336,7 @@ BedRowBuilder::Outcome BedRowBuilder::add_impl(std::string_view msg, std::int64_
     const bool scan = spec.map_obx_codes && !codes;
     codes = codes || scan;
     header_obs = header_obs || spec.map_header;
-    const std::size_t n = oru(obrs.data() + g, obrs.data() + e, h, seq, msg.size(), scan ? &pat : nullptr);
+    const std::size_t n = oru(obrs.data() + g, obrs.data() + e, h, seq, len32_, scan ? &pat : nullptr);
     o.rows += n;
     add_rows(spec, n);
     g = e;

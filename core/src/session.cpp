@@ -385,6 +385,7 @@ struct Session::State {
   PlanExtractor::ScopeFill sfill_;
   BedReport rep_;
   BedOutputs out_;
+  std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
   std::vector<const KindSpec*> bed_specs_;
 
@@ -550,6 +551,11 @@ struct Session::State {
     return first;
   }
 
+  // frugal: ISS-284  the message's source_length (int32): a length above INT32_MAX is stored as INT32_MAX (clamped, never
+  // wrapped) and counted once in numbers.too_wide (first_too_wide: this message, position 0)
+  void set_length(std::size_t n) {
+    len32_ = clamp_source_length(n, rep_, static_cast<std::size_t>(rep_.messages - 1));
+  }
   void note_too_wide(std::string_view field) {
     const std::string_view body = msg_.body();
     const bool in = field.data() >= body.data() && field.data() <= body.data() + body.size();
@@ -816,7 +822,7 @@ struct Session::State {
     }
     w.str(f_code, bed_err_name(code));
     w.i64(f_source_offset, source_offset);
-    w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+    w.i32(f_source_length, len32_);   // frugal: ISS-284
     std::string text;
     const bool cut = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
     w.str(f_text, text);
@@ -905,7 +911,7 @@ struct Session::State {
   // frugal: ISS-234  the rows of consecutive OBRs [first, last) of one bed kind: the walk, then the site values in the fold
   // order (per OBR: OBR-7, OBR-8, its rows' OBX-14) with the recipe memos, then one store_rows over the row list (message
   // items once, OBR items once per OBR, OBX items per row; fill items from fill()).
-  std::size_t group(const Obr* first, const Obr* last, const Header& h, int& seq, std::size_t len, ObxPat* pat) {
+  std::size_t group(const Obr* first, const Obr* last, const Header& h, int& seq, ObxPat* pat) {
     const Message& m = msg_;
     const Separators& sp = m.separators();
     const KindSpec& k = *first->spec;
@@ -935,7 +941,7 @@ struct Session::State {
     PlanExtractor::RowMeta meta;   // frugal: ISS-275  the extractor writes seq, obx_seg and the source offset / length
     meta.ordinal = seq;
     meta.offset = h.offset;
-    meta.length = static_cast<std::int32_t>(len);
+    meta.length = len32_;   // frugal: ISS-284  clamped by set_length
     ex.set_trusted_text(trusted_);
     refs_.clear();
     bool pat_row = false;   // patient_to_bed's OBR-7 is the first stored row's obr_start
@@ -1071,6 +1077,7 @@ struct Session::State {
   Outcome add_impl(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
     ++rep_.messages;
+    set_length(msg.size());   // frugal: ISS-284
     // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before begin_message (ISS-267)
     // and header(), the first time decode (nothing to restore)
     auto reject = [&](BedErr e) {
@@ -1181,7 +1188,7 @@ struct Session::State {
         w.str(f_bed_id, h.bed);
         w.field(f_bed_raw, h.bed_raw);
         w.i64(f_source_offset, h.offset);
-        w.i32(f_source_length, static_cast<std::int32_t>(msg.size()));
+        w.i32(f_source_length, len32_);   // frugal: ISS-284
         w.i32(f_seq, 0);
         w.field(f_event_code, h.event_code);
         w.ts(f_event_time_ns, et.ns);
@@ -1221,7 +1228,7 @@ struct Session::State {
       const bool scan = spec.map_obx_codes && !codes;
       codes = codes || scan;
       header_obs = header_obs || spec.map_header;
-      const std::size_t n = group(obrs.data() + g, obrs.data() + e, h, seq, msg.size(), scan ? &pat : nullptr);
+      const std::size_t n = group(obrs.data() + g, obrs.data() + e, h, seq, scan ? &pat : nullptr);
       o.rows += n;
       add_rows(spec, n);
       g = e;

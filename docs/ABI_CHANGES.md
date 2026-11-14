@@ -158,6 +158,20 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   left out `BatchReport::time`, so an extractor never reported any `time.*` counter, `gap_shifted` and `fold_second` included).
   abi_surface.txt regenerated. C++ only: `TimeResolver::take_counts(std::uint64_t* time, std::size_t message_index)`
   and `set_debug_log` (also on Session, BedRowBuilder, PlanExtractor); `time_counter_name` is declared in `report.hpp`.
+- Added, additive in ABI 6 without a bump (ISS-283, S3b; owner Q1-Q6 2026-11-14): the row-metadata item kinds of the extractor,
+  `HL7C_ITEM_ROW_ORDINAL` 8, `HL7C_ITEM_ROW_SEGMENT` 9, `HL7C_ITEM_RECORD_OFFSET` 10, `HL7C_ITEM_RECORD_LENGTH` 11 (=
+  `PlanExtractor::StoreBinding::Kind`, ISS-275): `hl7c_extractor_bind_kind` accepts them with ncols 1; columns int32 (row_ordinal 0..
+  per store call, row_segment = the row's segment index or -1, record_length = len) and int64 (record_offset); another type is
+  `HL7C_E_BINDING` at the column. `HL7C_ENUM_ITEM_KIND` names 0..11 (12, was 6): 6 "text" and 7 "fill" are named but not bindable
+  (`HL7C_E_RANGE`, position = kind). New `hl7c_extractor_store(e, b, msg, len, row_segment, source_offset)`: row_segment NULL = one row
+  per message (store_message), else per segment (store_rows); source_offset goes to record_offset; `hl7c_extractor_store_message` /
+  `_store_rows` are unchanged (source_offset 0). len > INT32_MAX with a record_length binding: `HL7C_E_RANGE` position 3. The C++
+  names record_offset / record_length are Session's source_offset / source_length. Python: `Extractor.store_message(batch, message,
+  source_offset=0)`, `store_rows(batch, message, row_segment="OBX", source_offset=0)`; `_core.item_kind_names()` has 12 names.
+  abi_surface.txt regenerated; `core/tests/compat/abi6` unchanged.
+- Fix, no C signature change (ISS-284): Session (`hl7c_session_*`) stored source_length as an unchecked int32 cast of the message
+  length (wrapped above 2 GiB). A length above INT32_MAX is now stored as INT32_MAX (clamped) and counted in `numbers.too_wide`
+  (`numbers.first_too_wide_*`: that message, position 0). BedRowBuilder source_length (bed, ADT and message_error/unrouted rows) is clamped and counted the same way (`clamp_source_length`).
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

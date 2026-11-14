@@ -641,7 +641,7 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
       {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
-      {HL7C_ENUM_ITEM_KIND, 6}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED}};
+      {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED}};
   for (const auto& w : want) {
     INFO("group " << w.g);
     for (uint32_t i = 0; i < w.n; ++i) {
@@ -862,6 +862,120 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
   int64_t n = 0;
   CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
   CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
+}
+
+// frugal: verifies ISS-283
+TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal the C++ PlanExtractor with the same RowMeta", "[capi]") {
+  using namespace hl7core;
+  using SB = PlanExtractor::StoreBinding;
+  const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ord", HL7C_T_INT32, HL7C_T_INT32, 0},
+                                   {"seg", HL7C_T_INT32, HL7C_T_INT32, 0},       {"off", HL7C_T_INT64, HL7C_T_INT64, 0},
+                                   {"len", HL7C_T_INT32, HL7C_T_INT32, 0},       {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_extractor* e = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_SEGMENT, 2, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_RECORD_OFFSET, 3, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_RECORD_LENGTH, 4, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_set_extras(e, 5).code == HL7C_OK);
+  for (const int32_t k : {6, 7, 12}) {   // text, fill: named, not bindable; 12: past the last kind
+    const hl7c_status st = hl7c_extractor_bind_kind(e, k, 1, 1);
+    CHECK(st.code == HL7C_E_RANGE);
+    CHECK(st.position == k);
+  }
+  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 2).code == HL7C_E_RANGE);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 6)) == "text");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 7)) == "fill");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, HL7C_ITEM_ROW_ORDINAL)) == "row_ordinal");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, HL7C_ITEM_RECORD_LENGTH)) == "record_length");
+
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp(*lr.profile);
+  EngineContext ctx(tp);
+  PlanExtractor ex(ctx);
+  SB sb;
+  sb.items = {{segment_tag("OBX"), 5, 0, 1}, {0, 0, 1, 1, SB::row_ordinal}, {0, 0, 2, 1, SB::row_segment},
+              {0, 0, 3, 1, SB::record_offset}, {0, 0, 4, 1, SB::record_length}};
+  sb.extras_col = 5;
+  std::vector<ColumnDesc> descs;
+  for (const auto& c : cols) descs.push_back({c.name, static_cast<hl7c_type>(c.type), static_cast<hl7c_type>(c.elem_type), c.nullable != 0});
+  const std::string text = kMsg;
+  const int64_t len = static_cast<int64_t>(text.size());
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  ex.begin(m);
+  const RowMeta meta{0, static_cast<std::int32_t>(len), 1234};
+
+  for (const bool rows : {false, true}) {
+    INFO((rows ? "rows" : "one row per message"));
+    hl7c_batch* cb = nullptr;
+    REQUIRE(hl7c_batch_create_columns(cols, 6, &cb).code == HL7C_OK);
+    RecordBatch rb{std::span<const ColumnDesc>(descs)};
+    BatchReport rep;
+    REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, rows ? "OBX" : nullptr, 1234).code == HL7C_OK);
+    if (rows) {
+      ex.store_rows(m, rb, sb, segment_tag("OBX"), rep, 0, {}, meta);
+    } else {
+      ex.store_message(m, rb, sb, rep, 0, meta);
+      rb.end_row();
+    }
+    REQUIRE(hl7c_batch_rows(cb) == (rows ? 3 : 1));
+    for (int32_t c = 0; c < 6; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
+    hl7c_span d{};
+    REQUIRE(hl7c_column_data(cb, 1, -1, &d).code == HL7C_OK);
+    const auto* ord = static_cast<const int32_t*>(d.ptr);
+    REQUIRE(hl7c_column_data(cb, 2, -1, &d).code == HL7C_OK);
+    const auto* seg = static_cast<const int32_t*>(d.ptr);
+    REQUIRE(hl7c_column_data(cb, 3, -1, &d).code == HL7C_OK);
+    const auto* off = static_cast<const int64_t*>(d.ptr);
+    REQUIRE(hl7c_column_data(cb, 4, -1, &d).code == HL7C_OK);
+    const auto* ln = static_cast<const int32_t*>(d.ptr);
+    for (int32_t r = 0; r < (rows ? 3 : 1); ++r) {
+      CHECK(ord[r] == r);
+      CHECK(seg[r] == (rows ? 2 + r : -1));   // MSH 0, PID 1, OBX 2..4
+      CHECK(off[r] == 1234);
+      CHECK(ln[r] == len);
+    }
+    hl7c_batch_free(cb);
+  }
+
+  // store_message / store_rows: source_offset 0
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 6, &cb).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), len).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), len, "OBX").code == HL7C_OK);
+  hl7c_span d{};
+  REQUIRE(hl7c_column_data(cb, 3, -1, &d).code == HL7C_OK);
+  REQUIRE(d.len == 4);
+  for (int64_t r = 0; r < 4; ++r) CHECK(static_cast<const int64_t*>(d.ptr)[r] == 0);
+  // len above INT32_MAX with record_length bound: HL7C_E_RANGE position 3, before the message is read
+  const hl7c_status big = hl7c_extractor_store(e, cb, text.data(), int64_t{INT32_MAX} + 1, "OBX", 0);
+  CHECK(big.code == HL7C_E_RANGE);
+  CHECK(big.position == 3);
+  CHECK(hl7c_batch_rows(cb) == 4);
+  hl7c_batch_free(cb);
+  hl7c_extractor_free(e);
+
+  // a wrong column type: HL7C_E_BINDING at the column (int64 row_ordinal, int32 record_offset)
+  for (const bool off64 : {false, true}) {
+    hl7c_column_spec bad[] = {cols[0], cols[1], cols[2], cols[3], cols[4], cols[5]};
+    const int32_t col = off64 ? 3 : 1;
+    bad[col].type = bad[col].elem_type = off64 ? HL7C_T_INT32 : HL7C_T_INT64;
+    REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+    CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+    for (int32_t k = HL7C_ITEM_ROW_ORDINAL; k <= HL7C_ITEM_RECORD_LENGTH; ++k)
+      CHECK(hl7c_extractor_bind_kind(e, k, k - HL7C_ITEM_ROW_ORDINAL + 1, 1).code == HL7C_OK);
+    CHECK(hl7c_extractor_set_extras(e, 5).code == HL7C_OK);
+    REQUIRE(hl7c_batch_create_columns(bad, 6, &cb).code == HL7C_OK);
+    const hl7c_status st = hl7c_extractor_store(e, cb, text.data(), len, "OBX", 0);
+    CHECK(st.code == HL7C_E_BINDING);
+    CHECK(st.position == col);
+    CHECK(hl7c_batch_rows(cb) == 0);
+    hl7c_batch_free(cb);
+    hl7c_extractor_free(e);
+  }
 }
 
 // frugal: verifies ISS-229

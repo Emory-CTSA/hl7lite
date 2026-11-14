@@ -130,21 +130,35 @@ hl7c_status check_bindings(const hl7c_extractor* e, const hl7c_batch* b) {
   auto mark = [&](std::size_t c) { if (c >= n || seen[c]) return false; seen[c] = 1; return true; };
   if (!mark(e->sb.extras_col) || b->b.column(e->sb.extras_col).desc.type != HL7C_T_EXTRAS)
     return err(HL7C_E_BINDING, static_cast<std::int64_t>(e->sb.extras_col));
-  for (const auto& it : e->sb.items)
+  for (const auto& it : e->sb.items) {
     for (std::size_t c = it.col; c < it.col + it.ncols; ++c)
       if (!mark(c)) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
+    // frugal: ISS-283  row metadata: int64 for record_offset, else int32
+    using SB = hl7core::PlanExtractor::StoreBinding;
+    if (it.kind >= SB::row_ordinal &&
+        b->b.column(it.col).desc.type != (it.kind == SB::record_offset ? HL7C_T_INT64 : HL7C_T_INT32))
+      return err(HL7C_E_BINDING, static_cast<std::int64_t>(it.col));
+  }
   for (std::size_t c = 0; c < n; ++c)
     if (!seen[c]) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
   return ok();
 }
 
-hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_t len, const char* row_segment) {
+// frugal: ISS-283  source_offset and len are the RowMeta of the row-metadata kinds (row_ordinal from 0 per call)
+hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_t len, const char* row_segment,
+                  std::int64_t source_offset) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (!b) return err(HL7C_E_ARG, 1);
   if (!msg || len < 0) return err(HL7C_E_ARG, 2);
   std::uint32_t row_tag = 0;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
   if (auto s = check_bindings(e, b); s.code) return s;
+  if (len > INT32_MAX)
+    for (const auto& it : e->sb.items)
+      if (it.kind == hl7core::PlanExtractor::StoreBinding::record_length) return err(HL7C_E_RANGE, 3);
+  hl7core::RowMeta meta;
+  meta.length = static_cast<std::int32_t>(len > INT32_MAX ? 0 : len);   // unbound when above INT32_MAX (checked above)
+  meta.offset = source_offset;
   e->counters_stale = true;
   // frugal: ISS-229  a plan binding (ncols == 1) on a nullable string column is a whole-field text item for this batch
   for (auto& it : e->sb.items) {
@@ -160,9 +174,9 @@ hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_
     const std::int64_t row0 = b->b.rows();
     hl7core::PlanExtractor::StoreResult r;
     if (row_segment) {
-      r = e->ex->store_rows(e->msg, b->b, e->sb, row_tag, e->rep, static_cast<std::size_t>(row0));
+      r = e->ex->store_rows(e->msg, b->b, e->sb, row_tag, e->rep, static_cast<std::size_t>(row0), {}, meta);
     } else {
-      r = e->ex->store_message(e->msg, b->b, e->sb, e->rep, static_cast<std::size_t>(row0));
+      r = e->ex->store_message(e->msg, b->b, e->sb, e->rep, static_cast<std::size_t>(row0), meta);
       b->b.end_row();
     }
     e->records += 1;
@@ -227,9 +241,16 @@ bool split_spans(std::string_view buf, int32_t mode, std::vector<std::pair<std::
 }
 
 // frugal: ISS-225  names of HL7C_ENUM_ITEM_KIND (0 none, then HL7C_ITEM_*) and HL7C_ENUM_SPLIT (HL7C_SPLIT_*), by value
-constexpr const char* kItemKindNames[] = {"none", "dict_obx3", "dict_obx6", "dict_msh3", "dict_msh4", "partition_key"};
-static_assert(HL7C_ITEM_DICT_OBX3 == 1 && HL7C_ITEM_DICT_OBX6 == 2 && HL7C_ITEM_DICT_MSH3 == 3 && HL7C_ITEM_DICT_MSH4 == 4 &&
-              HL7C_ITEM_PARTITION_KEY == 5 && std::size(kItemKindNames) == HL7C_ITEM_PARTITION_KEY + 1);
+// frugal: ISS-283  6 text and 7 fill are named, not bindable; 8..11 the row-metadata kinds
+constexpr const char* kItemKindNames[] = {"none",      "dict_obx3",   "dict_obx6",   "dict_msh3",     "dict_msh4",    "partition_key",
+                                          "text",      "fill",        "row_ordinal", "row_segment",   "record_offset", "record_length"};
+using ItemKind = hl7core::PlanExtractor::StoreBinding;
+static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 == ItemKind::dict_obx6 &&
+              HL7C_ITEM_DICT_MSH3 == ItemKind::dict_msh3 && HL7C_ITEM_DICT_MSH4 == ItemKind::dict_msh4 &&
+              HL7C_ITEM_PARTITION_KEY == ItemKind::partition_key && ItemKind::text == 6 && ItemKind::fill == 7 &&
+              HL7C_ITEM_ROW_ORDINAL == ItemKind::row_ordinal && HL7C_ITEM_ROW_SEGMENT == ItemKind::row_segment &&
+              HL7C_ITEM_RECORD_OFFSET == ItemKind::record_offset && HL7C_ITEM_RECORD_LENGTH == ItemKind::record_length &&
+              std::size(kItemKindNames) == HL7C_ITEM_RECORD_LENGTH + 1);
 constexpr const char* kSplitNames[] = {"auto", "blank", "mllp", "msh"};
 static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP == 2 && HL7C_SPLIT_MSH == 3 &&
               std::size(kSplitNames) == HL7C_SPLIT_MSH + 1);
@@ -408,9 +429,12 @@ hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment, int32_t 
 }
 
 // frugal: REQ-067
+// frugal: ISS-283  8..11 row metadata (ncols 1); 6 text and 7 fill are not bindable
 hl7c_status hl7c_extractor_bind_kind(hl7c_extractor* e, int32_t kind, int32_t col, int32_t ncols) {
   if (!e) return err(HL7C_E_ARG, 0);
-  if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_PARTITION_KEY) return err(HL7C_E_RANGE, kind);
+  if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_RECORD_LENGTH ||
+      (kind > HL7C_ITEM_PARTITION_KEY && kind < HL7C_ITEM_ROW_ORDINAL))
+    return err(HL7C_E_RANGE, kind);
   if (col < 0) return err(HL7C_E_RANGE, col);
   if (ncols != (kind == HL7C_ITEM_PARTITION_KEY ? 4 : 1)) return err(HL7C_E_RANGE, ncols);
   try {
@@ -452,11 +476,16 @@ hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col) {
 }
 
 hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len) {
-  return store(e, b, msg, len, nullptr);
+  return store(e, b, msg, len, nullptr, 0);
 }
 hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment) {
   if (!row_segment) return err(HL7C_E_ARG, 4);
-  return store(e, b, msg, len, row_segment);
+  return store(e, b, msg, len, row_segment, 0);
+}
+// frugal: ISS-283
+hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
+                                 int64_t source_offset) {
+  return store(e, b, msg, len, row_segment, source_offset);
 }
 
 hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out) {

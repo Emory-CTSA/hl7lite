@@ -293,8 +293,8 @@ class PlanExtractor {
       std::uint16_t empty_from = 0;
       friend bool operator==(const Item&, const Item&) = default;   // frugal: ISS-234  every member (the prepare key)
     };
-    //  row metadata (ISS-275, store_rows only; `tag`/`field` unused, ncols == 1, one int32 column (int64 for record_offset), written by the
-    //          extractor for every row of the call): row_ordinal = RowMeta::ordinal + the row's index in the call; row_segment = the
+    //  row metadata (ISS-275, store_rows and store_message; `tag`/`field` unused, ncols == 1, one int32 column (int64 for
+    //          record_offset), written by the extractor for every row of the call): row_ordinal = RowMeta::ordinal + the row's index in the call; row_segment = the
     //          row's segment index (-1 for a row with no segment); record_offset / record_length = RowMeta::offset / length on every
     //          row. A run (like text items) when no other item binds the column and the binding has no extras column, else appended.
     enum Kind : std::uint8_t { plan = 0, dict_obx3, dict_obx6, dict_msh3, dict_msh4, partition_key, text, fill,
