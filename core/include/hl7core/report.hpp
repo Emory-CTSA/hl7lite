@@ -26,13 +26,14 @@ struct NumberCounts {
 // The time counters of every report (frugal: ISS-222, ISS-234): TimeErr values 0..9 (time.hpp; 7, 8 retired, never counted),
 // then the two non-error events of a stored value, then the DST fold anomalies (frugal: ISS-269; DES-049; plan
 // .frugal/plans/fold-anomaly-counters.md section 1). Filled by the dt path of the extract layer (BatchReport::time) and summed
-// into the Session report's `time.*` group; names: time_counter_name (bed_rows.hpp).
+// into the Session report's `time.*` group.
 enum class TimeCounter : int {
   gap_shifted = 10, fold_second,
   fold_out_of_order, fold_ambiguous, fold_delay_not_learned, fold_end_before_start, fold_unresolved,
   count_
 };
 inline constexpr int kTimeCounterCount = static_cast<int>(TimeCounter::count_);
+const char* time_counter_name(int i);  // "" for a retired slot or out of range (defined in bed_rows.cpp)
 
 // Where the first too_wide value was: index = the caller's record/message ordinal, pos = byte offset of its field in that
 // record (the field start: the counts hold no token position). The rule of BatchReport::add_values: the first one wins.

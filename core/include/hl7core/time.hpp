@@ -227,6 +227,13 @@ class TimeResolver {
   void reset();  // a new stream: no anchor, no senders
   SenderStats sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const;
   const TimeParser& parser() const { return *tp_; }
+  // frugal: ISS-269  the stream owner, at the successful end of a message (while its Message is alive): adds the fold anomalies
+  // of the message begun last not counted yet to time[] (indexed by TimeCounter, report.hpp), then sends their debug lines.
+  // A begin again or a resend with the same MSH-10 and a rescan count nothing twice; a rolled-back message counts nothing.
+  void take_counts(std::uint64_t* time, std::size_t message_index);
+  // frugal: ISS-269  a debug sink: one line per counted anomaly, naming the message index and the field, never a value;
+  // nullptr (the default): off, nothing is formatted or recorded
+  void set_debug_log(void (*fn)(void* user, const char* line), void* user);
 
  private:
   struct Stat {  // a decaying maximum: v_ns set at the MSH-7 time at_ns, halved per half-life after it; v_ns < 0: none
@@ -261,7 +268,7 @@ class TimeResolver {
   bool rule4(TimeValue& v) const;       // frugal: ISS-268  rule 4 on a fold value: true when it decided v
   void scan();                          // frugal: ISS-268  rule 5: decide the saved message's role cells, commit the content flag
   Anchor begin_texts(std::string_view msh7, std::string_view msh3, std::string_view msh4, std::string_view msh10);
-  void forget_message() { msg_ptr_ = nullptr, memo_.clear(), scanned_ = false, pre_have_ = false; }  // frugal: ISS-268  rollback, reset
+  void forget_message();  // frugal: ISS-268  rollback, reset
   // frugal: ISS-268  rule 5 state: the message begun last (begin_message(const Message&)); the scan's picks ascending by body
   // offset; the sender's content fields before this message (snapshot at the first scan after begin_impl)
   enum class Pick : std::uint8_t { first, second, unresolved };
@@ -277,6 +284,7 @@ class TimeResolver {
     std::size_t seg = 0;
     std::ptrdiff_t start = -1;  // an end's start cell
     TimeRoleKind role{};  // set by collect_roles()
+    std::uint8_t field = 0;  // the role's field number
     bool open = false, win = false;  // open: a fold value rules 1 and 4 leave to rule 5; win: in a fold window
     Pick pick = Pick::first;
   };
@@ -293,6 +301,34 @@ class TimeResolver {
   bool scan_committed_ = false, prev_scan_committed_ = false, scan_undo_inserted_ = false;
   Sender scan_undo_old_;
   void undo_scan();
+  // frugal: ISS-269  what the message begun last decided (per epoch, not counted while deciding), and which parts take_counts()
+  // has counted; begin_impl() clears it, keeping the previous epoch's in undo_parts_ for rollback()
+  struct Parts {
+    Anchor begin = Anchor::missing;
+    char rule3 = 0;  // out_of_order: 'b', 'd' or 's' (sticky)
+    bool delay_not_learned = false, fold_seen = false, scan_ran = false;
+    bool counted_begin = false, counted_scan = false, counted_ends = false;
+    std::uint16_t scan_out_of_order = 0, scan_ambiguous = 0;  // rule 5c, per fold window
+  };
+  Parts parts_, undo_parts_;
+  // debug (only with a sink): one event per line; seg 0: MSH-7; npos: "content"
+  struct DebugEv {
+    int counter;
+    std::size_t seg;
+    std::uint32_t field;
+    const char* rule;
+  };
+  struct Rule6 {  // a rule-6 content token: its body offset (kNoOff: not in the body)
+    std::uint32_t off;
+    bool sent;
+  };
+  static constexpr std::uint32_t kNoOff = 0xffffffffu;
+  void (*dbg_fn_)(void*, const char*) = nullptr;
+  void* dbg_user_ = nullptr;
+  std::vector<DebugEv> scan_ev_, dbg_ev_;
+  std::vector<Rule6> rule6_;
+  std::uint64_t check_ends();  // frugal: ISS-269  end-before-start pairs of the saved message (final values)
+  void send_line(int counter, std::size_t index, std::size_t seg, std::uint32_t field, const char* rule) const;
   const TimeParser* tp_;
   Msg msg_;
   TimeValue msh7_;

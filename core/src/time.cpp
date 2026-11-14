@@ -1,7 +1,9 @@
 #include "hl7core/time.hpp"
 
+#include "hl7core/report.hpp"
 #include "hl7core/router.hpp"
 
+#include <cstdio>
 #include <cstring>
 
 #include <algorithm>
@@ -402,13 +404,15 @@ bool TimeResolver::rule4(TimeValue& v) const {
 TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok) {
   if (!v.ok()) return Rule::none;
   if (v.fold_seconds <= 0) return Rule::exact;
+  parts_.fold_seen = true;  // frugal: ISS-269  the end check runs at commit
   if (rule4(v)) return Rule::anchor;
+  std::uint32_t off = kNoOff;
   if (msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_) {  // re-parsed without a new begin: rule 6
     if (!scanned_) scan();
     const std::string_view b = msg_ptr_->body();
     const auto p = reinterpret_cast<std::uintptr_t>(tok.data()), b0 = reinterpret_cast<std::uintptr_t>(b.data());
     if (!tok.empty() && p >= b0 && p - b0 < b.size() && p - b0 <= 0xffffffffu) {  // escaped (a copy): rule 6
-      const auto off = static_cast<std::uint32_t>(p - b0);
+      off = static_cast<std::uint32_t>(p - b0);
       const auto it = std::lower_bound(memo_.begin(), memo_.end(), off, [](const Memo& e, std::uint32_t o) { return e.off < o; });
       if (it != memo_.end() && it->off == off && it->pick != Pick::unresolved) {
         if (it->pick == Pick::second) take_second(v);
@@ -416,6 +420,7 @@ TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok
       }
     }
   }
+  if (dbg_fn_) rule6_.push_back({off, false});  // frugal: ISS-269  debug only: deduplicated at commit
   if (tp_->ambiguous_default_second()) take_second(v);  // rule 6
   return Rule::unresolved;
 }
@@ -446,6 +451,7 @@ void TimeResolver::collect_roles() {
       c.off = static_cast<std::uint32_t>(f.data() - body.data());
       c.seg = i;
       c.role = r.role;
+      c.field = r.field;
       c.val = c.v.utc_ns;
       if (c.v.fold_seconds > 0) {
         TimeValue x = c.v;
@@ -481,6 +487,8 @@ void TimeResolver::collect_roles() {
 void TimeResolver::scan() {
   memo_.clear();
   scanned_ = false;
+  parts_.scan_out_of_order = parts_.scan_ambiguous = 0;  // frugal: ISS-269  a rescan recomputes the same outcome
+  scan_ev_.clear();
   const auto found = senders_.find(key_);
   const Sender* snd = found != senders_.end() ? &found->second : nullptr;
   if (!pre_have_) {  // once per epoch: a rescan (begin again, resend) decides from the same state
@@ -541,11 +549,19 @@ void TimeResolver::scan() {
       const std::int64_t F = c0->v.utc_ns;
       const std::int64_t delay =
           snd && snd->delay.v_ns >= 0 ? decayed(snd->delay, F) : tp_->fold_keys(static_cast<int>(c0->L / kMinNs)).delay * kMinNs;
-      switch (fold_step_of(F, pre_ns_, c0->L, c0->K, delay, gap_at(F))) {
+      const Step st = fold_step_of(F, pre_ns_, c0->L, c0->K, delay, gap_at(F));
+      switch (st) {
         case Step::fold_step: p = Pick::second; break;
         case Step::in_order:
         case Step::out_of_order: p = Pick::first; break;
         case Step::ambiguous: p = Pick::unresolved; break;
+      }
+      if (st == Step::out_of_order || st == Step::ambiguous) {  // frugal: ISS-269  counted at commit
+        const bool late = st == Step::out_of_order;
+        ++(late ? parts_.scan_out_of_order : parts_.scan_ambiguous);
+        if (dbg_fn_)
+          scan_ev_.push_back({static_cast<int>(late ? TimeCounter::fold_out_of_order : TimeCounter::fold_ambiguous), c0->seg,
+                              c0->field, "5c"});
       }
     }
     for (Cell& c : cells)
@@ -579,6 +595,7 @@ void TimeResolver::scan() {
   }
   scan_committed_ = true;
   scanned_ = true;
+  parts_.scan_ran = true;
 }
 
 // frugal: ISS-268  undo the epoch's scan commit: the sender entry as before it (erased when the scan created it)
@@ -591,6 +608,9 @@ void TimeResolver::undo_scan() {
   scan_committed_ = false;
   memo_.clear();
   scanned_ = false;
+  parts_.scan_ran = false;  // frugal: ISS-269  an undone scan counts nothing (counted flags untouched)
+  parts_.scan_out_of_order = parts_.scan_ambiguous = 0;
+  scan_ev_.clear();
 }
 
 // frugal: ISS-267  rule 2: the anchor is in a fold window, or within W (of that window's L) of one; through the ISS-160 memo
@@ -652,7 +672,9 @@ TimeResolver::Anchor TimeResolver::begin_texts(std::string_view msh7, std::strin
   begun_msh10_.assign(msh10.data(), msh10.size());
   key_.swap(next_key_);
   begun_ = true;
-  return begun_out_ = begin_impl(msh7);
+  begun_out_ = begin_impl(msh7);
+  parts_.begin = begun_out_;  // frugal: ISS-269
+  return begun_out_;
 }
 
 // frugal: ISS-267  DES-049 rules 1-3 for MSH-7 (key_ holds the sender)
@@ -663,6 +685,10 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   pre_have_ = false;  // frugal: ISS-268  a new message: the next scan snapshots the sender's content fields
   prev_scan_committed_ = scan_committed_;
   scan_committed_ = false;
+  undo_parts_ = parts_;  // frugal: ISS-269  a new message: nothing decided or counted yet
+  parts_ = {};
+  scan_ev_.clear();
+  rule6_.clear();
   msg_ = {};
   if (msh7.size() != msh7_n_ || std::memcmp(msh7.data(), msh7_text_, msh7.size()) != 0) {
     msh7_ = tp_->parse(msh7);
@@ -696,7 +722,8 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
     if (d > 0) {
       const int lz = zone_fold_seconds(v.utc_ns / kNs - (v.utc_ns % kNs < 0));
       if (d > tp_->fold_keys(lz / 60).walkback * kMinNs) {  // a late message: P kept
-        if (d < static_cast<std::int64_t>(lz) * kNs) learn(s.delay, d, v.utc_ns);  // else not learned (ISS-269 hook)
+        if (d < static_cast<std::int64_t>(lz) * kNs) learn(s.delay, d, v.utc_ns);
+        else parts_.delay_not_learned = true;  // frugal: ISS-269
         return out;
       }
     } else if (d < 0) {
@@ -728,7 +755,10 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
   }
   if (s.sticky && s.sticky_s == f.transition_s) {
     msg_.a_ns = S;
-    if (S < s.last_ns - K) return Anchor::out_of_order;  // ISS-269 hook; P kept
+    if (S < s.last_ns - K) {  // P kept
+      parts_.rule3 = 's';     // frugal: ISS-269
+      return Anchor::out_of_order;
+    }
     s.last_ns = S;
     return Anchor::sticky;
   }
@@ -741,7 +771,8 @@ TimeResolver::Anchor TimeResolver::begin_impl(std::string_view msh7) {
       break;
     case Step::out_of_order:
       msg_.a_ns = F;
-      return Anchor::out_of_order;  // ISS-269 hook; P kept, not sticky
+      parts_.rule3 = s.last_ns - F <= delay ? 'b' : 'd';  // frugal: ISS-269  DES-049 rule 3 b or d
+      return Anchor::out_of_order;  // P kept, not sticky
     case Step::ambiguous:
       msg_.a_ns = tp_->ambiguous_default_second() ? S : F;
       return Anchor::ambiguous;  // rule 6; P kept, not sticky
@@ -828,6 +859,7 @@ bool TimeResolver::rollback(Mark m) {
   epoch_ = m.epoch;
   begun_ = false;  // the message may begin again
   forget_message();
+  parts_ = undo_parts_;  // frugal: ISS-269  the previous message's parts and counted flags: the undone one counts nothing
   return true;
 }
 
@@ -838,8 +870,145 @@ void TimeResolver::reset() {
   undo_sender_ = false;
   begun_ = false;
   forget_message();
+  parts_ = {};
   scan_committed_ = prev_scan_committed_ = false;
   epoch_ += 2;  // a mark taken before cannot roll back across a reset
+}
+
+// frugal: ISS-268
+void TimeResolver::forget_message() {
+  msg_ptr_ = nullptr, memo_.clear(), scanned_ = false, pre_have_ = false;
+  scan_ev_.clear();  // frugal: ISS-269
+  rule6_.clear();
+}
+
+// frugal: ISS-269
+void TimeResolver::set_debug_log(void (*fn)(void* user, const char* line), void* user) {
+  dbg_fn_ = fn, dbg_user_ = user;
+  if (!fn) scan_ev_.clear(), rule6_.clear();
+}
+
+// frugal: ISS-269  every end paired with its start, final values: fixed (rule 1 or 4), else the scan's pick, else rule 6's
+// default; counts end < start (strict) when either is a fold time. Needs the saved message (msg_ptr_ valid).
+std::uint64_t TimeResolver::check_ends() {
+  collect_roles();
+  const auto pick_of = [&](const Cell& c) {
+    if (!c.open) return Pick::first;  // unused: fixed
+    if (scanned_) {
+      const auto it = std::lower_bound(memo_.begin(), memo_.end(), c.off, [](const Memo& e, std::uint32_t o) { return e.off < o; });
+      if (it != memo_.end() && it->off == c.off) return it->pick;
+    }
+    return Pick::unresolved;
+  };
+  const auto final_of = [&](const Cell& c) {
+    if (!c.open) return c.val;
+    const Pick p = pick_of(c);
+    const bool second = p == Pick::second || (p == Pick::unresolved && tp_->ambiguous_default_second());
+    return c.v.utc_ns + (second ? static_cast<std::int64_t>(c.v.fold_seconds) * kNs : 0);
+  };
+  std::uint64_t n = 0;
+  for (const Cell& e : cells_) {
+    if (e.role != TimeRoleKind::end || e.start < 0) continue;
+    const Cell& s = cells_[static_cast<std::size_t>(e.start)];
+    if (e.v.fold_seconds <= 0 && s.v.fold_seconds <= 0) continue;
+    if (final_of(e) >= final_of(s)) continue;
+    ++n;
+    if (dbg_fn_) {  // the rule that decided the pair's fold value (the end's when both are)
+      const Cell& f = e.v.fold_seconds > 0 ? e : s;
+      const char* rule = !f.open ? "4" : pick_of(f) != Pick::unresolved ? "5" : "6";
+      dbg_ev_.push_back({static_cast<int>(TimeCounter::fold_end_before_start), e.seg, e.field, rule});
+    }
+  }
+  return n;
+}
+
+// frugal: ISS-269  "hl7core: <counter> message <index> <SEG>[<n>]-<field> (rule <r>)"; no time text, MSH-10 or sender
+void TimeResolver::send_line(int counter, std::size_t index, std::size_t seg, std::uint32_t field, const char* rule) const {
+  char buf[192];
+  const char* name = time_counter_name(counter);
+  const bool have = msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_;
+  if (seg == 0) {
+    std::snprintf(buf, sizeof buf, "hl7core: %s message %zu MSH[1]-%u (rule %s)", name, index, static_cast<unsigned>(field), rule);
+  } else if (have && seg != static_cast<std::size_t>(-1) && seg < msg_ptr_->segment_count()) {
+    const std::string_view sn = msg_ptr_->segment_name(seg);
+    std::size_t occ = 0;
+    for (std::size_t i = 0; i <= seg; ++i) occ += msg_ptr_->segment_name(i) == sn;
+    std::snprintf(buf, sizeof buf, "hl7core: %s message %zu %.*s[%zu]-%u (rule %s)", name, index,
+                  static_cast<int>(std::min<std::size_t>(sn.size(), 16)), sn.data(), occ, static_cast<unsigned>(field), rule);
+  } else {
+    std::snprintf(buf, sizeof buf, "hl7core: %s message %zu content (rule %s)", name, index, rule);
+  }
+  dbg_fn_(dbg_user_, buf);
+}
+
+// frugal: ISS-269  DES-049 counted outcomes: rule 3 (begin), rule 5c (scan), the end check, rule 6 (MSH-7; content tokens are
+// counted by the engines and only logged here)
+void TimeResolver::take_counts(std::uint64_t* time, std::size_t message_index) {
+  const auto at = [&](TimeCounter c) -> std::uint64_t& { return time[static_cast<std::size_t>(c)]; };
+  dbg_ev_.clear();
+  const auto ev = [&](TimeCounter c, const char* rule) {
+    if (dbg_fn_) dbg_ev_.push_back({static_cast<int>(c), 0, 7, rule});
+  };
+  if (!parts_.counted_begin) {
+    parts_.counted_begin = true;
+    switch (parts_.begin) {
+      case Anchor::out_of_order:
+        ++at(TimeCounter::fold_out_of_order);
+        ev(TimeCounter::fold_out_of_order, parts_.rule3 == 's' ? "3s" : parts_.rule3 == 'd' ? "3d" : "3b");
+        break;
+      case Anchor::ambiguous:
+        ++at(TimeCounter::fold_ambiguous);
+        ++at(TimeCounter::fold_unresolved);
+        ev(TimeCounter::fold_ambiguous, "3");
+        ev(TimeCounter::fold_unresolved, "6");
+        break;
+      case Anchor::first_seen:  // owner Q2: a cold start in a window
+        ++at(TimeCounter::fold_unresolved);
+        ev(TimeCounter::fold_unresolved, "6");
+        break;
+      default: break;
+    }
+    if (parts_.delay_not_learned) {
+      ++at(TimeCounter::fold_delay_not_learned);
+      ev(TimeCounter::fold_delay_not_learned, "3");
+    }
+  }
+  if (!parts_.counted_scan && parts_.scan_ran) {
+    parts_.counted_scan = true;
+    at(TimeCounter::fold_out_of_order) += parts_.scan_out_of_order;
+    at(TimeCounter::fold_ambiguous) += parts_.scan_ambiguous;
+    if (dbg_fn_) dbg_ev_.insert(dbg_ev_.end(), scan_ev_.begin(), scan_ev_.end());
+  }
+  if (!parts_.counted_ends && parts_.fold_seen && msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_) {
+    parts_.counted_ends = true;
+    at(TimeCounter::fold_end_before_start) += check_ends();
+  }
+  if (!dbg_fn_) return;
+  for (const DebugEv& e : dbg_ev_) send_line(e.counter, message_index, e.seg, e.field, e.rule);
+  // rule-6 content tokens: once per offset (a sent one stays sent), located by segment and field
+  std::sort(rule6_.begin(), rule6_.end(), [](const Rule6& a, const Rule6& b) { return a.off != b.off ? a.off < b.off : a.sent > b.sent; });
+  rule6_.erase(std::unique(rule6_.begin(), rule6_.end(), [](const Rule6& a, const Rule6& b) { return a.off == b.off; }), rule6_.end());
+  const bool have = msg_ptr_ != nullptr && msg_ptr_->generation() == msg_gen_;
+  for (Rule6& t : rule6_) {
+    if (t.sent) continue;
+    t.sent = true;
+    std::size_t seg = static_cast<std::size_t>(-1);
+    std::uint32_t field = 0;
+    if (have && t.off != kNoOff) {
+      const std::string_view body = msg_ptr_->body();
+      for (std::size_t i = 0; i < msg_ptr_->segment_count(); ++i) {
+        const std::string_view sg = msg_ptr_->segment(i);
+        const auto b = static_cast<std::size_t>(sg.data() - body.data());
+        if (t.off < b || t.off >= b + sg.size()) continue;
+        const char fs = msg_ptr_->separators().field;
+        std::uint32_t k = 0;
+        for (std::size_t j = b; j < t.off; ++j) k += body[j] == fs;
+        if (k > 0) seg = i, field = msg_ptr_->segment_name(i) == "MSH" ? k + 1 : k;
+        break;
+      }
+    }
+    send_line(static_cast<int>(TimeCounter::fold_unresolved), message_index, seg, field, "6");
+  }
 }
 
 }  // namespace hl7core

@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -19,6 +20,7 @@
 #include "hl7core/json.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
+#include "hl7core/report.hpp"
 #include "hl7core/time.hpp"
 #include "time_ref.hpp"
 
@@ -1720,4 +1722,255 @@ TEST_CASE("time: rule 5: a Message re-parsed after begin_message without a new b
   const Hl7 next(hl7("", "Z", {obx("20201101010030")}, "N"));
   r.begin_message(next.m);
   CHECK(cell(r, next, 1, 14) == got(TR::unresolved, at(ny, "20201101010030", "-0400")));
+}
+
+// ---- ISS-269: fold anomaly counters and the debug line (TimeResolver::take_counts) ----
+
+namespace {
+// the five fold counters in TimeCounter order: out_of_order, ambiguous, delay_not_learned, end_before_start, unresolved
+using F5 = std::array<std::uint64_t, 5>;
+F5 take(TimeResolver& r, std::size_t index = 0) {
+  std::array<std::uint64_t, kTimeCounterCount> t{};
+  r.take_counts(t.data(), index);
+  F5 f{};
+  for (std::size_t i = 0; i < f.size(); ++i) f[i] = t[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i];
+  std::uint64_t other = 0;
+  for (std::size_t i = 0; i < static_cast<std::size_t>(TimeCounter::fold_out_of_order); ++i) other += t[i];
+  CHECK(other == 0);  // the resolver touches only the fold anomaly counters
+  return f;
+}
+constexpr F5 kZero{};
+}  // namespace
+
+// frugal: verifies ISS-269
+TEST_CASE("time: fold counters for MSH-7: rule 3 b, d, sticky, ambiguous, first_seen, delay not learned", "[time][fold][iss269]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  // a cold start in the window (rule 6), then 10 minutes back: d <= cold delay 55, < L - G = 55: rule 3b
+  TimeResolver r(ny);
+  CHECK(r.begin_message("202011010150", "APP", "FAC") == Anchor::first_seen);
+  CHECK(take(r) == F5{0, 0, 0, 0, 1});
+  CHECK(r.begin_message("202011010140", "APP", "FAC") == Anchor::out_of_order);
+  CHECK(take(r) == F5{1, 0, 0, 0, 0});
+  // a cold delay of 5: the same step back is rule 3d
+  const TimeParser d5(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":5})"));
+  TimeResolver q(d5);
+  q.begin_message("202011010150", "APP", "FAC");
+  CHECK(q.begin_message("202011010140", "APP", "FAC") == Anchor::out_of_order);
+  CHECK(take(q) == F5{1, 0, 0, 0, 0});
+  // sticky: S more than K behind P
+  TimeResolver s(ny);
+  s.begin_message("20201101015900", "APP", "FAC");
+  CHECK(s.begin_message("20201101010030", "APP", "FAC") == Anchor::fold_step);
+  CHECK(take(s) == kZero);
+  CHECK(s.begin_message("20201101013000", "APP", "FAC") == Anchor::sticky);
+  CHECK(take(s) == kZero);
+  CHECK(s.begin_message("20201101010100", "APP", "FAC") == Anchor::out_of_order);
+  CHECK(take(s) == F5{1, 0, 0, 0, 0});
+  // ambiguous (delay 52, gap 10: L - G = 50, a step back of 51): fold_ambiguous and fold_unresolved
+  const TimeParser t2(*with_tz(R"({"zone":"America/New_York","sender_stats_half_life_hours":8760})"));
+  TimeResolver a(t2);
+  for (const char* t : {"20201031220000", "20201031221000", "20201031222000", "20201031212800", "20201031223000", "202011010155"})
+    a.begin_message(t, "APP", "FAC");
+  CHECK(a.begin_message("202011010104", "APP", "FAC") == Anchor::ambiguous);
+  CHECK(take(a) == F5{0, 1, 0, 0, 1});
+  // a step back of at least the fold length outside the windows is not learned: New_York L = 60, Lord_Howe L = 30
+  TimeResolver n(ny);
+  n.begin_message("20200601120000", "APP", "FAC");
+  n.begin_message("20200601110000", "APP", "FAC");
+  CHECK(take(n) == F5{0, 0, 1, 0, 0});
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  TimeResolver l(lh);
+  l.begin_message("20240601120000", "APP", "FAC");
+  CHECK(take(l) == kZero);
+  l.begin_message("20240601113000", "APP", "FAC");
+  CHECK(take(l) == F5{0, 0, 1, 0, 0});
+  l.begin_message("20240601114500", "APP", "FAC");  // 15 minutes back: learned
+  CHECK(take(l) == kZero);
+  CHECK(l.sender_stats("APP", "FAC", lh.parse("20240601114500").utc_ns).delay_ns == 15LL * 60 * 1000000000);
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("time: fold counters for content: rule 5c out of order and ambiguous, end before start (rules 4 and 5)", "[time][fold][iss269]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  // 5c out of order: P_c 01:58 EDT, then 01:30 (d = 28 <= delay, < L - G); the first message is rule 5d (engines count it)
+  const Hl7 a(hl7("", "Z", {obx("202011010158")}));
+  const Hl7 late(hl7("", "Z", {obx("202011010130"), obx("202011010125")}, "L"));
+  TimeResolver r(ny);
+  r.begin_message(a.m);
+  CHECK(cell(r, a, 1, 14).rule == TR::unresolved);
+  CHECK(take(r) == kZero);
+  r.begin_message(late.m);
+  CHECK(cell(r, late, 1, 14) == got(TR::content, at(ny, "202011010130", "-0400")));
+  CHECK(cell(r, late, 2, 14).rule == TR::content);
+  CHECK(take(r) == F5{1, 0, 0, 0, 0});
+  // 5c ambiguous, Lord_Howe 2024-04-07 (L 30, K 5, D_eff 25): P_c 01:58, then 01:33: d = 25 = delay = L - G
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  const Hl7 z(hl7("", "Z", {obx("202404070158")}));
+  const Hl7 z2(hl7("", "Z", {obx("202404070133")}, "C2"));
+  TimeResolver q(lh);
+  q.begin_message(z.m);
+  cell(q, z, 1, 14);
+  CHECK(take(q) == kZero);
+  q.begin_message(z2.m);
+  CHECK(cell(q, z2, 1, 14) == got(TR::unresolved, at(lh, "202404070133", "+1100")));
+  CHECK(take(q) == F5{0, 1, 0, 0, 0});
+  // end before start, both decided by rule 4 (MSH-7 01:40 EDT in order): OBR-7 01:35, OBR-8 01:30
+  TimeResolver e(ny);
+  e.begin_message("202011010045", "APP", "FAC");
+  const Hl7 h4(hl7("202011010140", "APP", {obr("202011010135", "202011010130")}));
+  CHECK(e.begin_message(h4.m) == Anchor::in_order);
+  CHECK(cell(e, h4, 1, 7).rule == TR::anchor);
+  CHECK(take(e) == F5{0, 0, 0, 1, 0});
+  // end before start by rule 5: no anchor, OBR-7 01:50 (rule 6, F), OBR-8 01:47 (at or after start - K: F)
+  TimeResolver f(ny);
+  const Hl7 h5(hl7("", "APP", {obr("202011010150", "202011010147")}));
+  f.begin_message(h5.m);
+  CHECK(cell(f, h5, 1, 8) == got(TR::content, at(ny, "202011010147", "-0400")));
+  CHECK(take(f) == F5{0, 0, 0, 1, 0});
+  // an end equal to its start, or an exact pair, is not counted
+  TimeResolver g(ny);
+  g.begin_message("202011010045", "APP", "FAC");
+  const Hl7 eq(hl7("202011010140", "APP", {obr("202011010135", "202011010135"), obr("202011010330", "202011010320")}));
+  g.begin_message(eq.m);
+  cell(g, eq, 1, 7);
+  CHECK(take(g) == kZero);
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("time: fold counters: an in-order stream through the fall-back, starting outside the window, counts zero", "[time][fold][iss269]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(ny);
+  int i = 0;
+  for (const char* t : {"20201101004500", "20201101011000", "20201101014000", "20201101015900", "20201101010030", "20201101013000",
+                        "20201101015500", "20201101021000"}) {
+    INFO(t);
+    const string ctl = "C" + std::to_string(++i);
+    const Hl7 h(hl7(t, "APP", {obr(t, t), obx(t)}, ctl.c_str()));
+    r.begin_message(h.m);
+    for (const auto& [s, fld] : {std::pair<std::size_t, std::size_t>{1, 7}, {1, 8}, {2, 14}}) CHECK(cell(r, h, s, fld).rule != TR::unresolved);
+    CHECK(take(r) == kZero);
+  }
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("time: fold counters: begin again, a resend and a rescan count once; a new MSH-10 counts again; rollback counts nothing", "[time][fold][iss269]") {
+  const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+  TimeResolver r(ny);
+  r.begin_message("202011010150", "APP", "FAC", "C1");
+  take(r);
+  CHECK(r.begin_message("202011010140", "APP", "FAC", "C2") == Anchor::out_of_order);
+  CHECK(take(r) == F5{1, 0, 0, 0, 0});
+  r.begin_message("202011010140", "APP", "FAC", "C2");  // begin again / resend: the same message
+  CHECK(take(r) == kZero);
+  CHECK(r.begin_message("202011010140", "APP", "FAC", "C3") == Anchor::out_of_order);  // another message
+  CHECK(take(r) == F5{1, 0, 0, 0, 0});
+  // a rescan after begin again, and after a resend (same MSH-10), counts nothing; a new MSH-10 counts
+  const Hl7 a(hl7("", "Z", {obx("202011010158")}));
+  const Hl7 late(hl7("", "Z", {obx("202011010130"), obx("202011010125")}, "L"));
+  TimeResolver s(ny);
+  s.begin_message(a.m);
+  cell(s, a, 1, 14);
+  take(s);
+  s.begin_message(late.m);
+  cell(s, late, 1, 14);
+  CHECK(take(s) == F5{1, 0, 0, 0, 0});
+  s.begin_message(late.m);
+  cell(s, late, 2, 14);
+  CHECK(take(s) == kZero);
+  const Hl7 resend(late.text);
+  s.begin_message(resend.m);
+  cell(s, resend, 1, 14);
+  CHECK(take(s) == kZero);
+  const Hl7 late2(hl7("", "Z", {obx("202011010130"), obx("202011010125")}, "L2"));
+  s.begin_message(late2.m);
+  cell(s, late2, 1, 14);
+  CHECK(take(s) == F5{1, 0, 0, 0, 0});
+  // rollback: mark, begin, scan, rollback: nothing; the message begun again counts once
+  TimeResolver t(ny);
+  t.begin_message(a.m);
+  cell(t, a, 1, 14);
+  take(t);
+  const TimeResolver::Mark m = t.mark();
+  t.begin_message(late.m);
+  cell(t, late, 1, 14);
+  REQUIRE(t.rollback(m));
+  CHECK(take(t) == kZero);
+  t.begin_message(late.m);
+  cell(t, late, 1, 14);
+  CHECK(take(t) == F5{1, 0, 0, 0, 0});
+  // a rolled-back first message (no previous one): nothing
+  TimeResolver u(ny);
+  const TimeResolver::Mark m0 = u.mark();
+  CHECK(u.begin_message("202011010120", "APP", "FAC") == Anchor::first_seen);
+  REQUIRE(u.rollback(m0));
+  CHECK(take(u) == kZero);
+}
+
+// frugal: verifies ISS-269
+TEST_CASE("time: fold debug line: exact format, message index and field, no time text; no sink, no lines", "[time][fold][iss269]") {
+  std::vector<string> lines;
+  const auto sink = [](void* user, const char* line) { static_cast<std::vector<string>*>(user)->emplace_back(line); };
+  const auto run = [&](bool on) {
+    lines.clear();
+    std::vector<F5> counts;
+    // rule 3d at message 41 after a cold start (rule 6) at message 40
+    const TimeParser d5(*with_tz(R"({"zone":"America/New_York","max_message_delay_minutes":5})"));
+    TimeResolver q(d5);
+    if (on) q.set_debug_log(sink, &lines);
+    q.begin_message("202011010150", "APP", "FAC");
+    counts.push_back(take(q, 40));
+    q.begin_message("202011010140", "APP", "FAC");
+    counts.push_back(take(q, 41));
+    // rule 5d then 5c ambiguous (Lord_Howe), one cell resolved twice and an escaped copy: one line per token
+    const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+    const Hl7 z(hl7("", "Z", {obx("202404070158")}));
+    const Hl7 z2(hl7("", "Z", {seg("PID", {{1, "1"}}), obx("202404070133")}, "C2"));
+    TimeResolver l(lh);
+    if (on) l.set_debug_log(sink, &lines);
+    l.begin_message(z.m);
+    cell(l, z, 1, 14);
+    counts.push_back(take(l, 1));
+    l.begin_message(z2.m);
+    cell(l, z2, 2, 14);
+    cell(l, z2, 2, 14);
+    const string copy(z2.m.field(2, 14));
+    TimeValue v = lh.parse(copy);
+    l.resolve_cell(v, copy);
+    counts.push_back(take(l, 2));
+    counts.push_back(take(l, 2));  // nothing new: no line
+    // end before start in the second OBR (rule 4)
+    const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
+    TimeResolver e(ny);
+    if (on) e.set_debug_log(sink, &lines);
+    e.begin_message("202011010045", "APP", "FAC");
+    const Hl7 h(hl7("202011010140", "APP", {obr("202011010130", "202011010135"), obr("202011010138", "202011010136")}));
+    e.begin_message(h.m);
+    cell(e, h, 2, 8);
+    counts.push_back(take(e, 7));
+    return counts;
+  };
+  const std::vector<F5> with = run(true);
+  CHECK(lines == std::vector<string>{
+                     "hl7core: fold_unresolved message 40 MSH[1]-7 (rule 6)",
+                     "hl7core: fold_out_of_order message 41 MSH[1]-7 (rule 3d)",
+                     "hl7core: fold_unresolved message 1 OBX[1]-14 (rule 6)",
+                     "hl7core: fold_ambiguous message 2 OBX[1]-14 (rule 5c)",
+                     "hl7core: fold_unresolved message 2 OBX[1]-14 (rule 6)",
+                     "hl7core: fold_unresolved message 2 content (rule 6)",
+                     "hl7core: fold_end_before_start message 7 OBR[2]-8 (rule 4)",
+                 });
+  for (const string& line : lines) {  // no value: never four digits in a row (every time text has them)
+    INFO(line);
+    std::size_t run_len = 0, longest = 0;
+    for (const char c : line) longest = std::max(longest, run_len = (c >= '0' && c <= '9') ? run_len + 1 : 0);
+    CHECK(longest < 4);
+    CHECK(line.find("APP") == string::npos);
+  }
+  const std::vector<F5> without = run(false);
+  CHECK(lines.empty());
+  CHECK(without == with);
+  CHECK(with[1] == F5{1, 0, 0, 0, 0});
+  CHECK(with[3] == F5{0, 1, 0, 0, 0});
+  CHECK(with[4] == kZero);
+  CHECK(with[5] == F5{0, 0, 0, 1, 0});
 }
