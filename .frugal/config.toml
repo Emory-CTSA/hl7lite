@@ -3,3 +3,6 @@
 [tests.slow]
 ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `frugal test --slow exclude` leaves them out
 pytest = "slow"    # the pytest marker (tools/slow_tests.cmd runs `pytest -m slow`)
+
+[select]
+include_dirs = ["core/include/hl7core", "schema/generated"]  # bench/glue/CMakeLists.txt HL7_INC (glue has no compile command)
