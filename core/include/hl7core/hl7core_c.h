@@ -84,7 +84,7 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
  * unknown group or an index out of range. A plain value-return getter, like hl7c_profile_name: value-return getters
  * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status).
  * Every group is contiguous from 0 and non-empty except HL7C_ENUM_TIME, which has retired slots (see there): for it a
- * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232). */
+ * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232), 10..11 (ISS-242). */
 typedef enum hl7c_enum_group {
   HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
   HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
@@ -100,8 +100,11 @@ typedef enum hl7c_enum_group {
                                   group with a gap. 0 is "ok" (never counted). */
   HL7C_ENUM_SN_COMPARATOR = 8, /* SN.1 comparator codes of an SN column group (not an HL7 numbered table): the text by code,
                                   0 "" (none), 1 "<", 2 "<=", 3 "=", 4 ">=", 5 ">", 6 "<>" */
-  HL7C_ENUM_SN_SEPARATOR = 9   /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
+  HL7C_ENUM_SN_SEPARATOR = 9,  /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
                                   3 "/", 4 ".", 5 ":" */
+  HL7C_ENUM_WARN = 10,         /* the per-message warning counts of hl7c_outcome.warn (HL7C_WARN_COUNT of them): 0 "dropped_no_pid",
+                                  1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects) */
+  HL7C_ENUM_FAMILY = 11        /* hl7c_kind_info.family: 0 "bed", 1 "adt", 2 "patient" */
 } hl7c_enum_group;
 HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
 
@@ -257,6 +260,8 @@ HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, con
 #define HL7C_BED_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
 #define HL7C_BED_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
 
+#define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
+
 typedef struct hl7c_outcome {
   const char* kind;        /* the message's kind name (not NUL-terminated); valid until the next add on the session */
   int64_t kind_len;
@@ -265,6 +270,7 @@ typedef struct hl7c_outcome {
   int32_t error;           /* HL7C_BED_OK or a reject code */
   int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
   int64_t patient_to_bed;  /* patient_to_bed observations stored */
+  int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
 } hl7c_outcome;
 
 /* source_offset: the message's byte offset in its source (column source_offset). out may be NULL. */

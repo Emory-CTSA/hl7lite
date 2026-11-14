@@ -299,7 +299,7 @@ bool error_text(std::string_view msg, std::size_t cap, std::string& out) {
 // frugal: ISS-225
 const char* bed_err_name(BedErr e) {
   static constexpr const char* kNames[] = {
-#define HL7CORE_X(n) #n,
+#define HL7CORE_X(n, r) #n,
       HL7CORE_BED_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
   };
@@ -1175,6 +1175,7 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
 // frugal: ISS-267  a message that leaves add() by an exception rolls the fold stream back (anchor, sender, statistics)
 BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t source_offset) {
   const TimeResolver::Mark mk = tres_.mark();
+  const WarnSnap snap = WarnSnap::of(rep_);  // frugal: ISS-242
   Outcome o;
   try {
     o = add_impl(msg, source_offset);
@@ -1183,6 +1184,7 @@ BedRowBuilder::Outcome BedRowBuilder::add(std::string_view msg, std::int64_t sou
     throw;
   }
   tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));  // frugal: ISS-269  the message's end (a reject: nothing)
+  snap.diff(rep_, o.warn, o.patient_to_bed);  // frugal: ISS-242
   return o;
 }
 

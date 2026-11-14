@@ -9,11 +9,13 @@ def test_abi_version_matches_headers():
 
 
 # frugal: verifies ISS-225
+# frugal: verifies ISS-242
 def test_enum_name_groups_are_exposed():
     c = hl7core._core
     assert c.take_names() == ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
     assert c.item_kind_names()[0] == "none" and "partition_key" in c.item_kind_names()
     assert c.split_names() == ["auto", "blank", "mllp", "msh"]
+    assert c.warn_names() == ["dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"]  # frugal: ISS-242
     assert c.type_names()[:2] == ["bool", "int8"] and "extras" in c.type_names()
     assert c.profile_error_names()[0] == "ok" and "json_syntax" in c.profile_error_names()
     t = c.time_error_names()  # index = TimeErr; retired slots 7 and 8 are None

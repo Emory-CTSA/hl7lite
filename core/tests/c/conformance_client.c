@@ -88,19 +88,21 @@ static void abi_extras(const hl7c_batch* message_error) {
   /* hl7c_enum_name: names for 0.. until NULL; NULL for (uint32_t)-1 and for an unknown group */
   /* ISS-225: every group up to the last is contiguous from 0 and non-empty; HL7C_ENUM_TIME alone has a gap
    * (retired slots 7 and 8 -> NULL, 9 "no_zone") */
-  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_TIME; ++g) {
+  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_FAMILY; ++g) {  /* ISS-242: through the last group */
     uint32_t n = 0, names = 0, nulls = 0;
     const char* nm;
     for (; n < 64; ++n) {
       nm = hl7c_enum_name((hl7c_enum_group)g, n);
       if (!nm) { if (g == HL7C_ENUM_TIME && n < 10) { ++nulls; continue; } break; }
-      if (nm[0] == '\0') { fputs("conformance_client: hl7c_enum_name: empty name\n", stderr); exit(1); }
+      if (nm[0] == '\0' && g != HL7C_ENUM_SN_COMPARATOR && g != HL7C_ENUM_SN_SEPARATOR) {  /* the SN tables name code 0 "" */ fputs("conformance_client: hl7c_enum_name: empty name\n", stderr); exit(1); }
       ++names;
     }
     if (names < 1 || n >= 64 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
         (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT) ||
         (g == HL7C_ENUM_TAKE && n != (uint32_t)HL7C_SESSION_TAKE_FIXED) ||
         (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SPLIT && n != 4) ||
+        (g == HL7C_ENUM_SN_COMPARATOR && n != 7) || (g == HL7C_ENUM_SN_SEPARATOR && n != 6) ||
+        (g == HL7C_ENUM_WARN && n != (uint32_t)HL7C_WARN_COUNT) || (g == HL7C_ENUM_FAMILY && n != 3) ||
         (g == HL7C_ENUM_TIME && (n != 10 || nulls != 2 || hl7c_enum_name(HL7C_ENUM_TIME, 7) || hl7c_enum_name(HL7C_ENUM_TIME, 8) ||
                                  !hl7c_enum_name(HL7C_ENUM_TIME, 9))) ||
         (g != HL7C_ENUM_TIME && nulls != 0)) {
@@ -266,6 +268,7 @@ static int check_digest(const char* dir, const char* name, uint64_t d) {
 
 /* frugal: verifies REQ-069 */
 /* frugal: verifies ISS-214 */
+/* frugal: verifies ISS-242 (enum groups through FAMILY) */
 int main(int argc, char** argv) {
   if (argc < 5) { fputs("usage: conformance_client PROFILE_JSON OUTDIR EXPECTED_DIR|- FIXTURE.hl7...\n", stderr); return 2; }
   if (hl7c_abi_version() != HL7C_ABI_VERSION) { fputs("conformance_client: ABI version mismatch\n", stderr); return 2; }

@@ -57,35 +57,49 @@
 namespace hl7core {
 
 // Why a message stored nothing (rejects) or what was counted while keeping it (the rest). Names: bed_err_name().
-// The one list of codes (frugal: ISS-225): enum, count and names derive from it; append only (values are ABI).
+// The one list of codes (frugal: ISS-225): enum, count, names and the reject flag (X(name, 1): a reject; ISS-242) derive from it;
+// append only (values are ABI).
 #define HL7CORE_BED_ERRORS(X) \
-  X(ok)               \
-  X(utf8)             /* reject: not valid UTF-8 */ \
-  X(parse)            /* reject: parse() failed or the first segment is not MSH */ \
-  X(multiple_msh)     /* reject: more than one MSH */ \
-  X(missing_segment)  /* counted: no PV1 (null bed) in a bed or ADT message */ \
-  X(unknown_kind)     /* counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry (+ a message_unrouted row) */ \
-  X(delayed_kind)     /* counted: a patient-centric kind (no rows yet) */ \
-  X(recipe)           /* counted: a recipe rule failed (outputs null) */ \
-  X(shape)            /* counted: a field with repetitions (the first one is used) */ \
-  X(obx_before_obr)   /* counted: OBX segments before the first OBR (skipped) */ \
-  X(empty_channel)    /* counted: an empty OBX-3 (null channel, row kept) */ \
-  X(missing_pid)      /* reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only drops its PID observation (dropped_no_pid) */ \
-  X(no_period)        /* counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms) */ \
-  X(period_unit)      /* counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null) */ \
-  X(skipped_obx)      /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */
+  X(ok, 0) \
+  X(utf8, 1) /* reject: not valid UTF-8 */ \
+  X(parse, 1) /* reject: parse() failed or the first segment is not MSH */ \
+  X(multiple_msh, 1) /* reject: more than one MSH */ \
+  X(missing_segment, 0) /* counted: no PV1 (null bed) in a bed or ADT message */ \
+  X(unknown_kind, 0) /* counted: an OBR (or an OBR-less message) whose kind has no `kinds` entry (+ a message_unrouted row) */ \
+  X(delayed_kind, 0) /* counted: a patient-centric kind (no rows yet) */ \
+  X(recipe, 0) /* counted: a recipe rule failed (outputs null) */ \
+  X(shape, 0) /* counted: a field with repetitions (the first one is used) */ \
+  X(obx_before_obr, 0) /* counted: OBX segments before the first OBR (skipped) */ \
+  X(empty_channel, 0) /* counted: an empty OBX-3 (null channel, row kept) */ \
+  X(missing_pid, 1) /* reject: an ADT message without PID (Q36, ISS-137); a bed message without PID only drops its PID observation (dropped_no_pid) */ \
+  X(no_period, 0) /* counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms) */ \
+  X(period_unit, 0) /* counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null) */ \
+  X(skipped_obx, 0) /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */
 // frugal: ISS-225
 enum class BedErr : int {
-#define HL7CORE_X(n) n,
+#define HL7CORE_X(n, rej) n,
   HL7CORE_BED_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
 };
 inline constexpr int kBedErrCount = 0
-#define HL7CORE_X(n) +1
+#define HL7CORE_X(n, rej) +1
     HL7CORE_BED_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
     ;
 const char* bed_err_name(BedErr e);  // fixed ASCII, static storage
+constexpr bool bed_err_is_reject(BedErr e) {  // frugal: ISS-242
+  constexpr bool kRej[] = {
+#define HL7CORE_X(n, r) r != 0,
+      HL7CORE_BED_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+  };
+  return kRej[static_cast<std::size_t>(e)];
+}
+
+// frugal: ISS-242  the per-message warning counts, in ABI order (HL7C_ENUM_WARN names; Outcome::warn).
+enum class WarnKind : int { dropped_no_pid, pid_conflict, no_period, unknown, errors };
+inline constexpr int kWarnCount = 5;
+inline constexpr const char* kWarnNames[kWarnCount] = {"dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"};
 
 // patient_to_bed `source` values.
 enum class P2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
@@ -124,6 +138,29 @@ struct BedReport {
     std::uint64_t obs = 0, null_pid = 0, null_time = 0;
     std::uint64_t dropped_no_pid = 0, pid_conflict = 0;  // frugal: ISS-145
   } patient_to_bed;
+};
+
+// frugal: ISS-242  the counters an Outcome reports, read before and after one message (both engines, same BedReport): WarnSnap::of(r) before
+// add(), then diff(r, o.warn, o.patient_to_bed) after it.
+struct WarnSnap {
+  std::array<std::uint64_t, kWarnCount + 1> v{};  // WarnKind order, then patient_to_bed.obs
+  static WarnSnap of(const BedReport& r) {
+    WarnSnap s;
+    s.v[static_cast<std::size_t>(WarnKind::dropped_no_pid)] = r.patient_to_bed.dropped_no_pid;
+    s.v[static_cast<std::size_t>(WarnKind::pid_conflict)] = r.patient_to_bed.pid_conflict;
+    s.v[static_cast<std::size_t>(WarnKind::no_period)] = r.errors[static_cast<std::size_t>(BedErr::no_period)];
+    s.v[static_cast<std::size_t>(WarnKind::unknown)] = r.errors[static_cast<std::size_t>(BedErr::unknown_kind)];
+    for (int e = 0; e < kBedErrCount; ++e)
+      if (bed_err_is_reject(static_cast<BedErr>(e))) s.v[static_cast<std::size_t>(WarnKind::errors)] += r.errors[static_cast<std::size_t>(e)];
+    s.v[kWarnCount] = r.patient_to_bed.obs;
+    return s;
+  }
+  // The deltas since *this, into warn[kWarnCount] and p2b.
+  void diff(const BedReport& r, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& p2b) const {
+    const WarnSnap now = of(r);
+    for (std::size_t i = 0; i < kWarnCount; ++i) warn[i] = static_cast<std::int64_t>(now.v[i] - v[i]);
+    p2b = static_cast<std::int64_t>(now.v[kWarnCount] - v[kWarnCount]);
+  }
 };
 
 // frugal: ISS-284  a message length as the int32 source_length column: above INT32_MAX it is clamped to INT32_MAX (never wrapped)
@@ -265,6 +302,9 @@ class BedRowBuilder {
     BedErr err = BedErr::ok;  // a reject code, else ok
     std::size_t rows = 0;  // bed and adt_event rows stored (patient_to_bed rows not included)
     std::string control_id;
+    // frugal: ISS-242  this message's counts (deltas of the report counters around add(); a reject counts 1 in errors)
+    std::int64_t patient_to_bed = 0;                    // patient_to_bed rows stored
+    std::array<std::int64_t, kWarnCount> warn{};        // by WarnKind
   };
   // source_offset: the message's byte offset in its source (stored in source_offset; source_length = msg.size()).
   Outcome add(std::string_view msg, std::int64_t source_offset = 0);

@@ -110,10 +110,11 @@ def test_null_time_is_int64_min_with_validity_and_counted(prof):
 # frugal: verifies ISS-145
 def test_empty_pid_drops_the_observation_keeps_bed_rows_counts_and_warns(prof):
     s = hc.Session(prof)
-    s.add(oru(mrn="", cid="C2"))
-    s.add(oru(mrn='""', cid="C3"))
-    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=2$"):
-        out = s.take()
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
+        s.add(oru(mrn="", cid="C2"))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
+        s.add(oru(mrn='""', cid="C3"))
+    out = s.take()
     assert out.patient_to_bed.rows == 0
     assert out.bed["vitals"].rows == 2  # bed observations are kept, the messages are never skipped
     p = s.report().patient_to_bed
@@ -124,34 +125,48 @@ def test_empty_pid_drops_the_observation_keeps_bed_rows_counts_and_warns(prof):
 def test_pid_conflict_counts_and_warns_both_observations_kept(prof):
     s = hc.Session(prof)
     codes = ("3426^MRN^CAPSULE||OBXMRN|", "147842^MDC_ECG_HEART_RATE^MDC||72|bpm")
-    s.add(oru(obx=codes))
     with pytest.warns(hc.Hl7CoreWarning, match=r"pid_conflict=1"):
-        out = s.take()
+        s.add(oru(obx=codes))
+    out = s.take()
     p = out.patient_to_bed.to_row_dicts()
     assert [(r["source"], r["patient_id"]) for r in p] == [(1, "MRN7"), (2, "OBXMRN")]
     # no PID segment: the OBX-code observation stands on its own id
-    s.add(oru(obx=codes, pid=False))
-    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1$"):
-        out = s.take()
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
+        s.add(oru(obx=codes, pid=False))
+    out = s.take()
     assert [(r["source"], r["patient_id"]) for r in out.patient_to_bed.to_row_dicts()] == [(2, "OBXMRN")]
 
 
 # frugal: verifies ISS-145
-def test_one_warning_per_call_with_counts_since_the_last(prof, recwarn):
+# frugal: verifies ISS-242
+def test_one_warning_per_call_with_the_calls_counts_none_at_take(prof, recwarn):
+    def warned():
+        w = [str(x.message) for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+        recwarn.clear()
+        return w
+
+    msgs = [oru(mrn=""), "garbage", oru(msh9="ORM^O01")]
     s = hc.Session(prof)
-    s.add_list([oru(mrn=""), "garbage", oru(msh9="ORM^O01")])
-    w = [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
-    assert len(w) == 1 and str(w[0].message) == "hl7core add_list: dropped_no_pid=1, unknown=1, errors=1"
-    recwarn.clear()
-    s.take()  # already warned: no second warning for the same counts
+    o = s.add_list(msgs)
+    assert warned() == ["hl7core add_list: dropped_no_pid=1, unknown=1, errors=1"]
+    assert o.warnings.shape == (3, 5) and o.warnings.sum(axis=0).tolist() == [1, 0, 0, 1, 1]
+    assert o.outcome(1).warnings == (0, 0, 0, 0, 1)
+    s.take()
+    assert warned() == []  # take counts nothing
     s.add_list([oru()])
-    assert not [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+    assert warned() == []
     assert issubclass(hc.Hl7CoreWarning, UserWarning)
-    s.add(oru(mrn=""))
+    o = s.add(oru(mrn=""))
+    assert warned() == ["hl7core add: dropped_no_pid=1"] and o.warnings == (1, 0, 0, 0, 0)
     s.reset_report()
     s.add(oru(mrn=""))
-    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1$"):
-        s.take()
+    assert warned() == ["hl7core add: dropped_no_pid=1"]  # per message, not since the last warning
+    s.add_many(msgs)
+    assert warned() == ["hl7core add_many: dropped_no_pid=1, unknown=1, errors=1"]
+    s.add_buffer("\r\n\r\n".join(msgs).replace("garbage", "XYZ|nope"), split="blank")
+    assert len(warned()) <= 1  # add_buffer warns at most once (the split decides which messages exist)
+    s.take()
+    assert warned() == []
 
 
 # frugal: verifies ISS-146
@@ -196,13 +211,14 @@ def test_error_text_cap_sets_truncated(emory_json):
 # frugal: verifies ISS-137
 def test_missing_pid_adt_rejected_bed_message_adds_no_observation(prof):
     s = hc.Session(prof)
-    o = s.add(adt().replace("PID|", "XID|"))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: errors=1$"):
+        o = s.add(adt().replace("PID|", "XID|"))
     assert o.error == "missing_pid" and o.rows == 0
     assert s.report().errors["missing_pid"] == 1
-    o = s.add(oru(pid=False))
+    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
+        o = s.add(oru(pid=False))
     assert o.error is None and o.rows == 1
-    with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core take: dropped_no_pid=1, errors=1$"):
-        out = s.take()
+    out = s.take()
     assert out.bed["vitals"].rows == 1
     assert out.patient_to_bed.rows == 0 and out.adt_events.rows == 0
     assert out.message_error.rows == 1  # ISS-146: the rejected ADT is kept whole

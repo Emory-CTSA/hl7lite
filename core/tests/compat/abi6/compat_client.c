@@ -355,7 +355,7 @@ static void print_layout(void) {
   STRUCT_LAYOUT(hl7c_kind_info); FIELD(hl7c_kind_info, name); FIELD(hl7c_kind_info, record); FIELD(hl7c_kind_info, family);
   FIELD(hl7c_kind_info, record_id);
   STRUCT_LAYOUT(hl7c_outcome); FIELD(hl7c_outcome, kind); FIELD(hl7c_outcome, kind_len); FIELD(hl7c_outcome, control_id);
-  FIELD(hl7c_outcome, control_id_len); FIELD(hl7c_outcome, error); FIELD(hl7c_outcome, rows); FIELD(hl7c_outcome, patient_to_bed);
+  FIELD(hl7c_outcome, control_id_len); FIELD(hl7c_outcome, error); FIELD(hl7c_outcome, rows); FIELD(hl7c_outcome, patient_to_bed); FIELD(hl7c_outcome, warn);
 }
 
 /* frugal: verifies ISS-186 */

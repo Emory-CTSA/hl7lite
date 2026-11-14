@@ -60,18 +60,19 @@ class MessageError(Error):
 
 # frugal: ISS-145
 class Hl7CoreWarning(UserWarning):
-    """Session.take() / add_list() data warnings: one per call, the counts since the previous warning (ISS-145/146)."""
+    """Session.add() / add_many() / add_list() / add_buffer() data warnings: one per call, the counts of that call (ISS-242)."""
 
 
-_REJECTS = ("utf8", "parse", "multiple_msh", "missing_pid")
-_WARN_KEYS = ("dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors")
+# frugal: ISS-242  the per-message warning counts' names, in the order of Outcome.warnings (hl7c_enum_name WARN)
+_WARN_NAMES = tuple(_core.warn_names())
 
 
-def _warn_counts(r: dict) -> dict:
-    e, p = r["errors"], r["patient_to_bed"]
-    return {"dropped_no_pid": p.get("dropped_no_pid", 0), "pid_conflict": p.get("pid_conflict", 0),
-            "no_period": e.get("no_period", 0), "unknown": e.get("unknown_kind", 0),
-            "errors": sum(e.get(k, 0) for k in _REJECTS)}
+def _warn(where: str, counts):
+    """One Hl7CoreWarning with the nonzero counts (dropped_no_pid, pid_conflict, no_period, unknown = unknown_kind
+    dispatches, errors = rejected messages)."""
+    if any(counts):
+        warnings.warn(f"hl7core {where}: " + ", ".join(f"{k}={int(v)}" for k, v in zip(_WARN_NAMES, counts) if v),
+                      Hl7CoreWarning, stacklevel=3)
 
 
 class KindInfo(NamedTuple):
@@ -91,6 +92,7 @@ class Outcome(NamedTuple):
     error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
     rows: int          # bed and adt_event rows stored (patient_to_bed observations not included)
     control_id: str
+    warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors)
 
 
 class Outcomes(NamedTuple):
@@ -100,9 +102,10 @@ class Outcomes(NamedTuple):
     rows: list             # bed and adt_event rows stored
     patient_to_bed: list
     control_ids: list
+    warnings: object = None  # frugal: ISS-242  int64 array (n, 5): per message, in _WARN_NAMES order
 
     def outcome(self, i: int) -> Outcome:
-        return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i])
+        return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i], tuple(int(x) for x in self.warnings[i]))
 
 
 class Report(dict):
@@ -480,45 +483,42 @@ class Session:
         self._records = prof._records()
         self._adt_kind = next((k.name for k in prof.kinds() if k.family == "adt"), "adt")
         self._names = self._infos = None
-        self._warned = dict.fromkeys(_WARN_KEYS, 0)  # counts already warned about (ISS-145)
-
-    def _warn(self, where: str):
-        """One Hl7CoreWarning with the nonzero counts since the previous one (dropped_no_pid, pid_conflict, no_period,
-        unknown = unknown_kind dispatches, errors = rejected messages)."""
-        cur = _warn_counts(self._s.report())
-        d = {k: cur[k] - self._warned[k] for k in _WARN_KEYS}
-        self._warned = cur
-        if any(d.values()):
-            warnings.warn(f"hl7core {where}: " + ", ".join(f"{k}={v}" for k, v in d.items() if v), Hl7CoreWarning,
-                          stacklevel=3)
 
     @property
     def bed_kinds(self) -> list[str]:
         return list(self._s.bed_kinds())
 
     def add(self, message, source_offset: int = 0) -> Outcome:
-        kind, err, rows, cid = self._s.add(message, source_offset)
-        return Outcome(kind, _ERR_NAMES[err] if err else None, rows, cid)
+        """Add one message. Warns (Hl7CoreWarning) with this message's problem counts."""
+        kind, err, rows, cid, w = self._s.add(message, source_offset)  # frugal: ISS-242
+        _warn("add", w)
+        return Outcome(kind, _ERR_NAMES[err] if err else None, rows, cid, w)
 
     def add_many(self, messages: Iterable) -> Report:
+        """Add messages in order (source_offset 0). Warns (Hl7CoreWarning) once with the problem counts of the call."""
+        tot = [0] * len(_WARN_NAMES)  # frugal: ISS-242
         for m in messages:
-            self._s.add(m, 0)
+            for i, x in enumerate(self._s.add(m, 0)[4]):
+                tot[i] += x
+        _warn("add_many", tot)
         return self.report()
 
     # frugal: ISS-138
     def add_list(self, messages, source_offsets=None, *, base: int = 0) -> "Outcomes":
         """Add a sequence of messages in one C++ loop (no per-message Python call). source_offset per message:
         `source_offsets[i]`, else base + i (so taken rows map back to their message). -> Outcomes (per-message lists).
-        Warns (Hl7CoreWarning) once with the problem counts since the previous warning."""
+        Warns (Hl7CoreWarning) once with the problem counts of the call."""
         if not isinstance(messages, (list, tuple)):
             messages = list(messages)
-        k, e, r, p, c = self._s.add_list(messages, source_offsets, base)
-        self._warn("add_list")
-        return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c)
+        k, e, r, p, c, w = self._s.add_list(messages, source_offsets, base)  # frugal: ISS-242
+        _warn("add_list", w.sum(axis=0))
+        return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c, w)
 
     def add_buffer(self, buf, *, split: str = "auto") -> Report:
-        """Whole-file text (str or bytes) split in C++: auto | blank | mllp | msh. source_offset = byte offset."""
-        self._s.add_buffer(buf, split)
+        """Whole-file text (str or bytes) split in C++: auto | blank | mllp | msh. source_offset = byte offset. Warns
+        (Hl7CoreWarning) once with the problem counts of the call."""
+        _, w = self._s.add_buffer(buf, split)  # frugal: ISS-242
+        _warn("add_buffer", w)
         return self.report()
 
     def reset_stream(self):
@@ -528,8 +528,7 @@ class Session:
     # frugal: ISS-145
     # frugal: ISS-146
     def take(self) -> Outputs:
-        """The batches so far (the session starts new ones). Warns (Hl7CoreWarning) once with the problem counts since
-        the previous warning."""
+        """The batches so far (the session starts new ones). Does not warn (the counts arise in add)."""
         raws = self._s.take()
         if self._infos is None:  # frugal: ISS-138  a kind's batch schema is fixed for the session: read it once
             self._names = self.bed_kinds
@@ -541,7 +540,6 @@ class Session:
                       Records(raws[-3], p2b, p2b, inf[-3]), self.profile.name,
                       Records(raws[-2], unrouted, unrouted, inf[-2]),  # frugal: ISS-146
                       Records(raws[-1], error, error, inf[-1]))
-        self._warn("take")
         return out
 
     # frugal: ISS-156
@@ -554,7 +552,6 @@ class Session:
 
     def reset_report(self):
         self._s.reset_report()
-        self._warned = dict.fromkeys(_WARN_KEYS, 0)
 
 
 class MessageRecords:

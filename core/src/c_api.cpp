@@ -254,6 +254,9 @@ static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 
 constexpr const char* kSplitNames[] = {"auto", "blank", "mllp", "msh"};
 static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP == 2 && HL7C_SPLIT_MSH == 3 &&
               std::size(kSplitNames) == HL7C_SPLIT_MSH + 1);
+// frugal: ISS-242  HL7C_ENUM_FAMILY: hl7c_kind_info.family
+constexpr const char* kFamilyNames[] = {"bed", "adt", "patient"};
+static_assert(HL7C_FAMILY_BED == 0 && HL7C_FAMILY_ADT == 1 && HL7C_FAMILY_PATIENT == 2 && std::size(kFamilyNames) == HL7C_FAMILY_PATIENT + 1);
 // the take() fixed outputs: HL7C_ENUM_TAKE is BedOutputs::fixed()
 static_assert(hl7core::kBedFixedOutputs == HL7C_SESSION_TAKE_FIXED);
 
@@ -276,14 +279,17 @@ void build_counters(const hl7c_session* s) {
   s->counters_stale = false;
 }
 
-void fill_outcome(const hl7core::BedRowBuilder::Outcome& o, std::uint64_t p2b, hl7c_outcome* out) {
+// frugal: ISS-242  copies the counts the core Outcome holds
+void fill_outcome(const hl7core::BedRowBuilder::Outcome& o, hl7c_outcome* out) {
   out->kind = o.kind.data();
   out->kind_len = static_cast<int64_t>(o.kind.size());
   out->control_id = o.control_id.data();
   out->control_id_len = static_cast<int64_t>(o.control_id.size());
   out->error = static_cast<int32_t>(o.err);
   out->rows = static_cast<int64_t>(o.rows);
-  out->patient_to_bed = static_cast<int64_t>(p2b);
+  out->patient_to_bed = o.patient_to_bed;
+  static_assert(HL7C_WARN_COUNT == hl7core::kWarnCount);
+  for (int i = 0; i < HL7C_WARN_COUNT; ++i) out->warn[i] = o.warn[static_cast<std::size_t>(i)];
 }
 
 }  // namespace
@@ -329,6 +335,11 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
       return index < hl7core::kCmpOpCount ? hl7core::kCmpOpText[index] : nullptr;
     case HL7C_ENUM_SN_SEPARATOR:
       return index < hl7core::kSnSepCount ? hl7core::kSnSepText[index] : nullptr;
+    // frugal: ISS-242
+    case HL7C_ENUM_WARN:
+      return index < static_cast<uint32_t>(hl7core::kWarnCount) ? hl7core::kWarnNames[index] : nullptr;
+    case HL7C_ENUM_FAMILY:
+      return index < std::size(kFamilyNames) ? kFamilyNames[index] : nullptr;
     default: return nullptr;
   }
 }
@@ -645,7 +656,6 @@ hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char**
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out) {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!msg || len < 0) return err(HL7C_E_ARG, 1);
-  const std::uint64_t obs = s->rb.report().patient_to_bed.obs;
   s->counters_stale = true;
   try {
     s->last = s->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), source_offset);
@@ -654,7 +664,7 @@ hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int6
   } catch (...) {
     return err(HL7C_E_INTERNAL, -1);
   }
-  if (out) fill_outcome(s->last, s->rb.report().patient_to_bed.obs - obs, out);
+  if (out) fill_outcome(s->last, out);
   return ok();
 }
 
@@ -670,12 +680,11 @@ hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, cons
   try {
     if (out) s->many.resize(n);
     for (; i < n; ++i) {
-      const std::uint64_t obs = s->rb.report().patient_to_bed.obs;
       auto o = s->rb.add(std::string_view(msgs[i] ? msgs[i] : "", lens[i]),
                          offsets ? offsets[i] : static_cast<std::int64_t>(i));
       if (out) {
         s->many[i] = std::move(o);
-        fill_outcome(s->many[i], s->rb.report().patient_to_bed.obs - obs, out + i);
+        fill_outcome(s->many[i], out + i);
       }
     }
   } catch (const std::bad_alloc&) {

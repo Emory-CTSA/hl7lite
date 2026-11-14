@@ -633,6 +633,63 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   hl7c_profile_free(nullptr);
 }
 
+// frugal: verifies ISS-242
+TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add, add_many, across reset_report)", "[capi][bed]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const std::string bad = "XYZ|nope";
+  const std::string orm = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORM^O01|C2|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                          "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r";
+  const std::string nopid = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORU^R01|C3|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                            "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r";
+  const std::string good = fixture_text("vitals.hl7");
+  const std::string* all[] = {&bad, &orm, &nopid, &good};
+  const char* const keys[HL7C_WARN_COUNT] = {"patient_to_bed.dropped_no_pid", "patient_to_bed.pid_conflict", "errors.no_period",
+                                             "errors.unknown_kind", nullptr};
+  auto snap = [&](int64_t* c) {
+    for (int i = 0; i < 4; ++i) c[i] = counter(s, keys[i]);
+    c[4] = 0;
+    for (const char* r : {"utf8", "parse", "multiple_msh", "missing_pid"}) c[4] += counter(s, std::string("errors.") + r);
+  };
+  int64_t total[HL7C_WARN_COUNT] = {};
+  auto check_one = [&](const hl7c_outcome& o, const int64_t* before) {
+    int64_t now[HL7C_WARN_COUNT];
+    snap(now);
+    for (int i = 0; i < HL7C_WARN_COUNT; ++i) {
+      INFO("warn " << i);
+      CHECK(o.warn[i] == now[i] - before[i]);
+      total[i] += o.warn[i];
+    }
+  };
+  for (int round = 0; round < 2; ++round) {
+    for (const std::string* m : all) {  // add
+      int64_t before[HL7C_WARN_COUNT];
+      snap(before);
+      hl7c_outcome o;
+      REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 0, &o).code == HL7C_OK);
+      check_one(o, before);
+    }
+    hl7c_session_reset_report(s);  // the counters restart; the next outcomes are deltas from 0
+  }
+  CHECK(total[3] == 2);  // unknown (orm, nopid is routed ORU; the exact split is per message above)
+  CHECK(total[4] == 2);  // the parse reject, twice
+  CHECK(total[0] == 2);  // nopid: dropped_no_pid, twice
+  const char* ms[4];
+  size_t ls[4];
+  for (int i = 0; i < 4; ++i) ms[i] = all[i]->data(), ls[i] = all[i]->size();
+  int64_t before[HL7C_WARN_COUNT];
+  snap(before);
+  hl7c_outcome oc[4];
+  REQUIRE(hl7c_session_add_many(s, ms, ls, nullptr, 4, oc).code == HL7C_OK);
+  int64_t sum[HL7C_WARN_COUNT] = {}, now[HL7C_WARN_COUNT];
+  for (const hl7c_outcome& o : oc)
+    for (int i = 0; i < HL7C_WARN_COUNT; ++i) sum[i] += o.warn[i];
+  snap(now);
+  for (int i = 0; i < HL7C_WARN_COUNT; ++i) CHECK(sum[i] == now[i] - before[i]);
+  hl7c_session_free(s);
+}
+
 // ISS-145/146: the message_unrouted / message_error take slots and the patient_to_bed counters; ABI 6 has one take()
 // form, n = bed_count + HL7C_SESSION_TAKE_FIXED (the old bed_count + 2 form is HL7C_E_RANGE).
 // frugal: verifies ISS-146
@@ -641,7 +698,8 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
       {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
-      {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED}};
+      {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
+      {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}};
   for (const auto& w : want) {
     INFO("group " << w.g);
     for (uint32_t i = 0; i < w.n; ++i) {
@@ -655,6 +713,9 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TAKE, 3)) == "message_error");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PROFILE_ERROR, 1)) == "json_syntax");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, 11)) == "extras");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 0)) == "dropped_no_pid");  // frugal: ISS-242
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 4)) == "errors");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_FAMILY, 2)) == "patient");
   for (uint32_t i = 0; i < 10; ++i) CHECK((hl7c_enum_name(HL7C_ENUM_TIME, i) == nullptr) == (i == 7 || i == 8));
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TIME, 9)) == "no_zone");
   CHECK(hl7c_enum_name(HL7C_ENUM_TIME, 10) == nullptr);
@@ -674,7 +735,7 @@ TEST_CASE("c abi 6: SN code tables: comparator and separator texts by code, 0 is
     CHECK(hl7c_enum_name(w.g, static_cast<uint32_t>(w.want.size())) == nullptr);
     CHECK(hl7c_enum_name(w.g, UINT32_MAX) == nullptr);
   }
-  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(10), 0) == nullptr);   // the next group does not exist
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(12), 0) == nullptr);   // the next group does not exist
 }
 
 // frugal: verifies ISS-223

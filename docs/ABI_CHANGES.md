@@ -130,6 +130,15 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
     again; it was dropped earlier in step 5d, never released). abi_surface.txt regenerated; the pinned
     `core/tests/compat/abi6/hl7core_schema.h` re-pinned (same exception). Python: numpy `uint32` columns. C++ only:
     `RecordBatch::append_u32`.
+- Per-message warning counts (ISS-242, owner 2026-11-09 design, Q1-Q4 2026-11-13; additive within unreleased ABI 6): `hl7c_outcome` gains
+  `int64_t warn[HL7C_WARN_COUNT]` (`HL7C_WARN_COUNT` 5) at the end: this message's `dropped_no_pid`, `pid_conflict`, `no_period`,
+  `unknown` (unknown_kind) and `errors` (rejects) counts, names by `hl7c_enum_name(HL7C_ENUM_WARN = 10, i)`. `hl7c_enum_group` also
+  gains `HL7C_ENUM_FAMILY = 11` ("bed", "adt", "patient": `hl7c_kind_info.family`). Filled by `hl7c_session_add` / `add_many`; no getter;
+  `take` counts nothing. Core: `BedRowBuilder::Outcome` (and so `Session::Outcome`) holds `warn` and `patient_to_bed` (deltas of the
+  report counters around each add, both engines); the wrapper only copies them. The reject set is a flag in the `BedErr` X-macro.
+  abi_surface.txt regenerated; the pinned `core/tests/compat/abi6/hl7core_c.h` re-pinned (exception: ABI 6 unreleased). Python:
+  `Outcome.warnings` (5-tuple) and `Outcomes.warnings` ((n, 5) int64 array), names from `_core.warn_names()`; `Session.add`,
+  `add_many`, `add_list`, `add_buffer` warn (`Hl7CoreWarning`) once per call with that call's counts; `take` no longer warns.
 - Behaviour only, no C signature change (ISS-267, DES-049; owner Q10 2026-11-12): offset-less times in a DST fold resolve from the MSH-7
   anchor per sender (raw MSH-3 + MSH-4), not from the visit order of one stream: `hl7c_session_*` and `hl7c_extractor_*` can give the
   other occurrence of a fold-hour time than before (canon fixtures unchanged: off every fold). New profile keys `tz.max_message_delay_minutes`,

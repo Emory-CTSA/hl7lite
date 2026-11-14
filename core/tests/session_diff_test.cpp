@@ -203,7 +203,8 @@ std::map<string, std::int64_t> run(const string& label, const std::vector<string
     const auto oa = old_s.add(msgs[i], static_cast<std::int64_t>(i));
     const auto ob = new_s.add(msgs[i], static_cast<std::int64_t>(i));
     ++d.messages;
-    if (oa.kind != ob.kind || oa.err != ob.err || oa.rows != ob.rows || oa.control_id != ob.control_id)
+    if (oa.kind != ob.kind || oa.err != ob.err || oa.rows != ob.rows || oa.control_id != ob.control_id ||
+        oa.patient_to_bed != ob.patient_to_bed || oa.warn != ob.warn)  // frugal: ISS-242
       d.defect(where + ": outcome " + oa.kind + "/" + bed_err_name(oa.err) + "/" + std::to_string(oa.rows) + " vs " + ob.kind + "/" +
                bed_err_name(ob.err) + "/" + std::to_string(ob.rows));
     const BedOutputs ta = old_s.take(), tb = new_s.take();
@@ -387,6 +388,7 @@ std::vector<string> split(const string& data, std::size_t max) {
 }  // namespace
 
 // frugal: verifies ISS-234
+// frugal: verifies ISS-242  (both engines give equal Outcome warn counts)
 // frugal: verifies REQ-068
 // frugal: verifies ISS-268  (rule 5 edges in edge_time_messages)
 // frugal: verifies ISS-269  (fold anomaly edges in edge_time_messages)

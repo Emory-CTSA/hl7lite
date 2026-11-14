@@ -1064,6 +1064,7 @@ struct Session::State {
   // statistics as before the call
   Outcome add(std::string_view msg, std::int64_t source_offset) {
     const TimeResolver::Mark mk = tres_.mark();
+    const WarnSnap snap = WarnSnap::of(rep_);  // frugal: ISS-242
     Outcome o;
     try {
       o = add_impl(msg, source_offset);
@@ -1072,6 +1073,7 @@ struct Session::State {
       throw;
     }
     tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)
+    snap.diff(rep_, o.warn, o.patient_to_bed);  // frugal: ISS-242
     return o;
   }
   Outcome add_impl(std::string_view msg, std::int64_t source_offset) {

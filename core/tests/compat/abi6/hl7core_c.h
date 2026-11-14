@@ -84,13 +84,14 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
  * unknown group or an index out of range. A plain value-return getter, like hl7c_profile_name: value-return getters
  * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status).
  * Every group is contiguous from 0 and non-empty except HL7C_ENUM_TIME, which has retired slots (see there): for it a
- * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232). */
+ * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232), 10..11 (ISS-242). */
 typedef enum hl7c_enum_group {
   HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
   HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
   HL7C_ENUM_PROFILE_ERROR = 2, /* hl7c_profile_error.code (ProfileErr) */
   HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
-  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key") */
+  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
+                                  6 "text", 7 "fill" (not bindable), 8 "row_ordinal" .. 11 "record_length") */
   HL7C_ENUM_SPLIT = 5,         /* HL7C_SPLIT_* (0 "auto", "blank", "mllp", "msh") */
   HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
                                   message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
@@ -99,8 +100,11 @@ typedef enum hl7c_enum_group {
                                   group with a gap. 0 is "ok" (never counted). */
   HL7C_ENUM_SN_COMPARATOR = 8, /* SN.1 comparator codes of an SN column group (not an HL7 numbered table): the text by code,
                                   0 "" (none), 1 "<", 2 "<=", 3 "=", 4 ">=", 5 ">", 6 "<>" */
-  HL7C_ENUM_SN_SEPARATOR = 9   /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
+  HL7C_ENUM_SN_SEPARATOR = 9,  /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
                                   3 "/", 4 ".", 5 ":" */
+  HL7C_ENUM_WARN = 10,         /* the per-message warning counts of hl7c_outcome.warn (HL7C_WARN_COUNT of them): 0 "dropped_no_pid",
+                                  1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects) */
+  HL7C_ENUM_FAMILY = 11        /* hl7c_kind_info.family: 0 "bed", 1 "adt", 2 "patient" */
 } hl7c_enum_group;
 HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
 
@@ -154,6 +158,14 @@ HL7C_API hl7c_status hl7c_extractor_bind(hl7c_extractor* e, const char* segment,
 #define HL7C_ITEM_DICT_MSH3 3
 #define HL7C_ITEM_DICT_MSH4 4
 #define HL7C_ITEM_PARTITION_KEY 5
+/* Row metadata (ABI 6 additive; frugal: ISS-283): ncols 1, written for every row of a store call. ROW_ORDINAL (int32): 0.. per call;
+ * ROW_SEGMENT (int32): the row's segment index, -1 for a row with no segment; RECORD_OFFSET (int64): the call's source_offset;
+ * RECORD_LENGTH (int32): the call's len. Another column type: HL7C_E_BINDING at the column. 6 "text" and 7 "fill" are named by
+ * HL7C_ENUM_ITEM_KIND but not bindable (HL7C_E_RANGE, position = kind). */
+#define HL7C_ITEM_ROW_ORDINAL 8
+#define HL7C_ITEM_ROW_SEGMENT 9
+#define HL7C_ITEM_RECORD_OFFSET 10
+#define HL7C_ITEM_RECORD_LENGTH 11
 HL7C_API hl7c_status hl7c_extractor_bind_kind(hl7c_extractor* e, int32_t kind, int32_t col, int32_t ncols);
 /* Dictionary options, OFF by default: bit 0 OBX-3, 1 OBX-6, 2 MSH-3, 3 MSH-4. Dictionaries persist across messages until cleared. */
 HL7C_API hl7c_status hl7c_extractor_set_dictionaries(hl7c_extractor* e, int32_t flags);
@@ -165,16 +177,28 @@ HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
 HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);
 /* One row per occurrence of row_segment (OBX); a message without it gives one row. */
 HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
+/* store_message (row_segment NULL) or store_rows (row_segment e.g. "OBX") with the record's byte offset in its source, written to
+ * HL7C_ITEM_RECORD_OFFSET (store_message / store_rows: 0). len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
+ * position 3. ABI 6 additive. frugal: ISS-283 */
+HL7C_API hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
+                                          int64_t source_offset);
 /* Superseded by hl7c_extractor_counter (ABI 6, ISS-224); kept until ABI 7. */
 HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
 /* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)
- * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, then
- * numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
- * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none).
+ * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, dict_full (text-dictionary
+ * overflows), then numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
+ * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none), then (ISS-271,
+ * additive) bad_utf8 (string cells with invalid UTF-8 under untrusted text, stored null or empty), first_bad_utf8_index and
+ * first_bad_utf8_pos (as the first_too_wide pair, -1 none), then (ISS-269, additive) time.<name> for every nonzero time counter
+ * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name.
  * The same values as hl7c_report (error = too_wide > 0). *name is valid until the next store, reset_report or counter call
  * that rebuilds the list. Added in ABI 6 (additive). */
 HL7C_API hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly of the extractor's own time
+ * stream, during the store call that counts it; line (NUL-terminated, valid only during the call) names the counter, the message
+ * (batch row) and the field, never a time value (docs/DESIGN.md). fn NULL: off (the default). NULL e: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_extractor_set_debug_log(hl7c_extractor* e, void (*fn)(void* user, const char* line), void* user);
 
 /* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/bed_rows.hpp, docs/HL7CORE_PY.md) ----
  * A profile handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
@@ -210,6 +234,9 @@ HL7C_API hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profi
 HL7C_API void hl7c_profile_free(hl7c_profile* p); /* NULL is a no-op */
 HL7C_API const char* hl7c_profile_name(const hl7c_profile* p);  /* "" for NULL */
 HL7C_API const char* hl7c_profile_zone(const hl7c_profile* p);  /* IANA zone, "" for none or a fixed offset */
+/* frugal: ISS-245. Returns 1 and sets *minutes (-1439..1439, east of UTC positive) when the profile's zone is a fixed offset;
+ * 0 for a named zone, no zone, or NULL p / minutes (*minutes is set to 0 when non-NULL). Complements hl7c_profile_zone. */
+HL7C_API int32_t hl7c_profile_fixed_offset(const hl7c_profile* p, int32_t* minutes);
 HL7C_API int32_t hl7c_profile_kind_count(const hl7c_profile* p);
 HL7C_API hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* out);
 
@@ -233,6 +260,8 @@ HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, con
 #define HL7C_BED_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
 #define HL7C_BED_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
 
+#define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
+
 typedef struct hl7c_outcome {
   const char* kind;        /* the message's kind name (not NUL-terminated); valid until the next add on the session */
   int64_t kind_len;
@@ -241,6 +270,7 @@ typedef struct hl7c_outcome {
   int32_t error;           /* HL7C_BED_OK or a reject code */
   int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
   int64_t patient_to_bed;  /* patient_to_bed observations stored */
+  int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
 } hl7c_outcome;
 
 /* source_offset: the message's byte offset in its source (column source_offset). out may be NULL. */
@@ -272,12 +302,16 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
- *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second);
+ *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
  *   different). *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that
+ * counts it (the message's successful end); line as hl7c_extractor_set_debug_log, the message named by its ordinal since
+ * hl7c_session_reset_report. fn NULL: off (the default). NULL s: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user);
 
 /* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
  * core/bench_c/include/hl7core/bench/scan_c.h); they are not part of this ABI. */
