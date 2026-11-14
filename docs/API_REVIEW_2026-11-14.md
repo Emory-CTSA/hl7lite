@@ -462,7 +462,7 @@ switches at phase 2 (ISS-202 decision, 5.3 step 5).
 ### (d) legacy_rows / hl7c_rows_* and hl7core.testing.compat
 
 Done 4b8ba2e (R3, R18, R19): `LegacyRowBuilder`, `hl7c_rows_*`, `hl7c_extract_message`, `_core.Rows`, `hl7core.Rows` and the five legacy
-records removed; the bed_rows differential became golden files (D2, ISS-203). compat stays test-only at tests/hl7core_py/compat.py
+records removed; the bed_rows legacy differential was deleted without golden files (ISS-203 retired 2026-11-14; parity via tests/differential and the conformance digests). compat stays test-only at tests/hl7core_py/compat.py
 (704 lines, built on `Session`); removal point: when tests/hl7lite (18 files) and the DV register retire (R26).
 
 ### (e) Duplicated parsing and benchmark logic in product code
@@ -569,7 +569,7 @@ Superseded by section 5.3 (the 2026-11-07 stages 2-5 are done or folded into 5.3
   core/tests/compat/abi6 baseline), ISS-182 (fixtures to core/testing: the pattern for canonical, applied 4b8ba2e).
 - ISS-189 (batched mode): done 17114ba. ISS-193, ISS-194, ISS-197: done a8b7962.
 - D1 (no dynamic f32-to-f64 fallback; Session through parse_plan_routing, ISS-202). D2 (legacy differential -> golden files,
-  ISS-203, done). D3 (`segment_field_table`, done ISS-241). D4 (`parse_batch`/`Quarantine` public, ISS-204).
+  ISS-203: not done; retired 2026-11-14, parity via tests/differential and the conformance digests). D3 (`segment_field_table`, done ISS-241). D4 (`parse_batch`/`Quarantine` public, ISS-204).
 - ISS-207 (C ABI directory; c_api.cpp audit, 1.1a). ISS-195, ISS-196 (retired), ISS-198 (done), ISS-199 (done).
 - ISS-135, ISS-107 (historical), REQ-053 (too_wide is an error, never widened), REQ-059 (D2 rules).
 
@@ -632,7 +632,7 @@ done <commit/items> / partly: what is left / not started / deferred / superseded
 | R16 | Docs and items | Re-word stale docs (ARCHITECTURE, PROFILES, HL7CORE_PY, about 18 docs naming old paths); apply GLOSSARY renames (ISS-200); re-word ISS-207, 182, 184, 202, 203; `docs/API_REVIEW.pdf` generated (gitignore) | ISS-200, 207, 010 | agreed | not started (step 11). Also item status drift (N13): ISS-203, 208, 212, 213, 215, 222-231 `accepted` though landed; ISS-202 superseded by ISS-234 (Q11) |
 | R17 | Framing and the C ABI as a wrapper | framing (`RecordSplitter`, `split_spans`) in core/parse/framing; C ABI keeps `hl7c_split_buffer` as a forwarder, drops `hl7c_session_add_buffer`; `MappedFile` to tools; cabi holds no logic; a lint enforces it | ISS-207, 208 | agreed: C ABI is a wrapper only | partly: `add_buffer` dropped (4b8ba2e). Left: `split_spans`, `check_bindings`, `store` in c_api.cpp (move bind validation into `PlanExtractor`, CON-010); `MappedFile` in core; no lint (step 9) |
 | R18 | Legacy record layouts | Drop the five legacy records: 12 -> 7 | ISS-208, REQ-056 | agreed | done 4b8ba2e |
-| R19 | Compat layer | None left after R3 and golden files; compat.py to eval/tests/python | ISS-203 | agreed | done in substance; tests/hl7lite (18 files) still run via compat (R26) |
+| R19 | Compat layer | None left after R3 and golden files; compat.py to eval/tests/python | ISS-203 (retired) | agreed | done in substance (no golden files: ISS-203 retired); tests/hl7lite (18 files) still run via compat (R26) |
 | R20 | Persistence | DES-008 restated; schemagen keeps the DDL emitters (tools/pipeline/ddl); `tools/pipeline` = Python `hl7core.pipeline` (file(s) -> Session -> Parquet / HDF5 / TSDB, CLI `hl7core-pipeline`); no writers in libhl7core; ISS-009 retired | DES-008, CAP-003/004/007, ISS-009 | agreed (DDL for rapids and TSDB). Decided (owner Q7, 2026-11-14): code part "deferred: out of scope A" (TODO.md plan outline: "File/DB output is out of scope for A"); DDL emitters stay until step 10 | items done (ISS-209, ec28bc8); code not started |
 | R21 | Build targets | Five: `libhl7core`, `libhl7core-c`, the Python package, `hl7core_testing`, eval/benches executables; `_bench` gated by `HL7CORE_BUILD_BENCH`; the wheel ships neither `hl7core/bench` nor `hl7core/testing` | REQ-069 | agreed | not started: `hl7core_c` static only (no shared `libhl7core-c`); `_bench` always built; wheel ships both subpackages (N11) |
 | R22 | Message kinds vs records | "Kind" = message kind only; output layouts are records: YAML `output:` -> `record:`, `hl7c_kind*` -> `hl7c_record*` (except `hl7c_kind_info`, fields `record` / `record_id`), `kind_names` -> `record_names`, `KindBatch` -> a record-named class | ISS-191, 200, 208 | agreed | done 4b8ba2e (C, Python: `Records`); C++ leftover `KindSpec::output` (N4, R28) |
@@ -782,6 +782,6 @@ The owner answered Q1-Q12 and the R25 question on 2026-11-14; the rows above car
 | Q8 | Symbol names instead of line numbers | Yes (applied in this document) | 1, 2 |
 | Q9 | R2 line target ("1340 -> 400") | Keep as an aspiration, not a gate | R2 |
 | Q10 | N3: `Bed*` -> `Session*` | C and C++ names together at 5f (before the ABI 6 freeze, Q1) | R28, 1.1, 3 |
-| Q11 | Item status drift (N13), S5- retitles (N9) | Yes, one frugal pass (N9 retitles done bb6b1d0; N13 statuses pending, each verified then approved) | R16 |
+| Q11 | Item status drift (N13), S5- retitles (N9) | Yes, one frugal pass (N9 retitles done bb6b1d0; N13 done 2026-11-14: ISS-208, 212, 213, 215, 217-219, 221-231 implemented; ISS-203 retired; ISS-202 stays accepted (it is the step 5 umbrella, not superseded)) | R16 |
 | Q12 | R27 split extract.cpp | Yes, at step 10 | R27 |
 | - | R25 Python reassembly of dt/dec/cmp/code/tod | Dropped | R25 |
