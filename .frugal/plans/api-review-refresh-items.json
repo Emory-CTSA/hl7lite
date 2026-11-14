@@ -1,0 +1,86 @@
+[
+ {
+  "ref": "$abi",
+  "type": "issue",
+  "title": "ABI 6 before the freeze: drop superseded extractor calls; rename hl7c_batch_rows to hl7c_batch_row_count",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-14 (API_REVIEW_2026-11-14 Q1, Q3; N5, N6). Before the ABI 6 freeze (at the phase-2 switch): remove hl7c_extractor_report + hl7c_report (superseded by hl7c_extractor_counter), hl7c_extractor_store_message and hl7c_extractor_store_rows (superseded by hl7c_extractor_store; Python uses only that); rename hl7c_batch_rows -> hl7c_batch_row_count (owner review in API_REVIEW 1.1). 46 -> 43 functions. Callers to move: core/tests (capi_test, c/c_abi_test.c, c/conformance_client.c, c/canon_writer.h, conformance/conformance_test.cpp), bench/glue (cffi_glue.py, nb/core_nb.cpp), bindings.cpp; abi_surface.txt; re-pin compat/abi6 under the unreleased-ABI exception (as ISS-212/232/242); ABI_CHANGES.md. Done when: no superseded call left; grep -c '^HL7C_API' = 43; all layers green.",
+  "links": {
+   "part_of": [
+    "ISS-208"
+   ]
+  }
+ },
+ {
+  "ref": "$chk",
+  "type": "issue",
+  "title": "Session profile check moves out of BedRowBuilder::check into the profile loader (5f blocker)",
+  "tags": [
+   "task"
+  ],
+  "body": "API_REVIEW_2026-11-14 N7: Session::check (session.hpp:32) delegates to BedRowBuilder::check, and hl7c_session_create calls BedRowBuilder::check directly (c_api.cpp:571). Deleting bed_rows at 5f breaks both. Move the site-profile check (bed kinds present, missing_key at /kinds, option kinds are bed kinds) to the profile loader (core/parse/sites, next to load_profile; owner 2026-11-14), one owner; Session and hl7c_session_create call it. Tests: existing profile_test / capi_test profile-load cases keep their codes and paths. Before ISS-235.",
+  "links": {
+   "part_of": [
+    "ISS-235"
+   ]
+  }
+ },
+ {
+  "ref": "$bench",
+  "type": "issue",
+  "title": "Rewrite the Python _bench module over the C ABI (CON-011)",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-14 (API_REVIEW_2026-11-14 Q5): CON-011 stays as written; _bench (bindings/python/src/bench.cpp, 300 lines) binds C++ directly (extract.hpp, message.hpp, profile.hpp, separators.hpp, text.hpp, time.hpp). It exposes scan/scan_one/scan_buffer (scan_c), extras_numbers, extras_epoch_ns, segment_field_table (read batch columns: hl7c_batch_* accessors suffice) and EqExtract (PlanExtractor::plan per OBX, f32/f64 number decode: no C ABI equivalent). Plan first: per entry, C ABI client (existing calls), a bench-only C entry point outside the product ABI (as hl7c_scan_*), or a C++ runner task in bench/ instead of a Python binding. Keep records/extract checksums bit-identical (tests/test_bench_hl7core_py.py, test_bench_extract_equal_work.py, test_bench_segment_field_table.py). Owner 2026-11-14: the plan decides per entry.",
+  "links": {
+   "part_of": [
+    "ISS-207"
+   ]
+  }
+ },
+ {
+  "ref": "$r27",
+  "type": "issue",
+  "title": "R27: split extract.cpp (2106 lines) at the directory move",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-14 (API_REVIEW_2026-11-14 Q12; N15): split core/src/extract.cpp into the store program, the time/dt path, dictionaries/extras and row metadata, with the step-10 directory move (ISS-207). Pure move: no behaviour change; build and full suite green; frugal markers move with the code.",
+  "links": {
+   "part_of": [
+    "ISS-207"
+   ]
+  }
+ },
+ {
+  "ref": "$march",
+  "type": "issue",
+  "title": "Debug builds get the same -march as Release (R14)",
+  "tags": [
+   "task"
+  ],
+  "body": "API_REVIEW_2026-11-14 (R14): CMakeLists.txt sets -march=${HL7CORE_MARCH} (default x86-64-v3) only for Release; Debug is -g3 -O0 with no -march, so the default dev build runs the SSE2/scalar paths of every #if-tiered kernel, not the production AVX2 path. R14 says Debug uses the same flags. Fix: apply -march=${HL7CORE_MARCH} for every build type; the scalar/sse2 test presets keep forcing their own tier. Done when: a Debug build defines __AVX2__ by default; tools/test_matrix.sh presets unchanged in tier.",
+  "links": {
+   "part_of": [
+    "REQ-065"
+   ]
+  }
+ },
+ {
+  "ref": "$lc",
+  "type": "issue",
+  "title": "Rename the profile tool's load_coding (two functions share the name)",
+  "tags": [
+   "task"
+  ],
+  "body": "API_REVIEW_2026-11-14 section 3: load_coding names both the runtime byte-buffer reader (core/include/hl7core/coding.hpp) and the profile tool's pin loader (core/tools/profile/coding_compile.hpp). Rename the tool's function (e.g. load_coding_pin); one term per concept. With the R28 naming leftovers.",
+  "links": {
+   "part_of": [
+    "ISS-191"
+   ]
+  }
+ }
+]
