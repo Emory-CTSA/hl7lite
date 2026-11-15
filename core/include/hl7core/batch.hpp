@@ -247,7 +247,6 @@ class RecordBatch {
   float* list_grow_f32(std::size_t c, std::size_t n);
   void list_trim_f32(std::size_t c, std::size_t k);
   void list_push_i32(std::size_t c, std::int32_t v);
-  void list_push_i16(std::size_t c, std::int16_t v);
   void list_push_bytes(std::size_t c, std::string_view v);
   void list_push_extra(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                        std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,

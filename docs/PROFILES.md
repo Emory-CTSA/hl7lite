@@ -40,7 +40,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
   "name": "site_a",
   "layers": ["base", "vendor/alpha", "site/a"],
   "tz": {"zone": "America/New_York", "repair": [{"snap_offset_minutes": 1}]},
-  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "kinds": {}, "value_rules": [], "examples": [], "coding": []
+  "tables": {}, "recipes": {}, "vendors": [], "dispatch": [], "kinds": {}, "value_rules": [], "coding": []
 }
 ```
 
@@ -56,7 +56,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `dispatch` | array | [kind dispatch](#dispatch) rules |
 | `kinds` | object | [records and options](#kinds) of the dispatched kind names (bed-centric row builder) |
 | `options` | object | builder options (ISS-146): `error_text_max_bytes` (integer 0..2147483647, default 1048576) caps the `text` of `message_unrouted` / `message_error` rows (`truncated` set); layers merge it by key |
-| `examples` | array | [executable examples](#examples) |
+| `examples` | array | [executable examples](#examples): read by the profile tool only; the runtime loader ignores the key (a compiled profile carries none) |
 | `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
 
 `tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
@@ -334,8 +334,10 @@ reviewed approval of that use. No rules means no evaluation; `parse()` never cal
 
 `examples` are executable tests carried with the profile: `{"id"?, "set", "in", "code"?, "rule"?, "out"?}` where `in`
 is the input text, `code` the expected result code (default `ok`), `rule` the expected rule id, and `out` expected
-output values. `check_examples(profile)` (profile tool library, `core/tools/profile/profile_yaml.hpp`) runs them and
-lists the ones that differ; nothing at run time calls it.
+output values. The profile tool owns them (ISS-286): `parse_examples` validates them (the errors below, with
+`/examples/i/...` paths) and `check_examples(profile, examples)` (`core/tools/profile/profile_yaml.hpp`) runs them and
+lists the ones that differ. `compile` runs them and writes none into the compiled JSON; `check` and `examples` read them
+from YAML or from a JSON profile's `examples` key. The runtime loader ignores the key and nothing at run time uses it.
 
 ## Errors and validation
 
@@ -450,7 +452,7 @@ Built with `-DHL7CORE_BUILD_PROFILE_TOOL=ON` (needs yaml-cpp; ON in the `dev` pr
 links yaml-cpp). The logic is in the static library `hl7core_profile_yaml`, which the CLI and the tests share.
 
 ```
-hl7core-profile check FILE.yaml [--profiles DIR]
+hl7core-profile check FILE.(yaml|json) [--profiles DIR]
 hl7core-profile compile FILE.yaml -o OUT.json [--profiles DIR]
 hl7core-profile examples FILE.(yaml|json) [--profiles DIR]
 hl7core-profile resolve PROFILE.(yaml|json) --set RECIPE_SET LIST.txt [--out CSV] [--show] [--first N]
@@ -461,7 +463,7 @@ hl7core-profile table verify FILE.h7ct [--expect-sha256 HEX] [--expect-version N
 Exit codes: 0 ok, 1 a defect was found, 2 usage or I/O error. Errors print `error: CLASS path=... file=...`, with
 classes and index paths only.
 
-- `check`: compile to memory, run the loader (every class in [Errors](#errors-and-validation)), verify the pinned coding
+- `check`: compile to memory (a JSON file is loaded as is), run the loader (every class in [Errors](#errors-and-validation)), verify the pinned coding
   tables, run the profile's examples. `compile` does the same and then writes canonical JSON (compact, object keys sorted
   bytewise except `take` and `set`, whose order is meaning; no timestamps; a failing compile writes nothing).
 - YAML-layer classes: `yaml_syntax` (detail has line and column), `duplicate_key`, `unsupported_tag`,
@@ -525,7 +527,7 @@ still pinned to it.
 
 `profiles/site/emory.yaml` extends `base`, `vendor/default`, `vendor/ge_carescape`, `vendor/ge_unity`, `vendor/philips_iic`,
 `vendor/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
-YAML and requires the identical file; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
+YAML and requires the identical file, which holds no examples; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
 profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own).
 
 | file | content |

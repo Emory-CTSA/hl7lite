@@ -255,7 +255,6 @@ class Loader {
   bool dispatch(Value v);
   bool kinds(Value v);
   bool value_rules(Value v);
-  bool examples(Value v);
   bool coding(Value v);
   bool cycles();
 

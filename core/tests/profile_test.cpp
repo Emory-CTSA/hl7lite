@@ -70,7 +70,6 @@ TEST_CASE("profile loads the valid fixture and exposes its compiled content") {
   CHECK(p.vendors[2].is_default);
   CHECK(p.dispatch.size() == 4);
   CHECK(p.dispatch[0].kind == "waveform");
-  CHECK(p.examples.size() == 21);
   REQUIRE(p.coding.size() == 1);
   CHECK(p.coding[0].id == "hl7-values");
 }
@@ -261,11 +260,6 @@ TEST_CASE("profile validator classifies template transform and predicate defects
            R"("channel_type":{"table":"c","default":"x"},"sample_value_type":"NA","sample_period":{"name_contains":"P"}},)"
            R"("l":{"record":"lab_result","family":"patient"}})"),
        ProfileErr::ok},
-      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"nope","in":"x"}])"), ProfileErr::unknown_recipe},
-      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","out":{"zz":"x"}}])"),
-       ProfileErr::undefined_output},
-      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","code":"bogus"}])"), ProfileErr::bad_value},
-      {rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"","out":{"o":"x"}}])"), ProfileErr::ok},
       {top(R"(,"coding":[{"id":"c","version":"1","sha256":"abc"}])"), ProfileErr::bad_value},
       {top(R"(,"tables":{"t":{"k":"v"}})"), ProfileErr::wrong_type},
       {top(R"(,"tables":{"t":{"k":[1]}})"), ProfileErr::wrong_type},
@@ -354,8 +348,6 @@ TEST_CASE("profile errors never carry text from the profile") {
       rules_doc(R"({"id":[")" + c + R"("],"take":{"o":"x"}})"),
       rules_doc(R"({"id":"a","when":{")" + c + R"(":"x"},"take":{"o":"x"}})"),
       rules_doc(R"({"id":"a","when":{"c1":{")" + c + R"(":"x"}},"take":{"o":"x"}})"),
-      rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":")" + c + R"(","in":"x"}])"),
-      rules_doc(take("x"), R"(["o"])", R"(,"examples":[{"set":"r","in":"x","code":")" + c + R"("}])"),
       top(R"(,")" + c + R"(":1)"),
       top(R"(,"tables":{")" + c + R"(":{"k":"v"}})"),
       top(R"(,"vendors":[{"id":"v","match":{"field":")" + c + R"(","starts_with":"x"}}])"),
@@ -371,5 +363,15 @@ TEST_CASE("profile errors never carry text from the profile") {
     CHECK(r.error.path.find(canary) == string::npos);
     CHECK(string(profile_err_name(r.error.code)).find(canary) == string::npos);
     CHECK(string(r.error.json_error).find(canary) == string::npos);
+  }
+}
+
+// frugal: verifies ISS-286
+TEST_CASE("the loader ignores the examples key, whatever its shape") {
+  for (const char* ex : {R"(,"examples":[{"set":"nope","in":"x","code":"bogus"}])", R"(,"examples":[{"id":"a"},{"id":"a"}])",
+                         R"(,"examples":[1,"x",null])", R"(,"examples":{})", R"(,"examples":5)"}) {
+    const LoadResult r = load_profile(rules_doc(take("x"), R"(["o"])", ex));
+    INFO(ex);
+    CHECK(r.ok());
   }
 }

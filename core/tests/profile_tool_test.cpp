@@ -101,8 +101,9 @@ TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[pro
   REQUIRE(e.ok());
   REQUIRE(c.profile);
   CHECK(c.layers == std::vector<string>{"base", "vendor/alpha", "site_a"});
-  CHECK(c.examples_run == c.profile->examples.size());
+  CHECK(c.examples_run == c.examples.size());
   CHECK(c.examples_run == 21);
+  CHECK(c.json.find("\"examples\"") == string::npos);  // frugal: verifies ISS-286 (the compiled JSON carries none)
 
   // semantic equality with the hand-written compiled fixture; the only difference is the recorded layer name
   string mine = c.json;
@@ -113,7 +114,17 @@ TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[pro
   json::Document a, b;
   REQUIRE(a.parse(mine).ok());
   REQUIRE(b.parse(slurp(kFix + "/site_a.json")).ok());
-  CHECK(json::equal(a.root(), b.root()));
+  // (the hand-written fixture also carries `examples`, which the compiled form does not)
+  std::size_t shared = 0;
+  b.root().each_member([&](std::string_view key, json::Value v) {
+    if (key == "examples") return;
+    ++shared;
+    const json::Value m = a.root().find(key);
+    INFO(key);
+    REQUIRE(m);
+    CHECK(json::equal(m, v));
+  });
+  CHECK(shared == a.root().size());
 
   // order that carries meaning survives: take assigns in key order
   CHECK(c.json.find("\"take\":{\"hospital\":\"$4\",\"unit\":\"$9\",\"bed\":\"$3\"}") != string::npos);
@@ -129,8 +140,11 @@ TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[pro
   CHECK(ref.profile->tables.size() == c.profile->tables.size());
   CHECK(ref.profile->vendors.size() == c.profile->vendors.size());
   CHECK(ref.profile->dispatch.size() == c.profile->dispatch.size());
-  CHECK(check_examples(ref.profile).empty());   // frugal: verifies REQ-021 (the fixture examples cover every legacy construct)
-  CHECK(check_examples(c.profile).empty());
+  std::vector<Example> ref_examples;
+  REQUIRE(parse_examples(*ref.profile, slurp(kFix + "/site_a.json"), ref_examples).ok());
+  CHECK(ref_examples.size() == 21);
+  CHECK(check_examples(ref.profile, ref_examples).empty());   // frugal: verifies REQ-021 (the fixture examples cover every legacy construct)
+  CHECK(check_examples(c.profile, c.examples).empty());
 }
 
 // frugal: verifies REQ-018
@@ -398,7 +412,7 @@ TEST_CASE("profile tool: a wrong example fails and names only its id", "[profile
   std::vector<ExampleFailure> fails;
   REQUIRE(run_examples(c, opt, fails).ok());
   REQUIRE(fails.size() == 1);
-  CHECK(c.profile->examples[fails[0].index].id == "wrong");
+  CHECK(c.examples[fails[0].index].id == "wrong");
   CHECK(fails[0].what == ExampleFailure::What::output);
 
   const Run r = cli({"examples", f});
@@ -409,14 +423,19 @@ TEST_CASE("profile tool: a wrong example fails and names only its id", "[profile
   CHECK(cli({"check", f}).rc == 1);  // check runs them too
   CHECK(cli({"compile", f, "-o", "/nonexistent_dir_xyz/out.json"}).rc == 1);
 
-  // a compiled .json carries the same examples
+  // a JSON profile with the same examples key gives the same result (compile_yaml hands them over in examples_doc)
   TmpDir t;
   Options o2;
   o2.run_examples = false;
   Compiled c2;
   REQUIRE(compile_yaml(f, o2, c2).ok());
-  const string j = t.write("w.json", c2.json);
+  CHECK(c2.json.find("\"examples\"") == string::npos);
+  string withx = c2.json;
+  REQUIRE(withx.size() > 2);
+  withx.insert(withx.size() - 2, "," + c2.examples_doc.substr(1, c2.examples_doc.size() - 2));  // before the closing "}\n"
+  const string j = t.write("w.json", withx);
   CHECK(cli({"examples", j}).rc == 1);
+  CHECK(cli({"check", j}).rc == 1);
   CHECK(cli({"examples", kFix + "/yaml/base_ok.yaml"}).rc == 0);  // 0 examples is not a failure
 }
 
@@ -587,7 +606,7 @@ TEST_CASE("profile tool: emory.yaml runs its examples and replays every legacy g
   REQUIRE(e.ok());
   REQUIRE(c.profile);
   CHECK(c.examples_run >= 30);
-  CHECK(c.examples_run == c.profile->examples.size());
+  CHECK(c.examples_run == c.examples.size());
 
   std::size_t total = 0, ok = 0, err = 0;
   for (const char* f : {"location.json", "wildcard.json", "pid.json", "obx.json"}) {
@@ -628,4 +647,84 @@ TEST_CASE("profile tool: recompiling emory.yaml gives the committed emory.profil
   for (const string& l : c.layers) joined += l + " ";
   for (const char* want : {"vendor/default", "vendor/ge_carescape", "vendor/ge_unity", "vendor/philips_iic", "emory_tables"})
     CHECK(joined.find(want) != string::npos);
+}
+
+// ---- examples parsing (moved from the runtime loader, ISS-286) ----------------------------------------------------
+
+namespace {
+// One recipe set `r` with output `o`; `extra` (starting with ',') is appended at the top level.
+string ex_doc(const string& extra) {
+  return R"({"profile_format":1,"name":"t","recipes":{"r":{"outputs":["o"],"rules":[{"id":"a","take":{"o":"x"}}]}})" + extra +
+         "}";
+}
+ToolError parse_ex(const string& examples, std::vector<Example>* out = nullptr) {
+  const string doc = ex_doc(R"(,"examples":)" + examples);
+  const LoadResult lr = load_profile(doc);
+  REQUIRE(lr.ok());
+  std::vector<Example> tmp;
+  return parse_examples(*lr.profile, doc, out ? *out : tmp);
+}
+}  // namespace
+
+// frugal: verifies REQ-019
+// frugal: verifies ISS-286
+TEST_CASE("profile tool: example defects give the loader's codes and /examples/i paths", "[profile_tool]") {
+  struct Case {
+    const char* examples;
+    const char* code;
+    const char* path;
+  };
+  const Case cases[] = {
+      {R"([{"set":"nope","in":"x"}])", "unknown_recipe", "/examples/0/set"},
+      {R"([{"set":"r","in":"x","out":{"zz":"x"}}])", "undefined_output", "/examples/0/out/[0]"},
+      {R"([{"set":"r","in":"x","out":{"o":1}}])", "wrong_type", "/examples/0/out/[0]"},
+      {R"([{"set":"r","in":"x","code":"bogus"}])", "bad_value", "/examples/0/code"},
+      {R"([{"set":"r","in":"x","id":""}])", "bad_value", "/examples/0/id"},
+      {R"([{"set":"r"}])", "missing_key", "/examples/0/in"},
+      {R"([{"in":"x"}])", "missing_key", "/examples/0/set"},
+      {R"([{"set":"r","in":"x","zz":1}])", "unknown_key", "/examples/0/[2]"},
+      {R"([{"set":"r","in":"x"},5])", "wrong_type", "/examples/1"},
+      {R"({})", "wrong_type", "/examples"},
+      {R"([{"id":"a","set":"r","in":"x"},{"id":"b","set":"r","in":"x"},{"id":"a","set":"r","in":"x"}])", "duplicate_id",
+       "/examples/2/id"},
+  };
+  for (const Case& c : cases) {
+    const ToolError e = parse_ex(c.examples);
+    INFO(c.examples);
+    CHECK(e.code == c.code);
+    CHECK(e.path == c.path);
+  }
+  std::vector<Example> ok;
+  CHECK(parse_ex(R"([{"set":"r","in":"","out":{"o":"x"}}])", &ok).ok());  // empty `in` is the empty-field case
+  REQUIRE(ok.size() == 1);
+  CHECK(ok[0].expect_code == "ok");
+  CHECK(ok[0].out.size() == 1);
+}
+
+// frugal: verifies REQ-036
+// frugal: verifies ISS-286
+TEST_CASE("profile tool: example errors never carry text from the profile", "[profile_tool]") {
+  const string canary = "ZQ9canary7PHI";
+  for (const string& ex : {R"([{"set":")" + canary + R"(","in":"x"}])", R"([{"set":"r","in":"x","code":")" + canary + R"("}])",
+                           R"([{"set":"r","in":"x","out":{")" + canary + R"(":"x"}}])",
+                           R"([{"id":")" + canary + R"(","set":"r","in":"x"},{"id":")" + canary + R"(","set":"r","in":"x"}])"}) {
+    const ToolError e = parse_ex(ex);
+    INFO(ex);
+    REQUIRE_FALSE(e.ok());
+    CHECK(e.path.find(canary) == string::npos);
+    CHECK(e.code.find(canary) == string::npos);
+    CHECK(e.detail.find(canary) == string::npos);
+  }
+}
+
+// frugal: verifies REQ-039
+// frugal: verifies ISS-286
+TEST_CASE("profile tool: check and examples run the examples of a JSON profile", "[profile_tool]") {
+  const Run r = cli({"check", kFix + "/site_a.json"});
+  INFO(r.err);
+  CHECK(r.rc == 0);
+  CHECK(r.out.find("examples 21") != string::npos);
+  const Run e = cli({"examples", kFix + "/site_a.json"});
+  CHECK(e.rc == 0);
+  CHECK(e.out.find("21 examples, 0 failed") != string::npos);
 }

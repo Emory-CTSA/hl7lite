@@ -40,7 +40,7 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   X(reserved_name)       /* an output name that collides with a predicate keyword */ \
   X(unknown_table)       /* a table reference with no such table */ \
   X(unknown_recipe)      /* a recipe-set reference with no such set */ \
-  X(duplicate_id)        /* two rules, vendors, dispatch rules or examples with the same id */ \
+  X(duplicate_id)        /* two rules, vendors or dispatch rules (or, in the profile tool, examples) with the same id */ \
   X(shadowed_rule)       /* a rule whose `when` is identical to an earlier rule's */ \
   X(bad_regex)           /* not valid ECMAScript, or outside the RE2-compatible subset */ \
   X(unknown_transform)   /* a transform name outside the fixed vocabulary */ \
@@ -245,15 +245,6 @@ struct ValueRule {
   std::vector<ValueTest> tests;
 };
 
-struct Example {
-  std::string id;
-  std::uint32_t set = kNone;
-  std::string input;
-  std::string expect_code = "ok";                          // Code name expected from the resolver
-  std::string expect_rule;                                 // optional rule id
-  std::vector<std::pair<std::uint32_t, std::string>> out;  // output index -> expected value
-};
-
 struct RepairRule {
   int snap_offset_minutes = 0;
 };
@@ -293,7 +284,6 @@ struct Profile {
   bool has_kinds = false;           // the `kinds` key was present (the bed-centric builder requires it)
   std::vector<KindSpec> kinds;      // in document order (canonical JSON: sorted by name)
   std::vector<ValueRule> value_rules;
-  std::vector<Example> examples;
   std::vector<CodingRef> coding;
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
   // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.

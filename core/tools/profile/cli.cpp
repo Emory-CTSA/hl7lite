@@ -21,7 +21,7 @@ namespace {
 
 const char* kUsage =
     "usage: hl7core-profile <command> ...\n"
-    "  check FILE.yaml [--profiles DIR] validate (compile to memory, load, run examples)\n"
+    "  check FILE.(yaml|json) [--profiles DIR] validate (compile to memory, load, run examples)\n"
     "  compile FILE.yaml -o OUT.json [--profiles DIR] write the canonical compiled profile\n"
     "  examples FILE.(yaml|json) [--profiles DIR]                run the profile's examples; exit 1 on any difference\n"
     "  resolve PROFILE --set RECIPE_SET LIST.txt [--out CSV] [--show] [--first N] [--profiles DIR]\n"
@@ -113,7 +113,7 @@ int cmd_check(const Args& a, bool write, std::ostream& out, std::ostream& err) {
   }
   Options o = make_options(a);
   Compiled c;
-  const ToolError e = check_yaml(a.pos[0], o, c);
+  const ToolError e = write ? check_yaml(a.pos[0], o, c) : load_any(a.pos[0], o, c);  // frugal: ISS-286  check takes JSON too
   if (!e.ok()) {
     print_error(err, e);
     return 1;
@@ -126,7 +126,7 @@ int cmd_check(const Args& a, bool write, std::ostream& out, std::ostream& err) {
       return 2;
     }
   }
-  out << "ok: " << c.profile->name << ", layers " << c.layers.size() << ", examples "
+  out << "ok: " << c.profile->name << ", layers " << c.profile->layers.size() << ", examples "
       << c.examples_run << "\n";
   return 0;
 }
@@ -151,11 +151,11 @@ int cmd_examples(const Args& a, std::ostream& out, std::ostream& err) {
   }
   static const char* what[] = {"code", "rule", "output"};
   for (const ExampleFailure& f : fails) {
-    const std::string& id = c.profile->examples[f.index].id;
+    const std::string& id = c.examples[f.index].id;
     err << "FAIL example " << (id.empty() ? "#" + std::to_string(f.index) : id) << ": " << what[static_cast<int>(f.what)]
         << " differs\n";
   }
-  out << c.profile->examples.size() << " examples, " << fails.size() << " failed\n";
+  out << c.examples.size() << " examples, " << fails.size() << " failed\n";
   return fails.empty() ? 0 : 1;
 }
 

@@ -476,11 +476,6 @@ void RecordBatch::list_push_i32(std::size_t c, std::int32_t v) {
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_typed(col.children[0], c, HL7C_T_INT32, v);
 }
-void RecordBatch::list_push_i16(std::size_t c, std::int16_t v) {
-  Column& col = cols_.at(c);
-  if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
-  put_typed(col.children[0], c, HL7C_T_INT16, v);
-}
 void RecordBatch::list_push_bytes(std::size_t c, std::string_view v) {
   Column& col = cols_.at(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);

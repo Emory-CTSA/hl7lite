@@ -536,88 +536,6 @@ bool Loader::value_rules(Value v) {
   });
 }
 
-bool Loader::examples(Value v) {
-  if (!want(v, Kind::array)) return false;
-  std::size_t i = 0;
-  bool ok = true;
-  v.each([&](Value e) {
-    if (!ok) return;
-    Seg s(*this, i++);
-    if (!want(e, Kind::object) || !check_keys(e, {"id", "set", "in", "code", "rule", "out"})) {
-      ok = false;
-      return;
-    }
-    Example x;
-    std::string set_name;
-    bool present;
-    if (!opt_string(e, "id", x.id, present)) {
-      ok = false;
-      return;
-    }
-    if (present)
-      for (const auto& o : p_.examples)
-        if (o.id == x.id) {
-          Seg s2(*this, "id");
-          ok = fail(ProfileErr::duplicate_id);
-          return;
-        }
-    if (!req_string(e, "set", set_name)) {
-      ok = false;
-      return;
-    }
-    x.set = p_.recipe_index(set_name);
-    if (x.set == kNone) {
-      Seg s2(*this, "set");
-      ok = fail(ProfileErr::unknown_recipe);
-      return;
-    }
-    // "in" may be empty text (the empty-field case)
-    if (!req_string(e, "in", x.input, false)) {
-      ok = false;
-      return;
-    }
-    if (!opt_string(e, "code", x.expect_code, present)) {
-      ok = false;
-      return;
-    }
-    if (present && x.expect_code != "ok" && x.expect_code != "no_match" && x.expect_code != "rule_failed") {
-      Seg s2(*this, "code");
-      ok = fail(ProfileErr::bad_value);
-      return;
-    }
-    if (!present) x.expect_code = "ok";
-    if (!opt_string(e, "rule", x.expect_rule, present)) {
-      ok = false;
-      return;
-    }
-    if (const Value out = e.find("out")) {
-      Seg s2(*this, "out");
-      if (!want(out, Kind::object)) {
-        ok = false;
-        return;
-      }
-      std::size_t j = 0;
-      out.each_member([&](std::string_view name, Value val) {
-        if (!ok) return;
-        Seg s3(*this, j++, true);
-        const std::uint32_t o = p_.recipes[x.set].output_index(name);
-        if (o == kNone) {
-          ok = fail(ProfileErr::undefined_output);
-          return;
-        }
-        if (!want(val, Kind::string)) {
-          ok = false;
-          return;
-        }
-        x.out.emplace_back(o, std::string(val.as_string()));
-      });
-      if (!ok) return;
-    }
-    p_.examples.push_back(std::move(x));
-  });
-  return ok;
-}
-
 bool Loader::coding(Value v) {
   if (!want(v, Kind::array)) return false;
   return each_item(v, [&](Value e) {
@@ -669,7 +587,7 @@ bool Loader::cycles() {
 bool Loader::run(Value root) {
   if (!want(root, Kind::object)) return false;
   if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "kinds",
-                         "value_rules", "examples", "coding", "options"}))
+                         "value_rules", "examples", "coding", "options"}))  // frugal: ISS-286  `examples` is accepted and ignored (the profile tool reads it)
     return false;
   {
     Seg s(*this, "profile_format");
@@ -701,7 +619,7 @@ bool Loader::run(Value root) {
   }
   return sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) && sect("kinds", &Loader::kinds) &&
          sect("value_rules", &Loader::value_rules) &&
-         sect("examples", &Loader::examples) && sect("coding", &Loader::coding) && cycles();
+         sect("coding", &Loader::coding) && cycles();
 }
 
 }  // namespace profile_impl

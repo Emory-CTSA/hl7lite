@@ -15,7 +15,7 @@ refreshed review document. The `.venv` move and the pre-refactor throughput base
 | Environment: one Python, the repo .venv | ISS-293 | d08f5a1; all build trees reconfigured without conda |
 | Pre-refactor throughput baseline | ISS-296, ISS-297 | plan pre-refactor-baseline.md; harness 3e53d5c; run 2026-11-15 (N=5, 465 ledger rows + 6 bridge rows); bench/results/pre_refactor_baseline.md |
 | 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-264, ISS-265 | HELD for the review; ISS-288 blocks 5f (ISS-235) |
-| 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | leftovers of 4b8ba2e |
+| 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | done (leftovers of 4b8ba2e: examples to the profile tool, list_push_i16) |
 | 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087 | not started |
 | 9. R17 + R21: framing in core, cabi lint, build targets | | not started; no items yet |
 | 10. Directory move, R27, R28 | ISS-207, ISS-289, ISS-290, ISS-292 | not started |

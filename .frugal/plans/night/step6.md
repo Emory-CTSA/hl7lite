@@ -1,5 +1,7 @@
 # Step 6 handoff (R13, R6, R7)
 
+Status 2026-11-14: done. R6 closed by ISS-286 (examples moved to the profile tool; the loader deviation below is resolved), R7 done at the middle option (may revisit later), R13 done with leftovers (`list_push_i16` deleted, ISS-285; `BedOutputs::find` and duplicates in ISS-235; `NumberStats` in step 8).
+
 ## R13 deletions (evidence: frugal refs/grep before each)
 - HookRegistry/HookFn/HookArgs/HookOutputs: product callers were only `HookRegistry{}` (extract.hpp:108 fixed; bed_rows.cpp already fixed by the other agent; legacy_rows gone). Removed the whole hook concept: DSL `hook` rule key and `hooks` section, `Rule::hook`, `Profile::hooks`, `LoadOptions` (struct removed; `load_profile(text)`), `ProfileErr::unknown_hook`, `Code::hook_failed/not_ready`, `Resolver::ready/unbound_hook`, tool `--hook`. No shipped profile uses hooks. Fixtures: site_a.json/yaml hook replaced by `take {a:$2,b:$1}` (same example result); `err_unknown_hook.json/.yaml` git rm'd. Resolver ctor now `Resolver(profile, memo_entries = 4096)`; updated emory_test, golden_replay.hpp, extract_test, time_test (one-liners outside my list).
 - Resolver::engine_for: tests only (router_test); deleted, tests use `plan_for(...).single_engine()` (single_engine kept: profile.cpp value_rules uses it).
@@ -12,7 +14,7 @@
 ## R6 split
 - core/src/recipe_compile.cpp (new, 677 lines): the DSL compiler (Loader::matchers..rule, regex, field_ref). core/src/profile_loader.hpp (new, 281, internal): Loader class, helpers, `Fld` descriptor. Namespace `hl7core::profile_impl`. CMake: added src/recipe_compile.cpp to hl7core.
 - Section loaders options/tz/tables/vendors/dispatch/kinds/value_rules/coding rewritten over `Loader::fields(Fld table)` + `each_item/each_named/unique_id/field_at/cond_at`; marker `// frugal: REQ-019` on Fld and fields(). Error codes/paths unchanged.
-- Deviation: the `examples` LOADER stays in profile.cpp. profile_test (must pass unchanged) asserts examples validation errors and `p.examples.size()==21`; moving it would change that test. Only `check_examples` moved out; nothing at runtime calls it (Session/Extractor do not).
+- (Resolved by ISS-286.) Deviation: the `examples` LOADER stayed in profile.cpp. profile_test (must pass unchanged) asserts examples validation errors and `p.examples.size()==21`; moving it would change that test. Only `check_examples` moved out; nothing at runtime calls it (Session/Extractor do not).
 - `kinds` output key: single constant `kKindOutputKey` at top of profile.cpp (used for check_keys, field read, error Seg).
 - Lines: profile.cpp 1835 -> 733; recipe.cpp 557 -> 489; recipe.hpp 209 -> 150; profile.hpp 318 -> 311; new: recipe_compile.cpp 677, profile_loader.hpp 281.
 

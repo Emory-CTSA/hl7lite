@@ -15,6 +15,7 @@
 
 #include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
+#include "hl7core/json.hpp"
 
 namespace hl7core::profile_tool {
 
@@ -734,6 +735,14 @@ ToolError compile_yaml(const std::string& path, const Options& opt, Compiled& c)
     for (const std::string& n : r.layers) ly.seq.push_back(Val::str(n));
     acc.set("layers", std::move(ly));
     c.layers = r.layers;
+    // frugal: ISS-286  the compiled JSON carries no examples; they travel in c.examples_doc for the tool
+    c.examples_doc.clear();
+    if (const Val* ex = acc.get("examples")) {
+      c.examples_doc = "{\"examples\":";
+      emit(*ex, c.examples_doc, false);
+      c.examples_doc.push_back('}');
+      acc.erase("examples");
+    }
     c.json.clear();
     emit(acc, c.json, false);
     c.json.push_back('\n');
@@ -741,6 +750,23 @@ ToolError compile_yaml(const std::string& path, const Options& opt, Compiled& c)
   } catch (const Throw& t) {
     return t.e;
   }
+}
+
+// Parses the examples of `doc`; runs them when asked. frugal: ISS-286
+static ToolError finish_examples(Compiled& c, std::string_view doc, const Options& opt) {
+  c.examples.clear();
+  c.examples_run = 0;
+  if (doc.empty()) return {};
+  if (ToolError e = parse_examples(*c.profile, doc, c.examples); !e.ok()) return e;
+  if (!opt.run_examples) return {};
+  c.examples_run = c.examples.size();
+  const std::vector<ExampleFailure> fails = check_examples(c.profile, c.examples);
+  if (fails.empty()) return {};
+  ToolError e;
+  e.code = "example_mismatch";
+  e.path = "/examples/" + std::to_string(fails.front().index);
+  e.detail = c.examples[fails.front().index].id;
+  return e;
 }
 
 // frugal: REQ-019
@@ -753,20 +779,7 @@ ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   const std::vector<std::string> dirs = default_dirs(path, opt);
   LoadedCoding lc;
   if (ProfileError pe = load_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
-  if (opt.run_examples) {
-    std::vector<ExampleFailure> fails;
-    const ToolError re = run_examples(c, opt, fails);
-    if (!re.ok()) return re;
-    c.examples_run = c.profile->examples.size();
-    if (!fails.empty()) {
-      ToolError e;
-      e.code = "example_mismatch";
-      e.path = "/examples/" + std::to_string(fails.front().index);
-      e.detail = c.profile->examples[fails.front().index].id;
-      return e;
-    }
-  }
-  return {};
+  return finish_examples(c, c.examples_doc, opt);
 }
 
 ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
@@ -791,17 +804,145 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
     std::vector<std::string> dirs = opt.search_dirs;
     if (dirs.empty()) dirs = {d.empty() ? "." : d.string(), (d / "..").string()};
     if (ProfileError pe = load_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
-    return {};
+    c.examples_doc = c.json;  // frugal: ISS-286  a compiled JSON may still carry `examples` (older files)
+    ToolError e = finish_examples(c, c.examples_doc, opt);
+    if (!e.ok()) e.file = path;
+    return e;
   }
   return check_yaml(path, opt, c);
 }
 
+// frugal: ISS-286
+// frugal: REQ-019
+ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Example>& out) {
+  using json::Kind;
+  using json::Value;
+  out.clear();
+  ToolError err;
+  std::string path = "/examples";
+  auto fail = [&](ProfileErr c) {
+    if (err.ok()) {
+      err.code = profile_err_name(c);
+      err.path = path;
+    }
+    return false;
+  };
+  // Optional string member; path gets /key while reading. Returns false only on an error.
+  auto opt_string = [&](Value obj, const char* key, std::string& dst, bool& present, bool nonempty) {
+    present = false;
+    const Value v = obj.find(key);
+    if (!v) return true;
+    const std::size_t n = path.size();
+    path += std::string("/") + key;
+    bool ok = v.kind() == Kind::string ? true : fail(ProfileErr::wrong_type);
+    if (ok && nonempty && v.as_string().empty()) ok = fail(ProfileErr::bad_value);
+    if (ok) {
+      dst = std::string(v.as_string());
+      present = true;
+      path.resize(n);
+    }
+    return ok;
+  };
+  json::Document d;
+  if (!d.parse(doc).ok()) {
+    err.code = "json_syntax";
+    return err;
+  }
+  const Value root = d.root();
+  const Value list = root ? root.find("examples") : Value();
+  if (!list) return {};
+  if (list.kind() != Kind::array) {
+    fail(ProfileErr::wrong_type);
+    return err;
+  }
+  std::unordered_set<std::string> ids;
+  std::size_t i = 0;
+  bool ok = true;
+  list.each([&](Value e) {
+    if (!ok) return;
+    const std::size_t base = path.size();
+    path += "/" + std::to_string(i++);
+    auto done = [&](bool r) {
+      ok = r;
+      if (r) path.resize(base);
+    };
+    if (e.kind() != Kind::object) return done(fail(ProfileErr::wrong_type));
+    {
+      static constexpr std::string_view allowed[] = {"id", "set", "in", "code", "rule", "out"};
+      std::size_t k = 0;
+      e.each_member([&](std::string_view key, Value) {
+        if (err.ok() && std::find(std::begin(allowed), std::end(allowed), key) == std::end(allowed)) {
+          path += "/[" + std::to_string(k) + "]";
+          fail(ProfileErr::unknown_key);
+        }
+        ++k;
+      });
+      if (!err.ok()) return done(false);
+    }
+    Example x;
+    std::string set_name;
+    bool present;
+    if (!opt_string(e, "id", x.id, present, true)) return done(false);
+    if (present && !ids.insert(x.id).second) {
+      path += "/id";
+      return done(fail(ProfileErr::duplicate_id));
+    }
+    if (!opt_string(e, "set", set_name, present, true)) return done(false);
+    if (!present) {
+      path += "/set";
+      return done(fail(ProfileErr::missing_key));
+    }
+    for (std::size_t r = 0; r < p.recipes.size(); ++r)
+      if (p.recipes[r].name == set_name) x.set = static_cast<std::uint32_t>(r);
+    if (x.set == kNone) {
+      path += "/set";
+      return done(fail(ProfileErr::unknown_recipe));
+    }
+    if (!opt_string(e, "in", x.input, present, false)) return done(false);  // "in" may be empty (the empty-field case)
+    if (!present) {
+      path += "/in";
+      return done(fail(ProfileErr::missing_key));
+    }
+    if (!opt_string(e, "code", x.expect_code, present, true)) return done(false);
+    if (present && x.expect_code != "ok" && x.expect_code != "no_match" && x.expect_code != "rule_failed") {
+      path += "/code";
+      return done(fail(ProfileErr::bad_value));
+    }
+    if (!present) x.expect_code = "ok";
+    if (!opt_string(e, "rule", x.expect_rule, present, true)) return done(false);
+    if (const Value o = e.find("out")) {
+      path += "/out";
+      if (o.kind() != Kind::object) return done(fail(ProfileErr::wrong_type));
+      std::size_t j = 0;
+      bool oo = true;
+      o.each_member([&](std::string_view name, Value val) {
+        if (!oo) return;
+        const std::size_t n = path.size();
+        path += "/[" + std::to_string(j++) + "]";
+        const std::uint32_t idx = p.recipes[x.set].output_index(name);
+        if (idx == kNone) {
+          oo = fail(ProfileErr::undefined_output);
+        } else if (val.kind() != Kind::string) {
+          oo = fail(ProfileErr::wrong_type);
+        } else {
+          x.out.emplace_back(idx, std::string(val.as_string()));
+          path.resize(n);
+        }
+      });
+      if (!oo) return done(false);
+    }
+    out.push_back(std::move(x));
+    done(true);
+  });
+  return err;
+}
+
 // frugal: DES-021
-std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile) {
+std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile, const std::vector<Example>& examples) {
   std::vector<ExampleFailure> bad;
   Resolver r(profile, 0);
-  for (std::size_t i = 0; i < profile->examples.size(); ++i) {
-    const Example& x = profile->examples[i];
+  for (std::size_t i = 0; i < examples.size(); ++i) {
+    const Example& x = examples[i];
     const Result& res = r.resolve(x.set, x.input);
     if (x.expect_code != code_name(res.code)) {
       bad.push_back({ExampleFailure::What::code, i});
@@ -822,7 +963,7 @@ std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profil
 
 // frugal: REQ-039
 ToolError run_examples(const Compiled& c, const Options&, std::vector<ExampleFailure>& fails) {
-  fails = check_examples(c.profile);
+  fails = check_examples(c.profile, c.examples);
   return {};
 }
 

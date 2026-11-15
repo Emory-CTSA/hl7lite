@@ -31,7 +31,7 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
       (`single-engine-items.json`).
     - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done
       (`night/step7-r8-and-fixes.md`).
-    - **A.1.3 Remaining steps**: 6 rest (R6/R7/R13; `night/step6.md`, `dsl-shrink-proposal.md`); 8 SIMD tiers (R14);
+    - **A.1.3 Remaining steps**: 6 done (R6/R7/R13; ISS-285, ISS-286; `night/step6.md`, `dsl-shrink-proposal.md`); 8 SIMD tiers (R14);
       9 framing in core, C ABI lint, build targets (R17/R21); 10 directory move (ISS-207); 11 docs (R16);
       12 spec validation (R15, CAP-008, waits for the spec YAML).
     - **A.1.4 Parity R24-R26** alongside steps 5 and 8: `night/r26-suite.md`.
@@ -55,7 +55,7 @@ File/DB output is out of scope for A. Plan files for steps 8-11 are written when
 | A.1 step 4 | `r4-r5-reports-tables.md` | `r4-r5-reports-tables-items.json` |
 | A.1.1 (step 5) | `session-on-planextractor.md` (section 9: owner decisions); `night/step5-bench.md` | `session-on-planextractor-items.json`, `step5-gate-items.json`, `single-engine-items.json` (ISS-238) |
 | A.1.2 (step 7b) | `step7b-r11-r12.md` | `step7b-r11-r12-items.json` (ISS-239..246) |
-| A.1.3 step 6 | `night/step6.md`; `dsl-shrink-proposal.md` | |
+| A.1.3 step 6 | `night/step6.md`; `dsl-shrink-proposal.md` | done (ISS-285, ISS-286) |
 | A.1.3 step 7a | `night/step7-r8-and-fixes.md` | |
 | A.1.3 steps 8-12 | written when each step comes up | |
 | A.1.4 | `night/r26-suite.md` | |
