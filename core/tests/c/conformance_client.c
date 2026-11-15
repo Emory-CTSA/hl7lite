@@ -41,7 +41,7 @@ static size_t to_message(char* m, size_t n) {
 static void put_kv(cw_buf* b, const char* k, int64_t v) { cw_putc(b, ' '); cw_puts(b, k); cw_putc(b, '='); cw_put_i64(b, v); }
 
 static void take_line(cw_buf* out, const char* label, const hl7c_batch* bt) {
-  cw_puts(out, "# take "); cw_puts(out, label); put_kv(out, "rows", hl7c_batch_rows(bt)); cw_putc(out, '\n');
+  cw_puts(out, "# take "); cw_puts(out, label); put_kv(out, "rows", hl7c_batch_row_count(bt)); cw_putc(out, '\n');
   cw_write_batch(out, bt);
 }
 
@@ -62,7 +62,7 @@ static void abi_extras(const hl7c_batch* message_error) {
   if (kind < 0) { fputs("conformance_client: no message_error kind\n", stderr); exit(1); }
   hl7c_batch* e = NULL;
   CW_CHECK(hl7c_batch_create(kind, &e));   /* frugal: ISS-214 */
-  if (hl7c_batch_rows(e) != 0 || hl7c_batch_column_count(e) != hl7c_batch_column_count(message_error)) {
+  if (hl7c_batch_row_count(e) != 0 || hl7c_batch_column_count(e) != hl7c_batch_column_count(message_error)) {
     fputs("conformance_client: hl7c_batch_create: not an empty message_error batch\n", stderr);
     exit(1);
   }
@@ -205,19 +205,27 @@ static void run_extract(int nfx, char** fx, char** msgs, size_t* lens, cw_buf* o
   for (int i = 0; i < nfx; ++i) {
     hl7c_batch* b = NULL;
     CW_CHECK(hl7c_batch_create_columns(cols, 8, &b));
-    const hl7c_status st = hl7c_extractor_store_rows(e, b, msgs[i], (int64_t)lens[i], "OBX");
+    const hl7c_status st = hl7c_extractor_store(e, b, msgs[i], (int64_t)lens[i], "OBX", 0);
     cw_puts(out, "# store "); cw_puts(out, base_name(fx[i]));
-    put_kv(out, "code", st.code); put_kv(out, "rows", hl7c_batch_rows(b));
+    put_kv(out, "code", st.code); put_kv(out, "rows", hl7c_batch_row_count(b));
     cw_putc(out, '\n');
     cw_write_batch(out, b);
     hl7c_batch_free(b);
   }
-  hl7c_report r;
-  CW_CHECK(hl7c_extractor_report(e, &r));
   cw_puts(out, "# report");
-  put_kv(out, "records", r.records); put_kv(out, "rows", r.rows); put_kv(out, "typed", r.typed); put_kv(out, "extras", r.extras);
-  put_kv(out, "rounded", r.rounded); put_kv(out, "too_wide", r.too_wide); put_kv(out, "bad", r.bad);
-  put_kv(out, "undecoded", r.undecoded); put_kv(out, "escaped_names", r.escaped_names);
+  {
+    static const char* const keys[] = {"records", "rows", "typed", "extras", "numbers.rounded", "numbers.too_wide", "numbers.bad",
+                                       "undecoded", "escaped_names"};
+    for (size_t k = 0; k < sizeof keys / sizeof keys[0]; ++k) {
+      int64_t v = 0;
+      for (int32_t c = 0;; ++c) {
+        const char* nm; int64_t cv;
+        CW_CHECK(hl7c_extractor_counter(e, c, &nm, &cv));
+        if (strcmp(nm, keys[k]) == 0) { v = cv; break; }
+      }
+      put_kv(out, strchr(keys[k], '.') ? strchr(keys[k], '.') + 1 : keys[k], v);
+    }
+  }
   cw_puts(out, "\n# dict_obx3");
   for (uint32_t i = 2;; ++i) {
     const char* t; int64_t n;

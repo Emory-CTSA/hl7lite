@@ -111,7 +111,7 @@ HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
 HL7C_API hl7c_status hl7c_batch_create(int32_t record, hl7c_batch** out); /* empty batch of an hl7c_record */
 HL7C_API void hl7c_batch_free(hl7c_batch* b); /* NULL is a no-op */
 
-HL7C_API int64_t hl7c_batch_rows(const hl7c_batch* b);
+HL7C_API int64_t hl7c_batch_row_count(const hl7c_batch* b);
 HL7C_API int32_t hl7c_batch_column_count(const hl7c_batch* b);
 HL7C_API hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out);
 HL7C_API hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out);
@@ -123,7 +123,7 @@ HL7C_API hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32
  * An extractor owns its profile (time zone), a message buffer and a cumulative report. Bind (segment, field)
  * to `ncols` consecutive columns of the batch, bind the extras column, then store messages. Every column of
  * the batch must be covered by exactly one binding or be the extras column (checked at store time:
- * HL7C_E_BINDING, position = the first uncovered column). store_* appends the row(s) and ends them. */
+ * HL7C_E_BINDING, position = the first uncovered column). hl7c_extractor_store appends the row(s) and ends them. */
 typedef struct hl7c_extractor hl7c_extractor;
 
 typedef struct hl7c_column_spec {
@@ -132,17 +132,6 @@ typedef struct hl7c_column_spec {
   int32_t elem_type;    /* element type for HL7C_T_LIST, else equal to type */
   int32_t nullable;
 } hl7c_column_spec;
-
-typedef struct hl7c_report {   /* cumulative since create / hl7c_extractor_reset_report */
-  int64_t records;             /* messages stored */
-  int64_t rows;                /* rows appended */
-  int64_t typed;               /* plan entries stored in typed columns */
-  int64_t extras;              /* extras appended */
-  int64_t rounded, too_wide, bad, undecoded, escaped_names;
-  int32_t error;               /* too_wide > 0 */
-  int64_t first_too_wide_index;   /* batch row of the first message with a too_wide value, -1 none */
-  int64_t first_too_wide_pos;     /* byte offset of its field in that message */
-} hl7c_report;
 
 HL7C_API hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, hl7c_batch** out);
 
@@ -173,17 +162,11 @@ HL7C_API void hl7c_extractor_clear_dictionaries(hl7c_extractor* e);
 /* Text of dictionary entry `index` of a HL7C_ITEM_DICT_* kind; *text valid until the next store or clear; out of range -> *len 0. */
 HL7C_API hl7c_status hl7c_extractor_dictionary_text(hl7c_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len);
 HL7C_API hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col);
-/* One row per message. */
-HL7C_API hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len);
-/* One row per occurrence of row_segment (OBX); a message without it gives one row. */
-HL7C_API hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment);
-/* store_message (row_segment NULL) or store_rows (row_segment e.g. "OBX") with the record's byte offset in its source, written to
- * HL7C_ITEM_RECORD_OFFSET (store_message / store_rows: 0). len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
+/* One row per message (row_segment NULL) or one row per occurrence of row_segment (e.g. "OBX"; a message without it gives one row),
+ * with the record's byte offset in its source, written to HL7C_ITEM_RECORD_OFFSET. len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
  * position 3. ABI 6 additive. frugal: ISS-283 */
 HL7C_API hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
                                           int64_t source_offset);
-/* Superseded by hl7c_extractor_counter (ABI 6, ISS-224); kept until ABI 7. */
-HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out);
 /* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)
  * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, dict_full (text-dictionary
  * overflows), then numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
@@ -191,7 +174,7 @@ HL7C_API hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report*
  * additive) bad_utf8 (string cells with invalid UTF-8 under untrusted text, stored null or empty), first_bad_utf8_index and
  * first_bad_utf8_pos (as the first_too_wide pair, -1 none), then (ISS-269, additive) time.<name> for every nonzero time counter
  * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name.
- * The same values as hl7c_report (error = too_wide > 0). *name is valid until the next store, reset_report or counter call
+ * *name is valid until the next store, reset_report or counter call
  * that rebuilds the list. Added in ABI 6 (additive). */
 HL7C_API hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);

@@ -21,5 +21,5 @@ touch this directory.
 Exception, owner decision 2026-11-07: ABI 6 was unreleased when step 4 (ISS-222..225: `hl7c_extractor_counter`, enum groups
 PROFILE_ERROR..TIME, the first-too_wide counters) grew it, so both headers were re-pinned from the live ones. Again 2026-11-08 (ISS-232): `hl7core_c.h` re-pinned for the enum groups
 `HL7C_ENUM_SN_COMPARATOR` / `HL7C_ENUM_SN_SEPARATOR` (`hl7core_schema.h` unchanged). Again 2026-11-08 (ISS-212):
-`hl7core_schema.h` re-pinned for the column type `HL7C_T_UINT32 = 14` (`hl7core_c.h` unchanged). Again (ISS-242, owner Q1 2026-11-13): `hl7core_c.h` re-pinned for `hl7c_outcome.warn` and the enum groups `HL7C_ENUM_WARN` / `HL7C_ENUM_FAMILY`. From the first
+`hl7core_schema.h` re-pinned for the column type `HL7C_T_UINT32 = 14` (`hl7core_c.h` unchanged). Again (ISS-242, owner Q1 2026-11-13): `hl7core_c.h` re-pinned for `hl7c_outcome.warn` and the enum groups `HL7C_ENUM_WARN` / `HL7C_ENUM_FAMILY`. Again (ISS-287, owner Q1/Q3 2026-11-14): `hl7core_c.h` re-pinned for the removed `hl7c_report`, `hl7c_extractor_report`, `hl7c_extractor_store_message`, `hl7c_extractor_store_rows` and `hl7c_batch_rows` renamed `hl7c_batch_row_count` (`compat_client.c` follows). From the first
 release of ABI 6 on, the rule above holds without exception.

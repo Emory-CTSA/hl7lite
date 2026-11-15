@@ -23,7 +23,7 @@ typedef struct hl7c_column_desc {
   int32_t elem_width;
 } hl7c_column_desc;
 void hl7c_batch_free(hl7c_batch* b);
-int64_t hl7c_batch_rows(const hl7c_batch* b);
+int64_t hl7c_batch_row_count(const hl7c_batch* b);
 int32_t hl7c_batch_column_count(const hl7c_batch* b);
 hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out);
 hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out);

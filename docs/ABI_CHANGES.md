@@ -20,7 +20,7 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 - `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
   dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `tests/fixtures` (identity and enum
   names, error codes, empty batch, profile load/free, session create/add/add_many/take/counters/resets, batch
-  info/data/offsets/validity, split_buffer, extractor bind/store_message/store_rows/report/dictionaries) and asserts the same
+  info/data/offsets/validity, split_buffer, extractor bind/store/counter/dictionaries) and asserts the same
   values as the live `c abi` tests. It does not use `hl7core_testing` or `hl7core_bench_c`.
 - `abi_compat_abi6_surface`: `abi_surface_test compat` compares the pinned header (functions, structs, enumerators, defines, and
   struct sizes/offsets compiled into the client) with the live header and library exports. New items are ADDITIVE (pass, listed);
@@ -67,7 +67,7 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `numbers.*`, `rows.*`, `errors.*`, `time.*`, `patient_to_bed.*`) until `HL7C_E_RANGE`.
 - One error style (R9): `hl7c_session_bed_kind` returns `hl7c_status` with the name in an out-parameter (was a NULL-returning
   `const char*`); every fallible call returns `hl7c_status`; `hl7c_session_add` / `hl7c_session_add_many` report a message's own
-  problems in `hl7c_outcome`. The plain getters (`hl7c_batch_rows`, `hl7c_batch_column_count`, `hl7c_profile_name`, `_zone`,
+  problems in `hl7c_outcome`. The plain getters (`hl7c_batch_row_count`, `hl7c_batch_column_count`, `hl7c_profile_name`, `_zone`,
   `_kind_count`, `hl7c_session_bed_count`, `hl7c_enum_name`) keep their value returns (NULL / 0 for a bad handle or index):
   value-return getters are exempt from the one-status-style rule.
 - One `take()` form (R9): `n` must be `bed_count + HL7C_SESSION_TAKE_FIXED` (4: adt_event, patient_to_bed, message_unrouted,
@@ -80,7 +80,7 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
 - Added, additive in ABI 6 without a bump (step 4, R4/R5, ISS-222..227; `abi_surface.txt` regenerated, `abi_compat_abi6*` unchanged):
   - `hl7c_extractor_counter(e, i, &name, &value)`: the plan extractor's named-counter enumeration (shape of `hl7c_session_counter`):
     `records`, `rows`, `typed`, `extras`, `undecoded`, `escaped_names`, `dict_full` (text-dictionary overflows, ISS-099), `numbers.{bad,first_too_wide_index,first_too_wide_pos,
-    rounded,too_wide}`. `hl7c_report` and `hl7c_extractor_report` stay, superseded; removal is an ABI 7 compat break.
+    rounded,too_wide}`. `hl7c_report` and `hl7c_extractor_report` were removed by ISS-287 (see the end of this section).
   - `hl7c_profile_fixed_offset(p, &minutes)` (ISS-245; `abi_surface.txt` regenerated, pinned abi6 header unchanged): returns 1 and sets
     `*minutes` (east of UTC) for a fixed-offset profile zone, which `hl7c_profile_zone` reports as `""`; returns 0 (`*minutes` = 0) for a
     named zone, no zone, or NULL `p` / `minutes`. Python: `Profile.fixed_offset` (minutes or None); `format_time(zone="profile")` uses it.
@@ -173,8 +173,8 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   per store call, row_segment = the row's segment index or -1, record_length = len) and int64 (record_offset); another type is
   `HL7C_E_BINDING` at the column. `HL7C_ENUM_ITEM_KIND` names 0..11 (12, was 6): 6 "text" and 7 "fill" are named but not bindable
   (`HL7C_E_RANGE`, position = kind). New `hl7c_extractor_store(e, b, msg, len, row_segment, source_offset)`: row_segment NULL = one row
-  per message (store_message), else per segment (store_rows); source_offset goes to record_offset; `hl7c_extractor_store_message` /
-  `_store_rows` are unchanged (source_offset 0). len > INT32_MAX with a record_length binding: `HL7C_E_RANGE` position 3. The C++
+  per message, else per segment; source_offset goes to record_offset; `hl7c_extractor_store_message` /
+  `_store_rows` were removed by ISS-287. len > INT32_MAX with a record_length binding: `HL7C_E_RANGE` position 3. The C++
   names record_offset / record_length are Session's source_offset / source_length. Python: `Extractor.store_message(batch, message,
   source_offset=0)`, `store_rows(batch, message, row_segment="OBX", source_offset=0)`; `_core.item_kind_names()` has 12 names.
   abi_surface.txt regenerated; `core/tests/compat/abi6` unchanged.
@@ -189,6 +189,10 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   the other R22 aliases are removed, `Outputs.patient_to_segment` is removed (was always empty); `hl7core` is split into
   `records.py`, `profile.py`, `session.py`.
 - ISS-244 (R12): no C ABI change. Python only: `format_time` is vectorized (per-hour zone offsets), same values.
+- Removed before the ABI 6 freeze (ISS-287, owner Q1/Q3 2026-11-14, API_REVIEW_2026-11-14 N5, N6; exception: ABI 6 unreleased;
+  `abi_surface.txt` regenerated, `compat/abi6` re-pinned): `hl7c_extractor_report` and `struct hl7c_report` (use
+  `hl7c_extractor_counter`), `hl7c_extractor_store_message` and `hl7c_extractor_store_rows` (use `hl7c_extractor_store`, row_segment
+  NULL or e.g. "OBX", source_offset 0). `hl7c_batch_rows` renamed `hl7c_batch_row_count`. 46 -> 43 functions. Python is unchanged.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
 
   hl7c_batch* bt = NULL;
   CHECK(hl7c_fixture_batch(kind, seed, &bt));
-  int64_t rows = hl7c_batch_rows(bt);
+  int64_t rows = hl7c_batch_row_count(bt);
   int32_t ncols = hl7c_batch_column_count(bt);
 
   buf_t out = {0};

@@ -347,7 +347,7 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
 hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return create(kind, out); }
 void hl7c_batch_free(hl7c_batch* b) { delete b; }
 
-int64_t hl7c_batch_rows(const hl7c_batch* b) { return b ? b->b.rows() : 0; }
+int64_t hl7c_batch_row_count(const hl7c_batch* b) { return b ? b->b.rows() : 0; }
 int32_t hl7c_batch_column_count(const hl7c_batch* b) { return b ? static_cast<int32_t>(b->b.column_count()) : 0; }
 
 hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out) {
@@ -486,27 +486,10 @@ hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col) {
   return ok();
 }
 
-hl7c_status hl7c_extractor_store_message(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len) {
-  return store(e, b, msg, len, nullptr, 0);
-}
-hl7c_status hl7c_extractor_store_rows(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment) {
-  if (!row_segment) return err(HL7C_E_ARG, 4);
-  return store(e, b, msg, len, row_segment, 0);
-}
 // frugal: ISS-283
 hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
                                  int64_t source_offset) {
   return store(e, b, msg, len, row_segment, source_offset);
-}
-
-hl7c_status hl7c_extractor_report(const hl7c_extractor* e, hl7c_report* out) {
-  if (!e) return err(HL7C_E_ARG, 0);
-  if (!out) return err(HL7C_E_ARG, 1);
-  const auto& r = e->rep;
-  *out = {e->records, e->rows, e->typed, e->extras, static_cast<int64_t>(r.values.rounded), static_cast<int64_t>(r.values.too_wide),
-          static_cast<int64_t>(r.values.bad), static_cast<int64_t>(r.undecoded), static_cast<int64_t>(r.escaped_names), r.error ? 1 : 0,
-          r.first_too_wide.index_or_none(), r.first_too_wide.pos_or_none()};
-  return ok();
 }
 
 void hl7c_extractor_reset_report(hl7c_extractor* e) {

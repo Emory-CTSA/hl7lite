@@ -132,7 +132,7 @@ nb::dict report(const hl7c_session* s) {
 }  // namespace
 
 NB_MODULE(_core_nb, m) {
-  nb::class_<Batch>(m, "Batch").def_prop_ro("rows", [](const Batch& b) { return hl7c_batch_rows(b.b); });
+  nb::class_<Batch>(m, "Batch").def_prop_ro("rows", [](const Batch& b) { return hl7c_batch_row_count(b.b); });
   nb::class_<Session>(m, "Session")
       .def(nb::init<const std::string&>(), nb::arg("profile_json"))
       .def("add", [](Session& s, nb::handle msg, int64_t source_offset) {

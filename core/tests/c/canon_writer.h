@@ -94,7 +94,7 @@ static void cw_write_scalar(cw_buf* b, const cw_col* c, int64_t i) {
 
 /* Appends the canonical text of every row of bt. */
 static void cw_write_batch(cw_buf* out, const hl7c_batch* bt) {
-  const int64_t rows = hl7c_batch_rows(bt);
+  const int64_t rows = hl7c_batch_row_count(bt);
   const int32_t ncols = hl7c_batch_column_count(bt);
   for (int64_t r = 0; r < rows; ++r) {
     cw_putc(out, '{');

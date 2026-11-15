@@ -269,7 +269,7 @@ PYBIND11_MODULE(_core, m) {
   m.def("record_names", [] { return names(HL7C_ENUM_RECORD); });  // frugal: ISS-208  R22 (was kind_names)
 
   py::class_<Batch>(m, "Batch")
-      .def_property_readonly("rows", [](Batch& s) { return hl7c_batch_rows(s.b); })
+      .def_property_readonly("rows", [](Batch& s) { return hl7c_batch_row_count(s.b); })
       .def_property_readonly("column_count", [](Batch& s) { return hl7c_batch_column_count(s.b); })
       .def("column_info", [](Batch& s, int col, int child) {
         hl7c_column_desc d;

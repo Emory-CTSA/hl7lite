@@ -49,7 +49,7 @@ TEST_CASE("c abi: status codes carry positions, not text", "[capi]") {
   hl7c_batch_free(nullptr);  // no-op
 
   REQUIRE(hl7c_fixture_batch(0, 1, &b).code == HL7C_OK);
-  CHECK(hl7c_batch_rows(b) > 0);
+  CHECK(hl7c_batch_row_count(b) > 0);
   hl7c_column_desc d;
   CHECK(hl7c_column_info(b, hl7c_batch_column_count(b), -1, &d).code == HL7C_E_RANGE);
   CHECK(hl7c_column_info(b, 0, 5, &d).code == HL7C_E_RANGE);
@@ -72,7 +72,7 @@ TEST_CASE("c abi: status codes carry positions, not text", "[capi]") {
 TEST_CASE("c abi: empty batch has valid offsets", "[capi]") {
   hl7c_batch* b = nullptr;
   REQUIRE(hl7c_batch_create(HL7C_RECORD_ALARM, &b).code == HL7C_OK);
-  CHECK(hl7c_batch_rows(b) == 0);
+  CHECK(hl7c_batch_row_count(b) == 0);
   hl7c_span sp;
   REQUIRE(hl7c_column_offsets(b, 2, -1, &sp).code == HL7C_OK);  // control_id: string, rows+1 == 1
   CHECK(sp.len == 1);
@@ -88,7 +88,7 @@ TEST_CASE("c abi: hl7c_batch_create creates every record's empty batch and rejec
     hl7c_batch* b = reinterpret_cast<hl7c_batch*>(0x1);
     REQUIRE(hl7c_batch_create(r, &b).code == HL7C_OK);
     REQUIRE(b != nullptr);
-    CHECK(hl7c_batch_rows(b) == 0);
+    CHECK(hl7c_batch_row_count(b) == 0);
     const auto& k = hl7core::schema::kinds[r];
     REQUIRE(hl7c_batch_column_count(b) == static_cast<int32_t>(k.column_count));
     for (int32_t c = 0; c < hl7c_batch_column_count(b); ++c) {
@@ -154,11 +154,26 @@ const char kMsg[] =
     "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
     "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r";
 
+// The extractor's named counters as a map (hl7c_extractor_counter until HL7C_E_RANGE).
+std::map<std::string, int64_t> extractor_counters(const hl7c_extractor* e) {
+  std::map<std::string, int64_t> c;
+  for (int32_t i = 0;; ++i) {
+    const char* nm = nullptr;
+    int64_t v = 0;
+    const hl7c_status st = hl7c_extractor_counter(e, i, &nm, &v);
+    if (st.code == HL7C_E_RANGE) break;
+    REQUIRE(st.code == HL7C_OK);
+    c[nm] = v;
+  }
+  return c;
+}
+
 }  // namespace
 
 // frugal: verifies REQ-067
 // frugal: verifies REQ-055
-TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtractor output", "[capi]") {
+// frugal: verifies ISS-287
+TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ PlanExtractor output", "[capi]") {
   using namespace hl7core;
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
                                    {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
@@ -194,52 +209,31 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
     RecordBatch rb{std::span<const ColumnDesc>(descs)};
     BatchReport rep;
     if (rows) {
-      REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX").code == HL7C_OK);
+      REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
       ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
     } else {
-      REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), static_cast<int64_t>(text.size())).code == HL7C_OK);
+      REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
       ex.store_message(m, rb, sb, rep);
       rb.end_row();
     }
-    REQUIRE(hl7c_batch_rows(cb) == rb.rows());
+    REQUIRE(hl7c_batch_row_count(cb) == rb.rows());
     CHECK(rb.rows() == (rows ? 3 : 1));
     std::string canon;
     write_canonical(rb, canon);
     CHECK(fnv1a64(canon) == (rows ? kDigestRows : kDigestMessage));
     for (int32_t c = 0; c < 5; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
-    hl7c_report r;
-    REQUIRE(hl7c_extractor_report(e, &r).code == HL7C_OK);
-    CHECK(r.undecoded == static_cast<int64_t>(rep.undecoded));
-    CHECK(r.bad == static_cast<int64_t>(rep.values.bad));
-    CHECK(r.rounded == static_cast<int64_t>(rep.values.rounded));
-    CHECK(r.too_wide == static_cast<int64_t>(rep.values.too_wide));
-    CHECK(r.escaped_names == static_cast<int64_t>(rep.escaped_names));
-    CHECK(r.undecoded > 0);
-    CHECK(r.rows == rb.rows());
-    {  // frugal: ISS-224  the named counters equal hl7c_report field by field
-      std::map<std::string, int64_t> c;
-      for (int32_t i = 0;; ++i) {
-        const char* nm = nullptr;
-        int64_t v = 0;
-        const hl7c_status st = hl7c_extractor_counter(e, i, &nm, &v);
-        if (st.code == HL7C_E_RANGE) {
-          CHECK(st.position == i);
-          break;
-        }
-        REQUIRE(st.code == HL7C_OK);
-        c[nm] = v;
-      }
-      CHECK(c["records"] == r.records);
-      CHECK(c["rows"] == r.rows);
-      CHECK(c["typed"] == r.typed);
-      CHECK(c["extras"] == r.extras);
-      CHECK(c["undecoded"] == r.undecoded);
-      CHECK(c["escaped_names"] == r.escaped_names);
-      CHECK(c["numbers.bad"] == r.bad);
-      CHECK(c["numbers.rounded"] == r.rounded);
-      CHECK(c["numbers.too_wide"] == r.too_wide);
-      CHECK(c["numbers.first_too_wide_index"] == r.first_too_wide_index);
-      CHECK(c["numbers.first_too_wide_pos"] == r.first_too_wide_pos);
+    {  // frugal: ISS-224  the named counters equal the C++ report
+      std::map<std::string, int64_t> c = extractor_counters(e);
+      CHECK(c.at("undecoded") == static_cast<int64_t>(rep.undecoded));
+      CHECK(c.at("numbers.bad") == static_cast<int64_t>(rep.values.bad));
+      CHECK(c.at("numbers.rounded") == static_cast<int64_t>(rep.values.rounded));
+      CHECK(c.at("numbers.too_wide") == static_cast<int64_t>(rep.values.too_wide));
+      CHECK(c.at("escaped_names") == static_cast<int64_t>(rep.escaped_names));
+      CHECK(c.at("undecoded") > 0);
+      CHECK(c.at("rows") == rb.rows());
+      CHECK(c.at("records") == 1);
+      CHECK(c.at("numbers.first_too_wide_index") == rep.first_too_wide.index_or_none());
+      CHECK(c.at("numbers.first_too_wide_pos") == rep.first_too_wide.pos_or_none());
       CHECK(c["numbers.empty"] == 0);   // ISS-211 (5d): `""` -> null is counted here
       CHECK(c["dict_full"] == 0);
       CHECK(c["bad_utf8"] == 0);   // frugal: ISS-271
@@ -260,14 +254,14 @@ TEST_CASE("c abi extractor: store_message and store_rows equal the C++ PlanExtra
   hl7c_batch* cb = nullptr;
   const hl7c_column_spec wide[] = {cols[0], cols[1], cols[2], cols[3], cols[4], {"extra_col", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
   REQUIRE(hl7c_batch_create_columns(wide, 6, &cb).code == HL7C_OK);
-  auto st = hl7c_extractor_store_message(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1));
+  auto st = hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
   CHECK(st.code == HL7C_E_BINDING);
   CHECK(st.position == 5);
   hl7c_batch_free(cb);
   REQUIRE(hl7c_batch_create_columns(cols, 5, &cb).code == HL7C_OK);
-  CHECK(hl7c_extractor_store_message(e, cb, "not hl7", 7).code == HL7C_E_PARSE);
-  CHECK(hl7c_extractor_store_message(nullptr, cb, "x", 1).code == HL7C_E_ARG);
-  CHECK(hl7c_batch_rows(cb) == 0);
+  CHECK(hl7c_extractor_store(e, cb, "not hl7", 7, nullptr, 0).code == HL7C_E_PARSE);
+  CHECK(hl7c_extractor_store(nullptr, cb, "x", 1, nullptr, 0).code == HL7C_E_ARG);
+  CHECK(hl7c_batch_row_count(cb) == 0);
   hl7c_batch_free(cb);
   hl7c_extractor_free(e);
   hl7c_extractor_free(nullptr);
@@ -294,12 +288,12 @@ TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / u
   const auto put = [&](const std::string& pid25, const std::string& spm13) {
     const std::string t = "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + std::string(25, '|') + pid25 + "\rSPM" +
                           std::string(13, '|') + spm13 + "\r";
-    REQUIRE(hl7c_extractor_store_message(e, cb, t.data(), static_cast<int64_t>(t.size())).code == HL7C_OK);
+    REQUIRE(hl7c_extractor_store(e, cb, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
   };
   put("12", "4294967295");
   put("-1", "4294967296");
   put("65535", "0");
-  REQUIRE(hl7c_batch_rows(cb) == 3);
+  REQUIRE(hl7c_batch_row_count(cb) == 3);
   hl7c_column_desc d;
   REQUIRE(hl7c_column_info(cb, 1, -1, &d).code == HL7C_OK);
   CHECK((d.type == HL7C_T_UINT32 && d.elem_type == HL7C_T_UINT32 && d.elem_width == 4 && d.nullable == 1 && d.is_list == 0));
@@ -318,9 +312,7 @@ TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / u
   CHECK(bits(v32) == 0b101);   // row 1: 2^32 is bad
   CHECK((a[0] == 12 && a[2] == 65535));
   CHECK((b[0] == 4294967295u && b[2] == 0));
-  hl7c_report r;
-  REQUIRE(hl7c_extractor_report(e, &r).code == HL7C_OK);
-  CHECK(r.bad == 2);
+  CHECK(extractor_counters(e).at("numbers.bad") == 2);
   hl7c_batch_free(cb);
   hl7c_extractor_free(e);
 }
@@ -379,14 +371,14 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
       RecordBatch rb{std::span<const ColumnDesc>(descs)};
       BatchReport rep;
       if (rows) {
-        REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX").code == HL7C_OK);
+        REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
         ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
       } else {
-        REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), static_cast<int64_t>(text.size())).code == HL7C_OK);
+        REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
         ex.store_message(m, rb, sb, rep);
         rb.end_row();
       }
-      REQUIRE(hl7c_batch_rows(cb) == rb.rows());
+      REQUIRE(hl7c_batch_row_count(cb) == rb.rows());
       std::string canon;
       write_canonical(rb, canon);
       for (int32_t c = 0; c < 9; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
@@ -526,9 +518,9 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
   hl7c_batch* few[1];
   CHECK(hl7c_session_take(s, few, 1).code == HL7C_E_RANGE);
   take_all(s, t);
-  CHECK(hl7c_batch_rows(t.b[0]) == 2);
-  CHECK(hl7c_batch_rows(t.b[1]) == 0);  // adt_event
-  CHECK(hl7c_batch_rows(t.b[2]) == 1);  // patient_to_bed: the PID observation
+  CHECK(hl7c_batch_row_count(t.b[0]) == 2);
+  CHECK(hl7c_batch_row_count(t.b[1]) == 0);  // adt_event
+  CHECK(hl7c_batch_row_count(t.b[2]) == 1);  // patient_to_bed: the PID observation
   hl7c_session_free(s);
 }
 
@@ -616,13 +608,13 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   Taken t;
   take_all(s, t);
   int64_t bed_rows = 0;
-  for (int32_t i = 0; i < 3; ++i) bed_rows += hl7c_batch_rows(t.b[static_cast<std::size_t>(i)]);
+  for (int32_t i = 0; i < 3; ++i) bed_rows += hl7c_batch_row_count(t.b[static_cast<std::size_t>(i)]);
   CHECK(bed_rows == counter(s, "rows.vitals") + counter(s, "rows.alarm") + counter(s, "rows.waveform"));
-  CHECK(hl7c_batch_rows(t.b[3]) == 1);
-  CHECK(hl7c_batch_rows(t.b[4]) == p2b);
+  CHECK(hl7c_batch_row_count(t.b[3]) == 1);
+  CHECK(hl7c_batch_row_count(t.b[4]) == p2b);
   Taken again;
   take_all(s, again);  // the session started new batches
-  for (hl7c_batch* b : again.b) CHECK(hl7c_batch_rows(b) == 0);
+  for (hl7c_batch* b : again.b) CHECK(hl7c_batch_row_count(b) == 0);
   hl7c_session_reset_report(s);
   hl7c_session_reset_stream(s);
   CHECK(counter(s, "messages") == 0);
@@ -806,7 +798,7 @@ TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters
     CHECK(hl7c_extractor_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
     REQUIRE(hl7c_extractor_set_debug_log(e, sink, &lines).code == HL7C_OK);
     lines.clear();
-    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_extractor_store_message(e, b, m->data(), static_cast<int64_t>(m->size())).code == HL7C_OK);
+    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_extractor_store(e, b, m->data(), static_cast<int64_t>(m->size()), nullptr, 0).code == HL7C_OK);
     CHECK(lines == want);
     for (const std::string& l : lines) CHECK(l.find("2020") == std::string::npos);
     std::map<std::string, int64_t> c;
@@ -851,11 +843,11 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   const hl7c_batch* errors = t.b[static_cast<std::size_t>(nb + 3)];
   CHECK(hl7c_batch_column_count(unrouted) == 8);
   CHECK(hl7c_batch_column_count(errors) == 8);
-  CHECK(hl7c_batch_rows(unrouted) == 1);
-  CHECK(hl7c_batch_rows(errors) == 1);
+  CHECK(hl7c_batch_row_count(unrouted) == 1);
+  CHECK(hl7c_batch_row_count(errors) == 1);
   Taken after;
   take_all(s, after);
-  CHECK(hl7c_batch_rows(after.b[static_cast<std::size_t>(nb + 3)]) == 0);
+  CHECK(hl7c_batch_row_count(after.b[static_cast<std::size_t>(nb + 3)]) == 0);
   hl7c_session_reset_report(s);
   CHECK(counter(s, "patient_to_bed.dropped_no_pid") == 0);
   hl7c_session_free(s);
@@ -982,7 +974,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
       ex.store_message(m, rb, sb, rep, 0, meta);
       rb.end_row();
     }
-    REQUIRE(hl7c_batch_rows(cb) == (rows ? 3 : 1));
+    REQUIRE(hl7c_batch_row_count(cb) == (rows ? 3 : 1));
     for (int32_t c = 0; c < 6; ++c) compare_col(cb, c, -1, rb.column(static_cast<std::size_t>(c)));
     hl7c_span d{};
     REQUIRE(hl7c_column_data(cb, 1, -1, &d).code == HL7C_OK);
@@ -1002,11 +994,11 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
     hl7c_batch_free(cb);
   }
 
-  // store_message / store_rows: source_offset 0
+  // hl7c_extractor_store: source_offset 0
   hl7c_batch* cb = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 6, &cb).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_store_message(e, cb, text.data(), len).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_store_rows(e, cb, text.data(), len, "OBX").code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, nullptr, 0).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, "OBX", 0).code == HL7C_OK);
   hl7c_span d{};
   REQUIRE(hl7c_column_data(cb, 3, -1, &d).code == HL7C_OK);
   REQUIRE(d.len == 4);
@@ -1015,7 +1007,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
   const hl7c_status big = hl7c_extractor_store(e, cb, text.data(), int64_t{INT32_MAX} + 1, "OBX", 0);
   CHECK(big.code == HL7C_E_RANGE);
   CHECK(big.position == 3);
-  CHECK(hl7c_batch_rows(cb) == 4);
+  CHECK(hl7c_batch_row_count(cb) == 4);
   hl7c_batch_free(cb);
   hl7c_extractor_free(e);
 
@@ -1033,7 +1025,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
     const hl7c_status st = hl7c_extractor_store(e, cb, text.data(), len, "OBX", 0);
     CHECK(st.code == HL7C_E_BINDING);
     CHECK(st.position == col);
-    CHECK(hl7c_batch_rows(cb) == 0);
+    CHECK(hl7c_batch_row_count(cb) == 0);
     hl7c_batch_free(cb);
     hl7c_extractor_free(e);
   }
@@ -1051,7 +1043,7 @@ TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whol
   hl7c_batch* b = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 3, &b).code == HL7C_OK);
   const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X|7|5|bpm\r";
-  REQUIRE(hl7c_extractor_store_message(e, b, t.data(), static_cast<int64_t>(t.size())).code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
   hl7c_span d{}, off{}, v{};
   REQUIRE(hl7c_column_data(b, 0, -1, &d).code == HL7C_OK);
   REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
@@ -1062,10 +1054,9 @@ TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whol
   REQUIRE(hl7c_column_validity(b, 1, &v).code == HL7C_OK);
   CHECK((static_cast<const uint8_t*>(v.ptr)[0] & 1) == 1);   // OBX-6 "bpm"
   // OBX-1, -3, -4, -5 are unbound: extras; the two text items are typed
-  hl7c_report rp{};
-  REQUIRE(hl7c_extractor_report(e, &rp).code == HL7C_OK);
-  CHECK(rp.typed == 2);
-  CHECK(rp.extras >= 1);
+  const std::map<std::string, int64_t> rp = extractor_counters(e);
+  CHECK(rp.at("typed") == 2);
+  CHECK(rp.at("extras") >= 1);
   hl7c_batch_free(b);
   hl7c_extractor_free(e);
 }
@@ -1081,7 +1072,7 @@ TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions
   hl7c_batch* b = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 2, &b).code == HL7C_OK);
   const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NA|X||1^2^x^-4^5\rOBX|2|NA|X||1^\"\"^3\r";
-  REQUIRE(hl7c_extractor_store_rows(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX").code == HL7C_OK);
+  REQUIRE(hl7c_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX", 0).code == HL7C_OK);
   hl7c_span d{}, off{};
   REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
   REQUIRE(hl7c_column_data(b, 0, 0, &d).code == HL7C_OK);

@@ -240,15 +240,15 @@ unless stated.
 | `hl7c_result` (`HL7C_OK`..`HL7C_E_BINDING`), `hl7c_status`, `hl7c_span`, `hl7c_column_desc` | hl7core_c.h | result code + position; buffer span; column description | B, T | - | done 4b8ba2e: `hl7c_code` -> `hl7c_result` (GLOSSARY, decided 2026-11-07; the old Review cell's `hl7c_err_code` was superseded) | rename to hl7c_err_code (2026-11-07; superseded by GLOSSARY `hl7c_result`) |
 | `hl7c_abi_version`, `hl7c_schema_json`, `hl7c_enum_name`, `hl7c_enum_group` (12 groups, `HL7C_ENUM_RECORD`..`HL7C_ENUM_FAMILY`) | hl7core_c.h | version; schema JSON text; names of every ABI enumeration | B (`abi_version`, `schema_json`, `record_names`, 10 `*_names()`), T; `hl7c_schema_json`: no C test | - | done 4b8ba2e (R9): `hl7c_enum_name` replaces `hl7c_kind_count/name`, `hl7c_bed_error_count/name`, rows name calls; groups 2-11 additive (ISS-225, ISS-232, ISS-242) | |
 | `hl7c_batch_create`, `hl7c_batch_create_columns`, `hl7c_batch_free` | hl7core_c.h | empty batch of an `hl7c_record`; batch with a caller column table; free | `hl7c_batch_create`: T only (not B); others B, T | - | cabi | regrouped (2026-11-07) |
-| `hl7c_batch_rows`, `hl7c_batch_column_count` | hl7core_c.h | row and column counts | B, T | NAME | rename `hl7c_batch_rows` -> `hl7c_batch_row_count`: decided, **not applied** (N6); apply before the ABI 6 freeze (Q1) | rename to hl7c_batch_row_count |
+| `hl7c_batch_row_count`, `hl7c_batch_column_count` | hl7core_c.h | row and column counts | B, T | NAME | N6 done ISS-287 (was `hl7c_batch_rows`) | |
 | `hl7c_column_info/validity/data/offsets` | hl7core_c.h | zero-copy access to a column's bitmap, values, offsets | B, T | - | cabi | |
-| `hl7c_extractor`, `hl7c_column_spec`, `hl7c_report` | hl7core_c.h | extractor handle; caller column; cumulative counters struct | B, T | `hl7c_report` superseded by `hl7c_extractor_counter` ("kept until ABI 7") | drop `hl7c_report` before the freeze (N5, R9 re-decide, Q3) | |
+| `hl7c_extractor`, `hl7c_column_spec` | hl7core_c.h | extractor handle; caller column; - | B, T | - | `hl7c_report` removed (N5 done ISS-287) | |
 | `hl7c_extractor_create/free` | hl7core_c.h | extractor with a profile (zone, `value_rules`) | B, T | - | cabi | |
 | `hl7c_extractor_bind`, `hl7c_extractor_bind_kind`, `HL7C_ITEM_*` (9: `DICT_OBX3`..`PARTITION_KEY` 1-5, `ROW_ORDINAL`..`RECORD_LENGTH` 8-11) | hl7core_c.h | bind (segment, field) to columns; bind special items and row metadata (ISS-283) | B, T | - | cabi | |
 | `hl7c_extractor_set_dictionaries/clear_dictionaries/dictionary_text` | hl7core_c.h | interning of repeated texts into uint16 indexes | B, T; `clear_dictionaries`: no C test | - | cabi | |
 | `hl7c_extractor_set_extras` | hl7core_c.h | the column for every unbound field | B, T | - | cabi | |
-| `hl7c_extractor_store_message`, `hl7c_extractor_store_rows`, `hl7c_extractor_store` | hl7core_c.h | one row per message / per row segment / either, with `source_offset` (ISS-283) | `store`: B (only store call Python uses), no C test; `store_message`: T, no C test; `store_rows`: T | `store_message`/`store_rows` superseded by `store` in practice | keep (2026-11-07). Decided (owner Q3, 2026-11-14): drop `store_message`, `store_rows` before the freeze (N5) | |
-| `hl7c_extractor_report`, `hl7c_extractor_counter`, `hl7c_extractor_reset_report`, `hl7c_extractor_set_debug_log` | hl7core_c.h | counters as struct (superseded) / by name (ISS-224); zero; fold-anomaly debug sink (ISS-269) | `report`: T only; others B; `counter`, `reset_report`, `set_debug_log`: no C test | - | drop `hl7c_extractor_report` before the freeze (N5, Q3) | |
+| `hl7c_extractor_store` | hl7core_c.h | one row per message or per row segment, with `source_offset` (ISS-283) | B, T | - | `store_message`, `store_rows` removed (N5 done ISS-287) | |
+| `hl7c_extractor_counter`, `hl7c_extractor_reset_report`, `hl7c_extractor_set_debug_log` | hl7core_c.h | counters by name (ISS-224); zero; fold-anomaly debug sink (ISS-269) | `counter`: T; `reset_report`, `set_debug_log`: no C test | - | `hl7c_extractor_report` removed (N5 done ISS-287) | |
 | `hl7c_profile`, `hl7c_profile_error`, `HL7C_FAMILY_*` (3), `hl7c_kind_info` (`name`, `record`, `family`, `record_id`) | hl7core_c.h | site Profile handle; load error with JSON pointer; message kind info | B, T | - | done 4b8ba2e (R22: `record`/`record_id`); glossary site rename: decided, apply ISS-200 pending | |
 | `hl7c_profile_load/free/name/zone/fixed_offset/kind_count/kind` | hl7core_c.h | load/validate; read name, zone, fixed offset (ISS-245), kinds | B, T; `name`, `zone`, `fixed_offset`, `kind_count`, `kind`: no C test | load validates through `check_site_profile` (N7 done ISS-288) | - | |
 | `hl7c_session`, `HL7C_SESSION_NO_PATIENT_TO_BED/NO_ADT`, `hl7c_session_create/free/bed_count/bed_kind` | hl7core_c.h | streaming ingest handle (holds a `BedRowBuilder` until phase 2); output switches; bed outputs | B, T | header comment cites bed_rows.hpp (N12) | cabi; N3 | |
@@ -507,14 +507,14 @@ docs/GLOSSARY.md, apply ISS-200 pending. Done since 2026-11-07, removed from the
 | `BatchReport` | parse_batch report that also holds extractor-only fields (N2) | split `ExtractorReport` | message.hpp, extract | C++ | |
 | `BedRowBuilder`, `BedOptions`, `BedOutputs`, `BedReport`, `BedErr`; `HL7C_BED_*`, `HL7C_ENUM_BED_ERROR`, `_core.bed_error_names` (N3) | the Session and its types | `Session*` names: C and C++ together at 5f, before the ABI 6 freeze (Q10) | c_api, bindings, session.py, tests | ABI + C++ + py | |
 | `KindSpec::output` (N4) | the record a message kind fills | `record` (matches YAML `record:` and `hl7c_kind_info.record`) | profile.cpp, bed_rows, session | C++ | |
-| `hl7c_batch_rows` (N6) | row count | `hl7c_batch_row_count` (decided, not applied) | bindings, tests | ABI | |
+| `hl7c_batch_row_count` (N6) | row count | renamed from `hl7c_batch_rows` (done ISS-287) | bindings, tests | ABI | |
 | "bed_to_observation" (hl7core_c.h, session.py) (N12) | the association output of the bed kinds | add to docs/GLOSSARY.md or rename | docs, comments | doc | |
 | `detail::CallSink` / `ArraySink` | callback / array target | `ValueCallback` / `ValueArray` | text.hpp only | internal | |
 | "sink" in the runner/harness (`g_sink`), scan counts (`sink`), slicer (`Sink&& sink`) | keep-alive value / per-slice callback | `g_keep` / `keep_alive`; scan field `checksum_sum`; slicer `on_slice` | runner, bench_c, `_bench`, slicer callers | bench | |
 | `detail::Scan`, `parse_as(Scan, ...)` | tokenizer SIMD tier | `SimdTier` (one enum) | message tests, simd_bench | C++ | |
 | `hl7c_scan_*`, `HL7C_SCAN_*`; Python scan modes | parse + count / parse only / parse + sum | prefix `hl7cb_`; modes `COUNT_VALUES`, `PARSE_ONLY`, `SUM_NUMBERS` | bench_c, `_bench`, run_bench, tests | bench lib | |
 | `Extractor` (py) | generic plan extractor | `PlanExtractor` (py name only; C `hl7c_extractor_*` kept) | run_bench, records_glue, tests | py | |
-| `hl7c_extractor_store_message` / `store_rows` | one row per message / per row segment | keep (2026-11-07); Decided (owner Q3, 2026-11-14): drop before the freeze, `hl7c_extractor_store` covers both | tests | ABI | |
+| `hl7c_extractor_store_message` / `store_rows` | one row per message / per row segment | dropped (N5 done ISS-287); `hl7c_extractor_store` covers both | tests | ABI | |
 | `parse_message(prof, text, stream=)` | adds to `stream` and takes its whole pending batches | drop `stream` or rename `add_and_take` | compat, tests | py | |
 | `load_coding` (two functions: byte-buffer reader in coding.hpp, pin loader in coding_compile.hpp) | read a table / open and verify a pinned table file | rename the pin loader, e.g. `load_pinned_coding` | tools/profile, profile.hpp comments | C++ | |
 | runner `process`, `process_eq`, `process_router`, `process_full` | tokenize/extract; extract/4; routed extract; Session add/take | `process_tokenize` + `process_extract_typed`; `process_extract_equal_work`; `process_extract_routed`; `process_session` | runner only | bench | |
@@ -538,8 +538,8 @@ Done since 2026-11-07, removed from the table: legacy rows (4b8ba2e), `Batch.ext
 
 | Item | Proposed | Removal point / target | ABI note | Review |
 |---|---|---|---|---|
-| `hl7c_extractor_report`, `hl7c_report`, `hl7c_extractor_store_message`, `hl7c_extractor_store_rows` (N5) | superseded; header says "kept until ABI 7" | Decided (owner Q3, 2026-11-14): remove before the ABI 6 freeze (46 -> 43) | inside unreleased ABI 6: no bump | |
-| `hl7c_batch_rows` (N6) | rename `hl7c_batch_row_count` (decided) | before the ABI 6 freeze (Q1) | as above | |
+| `hl7c_extractor_report`, `hl7c_report`, `hl7c_extractor_store_message`, `hl7c_extractor_store_rows` (N5) | superseded; header says "kept until ABI 7" | removed (done ISS-287; 46 -> 43) | inside unreleased ABI 6: no bump | |
+| `hl7c_batch_rows` (N6) | renamed `hl7c_batch_row_count` (done ISS-287) | before the ABI 6 freeze (Q1) | as above | |
 | `HL7C_BED_*`, `HL7C_ENUM_BED_ERROR` (N3) | rename to Session names | before the ABI 6 freeze (Q10) | as above | |
 | `bed_rows.*`, `BedRowBuilder` | delete | 5f (ISS-235), after the phase-2 switch; N7 first | none | |
 | `hl7core.testing.compat` | keep (test-only) | when tests/hl7lite retire | none | |
@@ -594,12 +594,12 @@ testing, profiling and benchmarking with simple I/O.
   OBX-5 until the phase-2 switch.
 - Validation against the spec does not exist: `parse()` checks framing and separators only (R15 deferred).
 - C ABI: ABI 6, unreleased; 46 functions (batch 9, extractor 15, profile 7, session 11, other 4); 4 handles; 15 column types
-  (`HL7C_T_UINT32 = 14`); 7 records. Plain-C tests cover 29 of 46. Superseded calls kept: `hl7c_extractor_report`,
-  `store_message`, `store_rows` (N5).
+  (`HL7C_T_UINT32 = 14`); 7 records. Plain-C tests covered 29 of 46. Superseded calls `hl7c_extractor_report`,
+  `store_message`, `store_rows` removed (N5 done ISS-287, 43 functions).
 - Python: bindings.cpp 585 (was 591); session.py 289 + records.py 218 + profile.py 94 = 601 (session.py alone was 593).
   One Arrow path, vectorized `format_time`, warning counts from `hl7c_outcome`, type names from `_core`.
 - Reports: shared `NumberCounts`, `FirstTooWide` (report.hpp, 66 lines); `BatchReport` (message.hpp), `BedReport`
-  (bed_rows.hpp); `hl7c_report` superseded by `hl7c_extractor_counter`. The hot-path `std::map` is gone (99c01f2).
+  (bed_rows.hpp); `hl7c_report` removed (N5 done ISS-287). The hot-path `std::map` is gone (99c01f2).
 - Profile loading: profile.cpp 734 + profile_loader.hpp 281 + recipe_compile.cpp 651 = 1666 (was 1835); recipe.cpp 427;
   json.cpp 416.
 - text.hpp 2718 lines (not split); c_api.cpp 777.
@@ -649,7 +649,7 @@ Status per step (2026-11-14) in brackets. Steps 3, 6 and 7a landed together (4b8
 
 1. R1 + R20: restate the goal items, retire in-core writers. [done: ISS-209, ec28bc8]
 2. R2 + R23 measurement: dispatch overhead, Session vs Extractor, binding glue. [done: a593d6c, ISS-217..221]
-3. R3 + R18 + R19 + R9 + R22: deletions and renames in one ABI 6 batch (ISS-208). [done 4b8ba2e; N5, N6 open before the freeze]
+3. R3 + R18 + R19 + R9 + R22: deletions and renames in one ABI 6 batch (ISS-208). [done 4b8ba2e; N5, N6 done ISS-287]
 4. R4 + R5: reports and generated tables. [done 99c01f2]
 5. R2 implementation and R10. [partly; HELD until this document is reviewed: 5.0-5e phase 1 done; phase-2 gate + switch, 5f
    (ISS-235), S5 items ISS-261/262/264/265 left; R10 re-decide Q2]
