@@ -1733,7 +1733,8 @@ def orchestrate(a, targets=None, old=()):
     if bad:
         sys.exit("error: cannot import for " + ", ".join(f"{n} ({d})" for n, d in bad)
                  + f". Wrong Python environment? python={sys.executable}. Run with .venv/bin/python "
-                   "(pip install -r requirements.txt), or pick other contestants with --contestants.")
+                   "(pip install -r requirements.txt); for hl7core-* set PYTHONPATH to a build tree's python dir "
+                   "(e.g. build/release/python); or pick other contestants with --contestants.")
     plan = targets if targets is not None else planned_matrix(a, names, manifest)
     reasons = set(a.rerun_reasons)
     ctx = ledger_context(a) if a.ledger else None

@@ -89,3 +89,4 @@ __pycache__/
 bench/data/synth/
 tmp/
 .frugal/sessions/
+.claude/worktrees/

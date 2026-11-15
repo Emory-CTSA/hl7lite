@@ -607,7 +607,7 @@ def test_wrong_environment_stops_before_any_run(tmp_path):
                         "--task", "tokenize", "--threads", "1", "--budget", "0.3", "--out", str(out)],
                        capture_output=True, text=True, env=env, timeout=120)
     assert p.returncode != 0 and "Wrong Python environment" in p.stderr and "lz4" in p.stderr
-    assert ".venv/bin/python" in p.stderr and not out.exists()
+    assert ".venv/bin/python" in p.stderr and "PYTHONPATH" in p.stderr and not out.exists()
 
 
 # ---------------------------------------------------------------- --rerun-from

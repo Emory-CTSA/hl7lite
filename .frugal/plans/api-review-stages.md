@@ -12,8 +12,8 @@ refreshed review document. The `.venv` move and the pre-refactor throughput base
 | 3. R3/R18/R19/R9/R22: ABI 6 deletions and renames | ISS-208, ISS-287 | 4b8ba2e; ISS-287 (N5, N6) before the ABI 6 freeze |
 | 4. R4 + R5: reports and generated tables | ISS-222..227 | 99c01f2 |
 | 7. R8/R11/R12: tool code out, binding slimming | ISS-239, ISS-246, ISS-294, ISS-295 | 7a 4b8ba2e; 7b done; Python A/B gate passed (cb6936d) |
-| Environment: one Python, the repo .venv | ISS-293 | edits done; build trees rebuilding; commit after tests |
-| Pre-refactor throughput baseline | | C++ runner, C ABI, Python; groups 1/8/64/512; compared with the ledger and ISS-228; item to file |
+| Environment: one Python, the repo .venv | ISS-293 | d08f5a1; all build trees reconfigured without conda |
+| Pre-refactor throughput baseline | ISS-296, ISS-297 | plan pre-refactor-baseline.md; harness 3e53d5c; run 2026-11-15 (N=5, 465 ledger rows + 6 bridge rows); bench/results/pre_refactor_baseline.md |
 | 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-264, ISS-265 | HELD for the review; ISS-288 blocks 5f (ISS-235) |
 | 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | leftovers of 4b8ba2e |
 | 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087 | not started |
