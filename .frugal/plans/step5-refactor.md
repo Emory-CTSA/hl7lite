@@ -91,3 +91,31 @@ ISS-231 > ISS-236 > ISS-265. Outside: ISS-237 (REQ-034), ISS-191 (N3), ISS-208 (
 - B2: keep the bed-domain names. B3: delete session_diff_test with bed_rows. B4: keep dispatch_bench a_direct until D; decide at step 8.
 - C1: ISS-261 implemented, ISS-262 and ISS-265 retired, ISS-264 unlinked from ISS-263 (after B); DES-004 references and ISS-238's R10
   question fixed. D1: no semantics bump; compare mode in baseline_report.py (item under ISS-296).
+
+## Profile round (2026-11-15, owner A1) — measured and planned, not implemented
+Port failures (ISS-298): not a thread-safety bug. ISS-273's open runs leave run columns resized to capacity between calls with
+uninitialised tail bytes (`core/include/hl7core/batch.hpp`:296-302, `PlanExtractor::open_runs` extract.cpp:1829); `Session::take()`
+trims (session.cpp:513) but `Session::outputs()` (session.cpp:1263) returns them as is: C++ readers see data/offsets past the logical end
+holding stale heap bytes (possibly earlier messages' text). hl7c_session uses take(), so the C ABI and Python get exact buffers.
+Fix: outputs() trims the runs first (out_ mutable; next add() reopens them; no hot-path cost); regression test: after add() without
+take(), every column of outputs() has offsets.size()==length+1, data.size()==offsets[length], validity.size()==(length+7)/8.
+
+phase2.py (9 repeats, core 7, load 0.4-1.1) new/old best/median: mixed g100 0.940/0.938, g1 0.932/0.932; vitals g100 0.910/0.899,
+g1 0.951/0.966; waveform g100 0.991/0.989, g1 0.954/0.956. Cycles/msg old->new: vitals g100 13,585->15,082 (+11%), mixed g100
+22,802->24,154; ~90% of the gap is the data-driven store path (store_program, store_rows_impl, put_fit, fill thunks: ~4.1k vs ~2.7k for
+BedRowBuilder's compiled-in rows); g1 is ~70% malloc/free + batch construction in both engines (ISS-237).
+
+Ranked candidates (G-keep: target row -1% outside the spread; no row +0.5%; canons byte-identical):
+1. ISS-237 recycled column buffers: g1 throughput ~2-3x in both engines; does not close the gap (g1 ratio would fall toward ~0.85 alone).
+2. Open runs on an empty batch that has capacity (extract.cpp:1938-1944): new-only g1 extra (40-55% of the g1 gap); after 1.
+3. ISS-264 Resolver memo / drop TextMemo: +0.5-1% ratio.
+4. Compiled row program per (binding, tag, row mask) at prepare: -0.3k to -0.6k cycles/msg (20-40% of the vitals gap); second path +
+   differential test.
+5. Message/parent fills as run cells instead of std::function per row: -0.15k to -0.3k.
+6. No per-OBX ObxRow copy in Session walk/group: -0.1k to -0.2k.
+Outlook: 3-6 together ~0.94-0.97 vitals g100; parity needs a new design (item 4 all the way: a prepare-time straight-line program per
+binding shape, ~-1.0k to -1.3k on vitals) or a gate at ~0.95.
+Owner 2026-11-15: fix outputs() (trim) and commit with the port; optimization path 1+2 (ISS-237 buffer reuse, open runs on empty
+batches with capacity), then 3 (ISS-264) and 6 (no ObxRow copy), each kept only under G-keep; re-measure; then a planner drafts the
+compiled store-program design (replaces 4 and 5) for owner review. Switch gate: new >= 0.95 x old, full-take g1 and g100, 3 corpora,
+best of 9 interleaved; a row below 0.95 goes back to the owner.

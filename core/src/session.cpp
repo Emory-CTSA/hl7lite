@@ -1260,7 +1260,12 @@ void Session::reset_stream() { s_->tres_.reset(); }
 // frugal: ISS-269
 void Session::set_debug_log(void (*fn)(void* user, const char* line), void* user) { s_->tres_.set_debug_log(fn, user); }
 BedOutputs Session::take() { return s_->take(); }
-const BedOutputs& Session::outputs() const { return s_->out_; }
+// frugal: ISS-298  exact buffers, as take() gives: an open run column is sized to its capacity with uninitialised tail bytes
+// (ISS-273); trimming closes the runs and the next add() reopens them.
+const BedOutputs& Session::outputs() const {
+  for (RecordBatch& b : s_->out_.bed) b.trim_runs();
+  return s_->out_;
+}
 const BedReport& Session::report() const { return s_->rep_; }
 void Session::reset_report() {
   s_->rep_ = {};
