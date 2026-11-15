@@ -29,8 +29,7 @@
 using namespace hl7core;
 using std::string;
 
-// ISS-298: each case runs on the old builder and on Session. At 5f (ISS-235) the old half goes: drop BedRowBuilder here.
-#define BED_TEST_CASE(name, tags) TEMPLATE_TEST_CASE(name, tags, BedRowBuilder, Session)
+// ISS-298: each case runs on the old builder and on Session. At 5f (ISS-235) the old half goes: drop BedRowBuilder from each TEMPLATE_TEST_CASE.
 
 namespace {
 
@@ -155,7 +154,7 @@ const std::int64_t kT = 1704182645LL * 1000000000LL;  // 2024-01-02T03:04:05-05:
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the generated bed kinds", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the generated bed kinds", "[bed_rows]", BedRowBuilder, Session) {
   CHECK_THROWS_AS(TestType(load(R"({"profile_format":1,"name":"t"})")), std::invalid_argument);
   CHECK_THROWS_AS(TestType(emory(), BedOptions{{"adt"}}), std::invalid_argument);  // not a bed kind
   TestType rb(emory());
@@ -172,7 +171,7 @@ BED_TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the g
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_rows]", BedRowBuilder, Session) {
   for (const string ver : {"2.3", "2.6"}) {
     TestType rb(emory());
     const string m = msh("ORU^R01", ver) + kPid + kPv1 + vitals_obr() +
@@ -240,7 +239,7 @@ BED_TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed
 // frugal: verifies REQ-068
 // frugal: verifies ISS-144
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: alarm obx_id is OBX-3 whole, its text in value_text", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: alarm obx_id is OBX-3 whole, its text in value_text", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 +
                    "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\r"
@@ -266,7 +265,7 @@ BED_TEST_CASE("bed rows: alarm obx_id is OBX-3 whole, its text in value_text", "
 // frugal: verifies ISS-151
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: multi-byte field text through the trusted appends", "[bed_rows][iss151]") {
+TEMPLATE_TEST_CASE("bed rows: multi-byte field text through the trusted appends", "[bed_rows][iss151]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6", "20240102030405-0500", "C\xC3\xA9") + kPid + kPv1 +
                    "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\r"
@@ -285,7 +284,7 @@ BED_TEST_CASE("bed rows: multi-byte field text through the trusted appends", "[b
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its OBR", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
                    "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
@@ -330,7 +329,7 @@ BED_TEST_CASE("bed rows: waveform, one row per sample OBX with the period of its
 // frugal: verifies ISS-223
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the first too_wide value records message ordinal and field byte offset", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: the first too_wide value records message ordinal and field byte offset", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   CHECK_FALSE(rb.report().first_too_wide.seen());
   const string head = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
@@ -369,7 +368,7 @@ TEST_CASE("schema: generated column indexes and field tables agree with the reco
 // frugal: verifies ISS-222
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a kind stored to with 0 rows keeps its key (touched), an untouched kind has none", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: a kind stored to with 0 rows keeps its key (touched), an untouched kind has none", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr()).err == BedErr::ok);  // an OBR without OBX: 0 rows
   CHECK(rows_of(rb, "vitals") == 0);
@@ -452,7 +451,7 @@ void check_samples(const string& f5) {
 // R25 (new engine): a `""` token is a NaN placeholder counted empty, not bad, and gives no samples_text (sample_ref null_tokens).
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: waveform samples through decode_floats match the per-token rules", "[bed_rows][iss152]") {
+TEMPLATE_TEST_CASE("bed rows: waveform samples through decode_floats match the per-token rules", "[bed_rows][iss152]", BedRowBuilder, Session) {
   for (const char* f5 : {"", "\"\"", "1", "-2.5", "x", "1^^2", "^1", "1^", "^", "~", "~~^", "1^\"\"^2", "16777217", "0.123456789",
                          "1~2^3~4", "1~x", "1e3", "+1.5", ".5", "-0", "7~8", "1^-2.5^x^^16777217^0.123456789",
                          "123456789012345", "1234567890123456", "12345678901234567", "1.25^2.5^3.75^4^5^6^7^8",
@@ -476,7 +475,7 @@ BED_TEST_CASE("bed rows: waveform samples through decode_floats match the per-to
 // frugal: verifies ISS-152
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a non-ASCII separator is a parse reject, not a throw", "[bed_rows][iss152]") {
+TEMPLATE_TEST_CASE("bed rows: a non-ASCII separator is a parse reject, not a throw", "[bed_rows][iss152]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = "MSH|\xC3\xA9~\\&|APP|FAC|R|R|20240102030405-0500||ORU^R01|C1|P|2.6\r" + kPid + kPv1 +
                    "OBR|1||X|69121\xC3\xA9MDC_OBS_WAVE_CTS\xC3\xA9MDC|||20240102030405-0500\r"
@@ -489,7 +488,7 @@ BED_TEST_CASE("bed rows: a non-ASCII separator is a parse reject, not a throw", 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-143
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a period OBX applies to the samples since the previous period, later samples are null", "[bed_rows][iss143]") {
+TEMPLATE_TEST_CASE("bed rows: a period OBX applies to the samples since the previous period, later samples are null", "[bed_rows][iss143]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
                    "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|\r"
@@ -518,7 +517,7 @@ BED_TEST_CASE("bed rows: a period OBX applies to the samples since the previous 
 // frugal: verifies ISS-143
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown unit is null and counted", "[bed_rows][iss143]") {
+TEMPLATE_TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown unit is null and counted", "[bed_rows][iss143]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
                    "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
@@ -545,7 +544,7 @@ BED_TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unk
 // frugal: verifies ISS-144
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in value_text, empty OBX-5 null", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text in value_text, empty OBX-5 null", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
                    "OBX|1|NM|1^A^MDC||\r"              // empty: null, no value_text (Q17 override)
@@ -585,7 +584,7 @@ BED_TEST_CASE("bed rows: numeric values are float32, inexact or non-numeric text
 // holds OBX-5 whole where the old one kept none (TM, NA). ST and NM agree.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: OBX-5 is typed by OBX-2 in a vitals row", "[bed_rows][r25]") {
+TEMPLATE_TEST_CASE("bed rows: OBX-5 is typed by OBX-2 in a vitals row", "[bed_rows][r25]", BedRowBuilder, Session) {
   constexpr bool is_new = std::is_same_v<TestType, Session>;
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
@@ -620,7 +619,7 @@ BED_TEST_CASE("bed rows: OBX-5 is typed by OBX-2 in a vitals row", "[bed_rows][r
 // G2: a service type outside the three IHE codes is handled by a profile layer, with no code change.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]", BedRowBuilder, Session) {
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + "OBR|1||X|99999^neuro monitoring^LOCAL|||20240102030405-0500\r" +
                    "OBX|1|NM|1^ICP^LOCAL||12|mmHg\r";
   TestType plain(emory());
@@ -644,7 +643,7 @@ BED_TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: OBRs of several kinds in one message split per OBR", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: OBRs of several kinds in one message split per OBR", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72|bpm\r" +
                    "OBR|2||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALM\r" +
@@ -666,7 +665,7 @@ BED_TEST_CASE("bed rows: OBRs of several kinds in one message split per OBR", "[
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observations", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observations", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string evn = "EVN||20240102030000-0500\r";
   REQUIRE(rb.add(msh("ADT^A01", "2.3", "20240102030405-0500", "A1") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err ==
@@ -734,7 +733,7 @@ BED_TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed obs
 // frugal: verifies REQ-068
 // frugal: verifies ISS-144
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: MSH-3/4/21 are stored whole, MSH-11 as component 1 (DV-13)", "[bed_rows][iss144]") {
+TEMPLATE_TEST_CASE("bed rows: MSH-3/4/21 are stored whole, MSH-11 as component 1 (DV-13)", "[bed_rows][iss144]", BedRowBuilder, Session) {
   auto run = [](const string& f3, const string& f4, const string& f11, const string& f21) {
     auto rb = std::make_unique<TestType>(emory());
     REQUIRE(rb->add(msh_full(f3, f4, f11, f21) + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == BedErr::ok);
@@ -780,7 +779,7 @@ BED_TEST_CASE("bed rows: MSH-3/4/21 are stored whole, MSH-11 as component 1 (DV-
 // frugal: verifies ISS-144
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or value", "[bed_rows][iss144]") {
+TEMPLATE_TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or value", "[bed_rows][iss144]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + "PID|1||MRN7||DOE^JANE|||||||||||||\"\"\r" + "PV1|1|\"\"|EUH-4TN-T434\r" +
                    "OBR|1||X|182777000^monitoring of patient^SCT|||20240102030405-0500|\"\"\r"
@@ -810,7 +809,7 @@ BED_TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or
 // is kept and counted.
 // frugal: verifies ISS-145
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: an empty pid drops the observation, a null time is kept, both counted", "[bed_rows][iss145]") {
+TEMPLATE_TEST_CASE("bed rows: an empty pid drops the observation, a null time is kept, both counted", "[bed_rows][iss145]", BedRowBuilder, Session) {
   TestType rb(emory());
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\r" + kPv1).err == BedErr::ok);              // empty PID-3
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "PID|1||\"\"\r" + kPv1).err == BedErr::ok);          // HL7 null PID-3
@@ -837,7 +836,7 @@ BED_TEST_CASE("bed rows: an empty pid drops the observation, a null time is kept
 // frugal: verifies ISS-145
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: no-pid policy per patient source, pid_conflict", "[bed_rows][iss145]") {
+TEMPLATE_TEST_CASE("bed rows: no-pid policy per patient source, pid_conflict", "[bed_rows][iss145]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string codes = "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\rOBX|3|NM|1^HR^MDC||72\r";
   // no PID: the PID observation is dropped, the OBX one is kept, the bed rows stay
@@ -883,7 +882,7 @@ bool b8(const RecordBatch& b, const char* name, std::size_t row) { return b.colu
 // frugal: verifies ISS-146
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: rejected messages are kept in message_error", "[bed_rows][iss146]") {
+TEMPLATE_TEST_CASE("bed rows: rejected messages are kept in message_error", "[bed_rows][iss146]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string adt = msh("ADT^A02", "2.6", "20240102030405-0500", "C9") + "EVN|A02|20240102040000-0500\r" + kPv1;
   const string two = msh("ORU^R01", "2.6") + msh("ORU^R01", "2.6");
@@ -921,7 +920,7 @@ BED_TEST_CASE("bed rows: rejected messages are kept in message_error", "[bed_row
 // frugal: verifies ISS-146
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: unknown dispatch is kept in message_unrouted", "[bed_rows][iss146]") {
+TEMPLATE_TEST_CASE("bed rows: unknown dispatch is kept in message_unrouted", "[bed_rows][iss146]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string orm = msh("ORM^O01^ORM_O01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r";
   const auto a = rb.add(orm, 7);
@@ -948,7 +947,7 @@ BED_TEST_CASE("bed rows: unknown dispatch is kept in message_unrouted", "[bed_ro
 // frugal: verifies ISS-146
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]") {
+TEMPLATE_TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]", BedRowBuilder, Session) {
   CHECK(emory()->error_text_max_bytes == 1048576);
   TestType rb(emory_cap(6));
   REQUIRE(rb.add("garbag\xC3\xA9", 0).err == BedErr::parse);     // 8 bytes: cut to 6
@@ -983,7 +982,7 @@ BED_TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss14
 // frugal: verifies ISS-137
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patient_to_bed row for a bed message", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patient_to_bed row for a bed message", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == BedErr::ok);
   const auto adt_rows = rb.outputs().adt_events.rows();
@@ -1008,7 +1007,7 @@ BED_TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patien
 // Q9: both patient sources of a vitals message are observations; both candidates on every row.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observations", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observations", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   // default vendor (OBR-21 matches no vendor): mrn CAPSULE:3426, first MDC:67933, last MDC:67932
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr("20240102030000-0500") +
@@ -1042,7 +1041,7 @@ BED_TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observ
 // frugal: verifies ISS-267
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream", "[bed_rows][fold]") {
+TEMPLATE_TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream", "[bed_rows][fold]", BedRowBuilder, Session) {
   const auto prof = emory();
   TestType rb(prof);
   const TimeParser tp(*prof);
@@ -1083,7 +1082,7 @@ BED_TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the str
 // frugal: verifies ISS-267
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: DST fold state survives take() across the rollback window", "[bed_rows][fold]") {
+TEMPLATE_TEST_CASE("bed rows: DST fold state survives take() across the rollback window", "[bed_rows][fold]", BedRowBuilder, Session) {
   const auto prof = emory();
   const std::vector<string> ts = {"20241103003000", "20241103015000", "20241103015800", "20241103010200",
                                   "20241103013000", "20241103021000", "20241103012000"};
@@ -1114,7 +1113,7 @@ BED_TEST_CASE("bed rows: DST fold state survives take() across the rollback wind
 // them does not advance A; the OBX order of a message does not change its times.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order and rejects do not matter", "[bed_rows][fold]") {
+TEMPLATE_TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order and rejects do not matter", "[bed_rows][fold]", BedRowBuilder, Session) {
   const auto prof = emory();
   const TimeParser tp(*prof);
   const auto oru = [](const string& app, const string& t7msh, const string& obr7, const string& obr8, const std::vector<string>& obx14) {
@@ -1154,7 +1153,7 @@ BED_TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order a
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first one", "[bed_rows]") {
+TEMPLATE_TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first one", "[bed_rows]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = "MSH#*!\\%#APP#FAC#R#R#20240102030405-0500##ORU*R01#C1!C2#P#2.6\r"
                    "PID#1##MRN7!MRN8##DOE*JANE\rPV1#1#I#EUH-4TN-T434\r"
@@ -1200,7 +1199,7 @@ PidOut pid_of(std::shared_ptr<const Profile> prof, const string& f3, const strin
 // frugal: ISS-142
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: PID-5 XPN of any component count 1..14 gives family, given, middle", "[bed_rows][iss142]") {
+TEMPLATE_TEST_CASE("bed rows: PID-5 XPN of any component count 1..14 gives family, given, middle", "[bed_rows][iss142]", BedRowBuilder, Session) {
   auto x = pid_of<TestType>(emory(), "M1", "DOE^JANE^Q");
   CHECK(x.family == "DOE");
   CHECK(x.given == "JANE");
@@ -1219,7 +1218,7 @@ BED_TEST_CASE("bed rows: PID-5 XPN of any component count 1..14 gives family, gi
 // frugal: ISS-142
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: PID-5 repetitions pick the L (legal) name, else the first", "[bed_rows][iss142]") {
+TEMPLATE_TEST_CASE("bed rows: PID-5 repetitions pick the L (legal) name, else the first", "[bed_rows][iss142]", BedRowBuilder, Session) {
   auto x = pid_of<TestType>(emory(), "M1", "ALIAS^A^^^^^A~DOE^JANE^Q^^^^L");
   CHECK((x.family == "DOE" && x.given == "JANE" && x.middle == "Q" && x.shape_errs == 0));
   x = pid_of<TestType>(emory(), "M1", "DOE^JANE^Q^^^^L~ALIAS^A^^^^^A");
@@ -1231,7 +1230,7 @@ BED_TEST_CASE("bed rows: PID-5 repetitions pick the L (legal) name, else the fir
 // frugal: ISS-142
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: PID-3 CX takes c1 for any component count; the id type option picks the repetition", "[bed_rows][iss142]") {
+TEMPLATE_TEST_CASE("bed rows: PID-3 CX takes c1 for any component count; the id type option picks the repetition", "[bed_rows][iss142]", BedRowBuilder, Session) {
   auto x = pid_of<TestType>(emory(), "123^^^HOSP^MR^FAC", "DOE^JANE");
   CHECK((x.id == "123" && x.recipe_errs == 0));
   x = pid_of<TestType>(emory(), "123^^^HOSP^MR^FAC^G^H^I^J", "DOE^JANE");  // 10 components
@@ -1253,7 +1252,7 @@ BED_TEST_CASE("bed rows: PID-3 CX takes c1 for any component count; the id type 
 // frugal: verifies ISS-153
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: OBR header columns written once per OBR match per-row values", "[bed_rows][iss153]") {
+TEMPLATE_TEST_CASE("bed rows: OBR header columns written once per OBR match per-row values", "[bed_rows][iss153]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string head = "MSH|^~\\&||FAC|R|R|20240102030405-0500||ORU^R01|C1|P|2.6|||||||||\"\"\r" + kPid + kPv1;
   const string obx = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r";
@@ -1311,7 +1310,7 @@ string bad_obx3() {  // 70 components: obx_3 fails (input_too_wide), so every ro
 // frugal: verifies ISS-154
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the OBX-3 cache is cleared when the component separator changes", "[bed_rows][iss154]") {
+TEMPLATE_TEST_CASE("bed rows: the OBX-3 cache is cleared when the component separator changes", "[bed_rows][iss154]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string obx = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r";
   const string caret = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + obx;
@@ -1334,7 +1333,7 @@ BED_TEST_CASE("bed rows: the OBX-3 cache is cleared when the component separator
 // frugal: verifies ISS-154
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: a cached failing OBX-3 counts recipe on every row, in row order with the others", "[bed_rows][iss154]") {
+TEMPLATE_TEST_CASE("bed rows: a cached failing OBX-3 counts recipe on every row, in row order with the others", "[bed_rows][iss154]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string hr = "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||1|bpm\r";
   const string bad = "OBX|2|NM|" + bad_obx3() + "||2|bpm\r";
@@ -1364,7 +1363,7 @@ BED_TEST_CASE("bed rows: a cached failing OBX-3 counts recipe on every row, in r
 // frugal: verifies ISS-154
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: vendor patient codes from the cache, per vendor, first value of each role", "[bed_rows][iss154]") {
+TEMPLATE_TEST_CASE("bed rows: vendor patient codes from the cache, per vendor, first value of each role", "[bed_rows][iss154]", BedRowBuilder, Session) {
   TestType rb(emory());
   // CAPSULE:1929 is the ge_unity mrn and no default-vendor role; MDC:67933 is the default first_name and no ge_unity role
   const string codes = "OBX|1|ST|1929^^CAPSULE||UNITYMRN\rOBX|2|ST|1929^^CAPSULE||SECOND\rOBX|3|ST|67933^FIRST^MDC||ANN\r"
@@ -1391,7 +1390,7 @@ BED_TEST_CASE("bed rows: vendor patient codes from the cache, per vendor, first 
 // frugal: verifies ISS-154
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: one time pass counts shape for a repetition after a component", "[bed_rows][iss154]") {
+TEMPLATE_TEST_CASE("bed rows: one time pass counts shape for a repetition after a component", "[bed_rows][iss154]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() +
                    "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm|||||F|||20240102030405-0500^X~Y\r"
@@ -1409,7 +1408,7 @@ BED_TEST_CASE("bed rows: one time pass counts shape for a repetition after a com
 // frugal: verifies ISS-154
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: take() reserves the next batches at the previous high-water mark, values unchanged", "[bed_rows][iss154]") {
+TEMPLATE_TEST_CASE("bed rows: take() reserves the next batches at the previous high-water mark, values unchanged", "[bed_rows][iss154]", BedRowBuilder, Session) {
   TestType rb(emory());
   string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
   for (int i = 0; i < 50; ++i) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||" + std::to_string(i) + "|bpm\r";
@@ -1440,7 +1439,7 @@ BED_TEST_CASE("bed rows: take() reserves the next batches at the previous high-w
 // frugal: verifies ISS-267
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: time counters equal the reference time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]") {
+TEMPLATE_TEST_CASE("bed rows: time counters equal the reference time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]", BedRowBuilder, Session) {
   const auto prof = emory();
   TestType rb(prof);
   const TimeParser tp(*prof);
@@ -1511,7 +1510,7 @@ string ch(std::size_t i) { return std::to_string(100000 + i) + "^CH" + std::to_s
 // frugal: verifies ISS-162
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the next message, values unchanged", "[bed_rows][iss162]") {
+TEMPLATE_TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the next message, values unchanged", "[bed_rows][iss162]", BedRowBuilder, Session) {
   TestType rb(emory());
   const std::size_t n = kDefaultMemoEntries + 10;  // the table grows (and rehashes) while the OBR's rows hold entry indexes
   string big = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + kHr + "||1|bpm\r";
@@ -1543,7 +1542,7 @@ BED_TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the nex
 // frugal: verifies ISS-162
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the OBX-3 key is the first repetition under the message's own repetition separator", "[bed_rows][iss162]") {
+TEMPLATE_TEST_CASE("bed rows: the OBX-3 key is the first repetition under the message's own repetition separator", "[bed_rows][iss162]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string obx = "OBX|1|NM|147842#X^MDC_A^MDC||72|bpm\r";
   const string tilde = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + obx;  // '#' is text: one repetition
@@ -1563,7 +1562,7 @@ BED_TEST_CASE("bed rows: the OBX-3 key is the first repetition under the message
 // frugal: verifies ISS-163
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: repetitions at the start, end and escaped, with cached bad OBX-3 and vendor codes", "[bed_rows][iss162][iss163]") {
+TEMPLATE_TEST_CASE("bed rows: repetitions at the start, end and escaped, with cached bad OBX-3 and vendor codes", "[bed_rows][iss162][iss163]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string obx = "OBX|1|NM|" + kHr + "||1|bpm\r"          // no repetition anywhere in the segment
                      "OBX|2|NM|" + bad_obx3() + "~x||2|bpm\r"  // shape + recipe
@@ -1605,7 +1604,7 @@ BED_TEST_CASE("bed rows: repetitions at the start, end and escaped, with cached 
 // frugal: verifies ISS-163
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: unusual segment names are not OBX/OBR rows, a bare OBX is", "[bed_rows][iss163]") {
+TEMPLATE_TEST_CASE("bed rows: unusual segment names are not OBX/OBR rows, a bare OBX is", "[bed_rows][iss163]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + kHr + "||1|bpm\r" + "OBXX|2|NM|" + kHr +
                    "||2|bpm\r" + string("OBX\0|3|NM|", 10) + kHr + "||3|bpm\r" + "obx|4|NM|" + kHr + "||4|bpm\rZOBX|5\r" +
@@ -1624,7 +1623,7 @@ BED_TEST_CASE("bed rows: unusual segment names are not OBX/OBR rows, a bare OBX 
 // frugal: verifies ISS-163
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: rows keep segment order across OBRs and messages, other kinds in between", "[bed_rows][iss163]") {
+TEMPLATE_TEST_CASE("bed rows: rows keep segment order across OBRs and messages, other kinds in between", "[bed_rows][iss163]", BedRowBuilder, Session) {
   TestType rb(emory());
   const string adt = msh("ADT^A01", "2.6") + kPid + kPv1;
   auto oru = [](int base) {
@@ -1719,7 +1718,7 @@ void check_against_fresh(const std::vector<string>& msgs) {
 // frugal: verifies ISS-164
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the dispatch memo answers as kind_for for OBR-4 variants, MSH-9 and separator changes", "[bed_rows][iss164]") {
+TEMPLATE_TEST_CASE("bed rows: the dispatch memo answers as kind_for for OBR-4 variants, MSH-9 and separator changes", "[bed_rows][iss164]", BedRowBuilder, Session) {
   const string obx = "OBX|1|ST|196616^MDC_EVT_ALARM^MDC||A\r";
   const string obrs = obr4("196616^MDC_EVT_ALARM^MDC", 10) + obx + obr4("196616", 11) + obx +  // c2 present, absent
                       obr4("999999^NOPE^MDC", 12) + obx + obr4("182777000^monitoring of patient^SCT", 13) + obx +  // unknown, vitals
@@ -1748,7 +1747,7 @@ BED_TEST_CASE("bed rows: the dispatch memo answers as kind_for for OBR-4 variant
 // frugal: verifies ISS-164
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: the header recipe memo counts recipe on every failing use and follows the separator", "[bed_rows][iss164]") {
+TEMPLATE_TEST_CASE("bed rows: the header recipe memo counts recipe on every failing use and follows the separator", "[bed_rows][iss164]", BedRowBuilder, Session) {
   const string bad_loc = "X^Y^Z^W^^^^^MON";  // pv1_3 rule_failed
   const string pid_bad5 = "PID|1||MRN7^^^^MR||a^b^c^d^e^f^g^h^i^j^k^l^m^n^o||19800101|F||||||||||V77\r";  // pid_5 rule `bad`
   const string pv1_bad = "PV1|1|I|" + bad_loc + "|||" + bad_loc + "||||||||||||VPV1\r";  // PV1-3 and PV1-6 fail
@@ -1782,7 +1781,7 @@ BED_TEST_CASE("bed rows: the header recipe memo counts recipe on every failing u
 // frugal: verifies ISS-164
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: alarm OBRs of 1, 2, 6, 0 and 50 rows in groups split by another kind", "[bed_rows][iss164]") {
+TEMPLATE_TEST_CASE("bed rows: alarm OBRs of 1, 2, 6, 0 and 50 rows in groups split by another kind", "[bed_rows][iss164]", BedRowBuilder, Session) {
   const std::vector<int> sizes = {1, 2, -3, 6, 0, 50};  // negative: a vitals OBR of that many rows (ends a group)
   auto message = [&](const string& id) {
     string m = msh("ORU^R01", "2.6", "20240102030405-0500", id) + kPid + kPv1;
@@ -1851,7 +1850,7 @@ BED_TEST_CASE("bed rows: alarm OBRs of 1, 2, 6, 0 and 50 rows in groups split by
 // frugal: verifies ISS-164
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: builders in several threads on one profile give identical batches", "[bed_rows][iss164][threads]") {
+TEMPLATE_TEST_CASE("bed rows: builders in several threads on one profile give identical batches", "[bed_rows][iss164][threads]", BedRowBuilder, Session) {
   const auto p = emory();
   std::vector<string> msgs;
   for (int i = 0; i < 40; ++i) {
@@ -1887,7 +1886,7 @@ BED_TEST_CASE("bed rows: builders in several threads on one profile give identic
 // outputs() between add() calls gives exact buffers, as take() does: no column holds bytes past its logical end (the new engine's
 // open runs are sized to capacity with uninitialised tail bytes, ISS-273), and the next add() goes on correctly.
 // frugal: verifies ISS-298
-BED_TEST_CASE("bed rows: outputs() between adds has exact buffers", "[bed_rows][iss298]") {
+TEMPLATE_TEST_CASE("bed rows: outputs() between adds has exact buffers", "[bed_rows][iss298]", BedRowBuilder, Session) {
   const auto p = emory();
   TestType rb(p);
   auto msg = [](int i) {
@@ -1927,7 +1926,7 @@ BED_TEST_CASE("bed rows: outputs() between adds has exact buffers", "[bed_rows][
 // OBX-14 01:58, 01:59, 01:00, 01:01 -> F, F, S, S; OBR-7 01:50 F with OBR-8 01:10 (more than K before it) S. Lord_Howe: L 30.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves from its content", "[bed_rows][fold][iss268]") {
+TEMPLATE_TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves from its content", "[bed_rows][fold][iss268]", BedRowBuilder, Session) {
   struct Case {
     const char *zone, *far, *obr7, *obr8, *x[4], *first_off, *second_off;
   };
@@ -1968,7 +1967,7 @@ BED_TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves
 // ambiguous, rule 5 end before start), counted at add()'s end; a rejected message between them adds nothing.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-BED_TEST_CASE("bed rows: fold anomaly counters per kind; a reject adds nothing", "[bed_rows][fold][iss269]") {
+TEMPLATE_TEST_CASE("bed rows: fold anomaly counters per kind; a reject adds nothing", "[bed_rows][fold][iss269]", BedRowBuilder, Session) {
   struct Step {
     const char *app, *msh7, *obr7, *obr8, *x14;
     std::uint64_t ooo, amb, dnl, ebs, unr;
