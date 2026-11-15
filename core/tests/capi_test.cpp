@@ -680,6 +680,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
   snap(now);
   for (int i = 0; i < HL7C_WARN_COUNT; ++i) CHECK(sum[i] == now[i] - before[i]);
   hl7c_session_free(s);
+  hl7c_profile_free(p);
 }
 
 // ISS-145/146: the message_unrouted / message_error take slots and the patient_to_bed counters; ABI 6 has one take()

@@ -32,14 +32,17 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 if(HL7CORE_WERROR)
     add_compile_options(-Werror)  # ISS-110
 endif()
+# frugal: ISS-291
+# -march applies to every build type, so Debug runs the production tier. x86-64-v3 is a portable floor (AVX2 needed);
+# set HL7CORE_MARCH=x86-64 (SSE2) or native on a CPU without AVX2.
+if(NOT HL7CORE_MARCH)
+    set(HL7CORE_MARCH "x86-64-v3")
+endif()
+add_compile_options(-march=${HL7CORE_MARCH})
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(-g3 -O0)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
-    # x86-64-v3 is a portable floor; set HL7CORE_MARCH=native for host-only builds.
-    if(NOT HL7CORE_MARCH)
-        set(HL7CORE_MARCH "x86-64-v3")
-    endif()
-    add_compile_options(-O3 -march=${HL7CORE_MARCH})
+    add_compile_options(-O3)
     add_compile_definitions(NDEBUG)
 endif()
 if(HL7CORE_ENABLE_ASAN)

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 
 using namespace hl7core;
@@ -606,4 +607,26 @@ TEST_CASE("simd parity: number characters as separators") {
     }
   }
   report("number_char_seps", t);
+}
+
+// The build's -march tier is the one compiled (every build type), and HL7CORE_FORCE_SCALAR turns off every vector tier
+// (HL7CORE_HAVE_SSE2 gates the SSE2 list_gaps in extract.cpp too).
+// frugal: verifies ISS-291, REQ-065
+TEST_CASE("simd tier: -march and FORCE_SCALAR reach the compiled tier") {
+  [[maybe_unused]] const std::string march = HL7CORE_TEST_MARCH;
+#if defined(HL7CORE_FORCE_SCALAR)
+#if defined(HL7CORE_HAVE_SSE2) || defined(HL7CORE_HAVE_AVX2)
+  FAIL("FORCE_SCALAR build defines a vector tier macro");
+#endif
+  SUCCEED("scalar build: no vector tier macro");
+#else
+  const bool avx2 =
+#if defined(HL7CORE_HAVE_AVX2)
+      true;
+#else
+      false;
+#endif
+  if (march == "x86-64-v3") CHECK(avx2);
+  if (march == "x86-64") CHECK_FALSE(avx2);
+#endif
 }

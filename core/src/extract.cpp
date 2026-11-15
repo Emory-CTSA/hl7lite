@@ -12,7 +12,7 @@
 
 #include "hl7core/generated/routing_tables.hpp"
 
-#if defined(__SSE2__)
+#if defined(HL7CORE_HAVE_SSE2)   // frugal: ISS-291 (HL7CORE_FORCE_SCALAR covers list_gaps)
 #include <emmintrin.h>
 #endif
 
@@ -181,7 +181,7 @@ void list_gaps(std::string_view t, const Separators& s, const std::vector<std::s
   g.clear();
   std::size_t nb = 0, seps = 0, i = 0;
   bool prev = true;   // the byte before i is a separator; true at the start, where a separator ends an empty first position
-#if defined(__SSE2__)
+#if defined(HL7CORE_HAVE_SSE2)
   const __m128i vr = _mm_set1_epi8(s.rep), vc = _mm_set1_epi8(s.comp);
   for (; i + 16 <= t.size(); i += 16) {
     if (!empties && nb == bad.size()) return;

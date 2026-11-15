@@ -19,6 +19,7 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
                            HL7CORE_EXTRACT_ORACLE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/extract_oracle.txt"
                            HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core"
                            HL7CORE_SYNTH_DIR="${PROJECT_SOURCE_DIR}/bench/data/synth")
+set_source_files_properties(simd_parity_test.cpp PROPERTIES COMPILE_DEFINITIONS HL7CORE_TEST_MARCH="${HL7CORE_MARCH}")
 include(Catch)
 # One ctest entry per TEST_CASE, named PREFIX + source name (frugal selects by name); frugal: implements ISS-248
 catch_discover_tests(hl7core_tests TEST_PREFIX "core:" PROPERTIES LABELS unit)
