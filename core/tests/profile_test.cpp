@@ -375,3 +375,15 @@ TEST_CASE("the loader ignores the examples key, whatever its shape") {
     CHECK(r.ok());
   }
 }
+
+// frugal: verifies ISS-288
+TEST_CASE("check_site_profile: missing_key at /kinds without a kinds block, ok with one", "[profile][iss288]") {
+  const LoadResult bare = load_profile(R"({"profile_format":1,"name":"t"})");
+  REQUIRE(bare.ok());
+  const ProfileError e = check_site_profile(*bare.profile);
+  CHECK(e.code == ProfileErr::missing_key);
+  CHECK(e.path == "/kinds");
+  const LoadResult with = load_profile(R"({"profile_format":1,"name":"t","kinds":{}})");
+  REQUIRE(with.ok());
+  CHECK(check_site_profile(*with.profile).ok());
+}

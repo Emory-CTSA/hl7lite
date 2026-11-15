@@ -568,7 +568,7 @@ hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profile** out,
   try {
     const std::string_view js = len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len));
     const hl7core::LoadResult lr = hl7core::load_profile(js);
-    hl7core::ProfileError pe = lr.ok() ? hl7core::BedRowBuilder::check(*lr.profile) : lr.error;
+    hl7core::ProfileError pe = lr.ok() ? hl7core::check_site_profile(*lr.profile) : lr.error;
     if (!pe.ok()) {
       if (error) {
         error->code = static_cast<int32_t>(pe.code);

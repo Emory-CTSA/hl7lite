@@ -128,7 +128,7 @@ flowchart TD
   pyapi --> core_ext --> capi
   capi -->|hl7c_session, until phase 2| bedrows
   capi -->|hl7c_extractor| extractor
-  capi -->|hl7c_profile; BedRowBuilder::check| profile
+  capi -->|hl7c_profile; check_site_profile| profile
   capi -->|hl7c_batch| batch
   capi -->|split_spans| splitter
 
@@ -140,7 +140,7 @@ flowchart TD
 
   session --> extractor
   session --> resolver
-  session -->|Bed* types, Session::check| bedrows
+  session -->|Bed* types| bedrows
 
   extractor --> message
   extractor --> router
@@ -185,7 +185,7 @@ Main call paths:
    and the bench_c scan.
 
 What the graph shows: every edge points down once `PlanExtractor` sits in core/parse; two Session implementations coexist until
-5f; `Session::check` delegates to `BedRowBuilder::check` and profile load calls it (N7: move into the loader before 5f);
+5f; the site-profile check is `check_site_profile` in the loader (N7 done ISS-288);
 `_bench` is the only binding that skips the C ABI.
 
 ---
@@ -250,7 +250,7 @@ unless stated.
 | `hl7c_extractor_store_message`, `hl7c_extractor_store_rows`, `hl7c_extractor_store` | hl7core_c.h | one row per message / per row segment / either, with `source_offset` (ISS-283) | `store`: B (only store call Python uses), no C test; `store_message`: T, no C test; `store_rows`: T | `store_message`/`store_rows` superseded by `store` in practice | keep (2026-11-07). Decided (owner Q3, 2026-11-14): drop `store_message`, `store_rows` before the freeze (N5) | |
 | `hl7c_extractor_report`, `hl7c_extractor_counter`, `hl7c_extractor_reset_report`, `hl7c_extractor_set_debug_log` | hl7core_c.h | counters as struct (superseded) / by name (ISS-224); zero; fold-anomaly debug sink (ISS-269) | `report`: T only; others B; `counter`, `reset_report`, `set_debug_log`: no C test | - | drop `hl7c_extractor_report` before the freeze (N5, Q3) | |
 | `hl7c_profile`, `hl7c_profile_error`, `HL7C_FAMILY_*` (3), `hl7c_kind_info` (`name`, `record`, `family`, `record_id`) | hl7core_c.h | site Profile handle; load error with JSON pointer; message kind info | B, T | - | done 4b8ba2e (R22: `record`/`record_id`); glossary site rename: decided, apply ISS-200 pending | |
-| `hl7c_profile_load/free/name/zone/fixed_offset/kind_count/kind` | hl7core_c.h | load/validate; read name, zone, fixed offset (ISS-245), kinds | B, T; `name`, `zone`, `fixed_offset`, `kind_count`, `kind`: no C test | load validates through `BedRowBuilder::check` (N7) | move validation into the loader before 5f (N7, ISS-235) | |
+| `hl7c_profile_load/free/name/zone/fixed_offset/kind_count/kind` | hl7core_c.h | load/validate; read name, zone, fixed offset (ISS-245), kinds | B, T; `name`, `zone`, `fixed_offset`, `kind_count`, `kind`: no C test | load validates through `check_site_profile` (N7 done ISS-288) | - | |
 | `hl7c_session`, `HL7C_SESSION_NO_PATIENT_TO_BED/NO_ADT`, `hl7c_session_create/free/bed_count/bed_kind` | hl7core_c.h | streaming ingest handle (holds a `BedRowBuilder` until phase 2); output switches; bed outputs | B, T | header comment cites bed_rows.hpp (N12) | cabi; N3 | |
 | `HL7C_BED_*` (6), `HL7C_WARN_COUNT`, `hl7c_outcome` | hl7core_c.h | reject/count codes; per-message result incl. `warn[5]` (ISS-242) | B, T | NAME (Bed* on the new Session, N3) | `HL7C_BED_*` / `HL7C_ENUM_BED_ERROR` -> `Session*` names while ABI 6 is unreleased (Q10) | |
 | `hl7c_session_add`, `hl7c_session_add_many` | hl7core_c.h | add one / n messages with source offsets | B, T; `add`: no C test | - | done 4b8ba2e: `add_many` added (ISS-208), `hl7c_session_add_buffer` removed (R17) | |
@@ -268,7 +268,7 @@ Owner, 2026-10-31: the C ABI gets its own top-level directory, `cabi/` (libhl7co
 - `check_bindings` / `store` (extractor bind validation and message-to-column store): move into `PlanExtractor` (bind validation
   is core logic, CON-010).
 - `split_spans`: move to core/parse/framing; `hl7c_split_buffer` stays a forwarder.
-- `struct hl7c_session` holds a `BedRowBuilder` and profile load calls `BedRowBuilder::check`: both go at the phase-2 switch / 5f.
+- `struct hl7c_session` holds a `BedRowBuilder` and profile load calls `check_site_profile` (N7 done ISS-288): the builder goes at the phase-2 switch / 5f.
 
 Role of the C ABI: DES-008 (CAP-004, REQ-027): "schema files plus a plain C ABI plus a conformance suite"; REQ-067, REQ-069.
 
@@ -328,7 +328,7 @@ ABI-visible: no. Removed since 2026-11-07: `Message::emit`, `unescape` (test-onl
 | `PlanEntry`, `plan_shape`, `plan_maxc`, `PlanRef`, `Routing*Spec`, `routing_key`, `RoutingTable`, `routing_version_index`, `engine_plan`, `obx5_plan`, `routing_err_name`, `build_routing` | router.hpp | the parse_plan | P, Bn, MB, T | - | core/parse/dispatch; glossary parse_plan / parse_plan_routing: decided, apply ISS-200 pending | |
 | `SliceRec`, `slice_field`, `slice_into` | slicer.hpp | cut a field into the pieces a plan names | P, Bn, MB, T | - | core/parse/dispatch | |
 | `TextDictionary`, `PlanExtractor` (`set_value_rules`, `has_rules`, `plan`, `obx5`, `put`, store calls) | extract.hpp (637), extract.cpp (2106) | generic extractor; also the engine under the step-5e Session | P (C ABI, `Session`), Bn, T | extract.cpp tripled since 1dc1fb4 (N15) | core/parse; split extract.cpp (R27) | |
-| `Session` (`check`, `add`, `reset_stream`, `set_debug_log`, `take`, `outputs`, `report`, `reset_report`) | session.hpp (57), session.cpp (1271) | step-5e Session: site layer over `PlanExtractor` | runner `--new-session`, T | `check` delegates to `BedRowBuilder::check` (N7); returns `BedOutputs`/`BedReport` (N3); parses schemagen `source:` strings at run time (`parse_source`, `logic_error`, N16); helpers duplicated from bed_rows (N8) | core/parse; phase-2 switch, then 5f (ISS-235) | |
+| `Session` (`add`, `reset_stream`, `set_debug_log`, `take`, `outputs`, `report`, `reset_report`) | session.hpp (57), session.cpp (1271) | step-5e Session: site layer over `PlanExtractor` | runner `--new-session`, T | `check` is gone (N7 done ISS-288); returns `BedOutputs`/`BedReport` (N3); parses schemagen `source:` strings at run time (`parse_source`, `logic_error`, N16); helpers duplicated from bed_rows (N8) | core/parse; phase-2 switch, then 5f (ISS-235) | |
 | `BedOptions`, `BedReport`, `BedOutputs` (`find`), `BedRowBuilder`, `bed_err_name` | bed_rows.hpp (402), bed_rows.cpp (1366) | shipped builder behind `hl7c_session_*` | P (C ABI), Bn (runner `full`), T | OBX-5 bypasses the parse_plan; `BedOutputs::find` tests only | delete at 5f (ISS-235); `BedOutputs::find` and duplicates in ISS-235 (owner 2026-11-14) | Rec. 1 |
 | `Profile` structs, `profile_err_name`, `load_profile`, `regex_in_subset`, `KindSpec` | profile.hpp; profile.cpp (734), profile_loader.hpp (281), recipe_compile.cpp (651) | site Profile model and loader (1666 lines in all) | P, tools/profile, T | `KindSpec::output` (N4); examples parsed by the profile tool (ISS-286) | core/parse/sites; glossary site: decided, apply ISS-200 pending | |
 | `Result`, `Resolver` (`begin_message`, `resolve`, `find`, memo counters), `code_name` | recipe.hpp, recipe.cpp (427) | evaluates recipes and dispatch rules | P (bed_rows, session, PlanExtractor), T | - | core/parse/sites | |

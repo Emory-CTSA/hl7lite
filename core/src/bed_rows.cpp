@@ -348,18 +348,9 @@ bool text_only(const Cond& c) {
 }
 }  // namespace
 
-ProfileError BedRowBuilder::check(const Profile& p) {
-  ProfileError e;
-  if (!p.has_kinds) {
-    e.code = ProfileErr::missing_key;
-    e.path = "/kinds";
-  }
-  return e;
-}
-
 BedRowBuilder::BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions opt)
     : prof_(std::move(profile)), opt_(std::move(opt)), tp_(*prof_), res_(prof_) {
-  if (!check(*prof_).ok()) throw std::invalid_argument("bed rows: the profile has no kinds block");
+  if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("bed rows: the profile has no kinds block");
   for (const KindSpec& k : prof_->kinds) {
     if (k.family != KindSpec::Family::bed) continue;
     if (!opt_.kinds.empty() && std::find(opt_.kinds.begin(), opt_.kinds.end(), k.name) == opt_.kinds.end()) continue;

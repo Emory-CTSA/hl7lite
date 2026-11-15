@@ -390,7 +390,7 @@ struct Session::State {
   std::vector<const KindSpec*> bed_specs_;
 
   State(std::shared_ptr<const Profile> p, BedOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
-    if (!BedRowBuilder::check(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
+    if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (!opt_.kinds.empty() && std::find(opt_.kinds.begin(), opt_.kinds.end(), k.name) == opt_.kinds.end()) continue;

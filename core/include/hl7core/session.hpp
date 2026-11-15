@@ -28,8 +28,6 @@ namespace hl7core {
 class Session {
  public:
   using Outcome = BedRowBuilder::Outcome;
-  // ok, or missing_key at /kinds (as BedRowBuilder::check).
-  static ProfileError check(const Profile& p) { return BedRowBuilder::check(p); }
   // Throws std::invalid_argument as BedRowBuilder does; std::logic_error when a bed record's column has a source or a derived
   // name this layer does not know (a schema change the site layer must follow).
   explicit Session(std::shared_ptr<const Profile> profile, BedOptions opt = {});

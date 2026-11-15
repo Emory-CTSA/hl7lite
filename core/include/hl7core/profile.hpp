@@ -309,6 +309,10 @@ struct LoadResult {
 // frugal: REQ-019
 LoadResult load_profile(std::string_view json);
 
+// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_profile_load, Session and BedRowBuilder.
+// frugal: ISS-288
+ProfileError check_site_profile(const Profile& p);
+
 // RE2-compatible subset check used by the loader: no backreferences, no lookahead or lookbehind, no named groups,
 // no inline flags. Does not compile the pattern.
 bool regex_in_subset(std::string_view pattern);

@@ -286,9 +286,7 @@ int bed_schema_kind(std::string_view output);
 // frugal: REQ-068
 class BedRowBuilder {
  public:
-  // ok, or missing_key at /kinds when the profile has no `kinds` block (a dispatched kind would have no layout).
-  static ProfileError check(const Profile& p);
-  // Throws std::invalid_argument when check() fails or an option names a kind that is not a bed kind of the profile.
+  // Throws std::invalid_argument when check_site_profile() fails or an option names a kind that is not a bed kind of the profile.
   explicit BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions opt = {});
   BedRowBuilder(const BedRowBuilder&) = delete;  // tres_ points at tp_
   BedRowBuilder& operator=(const BedRowBuilder&) = delete;

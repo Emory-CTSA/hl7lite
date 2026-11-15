@@ -143,7 +143,6 @@ const std::int64_t kT = 1704182645LL * 1000000000LL;  // 2024-01-02T03:04:05-05:
 // frugal: verifies REQ-068
 TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the generated bed kinds", "[bed_rows]") {
   CHECK_THROWS_AS(BedRowBuilder(load(R"({"profile_format":1,"name":"t"})")), std::invalid_argument);
-  CHECK(BedRowBuilder::check(*load(R"({"profile_format":1,"name":"t"})")).path == "/kinds");
   CHECK_THROWS_AS(BedRowBuilder(emory(), BedOptions{{"adt"}}), std::invalid_argument);  // not a bed kind
   BedRowBuilder rb(emory());
   const BedOutputs& o = rb.outputs();

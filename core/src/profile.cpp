@@ -649,4 +649,14 @@ LoadResult load_profile(std::string_view text) {
   return r;
 }
 
+// frugal: ISS-288
+ProfileError check_site_profile(const Profile& p) {
+  ProfileError e;
+  if (!p.has_kinds) {
+    e.code = ProfileErr::missing_key;
+    e.path = "/kinds";
+  }
+  return e;
+}
+
 }  // namespace hl7core
