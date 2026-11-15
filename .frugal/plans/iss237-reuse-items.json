@@ -1,0 +1,11 @@
+[
+ {"ref":"$runs","type":"issue","title":"Open runs on an empty batch whose run columns have capacity","tags":["task"],
+  "body":"Plan .frugal/plans/iss237-reuse.md #2. PlanExtractor stores a call into a batch with no rows in append mode (extract.cpp set_view(b.rows()!=0)): the new-only g1 extra (append_bytes_trusted, put_null, set_view swaps; ~1.5k-3k cycles/msg). Rule: runs view also when every run column's capacity holds this call's rows (RecordBatch::run_capacity, from batch state, no literal); every PlanExtractor caller (owner D3). Depends on ISS-237. Gate: G-keep on new g1; canons byte-identical. Risk: open_run zeroes to capacity.",
+  "links":{"part_of":["ISS-202"],"depends_on":["ISS-237"]}},
+ {"ref":"$pstat","type":"issue","title":"pstat.py hard-codes core 7 and load 2.0; lacks old rows and best-of","tags":["bug"],
+  "body":"tools/pstat.py:29 taskset -c 7 and :23 load < 2.0 are hardware literals (rule 2); no old-engine (BedRowBuilder) rows; mean of perf stat -r N in one A-then-B block instead of best-of-N interleaved; temp dir leaks; runs at import. Fix (owner D5): main(); core = highest CPU in os.sched_getaffinity(0); load threshold 25% of allowed CPUs; old g1/g100 rows; -r 1 alternating A/B, min and spread; remove tmp. Test tests/test_tools_pstat.py.",
+  "links":{"part_of":["ISS-202"]}},
+ {"ref":"$buf","type":"issue","title":"Buffer type with detach/adopt (64-byte alignment, realloc) for column storage","tags":["task"],
+  "body":"Owner 2026-11-15 (iss237-reuse.md D1): ISS-237 recycles whole column tables through a pool instead; the 2026-11-08 Buffer type idea (aligned storage, realloc growth, detach/adopt) is its own item, measured on its own after ISS-237 under G-keep.",
+  "links":{"part_of":["REQ-034"]}}
+]
