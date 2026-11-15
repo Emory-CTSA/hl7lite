@@ -1,0 +1,5 @@
+[
+ {"ref": "$port", "type": "issue", "title": "Port bed_rows_test to run on both Session engines before the switch", "tags": ["task"],
+  "body": "Owner 2026-11-15 (step5-refactor.md A0): core/tests/bed_rows_test.cpp (52 cases) tests only BedRowBuilder; 5f (ISS-235) deletes it. Template each case over both builders (like conformance_test's run_session<T>), with the planned R25 differences (OBX-5 typed by OBX-2: 02 DTM/TM/CWE/CE value null, TM value_text, 03 NA value null) encoded per case. At 5f the old-builder half is dropped and the file becomes session_test.cpp. Markers: verifies REQ-068, ISS-234. Gate: both halves green; no product code change.",
+  "links": {"part_of": ["ISS-235"]}}
+]
