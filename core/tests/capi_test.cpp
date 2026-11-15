@@ -4,6 +4,7 @@
 #include <fstream>
 #include <span>
 #include <string>
+#include <thread>
 
 #include <vector>
 
@@ -1095,4 +1096,77 @@ TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions
   CHECK(empty == 1);
   hl7c_batch_free(b);
   hl7c_extractor_free(e);
+}
+
+namespace {
+// every top-level column's validity, data and offsets bytes (logical lengths) of a taken batch
+std::string spans_of(const hl7c_batch* b) {
+  std::string s;
+  for (int32_t c = 0; c < hl7c_batch_column_count(b); ++c) {
+    hl7c_span sp{};
+    for (int k = 0; k < 3; ++k) {
+      const hl7c_status st = k == 0 ? hl7c_column_validity(b, c, &sp) : k == 1 ? hl7c_column_data(b, c, -1, &sp)
+                                                                                : hl7c_column_offsets(b, c, -1, &sp);
+      s += std::to_string(st.code) + ":";
+      if (st.code == HL7C_OK && sp.ptr) s.append(static_cast<const char*>(sp.ptr), static_cast<std::size_t>(sp.len * sp.elem_size));
+      s += "|";
+    }
+  }
+  return s;
+}
+std::string spans_of(const Taken& t) {
+  std::string s;
+  for (const hl7c_batch* b : t.b) s += spans_of(b) + "#";
+  return s;
+}
+}  // namespace
+
+// frugal: verifies ISS-237
+TEST_CASE("c abi: freed batches are reused; kept batches stay equal; free after the session and on another thread", "[capi][bed][iss237]") {
+  hl7c_profile* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const std::string corpus = fixture_text("corpus_lf.hl7");
+  hl7c_outcome o;
+  std::vector<int64_t> off(5), len(5);
+  int64_t nmsg = 0;
+  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 5, &nmsg).code ==
+          HL7C_OK);
+  REQUIRE(nmsg == 5);
+  auto add_all = [&] {
+    for (std::size_t i = 0; i < 5; ++i)
+      REQUIRE(hl7c_session_add(s, corpus.data() + off[i], len[i], off[i], &o).code == HL7C_OK);
+  };
+  add_all();
+  Taken kept;
+  take_all(s, kept);
+  const std::string want = spans_of(kept);
+  for (int i = 0; i < 5; ++i) {   // take, free: the freed columns come back to later takes
+    add_all();
+    Taken t;
+    take_all(s, t);
+    CHECK(spans_of(t) == want);
+  }
+  CHECK(spans_of(kept) == want);
+  add_all();
+  auto* late = new Taken;
+  take_all(s, *late);
+  Taken other;
+  add_all();
+  take_all(s, other);
+  std::thread th([&other] {   // freed on another thread while the session takes (TSan)
+    for (hl7c_batch* x : other.b) hl7c_batch_free(x);
+    other.b.clear();
+  });
+  for (int i = 0; i < 3; ++i) {
+    add_all();
+    Taken t;
+    take_all(s, t);
+    CHECK(spans_of(t) == want);
+  }
+  th.join();
+  hl7c_session_free(s);            // batches outlive the session (ASan: no use after free)
+  CHECK(spans_of(*late) == want);
+  delete late;
+  hl7c_profile_free(p);
 }

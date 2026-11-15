@@ -276,7 +276,8 @@ HL7C_API hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t spl
 HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
 /* Moves the batches out: n must be bed_count + HL7C_SESSION_TAKE_FIXED, else HL7C_E_RANGE. out[i] for i < bed_count = the
  * batch of bed kind i, then adt_event, patient_to_bed, message_unrouted, message_error. Each is a new batch the caller
- * frees; the session starts new, empty ones. */
+ * frees; the session starts new, empty ones. A freed batch's buffers go back to its session for a later take to reuse
+ * (ISS-237); batches may be freed on any thread, before or after the session. */
 #define HL7C_SESSION_TAKE_FIXED 4
 HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
 

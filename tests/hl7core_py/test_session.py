@@ -699,3 +699,29 @@ def test_fold_anomaly_counters_and_debug_lines_on_the_hl7core_logger(prof, caplo
     assert lines == ["hl7core: fold_unresolved message 0 MSH[1]-7 (rule 6)", "hl7core: fold_out_of_order message 1 MSH[1]-7 (rule 3b)"]
     assert all(r.levelname == "DEBUG" for r in caplog.records if r.name == "hl7core")
     assert not any("2020" in x or "F1" in x or "F2" in x for x in lines)   # no time text, no MSH-10
+
+
+# frugal: verifies ISS-237
+def test_kept_numpy_views_and_arrow_tables_survive_batch_reuse(prof):
+    """Outputs dropped after take() give their buffers back for reuse; views and zero-copy Arrow tables kept from an
+    earlier take() (they keep their batch alive) stay equal to a copy made at take time."""
+    pa = pytest.importorskip("pyarrow")
+    msgs = [fixture_bytes(f"{k}.hl7") for k in ("vitals", "alarm", "waveform", "adt")]
+    s = hc.Session(prof)
+    for m in msgs:
+        s.add(m)
+    out = s.take()
+    v = out.bed["vitals"]
+    views = {c: v.column(c) for c in ("msg_time_ns", "value", "seq")}
+    copies = {c: a.copy() for c, a in views.items()}
+    tables = out.to_arrow()
+    want = {k: t.to_pylist() for k, t in out.to_arrow(copy=True).items()}
+    del out, v
+    for _ in range(5):
+        for m in msgs:
+            s.add(m)
+        s.take()  # dropped at once: its buffers go back to the session
+    for c, a in views.items():
+        np.testing.assert_array_equal(a, copies[c])
+    assert {k: t.to_pylist() for k, t in tables.items()} == want
+    assert isinstance(next(iter(tables.values())), pa.Table)

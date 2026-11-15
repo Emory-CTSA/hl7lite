@@ -289,6 +289,7 @@ class BedRowBuilder {
   // Throws std::invalid_argument when check_site_profile() fails or an option names a kind that is not a bed kind of the profile.
   explicit BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions opt = {});
   BedRowBuilder(const BedRowBuilder&) = delete;  // tres_ points at tp_
+  ~BedRowBuilder();  // frugal: ISS-237  closes pool_ (batches still out free their columns)
   BedRowBuilder& operator=(const BedRowBuilder&) = delete;
 
   struct Outcome {
@@ -331,7 +332,6 @@ class BedRowBuilder {
   // frugal: ISS-223  a too_wide value in `field` (a slice of the message body): the first one records message ordinal + byte offset
   void note_too_wide(std::string_view field);
   void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
-  BedOutputs fresh() const;
   // frugal: ISS-164  the rows of consecutive OBRs [first, last) of one bed kind: one walk each, then the message columns
   // once and one Run for all their rows; pat: the first OBR scans the vendor patient codes (its OBR-7 in pat->obr_time)
   std::size_t oru(const bed_detail::Obr* first, const bed_detail::Obr* last, const Header& h, int& seq, std::int32_t len,
@@ -391,6 +391,7 @@ class BedRowBuilder {
   BedOutputs out_;
   std::vector<std::string> bed_names_;      // bed kinds, profile order (out_.bed_kinds)
   std::vector<const KindSpec*> bed_specs_;  // parallel to bed_names_
+  std::shared_ptr<BatchPool> pool_;  // frugal: ISS-237  recycled output columns (take())
 };
 
 }  // namespace hl7core

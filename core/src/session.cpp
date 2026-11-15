@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "batch_pool.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/text.hpp"
 
@@ -388,6 +389,7 @@ struct Session::State {
   std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
   std::vector<const KindSpec*> bed_specs_;
+  std::shared_ptr<BatchPool> pool_;   // frugal: ISS-237  recycled output columns (take())
 
   State(std::shared_ptr<const Profile> p, BedOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
     if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
@@ -427,8 +429,10 @@ struct Session::State {
       }
     }
     sfill_ = [this](std::size_t item, std::size_t seg) { fill(item, seg); };
-    out_ = fresh();
+    pool_ = std::make_shared<BatchPool>(bed_specs_.size() + kBedFixedOutputs);
+    refill(out_, pool_, bed_names_, bed_specs_, nullptr);
   }
+  ~State() { pool_->close(); }   // frugal: ISS-237  batches still out free their columns
 
   // frugal: ISS-234  Q5: the binding of bed record `rec` from the generated column indexes and column sources
   void make_bind(int rec) {
@@ -502,23 +506,9 @@ struct Session::State {
     bd.ex->set_time_apart(true);
   }
 
-  BedOutputs fresh() const {
-    BedOutputs o;
-    o.bed_kinds = bed_names_;
-    for (const KindSpec* k : bed_specs_) o.bed.emplace_back(bed_schema_kind(k->output));
-    return o;
-  }
-
   BedOutputs take() {
     for (RecordBatch& b : out_.bed) b.trim_runs();   // frugal: ISS-273  the batches leave with exact buffers
-    BedOutputs o = std::move(out_);
-    out_ = fresh();
-    for (std::size_t i = 0; i < out_.bed.size() && i < o.bed.size(); ++i) out_.bed[i].reserve_like(o.bed[i]);
-    out_.adt_events.reserve_like(o.adt_events);
-    out_.patient_to_bed.reserve_like(o.patient_to_bed);
-    out_.message_unrouted.reserve_like(o.message_unrouted);
-    out_.message_error.reserve_like(o.message_error);
-    return o;
+    return take_outputs(out_, pool_, bed_names_, bed_specs_);   // frugal: ISS-237
   }
 
   void count(BedErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }

@@ -190,6 +190,8 @@ enum class Scan;  // message.hpp
 bool valid_utf8_as(Scan k, std::string_view s);
 }  // namespace detail
 
+class BatchPool;  // frugal: ISS-237  core/src/batch_pool.hpp
+
 // frugal: DES-013
 // frugal: REQ-022
 // frugal: REQ-024
@@ -199,6 +201,19 @@ class RecordBatch {
   explicit RecordBatch(std::span<const ColumnDesc> cols, ReserveHint hint = {});
   // Batch for a generated record (hl7c_record value).
   explicit RecordBatch(int kind, ReserveHint hint = {});
+  // frugal: ISS-237  a batch from a builder's take() is linked to the builder's pool: when it is destroyed (or assigned over) its
+  // columns go back there for a later take() to reuse. A move carries the link; a copy is a plain, unlinked batch.
+  RecordBatch(const RecordBatch& o) : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_) {}
+  RecordBatch(RecordBatch&& o) noexcept
+      : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), home_(std::move(o.home_)), slot_(o.slot_) {}
+  RecordBatch& operator=(const RecordBatch& o) {
+    if (this != &o) *this = RecordBatch(o);
+    return *this;
+  }
+  RecordBatch& operator=(RecordBatch&& o) noexcept;
+  ~RecordBatch() {
+    if (home_) release();
+  }
 
   int kind() const { return kind_; }  // -1 for a custom table
   std::int64_t rows() const { return rows_; }
@@ -318,6 +333,9 @@ class RecordBatch {
   void discard_runs() noexcept { discard_open_rows(), run_token_ = 0; }
 
  private:
+  friend class BatchPool;
+  RecordBatch(std::vector<Column>&& cols, int kind) noexcept : cols_(std::move(cols)), kind_(kind) {}  // a pool spare, reset
+  void release() noexcept;   // columns back to home_ (batch_pool.cpp)
   static void reserve_like(Column& c, const Column& o) {
     c.validity.reserve(o.validity.size());
     c.data.reserve(o.data.size());
@@ -328,6 +346,8 @@ class RecordBatch {
   std::int64_t rows_ = 0;
   int kind_ = -1;
   std::uint64_t run_token_ = 0;   // frugal: ISS-273  0: exact buffers
+  std::shared_ptr<BatchPool> home_;   // frugal: ISS-237  the pool the columns go back to (null: freed)
+  std::uint32_t slot_ = 0;
 };
 
 }  // namespace hl7core

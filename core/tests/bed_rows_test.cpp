@@ -21,6 +21,7 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/bed_rows.hpp"
+#include "hl7core/canonical.hpp"
 #include "hl7core/session.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
@@ -2044,4 +2045,85 @@ TEST_CASE("clamp_source_length leaves INT32_MAX and small lengths unchanged", "[
   CHECK(clamp_source_length(0, rep, 2) == 0);
   CHECK(rep.numbers.too_wide == 0);
   CHECK_FALSE(rep.first_too_wide.seen());
+}
+
+namespace {
+string canon_of(const BedOutputs& o) {
+  string s;
+  for (const RecordBatch& b : o.bed) write_canonical(b, s);
+  for (const BedFixedOutput& f : BedOutputs::fixed()) write_canonical(o.*(f.batch), s);
+  return s;
+}
+string vitals_n(int n, int v0 = 0) {
+  string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
+  for (int i = 0; i < n; ++i) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||" + std::to_string(v0 + i) + "|bpm\r";
+  return m;
+}
+}  // namespace
+
+// frugal: verifies ISS-237
+TEMPLATE_TEST_CASE("bed rows: take() reuses a freed batch's columns; kept batches, results and late frees are unaffected", "[bed_rows][iss237]", BedRowBuilder, Session) {
+  const string big = vitals_n(50), small = vitals_n(3, 100);
+  SECTION("a dropped take's columns come back two takes later") {
+    TestType rb(emory());
+    REQUIRE(rb.add(big).err == BedErr::ok);
+    const Column* c1;
+    const std::uint8_t* d1;
+    {
+      const BedOutputs a = rb.take();   // dropped: its columns go to the pool
+      const RecordBatch& v = *a.find("vitals");
+      std::size_t c = 0;
+      while (c < v.column_count() && v.column(c).data.empty()) ++c;
+      REQUIRE(c < v.column_count());
+      c1 = &v.column(0), d1 = v.column(c).data.data();
+    }
+    REQUIRE(rb.add(big).err == BedErr::ok);
+    const BedOutputs b = rb.take();     // the batch now in hand reuses take 1's columns
+    REQUIRE(rb.add(big).err == BedErr::ok);
+    const BedOutputs c = rb.take();
+    const RecordBatch& v = *c.find("vitals");
+    CHECK(&v.column(0) == c1);
+    std::size_t k = 0;
+    while (k < v.column_count() && v.column(k).data.empty()) ++k;
+    REQUIRE(k < v.column_count());
+    CHECK(v.column(k).data.data() == d1);
+    CHECK(canon_of(b) == canon_of(c));
+  }
+  SECTION("a kept take is unchanged over 5 take/drop cycles") {
+    TestType rb(emory());
+    REQUIRE(rb.add(big).err == BedErr::ok);
+    const BedOutputs kept = rb.take();
+    const string want = canon_of(kept);
+    for (int i = 0; i < 5; ++i) {
+      REQUIRE(rb.add(i % 2 ? small : big).err == BedErr::ok);
+      (void)rb.take();
+    }
+    CHECK(canon_of(kept) == want);
+  }
+  SECTION("results equal with and without reuse") {
+    const std::array<const string*, 6> seq{&big, &small, &big, &small, &small, &big};
+    TestType keep(emory()), reuse(emory());
+    std::vector<BedOutputs> held;
+    for (const string* m : seq) {
+      REQUIRE(keep.add(*m).err == BedErr::ok);
+      REQUIRE(reuse.add(*m).err == BedErr::ok);
+      held.push_back(keep.take());
+      CHECK(canon_of(reuse.take()) == canon_of(held.back()));
+    }
+  }
+  SECTION("outputs outlive the builder") {
+    BedOutputs a, b;
+    string want;
+    {
+      TestType rb(emory());
+      REQUIRE(rb.add(big).err == BedErr::ok);
+      a = rb.take();
+      want = canon_of(a);
+      REQUIRE(rb.add(small).err == BedErr::ok);
+      b = rb.take();
+    }
+    CHECK(canon_of(a) == want);
+    a = BedOutputs{};   // freed after the builder: just freed
+    CHECK(b.find("vitals")->rows() == 3);
+  }
 }

@@ -70,3 +70,33 @@ def test_profile_outlives_and_is_independent_of_sessions():
 def test_bed_binding_source_does_not_release_the_gil():
     src = pathlib.Path(ROOT / "bindings/python/src/bindings.cpp").read_text()
     assert not re.search(r"gil_scoped_release|Py_BEGIN_ALLOW_THREADS|call_guard", src)
+
+
+# frugal: verifies ISS-237
+def test_outputs_dropped_on_another_thread_while_the_session_takes(prof):
+    """A batch's buffers go back to its session from whichever thread drops it, also after the session is gone."""
+    msgs = _messages()
+    s = hc.Session(prof)
+
+    def add_all():
+        s.reset_stream()
+        for m in msgs:
+            s.add(m)
+
+    add_all()
+    want = _digest(s.take())
+    for _ in range(3):
+        add_all()
+        held = [s.take()]
+        t = threading.Thread(target=held.clear)
+        t.start()
+        add_all()
+        got = s.take()
+        t.join()
+        assert _digest(got) == want
+    add_all()
+    held = [s.take()]
+    del s
+    t = threading.Thread(target=held.clear)
+    t.start()
+    t.join()

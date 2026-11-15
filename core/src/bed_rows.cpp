@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "batch_pool.hpp"
 #include "hl7core/text.hpp"
 
 namespace hl7core {
@@ -379,27 +380,15 @@ BedRowBuilder::BedRowBuilder(std::shared_ptr<const Profile> profile, BedOptions 
       disp_on_ = disp_on_ && text_only(d.req_when);
     }
   }
-  out_ = fresh();
+  pool_ = std::make_shared<BatchPool>(bed_specs_.size() + kBedFixedOutputs);
+  refill(out_, pool_, bed_names_, bed_specs_, nullptr);
 }
 
-BedOutputs BedRowBuilder::fresh() const {
-  BedOutputs o;
-  o.bed_kinds = bed_names_;
-  for (const KindSpec* k : bed_specs_) o.bed.emplace_back(bed_schema_kind(k->output));
-  return o;
-}
+BedRowBuilder::~BedRowBuilder() { pool_->close(); }
 
-BedOutputs BedRowBuilder::take() {
-  BedOutputs o = std::move(out_);
-  out_ = fresh();
-  // frugal: ISS-154  the next batches start at the high-water mark of the ones handed out (a stream's chunks are alike)
-  for (std::size_t i = 0; i < out_.bed.size() && i < o.bed.size(); ++i) out_.bed[i].reserve_like(o.bed[i]);
-  out_.adt_events.reserve_like(o.adt_events);
-  out_.patient_to_bed.reserve_like(o.patient_to_bed);
-  out_.message_unrouted.reserve_like(o.message_unrouted);
-  out_.message_error.reserve_like(o.message_error);
-  return o;
-}
+// frugal: ISS-154  a new batch starts at the high-water mark of the one handed out (a stream's chunks are alike)
+// frugal: ISS-237  or reuses the columns of a freed one
+BedOutputs BedRowBuilder::take() { return take_outputs(out_, pool_, bed_names_, bed_specs_); }
 
 std::string_view BedRowBuilder::first_rep(std::string_view f) {
   const std::size_t k = f.find(msg_.separators().rep);
