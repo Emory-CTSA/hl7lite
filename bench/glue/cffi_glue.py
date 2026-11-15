@@ -41,7 +41,7 @@ void hl7c_session_free(hl7c_session* s);
 int32_t hl7c_session_bed_count(const hl7c_session* s);
 typedef struct hl7c_outcome {
   const char* kind; int64_t kind_len; const char* control_id; int64_t control_id_len; int32_t error; int64_t rows;
-  int64_t patient_to_bed;
+  int64_t patient_to_bed; int64_t warn[5]; /* HL7C_WARN_COUNT (ISS-242): the library writes it, the struct size must match */
 } hl7c_outcome;
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
 hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,

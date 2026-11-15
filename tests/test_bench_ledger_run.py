@@ -328,3 +328,13 @@ def test_summarize_newest_only():
     assert [(r["class"], r["corpus_id"], r["contestant"]) for r in kept] == [
         ("adt", "c2", "a"), ("adt", "c2", "b"), ("lab", "old", "a")]
     assert kept.superseded == 2
+
+
+# frugal: verifies ISS-297
+def test_default_ledger_counts_bench_data_synth_as_synthetic(env):
+    env(ledger_arg=False)
+    for d in run_bench.SYNTH_DIRS:
+        assert run_bench.default_ledger([("c", [d / "mixed.hl7"])]) == env.res / "ledger.jsonl"
+    mixed = [("a", [run_bench.SYNTH_DIRS[0] / "adt.hl7"]), ("b", [run_bench.SYNTH_DIRS[1] / "mixed.hl7"])]
+    assert run_bench.default_ledger(mixed).name == "ledger.jsonl"
+    assert run_bench.default_ledger(mixed + [("g", [env.dir / "f0.hl7"])]).name == "phi_ledger.jsonl"

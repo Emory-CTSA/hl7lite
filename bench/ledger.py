@@ -90,8 +90,11 @@ def host(row):
 
 # frugal: DES-023
 def key(row):
-    return (row.get("corpus_id"), row.get("contestant"), row.get("task"), row.get("class"), row.get("threads"),
-            host(row), row.get("group"))
+    """(corpus_id, contestant, task, class, threads, host, group) + store_unbound for extract-bed rows; a row without
+    store_unbound (every older row) keeps its 7-field key (owner 2026-11-14)."""
+    k = (row.get("corpus_id"), row.get("contestant"), row.get("task"), row.get("class"), row.get("threads"),
+         host(row), row.get("group"))
+    return k if row.get("store_unbound") is None else k + (row["store_unbound"],)
 
 
 def cell(row):

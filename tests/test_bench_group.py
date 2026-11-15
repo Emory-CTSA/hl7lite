@@ -157,3 +157,46 @@ def test_select_rerun_is_keyed_by_group(tmp_path):  # frugal: verifies ISS-189
     assert run_bench.select_rerun(a, [ok1, other], matrix) == ([], [ok1, other])
     # group-100 row missing altogether: retried
     assert run_bench.select_rerun(a, [ok1], matrix)[0] == matrix
+
+
+# frugal: verifies ISS-296
+def test_full_rows_sweep_labels_and_take_interval(monkeypatch):
+    import sys
+    import types
+    assert ("hl7core-py", "full-rows") in run_bench.GROUPABLE
+    assert run_bench.stamp({"task": "full-rows"}, "hl7core-py")["group"] == 512  # un-swept: take every 512, labelled so
+    ns = argparse.Namespace(group_size=list(run_bench.GROUP_SWEEP), call_modes=None)
+    assert run_bench.call_modes(ns, "hl7core-py", "full-rows") == list(run_bench.GROUP_SWEEP)
+    takes = []
+
+    class Batch:
+        def to_row_dicts(self, lists=None):
+            takes.append(1)
+
+    hc = types.ModuleType("hl7core")
+    hc.load_profile = lambda p: None
+    hc.Session = lambda prof: types.SimpleNamespace(
+        add=lambda m: types.SimpleNamespace(error=None),
+        take=lambda: types.SimpleNamespace(bed={"a": Batch()}, adt_events=Batch(), patient_to_bed=Batch()))
+    monkeypatch.setitem(sys.modules, "hl7core", hc)
+    monkeypatch.delitem(sys.modules, "hl7core.bench", raising=False)
+
+    def make(given, g):
+        monkeypatch.setattr(run_bench, "_GROUP", [g])
+        monkeypatch.setattr(run_bench, "_GROUP_GIVEN", [given])
+        takes.clear()
+        return run_bench._make_hl7core_py("full-rows")
+
+    fn = make(False, 1)  # un-swept: 512
+    for _ in range(1024):
+        fn("m")
+    assert len(takes) == 2 * 3 and not hasattr(fn, "batch")
+    fn = make(True, 1)  # swept g1: a take per message
+    for _ in range(5):
+        fn("m")
+    assert len(takes) == 5 * 3
+    fn = make(True, 8)  # swept g8: one take per group of 8 (the trailing partial group too)
+    assert fn.group == 8
+    fn.batch(["m"] * 8)
+    fn.batch(["m"] * 3)
+    assert len(takes) == 2 * 3

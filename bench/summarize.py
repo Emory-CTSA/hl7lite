@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_bench import LAYER, SEMANTICS  # noqa: E402  frugal: ISS-177  one task -> layer table
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
-TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-scan", "tokenize-scan"]
+TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-bed", "extract-scan", "tokenize-scan"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
@@ -35,6 +35,7 @@ TASK_DOC = {"tokenize": "split records into segments/fields only",
                     "(bed-centric builder); hl7lite rows are row dicts, comparable only to full-rows (hl7core-py rows before the ISS-156 "
                     "change were row dicts too)",
             "full-take": "NON-COMPARABLE (ISS-183) cost of add + take() at N messages per take (`group`); hl7core-py and C++ hl7core, report-only sweep: see bench/group_report.py",
+            "extract-bed": "NON-COMPARABLE (ISS-218, ISS-296) C++ hl7core extract through PlanExtractor::store_rows into the bed-kind columns, a take per N messages (`group`); `store_unbound` 0 or 1 is part of the row key",
             "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 

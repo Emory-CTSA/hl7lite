@@ -253,3 +253,13 @@ def test_ledger_key_includes_group_and_cells_prefer_the_per_message_row():
     for rows in ([one, sk], [sk, one]):  # order of the batched row never changes the cell's representative
         assert ledger.cells(ledger.current(rows))[ledger.cell(one)] == one
     assert ledger.cells([sk])[ledger.cell(sk)] == sk
+
+
+# frugal: verifies ISS-296
+def test_ledger_key_tells_store_unbound_apart_and_old_rows_keep_their_key():
+    old = _row(task="extract-bed", group=1)
+    u0, u1 = _row(task="extract-bed", group=1, store_unbound=0), _row(task="extract-bed", group=1, store_unbound=1)
+    assert ledger.key(old) == ledger.key(_row(task="extract-bed", group=1, store_unbound=None))
+    assert len(ledger.key(old)) == 7 and ledger.key(u0) != ledger.key(u1) != ledger.key(old)
+    assert ledger.cell(u0) == ledger.cell(u1) == ledger.cell(old)
+    assert ledger.current([u0, u1]) == [u0, u1]

@@ -1,6 +1,6 @@
 """ISS-219 (R23): Python glue overhead over the C ABI: pybind11 (_core today), nanobind (_core_nb), cffi ABI mode.
 
-Build first (see .frugal/plans/night/iss-219.md), then:  taskset -c 2 .venv-agent/bin/python bench/glue/glue_bench.py
+Build first (see .frugal/plans/night/iss-219.md), then:  taskset -c 2 .venv/bin/python bench/glue/glue_bench.py
 Per glue and corpus: add per message (group 1), add_list in groups of 100, then take() building numpy views of every
 column; min of REPEATS wall times, us/message. Overhead = glue - C reference (build/glue/c_ref: the same hl7c_* calls
 from a C loop, no Python). PARITY compares digests of add outputs, take() column bytes and report() across glues.
@@ -45,11 +45,11 @@ class PybindAdapter:
             raise ValueError(f"profile: {status} {path}")
         self.s = _core.Session(prof)
 
-    def add(self, m, i):
-        return self.s.add(m, i)
+    def add(self, m, i):  # frugal: ISS-296  the glues' 4 fields; _core adds the ISS-242 warn counts
+        return self.s.add(m, i)[:4]
 
-    def add_list(self, ms, base):
-        return self.s.add_list(ms, None, base)
+    def add_list(self, ms, base):  # the glues' 5 lists; _core adds the ISS-242 warn array
+        return self.s.add_list(ms, None, base)[:5]
 
     def take(self):
         res = []
@@ -146,7 +146,7 @@ def _flat(d, pre=""):
     for k, v in d.items():
         if isinstance(v, dict):
             yield from _flat(v, f"{pre}{k}.")
-        else:
+        elif not (int(v) == -1 and k.startswith("first_")):  # frugal: ISS-296  -1 "none" pairs: _core omits them (ISS-223)
             yield (f"{pre}{k}", int(v))
 
 

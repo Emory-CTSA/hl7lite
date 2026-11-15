@@ -281,3 +281,30 @@ def test_hl7core_py_full_take_counts_agree_across_take_sizes(tmp_path):  # fruga
 @pytest.mark.parametrize("task", ["tokenize", "extract", "records"])
 def test_batched_row_equals_per_message_row(tmp_path, contestant, task):  # frugal: verifies ISS-189
     S.check_batched_row_equals_per_message_row(tmp_path, contestant, task)
+
+
+# frugal: verifies ISS-296
+def test_hl7core_py_full_rows_group_labels(tmp_path):
+    pytest.importorskip("hl7core")
+    _, lst = S.group_corpus(tmp_path, 20)
+    assert S.group_child(tmp_path, lst, "hl7core-py", "full-rows", None)["group"] == 512  # un-swept
+    r = S.group_child(tmp_path, lst, "hl7core-py", "full-rows", 8)
+    assert r["group"] == 8 and r["messages"] == 20 and r["errors"] == 0 and r["semantics"] == "full-rows/2"
+
+
+# frugal: verifies ISS-296
+@pytest.mark.parametrize("name", run_bench.GLUE_CONTESTANTS)
+def test_glue_contestant_full_take_smoke(tmp_path, name):
+    pytest.importorskip("hl7core")
+    pytest.importorskip("numpy")
+    if not (run_bench.ROOT / "build" / "glue" / "libhl7core_c.so").exists():
+        pytest.skip("build/glue not built")
+    _, lst = S.group_corpus(tmp_path, 20)
+    try:
+        rows = {g: S.group_child(tmp_path, lst, name, "full-take", g) for g in (1, 8)}
+    except SystemExit:
+        pytest.skip("glue does not load")
+    for g, r in rows.items():
+        assert r["group"] == g and r["messages"] == 20 and r["errors"] == 0
+        assert r["semantics"] == "full-take/1" and r["layer"] == "app" and r["version"].startswith(name)
+    assert name not in run_bench.DEFAULT_PY and (name, "full-take") in run_bench.GROUPABLE

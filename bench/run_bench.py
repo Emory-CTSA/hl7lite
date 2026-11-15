@@ -31,11 +31,13 @@ SCHEMA = "hl7bench/1"
 ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "bytes", "passes", "seconds", "msgs_per_s",
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
-            "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer")
+            "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer",
+            "store_unbound")  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
 SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "extract-np/3", "records": "records/1",
              "full": "full/3", "full-rows": "full-rows/2",
+             "extract-bed": "extract-bed/1",  # frugal: ISS-296  C++ runner extract-bed rows (store_unbound in the row), never run here
              "full-take": "full-take/1",  # frugal: ISS-183  add per message + take every `group` messages (the take-cost sweep): NON-COMPARABLE
              "extract-scan": "extract-scan/1",  # frugal: ISS-172  hl7core-py f32 C ABI scan: NON-COMPARABLE with extract/3
              # frugal: ISS-180  tokenize/4: no contestant counts values in the timer (hl7core-py now uses the pure scan mode);
@@ -46,13 +48,17 @@ SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "ex
 # lib = library parse with a minimal adapter; lib+accessors = parse + the library's public accessors + our adapter loop inside
 # the timer; app = hl7core native pipeline (NON-COMPARABLE). Rows without `layer` are legacy (empty layer).
 LAYER = {"tokenize": "lib", "tokenize-scan": "lib", "extract": "lib+accessors", "extract-np": "lib+accessors",
-         "records": "lib+accessors", "full": "app", "full-rows": "app", "extract-scan": "app", "full-take": "app"}
-GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512}
+         "records": "lib+accessors", "full": "app", "full-rows": "app", "extract-scan": "app", "full-take": "app", "extract-bed": "app"}
+GLUE_CONTESTANTS = ("hl7core-cffi", "hl7core-nb")  # frugal: ISS-296  C ABI glue (bench/glue), full-take only, run only when named
+GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512,
+           ("hl7core-py", "full-rows"): 512}  # frugal: ISS-296  full-rows without --group-size: take every _TAKE_EVERY messages
 # frugal: ISS-166  tokenize/extract of hl7core-py and C++ hl7core are per message (group 1) by default; --group-size N [N ...]
 # sets the messages per call (the sweep). Only these pairs group; every other contestant/task ignores the option.
 # frugal: ISS-172  hl7core-py `extract` is equal work per message (extract/3, no sweep); its scan engine is `extract-scan`
 GROUPABLE = frozenset({("hl7core-py", "tokenize"), ("hl7core-py", "tokenize-scan"), ("hl7core-py", "extract-scan"), ("hl7core", "tokenize"), ("hl7core", "extract"),
-                       ("hl7core-py", "full-take"), ("hl7core", "full-take")})  # frugal: ISS-183
+                       ("hl7core-py", "full-take"), ("hl7core", "full-take"),  # frugal: ISS-183
+                       ("hl7core-py", "full-rows"),  # frugal: ISS-296  take interval = group size
+                       *((g, "full-take") for g in GLUE_CONTESTANTS)})
 GROUP_SWEEP = (1, 8, 64, 512)
 # frugal: ISS-189  call modes (SPEC.md "Call modes"): every comparable task is measured per message (group 1) and batched
 # (group BATCH_GROUP); --call-modes overrides. The sweep and the 512 grouping of full/full-take stay diagnostic.
@@ -87,8 +93,8 @@ SKIP_REASONS = ("missing_runner", "import_failed", "failed", "timeout", "bad_out
 # hl7lite baselines (ISS-134): each runs in its OWN child process with PYTHONPATH = the pinned checkout printed by
 # tools/hl7lite_ref.sh VERSION, so the repo's hl7lite/ is never imported. "hl7lite" keeps its ledger identity and is v0.1.0.
 BASELINES = {"hl7lite": "0.1.0", "hl7lite-0.1.5": "0.1.5", "hl7lite-0.2.0": "0.2.0"}
-PY_CONTESTANTS = (*BASELINES, "python-hl7", "hl7apy", "hl7core-py")
-DEFAULT_PY = PY_CONTESTANTS
+DEFAULT_PY = (*BASELINES, "python-hl7", "hl7apy", "hl7core-py")
+PY_CONTESTANTS = (*DEFAULT_PY, *GLUE_CONTESTANTS)
 HL7LITE_NAMES = tuple(BASELINES)
 # Per-contestant run policy (REQ-041). tier: measured (always run) | frozen (run only when no current ledger row);
 # capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
@@ -412,6 +418,7 @@ def _make_hl7core_py_extract():
 
 
 _GROUP = [1]  # frugal: ISS-166  messages per hl7core-py scan call (set by child_run from --group-size)
+_GROUP_GIVEN = [False]  # frugal: ISS-296  True when this child got an explicit --child-group (a sweep value, 1 included)
 _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound memory
 
 
@@ -435,6 +442,60 @@ def _pure_scan_available():
     detectable by abi_version: the scan module lists its modes in SCAN_MODES, absent on older builds)."""
     hb = _scan_api()
     return hb is not None and "tokenize-pure" in getattr(hb, "SCAN_MODES", ())
+
+
+def _full_take_fn(add, take_touch):  # frugal: ISS-296
+    """full-take/1 for any Session-like contestant: one timed call = `add(m)` per message of the chunk (truthy = rejected, counted),
+    then one take() whose every column view is touched (`take_touch()`). Called per message when the group is 1."""
+    def batch(chunk):  # -> rejected messages of the group
+        errs = 0
+        for m in chunk:
+            if add(m):
+                errs += 1
+        take_touch()
+        return errs
+
+    def fn(m):
+        if batch([m]):
+            raise ValueError("rejected")
+        return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
+
+    fn.group, fn.batch = _GROUP[0], batch
+    return fn
+
+
+def _make_glue(task):  # frugal: ISS-296
+    """hl7core-cffi / hl7core-nb: the C ABI glue of bench/glue (build/glue) driven as the Python Session: full-take only. Any
+    failure to load the glue raises (child_run: a skipped import_failed row). Every returned view is touched: size and last byte."""
+    if task != "full-take":
+        return None
+    import numpy as np
+    for d in (ROOT / "bench" / "glue", ROOT / "build" / "glue"):
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    if _GLUE_NAME[0] == "hl7core-cffi":
+        import cffi_glue as g
+    else:
+        import _core_nb as g
+    sess = g.Session((ROOT / "profiles" / "site" / "emory.profile.json").read_text(encoding="utf-8"))
+    sink = [0]
+
+    def add(m):
+        return sess.add(m.encode("latin-1") if isinstance(m, str) else m, 0)[1]  # (kind, error, rows, control_id)
+
+    def take_touch():
+        s = 0
+        for _, cols in sess.take():
+            for arrs in cols:
+                for v in arrs:
+                    if v.nbytes:
+                        s += v.nbytes + int(v.view(np.uint8)[-1])
+        sink[0] += s
+
+    return _full_take_fn(add, take_touch)
+
+
+_GLUE_NAME = [None]  # the glue contestant of this child (set by _child_run)
 
 
 def _make_hl7core_py(task):
@@ -512,35 +573,39 @@ def _make_hl7core_py(task):
 
     full.flush = flush
 
-    def make_full_take():  # frugal: ISS-183  Session.add per message, take() + touch every `group` messages (group 1: every message)
-        def batch(chunk):  # -> rejected messages of the group; one timed call = N adds + one take
-            errs = 0
-            for m in chunk:
-                if sess.add(m).error:
-                    errs += 1
-            out = sess.take()
-            for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
-                touch(b)
+    def take_touch():
+        out = sess.take()
+        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+            touch(b)
+
+    def make_full_take():  # frugal: ISS-183, ISS-296
+        return _full_take_fn(lambda m: sess.add(m).error, take_touch)
+
+    def materialize():
+        out = sess.take()
+        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+            b.to_row_dicts(lists="numpy")
+
+    def make_full_rows():  # frugal: ISS-138, ISS-296  as the C++ runner: add per message, take + materialize every `every` messages
+        every = _GROUP[0] if _GROUP_GIVEN[0] else _TAKE_EVERY  # frugal: ISS-296  a sweep value is the take interval; un-swept keeps 512
+
+        def full_rows(m):
+            o = sess.add(m)
+            if o.error:
+                raise ValueError(o.error)
+            n[0] += 1
+            if n[0] % every == 0:
+                materialize()
+            return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
+
+        def batch(chunk):  # one timed call = N adds + one take + materialize (the trailing partial group too)
+            errs = sum(1 for m in chunk if sess.add(m).error)
+            materialize()
             return errs
 
-        def fn(m):
-            if batch([m]):
-                raise ValueError("rejected")
-            return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
-
-        fn.group, fn.batch = _GROUP[0], batch
-        return fn
-
-    def full_rows(m):  # frugal: ISS-138  as the C++ runner: add per message, take + materialize every _TAKE_EVERY messages
-        o = sess.add(m)
-        if o.error:
-            raise ValueError(o.error)
-        n[0] += 1
-        if n[0] % _TAKE_EVERY == 0:
-            out = sess.take()
-            for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
-                b.to_row_dicts(lists="numpy")
-        return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
+        if _GROUP_GIVEN[0] and _GROUP[0] > 1:
+            full_rows.group, full_rows.batch = _GROUP[0], batch
+        return full_rows
 
     def make_scan_pure():  # frugal: ISS-180  tokenize/4: parse only; segments/obx are counted lexically after the timer
         one = getattr(hb, "scan_one", None) or (lambda m, md: hb.scan([m], md))
@@ -572,11 +637,13 @@ def _make_hl7core_py(task):
         return _make_hl7core_py_extract()
     if task == "full-take":  # frugal: ISS-183
         return make_full_take()
-    return {"full": full, "full-rows": full_rows}.get(task)
+    if task == "full-rows":  # frugal: ISS-296
+        return make_full_rows()
+    return {"full": full}.get(task)
 
 
 MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy,
-          "hl7core-py": _make_hl7core_py}
+          "hl7core-py": _make_hl7core_py, **{n: _make_glue for n in GLUE_CONTESTANTS}}
 
 
 def contestant_version(name):
@@ -591,6 +658,10 @@ def contestant_version(name):
         if name == "hl7core-py":
             import hl7core
             return f"hl7core-py {metadata.version('hl7core')} abi{hl7core.ABI_VERSION}"
+        if name in GLUE_CONTESTANTS:  # frugal: ISS-296  the C library the glue loads
+            import ctypes
+            lib = ctypes.CDLL(os.environ.get("HL7CORE_C_LIB") or str(ROOT / "build" / "glue" / "libhl7core_c.so"))
+            return f"{name} abi{lib.hl7c_abi_version()}"
         return metadata.version({"python-hl7": "hl7", "hl7apy": "hl7apy"}[name])
     except Exception:
         return "unknown"
@@ -815,11 +886,11 @@ def stream_pass(paths, pool, deadline):
 def child_run(a):
     """Run one child row (see _child_run); the process-global _GROUP is restored afterwards so an in-process caller (a test)
     does not leak this row's group size into later runs."""
-    old = _GROUP[0]
+    old, old_given = _GROUP[0], _GROUP_GIVEN[0]
     try:
         _child_run(a)
     finally:
-        _GROUP[0] = old
+        _GROUP[0], _GROUP_GIVEN[0] = old, old_given
 
 
 def _child_run(a):
@@ -828,6 +899,7 @@ def _child_run(a):
     passes >= min_passes and >= 2 s of timed processing."""
     global _FN, _COUNT_FN, _FLUSH_FN
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
+    _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
     if a.contestant == "hl7core-py" and a.task == "tokenize" and not _pure_scan_available():
         a.task = "tokenize-scan"  # frugal: ISS-180  installed hl7core predates the pure mode: the old value-counting scan, labelled non-comparable
     if a.task == "records":  # frugal: ISS-167  equal-work records: glue in bench/records_glue.py (None = cannot meet it)
@@ -836,7 +908,14 @@ def _child_run(a):
             _check_ref()
         fn = records_glue.make(a.contestant)
     else:
-        fn = MAKERS[a.contestant](a.task)
+        _GLUE_NAME[0] = a.contestant
+        try:
+            fn = MAKERS[a.contestant](a.task)
+        except Exception as e:
+            if a.contestant not in GLUE_CONTESTANTS:
+                raise
+            print(type(e).__name__, file=sys.stderr)  # frugal: ISS-296  the class name only (failure_detail)
+            raise SystemExit(4)
     if fn is None:
         raise SystemExit(3)
     _FLUSH_FN = getattr(fn, "flush", None)
@@ -912,7 +991,7 @@ def _child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
-    if (a.contestant, a.task) in GROUPABLE or a.task in BATCH_TASKS:
+    if ((a.contestant, a.task) in GROUPABLE and (_GROUP_GIVEN[0] or (a.contestant, a.task) not in GROUPED)) or a.task in BATCH_TASKS:
         row["group"] = _GROUP[0]  # frugal: ISS-166  messages per call of this row
     stamp(row, a.contestant)
     if a.task == "records":  # frugal: ISS-167  untimed checksum of the whole stream (a cut pass has none: it is a subset)
@@ -1048,6 +1127,8 @@ def run_child(args, contestant, task, group, threads, tmpdir, per_call=None):
         return None, skipped_row(contestant, task, label, "timeout")
     if p.returncode == 3:
         return None, skipped_row(contestant, task, label, "unsupported_task")
+    if p.returncode == 4:  # frugal: ISS-296  the C ABI glue is not built or does not load
+        return None, skipped_row(contestant, task, label, "import_failed", failure_detail(p))
     if p.returncode != 0 or not out.exists():
         return None, skipped_row(contestant, task, label, "failed", failure_detail(p) if p.returncode != 0 else "no output")
     d = json.loads(out.read_text())
@@ -1159,6 +1240,7 @@ def compare(rows, equivs=None):
 DEFAULT_GLOB = "*.hl7"  # files a directory contributes unless --glob says otherwise (shared with the other bench CLIs)
 LABEL_OK = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")
 SYNTH_DIR = ROOT / "bench" / "corpus"
+SYNTH_DIRS = (SYNTH_DIR, ROOT / "bench" / "data" / "synth")  # frugal: ISS-297  the synthetic sets (default ledger choice)
 
 
 def build_groups(a):
@@ -1518,9 +1600,9 @@ def results_dir():
 
 
 # frugal: DES-023
-def default_ledger(groups):
-    """ledger.jsonl when every file is under bench/corpus (the synthetic set), else phi_ledger.jsonl (real data)."""
-    synth = all(SYNTH_DIR in Path(f).resolve().parents for _, files in groups for f in files)
+def default_ledger(groups):  # frugal: ISS-297
+    """ledger.jsonl when every file is under bench/corpus or bench/data/synth (the synthetic sets), else phi_ledger.jsonl."""
+    synth = all(any(d in Path(f).resolve().parents for d in SYNTH_DIRS) for _, files in groups for f in files)
     return results_dir() / (LEDGER_NAME if synth else PHI_LEDGER_NAME)
 
 
@@ -1551,7 +1633,10 @@ def append_ledger(ctx, rows):
     from datetime import datetime, timezone
     for r in rows:
         par = r.get("parallel") if isinstance(r, dict) else None
+        note = r.get("corpus_note") if isinstance(r, dict) else None  # frugal: ISS-296  a driver's tag (str), not a measured field
         r = clean_row(r)
+        if isinstance(note, str) and note:
+            r["corpus_note"] = note
         if par and par > 1:
             r["parallel"] = par  # measured while that many runs overlapped: contended timing
         r["machine"] = ctx["mach"]  # one host key per invocation, also for skipped rows and external runners
