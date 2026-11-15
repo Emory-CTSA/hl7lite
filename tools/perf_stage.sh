@@ -17,7 +17,7 @@ perf stat -x, -e instructions -o "$tmp/perf.csv" taskset -c "$core" "$runner" --
   --out "$tmp/r.json" --threads 1 --budget 1e9 --no-check >/dev/null 2>"$tmp/err" || { echo "perf_stage: run failed:" >&2; head -3 "$tmp/err" >&2; exit 1; }
 ins=$(grep -E ',instructions' "$tmp/perf.csv" | head -1 | cut -d, -f1)
 case $ins in ''|*[!0-9]*) echo "perf_stage: perf could not count instructions ('$ins'); no hardware counters here (VM/WSL or perf_event_paranoid)" >&2; exit 1;; esac
-python3 - "$ins" "$tmp/r.json" "$file" "$core" <<'PY'
+"$root/.venv/bin/python" - "$ins" "$tmp/r.json" "$file" "$core" <<'PY'
 import json, sys
 ins, rep, f, core = int(sys.argv[1]), json.load(open(sys.argv[2]))[0], sys.argv[3], sys.argv[4]
 b = rep["bytes"]

@@ -8,7 +8,8 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "$env{HOME}/.local;$env{CONDA_PREFIX}"
+        "CMAKE_PREFIX_PATH": "$env{HOME}/.local",
+        "Python3_EXECUTABLE": "${sourceDir}/.venv/bin/python"
       }
     },
     {

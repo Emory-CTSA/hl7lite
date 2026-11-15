@@ -564,7 +564,7 @@ matched; these are fixes, not parity):
 ## Verifying your own data
 
 `tools/profile_parity.py` compares the profile with the legacy Python on PV1.3 values from your own data. Run it where
-`hl7lite` imports (the `aecg` conda environment) and with a built `hl7core-profile` (flag `--tool`, environment variable
+`hl7lite` imports (the repo `.venv`) and with a built `hl7core-profile` (flag `--tool`, environment variable
 `HL7CORE_PROFILE`, default `build/core/tools/profile/hl7core-profile`):
 
 ```
@@ -578,7 +578,7 @@ compares `(hospital, unit, bed)` exactly. It prints `agree= differ= both_error= 
 sides reject the line; `one_error`: exactly one does) and the first 20 line numbers that disagree; line text and values
 appear only with `--show`. Exit code 0 when everything agrees, 1 otherwise, 2 on a usage or tool failure. A synthetic list
 (`tests/fixtures/profile/parity_list.txt`) exercises the script in ctest (`profile_parity_script_*`; skipped when no
-interpreter importing `hl7lite` is found: set `-DHL7CORE_PARITY_PYTHON=/path/to/aecg/bin/python` at configure time).
+interpreter importing `hl7lite` is found: set `-DHL7CORE_PARITY_PYTHON=/path/to/python` at configure time).
 
 ## Differences from the legacy code
 

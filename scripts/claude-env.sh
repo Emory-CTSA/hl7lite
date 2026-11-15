@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# SessionStart hook: put the conda env `aecg` first on PATH for Claude Code Bash calls.
-# Appends to $CLAUDE_ENV_FILE (persisted across Bash calls). No-op if conda or the env is missing.
-env_name="${HL7LITE_CONDA_ENV:-aecg}"
+# SessionStart hook: use only the repo's own .venv for Claude Code Bash calls (no conda).
+# Appends to $CLAUDE_ENV_FILE (persisted across Bash calls): prepends $CLAUDE_PROJECT_DIR/.venv/bin to PATH
+# (no-op if that dir is missing), removes miniconda/anaconda entries from PATH and unsets the CONDA_* variables.
 [ -n "${CLAUDE_ENV_FILE:-}" ] || exit 0
-# last line only: some conda installs print plugin warnings on stdout before the path
-base="$(conda info --base 2>/dev/null | tail -n 1)"
-[ -n "$base" ] || exit 0
-bin="$base/envs/$env_name/bin"
+root="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+bin="$root/.venv/bin"
 [ -d "$bin" ] || exit 0
-printf 'export PATH="%s:$PATH"\nexport CONDA_DEFAULT_ENV="%s"\nexport CONDA_PREFIX="%s"\n' \
-  "$bin" "$env_name" "$base/envs/$env_name" >> "$CLAUDE_ENV_FILE"
+clean=""
+IFS=: read -ra parts <<< "$PATH"
+for d in "${parts[@]}"; do
+  case "$d" in *miniconda*|*anaconda*) continue;; esac
+  clean="${clean:+$clean:}$d"
+done
+printf 'export PATH="%s:%s"\nunset CONDA_PREFIX CONDA_DEFAULT_ENV CONDA_SHLVL CONDA_EXE CONDA_PYTHON_EXE\n' \
+  "$bin" "$clean" >> "$CLAUDE_ENV_FILE"

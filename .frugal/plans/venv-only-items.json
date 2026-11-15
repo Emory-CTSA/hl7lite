@@ -1,0 +1,16 @@
+[
+ {
+  "ref": "$venv",
+  "type": "issue",
+  "title": "One Python environment: the repo's .venv; nothing comes from conda",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-14: nothing stays on conda. Found: scripts/claude-env.sh (SessionStart) puts conda aecg first on PATH, so bare python/python3/pytest/pkg-config/ninja and CMake's find_package(Python3) resolve to conda; CMakePresets.json base adds $env{CONDA_PREFIX} to CMAKE_PREFIX_PATH; tools/e2e_bench.sh and tools/perf_stage.sh call python3; core/tests/CMakeLists.txt HL7CORE_PARITY_PYTHON defaults to the first python3 on PATH; legacy hl7lite (editable, ~/src/waveform/ext/hl7lite) and nanobind exist only in conda; environment.yml, bench/run_bench.py's wrong-environment message, bench/SPEC.md and docs/PROFILES.md name the aecg env; a stale frugal 0.3.0 sits in conda. Fix: claude-env.sh puts .venv/bin first and sets no conda variables; the base preset sets Python3_EXECUTABLE to ${sourceDir}/.venv/bin/python and drops CONDA_PREFIX (yaml-cpp 0.8 and ninja from the system); scripts and the parity default use .venv/bin/python; install legacy hl7lite (editable) and nanobind into .venv; requirements.txt lists every .venv package; environment.yml removed; docs and the message say .venv; uninstall frugal from conda. Test: a pytest asserting the running interpreter is the repo .venv and no configured build/*/CMakeCache.txt names a conda path. Done when: grep finds no miniconda/aecg reference outside history; build trees reconfigured; selected tests green.",
+  "links": {
+   "part_of": [
+    "ISS-109"
+   ]
+  }
+ }
+]

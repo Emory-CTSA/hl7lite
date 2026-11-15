@@ -1646,10 +1646,9 @@ def orchestrate(a, targets=None, old=()):
         names = [n for n in names if any(t[0] == n for t in targets)]
     bad = preflight(names)
     if bad:
-        env = os.environ.get("CONDA_DEFAULT_ENV") or "none"
         sys.exit("error: cannot import for " + ", ".join(f"{n} ({d})" for n, d in bad)
-                 + f". Wrong Python environment? python={sys.executable} conda_env={env}. The project uses the conda "
-                   "env `aecg`: run `conda activate aecg`, or pick other contestants with --contestants.")
+                 + f". Wrong Python environment? python={sys.executable}. Run with .venv/bin/python "
+                   "(pip install -r requirements.txt), or pick other contestants with --contestants.")
     plan = targets if targets is not None else planned_matrix(a, names, manifest)
     reasons = set(a.rerun_reasons)
     ctx = ledger_context(a) if a.ledger else None

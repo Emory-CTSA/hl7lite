@@ -14,6 +14,7 @@
 # Prints markdown tables of numbers only (rates, counts, checksums, class labels); reports and lists stay in DIR (default: a temp directory).
 set -e
 cd "$(dirname "$0")/.."
+py="$PWD/.venv/bin/python"
 cpu=2; repeat=3; ref=0e77a78; out=; stats_only=0
 profiles=()
 lister=()   # corpus arguments, passed through to tools/e2e_lists.py
@@ -62,10 +63,10 @@ fi
 digest_tool build/e2e_after .
 types=()
 if [ ${#profiles[@]} -gt 0 ]; then
-  python3 tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
+  "$py" tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
   types=(--field-types "$out/field_types.tsv")
 fi
-classes=$(python3 tools/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1
+classes=$("$py" tools/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1
 
 pin="taskset -c $cpu setarch $(uname -m) -R"
 for c in $classes; do
@@ -90,4 +91,4 @@ for c in $classes; do
     done
   done
 done
-if [ "$stats_only" = 1 ]; then python3 tools/e2e_report.py "$out" --stats-only; else python3 tools/e2e_report.py "$out"; fi
+if [ "$stats_only" = 1 ]; then "$py" tools/e2e_report.py "$out" --stats-only; else "$py" tools/e2e_report.py "$out"; fi

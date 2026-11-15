@@ -27,7 +27,7 @@ Config: `pyproject.toml` `[tool.pytest.ini_options] testpaths=["tests"], addopts
 
 ## Running
 
-Prerequisites: build the hl7core binding (`pip install bindings/python`; the Cython extensions and `setup.py` were removed in B4) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
+Prerequisites: the repo venv (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`), then build the hl7core binding (`pip install bindings/python`; the Cython extensions and `setup.py` were removed in B4) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
 
 ```
 pytest tests/unit tests/integration tests/hl7lite tests/differential
@@ -74,7 +74,7 @@ pinned `core/tests/extract_oracle.txt`, `python_contestant_matches_oracle[*-hl7c
 
 Scenarios that run everything (not a module subset): `tools/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `schema/generated/*`,
 `hl7core_c.h`, `bench/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `tests/conftest.py`,
-`hl7core_pybuild.py`, `requirements.txt`, `environment.yml`. Phase close-out: all tests, the slow tests, `tools/test_matrix.sh asan`.
+`hl7core_pybuild.py`, `requirements.txt`. Phase close-out: all tests, the slow tests, `tools/test_matrix.sh asan`.
 Packaging (`tools/packaging_test.sh`) runs at release, at phase close-out and, through the `packaging` component, on a packaging-input edit
 (`cmake/*`, `bindings/python/pyproject.toml`, `tests/packaging/*`; `bindings/python/CMakeLists.txt` maps to pybind, so run it by hand there).
 

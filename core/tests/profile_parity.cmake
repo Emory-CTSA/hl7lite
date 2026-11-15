@@ -4,7 +4,7 @@
 # (ctest SKIP_REGULAR_EXPRESSION "SKIP:").
 #   -DPYTHON=... -DSCRIPT=... -DTOOL=... -DLIST=... -DPROFILE=... -DOTHER_PROFILE=... -DMODE=agree|detect -DROOT=...
 if(NOT PYTHON)
-  message("SKIP: no python interpreter found (set HL7CORE_PARITY_PYTHON to the aecg python)")
+  message("SKIP: no python interpreter found (set HL7CORE_PARITY_PYTHON to the repo .venv python)")
   return()
 endif()
 execute_process(COMMAND ${PYTHON} -c "import numpy, pandas"

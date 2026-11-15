@@ -15,7 +15,7 @@ LOOKUPS = select.build_lookups(CFG, ROOT)
 SCENARIOS = [
     "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml", "schema/numeric_sample.yaml", "schema/generated/records.hpp",
     "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
-    "hl7core_pybuild.py", "environment.yml",
+    "hl7core_pybuild.py", "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
     "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/bench_c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
 ]

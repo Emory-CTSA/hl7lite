@@ -307,7 +307,7 @@ does not return it; H3 adds the maker/runner and drops the flag). A contestant t
 ## Safety
 - Third-party code is untrusted: fetch and build each in its own new empty directory under `bench/third_party/<name>/`
   (gitignored); never run an interpreter or build tool from inside it; scripts live elsewhere; use `python -I`.
-- Use the conda env `aecg`. No commits. Only synthetic data unless the user supplies a path.
+- Use the repo `.venv` (`.venv/bin/python`). No commits. Only synthetic data unless the user supplies a path.
 - Leak test: a pytest canary feeds messages with unique marker strings in every field to each Python runner and asserts the
   markers never appear in the report, stdout or stderr.
 

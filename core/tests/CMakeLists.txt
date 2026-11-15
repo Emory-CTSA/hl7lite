@@ -201,11 +201,16 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
     catch_discover_tests(hl7core_profile_tests TEST_PREFIX "profile:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
 
     # tools/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
-    # Set HL7CORE_PARITY_PYTHON to the aecg python; by default the first python3 on PATH is tried.
-    set(HL7CORE_PARITY_PYTHON "" CACHE FILEPATH "python that imports hl7lite (aecg env) for the profile_parity ctest")
+    # Set HL7CORE_PARITY_PYTHON to a python that imports hl7lite; by default the repo .venv python, else Python3_EXECUTABLE.
+    set(HL7CORE_PARITY_PYTHON "" CACHE FILEPATH "python that imports hl7lite (repo .venv) for the profile_parity ctest")
     if(NOT HL7CORE_PARITY_PYTHON)
-        find_program(HL7CORE_PARITY_PYTHON_FOUND NAMES python3 python)
-        set(parity_python "${HL7CORE_PARITY_PYTHON_FOUND}")
+        if(EXISTS "${PROJECT_SOURCE_DIR}/.venv/bin/python")
+            set(parity_python "${PROJECT_SOURCE_DIR}/.venv/bin/python")
+        elseif(Python3_EXECUTABLE)
+            set(parity_python "${Python3_EXECUTABLE}")
+        else()
+            set(parity_python "")
+        endif()
     else()
         set(parity_python "${HL7CORE_PARITY_PYTHON}")
     endif()

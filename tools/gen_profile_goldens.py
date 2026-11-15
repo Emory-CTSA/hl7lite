@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Golden generator for the Emory profile parity tests (REQ-021). Run in the `aecg` environment (it imports the legacy
+"""Golden generator for the Emory profile parity tests (REQ-021). Run with the repo `.venv` python (it imports the legacy
 modules, which need numpy and pandas):
 
     python tools/gen_profile_goldens.py [--out tests/fixtures/profile]
