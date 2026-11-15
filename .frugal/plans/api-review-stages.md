@@ -1,0 +1,23 @@
+# API review refactor: stages (docs/API_REVIEW_2026-11-14.md section 5.3)
+
+Order of work from the 2026-11-14 review, with the items each step closes. Step 5 is held until the owner has reviewed the
+refreshed review document. The `.venv` move and the pre-refactor throughput baseline run before step 5 resumes.
+
+## Stages
+
+| Stage | Items | Note |
+| --- | --- | --- |
+| 1. R1 + R20: goal items, in-core writers retired | ISS-209 | ec28bc8 |
+| 2. R2 + R23: dispatch and glue measurements | ISS-217..219, ISS-221 | a593d6c; ISS-220 (R24 selection table) moved to step 8 |
+| 3. R3/R18/R19/R9/R22: ABI 6 deletions and renames | ISS-208, ISS-287 | 4b8ba2e; ISS-287 (N5, N6) before the ABI 6 freeze |
+| 4. R4 + R5: reports and generated tables | ISS-222..227 | 99c01f2 |
+| 7. R8/R11/R12: tool code out, binding slimming | ISS-239, ISS-246, ISS-294, ISS-295 | 7a 4b8ba2e; 7b done; Python A/B gate passed (cb6936d) |
+| Environment: one Python, the repo .venv | ISS-293 | edits done; build trees rebuilding; commit after tests |
+| Pre-refactor throughput baseline | | C++ runner, C ABI, Python; groups 1/8/64/512; compared with the ledger and ISS-228; item to file |
+| 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-264, ISS-265 | HELD for the review; ISS-288 blocks 5f (ISS-235) |
+| 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | leftovers of 4b8ba2e |
+| 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087 | not started |
+| 9. R17 + R21: framing in core, cabi lint, build targets | | not started; no items yet |
+| 10. Directory move, R27, R28 | ISS-207, ISS-289, ISS-290, ISS-292 | not started |
+| 11. R16: docs and item rewording | ISS-200, ISS-010 | not started |
+| 12. R15: spec YAML update | | waits for the hl7 spec update |

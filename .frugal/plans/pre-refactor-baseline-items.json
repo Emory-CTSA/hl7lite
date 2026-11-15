@@ -1,0 +1,8 @@
+[
+ {"ref": "$base", "type": "issue", "title": "Pre-refactor throughput baseline: C++ runner, C ABI glue, hl7core-py at groups 1/8/64/512", "tags": ["task"],
+  "body": "Plan: .frugal/plans/pre-refactor-baseline.md. Before step 5 (API_REVIEW_2026-11-14 section 5.3): extend bench/step5_baseline.py (core derived from sched_getaffinity, not the literal 2; GROUP_SWEEP; best+median of N; one pass per process; g1 prefix via gate_ab.calibrate_prefix with replay; ledger rows tagged by corpus_note, never phi_*). run_bench: hl7core-cffi/hl7core-nb full-take contestants (shared full-take helper), hl7core-py full-rows grouping, task extract-bed (SEMANTICS extract-bed/1) with store_unbound distinguishable in the ledger key. Cells: C++ full-take + extract-bed u0/u1; C ABI full-take; Python full-take + full-rows; n/a where no API exists. Bridge: full on bench/corpus vs the 2026-10-29 hv1 rows. Comparison in bench/results/pre_refactor_baseline.md vs the ledger and ISS-228 under the comparability rules. Synthetic corpora only.",
+  "links": {"part_of": ["ISS-202"]}},
+ {"ref": "$phi", "type": "issue", "title": "run_bench default_ledger sends bench/data/synth rows to phi_ledger.jsonl", "tags": ["bug"],
+  "body": "default_ledger() (bench/run_bench.py) treats only bench/corpus (SYNTH_DIR) as synthetic; the ISS-221 synthetic set bench/data/synth falls through to phi_ledger.jsonl when --ledger is not given, mixing synthetic rows into the real-data ledger (none found so far: count of bench/data/synth in phi_ledger.jsonl is 0). Fix: count both directories as synthetic. Regression test in tests/test_bench_ledger_run.py.",
+  "links": {"part_of": ["REQ-040"]}}
+]
