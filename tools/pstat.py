@@ -9,6 +9,7 @@ frugal: ISS-301
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,8 @@ def waitload(limit):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if shutil.which("perf") is None:  # frugal: ISS-301  fail up front, not with exit 127 mid-run
+        sys.exit("pstat: perf not found on PATH")
     a, b = argv[0], argv[1]
     n = int(argv[2]) if len(argv) > 2 else 9
     cfg = rows(len(argv) > 3 and argv[3] == "nog1")

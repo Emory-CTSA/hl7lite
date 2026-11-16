@@ -5,6 +5,8 @@ frugal: verifies ISS-301
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("pstat", ROOT / "tools/pstat.py")
 pstat = importlib.util.module_from_spec(_spec)
@@ -34,3 +36,11 @@ def test_command_one_run_pinned_single_thread():
     cmd = pstat.command(6, "r", ["--task", "full-take"], "c.hl7", "s", "o.json")
     assert cmd[:3] == ["taskset", "-c", "6"] and cmd[cmd.index("-r") + 1] == "1"
     assert cmd[cmd.index("--threads") + 1] == "1" and cmd[cmd.index("--budget") + 1] == "0"
+
+
+# frugal: verifies ISS-301
+def test_missing_perf_exits_with_one_line(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(SystemExit) as e:
+        pstat.main(["a", "b"])
+    assert e.value.code == "pstat: perf not found on PATH"
