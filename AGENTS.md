@@ -116,8 +116,10 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
 
 ## hl7lite rules (owner; outside the frugal-managed block)
 
-- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh asan` (ASan+UBSan full suite;
-  owner 2026-11-10; a CI job takes this over once a CI service exists, ISS-247) and the slow tests
+- Stage end (owner 2026-11-16, ISS-330): `tools/test_matrix.sh stage` (asan-avx2 only, ASan+UBSan full suite), once per
+  stage, not per item.
+- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh` (all six presets; owner
+  2026-11-10/16; a CI job takes this over once a CI service exists, ISS-247) and the slow tests
   (`frugal test --cmd-file tools/slow_tests.cmd`, i.e. `pytest -m slow`).
 - Packaging (`frugal test --cmd-file tools/packaging_test.cmd`) runs at release, at phase close-out and when a packaging
   input changes (`cmake/*`, `bindings/python/{pyproject.toml,CMakeLists.txt}`, `tests/packaging/*`, install rules). It is

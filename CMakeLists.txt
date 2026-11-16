@@ -34,9 +34,12 @@ endif()
 # the compiler directly: a tree configured outside a sandbox still builds inside one.
 find_program(HL7CORE_CCACHE ccache)
 if(HL7CORE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
-    execute_process(COMMAND ${HL7CORE_CCACHE} -k cache_dir OUTPUT_VARIABLE _ccache_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    # owner 2026-11-16: the cache lives in the project (writable inside the sandbox); a gate base tree passes the main tree's dir
+    set(HL7CORE_CCACHE_DIR "${PROJECT_SOURCE_DIR}/.ccache" CACHE PATH "ccache cache directory")
+    set(_ccache_dir "${HL7CORE_CCACHE_DIR}")
     foreach(lang C CXX)
-        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env CCACHE_BASEDIR=${PROJECT_SOURCE_DIR} CCACHE_NOHASHDIR=true
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env CCACHE_DIR=${_ccache_dir}
+            CCACHE_BASEDIR=${PROJECT_SOURCE_DIR} CCACHE_NOHASHDIR=true
             sh -c "mkdir -p '${_ccache_dir}' 2>/dev/null && [ -w '${_ccache_dir}' ] && exec \"$0\" \"$@\" || exec \"$@\""
             ${HL7CORE_CCACHE})
     endforeach()
