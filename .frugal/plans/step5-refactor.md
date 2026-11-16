@@ -132,3 +132,7 @@ best of 9 interleaved; a row below 0.95 goes back to the owner.
 new/old median: mixed g100 0.942, g1 0.928; vitals g100 0.917, g1 0.903; waveform g100 0.970, g1 0.932. FAIL (0.95): no switch.
 Kept: ISS-237 (g1 -51..-65% both engines), ISS-264 (new -0.8..-2.7%). Deferred: ISS-300, ISS-303 (failed G-keep).
 Next (owner overnight rule): compiled store-program plan for review; non-step-5 items of stages 8/10.
+- Gate cost rules (owner 2026-11-16): (1) instruction screen first: one `perf stat -e instructions:u` pass per row; run the 9-run cycle
+  gate only when instructions move the right way (a speed item) or by more than +0.2% (a correctness item); (2) profile the targeted
+  cost before implementing a speed item, and stop at the plan if it cannot reach -1%; (3) no builds, tests or other agents' heavy work
+  while pstat.py or phase2.py runs; (4) ASan matrix once per stage, at its end, not per item.
