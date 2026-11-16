@@ -834,6 +834,14 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   CHECK(counter(s, "patient_to_bed.obs") == 0);
   CHECK(counter(s, "patient_to_bed.null_pid") == 0);
   CHECK(counter(s, "errors." + bed_error_name(HL7C_BED_UNKNOWN_KIND)) == 1);
+  {  // frugal: verifies ISS-321  bad_utf8 is the last counter (appended, no group)
+    int32_t nc = 0;
+    CHECK(counter(s, "bad_utf8", &nc) == 0);
+    const char* last = nullptr;
+    int64_t v = -1;
+    REQUIRE(hl7c_session_counter(s, nc - 1, &last, &v).code == HL7C_OK);
+    CHECK(std::string(last) == "bad_utf8");
+  }
   for (const int32_t wrong_n : {nb + 2, nb + 3, nb + 5}) {  // the ABI 5 dual form (nb + 2) is gone
     std::vector<hl7c_batch*> wrong(static_cast<std::size_t>(wrong_n), nullptr);
     const hl7c_status st = hl7c_session_take(s, wrong.data(), wrong_n);

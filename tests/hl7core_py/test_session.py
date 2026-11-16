@@ -257,6 +257,7 @@ def test_rejects_are_values_not_exceptions(prof):
     assert r.messages == 4
     assert r.errors["parse"] == r.errors["utf8"] == r.errors["multiple_msh"] == r.errors["unknown_kind"] == 1
     assert all(b.rows == 0 for b in s.take().bed.values())
+    assert r.bad_utf8 == 0  # ISS-321: present (no group); a rejected message's bytes are not cells
     s.reset_report()
     assert s.report().messages == 0 and s.report().errors == {}
     with pytest.raises(TypeError):

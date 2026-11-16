@@ -112,12 +112,17 @@ struct Tm {
 // One site-written row (adt_event, patient_to_bed, message_*): values by field; unwritten nullable columns get null.
 class Row {
  public:
-  Row(RecordBatch& b, int kind, bool trusted = false)
-      : b_(b), pos_(schema::field_pos[static_cast<std::size_t>(kind)].data()), n_(b.column_count()), trusted_(trusted) {}
+  // bad_utf8: the report counter an invalid derived text raises (ISS-321)
+  Row(RecordBatch& b, int kind, std::uint64_t& bad_utf8, bool trusted = false)
+      : b_(b), pos_(schema::field_pos[static_cast<std::size_t>(kind)].data()), n_(b.column_count()), bad_(bad_utf8), trusted_(trusted) {}
   bool has(F f) const { return pos_[f] != kNoCol; }
   // frugal: ISS-322  derived text: invalid UTF-8 is null, not thrown (checked here, then the trusted append)
+  // frugal: ISS-321  and counted bad_utf8
   void str(F f, std::string_view v) {
-    if (has(f)) put(f, v.empty() || valid_utf8(v) ? v : std::string_view(), true);  // an unwritten column or no text: no scan
+    if (!has(f)) return;  // an unwritten column or no text: no scan
+    const bool ok = v.empty() || valid_utf8(v);
+    if (!ok) ++bad_;
+    put(f, ok ? v : std::string_view(), true);
   }
   void field(F f, std::string_view v) { put(f, v, trusted_); }  // a slice of the message
   void ts(F f, const std::optional<std::int64_t>& v) {
@@ -161,6 +166,7 @@ class Row {
   const std::size_t* pos_;
   std::size_t n_;
   std::array<std::uint8_t, schema::kMaxColumns> done_{};
+  std::uint64_t& bad_;
   bool trusted_;
 };
 
@@ -683,7 +689,7 @@ struct Session::State {
   }
 
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
-    Row w(out_.patient_to_bed, HL7C_RECORD_PATIENT_TO_BED, trusted_);
+    Row w(out_.patient_to_bed, HL7C_RECORD_PATIENT_TO_BED, rep_.bad_utf8, trusted_);
     w.str(f_hospital, h.hospital);
     w.str(f_bed_unit, h.unit);
     w.str(f_bed_id, h.bed);
@@ -725,7 +731,7 @@ struct Session::State {
 
   // One message_unrouted / message_error row; MSH-7 parsed without the fold stream and without counting.
   void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed) {
-    Row w(b, b.kind());
+    Row w(b, b.kind(), rep_.bad_utf8);
     if (parsed) {
       const Separators& sp = msg_.separators();
       const std::string_view c = msg_.field(0, 10);
@@ -870,6 +876,7 @@ struct Session::State {
       ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), sfill_, meta);
       meta.ordinal += static_cast<std::int32_t>(refs_.size());
       rep_.numbers.add(xrep_.values);
+      rep_.bad_utf8 += xrep_.bad_utf8;   // frugal: ISS-321
       if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
       merge_time(xrep_);
       refs_.clear();
@@ -935,9 +942,11 @@ struct Session::State {
   }
   // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (PlanExtractor::fill_rows)
   // frugal: ISS-306  derived header text: invalid UTF-8 is null, not thrown (as BedRowBuilder's Bulk::str)
-  [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n) {  // noinline: fill stays a tail call
-    if (nul(v).empty() || !valid_utf8(v)) b.append_null_repeat(c, n);
-    else b.append_bytes_repeat_trusted(c, v, n);
+  // frugal: ISS-321  and counted in bad: one per cell (n)
+  [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n, std::uint64_t& bad) {  // noinline: fill stays a tail call
+    if (nul(v).empty()) return b.append_null_repeat(c, n);
+    if (!valid_utf8(v)) return bad += n, b.append_null_repeat(c, n);
+    b.append_bytes_repeat_trusted(c, v, n);
   }
   static void int_n(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v, std::size_t n) {
     if (v) b.append_int_repeat(c, *v, n);
@@ -953,7 +962,8 @@ struct Session::State {
         const ObxRow& x = rows_[at_[seg]];
         if (x.chan == kObx3None) return b.append_null(c);
         const Obx3& e = obx3_[x.chan];
-        // ISS-163: validated once at cache insert; frugal: ISS-306  an invalid name is null, not thrown
+        // ISS-163: validated once at cache insert; frugal: ISS-306  an invalid name is null, not thrown; ISS-321 counted
+        if (!e.name_utf8 && !e.name.empty()) ++rep_.bad_utf8;   // !ok: no name, nothing to count
         return text(b, c, e.name_utf8 ? std::string_view(e.name) : std::string_view(), true);
       }
       case Fill::channel_type: {
@@ -970,9 +980,9 @@ struct Session::State {
       }
       case Fill::msg_time: return int_n(b, c, h.msh_time.ns, n);
       case Fill::msg_tz: return int_n(b, c, h.msh_time.off ? std::optional<std::int64_t>(*h.msh_time.off) : std::nullopt, n);
-      case Fill::hospital: return text_n(b, c, h.hospital, n);
-      case Fill::bed_unit: return text_n(b, c, h.unit, n);
-      case Fill::bed_id: return text_n(b, c, h.bed, n);
+      case Fill::hospital: return text_n(b, c, h.hospital, n, rep_.bad_utf8);
+      case Fill::bed_unit: return text_n(b, c, h.unit, n, rep_.bad_utf8);
+      case Fill::bed_id: return text_n(b, c, h.bed, n, rep_.bad_utf8);
       case Fill::none: break;
     }
     b.append_null_repeat(c, n);
@@ -1092,7 +1102,7 @@ struct Session::State {
           h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
       h.event_code = !msh.empty() ? msh : evn;
       if (opt_.adt) {
-        Row w(out_.adt_events, HL7C_RECORD_ADT_EVENT, trusted_);
+        Row w(out_.adt_events, HL7C_RECORD_ADT_EVENT, rep_.bad_utf8, trusted_);
         w.ts(f_msg_time_ns, h.msh_time.ns);
         w.i16(f_msg_tz_offset_min, h.msh_time.off);
         w.field(f_control_id, h.control_id);

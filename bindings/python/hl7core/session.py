@@ -75,7 +75,7 @@ class Outcomes(NamedTuple):
 
 class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
-    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}. Attribute access
+    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321). Attribute access
     mirrors the keys. patient_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
     gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
     mrn that are both present and differ count pid_conflict (both observations kept, DV-11)."""

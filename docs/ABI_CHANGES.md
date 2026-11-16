@@ -193,6 +193,10 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `abi_surface.txt` regenerated, `compat/abi6` re-pinned): `hl7c_extractor_report` and `struct hl7c_report` (use
   `hl7c_extractor_counter`), `hl7c_extractor_store_message` and `hl7c_extractor_store_rows` (use `hl7c_extractor_store`, row_segment
   NULL or e.g. "OBX", source_offset 0). `hl7c_batch_rows` renamed `hl7c_batch_row_count`. 46 -> 43 functions. Python is unchanged.
+- Added, additive in ABI 6 without a bump (ISS-321, owner 2026-11-16; no C signature change): `hl7c_session_counter` gains
+  `bad_utf8` (no group, appended last: earlier indexes unchanged): text cells with invalid UTF-8 stored as null (a derived channel
+  name, header or Row text, ISS-306/322; plus the extractor's own `bad_utf8`). C++ `BedReport::bad_utf8`; Python `Report.bad_utf8`.
+  Counted by `Session` only; `BedRowBuilder` (until 5f, ISS-235) reports 0.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

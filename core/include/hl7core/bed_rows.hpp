@@ -125,6 +125,7 @@ struct BedReport {
   std::array<std::uint64_t, kTimeCounterCount> time{};  // by TimeCounter index (TimeErr value or gap_shifted / fold_second)
   NumberCounts numbers;                                // parsed stays 0 until step 5 (PlanExtractor counts it)
   FirstTooWide first_too_wide;                         // index = message ordinal since reset_report (0 based), pos = field byte offset
+  std::uint64_t bad_utf8 = 0;  // frugal: ISS-321  text cells with invalid UTF-8 stored as null (Session only; BedRowBuilder leaves 0)
   void init_kinds(std::size_t n) {
     rows.assign(n, 0);
     rows_touched.assign(n, 0);
@@ -192,6 +193,7 @@ void for_each_counter(const BedReport& r, const Profile& prof, F&& fn) {
   fn("patient_to_bed", std::string_view("null_time"), v(p.null_time));
   fn("patient_to_bed", std::string_view("obs"), v(p.obs));
   fn("patient_to_bed", std::string_view("pid_conflict"), v(p.pid_conflict));
+  fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321  appended last: earlier counter indexes unchanged
 }
 
 // The batches of take(): bed kinds in profile `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.

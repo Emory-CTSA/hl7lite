@@ -295,7 +295,8 @@ static void patch_json(string& j, const string& from, const string& to) {
 // frugal: verifies ISS-306
 // A recipe can cut a valid OBX-3 into an invalid channel name (a byte regex over multi-byte text): the channel is null, the message
 // and every other cell are kept (it threw before). Twice: Session's first call into an empty batch (append view), then runs.
-// The bad_utf8 count (ISS-321) is not checked here.
+// bad_utf8 (ISS-321, Session only): one per null channel cell.
+// frugal: verifies ISS-321
 TEMPLATE_TEST_CASE("bed rows: an OBX-3 recipe name that is invalid UTF-8 is a null channel, the message is kept", "[bed_rows][iss306]",
                    BedRowBuilder, Session) {
   string j = emory_json();
@@ -327,12 +328,15 @@ TEMPLATE_TEST_CASE("bed rows: an OBX-3 recipe name that is invalid UTF-8 is a nu
     CHECK(str(v, "channel", r + 1) == "MDC_PRESS_BLD_NONINV_SYS");
     CHECK(f32(v, "value", r + 1) == 120.5f);
   }
+  CHECK(rb.report().bad_utf8 == (std::is_same_v<TestType, Session> ? 2u : 0u));
 }
 
 // frugal: verifies ISS-322
 // frugal: verifies ISS-306
 // A PV1-3 / PID-5 recipe cut to invalid UTF-8: those cells are null on the ADT event, its prior bed, patient_to_bed and the bed
 // rows of an ORU (the header text); the message and every other cell are kept (Row::str threw before).
+// bad_utf8 (ISS-321, Session only): one per null cell: ADT bed_id + prior_bed_id, 2 x patient_to_bed bed_id + given_name, vitals bed_id.
+// frugal: verifies ISS-321
 TEMPLATE_TEST_CASE("bed rows: PV1-3 and PID-5 recipe text that is invalid UTF-8 is null, the message is kept", "[bed_rows][iss322]",
                    BedRowBuilder, Session) {
   string j = emory_json();
@@ -384,6 +388,7 @@ TEMPLATE_TEST_CASE("bed rows: PV1-3 and PID-5 recipe text that is invalid UTF-8 
   CHECK(str(v, "bed_unit", 0) == "3S");
   CHECK(str(v, "channel", 0) == "HR");
   CHECK(f32(v, "value", 0) == 72.0f);
+  CHECK(rb.report().bad_utf8 == (std::is_same_v<TestType, Session> ? 7u : 0u));
 }
 
 // frugal: verifies REQ-068

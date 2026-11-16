@@ -289,7 +289,8 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
- *   different). *name is valid until the next add, take or reset_report. */
+ *   different); bad_utf8 (no group, last: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive).
+ *   *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 /* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that
