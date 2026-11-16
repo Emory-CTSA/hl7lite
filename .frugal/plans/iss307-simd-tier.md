@@ -69,3 +69,9 @@ ISS-307 > REQ-058 > CAP-001 > OBJ-001; fixes ISS-210 (REQ-058); half of ISS-216 
 R24, R14, CON-007, REQ-065, owner Q4 2026-11-14. Proposed: $tierdes (design) part_of CAP-001, implements REQ-058.
 Markers: `frugal: ISS-307` and the design ID on SimdTier/kMaxTier/pick and each tier set; `frugal: ISS-210` on the caps;
 `frugal: verifies ISS-307` on the five parity tests; `verifies ISS-210` (engine_test); `verifies ISS-216` (corpus_test).
+
+## Owner decisions 2026-11-16
+Q1 yes (Scan = SimdTier alias; NumWin stays). Q2 clamp to the highest tier the kernel has AND issue a warning: a forced tier the
+kernel lacks emits a compile-time diagnostic (e.g. a `[[deprecated("...")]]`-attributed marker named in the clamped `if constexpr`
+branch), so the clamp is visible at build time. Q3-Q5 as recommended. Macro bug: fix in step 1 plus a regression test (a test file
+that includes only kernels/split.hpp and static_asserts the compiled tier).
