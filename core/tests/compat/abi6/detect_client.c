@@ -31,7 +31,7 @@ typedef struct {
   int abi;
   int sessions;        /* the ABI 6 session calls are there and take() accepts bed_count + HL7C_SESSION_TAKE_FIXED */
   int add_many;        /* step 2: the batch add is present (else one add per message) */
-  int bed_error_names; /* step 3: the HL7C_ENUM_BED_ERROR group is known (else HL7C_E_ARG: no names) */
+  int session_error_names; /* step 3: the HL7C_ENUM_SESSION_ERROR group is known (else HL7C_E_ARG: no names) */
   int added;           /* messages added through whichever path was detected */
 } caps_t;
 
@@ -61,7 +61,7 @@ static caps_t detect(void* h, int need_abi) {
     } else {
       for (int i = 0; i < 3; ++i) c.added += add(NULL, msgs[i], (int64_t)lens[i], i, &oc[i]).code == HL7C_OK;
     }
-    c.bed_error_names = en(HL7C_ENUM_BED_ERROR, 0) != NULL;   /* step 3: unknown group -> NULL */
+    c.session_error_names = en(HL7C_ENUM_SESSION_ERROR, 0) != NULL;   /* step 3: unknown group -> NULL */
   }
   return c;
 }
@@ -81,8 +81,8 @@ int main(int argc, char** argv) {
   EXPECT(!a5.ok && a5.abi == 5);                                                   /* below the needed version: refused */
   EXPECT(old6.ok && old6.abi == 6 && old6.sessions);                              /* the one take() form */
   EXPECT(!old6.add_many && old6.added == 3);                                       /* missing additive symbol: per-message add */
-  EXPECT(!old6.bed_error_names);                                                   /* unknown group: documented NULL */
-  EXPECT(cur6.ok && cur6.sessions && cur6.add_many && cur6.added == 3 && cur6.bed_error_names);
+  EXPECT(!old6.session_error_names);                                                   /* unknown group: documented NULL */
+  EXPECT(cur6.ok && cur6.sessions && cur6.add_many && cur6.added == 3 && cur6.session_error_names);
   EXPECT(!none.ok && none.abi == 0);                                               /* no hl7c_abi_version: refused */
   EXPECT(HL7C_ABI_VERSION >= 6);
   for (int i = 0; i < 4; ++i) dlclose(h[i]);

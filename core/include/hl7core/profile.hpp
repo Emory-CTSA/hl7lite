@@ -209,7 +209,7 @@ struct DispatchRule {  // kind_for: first rule whose condition (and `requires`, 
 };
 
 // `kinds` (docs/PROFILES.md, docs/HL7CORE_PY.md section 2): the output layout of a dispatched kind and its options, read by the
-// bed-centric row builder (bed_rows.hpp). The fixed vocabulary is checked at load; table references must name a profile table.
+// bed-centric row builder (session.hpp). The fixed vocabulary is checked at load; table references must name a profile table.
 // frugal: REQ-068
 struct KindSpec {
   enum class Family : std::uint8_t { bed, adt, patient };
@@ -309,7 +309,7 @@ struct LoadResult {
 // frugal: REQ-019
 LoadResult load_profile(std::string_view json);
 
-// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_profile_load, Session and BedRowBuilder.
+// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_profile_load and Session.
 // frugal: ISS-288
 ProfileError check_site_profile(const Profile& p);
 

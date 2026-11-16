@@ -73,7 +73,7 @@ struct Scanner {
         if (type == "NM" || type == "NA") {
           // at most seps + 1 tokens with the separators '~' and '^'; any rest is counted, not stored
           if (nums.size() < static_cast<std::size_t>(seps) + 1) nums.resize(static_cast<std::size_t>(seps) + 1);
-          hl7core::NumberCount nc;
+          hl7core::NumberCounts nc;
           const std::size_t k = hl7core::decode_numbers(v, m.separators(), nums.data(), nums.size(), nc);
           num += static_cast<std::int64_t>(nc.parsed);
           double s0 = 0, s1 = 0, s2 = 0, s3 = 0;  // independent accumulators: no 4-cycle dependent add chain per element

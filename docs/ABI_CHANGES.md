@@ -38,7 +38,7 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 6 (current, `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
+## ABI 6 (current, frozen at 5f; `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
 53 -> 41 functions. Snapshot `core/tests/abi_surface.txt` re-pinned; compat baseline `core/tests/compat/abi6/` added.
 - Removed, legacy rows (R3): `hl7c_rows` and `hl7c_rows_create`, `hl7c_rows_free`, `hl7c_rows_option`, `hl7c_rows_kind_name`,
   `hl7c_rows_error_name`, `hl7c_rows_batch_create`, `hl7c_extract_message`; `HL7C_ROWS_KIND_COUNT`, `HL7C_ROWS_PAT`,
@@ -203,6 +203,18 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   with OBX-5 in `value_text`; a `""` token is no value (`""~73` -> 73) and a `""` waveform sample is NaN with no `samples_text`;
   SI is uint16 (out of range: `value` null, raw text kept); `numbers.*` count only numeric types, every token. Each difference is a
   rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (tests/fixtures/conformance/README.md history).
+- Renamed before the freeze (5f, ISS-235, owner Q10/B1; exception: ABI 6 unreleased; `abi_surface.txt` regenerated, `compat/abi6`
+  re-pinned, same values): `HL7C_BED_OK`, `_UTF8`, `_PARSE`, `_MULTIPLE_MSH`, `_UNKNOWN_KIND`, `_MISSING_PID` -> `HL7C_SESSION_OK`,
+  `HL7C_SESSION_UTF8`, `HL7C_SESSION_PARSE`, `HL7C_SESSION_MULTIPLE_MSH`, `HL7C_SESSION_UNKNOWN_KIND`, `HL7C_SESSION_MISSING_PID`;
+  enum group `HL7C_ENUM_BED_ERROR` -> `HL7C_ENUM_SESSION_ERROR` (value 1). Python: `_core.bed_error_names` ->
+  `_core.session_error_names` (the public `hl7core.Session` API is unchanged). C++: `BedRowBuilder` and `hl7core/bed_rows.hpp`
+  deleted (Session is the one engine; its shared types are in `hl7core/session.hpp`); `BedOptions`, `BedOutputs`, `BedReport`,
+  `BedErr`, `BedFixedOutput`, `kBedFixedOutputs`, `kBedErrCount`, `bed_err_name`, `bed_err_is_reject` -> `SessionOptions`,
+  `SessionOutputs`, `SessionReport`, `SessionErr`, `SessionFixedOutput`, `kSessionFixedOutputs`, `kSessionErrCount`,
+  `session_err_name`, `session_err_is_reject`; `Session::Outcome` is Session's own; `SessionOutputs::find` removed; the
+  `NumberCount` alias removed (use `NumberCounts`, ISS-087); `time_counter_name` defined in time.cpp.
+- **ABI 6 frozen** (5f, ISS-235, owner A2 2026-11-15): from here on a removal or change needs an `HL7C_ABI_VERSION` bump; additive
+  items only, recorded here (compat/abi6/README.md: no further exception).
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

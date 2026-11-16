@@ -77,13 +77,13 @@ Row make(std::string id, unsigned tokens, unsigned nfields, std::uint64_t seed, 
 struct Cb {};  // f64 through the callback sink (for_each_number) instead of the array sink
 
 // Timed calls go through out-of-line functions (see ints_bench.cpp).
-__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCount& c) {
+__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCounts& c) {
   return hl7core::decode_numbers_f64(f, seps, out, 1024, c);
 }
-__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCount& c) {
+__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCounts& c) {
   return hl7core::decode_floats(f, seps, out, 1024, c);
 }
-__attribute__((noinline)) std::size_t decode_cb(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCount& c) {
+__attribute__((noinline)) std::size_t decode_cb(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCounts& c) {
   std::size_t n = 0;
   c = hl7core::for_each_number_f64(f, seps, [&](double v) { out[n++ & 1023] = v; });
   return n;
@@ -97,7 +97,7 @@ void check_t(const Row& row) {
   V out[1024];
   for (const auto& [off, len] : row.fields) {
     const std::string_view fv(row.buf.data() + off, len);
-    hl7core::NumberCount c;
+    hl7core::NumberCounts c;
     std::size_t n;
     if constexpr (std::is_same_v<T, Cb>) n = decode_cb(fv, seps, out, c);
     else if constexpr (std::is_same_v<T, double>) n = hl7core::decode_numbers_f64(fv, seps, out, 1024, c);
@@ -131,7 +131,7 @@ double run_t(const Row& row, int reps) {
   std::size_t sink = 0;
   double best = 1e300;
   for (int k = -2; k < reps; ++k) {
-    hl7core::NumberCount c;
+    hl7core::NumberCounts c;
     const std::uint64_t t0 = __rdtsc();
     for (const auto& [off, len] : row.fields) {
       const std::string_view fv(row.buf.data() + off, len);

@@ -200,7 +200,7 @@ class IntEngine {
   IntEngine() = default;
   explicit IntEngine(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, I* out, std::size_t cap) const {
-    NumberCount c;
+    NumberCounts c;
     decode_ints<I>(field, seps, out, cap, c);
     return ValueCount{c};
   }
@@ -223,7 +223,7 @@ class F32 {
   F32() = default;
   explicit F32(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, float* out, std::size_t cap) const {
-    NumberCount c;
+    NumberCounts c;
     decode_floats(field, seps, out, cap, c);
     return ValueCount{c};
   }
@@ -231,7 +231,7 @@ class F32 {
   // decode() is behind the engine table, so the decode loops stay out of the caller
   HL7CORE_NOINLINE ValueCount decode_marked(std::string_view field, const Separators& seps, float* out, std::size_t cap,
                                             std::vector<std::size_t>& bad_at, std::size_t& empty) const {
-    NumberCount c;
+    NumberCounts c;
     decode_floats_marked(field, seps, out, cap, c, bad_at, empty);
     return ValueCount{c};
   }
@@ -247,7 +247,7 @@ class F64 {
   F64() = default;
   explicit F64(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, double* out, std::size_t cap) const {
-    NumberCount c;
+    NumberCounts c;
     decode_numbers_f64(field, seps, out, cap, c);
     return ValueCount{c};
   }

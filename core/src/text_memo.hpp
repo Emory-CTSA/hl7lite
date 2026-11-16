@@ -12,7 +12,7 @@
 
 namespace hl7core::detail {
 
-// Multiply-xorshift hash of the whole text (every byte counts), as BedRowBuilder's memos.
+// Multiply-xorshift hash of the whole text (every byte counts).
 inline std::uint64_t text_hash(std::string_view s) {
   constexpr std::uint64_t kM = 0x9E3779B97F4A7C15ull;
   std::uint64_t h = 0x243F6A8885A308D3ull ^ (s.size() * kM);

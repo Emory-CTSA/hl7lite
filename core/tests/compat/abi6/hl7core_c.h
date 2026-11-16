@@ -87,7 +87,7 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
  * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232), 10..11 (ISS-242). */
 typedef enum hl7c_enum_group {
   HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
-  HL7C_ENUM_BED_ERROR = 1,     /* HL7C_BED_* codes of hl7c_outcome.error */
+  HL7C_ENUM_SESSION_ERROR = 1, /* session error codes of hl7c_outcome.error (HL7C_SESSION_OK, HL7C_SESSION_UTF8, ...) */
   HL7C_ENUM_PROFILE_ERROR = 2, /* hl7c_profile_error.code (ProfileErr) */
   HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
   HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
@@ -183,7 +183,7 @@ HL7C_API void hl7c_extractor_reset_report(hl7c_extractor* e);
  * (batch row) and the field, never a time value (docs/DESIGN.md). fn NULL: off (the default). NULL e: HL7C_E_ARG position 0. */
 HL7C_API hl7c_status hl7c_extractor_set_debug_log(hl7c_extractor* e, void (*fn)(void* user, const char* line), void* user);
 
-/* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/bed_rows.hpp, docs/HL7CORE_PY.md) ----
+/* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/session.hpp, docs/HL7CORE_PY.md) ----
  * A profile handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
  * so the profile may be freed first. A session (message buffer, recipe resolver, DST fold stream, batches, report) is used
  * by one thread at a time. Message kinds come from the profile `dispatch` + `kinds` blocks, by name; no site literal here.
@@ -234,14 +234,14 @@ HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds e
 /* *name = profile kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */
 HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name);
 
-/* Bed error codes (BedErr; names: hl7c_enum_name(HL7C_ENUM_BED_ERROR, code)): 0 ok, 1..3 and 11 rejects (nothing stored,
+/* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3 and 11 rejects (nothing stored,
  * the fold stream unchanged), the rest counted only. */
-#define HL7C_BED_OK 0
-#define HL7C_BED_UTF8 1
-#define HL7C_BED_PARSE 2
-#define HL7C_BED_MULTIPLE_MSH 3
-#define HL7C_BED_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
-#define HL7C_BED_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
+#define HL7C_SESSION_OK 0
+#define HL7C_SESSION_UTF8 1
+#define HL7C_SESSION_PARSE 2
+#define HL7C_SESSION_MULTIPLE_MSH 3
+#define HL7C_SESSION_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
+#define HL7C_SESSION_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
 
 #define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
 
@@ -250,7 +250,7 @@ typedef struct hl7c_outcome {
   int64_t kind_len;
   const char* control_id;  /* MSH-10, same lifetime */
   int64_t control_id_len;
-  int32_t error;           /* HL7C_BED_OK or a reject code */
+  int32_t error;           /* HL7C_SESSION_OK or a reject code */
   int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
   int64_t patient_to_bed;  /* patient_to_bed observations stored */
   int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
@@ -276,7 +276,8 @@ HL7C_API hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t spl
 HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
 /* Moves the batches out: n must be bed_count + HL7C_SESSION_TAKE_FIXED, else HL7C_E_RANGE. out[i] for i < bed_count = the
  * batch of bed kind i, then adt_event, patient_to_bed, message_unrouted, message_error. Each is a new batch the caller
- * frees; the session starts new, empty ones. */
+ * frees; the session starts new, empty ones. A freed batch's buffers go back to its session for a later take to reuse
+ * (ISS-237); batches may be freed on any thread, before or after the session. */
 #define HL7C_SESSION_TAKE_FIXED 4
 HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
 
@@ -285,10 +286,11 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
- *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<bed error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
+ *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
- *   different). *name is valid until the next add, take or reset_report. */
+ *   different); bad_utf8 (no group, last: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive).
+ *   *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 /* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that

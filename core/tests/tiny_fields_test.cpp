@@ -102,9 +102,9 @@ void check_field(string_view in) {
         else ++bad;
       }
       std::vector<double> cb;
-      const NumberCount c1 = for_each_number_f64(s, kSp, [&](double v) { cb.push_back(v); });
+      const NumberCounts c1 = for_each_number_f64(s, kSp, [&](double v) { cb.push_back(v); });
       const auto out = std::make_unique<double[]>(cap);
-      NumberCount c2;
+      NumberCounts c2;
       const std::size_t n = decode_numbers_f64(s, kSp, out.get(), cap, c2);
       bool same = c1.parsed == want.size() && c1.bad == bad && cb.size() == want.size() && c2.parsed == want.size() && c2.bad == bad &&
                   n == std::min(cap, want.size());
@@ -123,7 +123,7 @@ void check_field(string_view in) {
         else ++bad;
       }
       const auto out = std::make_unique<float[]>(cap);
-      NumberCount c;
+      NumberCounts c;
       const std::size_t n = decode_floats(s, kSp, out.get(), cap, c);
       bool same = c.parsed == want.size() && c.bad == bad && c.too_wide == wide && n == std::min(cap, want.size());
       for (std::size_t k = 0; same && k < n; ++k) same = bits(out[k]) == bits(want[k]);
@@ -211,7 +211,7 @@ TEST_CASE("tiny fields: single-token fast path vs the token loop, number-charact
       std::memcpy(buf.get(), f.data(), f.size());
       for (const std::size_t cap : {std::size_t{4}, std::size_t{1}, std::size_t{0}}) {
         float got[4] = {}, want[4] = {};
-        NumberCount cg, cw;
+        NumberCounts cg, cw;
         const std::size_t ng = decode_floats(string_view(buf.get(), f.size()), sp, got, cap, cg);
         const std::size_t nw = detail::floats_tiny(buf.get(), buf.get() + f.size(), sp.rep, sp.comp, want, cap, cw);
         bool same = ng == nw && cg.parsed == cw.parsed && cg.bad == cw.bad && cg.rounded == cw.rounded && cg.too_wide == cw.too_wide;

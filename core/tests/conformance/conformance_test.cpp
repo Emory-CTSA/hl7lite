@@ -1,5 +1,5 @@
 // Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the C++ reference runner. The same fixtures
-// (tests/fixtures/conformance/*.hl7) go through Session (BedRowBuilder) and a PlanExtractor with a fixed binding set; the
+// (tests/fixtures/conformance/*.hl7) go through Session and a PlanExtractor with a fixed binding set; the
 // canonical text (DES-012) must equal tests/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
 // client (core/tests/c/conformance_client.c) and Python (bindings/python/tests/test_conformance.py) write the same text.
 // Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]"; for a review copy
@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/bed_rows.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/extract.hpp"
@@ -85,25 +84,23 @@ void take(string& out, const char* label, const RecordBatch& b) {
   write_canonical(b, out);
 }
 
-// B: Session (the expected files, step 5 A) or BedRowBuilder (review copy until 5f: HL7CORE_CONFORMANCE_OUT with HL7CORE_CONFORMANCE_SESSION=old)
-template <class B>
 string run_session(const std::vector<Fixture>& fx) {
   const LoadResult lr = load_profile(slurp(kProfile));
   REQUIRE(lr.ok());
-  B rb(lr.profile);
+  Session rb(lr.profile);
   string out;
   for (std::size_t i = 0; i < fx.size(); ++i) {
     const auto o = rb.add(fx[i].msg, static_cast<std::int64_t>(i));
-    out += "# add " + fx[i].name + " kind=" + o.kind + " error=" + bed_err_name(o.err) + " rows=" + std::to_string(o.rows) +
+    out += "# add " + fx[i].name + " kind=" + o.kind + " error=" + session_err_name(o.err) + " rows=" + std::to_string(o.rows) +
            " cid=" + o.control_id + "\n";
   }
-  const BedOutputs t = rb.take();
+  const SessionOutputs t = rb.take();
   for (std::size_t i = 0; i < t.bed.size(); ++i) take(out, t.bed_kinds[i].c_str(), t.bed[i]);
   take(out, "adt_event", t.adt_events);
   take(out, "patient_to_bed", t.patient_to_bed);
   take(out, "message_unrouted", t.message_unrouted);
   take(out, "message_error", t.message_error);
-  const BedReport& r = rb.report();
+  const SessionReport& r = rb.report();
   out += "# report messages=" + std::to_string(r.messages) + " rounded=" + std::to_string(r.numbers.rounded) +
          " too_wide=" + std::to_string(r.numbers.too_wide) + " bad=" + std::to_string(r.numbers.bad) +
          " empty=" + std::to_string(r.numbers.empty) + " first_too_wide_index=" + std::to_string(r.first_too_wide.index_or_none()) +
@@ -204,11 +201,8 @@ TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures 
   REQUIRE(fx.size() >= 10);
   // HL7CORE_CONFORMANCE_OUT=<dir>: write the would-be expected files there for review, the suite untouched (ISS-232)
   const char* const out_dir = std::getenv("HL7CORE_CONFORMANCE_OUT");
-  // frugal: ISS-234  session.canon comes from the Session (step 5 A); HL7CORE_CONFORMANCE_SESSION=old (review copies only) from
-  // BedRowBuilder until 5f (ISS-235)
-  const char* const which = std::getenv("HL7CORE_CONFORMANCE_SESSION");
-  const bool old_session = out_dir && which && string(which) == "old";
-  const std::pair<const char*, string> runs[] = {{"session", old_session ? run_session<BedRowBuilder>(fx) : run_session<Session>(fx)},
+  // frugal: ISS-234  session.canon comes from the Session (step 5 A)
+  const std::pair<const char*, string> runs[] = {{"session", run_session(fx)},
                                                  {"extract", run_extract(fx)}};
   if (std::getenv("HL7CORE_CONFORMANCE_UPDATE") || out_dir) {
     const string dir = out_dir ? string(out_dir) : kExpected;

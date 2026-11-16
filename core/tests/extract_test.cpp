@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/bed_rows.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
@@ -261,7 +260,7 @@ TEST_CASE("REQ-053 boundary tokens classify identically in decode_floats (window
     CAPTURE(t.s);
     const float want = std::strtof(t.s, nullptr);
     const auto f32 = [&](const string& s, std::size_t copies, std::size_t pre) {
-      NumberCount c;
+      NumberCounts c;
       std::vector<float> out(pre + copies + 64);
       const std::size_t n = decode_floats(s, sp, out.data(), out.size(), c);
       const std::size_t k = t.f32 == bad ? 0 : copies;
@@ -2166,7 +2165,7 @@ TEST_CASE("5d: long float lists with gaps equal the per-token reference (values,
         ++w.c.empty;
       } else {
         float one[1];
-        NumberCount c;
+        NumberCounts c;
         if (decode_floats(tok, sp, one, 1, c) == 1) v = one[0];
         else if (tok.size() == t.size()) w.ex.emplace_back(-1, -1, tok);
         else w.ex.emplace_back(reps, comps, tok);
@@ -2865,7 +2864,7 @@ std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
         if (plan.n != 1 || plan.e[0].comp != 0) continue;
         if (plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32)) {
           f32buf.assign(v.size() + 1, 0.0f);
-          NumberCount nc;
+          NumberCounts nc;
           const std::size_t k = decode_numbers(v, sp, f32buf.data(), f32buf.size(), nc);
           for (std::size_t j = 0; j < k; ++j) s += static_cast<double>(f32buf[j]);
           n += k;
@@ -4169,7 +4168,7 @@ TEST_CASE("dt fold counters: a store call that throws adds nothing", "[extract][
 // frugal: verifies ISS-269
 // The end check runs once per message, at its first count after a fold cell was resolved. On the own stream a decode_time() before
 // the store call does not count (the store call's cells are not resolved yet); the store call counts at the message's end; a
-// decode_time() after it counts nothing twice. The same stream through BedRowBuilder and Session counts the same.
+// decode_time() after it counts nothing twice. The same stream through Session counts the same.
 TEST_CASE("dt fold counters: decode_time before or after the store call; the end check runs at the message's end", "[extract][fold][iss269]") {
   const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
   REQUIRE(prof);
@@ -4183,15 +4182,10 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
   const std::vector<string> stream = {bed("C1", "202011010150", "202011010147", "202011010148"),
                                       bed("C2", "202011010030", "202011010035", "202011010032")};
   // the owners
-  BedRowBuilder rb(prof);
   Session ss(prof);
-  for (const string& t : stream) {
-    REQUIRE(rb.add(t).err == BedErr::ok);
-    REQUIRE(ss.add(t).err == BedErr::ok);
-  }
-  const std::uint64_t want = rb.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)];
+  for (const string& t : stream) REQUIRE(ss.add(t).err == SessionErr::ok);
+  const std::uint64_t want = ss.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)];
   CHECK(want == 1);
-  CHECK(ss.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
   // the extractor on its own stream: OBR-7, OBR-8, OBX-14 of each OBX row (segments: MSH, PID, PV1, OBR, OBX)
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
   SBk sb = time_binding(false, 2);
@@ -4222,7 +4216,7 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
 
 // frugal: verifies ISS-269
 // One message stored in two calls on the own stream: the first call's cells settle by rule 4, the second call's open pair triggers the
-// scan; the end check judges the final values once, as BedRowBuilder does for the same stream.
+// scan; the end check judges the final values once, as Session does for the same stream.
 TEST_CASE("dt fold counters: one message in two store calls: the end check sees the second call's open pair", "[extract][fold][iss269]") {
   const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
   REQUIRE(prof);
@@ -4237,8 +4231,8 @@ TEST_CASE("dt fold counters: one message in two store calls: the end check sees 
   // C2: MSH-7 01:05 EDT in order. Group 1 (rule 4): OBR-8 01:03 before OBR-7 01:04. Group 2 (open): OBR-8 01:20 is the second 01:20, not before 01:50
   const std::vector<string> stream = {msg("C1", "202011010045", grp("202011010030", "202011010035", "202011010032")),
                                       msg("C2", "202011010105", grp("202011010104", "202011010103", "202011010103") + grp("202011010150", "202011010120", "202011010150"))};
-  BedRowBuilder rb(prof);
-  for (const string& t : stream) REQUIRE(rb.add(t).err == BedErr::ok);
+  Session rb(prof);
+  for (const string& t : stream) REQUIRE(rb.add(t).err == SessionErr::ok);
   const std::uint64_t want = rb.report().time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)];
   CHECK(want == 1);
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};

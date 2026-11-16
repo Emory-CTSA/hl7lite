@@ -1,6 +1,6 @@
 // Shared report types (frugal: ISS-222, REQ-066): the one value-count type behind every number report (the engines'
 // decode results, the batch report, the Session report) and the first too_wide position rule.
-// No dependencies: engines/*.hpp, engine.hpp, cmp.hpp, message.hpp and bed_rows.hpp include it. Counts only, no input text.
+// No dependencies: engines/*.hpp, engine.hpp, cmp.hpp, message.hpp and session.hpp include it. Counts only, no input text.
 #pragma once
 
 #include <cstddef>
@@ -9,7 +9,7 @@
 namespace hl7core {
 
 // Counters of decoded number tokens. Engines fill parsed/bad/too_wide/rounded; `empty` (an empty token or field) is filled by
-// callers that count it (Session). A decode result (ValueCount, SnCount, NumberCount) is this shape plus its own extras.
+// callers that count it (Session). A decode result (ValueCount, SnCount, NumberCounts) is this shape plus its own extras.
 // frugal: ISS-222
 struct NumberCounts {
   std::size_t parsed = 0;    // tokens that parsed (stored up to the capacity)
@@ -33,7 +33,7 @@ enum class TimeCounter : int {
   count_
 };
 inline constexpr int kTimeCounterCount = static_cast<int>(TimeCounter::count_);
-const char* time_counter_name(int i);  // "" for a retired slot or out of range (defined in bed_rows.cpp)
+const char* time_counter_name(int i);  // "" for a retired slot or out of range (defined in time.cpp)
 
 // Where the first too_wide value was: index = the caller's record/message ordinal, pos = byte offset of its field in that
 // record (the field start: the counts hold no token position). The rule of BatchReport::add_values: the first one wins.

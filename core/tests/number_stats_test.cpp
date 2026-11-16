@@ -63,7 +63,7 @@ std::vector<string> fields(std::mt19937_64& g, char sep) {
 }
 
 template <detail::NumWin W>
-NumberCount walk(const string& s, const Separators& sp) {
+NumberCounts walk(const string& s, const Separators& sp) {
   auto f = [](double) {};
   detail::CallSink<decltype(f)> sink{f};
   return detail::number_walk_as<W>(s, sp, sink);
@@ -83,7 +83,7 @@ TEST_CASE("number stats: token counts sum to parsed + bad") {
     Separators x = sp;
     if (sep == '-') x.comp = '-';
     for (const string& s : fields(g, sep == '-' ? '~' : sep)) {
-      const auto check = [&](NumberCount c) {
+      const auto check = [&](NumberCounts c) {
         const NumberStats& st = number_stats();
         CHECK(token_sum(st) == c.parsed + c.bad);
         total += token_sum(st);
@@ -92,7 +92,7 @@ TEST_CASE("number stats: token counts sum to parsed + bad") {
       };
       number_stats_reset();
       check(for_each_number_f64(s, x, [](double) {}));
-      NumberCount c;
+      NumberCounts c;
       decode_numbers_f64(s, x, out.data(), out.size(), c);
       check(c);
       check(walk<detail::NumWin::scalar>(s, x));
@@ -123,7 +123,7 @@ TEST_CASE("number stats: decode_numbers locks fixed-width decimals") {
       else if (mode == 'P') s.push_back(g() % 2 ? '-' : '+');
       s += i == 300 ? "7" : std::to_string(1 + g() % 9) + "." + std::to_string(100 + g() % 900);
     }
-    NumberCount c;
+    NumberCounts c;
     number_stats_reset();
     decode_numbers_f64(s, sp, out.data(), out.size(), c);
     CHECK(c.parsed == 600);
@@ -216,7 +216,7 @@ TEST_CASE("number stats: decode_floats tokens are counted once") {
       s += std::to_string(g() % 1000) + "." + std::to_string(g() % 100);
       if (g() % 17 == 0) s += "x";  // a bad token now and then
     }
-    NumberCount c;
+    NumberCounts c;
     number_stats_reset();
     decode_floats(s, sp, out.data(), out.size(), c);
     CHECK(number_stats().floats_window_tok + number_stats().floats_scalar_tok == c.parsed + c.bad);
@@ -243,7 +243,7 @@ TEST_CASE("number stats: decode_floats locks fixed-width decimals") {
       else if (mode == 'P') s.push_back(g() % 2 ? '-' : '+');
       s += std::to_string(1 + g() % 9) + "." + std::to_string(100 + g() % 900);
     }
-    NumberCount c;
+    NumberCounts c;
     number_stats_reset();
     decode_floats(s, sp, out.data(), out.size(), c);
     CHECK(c.parsed == 600);

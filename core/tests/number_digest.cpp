@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     };
     hl7core::Message msg;
     std::vector<float> fl;
-    hl7core::NumberCount tc;
+    hl7core::NumberCounts tc;
     for (const std::string& path : files) {
         hl7core::MappedFile map;
         if (!map.open(path.c_str())) continue;
@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
 #if !NUMBER_DIGEST_LEGACY_LIB
                 if (!f64) {
                     fl.resize(v.size() + 1);
-                    hl7core::NumberCount nc;
+                    hl7core::NumberCounts nc;
                     const std::size_t k = hl7core::decode_numbers(v, msg.separators(), fl.data(), fl.size(), nc);
                     for (std::size_t j = 0; j < k; ++j) {
                         std::uint32_t u;

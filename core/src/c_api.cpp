@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/bed_rows.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
@@ -46,9 +45,9 @@ struct hl7c_profile {
 };
 
 // One Session per session handle (one thread at a time). frugal: ISS-132, REQ-068
-// frugal: ISS-234  the Session on PlanExtractor (session.hpp) since step 5 A; BedRowBuilder no longer backs the C ABI
+// frugal: ISS-234  the Session on PlanExtractor (session.hpp) since step 5 A
 struct hl7c_session {
-  explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::BedOptions o) : rb(std::move(p), std::move(o)) {}
+  explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::SessionOptions o) : rb(std::move(p), std::move(o)) {}
   hl7core::Session rb;
   hl7core::Session::Outcome last;            // backs hl7c_outcome's pointers until the next add
   std::vector<hl7core::Session::Outcome> many;  // the same for hl7c_session_add_many
@@ -259,16 +258,16 @@ static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP =
 // frugal: ISS-242  HL7C_ENUM_FAMILY: hl7c_kind_info.family
 constexpr const char* kFamilyNames[] = {"bed", "adt", "patient"};
 static_assert(HL7C_FAMILY_BED == 0 && HL7C_FAMILY_ADT == 1 && HL7C_FAMILY_PATIENT == 2 && std::size(kFamilyNames) == HL7C_FAMILY_PATIENT + 1);
-// the take() fixed outputs: HL7C_ENUM_TAKE is BedOutputs::fixed()
-static_assert(hl7core::kBedFixedOutputs == HL7C_SESSION_TAKE_FIXED);
+// the take() fixed outputs: HL7C_ENUM_TAKE is SessionOutputs::fixed()
+static_assert(hl7core::kSessionFixedOutputs == HL7C_SESSION_TAKE_FIXED);
 
-// frugal: ISS-225  the HL7C_BED_* defines are BedErr values
-static_assert(HL7C_BED_OK == static_cast<int>(hl7core::BedErr::ok));
-static_assert(HL7C_BED_UTF8 == static_cast<int>(hl7core::BedErr::utf8));
-static_assert(HL7C_BED_PARSE == static_cast<int>(hl7core::BedErr::parse));
-static_assert(HL7C_BED_MULTIPLE_MSH == static_cast<int>(hl7core::BedErr::multiple_msh));
-static_assert(HL7C_BED_UNKNOWN_KIND == static_cast<int>(hl7core::BedErr::unknown_kind));
-static_assert(HL7C_BED_MISSING_PID == static_cast<int>(hl7core::BedErr::missing_pid));
+// frugal: ISS-225  the HL7C_SESSION_* defines are SessionErr values
+static_assert(HL7C_SESSION_OK == static_cast<int>(hl7core::SessionErr::ok));
+static_assert(HL7C_SESSION_UTF8 == static_cast<int>(hl7core::SessionErr::utf8));
+static_assert(HL7C_SESSION_PARSE == static_cast<int>(hl7core::SessionErr::parse));
+static_assert(HL7C_SESSION_MULTIPLE_MSH == static_cast<int>(hl7core::SessionErr::multiple_msh));
+static_assert(HL7C_SESSION_UNKNOWN_KIND == static_cast<int>(hl7core::SessionErr::unknown_kind));
+static_assert(HL7C_SESSION_MISSING_PID == static_cast<int>(hl7core::SessionErr::missing_pid));
 
 // The one counter enumeration (ABI 6, R9): messages, numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted
 // within a group. frugal: ISS-208, ISS-145
@@ -311,9 +310,9 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
   switch (group) {
     case HL7C_ENUM_RECORD:
       return index < static_cast<uint32_t>(HL7C_RECORD_COUNT) ? hl7core::schema::kinds[index].name : nullptr;
-    case HL7C_ENUM_BED_ERROR:
-      return index < static_cast<uint32_t>(hl7core::kBedErrCount)
-                 ? hl7core::bed_err_name(static_cast<hl7core::BedErr>(index))
+    case HL7C_ENUM_SESSION_ERROR:
+      return index < static_cast<uint32_t>(hl7core::kSessionErrCount)
+                 ? hl7core::session_err_name(static_cast<hl7core::SessionErr>(index))
                  : nullptr;
     case HL7C_ENUM_PROFILE_ERROR:
       return index < static_cast<uint32_t>(hl7core::kProfileErrCount)
@@ -326,7 +325,7 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
     case HL7C_ENUM_SPLIT:
       return index < std::size(kSplitNames) ? kSplitNames[index] : nullptr;
     case HL7C_ENUM_TAKE:
-      return index < hl7core::kBedFixedOutputs ? hl7core::BedOutputs::fixed()[index].name : nullptr;
+      return index < hl7core::kSessionFixedOutputs ? hl7core::SessionOutputs::fixed()[index].name : nullptr;
     case HL7C_ENUM_TIME: {  // retired slots 7 and 8 -> NULL
       if (index >= static_cast<uint32_t>(hl7core::kTimeErrSlots)) return nullptr;
       const char* n = hl7core::time_err_name(static_cast<hl7core::TimeErr>(index));
@@ -607,7 +606,7 @@ hl7c_status hl7c_session_create(const hl7c_profile* p, const char* const* kinds,
   if (!p) return err(HL7C_E_ARG, 0);
   if (nkinds < 0 || (nkinds > 0 && !kinds)) return err(HL7C_E_ARG, 1);
   try {
-    hl7core::BedOptions o;
+    hl7core::SessionOptions o;
     for (int32_t i = 0; i < nkinds; ++i) {
       if (!kinds[i]) return err(HL7C_E_ARG, 1);
       const hl7core::KindSpec* k = p->p->kind(kinds[i]);
@@ -715,10 +714,10 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   s->counters_stale = true;
   try {
     hold.reserve(static_cast<std::size_t>(n));
-    hl7core::BedOutputs o = s->rb.take();
+    hl7core::SessionOutputs o = s->rb.take();
     for (int32_t i = 0; i < nb; ++i)
       hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.bed[static_cast<std::size_t>(i)]), {}}));
-    for (const hl7core::BedFixedOutput& f : hl7core::BedOutputs::fixed())  // frugal: ISS-225
+    for (const hl7core::SessionFixedOutput& f : hl7core::SessionOutputs::fixed())  // frugal: ISS-225
       hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.*(f.batch)), {}}));
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);

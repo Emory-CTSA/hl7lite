@@ -435,7 +435,7 @@ PYBIND11_MODULE(_core, m) {
     check(st, "profile_load");
     return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
   }, py::arg("json"));
-  m.def("bed_error_names", [] { return names(HL7C_ENUM_BED_ERROR); });
+  m.def("session_error_names", [] { return names(HL7C_ENUM_SESSION_ERROR); });
   // frugal: ISS-225  the other groups of hl7c_enum_name
   m.def("profile_error_names", [] { return names(HL7C_ENUM_PROFILE_ERROR); });
   m.def("type_names", [] { return names(HL7C_ENUM_TYPE); });

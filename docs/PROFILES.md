@@ -103,7 +103,7 @@ order the cells are read in, and a message across the rollback resolves each tim
 5. (no usable anchor; ISS-268) content evidence: the start/end roles of OBR-7, OBR-8 and OBX-14 and the sender's content flag
    (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
 6. otherwise `ambiguous_default` (counted `fold_second` when it is the second, and `fold_unresolved`; ISS-269).
-Session, `BedRowBuilder` and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
+Session and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
 throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's
 owner to begin it.
 Fold anomaly counters (ISS-269, DES-049; `time.<name>` in every report, always on, no `tz` key): `fold_out_of_order` and
@@ -294,7 +294,7 @@ with their tag; the bed-centric builder calls it once per OBR, so one message ma
 ## Kinds
 
 `kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch (message) kind name to the record it fills and its options,
-read by the bed-centric row builder (`core/include/hl7core/bed_rows.hpp`); `load_profile` does not require it, the builder does.
+read by Session (`core/include/hl7core/session.hpp`); `load_profile` does not require it, Session does.
 
 ```json
 "kinds": {

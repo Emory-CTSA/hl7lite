@@ -26,7 +26,7 @@ namespace {
 
 struct Result {
   std::vector<std::uint64_t> bits;
-  NumberCount c;
+  NumberCounts c;
 };
 
 std::uint64_t bits_of(double v) {
@@ -84,7 +84,7 @@ Result run_bulk(string_view s, const Separators& sp, std::size_t cap, bool& stor
 }
 
 template <detail::NumWin W>
-std::size_t decode_win(string_view s, const Separators& sp, double* out, std::size_t cap, NumberCount& c) {
+std::size_t decode_win(string_view s, const Separators& sp, double* out, std::size_t cap, NumberCounts& c) {
   detail::ArraySink sink{out, cap};
   c = detail::number_walk_as<W>(s, sp, sink);
   return sink.n;

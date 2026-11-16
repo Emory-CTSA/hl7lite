@@ -457,7 +457,7 @@ int64_t counter(const hl7c_session* s, const std::string& name, int32_t* n = nul
 }
 
 std::string bed_error_name(int32_t e) {
-  const char* n = hl7c_enum_name(HL7C_ENUM_BED_ERROR, static_cast<uint32_t>(e));
+  const char* n = hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, static_cast<uint32_t>(e));
   REQUIRE(n != nullptr);
   return n;
 }
@@ -511,7 +511,7 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
   REQUIRE(hl7c_session_add(s, v.data(), static_cast<int64_t>(v.size()), 7, &o).code == HL7C_OK);
   CHECK(std::string(o.kind, static_cast<std::size_t>(o.kind_len)) == "vitals");
   CHECK(std::string(o.control_id, static_cast<std::size_t>(o.control_id_len)) == "SYNVIT1");
-  CHECK(o.error == HL7C_BED_OK);
+  CHECK(o.error == HL7C_SESSION_OK);
   CHECK(o.rows == 2);
   CHECK(o.patient_to_bed == 1);  // the PID observation
   Taken t;
@@ -578,17 +578,17 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   REQUIRE(hl7c_session_add_many(s, msgs.data(), lens.data(), nullptr, 5, oc).code == HL7C_OK);
   int64_t p2b = 0;
   for (const hl7c_outcome& o : oc) {
-    CHECK(o.error == HL7C_BED_OK);
+    CHECK(o.error == HL7C_SESSION_OK);
     CHECK(o.kind_len > 0);
     p2b += o.patient_to_bed;
   }
   const std::string bad = "XYZ|nope";
   hl7c_outcome o;
   REQUIRE(hl7c_session_add(s, bad.data(), static_cast<int64_t>(bad.size()), 0, &o).code == HL7C_OK);
-  CHECK(o.error == HL7C_BED_PARSE);
+  CHECK(o.error == HL7C_SESSION_PARSE);
   CHECK(o.patient_to_bed == 0);
   CHECK(bed_error_name(o.error) == "parse");
-  CHECK(hl7c_enum_name(HL7C_ENUM_BED_ERROR, UINT32_MAX) == nullptr);
+  CHECK(hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, UINT32_MAX) == nullptr);
   CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(99), 0) == nullptr);
   int32_t ncounters = 0;
   CHECK(counter(s, "messages", &ncounters) == 6);
@@ -691,7 +691,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-225
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_BED_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
       {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}};
   for (const auto& w : want) {
@@ -833,7 +833,7 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   CHECK(counter(s, "patient_to_bed.pid_conflict") == 0);
   CHECK(counter(s, "patient_to_bed.obs") == 0);
   CHECK(counter(s, "patient_to_bed.null_pid") == 0);
-  CHECK(counter(s, "errors." + bed_error_name(HL7C_BED_UNKNOWN_KIND)) == 1);
+  CHECK(counter(s, "errors." + bed_error_name(HL7C_SESSION_UNKNOWN_KIND)) == 1);
   {  // frugal: verifies ISS-321  bad_utf8 is the last counter (appended, no group)
     int32_t nc = 0;
     CHECK(counter(s, "bad_utf8", &nc) == 0);
@@ -893,7 +893,7 @@ TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
   const int64_t offs[3] = {1000, 2500, 7};
   hl7c_outcome oc[3];
   REQUIRE(hl7c_session_add_many(s, msgs, lens, offs, 3, oc).code == HL7C_OK);
-  for (const hl7c_outcome& o : oc) CHECK(o.error == HL7C_BED_OK);  // unknown kind: counted, not a reject
+  for (const hl7c_outcome& o : oc) CHECK(o.error == HL7C_SESSION_OK);  // unknown kind: counted, not a reject
   CHECK(unrouted_offsets() == std::vector<int64_t>{1000, 2500, 7});
   REQUIRE(hl7c_session_add_many(s, msgs, lens, nullptr, 3, nullptr).code == HL7C_OK);
   CHECK(unrouted_offsets() == std::vector<int64_t>{0, 1, 2});

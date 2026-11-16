@@ -149,3 +149,15 @@ def test_cpp_bed_msh9_trigger_event_typed_on_v25(tmp_path):  # frugal: verifies 
         n = int(m[1])
         return int(m[2]) // n, int(m[3]) // n
     assert run("2.5") == run("2.3")
+
+
+@pytest.mark.skipif(not S.CPP_RUNNER.exists(), reason=S.CPP_RUNNER_MISSING)
+@pytest.mark.parametrize("bad", [["--old-session"], ["--new-session"], ["--no-such-flag"], ["--f32"], ["stray.hl7"], ["--out"]])
+def test_cpp_runner_rejects_unknown_arguments(tmp_path, bad):  # frugal: verifies ISS-235
+    """An unknown, removed or valueless argument exits 2 with one stderr line, before any run (no report written)."""
+    f = S.FIX / "vitals.hl7"
+    out = tmp_path / "r.json"
+    p = subprocess.run([str(S.CPP_RUNNER), "--task", "full", "--corpus", str(f), "--budget", "0", "--threads", "1", *bad]
+                       + ([] if bad == ["--out"] else ["--out", str(out)]), capture_output=True, text=True, timeout=120)
+    assert p.returncode == 2 and len(p.stderr.strip().splitlines()) == 1, p.stderr
+    assert not out.exists()

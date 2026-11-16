@@ -71,7 +71,6 @@ review the diff, and add an entry under "Expected-file history".
     OBX 2/3 `74~""`/`75^""` +1 each: r25_null_token, every token counted; OBX 13 CQ `""^bpm` bad -> empty: R25 `""` -> null),
     14 -1 (SN `""`), 15 -1 (NA `""` in a numeric row), 16 -2 (DTM/TM `""`), 17 -4 (CWE/IS/ST/MO `""`): no float attempt on a
     non-numeric OBX-2 (q2_numbers); 18 +1 (the waveform `""` sample, r25_null_token). 13 OBX 11 SI `70000` is bad (r25_si_range).
-  HL7CORE_CONFORMANCE_SESSION=old (with HL7CORE_CONFORMANCE_OUT) writes the BedRowBuilder copy until 5f (ISS-235).
 - REQ-067 row-mode dictionaries (step 7 Task A, core/src/extract.cpp `PlanExtractor::store_segment`, now line 579):
   `extract.canon` vs the 02:18 build/a-suite output (build/a-suite/core/tests/conformance/extract.canon). Root cause of the
   old output: kind items (`dict_obx3`, `dict_obx6`, `dict_msh3`, `dict_msh4`, `partition_key`) are bound with `tag == 0`, and

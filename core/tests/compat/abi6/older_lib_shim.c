@@ -14,7 +14,7 @@ static hl7c_status st(int32_t code, int64_t pos) {
   return s;
 }
 HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
-  static const char* const names[] = {"record", "bed_error"};
+  static const char* const names[] = {"record", "session_error"};
   if ((int)group < 0 || (int)group >= SHIM_GROUPS || index != 0) return 0;
   return names[group];
 }
@@ -23,7 +23,7 @@ HL7C_API hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t 
   (void)s; (void)msg; (void)len; (void)source_offset;
   if (out) {
     out->kind = "x"; out->kind_len = 1; out->control_id = ""; out->control_id_len = 0;
-    out->error = HL7C_BED_OK; out->rows = 1; out->patient_to_bed = 0;
+    out->error = HL7C_SESSION_OK; out->rows = 1; out->patient_to_bed = 0;
   }
   return st(HL7C_OK, -1);
 }

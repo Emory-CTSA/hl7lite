@@ -558,7 +558,7 @@ int run_compat(bool selftest, const std::string& client, const std::string& hdr,
       expect("moved field", l, Verdict::Breaking, k.c_str()); }
     { Surface l = live; std::string k = first(pinned, "enumerator "); l[k] = "12345";
       expect("renumbered enumerator", l, Verdict::Breaking, k.c_str()); }
-    { Surface l = live; std::string k = first(pinned, "define HL7C_BED_"); l.erase(k);
+    { Surface l = live; std::string k = first(pinned, "define HL7C_SESSION_"); l.erase(k);
       expect("removed define", l, Verdict::Breaking, k.c_str()); }
     { Surface l = live; l["abi_version"] = "99";
       expect("version bump", l, Verdict::VersionChanged, nullptr); }

@@ -77,7 +77,7 @@ static void flow_identity(void) {
   nm = hl7c_enum_name(HL7C_ENUM_RECORD, 0);
   EXPECT(nm && strcmp(nm, "adt_event") == 0);
   EXPECT(hl7c_enum_name(HL7C_ENUM_RECORD, UINT32_MAX) == NULL);
-  nm = hl7c_enum_name(HL7C_ENUM_BED_ERROR, HL7C_BED_PARSE);
+  nm = hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_PARSE);
   EXPECT(nm && strcmp(nm, "parse") == 0);
   EXPECT(hl7c_enum_name((hl7c_enum_group)99, 0) == NULL);
 }
@@ -151,7 +151,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   OK(hl7c_session_add(s, v, vlen, 7, &o));
   EXPECT(o.kind_len == 6 && memcmp(o.kind, "vitals", 6) == 0);
   EXPECT(o.control_id_len == 7 && memcmp(o.control_id, "SYNVIT1", 7) == 0);
-  EXPECT(o.error == HL7C_BED_OK && o.rows == 2 && o.patient_to_bed == 1);
+  EXPECT(o.error == HL7C_SESSION_OK && o.rows == 2 && o.patient_to_bed == 1);
   hl7c_batch* few[1];
   CODE(hl7c_session_take(s, NULL, 1 + HL7C_SESSION_TAKE_FIXED), HL7C_E_ARG);
   CODE(hl7c_session_take(s, few, 1), HL7C_E_RANGE);
@@ -213,10 +213,10 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
     hl7c_session_free(s2);
   }
   int64_t p2b = 0;
-  for (int i = 0; i < 5; ++i) { EXPECT(oc[i].error == HL7C_BED_OK); p2b += oc[i].patient_to_bed; }
+  for (int i = 0; i < 5; ++i) { EXPECT(oc[i].error == HL7C_SESSION_OK); p2b += oc[i].patient_to_bed; }
   const char* junk = "XYZ|nope";
   OK(hl7c_session_add(s, junk, (int64_t)strlen(junk), 0, &o));
-  EXPECT(o.error == HL7C_BED_PARSE);
+  EXPECT(o.error == HL7C_SESSION_PARSE);
   int32_t ncounters = 0;
   EXPECT(counter(s, "messages", &ncounters) == 6 && ncounters > 10);
   EXPECT(counter(s, "patient_to_bed.obs", NULL) == p2b && p2b >= 2);

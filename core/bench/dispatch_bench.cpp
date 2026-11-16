@@ -1,6 +1,6 @@
 // Micro-benchmark of OBX-5 engine dispatch (ISS-217, decision R2 of docs/API_REVIEW.md section 5; plan .frugal/plans/r2-r23-bench.md A).
 // The same OBX-5 fields of the same parsed messages are decoded several ways:
-//   a_direct    what Session does today (bed_rows.cpp:1100-1160): detail::float_token on the first token of an NM field,
+//   a_direct    what the old builder did (bed_rows.cpp:1100-1160 at e309b39, deleted at 5f): detail::float_token on the first token of an NM field,
 //               sample_tokens + decode_floats for an NA field (the OBX-2 text picks the path, standing in for the bed kind)
 //   b_fixed     no lookup: the v251 NM / NA plan picked by the same OBX-2 compare as a_direct, then the engine decode() (engine cost alone)
 //   b_routed    obx5_plan(version, OBX-2) per OBX (version once per message), then the plan's engine decode() (F32 / F64)
@@ -72,7 +72,7 @@ struct Rng {  // splitmix64
   unsigned below(unsigned n) { return static_cast<unsigned>((next() >> 33) % n); }
 };
 
-// ---- copies of the bed_rows.cpp helpers (file-local there) ------------------------------------------------------------------------------
+// ---- copies of the bed_rows.cpp helpers (e309b39) ------------------------------------------------------------------------------
 std::string_view nul(std::string_view v) { return v == "\"\"" ? std::string_view() : v; }
 std::size_t sample_tokens(std::string_view s, char rep, char comp) {
   std::size_t n = 1, i = 0;
@@ -160,7 +160,7 @@ struct Counts {
 };
 
 // frugal: ISS-217
-// (a) bed_rows.cpp:1100-1160 for one OBX-5 (no batch writes: values to `out`)
+// (a) bed_rows.cpp:1100-1160 (e309b39) for one OBX-5 (no batch writes: values to `out`)
 inline float* direct_obx(std::string_view obx2, std::string_view f5raw, const Separators& sp, float* out, Counts& c) {
   const std::string_view f5 = nul(f5raw);
   const bool nm = obx2.size() == 2 && obx2[0] == 'N' && obx2[1] == 'M';
@@ -182,7 +182,7 @@ inline float* direct_obx(std::string_view obx2, std::string_view f5raw, const Se
     }
   } else if (na) {
     const std::size_t nt = f5.empty() ? 0 : sample_tokens(f5, sp.rep, sp.comp);
-    NumberCount k;
+    NumberCounts k;
     if (nt && decode_floats(f5, sp, out, nt, k) == nt && k.bad == 0) {
       out += nt;
       c.rounded += k.rounded;

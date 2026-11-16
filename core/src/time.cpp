@@ -28,6 +28,24 @@ const char* time_err_name(TimeErr e) {
   return i < static_cast<unsigned>(kTimeErrSlots) && kNames[i] ? kNames[i] : "?";
 }
 
+// frugal: ISS-222
+// frugal: ISS-269  the fold anomaly names
+const char* time_counter_name(int i) {
+  switch (static_cast<TimeCounter>(i)) {
+    case TimeCounter::gap_shifted: return "gap_shifted";
+    case TimeCounter::fold_second: return "fold_second";
+    case TimeCounter::fold_out_of_order: return "fold_out_of_order";
+    case TimeCounter::fold_ambiguous: return "fold_ambiguous";
+    case TimeCounter::fold_delay_not_learned: return "fold_delay_not_learned";
+    case TimeCounter::fold_end_before_start: return "fold_end_before_start";
+    case TimeCounter::fold_unresolved: return "fold_unresolved";
+    default: break;
+  }
+  if (i <= 0 || i >= kTimeErrSlots) return "";
+  const char* n = time_err_name(static_cast<TimeErr>(i));
+  return n[0] == '?' ? "" : n;
+}
+
 namespace {
 inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d);
 }

@@ -24,7 +24,7 @@ from .profile import (Error, KindInfo, MessageError, Profile, ProfileError, load
 from .records import INT64_MIN, Records, T, TYPE_NAMES  # noqa: F401  (re-exported)
 
 _TAKE_NAMES = tuple(_core.take_names())  # adt_event, patient_to_bed, message_unrouted, message_error
-_ERR_NAMES = list(_core.bed_error_names())
+_ERR_NAMES = list(_core.session_error_names())
 
 
 # frugal: ISS-145

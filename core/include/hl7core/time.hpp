@@ -164,7 +164,7 @@ class TimeParser {
 //    detected. A Message re-parsed or cleared after begin_message (Message::generation() changed) without a new begin takes rule 6.
 // Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
 // Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. The stream's owner
-// begins each message (Session, BedRowBuilder, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
+// begins each message (Session, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
 // MSH-3/4 + MSH-10. mark()/rollback() undo one begin_message (a rejected message, a throwing call) in O(1) without
 // allocating. The TimeParser is shared and must outlive it.
 // frugal: REQ-020
@@ -362,7 +362,7 @@ struct TimeBrief {
   friend bool operator==(const TimeBrief&, const TimeBrief&) = default;
 };
 
-// Counters of one multi-token field (decode_times), in the style of NumberCount. The shape counters tally accepted tokens only and are
+// Counters of one multi-token field (decode_times), in the style of NumberCounts. The shape counters tally accepted tokens only and are
 // bumped here, from the token text, never inside TimeParser::parse (its 14-digit SWAR path carries no counters).
 // The per-class and per-shape counters are 32-bit (a field of over 4G tokens cannot occur): the struct stays under 128 bytes, which the
 // compiler zeroes with vector stores; a larger one is zeroed by `rep stos`, +37 cycles per call (time_bench).

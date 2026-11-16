@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "golden_replay.hpp"
-#include "hl7core/bed_rows.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/session.hpp"
 
@@ -61,7 +60,7 @@ void run_text(const string& cls, const string& text, std::vector<string>& out) {
   RecordSplitter sp(text);
   std::string_view r;
   while (sp.next(r)) rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
-  const BedOutputs o = rb.take();
+  const SessionOutputs o = rb.take();
   for (std::size_t i = 0; i < o.bed.size(); ++i) out.push_back(cls + " " + line(o.bed_kinds[i], o.bed[i]));
   out.push_back(cls + " " + line("adt_event", o.adt_events));
   out.push_back(cls + " " + line("patient_to_bed", o.patient_to_bed));

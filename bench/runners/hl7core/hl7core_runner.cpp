@@ -21,7 +21,6 @@
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
-#include "hl7core/bed_rows.hpp"
 #include "hl7core/session.hpp"
 #include "hl7core/generated/field_types.hpp"
 #include "hl7core/extract.hpp"
@@ -76,10 +75,9 @@ bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
-bool g_new_session = true;   // frugal: ISS-234  full / full-take drive the Session (session.hpp) since step 5 A; --old-session: BedRowBuilder until 5f (ISS-235)
 bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
-// frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's BedReport when it ends
+// frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's SessionReport when it ends
 constexpr std::size_t kSessKinds = 16;
 std::atomic<unsigned long long> g_sess_msgs{0}, g_sess_rows[kSessKinds];
 std::atomic<unsigned long long> g_bed_rows_shape[2];   // frugal: ISS-228  extract-bed rows by batch shape: [0] float column, [1] float list
@@ -206,7 +204,7 @@ long count_rep_comp(sv v) {
 }
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
-// full task (ISS-139): per message BedRowBuilder::add with profiles/site/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
+// full task (ISS-139): per message Session::add with profiles/site/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
 // Pending batches are taken every kTakeEvery messages (bounded memory) and, per column buffer, the sizes and the last data byte are
 // summed into the sink (not every byte; the Python contestants' sink does the same), so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
 constexpr unsigned kTakeEvery = 512;
@@ -286,8 +284,7 @@ struct Hl7coreRunner {
     struct State {  // one per worker, capacities reused across records
         hl7core::Message msg;
 #if !HL7CORE_RUNNER_LEGACY_LIB
-        std::unique_ptr<hl7core::BedRowBuilder> bed;   // full task only
-        std::unique_ptr<hl7core::Session> sess;        // full task without --old-session (ISS-234)
+        std::unique_ptr<hl7core::Session> sess;        // full task only (ISS-234)
         unsigned bed_pending = 0;
 #endif
         recbench::Checksum rec;       // records task: checksum of the messages this worker accepted
@@ -310,8 +307,8 @@ struct Hl7coreRunner {
         State& operator=(const State&) = delete;
         ~State() {  // ends on its worker thread: hand this thread's number-decode counters to the total
 #if !HL7CORE_RUNNER_LEGACY_LIB
-            if (bed || sess) {   // frugal: ISS-228, ISS-234
-                const auto& r = bed ? bed->report() : sess->report();
+            if (sess) {   // frugal: ISS-228, ISS-234
+                const auto& r = sess->report();
                 g_sess_msgs.fetch_add(r.messages, std::memory_order_relaxed);
                 for (std::size_t i = 0; i < r.rows.size() && i < kSessKinds; ++i) g_sess_rows[i].fetch_add(r.rows[i], std::memory_order_relaxed);
             }
@@ -385,12 +382,12 @@ struct Hl7coreRunner {
                                 // at most seps + 1 tokens when the separators are '~' and '^'; any rest is counted,
                                 // not stored
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
-                                hl7core::NumberCount nc;
+                                hl7core::NumberCounts nc;
                                 const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
                                 acc += sum_array(st.nums.data(), k);
                             } else if (g_mode == NumMode::f64_bulk) {
                                 if (st.nums64.size() < static_cast<std::size_t>(seps) + 1) st.nums64.resize(seps + 1);
-                                hl7core::NumberCount nc;
+                                hl7core::NumberCounts nc;
                                 const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums64.data(), st.nums64.size(), nc);
                                 acc += sum_array(st.nums64.data(), k);
                             } else
@@ -446,7 +443,7 @@ struct Hl7coreRunner {
                 if (plan.n != 1 || plan.e[0].comp != 0) continue;
                 if (plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
                     if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
-                    hl7core::NumberCount nc;
+                    hl7core::NumberCounts nc;
                     const std::size_t k = hl7core::decode_numbers(v, sp, st.nums.data(), st.nums.size(), nc);
                     for (std::size_t j = 0; j < k; ++j) sum += static_cast<double>(st.nums[j]);   // sequential, not sum_array
                     numeric += k;
@@ -546,19 +543,15 @@ struct Hl7coreRunner {
     static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize || g_bed) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
-        if (g_new_session) return process_full_on(st.sess, st, rec);   // frugal: ISS-234
-        return process_full_on(st.bed, st, rec);
-    }
-    template <class B>
-    static bool process_full_on(std::unique_ptr<B>& b, State& st, sv rec) {
-        if (!b) b = std::make_unique<B>(full_profile());
+        std::unique_ptr<hl7core::Session>& b = st.sess;   // frugal: ISS-234
+        if (!b) b = std::make_unique<hl7core::Session>(full_profile());
         const auto o = b->add(rec);
-        if (o.err != hl7core::BedErr::ok) return false;
+        if (o.err != hl7core::SessionErr::ok) return false;
         double acc = double(o.rows);
         if (++st.bed_pending >= g_take_every) {  // frugal: ISS-183
             st.bed_pending = 0;
-            const hl7core::BedOutputs out = b->take();
-            for (const auto& b : out.bed) acc += batch_bytes(b);
+            const hl7core::SessionOutputs out = b->take();
+            for (const auto& k : out.bed) acc += batch_bytes(k);
             acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
         }
         g_sink = g_sink + acc;  // frugal: ISS-150  lexical counts: untimed_counts, after the timer
@@ -735,12 +728,12 @@ struct Hl7coreRunner {
                         if (routed.f32_stream) {
                             if (g_mode == NumMode::f32) {
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
-                                hl7core::NumberCount nc;
+                                hl7core::NumberCounts nc;
                                 const std::size_t k = hl7core::decode_numbers(v, m.separators(), st.nums.data(), st.nums.size(), nc);
                                 acc += sum_array(st.nums.data(), k);
                             } else if (g_mode == NumMode::f64_bulk) {
                                 if (st.nums64.size() < static_cast<std::size_t>(seps) + 1) st.nums64.resize(seps + 1);
-                                hl7core::NumberCount nc;
+                                hl7core::NumberCounts nc;
                                 const std::size_t k = RUNNER_DECODE_NUMBERS(v, m.separators(), st.nums64.data(), st.nums64.size(), nc);
                                 acc += sum_array(st.nums64.data(), k);
                             } else {
@@ -1298,9 +1291,52 @@ int extract_checksum_mode(int argc, char** argv) {
     return 0;
 }
 
+// frugal: ISS-235  every argument must be known: an unknown flag (a typo, a removed one) is an error, never a silent default run.
+// Flags without a value, flags taking one value, --corpus FILE...; bare FILE arguments only in the checksum modes.
+const char* unknown_arg(int argc, char** argv) {
+    static constexpr std::string_view kFlag0[] = {"--number-stats", "--digit-stats", "--no-escape-flag", "--f64", "--f64-bulk", "--router", "--eq",
+                                                  "--store-unbound=0", "--store-unbound=1", "--extract-bed", "--no-check", "--records-checksum",
+                                                  "--extract-checksum"};
+    static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--group", "--corpus-list", "--field-types", "--limit"};
+    const auto in = [](std::string_view a, const auto& set) { return std::find(std::begin(set), std::end(set), a) != std::end(set); };
+    bool files_ok = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        files_ok = files_ok || a == "--records-checksum" || a == "--extract-checksum";
+    }
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (in(a, kFlag0)) continue;
+        if (in(a, kFlag1)) {
+            if (++i >= argc) return argv[i - 1];   // a value flag without its value
+            continue;
+        }
+        if (a == "--corpus") {
+            while (i + 1 < argc && argv[i + 1][0] != '-') ++i;
+            continue;
+        }
+        if (files_ok && !a.empty() && a[0] != '-') continue;
+        return argv[i];
+    }
+    return nullptr;
+}
+
 int main(int argc, char** argv) {
     bool stats = false, digit_stats = false, take_task = false;
     unsigned take_group = 1;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--old-session" || a == "--new-session") {   // frugal: ISS-235  the old-engine switch is gone
+            std::fprintf(stderr, "hl7core_runner: %s was removed in 5f (ISS-235): full / full-take always run Session\n", argv[i]);
+            return 2;
+        }
+    }
+    if (const char* bad = unknown_arg(argc, argv)) {   // frugal: ISS-235
+        std::fprintf(stderr, "hl7core_runner: unknown argument '%s'; usage: --task tokenize|extract|records|full|full-take --corpus FILE... | "
+                             "--corpus-list LIST --out report.json [--threads N] [--budget S] [--group N] [--no-check] [--eq] [--router] [--f64|--f64-bulk] "
+                             "[--extract-bed] [--store-unbound=0|1] [--no-escape-flag] [--number-stats]; or --digit-stats|--records-checksum|--extract-checksum\n", bad);
+        return 2;
+    }
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         stats = stats || a == "--number-stats";  // the harness ignores it
@@ -1313,8 +1349,6 @@ int main(int argc, char** argv) {
         if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
         if (a == "--store-unbound=1") g_store_unbound = true;
         if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
-        if (a == "--old-session") g_new_session = false;   // frugal: ISS-234  until 5f
-        if (a == "--new-session") g_new_session = true;   // frugal: ISS-234  no-op alias (the default) for tools/phase2.py, tools/pstat.py
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));

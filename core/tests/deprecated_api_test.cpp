@@ -21,8 +21,8 @@ const std::string_view kTexts[] = {"", "1.5", "1.5^2~~3^^abc~-4e1^+7^", "123456.
 TEST_CASE("for_each_number equals for_each_number_f64") {
   for (const std::string_view t : kTexts) {
     std::vector<double> a, b;
-    const NumberCount ca = for_each_number(t, kSp, [&](double v) { a.push_back(v); });
-    const NumberCount cb = for_each_number_f64(t, kSp, [&](double v) { b.push_back(v); });
+    const NumberCounts ca = for_each_number(t, kSp, [&](double v) { a.push_back(v); });
+    const NumberCounts cb = for_each_number_f64(t, kSp, [&](double v) { b.push_back(v); });
     REQUIRE(ca.parsed == cb.parsed);
     REQUIRE(ca.bad == cb.bad);
     REQUIRE(a.size() == b.size());
@@ -34,7 +34,7 @@ TEST_CASE("for_each_number equals for_each_number_f64") {
 TEST_CASE("decode_numbers(double*) equals decode_numbers_f64") {
   for (const std::string_view t : kTexts) {
     double a[16] = {}, b[16] = {};
-    NumberCount ca, cb;
+    NumberCounts ca, cb;
     const std::size_t na = decode_numbers(t, kSp, a, 16, ca);
     const std::size_t nb = decode_numbers_f64(t, kSp, b, 16, cb);
     REQUIRE(na == nb);
@@ -48,7 +48,7 @@ TEST_CASE("decode_numbers(double*) equals decode_numbers_f64") {
 TEST_CASE("decode_numbers(float*) equals decode_floats") {
   for (const std::string_view t : kTexts) {
     float a[16] = {}, b[16] = {};
-    NumberCount ca, cb;
+    NumberCounts ca, cb;
     const std::size_t na = decode_numbers(t, kSp, a, 16, ca);
     const std::size_t nb = decode_floats(t, kSp, b, 16, cb);
     REQUIRE(na == nb);

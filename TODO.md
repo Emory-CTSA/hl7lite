@@ -20,10 +20,10 @@ File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14
     - **A.1.1 Step 5, Session on PlanExtractor** (`step5-refactor.md`, approved part by part 2026-11-15). Optimization round
       (`iss237-reuse.md`): ISS-237 batch reuse and ISS-264 kept; ISS-300, ISS-303 deferred. Post-round gate failed (new/old
       0.90-0.97). Row program (`compiled-store-program.md`): S1 ISS-304 kept (vitals new g100 -2%), S2 ISS-300 and S3 ISS-305 not
-      kept. **Owner 2026-11-16: switch at the measured ratios (alternative A).** Now: ISS-306 + ISS-322 (invalid UTF-8 from a recipe
-      -> null cell, both engines) in progress; then A = ISS-234 (hl7c_session and Python on the new Session; ISS-321 bad_utf8
-      counter before the ABI 6 freeze), B = ISS-235 (delete bed_rows, rename BedRowBuilder to Session, NumberCount alias, ABI 6
-      freeze), D = after-run vs the baseline (ISS-299, phase2.py for the record); then ISS-202; Session speed work after B.
+      kept. **Owner 2026-11-16: switch at the measured ratios (alternative A).** Done: ISS-306 + ISS-322 (d64ff0f), ISS-321
+      (0fa375a), A = ISS-234 switch (e309b39), B = ISS-235 (old engine deleted, renames, NumberCount alias gone, ABI 6 frozen).
+      Next: D = after-run vs the baseline (ISS-299; phase2.py once on build/meas/hl7core_runner_preflip, then retired); ISS-202;
+      Session speed work on Session alone (gate.py).
     - **A.1.2 Step 8, kernels** (stage 8): ISS-291 and ISS-087 (text.hpp split, 4c9543b) done. ISS-307 per-call SimdTier
       (`iss307-simd-tier.md`, approved; also fixes ISS-210 and the HAVE_* macro bug) before ISS-309; ISS-220 kernel_bench waits for
       ISS-307 (`iss220-kernel-bench.md`); ISS-308 v2 preset; ISS-302 Buffer type: profile first, retire under 1% (`iss302-buffer-type.md`).

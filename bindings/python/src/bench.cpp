@@ -144,7 +144,7 @@ py::tuple extras_numbers(py::object self, int col, const std::string& segment, i
     tokens += 1 + std::count(t.begin(), t.end(), comp[0]) + (rep[0] != comp[0] ? std::count(t.begin(), t.end(), rep[0]) : 0);
     const std::size_t at = vals.size();
     vals.resize(at + t.size() / 2 + 1);  // at most one number per token, and a token needs a separator or is the last
-    hl7core::NumberCount c;
+    hl7core::NumberCounts c;
     const std::size_t n = hl7core::decode_numbers_f64(t, seps, vals.data() + at, vals.size() - at, c);
     vals.resize(at + n);
   }
@@ -221,7 +221,7 @@ class EqExtract {
         const std::uint8_t eng = plan.e[0].engine;
         if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
           f32_.resize(v.size() / 2 + 1);
-          hl7core::NumberCount nc;
+          hl7core::NumberCounts nc;
           const std::size_t k = hl7core::decode_numbers(v, sp, f32_.data(), f32_.size(), nc);
           py::array_t<float> a(static_cast<py::ssize_t>(k));
           if (k) std::memcpy(a.mutable_data(), f32_.data(), k * sizeof(float));

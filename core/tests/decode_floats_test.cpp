@@ -29,7 +29,7 @@ namespace {
 
 struct Ref {
   std::vector<float> v;
-  NumberCount c;
+  NumberCounts c;
   std::vector<std::size_t> bad_at;   // start offsets of the bad tokens (decode_floats_marked, ISS-236)
 };
 
@@ -125,7 +125,7 @@ void check(string_view s, const Separators& sp, std::size_t cap, const char* wha
   if (!s.empty()) std::memcpy(in.get(), s.data(), s.size());
   const Ref ref = reference(string_view(in.get(), s.size()), sp);
   const auto out = std::make_unique<float[]>(cap ? cap : 1);
-  NumberCount c;
+  NumberCounts c;
   const std::size_t n = decode_floats(string_view(in.get(), s.size()), sp, out.get(), cap, c);
   const std::size_t want = std::min(cap, ref.v.size());
   bool same = n == want && c.parsed == ref.c.parsed && c.bad == ref.c.bad && c.too_wide == ref.c.too_wide && c.rounded == ref.c.rounded;
@@ -143,7 +143,7 @@ void check(string_view s, const Separators& sp, std::size_t cap, const char* wha
   REQUIRE(same);
   // decode_floats_marked: the same result, counts and values, the start of every bad token in order and the empty positions (ISS-236)
   const auto out2 = std::make_unique<float[]>(cap ? cap : 1);
-  NumberCount c2;
+  NumberCounts c2;
   std::vector<std::size_t> marks;
   std::size_t empty = 99;
   const std::size_t n2 = decode_floats_marked(string_view(in.get(), s.size()), sp, out2.get(), cap, c2, marks, empty);
@@ -254,7 +254,7 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
     float v = 0;
     REQUIRE(ref_float(t.s, v) == t.want);  // the test reference itself
     const auto run = [&](const string& s, std::size_t copies) {
-      NumberCount c;
+      NumberCounts c;
       std::vector<float> out(copies + 64);
       const std::size_t n = decode_floats(s, Separators{}, out.data(), out.size(), c);
       CAPTURE(t.s, s.size());
@@ -277,7 +277,7 @@ TEST_CASE("decode_floats: float32 range rules (too_wide / rounded)", "[floats][r
       for (unsigned i = 0; i < pre; ++i) s += "12.5~";
       s += t.s;
       for (unsigned i = 0; i < 40; ++i) s += "~3.25";
-      NumberCount c;
+      NumberCounts c;
       std::vector<float> out(pre + 64);
       decode_floats(s, Separators{}, out.data(), out.size(), c);
       CAPTURE(t.s, pre);
@@ -376,7 +376,7 @@ TEST_CASE("decode_floats: capacity limits", "[floats]") {
   for (const std::size_t cap : {0u, 1u, 7u, 8u, 9u, 15u, 16u, 17u, 31u, 32u, 33u, 99u, 100u, 101u}) check(s, sp, cap, "cap");
   // nothing at or past out + cap is written even when the window could store 16
   std::vector<float> out(64, 12345.f);
-  NumberCount c;
+  NumberCounts c;
   const std::size_t n = decode_floats(s, sp, out.data(), 20, c);
   REQUIRE(n == 20);
   REQUIRE(c.parsed == 100);

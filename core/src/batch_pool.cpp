@@ -122,8 +122,8 @@ void BatchPool::close() noexcept {
   }
 }
 
-void refill(BedOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
-            std::span<const KindSpec* const> specs, const BedOutputs* like) {
+void refill(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
+            std::span<const KindSpec* const> specs, const SessionOutputs* like) {
   const auto n = static_cast<std::uint32_t>(specs.size());
   out.bed_kinds = names;
   out.bed.clear();
@@ -131,16 +131,16 @@ void refill(BedOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::
   for (std::uint32_t i = 0; i < n; ++i)
     out.bed.push_back(BatchPool::make(pool, i, bed_schema_kind(specs[i]->output),
                                       like && i < like->bed.size() ? &like->bed[i] : nullptr));
-  const auto& f = BedOutputs::fixed();
+  const auto& f = SessionOutputs::fixed();
   for (std::uint32_t j = 0; j < f.size(); ++j) {
     RecordBatch& b = out.*(f[j].batch);   // its kind: set at construction, kept by a move
     b = BatchPool::make(pool, n + j, b.kind(), like ? &(like->*(f[j].batch)) : nullptr);
   }
 }
 
-BedOutputs take_outputs(BedOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
+SessionOutputs take_outputs(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
                         std::span<const KindSpec* const> specs) {
-  BedOutputs o = std::move(out);
+  SessionOutputs o = std::move(out);
   refill(out, pool, names, specs, &o);
   return o;
 }

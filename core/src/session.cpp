@@ -1,6 +1,6 @@
-// Session site layer on PlanExtractor (step 5e, ISS-234, REQ-068). Semantics: core/include/hl7core/session.hpp and the rules in
-// bed_rows.hpp. The site logic (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, patient_to_bed, ADT and message
-// rows) follows BedRowBuilder; the bed-kind rows are stored by PlanExtractor::store_rows through one StoreBinding per bed record.
+// Session site layer on PlanExtractor (step 5e, ISS-234, REQ-068). Semantics: core/include/hl7core/session.hpp. The site logic
+// (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, patient_to_bed, ADT and message rows) is written here; the
+// bed-kind rows are stored by PlanExtractor::store_rows through one StoreBinding per bed record.
 #include "hl7core/session.hpp"
 
 #include <algorithm>
@@ -282,7 +282,7 @@ struct Session::State {
   };
 
   std::shared_ptr<const Profile> prof_;
-  BedOptions opt_;
+  SessionOptions opt_;
   TimeParser tp_;
   // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream); ISS-267: begun once per accepted
   // message (MSH-7 anchor, per sender), its cells resolve against that anchor in any order; a reject comes before begin_message
@@ -315,14 +315,14 @@ struct Session::State {
   RecordBatch* curb_ = nullptr;
   const Header* curh_ = nullptr;
   PlanExtractor::ScopeFill sfill_;
-  BedReport rep_;
-  BedOutputs out_;
+  SessionReport rep_;
+  SessionOutputs out_;
   std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
   std::vector<const KindSpec*> bed_specs_;
   std::shared_ptr<BatchPool> pool_;   // frugal: ISS-237  recycled output columns (take())
 
-  State(std::shared_ptr<const Profile> p, BedOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
+  State(std::shared_ptr<const Profile> p, SessionOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
     if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
@@ -364,7 +364,7 @@ struct Session::State {
       }
     }
     sfill_ = [this](std::size_t item, std::size_t seg) { fill(item, seg); };
-    pool_ = std::make_shared<BatchPool>(bed_specs_.size() + kBedFixedOutputs);
+    pool_ = std::make_shared<BatchPool>(bed_specs_.size() + kSessionFixedOutputs);
     refill(out_, pool_, bed_names_, bed_specs_, nullptr);
   }
   ~State() { pool_->close(); }   // frugal: ISS-237  batches still out free their columns
@@ -441,18 +441,18 @@ struct Session::State {
     bd.ex->set_time_apart(true);
   }
 
-  BedOutputs take() {
+  SessionOutputs take() {
     for (RecordBatch& b : out_.bed) b.trim_runs();   // frugal: ISS-273  the batches leave with exact buffers
     return take_outputs(out_, pool_, bed_names_, bed_specs_);   // frugal: ISS-237
   }
 
-  void count(BedErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
+  void count(SessionErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
   void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
 
   std::string_view first_rep(std::string_view f) {
     const std::size_t k = f.find(msg_.separators().rep);
     if (k == std::string_view::npos) return f;
-    count(BedErr::shape);
+    count(SessionErr::shape);
     return f.substr(0, k);
   }
   std::string_view first_rep(bool rep, std::string_view f) { return rep ? first_rep(f) : f; }
@@ -500,7 +500,7 @@ struct Session::State {
     const std::string_view field = msg_.field(seg, fno);
     const Separators& sp = msg_.separators();
     const std::size_t e = find_either(field, sp.rep, sp.comp);
-    if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(BedErr::shape);
+    if (e < field.size() && (field[e] == sp.rep || field.find(sp.rep, e) != std::string_view::npos)) count(SessionErr::shape);
     if (e == 0) return out;
     const std::optional<TimeValue> v = hx_->decode_time(msg_, seg, fno, field.substr(0, e), hrep_);
     merge_time(hrep_);
@@ -510,7 +510,7 @@ struct Session::State {
     return out;
   }
   void shape(bool rep, std::string_view f) {   // errors.shape of a bound time field (the rule of dtime)
-    if (rep && f.find(msg_.separators().rep) != std::string_view::npos) count(BedErr::shape);
+    if (rep && f.find(msg_.separators().rep) != std::string_view::npos) count(SessionErr::shape);
   }
 
   // frugal: ISS-264  header recipe slot s through the Resolver's memo: outputs in kHdrOut order (empty: none). The views stay valid for
@@ -520,7 +520,7 @@ struct Session::State {
     if (id == kNone) return false;
     const Result& x = res_.resolve(id, text, msg_.separators());
     if (!x.ok()) {
-      count(BedErr::recipe);
+      count(SessionErr::recipe);
       return false;
     }
     for (int i = 0; i < 3; ++i) out[i] = x.get(hout_[s][i]);
@@ -730,7 +730,7 @@ struct Session::State {
   }
 
   // One message_unrouted / message_error row; MSH-7 parsed without the fold stream and without counting.
-  void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, BedErr code, bool parsed) {
+  void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, SessionErr code, bool parsed) {
     Row w(b, b.kind(), rep_.bad_utf8);
     if (parsed) {
       const Separators& sp = msg_.separators();
@@ -742,7 +742,7 @@ struct Session::State {
         if (const TimeValue v = tp_.parse(s); v.ok()) w.ts(f_msg_time_ns, v.utc_ns);
       w.str(f_hl7_type, msg_.field(0, 9));
     }
-    w.str(f_code, bed_err_name(code));
+    w.str(f_code, session_err_name(code));
     w.i64(f_source_offset, source_offset);
     w.i32(f_source_length, len32_);   // frugal: ISS-284
     std::string text;
@@ -785,11 +785,11 @@ struct Session::State {
     else if (u == "us" || u == "\xC2\xB5s") ms = static_cast<double>(v) / 1000.0;
     else if (u == "hz" || u == "/s") ms = v > 0 ? 1000.0 / static_cast<double>(v) : -1;
     if (ms > 0 && std::isfinite(ms)) return static_cast<float>(ms);
-    count(BedErr::period_unit);
+    count(SessionErr::period_unit);
     return std::nullopt;
   }
 
-  // The row OBX of one OBR into rows_ (BedRowBuilder::walk): every OBX of a per_obx kind; waveform: the sample OBX, the period OBX
+  // The row OBX of one OBR into rows_: every OBX of a per_obx kind; waveform: the sample OBX, the period OBX
   // applying to the samples since the previous period OBX (ISS-143), skipped_obx / no_period counted.
   void walk(const Obr& ob, ObxPat* pat, PlanExtractor& ex) {
     const Message& m = msg_;
@@ -825,9 +825,9 @@ struct Session::State {
         continue;
       }
       if (k.sample_value_type.empty() || first_rep(cur.rep, cur.field(2)) == k.sample_value_type) rows.push_back(cur);
-      else count(BedErr::skipped_obx);
+      else count(SessionErr::skipped_obx);
     }
-    if (wave && pending < rows.size()) count(BedErr::no_period, rows.size() - pending);
+    if (wave && pending < rows.size()) count(SessionErr::no_period, rows.size() - pending);
   }
 
   // frugal: ISS-234  the rows of consecutive OBRs [first, last) of one bed kind: the walk, then the site values in the fold
@@ -908,10 +908,10 @@ struct Session::State {
         const std::string_view f3 = nul(first_rep(x.rep, x.field(3)));
         Obx3* e = nullptr;
         if (f3.empty()) {
-          count(BedErr::empty_channel);
+          count(SessionErr::empty_channel);
         } else if (const std::uint32_t ei = x.e3 != kObx3Unset ? x.e3 : (x.e3 = obx3(f3)); ei != kObx3None) {
           e = &obx3_[ei];
-          if (!e->ok) count(BedErr::recipe);
+          if (!e->ok) count(SessionErr::recipe);
         }
         const std::string_view name = e && e->ok ? std::string_view(e->name) : std::string_view();
         x.chan = e && e->ok ? static_cast<std::uint32_t>(e - obx3_.data()) : kObx3None;
@@ -941,7 +941,7 @@ struct Session::State {
     else b.append_bytes(c, v);
   }
   // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (PlanExtractor::fill_rows)
-  // frugal: ISS-306  derived header text: invalid UTF-8 is null, not thrown (as BedRowBuilder's Bulk::str)
+  // frugal: ISS-306  derived header text: invalid UTF-8 is null, not thrown
   // frugal: ISS-321  and counted in bad: one per cell (n)
   [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n, std::uint64_t& bad) {  // noinline: fill stays a tail call
     if (nul(v).empty()) return b.append_null_repeat(c, n);
@@ -1010,14 +1010,14 @@ struct Session::State {
     set_length(msg.size());   // frugal: ISS-284
     // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before begin_message (ISS-267)
     // and header(), the first time decode (nothing to restore)
-    auto reject = [&](BedErr e) {
+    auto reject = [&](SessionErr e) {
       o.err = e;
       count(e);
-      put_message(out_.message_error, msg, source_offset, e, e != BedErr::utf8 && e != BedErr::parse);
+      put_message(out_.message_error, msg, source_offset, e, e != SessionErr::utf8 && e != SessionErr::parse);
       return o;
     };
-    if (!valid_utf8(msg)) return reject(BedErr::utf8);
-    if (!parse(msg, msg_).ok() || msg_.segment_count() == 0 || !msg_.is_segment(0, kMsh)) return reject(BedErr::parse);
+    if (!valid_utf8(msg)) return reject(SessionErr::utf8);
+    if (!parse(msg, msg_).ok() || msg_.segment_count() == 0 || !msg_.is_segment(0, kMsh)) return reject(SessionErr::parse);
     const Message& m = msg_;
     {
       const Separators& s = m.separators();
@@ -1036,7 +1036,7 @@ struct Session::State {
     tags_[0] = kMsh;
     for (std::size_t i = 1; i < nseg; ++i) {
       const std::uint32_t t = tags_[i] = m.exact_tag(i);
-      if (t == kMsh) return reject(BedErr::multiple_msh);
+      if (t == kMsh) return reject(SessionErr::multiple_msh);
       if (t == kPid) {
         if (h.pid == kNoCol) h.pid = i;
       } else if (t == kPv1) {
@@ -1053,7 +1053,7 @@ struct Session::State {
     const std::string_view mkind = md.kind;
     const KindSpec* mspec = md.spec;
     const bool adt = mspec && mspec->family == KindSpec::Family::adt;
-    if (adt && h.pid == kNoCol) return reject(BedErr::missing_pid);
+    if (adt && h.pid == kNoCol) return reject(SessionErr::missing_pid);
     {
       const std::string_view c = m.field(0, 10);
       o.control_id.assign(m.has_rep(0) ? c.substr(0, c.find(m.separators().rep)) : c);
@@ -1064,7 +1064,7 @@ struct Session::State {
     if (!adt) {
       if (first_obr == kNoCol) {
         const bool delayed = mspec && mspec->family == KindSpec::Family::patient;
-        count(delayed ? BedErr::delayed_kind : BedErr::unknown_kind);
+        count(delayed ? SessionErr::delayed_kind : SessionErr::unknown_kind);
         unrouted = !delayed;
       }
       for (std::size_t i = first_obr; first_obr != kNoCol && i < nseg; ++i) {
@@ -1073,10 +1073,10 @@ struct Session::State {
         while (end < nseg && tags_[end] != kObr) ++end;
         const KindSpec* k = dispatch(i).spec;
         if (!k || k->family == KindSpec::Family::adt) {
-          count(BedErr::unknown_kind);
+          count(SessionErr::unknown_kind);
           unrouted = true;
         } else if (k->family == KindSpec::Family::patient) {
-          count(BedErr::delayed_kind);
+          count(SessionErr::delayed_kind);
         } else if (const auto it = std::find(bed_specs_.begin(), bed_specs_.end(), k); it != bed_specs_.end()) {
           obrs.push_back({i, end, k, static_cast<std::size_t>(it - bed_specs_.begin())});
         }
@@ -1084,12 +1084,12 @@ struct Session::State {
       }
     }
     o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
-    if (unrouted) put_message(out_.message_unrouted, msg, source_offset, BedErr::unknown_kind, true);
+    if (unrouted) put_message(out_.message_unrouted, msg, source_offset, SessionErr::unknown_kind, true);
     const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
     tres_.begin_message(m);   // frugal: ISS-267  after the last reject: every accepted message advances its sender
     if (!want_adt && obrs.empty()) return o;
-    if (obx_early) count(BedErr::obx_before_obr);
-    if (h.pv1 == kNoCol) count(BedErr::missing_segment);
+    if (obx_early) count(SessionErr::obx_before_obr);
+    if (h.pv1 == kNoCol) count(SessionErr::missing_segment);
     header(h);
     h.offset = source_offset;
 
@@ -1179,24 +1179,63 @@ struct Session::State {
   }
 };
 
-Session::Session(std::shared_ptr<const Profile> profile, BedOptions opt) : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
+Session::Session(std::shared_ptr<const Profile> profile, SessionOptions opt) : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
 Session::~Session() = default;
 Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) { return s_->add(msg, source_offset); }
 void Session::reset_stream() { s_->tres_.reset(); }
 // frugal: ISS-269
 void Session::set_debug_log(void (*fn)(void* user, const char* line), void* user) { s_->tres_.set_debug_log(fn, user); }
-BedOutputs Session::take() { return s_->take(); }
+SessionOutputs Session::take() { return s_->take(); }
 // frugal: ISS-298  exact buffers, as take() gives: an open run column is sized to its capacity with uninitialised tail bytes
 // (ISS-273); trimming closes the runs and the next add() reopens them.
-const BedOutputs& Session::outputs() const {
+const SessionOutputs& Session::outputs() const {
   for (RecordBatch& b : s_->out_.bed) b.trim_runs();
   return s_->out_;
 }
-const BedReport& Session::report() const { return s_->rep_; }
+const SessionReport& Session::report() const { return s_->rep_; }
 void Session::reset_report() {
   s_->rep_ = {};
   s_->rep_.init_kinds(s_->prof_->kinds.size());
 }
 const Profile& Session::profile() const { return *s_->prof_; }
+
+
+// frugal: ISS-225
+const char* session_err_name(SessionErr e) {
+  static constexpr const char* kNames[] = {
+#define HL7CORE_X(n, r) #n,
+      HL7CORE_SESSION_ERRORS(HL7CORE_X)
+#undef HL7CORE_X
+  };
+  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(kSessionErrCount));
+  const auto i = static_cast<unsigned>(e);
+  return i < static_cast<unsigned>(kSessionErrCount) ? kNames[i] : "?";
+}
+
+int bed_schema_kind(std::string_view output) {
+  if (output == "numeric_sample") return HL7C_RECORD_NUMERIC_SAMPLE;
+  if (output == "alarm") return HL7C_RECORD_ALARM;
+  if (output == "waveform_segment") return HL7C_RECORD_WAVEFORM_SEGMENT;
+  if (output == "adt_event") return HL7C_RECORD_ADT_EVENT;
+  return -1;
+}
+
+// frugal: ISS-225
+const std::array<SessionFixedOutput, kSessionFixedOutputs>& SessionOutputs::fixed() {
+  static const std::array<SessionFixedOutput, kSessionFixedOutputs> t{{{"adt_event", &SessionOutputs::adt_events},
+                                                                        {"patient_to_bed", &SessionOutputs::patient_to_bed},
+                                                                        {"message_unrouted", &SessionOutputs::message_unrouted},
+                                                                        {"message_error", &SessionOutputs::message_error}}};
+  return t;
+}
+
+// frugal: ISS-284
+std::int32_t clamp_source_length(std::size_t n, SessionReport& rep, std::size_t msg_index) {
+  constexpr std::size_t kMax = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  if (n <= kMax) return static_cast<std::int32_t>(n);
+  ++rep.numbers.too_wide;
+  rep.first_too_wide.note(msg_index, 0);
+  return std::numeric_limits<std::int32_t>::max();
+}
 
 }  // namespace hl7core

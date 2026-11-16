@@ -83,7 +83,7 @@ void check(const Row& row) {
   float out[1024];
   for (const auto& [off, len] : row.fields) {
     const std::string_view fv(row.buf.data() + off, len);
-    hl7core::NumberCount c;
+    hl7core::NumberCounts c;
     const std::size_t n = hl7core::decode_floats(fv, seps, out, 1024, c);
     std::vector<float> want;
     std::size_t too_wide = 0, rounded = 0, bad = 0;
@@ -120,7 +120,7 @@ void check(const Row& row) {
 
 // The timed call goes through an out-of-line function (as a caller in another translation unit does): inlining decode_floats into the
 // timing loop lets the compiler keep the counters in registers and makes the rows depend on whether the kernels happen to be inlined.
-__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCount& c) {
+__attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, float* out, hl7core::NumberCounts& c) {
   return hl7core::decode_floats(f, seps, out, 1024, c);
 }
 
@@ -131,7 +131,7 @@ double run(const Row& row, int reps) {
   std::size_t sink = 0;
   double best = 1e300;
   for (int k = -2; k < reps; ++k) {
-    hl7core::NumberCount c;
+    hl7core::NumberCounts c;
     const std::uint64_t t0 = __rdtsc();
     for (const auto& [off, len] : row.fields) sink += decode_one(std::string_view(row.buf.data() + off, len), seps, out, c);
     const std::uint64_t t1 = __rdtsc();

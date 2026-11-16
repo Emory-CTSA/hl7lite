@@ -263,8 +263,8 @@ TEST_CASE("text fused number scan equals split-then-parse on seeded token stream
     if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
     const std::string_view sv(exact.get(), text.size());
     std::vector<double> a, b;
-    const NumberCount ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
-    const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
+    const NumberCounts ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
+    const NumberCounts cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
     REQUIRE(ca.parsed == cb.parsed);
     REQUIRE(ca.bad == cb.bad);
     REQUIRE(a.size() == b.size());
@@ -285,8 +285,8 @@ static std::size_t number_scan_matches_reference(const string& text, const Separ
   if (!text.empty()) std::memcpy(exact.get(), text.data(), text.size());
   const string_view sv(exact.get(), text.size());
   std::vector<double> a, b;
-  const NumberCount ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
-  const NumberCount cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
+  const NumberCounts ca = for_each_number_f64(sv, s, [&](double v) { a.push_back(v); });
+  const NumberCounts cb = detail::for_each_number_split(sv, s, [&](double v) { b.push_back(v); });
   REQUIRE(ca.parsed == cb.parsed);
   REQUIRE(ca.bad == cb.bad);
   REQUIRE(a.size() == b.size());

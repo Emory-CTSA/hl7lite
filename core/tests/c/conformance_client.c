@@ -132,7 +132,7 @@ static void run_session(const char* profile_path, int nfx, char** fx, char** msg
   CW_CHECK(hl7c_session_add_many(s, (const char* const*)msgs, lens, NULL, (size_t)nfx, oc));   /* frugal: ISS-208 */
   for (int i = 0; i < nfx; ++i) {
     const hl7c_outcome o = oc[i];
-    const char* en = hl7c_enum_name(HL7C_ENUM_BED_ERROR, (uint32_t)o.error);
+    const char* en = hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, (uint32_t)o.error);
     if (!en) { fputs("conformance_client: no bed error name\n", stderr); exit(1); }
     cw_puts(out, "# add "); cw_puts(out, base_name(fx[i]));
     cw_puts(out, " kind="); cw_put(out, o.kind, (size_t)o.kind_len);

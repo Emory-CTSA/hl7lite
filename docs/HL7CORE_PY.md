@@ -336,7 +336,7 @@ so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ AP
 `core/tests/message_test.cpp` (`parse_batch ... out-of-tree style`) pins it using only the public header. No Python binding.
 
 C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
-- ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. `BedRowBuilder` counts `gap_shifted` from it instead of parsing twice.
+- ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. Session counts `gap_shifted` from it instead of parsing twice.
 
 ## 5. Compat layer for B6 (`tests/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
 

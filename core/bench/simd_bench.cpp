@@ -181,7 +181,7 @@ size_t walk_sum(string_view s, const Separators& sp, double& sum) {
   double acc = 0;
   auto f = [&](double v) { acc += v; };
   detail::CallSink<decltype(f)> sink{f};
-  const NumberCount c = detail::number_walk_as<W>(s, sp, sink);
+  const NumberCounts c = detail::number_walk_as<W>(s, sp, sink);
   sum += acc;
   return c.parsed + c.bad;
 }
@@ -191,7 +191,7 @@ size_t bulk_sum(string_view s, const Separators& sp, double& sum) {
   static std::vector<double> buf;
   if (buf.size() < s.size() / 2 + 1) buf.resize(s.size() / 2 + 1);
   detail::ArraySink sink{buf.data(), buf.size()};
-  const NumberCount c = detail::number_walk_as<W>(s, sp, sink);
+  const NumberCounts c = detail::number_walk_as<W>(s, sp, sink);
   double a[4] = {0, 0, 0, 0};  // 4 accumulators: an array consumer is not bound by one add chain
   size_t i = 0;
   for (; i + 4 <= sink.n; i += 4)
@@ -218,13 +218,13 @@ const NumVariant kNumberVariants[] = {
 #endif
     {"current", [](string_view s, const Separators& sp, double& sum) -> size_t {
        double acc = 0;
-       const NumberCount c = for_each_number_f64(s, sp, [&](double v) { acc += v; });
+       const NumberCounts c = for_each_number_f64(s, sp, [&](double v) { acc += v; });
        sum += acc;
        return c.parsed + c.bad;
      }},
     {"split_ref", [](string_view s, const Separators& sp, double& sum) -> size_t {
        double acc = 0;
-       const NumberCount c = detail::for_each_number_split(s, sp, [&](double v) { acc += v; });
+       const NumberCounts c = detail::for_each_number_split(s, sp, [&](double v) { acc += v; });
        sum += acc;
        return c.parsed + c.bad;
      }},
@@ -1912,7 +1912,7 @@ void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& col
   {
     const Data d = make_float_data(s, 1 << 16);
     std::vector<float> out(d.units.size() + 16);
-    NumberCount c;
+    NumberCounts c;
     const std::size_t m = detail::decode_floats_impl<Window>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c);
     std::vector<float> ref;
     std::size_t wide = 0;   // tokens the D2 range rules refuse (ref_f32 is the reference: from_chars bits for the rest)
@@ -1932,7 +1932,7 @@ void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& col
           [&](const Data& d) {
             static std::vector<float> out;
             if (out.size() < d.units.size() + 16) out.resize(d.units.size() + 16);
-            NumberCount c;
+            NumberCounts c;
             g_sink_u = detail::decode_floats_impl<Window>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c) + c.bad;
           },
           [](const Data& d) { return static_cast<double>(d.units.size()); }, &warm, &cold);
@@ -2013,7 +2013,7 @@ std::uint64_t tiny_pass_bulk(const Data& d) {
   const Separators sp;
   double out[64];
   std::uint64_t n = 0;
-  NumberCount c;
+  NumberCounts c;
   for (const Unit& u : d.units) n += decode_numbers_f64(d.view(u), sp, out, 64, c) + c.bad;
   g_sink_d = out[0];
   return n;
@@ -2032,7 +2032,7 @@ std::uint64_t tiny_pass_f32(const Data& d) {
   const Separators sp;
   float out[64];
   std::uint64_t n = 0;
-  NumberCount c;
+  NumberCounts c;
   for (const Unit& u : d.units) n += decode_floats(d.view(u), sp, out, 64, c) + c.bad;
   g_sink_d = out[0];
   return n;
@@ -2049,7 +2049,7 @@ std::uint64_t tiny_pass_f32_win(const Data& d) {
     loc[u.len] = '~';
     const char* p = loc;
     std::size_t j = 0;
-    NumberCount c;
+    NumberCounts c;
     n += detail::floats_window(p, vrep, vcomp, out, j, c);
   }
   g_sink_d = out[0];

@@ -139,17 +139,17 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   occurrence; (5) no usable anchor: content evidence (ISS-268, below); (6) `ambiguous_default`, counted
   `fold_second` when second and `fold_unresolved` (anomaly counters and debug line: ISS-269, below).
   K, D_eff and W are derived per fold from L (`TimeParser::fold_keys`), never per zone. Ownership: the stream owner calls
-  `TimeResolver::begin_message` once per accepted message, after the last reject and before any cell (Session, BedRowBuilder; a
+  `TimeResolver::begin_message` once per accepted message, after the last reject and before any cell (Session; a
   PlanExtractor with its own stream in `begin(m)`, which every store call runs); it parses MSH-7 once (`parse_text` reuses it) and is
   idempotent by MSH-7 + MSH-3/4 + MSH-10 (MSH-10 identity only, never order). `mark()`/`rollback()` undo one message (anchor, sender
-  entry with its statistics): on reject (BedRowBuilder), on a throwing store call (`FoldGuard` beside `OpenRowsGuard`) and on a
-  throwing `Session::add` / `BedRowBuilder::add`. Defaults put a fold step within about K of the rollback (01:59 EDT -> 01:00:30
+  entry with its statistics): on reject (Session), on a throwing store call (`FoldGuard` beside `OpenRowsGuard`) and on a
+  throwing `Session::add`. Defaults put a fold step within about K of the rollback (01:59 EDT -> 01:00:30
   EST); the owner's 01:50 -> 01:00 is a late message.
   Rule 5 as built (ISS-268; plan `.frugal/plans/fold-content-impl.md`). Roles: the field plan marks the time fields that carry
   message content: OBR-7 start, OBR-8 end, OBX-14 start (data: `tools/data/engine_policy.yaml`; H7FE2 role block through the
   reserved header fields u16@14 count, u32@44 offset; an older file reads as no roles, so rule 5 never applies). Only the
   resolver reads them (`RoutingTable::builtin()`), never an engine or a profile key. `TimeResolver::resolve_cell` (rule 4, rule 5,
-  rule 6) is what `PlanExtractor::dt_token` and `BedRowBuilder::time` call. The first fold cell rule 4 cannot settle triggers one scan
+  rule 6) is what `PlanExtractor::dt_token` and Session's `dtime` call. The first fold cell rule 4 cannot settle triggers one scan
   of the saved `Message` (component 1 of each role field's first repetition, in segment order): it decides every role cell and
   memoises the picks by body offset; each cell looks itself up by its token offset and is written once, never patched. Decision per
   fold window: message-local evidence first (a start with S - P <= max(gap, K) takes S and the state becomes second; an end more
@@ -169,11 +169,11 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   or an MSH-7 that took rule 6). The cause counters and the outcome counter add up independently: an ambiguous MSH-7 counts
   `fold_ambiguous` 1 and `fold_unresolved` 1; a cold start in a fold window (`first_seen`) counts `fold_unresolved` only. A normal
   in-order stream counts 0. Resolver counters are counted once per message, at the owner's successful end of the message
-  (`TimeResolver::take_counts(time, message_index)`, called after `add` by Session and BedRowBuilder and after the store call by a
+  (`TimeResolver::take_counts(time, message_index)`, called after `add` by Session and after the store call by a
   `PlanExtractor` with its own stream; a shared stream is counted only by its owner, so all three give the same counts). The
   resolver only records what it decides; a begin again, a resend with the same MSH-10 and a rescan count nothing twice (a resend
   with a new MSH-10 is a new message); a rejected message and a thrown, rolled-back one count nothing. Content `fold_unresolved` is
-  counted by the engine per stored value, like `fold_second` (`dt_token`, `BedRowBuilder::time`), so a throwing store call keeps it.
+  counted by the engine per stored value, like `fold_second` (`dt_token`, Session's `dtime`), so a throwing store call keeps it.
   `check_ends()` (called by `take_counts`; the roles come from `collect_roles()`, shared with the scan) pairs each end with its start
   and takes the final values: the fixed one (rule 1 or 4), else the scan's pick, else the rule 6 default. It runs only for a
   message that resolved a fold cell, so a `PlanExtractor` binding without a fold cell never runs it. It scans first if an open fold
@@ -181,8 +181,8 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   That scan also runs for a role cell the binding does not decode, so what the sender learns does not depend on the binding.
   On its own stream `decode_time` counts a message only after a store call has counted it; a message decoded but never stored adds
   only its per-value counts (`fold_second`, `fold_unresolved`).
-  Debug line: `set_debug_log(void (*fn)(void* user, const char* line), void* user)` on `TimeResolver`, `Session`, `BedRowBuilder`
-  and `PlanExtractor` (the last three pass it to their resolver; a `PlanExtractor` sets only its own resolver's sink, on a shared stream the owner's sink is used);
+  Debug line: `set_debug_log(void (*fn)(void* user, const char* line), void* user)` on `TimeResolver`, `Session`
+  and `PlanExtractor` (the last two pass it to their resolver; a `PlanExtractor` sets only its own resolver's sink, on a shared stream the owner's sink is used);
   `nullptr` (default) is off and nothing is formatted or recorded. One line per counted event, sent at the same commit:
   `hl7core: <counter> message <index> <SEG>[<n>]-<field> (rule <r>)`, e.g. `hl7core: fold_out_of_order message 41 MSH[1]-7 (rule 3d)`;
   `<index>` is the owner's message ordinal, `[n]` the 1-based occurrence of the segment name; a content token that is not found
