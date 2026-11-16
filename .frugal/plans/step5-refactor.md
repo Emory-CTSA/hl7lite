@@ -119,3 +119,9 @@ Owner 2026-11-15: fix outputs() (trim) and commit with the port; optimization pa
 batches with capacity), then 3 (ISS-264) and 6 (no ObxRow copy), each kept only under G-keep; re-measure; then a planner drafts the
 compiled store-program design (replaces 4 and 5) for owner review. Switch gate: new >= 0.95 x old, full-take g1 and g100, 3 corpora,
 best of 9 interleaved; a row below 0.95 goes back to the owner.
+- G-keep refinement (owner 2026-11-16, ISS-264): the "no row worse than +0.5%" rule counts rows whose instruction count changed; a
+  cycles-only rise with identical instructions on a path the change does not run is a code-layout effect, kept and flagged in the item.
+- Overnight (owner 2026-11-16): if the 0.95 gate passes on every row after ISS-303, proceed with A (switch), B (5f, renames, ABI 6
+  freeze) and D (after-run), each tested (suite + ASan) and committed; draft the compiled store-program plan alongside for review.
+  If the gate fails: no step-5 product change; draft the compiled store-program plan, and implement non-step-5 items of stages 8/10
+  (ISS-220, ISS-087, ISS-302, ISS-289, ISS-290, ISS-292) that do not touch Session, each with its plan recorded and committed when green.

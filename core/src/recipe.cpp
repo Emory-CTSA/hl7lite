@@ -1,5 +1,6 @@
 #include "hl7core/recipe.hpp"
 #include "hl7core/router.hpp"
+#include "text_memo.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -66,9 +67,11 @@ Resolver::Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entr
   test_cache_.assign(ntests_, 0);
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
-  memos_.resize(prof_->recipes.size());
+  if (cap_) memos_.assign(prof_->recipes.size(), detail::TextMemo<Result>(cap_));
   unknown_.code = Code::unknown_recipe;
 }
+
+Resolver::~Resolver() = default;
 
 void Resolver::split(Frame& f, std::string_view text, char sep) {
   f.text = text;
@@ -273,40 +276,29 @@ Code Resolver::exec(std::uint32_t si, std::string_view text, std::size_t depth) 
 // frugal: DES-021
 // frugal: REQ-018
 const Result& Resolver::resolve(std::uint32_t id, std::string_view text, const Separators& seps) {
-  if (id >= memos_.size()) return unknown_;
+  if (id >= prof_->recipes.size()) return unknown_;
   if (seps.comp != comp_sep_) {
-    for (auto& m : memos_) {
-      m.map.clear();
-      m.ring.clear();
-      m.head = 0;
-    }
+    for (auto& m : memos_) m.clear();
     comp_sep_ = seps.comp;
   }
-  Memo& memo = memos_[id];
-  if (cap_) {
-    const auto it = memo.map.find(text);
-    if (it != memo.map.end()) {
-      ++hits_;
-      return it->second;
-    }
+  if (!cap_) {
+    ++misses_;
+    exec(id, text, 0);
+    return frames_[0].res;
+  }
+  // frugal: ISS-264  one probe per call; a miss runs the rules and swaps the result into the entry (a reused entry's buffers go
+  // back to the frame)
+  detail::TextMemo<Result>& memo = memos_[id];
+  const std::uint64_t h = detail::text_hash(text);
+  if (Result* r = memo.find(text, h)) {
+    ++hits_;
+    return *r;
   }
   ++misses_;
   exec(id, text, 0);
-  Frame& f = frames_[0];
-  if (!cap_) return f.res;
-  if (memo.map.size() >= cap_) {
-    const std::string* old = memo.ring[memo.head];
-    memo.map.erase(memo.map.find(std::string_view(*old)));
-  }
-  const auto ins = memo.map.emplace(std::string(text), f.res);
-  const std::string* key = &ins.first->first;
-  if (memo.ring.size() < cap_) {
-    memo.ring.push_back(key);
-  } else {
-    memo.ring[memo.head] = key;
-    memo.head = (memo.head + 1) % cap_;
-  }
-  return ins.first->second;
+  Result& r = memo.add(text, h);
+  std::swap(r, frames_[0].res);
+  return r;
 }
 
 // frugal: DES-020

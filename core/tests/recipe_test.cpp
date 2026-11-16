@@ -488,6 +488,35 @@ TEST_CASE("recipe memo hit path allocates nothing") {
   CHECK(sink > 0);
 }
 
+// frugal: verifies ISS-264
+TEST_CASE("recipe memo keeps a held result through memo_entries - 1 later misses; a hit renews it") {
+  const auto p = site_a();
+  constexpr std::size_t kCap = 8;
+  Resolver r(p, kCap), plain(p, 0);
+  const std::uint32_t id = r.find("pv1_3");
+  std::vector<string> d;
+  for (const auto& s : random_locations(400, 5))
+    if (std::find(d.begin(), d.end(), s) == d.end()) d.push_back(s);
+  REQUIRE(d.size() >= 3 * kCap);
+  const string want = sig(plain.resolve(id, d[0]));
+  const Result* held = &r.resolve(id, d[0]);
+  for (std::size_t i = 1; i < kCap; ++i) {  // fills the memo; d[0] is now the least recently used
+    r.resolve(id, d[i]);
+    CHECK(sig(*held) == want);
+  }
+  CHECK(&r.resolve(id, d[0]) == held);  // a hit: same entry, renewed
+  for (std::size_t i = kCap; i < 2 * kCap - 1; ++i) {
+    r.resolve(id, d[i]);
+    CHECK(sig(*held) == want);
+  }
+  const std::uint64_t misses = r.memo_misses();
+  CHECK(&r.resolve(id, d[0]) == held);
+  CHECK(r.memo_misses() == misses);
+  for (std::size_t i = 2 * kCap - 1; i < 3 * kCap - 1; ++i) r.resolve(id, d[i]);  // kCap misses evict d[0]
+  CHECK(sig(r.resolve(id, d[0])) == want);
+  CHECK(r.memo_misses() == misses + kCap + 1);
+}
+
 // frugal: verifies REQ-033
 TEST_CASE("recipe one shared profile serves several threads each with its own resolver") {
   const auto p = site_a();

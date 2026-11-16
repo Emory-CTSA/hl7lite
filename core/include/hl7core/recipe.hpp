@@ -7,8 +7,10 @@
 //
 // A Resolver belongs to one thread (the Profile it reads is immutable and shared). resolve() memoizes by input text in
 // a bounded per-set table: a hit does one hash lookup and returns a reference to the stored Result, allocating nothing.
-// The reference stays valid until the next resolve() on the same Resolver. Memoized and unmemoized results are
-// identical. Results hold codes, output text derived from the rules and rule ids only, never a copy of the input.
+// The reference stays valid until the next resolve() on the same Resolver; with memo_entries > 0 it stays valid while its recipe
+// set takes fewer than memo_entries - 1 later misses (least recently used evicted first; a hit counts as a use) and the
+// separators do not change. Memoized and unmemoized results are identical. Results hold codes, output text derived from the rules
+// and rule ids only, never a copy of the input.
 #pragma once
 
 #include <array>
@@ -29,6 +31,11 @@
 #include "hl7core/router.hpp"
 
 namespace hl7core {
+
+namespace detail {
+template <class V>
+class TextMemo;
+}
 
 enum class Code : std::uint8_t {
   ok,
@@ -63,6 +70,7 @@ class Resolver {
   explicit Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries = kDefaultMemoEntries);
   Resolver(const Resolver&) = delete;
   Resolver& operator=(const Resolver&) = delete;
+  ~Resolver();
 
   const Profile& profile() const { return *prof_; }
   std::uint32_t find(std::string_view recipe_name) const { return prof_->recipe_index(recipe_name); }
@@ -111,15 +119,6 @@ class Resolver {
     bool has_cap = false;
     std::cmatch work;
   };
-  struct SvHash {
-    using is_transparent = void;
-    std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
-  };
-  struct Memo {
-    std::unordered_map<std::string, Result, SvHash, std::equal_to<>> map;
-    std::vector<const std::string*> ring;  // insertion order, FIFO eviction
-    std::size_t head = 0;
-  };
 
   Code exec(std::uint32_t set, std::string_view text, std::size_t depth);
   void split(Frame& f, std::string_view text, char sep);
@@ -140,7 +139,7 @@ class Resolver {
   std::uint64_t cache_gen_ = 0;   // Message::generation() at begin_message: a re-parse of the same object drops the cache
   std::vector<PlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::deque<Frame> frames_;                  // [call depth]
-  std::vector<Memo> memos_;                   // [set]
+  std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
   std::size_t cap_;
   char comp_sep_ = '^';
   std::uint64_t hits_ = 0, misses_ = 0;

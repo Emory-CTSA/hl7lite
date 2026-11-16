@@ -9,7 +9,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
-#include <deque>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -18,6 +17,7 @@
 #include <vector>
 
 #include "batch_pool.hpp"
+#include "text_memo.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/text.hpp"
 
@@ -75,81 +75,7 @@ bool error_text(std::string_view msg, std::size_t cap, std::string& out) {
   return false;
 }
 
-// Multiply-xorshift hash of the whole text (every byte counts), as BedRowBuilder's memos.
-inline std::uint64_t text_hash(std::string_view s) {
-  constexpr std::uint64_t kM = 0x9E3779B97F4A7C15ull;
-  std::uint64_t h = 0x243F6A8885A308D3ull ^ (s.size() * kM);
-  std::size_t i = 0;
-  for (; i + 8 <= s.size(); i += 8) {
-    std::uint64_t w;
-    std::memcpy(&w, s.data() + i, 8);
-    h = (h ^ w) * kM;
-    h ^= h >> 31;
-  }
-  if (i < s.size()) {
-    const char* const e = s.data() + s.size();
-    std::uint64_t w;
-    if (s.size() >= 8) {
-      std::memcpy(&w, e - 8, 8);
-    } else if (s.size() >= 4) {
-      std::uint32_t a, b;
-      std::memcpy(&a, s.data(), 4);
-      std::memcpy(&b, e - 4, 4);
-      w = a | (static_cast<std::uint64_t>(b) << 32);
-    } else {
-      w = static_cast<unsigned char>(s[0]) | (static_cast<std::uint64_t>(static_cast<unsigned char>(s[s.size() / 2])) << 8) |
-          (static_cast<std::uint64_t>(static_cast<unsigned char>(e[-1])) << 16);
-    }
-    h = (h ^ w) * kM;
-  }
-  h ^= h >> 29;
-  h *= 0xBF58476D1CE4E5B9ull;
-  return h ^ (h >> 32);
-}
-
-// A bounded text-keyed memo (REQ-033: a member): open addressing over entries in a deque (references stay valid until clear()).
-template <class V>
-struct TextMemo {
-  struct Entry {
-    std::string key;
-    std::uint64_t hash = 0;
-    V v{};
-  };
-  std::deque<Entry> e;
-  std::vector<std::uint32_t> slot;
-  V* find(std::string_view key, std::uint64_t h) {
-    if (slot.empty()) return nullptr;
-    const std::size_t mask = slot.size() - 1;
-    for (std::size_t s = static_cast<std::size_t>(h) & mask; slot[s] != 0; s = (s + 1) & mask) {
-      Entry& x = e[slot[s] - 1];
-      if (x.hash == h && x.key == key) return &x.v;
-    }
-    return nullptr;
-  }
-  V& add(std::string_view key, std::uint64_t h) {
-    if (2 * (e.size() + 1) > slot.size()) {
-      slot.assign(slot.empty() ? 16 : 2 * slot.size(), 0u);
-      const std::size_t mask = slot.size() - 1;
-      for (std::uint32_t i = 0; i < e.size(); ++i) {
-        std::size_t t = static_cast<std::size_t>(e[i].hash) & mask;
-        while (slot[t]) t = (t + 1) & mask;
-        slot[t] = i + 1;
-      }
-    }
-    Entry& x = e.emplace_back();
-    x.key.assign(key);
-    x.hash = h;
-    const std::size_t mask = slot.size() - 1;
-    std::size_t t = static_cast<std::size_t>(h) & mask;
-    while (slot[t]) t = (t + 1) & mask;
-    slot[t] = static_cast<std::uint32_t>(e.size());
-    return x.v;
-  }
-  void clear() {
-    e.clear();
-    std::fill(slot.begin(), slot.end(), 0u);
-  }
-};
+using detail::text_hash;
 
 // A condition whose value depends only on the field text and its components: kind_for answers for it are a function of the
 // dispatch field texts (the dispatch memo key).
@@ -309,10 +235,6 @@ struct ObxRow {
   std::string_view ct;             // channel_type (profile text)
   bool has_ct = false;
 };
-struct HdrRes {
-  bool ok = false;
-  std::array<std::string, 3> out;
-};
 struct Disp {
   std::string_view kind;
   const KindSpec* spec = nullptr;
@@ -370,10 +292,10 @@ struct Session::State {
   std::vector<ObxRow> rows_;
   std::vector<std::uint32_t> tags_;
   std::array<std::uint32_t, 4> hset_{};
-  std::array<TextMemo<HdrRes>, 4> hmemo_;
+  std::array<std::array<std::uint32_t, 3>, 4> hout_{};   // [slot][i]: output index of kHdrOut[s][i] in its set (kNone: none)
   std::vector<FieldRef> disp_refs_;
   bool disp_on_ = false;
-  TextMemo<Disp> disp_;
+  detail::TextMemo<Disp> disp_{kDefaultMemoEntries};
   std::string disp_key_;
   std::vector<Obr> obrs_;
   std::vector<std::size_t> obr_rows_;
@@ -413,7 +335,11 @@ struct Session::State {
       if (!bind_[static_cast<std::size_t>(rec)].ex) make_bind(rec);
     }
     obx3_set_ = res_.find("obx_3");
-    for (int s = 0; s < 4; ++s) hset_[s] = res_.find(kHdrSet[s]);
+    for (int s = 0; s < 4; ++s) {
+      hset_[s] = res_.find(kHdrSet[s]);
+      for (int i = 0; i < 3; ++i)
+        hout_[s][i] = hset_[s] != kNone && kHdrOut[s][i] ? prof_->recipes[hset_[s]].output_index(kHdrOut[s][i]) : kNone;
+    }
     disp_on_ = true;
     auto ref = [this](const FieldRef& fr) {
       for (const FieldRef& x : disp_refs_)
@@ -578,22 +504,18 @@ struct Session::State {
     if (rep && f.find(msg_.separators().rep) != std::string_view::npos) count(BedErr::shape);
   }
 
-  const HdrRes* hrecipe(int s, std::string_view text) {
+  // frugal: ISS-264  header recipe slot s through the Resolver's memo: outputs in kHdrOut order (empty: none). The views stay valid for
+  // the message: per slot at most two texts a message (PV1-3, PV1-6), the memo keeps the last kDefaultMemoEntries - 1 of a set.
+  bool hrecipe(int s, std::string_view text, std::array<std::string_view, 3>& out) {
     const std::uint32_t id = hset_[s];
-    if (id == kNone) return nullptr;
-    TextMemo<HdrRes>& memo = hmemo_[s];
-    const std::uint64_t h = text_hash(text);
-    HdrRes* r = memo.find(text, h);
-    if (!r) {
-      const Result& x = res_.resolve(id, text, msg_.separators());
-      r = &memo.add(text, h);
-      r->ok = x.ok();
-      if (r->ok)
-        for (int i = 0; i < 3 && kHdrOut[s][i]; ++i) r->out[i].assign(x.get(kHdrOut[s][i]));
+    if (id == kNone) return false;
+    const Result& x = res_.resolve(id, text, msg_.separators());
+    if (!x.ok()) {
+      count(BedErr::recipe);
+      return false;
     }
-    if (r->ok) return r;
-    count(BedErr::recipe);
-    return nullptr;
+    for (int i = 0; i < 3; ++i) out[i] = x.get(hout_[s][i]);
+    return true;
   }
 
   Disp dispatch(std::size_t seg) {
@@ -731,10 +653,10 @@ struct Session::State {
       const bool rv = m.has_rep(h.pv1);
       h.bed_raw = m.field(h.pv1, 3);
       if (const std::string_view b = nul(first_rep(rv, h.bed_raw)); !b.empty())
-        if (const HdrRes* r = hrecipe(kHdrPv13, b)) {
-          h.hospital = r->out[0];
-          h.unit = r->out[1];
-          h.bed = r->out[2];
+        if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, b, o)) {
+          h.hospital = o[0];
+          h.unit = o[1];
+          h.bed = o[2];
         }
       h.patient_class = comp(first_rep(rv, m.field(h.pv1, 2)), 1, cs);
       h.pv119 = nul(comp(first_rep(rv, m.field(h.pv1, 19)), 1, cs));
@@ -743,16 +665,17 @@ struct Session::State {
       const bool rp = m.has_rep(h.pid);
       h.pid3_raw = m.field(h.pid, 3);
       h.pid5_raw = m.field(h.pid, 5);
-      if (const HdrRes* r = hrecipe(kHdrPid3, nul(rp ? select_rep("pid_3", h.pid3_raw) : h.pid3_raw))) h.mrn = r->out[0];
+      std::array<std::string_view, 3> o;
+      if (hrecipe(kHdrPid3, nul(rp ? select_rep("pid_3", h.pid3_raw) : h.pid3_raw), o)) h.mrn = o[0];
       const std::string_view p5 = nul(rp ? select_rep("pid_5", h.pid5_raw) : h.pid5_raw);
-      if (const HdrRes* r = hrecipe(kHdrPid5, p5)) {
-        h.last = r->out[0];
-        h.first = r->out[1];
-        h.middle = r->out[2];
+      if (hrecipe(kHdrPid5, p5, o)) {
+        h.last = o[0];
+        h.first = o[1];
+        h.middle = o[2];
       } else {
         h.middle = comp(p5, 3, cs);
       }
-      if (const HdrRes* r = hrecipe(kHdrPid18, nul(first_rep(rp, m.field(h.pid, 18))))) h.visit18 = nul(r->out[0]);
+      if (hrecipe(kHdrPid18, nul(first_rep(rp, m.field(h.pid, 18))), o)) h.visit18 = nul(o[0]);
     }
   }
 
@@ -1087,9 +1010,7 @@ struct Session::State {
                    static_cast<unsigned char>(s.esc) | static_cast<unsigned char>(s.sub)) & 0x80) == 0;
       const bool sep = s.comp != obx3_comp_;
       if (sep || obx3_.size() >= kDefaultMemoEntries) obx3_clear();
-      for (TextMemo<HdrRes>& hm : hmemo_)
-        if (sep || hm.e.size() >= kDefaultMemoEntries) hm.clear();
-      if (sep || disp_.e.size() >= kDefaultMemoEntries) disp_.clear();
+      if (sep) disp_.clear();
       obx3_comp_ = s.comp;
     }
     Header h;
@@ -1193,10 +1114,10 @@ struct Session::State {
           const std::string_view p6raw = m.field(h.pv1, 6);
           w.field(f_prior_bed_raw, p6raw);
           if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), p6raw)); !p6.empty())
-            if (const HdrRes* r = hrecipe(kHdrPv13, p6)) {
-              w.str(f_prior_hospital, r->out[0]);
-              w.str(f_prior_bed_unit, r->out[1]);
-              w.str(f_prior_bed_id, r->out[2]);
+            if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) {
+              w.str(f_prior_hospital, o[0]);
+              w.str(f_prior_bed_unit, o[1]);
+              w.str(f_prior_bed_id, o[2]);
             }
         }
         w.end();
