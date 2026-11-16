@@ -22,4 +22,4 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | 11. R16: docs and item rewording | ISS-200, ISS-010 | not started |
 | 12. R15: spec YAML update | | waits for the hl7 spec update |
 | Competitor benchmarks: 13 new contestants | ISS-314, ISS-315, ISS-316, ISS-317, ISS-318, ISS-319, ISS-320 | plan bench-contestants.md approved 2026-11-16; fetch (ISS-315) after step 5 B (between measurements, never during one); tokenize + extract only |
-| Fast development loop (critical) | REQ-075, DES-053, ISS-323, ISS-324, ISS-325, ISS-326, ISS-327, ISS-328, ISS-329, ISS-330, ISS-331 | plan fast-dev-loop.md approved 2026-11-16 (B8 open); quick wins first: busy check, bench budgets, presets, -O1, gate.py; ccache when installed |
+| Fast development loop (critical) | REQ-075, DES-053, ISS-323, ISS-324, ISS-325, ISS-326, ISS-327, ISS-328, ISS-329, ISS-330, ISS-331 | plan fast-dev-loop.md approved 2026-11-16 (B8: retire phase2.py after D); quick wins first: busy check, bench budgets, presets, -O1, gate.py; ccache when installed |

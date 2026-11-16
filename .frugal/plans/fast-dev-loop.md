@@ -80,3 +80,5 @@ B1-B4 approved (Debug -O1 -g + an -O0 preset; sanitizers -O1; stage ASan = asan-
 B5: owner installs ccache. B6 profile first. B7 budgets accepted. B9 rebase once. B8 open: the owner asked what replaces phase2.py's
 gating after step D (answer in the session: phase2 is only the old-vs-new engine switch gate; after B there is no old engine, so later
 speed changes are gated by gate.py keep/reg against the commit before, and releases by the baseline compare, ISS-299).
+
+B8 confirmed (owner 2026-11-16): retire tools/phase2.py after step D (its last run is the record at D); later speed changes use gate.py keep|reg, releases the baseline compare (ISS-299).
