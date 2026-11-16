@@ -67,7 +67,10 @@ class Row {
     if (n_ > kFields) throw std::logic_error("bed rows: more columns than fields");
   }
   bool has(F f) const { return l_.pos[f] != kNoCol; }
-  void str(F f, std::string_view v) { put(f, v, false); }       // derived text (recipe outputs): validated
+  // frugal: ISS-322  derived text (recipe outputs): invalid UTF-8 is null, not thrown (checked here, then the trusted append)
+  void str(F f, std::string_view v) {
+    if (has(f)) put(f, v.empty() || valid_utf8(v) ? v : std::string_view(), true);  // an unwritten column or no text: no scan
+  }
   void field(F f, std::string_view v) { put(f, v, trusted_); }  // a separator-bounded slice of the message
   void ptext(F f, std::string_view v) { put(f, v, true); }      // profile text: UTF-8 checked at load (json bad_utf8)
   void opt_str(F f, const std::optional<std::string_view>& v) {
@@ -220,7 +223,11 @@ class Bulk {
     if (!keep) preset_.assign(b.column_count(), 0);
   }
   bool has(F f) const { return l_.pos[f] != kNoCol; }
-  void str(F f, std::string_view v) { put(f, v, false); }
+  // frugal: ISS-306  derived header text of an OBR's rows: invalid UTF-8 is null, not thrown (as Row::str); noinline: one call
+  // in BedRowBuilder::oru as before, so its inlining (Run::field) does not change
+  [[gnu::noinline]] void str(F f, std::string_view v) {
+    if (has(f)) put(f, v.empty() || valid_utf8(v) ? v : std::string_view(), true);
+  }
   void field(F f, std::string_view v) { put(f, v, trusted_); }
   void ts(F f, const std::optional<std::int64_t>& v) { num(f, v); }
   void i16(F f, const std::optional<std::int16_t>& v) { num(f, v); }
@@ -1068,8 +1075,9 @@ std::size_t BedRowBuilder::oru(const bed_detail::Obr* first, const bed_detail::O
     w.field(f_obx_id, o3);
     w.field(f_obx_subid, x.f[4]);
     w.field(f_obx_instance_id, x.f[21]);
-    if (e && e->ok && e->name_utf8) w.ptext(f_channel, name);  // frugal: ISS-163  validated once at cache insert
-    else w.str(f_channel, name);
+    // frugal: ISS-163  validated once at cache insert; ISS-306: an invalid name is null (as Session), not thrown
+    if (e && e->ok && e->name_utf8) w.ptext(f_channel, name);
+    else w.str(f_channel, std::string_view());   // null (keeps this branch's shape: Run::field stays inlined here)
     if (ct) {
       if (e && e->ct_kind != &k) {
         e->ct = channel_type(name);

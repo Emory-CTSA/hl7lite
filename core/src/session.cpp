@@ -115,7 +115,10 @@ class Row {
   Row(RecordBatch& b, int kind, bool trusted = false)
       : b_(b), pos_(schema::field_pos[static_cast<std::size_t>(kind)].data()), n_(b.column_count()), trusted_(trusted) {}
   bool has(F f) const { return pos_[f] != kNoCol; }
-  void str(F f, std::string_view v) { put(f, v, false); }       // derived text: validated
+  // frugal: ISS-322  derived text: invalid UTF-8 is null, not thrown (checked here, then the trusted append)
+  void str(F f, std::string_view v) {
+    if (has(f)) put(f, v.empty() || valid_utf8(v) ? v : std::string_view(), true);  // an unwritten column or no text: no scan
+  }
   void field(F f, std::string_view v) { put(f, v, trusted_); }  // a slice of the message
   void ts(F f, const std::optional<std::int64_t>& v) {
     if (has(f) && v) b_.append_int(pos_[f], *v), done_[pos_[f]] = 1;
@@ -931,9 +934,10 @@ struct Session::State {
     else b.append_bytes(c, v);
   }
   // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (PlanExtractor::fill_rows)
-  static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n) {
-    if (nul(v).empty()) b.append_null_repeat(c, n);
-    else b.append_bytes_repeat(c, v, n);
+  // frugal: ISS-306  derived header text: invalid UTF-8 is null, not thrown (as BedRowBuilder's Bulk::str)
+  [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n) {  // noinline: fill stays a tail call
+    if (nul(v).empty() || !valid_utf8(v)) b.append_null_repeat(c, n);
+    else b.append_bytes_repeat_trusted(c, v, n);
   }
   static void int_n(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v, std::size_t n) {
     if (v) b.append_int_repeat(c, *v, n);
@@ -949,7 +953,8 @@ struct Session::State {
         const ObxRow& x = rows_[at_[seg]];
         if (x.chan == kObx3None) return b.append_null(c);
         const Obx3& e = obx3_[x.chan];
-        return text(b, c, e.name, e.name_utf8);  // ISS-163: validated once at cache insert
+        // ISS-163: validated once at cache insert; frugal: ISS-306  an invalid name is null, not thrown
+        return text(b, c, e.name_utf8 ? std::string_view(e.name) : std::string_view(), true);
       }
       case Fill::channel_type: {
         const ObxRow& x = rows_[at_[seg]];

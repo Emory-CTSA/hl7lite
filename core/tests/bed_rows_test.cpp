@@ -22,6 +22,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/bed_rows.hpp"
 #include "hl7core/canonical.hpp"
+#include "hl7core/recipe.hpp"
 #include "hl7core/session.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
@@ -281,6 +282,108 @@ TEMPLATE_TEST_CASE("bed rows: multi-byte field text through the trusted appends"
                      "OBR|1||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||x\r";
   CHECK(rb.add(bad).err == BedErr::utf8);
   CHECK(a.rows() == 1);
+}
+
+// Replaces the one occurrence of from in j with to.
+static void patch_json(string& j, const string& from, const string& to) {
+  const auto at = j.find(from);
+  REQUIRE(at != string::npos);
+  REQUIRE(j.find(from, at + 1) == string::npos);
+  j.replace(at, from.size(), to);
+}
+
+// frugal: verifies ISS-306
+// A recipe can cut a valid OBX-3 into an invalid channel name (a byte regex over multi-byte text): the channel is null, the message
+// and every other cell are kept (it threw before). Twice: Session's first call into an empty batch (append view), then runs.
+// The bad_utf8 count (ISS-321) is not checked here.
+TEMPLATE_TEST_CASE("bed rows: an OBX-3 recipe name that is invalid UTF-8 is a null channel, the message is kept", "[bed_rows][iss306]",
+                   BedRowBuilder, Session) {
+  string j = emory_json();
+  patch_json(j, R"("take":{"name":"$2","code":"NO_SCHEME:$1"})",
+             R"j("take":{"name":"$2 | regex_rewrite('^(.).*$', '$1')","code":"NO_SCHEME:$1"})j");
+  const auto prof = load(j);
+  Resolver res(prof);
+  CHECK(res.resolve("obx_3", "147842^\xC3\xA9HR").get("name") == "\xC3");   // the cut: invalid UTF-8 from valid input
+  TestType rb(prof);
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|147842^\xC3\xA9HR||72|bpm\r" +
+                   "OBX|2|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||120.5|mmHg\r";
+  for (int call = 0; call < 2; ++call) {
+    INFO("call " << call);
+    BedRowBuilder::Outcome o{};
+    REQUIRE_NOTHROW(o = rb.add(m));
+    CHECK(o.err == BedErr::ok);
+    CHECK(o.rows == 2);
+  }
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 4);
+  for (std::size_t r = 0; r < 4; r += 2) {
+    INFO("row " << r);
+    CHECK(str(v, "channel", r) == std::nullopt);
+    CHECK(str(v, "obx_id", r) == "147842^\xC3\xA9HR");
+    CHECK(f32(v, "value", r) == 72.0f);
+    CHECK(str(v, "channel_type", r) == "other");
+    CHECK(str(v, "hospital", r) == "EUH");
+    CHECK(i64(v, "msg_time_ns", r) == kT);
+    CHECK(str(v, "channel", r + 1) == "MDC_PRESS_BLD_NONINV_SYS");
+    CHECK(f32(v, "value", r + 1) == 120.5f);
+  }
+}
+
+// frugal: verifies ISS-322
+// frugal: verifies ISS-306
+// A PV1-3 / PID-5 recipe cut to invalid UTF-8: those cells are null on the ADT event, its prior bed, patient_to_bed and the bed
+// rows of an ORU (the header text); the message and every other cell are kept (Row::str threw before).
+TEMPLATE_TEST_CASE("bed rows: PV1-3 and PID-5 recipe text that is invalid UTF-8 is null, the message is kept", "[bed_rows][iss322]",
+                   BedRowBuilder, Session) {
+  string j = emory_json();
+  const string cut = " | regex_rewrite('^(.).*$', '$1')";
+  patch_json(j, R"("id":"unit_only","take":{"hospital":"","unit":"$1","bed":"$2"})",
+             R"("id":"unit_only","take":{"hospital":"","unit":"$1","bed":"$2)" + cut + R"("})");
+  patch_json(j, R"("take":{"last_name":"$1","first_name":"$2","middle_initial":"$3"})",
+             R"("take":{"last_name":"$1","first_name":"$2)" + cut + R"(","middle_initial":"$3"})");
+  TestType rb(load(j));
+  const string bed = "3S^\xC3\xA9" "434^^XYZ";
+  const string pid = "PID|1||MRN7^^^^MR||DOE^\xC3\x89JANE^Q^^^^L||19800101|F||||||||||V77\r";
+  const string pv1 = "PV1|1|I|" + bed + "|||" + bed + "||||||||||||VPV1\r";
+  BedRowBuilder::Outcome o{};
+  REQUIRE_NOTHROW(o = rb.add(msh("ADT^A02", "2.6", "20240102030405-0500", "A2") + "EVN||20240102030000-0500\r" + pid + pv1));
+  CHECK(o.err == BedErr::ok);
+  REQUIRE_NOTHROW(o = rb.add(msh("ORU^R01", "2.6") + pid + pv1 + vitals_obr() + "OBX|1|NM|147842^HR||72|bpm\r"));
+  CHECK(o.err == BedErr::ok);
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(e.rows() == 1);
+  CHECK(str(e, "event_code", 0) == "A02");
+  CHECK(str(e, "control_id", 0) == "A2");
+  CHECK(str(e, "bed_id", 0) == std::nullopt);
+  CHECK(str(e, "hospital", 0) == "EJCH");
+  CHECK(str(e, "bed_unit", 0) == "3S");
+  CHECK(str(e, "bed_raw", 0) == bed);
+  CHECK(str(e, "prior_bed_id", 0) == std::nullopt);
+  CHECK(str(e, "prior_hospital", 0) == "EJCH");
+  CHECK(str(e, "prior_bed_unit", 0) == "3S");
+  CHECK(str(e, "prior_bed_raw", 0) == bed);
+  CHECK(str(e, "patient_id", 0) == "MRN7");
+  CHECK(str(e, "visit_id", 0) == "V77");
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 2);
+  for (std::size_t r = 0; r < 2; ++r) {
+    INFO("row " << r);
+    CHECK(str(p, "bed_id", r) == std::nullopt);
+    CHECK(str(p, "hospital", r) == "EJCH");
+    CHECK(str(p, "bed_unit", r) == "3S");
+    CHECK(str(p, "given_name", r) == std::nullopt);
+    CHECK(str(p, "family_name", r) == "DOE");
+    CHECK(str(p, "middle_initial", r) == "Q");
+    CHECK(str(p, "patient_id", r) == "MRN7");
+    CHECK(str(p, "patient_name", r) == "DOE^\xC3\x89JANE^Q^^^^L");
+  }
+  const RecordBatch& v = *rb.outputs().find("vitals");
+  REQUIRE(v.rows() == 1);
+  CHECK(str(v, "bed_id", 0) == std::nullopt);
+  CHECK(str(v, "hospital", 0) == "EJCH");
+  CHECK(str(v, "bed_unit", 0) == "3S");
+  CHECK(str(v, "channel", 0) == "HR");
+  CHECK(f32(v, "value", 0) == 72.0f);
 }
 
 // frugal: verifies REQ-068
