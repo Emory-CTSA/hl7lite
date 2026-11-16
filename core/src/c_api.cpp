@@ -18,6 +18,7 @@
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
+#include "hl7core/session.hpp"
 #include "hl7core/text.hpp"
 
 // frugal: DES-013
@@ -44,12 +45,13 @@ struct hl7c_profile {
   std::shared_ptr<const hl7core::Profile> p;
 };
 
-// One builder per session (one thread at a time). frugal: ISS-132, REQ-068
+// One Session per session handle (one thread at a time). frugal: ISS-132, REQ-068
+// frugal: ISS-234  the Session on PlanExtractor (session.hpp) since step 5 A; BedRowBuilder no longer backs the C ABI
 struct hl7c_session {
   explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::BedOptions o) : rb(std::move(p), std::move(o)) {}
-  hl7core::BedRowBuilder rb;
-  hl7core::BedRowBuilder::Outcome last;            // backs hl7c_outcome's pointers until the next add
-  std::vector<hl7core::BedRowBuilder::Outcome> many;  // the same for hl7c_session_add_many
+  hl7core::Session rb;
+  hl7core::Session::Outcome last;            // backs hl7c_outcome's pointers until the next add
+  std::vector<hl7core::Session::Outcome> many;  // the same for hl7c_session_add_many
   // hl7c_session_counter: "group.key" = value, rebuilt after a change (add, take, reset_report). frugal: ISS-208
   mutable std::vector<std::pair<std::string, std::int64_t>> counters;
   mutable bool counters_stale = true;
@@ -280,7 +282,7 @@ void build_counters(const hl7c_session* s) {
 }
 
 // frugal: ISS-242  copies the counts the core Outcome holds
-void fill_outcome(const hl7core::BedRowBuilder::Outcome& o, hl7c_outcome* out) {
+void fill_outcome(const hl7core::Session::Outcome& o, hl7c_outcome* out) {
   out->kind = o.kind.data();
   out->kind_len = static_cast<int64_t>(o.kind.size());
   out->control_id = o.control_id.data();
@@ -750,7 +752,7 @@ void hl7c_session_reset_report(hl7c_session* s) {
   s->counters_stale = true;
 }
 
-// frugal: ISS-269  the session's fold stream debug sink (BedRowBuilder::set_debug_log); NULL fn: off
+// frugal: ISS-269  the session's fold stream debug sink (Session::set_debug_log); NULL fn: off
 hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user) {
   if (!s) return err(HL7C_E_ARG, 0);
   s->rb.set_debug_log(fn, user);

@@ -50,8 +50,8 @@ def run_session(fx):
     r = s.report()
     n = r["numbers"]
     out.append(f"# report messages={r['messages']} rounded={n['rounded']} too_wide={n['too_wide']} bad={n['bad']} "
-               f"empty={n['empty']} first_too_wide_index={n['first_too_wide_index']} "
-               f"first_too_wide_pos={n['first_too_wide_pos']}\n")
+               f"empty={n['empty']} first_too_wide_index={n.get('first_too_wide_index', -1)} "
+               f"first_too_wide_pos={n.get('first_too_wide_pos', -1)}\n")  # absent in Python when none (ISS-223), -1 in the canon
     for g in ("rows", "errors", "time", "patient_to_bed"):
         out.append(_group(g, r[g]))
     return "".join(out)

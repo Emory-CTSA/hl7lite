@@ -76,7 +76,7 @@ bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, bench/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
-bool g_new_session = false;   // frugal: ISS-234  --new-session: full / full-take drive the step-5e Session (session.hpp), not BedRowBuilder
+bool g_new_session = true;   // frugal: ISS-234  full / full-take drive the Session (session.hpp) since step 5 A; --old-session: BedRowBuilder until 5f (ISS-235)
 bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's BedReport when it ends
@@ -287,7 +287,7 @@ struct Hl7coreRunner {
         hl7core::Message msg;
 #if !HL7CORE_RUNNER_LEGACY_LIB
         std::unique_ptr<hl7core::BedRowBuilder> bed;   // full task only
-        std::unique_ptr<hl7core::Session> sess;        // full task with --new-session (ISS-234)
+        std::unique_ptr<hl7core::Session> sess;        // full task without --old-session (ISS-234)
         unsigned bed_pending = 0;
 #endif
         recbench::Checksum rec;       // records task: checksum of the messages this worker accepted
@@ -1313,7 +1313,8 @@ int main(int argc, char** argv) {
         if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
         if (a == "--store-unbound=1") g_store_unbound = true;
         if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
-        if (a == "--new-session") g_new_session = true;   // frugal: ISS-234
+        if (a == "--old-session") g_new_session = false;   // frugal: ISS-234  until 5f
+        if (a == "--new-session") g_new_session = true;   // frugal: ISS-234  no-op alias (the default) for tools/phase2.py, tools/pstat.py
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));

@@ -197,6 +197,12 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `bad_utf8` (no group, appended last: earlier indexes unchanged): text cells with invalid UTF-8 stored as null (a derived channel
   name, header or Row text, ISS-306/322; plus the extractor's own `bad_utf8`). C++ `BedReport::bad_utf8`; Python `Report.bad_utf8`.
   Counted by `Session` only; `BedRowBuilder` (until 5f, ISS-235) reports 0.
+- Behaviour only, no signature change (step 5 A, ISS-234, owner 2026-11-16): `hl7c_session_*` (and Python `Session`) run on the
+  Session on PlanExtractor (`hl7core/session.hpp`), not `BedRowBuilder`. OBX-5 is typed by OBX-2 (the R25 rules of step 5d, now on
+  the Session too): a type with no float target (DTM/TS/DT/DR/TM, CWE/CE, MO, SN, NA/NR/MA in a numeric row, ...) gives `value` null
+  with OBX-5 in `value_text`; a `""` token is no value (`""~73` -> 73) and a `""` waveform sample is NaN with no `samples_text`;
+  SI is uint16 (out of range: `value` null, raw text kept); `numbers.*` count only numeric types, every token. Each difference is a
+  rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (tests/fixtures/conformance/README.md history).
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

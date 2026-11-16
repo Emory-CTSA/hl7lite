@@ -56,6 +56,22 @@ review the diff, and add an entry under "Expected-file history".
   (e660d76c30ab4aee -> d46e772776121de5). Nothing else changed; `extract.canon` untouched.
 
 - ABI 6 (ISS-208): `session.canon` label `# take patient_adt_event` -> `# take adt_event` (record rename, R18). Nothing else.
+- Step 5 A (ISS-234, owner review 2026-11-16): `session.canon` now comes from the Session on PlanExtractor (`hl7c_session_*` and
+  the C++ writer both), OBX-5 typed by OBX-2. Every changed line is one of the R25 rules listed in core/tests/session_diff_test.cpp;
+  `extract.canon` untouched. Rows (23):
+  - `q2_value_null`: OBX-2 with no float target -> `value` null, OBX-5 kept in `value_text`: 02 DTM/TM/CWE/CE, 03 NA,
+    15 NA (3 rows)/NR/MA, 16 DTM/TS/DT/TM/DR, 17 CWE (2 rows) and MO (`mo_dec`, an exact decimal; `12.50^USD` was 12.5).
+  - `q2_value_text`: `value_text` = OBX-5 whole where the old Session had a single exact token (02 TM `120500.25`, 16 TM `25`).
+  - `r25_null_token` / `r25_empty_tokens`: a `""` token is no value and an exact value has no `value_text` (13 NM `""~73` -> 73;
+    `74~""`, `75^""`: no `value_text`); 18 waveform `1^^3^""^5`: same samples, `samples_text` null (a `""` sample is a NaN
+    placeholder counted empty, not bad: ISS-233).
+  - `r25_si_range`: SI -> `si_u16`; 13 SI `70000` is out of range: `value` null, `value_text` "70000".
+  - `q2_numbers`, `# report`: rounded 4 -> 1, too_wide 2 -> 0, first_too_wide_* -> -1 (no float attempt on 02 DTM/TM/CWE/CE,
+    16 time types), bad 26 -> 6, empty 13 -> 10. Empty, traced per message (old -> new): 13 +4 (OBX 1 `""~73` bad -> empty and
+    OBX 2/3 `74~""`/`75^""` +1 each: r25_null_token, every token counted; OBX 13 CQ `""^bpm` bad -> empty: R25 `""` -> null),
+    14 -1 (SN `""`), 15 -1 (NA `""` in a numeric row), 16 -2 (DTM/TM `""`), 17 -4 (CWE/IS/ST/MO `""`): no float attempt on a
+    non-numeric OBX-2 (q2_numbers); 18 +1 (the waveform `""` sample, r25_null_token). 13 OBX 11 SI `70000` is bad (r25_si_range).
+  HL7CORE_CONFORMANCE_SESSION=old (with HL7CORE_CONFORMANCE_OUT) writes the BedRowBuilder copy until 5f (ISS-235).
 - REQ-067 row-mode dictionaries (step 7 Task A, core/src/extract.cpp `PlanExtractor::store_segment`, now line 579):
   `extract.canon` vs the 02:18 build/a-suite output (build/a-suite/core/tests/conformance/extract.canon). Root cause of the
   old output: kind items (`dict_obx3`, `dict_obx6`, `dict_msh3`, `dict_msh4`, `partition_key`) are bound with `tag == 0`, and

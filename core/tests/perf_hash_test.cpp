@@ -1,4 +1,4 @@
-// Output-hash pin (ISS-150, perf plan P0): BedRowBuilder over a small committed slice of each synthetic corpus class
+// Output-hash pin (ISS-150, perf plan P0; Session since step 5 A, ISS-234): Session over a small committed slice of each synthetic corpus class
 // (core/tests/fixtures/perf/*.hl7, the first records of bench/corpus via bench/gen_corpus.py) plus a few hand-made
 // rejects; every column buffer (validity, offsets, data, list children) of every output kind is hashed (FNV-1a 64)
 // and compared with core/tests/perf_hashes.txt. Regenerate: HL7CORE_UPDATE_HASHES=1 ./hl7core_tests "[perf_hash]".
@@ -16,6 +16,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/bed_rows.hpp"
 #include "hl7core/corpus.hpp"
+#include "hl7core/session.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -56,7 +57,7 @@ string line(const string& kind, const RecordBatch& b) {
 void run_text(const string& cls, const string& text, std::vector<string>& out) {
   const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
   REQUIRE(lr.ok());
-  BedRowBuilder rb(lr.profile);
+  Session rb(lr.profile);
   RecordSplitter sp(text);
   std::string_view r;
   while (sp.next(r)) rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));

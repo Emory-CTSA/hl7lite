@@ -85,7 +85,7 @@ void take(string& out, const char* label, const RecordBatch& b) {
   write_canonical(b, out);
 }
 
-// B: BedRowBuilder (the expected files) or Session (step 5e review copy: HL7CORE_CONFORMANCE_OUT with HL7CORE_CONFORMANCE_SESSION=new)
+// B: Session (the expected files, step 5 A) or BedRowBuilder (review copy until 5f: HL7CORE_CONFORMANCE_OUT with HL7CORE_CONFORMANCE_SESSION=old)
 template <class B>
 string run_session(const std::vector<Fixture>& fx) {
   const LoadResult lr = load_profile(slurp(kProfile));
@@ -204,10 +204,11 @@ TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures 
   REQUIRE(fx.size() >= 10);
   // HL7CORE_CONFORMANCE_OUT=<dir>: write the would-be expected files there for review, the suite untouched (ISS-232)
   const char* const out_dir = std::getenv("HL7CORE_CONFORMANCE_OUT");
-  // frugal: ISS-234  with HL7CORE_CONFORMANCE_SESSION=new (review copies only) session.canon comes from the new Session (step 5e)
+  // frugal: ISS-234  session.canon comes from the Session (step 5 A); HL7CORE_CONFORMANCE_SESSION=old (review copies only) from
+  // BedRowBuilder until 5f (ISS-235)
   const char* const which = std::getenv("HL7CORE_CONFORMANCE_SESSION");
-  const bool new_session = out_dir && which && string(which) == "new";
-  const std::pair<const char*, string> runs[] = {{"session", new_session ? run_session<Session>(fx) : run_session<BedRowBuilder>(fx)},
+  const bool old_session = out_dir && which && string(which) == "old";
+  const std::pair<const char*, string> runs[] = {{"session", old_session ? run_session<BedRowBuilder>(fx) : run_session<Session>(fx)},
                                                  {"extract", run_extract(fx)}};
   if (std::getenv("HL7CORE_CONFORMANCE_UPDATE") || out_dir) {
     const string dir = out_dir ? string(out_dir) : kExpected;
