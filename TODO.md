@@ -10,56 +10,50 @@
 * clean up and simplify code.  should engine.hpp and engine.cpp be split into multiple engines?
 * build the API documentation.
 
-## Plan outline (owner 2026-11-10; current status first, details in the linked plans)
-File/DB output is out of scope for A. Plan files for steps 8-11 are written when each step comes up.
+## Plan outline (owner 2026-11-10; status 2026-11-16; stage table: `frugal plan status`, `.frugal/plans/api-review-stages.md`)
+File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14.md` section 5.3.
 
 - **A. HL7 v2 processor: parsing, typed output records, input framing** (OBJ-001; CAP-001..008)
-  - **A.1 Code refactor and clean-up**: `docs/API_REVIEW.md` 5.3 steps 1-12; decisions and order in
-    `.frugal/plans/roadmap-2026-10-31.md`.
-    - Steps 1-4 done (R1/R20, R2/R23 `r2-r23-bench.md`, ABI 6 `night/step3-abi6.md`, R4/R5 `r4-r5-reports-tables.md`).
-    - **A.1.1 Session on PlanExtractor + optimizations** (step 5, ISS-234; HELD by the owner 2026-11-14 until the API_REVIEW
-      refresh, `.frugal/plans/api-review-refresh.md` -> `docs/API_REVIEW_2026-11-14.md`, is reviewed): `session-on-planextractor.md`,
-      `step5-gate-items.json`. Done: 5c, 5d, 5e phase 1, dt timestamps, F1-F3 (066e22f), round 1 F4-F10 (F5, F8, F9
-      kept; F4, F6, F7, F10 reverted; `step5-f4-f10.md`, docs/DESIGN.md), round 2 so far (R2, R3 kept; R0 retired, R1a
-      reverted; bugs ISS-266, ISS-270, ISS-271, ISS-176, ISS-214, ISS-245 fixed, ISS-211 found done). Fold anchoring DES-049
-      (`fold-order-independent.md`): ISS-267 and ISS-268 (rule 5, `fold-content-impl.md`) done; ISS-269 (anomaly counters,
-      debug log; `fold-anomaly-counters.md`) steps 1-4 committed (520b8f5, docs 50cfc76), step 5 (C ABI, Python logging,
-      extractor `time.*`) in progress. Next: S3 row-metadata kinds (ISS-275) in the C ABI and Python (ABI 6); R1 redesign
-      (S5-R1 ISS-261, batch-wide runs) then S5-R1x/R6/R5/R4 (`step5-f4-f10.md`; step-5 labels, not API_REVIEW's R; deferred patches in `build/meas/`: S4 ISS-276, S6
-      ISS-278, S5-R5 ISS-263, G3 ISS-282, re-measure before use); phase-2 gate decision (owner; the frugal update has landed),
-      phase 2 switch of `hl7c_session_*` and Python Session, 5f (ISS-235), R10; later ISS-238 single named engine
-      (`single-engine-items.json`).
-    - **A.1.2 Binding slimming** (step 7b, ISS-239..246): `step7b-r11-r12.md`; approved, not started. Step 7a (R8) done
-      (`night/step7-r8-and-fixes.md`).
-    - **A.1.3 Remaining steps**: 6 done (R6/R7/R13; ISS-285, ISS-286; `night/step6.md`, `dsl-shrink-proposal.md`); 8 SIMD tiers (R14);
-      9 framing in core, C ABI lint, build targets (R17/R21); 10 directory move (ISS-207); 11 docs (R16);
-      12 spec validation (R15, CAP-008, waits for the spec YAML).
-    - **A.1.4 Parity R24-R26** alongside steps 5 and 8: `night/r26-suite.md`.
-- **A.2 Test runtime reduction** (REQ-074, DES-048): `test-modules.md`, `test-modules-items.json`; ISS-248..256 in
-  progress, ISS-257 (impact.json phase 2) unblocked (frugal updated; was waiting on frugal ISS-279..287,
-  `test-modules-frugal-items.json`, and ISS-278, `frugal-test-lock-items.json`); a full run takes ~6 min, mostly serial
-  pytest bench tests (`tests/test_bench_*`, ~260 s): reduce by `slow` tags (>10 s rule) and ISS-257 selection (owner: no
-  parallel pytest);
-  CI job ISS-247 (`ci-sanitizers-items.json`) once a CI service exists. ctest labels: every test `unit`, 36 end-to-end tests
-  also `integration`, packaging `slow` (3ee2956, e63e182); frugal's ctest suite bugs (frugal ISS-328, 330, 331, 332) fixed.
-- **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests and
-  packaging (after ISS-256).
-- **Smaller follow-ups**: ISS-237 (Buffer type, take reuse); u16 dict overflow and largest u8 code table checks.
+  - **A.1 Code refactor and clean-up** (API_REVIEW_2026-11-14 steps 1-12)
+    - Done: steps 1-4, 6, 7 (7a R8, 7b binding slimming, Python A/B gate cb6936d), environment (one Python, `.venv`, ISS-293),
+      pre-refactor throughput baseline (ISS-296/297, `bench/results/pre_refactor_baseline.md`).
+    - **A.1.1 Step 5, Session on PlanExtractor** (`step5-refactor.md`, approved part by part 2026-11-15). Optimization round
+      (`iss237-reuse.md`): ISS-237 batch reuse and ISS-264 kept; ISS-300, ISS-303 deferred. Post-round gate failed (new/old
+      0.90-0.97). Row program (`compiled-store-program.md`): S1 ISS-304 kept (vitals new g100 -2%), S2 ISS-300 and S3 ISS-305 not
+      kept. **Owner 2026-11-16: switch at the measured ratios (alternative A).** Now: ISS-306 + ISS-322 (invalid UTF-8 from a recipe
+      -> null cell, both engines) in progress; then A = ISS-234 (hl7c_session and Python on the new Session; ISS-321 bad_utf8
+      counter before the ABI 6 freeze), B = ISS-235 (delete bed_rows, rename BedRowBuilder to Session, NumberCount alias, ABI 6
+      freeze), D = after-run vs the baseline (ISS-299, phase2.py for the record); then ISS-202; Session speed work after B.
+    - **A.1.2 Step 8, kernels** (stage 8): ISS-291 and ISS-087 (text.hpp split, 4c9543b) done. ISS-307 per-call SimdTier
+      (`iss307-simd-tier.md`, approved; also fixes ISS-210 and the HAVE_* macro bug) before ISS-309; ISS-220 kernel_bench waits for
+      ISS-307 (`iss220-kernel-bench.md`); ISS-308 v2 preset; ISS-302 Buffer type: profile first, retire under 1% (`iss302-buffer-type.md`).
+    - **A.1.3 Step 9, framing, cabi lint, build targets** (`stage9-framing-cabi-lint.md`, approved): ISS-309 framing.hpp,
+      ISS-310 whole store sequence into core (after the switch), ISS-311 cabi lint, ISS-312 shared libhl7core-c, ISS-313 _bench and wheel.
+    - **A.1.4 Step 10, directory move** (ISS-207, no plan yet), ISS-289 (`iss289-bench-over-c-abi.md`, accepted), ISS-290
+      (`iss290-extract-split.md`, waits for ISS-207); step 11 docs (ISS-200, ISS-010); step 12 spec validation (waits for the spec YAML).
+  - **A.2 Competitor benchmarks** (`bench-contestants.md`, approved 2026-11-16): ISS-314..320, 13 contestants (Rust hl7-2,
+    hl7v2 (AGPL, own binary), hl7v2-parser, rust-hl7, hl7-parser 0.3, er7; Node hl7, hl7-parser, health-level-seven-parser; Go
+    Bugs5382/go-hl7 on go1.26; .NET NHapi, HL7-V2, HL7.Dotnetcore on a repo-local .NET 10 SDK); one-time fetch ISS-315 first.
+  - **A.3 Test runtime reduction** (REQ-074, `test-modules.md`): ISS-248..257; CI job ISS-247 once a CI service exists.
+- **Speed-gate rules** (owner 2026-11-16, `step5-refactor.md`): median of 9 decides the switch gate; identical disassembly needs no
+  timing gate; best of 5 off the hot path, 9 on it; instruction screen first; profile before building; quiet machine while timing;
+  ASan once per stage.
+- **Small open items**: conftest hardening (a stale staged build fails, not skips); `tools/test_matrix.sh` leaks its temp log on a
+  failed build (fix not decided); proposed gate command wrapping pstat.py/phase2.py (not decided); frugal bugs: 9 (open by choice),
+  12 likely fixed in 0.3.3, frugal-capture skill example uses `"ref": "two"` (CLI needs `$name`).
+- **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests, packaging.
 
-### Plan files by outline node (paths under `.frugal/plans/` unless stated)
-| Node | Plan | Items / notes |
+### Plan files by outline node (paths under `.frugal/plans/`)
+| Node | Plan | Items |
 |---|---|---|
-| A | `roadmap-2026-10-31.md`; `docs/API_REVIEW.md` section 5 | `review-2026-10-31-items.json`, `decisions-2026-10-31b-items.json` |
-| A.1 steps 1-2 | `r2-r23-bench.md`; `phase-b.md` | `r2-r23-bench-items.json`, `refactor-goal-and-parity-items.json` |
-| A.1 step 3 | `night/step3-abi6.md`; `night/README.md` | |
-| A.1 step 4 | `r4-r5-reports-tables.md` | `r4-r5-reports-tables-items.json` |
-| A.1.1 (step 5) | `session-on-planextractor.md` (section 9: owner decisions); `night/step5-bench.md` | `session-on-planextractor-items.json`, `step5-gate-items.json`, `single-engine-items.json` (ISS-238) |
-| A.1.2 (step 7b) | `step7b-r11-r12.md` | `step7b-r11-r12-items.json` (ISS-239..246) |
-| A.1.3 step 6 | `night/step6.md`; `dsl-shrink-proposal.md` | done (ISS-285, ISS-286) |
-| A.1.3 step 7a | `night/step7-r8-and-fixes.md` | |
-| A.1.3 steps 8-12 | written when each step comes up | |
-| A.1.4 | `night/r26-suite.md` | |
-| A.2 | `test-modules.md` | `test-modules-items.json` (REQ-074, DES-048, ISS-248..257), `test-modules-frugal-items.json` (frugal ISS-279..287), `frugal-test-lock-items.json` (frugal ISS-278), `ci-sanitizers-items.json` (ISS-247), `pybuild-guard-items.json` (REQ-073) |
+| A.1 overall | `api-review-stages.md`; `docs/API_REVIEW_2026-11-14.md` | stage table |
+| A.1.1 step 5 | `step5-refactor.md`, `iss237-reuse.md`, `compiled-store-program.md` | `compiled-store-program-items.json` (DES-050, ISS-304..306) |
+| A.1.2 step 8 | `iss087-text-split.md`, `iss307-simd-tier.md`, `iss220-kernel-bench.md`, `iss302-buffer-type.md` | `iss307-simd-tier-items.json` (DES-051), `iss220-kernel-bench-items.json` (ISS-307, ISS-308) |
+| A.1.3 step 9 | `stage9-framing-cabi-lint.md` | `stage9-framing-cabi-lint-items.json` (ISS-309..313) |
+| A.1.4 step 10 | `iss289-bench-over-c-abi.md`, `iss290-extract-split.md` | |
+| A.2 | `bench-contestants.md` | `bench-contestants-items.json` (DES-052, ISS-314..320) |
+| A.3 | `test-modules.md` | `test-modules-items.json` (REQ-074, DES-048, ISS-248..257) |
+| earlier steps | `roadmap-2026-10-31.md`, `r2-r23-bench.md`, `night/step3-abi6.md`, `r4-r5-reports-tables.md`, `night/step6.md`, `step7b-r11-r12.md`, `pre-refactor-baseline.md` | |
 
 ## Roadmap
 Order of work, owner decisions and open questions: `.frugal/plans/roadmap-2026-10-31.md` (items ISS-189 to ISS-208; API placement, names and deprecations: `docs/API_REVIEW.md`; renames: `docs/GLOSSARY.md`). The reorganization bullets above (packages, directories, engine split, documentation) belong to phase D of that roadmap and have no items yet.
