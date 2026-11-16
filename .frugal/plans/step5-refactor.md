@@ -136,3 +136,7 @@ Next (owner overnight rule): compiled store-program plan for review; non-step-5 
   gate only when instructions move the right way (a speed item) or by more than +0.2% (a correctness item); (2) profile the targeted
   cost before implementing a speed item, and stop at the plan if it cannot reach -1%; (3) no builds, tests or other agents' heavy work
   while pstat.py or phase2.py runs; (4) ASan matrix once per stage, at its end, not per item.
+- Switch decision (owner 2026-11-16): alternative A, switch at the measured ratios (post-round gate 0.90-0.97 at 8f9f4f7, plus S1's
+  vitals g100 -2%; S2 and S3 not kept). Order: ISS-306/322 fix lands -> A (ISS-234: hl7c_session and Python on the new Session) ->
+  B (ISS-235: delete the bed_rows path, rename BedRowBuilder to Session, ABI 6 freeze) -> D (after-run vs the pre-refactor baseline,
+  ISS-299, with phase2.py for the record). Session optimization continues after B against Session alone.

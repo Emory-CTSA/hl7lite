@@ -73,3 +73,8 @@ stores every other cell and counts bad_utf8.
 ## Trace map
 OBJ-001 > CAP-001 > REQ-068 > ISS-202 > ISS-234. Proposed (not filed): design "Row program" (part_of REQ-068); S1 task, S3 task
 (part_of ISS-234); ISS-300 back to accepted with the S2 addendum; ISS-282 superseded by S3; ISS-303 stays deferred.
+
+## Results 2026-11-16
+S1 (ISS-304) kept, e6329a1: vitals new g100 cycles -2.0%, instructions -3.8% (pstat best of 9). S2 (ISS-300) failed: new g1 +2.9..3.7%
+(per-call run open/trim ~12k instr/msg); reverted, deferred. S3 (ISS-305) failed on an idle host: vitals g100 -0.4%, new g1 +0.9..1.2%;
+reverted, deferred; its ISS-306 fix lands alone. Owner then chose alternative A: switch at the measured ratios.
