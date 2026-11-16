@@ -140,3 +140,7 @@ Next (owner overnight rule): compiled store-program plan for review; non-step-5 
   vitals g100 -2%; S2 and S3 not kept). Order: ISS-306/322 fix lands -> A (ISS-234: hl7c_session and Python on the new Session) ->
   B (ISS-235: delete the bed_rows path, rename BedRowBuilder to Session, ABI 6 freeze) -> D (after-run vs the pre-refactor baseline,
   ISS-299, with phase2.py for the record). Session optimization continues after B against Session alone.
+- Switch scope (owner 2026-11-16): A1 governs (A3 superseded): runner default = new Session, `--old-session` until B. The switch
+  canon diff goes beyond the R25 list; accepted as "OBX-5 typed by OBX-2" except three suspects reviewed first against the spec
+  YAML and R25: CNF13 SI 70000 -> text only, CNF17 MO value -> null, CNF18 NA samples_text dropped. Regression test for the
+  extractor bad_utf8 merge into the Session report.
