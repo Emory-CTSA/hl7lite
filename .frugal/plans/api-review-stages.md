@@ -21,4 +21,4 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | 10. Directory move, R27, R28 | ISS-207, ISS-289, ISS-290, ISS-292 | ISS-292 done (ec750d4); ISS-289 plan accepted (bench C entry points); ISS-290 waits for the ISS-207 plan (not written) |
 | 11. R16: docs and item rewording | ISS-200, ISS-010 | not started |
 | 12. R15: spec YAML update | | waits for the hl7 spec update |
-| Competitor benchmarks: 13 new contestants | ISS-314, ISS-315, ISS-316, ISS-317, ISS-318, ISS-319, ISS-320 | plan bench-contestants.md approved 2026-11-16; fetch (ISS-315) after S3 and the switch gate; tokenize + extract only |
+| Competitor benchmarks: 13 new contestants | ISS-314, ISS-315, ISS-316, ISS-317, ISS-318, ISS-319, ISS-320 | plan bench-contestants.md approved 2026-11-16; fetch (ISS-315) after step 5 B (between measurements, never during one); tokenize + extract only |
