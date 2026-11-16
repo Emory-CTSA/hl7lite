@@ -46,3 +46,7 @@ malloc/free from Column) decides whether ISS-302 can reach -1%; if under 1% reti
 
 ## Trace map
 ISS-302 > REQ-034; follows ISS-237 (D1), ISS-236; API_REVIEW_2026-11-14 stage 8.
+
+## Owner decisions 2026-11-16
+Q3 first: profile the pstat rows for time in column-buffer growth (memmove, vector realloc/append paths, malloc/free from Column).
+Under 1%: retire ISS-302. Otherwise Q1 (b) realloc growth with malloc alignment, Q2 leave detach/adopt out.

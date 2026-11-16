@@ -1,0 +1,8 @@
+[
+  {"ref": "$tier", "type": "issue", "title": "R24: one per-call SimdTier template parameter for every tiered kernel (ints, f32, split, boundary, delim_mask16)", "tags": ["task"],
+   "body": "Plan .frugal/plans/iss220-kernel-bench.md (owner 2026-11-16 Q1/Q2): every tiered kernel can be forced to a tier per call in one binary, so kernel_bench measures all tiers without per-preset builds. Today only Scan, valid_utf8_as and NumWin can. Fix ISS-210 (kBuildTier) with it. Gate: identical disassembly of default-tier callers, else G-keep best of 9.",
+   "links": {"part_of": ["REQ-058"]}},
+  {"ref": "$v2", "type": "issue", "title": "Add the x86-64-v2 preset to CMakePresets.json and tools/test_matrix.sh (R24)", "tags": ["task"],
+   "body": "Owner 2026-11-16 (ISS-220 Q3): add now, even though no kernel has an SSE4 tier yet.",
+   "links": {"part_of": ["REQ-058"]}}
+]

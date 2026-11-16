@@ -47,3 +47,7 @@ Q5 Table file: `docs/KERNEL_SELECTION.md` (human-read, provenance) rather than a
 
 ## Trace map
 ISS-220 > REQ-058; R24, R14, CON-007, Q4; related ISS-210, ISS-216, ISS-207; API_REVIEW_2026-11-14 stage 8.
+
+## Owner decisions 2026-11-16
+Q1: wait for R24's per-call `SimdTier` parameter before building kernel_bench. Q2-Q5 as recommended (SimdTier and ISS-210 first;
+add the x86-64-v2 preset; core/bench/ until step 10; docs/KERNEL_SELECTION.md). ISS-220 stays open, blocked on SimdTier.

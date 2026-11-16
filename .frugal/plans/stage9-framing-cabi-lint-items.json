@@ -1,0 +1,17 @@
+[
+  {"ref": "$framing", "type": "issue", "title": "R17: message framing in core: split_spans from c_api.cpp becomes hl7core::split_buffer beside RecordSplitter; hl7c_split_buffer forwards", "tags": ["task"],
+   "body": "Plan .frugal/plans/stage9-framing-cabi-lint.md. c_api.cpp:196-241 holds the MLLP/MSH/blank framing logic. New core/include/hl7core/framing.hpp + core/src/framing.cpp hold SeparatorCounts, RecordSplitter (from corpus.hpp/.cpp) and split_buffer(buf, SplitMode, spans); corpus.hpp keeps MappedFile (step 10, Q6) and includes framing.hpp. Core-level cases in corpus_test; capi_test keeps the forwarder cases.",
+   "links": {"part_of": ["CON-010"]}},
+  {"ref": "$bindcheck", "type": "issue", "title": "R17: store-binding validation and text-item resolution move from c_api.cpp into PlanExtractor", "tags": ["task"],
+   "body": "c_api.cpp:126-169 (check_bindings, the record_length range check and the ISS-229 plan/text kind choice) is core logic (CON-010). One PlanExtractor member validates a StoreBinding against a RecordBatch and resolves text items; it returns an error kind and column index that c_api.cpp maps to HL7C_E_BINDING / HL7C_E_RANGE. Waits for the current extract.hpp/extract.cpp work to land.",
+   "links": {"part_of": ["CON-010"]}},
+  {"ref": "$lint", "type": "issue", "title": "R17: cabi lint: a pytest fails when c_api.cpp holds logic beyond hl7c_* wrappers and allowlisted marshaling helpers", "tags": ["task"],
+   "body": "tests/test_cabi_wrapper.py (frugal: verifies CON-010): every function in c_api.cpp is an hl7c_* export or on a short helper allowlist; no character-literal byte compares or buffer scans (memchr, string_view::find, RecordSplitter); includes limited to public hl7core headers plus the cabi-owned batch_internal.hpp. Runs in the fast suite.",
+   "links": {"part_of": ["CON-010"], "depends_on": ["$framing", "$bindcheck"]}},
+  {"ref": "$sharedc", "type": "issue", "title": "R21: build and install a shared libhl7core-c that exports only the hl7c_* symbols", "tags": ["task"],
+   "body": "core/CMakeLists.txt:18 builds hl7core_c static only. Add a shared target (OUTPUT_NAME hl7core-c, SOVERSION from HL7C_ABI_VERSION), installed and exported; abi_surface check runs on it; the packaging consumer links it.",
+   "links": {"part_of": ["REQ-069"]}},
+  {"ref": "$benchwheel", "type": "issue", "title": "R21: _bench built only with HL7CORE_BUILD_BENCH; the wheel ships neither hl7core/bench nor hl7core/testing (N11)", "tags": ["task"],
+   "body": "bindings/python/CMakeLists.txt:21 always builds _bench; pyproject wheel.packages ships both subpackages. Gate _bench, set HL7CORE_BUILD_BENCH in the dev preset, add wheel.exclude; the clean-install test asserts both are absent.",
+   "links": {"part_of": ["REQ-069"]}}
+]
