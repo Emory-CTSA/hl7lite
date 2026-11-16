@@ -28,6 +28,20 @@ option(HL7CORE_ENABLE_TSAN    "Enable ThreadSanitizer (testing only; excludes AS
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
+# frugal: ISS-331  ccache as the compiler launcher when it is on PATH (-DHL7CORE_CCACHE=OFF: none). Base dir = this source root
+# and the source/build roots mapped out of the objects, so a gate base tree (build/cmp/SHA/src) hits the main tree's cache for
+# unchanged files. Each compile uses ccache only while its cache dir is writable (a sandboxed agent may not write it), else
+# the compiler directly: a tree configured outside a sandbox still builds inside one.
+find_program(HL7CORE_CCACHE ccache)
+if(HL7CORE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    execute_process(COMMAND ${HL7CORE_CCACHE} -k cache_dir OUTPUT_VARIABLE _ccache_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    foreach(lang C CXX)
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env CCACHE_BASEDIR=${PROJECT_SOURCE_DIR} CCACHE_NOHASHDIR=true
+            sh -c "mkdir -p '${_ccache_dir}' 2>/dev/null && [ -w '${_ccache_dir}' ] && exec \"$0\" \"$@\" || exec \"$@\""
+            ${HL7CORE_CCACHE})
+    endforeach()
+    add_compile_options(-ffile-prefix-map=${PROJECT_SOURCE_DIR}/= -ffile-prefix-map=${PROJECT_BINARY_DIR}/=)
+endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
 if(HL7CORE_WERROR)
     add_compile_options(-Werror)  # ISS-110
@@ -39,8 +53,11 @@ if(NOT HL7CORE_MARCH)
     set(HL7CORE_MARCH "x86-64-v3")
 endif()
 add_compile_options(-march=${HL7CORE_MARCH})
+# frugal: ISS-329  Debug (dev and sanitizer trees) is -O1 -g with asserts: ctest and ASan/TSan run several times faster than at
+# -O0; the debug-o0 preset (HL7CORE_DEBUG_OPT=0) keeps a plain -O0 tree for stepping in a debugger.
+set(HL7CORE_DEBUG_OPT "1" CACHE STRING "Debug -O level: 1 (dev loop, sanitizers) or 0 (debugger, debug-o0 preset)")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_options(-g3 -O0)
+    add_compile_options(-g -O${HL7CORE_DEBUG_OPT})
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-O3)
     add_compile_definitions(NDEBUG)

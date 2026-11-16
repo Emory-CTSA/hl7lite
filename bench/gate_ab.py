@@ -16,7 +16,9 @@ the runner above with -DHL7CORE_BUILD_PYTHON=ON.
 The full-take g1 row (take() + touch per message, hundreds of us/msg) runs on a corpus prefix of N messages, N derived at
 runtime from a measured base-side pass rate so one pass takes about PASS_S seconds; g100 and full-rows keep the whole corpus.
 N is printed per corpus (ISS-295).
-frugal: ISS-236, ISS-246, ISS-295
+Before each repeat waits (bounded, printed) for tools/pstat.py's instantaneous quiet check of the other allowed CPUs; each
+corpus prints its worst busy share (ISS-323).
+frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325
 """
 import argparse
 import json
@@ -29,6 +31,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.append(str(ROOT / "tools"))  # appended: tools/ must not shadow other modules
+from pstat import Quiet  # noqa: E402  frugal: ISS-323  derived busy limit, bounded waits
 CFG = [(f"session g{g}", ["--task", "full-take", "--group", str(g)]) for g in (1, 100)] + \
       [(f"extract g{g} u{u}", ["--task", "extract", "--extract-bed", "--group", str(g), f"--store-unbound={u}"])
        for g in (1, 100) for u in (0, 1)]
@@ -64,14 +68,15 @@ def count_records(src):
 
 
 # frugal: ISS-295
-def calibrate_prefix(src, total, measure, tmp, target_s=PASS_S):
+def calibrate_prefix(src, total, measure, tmp, target_s=PASS_S, write=write_prefix):
     """N for the g1 row: measure(path) -> msgs/s of one base-side pass over the prefix file `path`. Grows the probe
     prefix (x4 from one message) until a pass takes target_s/8, then N = prefix_count(that rate); a prefix of the
-    whole corpus ends the probe."""
+    whole corpus ends the probe. write(src, n, dst) writes the probe (tools/gate.py passes a cycling writer and total =
+    inf to size past the corpus, ISS-325)."""
     n, probe = 1, Path(tmp) / "probe.hl7"
     while True:
         n = min(n, total)
-        write_prefix(src, n, probe)
+        write(src, n, probe)
         rate = measure(probe)
         if n >= total or n / rate >= target_s / 8:
             return prefix_count(rate, total, target_s)
@@ -106,7 +111,8 @@ def main(argv=None):
     cfg = PY_CFG if a.python else CFG
     bins = {"base": Path(a.base).resolve(), "head": Path(a.head).resolve()}
     out = Path(tempfile.mkdtemp()) / "r.json"
-    print(f"load at start: {os.getloadavg()[0]:.2f}", flush=True)
+    q = Quiet(os.sched_getaffinity(0), a.core)
+    print(f"core {a.core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs", flush=True)
     tmp = tempfile.TemporaryDirectory()  # the g1 prefix files; removed at exit
     for c in a.corpus:
         corpus = ROOT / f"bench/data/synth/{c}.hl7"
@@ -122,7 +128,9 @@ def main(argv=None):
             g1 = Path(tmp.name) / f"{c}_g1.hl7"
             write_prefix(corpus, n1, g1)
             print(f"{c}: full-take g1 on the first {n1} of {total} messages", flush=True)
+        q.reset()
         for _ in range(a.repeats):
+            q.wait()
             for n, args in cfg:
                 for b in bins:
                     src = g1 if (a.python and n == PY_CFG[0][0]) else corpus
@@ -131,7 +139,7 @@ def main(argv=None):
                     res[(n, b)].append(json.loads(out.read_text())[0]["msgs_per_s"])
         best = {k: max(v) for k, v in res.items()}
         cols = "" if a.python else " base/Session | head/Session |"
-        print(f"\n### {c}: best of {a.repeats} (median), msgs/s\n\n| row | base | head | head/base |{cols}\n"
+        print(f"\n### {c}: best of {a.repeats} (median), msgs/s, busy {q.share()}\n\n| row | base | head | head/base |{cols}\n"
               f"|---|---|---|---|{'' if a.python else '---|---|'}")
         for n, _ in cfg:
             row = (f"| {n} | {best[(n, 'base')]:.0f} ({st.median(res[(n, 'base')]):.0f}) | {best[(n, 'head')]:.0f} "
@@ -141,7 +149,6 @@ def main(argv=None):
                 sb, sh = best[(f"session {g}", "base")], best[(f"session {g}", "head")]
                 row += f" {best[(n, 'base')] / sb:.2f} | {best[(n, 'head')] / sh:.2f} |"
             print(row, flush=True)
-    print(f"\nload at end: {os.getloadavg()[0]:.2f}")
     tmp.cleanup()
 
 

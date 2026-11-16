@@ -298,7 +298,7 @@ def test_capped_prefix_checks_equal_uncapped_for_the_same_class(tmp_path, hl7lit
         lst = run_bench.write_list(tag, [f], tmp_path)
         o = tmp_path / f"{tag}.json"
         run_bench.child_run(argparse.Namespace(contestant="hl7lite", task="extract", corpus=None, corpus_list=str(lst),
-                                               label="wave", threads=1, budget=0.2, out=str(o)))
+                                               label="wave", threads=1, budget=0, min_passes=1, out=str(o)))
         out[tag] = json.loads(o.read_text())["row"]
     assert out["full"]["prefix_checks"] == out["capped"]["prefix_checks"]
     assert out["full"]["checks"] != out["capped"]["checks"] and out["full"]["messages"] == 160
@@ -543,7 +543,7 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     head = src.read_bytes()[:200_000]
     f.write_bytes(head[:head.rfind(b"MSH|")])  # whole records only
     lst = run_bench.write_list("g", [f], tmp_path)
-    a = argparse.Namespace(budget=0.2)
+    a = argparse.Namespace(budget=0, min_passes=1)  # frugal: ISS-327  counts only
     rows = {t: run_bench.run_external(a, "hl7core", spec, t, ("g", lst, [f]), 1, tmp_path)[0] for t in ("extract", "full")}
     assert not rows["full"].get("skipped"), rows["full"]
     assert rows["full"]["checks"] == rows["extract"]["checks"] and rows["full"]["checks"]["obx"] > 0

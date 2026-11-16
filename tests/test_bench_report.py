@@ -68,7 +68,7 @@ def run(corpus, tmp_path_factory):
     f, _ = corpus
     out = tmp_path_factory.mktemp("rep") / "report.json"
     p = subprocess.run([sys.executable, str(RUN), "--task", "tokenize", "extract", "--corpus", str(f), "--out", str(out),
-                        "--threads", "2", "--budget", "0.3", "--contestants", "hl7lite", "python-hl7", "hl7apy"],
+                        "--threads", "2", "--budget", "0", "--min-passes", "1", "--contestants", "hl7lite", "python-hl7", "hl7apy"],
                        capture_output=True, text=True, errors="replace", timeout=600)
     return p, out
 
@@ -184,7 +184,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 def _bench(args):
     return subprocess.run([sys.executable, "-I", str(RUN), "--contestants", "hl7lite", "--task", "tokenize",
-                           "--threads", "1", "--budget", "0.3", *args], capture_output=True, text=True, timeout=300)
+                           "--threads", "1", "--budget", "0", "--min-passes", "1", *args], capture_output=True, text=True, timeout=300)
 
 
 def test_group_directory_is_one_stream_and_hides_filenames(tmp_path):
@@ -347,7 +347,7 @@ def _tiny_dir(tmp_path, nfiles=50):
     return d
 
 
-def _rows(tmp_path, d, threads, name="r.json", budget="0.3"):
+def _rows(tmp_path, d, threads, name="r.json", budget="0"):  # frugal: ISS-327  counts only: no time budget
     out = tmp_path / name
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "extract", "--contestants",
                         "hl7lite", "--budget", budget, "--threads", str(threads), "--out", str(out)],
@@ -375,7 +375,7 @@ def test_single_file_group_has_only_threads_1_row(tmp_path):
     f.write_text("\n\n".join(_msg(i) for i in range(20)) + "\n\n")
     out = tmp_path / "r.json"
     p = subprocess.run([sys.executable, str(RUN), "--corpus", str(f), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "8", "--call-modes", "1", "--out", str(out)],
+                        "hl7lite", "--budget", "0", "--min-passes", "1", "--threads", "8", "--call-modes", "1", "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     rows = json.loads(out.read_text())
@@ -393,7 +393,7 @@ def test_pool_built_once_per_run_not_per_file(tmp_path, monkeypatch):
     monkeypatch.setattr(run_bench, "_new_pool", lambda n: (built.append(n), real(n))[1])
     out = tmp_path / "c.json"
     run_bench.child_run(argparse.Namespace(contestant="hl7lite", task="tokenize", corpus=None, corpus_list=str(lst),
-                                           label="g", threads=4, budget=0.3, out=str(out)))
+                                           label="g", threads=4, budget=0, min_passes=1, out=str(out)))
     row = json.loads(out.read_text())["row"]
     assert built == [4] and row["threads"] == 4 and row["passes"] >= 1
 
@@ -604,7 +604,7 @@ def test_wrong_environment_stops_before_any_run(tmp_path):
     out = tmp_path / "r.json"
     env = {**os.environ, "PYTHONPATH": str(fake)}
     p = subprocess.run([sys.executable, str(RUN), "--corpus", str(FIX / "corpus_lf.hl7"), "--contestants", "hl7lite",
-                        "--task", "tokenize", "--threads", "1", "--budget", "0.3", "--out", str(out)],
+                        "--task", "tokenize", "--threads", "1", "--budget", "0", "--out", str(out)],
                        capture_output=True, text=True, env=env, timeout=120)
     assert p.returncode != 0 and "Wrong Python environment" in p.stderr and "lz4" in p.stderr
     assert ".venv/bin/python" in p.stderr and "PYTHONPATH" in p.stderr and not out.exists()
@@ -820,14 +820,14 @@ def test_new_rows_carry_threads_and_stream_identity_for_real(tmp_path):
     d = _tiny_dir(tmp_path, 3)
     out = tmp_path / "r.json"
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "1", "--call-modes", "1", "--out", str(out)],
+                        "hl7lite", "--budget", "0", "--min-passes", "1", "--threads", "1", "--call-modes", "1", "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     r = json.loads(out.read_text())[0]
     assert r["stream_files"] == 3 and r["stream_bytes"] == sum(f.stat().st_size for f in d.iterdir())
     out.write_text(json.dumps([_sk("hl7lite", "tokenize", "g", "timeout", 1)]))
     p = subprocess.run([sys.executable, str(RUN), "--group", "g", str(d), "--task", "tokenize", "--contestants",
-                        "hl7lite", "--budget", "0.3", "--threads", "1", "--call-modes", "1", "--rerun-from", str(out), "--out", str(out)],
+                        "hl7lite", "--budget", "0", "--min-passes", "1", "--threads", "1", "--call-modes", "1", "--rerun-from", str(out), "--out", str(out)],
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     new = json.loads(out.read_text())
@@ -901,7 +901,7 @@ def test_hl7lite_prefix_checks_hit_byte_bound(tmp_path):
     assert exp == expected_prefix(recs[:4])  # 4 records reach 1 MiB
     assert exp[0] == 4 * 7
     assert exp[1] == 12 and exp[2] > 0
-    rows = _rows(tmp_path, d, 1, budget="5")  # the full-stream check below needs the whole stream inside the time budget
+    rows = _rows(tmp_path, d, 1)  # budget 0: whole passes, so the full-stream check below sees the whole stream (ISS-327)
     pc = rows[1]["prefix_checks"]
     assert (pc["segments"], pc["obx"], pc["values"]) == exp
     assert rows[1]["checks"]["obx"] == 24  # full stream is larger than the prefix
@@ -1095,7 +1095,7 @@ def test_leak_markers_only_in_out_file(tmp_path):
     (d / "a.hl7").write_bytes(("\n\n".join(recs) + "\n\n").encode())
     rep = tmp_path / "rep.json"
     p = subprocess.run([sys.executable, str(RUN), "--task", "tokenize", "extract", "--corpus", str(d), "--out", str(rep),
-                        "--threads", "1", "--budget", "0.3", "--contestants", "hl7lite", "python-hl7", "hl7apy"],
+                        "--threads", "1", "--budget", "0", "--min-passes", "1", "--contestants", "hl7lite", "python-hl7", "hl7apy"],
                        capture_output=True, text=True, errors="replace", timeout=300)
     assert p.returncode == 0, p.stderr[-300:]
     blobs = [p.stdout, p.stderr, rep.read_text()]

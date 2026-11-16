@@ -25,6 +25,23 @@
       }
     },
     {
+      "name": "debug-o0",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/debug-o0",
+      "cacheVariables": {
+        "HL7CORE_DEBUG_OPT": "0"
+      }
+    },
+    {
+      "name": "matrix",
+      "hidden": true,
+      "inherits": "dev",
+      "cacheVariables": {
+        "HL7CORE_BUILD_PYTHON": "OFF",
+        "HL7CORE_BUILD_MICROBENCH": "OFF"
+      }
+    },
+    {
       "name": "release",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build/release",
@@ -47,7 +64,7 @@
     },
     {
       "name": "scalar",
-      "inherits": "dev",
+      "inherits": "matrix",
       "binaryDir": "${sourceDir}/build/scalar",
       "cacheVariables": {
         "HL7CORE_FORCE_SCALAR": "ON",
@@ -56,7 +73,7 @@
     },
     {
       "name": "sse2",
-      "inherits": "dev",
+      "inherits": "matrix",
       "binaryDir": "${sourceDir}/build/sse2",
       "cacheVariables": {
         "HL7CORE_MARCH": "x86-64"
@@ -64,7 +81,7 @@
     },
     {
       "name": "asan",
-      "inherits": "dev",
+      "inherits": "matrix",
       "binaryDir": "${sourceDir}/build/asan",
       "cacheVariables": {
         "HL7CORE_ENABLE_ASAN": "ON",
@@ -81,7 +98,7 @@
     },
     {
       "name": "tsan",
-      "inherits": "dev",
+      "inherits": "matrix",
       "binaryDir": "${sourceDir}/build/tsan",
       "cacheVariables": {
         "HL7CORE_ENABLE_TSAN": "ON",

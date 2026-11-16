@@ -1,0 +1,185 @@
+"""tools/gate.py (DES-053): screen, adaptive A/B pairs, limits, exit codes, symhash short cut, corpus sizing; fake perf output.
+
+frugal: verifies DES-053
+"""
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("gate", ROOT / "tools/gate.py")
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)  # must not run perf or create temp dirs
+pstat = sys.modules["pstat"]
+
+
+class _Quiet:
+    def __init__(self, noisy=False):
+        self.noisy, self.waits = noisy, 0
+
+    def wait(self):
+        self.waits += 1
+        return not self.noisy
+
+    def share(self):
+        return "0%"
+
+
+def _fake(ratios, instr=None):
+    """measure(side, row): base 1000 instr / 1000 cycles; head cycles = 1000 x ratios[key][pair] (last one repeats),
+    head instr = 1000 x instr.get(key, 1.0). Records calls per row."""
+    calls = {}
+
+    def measure(s, row):
+        k = len(row.cycles[s])
+        calls.setdefault(row.key, []).append(s)
+        if s == 0:
+            return 1000.0, 1000.0
+        seq = ratios.get(row.key, ratios.get("*"))
+        return 1000.0 * (instr or {}).get(row.key, 1.0), 1000.0 * seq[min(k, len(seq) - 1)]
+    return measure, calls
+
+
+def _rows(mode, targets=()):
+    return gate.make_rows(mode, targets)
+
+
+# frugal: verifies ISS-324
+def test_rows_limits_and_targets():
+    rows = _rows("keep", ["new g1", "vitals/bed g100"])
+    tgt = {r.key for r in rows if r.target}
+    assert tgt == {f"{c}/new g1" for c in gate.CORPORA} | {"vitals/bed g100"}
+    assert all(r.limit == (gate.KEEP_TARGET if r.target else gate.NO_ROW) for r in rows)
+    sw = _rows("switch")
+    assert {r.name for r in sw} == {"full-take g100", "full-take g1"} and len(sw) == 2 * len(gate.CORPORA)
+    assert all(r.side_args == (["--old-session"], []) and r.limit == pytest.approx(1 / 0.95) for r in sw)
+    old = next(r for r in rows if r.key == "mixed/old g1")
+    assert old.side_args == (["--old-session"], ["--old-session"])
+    pre = {"new": ["--new-session"], "old": []}  # pre-flip base runner
+    post = {"new": [], "old": ["--old-session"]}
+    assert all(r.side_args == ([], []) for r in gate.make_rows("switch", eng=(pre, post)))
+    gone = {"new": [], "old": None}  # step 5 B: old engine deleted
+    notes = []
+    rows_b = gate.make_rows("reg", eng=(post, gone), log=lambda *a, **k: notes.append(a[0]))
+    assert not [r for r in rows_b if r.name.startswith("old")] and notes == ["old rows skipped: a runner has no old engine (BedRowBuilder)"]
+    with pytest.raises(SystemExit):
+        gate.make_rows("switch", eng=(gone, gone))
+    with pytest.raises(SystemExit):
+        _rows("keep", ["no such row"])
+
+
+# frugal: verifies ISS-324
+def test_keep_screen_fails_without_cycle_pairs():
+    rows = _rows("keep", ["new g1"])
+    measure, calls = _fake({"*": [0.9]}, instr={f"{c}/new g1": 0.98 for c in gate.CORPORA} | {"mixed/new g1": 1.001})
+    assert gate.run_gate("keep", rows, measure, _Quiet, 5) == 1
+    bad = [r for r in rows if r.decision == "FAIL"]
+    assert [r.key for r in bad] == ["mixed/new g1"] and bad[0].reason.startswith("screen")
+    assert all(len(c) == 2 for c in calls.values())  # one run per side: the screen only
+
+
+# frugal: verifies ISS-324
+def test_reg_screen_allows_small_instruction_rise():
+    measure, _ = _fake({"*": [1.0]}, instr={"waveform/old g1": 1.0015})
+    assert gate.run_gate("reg", _rows("reg"), measure, _Quiet, 5) == 0
+    measure, _ = _fake({"*": [1.0]}, instr={"waveform/old g1": 1.003})
+    assert gate.run_gate("reg", _rows("reg"), measure, _Quiet, 5) == 1
+
+
+# frugal: verifies ISS-324
+def test_clear_rows_stop_at_min_pairs():
+    rows = _rows("keep", ["new g1"])
+    ratios = {"*": [1.0, 1.001, 0.999]} | {f"{c}/new g1": [0.95, 0.96, 0.97] for c in gate.CORPORA}
+    measure, calls = _fake(ratios, instr={f"{c}/new g1": 0.98 for c in gate.CORPORA})
+    assert gate.run_gate("keep", rows, measure, _Quiet, 9) == 0
+    assert all(r.decision == "PASS" and len(r.ratios) == gate.MIN_PAIRS for r in rows)
+    assert all(c == [0, 1, 1, 0, 0, 1] for c in calls.values())  # A/B order alternates per pair
+    assert "PASS: clear after 3 pairs" in gate.table(rows)
+
+
+# frugal: verifies ISS-324
+def test_unclear_row_runs_to_max_and_is_inconclusive():
+    rows = _rows("reg")
+    measure, _ = _fake({"*": [1.0], "mixed/new g100": [1.0, 1.01]})  # straddles 1.005 forever
+    assert gate.run_gate("reg", rows, measure, _Quiet, 5) == 2
+    r = next(r for r in rows if r.key == "mixed/new g100")
+    assert r.decision == "inconclusive" and len(r.ratios) == 5
+    assert all(len(x.ratios) == 3 for x in rows if x is not r)  # clear rows stopped at the minimum
+
+
+# frugal: verifies ISS-324
+def test_clear_fail_stops_the_gate():
+    rows = _rows("reg")
+    measure, _ = _fake({"*": [1.0, 1.0, 1.0, 1.01], "vitals/old g100": [1.02]})
+    assert gate.run_gate("reg", rows, measure, _Quiet, 9) == 1
+    assert next(r for r in rows if r.key == "vitals/old g100").decision == "FAIL"
+    assert max(len(r.ratios) for r in rows) == 3
+
+
+# frugal: verifies ISS-324
+def test_noisy_row_gives_exit_2():
+    measure, _ = _fake({"*": [1.0]})
+    rows = _rows("reg")
+    assert gate.run_gate("reg", rows, measure, lambda: _Quiet(noisy=True), 5) == 2
+    assert all(r.decision == "noisy" for r in rows)
+
+
+# frugal: verifies ISS-324
+def test_switch_fixed_pairs_median():
+    rows = _rows("switch")
+    slow = [1.0, 1.2, 1.0, 1.2, 1.2, 1.0, 1.2, 1.2, 1.0]  # median 1.2 > 1/0.95
+    measure, calls = _fake({"*": [1.0, 1.1, 0.9], "vitals/full-take g1": slow})
+    assert gate.run_gate("switch", rows, measure, _Quiet, gate.SWITCH_PAIRS) == 1
+    assert all(len(r.ratios) == 9 for r in rows)  # no screen, no early stop
+    assert {r.key: r.decision for r in rows if r.decision == "FAIL"} == {"vitals/full-take g1": "FAIL"}
+
+
+# frugal: verifies ISS-324
+def test_identical_code_passes_without_timing(tmp_path, monkeypatch):
+    for t in ("a", "b"):
+        (tmp_path / t / "core").mkdir(parents=True)
+        (tmp_path / t / "core" / "libhl7core.a").write_text(t)
+        (tmp_path / t / "bench/runners/hl7core/CMakeFiles").mkdir(parents=True)
+        (tmp_path / t / "bench/runners/hl7core/CMakeFiles/r.o").write_text("same")
+        (tmp_path / t / "bench/runners/hl7core/hl7core_runner").write_text("")
+    ra, rb = (tmp_path / t / "bench/runners/hl7core/hl7core_runner" for t in ("a", "b"))
+    assert gate.identical(ra, rb, hash_fn=lambda p: "h")
+    assert not gate.identical(ra, rb, hash_fn=lambda p: Path(p).read_text())  # libraries differ
+    assert not gate.identical(ra, tmp_path / "elsewhere", hash_fn=lambda p: "h")  # no tree found
+    monkeypatch.setattr(gate.shutil, "which", lambda n: "/bin/perf")
+    monkeypatch.setattr(gate, "identical", lambda a, b: True)
+    monkeypatch.setattr(gate.pstat, "stat", lambda *a: pytest.fail("timed despite identical code"))
+    assert gate.main(["reg", str(ra), str(rb)]) == 0
+
+
+def test_keep_needs_target():
+    with pytest.raises(SystemExit) as e:
+        gate.main(["keep", "a", "b"])
+    assert e.value.code == 2
+
+
+# frugal: verifies ISS-325
+def test_corpus_sized_by_measured_rate_cycles_past_the_end(tmp_path):
+    src = tmp_path / "c.hl7"
+    src.write_text("MSH|1\rPID|1\n\nMSH|2\n\nMSH|3\n")
+    recs = ["MSH|1\rPID|1", "MSH|2", "MSH|3"]
+    assert gate.write_cycled(src, 7, tmp_path / "o.hl7") == 7
+    assert list(gate._records(str(tmp_path / "o.hl7"))) == (recs * 3)[:7]
+    rows = _rows("switch")[:1]
+    rows[0].path = src
+    rate = 4000 / gate.PASS_S  # msgs/s: one PASS_S pass = 4000 messages
+    gate.size_rows(rows, lambda r, p: rate, tmp_path, log=lambda *a, **k: None)
+    assert rows[0].path != src and len(gate._records(str(rows[0].path))) == 4000
+
+
+# frugal: verifies ISS-324
+def test_measure_reads_fake_perf_output(tmp_path, monkeypatch):
+    """pstat.stat as gate.py calls it: perf -x, output and the runner's JSON -> per-message instructions and cycles."""
+    def fake_run(cmd, **kw):
+        Path(cmd[cmd.index("-o") + 1]).write_text("# started\n\n4000,,instructions:u,1,100.00,,\n3000,,cycles:u,1,100.00,,\n")
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"messages": 10}]))
+    monkeypatch.setattr(pstat.subprocess, "run", fake_run)
+    assert pstat.stat(3, "runner", ["--task", "full-take"], "c.hl7", tmp_path) == (400.0, 300.0)
