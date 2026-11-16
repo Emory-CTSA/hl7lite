@@ -3588,6 +3588,143 @@ TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copie
   }
 }
 
+// frugal: verifies ISS-304
+// The row program (DES-050) against the field program and the item scan: one Session-shaped binding stored three ways, the row program
+// (kNoExtras, runs), the same binding plus a row text item into an int32 column (no run item: the field program) and the same binding
+// with an extras column (the item scan), a new batch every `g` messages (g1: append view, g100: runs). Synthetic corpus: OBX-2 mix,
+// "" and empty values, components, repetitions, escapes, invalid UTF-8 (untrusted), OBX-14 around the New York fall-back fold.
+// Same cells everywhere; the two kNoExtras sides have the same counters, decodes and (trimmed) buffers byte for byte.
+TEST_CASE("row program: the same cells, counters and buffers as the field program and the item scan, g1 and g100") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc kCols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true},         {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},
+                                  {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obx3", HL7C_T_STRING, HL7C_T_STRING, true},
+                                  {"obx3_1", HL7C_T_STRING, HL7C_T_STRING, true},       kF32[0],
+                                  {"raw5", HL7C_T_STRING, HL7C_T_STRING, true},         {"obx14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                  {"obx14p", HL7C_T_UINT8, HL7C_T_UINT8, true},         {"obx14z", HL7C_T_INT16, HL7C_T_INT16, true},
+                                  {"obx6_1", HL7C_T_STRING, HL7C_T_STRING, true},       {"obx9", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+                                  {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true},       {"x4", HL7C_T_INT32, HL7C_T_INT32, true},
+                                  kExtras};
+  constexpr std::size_t kBound = std::size(kCols) - 2;   // compared columns; x4: the fallback side only; extras: the oracle only
+  const std::span<const ColumnDesc> cn(kCols, kBound), cf(kCols, kBound + 1);
+  std::vector<ColumnDesc> xv(kCols, kCols + kBound);
+  xv.push_back(kExtras);
+  const std::span<const ColumnDesc> cx(xv);
+  SBk sn;
+  sn.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObrT, .field = 4, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+              {.tag = kObrT, .field = 7, .col = 2, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 3, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 3, .col = 4, .ncols = 1, .kind = SBk::text, .first_rep = true, .comp = 1},
+              {.tag = kObx, .field = 5, .col = 5, .ncols = 1},
+              {.tag = kObx, .field = 5, .col = 6, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.tag = kObx, .field = 14, .col = 7, .ncols = 3},
+              {.tag = kObx, .field = 6, .col = 10, .ncols = 1, .kind = SBk::text, .comp = 1},
+              {.tag = kObx, .field = 9, .col = 11, .ncols = 1},
+              {.col = 12, .ncols = 1, .kind = SBk::fill}};
+  sn.extras_col = SBk::kNoExtras;
+  sn.store_unbound = false;
+  SBk sf = sn, sx = sn;
+  sf.items.push_back({.tag = kObx, .field = 4, .col = kBound, .ncols = 1, .kind = SBk::text});   // a text item of no string column
+  sx.extras_col = kBound;
+  // the corpus: entry (i * step + salt) of each list; a message is untrusted when any of its texts is invalid UTF-8
+  const char* const types[] = {"NM", "ST", "TS", "SN", "CE", "NM", "NM", "NA"};
+  const char* const values[] = {"6.5", "", "\"\"", "1.5^mg", "abc", "7~8", "1\\S\\2", "20241103013000", "^5.5", "-0.25", "\xff\xfe", "3e2"};
+  const char* const obx3[] = {"HR^Heart~X^Y", "", "\"\"", "A\\T\\B^x", "SP^O2", "\xc3\xa9^\xff", "^only2"};
+  const char* const obx6[] = {"bpm^beats", "", "\"\"", "%", "mm\\S\\Hg^p~q", "\xe2\x82"};
+  const char* const obx9[] = {"", "1.5", "\"\"", "0.25^x", "2~3", "x", "1\\T\\2"};
+  const char* const obx14[] = {"202411030130", "202411030110-0500", "20241103013000-0400", "202411030145", "", "\"\"", "bad",
+                               "202411030115~202411030116", "2024110301", "202411030159-0400", "202411030105"};
+  const auto pick = [](const auto& list, int i, int salt) { return string(list[static_cast<std::size_t>(i * 13 + salt * 5) % std::size(list)]); };
+  const auto message = [&](int i) {
+    string t = "MSH|^~\\&|APP|FAC|A|B|2024110301" + string(i % 3 ? "20" : "50") + "||ORU^R01|" + std::to_string(i) + "|P|2.6\rPID|1||" +
+               (i % 4 ? "P" + std::to_string(i) : "\"\"");
+    const int groups = 1 + i % 3;
+    for (int g = 0; g < groups; ++g) {
+      t += "\rOBR|" + std::to_string(g + 1) + "|||" + pick(obx3, i + g, 1) + "|||" + pick(obx14, i + g, 3);
+      const int obxs = (i + g) % 4;   // a group with no row now and then
+      for (int k = 0; k < obxs; ++k) {
+        const int s = i * 3 + g * 5 + k;
+        t += "\rOBX|" + std::to_string(k + 1) + "|" + pick(types, s, 0) + "|" + pick(obx3, s, 2) + "||" + pick(values, s, 4) + "|" +
+             pick(obx6, s, 5) + "|60-100||" + pick(obx9, s, 6) + "|||||" + pick(obx14, s, 7);
+      }
+    }
+    return t;
+  };
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  REQUIRE(lr.ok());
+  TimeParser tp{*lr.profile};
+  constexpr int kMessages = 300;
+  for (const int g : {1, 100}) {
+    INFO("g" << g);
+    PlanExtractor en{EngineContext(tp)}, ef{EngineContext(tp)}, ex{EngineContext(tp)};
+    BatchReport rn, rf, rx;
+    std::optional<RecordBatch> bn, bf, bx;
+    bool used = false;
+    std::size_t valid_cells[kBound] = {};   // per column: non-null cells seen (the corpus is not vacuous)
+    const auto compare = [&] {
+      REQUIRE(bn->rows() == bx->rows());
+      REQUIRE(bf->rows() == bx->rows());
+      bn->trim_runs(), bf->trim_runs();
+      check_closed(*bn);
+      check_closed(*bf);
+      for (std::size_t c = 0; c < kBound; ++c) {
+        INFO(kCols[c].name);
+        CHECK(same_cells(bx->column(c), bn->column(c)));
+        CHECK(same_cells(bf->column(c), bn->column(c)));
+        CHECK(bf->column(c).validity == bn->column(c).validity);
+        CHECK(bf->column(c).offsets == bn->column(c).offsets);
+        CHECK(bf->column(c).data == bn->column(c).data);
+        for (std::int64_t r = 0; r < bn->rows(); ++r) valid_cells[c] += valid(*bn, c, static_cast<std::size_t>(r));
+      }
+    };
+    for (int i = 0; i < kMessages; ++i) {
+      if (i % g == 0) {
+        if (i) compare();
+        bn.emplace(cn), bf.emplace(cf), bx.emplace(cx);
+      }
+      const string t = message(i);
+      INFO("message " << i);
+      Message m;
+      REQUIRE(parse(t, m).ok());
+      const bool trusted = valid_utf8(t) && i % 2 == 0;
+      std::vector<PlanExtractor::RowRef> rows;
+      std::size_t parent = PlanExtractor::kNoSegment;
+      for (std::size_t s = 0; s < m.segment_count(); ++s) {
+        if (m.tag(s) == kObrT) parent = s;
+        else if (m.tag(s) == kObx) rows.push_back({s, parent});
+      }
+      const auto store = [&](PlanExtractor& e, RecordBatch& b, const SBk& sb, BatchReport& r) {
+        e.set_trusted_text(trusted);
+        const PlanExtractor::ScopeFill fill = [&b](std::size_t, std::size_t seg) { b.append_i32(12, static_cast<std::int32_t>(seg)); };
+        e.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r, static_cast<std::size_t>(i), fill);
+      };
+      store(en, *bn, sn, rn);
+      store(ef, *bf, sf, rf);
+      store(ex, *bx, sx, rx);
+      used = used || en.row_program_used();
+      CHECK_FALSE(ef.row_program_used());
+      CHECK_FALSE(ex.row_program_used());
+      if (g == 1) CHECK_FALSE(en.row_program_used());   // a call into an empty batch: append view, no runs
+    }
+    compare();
+    CHECK(used == (g > 1));
+    for (std::size_t c = 0; c < kBound; ++c) {
+      INFO(kCols[c].name << " " << valid_cells[c]);
+      CHECK(valid_cells[c] > 0);
+    }
+    CHECK(en.decodes() == ef.decodes());
+    std::vector<std::pair<string, std::int64_t>> kn, kf;
+    for_each_counter(rn, [&](std::string_view grp, std::string_view key, std::int64_t v) { kn.emplace_back(string(grp) + "." + string(key), v); });
+    for_each_counter(rf, [&](std::string_view grp, std::string_view key, std::int64_t v) { kf.emplace_back(string(grp) + "." + string(key), v); });
+    CHECK(kn == kf);
+    CHECK(rn.bad_utf8 == rx.bad_utf8);
+    CHECK(rn.bad_utf8 > 0);
+    std::uint64_t times = 0;
+    for (const std::uint64_t v : rn.time) times += v;
+    CHECK(times > 0);   // bad dt tokens and fold resolutions were counted
+  }
+}
+
 // frugal: ISS-275  verifies the row-metadata kinds
 // row_ordinal, row_segment, record_offset, record_length: written by the extractor, as runs without an extras column and appended with
 // one, call after call (message with rows, a one-row call, an empty row list), a call that throws mid-write included.

@@ -1102,20 +1102,23 @@ namespace {
 }
 }  // namespace
 
+// frugal: ISS-304
+[[gnu::always_inline]] inline void PlanExtractor::run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n,
+                                                           BatchReport& rep) {
+  if (!trusted_text_ && !valid_utf8(txt)) [[unlikely]] {
+    bad_utf8_run(m, txt, rep, record_);
+    return;
+  }
+  if (n == 1) rc.put_bytes(at, txt);
+  else rc.put_bytes_n(at, n, txt);
+}
+
 // frugal: ISS-273  store_program's text cell of item k: at the run row of its scope when k is a run item (a null writes nothing),
 // else text_cell
 [[gnu::always_inline]] inline void PlanExtractor::text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col,
                                                                 std::string_view txt, std::size_t n, bool null, BatchReport& rep) {
   if (const std::uint32_t r = irun_[k]) {
-    if (null) return;
-    if (!trusted_text_ && !valid_utf8(txt)) [[unlikely]] {
-      bad_utf8_run(m, txt, rep, record_);
-      return;
-    }
-    RunCol& rc = rc_[r - 1];
-    const std::size_t at = scope_k_[esc_[k]];
-    if (n == 1) rc.put_bytes(at, txt);
-    else rc.put_bytes_n(at, n, txt);
+    if (!null) run_text(m, rc_[r - 1], scope_k_[esc_[k]], txt, n, rep);   // frugal: ISS-304
     return;
   }
   text_cell(m, b, col, txt, n, null, rep);
@@ -1346,6 +1349,153 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
   return typed;
 }
 
+// frugal: ISS-304
+// One op_sib field (its plan item kp and raw sibling kr, done_ already set by the caller): the scan's sibling-group rule with the fit of
+// the plan cached in the op. kRow: the row program (both are run items; no done_ write).
+template <bool kRow>
+[[gnu::always_inline]] inline std::size_t PlanExtractor::sib_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+                                                                  const StoreBinding& sb, BatchReport& rep, std::size_t record, FieldOp& op,
+                                                                  std::string_view f, std::uint32_t tag) {
+  const Separators& seps = m.separators();
+  const TItem& ip = titems_[op.first + op.sib_plan];   // frugal: ISS-281
+  const TItem& ir = titems_[op.first + 1u - op.sib_plan];
+  const std::uint32_t kp = ip.k, kr = ir.k;
+  std::size_t typed = 0;
+  if (const std::uint32_t r = irun_[kp]) prc_ = &rc_[r - 1], prc_col_ = ip.col, prc_k_ = scope_k_[ip.esc];   // frugal: ISS-274
+  const PlanRef& p = plan_at(m, i, tag, fc, op.field);   // frugal: ISS-258
+  bool exact = false;
+  if (p.n && (rules_ || op.plan.e != p.e || op.plan.n != p.n || op.gen != gen_ || op.fkey != shape_key_)) {
+    op.plan = p;
+    op.gen = gen_, op.fkey = shape_key_;
+    op.fit = static_cast<std::int8_t>(fit(p, b, ip.col, ip.ncols, ctx_.time != nullptr));
+    op.ff = op.fit == 2 ? fast_fit(p, b, ip.col, ip.ncols) : FastFit{};
+    op.codes = {};
+    for (unsigned e = 0; e < p.n && op.codes.empty(); ++e)
+      if (p.e[e].target == t_code || p.e[e].target == t_tri) op.codes = code_table_for_field(ver_, tag, op.field);
+  }
+  if (p.n && op.fit > 0) {   // the plan's target fits the plan item: decoded (with a raw sibling nothing goes to extras)
+    ++decodes_;
+    const auto at = static_cast<std::uint32_t>(f.data() - m.body().data());
+    bool fast = op.ff.kind && !m.has_escape();
+    if (fast && op.ff.comp1)
+      for (const char ch : f)
+        if (ch == seps.rep || ch == seps.comp) {
+          fast = false;
+          break;
+        }
+    typed += fast ? put_fit(op.ff, p.e[0], f, op.ff.comp1, seps, b, ip.col, ip.ncols, record, at, rep)
+                  : put(p, f, m, b, ip.col, ip.ncols, record, at, rep, nullptr, op.codes.empty() ? nullptr : &op.codes);
+    exact = last_exact_;
+  } else if (!kRow && !irun_[kp]) {
+    null_item(b, sb.items[kp], 1);
+  }
+  prc_ = nullptr;   // frugal: ISS-274
+  // frugal: ISS-273  a run raw sibling: its cell covers every row of its scope (written with the count, settle skips it)
+  if (exact) {   // the raw text only when the typed value is not exact
+    if (!kRow && !irun_[kr]) null_item(b, sb.items[kr], 1);
+  } else if (ir.shape) {
+    const std::string_view txt = ir.part ? part(f, seps, ir.comp) : f;
+    text_cell_run(m, b, kr, ir.col, txt, irun_[kr] ? scope_n_[ir.esc] : 1, ir.shape == 2 && (txt.empty() || hl7_null(txt)),
+                  rep);   // "" is the HL7 null (ISS-211); ISS-271
+    ++typed;
+  } else {
+    assert(!kRow);   // a row program's raw sibling is a run item: a string column
+    if constexpr (!kRow) done_[kr] = 0;   // not a string column: null when the row is settled, as an unfilled item
+  }
+  return typed;
+}
+
+// frugal: ISS-304
+// One op_plan field (its one plan item; the caller checked done_ and the scope): decoded as the scan's single-item path does, with the
+// plan cached per op. kRow: the row program (a run item; no done_ write).
+template <bool kRow>
+[[gnu::always_inline]] inline std::size_t PlanExtractor::plan_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+                                                                   BatchReport& rep, std::size_t record, FieldOp& op, std::string_view f,
+                                                                   std::uint32_t tag) {
+  const Separators& seps = m.separators();
+  const TItem& it = titems_[op.first];   // frugal: ISS-281
+  const PlanRef* p;
+  const CodeTableView* codes = nullptr;
+  const FastFit* ff = nullptr;
+  CodeTableView tv;
+  if (rules_ || (tag == kObxTag && op.field == 5)) {   // depends on the message (rules) or on OBX-2: looked up per field
+    p = &plan_at(m, i, tag, fc, op.field);   // frugal: ISS-258
+    for (unsigned e = 0; e < p->n && tv.empty(); ++e)
+      if (p->e[e].target == t_code || p->e[e].target == t_tri) tv = code_table_for_field(ver_, tag, op.field);
+    if (!tv.empty()) codes = &tv;
+  } else {   // (tag, field, router version) only: cached in the op, with put_fast's shape in the item's columns
+    if (op.gen != gen_ || op.fkey != shape_key_) {
+      op.plan = other(tag, op.field);
+      op.codes = {};
+      for (unsigned e = 0; e < op.plan.n && op.codes.empty(); ++e)
+        if (op.plan.e[e].target == t_code || op.plan.e[e].target == t_tri) op.codes = code_table_for_field(ver_, tag, op.field);
+      op.ff = fast_fit(op.plan, b, it.col, it.ncols);
+      op.gen = gen_, op.fkey = shape_key_;
+    }
+    p = &op.plan;
+    if (!op.codes.empty()) codes = &op.codes;
+    ff = &op.ff;
+  }
+  if (!p->n) return 0;   // a bound field with no plan: nothing typed (no extras)
+  std::string_view t = f;
+  if (it.part) {   // a narrowed plan item decodes its part only; an empty or `""` part is no value
+    t = part(f, seps, it.comp);
+    if (t.empty() || hl7_null(t)) return 0;
+  }
+  if constexpr (!kRow) done_[it.k] = 1;
+  ++decodes_;
+  if (const std::uint32_t r = irun_[it.k]) prc_ = &rc_[r - 1], prc_col_ = it.col, prc_k_ = scope_k_[it.esc];   // frugal: ISS-274
+  const auto at = static_cast<std::uint32_t>(t.data() - m.body().data());
+  std::size_t typed;
+  // frugal: ISS-234  put()'s fast path with the cached shape: a component part has no repetition or component separator (one token)
+  bool clean = it.comp != 0;
+  if (ff && ff->kind && !m.has_escape()) {
+    if (ff->comp1 && !clean) {
+      clean = true;
+      for (const char ch : t)
+        if (ch == seps.rep || ch == seps.comp) {
+          clean = false;
+          break;
+        }
+    }
+    if (clean || !ff->comp1) {
+      typed = put_fit(*ff, p->e[0], t, clean, seps, b, it.col, it.ncols, record, at, rep);
+      prc_ = nullptr;
+      return typed;
+    }
+  }
+  typed = put(*p, t, m, b, it.col, it.ncols, record, at, rep, nullptr, codes);
+  prc_ = nullptr;
+  return typed;
+}
+
+// frugal: ISS-304
+// The row program of a row segment (row_program_used): each step's field read once per run of steps of that field, an empty field
+// skipped, the same cells, counts and fold-stream order as store_program over the row-scope items.
+std::size_t PlanExtractor::row_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                       std::size_t record) {
+  const Message::FieldCursor fc = m.fields(i);
+  const Separators& seps = m.separators();
+  const std::size_t at = scope_k_[StoreBinding::row];
+  std::size_t typed = 0;
+  unsigned cur = 0;   // fields are 1-based: 0 = none read yet
+  std::string_view f;
+  for (const RowStep& s : rp_) {
+    if (s.field != cur) cur = s.field, f = fc.field(cur);
+    if (f.empty()) continue;
+    if (s.op == rs_text) {
+      const std::string_view txt = s.part ? part(f, seps, s.comp) : f;
+      if (!(s.nullable && (txt.empty() || hl7_null(txt)))) run_text(m, rc_[s.arg], at, txt, 1, rep);   // "" is the HL7 null (ISS-211)
+      ++typed;
+    } else if (s.op == rs_plan) {
+      typed += plan_cell<true>(m, i, fc, b, rep, record, fops_[s.arg], f, rp_tag_);
+    } else {
+      typed += sib_cell<true>(m, i, fc, b, sb, rep, record, fops_[s.arg], f, rp_tag_);
+    }
+  }
+  return typed;
+}
+
 // frugal: ISS-234
 // Ops [q, op_count) of the tag's program until an op_general one: its index (op_count = all done). Text ops store each text item's part
 // (store_text without extras); an op_plan decodes its one plan item as the scan's single-item path does, with the plan cached per op.
@@ -1353,7 +1503,6 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
                                            const StoreBinding& sb, BatchReport& rep, std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed) {
   const Separators& seps = m.separators();
   const std::uint32_t tag = ti.tag;
-  const char* const base = m.body().data();
   for (; q < ti.op_count; ++q) {
     FieldOp* const op = &fops_[ti.op_first + q];
     if (op->kind == op_general) return q;
@@ -1373,108 +1522,17 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
     }
     if (op->kind == op_sib) {   // frugal: ISS-234  the scan's sibling-group rule for one plan item and its raw sibling
       const TItem& ip = titems_[op->first + op->sib_plan];   // frugal: ISS-281
-      const TItem& ir = titems_[op->first + 1u - op->sib_plan];
-      const std::uint32_t kp = ip.k, kr = ir.k;
+      const std::uint32_t kp = ip.k, kr = titems_[op->first + 1u - op->sib_plan].k;
       assert(!irun_[kr] || done_[kp] == done_[kr]);   // frugal: ISS-273  a run item never reaches the item scan's appenders
       if (done_[kp] || done_[kr] || !((mask >> ip.esc) & 1)) return q;   // a partly settled group: the item scan
       done_[kp] = done_[kr] = 1;
-      if (const std::uint32_t r = irun_[kp]) prc_ = &rc_[r - 1], prc_col_ = ip.col, prc_k_ = scope_k_[ip.esc];   // frugal: ISS-274
-      const PlanRef& p = plan_at(m, i, tag, fc, op->field);   // frugal: ISS-258
-      bool exact = false;
-      if (p.n && (rules_ || op->plan.e != p.e || op->plan.n != p.n || op->gen != gen_ || op->fkey != shape_key_)) {
-        op->plan = p;
-        op->gen = gen_, op->fkey = shape_key_;
-        op->fit = static_cast<std::int8_t>(fit(p, b, ip.col, ip.ncols, ctx_.time != nullptr));
-        op->ff = op->fit == 2 ? fast_fit(p, b, ip.col, ip.ncols) : FastFit{};
-        op->codes = {};
-        for (unsigned e = 0; e < p.n && op->codes.empty(); ++e)
-          if (p.e[e].target == t_code || p.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
-      }
-      if (p.n && op->fit > 0) {   // the plan's target fits the plan item: decoded (with a raw sibling nothing goes to extras)
-        ++decodes_;
-        const auto at = static_cast<std::uint32_t>(f.data() - base);
-        bool fast = op->ff.kind && !m.has_escape();
-        if (fast && op->ff.comp1)
-          for (const char ch : f)
-            if (ch == seps.rep || ch == seps.comp) {
-              fast = false;
-              break;
-            }
-        typed += fast ? put_fit(op->ff, p.e[0], f, op->ff.comp1, seps, b, ip.col, ip.ncols, record, at, rep)
-                      : put(p, f, m, b, ip.col, ip.ncols, record, at, rep, nullptr, op->codes.empty() ? nullptr : &op->codes);
-        exact = last_exact_;
-      } else if (!irun_[kp]) {
-        null_item(b, sb.items[kp], 1);
-      }
-      prc_ = nullptr;   // frugal: ISS-274
-      // frugal: ISS-273  a run raw sibling: its cell covers every row of its scope (written with the count, settle skips it)
-      if (exact) {   // the raw text only when the typed value is not exact
-        if (!irun_[kr]) null_item(b, sb.items[kr], 1);
-      } else if (ir.shape) {
-        const std::string_view txt = ir.part ? part(f, seps, ir.comp) : f;
-        text_cell_run(m, b, kr, ir.col, txt, irun_[kr] ? scope_n_[ir.esc] : 1, ir.shape == 2 && (txt.empty() || hl7_null(txt)),
-                      rep);   // "" is the HL7 null (ISS-211); ISS-271
-        ++typed;
-      } else {
-        done_[kr] = 0;   // not a string column: null when the row is settled, as an unfilled item
-      }
+      typed += sib_cell<false>(m, i, fc, b, sb, rep, record, *op, f, tag);   // frugal: ISS-304
       continue;
     }
     // op_plan
     const TItem& it = titems_[op->first];   // frugal: ISS-281
-    const std::uint32_t k = it.k;
-    if (done_[k] || !((mask >> it.esc) & 1)) continue;
-    const PlanRef* p;
-    const CodeTableView* codes = nullptr;
-    const FastFit* ff = nullptr;
-    CodeTableView tv;
-    if (rules_ || (tag == kObxTag && op->field == 5)) {   // depends on the message (rules) or on OBX-2: looked up per field
-      p = &plan_at(m, i, tag, fc, op->field);   // frugal: ISS-258
-      for (unsigned e = 0; e < p->n && tv.empty(); ++e)
-        if (p->e[e].target == t_code || p->e[e].target == t_tri) tv = code_table_for_field(ver_, tag, op->field);
-      if (!tv.empty()) codes = &tv;
-    } else {   // (tag, field, router version) only: cached in the op, with put_fast's shape in the item's columns
-      if (op->gen != gen_ || op->fkey != shape_key_) {
-        op->plan = other(tag, op->field);
-        op->codes = {};
-        for (unsigned e = 0; e < op->plan.n && op->codes.empty(); ++e)
-          if (op->plan.e[e].target == t_code || op->plan.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
-        op->ff = fast_fit(op->plan, b, it.col, it.ncols);
-        op->gen = gen_, op->fkey = shape_key_;
-      }
-      p = &op->plan;
-      if (!op->codes.empty()) codes = &op->codes;
-      ff = &op->ff;
-    }
-    if (!p->n) continue;   // a bound field with no plan: nothing typed (no extras)
-    std::string_view t = f;
-    if (it.part) {   // a narrowed plan item decodes its part only; an empty or `""` part is no value
-      t = part(f, seps, it.comp);
-      if (t.empty() || hl7_null(t)) continue;
-    }
-    done_[k] = 1;
-    ++decodes_;
-    if (const std::uint32_t r = irun_[k]) prc_ = &rc_[r - 1], prc_col_ = it.col, prc_k_ = scope_k_[it.esc];   // frugal: ISS-274
-    const auto at = static_cast<std::uint32_t>(t.data() - base);
-    // frugal: ISS-234  put()'s fast path with the cached shape: a component part has no repetition or component separator (one token)
-    bool clean = it.comp != 0;
-    if (ff && ff->kind && !m.has_escape()) {
-      if (ff->comp1 && !clean) {
-        clean = true;
-        for (const char ch : t)
-          if (ch == seps.rep || ch == seps.comp) {
-            clean = false;
-            break;
-          }
-      }
-      if (clean || !ff->comp1) {
-        typed += put_fit(*ff, p->e[0], t, clean, seps, b, it.col, it.ncols, record, at, rep);
-        prc_ = nullptr;
-        continue;
-      }
-    }
-    typed += put(*p, t, m, b, it.col, it.ncols, record, at, rep, nullptr, codes);
-    prc_ = nullptr;
+    if (done_[it.k] || !((mask >> it.esc) & 1)) continue;
+    typed += plan_cell<false>(m, i, fc, b, rep, record, *op, f, tag);   // frugal: ISS-304
   }
   return q;
 }
@@ -1733,6 +1791,7 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, 
   rc_.clear();
   run_shape_ = 0;
   runs_view_ = true;
+  rp_.clear();   // frugal: ISS-304  built by prepare_runs (kNoExtras store_rows only)
 }
 
 // frugal: ISS-273
@@ -1821,8 +1880,54 @@ void PlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
       (irun_[k] && sb.items[k].kind == StoreBinding::text ? rscope_ : by_scope_)[esc_[k]].push_back(static_cast<std::uint32_t>(k));
       alt_scope_[esc_[k]].push_back(static_cast<std::uint32_t>(k));
     }
+  build_row_program(sb);   // frugal: ISS-304
   run_shape_ = shape_key_;
   run_b_ = nullptr;   // reopen on the next call
+}
+
+// frugal: ISS-304
+// The row program of the row tag (DES-050) when it covers every row-scope plan / text item (see rp_), else none. The covered items leave
+// the runs view's by_scope_ / rscope_ (row scope keeps its fill items); the append view (alt_*) keeps every item.
+void PlanExtractor::build_row_program(const StoreBinding& sb) {
+  rp_.clear();
+  const TagIdx* t = find_tag(prep_row_tag_);
+  if (!t || t->wide || t->op_count == kNoProg) return;
+  std::size_t want = 0, got = 0;
+  for (std::size_t k = 0; k < sb.items.size(); ++k) {
+    if (esc_[k] != StoreBinding::row || sb.items[k].kind == StoreBinding::fill) continue;
+    if (sb.items[k].kind != StoreBinding::plan && sb.items[k].kind != StoreBinding::text) return;   // a kind item
+    ++want;
+  }
+  std::vector<RowStep> steps;
+  for (std::uint32_t q = 0; q < t->op_count; ++q) {
+    const std::uint32_t fq = t->op_first + q;
+    const FieldOp& op = fops_[fq];
+    if (op.kind == op_text) {
+      for (std::uint32_t j = op.first; j < op.first + op.count; ++j) {
+        const TItem& ti = titems_[j];
+        if (ti.esc != StoreBinding::row) continue;
+        if (!irun_[ti.k]) return;
+        steps.push_back({op.field, rs_text, ti.comp, ti.part, ti.shape == 2, irun_[ti.k] - 1});
+        ++got;
+      }
+    } else if (op.kind == op_sib || op.kind == op_plan) {
+      const std::uint32_t kp = titems_[op.first + (op.kind == op_sib ? op.sib_plan : 0u)].k;
+      if (esc_[kp] != StoreBinding::row) continue;   // op_sib: both items of one scope
+      if (!irun_[kp] || sb.items[kp].empty_from) return;
+      if (op.kind == op_sib && !irun_[titems_[op.first + 1u - op.sib_plan].k]) return;
+      steps.push_back({op.field, op.kind == op_sib ? rs_sib : rs_plan, 0, false, false, fq});
+      got += op.kind == op_sib ? 2 : 1;
+    } else {
+      for (std::uint32_t j = op.first; j < op.first + op.count; ++j)
+        if (titems_[j].esc == StoreBinding::row) return;   // op_general
+    }
+  }
+  if (steps.empty() || got != want) return;
+  rp_ = std::move(steps);
+  rp_tag_ = t->tag;
+  std::vector<std::uint32_t>& rs = by_scope_[StoreBinding::row];
+  rs.erase(std::remove_if(rs.begin(), rs.end(), [&](std::uint32_t k) { return sb.items[k].kind != StoreBinding::fill; }), rs.end());
+  rscope_[StoreBinding::row].clear();
 }
 
 // frugal: ISS-273  every run column opened on b (a trim first when runs are open on it: ours or another writer's)
@@ -1951,6 +2056,8 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
   // frugal: ISS-234  every segment is visited when its unbound fields go to extras or its name may be escaped (counted); otherwise
   // only the segments whose tag has items of the scopes in hand (store_segment does nothing for the others)
   const bool visit_all = ex && (sb.store_unbound || !trusted_text_);
+  const bool rp = !ex && !msg && runs_view_ && !rp_.empty();   // frugal: ISS-304  the row program (runs view only)
+  rp_used_ = rp;
 
   // frugal: ISS-234  C per-call state, reset however the call ends
   struct Reset {
@@ -2030,6 +2137,19 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
           ++nbuf;
         }
         xbuffer_ = buf;
+      }
+      if constexpr (!EX) {   // frugal: ISS-304  the row program: no done_ resets, by_scope_ holds the row fills only
+        if (rp) {
+          scope_k_[StoreBinding::row] = run_k0_ + j;
+          // a row segment of another tag has no row-scope plan / text item (they all bind the row tag): nothing to store
+          if (seg != kNoSegment && m.tag(seg) == rp_tag_) r.typed += row_program(m, seg, b, sb, rep, record);
+          for (const std::uint32_t k : by_scope_[StoreBinding::row]) {
+            assert(sb.items[k].kind == StoreBinding::fill);
+            if (sfill) sfill(k, seg);
+            else null_item(b, sb.items[k], 1);
+          }
+          return;
+        }
       }
       for (const std::uint32_t k : by_scope_[StoreBinding::row]) done_[k] = 0;
       if constexpr (!EX) {   // frugal: ISS-273

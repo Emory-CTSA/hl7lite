@@ -375,6 +375,8 @@ class PlanExtractor {
   // frugal: ISS-236  Diagnostic: prepare-cache misses since construction (store_message/store_rows calls whose binding, mode or row tag
   // differs from the last call's, so the per-binding index is rebuilt). One extractor per binding: one miss per binding. Not reset.
   std::size_t prepares() const { return prepares_; }
+  // frugal: ISS-304  Diagnostic: the last store_rows call's row segments ran the row program (DES-050), not the field program.
+  bool row_program_used() const { return rp_used_; }
 
  private:
   void set_ids(const Message& m);
@@ -471,6 +473,32 @@ class PlanExtractor {
   [[gnu::noinline]] std::uint32_t store_program(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
                                                 const StoreBinding& sb, BatchReport& rep, std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed);
   void build_program(const StoreBinding& sb);
+  // frugal: ISS-304  the cells of one op_plan / op_sib field (store_program's bodies, shared with the row program; kRow: no done_
+  // bookkeeping, every item a run item); the typed count
+  template <bool kRow>
+  std::size_t plan_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b, BatchReport& rep, std::size_t record,
+                        FieldOp& op, std::string_view f, std::uint32_t tag);
+  template <bool kRow>
+  std::size_t sib_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                       std::size_t record, FieldOp& op, std::string_view f, std::uint32_t tag);
+  // frugal: ISS-304  the row program (DES-050): a kNoExtras binding in the runs view whose row-scope plan / text items are all run
+  // items of op_text / op_plan / op_sib fields (no op_general, no field >= 64, no empty_from, no kind item) stores a row segment by
+  // one flat step list, built by prepare_runs: no done_ resets, no store_segment / store_program, no settle of the covered items
+  // (they leave by_scope_ / rscope_; a null run cell is the unwritten row). Anything else: rp_ empty, the field program as before.
+  enum : std::uint8_t { rs_text = 0, rs_plan, rs_sib };
+  struct RowStep {
+    std::uint16_t field = 0;
+    std::uint8_t op = rs_text;
+    std::uint8_t comp = 0;                  // rs_text: the component of its part
+    bool part = false, nullable = false;    // rs_text: reads part(f, comp); "" and an empty text are null
+    std::uint32_t arg = 0;                  // rs_text: its rc_ index; rs_plan / rs_sib: its fops_ index
+  };
+  std::vector<RowStep> rp_;
+  std::uint32_t rp_tag_ = 0;   // the row tag the steps are of
+  bool rp_used_ = false;
+  void build_row_program(const StoreBinding& sb);
+  [[gnu::noinline]] std::size_t row_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                            std::size_t record);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
   void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg);
@@ -632,6 +660,8 @@ class PlanExtractor {
   void run_repeat(const StoreBinding::Item& it, std::size_t k, std::size_t n);
   void text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col, std::string_view txt, std::size_t n, bool null,
                      BatchReport& rep);
+  // frugal: ISS-304  a non-null text cell at run row `at` (n rows): the leaf of text_cell_run and the row program
+  void run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n, BatchReport& rep);
 };
 
 }  // namespace hl7core
