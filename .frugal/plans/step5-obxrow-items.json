@@ -1,0 +1,5 @@
+[
+ {"ref":"$obx","type":"issue","title":"Session walk/group: no per-OBX ObxRow copy","tags":["task"],
+  "body":"Step 5 optimization #6 (.frugal/plans/step5-refactor.md 'Profile round'; owner path 1+2, then 3 and 6): Session's walk/group (core/src/session.cpp ~872-1012) copies each OBX into an ObxRow (emplace_back and fields(j), session.cpp ~885: 21% of group); read OBX-2/3/14 through the extractor's cursor instead (ISS-280 follow-on). Target group+walk ~0.48k vs old walk ~0.34k cycles/msg; expected -0.1k to -0.2k. Gate: G-keep (pstat best of 9; target row -1% outside the spread, no row +0.5%); canons byte-identical. Thin-wrapper rule: Session keeps no new state.",
+  "links":{"part_of":["ISS-234"]}}
+]

@@ -93,10 +93,12 @@ void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols) noexcept {
   std::vector<Column> drop;   // freed after the lock
   {
     std::lock_guard<std::mutex> g(mu_);
-    std::vector<Column>& sp = spare_[s];
-    if (closed_) {
+    if (closed_) {   // close() emptied spare_: a batch freed after its builder must not index it
       drop = std::move(cols);
-    } else if (sp.empty()) {
+      return;
+    }
+    std::vector<Column>& sp = spare_[s];
+    if (sp.empty()) {
       poison(cols, true);
       sp = std::move(cols);
     } else if (capacity_bytes(cols) > capacity_bytes(sp)) {

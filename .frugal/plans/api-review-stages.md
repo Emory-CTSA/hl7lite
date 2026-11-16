@@ -1,6 +1,6 @@
 # API review refactor: stages (docs/API_REVIEW_2026-11-14.md section 5.3)
 
-Order of work from the 2026-11-14 review, with the items each step closes. Step 5's plan was approved part by part on 2026-11-15. The `.venv` move and the pre-refactor throughput baseline run before step 5 resumes.
+Order of work from the 2026-11-14 review, with the items each step closes. Step 5's plan was approved part by part on 2026-11-15.
 
 ## Stages
 
@@ -14,7 +14,7 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | Environment: one Python, the repo .venv | ISS-293 | d08f5a1; all build trees reconfigured without conda |
 | Pre-refactor throughput baseline | ISS-296, ISS-297 | plan pre-refactor-baseline.md; harness 3e53d5c; run 2026-11-15 (N=5, 465 ledger rows + 6 bridge rows); bench/results/pre_refactor_baseline.md |
 | 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-264, ISS-265, ISS-298, ISS-299 | plan step5-refactor.md approved part by part 2026-11-15; ISS-298 test port done; switch waits for the optimization round and the 0.95 gate |
-| 5-opt. Optimization round before the switch | ISS-301, ISS-237, ISS-300, ISS-264 | plan iss237-reuse.md; pstat fix 2bd3bda; then batch reuse, runs on empty batches, Resolver memo, no ObxRow copy; then re-measure the gate and plan the compiled store program |
+| 5-opt. Optimization round before the switch | ISS-301, ISS-237, ISS-300, ISS-264, ISS-303 | plan iss237-reuse.md; pstat fix 2bd3bda; batch reuse f24f5cf (g1 -51..-65%, both engines); ISS-300 deferred (failed G-keep); next ISS-264, ISS-303; then re-measure the 0.95 gate and plan the compiled store program |
 | 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | done (leftovers of 4b8ba2e: examples to the profile tool, list_push_i16) |
 | 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087, ISS-302 | ISS-291 done (2ec81bf); ISS-302 (Buffer type) after ISS-237 |
 | 9. R17 + R21: framing in core, cabi lint, build targets | | not started; no items yet |
