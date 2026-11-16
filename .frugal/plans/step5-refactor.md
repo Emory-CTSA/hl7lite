@@ -125,3 +125,8 @@ best of 9 interleaved; a row below 0.95 goes back to the owner.
   freeze) and D (after-run), each tested (suite + ASan) and committed; draft the compiled store-program plan alongside for review.
   If the gate fails: no step-5 product change; draft the compiled store-program plan, and implement non-step-5 items of stages 8/10
   (ISS-220, ISS-087, ISS-302, ISS-289, ISS-290, ISS-292) that do not touch Session, each with its plan recorded and committed when green.
+
+## Gate after the optimization round (2026-11-16, 5db4175; phase2.py best of 9, derived core, load 0.25-0.82)
+new/old median: mixed g100 0.942, g1 0.928; vitals g100 0.917, g1 0.903; waveform g100 0.970, g1 0.932. FAIL (0.95): no switch.
+Kept: ISS-237 (g1 -51..-65% both engines), ISS-264 (new -0.8..-2.7%). Deferred: ISS-300, ISS-303 (failed G-keep).
+Next (owner overnight rule): compiled store-program plan for review; non-step-5 items of stages 8/10.
