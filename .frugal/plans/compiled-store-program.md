@@ -56,6 +56,9 @@ value table, Session drops fill()/sfill_ (Session keeps a reused per-call value 
 retry, append sink as fallback [yes]. D5 no runtime/test toggle; the extras binding is the oracle [yes]. D6 ISS-303 deferred unless the
 miss is <= 1% [yes]. D7 which statistic decides the gate: best or median of 9? (the post-round result was read on medians).
 
+Owner 2026-11-16: row program now, before the switch (S1, S2, S3; S4 per D6). D1-D6 as recommended; D7 median of 9 interleaved
+decides the 0.95 gate; the invalid-UTF-8 fill fix and its regression test go in S3.
+
 ## (5) Alternatives
 A switch now at ~0.90-0.94 (A, B, D), then S1-S3 against Session alone after B (no second engine to keep equal); C ABI/Python g1 pass
 G-reg, C++ full-take g100 and nanobind g512 would fail it. B lower the gate to 0.92 on g100, g1 via G-reg only. C S1 alone, then decide.

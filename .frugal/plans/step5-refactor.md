@@ -121,6 +121,8 @@ compiled store-program design (replaces 4 and 5) for owner review. Switch gate: 
 best of 9 interleaved; a row below 0.95 goes back to the owner.
 - G-keep refinement (owner 2026-11-16, ISS-264): the "no row worse than +0.5%" rule counts rows whose instruction count changed; a
   cycles-only rise with identical instructions on a path the change does not run is a code-layout effect, kept and flagged in the item.
+- Gate cost (owner 2026-11-16): a pure move whose release objects disassemble identically needs no timing gate; G-keep for an item
+  off the hot path uses best of 5 interleaved; the switch gate and hot-path items keep best of 9.
 - Overnight (owner 2026-11-16): if the 0.95 gate passes on every row after ISS-303, proceed with A (switch), B (5f, renames, ABI 6
   freeze) and D (after-run), each tested (suite + ASan) and committed; draft the compiled store-program plan alongside for review.
   If the gate fails: no step-5 product change; draft the compiled store-program plan, and implement non-step-5 items of stages 8/10
