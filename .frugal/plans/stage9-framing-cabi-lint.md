@@ -76,3 +76,10 @@ Stage 9 (api-review-stages.md row 9). R17 -> CON-010 > CAP-004 > OBJ-001 (also I
 R21 -> REQ-069 > CAP-007 > OBJ-001. Proposed: $framing, $bindcheck, $lint part_of CON-010 ($lint depends_on $framing, $bindcheck);
 $sharedc, $benchwheel part_of REQ-069. Markers: `frugal: ISS-309` on split_buffer/SplitMode, `ISS-310` on the bind check,
 `verifies ISS-309/310/311/312/313` and `verifies CON-010` on the tests above. Update row 9 of api-review-stages.md with the IDs.
+
+## Owner decisions 2026-11-16
+Q1 framing.hpp now. Q2 (changed from the draft): move the whole store sequence into core too, not only the bind decisions: one
+PlanExtractor (or core store) entry point runs validate -> resolve -> parse -> begin -> store -> counters and returns an error kind
+and column; c_api.cpp only checks arguments, forwards, and maps the error kind to HL7C_E_*. Q3 allowlist + patterns. Q4 shared beside
+static. Q5 HL7CORE_BUILD_BENCH in the dev preset gates _bench. Q6 confirmed: the wheel ships neither hl7core/bench nor hl7core/testing.
+Q7 MappedFile waits for step 10.

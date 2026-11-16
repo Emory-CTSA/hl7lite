@@ -17,7 +17,7 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | 5-opt. Optimization round before the switch | ISS-301, ISS-237, ISS-300, ISS-264, ISS-303 | plan iss237-reuse.md; pstat fix 2bd3bda; batch reuse f24f5cf (g1 -51..-65%, both engines); ISS-264 kept d3901f9 (new -0.8..-2.7%); ISS-300 and ISS-303 deferred (failed G-keep); round done, gate failed (see step 5) |
 | 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | done (leftovers of 4b8ba2e: examples to the profile tool, list_push_i16) |
 | 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087, ISS-302, ISS-307, ISS-308 | ISS-291 done (2ec81bf); ISS-302 (Buffer type) after ISS-237 |
-| 9. R17 + R21: framing in core, cabi lint, build targets | | not started; no items yet |
+| 9. R17 + R21: framing in core, cabi lint, build targets | ISS-309, ISS-310, ISS-311, ISS-312, ISS-313 | plan stage9-framing-cabi-lint.md approved 2026-11-16 (Q2: whole store sequence to core); ISS-310 after S3; ISS-307 before ISS-309 (corpus.cpp) |
 | 10. Directory move, R27, R28 | ISS-207, ISS-289, ISS-290, ISS-292 | not started |
 | 11. R16: docs and item rewording | ISS-200, ISS-010 | not started |
 | 12. R15: spec YAML update | | waits for the hl7 spec update |
