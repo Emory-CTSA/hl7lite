@@ -13,7 +13,7 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | 7. R8/R11/R12: tool code out, binding slimming | ISS-239, ISS-246, ISS-294, ISS-295 | 7a 4b8ba2e; 7b done; Python A/B gate passed (cb6936d) |
 | Environment: one Python, the repo .venv | ISS-293 | d08f5a1; all build trees reconfigured without conda |
 | Pre-refactor throughput baseline | ISS-296, ISS-297 | plan pre-refactor-baseline.md; harness 3e53d5c; run 2026-11-15 (N=5, 465 ledger rows + 6 bridge rows); bench/results/pre_refactor_baseline.md |
-| 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-265, ISS-298, ISS-299, ISS-304, ISS-300, ISS-305, ISS-306 | plan step5-refactor.md approved part by part 2026-11-15; ISS-298 test port done; post-round gate FAILED 2026-11-16 (new/old 0.90-0.97, 8f9f4f7): no switch; row program before the switch (owner 2026-11-16, compiled-store-program.md: S1 ISS-304, S2 ISS-300, S3 ISS-305 + ISS-306; gate on median of 9) |
+| 5. R2 implementation and R10: Session on PlanExtractor | ISS-202, ISS-234, ISS-288, ISS-235, ISS-261, ISS-262, ISS-265, ISS-298, ISS-299, ISS-304, ISS-300, ISS-305, ISS-306, ISS-321, ISS-322 | plan step5-refactor.md approved part by part 2026-11-15; ISS-298 test port done; post-round gate FAILED 2026-11-16 (new/old 0.90-0.97, 8f9f4f7): no switch; row program before the switch (owner 2026-11-16, compiled-store-program.md: S1 ISS-304, S2 ISS-300, S3 ISS-305 + ISS-306; gate on median of 9) |
 | 5-opt. Optimization round before the switch | ISS-301, ISS-237, ISS-300, ISS-264, ISS-303 | plan iss237-reuse.md; pstat fix 2bd3bda; batch reuse f24f5cf (g1 -51..-65%, both engines); ISS-264 kept d3901f9 (new -0.8..-2.7%); ISS-300 and ISS-303 deferred (failed G-keep); round done, gate failed (see step 5) |
 | 6. R6/R7/R13: loader split, DSL shrink, dead code | ISS-285, ISS-286 | done (leftovers of 4b8ba2e: examples to the profile tool, list_push_i16) |
 | 8. R14 + R24: multi-versioned kernels, simd/, text.hpp split | ISS-291, ISS-220, ISS-087, ISS-302, ISS-307, ISS-308 | ISS-291 done (2ec81bf); ISS-302 (Buffer type) after ISS-237 |
@@ -21,3 +21,4 @@ Order of work from the 2026-11-14 review, with the items each step closes. Step 
 | 10. Directory move, R27, R28 | ISS-207, ISS-289, ISS-290, ISS-292 | not started |
 | 11. R16: docs and item rewording | ISS-200, ISS-010 | not started |
 | 12. R15: spec YAML update | | waits for the hl7 spec update |
+| Competitor benchmarks: 13 new contestants | ISS-314, ISS-315, ISS-316, ISS-317, ISS-318, ISS-319, ISS-320 | plan bench-contestants.md approved 2026-11-16; fetch (ISS-315) after S3 and the switch gate; tokenize + extract only |
