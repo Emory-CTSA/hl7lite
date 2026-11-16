@@ -179,7 +179,7 @@ CsvError compile_coding_csv(std::string_view csv, std::uint32_t version, std::st
 // ---- profile pins ----------------------------------------------------------------------------------------------------
 
 // frugal: REQ-038
-ProfileError load_coding(const Profile& profile, std::span<const std::string> dirs, LoadedCoding& out) {
+ProfileError load_pinned_coding(const Profile& profile, std::span<const std::string> dirs, LoadedCoding& out) {
   namespace fs = std::filesystem;
   out = {};
   ProfileError err;

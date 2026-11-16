@@ -57,7 +57,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `kinds` | object | [records and options](#kinds) of the dispatched kind names (bed-centric row builder) |
 | `options` | object | builder options (ISS-146): `error_text_max_bytes` (integer 0..2147483647, default 1048576) caps the `text` of `message_unrouted` / `message_error` rows (`truncated` set); layers merge it by key |
 | `examples` | array | [executable examples](#examples): read by the profile tool only; the runtime loader ignores the key (a compiled profile carries none) |
-| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
+| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_pinned_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
 
 `tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
 (integer, -1439..1439, for hosts without tzdata). Real UTC offsets are multiples of 15 minutes (`-0500`, `+0530`,
@@ -361,7 +361,7 @@ per defect class:
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
 | `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
 | `recipe_cycle` | `recipe()` calls that recurse |
-| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_coding()` (`core/tools/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`core/tools/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
 
 ## Running a profile
 
@@ -514,7 +514,7 @@ opened for writing.
 3. Pin it in the profile (quote the version and the hash):
    `coding: [{id: hl7_value_coding, version: "1", sha256: "...", file: coding/hl7_value_coding.v1.h7ct}]`. A second entry
    with the same `id` is an overlay chained over the first.
-4. `hl7core-profile check` (or `load_coding(profile, dirs, out)` at run time) opens each pin that has a `file`, found in the first
+4. `hl7core-profile check` (or `load_pinned_coding(profile, dirs, out)` at run time) opens each pin that has a `file`, found in the first
    of `dirs` that holds it, and fails with `coding_missing` (no file, or not a table), `coding_version_mismatch` (the pin's
    decimal release number differs) or `coding_hash_mismatch` (hash differs, or the file is damaged), path `/coding/N`. A pin
    without a `file` is a placeholder: stored, not checked, not loaded.

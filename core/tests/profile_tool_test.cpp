@@ -580,7 +580,7 @@ TEST_CASE("profile tool: shipped base profile and its empty coding table", "[pro
   CHECK(c.profile->coding[0].id == "hl7_value_coding");
   const std::vector<string> dirs = {kProfiles};
   LoadedCoding lc;
-  REQUIRE(load_coding(*c.profile, dirs, lc).ok());
+  REQUIRE(load_pinned_coding(*c.profile, dirs, lc).ok());
   const CodingSet* set = lc.find("hl7_value_coding");
   REQUIRE(set);
   CHECK(set->base().size() == 0);

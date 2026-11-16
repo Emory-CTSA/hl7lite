@@ -268,7 +268,7 @@ TEST_CASE("coding overlay adds and overrides without touching the base", "[codin
 }
 
 // frugal: verifies REQ-038
-TEST_CASE("coding pins in a profile are verified by load_coding", "[coding]") {
+TEST_CASE("coding pins in a profile are verified by load_pinned_coding", "[coding]") {
   TmpDir t;
   const string base = build(t, "vals.v1.h7ct", "k*,v\na,1\n", 1);
   const string over = build(t, "vals.over.h7ct", "k*,v\na,2\nb,3\n", 5);
@@ -290,7 +290,7 @@ TEST_CASE("coding pins in a profile are verified by load_coding", "[coding]") {
 
   // good pin, then good pin plus an overlay chained under the same id
   auto p1 = profile("[" + entry("vals", "1", tb.body_sha256(), "vals.v1.h7ct") + "]");
-  ProfileError e = load_coding(*p1, dirs, lc);
+  ProfileError e = load_pinned_coding(*p1, dirs, lc);
   CHECK(e.ok());
   REQUIRE(lc.find("vals"));
   CHECK((*lc.find("vals")->lookup({"a"}))[1] == "1");
@@ -298,35 +298,35 @@ TEST_CASE("coding pins in a profile are verified by load_coding", "[coding]") {
 
   auto p2 = profile("[" + entry("vals", "1", tb.body_sha256(), "vals.v1.h7ct") + "," +
                     entry("vals", "5", to.body_sha256(), "vals.over.h7ct") + "]");
-  CHECK(load_coding(*p2, dirs, lc).ok());
+  CHECK(load_pinned_coding(*p2, dirs, lc).ok());
   CHECK(lc.find("vals")->layers() == 2);
   CHECK((*lc.find("vals")->lookup({"a"}))[1] == "2");
   CHECK((*lc.find("vals")->lookup({"b"}))[1] == "3");
 
   // failures: code and path only
   auto bad_hash = profile("[" + entry("vals", "1", string(64, 'a'), "vals.v1.h7ct") + "]");
-  e = load_coding(*bad_hash, dirs, lc);
+  e = load_pinned_coding(*bad_hash, dirs, lc);
   CHECK(e.code == ProfileErr::coding_hash_mismatch);
   CHECK(e.path == "/coding/0");
   auto bad_ver = profile("[" + entry("vals", "2", tb.body_sha256(), "vals.v1.h7ct") + "]");
-  e = load_coding(*bad_ver, dirs, lc);
+  e = load_pinned_coding(*bad_ver, dirs, lc);
   CHECK(e.code == ProfileErr::coding_version_mismatch);
   auto bad_ver2 = profile("[" + entry("vals", "2026.1", tb.body_sha256(), "vals.v1.h7ct") + "]");
-  CHECK(load_coding(*bad_ver2, dirs, lc).code == ProfileErr::coding_version_mismatch);
+  CHECK(load_pinned_coding(*bad_ver2, dirs, lc).code == ProfileErr::coding_version_mismatch);
   auto missing = profile("[" + entry("vals", "1", tb.body_sha256(), "vals.v1.h7ct") + "," +
                          entry("x", "1", tb.body_sha256(), "gone.h7ct") + "]");
-  e = load_coding(*missing, dirs, lc);
+  e = load_pinned_coding(*missing, dirs, lc);
   CHECK(e.code == ProfileErr::coding_missing);
   CHECK(e.path == "/coding/1");
   CHECK(std::string(profile_err_name(e.code)) == "coding_missing");
   // a pin without a file is a placeholder
   auto place = profile("[{\"id\":\"v\",\"version\":\"1\",\"sha256\":\"" + string(64, '0') + "\"}]");
-  CHECK(load_coding(*place, dirs, lc).ok());
+  CHECK(load_pinned_coding(*place, dirs, lc).ok());
   CHECK(lc.find("v") == nullptr);
   // a file that is not a table
   write_file(t.path("notatable"), string(200, 'x'));
   auto junk = profile("[" + entry("j", "1", string(64, 'a'), "notatable") + "]");
-  CHECK(load_coding(*junk, dirs, lc).code == ProfileErr::coding_hash_mismatch);
+  CHECK(load_pinned_coding(*junk, dirs, lc).code == ProfileErr::coding_hash_mismatch);
 }
 
 // frugal: verifies REQ-038

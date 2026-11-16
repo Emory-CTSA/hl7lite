@@ -778,7 +778,7 @@ ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   c.profile = lr.profile;
   const std::vector<std::string> dirs = default_dirs(path, opt);
   LoadedCoding lc;
-  if (ProfileError pe = load_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+  if (ProfileError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
   return finish_examples(c, c.examples_doc, opt);
 }
 
@@ -803,7 +803,7 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
     LoadedCoding lc;
     std::vector<std::string> dirs = opt.search_dirs;
     if (dirs.empty()) dirs = {d.empty() ? "." : d.string(), (d / "..").string()};
-    if (ProfileError pe = load_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+    if (ProfileError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
     c.examples_doc = c.json;  // frugal: ISS-286  a compiled JSON may still carry `examples` (older files)
     ToolError e = finish_examples(c, c.examples_doc, opt);
     if (!e.ok()) e.file = path;

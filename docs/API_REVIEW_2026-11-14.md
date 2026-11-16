@@ -516,7 +516,7 @@ docs/GLOSSARY.md, apply ISS-200 pending. Done since 2026-11-07, removed from the
 | `Extractor` (py) | generic plan extractor | `PlanExtractor` (py name only; C `hl7c_extractor_*` kept) | run_bench, records_glue, tests | py | |
 | `hl7c_extractor_store_message` / `store_rows` | one row per message / per row segment | dropped (N5 done ISS-287); `hl7c_extractor_store` covers both | tests | ABI | |
 | `parse_message(prof, text, stream=)` | adds to `stream` and takes its whole pending batches | drop `stream` or rename `add_and_take` | compat, tests | py | |
-| `load_coding` (two functions: byte-buffer reader in coding.hpp, pin loader in coding_compile.hpp) | read a table / open and verify a pinned table file | rename the pin loader, e.g. `load_pinned_coding` | tools/profile, profile.hpp comments | C++ | |
+| `load_coding` (two functions: byte-buffer reader in coding.hpp, pin loader in coding_compile.hpp) | read a table / open and verify a pinned table file | rename the pin loader, e.g. `load_pinned_coding` | tools/profile, profile.hpp comments | C++ | done (ISS-292): `load_pinned_coding` |
 | runner `process`, `process_eq`, `process_router`, `process_full` | tokenize/extract; extract/4; routed extract; Session add/take | `process_tokenize` + `process_extract_typed`; `process_extract_equal_work`; `process_extract_routed`; `process_session` | runner only | bench | |
 | runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string` | equal-work audit strings | `records_audit`, `extract_audit`, `extract_audit_string` | extract_audit.py, test_bench_* | bench | |
 | `tools/gen_field_engines.py` (N10) | writes routing_tables.hpp | rename at step 10 | build | tool | |
