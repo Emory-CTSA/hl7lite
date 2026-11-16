@@ -53,6 +53,10 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_router_bench PRIVATE hl7core)
     add_executable(hl7core_dispatch_bench bench/dispatch_bench.cpp)   # ISS-217
     target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
+    if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only
+        add_test(NAME core:simd_bench_time_smoke
+                 COMMAND hl7core_simd_bench --filter=time/ --reps=1 --warm-mb=1 --no-cold)
+    endif()
 endif()
 if(HL7CORE_BUILD_TESTS)
     add_subdirectory(tests)

@@ -729,7 +729,7 @@ const TimeVariant kTimeVariants[] = {
 
 struct TimeRegime {
   const char* name;
-  int kind;  // 0 YYYYMMDDHHMMSS+ZZZZ, 1 local 14 digits, 2 with .SSSS fraction + offset, 3 YYYYMMDDHHMM, 4 YYYYMMDD (these two are always rejected: too_short)
+  int kind;  // 0 YYYYMMDDHHMMSS+ZZZZ, 1 local 14 digits, 2 with .SSSS fraction + offset, 3 YYYYMMDDHHMM+1 digit (13), 4 YYYYMMDD+1 digit (9): odd digit counts, always too_short (time.hpp)
 };
 const TimeRegime kTimeRegimes[] = {
     {"ts14_offset", 0}, {"ts14_local_NY", 1}, {"ts14_frac_offset", 2},
@@ -752,10 +752,10 @@ string make_ts(Rng& r, int kind) {
     put2(s, r.range(1, 12));
     put2(s, r.range(1, 28));
   }
-  if (kind == 4) return s;
+  if (kind == 4) return s + static_cast<char>('0' + r.below(10));
   put2(s, r.range(0, 23));
   put2(s, r.range(0, 59));
-  if (kind == 3) return s;
+  if (kind == 3) return s + static_cast<char>('0' + r.below(10));
   put2(s, r.range(0, 59));
   if (kind == 2 || kind == 5) {
     s.push_back('.');
@@ -772,7 +772,8 @@ Data make_time_data(const TimeRegime& rg, const TimeParser& tp, size_t bytes) {
   Rng r(0x5EED0004u ^ std::hash<string>()(rg.name));
   Data d;
   d.buf.reserve(bytes + 4096);
-  // Rejected input belongs in the data: a few too-short timestamps (kinds 3, 4: fewer than 14 digits) come first, then the
+  // Rejected input belongs in the data: a few too-short timestamps (kinds 3, 4: 13 and 9 digits;
+  // the even short forms 4..12 parse at reduced precision) come first, then the
   // regime's own. Local-time regimes also hit DST gap and fold times now and then (about 0.02%); those stay as well.
   constexpr unsigned kShortFirst = 16;
   while (d.buf.size() < bytes) {
@@ -799,9 +800,9 @@ void bench_time() {
     for (const TimeVariant& tv : kTimeVariants) {
       const string id = string("time/") + rg.name + "/" + tv.name;
       auto pass = [&](const Data& d) {
-        std::int64_t acc = 0;
-        for (const Unit& u : d.units) acc += tv.fn(tp, d.view(u));
-        g_sink_u = static_cast<std::uint64_t>(acc);
+        std::uint64_t acc = 0;  // wraps by design: a sink, and a signed sum of ns timestamps overflows (UBSan)
+        for (const Unit& u : d.units) acc += static_cast<std::uint64_t>(tv.fn(tp, d.view(u)));
+        g_sink_u = acc;
       };
       auto count = [&](const Data& d) -> double { return static_cast<double>(d.units.size()); };
       run_row(id, [&](size_t b) { return make_time_data(rg, tp, b); }, pass, count, &warm, &cold);

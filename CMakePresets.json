@@ -20,7 +20,8 @@
         "HL7CORE_BUILD_PYTHON": "ON",
         "HL7CORE_BUILD_SCHEMAGEN": "ON",
         "HL7CORE_BUILD_PROFILE_TOOL": "ON",
-        "HL7CORE_PKG_TEST": "ON"
+        "HL7CORE_PKG_TEST": "ON",
+        "HL7CORE_BUILD_MICROBENCH": "ON"
       }
     },
     {
