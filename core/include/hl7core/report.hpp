@@ -1,6 +1,6 @@
 // Shared report types (frugal: ISS-222, REQ-066): the one value-count type behind every number report (the engines'
 // decode results, the batch report, the Session report) and the first too_wide position rule.
-// No dependencies: text.hpp, engine.hpp, cmp.hpp, message.hpp and bed_rows.hpp include it. Counts only, no input text.
+// No dependencies: engines/*.hpp, engine.hpp, cmp.hpp, message.hpp and bed_rows.hpp include it. Counts only, no input text.
 #pragma once
 
 #include <cstddef>

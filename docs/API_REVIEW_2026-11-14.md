@@ -602,7 +602,7 @@ testing, profiling and benchmarking with simple I/O.
   (bed_rows.hpp); `hl7c_report` removed (N5 done ISS-287). The hot-path `std::map` is gone (99c01f2).
 - Profile loading: profile.cpp 734 + profile_loader.hpp 281 + recipe_compile.cpp 651 = 1666 (was 1835); recipe.cpp 427;
   json.cpp 416.
-- text.hpp 2718 lines (not split); c_api.cpp 777.
+- text.hpp 2718 lines (split 2026-11-16, ISS-087: kernels/ and engines/, text.hpp an umbrella); c_api.cpp 777.
 - SIMD: compile-time selection only; Release `-march=x86-64-v3` (top-level CMakeLists.txt; every build type, Debug included; `-DHL7CORE_MARCH=x86-64` or `native` for a CPU without AVX2); scalar
   and SSE2 tiers only for tests; `kBuildTier` still overstates IntEngine/F32 (ISS-210).
 
