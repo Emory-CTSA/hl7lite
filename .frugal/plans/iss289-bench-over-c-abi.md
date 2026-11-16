@@ -52,3 +52,6 @@ Q3 One bench C header (`scan_c.h` grows) or one per area (`eq_c.h`)? [recommend 
 
 ## Trace map
 ISS-289 > (frugal tree: its part_of) ; CON-011; R23; API_REVIEW_2026-11-14 Q5, stage 10. Related: ISS-184, ISS-193, ISS-206.
+
+## Owner decisions 2026-11-16
+Q1-Q3 as recommended: extras_numbers / extras_epoch_ns and EqExtract become bench-only C entry points in hl7core_bench_c; one bench C header per area.

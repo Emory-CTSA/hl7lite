@@ -44,3 +44,6 @@ Q3 Cut as above (four parts + internal header)? [recommend yes; the store progra
 
 ## Trace map
 ISS-290 > ISS-207 (step 10); R27; N15; API_REVIEW_2026-11-14 Q12.
+
+## Owner decisions 2026-11-16
+Q1: wait for the ISS-207 relocation plan (no split in place, no second move). Q2/Q3 stand for when it comes up: the full timing gate (instruction screen first), the 4-part cut plus a private internal header.
