@@ -1171,6 +1171,9 @@ def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None):
     exe = Path(tmpl[0]) if os.path.isabs(tmpl[0]) else ROOT / tmpl[0]
     if "/" in tmpl[0] and not exe.exists():
         return [skipped_row(name, task, cls, "missing_runner")]
+    # frugal: ISS-314  `requires`: repo paths a runner needs beyond cmd[0] (a PATH command such as node, its script, its packages)
+    if any(not (ROOT / r).exists() for r in spec.get("requires", [])):
+        return [skipped_row(name, task, cls, "missing_runner")]
     out = Path(tmpdir) / f"{name}.{task}.{cls}.{threads}.{per_call or 0}.json"
     sub = {"task": task, "corpus_list": str(lst), "out": str(out), "threads": str(threads),
            "budget": f"{args.budget:g}",  # per-pass wall deadline; templates pass it as `--budget {budget}`

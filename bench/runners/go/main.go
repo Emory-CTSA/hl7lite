@@ -20,7 +20,33 @@ import (
 	"github.com/esequiel378/hl7"
 )
 
-const contestant = "go-esequiel378-hl7"
+// frugal: ISS-314  --lib NAME (= manifest contestant name) selects the library: go-esequiel378-hl7 (default) or go-bugs5382-hl7
+// (bugs5382.go). Both run tokenize and extract; records only for go-esequiel378-hl7.
+var (
+	contestant = "go-esequiel378-hl7"
+	ckTag      = "go" // first word of an --extract-checksum line (the --lib name for a non-default library)
+	libVersion = "esequiel378/hl7 v0.1.0"
+	processFn  = process
+	hasRecords = true
+)
+
+// selectLib applies `--lib NAME` and returns args without the pair; false for an unknown name.
+func selectLib(args []string) ([]string, bool) {
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--lib" || i+1 >= len(args) {
+			continue
+		}
+		switch args[i+1] {
+		case "go-esequiel378-hl7":
+		case "go-bugs5382-hl7":
+			contestant, ckTag, libVersion, processFn, hasRecords = "go-bugs5382-hl7", "go-bugs5382-hl7", bugsVersion, processBugs, false
+		default:
+			return nil, false
+		}
+		return append(append([]string{}, args[:i]...), args[i+2:]...), true
+	}
+	return args, true
+}
 
 type checks struct {
 	Segments int64 `json:"segments"`
@@ -266,11 +292,11 @@ func extractChecksumMode(args []string) int {
 			if limit >= 0 && k >= limit {
 				break
 			}
-			if !process(r, true, &c, &ex) {
+			if !processFn(r, true, &c, &ex) {
 				errs++
 			}
 		}
-		fmt.Printf("go %s %d:%d:%016x %d\n", filepath.Base(fn), ex.numeric, ex.touched, math.Float64bits(ex.sum), errs)
+		fmt.Printf("%s %s %d:%d:%016x %d\n", ckTag, filepath.Base(fn), ex.numeric, ex.touched, math.Float64bits(ex.sum), errs)
 	}
 	return 0
 }
@@ -344,10 +370,18 @@ func main() {
 	budget := math.Inf(1) // optional --budget SECS: stop after a pass once timed total >= budget
 	threads := runtime.NumCPU()
 	grp := 1
-	args := os.Args[1:]
+	args, okLib := selectLib(os.Args[1:])
+	if !okLib {
+		fmt.Fprintln(os.Stderr, "unknown --lib (known: go-esequiel378-hl7 go-bugs5382-hl7)")
+		os.Exit(2)
+	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--records-checksum": // frugal: ISS-168
+			if !hasRecords {
+				fmt.Fprintln(os.Stderr, "no records task for this --lib")
+				os.Exit(2)
+			}
 			os.Exit(recordsChecksumMode(args[i+1:]))
 		case "--extract-checksum": // frugal: ISS-169
 			os.Exit(extractChecksumMode(args[i+1:]))
@@ -392,7 +426,7 @@ func main() {
 			}
 		}
 	}
-	if (task != "tokenize" && task != "extract" && task != "records") || out == "" || len(files) == 0 || threads < 1 {
+	if (task != "tokenize" && task != "extract" && !(task == "records" && hasRecords)) || out == "" || len(files) == 0 || threads < 1 {
 		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
 		os.Exit(2)
 	}
@@ -400,7 +434,7 @@ func main() {
 	records := task == "records" // frugal: ISS-168 equal-work records task (records.go)
 	runtime.GOMAXPROCS(threads)
 	debug.SetGCPercent(100)
-	version := "esequiel378/hl7 v0.1.0 " + runtime.Version()
+	version := libVersion + " " + runtime.Version()
 	mach := machine{cpuModel(), runtime.NumCPU(), osName()}
 	var rows []row
 	// Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
@@ -428,7 +462,7 @@ func main() {
 						lexCounts(r, &pre)
 					}
 				} else {
-					if process(r, extract, &pre, &pex) {
+					if processFn(r, extract, &pre, &pex) {
 						rawValues(r, &pre) // frugal: ISS-169 ISS-173  untimed, as in the passes
 					}
 				}
@@ -492,7 +526,7 @@ func main() {
 							if records {
 								oks = append(oks, processRecords(r, &rs))
 							} else {
-								oks = append(oks, process(r, extract, &cs, &ex))
+								oks = append(oks, processFn(r, extract, &cs, &ex))
 							}
 						}
 						d := time.Since(t0)

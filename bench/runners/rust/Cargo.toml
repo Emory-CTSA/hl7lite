@@ -2,9 +2,32 @@
 name = "hl7bench-rust"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.96" # highest MSRV of the dependencies (hl7-2, er7: 1.96)
+build = "build.rs"
+
+[features]
+# frugal: ISS-314  AGPL-3.0-or-later crates (hl7v2, hl7v2-parser): linked only into bin hl7bench-rust-agpl (owner Q1, bench/RESULTS_NOTES.md)
+agpl = ["dep:hl7v2", "dep:hl7v2-parser", "dep:hl7v2-model", "dep:hl7v2-escape"]
 
 [dependencies]
 hl7-parser = "0.2"
+hl7-parser-03 = { package = "hl7-parser", version = "=0.3.0" }
+hl7-2 = { version = "=0.3.2", default-features = false }
+rust-hl7 = { version = "=0.5.0", default-features = false }
+er7 = { version = "=0.2.2", default-features = false }
+hl7v2 = { version = "=1.5.0", default-features = false, optional = true }
+hl7v2-parser = { version = "=1.2.0", default-features = false, optional = true }
+hl7v2-model = { version = "=1.2.0", default-features = false, optional = true } # types of hl7v2-parser's tree
+hl7v2-escape = { version = "=1.2.0", default-features = false, optional = true } # its re-escape (raw text length)
+
+[[bin]]
+name = "hl7bench-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "hl7bench-rust-agpl"
+path = "src/bin/hl7bench-rust-agpl.rs"
+required-features = ["agpl"]
 
 [profile.release]
 opt-level = 3

@@ -11,7 +11,8 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   `go 1.24`; only go 1.22 is installed and the toolchain download host (storage.googleapis.com) is outside the allowed
   list, so a copy of the module is kept in `bench/third_party/esequiel378-hl7` with only the go.mod `go` line changed
   to 1.22 (and cmd/, examples/ removed) and used via `replace`. It compiled and passed the fixtures unmodified otherwise.
-  Rejected: lenaten/hl7 forks (last updated 2018/2022), Bugs5382/go-hl7 (needs go 1.26), senojj/hl7 (needs go 1.23).
+  Rejected: lenaten/hl7 forks (last updated 2018/2022), senojj/hl7 (needs go 1.23). Bugs5382/go-hl7 was rejected for needing go 1.26
+  until ISS-314 (below): the Go runner is now built with the pinned go1.26.11 toolchain, this library included.
   Library cost note: ParseGeneric allocates a 1 MiB bufio.Scanner buffer per message, which dominates small messages.
 - `cpp-split-baseline`: string_view split, g++ -O2. NOT an HL7 library; native lower-bound reference only.
 
@@ -19,6 +20,35 @@ Synthetic fixtures only. Reports: `bench/results/<name>.json` (hl7bench/1).
   (`GenericModelClassFactory`, validation off), one parser per thread, JDK 21, warm-up pass covers JIT. Records are
   normalised to `\r` separators at load (outside timing) because HAPI needs `\r`. Checks match the others (29/7/7).
   SLF4J NOP warning on stderr is harmless.
+
+## New contestants (ISS-314, owner request 2026-11-16; plan .frugal/plans/bench-contestants.md)
+Tasks tokenize + extract only (owner Q6); tier frozen; manifest name = `--lib` value = `--extract-checksum` tag. One owner-approved fetch
+(ISS-315), then offline builds; everything fetched lives under the ignored `bench/third_party/`; lockfiles are tracked. Each adapter reads
+raw field text through the library, `values` for tokenize is the lexical count after the timer (ISS-173). Oracle checksums
+(`--extract-checksum`) equal the independent oracle on every committed fixture for all 13, except `dotnet-nhapi` on records_edge (below).
+No library was skipped.
+
+| contestant | library (license) | API used | limits / notes |
+|---|---|---|---|
+| rust-hl7-parser-0.3 | hl7-parser 0.3.0 (Apache-2.0), beside the pinned 0.2.0 (owner Q5; renamed dependency `hl7-parser-03`) | `Message::parse_with_lenient_newlines(rec, true)`, `raw_value()` | borrowed tree; accepts `mshx` |
+| rust-hl7-2 | hl7-2 0.3.2 (MIT/Apache/BSD-3/GPL, multi) direct dependency (owner Q7), generic mode | `hl7_2::parse` (normalize + er7 parse + release lookup), walk of `raw()` (the er7 tree) | rejects `mshx` and `bad_enc` (header check) |
+| rust-er7 | er7 0.2.2 (same multi-license) | `er7::parse`, the owned tree; raw length summed from the subcomponents as sent (no unescape) | skips blank and whitespace-only segment lines |
+| rust-rusthl7 | rust-hl7 0.5.0 (MIT/Apache; lib `rusthl7`) | `Message::try_from`, `Field::source`, `Field::components` | splits segments on `\r` only; **panics** on a header shorter than its separators (`separators.rs:53` unwrap, form `truncated`): caught with `catch_unwind` and counted as that record's parse error |
+| rust-hl7v2 | hl7v2 1.5.0 (**AGPL-3.0-or-later**), default features off | `hl7v2::parse(bytes)` | linked only into bin `hl7bench-rust-agpl` behind feature `agpl` (owner Q1; never distributed or served, only numbers published). Splits on `\r` only, rejects LF-only records (`bare_lf`); the tree is **unescaped** (`""` -> Null): raw field length rebuilt with the library's `escape_text` where `needs_escaping` (2 for a null): exact for `\\F\\ \\S\\ \\T\\ \\R\\ \\E\\`, longer for hex and formatting escapes (`\\X0D\\`, `\\.br\\`, `\\H\\`: +4 each), so `touched` on the alarm/mixed corpus heads exceeds the oracle's; numeric, sum and errors are exact |
+| rust-hl7v2-parser | hl7v2-parser 1.2.0 (**AGPL-3.0-or-later**; the plan listed only hl7v2 as AGPL: found at the fetch, same project) | `hl7v2_parser::parse(bytes)`, hl7v2-model tree, hl7v2-escape re-escape | in the AGPL bin too (lead/owner: pending confirmation); same limits as hl7v2 |
+| go-bugs5382-hl7 | Bugs5382/go-hl7 v1.1.1 (MIT) + golang.org/x/text v0.40.0 | `builder.NewMessage(MessageOptions{Text})`, lazy tree, `ToArray()`/`Raw()` | needs go 1.26: pinned go1.26.11 toolchain in `bench/third_party/go1.26.11` (owner Q4, GOTOOLCHAIN=local), module copies `bench/third_party/{bugs5382-go-hl7,x-text}` via `replace` (no go.sum); rejects >1 MSH; a library panic is recovered as a parse error. The esequiel378 contestant is now built with go1.26.11 too (its row version names the Go release) |
+| node-hl7 | hl7 1.1.1 (amida-tech, Apache-2.0) | `parseString` nested arrays; raw = the tree joined with the message's separators (no unescape) | null unless the text starts with `MSH`; splits on `\r` only |
+| node-hl7-parser | hl7-parser 0.2.1 (dugword, MIT) | `parse(msg).raw` (segments keyed by name, order kept within a name) | never throws (no rejected form); an empty line between CRs is a segment named `''` |
+| node-health-level-seven-parser | health-level-seven-parser 1.2.2 (MIT) | `Hl7Parser.getHl7Model`, element tree | splits segments on `\n` only: the adapter converts CR -> LF **inside the timer**; lines of <= 3 chars or without `|` are dropped; never throws. Library bug: `dist/data/fieldDefinitions.js` requires `../models/FieldDefinition` but the file is `fieldDefinition.js` (fails on a case-sensitive file system); the runner redirects that one request at load time (parse behaviour untouched) |
+| dotnet-nhapi | NHapi.Base 3.2.3 (MPL-2.0), no model packages | `PipeParser.Parse` -> `GenericMessage.Vnn` by MSH-12 (the generic model, as HAPI's), `PipeParser.Encode` of `GetField(n)` joined with `~` | as HAPI: rejects a message without MSH-12 (records_edge E3: 1 error, checksum 9:81 vs oracle 9:129 over the other messages) and drops trailing empty fields/components/repetitions on re-encode; parser per thread |
+| dotnet-hl7-v2 | HL7-V2 3.8.1 (Efferent, MIT) | `new Message(s).ParseMessage(true)`, `Segments()`, `UndecodedValue` | keeps trailing empties; accepts non-MSH input |
+| dotnet-hl7-dotnetcore | HL7-dotnetcore 2.39.1 (MIT) | same shape as HL7-V2 | as HL7-V2 |
+
+Toolchains: rustc 1.99.0 (stamped), go1.26.11, Node v22 (system), .NET SDK 10.0.404 (`bench/third_party/dotnet`, pinned by
+`bench/runners/dotnet/global.json`, rollForward disable; NuGet from the local feed `bench/third_party/nuget-feed`, `packages.lock.json`,
+RestoreLockedMode). npm: `npm ci --offline --ignore-scripts` from `bench/third_party/npm-cache` into `bench/third_party/node`.
+Runners without a path cmd[0] (node, the dotnet host) list their files in the manifest key `requires`; a missing one skips the row
+as `missing_runner` (run_bench.run_external).
 
 ## Skipped
 - `cpp-cygnus718` (cygnus718/HL7Parser): cloned to `bench/third_party/cygnus718/src` and read; not built. Reasons:
@@ -142,14 +172,16 @@ parse + field access + conversions + accumulation into the worker's checksum; fi
 |---|---|---|---|
 | hl7core (C++) | `hl7core::parse` (`ParseOptions{escape_flag}` as extract), one walk over segments (`tag`/`is_segment`), raw text from `Message::field` (views, no copy) | yes | favours: raw views, no per-field allocation; number test is the shared scanner + `std::from_chars` (strtod only on out-of-range). The `full` task (BedRowBuilder, columnar) is untouched and stays non-comparable; `records` is deliberately not a BedRowBuilder read-back. PID-3's first component is cut at the message's own component/repetition separators |
 | go-esequiel378-hl7 | `hl7.ParseGeneric`, `GenericField.Value` (raw field text), PID-3 via the library's `Repeats[0].Components[0]` | yes | none found. The library eagerly splits every field into repetitions/components (and allocates a 1 MiB scanner buffer per message, see above); that cost is the library's own and is in the timed region. `Fields[n-1]` is field n for MSH too |
-| rust-hl7-parser | `ParsedMessage::parse(rec, true)`, `Field::source` (raw), `segments` IndexMap grouped by name (OBX in message order), PID-3 via `repeats[0].components[0]` | yes | the record is decoded lossily to UTF-8 per record when it is not valid UTF-8 (lengths then differ from latin-1; synthetic corpora are ASCII). The runner's VERSION string still says rustc 1.75 and `bench/third_party/rust-target` holds the 1.75 build: the installed cargo is now 1.99 and its offline index no longer resolves `bench/third_party/cargo-home` (see Rust build below) |
+| rust-hl7-parser | `ParsedMessage::parse(rec, true)`, `Field::source` (raw), `segments` IndexMap grouped by name (OBX in message order), PID-3 via `repeats[0].components[0]` | yes | the record is decoded lossily to UTF-8 per record when it is not valid UTF-8 (lengths then differ from latin-1; synthetic corpora are ASCII). |
 | java-hapi-hl7v2 | `PipeParser.parse` (generic model, validation off), `Segment.getField(n)` repetitions each `PipeParser.encode`d and joined with `~`; first PID-3 repetition cut at its first `^` | yes, except: | HAPI (a) drops trailing empty components and repetitions at parse (`trail~` -> `trail`, `x^` -> `x`, `^` -> empty), so those fields are shorter: `repeats.hl7` differs by 3 in `str_len`, everything else equal (library limit); (b) re-encodes escapes (round trip exact for the standard `\S\ \F\ \R\ \T\ \E\`; not checked for others). `Segment.getField` allocates a `Type[]` per access and parsing builds a full object tree: HAPI is slowest by design (capped, slow, warm-up) |
 
 Rust build: `/snap/bin/cargo` refuses to start in this sandbox and the rustup cargo 1.99 cannot read the old 1.75-era index layout in `cargo-home`, so the
 manifest `cargo build --release --offline` needs the rustup toolchain first on PATH (`~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin`) and a vendored
 source: `bench/third_party/rust-vendor` (copies of `cargo-home/registry/src/*` per Cargo.lock, each with a `.cargo-checksum.json` carrying the lock checksum, plus an
 empty `serde_derive` stub for resolution only; serde's derive feature is off) selected by `bench/third_party/cargo-home/config.toml` (source replacement). Rebuilt
-this way on 2026-10-30 with rustc 1.99 (VERSION string updated; the BENCHMARKS.md rows measured with the 1.75 build keep that string). Rust tests run without
+this way on 2026-10-30 with rustc 1.99 (VERSION string updated; the BENCHMARKS.md rows measured with the 1.75 build keep that string). ISS-314 (2026-11-16): the new crates were added with `cargo vendor --versioned-dirs
+--no-delete` into the same `rust-vendor` (Cargo.lock now lock format 4; serde moved 1.0.210 -> 1.0.229, the hl7-parser 0.2.0 checksums are unchanged); `build.rs`
+stamps `rustc -V` into every Rust row's version string (no hand-typed toolchain string any more; a test checks it against `rustc -V`). Rust tests run without
 `HL7BENCH_RUST_BIN`. Both directories are untracked build state under the ignored `bench/third_party/`.
 
 ## Timestamps in `records` (ISS-194, owner 2026-10-31)

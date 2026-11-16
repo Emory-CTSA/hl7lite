@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "HL7-dotnetcore": {
+        "type": "Direct",
+        "requested": "[2.39.1, )",
+        "resolved": "2.39.1",
+        "contentHash": "xbgykLlAr644SfYY2oxnpYYto+JFYLuUHt00hRTlhpB+5DiFC2oVSVRA+8yyq/lmkjTNidtTbN9nyK0ft4DSfw=="
+      },
+      "HL7-V2": {
+        "type": "Direct",
+        "requested": "[3.8.1, )",
+        "resolved": "3.8.1",
+        "contentHash": "xuLR9Z/XZY3PPvCsPLdeOf/FRLtuqBeIB+QcpX4fL5G+eG0m0GWllW6WV7dzKzgs4kN+6fNj1p8s1JgK/FQ5fw=="
+      },
+      "nhapi.base": {
+        "type": "Direct",
+        "requested": "[3.2.3, )",
+        "resolved": "3.2.3",
+        "contentHash": "MYbx5AoEA1kdB+C180K5X2RTCpY9tHl+GY24BZLXunvFIbXfP0ol1U461DMvW1Ygm+4Huj6gCm4cccHWNrtWMw==",
+        "dependencies": {
+          "System.Configuration.ConfigurationManager": "8.0.1"
+        }
+      },
+      "System.Configuration.ConfigurationManager": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "gPYFPDyohW2gXNhdQRSjtmeS6FymL2crg4Sral1wtvEJ7DUqFCDWDVbbLobASbzxfic8U1hQEdC7hmg9LHncMw==",
+        "dependencies": {
+          "System.Diagnostics.EventLog": "8.0.1",
+          "System.Security.Cryptography.ProtectedData": "8.0.0"
+        }
+      },
+      "System.Diagnostics.EventLog": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "n1ZP7NM2Gkn/MgD8+eOT5MulMj6wfeQMNS2Pizvq5GHCZfjlFMXV2irQlQmJhwA2VABC57M0auudO89Iu2uRLg=="
+      },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "+TUFINV2q2ifyXauQXRwy4CiBhqvDEDZeVJU7qfxya4aRYOKzVBpN+4acx25VcPB9ywUN6C0n8drWl110PhZEg=="
+      }
+    }
+  }
+}

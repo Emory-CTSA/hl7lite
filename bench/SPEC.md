@@ -287,6 +287,12 @@ Python binding of hl7core, `planned: true` in the manifest, so it is a known nam
 run yields a `skipped` row, reason `missing_runner`, detail `planned`; it is not in the default set and `load_manifest()`
 does not return it; H3 adds the maker/runner and drops the flag). A contestant that cannot be built or run is reported as
 `skipped` with a reason in `bench/RESULTS_NOTES.md` (no PHI).
+ISS-314 (DES-052) adds 13 externals, tokenize + extract only, tier frozen: Rust `rust-hl7-parser-0.3`, `rust-hl7-2`, `rust-rusthl7`,
+`rust-er7` (bin `hl7bench-rust`) and the AGPL `rust-hl7v2`, `rust-hl7v2-parser` (bin `hl7bench-rust-agpl`, feature `agpl`); Go
+`go-bugs5382-hl7`; Node `node-hl7`, `node-hl7-parser`, `node-health-level-seven-parser`; .NET `dotnet-nhapi`, `dotnet-hl7-v2`,
+`dotnet-hl7-dotnetcore`. One runner per language; `--lib NAME` (NAME = the manifest name, also the `--extract-checksum` tag) selects
+the library. Manifest key `requires`: repo paths the runner needs besides cmd[0] (a PATH command such as `node`); one missing gives a
+`skipped` row, reason `missing_runner`. Per-library API and limits: `bench/RESULTS_NOTES.md` "New contestants".
 
 ### hl7lite baselines (ISS-134, H5)
 - Pinned: `hl7lite` = tag `hl7lite-v0.1.0` (keeps its ledger identity, so existing rows stay valid; tier `measured`),
@@ -305,6 +311,44 @@ does not return it; H3 adds the maker/runner and drops the flag). A contestant t
   record stream, the same machine state (run on an otherwise idle machine, same session, same `--threads`/`--budget`), and
   CPU pinning (`os.sched_setaffinity`, one core per slot) for single-thread rows of frozen contestants; measured-tier and
   multi-thread rows run alone and unpinned. Ledger rows from different `harness_version`/`corpus_id` never compare.
+
+## Operations per contestant (survey 2026-11-16, ISS-336; harness tasks per operation: .frugal/plans/bench-operations.md)
+
+Glossary (hl7-2's own definitions, `benches/parse.rs:1-14, 47-125`):
+- **parse**: text in, the library's message object out (= our `tokenize/4`).
+- **get**: read a field or component by path or index from an already-parsed message.
+- **tree**: build the library's navigable, named or typed tree of the whole message.
+- **validate**: check the message against the library's own dictionary, profile or structure rules.
+- **render**: write a parsed message back to ER7 text.
+- Our `extract` = parse + get + number decode. Our `records` = parse + get + time and number decode.
+
+✓ = supported, partial = limited (see note), ✗ = not supported. Paths relative to `bench/third_party`: `rv/` = `rust-vendor/`,
+`nm/` = `node/node_modules/`, `nu/` = `nuget-packages/`; `sp/` = `.venv/lib/python3.12/site-packages/`.
+
+| contestant | parse | get | tree | validate | render | other |
+|---|---|---|---|---|---|---|
+| hl7core (C++) | ✓ zero-copy offset index, strips BOM/MLLP framing (`core/include/hl7core/message.hpp:1-5,137`) | partial: segment index + field number (`message.hpp:185`), component helpers; no path strings | ✗ flat index; typed rows and columnar batches instead (`batch.hpp`) | partial: profile rules and reject classes, closed code tables (`code.hpp`); no dictionary/structure check | ✗ | escape decode, f32/f64 number engines, TimeParser, plan extractor, bed rows, coding tables, C ABI |
+| hl7core-py | ✓ (core) | partial (core, via Session / EqExtract) | ✗ (columnar numpy views, row dicts) | partial (core profile) | ✗ | as C++, plus numpy hand-off |
+| hl7lite 0.1.0 / 0.1.5 / 0.2.0 | ✓ nested lists (`sp/hl7lite/hl7_tokenizer.py:115`) | partial: `get_with_default` by index (`:145`) | ✓ HierarchicalMessage + typed ORU/ADT/vitals/waveform classes (`hl7_ds.py:28,573`) | partial: domain checks | ✗ (JSON only, `hl7_io.py:379`) | Cython time parse, OBX value typing, waveform signals, pandas |
+| cpp-split-baseline | ✓ split only | ✗ | ✗ | ✗ | ✗ | none (baseline) |
+| rust-hl7-parser (0.2) | ✓ borrowed text + positions (`rv/hl7-parser-0.2.0/src/message.rs:14`) | ✓ query (`query.rs`) | partial: positioned, not named | ✗ | ✗ (source text only) | timestamps, escape decode, cursor lookup |
+| rust-hl7-parser-0.3 | ✓ borrowed (`message/mod.rs:34`) | ✓ `query` (`message/mod.rs:167`) | partial | ✗ | partial: builder Display (`builder/segment.rs:130`) | chrono/time/jiff timestamps, escape decode, builder |
+| rust-hl7-2 | ✓ normalize copy + er7 owned tree + release lookup (`rv/hl7-2-0.3.2/src/message.rs:34-60`) | ✓ `get("OBX[2]-5.2")` (`message.rs:248`) | ✓ `tree()` named nodes (`message.rs:162`) | ✓ `validate()` against v2.1-2.9 dictionaries; strict mode (README:229-262) | ✓ `to_er7` byte for byte (`message.rs:145`) | typed `decode` (derive), set/builder, ACK (`builder.rs:233`), batch split (`lib.rs:300`), vendor dictionaries, CLI |
+| rust-er7 | ✓ owned tree, one String per subcomponent (`rv/er7-0.2.2/src/parse.rs:58,380-440`) | ✓ `query` (`message.rs:713`) | ✓ (owned, unnamed) | ✗ "performs no validation" (README:174) | ✓ `to_er7` (`render.rs:94`) | escape decode, batch FHS/BHS, streaming reader, CLI |
+| rust-rusthl7 (rust-hl7 0.5) | ✓ borrowed `&str` (`rv/rust-hl7-0.5.0/src/message.rs:19`) | ✓ `query` (`message.rs:78`) | partial: borrowed slices | ✗ | partial: `as_str` returns the source (`message.rs:68`) | escape decode (`escape_sequence.rs:82`) |
+| rust-hl7v2 (1.5, AGPL) | ✓ owned, unescaped | ✓ `get` (`rv/hl7v2-1.5.0/src/lib.rs:87`) | ✓ model | ✓ `profile` feature (off in our build) (`lib.rs:104-116`) | ✓ writer (`lib.rs:92`) | ACK, MLLP, batch, streaming, JSON, normalize, redact, synthetic (feature-gated) |
+| rust-hl7v2-parser (1.2, AGPL) | ✓ `parse` / `parse_mllp` / `parse_batch` (`rv/hl7v2-parser-1.2.0/src/lib.rs:61-183`) | ✓ re-exported `get` (`lib.rs:38`) | ✓ hl7v2-model types | ✗ | ✗ (writer is another crate) | MLLP, batch, file batch |
+| go-esequiel378-hl7 | ✓ `ParseGeneric` (`generic.go:55`) | partial: struct-tag / schema mapping, no path get | ✓ GenericMessage (`generic.go:6-37`) | ✗ | ✓ Marshal (`encode.go`) | typed structs, JSON schemas, Timestamp, NTE attach, multi-message parse |
+| go-bugs5382-hl7 | ✓ `builder.Message` | ✓ `Get("PID.5.1")` (`client/builder/message.go:127`) | ✓ node tree | partial: builder spec checks only, not on parsed messages | ✓ String / ToFile (`message.go:198`) | MLLP client/server, auto ACK, batch, charset, unescape on read, Int/Float/Date coercions |
+| node-hl7 (amida) | ✓ nested arrays (`nm/hl7/index.js:4`) | ✗ | partial: `translate` to named segments | ✗ | ✓ `serializeJSON` (`lib/serializer.js`) | segment definitions |
+| node-hl7-parser | ✓ `parse` with grammar grouping (`nm/hl7-parser/index.js:56`) | ✗ `get(accessor)` is an empty stub (`accessors.js:19-24`); index accessors exist | ✓ nested objects, grammar parent/child | ✗ | partial: `collapse()` re-joins a segment or field (`accessors.js:45`) | none |
+| node-health-level-seven-parser | ✓ `getHl7Model` (`src/hl7parser.ts:14`) | partial: `getElementByName` | ✓ object model, optional definitions | ✗ | ✗ `getRawHl7Message` is TODO (`hl7parser.ts:29`) | field definitions |
+| dotnet-nhapi | ✓ PipeParser (generic by MSH-12) | ✓ Terser | ✓ GenericMessage (typed models need NHapi.Model.* packages) | ✓ DefaultValidation / MessageValidator | ✓ PipeParser.Encode (drops trailing empties) | XML parser, MLLP, Escape, CommonTS; ACK via NHapiTools |
+| dotnet-hl7-v2 (Efferent) | ✓ `ParseMessage` | ✓ `GetValue("PID.5.1")` | ✓ Message/Segment/Field | partial: required-field check in ParseMessage (bypass flag) | ✓ `SerializeMessage` | ACK/NACK, MLLP, Encode/Decode, hex decode, ParseDateTime |
+| dotnet-hl7-dotnetcore | ✓ | ✓ `GetValue` | ✓ | partial (as HL7-V2) | ✓ `SerializeMessage` | ACK/NACK, MLLP extract, Encode/Decode, ParseDateTime |
+| java-hapi-hl7v2 (hapi-base 2.3) | ✓ PipeParser / GenericParser | ✓ Terser | ✓ GenericMessage | ✓ DefaultValidation + conformance validator | ✓ PipeParser.encode (drops trailing empties) | XML parser, MLLP, ACK, PreParser, stream iterator, CommonTS, Escape |
+| python-hl7 | ✓ `parse` (`sp/hl7/parser.py:60`) | ✓ `msg['PID.F5.R1.C1']`, `extract_field` | ✓ nested containers | ✗ | ✓ `str()` | escape/unescape, create_ack, MLLP client, parse_datetime, parse_batch/parse_file |
+| hl7apy | ✓ `parse_message` (`sp/hl7apy/parser.py:38`) | ✓ attribute/path access | ✓ typed model per version 2.1-2.8.2 | ✓ STRICT level, message profiles | ✓ `to_er7` (`core.py:712`) | MLLP server, escape |
 
 ## Safety
 - Third-party code is untrusted: fetch and build each in its own new empty directory under `bench/third_party/<name>/`

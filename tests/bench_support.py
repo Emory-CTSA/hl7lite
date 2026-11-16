@@ -43,6 +43,22 @@ def _v4(name):
 
 CORPUS = ("adt", "alarm", "lab", "vitals", "mixed", "waveform")  # bench/corpus (generated, not committed): first records
 LIMIT = 40
+_HEADS = {}
+
+
+# frugal: ISS-326
+def corpus_heads(n=LIMIT):
+    """The first n records of each bench/corpus file, written once per test process to a temp dir under the same names (a
+    whole ~21 MB corpus file is read and split once, not per check); skips when bench/corpus is not generated."""
+    if n not in _HEADS:
+        files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
+        if not all(f.exists() for f in files):
+            pytest.skip("bench corpus not generated")
+        d = tempfile.TemporaryDirectory(prefix=f"corpus_heads{n}_")  # removed at interpreter exit
+        for f in files:
+            (Path(d.name) / f.name).write_bytes(("\n\n".join(run_bench.load_records(str(f))[:n]) + "\n\n").encode("latin-1"))
+        _HEADS[n] = (d, [Path(d.name) / f.name for f in files])
+    return _HEADS[n][1]
 HAPI = BENCH / "third_party" / "hapi"
 NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z", re.ASCII)
 
@@ -189,15 +205,13 @@ def check_pinned_hl7lite_matches_oracle(version, name):
 
 
 def check_python_contestant_matches_native_on_corpus_heads(name):
-    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench corpus not generated")
+    files = corpus_heads()
     if name not in _inproc():
         pytest.skip(f"{name} not installed")
     fn = _fn(name)
     for f in files[:3]:  # hl7apy is slow: three corpus files, 40 messages each
-        ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f))[:LIMIT])
-        assert (ck, errs) == (_want(f, LIMIT, _v4(name)), 0), (name, f.name)
+        ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f)))
+        assert (ck, errs) == (_want(f, v4=_v4(name)), 0), (name, f.name)
 
 
 def check_python_extract_row_counts_agree_with_native(name):
@@ -238,6 +252,48 @@ RUNNERS = {"cpp": _cpp, "go": _go, "rust": _rust, "java": _java}
 TAG = {"cpp": "hl7core", "go": "go", "rust": "rust", "java": "java"}
 MANIFEST = {"cpp": "hl7core", "go": "go-esequiel378-hl7", "rust": "rust-hl7-parser", "java": "java-hapi-hl7v2"}
 
+# frugal: ISS-314  the 13 contestants of bench/RESULTS_NOTES.md "New contestants": runner key = manifest name = --lib value = checksum tag;
+# the command is the manifest cmd up to --task (repo paths made absolute); not built (cmd[0] or a `requires` path missing) -> None.
+NEW_RUST = ["rust-hl7-parser-0.3", "rust-hl7-2", "rust-rusthl7", "rust-er7"]
+NEW_RUST_AGPL = ["rust-hl7v2", "rust-hl7v2-parser"]
+NEW_GO = ["go-bugs5382-hl7"]
+NEW_NODE = ["node-hl7", "node-hl7-parser", "node-health-level-seven-parser"]
+NEW_DOTNET = ["dotnet-nhapi", "dotnet-hl7-v2", "dotnet-hl7-dotnetcore"]
+NEW = NEW_RUST + NEW_RUST_AGPL + NEW_GO + NEW_NODE + NEW_DOTNET
+
+
+def _manifest_prefix(name):
+    spec = json.loads((BENCH / "runners" / "manifest.json").read_text())
+    spec = next(r for r in spec["runners"] if r["name"] == name)
+    cmd = shlex.split(spec["cmd"])
+    cmd = cmd[:cmd.index("--task")]
+    if any(not (ROOT / r).exists() for r in spec.get("requires", [])):
+        return None
+    if "/" in cmd[0]:
+        if not (ROOT / cmd[0]).exists():
+            return None
+    elif not shutil.which(cmd[0]):
+        return None
+    return [str(ROOT / t) if "/" in t and (ROOT / t).exists() else t for t in cmd]
+
+
+for _n in NEW:
+    RUNNERS[_n] = (lambda n: lambda: _manifest_prefix(n))(_n)
+    TAG[_n] = MANIFEST[_n] = _n
+# fixture checksums that differ from the oracle by a documented library limit (bench/RESULTS_NOTES.md): {(name, fixture): errors}
+KNOWN = {("dotnet-nhapi", "records_edge"): 1}  # NHapi (as HAPI): a message without MSH-12 (E3) is not parsed
+# libraries whose tree is unescaped: the raw field length is rebuilt with the library's own re-escape, which is longer than the text as
+# sent for hex and formatting escapes (`\X0D\`, `\.br\`, `\H\`; bench/RESULTS_NOTES.md): numeric, sum and errors are exact, touched >=
+UNESCAPED = {"rust-hl7v2", "rust-hl7v2-parser"}
+
+
+def _same(name, got, want):
+    """got = (checksum, errors) of a runner, want = the oracle checksum string (errors 0)."""
+    if name in UNESCAPED:
+        (gn, gt, gs), (wn, wt, ws) = got[0].split(":"), want.split(":")
+        return (gn, gs, got[1]) == (wn, ws, 0) and int(gt) >= int(wt)
+    return got == (want, 0)
+
 
 def _cmd(name):
     cmd = RUNNERS[name]()
@@ -270,17 +326,18 @@ def check_native_runner_matches_oracle_on_fixtures(name):
         if name == "java" and f == "records_edge":
             assert errs == 1  # HAPI limit: a message without MSH-12 (E3) is not parsed; the rest equal the oracle's per-message values
             continue
-        assert (ck, errs) == (_want(_fix(f), v4=_v4(name)), 0), (name, f)  # cpp: extract/3 until ISS-206 step 5
+        if (name, f) in KNOWN:
+            assert errs == KNOWN[(name, f)], (name, f)
+            continue
+        assert _same(name, (ck, errs), _want(_fix(f), v4=_v4(name))), (name, f)  # cpp: extract/3 until ISS-206 step 5
 
 
 def check_native_runner_matches_oracle_on_corpus_heads(name):
     cmd = _cmd(name)
-    files = [BENCH / "corpus" / f"{c}.hl7" for c in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench corpus not generated")
-    got = _checksums(name, cmd, files, limit=LIMIT)
+    files = corpus_heads()
+    got = _checksums(name, cmd, files)
     for f in files:
-        assert got[f.name] == (_want(f, LIMIT, _v4(name)), 0), (name, f.name)
+        assert _same(name, got[f.name], _want(f, v4=_v4(name))), (name, f.name, got[f.name])
 
 
 def check_native_extract_row_counts_and_errors(name, tmp_path):
@@ -417,10 +474,8 @@ def check_java_documented_limit():
 
 def check_checksum_equals_python_reference_on_corpus_heads(name):
     cmd = _rec_cmd(name)
-    files = [BENCH / "corpus" / f"{n}.hl7" for n in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench/corpus not generated")
-    want, got = _rec_reference(files, 10), _rec_checksums(name, cmd, files, 10)
+    files = corpus_heads(10)
+    want, got = _rec_reference(files), _rec_checksums(name, cmd, files)
     assert got == want, (name, {k: (got.get(k), want[k]) for k in want if got.get(k) != want[k]})
 
 
@@ -531,11 +586,9 @@ def check_records_agree_with_reference_on_fixtures(label):
 
 
 def check_records_agree_with_reference_on_corpus_heads(label):
-    files = [BENCH / "corpus" / f"{n}.hl7" for n in CORPUS]
-    if not all(f.exists() for f in files):
-        pytest.skip("bench/corpus not generated")
-    got = _glue_rows(label, files, 10)
-    want = _reference_rows(files, 10)
+    files = corpus_heads(10)
+    got = _glue_rows(label, files)
+    want = _reference_rows(files)
     assert got == want, label
     assert all(v[1] == "0" for v in got.values())
 
@@ -562,13 +615,19 @@ def check_msh12_is_required(name):
 
 # ================================================================ conformance of malformed forms and the error locator (ISS-004)
 CONF_PY = ["hl7lite", "python-hl7", "hl7apy"]
-CONF_EXT = ["rust-hl7-parser", "go-esequiel378-hl7", "java-hapi-hl7v2", "cpp-split-baseline", "hl7core"]
+CONF_EXT = ["rust-hl7-parser", "go-esequiel378-hl7", "java-hapi-hl7v2", "cpp-split-baseline", "hl7core"] + NEW
 CONF_ALL = CONF_PY + CONF_EXT
 CONF_TASKS = ["tokenize", "extract"]
-BUDGET = 0.2
+BUDGET = 0  # frugal: ISS-327  the conformance checks assert forms, errors and positions only: whole passes, no time budget
 VERSIONS = {"hl7lite": "current", "python-hl7": "0.4.5", "hl7apy": "1.3.5", "rust-hl7-parser": "hl7-parser 0.2.0",
             "go-esequiel378-hl7": "esequiel378/hl7 v0.1.0", "java-hapi-hl7v2": "hapi-base 2.3",
-            "cpp-split-baseline": "baseline", "hl7core": "hl7core P2"}
+            "cpp-split-baseline": "baseline", "hl7core": "hl7core P2",
+            # frugal: ISS-314
+            "rust-hl7-parser-0.3": "hl7-parser 0.3.0", "rust-hl7-2": "hl7-2 0.3.2", "rust-rusthl7": "rust-hl7 0.5.0",
+            "rust-er7": "er7 0.2.2", "rust-hl7v2": "hl7v2 1.5.0", "rust-hl7v2-parser": "hl7v2-parser 1.2.0",
+            "go-bugs5382-hl7": "Bugs5382/go-hl7 v1.1.1", "node-hl7": "hl7 1.1.1", "node-hl7-parser": "hl7-parser 0.2.1",
+            "node-health-level-seven-parser": "health-level-seven-parser 1.2.2", "dotnet-nhapi": "NHapi.Base 3.2.3",
+            "dotnet-hl7-v2": "HL7-V2 3.8.1", "dotnet-hl7-dotnetcore": "HL7-dotnetcore 2.39.1"}
 REDERIVE = "expectation table is per library version; if a version changed, re-derive EXPECT (see module docstring)"
 CMANIFEST = {r["name"]: r for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"]}
 
@@ -621,10 +680,26 @@ EXPECT = {
     ("hl7core", "tokenize"): frozenset(_MSHFORMS | {"bad_enc", "no_enc"}),
     ("hl7core", "extract"): frozenset(_MSHFORMS | {"bad_enc", "no_enc"}),
 }
+_NEW_EXPECT = {  # frugal: ISS-314  derived 2026-11-16 (same set for tokenize and extract)
+    "rust-hl7-parser-0.3": {"not_msh", "truncated", "lowercase"},
+    "rust-hl7-2": {"not_msh", "mshx", "lowercase", "bad_enc"},
+    "rust-rusthl7": {"not_msh", "truncated", "lowercase"},  # truncated: a library panic, caught as the parse error
+    "rust-er7": {"not_msh", "mshx", "lowercase", "bad_enc"},
+    "rust-hl7v2": {"not_msh", "truncated", "lowercase", "short_enc", "no_enc", "bare_lf"},
+    "rust-hl7v2-parser": {"not_msh", "truncated", "lowercase", "short_enc", "no_enc", "bare_lf"},
+    "go-bugs5382-hl7": {"not_msh", "lowercase"},
+    "node-hl7": {"not_msh", "lowercase"},
+    "node-hl7-parser": set(),  # never throws
+    "node-health-level-seven-parser": set(),  # never throws
+    "dotnet-nhapi": _MSHFORMS | {"bad_enc", "short_enc", "no_enc", "bare_lf"},
+    "dotnet-hl7-v2": {"truncated"},
+    "dotnet-hl7-dotnetcore": {"lowercase"},
+}
+EXPECT.update({(c, t): frozenset(v) for c, v in _NEW_EXPECT.items() for t in CONF_TASKS})
 
 
 def _args():
-    return argparse.Namespace(budget=BUDGET)
+    return argparse.Namespace(budget=BUDGET, min_passes=1)
 
 
 def run_rows(d, contestant, task, threads):
@@ -636,7 +711,7 @@ def run_rows(d, contestant, task, threads):
     if contestant in CONF_PY:
         out = tmp / f"{contestant}.{task}.{threads}.json"
         run_bench.child_run(argparse.Namespace(contestant=contestant, task=task, corpus=None, corpus_list=str(lst),
-                                               label="g", threads=threads, budget=BUDGET, out=str(out)))
+                                               label="g", threads=threads, budget=BUDGET, min_passes=1, out=str(out)))
         return json.loads(out.read_text())["row"]
     rows = run_bench.run_external(_args(), contestant, CMANIFEST[contestant], task, ("g", lst, files), threads, tmp)
     r = rows[0]
@@ -787,6 +862,9 @@ def runner_cmd(name, task, lst, out, budget="0"):
     cmd = shlex.split(spec["cmd"].format(task=task, corpus_list=lst, out=out, threads=1, budget="@"))
     k = cmd.index("--budget")
     cmd = cmd[:k] + cmd[k + 2:] if budget is None else cmd[:k + 1] + [budget] + cmd[k + 2:]  # None: flag omitted
+    if name in NEW:  # frugal: ISS-314  PATH commands (node) and `requires`
+        pre = _manifest_prefix(name)
+        return None if pre is None else pre + cmd[len(shlex.split(spec["cmd"].split(" --task ")[0])):]
     return cmd if (ROOT / cmd[0]).exists() or name.startswith("java") else None
 
 
@@ -890,3 +968,62 @@ if __name__ == "__main__":  # derive the conformance expectation table
         for task in CONF_TASKS:
             r = run_rows(d, c, task, 1)
             print((c, task), None if r is None else sorted(rejected_forms(r), key=NAMES.index), r and r["errors"])
+
+
+# ================================================================ ISS-314 contestants: the shared test set (tokenize + extract only)
+def new_contestant_tests(names):
+    """frugal: verifies ISS-314  -> {test name: function} for the new contestants `names`; a per-language test module adds them with
+    globals().update(...) (and imports the canon/forms_dir fixtures). Every check skips a contestant whose runner is not built."""
+    p_name = pytest.mark.parametrize("name", names)
+
+    @p_name
+    def test_new_matches_oracle_on_fixtures(name):
+        check_native_runner_matches_oracle_on_fixtures(name)
+
+    @p_name
+    def test_new_matches_oracle_on_corpus_heads(name):
+        check_native_runner_matches_oracle_on_corpus_heads(name)
+
+    @p_name
+    def test_new_extract_row_counts_and_errors(name, tmp_path):
+        check_native_extract_row_counts_and_errors(name, tmp_path)
+
+    @p_name
+    @pytest.mark.parametrize("fixture", ["extract_edge", "vitals"])
+    def test_new_tokenize_row_counts_are_the_lexical_counts(name, fixture, tmp_path):
+        check_native_tokenize_row_counts_are_the_lexical_counts(name, fixture, tmp_path)
+
+    @pytest.mark.parametrize("task", CONF_TASKS)
+    @pytest.mark.parametrize("contestant", names)
+    def test_new_forms_matrix(forms_dir, contestant, task):
+        check_forms_matrix(forms_dir, contestant, task)
+
+    @pytest.mark.parametrize("task", CONF_TASKS)
+    @pytest.mark.parametrize("contestant", names)
+    def test_new_error_field_format_invariants(forms_dir, contestant, task):
+        check_error_field_format_invariants(forms_dir, contestant, task)
+
+    @pytest.mark.parametrize("threads", [1, 4])
+    @pytest.mark.parametrize("contestant", names)
+    @pytest.mark.parametrize("canon", list(STREAMS), indirect=True)
+    def test_new_canonical_messages_bytes_and_positions(canon, contestant, threads):
+        check_canonical_messages_bytes_and_positions(canon, contestant, threads)
+
+    @p_name
+    def test_new_batched_equal_per_message(tmp_path, name):
+        check_external_runners_batched_equal_per_message(tmp_path, name, ("tokenize", "extract"))
+
+    @p_name
+    def test_new_budget_zero_processes_all_records(tmp_path, name):
+        check_external_runners_budget_zero_processes_all_records(tmp_path, name)
+
+    @p_name
+    def test_new_no_records_task(name, tmp_path):
+        """Owner Q6: the new contestants run tokenize and extract only; the manifest says so and run_bench skips records."""
+        spec = run_bench.load_manifest()[name]
+        assert spec["tasks"] == ["tokenize", "extract"]
+        lst = run_bench.write_list("g", [EDGE], tmp_path)
+        row = run_bench.run_external(argparse.Namespace(budget=0, min_passes=1), name, spec, "records", ("g", lst, [EDGE]), 1, tmp_path)[0]
+        assert row["skip_reason"] == "unsupported_task"
+
+    return {k: v for k, v in locals().items() if k.startswith("test_new_")}

@@ -54,9 +54,10 @@ def test_records_row_carries_the_checksum(name, tmp_path):
 
 # frugal: verifies ISS-173
 def test_rust_tokenize_counts_values_after_the_clock():
-    s = S._text("rust", "src", "main.rs")
-    body = s[s.index("fn process(rec: &str"):s.index("fn raw_values(")]
-    assert "raw_values(" not in body and "bytes().filter" not in body
+    for a in sorted(S.SRC.joinpath("rust", "src", "adapters").glob("*.rs")):  # ISS-314: the per-library process functions
+        body = a.read_text()
+        assert "raw_values(" not in body and "bytes().filter" not in body, a.name
+    s = S._text("rust", "src", "lib.rs")  # ISS-314: the harness moved from main.rs to lib.rs
     # ISS-189: the untimed loop over the call's records follows the clock stop
     assert re.search(r"let d_rec = t0\.elapsed\(\)[\s\S]{0,600}?if !records && !extract && ok \{ raw_values\(r, &mut w\.c\); \}", s)
     assert "let d = d_rec;" in s
@@ -102,3 +103,36 @@ def test_external_runners_batched_equal_per_message(tmp_path, name, tasks):  # f
 @pytest.mark.parametrize("name", CONTESTANT)
 def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # frugal: verifies ISS-187
     S.check_external_runners_budget_zero_processes_all_records(tmp_path, name)
+
+
+# frugal: verifies ISS-314, verifies ISS-320  the new Rust contestants (bins hl7bench-rust and, feature agpl, hl7bench-rust-agpl)
+globals().update(S.new_contestant_tests(S.NEW_RUST + S.NEW_RUST_AGPL))
+
+
+def _rustc_v():
+    """`rustc -V` of the toolchain on PATH (RUSTC overrides, as for cargo), or None."""
+    import os
+    import shutil
+    import subprocess
+    exe = os.environ.get("RUSTC") or shutil.which("rustc")
+    if not exe:
+        return None
+    p = subprocess.run([exe, "-V"], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 and p.stdout.startswith("rustc ") else None
+
+
+@pytest.mark.parametrize("name", ["rust-hl7-parser", "rust-er7", "rust-hl7v2"])
+def test_row_version_names_the_building_rustc(name, tmp_path):
+    """frugal: verifies ISS-314  owner 2026-11-16: a Rust row's version carries `rustc -V` of the toolchain that built it (build.rs
+    stamps it), so a toolchain change cannot hide behind a hand-typed version string. Rebuild the runner after a toolchain change."""
+    v = _rustc_v()
+    if v is None:
+        pytest.skip("rustc not runnable here")
+    spec = S.run_bench.load_manifest()[name]
+    if S.runner_cmd(name, "extract", "x", "y") is None:
+        pytest.skip(f"{name} not built")
+    lst = S.run_bench.write_list("g", [S.EDGE], tmp_path)
+    a = S.argparse.Namespace(budget=0, min_passes=1)
+    row = S.run_bench.run_external(a, name, spec, "extract", ("g", lst, [S.EDGE]), 1, tmp_path)[0]
+    assert not row.get("skipped"), row
+    assert f"({v}, release)" in row["version"], (row["version"], v)

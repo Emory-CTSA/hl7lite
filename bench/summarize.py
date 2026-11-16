@@ -540,7 +540,10 @@ def main():
          "- External baselines are not equal-work comparisons where noted in `bench/RESULTS_NOTES.md`: "
          "`cpp-split-baseline` is a string_view split, not an HL7 library (native lower bound); the Rust and Go "
          "libraries and HAPI each use their own segment/field model and normalise separators, so their `extract` work "
-         "differs from hl7lite's.", ""]
+         "differs from hl7lite's.",
+         "- ISS-314 contestants (`rust-*` beyond `rust-hl7-parser`, `go-bugs5382-hl7`, `node-*`, `dotnet-*`): tokenize and extract "
+         "only; per-library limits (unescaping trees, CR->LF inside the timer for health-level-seven-parser, NHapi's MSH-12 "
+         "requirement) are in `bench/RESULTS_NOTES.md` \"New contestants\".", ""]
     for task in TASKS:
         trows = [r for r in ok if r["task"] == task]
         if not trows:

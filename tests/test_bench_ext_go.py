@@ -60,7 +60,7 @@ def test_go_tokenize_counts_values_after_the_clock():
     assert "rawValues" not in body
     # ISS-189: the untimed loop over the call's records follows the clock stop
     assert re.search(r"d := time\.Since\(t0\)[\s\S]{0,500}?if oks\[k\] \{[\s\S]{0,200}?rawValues\(r, &cs\)", s)
-    assert re.search(r"if process\(r, extract, &pre, &pex\) \{\s*\n\s*rawValues\(r, &pre\)", s)
+    assert re.search(r"if processFn\(r, extract, &pre, &pex\) \{\s*\n\s*rawValues\(r, &pre\)", s)
 
 
 # frugal: verifies ISS-173
@@ -103,3 +103,7 @@ def test_external_runners_batched_equal_per_message(tmp_path, name, tasks):  # f
 @pytest.mark.parametrize("name", CONTESTANT)
 def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # frugal: verifies ISS-187
     S.check_external_runners_budget_zero_processes_all_records(tmp_path, name)
+
+
+# frugal: verifies ISS-314, verifies ISS-320  go-bugs5382-hl7 (--lib in the same module, ISS-317)
+globals().update(S.new_contestant_tests(S.NEW_GO))
