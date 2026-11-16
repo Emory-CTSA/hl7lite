@@ -70,6 +70,8 @@ opencode.json
 # hl7bench: generated corpus and third-party checkouts
 bench/corpus/
 bench/third_party/
+bench/runners/dotnet/obj/
+bench/runners/dotnet/bin/
 # reports from user-supplied (possibly PHI) corpora: numbers only, but never committed by accident
 bench/results/phi_*
 .venv
