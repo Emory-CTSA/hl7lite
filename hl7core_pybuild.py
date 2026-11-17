@@ -11,10 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SHARED_SOURCES = ("core/include", "core/src", "bindings/python/src/batch_handle.hpp")
 SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
-MODULES = ("_core", "_bench")
+MODULES = ("_core",)
+# Optional modules, checked only when staged: _bench with HL7CORE_BUILD_BENCH (ISS-313), _testing with the tests.
+OPTIONAL_MODULES = ("_bench", "_testing")
 # What each module is built from (bindings/python/CMakeLists.txt) beyond SHARED_SOURCES; paths are dirs or files.
 MODULE_SOURCES = {"_core": ("bindings/python/src/bindings.cpp",),
-                  "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "core/bench_c")}
+                  "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "core/bench_c"),
+                  "_testing": ("bindings/python/src/testing.cpp",)}
 
 
 def _newest_source(root, module):
@@ -44,7 +47,13 @@ def check(tree, root=ROOT):
             return (f"hl7core.{m} missing in {stage} (tree not configured with -DHL7CORE_BUILD_PYTHON=ON, or not built): "
                     f"run `{cmd}` (or set HL7CORE_PY_BUILD=installed)")
         mods.append(found[0])
-    for m, mod in zip(MODULES, mods):
+    names = list(MODULES)
+    for m in OPTIONAL_MODULES:   # checked only when staged
+        found = sorted(stage.glob(m + ".*.so")) + sorted(stage.glob(m + ".*.pyd"))
+        if found:
+            names.append(m)
+            mods.append(found[0])
+    for m, mod in zip(names, mods):
         src, src_t = _newest_source(root, m)
         if src is not None and src_t > mod.stat().st_mtime:
             return f"{mod.name} is older than {src.relative_to(root)}: run `{cmd}` (or set HL7CORE_PY_BUILD=installed)"

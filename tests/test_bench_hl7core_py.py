@@ -61,6 +61,7 @@ def test_bench_subprocess_binds_the_staged_build():
     import subprocess
     import sys
     hc = pytest.importorskip("hl7core")
+    pytest.importorskip("hl7core.bench", reason="hl7core.bench (the _bench extension, HL7CORE_BUILD_BENCH) is not built in this install")
     p = subprocess.run([sys.executable, "-c", "import hl7core, hl7core.bench; print(hl7core.__file__)"],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0, p.stderr[-300:]

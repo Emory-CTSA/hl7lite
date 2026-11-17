@@ -105,7 +105,7 @@ __attribute__((noinline, cold)) NumberCounts for_each_number_split(std::string_v
 }  // namespace detail
 
 namespace detail {
-// Where number_walk sends each value: a per-value callback (for_each_number) or an array (decode_numbers).
+// Where number_walk sends each value: a per-value callback (for_each_number_f64) or an array (decode_numbers_f64).
 template <class F>
 struct CallSink {
   F& f;
@@ -754,7 +754,7 @@ HL7CORE_HOT int number_window16(const char*& p, const char* end, __m128i vrep, _
 }
 #endif
 
-// Body of for_each_number. Win selects the separator window (only worthwhile for fields of 16+ bytes).
+// Body of for_each_number_f64. Win selects the separator window (only worthwhile for fields of 16+ bytes).
 // frugal: DES-018
 // frugal: DES-024
 template <NumWin Win, class Sink>
@@ -900,7 +900,7 @@ inline constexpr NumWin kNumWinMax = NumWin::w16, kNumWin = NumWin::w16;
 inline constexpr NumWin kNumWinMax = NumWin::scalar, kNumWin = NumWin::scalar;
 #endif
 
-// for_each_number with an explicit widest window (Win is capped at what the build supports); the micro-benchmark
+// for_each_number_f64 with an explicit widest window (Win is capped at what the build supports); the micro-benchmark
 // and the parity test call it to compare the variants.
 // frugal: DES-024
 template <NumWin Win, class Sink>
@@ -929,9 +929,9 @@ inline NumberCounts for_each_number_f64(std::string_view obx5, const Separators&
   return detail::number_walk_as<detail::kNumWin>(obx5, seps, sink);
 }
 
-// Bulk form of for_each_number: stores the parsed values, in order, to out[0..cap) with no callback and no
+// Bulk form of for_each_number_f64: stores the parsed values, in order, to out[0..cap) with no callback and no
 // allocation. Returns how many were stored (min(c.parsed, cap)). c receives the counts of the whole text, exactly
-// as for_each_number reports them: decoding continues past a full array, so c.parsed - stored values did not fit
+// as for_each_number_f64 reports them: decoding continues past a full array, so c.parsed - stored values did not fit
 // (size out by the token count, at most count(rep, comp) + 1, to store all). out[stored..cap) may receive scratch
 // values (vector stores); nothing at or past out + cap is written.
 // frugal: REQ-044

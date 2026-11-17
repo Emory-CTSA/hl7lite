@@ -17,10 +17,14 @@ if(HL7CORE_BUILD_TESTS)
     target_link_libraries(_testing PRIVATE hl7core_testing hl7core_c)
     target_include_directories(_testing PRIVATE src)
 endif()
-# ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (bench component hl7core_bench_c); not installed.
-pybind11_add_module(_bench src/bench.cpp)
-target_link_libraries(_bench PRIVATE hl7core_bench_c)
-target_include_directories(_bench PRIVATE src)
+# ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (bench component hl7core_bench_c); not installed. Built and staged
+# only with HL7CORE_BUILD_BENCH (ON in the dev and release presets; ISS-313), so a wheel build never compiles it.
+# frugal: ISS-313
+if(HL7CORE_BUILD_BENCH)
+    pybind11_add_module(_bench src/bench.cpp)
+    target_link_libraries(_bench PRIVATE hl7core_bench_c)
+    target_include_directories(_bench PRIVATE src)
+endif()
 
 # Stage an importable package <build>/python/hl7core: symlinks to the package sources (edits are live) plus the built
 # extensions, so pytest (root conftest.py, env HL7CORE_PY_BUILD) tests exactly what `cmake --build` just produced.
@@ -32,7 +36,10 @@ foreach(_e IN LISTS _pkg_entries)
         file(CREATE_LINK ${CMAKE_CURRENT_SOURCE_DIR}/hl7core/${_e} ${HL7CORE_PY_STAGE}/${_e} SYMBOLIC)
     endif()
 endforeach()
-set(_stage_targets _core _bench)
+set(_stage_targets _core)
+if(HL7CORE_BUILD_BENCH)
+    list(APPEND _stage_targets _bench)
+endif()
 if(HL7CORE_BUILD_TESTS)
     list(APPEND _stage_targets _testing)
 endif()

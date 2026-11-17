@@ -16,6 +16,8 @@ test = ["pytest"]
 cmake.source-dir = "../.."
 cmake.build-type = "Release"
 wheel.packages = ["hl7core"]
+# ISS-313: benchmark hooks and test helpers are not part of the installed package
+wheel.exclude = ["hl7core/bench/", "hl7core/testing/"]
 build-dir = "build/{wheel_tag}"
 editable.mode = "redirect"
 

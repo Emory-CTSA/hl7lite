@@ -21,15 +21,19 @@ target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS
                            HL7CORE_SYNTH_DIR="${PROJECT_SOURCE_DIR}/bench/data/synth")
 set_source_files_properties(simd_parity_test.cpp PROPERTIES COMPILE_DEFINITIONS HL7CORE_TEST_MARCH="${HL7CORE_MARCH}")
 include(Catch)
-# One ctest entry per TEST_CASE, named PREFIX + source name (frugal selects by name); frugal: implements ISS-248
-catch_discover_tests(hl7core_tests TEST_PREFIX "core:" PROPERTIES LABELS unit)
+# One ctest entry per TEST_CASE (hl7core_catch_tests, core/CMakeLists.txt: prefix + name, '_' for ' '); frugal: implements ISS-248
+hl7core_catch_tests(hl7core_tests "core:")
+# No registered ctest name contains a space (frugal matches names with '_' for ' ', ISS-371).
+add_test(NAME ctest_names_no_spaces
+    COMMAND ${CMAKE_COMMAND} -DMODE=check -DCTEST=${CMAKE_CTEST_COMMAND} -DDIR=${PROJECT_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/ctest_names.cmake)
 
 # C ABI and conformance cases: their own binary so the cabi module's tests select by prefix (ISS-248)
 add_executable(hl7core_cabi_tests capi_test.cpp conformance/conformance_test.cpp)
 target_link_libraries(hl7core_cabi_tests PRIVATE hl7core hl7core_c hl7core_testing Catch2::Catch2WithMain Threads::Threads)
 target_compile_definitions(hl7core_cabi_tests PRIVATE HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
                            HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
-catch_discover_tests(hl7core_cabi_tests TEST_PREFIX "cabi:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
+hl7core_catch_tests(hl7core_cabi_tests "cabi:")   # frugal: implements ISS-248
 
 # ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
 add_test(NAME no_double_number_api
@@ -49,7 +53,7 @@ add_test(NAME number_digest
 add_executable(hl7core_number_stats_test number_stats_test.cpp)
 target_link_libraries(hl7core_number_stats_test PRIVATE hl7core Catch2::Catch2WithMain)
 target_compile_definitions(hl7core_number_stats_test PRIVATE HL7CORE_NUMBER_STATS=1)
-catch_discover_tests(hl7core_number_stats_test TEST_PREFIX "core:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
+hl7core_catch_tests(hl7core_number_stats_test "core:")   # frugal: implements ISS-248
 
 # Plain C11 consumer + C++ reference writer, compared byte for byte per (kind, seed) in digests.txt.
 add_executable(c_abi_test c/c_abi_test.c)
@@ -85,6 +89,8 @@ if(NOT HL7C_NM)
     set(HL7C_NM nm)
 endif()
 add_test(NAME abi_surface COMMAND abi_surface_test check $<TARGET_FILE:hl7core_c> ${HL7C_NM})
+# frugal: verifies ISS-312 the shared libhl7core-c: same surface, and its dynamic symbol table exports hl7c_* only
+add_test(NAME abi_surface_shared COMMAND abi_surface_test check $<TARGET_FILE:hl7core_c_shared> ${HL7C_NM})
 add_test(NAME abi_surface_detects_drift COMMAND abi_surface_test selftest)
 add_custom_target(abi_surface_update COMMAND abi_surface_test update $<TARGET_FILE:hl7core_c> ${HL7C_NM}
                   COMMENT "Rewrite core/tests/abi_surface.txt (record the change in docs/ABI_CHANGES.md)")
@@ -199,7 +205,7 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
                                HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
                                HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
                                HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/profile")
-    catch_discover_tests(hl7core_profile_tests TEST_PREFIX "profile:" PROPERTIES LABELS unit)   # frugal: implements ISS-248
+    hl7core_catch_tests(hl7core_profile_tests "profile:")   # frugal: implements ISS-248
 
     # tools/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
     # Set HL7CORE_PARITY_PYTHON to a python that imports hl7lite; by default the repo .venv python, else Python3_EXECUTABLE.
@@ -235,7 +241,7 @@ endif()
 get_property(_dir_tests DIRECTORY PROPERTY TESTS)
 set_property(TEST ${_dir_tests} APPEND PROPERTY LABELS unit)
 foreach(_t IN LISTS _dir_tests)
-    if(_t MATCHES "^(conformance_c|c_abi_|abi_surface$|abi_compat_|schemagen_|profile_parity_script_)")
+    if(_t MATCHES "^(conformance_c|c_abi_|abi_surface$|abi_surface_shared$|abi_compat_|schemagen_|profile_parity_script_)")
         set_property(TEST ${_t} APPEND PROPERTY LABELS integration)
     endif()
 endforeach()

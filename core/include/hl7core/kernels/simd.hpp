@@ -2,14 +2,14 @@
 // attributes of the hot per-token helpers. Split from text.hpp (ISS-087).
 #pragma once
 
-// Vector window in for_each_number: needs SSE2 and little-endian byte order (HL7CORE_FORCE_SCALAR turns it off).
+// Vector window in for_each_number_f64: needs SSE2 and little-endian byte order (HL7CORE_FORCE_SCALAR turns it off).
 #if defined(HL7CORE_HAVE_SSE2) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define HL7CORE_NUMBER_WINDOW 1
 #include <emmintrin.h>
 #else
 #define HL7CORE_NUMBER_WINDOW 0
 #endif
-// 32-byte window (and batched integer conversion) in for_each_number: additionally needs AVX2.
+// 32-byte window (and batched integer conversion) in for_each_number_f64: additionally needs AVX2.
 #if HL7CORE_NUMBER_WINDOW && defined(HL7CORE_HAVE_AVX2)
 #define HL7CORE_NUMBER_WINDOW32 1
 #include <immintrin.h>

@@ -176,10 +176,12 @@ def table(rows):
 
 # ---------------------------------------------------------------- step 0: identical code
 def tree_of(runner):
-    """The build tree holding core/libhl7core.a above a runner binary, or None."""
-    for p in Path(runner).resolve().parents:
+    """The build tree a runner binary was built in (it sits under <tree>/bench/runners/hl7core and the tree holds
+    core/libhl7core.a), or None: a copied runner (build/meas/...) has no tree of its own, so its code cannot be compared."""
+    r = Path(runner).resolve()
+    for p in r.parents:
         if (p / "core" / "libhl7core.a").exists():
-            return p
+            return p if r.is_relative_to(p / "bench" / "runners" / "hl7core") else None
     return None
 
 
@@ -195,7 +197,7 @@ def symhash(path):
 def identical(base, head, hash_fn=symhash):
     """True when both trees' libraries and runner objects have the same per-function code hashes."""
     ta, tb = tree_of(base), tree_of(head)
-    if ta is None or tb is None:
+    if ta is None or tb is None or ta == tb:   # one tree for both sides compares nothing: never "identical"
         return False
     fa, fb = code_files(ta), code_files(tb)
     if not fa or [f.relative_to(ta) for f in fa] != [f.relative_to(tb) for f in fb]:

@@ -4,7 +4,7 @@
 Steps: cmake install into a temp prefix -> C consumer via find_package(hl7core)
 -> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check; sdist -> wheel rebuild.
 """
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +45,36 @@ def stage_sdist_tree(dst: Path):
     (dst / "bindings/python").mkdir(parents=True)
     shutil.copytree(py / "src", dst / "bindings/python/src")
     (dst / "bindings/python/CMakeLists.txt").write_text((py / "CMakeLists.txt").read_text())
+
+
+def abi_version() -> int:
+    """HL7C_ABI_VERSION from the header (the shared library's SOVERSION)."""
+    m = re.search(r"^#define HL7C_ABI_VERSION (\d+)", (ROOT / "core/include/hl7core/hl7core_c.h").read_text(), re.M)
+    return int(m.group(1))
+
+
+# frugal: verifies ISS-312
+def check_shared_consumer(prefix: Path, exe: Path):
+    """The installed libhl7core-c.so.<ABI> exists, the shared consumer links it (DT_NEEDED) and runs."""
+    soname = f"libhl7core-c.so.{abi_version()}"
+    if not any(prefix.glob(f"lib*/{soname}")):
+        sys.exit(f"FAIL: {soname} not installed")
+    if shutil.which("readelf"):
+        needed = run(["readelf", "-d", exe])
+        if f"[{soname}]" not in needed:
+            sys.exit(f"FAIL: consumer_shared does not link {soname}")
+    print("    shared: " + run([exe]).strip())
+
+
+# frugal: verifies ISS-313
+def check_wheel_contents(wheel: Path):
+    """The wheel ships neither hl7core/bench nor hl7core/testing (nor the _bench / _testing extensions)."""
+    names = zipfile.ZipFile(wheel).namelist()
+    bad = [n for n in names if n.startswith(("hl7core/bench/", "hl7core/testing/", "hl7core/_bench.", "hl7core/_testing."))]
+    if bad:
+        sys.exit(f"FAIL: wheel ships {bad[:3]}")
+    if not any(n.startswith("hl7core/_core.") for n in names):
+        sys.exit("FAIL: wheel has no hl7core/_core extension")
 
 
 def requested(argv=None) -> bool:
@@ -91,12 +121,14 @@ def main():
         run(["cmake", "-S", cons, "-B", cons / "b", f"-DCMAKE_PREFIX_PATH={prefix}"])
         run(["cmake", "--build", cons / "b"])
         print("    " + run([cons / "b/consumer"]).strip())
+        check_shared_consumer(prefix, cons / "b/consumer_shared")
 
         step("wheel + sdist")
         wheels, sd = work / "wheels", work / "sdist"
         run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", wheels,
              f"-Cbuild-dir={work / 'wb'}", ROOT / "bindings/python"])
         wheel = next(wheels.glob("hl7core-*.whl"))
+        check_wheel_contents(wheel)
         tree = work / "sdist_tree"
         stage_sdist_tree(tree)
         r = run([sys.executable, "-c",

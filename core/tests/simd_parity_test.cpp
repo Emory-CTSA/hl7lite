@@ -1,7 +1,7 @@
-// Parity net for the number decode (plan dynamic-dazzling-rivest, S1): for_each_number must equal split-then-parse
+// Parity net for the number decode (plan dynamic-dazzling-rivest, S1): for_each_number_f64 must equal split-then-parse
 // (detail::for_each_number_split on parse_double): same doubles in the same order (bit patterns, so -0.0 and rounding
 // are compared exactly), same parsed and bad counts. Every window variant (scalar, w16, w32, lock4, lock8) and the bulk API
-// decode_numbers (full capacity, and capacity limits: stored prefix plus whole-text counts) is checked the same way.
+// decode_numbers_f64 (full capacity, and capacity limits: stored prefix plus whole-text counts) is checked the same way.
 // Each input is copied into an exact-size heap buffer, and each bulk output array is exact-size too, so a read past
 // the last input byte or a write past capacity is an ASan finding.
 #include <catch2/catch_test_macros.hpp>
@@ -71,7 +71,7 @@ Result run_win(string_view s, const Separators& sp) {
   return r;
 }
 
-// decode_numbers (or an explicit variant's array sink) into an exact-size heap array of `cap` doubles (an overrun is
+// decode_numbers_f64 (or an explicit variant's array sink) into an exact-size heap array of `cap` doubles (an overrun is
 // an ASan finding); returns the stored values and the counts, with `stored` checked against min(parsed, cap).
 template <class Decode>
 Result run_bulk(string_view s, const Separators& sp, std::size_t cap, bool& stored_ok, Decode&& decode) {

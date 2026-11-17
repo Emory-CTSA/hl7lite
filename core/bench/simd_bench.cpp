@@ -1,5 +1,5 @@
 // Micro-benchmarks for the hl7core text layer (plan dynamic-dazzling-rivest, S1): ns/token and TSC cycles/token of
-//   number  for_each_number on OBX.5-style text, per regime (token shape x separator)
+//   number  for_each_number_f64 on OBX.5-style text, per regime (token shape x separator)
 //   split   for_each_split (memchr) on short component strings
 //   record  RecordSplitter::next over a mapped multi-message buffer (LF and CRLF)
 //   time    TimeParser::parse on valid timestamps
@@ -169,13 +169,13 @@ void run_row(const string& id, Make&& make, Pass&& pass, Count&& count, Data* wa
   row(id, tw, count(w), static_cast<double>(w.buf.size()), &tc, count(c));
 }
 
-// ── number: for_each_number ──────────────────────────────────────────────────────────────────────────────────────
+// ── number: for_each_number_f64 ──────────────────────────────────────────────────────────────────────────────────
 using NumFn = size_t (*)(string_view, const Separators&, double&);
 struct NumVariant {
   const char* name;
   NumFn fn;
 };
-// One explicit window variant through the callback (the for_each_number path).
+// One explicit window variant through the callback (the for_each_number_f64 path).
 template <detail::NumWin W>
 size_t walk_sum(string_view s, const Separators& sp, double& sum) {
   double acc = 0;
@@ -185,7 +185,7 @@ size_t walk_sum(string_view s, const Separators& sp, double& sum) {
   sum += acc;
   return c.parsed + c.bad;
 }
-// The same variant through the bulk array sink (the decode_numbers path), then a sum over the array.
+// The same variant through the bulk array sink (the decode_numbers_f64 path), then a sum over the array.
 template <detail::NumWin W>
 size_t bulk_sum(string_view s, const Separators& sp, double& sum) {
   static std::vector<double> buf;
@@ -203,7 +203,7 @@ size_t bulk_sum(string_view s, const Separators& sp, double& sum) {
 
 // Extension point: add the SIMD variants here (each must return parsed + bad and add every double to sum).
 // w16 = the 16-byte SSE2 window (the pre-S2 path), w32 = 32-byte AVX2 window with shape dispatch (equal-length
-// stride, batched mask walk, per token; S2); bulk_* = the same through decode_numbers' array sink. Dropped S2
+// stride, batched mask walk, per token; S2); bulk_* = the same through decode_numbers_f64's array sink. Dropped S2
 // variants and their numbers: docs/DESIGN.md (DES-024 notes).
 const NumVariant kNumberVariants[] = {
     {"w16", walk_sum<detail::NumWin::w16>},
@@ -1979,7 +1979,7 @@ void bench_floats() {}
 // ---- S3a C0: tiny fields (under 16 bytes), cycles per field --------------------------------------------------------------------------
 // Independent fields in one buffer ('|' after each, as in a message), one API call per field: the per-field fixed cost shows in the
 // 1-token rows, the per-token cost in the n-token sweep (t<n>d1: n one-digit tokens, 2n-1 bytes). Rows tiny/<setup>/<api>:
-// cb = for_each_number (callback), bulk = decode_numbers, i16 / i32 = decode_ints, f32 = decode_floats.
+// cb = for_each_number_f64 (callback), bulk = decode_numbers_f64, i16 / i32 = decode_ints, f32 = decode_floats.
 struct TinySetup {
   string name;
   unsigned tokens;                          // tokens per field (0: varies)

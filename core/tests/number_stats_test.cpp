@@ -1,7 +1,7 @@
 // Shape counters of the number decode (REQ-049): built in its own executable with HL7CORE_NUMBER_STATS=1 (the
 // counters change the inline code of text.hpp, so they must not share a binary with the default build). On synthetic
 // fields only: every non-empty token is counted in exactly one tok_* field, so the sum equals parsed + bad, for
-// for_each_number, decode_numbers and every explicit window variant; uniform runs lock on AVX2 builds.
+// for_each_number_f64, decode_numbers_f64 and every explicit window variant; uniform runs lock on AVX2 builds.
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>

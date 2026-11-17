@@ -23,25 +23,13 @@ namespace hl7core {
 // by the decoders.
 
 // ---- the number API names (ISS-074, ISS-198, DES-034): float32 is the default; the double engine is the f64 engine ----
-// decode_numbers(float*) is the default bulk number decode. The double overload and for_each_number forward to the
-// _f64 functions, the f64 engine the parse_plan selects for float64 fields (no dynamic float32-to-float64 fallback).
-// A double* never converts to float*, and a float* never converts to double*, so overload resolution is exact by pointer type.
+// decode_numbers(float*) is the default bulk number decode. The double engine is the f64 engine (decode_numbers_f64,
+// for_each_number_f64) the parse_plan selects for float64 fields (no dynamic float32-to-float64 fallback); its forwarders
+// decode_numbers(double*) and for_each_number were removed (ISS-344, owner Q9).
 // frugal: DES-034
 inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps, float* out, std::size_t cap,
                                   NumberCounts& c) {
   return decode_floats(obx5, seps, out, cap, c);
-}
-
-// frugal: DES-034
-inline std::size_t decode_numbers(std::string_view obx5, const Separators& seps, double* out, std::size_t cap,
-                                  NumberCounts& c) {
-  return decode_numbers_f64(obx5, seps, out, cap, c);
-}
-
-// frugal: DES-034
-template <class F>
-inline NumberCounts for_each_number(std::string_view obx5, const Separators& seps, F&& f) {
-  return for_each_number_f64(obx5, seps, static_cast<F&&>(f));
 }
 
 }  // namespace hl7core

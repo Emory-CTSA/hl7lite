@@ -315,7 +315,7 @@ ABI-visible: no. Removed since 2026-11-07: `Message::emit`, `unescape` (test-onl
 | `decode_ints<I>` | text.hpp | walk a field into int16/uint16/int32/uint32 | P via `IntEngine`; MB, T | - | core/parse/parsers | |
 | `detail::float_token`, `detail::fs_*` | text.hpp | one token -> float with ok/rounded/too_wide/bad | P: bed_rows.cpp (3 sites); dispatch_bench; T | DETAIL-LEAK; NAME | public `parse_f32_token` (+ `F32Status`); bed_rows callers go at 5f | |
 | `decode_floats`, `decode_numbers(float*)` | text.hpp | walk a field into float32; alias | P via `F32` and bed_rows; bench_c; MB; T | NAME | `decode_f32`; alias removed one release later | |
-| `decode_numbers(double*)`, `for_each_number` | text.hpp | forwarders to the `_f64` forms | T, runner legacy-lib build | - | remove, or keep as aliases (owner) | |
+| `decode_numbers(double*)`, `for_each_number` | text.hpp | forwarders to the `_f64` forms | T, runner legacy-lib build | - | done 2026-11-17: removed (ISS-344, owner Q9); callers use the `_f64` forms | |
 | `TimeValue`, `TimeParser`, `TimeResolver`, `TimeBrief`, `TimeCount`, `time_err_name` | time.hpp | DTM -> UTC ns, DST fold/gap (DES-049, ISS-267/268) | P (bed_rows, extract, session), T | - | core/parse/parsers | |
 | `decode_times`, `decode_times_brief`; `TodValue`, `parse_tod`, `decode_tods(_brief)`, `parse_tod_reference` | time.hpp | DTM / TM fields | P via `DtEngine`, `Tod`; MB, T | `*_reference` TEST-IN-PRODUCT | keep oracles (Engine contract); optional move later | |
 | `I64Parse`, `i64_parse(_reference)`, `DecValue`, `DecParse`, `dec_parse(_reference)` | dec.hpp | int64 and exact decimal tokens | P via `I64`/`Dec`; T, MB | `*_reference` TEST-IN-PRODUCT | as above | |

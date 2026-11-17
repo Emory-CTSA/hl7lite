@@ -254,6 +254,24 @@ std::vector<std::string> exported(const std::string& lib, const std::string& nm)
   return out;
 }
 
+// Defined dynamic symbols of a shared library that are not hl7c_* (ISS-312: libhl7core-c exports the C ABI only). Version nodes
+// (type A) are not symbols of the code. An archive has no dynamic table: empty.
+// frugal: ISS-312
+std::vector<std::string> foreign_exports(const std::string& lib, const std::string& nm) {
+  std::vector<std::string> out;
+  if (lib.size() > 2 && lib.compare(lib.size() - 2, 2, ".a") == 0) return out;
+  FILE* p = popen((nm + " -D --defined-only " + lib + " 2>&1").c_str(), "r");
+  if (!p) return out;
+  char buf[512];
+  while (fgets(buf, sizeof buf, p)) {
+    std::istringstream ls(buf);
+    std::string addr, type, name;
+    if ((ls >> addr >> type >> name) && type.size() == 1 && type != "A" && name.rfind("hl7c_", 0) != 0) out.push_back(name);
+  }
+  pclose(p);
+  return out;
+}
+
 // Problems that are not drift of the surface (probe out of date, exports differ from the header).
 // frugal: ISS-185
 Surface current_surface(const std::string& lib, const std::string& nm, std::vector<std::string>& problems) {
@@ -287,6 +305,7 @@ Surface current_surface(const std::string& lib, const std::string& nm, std::vect
     for (const auto& kv : s)
       if (kv.first.rfind("func ", 0) == 0 && !ex.count(kv.first.substr(5)) && !ex.empty())
         problems.push_back("declared in hl7core_c.h but not exported by the library: " + kv.first.substr(5));
+    for (const auto& n : foreign_exports(lib, nm)) problems.push_back("shared library exports a non-hl7c_* symbol: " + n);
   }
   return s;
 }

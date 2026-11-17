@@ -24,7 +24,7 @@
 namespace hl7core {
 
 // ---- decode_ints: typed integer decode (REQ-048, DES-028; plan velvety-petting-dream) ---------------------------------
-// Tokens are split on rep and comp as in for_each_number (empty tokens are skipped). A token that is a plain integer
+// Tokens are split on rep and comp as in for_each_number_f64 (empty tokens are skipped). A token that is a plain integer
 // ([+-]digits, any number of digits, leading zeros allowed) and fits I is stored; every other non-empty token (decimal, exponent,
 // junk, sign only, out of range, negative for an unsigned I other than -0) is counted in `bad`. `parsed` counts the integers
 // that fit, also those past capacity; the return value is how many were stored (min(parsed, cap)). Nothing at or past

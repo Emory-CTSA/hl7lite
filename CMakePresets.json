@@ -21,7 +21,8 @@
         "HL7CORE_BUILD_SCHEMAGEN": "ON",
         "HL7CORE_BUILD_PROFILE_TOOL": "ON",
         "HL7CORE_PKG_TEST": "ON",
-        "HL7CORE_BUILD_MICROBENCH": "ON"
+        "HL7CORE_BUILD_MICROBENCH": "ON",
+        "HL7CORE_BUILD_BENCH": "ON"
       }
     },
     {
@@ -38,7 +39,8 @@
       "inherits": "dev",
       "cacheVariables": {
         "HL7CORE_BUILD_PYTHON": "OFF",
-        "HL7CORE_BUILD_MICROBENCH": "OFF"
+        "HL7CORE_BUILD_MICROBENCH": "OFF",
+        "HL7CORE_BUILD_BENCH": "OFF"
       }
     },
     {
@@ -77,6 +79,14 @@
       "binaryDir": "${sourceDir}/build/sse2",
       "cacheVariables": {
         "HL7CORE_MARCH": "x86-64"
+      }
+    },
+    {
+      "name": "x86-64-v2",
+      "inherits": "matrix",
+      "binaryDir": "${sourceDir}/build/x86-64-v2",
+      "cacheVariables": {
+        "HL7CORE_MARCH": "x86-64-v2"
       }
     },
     {

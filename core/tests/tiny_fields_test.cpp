@@ -1,4 +1,4 @@
-// Tiny fields (REQ-050, DES-027): numeric fields under 16 bytes through for_each_number / decode_numbers (double), decode_ints (int16, uint16,
+// Tiny fields (REQ-050, DES-027): numeric fields under 16 bytes through for_each_number_f64 / decode_numbers_f64 (double), decode_ints (int16, uint16,
 // int32, uint32) and decode_floats, against independent references (split on rep/comp, skip empty tokens, per-token parse). Every input
 // goes into an exact-size heap buffer, so a read past the field is an ASan finding in the asan presets. Exhaustive: every string of
 // length 1..5 over a 10-character alphabet (digits, signs, dot, both separators, junk, exponent); random strings of length 6..15 over the same

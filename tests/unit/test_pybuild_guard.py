@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import hl7core_pybuild as pb  # noqa: E402
 
@@ -56,7 +58,8 @@ def test_direct_path_run_uses_the_staged_build():  # frugal: verifies REQ-073
 
 def _two_module_tree(tmp_path, core_t, bench_t, touch):
     """Own sources per module: touch maps a source path to its mtime; others are old."""
-    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "core/bench_c/src/scan.cpp"]
+    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "core/bench_c/src/scan.cpp",
+             "bindings/python/src/testing.cpp"]
     for rel in paths:
         f = tmp_path / rel
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +72,29 @@ def _two_module_tree(tmp_path, core_t, bench_t, touch):
         f.write_text("")
         os.utime(f, (t, t))
     return tmp_path
+
+
+def test_testing_module_checked_only_when_staged(tmp_path):  # frugal: verifies REQ-073
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={"bindings/python/src/testing.cpp": 2000})
+    assert pb.check("bt", root) is None   # no _testing staged: its source is ignored
+    t = root / "bt/python/hl7core/_testing.cpython-312-x86_64-linux-gnu.so"
+    t.write_text("")
+    os.utime(t, (1000, 1000))
+    assert "_testing" in pb.check("bt", root) and "older than bindings/python/src/testing.cpp" in pb.check("bt", root)
+    os.utime(t, (2500, 2500))
+    assert pb.check("bt", root) is None
+
+
+def test_bench_module_optional(tmp_path):  # frugal: verifies ISS-313
+    """Regression: _bench is built only with HL7CORE_BUILD_BENCH, so a stage with _core and no _bench is fresh; a staged
+    _bench is still checked for staleness."""
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={"core/bench_c/src/scan.cpp": 2000})
+    (root / "bt/python/hl7core/_bench.cpython-312-x86_64-linux-gnu.so").unlink()
+    assert pb.check("bt", root) is None
+    b = root / "bt/python/hl7core/_bench.cpython-312-x86_64-linux-gnu.so"
+    b.write_text("")
+    os.utime(b, (1000, 1000))
+    assert "_bench" in pb.check("bt", root)
 
 
 def test_core_only_source_does_not_flag_older_bench(tmp_path):  # frugal: verifies REQ-073
@@ -86,3 +112,23 @@ def test_bench_source_newer_than_bench_is_stale(tmp_path):  # frugal: verifies R
 def test_shared_source_flags_the_older_module(tmp_path):  # frugal: verifies REQ-073
     root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/src/a.cpp": 2000})
     assert "_bench" in pb.check("bt", root)
+
+
+@pytest.mark.parametrize("init,why", [("raise ImportError('fake broken build')", "does not import (ImportError: fake broken build)"),
+                                      ("", "has no Session")])
+def test_staged_build_that_does_not_import_fails_not_skips(tmp_path, init, why):  # frugal: verifies REQ-073
+    """Regression: a staged build that passes the mtime check but whose hl7core does not import (or lacks Session) made
+    tests/hl7core_py/conftest.py's importorskip skip the whole directory; it must fail and name `cmake --build`."""
+    import subprocess
+    root = Path(__file__).resolve().parents[2]
+    stage = tmp_path / "bt/python/hl7core"
+    stage.mkdir(parents=True)
+    for m in pb.MODULES:   # empty extensions, newer than every source: check() passes
+        (stage / f"{m}.cpython-312-x86_64-linux-gnu.so").write_text("")
+    (stage / "__init__.py").write_text(init + "\n")
+    env = dict(os.environ, HL7CORE_PY_BUILD=str(tmp_path / "bt"))
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/hl7core_py/test_pybuild_probe.py"],
+                       cwd=root, env=env, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    assert r.returncode not in (0, 5), out[-2000:]
+    assert why in out and "cmake --build" in out and "skipped" not in out, out[-2000:]

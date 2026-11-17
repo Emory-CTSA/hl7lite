@@ -7,7 +7,7 @@
 
 namespace hl7core {
 
-// Shape counters of the number decode (for_each_number, decode_numbers): which kernel took how many tokens, how often
+// Shape counters of the number decode (for_each_number_f64, decode_numbers_f64): which kernel took how many tokens, how often
 // a shape was sniffed, locked and lost. Counted only when the build defines HL7CORE_NUMBER_STATS=1 (every counting
 // site expands to nothing otherwise, so the default build pays nothing); per thread, cumulative until reset. Every
 // non-empty token is counted once, in exactly one tok_* field (the sum equals parsed + bad). Counts only, no text.

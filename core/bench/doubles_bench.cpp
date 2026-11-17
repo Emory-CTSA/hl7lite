@@ -1,6 +1,6 @@
-// Double vs float32 engine on the same data (ISS-072, REQ-043/REQ-059): decode_numbers(double*) next to decode_floats(float*) on
+// Double vs float32 engine on the same data (ISS-072, REQ-043/REQ-059): decode_numbers_f64 next to decode_floats(float*) on
 // decimal-heavy and integer long fields (300 tokens per field, '~' separated). Rows print: id  tokens/field  f64 cycles/token
-// f32 cycles/token  f64/f32 ratio  f64 callback-sink cycles/token (for_each_number; TSC reference cycles, minimum over reps). Every field is checked against std::from_chars<double>
+// f32 cycles/token  f64/f32 ratio  f64 callback-sink cycles/token (for_each_number_f64; TSC reference cycles, minimum over reps). Every field is checked against std::from_chars<double>
 // (f64) and <float> (f32) before timing; a mismatch aborts. Tokens have at most 7 digits so both engines convert them all.
 // Usage: hl7core_doubles_bench [--reps=N] [--filter=SUBSTR] [--cpu=N] [--list]
 // Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_doubles_bench).
@@ -74,7 +74,7 @@ Row make(std::string id, unsigned tokens, unsigned nfields, std::uint64_t seed, 
   return row;
 }
 
-struct Cb {};  // f64 through the callback sink (for_each_number) instead of the array sink
+struct Cb {};  // f64 through the callback sink (for_each_number_f64) instead of the array sink
 
 // Timed calls go through out-of-line functions (see ints_bench.cpp).
 __attribute__((noinline)) std::size_t decode_one(std::string_view f, const hl7core::Separators& seps, double* out, hl7core::NumberCounts& c) {

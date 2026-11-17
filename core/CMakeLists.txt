@@ -24,10 +24,48 @@ target_include_directories(hl7core_c PUBLIC
     $<INSTALL_INTERFACE:include>)
 set_target_properties(hl7core_c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
+# Shared C ABI library libhl7core-c (ISS-312), beside the static one: SOVERSION is HL7C_ABI_VERSION read from the header. It exports
+# only hl7c_*: hidden visibility for c_api.cpp, and on ELF a version script hides the symbols of the static hl7core linked into it.
+# frugal: ISS-312
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/include/hl7core/hl7core_c.h _hl7c_abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
+string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _hl7c_abi_m "${_hl7c_abi_line}")
+if(NOT CMAKE_MATCH_1)
+    message(FATAL_ERROR "HL7C_ABI_VERSION not found in include/hl7core/hl7core_c.h")
+endif()
+set(HL7C_ABI_SOVERSION ${CMAKE_MATCH_1})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/hl7core/hl7core_c.h)
+add_library(hl7core_c_shared SHARED src/c_api.cpp)
+target_link_libraries(hl7core_c_shared PRIVATE hl7core)
+target_include_directories(hl7core_c_shared PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
+    $<INSTALL_INTERFACE:include/hl7core>
+    $<INSTALL_INTERFACE:include>)
+set_target_properties(hl7core_c_shared PROPERTIES OUTPUT_NAME hl7core-c SOVERSION ${HL7C_ABI_SOVERSION}
+                      CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+if(NOT APPLE AND NOT WIN32)
+    set(_hl7c_map ${CMAKE_CURRENT_BINARY_DIR}/hl7core-c.map)
+    file(WRITE ${_hl7c_map} "{ global: hl7c_*; local: *; };\n")
+    target_link_options(hl7core_c_shared PRIVATE "LINKER:--version-script=${_hl7c_map}")
+    set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_map})
+endif()
+
+# Catch2 cases as ctest entries, one per TEST_CASE, named PREFIX + the TEST_CASE name with '_' for ' ' (frugal selects by name,
+# ISS-371): tests/ctest_names.cmake rewrites the discovered names after catch_discover_tests' own POST_BUILD step; the TEST_CASE
+# argument is unchanged. Callers include(Catch) first. frugal: implements ISS-248
+set(HL7CORE_CTEST_NAMES_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tests/ctest_names.cmake)
+function(hl7core_catch_tests target prefix)
+    catch_discover_tests(${target} TEST_PREFIX "${prefix}" DISCOVERY_MODE POST_BUILD PROPERTIES LABELS unit)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DMODE=rewrite -DDIR=${CMAKE_CURRENT_BINARY_DIR} -DTARGET=${target}
+                -P ${HL7CORE_CTEST_NAMES_SCRIPT}
+        VERBATIM)
+endfunction()
+
 if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON)
     add_subdirectory(testing)   # ISS-182: fixtures live outside the library
 endif()
-if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON OR HL7CORE_BUILD_BENCH)
+if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # Python alone needs no bench_c: _bench is built only with HL7CORE_BUILD_BENCH (ISS-313)
     add_subdirectory(bench_c)   # ISS-184: scan hooks live outside hl7core_c
 endif()
 if(HL7CORE_BUILD_SCHEMAGEN)
@@ -70,7 +108,8 @@ if(HL7CORE_INSTALL)
     include(CMakePackageConfigHelpers)
     set_target_properties(hl7core PROPERTIES EXPORT_NAME hl7core VERSION ${PROJECT_VERSION})
     set_target_properties(hl7core_c PROPERTIES EXPORT_NAME hl7core_c VERSION ${PROJECT_VERSION})
-    install(TARGETS hl7core hl7core_c EXPORT hl7core-targets
+    set_target_properties(hl7core_c_shared PROPERTIES EXPORT_NAME hl7core_c_shared)   # ISS-312
+    install(TARGETS hl7core hl7core_c hl7core_c_shared EXPORT hl7core-targets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

@@ -11,6 +11,8 @@ checks the library's exported `hl7c_*` symbols (nm). Any difference fails and sa
 version bump) or VERSION CHANGED. Intended change: `cmake --build <dir> --target abi_surface_update`, review the diff of
 `abi_surface.txt`, and add an entry here. Breaking changes need a version bump first (or, while stability is undeclared,
 `--target abi_surface_update_breaking`). `abi_surface_detects_drift` is the in-process negative test.
+ctest `abi_surface_shared` runs the same check on the shared libhl7core-c (ISS-312) and also fails if its dynamic symbol table exports
+anything other than `hl7c_*`.
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.

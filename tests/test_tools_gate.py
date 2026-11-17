@@ -155,6 +155,22 @@ def test_identical_code_passes_without_timing(tmp_path, monkeypatch):
     assert gate.main(["reg", str(ra), str(rb)]) == 0
 
 
+def test_copied_runners_in_one_tree_are_never_identical(tmp_path):
+    """Regression: two runners copied under build/meas/... both walked up to build/ and compared it with itself."""
+    (tmp_path / "core").mkdir()
+    (tmp_path / "core" / "libhl7core.a").write_text("x")
+    meas = tmp_path / "meas" / "iss"
+    meas.mkdir(parents=True)
+    for n in ("runner_A", "runner_B"):
+        (meas / n).write_text("")
+    assert gate.tree_of(meas / "runner_A") is None
+    assert not gate.identical(meas / "runner_A", meas / "runner_B", hash_fn=lambda p: "h")
+    built = tmp_path / "bench/runners/hl7core"
+    built.mkdir(parents=True)
+    (built / "hl7core_runner").write_text("")
+    assert not gate.identical(built / "hl7core_runner", built / "hl7core_runner", hash_fn=lambda p: "h")  # same tree
+
+
 def test_keep_needs_target():
     with pytest.raises(SystemExit) as e:
         gate.main(["keep", "a", "b"])
