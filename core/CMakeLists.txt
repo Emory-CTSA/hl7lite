@@ -25,7 +25,9 @@ target_include_directories(hl7core_c PUBLIC
 set_target_properties(hl7core_c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # Shared C ABI library libhl7core-c (ISS-312), beside the static one: SOVERSION is HL7C_ABI_VERSION read from the header. It exports
-# only hl7c_*: hidden visibility for c_api.cpp, and on ELF a version script hides the symbols of the static hl7core linked into it.
+# only hl7c_* on every platform: hidden visibility for c_api.cpp; the symbols of the static hl7core linked into it are hidden by a
+# version script (ELF) or an exported-symbols list (Mach-O); on Windows HL7C_API is dllexport while building it and dllimport for
+# its consumers (HL7C_BUILDING_SHARED / HL7C_SHARED), so the DLL exports the HL7C_API functions only. macOS/Windows: untested.
 # frugal: ISS-312
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/include/hl7core/hl7core_c.h _hl7c_abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
 string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _hl7c_abi_m "${_hl7c_abi_line}")
@@ -43,7 +45,14 @@ target_include_directories(hl7core_c_shared PUBLIC
     $<INSTALL_INTERFACE:include>)
 set_target_properties(hl7core_c_shared PROPERTIES OUTPUT_NAME hl7core-c SOVERSION ${HL7C_ABI_SOVERSION}
                       CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-if(NOT APPLE AND NOT WIN32)
+if(WIN32)
+    target_compile_definitions(hl7core_c_shared PRIVATE HL7C_BUILDING_SHARED INTERFACE HL7C_SHARED)
+elseif(APPLE)
+    set(_hl7c_exports ${CMAKE_CURRENT_BINARY_DIR}/hl7core-c.exports)
+    file(WRITE ${_hl7c_exports} "_hl7c_*\n")
+    target_link_options(hl7core_c_shared PRIVATE "LINKER:-exported_symbols_list,${_hl7c_exports}")
+    set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_exports})
+else()
     set(_hl7c_map ${CMAKE_CURRENT_BINARY_DIR}/hl7core-c.map)
     file(WRITE ${_hl7c_map} "{ global: hl7c_*; local: *; };\n")
     target_link_options(hl7core_c_shared PRIVATE "LINKER:--version-script=${_hl7c_map}")

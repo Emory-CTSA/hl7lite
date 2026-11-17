@@ -12,7 +12,7 @@ version bump) or VERSION CHANGED. Intended change: `cmake --build <dir> --target
 `abi_surface.txt`, and add an entry here. Breaking changes need a version bump first (or, while stability is undeclared,
 `--target abi_surface_update_breaking`). `abi_surface_detects_drift` is the in-process negative test.
 ctest `abi_surface_shared` runs the same check on the shared libhl7core-c (ISS-312) and also fails if its dynamic symbol table exports
-anything other than `hl7c_*`.
+anything other than `hl7c_*`; `abi_surface_detects_foreign_export` proves that check fails (a stub nm adds one non-`hl7c_*` symbol).
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
@@ -217,6 +217,9 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
   `NumberCount` alias removed (use `NumberCounts`, ISS-087); `time_counter_name` defined in time.cpp.
 - **ABI 6 frozen** (5f, ISS-235, owner A2 2026-11-15): from here on a removal or change needs an `HL7C_ABI_VERSION` bump; additive
   items only, recorded here (compat/abi6/README.md: no further exception).
+- **`HL7C_API` export macro** (ISS-312 follow-up, no ABI change): on Windows `__declspec(dllexport)` while building libhl7core-c
+  (`HL7C_BUILDING_SHARED`), `__declspec(dllimport)` for consumers of `hl7core::hl7core_c_shared` (`HL7C_SHARED`), empty for the static
+  library; macOS hides non-`_hl7c_*` symbols with an exported-symbols list. Linux unchanged. macOS/Windows untested.
 
 ## ABI 5 (`HL7C_ABI_VERSION` 5)
 - Added (ABI 4 -> 5): bed-centric sessions `hl7c_session_*`, `hl7c_profile_*`, `hl7c_bed_error_*` (ISS-132, REQ-068).

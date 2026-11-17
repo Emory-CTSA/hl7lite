@@ -92,6 +92,14 @@ add_test(NAME abi_surface COMMAND abi_surface_test check $<TARGET_FILE:hl7core_c
 # frugal: verifies ISS-312 the shared libhl7core-c: same surface, and its dynamic symbol table exports hl7c_* only
 add_test(NAME abi_surface_shared COMMAND abi_surface_test check $<TARGET_FILE:hl7core_c_shared> ${HL7C_NM})
 add_test(NAME abi_surface_detects_drift COMMAND abi_surface_test selftest)
+# frugal: verifies ISS-312 the export check itself: a stub nm adds one non-hl7c_* symbol, which check must report (and fail on)
+if(UNIX)
+    add_test(NAME abi_surface_detects_foreign_export COMMAND abi_surface_test check $<TARGET_FILE:hl7core_c_shared>
+             "sh ${CMAKE_CURRENT_SOURCE_DIR}/nm_foreign_stub.sh")
+    set_tests_properties(abi_surface_detects_foreign_export PROPERTIES ENVIRONMENT HL7C_REAL_NM=${HL7C_NM}
+        PASS_REGULAR_EXPRESSION "abi_surface: PROBLEM: shared library exports a non-hl7c_\\* symbol: stub_foreign_export"
+        FAIL_REGULAR_EXPRESSION "abi_surface: ok")
+endif()
 add_custom_target(abi_surface_update COMMAND abi_surface_test update $<TARGET_FILE:hl7core_c> ${HL7C_NM}
                   COMMENT "Rewrite core/tests/abi_surface.txt (record the change in docs/ABI_CHANGES.md)")
 add_custom_target(abi_surface_update_breaking COMMAND abi_surface_test update --allow-breaking $<TARGET_FILE:hl7core_c> ${HL7C_NM}

@@ -87,8 +87,8 @@ void fail(const char* api, string_view s, const char* what, std::size_t got, std
 // frugal: verifies REQ-050
 // One field through every API on an exact-size copy; capacities: all, and 1 (stored prefix and whole-text counts).
 void check_field(string_view in) {
-  const auto buf = std::make_unique<char[]>(in.size());
-  std::memcpy(buf.get(), in.data(), in.size());
+  const auto buf = std::make_unique<char[]>(in.size() ? in.size() : 1);   // GCC 13 -Wstringop-overflow on size 0
+  if (!in.empty()) std::memcpy(buf.get(), in.data(), in.size());
   const string_view s(buf.get(), in.size());
   const std::vector<string_view> tk = tokens(s);
 

@@ -28,7 +28,11 @@
 extern "C" {
 #endif
 
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(HL7C_BUILDING_SHARED) /* building libhl7core-c (DLL) */
+#define HL7C_API __declspec(dllexport)
+#elif defined(_WIN32) && defined(HL7C_SHARED) /* consumer of the DLL (set by hl7core::hl7core_c_shared) */
+#define HL7C_API __declspec(dllimport)
+#elif defined(_WIN32) /* static hl7core_c */
 #define HL7C_API
 #else
 #define HL7C_API __attribute__((visibility("default")))
