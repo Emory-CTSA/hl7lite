@@ -8,7 +8,7 @@
 "core/include/hl7core/engines/*", "core/include/hl7core/generated/code_tables.hpp", "core/include/hl7core/generated/engine_ids.hpp", "core/include/hl7core/generated/field_types.hpp"],
    "shared": ["core/tests/test_util.hpp", "core/tests/text_helpers.hpp", "core/tests/golden_replay.hpp", "core/tests/time_ref.hpp", "core/tests/fixtures/perf/*", "core/tests/perf_hashes.txt", "core/tests/extract_oracle.txt", "core/testing/*"],
    "depends_on": []},
-  {"name": "cabi", "tests": ["core/tests/abi_surface_test.cpp", "core/tests/capi_test.cpp", "core/tests/conformance/conformance_test.cpp"],
+  {"name": "cabi", "tests": ["core/tests/abi_surface_test.cpp", "core/tests/capi_test.cpp", "core/tests/conformance/conformance_test.cpp", "tests/test_cabi_wrapper.py"],
    "srcs": ["core/src/c_api.cpp"],
    "surface": ["core/include/hl7core/hl7core_c.h"],
    "shared": ["core/tests/c/*", "core/tests/compat/*", "core/tests/abi_surface.txt", "core/tests/digests.txt", "core/tests/canon_dump.cpp"],
