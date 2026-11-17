@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "hl7core/generated/engine_ids.hpp"
+#include "hl7core/kernels/simd.hpp"  // SimdTier
 #include "records.hpp"
 
 namespace hl7core {
@@ -185,7 +186,7 @@ inline int utf8_decode(const std::uint8_t* p, const std::uint8_t* end, std::uint
 // frugal: ISS-151
 bool valid_utf8(std::string_view s);
 namespace detail {
-enum class Scan;  // message.hpp
+using Scan = SimdTier;  // as in message.hpp
 // valid_utf8 on one path (a path the build lacks runs scalar); the scalar path is the reference.
 bool valid_utf8_as(Scan k, std::string_view s);
 }  // namespace detail

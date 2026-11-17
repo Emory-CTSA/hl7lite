@@ -12,6 +12,13 @@
 namespace hl7core {
 
 namespace detail {
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of for_each_split: scalar (split_memchr), sse2 (16-byte masks), avx2 (32-byte masks, then 16).
+inline constexpr TierSet kSplitTiers = tier_bit(SimdTier::scalar) | (HL7CORE_NUMBER_WINDOW ? tier_bit(SimdTier::sse2) : 0u) |
+                                       (HL7CORE_NUMBER_WINDOW32 ? tier_bit(SimdTier::avx2) : 0u);
+inline constexpr SimdTier kSplitTier = pick(kMaxTier, kSplitTiers);
+
 // One memchr per piece: the reference form, and the whole of for_each_split without SSE2.
 template <class F>
 inline void split_memchr(std::string_view sv, char sep, F&& f) {
@@ -31,9 +38,9 @@ inline void split_memchr(std::string_view sv, char sep, F&& f) {
 // A separator mask per block (AVX2 32 bytes, SSE2 16), the pieces emitted by tzcnt/blsr with no call per piece (S5-F). Fields under 32 (16)
 // bytes use an overlapping load of the last block, or two overlapping 8-byte loads under 16, so no byte outside the view is read. A block
 // without a separator hands the rest of the piece to memchr (long pieces: memchr runs at 32 bytes a cycle). Same pieces, in the same order,
-// as split_memchr.
+// as split_memchr. W: sse2 or avx2 (the 32-byte blocks).
 // frugal: DES-031
-template <class F>
+template <SimdTier W, class F>
 inline void split_mask(std::string_view sv, char sep, F&& f) {
   const char* const base = sv.data();
   const std::size_t n = sv.size();
@@ -45,7 +52,7 @@ inline void split_mask(std::string_view sv, char sep, F&& f) {
   };
   std::size_t i = 0;
 #if HL7CORE_NUMBER_WINDOW32
-  if (n >= 32) {
+  if constexpr (W == SimdTier::avx2) if (n >= 32) {
     const __m256i vs = _mm256_set1_epi8(sep);
     while (i + 32 <= n) {
       std::uint32_t m = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(base + i)), vs)));
@@ -110,14 +117,18 @@ inline void split_mask(std::string_view sv, char sep, F&& f) {
 }  // namespace detail
 
 // Calls f(piece) for each piece of sv split on sep (empty pieces included; an empty sv gives one empty piece).
+// T: the tier (default: the highest for_each_split has in this build; see detail::kSplitTiers).
 // frugal: DES-016
-template <class F>
+template <SimdTier T = detail::kSplitTier, class F>
 inline void for_each_split(std::string_view sv, char sep, F&& f) {
+  [[maybe_unused]] constexpr SimdTier R = detail::run_tier<T, detail::kSplitTiers>();
 #if HL7CORE_NUMBER_WINDOW
-  detail::split_mask(sv, sep, f);
-#else
-  detail::split_memchr(sv, sep, f);
+  if constexpr (R != SimdTier::scalar) {
+    detail::split_mask<R>(sv, sep, f);
+    return;
+  }
 #endif
+  detail::split_memchr(sv, sep, f);
 }
 
 // frugal: DES-016

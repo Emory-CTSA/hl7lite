@@ -1907,13 +1907,13 @@ void float_row(const string& id, const FloatSetup& s, Data& warm, Data& cold) {
           [](const Data& d) { return static_cast<double>(d.units.size()); }, &warm, &cold);
 }
 // production decode_floats over the whole buffer (one big field), against from_chars token by token
-template <bool Window>
+template <SimdTier T>
 void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& cold) {
   {
     const Data d = make_float_data(s, 1 << 16);
     std::vector<float> out(d.units.size() + 16);
     NumberCounts c;
-    const std::size_t m = detail::decode_floats_impl<Window>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c);
+    const std::size_t m = detail::decode_floats_impl<T>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c);
     std::vector<float> ref;
     std::size_t wide = 0;   // tokens the D2 range rules refuse (ref_f32 is the reference: from_chars bits for the rest)
     for (const Unit& u : d.units) {
@@ -1933,7 +1933,7 @@ void float_prod_row(const string& id, const FloatSetup& s, Data& warm, Data& col
             static std::vector<float> out;
             if (out.size() < d.units.size() + 16) out.resize(d.units.size() + 16);
             NumberCounts c;
-            g_sink_u = detail::decode_floats_impl<Window>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c) + c.bad;
+            g_sink_u = detail::decode_floats_impl<T>(string_view(d.buf.data(), d.buf.size()), Separators{}, out.data(), out.size(), c) + c.bad;
           },
           [](const Data& d) { return static_cast<double>(d.units.size()); }, &warm, &cold);
 }
@@ -1964,8 +1964,8 @@ void bench_floats() {
     float_row<FFromChars, true>("floats/" + s.name + "+k/from_chars", s, warm, cold);
     float_row<FByte, true>("floats/" + s.name + "+k/byte", s, warm, cold);
     float_row<FSwar, true>("floats/" + s.name + "+k/swar", s, warm, cold);
-    float_prod_row<true>("floats/" + s.name + "+kd/prod_f32", s, warm, cold);
-    float_prod_row<false>("floats/" + s.name + "+kd/prod_f32_scalar", s, warm, cold);
+    float_prod_row<detail::kF32Tier>("floats/" + s.name + "+kd/prod_f32", s, warm, cold);
+    float_prod_row<SimdTier::scalar>("floats/" + s.name + "+kd/prod_f32_scalar", s, warm, cold);
     float_row<FFromChars, false>("floats/" + s.name + "/from_chars", s, warm, cold);
     float_row<FByte, false>("floats/" + s.name + "/byte", s, warm, cold);
     float_row<FSwar, false>("floats/" + s.name + "/swar", s, warm, cold);

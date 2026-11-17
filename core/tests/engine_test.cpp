@@ -250,6 +250,28 @@ TEST_CASE("engines: registry, ids and names", "[engine]") {
   CHECK(n == Engines::size);
 }
 
+// caps.simd is the tier decode runs in this build, from the build macros: decode_ints and decode_floats have no sse2 tier, so an
+// SSE2 build reports scalar for them (ISS-210: it reported sse2); f64 has sse2 (w16) and avx2 (lock8); the rest are scalar.
+// frugal: verifies ISS-210
+TEST_CASE("engines: caps.simd is the tier the kernel runs in this build", "[engine]") {
+  constexpr SimdTier lock_tier = HL7CORE_NUMBER_WINDOW32 ? SimdTier::avx2 : SimdTier::scalar;
+  constexpr SimdTier f64_tier = HL7CORE_NUMBER_WINDOW32 ? SimdTier::avx2 : HL7CORE_NUMBER_WINDOW ? SimdTier::sse2 : SimdTier::scalar;
+  CHECK(I16::kCaps.simd == lock_tier);
+  CHECK(I32::kCaps.simd == lock_tier);
+  CHECK(U16::kCaps.simd == lock_tier);
+  CHECK(U32::kCaps.simd == lock_tier);
+  CHECK(F32::kCaps.simd == lock_tier);
+  CHECK(F64::kCaps.simd == f64_tier);
+  Engines::for_each_type([&](auto t) {
+    using E = typename decltype(t)::type;
+    INFO(E::kCaps.name);
+    if (E::kCaps.kind != ValueKind::i16 && E::kCaps.kind != ValueKind::i32 && E::kCaps.kind != ValueKind::u16 && E::kCaps.kind != ValueKind::u32 &&
+        E::kCaps.kind != ValueKind::f32 && E::kCaps.kind != ValueKind::f64)
+      CHECK(E::kCaps.simd == SimdTier::scalar);
+    CHECK(engine_ops(E::kId)->caps.simd == E::kCaps.simd);
+  });
+}
+
 TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[engine]") {
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());

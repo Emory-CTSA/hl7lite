@@ -410,19 +410,26 @@ HL7CORE_HOT std::size_t ints_tiny(const char* p, const char* end, char rep, char
 // frugal: REQ-048
 // frugal: DES-028
 namespace detail {
-template <class I>
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of decode_ints: scalar, avx2 (lock and window kernels); kIntsTier is its default and IntEngine's caps tier.
+inline constexpr TierSet kIntsTiers = tier_bit(SimdTier::scalar) | (HL7CORE_NUMBER_WINDOW32 ? tier_bit(SimdTier::avx2) : 0u);
+inline constexpr SimdTier kIntsTier = pick(kMaxTier, kIntsTiers);
+
+template <class I, SimdTier T = kIntsTier>
 inline std::size_t decode_ints_impl(std::string_view obx5, const Separators& seps, I* out, std::size_t cap, IntCount& c) {
+  [[maybe_unused]] constexpr bool kAvx2 = run_tier<T, kIntsTiers>() == SimdTier::avx2;
   c = IntCount{};
   const char* p = obx5.data();
   const char* const end = p + obx5.size();
   const char rep = seps.rep, comp = seps.comp;
   std::size_t j = 0;
 #if HL7CORE_NUMBER_WINDOW32
-  const bool lockable = !detail::is_number_char(rep) && !detail::is_number_char(comp);
-  unsigned skip = 0, wait = 1;  // scalar tokens before the next lock attempt; the pause after a failed attempt doubles up to 64
-  unsigned cool = 0, backoff = 9;  // the same for the typed window
-  bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
-  const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
+  [[maybe_unused]] const bool lockable = kAvx2 && !detail::is_number_char(rep) && !detail::is_number_char(comp);
+  [[maybe_unused]] unsigned skip = 0, wait = 1;  // scalar tokens before the next lock attempt; the pause after a failed attempt doubles up to 64
+  [[maybe_unused]] unsigned cool = 0, backoff = 9;  // the same for the typed window
+  [[maybe_unused]] bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
+  [[maybe_unused]] const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
 #endif
   while (p != end) {
     if (*p == rep || *p == comp) {  // empty token
@@ -430,7 +437,7 @@ inline std::size_t decode_ints_impl(std::string_view obx5, const Separators& sep
       continue;
     }
 #if HL7CORE_NUMBER_WINDOW32
-    if (lockable) {
+    if constexpr (kAvx2) if (lockable) {
       if (skip) {
         --skip;
       } else if (detail::ints_lock<I>(p, end, rep, comp, out, cap, j, c, pm_hint)) {
@@ -458,7 +465,7 @@ inline std::size_t decode_ints_impl(std::string_view obx5, const Separators& sep
 #endif
     const char* const t = p;
 #if HL7CORE_NUMBER_WINDOW32
-    if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
+    if constexpr (kAvx2) if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
       const __m128i v16 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
       const unsigned m16 = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vrep)), _mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vcomp)))));
       if (m16) p += std::countr_zero(m16);
@@ -479,14 +486,15 @@ inline std::size_t decode_ints_impl(std::string_view obx5, const Separators& sep
 }
 }  // namespace detail
 
-template <class I>
+// T: the tier (default: the highest decode_ints has in this build; see detail::kIntsTiers).
+template <class I, SimdTier T = detail::kIntsTier>
 inline std::size_t decode_ints(std::string_view obx5, const Separators& seps, I* out, std::size_t cap, IntCount& c) {
   static_assert(detail::kIntType<I>, "decode_ints: I must be int16_t, uint16_t, int32_t or uint32_t");
   if (obx5.size() < 16) {  // S3a: no window or lock fits a field this short
     c = IntCount{};
     return detail::ints_tiny<I>(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
   }
-  return detail::decode_ints_impl<I>(obx5, seps, out, cap, c);
+  return detail::decode_ints_impl<I, T>(obx5, seps, out, cap, c);
 }
 
 }  // namespace hl7core

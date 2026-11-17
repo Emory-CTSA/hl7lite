@@ -402,3 +402,26 @@ TEST_CASE("text for_each_split equals the memchr form for every length, density 
       REQUIRE(want == got);
     }
 }
+
+// Every tier for_each_split has in this build (sse2 16-byte masks, avx2 32-byte masks) gives the scalar tier's pieces, byte for byte,
+// for every length 0..80 (across the 8-, 16- and 32-byte block edges) and separator density, in exact-size buffers.
+// frugal: verifies ISS-307
+TEST_CASE("text for_each_split: every compiled tier equals the scalar tier") {
+  std::mt19937_64 g(0x307);
+  using Pieces = std::vector<std::pair<const char*, std::size_t>>;
+  for (std::size_t n = 0; n <= 80; ++n)
+    for (unsigned round = 0; round < 60; ++round) {
+      const unsigned dens = 1 + round % 20;
+      const auto buf = std::make_unique<char[]>(n ? n : 1);
+      for (std::size_t i = 0; i < n; ++i) buf[i] = g() % dens == 0 ? '^' : 'a';
+      const std::string_view sv(buf.get(), n);
+      Pieces want;
+      for_each_split<SimdTier::scalar>(sv, '^', [&](std::string_view p) { want.emplace_back(p.data(), p.size()); });
+      detail::for_each_tier<detail::kSplitTiers>([&](auto t) {
+        Pieces got;
+        for_each_split<decltype(t)::value>(sv, '^', [&](std::string_view p) { got.emplace_back(p.data(), p.size()); });
+        INFO("tier " << static_cast<unsigned>(decltype(t)::value) << " len " << n);
+        REQUIRE(want == got);
+      });
+    }
+}

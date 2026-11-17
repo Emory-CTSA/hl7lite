@@ -23,16 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include "hl7core/kernels/simd.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, SimdTier (delimiter-scan paths)
 #include "hl7core/separators.hpp"
-
-// Delimiter-scan implementations. HL7CORE_FORCE_SCALAR (a compile definition) disables the vector paths; the scalar
-// loop stays reachable as a reference through detail::parse_as either way.
-#if !defined(HL7CORE_FORCE_SCALAR) && (defined(__SSE2__) || defined(_M_X64))
-#define HL7CORE_HAVE_SSE2 1
-#endif
-#if !defined(HL7CORE_FORCE_SCALAR) && defined(__AVX2__)
-#define HL7CORE_HAVE_AVX2 1
-#endif
 
 namespace hl7core {
 
@@ -111,7 +103,7 @@ class IndexBuf {
   std::size_t size_ = 0, cap_ = 0;
 };
 
-enum class Scan { scalar, sse2, avx2 };
+using Scan = SimdTier;  // the delimiter-scan tier (owner 2026-11-16 Q1)
 Status parse_as(Scan, std::string_view, Message&);
 Status parse_as(Scan, std::string_view, Message&, ParseOptions);
 // True when this build contains the given scan path (scalar always).

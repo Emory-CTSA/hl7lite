@@ -130,6 +130,8 @@ TEST_CASE("corpus split matches the canonical vectors of the bench conformance t
 }
 
 // frugal: verifies REQ-016
+// frugal: verifies ISS-307
+// frugal: verifies ISS-216
 TEST_CASE("corpus split agrees with the regex reference on seeded random terminator soup") {
   std::mt19937_64 rng(777);
   const char* tok[] = {"\r", "\n", "\r\n", "A", "B", "  ", "\r\r", "MSH|x"};
@@ -141,6 +143,23 @@ TEST_CASE("corpus split agrees with the regex reference on seeded random termina
     const Recs got = split(d);
     INFO("stream size " << d.size());
     REQUIRE(got == reference(d));
+  }
+  // find_boundary: every tier it has in this build equals the scalar tier from every scan start, on streams long enough for the
+  // 32-byte block pairs and the memchr jump (long LF-free runs), in exact-size heap buffers (a read past the end is an ASan finding).
+  for (int i = 0; i < kStreams / 10; ++i) {
+    string d;
+    const int n = static_cast<int>(rng() % 160);
+    for (int k = 0; k < n; ++k) d += rng() % 40 ? tok[rng() % 8] : string(rng() % 400, 'x');
+    const auto buf = std::make_unique<char[]>(d.size() ? d.size() : 1);
+    if (!d.empty()) std::memcpy(buf.get(), d.data(), d.size());
+    INFO("stream size " << d.size());
+    for (std::size_t from = 0; from <= d.size(); ++from) {
+      const std::size_t want = detail::find_boundary<SimdTier::scalar>(buf.get(), d.size(), from);
+      detail::for_each_tier<detail::kBoundaryTiers>([&](auto t) {
+        INFO("tier " << static_cast<unsigned>(decltype(t)::value) << " from " << from);
+        REQUIRE(detail::find_boundary<decltype(t)::value>(buf.get(), d.size(), from) == want);
+      });
+    }
   }
 }
 

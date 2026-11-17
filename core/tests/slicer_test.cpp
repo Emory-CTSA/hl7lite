@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -259,4 +260,25 @@ TEST_CASE("slicer: uses the message's own separators, subcomponent included") {
   CHECK((r[0].text == "a" && r[1].text == "d" && r[2].text == "e" && r[3].text == "h"));
   // the default delimiters are plain text here
   CHECK(run("a^b&c", p, s, How::dispatch)[0].text == "a^b&c");
+}
+
+// Every tier delim_mask16 has in this build equals its scalar tier for every start and tail (0..16 bytes past `from`, the last block
+// read through the zero-padded copy), with zero, one or three distinct delimiters, in exact-size buffers.
+// frugal: verifies ISS-307
+TEST_CASE("slicer: delim_mask16, every compiled tier equals the scalar tier") {
+  std::mt19937_64 g(0x307);
+  static const char alphabet[] = "ab^~&|\\x";
+  for (std::size_t n = 0; n <= 48; ++n)
+    for (unsigned round = 0; round < 20; ++round) {
+      const auto buf = std::make_unique<char[]>(n ? n : 1);
+      for (std::size_t i = 0; i < n; ++i) buf[i] = alphabet[g() % (sizeof alphabet - 1)];
+      for (std::size_t from = 0; from < n; ++from)
+        for (const char* d : {"^~&", "^^^", "zzz"}) {
+          const unsigned want = hl7core::detail::delim_mask16<hl7core::SimdTier::scalar>(buf.get(), from, n, d[0], d[1], d[2]);
+          hl7core::detail::for_each_tier<hl7core::detail::kDelimTiers>([&](auto t) {
+            INFO("tier " << static_cast<unsigned>(decltype(t)::value) << " n " << n << " from " << from);
+            REQUIRE(hl7core::detail::delim_mask16<decltype(t)::value>(buf.get(), from, n, d[0], d[1], d[2]) == want);
+          });
+        }
+    }
 }

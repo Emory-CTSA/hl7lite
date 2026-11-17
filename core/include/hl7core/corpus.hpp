@@ -5,7 +5,33 @@
 #include <string>
 #include <string_view>
 
+#include "hl7core/kernels/simd.hpp"  // SimdTier
+
 namespace hl7core {
+
+namespace detail {
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of find_boundary: scalar (memchr per LF), avx2 (LF/CR masks of 32-byte blocks).
+inline constexpr TierSet kBoundaryTiers =
+#if defined(HL7CORE_HAVE_AVX2)
+    tier_bit(SimdTier::scalar) | tier_bit(SimdTier::avx2);
+#else
+    kScalarOnly;
+#endif
+inline constexpr SimdTier kBoundaryTier = pick(kMaxTier, kBoundaryTiers);
+
+// find_boundary on tier R, one of kBoundaryTiers (defined in corpus.cpp for each).
+template <SimdTier R>
+std::size_t find_boundary_tier(const char* base, std::size_t n, std::size_t scan);
+
+// The first LF at k >= scan that is followed by LF or CR LF (the start of a terminator chain of at least two terminators),
+// or n. T: the tier (default: the highest find_boundary has in this build).
+template <SimdTier T = kBoundaryTier>
+inline std::size_t find_boundary(const char* base, std::size_t n, std::size_t scan) {
+  return find_boundary_tier<run_tier<T, kBoundaryTiers>()>(base, n, scan);
+}
+}  // namespace detail
 
 // How many separators of each kind were seen. A separator is a run of two or more line terminators ("\n" or "\r\n").
 struct SeparatorCounts {

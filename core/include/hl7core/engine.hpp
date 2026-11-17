@@ -44,7 +44,6 @@ namespace hl7core {
 
 // EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
 enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op, dec };
-enum class SimdTier : std::uint8_t { scalar, sse2, avx2 };
 
 
 // Result of one decode call. Fields an engine cannot produce stay 0. first_bad_pos is a byte offset into the field (never
@@ -77,7 +76,7 @@ struct EngineCaps {
   std::size_t elem_bytes;
   bool callback_sink;      // has for_each(field, seps, f)
   bool reports_bad_pos;    // fills ValueCount::first_bad_pos
-  SimdTier simd;           // best tier compiled into this build
+  SimdTier simd;           // the tier decode runs in this build (its kernel's default tier); scalar for engines without vector code
 };
 
 // What engines are built from. The time parser must outlive the engines.
@@ -100,15 +99,6 @@ concept Engine = requires(const E& e, std::string_view s, const Separators& sp, 
 };
 
 namespace detail {
-
-inline constexpr SimdTier kBuildTier =
-#if HL7CORE_NUMBER_WINDOW32
-    SimdTier::avx2;
-#elif HL7CORE_NUMBER_WINDOW
-    SimdTier::sse2;
-#else
-    SimdTier::scalar;
-#endif
 
 // [+-]digits{1,} that fits I (the decode_ints grammar); anything else is bad.
 template <class I>
@@ -196,7 +186,7 @@ class IntEngine {
  public:
   using value_type = I;
   static constexpr EngineId kId = Id;
-  static constexpr EngineCaps kCaps{kEngineNames[static_cast<std::size_t>(Id)], Kind, sizeof(I), false, false, detail::kBuildTier};
+  static constexpr EngineCaps kCaps{kEngineNames[static_cast<std::size_t>(Id)], Kind, sizeof(I), false, false, detail::kIntsTier};  // frugal: ISS-210
   IntEngine() = default;
   explicit IntEngine(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, I* out, std::size_t cap) const {
@@ -219,7 +209,7 @@ class F32 {
  public:
   using value_type = float;
   static constexpr EngineId kId = EngineId::f32;
-  static constexpr EngineCaps kCaps{"f32", ValueKind::f32, sizeof(float), false, false, detail::kBuildTier};
+  static constexpr EngineCaps kCaps{"f32", ValueKind::f32, sizeof(float), false, false, detail::kF32Tier};  // frugal: ISS-210
   F32() = default;
   explicit F32(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, float* out, std::size_t cap) const {
@@ -243,7 +233,7 @@ class F64 {
  public:
   using value_type = double;
   static constexpr EngineId kId = EngineId::f64;
-  static constexpr EngineCaps kCaps{"f64", ValueKind::f64, sizeof(double), false, false, detail::kBuildTier};
+  static constexpr EngineCaps kCaps{"f64", ValueKind::f64, sizeof(double), false, false, detail::kF64Tier};  // frugal: ISS-210
   F64() = default;
   explicit F64(const EngineContext&) {}
   ValueCount decode(std::string_view field, const Separators& seps, double* out, std::size_t cap) const {

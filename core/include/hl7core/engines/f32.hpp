@@ -669,22 +669,29 @@ HL7CORE_HOT bool float_one(const char* t, std::size_t n, float& v) {
 }  // namespace detail
 
 namespace detail {
-// UseWindow false: the scalar tier only, with the 16-byte token-end search (benchmark baseline). mark.bad(t): the start of every bad token;
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of decode_floats: scalar, avx2 (lock and window kernels); kF32Tier is its default and F32's caps tier.
+inline constexpr TierSet kF32Tiers = tier_bit(SimdTier::scalar) | (HL7CORE_NUMBER_WINDOW32 ? tier_bit(SimdTier::avx2) : 0u);
+inline constexpr SimdTier kF32Tier = pick(kMaxTier, kF32Tiers);
+
+// T: the tier (scalar: the token loop alone, no vector code). mark.bad(t): the start of every bad token;
 // mark.empty(): every empty position but a trailing one (only the scalar tier rejects a token or skips an empty one; the window and lock
 // kernels decline a window that holds either).
-template <bool UseWindow, class Mark = NoMark>
+template <SimdTier T, class Mark = NoMark>
 inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCounts& c, Mark mark = {}) {
+  [[maybe_unused]] constexpr bool kAvx2 = run_tier<T, kF32Tiers>() == SimdTier::avx2;
   c = NumberCounts{};
   const char* p = obx5.data();
   const char* const end = p + obx5.size();
   const char rep = seps.rep, comp = seps.comp;
   std::size_t j = 0;
 #if HL7CORE_NUMBER_WINDOW32
-  const bool lockable = !detail::is_number_char(rep) && !detail::is_number_char(comp);
-  unsigned skip = 0, wait = 32;  // scalar tokens or windows before the next lock attempt; the pause after a failed attempt doubles up to 256 (1 after a lock)
-  unsigned cool = 0, backoff = 9;  // the same for the window (9 .. 288)
-  bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
-  const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
+  [[maybe_unused]] const bool lockable = kAvx2 && !detail::is_number_char(rep) && !detail::is_number_char(comp);
+  [[maybe_unused]] unsigned skip = 0, wait = 32;  // scalar tokens or windows before the next lock attempt; the pause after a failed attempt doubles up to 256 (1 after a lock)
+  [[maybe_unused]] unsigned cool = 0, backoff = 9;  // the same for the window (9 .. 288)
+  [[maybe_unused]] bool pm_hint = false;            // the last lock used a '+'/'-' per token sign
+  [[maybe_unused]] const __m256i vrep = _mm256_set1_epi8(rep), vcomp = _mm256_set1_epi8(comp);
 #endif
   while (p != end) {
     if (*p == rep || *p == comp) {  // empty token
@@ -693,7 +700,7 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
       continue;
     }
 #if HL7CORE_NUMBER_WINDOW32
-    if (UseWindow && lockable) {
+    if constexpr (kAvx2) if (lockable) {
       if (!skip && detail::floats_lock(p, end, rep, comp, out, cap, j, c, pm_hint)) {
         wait = 1;
         skip = 1;  // one scalar token, then sniff again at the next token start
@@ -721,7 +728,7 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
     // tight loop without the per-token pause bookkeeping (measured: the bookkeeping cost the declined regimes 4-18%).
     unsigned burst = 1;
 #if HL7CORE_NUMBER_WINDOW32
-    if (UseWindow && lockable) {
+    if constexpr (kAvx2) if (lockable) {
       burst = skip;
       if (cool && cool < burst) burst = cool;
       if (!burst) burst = 1;
@@ -731,7 +738,7 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
     do {
       const char* const t = p;
 #if HL7CORE_NUMBER_WINDOW32
-      if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
+      if constexpr (kAvx2) if (lockable && end - p >= 16) {  // the token end from one 16-byte compare; a longer token falls through to the byte loop
         const __m128i v16 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
         const unsigned m16 = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vrep)), _mm_cmpeq_epi8(v16, _mm256_castsi256_si128(vcomp)))));
         if (m16) p += std::countr_zero(m16);
@@ -755,14 +762,18 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
       while (p != end && (*p == rep || *p == comp)) mark.empty(), ++p;  // empty tokens
     } while (done < burst && p != end);
 #if HL7CORE_NUMBER_WINDOW32
-    skip -= skip < done ? skip : done;
-    cool -= cool < done ? cool : done;
+    if constexpr (kAvx2) {
+      skip -= skip < done ? skip : done;
+      cool -= cool < done ? cool : done;
+    }
 #endif
   }
   return j;
 }
 }  // namespace detail
 
+// T: the tier (default: the highest decode_floats has in this build; see detail::kF32Tiers).
+template <SimdTier T = detail::kF32Tier>
 inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCounts& c) {
   if (obx5.size() < 16) {  // S3a: no window or lock fits
     // one short plain token (vitals, lab): no token loop and no per-status counter updates (ISS-091)
@@ -778,7 +789,7 @@ inline std::size_t decode_floats(std::string_view obx5, const Separators& seps, 
     c = NumberCounts{};
     return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c);
   }
-  return detail::decode_floats_impl<true>(obx5, seps, out, cap, c);
+  return detail::decode_floats_impl<T>(obx5, seps, out, cap, c);
 }
 
 // frugal: ISS-236  decode_floats (the same values, counts and result) that also reports what a list caller needs to keep every position
@@ -794,6 +805,8 @@ struct ListMark {
   void empty() const { ++*empties; }
 };
 }  // namespace detail
+// T: as for decode_floats.
+template <SimdTier T = detail::kF32Tier>
 inline std::size_t decode_floats_marked(std::string_view obx5, const Separators& seps, float* out, std::size_t cap, NumberCounts& c,
                                         std::vector<std::size_t>& bad_at, std::size_t& empty) {
   empty = obx5.empty() || obx5.back() == seps.rep || obx5.back() == seps.comp;   // the trailing position (the loops do not see it)
@@ -811,7 +824,7 @@ inline std::size_t decode_floats_marked(std::string_view obx5, const Separators&
     c = NumberCounts{};
     return detail::floats_tiny(obx5.data(), obx5.data() + obx5.size(), seps.rep, seps.comp, out, cap, c, mark);
   }
-  return detail::decode_floats_impl<true>(obx5, seps, out, cap, c, mark);
+  return detail::decode_floats_impl<T>(obx5, seps, out, cap, c, mark);
 }
 
 }  // namespace hl7core

@@ -21,7 +21,7 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hl7core/message.hpp"   // HL7CORE_HAVE_SSE2
+#include "hl7core/message.hpp"   // HL7CORE_HAVE_SSE2, SimdTier
 #include "hl7core/router.hpp"
 #include "hl7core/separators.hpp"
 
@@ -39,27 +39,46 @@ struct SliceRec {
 
 namespace detail {
 
-// Bit i set when d[from + i] is one of a, b, c, for the 16 bytes at `from` (bytes past `n` read as no match).
-inline unsigned delim_mask16(const char* d, std::size_t from, std::size_t n, char a, char b, char c) {
-#if defined(HL7CORE_HAVE_SSE2)
-  __m128i v;
-  if (from + 16 <= n) {
-    v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d + from));
-  } else {
-    char tmp[16] = {};
-    std::memcpy(tmp, d + from, n - from);
-    v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(tmp));
-  }
-  const __m128i m = _mm_or_si128(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(a)), _mm_cmpeq_epi8(v, _mm_set1_epi8(b))), _mm_cmpeq_epi8(v, _mm_set1_epi8(c)));
-  unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(m));
-  if (from + 16 > n) mask &= (1u << (n - from)) - 1;
-  return mask;
-#else
+// delim_mask16's scalar tier.
+inline unsigned delim_mask16_scalar(const char* d, std::size_t from, std::size_t n, char a, char b, char c) {
   unsigned mask = 0;
   const std::size_t k = n - from < 16 ? n - from : 16;
   for (std::size_t i = 0; i < k; ++i) mask |= static_cast<unsigned>(d[from + i] == a || d[from + i] == b || d[from + i] == c) << i;
   return mask;
+}
+
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of delim_mask16: scalar, sse2 (no avx2: the mask is 16 bytes).
+inline constexpr TierSet kDelimTiers =
+#if defined(HL7CORE_HAVE_SSE2)
+    tier_bit(SimdTier::scalar) | tier_bit(SimdTier::sse2);
+#else
+    kScalarOnly;
 #endif
+inline constexpr SimdTier kDelimTier = pick(kMaxTier, kDelimTiers);
+
+// Bit i set when d[from + i] is one of a, b, c, for the 16 bytes at `from` (bytes past `n` read as no match).
+// T: the tier (default: the highest delim_mask16 has in this build).
+template <SimdTier T = kDelimTier>
+inline unsigned delim_mask16(const char* d, std::size_t from, std::size_t n, char a, char b, char c) {
+  if constexpr (run_tier<T, kDelimTiers>() == SimdTier::sse2) {
+#if defined(HL7CORE_HAVE_SSE2)
+    __m128i v;
+    if (from + 16 <= n) {
+      v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d + from));
+    } else {
+      char tmp[16] = {};
+      std::memcpy(tmp, d + from, n - from);
+      v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(tmp));
+    }
+    const __m128i m = _mm_or_si128(_mm_or_si128(_mm_cmpeq_epi8(v, _mm_set1_epi8(a)), _mm_cmpeq_epi8(v, _mm_set1_epi8(b))), _mm_cmpeq_epi8(v, _mm_set1_epi8(c)));
+    unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(m));
+    if (from + 16 > n) mask &= (1u << (n - from)) - 1;
+    return mask;
+#endif
+  }
+  return delim_mask16_scalar(d, from, n, a, b, c);
 }
 
 // Position of the first `c` at or after `from`, or n.

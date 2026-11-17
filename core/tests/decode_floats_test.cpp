@@ -537,3 +537,51 @@ TEST_CASE("decode_floats: uniform runs alternating with variable-width runs at e
         check(s + sep, "run/sniff handoff, trailing separator");
       }
 }
+
+// Every tier decode_floats has in this build equals its scalar tier, bit for bit: values, counts and stored count, and for
+// decode_floats_marked also bad_at and the empty count. Seeded uniform runs (lock), mixed tokens (window), empty and junk tokens
+// and empty fields, in exact-size heap buffers.
+// frugal: verifies ISS-307
+TEST_CASE("decode_floats: every compiled tier equals the scalar tier", "[floats][tier]") {
+  struct Out {
+    std::size_t n, nm, empty;
+    NumberCounts c, cm;
+    std::vector<std::uint32_t> v, vm;
+    std::vector<std::size_t> bad_at;
+    bool operator==(const Out&) const = default;
+  };
+  const auto run = [](auto t, string_view s, std::size_t cap) {
+    constexpr SimdTier T = decltype(t)::value;
+    Out o{};
+    const auto out = std::make_unique<float[]>(cap ? cap : 1);
+    o.n = decode_floats<T>(s, Separators{}, out.get(), cap, o.c);
+    for (std::size_t k = 0; k < o.n; ++k) o.v.push_back(bits(out[k]));
+    o.nm = decode_floats_marked<T>(s, Separators{}, out.get(), cap, o.cm, o.bad_at, o.empty);
+    for (std::size_t k = 0; k < o.nm; ++k) o.vm.push_back(bits(out[k]));
+    return o;
+  };
+  std::mt19937_64 r(0x307F);
+  for (int round = 0; round < 900; ++round) {
+    string s;
+    if (round == 0) {
+      // the empty field
+    } else if (round % 3 == 0) {
+      s = uniform(static_cast<unsigned>(r() % 6), static_cast<unsigned>(r() % 4), 1 + static_cast<unsigned>(r() % 120), "\0-+PH"[r() % 5], "~^"[r() % 2]);
+    } else {
+      for (unsigned i = 0, n = static_cast<unsigned>(r() % 150); i < n; ++i) {
+        if (i) s.push_back("~^"[r() % 2]);
+        if (round % 3 == 2 && r() % 20 == 0) continue;  // an empty token
+        s += any_token();
+      }
+    }
+    const auto in = std::make_unique<char[]>(s.size() ? s.size() : 1);
+    if (!s.empty()) std::memcpy(in.get(), s.data(), s.size());
+    const string_view v(in.get(), s.size());
+    const std::size_t cap = s.size() / 2 + 1;
+    const Out want = run(std::integral_constant<SimdTier, SimdTier::scalar>{}, v, cap);
+    detail::for_each_tier<detail::kF32Tiers>([&](auto t) {
+      INFO("tier " << static_cast<unsigned>(decltype(t)::value) << " len " << s.size());
+      REQUIRE(run(t, v, cap) == want);
+    });
+  }
+}

@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -252,4 +253,49 @@ TEMPLATE_TEST_CASE("decode_ints: mixed lengths and signs (typed window path)", "
     }
     check<I>(s, "mixed window");
   }
+}
+
+// Every tier decode_ints has in this build equals its scalar tier (values, counts, stored count) on seeded inputs that reach the
+// lock (uniform arrays), the typed window (mixed lengths) and the token loop (soup), in exact-size heap buffers.
+// frugal: verifies ISS-307
+TEMPLATE_TEST_CASE("decode_ints: every compiled tier equals the scalar tier", "[ints][tier]", std::int16_t, std::uint16_t, std::int32_t,
+                   std::uint32_t) {
+  using I = TestType;
+  std::mt19937_64 r(0x307);
+  static const char alphabet[] = "0123456789012345678901234567890123456789-+.eE ~^~^x";
+  std::size_t tiers = 0;
+  for (int round = 0; round < 900; ++round) {
+    string s;
+    if (round % 3 == 0) {
+      s = uniform(1 + static_cast<unsigned>(r() % 8), 1 + static_cast<unsigned>(r() % 120), "\0-+P"[r() % 4], kSeps[r() % 2]);
+    } else if (round % 3 == 1) {
+      for (unsigned i = 0, n = 20 + static_cast<unsigned>(r() % 200); i < n; ++i) {
+        if (i) s.push_back(kSeps[r() % 2]);
+        if (r() % 30 == 0) continue;
+        if (r() % 5 == 0) s.push_back('-');
+        for (unsigned k = 0, nd = 1 + static_cast<unsigned>(r() % 9); k < nd; ++k) s.push_back(static_cast<char>('0' + r() % 10));
+      }
+    } else {
+      for (std::size_t k = 0, len = r() % 400; k < len; ++k) s.push_back(alphabet[r() % (sizeof alphabet - 1)]);
+    }
+    const auto in = std::make_unique<char[]>(s.size() ? s.size() : 1);
+    if (!s.empty()) std::memcpy(in.get(), s.data(), s.size());
+    const string_view v(in.get(), s.size());
+    const std::size_t cap = s.size() / 2 + 1;
+    const auto want = std::make_unique<I[]>(cap);
+    IntCount cw;
+    const std::size_t nw = decode_ints<I, SimdTier::scalar>(v, Separators{}, want.get(), cap, cw);
+    tiers = 0;
+    detail::for_each_tier<detail::kIntsTiers>([&](auto t) {
+      ++tiers;
+      const auto got = std::make_unique<I[]>(cap);
+      IntCount cg;
+      const std::size_t ng = decode_ints<I, decltype(t)::value>(v, Separators{}, got.get(), cap, cg);
+      bool same = ng == nw && cg.parsed == cw.parsed && cg.bad == cw.bad;
+      for (std::size_t k = 0; same && k < ng; ++k) same = got[k] == want[k];
+      if (!same) std::fprintf(stderr, "decode_ints tier %u differs: len %zu\n", static_cast<unsigned>(decltype(t)::value), s.size());
+      REQUIRE(same);
+    });
+  }
+  CHECK(tiers == static_cast<std::size_t>(std::popcount(detail::kIntsTiers)));
 }

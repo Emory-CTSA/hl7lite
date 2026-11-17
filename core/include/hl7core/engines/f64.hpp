@@ -899,6 +899,12 @@ inline constexpr NumWin kNumWinMax = NumWin::w16, kNumWin = NumWin::w16;
 #else
 inline constexpr NumWin kNumWinMax = NumWin::scalar, kNumWin = NumWin::scalar;
 #endif
+// frugal: ISS-307
+// frugal: DES-051
+// The tiers of the f64 walk: sse2 = NumWin::w16, avx2 = NumWin::lock8 (the NumWin windows stay its parameter, N18).
+inline constexpr TierSet kF64Tiers = tier_bit(SimdTier::scalar) | (HL7CORE_NUMBER_WINDOW ? tier_bit(SimdTier::sse2) : 0u) |
+                                     (HL7CORE_NUMBER_WINDOW32 ? tier_bit(SimdTier::avx2) : 0u);
+inline constexpr SimdTier kF64Tier = pick(kMaxTier, kF64Tiers);
 
 // for_each_number_f64 with an explicit widest window (Win is capped at what the build supports); the micro-benchmark
 // and the parity test call it to compare the variants.
