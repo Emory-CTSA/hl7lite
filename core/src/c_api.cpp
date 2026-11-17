@@ -29,11 +29,10 @@ struct hl7c_extractor {
   std::unique_ptr<hl7core::TimeParser> tp;
   hl7core::EngineContext ctx;
   std::unique_ptr<hl7core::PlanExtractor> ex;
-  hl7core::PlanExtractor::StoreBinding sb;
-  bool have_extras = false;
+  hl7core::PlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_extractor_set_extras
   hl7core::Message msg;
   hl7core::BatchReport rep;
-  std::int64_t records = 0, rows = 0, typed = 0, extras = 0;
+  hl7core::PlanExtractor::StoreCounts counts;
   // hl7c_extractor_counter: "group.key" = value, rebuilt after a store or reset_report. frugal: ISS-224
   mutable std::vector<std::pair<std::string, std::int64_t>> counters;
   mutable bool counters_stale = true;
@@ -104,6 +103,7 @@ hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_extractor** 
     e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
     e->ctx = hl7core::EngineContext(*e->tp);
     e->ex = std::make_unique<hl7core::PlanExtractor>(e->ctx);
+    e->sb.extras_col = hl7core::PlanExtractor::StoreBinding::kNoExtras;
     e->ex->set_value_rules(e->prof);   // value_rules route plans (REQ-055); no rules: unchanged
     *out = e.release();
   } catch (const std::bad_alloc&) {
@@ -123,73 +123,34 @@ bool pack_tag(const char* s, std::uint32_t& tag) {
   return true;
 }
 
-// Every column covered by exactly one binding or the extras column.
-hl7c_status check_bindings(const hl7c_extractor* e, const hl7c_batch* b) {
-  const std::size_t n = b->b.column_count();
-  if (!e->have_extras) return err(HL7C_E_BINDING, -1);
-  std::vector<unsigned char> seen(n, 0);
-  auto mark = [&](std::size_t c) { if (c >= n || seen[c]) return false; seen[c] = 1; return true; };
-  if (!mark(e->sb.extras_col) || b->b.column(e->sb.extras_col).desc.type != HL7C_T_EXTRAS)
-    return err(HL7C_E_BINDING, static_cast<std::int64_t>(e->sb.extras_col));
-  for (const auto& it : e->sb.items) {
-    for (std::size_t c = it.col; c < it.col + it.ncols; ++c)
-      if (!mark(c)) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
-    // frugal: ISS-283  row metadata: int64 for record_offset, else int32
-    using SB = hl7core::PlanExtractor::StoreBinding;
-    if (it.kind >= SB::row_ordinal &&
-        b->b.column(it.col).desc.type != (it.kind == SB::record_offset ? HL7C_T_INT64 : HL7C_T_INT32))
-      return err(HL7C_E_BINDING, static_cast<std::int64_t>(it.col));
-  }
-  for (std::size_t c = 0; c < n; ++c)
-    if (!seen[c]) return err(HL7C_E_BINDING, static_cast<std::int64_t>(c));
-  return ok();
-}
-
 // frugal: ISS-283  source_offset and len are the RowMeta of the row-metadata kinds (row_ordinal from 0 per call)
+// frugal: ISS-310  the store sequence is PlanExtractor::store_record; this maps its error kind to HL7C_E_*
 hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_t len, const char* row_segment,
                   std::int64_t source_offset) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (!b) return err(HL7C_E_ARG, 1);
   if (!msg || len < 0) return err(HL7C_E_ARG, 2);
-  std::uint32_t row_tag = 0;
+  std::uint32_t row_tag = hl7core::PlanExtractor::kNoRowTag;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
-  if (auto s = check_bindings(e, b); s.code) return s;
-  if (len > INT32_MAX)
-    for (const auto& it : e->sb.items)
-      if (it.kind == hl7core::PlanExtractor::StoreBinding::record_length) return err(HL7C_E_RANGE, 3);
   hl7core::RowMeta meta;
-  meta.length = static_cast<std::int32_t>(len > INT32_MAX ? 0 : len);   // unbound when above INT32_MAX (checked above)
   meta.offset = source_offset;
   e->counters_stale = true;
-  // frugal: ISS-229  a plan binding (ncols == 1) on a nullable string column is a whole-field text item for this batch
-  for (auto& it : e->sb.items) {
-    using SB = hl7core::PlanExtractor::StoreBinding;
-    if (it.kind != SB::plan && it.kind != SB::text) continue;
-    const auto& d = b->b.column(it.col).desc;
-    it.kind = it.ncols == 1 && d.type == HL7C_T_STRING && d.nullable ? SB::text : SB::plan;
-  }
   try {
-    const hl7core::Status ps = hl7core::parse(std::string_view(msg, static_cast<std::size_t>(len)), e->msg);
-    if (!ps.ok()) return err(HL7C_E_PARSE, ps.pos);
-    e->ex->begin(e->msg);
-    const std::int64_t row0 = b->b.rows();
-    hl7core::PlanExtractor::StoreResult r;
-    if (row_segment) {
-      r = e->ex->store_rows(e->msg, b->b, e->sb, row_tag, e->rep, static_cast<std::size_t>(row0), {}, meta);
-    } else {
-      r = e->ex->store_message(e->msg, b->b, e->sb, e->rep, static_cast<std::size_t>(row0), meta);
-      b->b.end_row();
+    using SE = hl7core::PlanExtractor::StoreError;
+    const auto s = e->ex->store_record(std::string_view(msg, static_cast<std::size_t>(len)), e->msg, b->b, e->sb, row_tag, e->rep,
+                                       e->counts, meta);
+    switch (s.error) {
+      case SE::none: return ok();
+      case SE::binding: return err(HL7C_E_BINDING, s.pos);
+      case SE::length_range: return err(HL7C_E_RANGE, 3);
+      case SE::parse: return err(HL7C_E_PARSE, s.pos);
     }
-    e->records += 1;
-    e->rows += b->b.rows() - row0;
-    e->typed += static_cast<std::int64_t>(r.typed);
-    e->extras += static_cast<std::int64_t>(r.extras);
+    return err(HL7C_E_INTERNAL, -1);
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
     return err(HL7C_E_INTERNAL, -1);
   }
-  return ok();
 }
 
 // Message spans (offset, length) of a whole-file buffer (hl7c_split_buffer). false: unknown mode.
@@ -483,7 +444,6 @@ hl7c_status hl7c_extractor_set_extras(hl7c_extractor* e, int32_t col) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (col < 0) return err(HL7C_E_RANGE, col);
   e->sb.extras_col = static_cast<std::size_t>(col);
-  e->have_extras = true;
   return ok();
 }
 
@@ -496,7 +456,7 @@ hl7c_status hl7c_extractor_store(hl7c_extractor* e, hl7c_batch* b, const char* m
 void hl7c_extractor_reset_report(hl7c_extractor* e) {
   if (!e) return;
   e->rep = hl7core::BatchReport{};
-  e->records = e->rows = e->typed = e->extras = 0;
+  e->counts = {};
   e->counters_stale = true;
 }
 
@@ -517,10 +477,10 @@ hl7c_status hl7c_extractor_counter(const hl7c_extractor* e, int32_t i, const cha
     if (e->counters_stale) {
       auto& c = e->counters;
       c.clear();
-      c.emplace_back("records", e->records);
-      c.emplace_back("rows", e->rows);
-      c.emplace_back("typed", e->typed);
-      c.emplace_back("extras", e->extras);
+      c.emplace_back("records", e->counts.records);
+      c.emplace_back("rows", e->counts.rows);
+      c.emplace_back("typed", e->counts.typed);
+      c.emplace_back("extras", e->counts.extras);
       hl7core::for_each_counter(e->rep, [&c](const char* g, std::string_view k, std::int64_t v) {
         c.emplace_back(*g ? std::string(g) + "." + std::string(k) : std::string(k), v);
       });

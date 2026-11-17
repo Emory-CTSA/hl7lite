@@ -1001,6 +1001,70 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
   return store_rows_impl(m, b, sb, 0, {}, rep, record, {}, meta, true);
 }
 
+namespace {
+// frugal: ISS-310  every column covered by exactly one item or the extras column; row metadata int64 for record_offset, else int32
+// seen: scratch, resized to the column count and cleared here
+PlanExtractor::StoreStatus check_binding(const PlanExtractor::StoreBinding& sb, const RecordBatch& b, std::size_t len,
+                                         std::vector<unsigned char>& seen) {
+  using SB = PlanExtractor::StoreBinding;
+  using SE = PlanExtractor::StoreError;
+  const std::size_t n = b.column_count();
+  if (sb.extras_col == SB::kNoExtras) return {SE::binding, -1};
+  seen.assign(n, 0);
+  auto mark = [&](std::size_t c) { if (c >= n || seen[c]) return false; seen[c] = 1; return true; };
+  if (!mark(sb.extras_col) || b.column(sb.extras_col).desc.type != HL7C_T_EXTRAS)
+    return {SE::binding, static_cast<std::int64_t>(sb.extras_col)};
+  bool has_length = false;
+  for (const auto& it : sb.items) {
+    for (std::size_t c = it.col; c < it.col + it.ncols; ++c)
+      if (!mark(c)) return {SE::binding, static_cast<std::int64_t>(c)};
+    // frugal: ISS-283  row metadata: int64 for record_offset, else int32
+    if (it.kind >= SB::row_ordinal && b.column(it.col).desc.type != (it.kind == SB::record_offset ? HL7C_T_INT64 : HL7C_T_INT32))
+      return {SE::binding, static_cast<std::int64_t>(it.col)};
+    has_length |= it.kind == SB::record_length;
+  }
+  for (std::size_t c = 0; c < n; ++c)
+    if (!seen[c]) return {SE::binding, static_cast<std::int64_t>(c)};
+  if (has_length && len > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return {SE::length_range, -1};
+  return {};
+}
+
+// frugal: ISS-229  a plan item (ncols == 1) on a nullable string column is a whole-field text item for this batch
+void resolve_text_items(PlanExtractor::StoreBinding& sb, const RecordBatch& b) {
+  using SB = PlanExtractor::StoreBinding;
+  for (auto& it : sb.items) {
+    if (it.kind != SB::plan && it.kind != SB::text) continue;
+    const auto& d = b.column(it.col).desc;
+    it.kind = it.ncols == 1 && d.type == HL7C_T_STRING && d.nullable ? SB::text : SB::plan;
+  }
+}
+}  // namespace
+
+// frugal: ISS-310
+PlanExtractor::StoreStatus PlanExtractor::store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag,
+                                                       BatchReport& rep, StoreCounts& counts, const RowMeta& meta) {
+  if (const StoreStatus s = check_binding(sb, b, text.size(), bind_seen_); s.error != StoreError::none) return s;
+  resolve_text_items(sb, b);
+  const Status ps = hl7core::parse(text, m);
+  if (!ps.ok()) return {StoreError::parse, static_cast<std::int64_t>(ps.pos)};
+  begin(m);
+  RowMeta rm = meta;
+  rm.length = static_cast<std::int32_t>(text.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) ? 0 : text.size());   // unbound above INT32_MAX
+  const std::int64_t row0 = b.rows();
+  StoreResult r;
+  if (row_tag != kNoRowTag) {
+    r = store_rows(m, b, sb, row_tag, rep, static_cast<std::size_t>(row0), {}, rm);
+  } else {
+    r = store_message(m, b, sb, rep, static_cast<std::size_t>(row0), rm);
+    b.end_row();
+  }
+  counts.records += 1;
+  counts.rows += b.rows() - row0;
+  counts.typed += static_cast<std::int64_t>(r.typed);
+  counts.extras += static_cast<std::int64_t>(r.extras);
+  return {};
+}
+
 // frugal: REQ-055
 // frugal: ISS-099
 // A dictionary or partition-key item takes its field when it can hold it (option on, column shape right, no overflow); false = the caller

@@ -1041,6 +1041,25 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
   }
 }
 
+// frugal: verifies ISS-310
+TEST_CASE("c abi extractor: store forwards the core bind check (no extras column: HL7C_E_BINDING at -1)", "[capi]") {
+  const hl7c_column_spec cols[] = {{"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_extractor* e = nullptr;
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create_columns(cols, 2, &cb).code == HL7C_OK);
+  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  const hl7c_status st = hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
+  CHECK(st.code == HL7C_E_BINDING);
+  CHECK(st.position == -1);
+  CHECK(hl7c_batch_row_count(cb) == 0);
+  CHECK(hl7c_extractor_set_extras(e, 1).code == HL7C_OK);
+  CHECK(hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0).code == HL7C_OK);
+  CHECK(hl7c_batch_row_count(cb) == 1);
+  hl7c_batch_free(cb);
+  hl7c_extractor_free(e);
+}
+
 // frugal: verifies ISS-229
 TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whole-field text item (no longer null + extras)", "[capi]") {
   const hl7c_column_spec cols[] = {{"obx2", HL7C_T_STRING, HL7C_T_STRING, 1}, {"obx6", HL7C_T_STRING, HL7C_T_STRING, 1},

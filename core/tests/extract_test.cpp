@@ -4303,3 +4303,113 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   CHECK(f5(rep.time) == F5{});   // a shared stream is counted by its owner only
   CHECK(lines.empty());
 }
+
+// frugal: verifies ISS-310
+TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type, record_length range) and text-item resolution") {
+  using SB = PlanExtractor::StoreBinding;
+  using SE = PlanExtractor::StoreError;
+  constexpr ColumnDesc kI32 = {"i", HL7C_T_INT32, HL7C_T_INT32, false}, kI64 = {"o", HL7C_T_INT64, HL7C_T_INT64, false};
+  constexpr ColumnDesc kStr = {"s", HL7C_T_STRING, HL7C_T_STRING, true};
+  const string text = msg("2.6", "OBX|1|NM|X^Y||12.5");
+  // value float32 | row_ordinal int32 | record_offset int64 | record_length int32 | extras
+  const ColumnDesc cols[] = {kF32[0], kI32, kI64, kI32, kExtras};
+  const auto binding = [] {
+    SB sb;
+    sb.items = {{kObx, 5, 0, 1}, {0, 0, 1, 1, SB::row_ordinal}, {0, 0, 2, 1, SB::record_offset}, {0, 0, 3, 1, SB::record_length}};
+    sb.extras_col = 4;
+    return sb;
+  };
+  const auto run = [&](SB sb, std::span<const ColumnDesc> cd, std::string_view t, PlanExtractor::StoreCounts& n) {
+    Rig r;
+    RecordBatch b{cd};
+    const auto s = r.ex.store_record(t, r.m, b, sb, PlanExtractor::kNoRowTag, r.rep, n);
+    if (s.error != SE::none) CHECK(b.rows() == 0);
+    return s;
+  };
+  PlanExtractor::StoreCounts n;
+  SECTION("ok: one row, counted") {
+    const auto s = run(binding(), cols, text, n);
+    CHECK(s.error == SE::none);
+    CHECK(n.records == 1);
+    CHECK(n.rows == 1);
+    CHECK(n.typed == 1);
+  }
+  SECTION("column gap") {
+    SB sb = binding();
+    sb.items.erase(sb.items.begin() + 1);   // column 1 uncovered
+    const auto s = run(sb, cols, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == 1);
+  }
+  SECTION("overlap") {
+    SB sb = binding();
+    sb.items[0].ncols = 2;   // columns 0..1, and row_ordinal binds 1 again
+    const auto s = run(sb, cols, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == 1);
+  }
+  SECTION("out of range") {
+    SB sb = binding();
+    sb.items[3].col = 7;
+    CHECK(run(sb, cols, text, n).pos == 7);
+  }
+  SECTION("no extras column, or one of another type") {
+    SB sb = binding();
+    sb.extras_col = SB::kNoExtras;
+    auto s = run(sb, cols, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == -1);
+    sb = binding();
+    sb.extras_col = 3;
+    s = run(sb, cols, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == 3);
+  }
+  SECTION("wrong row-metadata type") {
+    const ColumnDesc ord64[] = {kF32[0], kI64, kI64, kI32, kExtras};
+    auto s = run(binding(), ord64, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == 1);
+    const ColumnDesc off32[] = {kF32[0], kI32, kI32, kI32, kExtras};
+    s = run(binding(), off32, text, n);
+    CHECK(s.error == SE::binding);
+    CHECK(s.pos == 2);
+  }
+  SECTION("record_length range: text above INT32_MAX with record_length bound, before the text is read") {
+    const std::size_t big = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) + 1;
+    const auto s = run(binding(), cols, std::string_view(text.data(), big), n);   // never dereferenced past text: the check comes first
+    CHECK(s.error == SE::length_range);
+    CHECK(n.records == 0);
+  }
+  SECTION("parse error: its byte offset, nothing counted") {
+    const auto s = run(binding(), cols, "not hl7", n);
+    CHECK(s.error == SE::parse);
+    CHECK(n.records == 0);
+  }
+  SECTION("text-item resolution: a plan item (ncols 1) on a nullable string column becomes text, back to plan on another column") {
+    Rig r;
+    SB sb;
+    sb.items = {{kObx, 3, 0, 1}};
+    sb.extras_col = 1;
+    const ColumnDesc sx[] = {kStr, kExtras};
+    RecordBatch b{std::span<const ColumnDesc>(sx)};
+    REQUIRE(r.ex.store_record(text, r.m, b, sb, PlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
+    CHECK(sb.items[0].kind == SB::text);
+    CHECK(b.column(0).offsets[1] - b.column(0).offsets[0] == 3);   // "X^Y" whole
+    RecordBatch f{std::span<const ColumnDesc>(kF32X)};
+    REQUIRE(r.ex.store_record(text, r.m, f, sb, PlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
+    CHECK(sb.items[0].kind == SB::plan);
+  }
+  SECTION("row mode: one row per row_tag segment") {
+    const string two = msg("2.6", "OBX|1|NM|X^Y||12.5\rOBX|2|NM|X^Y||3");
+    CHECK(run(binding(), cols, two, n).error == SE::none);
+    CHECK(n.rows == 1);
+    Rig r;
+    SB sb = binding();
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    PlanExtractor::StoreCounts m;
+    REQUIRE(r.ex.store_record(two, r.m, b, sb, kObx, r.rep, m).error == SE::none);
+    CHECK(m.rows == 2);
+    CHECK(b.rows() == 2);
+  }
+}

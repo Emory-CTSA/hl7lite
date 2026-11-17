@@ -369,6 +369,26 @@ class PlanExtractor {
   // that).
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, BatchReport& rep,
                          std::size_t record = 0, const ScopeFill& sfill = {}, const RowMeta& meta = {});
+
+  // frugal: ISS-310  The store sequence of one record (the C ABI's hl7c_extractor_store): check the binding against the batch, resolve
+  // text items, parse `text` into `m`, begin(), store, count. The binding check: an extras column (extras_col != kNoExtras, type
+  // extras), every column of `b` covered by exactly one item or the extras column (no gap, no overlap, none out of range), each
+  // row-metadata item on an int32 column (int64 for record_offset), and no record_length item when text is longer than INT32_MAX.
+  // Text-item resolution (ISS-229): a plan or text item with ncols == 1 on a nullable string column becomes a text item for this
+  // batch, every other one a plan item (sb.items is rewritten in place). row_tag kNoRowTag: one row (store_message, the row ended
+  // here); else one row per row_tag segment (store_rows). meta.length is set from text.size() (0 above INT32_MAX). On an error nothing is parsed, stored or counted (a parse error leaves `m`
+  // as parse() left it). Exceptions of the store (bad_alloc) propagate.
+  enum class StoreError : std::uint8_t { none = 0, binding, length_range, parse };
+  struct StoreStatus {
+    StoreError error = StoreError::none;
+    std::int64_t pos = -1;   // binding: the column index (-1: no extras column); parse: the byte offset; else -1
+  };
+  struct StoreCounts {
+    std::int64_t records = 0, rows = 0, typed = 0, extras = 0;
+  };
+  static constexpr std::uint32_t kNoRowTag = 0;
+  StoreStatus store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag, BatchReport& rep,
+                           StoreCounts& counts, const RowMeta& meta = {});
   // Diagnostic: put() calls issued by store_message/store_rows since construction (one per decoded bound field). A scoped item of an
   // N-row message counts once per scope, not N times. Not reset.
   std::size_t decodes() const { return decodes_; }
@@ -531,6 +551,7 @@ class PlanExtractor {
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
   std::vector<unsigned char> esc_;       // per item: effective scope
+  std::vector<unsigned char> bind_seen_; // frugal: ISS-310  store_record's binding check: columns covered (member: no per-call allocation)
   std::vector<Group> groups_;
   std::size_t decodes_ = 0;
   std::size_t prepares_ = 0;   // prepared() misses (prepares())
