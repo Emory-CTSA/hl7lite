@@ -100,7 +100,7 @@ def test_external_runners_batched_equal_per_message(tmp_path, name, tasks):  # f
     S.check_external_runners_batched_equal_per_message(tmp_path, name, tasks)
 
 
-@pytest.mark.parametrize("name", CONTESTANT)
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) for n in CONTESTANT])  # ~4 s; the go budget-0 min-passes test stays (ISS-350)
 def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # frugal: verifies ISS-187
     S.check_external_runners_budget_zero_processes_all_records(tmp_path, name)
 

@@ -100,7 +100,7 @@ def test_external_runners_batched_equal_per_message(tmp_path, name, tasks):  # f
     S.check_external_runners_batched_equal_per_message(tmp_path, name, tasks)
 
 
-@pytest.mark.parametrize("name", CONTESTANT)
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) for n in CONTESTANT])  # ~4 s; new_contestant_tests keeps a rust one (ISS-350)
 def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # frugal: verifies ISS-187
     S.check_external_runners_budget_zero_processes_all_records(tmp_path, name)
 
@@ -150,6 +150,7 @@ def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
     assert S.json.loads(out.read_text())[0]["passes"] == 2
 
 
+@pytest.mark.slow  # ~8 s (ISS-350)
 def test_wall_cap_ends_a_fast_op_with_expensive_untimed_prep(tmp_path):
     """frugal: verifies ISS-187  `get` times little per pass but re-parses every record untimed (corpus_sample/adt.hl7, 1,826 records):
     reaching the 2 s timed target would take far longer than the harness timeout; the wall cap (max(budget, 2 s) x 4, SPEC.md

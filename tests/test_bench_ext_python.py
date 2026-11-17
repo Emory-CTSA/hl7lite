@@ -50,7 +50,7 @@ def test_pinned_hl7lite_matches_oracle(version, name):
     S.check_pinned_hl7lite_matches_oracle(version, name)
 
 
-@pytest.mark.parametrize("name", PY3)
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) if n == "hl7apy" else n for n in PY3])  # hl7apy ~5 s (ISS-350)
 def test_python_contestant_matches_native_on_corpus_heads(name):
     S.check_python_contestant_matches_native_on_corpus_heads(name)
 

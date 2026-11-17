@@ -103,7 +103,10 @@ def test_native_op_checksums_match_the_oracle_on_fixtures(name):
             assert _relation(name, task, f, got[p.name], want), (name, task, f, got[p.name], want)
 
 
-@pytest.mark.parametrize("name", EXTERNAL)
+_SLOW_HEADS = ("java-hapi-hl7v2", "dotnet-nhapi", "dotnet-hl7-dotnetcore", "dotnet-hl7-v2", "go-bugs5382-hl7")  # 77, 35, 7, 5, 5 s; the per-language modules keep a head check (ISS-350)
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) if n in _SLOW_HEADS else n for n in EXTERNAL])
 def test_native_op_checksums_match_the_oracle_on_corpus_heads(name):
     cmd = S._manifest_prefix(name)
     if cmd is None:

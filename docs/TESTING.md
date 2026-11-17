@@ -48,7 +48,7 @@ budget behaviour); count-only runner tests pass `--budget 0` (one measured pass)
 marker setting up from `pyproject.toml`, so slow tests show as `deselected` in its log. Times measured 2026-11-10 on WSL2.
 
 ISS-350 (default suite 7.5 min -> under 4 min): slow-tagged bench-runner checks, each still run by `pytest -m slow`: the corpus-head oracle checks of `java-hapi-hl7v2`,
-`dotnet-nhapi`, `dotnet-hl7-dotnetcore` (`test_bench_operations.py`, `test_bench_ext_dotnet.py`), the Rust wall-cap test, the `waveform` corpus NA-token
+`dotnet-*`, `go-bugs5382-hl7` (`test_bench_operations.py`; `test_bench_ext_dotnet.py` keeps `dotnet-hl7-v2`), `hl7apy` (`test_bench_ext_python.py`), the Rust wall-cap test, the external Rust and Go `--budget 0` checks, the `waveform` corpus NA-token
 check, and the `--budget 0` check of every new contestant after the first per language (`new_contestant_tests` in `tests/bench_support.py`).
 
 ### Module test sets (REQ-074, DES-048)

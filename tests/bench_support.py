@@ -975,12 +975,15 @@ def new_contestant_tests(names):
     """frugal: verifies ISS-314  -> {test name: function} for the new contestants `names`; a per-language test module adds them with
     globals().update(...) (and imports the canon/forms_dir fixtures). Every check skips a contestant whose runner is not built."""
     p_name = pytest.mark.parametrize("name", names)
+    # ISS-350: default suite keeps the first contestant per language; the rest run under `pytest -m slow`
+    p_first = pytest.mark.parametrize("name", [n if i == 0 else pytest.param(n, marks=pytest.mark.slow) for i, n in enumerate(names)])
+    p_heads = pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) if n == "dotnet-nhapi" else n for n in names])  # ~10 s
 
     @p_name
     def test_new_matches_oracle_on_fixtures(name):
         check_native_runner_matches_oracle_on_fixtures(name)
 
-    @p_name
+    @p_heads
     def test_new_matches_oracle_on_corpus_heads(name):
         check_native_runner_matches_oracle_on_corpus_heads(name)
 
@@ -1013,7 +1016,7 @@ def new_contestant_tests(names):
     def test_new_batched_equal_per_message(tmp_path, name):
         check_external_runners_batched_equal_per_message(tmp_path, name, ("tokenize", "extract"))
 
-    @p_name
+    @p_first
     def test_new_budget_zero_processes_all_records(tmp_path, name):
         check_external_runners_budget_zero_processes_all_records(tmp_path, name)
 

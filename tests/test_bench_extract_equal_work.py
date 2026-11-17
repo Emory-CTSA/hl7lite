@@ -193,7 +193,7 @@ def test_waveform_na_tokens_of_fixtures_are_float32_exact(fix):
     assert all(_float32_exact(t) for t in toks), [t for t in toks if not _float32_exact(t)][:5]
 
 
-@pytest.mark.parametrize("name", ("waveform", "mixed"))
+@pytest.mark.parametrize("name", (pytest.param("waveform", marks=pytest.mark.slow), "mixed"))  # waveform ~8 s (ISS-350)
 def test_waveform_na_tokens_of_corpus_are_float32_exact(name):
     """frugal: verifies ISS-206  the same guard over the generated bench/corpus files (skipped when not generated)."""
     path = BENCH / "corpus" / f"{name}.hl7"
