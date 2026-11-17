@@ -5,6 +5,7 @@
    "version": "g++ -O2, non-library baseline",
    "build": "g++ -O2 -std=c++17 -pthread bench/runners/cpp/split_baseline.cpp -o bench/runners/cpp/build/split_baseline",
    "cmd": "bench/runners/cpp/build/split_baseline --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "tasks": ["parse", "tokenize", "extract"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -13,7 +14,7 @@
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
-   "tasks": ["tokenize", "extract", "records", "full", "full-take"],
+   "tasks": ["parse", "tokenize", "get", "extract", "records", "full", "full-take"],
    "supports_group": true,
    "task_notes": {"extract": "extract/4 (ISS-206, ISS-201): OBX-2 NM/NA gate, OBX-5 plan by the value_rules of bench/profiles/extract4.profile.json (na_f32 waveform NA via the f32 engine, nm_f64 otherwise via the f64 engine)", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
    "tier": "measured"
@@ -23,7 +24,7 @@
    "version": "esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22), go1.26.11",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache ../../third_party/go1.26.11/bin/go build -o build/hl7bench-go .",
    "cmd": "bench/runners/go/build/hl7bench-go --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract", "records"],
+   "tasks": ["parse", "tokenize", "extract", "records", "tree"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -32,7 +33,7 @@
    "version": "hl7-parser 0.2.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract", "records"],
+   "tasks": ["parse", "tokenize", "extract", "records", "get", "tree"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -41,7 +42,7 @@
    "version": "hapi-base 2.3 generic parser, JDK 21",
    "build": "javac -cp 'bench/third_party/hapi/*' -d bench/runners/java/build bench/runners/java/Runner.java",
    "cmd": "java -cp 'bench/runners/java/build:bench/third_party/hapi/*' Runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract", "records"],
+   "tasks": ["parse", "tokenize", "extract", "records", "get", "tree", "validate", "render"],
    "task_notes": {"records": "HAPI rejects a message without MSH-12 and drops trailing empty components/repetitions: checksum differs on such input (RESULTS_NOTES.md, ISS-168)"},
    "supports_group": true,
    "tier": "frozen",
@@ -55,7 +56,7 @@
    "version": "hl7-parser 0.3.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-hl7-parser-0.3 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -64,7 +65,7 @@
    "version": "hl7-2 0.3.2 (generic mode, er7 0.2.2)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-hl7-2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "validate", "render"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -73,7 +74,7 @@
    "version": "rust-hl7 0.5.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-rusthl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -82,7 +83,7 @@
    "version": "er7 0.2.2",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-er7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -91,7 +92,7 @@
    "version": "hl7v2 1.5.0 (AGPL-3.0-or-later, default features off)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust-agpl --lib rust-hl7v2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
    "task_notes": {"extract": "the library unescapes text: raw field length rebuilt with its own escape_text (RESULTS_NOTES.md)"}
@@ -101,7 +102,7 @@
    "version": "hl7v2-parser 1.2.0 (AGPL-3.0-or-later)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust-agpl --lib rust-hl7v2-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "tree"],
    "supports_group": true,
    "tier": "frozen",
    "task_notes": {"extract": "the library unescapes text: raw field length rebuilt with its own escape_text (RESULTS_NOTES.md)"}
@@ -111,7 +112,7 @@
    "version": "Bugs5382/go-hl7 v1.1.1, go1.26.11",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache ../../third_party/go1.26.11/bin/go build -o build/hl7bench-go .",
    "cmd": "bench/runners/go/build/hl7bench-go --lib go-bugs5382-hl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen"
   },
@@ -120,7 +121,7 @@
    "version": "hl7 1.1.1 (amida-tech), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-hl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/node/runner.cjs", "bench/third_party/node/node_modules/hl7/package.json"]
@@ -130,7 +131,7 @@
    "version": "hl7-parser 0.2.1 (dugword), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-hl7-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "tree"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/node/runner.cjs", "bench/third_party/node/node_modules/hl7-parser/package.json"]
@@ -140,7 +141,7 @@
    "version": "health-level-seven-parser 1.2.2, Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-health-level-seven-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "tree"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/node/runner.cjs", "bench/third_party/node/node_modules/health-level-seven-parser/package.json"],
@@ -151,7 +152,7 @@
    "version": "NHapi.Base 3.2.3 (GenericMessage by MSH-12), .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-nhapi --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "validate", "render"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"],
@@ -162,7 +163,7 @@
    "version": "HL7-V2 3.8.1 (Efferent), .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-hl7-v2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"]
@@ -172,7 +173,7 @@
    "version": "HL7-dotnetcore 2.39.1, .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-hl7-dotnetcore --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
-   "tasks": ["tokenize", "extract"],
+   "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"]

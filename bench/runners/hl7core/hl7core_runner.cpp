@@ -276,6 +276,8 @@ void lexical_counts(sv r, Checks& c) {
 struct Hl7coreRunner {
     static constexpr bool kHasFull = !HL7CORE_RUNNER_LEGACY_LIB;
     static constexpr bool kHasRecords = true;   // frugal: ISS-168
+    static constexpr bool kArgsChecked = true;  // frugal: ISS-235  main() rejects unknown arguments (unknown_arg)
+    static constexpr bool kHasGet = true;       // frugal: ISS-332  get: Message::field by segment index (partial: no path strings)
     static const char* name() { return "hl7core"; }
     static std::string version() {
         return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
@@ -540,6 +542,35 @@ struct Hl7coreRunner {
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
     // frugal: ISS-150  called by the harness after the timer stops, for a message `process` accepted
+    // frugal: ISS-332  get (bench/SPEC.md "Operation tasks"): the parse is untimed (prep); the 6 reads are Message::field of the first
+    // segment of a name (found by segment_name) or the last OBX (its index counted at prep), and the first repetition / first component
+    // through the library's splitters (for_each_repetition / for_each_component).
+    struct Parsed { hl7core::Message msg; std::size_t last_obx = SIZE_MAX; };
+    static bool prep(State&, sv rec, Parsed& p) {
+        if (!parse_rec(rec, p.msg)) return false;
+        p.last_obx = SIZE_MAX;
+        for (std::size_t i = 0; i < p.msg.segment_count(); ++i) if (p.msg.is_segment(i, hl7core::segment_tag("OBX"))) p.last_obx = i;
+        return true;
+    }
+    static std::size_t first_seg(const hl7core::Message& m, sv name) {
+        for (std::size_t i = 0; i < m.segment_count(); ++i) if (m.segment_name(i) == name) return i;
+        return SIZE_MAX;
+    }
+    static sv comp1(sv f, const hl7core::Separators& s) {
+        sv r1, c1;
+        bool first = true;
+        hl7core::for_each_repetition(f, s, [&](sv x) { if (first) { r1 = x; first = false; } });
+        first = true;
+        hl7core::for_each_component(r1, s, [&](sv x) { if (first) { c1 = x; first = false; } });
+        return c1;
+    }
+    static void get(const Parsed& p, hl7bench::OpSum& o) {
+        const auto& m = p.msg;
+        const auto& s = m.separators();
+        const sv v[6] = {m.field(first_seg(m, "MSH"), 10), comp1(m.field(first_seg(m, "PID"), 3), s), comp1(m.field(first_seg(m, "PID"), 5), s),
+                         m.field(first_seg(m, "PV1"), 3), comp1(m.field(first_seg(m, "OBR"), 4), s), m.field(p.last_obx, 5)};
+        for (sv x : v) if (!x.empty()) { ++o.a; o.b += x.size(); }
+    }
     static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize || g_bed) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
@@ -1297,12 +1328,13 @@ const char* unknown_arg(int argc, char** argv) {
     static constexpr std::string_view kFlag0[] = {"--number-stats", "--digit-stats", "--no-escape-flag", "--f64", "--f64-bulk", "--router", "--eq",
                                                   "--store-unbound=0", "--store-unbound=1", "--extract-bed", "--no-check", "--records-checksum",
                                                   "--extract-checksum"};
-    static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--group", "--corpus-list", "--field-types", "--limit"};
+    // frugal: ISS-332  --op-checksum takes a value (the task), then bare FILE arguments
+    static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--group", "--corpus-list", "--field-types", "--limit", "--op-checksum"};
     const auto in = [](std::string_view a, const auto& set) { return std::find(std::begin(set), std::end(set), a) != std::end(set); };
     bool files_ok = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
-        files_ok = files_ok || a == "--records-checksum" || a == "--extract-checksum";
+        files_ok = files_ok || a == "--records-checksum" || a == "--extract-checksum" || a == "--op-checksum";
     }
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
@@ -1332,9 +1364,9 @@ int main(int argc, char** argv) {
         }
     }
     if (const char* bad = unknown_arg(argc, argv)) {   // frugal: ISS-235
-        std::fprintf(stderr, "hl7core_runner: unknown argument '%s'; usage: --task tokenize|extract|records|full|full-take --corpus FILE... | "
+        std::fprintf(stderr, "hl7core_runner: unknown argument '%s'; usage: --task parse|tokenize|get|extract|records|full|full-take --corpus FILE... | "
                              "--corpus-list LIST --out report.json [--threads N] [--budget S] [--group N] [--no-check] [--eq] [--router] [--f64|--f64-bulk] "
-                             "[--extract-bed] [--store-unbound=0|1] [--no-escape-flag] [--number-stats]; or --digit-stats|--records-checksum|--extract-checksum\n", bad);
+                             "[--extract-bed] [--store-unbound=0|1] [--no-escape-flag] [--number-stats]; or --digit-stats|--records-checksum|--extract-checksum|--op-checksum TASK\n", bad);
         return 2;
     }
     for (int i = 1; i < argc; ++i) {
@@ -1353,7 +1385,8 @@ int main(int argc, char** argv) {
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "records") g_records = true;
-        if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "tokenize") g_tokenize = true;   // frugal: ISS-173
+        if (a == "--task" && i + 1 < argc && (std::string_view(argv[i + 1]) == "tokenize" || std::string_view(argv[i + 1]) == "parse")) g_tokenize = true;   // frugal: ISS-173; ISS-332 parse = tokenize
+        if (a == "--op-checksum") { g_tokenize = true; return hl7bench::op_checksum<Hl7coreRunner>(argc, argv); }   // frugal: ISS-332 (parse counts: untimed_counts)
         if (a == "--records-checksum") return records_checksum_mode(argc, argv);
         if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }

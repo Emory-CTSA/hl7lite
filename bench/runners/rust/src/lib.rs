@@ -22,6 +22,72 @@ pub struct Checks {
 /// (extract/4 rule, bench/SPEC.md; tokenize = parse + the library's segment and OBX counts, no value work).
 pub type ProcessFn = fn(&str, bool, &mut Checks, &mut ExtractSum) -> bool;
 
+/// frugal: ISS-332  the operations of bench/SPEC.md "Operation tasks" (parse is `process` with extract = false).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Op {
+    Get,
+    Tree,
+    Validate,
+    Render,
+}
+
+impl Op {
+    pub fn from_name(t: &str) -> Option<Op> {
+        match t {
+            "get" => Some(Op::Get),
+            "tree" => Some(Op::Tree),
+            "validate" => Some(Op::Validate),
+            "render" => Some(Op::Render),
+            _ => None,
+        }
+    }
+}
+
+/// The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length).
+/// `keep` (--op-checksum only): render stores its output in `last` for the untimed round-trip comparison.
+#[derive(Default)]
+pub struct OpSum {
+    pub a: u64,
+    pub b: u64,
+    pub keep: bool,
+    pub last: String,
+}
+
+impl OpSum {
+    /// One `get` read: found when non-empty; `len` = its raw (escaped) length.
+    #[inline]
+    pub fn read(&mut self, len: usize) {
+        if len > 0 {
+            self.a += 1;
+            self.b += len as u64;
+        }
+    }
+    /// One `tree` leaf: counted when non-empty.
+    #[inline]
+    pub fn leaf(&mut self, len: usize) {
+        if len > 0 {
+            self.a += 1;
+            self.b += len as u64;
+        }
+    }
+    /// One `render` output.
+    #[inline]
+    pub fn rendered(&mut self, out: String) {
+        self.b += out.len() as u64;
+        if self.keep {
+            self.last = out;
+        }
+    }
+}
+
+/// A message the library parsed (untimed), ready for one timed operation; false = the operation failed (one error).
+pub trait Parsed {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool;
+}
+
+/// The library's parse for the operation tasks (None = parse error).
+pub type PrepFn = for<'a> fn(&'a str) -> Option<Box<dyn Parsed + 'a>>;
+
 pub struct Lib {
     /// manifest contestant name (= --lib value), written into the row
     pub name: &'static str,
@@ -31,6 +97,9 @@ pub struct Lib {
     pub process: ProcessFn,
     /// the records task (ISS-168): hl7-parser 0.2.0 only (owner Q6: the new contestants run tokenize + extract)
     pub records: bool,
+    /// frugal: ISS-332  the parse of the operation tasks and the operations it supports (manifest `tasks`; others: unsupported_op)
+    pub prep: Option<PrepFn>,
+    pub ops: &'static [Op],
 }
 // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
 pub fn split_records(d: &[u8]) -> Vec<(usize, usize)> {
@@ -150,6 +219,49 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         }
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--op-checksum") { // frugal: ISS-332 `TASK [--limit N] FILE...`: per file `TAG BASENAME CHECKSUM errors`
+        let task = args.get(k + 1).cloned().unwrap_or_default();
+        let task = if task == "tokenize" { "parse".to_string() } else { task };
+        let op = Op::from_name(&task);
+        if task != "parse" && !op.is_some_and(|o| lib.ops.contains(&o)) {
+            eprintln!("--op-checksum: task not run by this library");
+            std::process::exit(2);
+        }
+        let (mut limit, mut fl) = (usize::MAX, Vec::new());
+        let mut i = k + 2;
+        while i < args.len() {
+            if args[i] == "--limit" && i + 1 < args.len() { i += 1; limit = args[i].parse().unwrap_or(usize::MAX); } else if !args[i].starts_with('-') { fl.push(args[i].clone()); }
+            i += 1;
+        }
+        for f in fl {
+            let raw = fs::read(&f).unwrap_or_else(|_| { eprintln!("cannot read file"); std::process::exit(1) });
+            let (mut c, mut ex, mut os, mut errs, mut exact) = (Checks::default(), ExtractSum::default(), OpSum { keep: true, ..Default::default() }, 0, 0u64);
+            for &(o, l) in split_records(&raw).iter().take(limit) {
+                let r = String::from_utf8_lossy(&raw[o..o + l]);
+                let ok = match op {
+                    None => { let ok = process(&r, false, &mut c, &mut ex); if ok { raw_values(&r, &mut c); } ok }
+                    Some(op) => match (lib.prep.unwrap())(&r) {
+                        None => false,
+                        Some(p) => {
+                            let b0 = os.b;
+                            let ok = p.op(op, &mut os);
+                            if ok && op == Op::Render {
+                                let out = os.last.trim_end_matches(['\r', '\n']);
+                                let want: String = r.replace("\r\n", "\r").replace('\n', "\r");
+                                exact += (out == want) as u64;
+                                os.b = b0 + out.len() as u64;
+                            }
+                            ok
+                        }
+                    },
+                };
+                if !ok { errs += 1; }
+            }
+            let ck = match op { None => format!("{}:{}:{}", c.seg, c.obx, c.val), Some(Op::Render) => format!("{}:{}", exact, os.b), Some(_) => format!("{}:{}", os.a, os.b) };
+            println!("{} {} {} {}", lib.tag, std::path::Path::new(&f).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), ck, errs);
+        }
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--extract-checksum") { // frugal: ISS-169 `[--limit N] FILE...`: per file `rust BASENAME numeric:touched:sum_bits errors`
         let (mut limit, mut fl) = (usize::MAX, Vec::new());
         let mut i = k + 1;
@@ -195,10 +307,12 @@ pub fn run(lib: &Lib, args: Vec<String>) {
             Err(_) => { eprintln!("cannot read corpus list"); std::process::exit(1); }
         }
     }
-    if (task != "tokenize" && task != "extract" && !(task == "records" && lib.records)) || out.is_empty() || files.is_empty() {
-        eprintln!("usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
+    let op = Op::from_name(&task).filter(|o| lib.ops.contains(o)); // frugal: ISS-332
+    if (task != "tokenize" && task != "parse" && task != "extract" && !(task == "records" && lib.records) && op.is_none()) || out.is_empty() || files.is_empty() {
+        eprintln!("usage: --task parse|tokenize|extract|records|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
         std::process::exit(2);
     }
+    let prep = lib.prep;
     let extract = task == "extract";
     let records = task == "records"; // frugal: ISS-168
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
@@ -219,6 +333,13 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                     let r = String::from_utf8_lossy(&raw[o..o + l]);
                     if process_records(&r, &mut pre_rec) { // the counts are of accepted records only (as the passes)
                         lex_counts(r.as_bytes(), &mut pre.seg, &mut pre.obx);
+                    }
+                } else if let Some(op) = op { // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
+                    let r = String::from_utf8_lossy(&raw[o..o + l]);
+                    let mut os = OpSum::default();
+                    if (prep.unwrap())(&r).is_some_and(|p| p.op(op, &mut os)) {
+                        lex_counts(r.as_bytes(), &mut pre.seg, &mut pre.obx);
+                        raw_values(&r, &mut pre);
                     }
                 } else {
                     let r = String::from_utf8_lossy(&raw[o..o + l]);
@@ -260,6 +381,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                 let mut w = WRes { secs: 0.0, lat: Vec::new(), c: Checks::default(), errs: 0, msgs: 0, bytes: 0, ep: Vec::new() };
                 let mut ex = ExtractSum::default();
                 let mut rs = RecSum::default();
+                let mut os = OpSum::default();
                 loop {
                     if cut.load(Ordering::Relaxed) { break; }
                     if expired() { cut.store(true, Ordering::SeqCst); break; }
@@ -285,17 +407,26 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                             None => std::borrow::Cow::Borrowed(text.get(o..o + l).unwrap_or("")),
                         }).collect();
                         oks.clear();
+                        // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
+                        let parsed: Vec<Option<Box<dyn Parsed + '_>>> = match op { Some(_) => gr.iter().map(|r| (prep.unwrap())(r)).collect(), None => Vec::new() };
                         let t0 = Instant::now();
-                        for r in &gr {
-                            oks.push(if records { process_records(r, &mut rs) } else { process(r, extract, &mut w.c, &mut ex) });
+                        if let Some(op) = op {
+                            for p in &parsed {
+                                oks.push(match p { Some(p) => p.op(op, &mut os), None => false });
+                            }
+                        } else {
+                            for r in &gr {
+                                oks.push(if records { process_records(r, &mut rs) } else { process(r, extract, &mut w.c, &mut ex) });
+                            }
                         }
                         let d_rec = t0.elapsed().as_secs_f64(); // the timer stops before the untimed counts of accepted records
+                        drop(parsed);
                         for (k, r) in gr.iter().enumerate() {
                             let (o, l) = recs[g0 + k];
                             w.bytes += l;
                             w.msgs += 1;
                             let ok = oks[k];
-                            if records && ok { lex_counts(r.as_bytes(), &mut w.c.seg, &mut w.c.obx); }
+                            if (records || op.is_some()) && ok { lex_counts(r.as_bytes(), &mut w.c.seg, &mut w.c.obx); }
                             if !records && !extract && ok { raw_values(r, &mut w.c); } // frugal: ISS-173  tokenize: untimed lexical value count
                             if !ok {
                                 w.errs += 1;
@@ -313,7 +444,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                     }
                     w.secs += dur;
                 }
-                std::hint::black_box((ex.sum, rs.num));
+                std::hint::black_box((ex.sum, rs.num, os.a, os.b));
                 results.lock().unwrap().push(w);
                 end_b.wait();
             });

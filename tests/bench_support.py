@@ -1021,9 +1021,79 @@ def new_contestant_tests(names):
     def test_new_no_records_task(name, tmp_path):
         """Owner Q6: the new contestants run tokenize and extract only; the manifest says so and run_bench skips records."""
         spec = run_bench.load_manifest()[name]
-        assert spec["tasks"] == ["tokenize", "extract"]
+        assert "records" not in spec["tasks"] and {"tokenize", "extract"} <= set(spec["tasks"])  # ISS-332: + the operation tasks
         lst = run_bench.write_list("g", [EDGE], tmp_path)
         row = run_bench.run_external(argparse.Namespace(budget=0, min_passes=1), name, spec, "records", ("g", lst, [EDGE]), 1, tmp_path)[0]
         assert row["skip_reason"] == "unsupported_task"
 
     return {k: v for k, v in locals().items() if k.startswith("test_new_")}
+
+
+# ================================================================ operations: lexical oracle of --op-checksum (DES-054, ISS-332)
+OP_TASKS = ("parse", "get", "tree", "validate", "render")
+OP_COMPARABLE = ("parse", "get", "tree", "render")  # validate: NON-COMPARABLE (each library's own rules, ISS-333)
+GET_PATHS = (("MSH", 10, False), ("PID", 3, True), ("PID", 5, True), ("PV1", 3, False), ("OBR", 4, True))  # + OBX-5 of the last OBX
+
+
+def _segs(rec):
+    return [s.split("|") for s in re.split(r"[\r\n]", rec) if s]
+
+
+def _field(segs, name, n, last=False):
+    """Field n of the first (last=True: the last) segment called `name`, as sent; MSH-n = piece n-1 (MSH-1 is the separator)."""
+    hits = [f for f in segs if f[0] == name]
+    if not hits:
+        return ""
+    f = hits[-1] if last else hits[0]
+    k = n - 1 if name == "MSH" else n
+    return f[k] if len(f) > k else ""
+
+
+# frugal: ISS-332
+def op_oracle(recs, task):
+    """The --op-checksum of `task` over the records from the raw text alone (bench/SPEC.md "Operation tasks"):
+    parse `segments:obx:values`; get `found:raw_len` (6 reads); tree `leaves:leaf_len` (non-empty subcomponents of every field but
+    MSH-1/MSH-2); render `exact:bytes` (the record with `\\r` segment terminators)."""
+    a = b = c = 0
+    for rec in recs:
+        segs = _segs(rec)
+        if task == "parse":
+            _, _, _, s, o, v = oracle([rec])
+            a, b, c = a + s, b + o, c + v
+        elif task == "get":
+            vals = [_field(segs, s, n) for s, n, _ in GET_PATHS] + [_field(segs, "OBX", 5, last=True)]
+            vals = [v.split("~")[0].split("^")[0] if comp else v for v, (_, _, comp) in zip(vals, GET_PATHS + (("", 0, False),))]
+            a += sum(1 for v in vals if v)
+            b += sum(len(v) for v in vals)
+        elif task == "tree":
+            for f in segs:
+                for k, fld in enumerate(f[1:], 1):
+                    if f[0] == "MSH" and k == 1:  # MSH-2 (piece 1); MSH-1 is the `|` itself, never a piece
+                        continue
+                    for leaf in re.split(r"[~^&]", fld):
+                        if leaf:
+                            a += 1
+                            b += len(leaf)
+        elif task == "render":
+            a += 1
+            b += len("\r".join(re.split(r"\r\n|\n|\r", rec)))
+        else:
+            raise ValueError(task)
+    return f"{a}:{b}:{c}" if task == "parse" else f"{a}:{b}"
+
+
+def op_want(path, task, limit=None):
+    return op_oracle(run_bench.load_records(str(path))[:limit], task)
+
+
+def op_checksums(name, cmd, task, files, limit=None, timeout=600):
+    """{basename: (checksum, errors)} of `<runner> --op-checksum TASK [--limit N] FILE...` (lines `TAG BASENAME CHECKSUM ERRORS`)."""
+    p = subprocess.run(cmd + ["--op-checksum", task] + (["--limit", str(limit)] if limit else []) + [str(f) for f in files],
+                       capture_output=True, text=True, timeout=timeout, cwd=ROOT)
+    assert p.returncode == 0, (name, task, p.stderr[-300:])
+    out = {}
+    for ln in p.stdout.splitlines():
+        t = ln.split()
+        if len(t) == 4 and t[3].isdigit():  # one library per call: its tag (the --lib name; legacy `rust` for rust-hl7-parser)
+            out[t[1]] = (t[2], int(t[3]))
+    return out

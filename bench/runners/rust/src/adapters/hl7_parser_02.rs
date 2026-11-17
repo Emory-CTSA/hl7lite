@@ -71,3 +71,49 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
     ex.sum = sum;
     true
 }
+
+// ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = query_value (no segment
+// occurrence in its query syntax: the last OBX is the last of the library's OBX list, field 5 via its field API); tree = the parsed
+// position tree (tree_in_parse, partial: positions, no names): the visit of every sub-component. No validate, no render.
+use crate::{Op, OpSum, Parsed};
+
+struct P02<'s>(ParsedMessage<'s>);
+
+impl Parsed for P02<'_> {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        let m = &self.0;
+        match op {
+            Op::Get => {
+                for q in ["MSH.10", "PID.3.1", "PID.5.1", "PV1.3", "OBR.4.1"] {
+                    match m.query_value(q) {
+                        Ok(v) => s.read(v.map_or(0, str::len)),
+                        Err(_) => return false,
+                    }
+                }
+                s.read(m.segments.get("OBX").and_then(|g| g.0.last()).and_then(|x| x.field(nz(5))).map_or(0, |f| f.source(m.source).len()));
+            }
+            Op::Tree => {
+                for (name, segs) in m.segments.iter() {
+                    for sg in segs.0.iter() {
+                        let skip = if *name == "MSH" { 1 } else { 0 }; // its MSH fields start at MSH-2
+                        for f in sg.fields.iter().skip(skip) {
+                            for r in &f.repeats {
+                                for c in &r.components {
+                                    for x in &c.sub_components {
+                                        s.leaf(x.range.len());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub fn prep(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    ParsedMessage::parse(rec, true).ok().map(|m| Box::new(P02(m)) as Box<dyn Parsed>)
+}

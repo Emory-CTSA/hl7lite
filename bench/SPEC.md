@@ -19,6 +19,16 @@ adt 5%) as `.hl7` (CR segments, `\n\n` separator) into `bench/data/synth/` (giti
 timestamp has an explicit offset; waveform tokens are float32-exact integers (ISS-206). For the R2/R23 benches (plan
 `.frugal/plans/r2-r23-bench.md`).
 
+### Library benchmark reproduction corpus (ISS-335)
+`python bench/gen_repro_corpus.py [--out bench/corpus_repro] [--min-bytes 1048576]` writes each library's own published benchmark
+message (synthetic test data, copied verbatim, segments written with CR), repeated with `\n\n` separators to >= 1 MiB, one file per
+case into `bench/corpus_repro/` (gitignored): `repro-hl7-2-small` (hl7-2 0.3.2 `benches/parse.rs` small ADT^A08, 177 B),
+`repro-hl7-2-large` (its ORU^R01 with 200 OBR/OBX/NTE, 29,104 B), `repro-esequiel378-{simple,multi,repetitions}` (esequiel378/hl7
+`benchmark_test.go`, 63/248/104 B) and `repro-hl7-parser-adt-a08` (hl7-parser 0.3.0 `profiled-parse`, its vendored
+`test_assets/sample_adt_a08.hl7`, 1,455 B; skipped when not vendored). `run_bench.py --corpus bench/corpus_repro/*.hl7` makes one
+class per file (named by stem) and writes to the synthetic ledger. Every contestant runs every repro class for the operations it
+supports, so a library's small-message claim is compared at its own message size (summarize: bytes/msg and B/delim columns).
+
 ## Tasks (ISS-165)
 Every task states its input (one record = one message, per the record-splitting rule below), the work inside the timed
 region, the output the runner accumulates, and what counts as an error. All tasks: the timed region excludes file read
@@ -31,7 +41,7 @@ per batch). A contestant whose API has a batch call uses it; one without runs th
 region, doing the same work, so the two modes differ only in per-call overhead. A trailing partial batch is flushed and timed.
 The 512-message grouping of `full` and the 1/8/64/512 `--group-size` sweep are diagnostic only and not part of the comparable
 rows.
-Rules (ISS-189): comparable tasks are `tokenize`, `extract`, `extract-np`, `records`; `run_bench.py` runs `--call-modes 1 100` by
+Rules (ISS-189): comparable tasks are `parse` (`tokenize`), `get`, `tree`, `render`, `extract`, `extract-np`, `records`; `run_bench.py` runs `--call-modes 1 100` by
 default (one row per value, each carrying `group`; the ledger key includes `group`, so the rows never collide). Batches never
 span files: the stream is processed file by file and the last batch of a file may be shorter than 100 (it is a call too, flushed
 and timed). In batched rows `p50_us`/`p99_us` are per call (per batch); per message = value / `group`. Counts (`checks`,
@@ -45,7 +55,7 @@ Status (ISS-189 pass 2): batched rows exist for every contestant (Python, C++ `h
 `--group N` (messages per timed call, default 1), starts one clock pair per call of N consecutive records of a file (the last
 call of a file takes the remainder), does the same per-record work and error counting inside it, emits `"group": N` in the row
 and, for a failed record, still counts the error (position optional).
-Each row carries `semantics`, a per-task version tag (`tokenize/4`, `extract/4`, `records/1`, `extract-np/3`, `full/3`,
+Each row carries `semantics`, a per-task version tag (`parse/1` (= `tokenize/4`), `get/1`, `tree/1`, `validate/1`, `render/1`, `tokenize/4`, `extract/4`, `records/1`, `extract-np/3`, `full/3`,
 `full-rows/2`, `full-take/1`, `extract-bed/1` (C++ runner rows only, ISS-296), `extract-scan/1`, `tokenize-scan/1`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
 `summarize.py` compares only rows with the same (task, semantics).
 
@@ -74,8 +84,8 @@ computed and the row is flagged "different message counts". Differences that are
 | `extract-scan` | one message (or a group, `--group-size`) | **NON-COMPARABLE** (ISS-172) hl7core-py's legacy scan engine (`hl7core.bench`, ISS-184), run only when named: `hl7core.bench.scan_one(msg, "extract")`: parse and walk, OBX-5 typed by OBX-2 (NM/NA only) and decoded as float32, the numbers and the PID/PV1/OBR field sizes folded into one sink; no numeric-token count, `touched` or double sum can be read back | (segments, OBX, values) | message the scan rejects |
 | `tokenize-scan` | one message (or a group, `--group-size`) | **NON-COMPARABLE** (ISS-180) hl7core-py's old scan mode, run only when named, and the automatic fallback of hl7core-py `tokenize` when the installed hl7core has no `tokenize-pure` mode or no `hl7core.bench` (e.g. an ABI-5 build older than ISS-180/ISS-184; without any scan hooks `tokenize-scan` and `extract-scan` are unsupported; the run's row is then labelled `tokenize-scan`, `tokenize-scan/1`): `hl7core.bench.scan_one(msg, "tokenize")` parses and walks every OBX and counts OBX-5 values in C++ inside the timed call, which `tokenize` must not do | (segments, OBX, values) from the call | message the scan rejects |
 | `extract-np` | one message | as `extract` (`extract/4` rule), the numeric tokens converted with numpy (its sum is numpy's pairwise sum); hl7lite only | as `extract` | as `extract` |
-| `full` | one message, in groups | **NON-COMPARABLE** (hl7core only; hl7lite rows are row dicts): typed bed rows, columnar. hl7core-py: every 512 messages one `Session.add_list` + one `take()`, every column buffer (validity/offsets/data numpy views) summed into a sink, no rows built. C++ hl7core: per message `BedRowBuilder::add` with `profiles/site/emory.profile.json`, pending batches taken every 512 messages, every column buffer summed into a sink | lexical segments/obx/values, counted outside the timed region | rejected message (utf8, parse, multiple_msh, missing_pid); a group call reports per-message outcomes |
-| `full-take` | one take of N messages (`--group-size`) | **NON-COMPARABLE** (ISS-183, layer `app`, `full-take/1`; hl7core-py, C++ hl7core and the C ABI glue contestants `hl7core-cffi` / `hl7core-nb` of `bench/glue` (ISS-296: built into `build/glue`, run only when named, a skipped `import_failed` row when the glue is missing or does not load; every returned view touched); run only when named) the cost of `add` + `take()` at N messages per take: hl7core-py `Session.add` per message then `take()` with every column buffer touched as in `full`; C++ `BedRowBuilder::add` per message, `take()` after every N (`--task full-take --group N`; a trailing partial group stays pending in the builder). `group` = messages per take; a call = N adds + one take, so p50/p99 are per take. `group_report.py` fits `ns/msg = work + take_ns / N` (the per-take overhead) | lexical segments/obx/values, outside the timed region | rejected message; counts are identical for every N |
+| `full` | one message, in groups | **NON-COMPARABLE** (hl7core only; hl7lite rows are row dicts): typed bed rows, columnar. hl7core-py: every 512 messages one `Session.add_list` + one `take()`, every column buffer (validity/offsets/data numpy views) summed into a sink, no rows built. C++ hl7core: per message `Session::add` with `profiles/site/emory.profile.json`, pending batches taken every 512 messages, every column buffer summed into a sink | lexical segments/obx/values, counted outside the timed region | rejected message (utf8, parse, multiple_msh, missing_pid); a group call reports per-message outcomes |
+| `full-take` | one take of N messages (`--group-size`) | **NON-COMPARABLE** (ISS-183, layer `app`, `full-take/1`; hl7core-py, C++ hl7core and the C ABI glue contestants `hl7core-cffi` / `hl7core-nb` of `bench/glue` (ISS-296: built into `build/glue`, run only when named, a skipped `import_failed` row when the glue is missing or does not load; every returned view touched); run only when named) the cost of `add` + `take()` at N messages per take: hl7core-py `Session.add` per message then `take()` with every column buffer touched as in `full`; C++ `Session::add` per message, `take()` after every N (`--task full-take --group N`; a trailing partial group stays pending in the builder). `group` = messages per take; a call = N adds + one take, so p50/p99 are per take. `group_report.py` fits `ns/msg = work + take_ns / N` (the per-take overhead) | lexical segments/obx/values, outside the timed region | rejected message; counts are identical for every N |
 | `full-rows` | one message | **NON-COMPARABLE** whole-record build as row dicts. hl7lite versions: `hl7_data_factory` + `to_row_dicts`; hl7core-py (ISS-138): per message `Session.add`, every 512 `take()` and `to_row_dicts(lists="numpy")`; with `--group-size N` (ISS-296) the take interval is N (a call = N adds + one take + materialize; `group` = N), un-swept rows keep 512 and carry `group` 512 | lexical segments/obx/values | message the library rejects |
 | `extract-bed` | one take of N messages (`--group`) | **NON-COMPARABLE** (ISS-218, ISS-296, layer `app`, `extract-bed/1`; C++ hl7core only, `--task extract --extract-bed`; the ledger row has `task` `extract-bed` and `store_unbound` 0 or 1, set by `step5_baseline.py`) see below | lexical counts from the runner | rejected message |
 
@@ -106,8 +116,48 @@ is per group (p50/p99 are per call, not per message). A rejected message in a gr
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
   escape sequences such as `\S\` contain no literal separators). Values themselves are never written out.
 
+### Operation tasks (DES-054, ISS-332, ISS-333; plan `.frugal/plans/bench-operations.md`)
+hl7-2's five operations (glossary in "Operations per contestant" below), one task each, layer `lib`, never mixed in one table.
+`extract` and `records` stay scenarios (parse + get + decode). `tokenize` is renamed `parse` (owner Q1): `--task tokenize` is an
+alias of `parse` for one release (orchestrator and runners), new rows carry `task` `parse`, `semantics` `parse/1` (the work of
+`tokenize/4`), and `summarize.py` reads a `tokenize` row tagged `tokenize/4` as `parse`/`parse/1` (matched by its tag).
+
+| task | semantics | timed work | `--op-checksum` (untimed) |
+|---|---|---|---|
+| `parse` | `parse/1` | as `tokenize/4`: the library's parse, its segment/OBX counts, no value work | `segments:obx:values` (segments/obx from the library, values lexical) |
+| `get` | `get/1` | 6 reads from the parsed message: MSH-10, PID-3.1, PID-5.1, PV1-3, OBR-4.1, OBX-5 of the last OBX (n counted before the timer); each read's value length added to a sink | `found:raw_len` |
+| `tree` | `tree/1` | build the library's navigable tree of the whole message (where parse already yields it, only the visit: note `tree_in_parse`) and visit every leaf (count + length into a sink) | `leaves:leaf_len` |
+| `validate` | `validate/1` | the library's own validation call on the parsed message | `errors:warnings` (NON-COMPARABLE across libraries) |
+| `render` | `render/1` | write the parsed, unmodified message back to ER7 text (its length into a sink) | `exact:bytes` |
+
+- **Parse outside the timer** (get, tree, validate, render): per call of `group` records the runner parses the records untimed, then
+  starts one clock pair around the operation on all of them. A record the library cannot parse, or whose operation fails (exception,
+  panic), is one error (counted, positioned); its operation is not timed. `get` is reported per read too: ns/read = seconds / (6 x messages).
+- **Paths** (`get`): first segment of that name; field n of MSH = MSH-n (MSH-1 = the field separator); `.1` = first repetition, first
+  component (its subcomponents included); a field path = the whole field (every repetition and component, with separators). A read is
+  *found* when its value is non-empty; `raw_len` = sum over found reads of the value's length as sent (escaped). A library that unescapes
+  rebuilds the raw length with its own escape function (as `extract`); one whose field path returns only the first component reads the
+  field through its field API (the adapter's note says which).
+- **Leaves** (`tree`): every subcomponent of every field of every segment except MSH-1 and MSH-2 (the separators); a leaf counts when its
+  raw text is non-empty; `leaf_len` = sum of the raw (escaped) lengths. A library whose tree stops at components splits a component on
+  the subcomponent separator in the visit (note `tree_component_leaves`); an unescaping library re-escapes in the checksum only.
+- **Render**: `exact` = records whose output, with trailing `\r`/`\n` removed, equals the record with every segment terminator
+  (`\r\n`, `\n`) written as `\r`; `bytes` = sum of those output lengths. Libraries that drop trailing empty fields or components (HAPI,
+  NHapi) differ from the oracle on such input (row note `render_drops_trailing_empty`).
+- **Validate**: NON-COMPARABLE: each library checks its own rules (hl7-2 `validate()`, hl7v2 `profile` feature, hl7apy STRICT,
+  HAPI/NHapi DefaultValidation, HL7-V2/HL7.Dotnetcore `ParseMessage` validation). `errors:warnings` = diagnostics summed over the
+  records (a library without severities counts every diagnostic as an error). `summarize.py` prints validate per contestant only.
+- **Checks** of an operation row: `segments`/`obx` as `tokenize/4` (the library's, or lexical for a library without counts), `values`
+  lexical (native runners) or null (Python children, as their tokenize rows), for accepted records only.
+- **Unsupported**: manifest `tasks` (and `PY_TASKS` in `run_bench.py` for the Python contestants) lists what each contestant runs; any
+  other operation is a `skipped` row, `skip_reason` `unsupported_op`. Every listed task must be a ✓ or partial cell of the operation table.
+- **Oracle**: `tests/bench_support.py` `op_oracle` computes the four comparable checksums from the raw text alone;
+  `tests/test_bench_operations.py` compares every built runner's `--op-checksum` with it on the fixtures and the corpus heads.
+
 ## Runner CLI
-`<runner> --task tokenize|extract[|records|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
+`<runner> --task parse|get|tree|validate|render|extract[|records|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
+(`tokenize` = `parse`, one release.) `<runner> --op-checksum TASK [--limit N] FILE...` prints per file `TAG BASENAME CHECKSUM ERRORS`
+(TAG = the `--lib` name, CHECKSUM as in "Operation tasks"), parsing and operating untimed.
 Method: one warm-up pass, then repeat full passes until >= 2 s of wall time and >= 3 passes; report the median pass.
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
@@ -327,28 +377,28 @@ Glossary (hl7-2's own definitions, `benches/parse.rs:1-14, 47-125`):
 
 | contestant | parse | get | tree | validate | render | other |
 |---|---|---|---|---|---|---|
-| hl7core (C++) | ✓ zero-copy offset index, strips BOM/MLLP framing (`core/include/hl7core/message.hpp:1-5,137`) | partial: segment index + field number (`message.hpp:185`), component helpers; no path strings | ✗ flat index; typed rows and columnar batches instead (`batch.hpp`) | partial: profile rules and reject classes, closed code tables (`code.hpp`); no dictionary/structure check | ✗ | escape decode, f32/f64 number engines, TimeParser, plan extractor, bed rows, coding tables, C ABI |
-| hl7core-py | ✓ (core) | partial (core, via Session / EqExtract) | ✗ (columnar numpy views, row dicts) | partial (core profile) | ✗ | as C++, plus numpy hand-off |
-| hl7lite 0.1.0 / 0.1.5 / 0.2.0 | ✓ nested lists (`sp/hl7lite/hl7_tokenizer.py:115`) | partial: `get_with_default` by index (`:145`) | ✓ HierarchicalMessage + typed ORU/ADT/vitals/waveform classes (`hl7_ds.py:28,573`) | partial: domain checks | ✗ (JSON only, `hl7_io.py:379`) | Cython time parse, OBX value typing, waveform signals, pandas |
+| hl7core (C++) | ✓ zero-copy offset index, strips BOM/MLLP framing (`core/include/hl7core/message.hpp:1-5,137`) | partial: segment index + field number (`message.hpp:185`), component helpers; no path strings (run: first segment of a name, `Message::field`, the splitters for `.1`) | ✗ flat index; typed rows and columnar batches instead (`batch.hpp`) | partial: profile rules and reject classes, closed code tables (`code.hpp`); no dictionary/structure check | ✗ | escape decode, f32/f64 number engines, TimeParser, plan extractor, bed rows, coding tables, C ABI |
+| hl7core-py | ✓ (core) | partial (core, via Session / EqExtract); not run (no message-level get) | ✗ (columnar numpy views, row dicts) | partial (core profile); not run (no validate call) | ✗ | as C++, plus numpy hand-off |
+| hl7lite 0.1.0 / 0.1.5 / 0.2.0 | ✓ nested lists (`sp/hl7lite/hl7_tokenizer.py:115`) | partial: `get_with_default` by index (`:145`); not run (converts types) | ✓ HierarchicalMessage + typed ORU/ADT/vitals/waveform classes (`hl7_ds.py:28,573`) | partial: domain checks | ✗ (JSON only, `hl7_io.py:379`) | Cython time parse, OBX value typing, waveform signals, pandas |
 | cpp-split-baseline | ✓ split only | ✗ | ✗ | ✗ | ✗ | none (baseline) |
-| rust-hl7-parser (0.2) | ✓ borrowed text + positions (`rv/hl7-parser-0.2.0/src/message.rs:14`) | ✓ query (`query.rs`) | partial: positioned, not named | ✗ | ✗ (source text only) | timestamps, escape decode, cursor lookup |
+| rust-hl7-parser (0.2) | ✓ borrowed text + positions (`rv/hl7-parser-0.2.0/src/message.rs:14`) | ✓ query (`query.rs`); last OBX = last of its OBX list (no occurrence in its query) | partial: positioned, not named | ✗ | ✗ (source text only) | timestamps, escape decode, cursor lookup |
 | rust-hl7-parser-0.3 | ✓ borrowed (`message/mod.rs:34`) | ✓ `query` (`message/mod.rs:167`) | partial | ✗ | partial: builder Display (`builder/segment.rs:130`) | chrono/time/jiff timestamps, escape decode, builder |
 | rust-hl7-2 | ✓ normalize copy + er7 owned tree + release lookup (`rv/hl7-2-0.3.2/src/message.rs:34-60`) | ✓ `get("OBX[2]-5.2")` (`message.rs:248`) | ✓ `tree()` named nodes (`message.rs:162`) | ✓ `validate()` against v2.1-2.9 dictionaries; strict mode (README:229-262) | ✓ `to_er7` byte for byte (`message.rs:145`) | typed `decode` (derive), set/builder, ACK (`builder.rs:233`), batch split (`lib.rs:300`), vendor dictionaries, CLI |
 | rust-er7 | ✓ owned tree, one String per subcomponent (`rv/er7-0.2.2/src/parse.rs:58,380-440`) | ✓ `query` (`message.rs:713`) | ✓ (owned, unnamed) | ✗ "performs no validation" (README:174) | ✓ `to_er7` (`render.rs:94`) | escape decode, batch FHS/BHS, streaming reader, CLI |
-| rust-rusthl7 (rust-hl7 0.5) | ✓ borrowed `&str` (`rv/rust-hl7-0.5.0/src/message.rs:19`) | ✓ `query` (`message.rs:78`) | partial: borrowed slices | ✗ | partial: `as_str` returns the source (`message.rs:68`) | escape decode (`escape_sequence.rs:82`) |
-| rust-hl7v2 (1.5, AGPL) | ✓ owned, unescaped | ✓ `get` (`rv/hl7v2-1.5.0/src/lib.rs:87`) | ✓ model | ✓ `profile` feature (off in our build) (`lib.rs:104-116`) | ✓ writer (`lib.rs:92`) | ACK, MLLP, batch, streaming, JSON, normalize, redact, synthetic (feature-gated) |
-| rust-hl7v2-parser (1.2, AGPL) | ✓ `parse` / `parse_mllp` / `parse_batch` (`rv/hl7v2-parser-1.2.0/src/lib.rs:61-183`) | ✓ re-exported `get` (`lib.rs:38`) | ✓ hl7v2-model types | ✗ | ✗ (writer is another crate) | MLLP, batch, file batch |
-| go-esequiel378-hl7 | ✓ `ParseGeneric` (`generic.go:55`) | partial: struct-tag / schema mapping, no path get | ✓ GenericMessage (`generic.go:6-37`) | ✗ | ✓ Marshal (`encode.go`) | typed structs, JSON schemas, Timestamp, NTE attach, multi-message parse |
-| go-bugs5382-hl7 | ✓ `builder.Message` | ✓ `Get("PID.5.1")` (`client/builder/message.go:127`) | ✓ node tree | partial: builder spec checks only, not on parsed messages | ✓ String / ToFile (`message.go:198`) | MLLP client/server, auto ACK, batch, charset, unescape on read, Int/Float/Date coercions |
-| node-hl7 (amida) | ✓ nested arrays (`nm/hl7/index.js:4`) | ✗ | partial: `translate` to named segments | ✗ | ✓ `serializeJSON` (`lib/serializer.js`) | segment definitions |
-| node-hl7-parser | ✓ `parse` with grammar grouping (`nm/hl7-parser/index.js:56`) | ✗ `get(accessor)` is an empty stub (`accessors.js:19-24`); index accessors exist | ✓ nested objects, grammar parent/child | ✗ | partial: `collapse()` re-joins a segment or field (`accessors.js:45`) | none |
-| node-health-level-seven-parser | ✓ `getHl7Model` (`src/hl7parser.ts:14`) | partial: `getElementByName` | ✓ object model, optional definitions | ✗ | ✗ `getRawHl7Message` is TODO (`hl7parser.ts:29`) | field definitions |
-| dotnet-nhapi | ✓ PipeParser (generic by MSH-12) | ✓ Terser | ✓ GenericMessage (typed models need NHapi.Model.* packages) | ✓ DefaultValidation / MessageValidator | ✓ PipeParser.Encode (drops trailing empties) | XML parser, MLLP, Escape, CommonTS; ACK via NHapiTools |
-| dotnet-hl7-v2 (Efferent) | ✓ `ParseMessage` | ✓ `GetValue("PID.5.1")` | ✓ Message/Segment/Field | partial: required-field check in ParseMessage (bypass flag) | ✓ `SerializeMessage` | ACK/NACK, MLLP, Encode/Decode, hex decode, ParseDateTime |
-| dotnet-hl7-dotnetcore | ✓ | ✓ `GetValue` | ✓ | partial (as HL7-V2) | ✓ `SerializeMessage` | ACK/NACK, MLLP extract, Encode/Decode, ParseDateTime |
-| java-hapi-hl7v2 (hapi-base 2.3) | ✓ PipeParser / GenericParser | ✓ Terser | ✓ GenericMessage | ✓ DefaultValidation + conformance validator | ✓ PipeParser.encode (drops trailing empties) | XML parser, MLLP, ACK, PreParser, stream iterator, CommonTS, Escape |
+| rust-rusthl7 (rust-hl7 0.5) | ✓ borrowed `&str` (`rv/rust-hl7-0.5.0/src/message.rs:19`) | ✓ `query` (`message.rs:78`) | partial: borrowed slices | ✗ | partial: `as_str` returns the source (`message.rs:68`); not run (no writer) | escape decode (`escape_sequence.rs:82`) |
+| rust-hl7v2 (1.5, AGPL) | ✓ owned, unescaped | partial: `get` returns one atom of the first segment (`rv/hl7v2-1.5.0/src/lib.rs:87`); not run | ✓ model | ✓ `profile` feature (off in our build) (`lib.rs:104-116`); not run (owner 2026-11-16: no `profile` feature fetch; it pulls sqlx/reqwest/tokio and needs a profile YAML of our own rules) | ✓ writer (`lib.rs:92`) | ACK, MLLP, batch, streaming, JSON, normalize, redact, synthetic (feature-gated) |
+| rust-hl7v2-parser (1.2, AGPL) | ✓ `parse` / `parse_mllp` / `parse_batch` (`rv/hl7v2-parser-1.2.0/src/lib.rs:61-183`) | partial: re-exported `get`, one atom (`lib.rs:38`); not run | ✓ hl7v2-model types | ✗ | ✗ (writer is another crate) | MLLP, batch, file batch |
+| go-esequiel378-hl7 | ✓ `ParseGeneric` (`generic.go:55`) | partial: struct-tag / schema mapping, no path get; not run (no path get) | ✓ GenericMessage (`generic.go:6-37`), visit of its components (tree_in_parse; tree_component_leaves: the one-line `&` split, accepted as minimal glue by the owner) | ✗ | ✗ Marshal (`encode.go`) serializes hl7-tagged structs only, not a GenericMessage | typed structs, JSON schemas, Timestamp, NTE attach, multi-message parse |
+| go-bugs5382-hl7 | ✓ `builder.Message` | ✓ `Get("PID.5.1")` (`client/builder/message.go:127`); last OBX via `Get("OBX")` SegmentList | ✓ node tree (lazy: split on first access, inside the timer) | partial: builder spec checks only, not on parsed messages; not run | ✓ String / ToFile (`message.go:198`) | MLLP client/server, auto ACK, batch, charset, unescape on read, Int/Float/Date coercions |
+| node-hl7 (amida) | ✓ nested arrays (`nm/hl7/index.js:4`) | ✗ | partial: `translate` to named segments; run: visit of the `parseString` nested arrays (tree_in_parse) | ✗ | ✓ `serializeJSON` (`lib/serializer.js`) | segment definitions |
+| node-hl7-parser | ✓ `parse` with grammar grouping (`nm/hl7-parser/index.js:56`) | ✗ `get(accessor)` is an empty stub (`accessors.js:19-24`); index accessors exist | ✓ nested objects, grammar parent/child (run: `parse().raw`) | ✗ | partial: `collapse()` re-joins a segment or field (`accessors.js:45`); not run (no message serializer; grouping by name loses segment order) | none |
+| node-health-level-seven-parser | ✓ `getHl7Model` (`src/hl7parser.ts:14`) | partial: `getElementByName`; not run (first element of a name in the whole message: no last OBX, no `.1` of a field without `^`) | ✓ object model, optional definitions (tree_component_leaves: the one-line `&` split, accepted as minimal glue by the owner; CR->LF in the untimed parse) | ✗ | ✗ `getRawHl7Message` is TODO (`hl7parser.ts:29`) | field definitions |
+| dotnet-nhapi | ✓ PipeParser (generic by MSH-12) | ✓ Terser (whole field: each repetition `PipeParser.Encode`, drops trailing empty repetitions) | ✓ GenericMessage (typed models need NHapi.Model.* packages) | ✓ DefaultValidation / MessageValidator (returns a bool: errors = failing messages) | ✓ PipeParser.Encode (drops trailing empties; re-escapes `\X0D\` longer) | XML parser, MLLP, Escape, CommonTS; ACK via NHapiTools |
+| dotnet-hl7-v2 (Efferent) | ✓ `ParseMessage` | ✓ `GetValue("PID.5.1")` | ✓ Message/Segment/Field | partial: required-field check in ParseMessage (bypass flag); not run (validates only inside ParseMessage, not a parsed message) | ✓ `SerializeMessage` | ACK/NACK, MLLP, Encode/Decode, hex decode, ParseDateTime |
+| dotnet-hl7-dotnetcore | ✓ | ✓ `GetValue` | ✓ | partial (as HL7-V2); not run (as HL7-V2) | ✓ `SerializeMessage` | ACK/NACK, MLLP extract, Encode/Decode, ParseDateTime |
+| java-hapi-hl7v2 (hapi-base 2.3) | ✓ PipeParser / GenericParser | ✓ Terser (whole field: each repetition `PipeParser.encode`, drops trailing empty repetitions) | ✓ GenericMessage | ✓ DefaultValidation + conformance validator (DefaultValidator, severities counted by its handler) | ✓ PipeParser.encode (drops trailing empties) | XML parser, MLLP, ACK, PreParser, stream iterator, CommonTS, Escape |
 | python-hl7 | ✓ `parse` (`sp/hl7/parser.py:60`) | ✓ `msg['PID.F5.R1.C1']`, `extract_field` | ✓ nested containers | ✗ | ✓ `str()` | escape/unescape, create_ack, MLLP client, parse_datetime, parse_batch/parse_file |
-| hl7apy | ✓ `parse_message` (`sp/hl7apy/parser.py:38`) | ✓ attribute/path access | ✓ typed model per version 2.1-2.8.2 | ✓ STRICT level, message profiles | ✓ `to_er7` (`core.py:712`) | MLLP server, escape |
+| hl7apy | ✓ `parse_message` (`sp/hl7apy/parser.py:38`) | ✓ attribute/path access | ✓ typed model per version 2.1-2.8.2 | ✓ STRICT level, message profiles (`Validator.validate` raises its first error: errors = failing messages) | ✓ `to_er7` (`core.py:712`) | MLLP server, escape |
 
 ## Safety
 - Third-party code is untrusted: fetch and build each in its own new empty directory under `bench/third_party/<name>/`

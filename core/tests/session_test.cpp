@@ -2215,3 +2215,194 @@ TEST_CASE("bed rows: take() reuses a freed batch's columns; kept batches, result
     CHECK(bed_of(b, "vitals")->rows() == 3);
   }
 }
+
+namespace {
+// Fixed-expectation helpers for the ported edge streams (step 5f; the old-vs-new differential is gone).
+string cell(const std::optional<std::int64_t>& v) { return v ? std::to_string(*v) : string("-"); }
+string fcell(const std::optional<float>& v) { return v ? std::to_string(static_cast<long long>(*v)) : string("-"); }
+// one vitals row as "value obx_time obr_start obr_end" (ns; "-" = null)
+string vrow(const RecordBatch& v, std::size_t r) {
+  return fcell(f32(v, "value", r)) + " " + cell(i64(v, "obx_time_ns", r)) + " " + cell(i64(v, "obr_start_ns", r)) + " " +
+         cell(i64(v, "obr_end_ns", r)) + " " + str(v, "value_text", r).value_or("-");
+}
+string counters(const Session& rb) {
+  string s;
+  for (int i = 0; i < kTimeCounterCount; ++i)
+    if (rb.report().time[static_cast<std::size_t>(i)]) s += string(time_counter_name(i)) + "=" + std::to_string(rb.report().time[static_cast<std::size_t>(i)]) + " ";
+  for (int e = 0; e < kSessionErrCount; ++e)
+    if (rb.report().errors[static_cast<std::size_t>(e)]) s += string(session_err_name(static_cast<SessionErr>(e))) + "=" + std::to_string(rb.report().errors[static_cast<std::size_t>(e)]) + " ";
+  return s;
+}
+}  // namespace
+
+// frugal: verifies ISS-234  ObxRow fields are not zeroed per row: short OBX (3, 4 and 5 fields) after a full one read the missing
+// OBX-5 and OBX-14 as empty, never as the previous row's values (ported from the deleted session_diff_test, fixed expectations).
+TEST_CASE("bed rows: short OBX after a full one read missing fields as empty", "[bed_rows][iss234]") {
+  const string hr = "147842^MDC_ECG_HEART_RATE^MDC", pd = "0^MDC_ATTR_TIME_PD_SAMP^MDC", ecg = "131330^MDC_ECG_ELEC_POTL_II^MDC";
+  const string pid = "\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||19000101|M\rPV1|1|I|UNIT-A-BED1";
+  const string vit = "\rOBR|1||O1|182777000^monitoring^SCT|||20000101120000-0500|20000101120001-0500|||UNIT-A-BED1";
+  const string alm = "\rOBR|2||O2|196616^alarm^SCT|||20000101120000-0500||||UNIT-A-BED1";
+  const string wav = "\rOBR|3||O3|69121^MDC_OBS_WAVE_CTS^MDC|||20000101120000-0500|20000101120001-0500|||UNIT-A-BED1";
+  const string m = "MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20000101120000-0500||ORU^R01|E6|P|2.6" + pid + vit + "\rOBX|1|NM|" + hr +
+                   "||72~73|bpm||N|||F|||2000013212~20000101" + "\rOBX|2|NM|" + hr + "\rOBX|3|NM|" + hr + "||" + "\rOBX|4|NM|" + hr +
+                   "||80|bpm" + wav + "\rOBX|1|NA|" + ecg + "||1^2~3|mmHg||N|||F|||20000101120000-0500" + "\rOBX|2|NA|" + ecg +
+                   "\rOBX|3|NA|" + ecg + "||5" + "\rOBX|4|NM|" + pd + "||4|ms" + alm + "\rOBX|1|ST|" + hr + "||LOW" + "\rOBX|2|ST|" + hr;
+  Session rb(emory());
+  const auto o = rb.add(m);
+  INFO(counters(rb));
+  CHECK(o.err == SessionErr::ok);
+  CHECK(o.rows == 9);
+  CHECK(counters(rb) == "bad_date=1 shape=1 ");
+  const RecordBatch& v = *bed_of(rb.outputs(), "vitals");
+  REQUIRE(v.rows() == 4);
+  const std::int64_t s0 = 946746000000000000LL;  // 2000-01-01T12:00:00-05:00
+  // only row 0 has OBX-5 / OBX-14 text; rows 1-3 never inherit its value_text or its (bad) OBX-14
+  CHECK(vrow(v, 0) == "72 - " + std::to_string(s0) + " " + std::to_string(s0 + 1000000000LL) + " 72~73");
+  CHECK(vrow(v, 1) == "- - " + std::to_string(s0) + " " + std::to_string(s0 + 1000000000LL) + " -");
+  CHECK(vrow(v, 2) == vrow(v, 1));
+  CHECK(vrow(v, 3) == "80 - " + std::to_string(s0) + " " + std::to_string(s0 + 1000000000LL) + " -");
+  const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
+  REQUIRE(w.rows() == 3);
+  CHECK(floats(w, "samples", 0) == std::vector<float>{1.0f, 2.0f, 3.0f});
+  CHECK(floats(w, "samples", 1).empty());  // 3-field wave OBX after a long one: no samples inherited
+  CHECK(floats(w, "samples", 2) == std::vector<float>{5.0f});
+  CHECK(str(w, "samples_text", 1) == std::nullopt);
+  const RecordBatch& a = *bed_of(rb.outputs(), "alarm");
+  REQUIRE(a.rows() == 2);
+  CHECK(str(a, "value_text", 0) == "LOW");
+  CHECK(str(a, "value_text", 1) == std::nullopt);  // short ST OBX after a full one
+}
+
+// frugal: verifies ISS-267  MSH-7 anchor edges (second sender, rollback, permuted OBX times, far / bad / unrouted MSH-7), ported from
+// the deleted session_diff_test edge_time stream with fixed expectations; the zone is America/New_York (fold 2020-11-01, gap 2020-03-08).
+// frugal: verifies ISS-268  rule 5 edges (anchorless messages)
+// frugal: verifies ISS-269  fold anomaly edges
+TEST_CASE("bed rows: MSH-7 time anchors and time edges, fixed expectations", "[bed_rows][iss267]") {
+  const string pid = "\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||19000101|M\rPV1|1|I|UNIT-A-BED1";
+  const auto from = [](const string& app, const string& t, const string& id) {
+    return "MSH|^~\\&|" + app + "|TESTHOSP|RECV|TESTHOSP|" + t + "||ORU^R01|" + id + "|P|2.6";
+  };
+  const auto obr = [](const string& code, const string& t7, const string& t8) {
+    return "\rOBR|1||O1|" + code + "|||" + t7 + "|" + t8 + "|||UNIT-A-BED1";
+  };
+  const auto obx = [](int i, const string& v, const string& t14) {
+    return "\rOBX|" + std::to_string(i) + "|NM|147842^MDC_ECG_HEART_RATE^MDC||" + v + "|bpm||N|||F|||" + t14;
+  };
+  const string vit = "182777000^monitoring^SCT";
+  const string far = "202011010330";
+  std::vector<string> m;
+  const auto span = [&](const string& app, const string& t, const string& id, std::vector<string> x14) {
+    string s = from(app, t, id) + pid + obr(vit, "202011010150", "202011010110");
+    for (std::size_t i = 0; i < x14.size(); ++i) s += obx(static_cast<int>(i + 1), "1" + std::to_string(i), x14[i]);
+    return s;
+  };
+  m.push_back(from("SYNTH", "202011010140", "T1") + pid + obr(vit, "202011010150", "") + obx(1, "60", "202011010155") + obx(2, "61", "202011010110") +
+              obr(vit, "202011010120", "\"\"") + obr(vit, "202011010125", "^x") + obx(1, "62", "2020110101") + obx(2, "63", "20201301") +
+              obr(vit, "202011010130~202011010131", "~202011010132") + obx(1, "64", "\"\"") + obx(2, "65", "202011010135^x~1"));
+  m.push_back(from("SYNTH", "202003080230", "T2") + pid + obr(vit, "2020030802", "20200308023000") + obx(1, "70", "20200308023000") +
+              obx(2, "71", "202003080230-0500") + obx(3, "72", "20200308023000+2500") + obx(4, "73", "202003080261") + obx(5, "74", "2020"));
+  m.push_back(from("SYNTH", "202011010150", "T3") + pid + obr(vit, "202011010151", "") + obx(1, "80", "202011010152") + "\rMSH|^~\\&|X");
+  m.push_back(from("SYNTH", "202011010110", "T4") + pid + obr("196616^alarm^SCT", "202011010111", "202011010112") + obr(vit, "bad", "") + obx(1, "81", "202011010113"));
+  m.push_back(from("SYNTH", "202011010159~x", "T5") + pid + obr("196616^alarm^SCT", "202011010105", "") + obr("196616^alarm^SCT", "202011010106", "") + obx(1, "82", "202011010107"));
+  m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|202011010158||ADT^A01|T6|P|2.6\rEVN|A01|202011010101~2|" + pid);
+  m.push_back("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|20201101015||ADT^A08|T7|P|2.3\rEVN|A08|\"\"|" + pid);
+  m.push_back(from("SYNTH", "20201101010000.123456789012", "T8") + pid + obr(vit, "202011010100^S", "") + obx(1, "83", "202011010100-0400&x"));
+  m.push_back(from("OTHER", "202011010130", "T9") + pid + obr(vit, "202011010128", "") + obx(1, "90", "202011010129"));
+  m.push_back(from("SYNTH", "202011010105", "T10") + pid + obr(vit, "202011010158", "202011010103") + obx(1, "91", "202011010112") + obx(2, "92", "202011010116"));
+  m.push_back(from("OTHER", "202011010150", "T11") + pid + obr(vit, "202011010149", "") + obx(1, "93", "202011010116") + obx(2, "94", "202011010112"));
+  m.push_back(from("OTHER", "202011010110", "T12") + pid + "\rOBR|1||O1|999^unknown^SCT|||202011010110");
+  m.push_back(from("OTHER", "202011010112", "T13") + pid + obr(vit, "202011010158", "202011010103") + obx(1, "95", "202011010116") + obx(2, "96", "202011010112"));
+  m.push_back(from("SYNTH", "20201102120000", "T14") + pid + obr(vit, "202011010130", "") + obx(1, "97", "202011010110"));
+  m.push_back(from("SYNTH", "2020110101x", "T15") + pid + obr(vit, "202011010130", "") + obx(1, "98", "202011010110"));
+  m.push_back(span("R5A", "", "T16", {"202011010158", "202011010159", "202011010100", "202011010101"}));
+  m.push_back(span("R5B", far, "T17", {"202011010158", "202011010159", "202011010100", "202011010101"}));
+  m.push_back(from("R5C", "", "T18") + pid + obr(vit, "202011010145", "202011010105") + obx(1, "20", "202011010146"));
+  m.push_back(from("R5D", "", "T19") + pid + obr(vit, "20201101015800", "") + obx(1, "21", "20201101015800"));
+  m.push_back(from("R5D", far, "T20") + pid + obr(vit, "20201101010030", "") + obx(1, "22", "20201101010030"));
+  m.push_back(from("R5D", "", "T21") + pid + obr(vit, "20201101010500", "") + obx(1, "23", "20201101010500"));
+  m.push_back(from("R5E", far, "T22") + pid + obr(vit, "202011010158", "") + obx(1, "24", "202011010158"));
+  m.push_back(from("R5F", far, "T23") + pid + obr(vit, "202011010120", "") + obx(1, "25", "202011010120"));
+  m.push_back(from("R5E", far, "T24") + pid + obr(vit, "202011010101", "") + obx(1, "26", "202011010101"));
+  m.push_back(from("R5F", far, "T25") + pid + obr(vit, "202011010121", "") + obx(1, "27", "202011010121"));
+  m.push_back(span("R5G", "", "T26", {"202011010101", "202011010100", "202011010159", "202011010158"}));
+  m.push_back(span("R5H", "", "T27", {"202011010100", "202011010158", "202011010101", "202011010159"}));
+  m.push_back(from("F3A", "202011010150", "T28") + pid + obr(vit, "202011010030", "") + obx(1, "30", "202011010030"));
+  m.push_back(from("F3A", "202011010140", "T29") + pid + obr(vit, "202011010030", "") + obx(1, "31", "202011010030"));
+  m.push_back(from("F3N", "20200601120000", "T30") + pid + obr(vit, "20200601115000", "") + obx(1, "32", "20200601115000"));
+  m.push_back(from("F3N", "20200601110000", "T31") + pid + obr(vit, "20200601105000", "") + obx(1, "33", "20200601105000"));
+  m.push_back(from("F5Y", "", "T32") + pid + obr(vit, "202011010158", "") + obx(1, "34", "202011010158"));
+  m.push_back(from("F5Y", "", "T33") + pid + obr(vit, "202011010103", "") + obx(1, "35", "202011010103"));
+  m.push_back(from("F5E", "", "T34") + pid + obr(vit, "202011010150", "202011010147") + obx(1, "36", "202011010148"));
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  REQUIRE(lr.ok());
+  Session rb(lr.profile);
+  string outcomes;
+  for (const auto& x : m) {
+    const auto o = rb.add(x);
+    outcomes += string(session_err_name(o.err)) + ":" + std::to_string(o.rows) + " ";
+  }
+  CHECK(outcomes == "ok:6 ok:5 multiple_msh:0 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ok:2 ok:2 ok:0 ok:2 ok:1 ok:1 ok:4 ok:4 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ok:4 ok:4 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ok:1 ");
+  CHECK(counters(rb) == "too_short=1 bad_char=3 bad_date=1 bad_time=1 bad_offset=1 gap_shifted=4 fold_second=24 fold_out_of_order=4 fold_ambiguous=1 fold_delay_not_learned=2 fold_end_before_start=2 fold_unresolved=18 multiple_msh=1 unknown_kind=1 shape=4 ");
+  const RecordBatch& v = *bed_of(rb.outputs(), "vitals");
+  // per row: value obx_time_ns obr_start_ns obr_end_ns value_text (ns since the epoch; "-" = null)
+  const std::vector<string> want = {
+      "60 1604210100000000000 1604209800000000000 1604209800000000000 -",
+      "61 1604207400000000000 1604209800000000000 1604209800000000000 -",
+      "62 1604206800000000000 1604208300000000000 1604208300000000000 -",
+      "63 - 1604208300000000000 1604208300000000000 -",
+      "64 - 1604208600000000000 1604208600000000000 -",
+      "65 1604208900000000000 1604208600000000000 1604208600000000000 -",
+      "70 1583652600000000000 1583650800000000000 1583652600000000000 -",
+      "71 1583652600000000000 1583650800000000000 1583652600000000000 -",
+      "72 - 1583650800000000000 1583652600000000000 -",
+      "73 - 1583650800000000000 1583652600000000000 -",
+      "74 1577854800000000000 1583650800000000000 1583652600000000000 -",
+      "81 1604207580000000000 - - -",
+      "83 - 1604210400000000000 1604210400000000000 -",
+      "90 1604208540000000000 1604208480000000000 1604208480000000000 -",
+      "91 1604207520000000000 1604210280000000000 1604210580000000000 -",
+      "92 1604207760000000000 1604210280000000000 1604210580000000000 -",
+      "93 1604207760000000000 1604209740000000000 1604209740000000000 -",
+      "94 1604207520000000000 1604209740000000000 1604209740000000000 -",
+      "95 1604207760000000000 1604210280000000000 1604206980000000000 -",
+      "96 1604207520000000000 1604210280000000000 1604206980000000000 -",
+      "97 1604211000000000000 1604208600000000000 1604208600000000000 -",
+      "98 1604211000000000000 1604212200000000000 1604212200000000000 -",
+      "10 1604210280000000000 1604209800000000000 1604211000000000000 -",
+      "11 1604210340000000000 1604209800000000000 1604211000000000000 -",
+      "12 1604210400000000000 1604209800000000000 1604211000000000000 -",
+      "13 1604210460000000000 1604209800000000000 1604211000000000000 -",
+      "10 1604210280000000000 1604209800000000000 1604211000000000000 -",
+      "11 1604210340000000000 1604209800000000000 1604211000000000000 -",
+      "12 1604210400000000000 1604209800000000000 1604211000000000000 -",
+      "13 1604210460000000000 1604209800000000000 1604211000000000000 -",
+      "20 1604209560000000000 1604209500000000000 1604210700000000000 -",
+      "21 1604210280000000000 1604210280000000000 1604210280000000000 -",
+      "22 1604210430000000000 1604210430000000000 1604210430000000000 -",
+      "23 1604210700000000000 1604210700000000000 1604210700000000000 -",
+      "24 1604210280000000000 1604210280000000000 1604210280000000000 -",
+      "25 1604208000000000000 1604208000000000000 1604208000000000000 -",
+      "26 1604210460000000000 1604210460000000000 1604210460000000000 -",
+      "27 1604208060000000000 1604208060000000000 1604208060000000000 -",
+      "10 1604206860000000000 1604209800000000000 1604211000000000000 -",
+      "11 1604206800000000000 1604209800000000000 1604211000000000000 -",
+      "12 1604210340000000000 1604209800000000000 1604211000000000000 -",
+      "13 1604210280000000000 1604209800000000000 1604211000000000000 -",
+      "10 1604206800000000000 1604209800000000000 1604211000000000000 -",
+      "11 1604210280000000000 1604209800000000000 1604211000000000000 -",
+      "12 1604210460000000000 1604209800000000000 1604211000000000000 -",
+      "13 1604210340000000000 1604209800000000000 1604211000000000000 -",
+      "30 1604205000000000000 1604205000000000000 1604205000000000000 -",
+      "31 1604205000000000000 1604205000000000000 1604205000000000000 -",
+      "32 1591026600000000000 1591026600000000000 1591026600000000000 -",
+      "33 1591023000000000000 1591023000000000000 1591023000000000000 -",
+      "34 1604210280000000000 1604210280000000000 1604210280000000000 -",
+      "35 1604206980000000000 1604206980000000000 1604206980000000000 -",
+      "36 1604209680000000000 1604209800000000000 1604209620000000000 -"
+    };
+  REQUIRE(v.rows() == static_cast<std::int64_t>(want.size()));
+  for (std::size_t r = 0; r < want.size(); ++r) {
+    INFO("row " << r);
+    CHECK(vrow(v, r) == want[r]);
+  }
+}

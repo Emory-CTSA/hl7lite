@@ -80,6 +80,87 @@ template <class R> struct has_untimed<R, std::void_t<decltype(R::untimed_counts(
 template <class R, class = void> struct has_records : std::false_type {};
 template <class R> struct has_records<R, std::void_t<decltype(R::kHasRecords)>> : std::bool_constant<R::kHasRecords> {};
 
+// frugal: ISS-332  operation tasks (bench/SPEC.md "Operation tasks"). `parse` = the tokenize work. Optional `get`: R::kHasGet, R::Parsed
+// (one parsed message), static bool prep(State&, sv, Parsed&) (the untimed parse) and static void get(const Parsed&, OpSum&) (the 6 reads).
+struct OpSum { unsigned long long a = 0, b = 0; };
+template <class R, class = void> struct has_get : std::false_type {};
+template <class R> struct has_get<R, std::void_t<decltype(R::kHasGet)>> : std::bool_constant<R::kHasGet> {};
+// A runner that validates its own command line (hl7core_runner: ISS-235) sets kArgsChecked; otherwise run() rejects unknown arguments.
+template <class R, class = void> struct args_checked : std::false_type {};
+template <class R> struct args_checked<R, std::void_t<decltype(R::kArgsChecked)>> : std::bool_constant<R::kArgsChecked> {};
+
+// `--op-checksum TASK [--limit N] FILE...`: per file `NAME BASENAME CHECKSUM errors` (parse `segments:obx:values`, get `found:raw_len`), untimed.
+template <class R>
+int op_checksum(int argc, char** argv) {
+    std::string task;
+    long limit = -1;
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--op-checksum" && i + 1 < argc) task = argv[++i];
+        else if (a == "--limit" && i + 1 < argc) limit = std::atol(argv[++i]);
+        else if (!a.empty() && a[0] != '-') files.push_back(std::string(a));
+    }
+    if (task == "tokenize") task = "parse";
+    if (task != "parse" && !(task == "get" && has_get<R>::value)) { std::fprintf(stderr, "--op-checksum: task not run by this runner\n"); return 2; }
+    for (const auto& fn : files) {
+        typename R::File f;
+        if (!f.open(fn.c_str())) { std::fprintf(stderr, "cannot open file\n"); return 1; }
+        std::vector<sv> recs;
+        f.records(recs);
+        typename R::State st;
+        Checks c;
+        OpSum os;
+        long errs = 0, k = 0;
+        for (sv r : recs) {
+            if (limit >= 0 && k++ >= limit) break;
+            bool ok = false;
+            if (task == "parse") {
+                ok = R::process(st, r, false, c);
+                if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, c); }
+            } else if constexpr (has_get<R>::value) {
+                typename R::Parsed p;
+                ok = R::prep(st, r, p);
+                if (ok) R::get(p, os);
+            }
+            if (!ok) ++errs;
+        }
+        const auto sl = fn.find_last_of('/');
+        if (task == "parse") std::printf("%s %s %ld:%ld:%ld %ld\n", R::name(), fn.c_str() + (sl == std::string::npos ? 0 : sl + 1), c.seg, c.obx, c.val, errs);
+        else std::printf("%s %s %llu:%llu %ld\n", R::name(), fn.c_str() + (sl == std::string::npos ? 0 : sl + 1), os.a, os.b, errs);
+    }
+    return 0;
+}
+
+template <class R, class = void> struct parsed_of { using type = char; };
+template <class R> struct parsed_of<R, std::void_t<typename R::Parsed>> { using type = typename R::Parsed; };
+template <class R> using ParsedT = typename parsed_of<R>::type;
+inline std::atomic<unsigned long long> g_op_sink{0};
+inline void sink_ops(const OpSum& o) { g_op_sink += o.a + o.b; }   // keeps the timed reads observable
+
+// Lexical segments/obx/values of one record (SPEC.md equivalence checks), for the operation rows (untimed).
+inline void lexical_checks(sv r, Checks& c) {
+    size_t i = 0;
+    while (i < r.size()) {
+        size_t j = i;
+        while (j < r.size() && r[j] != '\r' && r[j] != '\n') ++j;
+        if (j > i) {
+            ++c.seg;
+            sv s = r.substr(i, j - i);
+            if (s.rfind("OBX|", 0) == 0) {
+                ++c.obx;
+                size_t q = 0;
+                for (int k = 0; k < 5 && q != sv::npos; ++k) { q = s.find('|', q); if (q != sv::npos) ++q; }
+                if (q != sv::npos) {
+                    const sv v = s.substr(q, s.find('|', q) == sv::npos ? sv::npos : s.find('|', q) - q);
+                    if (!v.empty()) c.val += 1 + (long)std::count_if(v.begin(), v.end(), [](char ch) { return ch == '~' || ch == '^'; });
+                }
+            }
+        }
+        i = j + 1;
+    }
+}
+
 template <class R>
 int run(int argc, char** argv) {
     using State = typename R::State;
@@ -101,6 +182,11 @@ int run(int argc, char** argv) {
         else if (a == "--group" && i + 1 < argc) grp = (size_t)std::max(1, atoi(argv[++i]));
         else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
+        else if (a == "--op-checksum") return op_checksum<R>(argc, argv);   // frugal: ISS-332
+        else if (!args_checked<R>::value) {   // an unknown flag (a typo, a removed one) is an error, never a silent default run
+            std::fprintf(stderr, "unknown argument '%s'\n", argv[i]);
+            return 2;
+        }
     }
     if (!list_path.empty()) {
         std::ifstream lf(list_path);
@@ -110,9 +196,11 @@ int run(int argc, char** argv) {
             if (!l.empty()) files.push_back(l);
         }
     }
-    if ((task != "tokenize" && task != "extract" && !((task == "full" || task == "full-take") && has_full<R>::value) && !(task == "records" && has_records<R>::value)) ||
+    const bool get_task = task == "get" && has_get<R>::value;   // frugal: ISS-332
+    if ((task != "tokenize" && task != "parse" && task != "extract" && !get_task && !((task == "full" || task == "full-take") && has_full<R>::value) &&
+         !(task == "records" && has_records<R>::value)) ||
         out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task tokenize|extract[|records|full|full-take] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
+        std::fprintf(stderr, "usage: --task parse|tokenize|extract|get[|records|full|full-take] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
         return 2;
     }
     bool extract = task == "extract";
@@ -138,7 +226,18 @@ int run(int argc, char** argv) {
             f.records(recs);
             for (sv r : recs) {
                 if (left == 0) break;
-                const bool ok = R::process(st, r, extract, pre);
+                bool ok;
+                if constexpr (has_get<R>::value) {
+                    if (get_task) {   // frugal: ISS-332  untimed parse + get; lexical counts of an accepted record
+                        typename R::Parsed gp;
+                        OpSum os;
+                        ok = R::prep(st, r, gp);
+                        if (ok) { R::get(gp, os); lexical_checks(r, pre); }
+                        --left; pbytes += r.size(); if (pbytes >= 1048576) left = 0;
+                        continue;
+                    }
+                }
+                ok = R::process(st, r, extract, pre);
                 if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, pre); }  // frugal: ISS-150
                 --left;
                 pbytes += r.size();
@@ -168,6 +267,8 @@ int run(int argc, char** argv) {
         State st;
         std::vector<sv> recs;
         std::vector<char> gok;   // frugal: ISS-173  per-record parse result of the current group
+        std::vector<ParsedT<R>> parsed;   // frugal: ISS-332  get: the call's untimed parses (reused)
+        OpSum os;
         for (;;) {
             { std::unique_lock<std::mutex> lk(mu); cv_start.wait(lk, [&] { return gen != seen; }); seen = gen; }
             if (stop_flag) return;
@@ -188,13 +289,24 @@ int run(int argc, char** argv) {
                     std::array<size_t, 16> bad_ri{};   // first failing records of the group (positions need not be exact order)
                     size_t nbad = 0;
                     gok.assign(ge - gi, 1);
+                    if constexpr (has_get<R>::value) {   // frugal: ISS-332  the call's records parsed before the clock starts
+                        if (get_task) {
+                            if (parsed.size() < ge - gi) parsed.resize(ge - gi);
+                            for (size_t ri = gi; ri < ge; ++ri)
+                                if (!R::prep(st, recs[ri], parsed[ri - gi])) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
+                        }
+                    }
                     auto g0 = clk::now();
-                    for (size_t ri = gi; ri < ge; ++ri) {
+                    if constexpr (has_get<R>::value) {
+                        if (get_task) for (size_t ri = gi; ri < ge; ++ri) { if (gok[ri - gi]) R::get(parsed[ri - gi], os); }
+                    }
+                    for (size_t ri = gi; !get_task && ri < ge; ++ri) {
                         if (!R::process(st, recs[ri], extract, c)) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
                     }
                     auto g1 = clk::now();
+                    if (get_task && checks) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) lexical_checks(recs[ri], c);
                     if constexpr (has_untimed<R>::value) {  // frugal: ISS-173  the group's equivalence counts, after the timer
-                        if (checks) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) R::untimed_counts(recs[ri], c);
+                        if (checks && !get_task) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) R::untimed_counts(recs[ri], c);
                     }
                     for (size_t ri = gi; ri < ge; ++ri) { p.bytes += recs[ri].size(); ++p.msgs; }
                     for (size_t k = 0; k < nbad && p.pos.size() < kMaxPos; ++k)
@@ -208,10 +320,24 @@ int run(int argc, char** argv) {
                     sv r = recs[ri];
                     if (cut_flag || expired()) { cut_flag = true; break; }
                     p.bytes += r.size(); ++p.msgs;
+                    bool ok = true;
+                    if constexpr (has_get<R>::value) {   // frugal: ISS-332  untimed parse, then the timed reads
+                        if (get_task) {
+                            if (parsed.empty()) parsed.resize(1);
+                            ok = R::prep(st, r, parsed[0]);
+                            if (!ok) {
+                                ++p.errors;
+                                if (p.pos.size() < kMaxPos) p.pos.push_back({fi, ri, r.size(), count_segments(r)});
+                                continue;
+                            }
+                        }
+                    }
                     auto t0 = clk::now();
-                    bool ok = R::process(st, r, extract, c);
+                    if constexpr (has_get<R>::value) { if (get_task) R::get(parsed[0], os); }
+                    if (!get_task) ok = R::process(st, r, extract, c);
                     auto t1 = clk::now();
-                    if constexpr (has_untimed<R>::value) { if (ok && checks) R::untimed_counts(r, c); }
+                    if (get_task && checks) lexical_checks(r, c);
+                    if constexpr (has_untimed<R>::value) { if (ok && checks && !get_task) R::untimed_counts(r, c); }
                     double d = std::chrono::duration<double>(t1 - t0).count();
                     dur += d;
                     if (!ok) {
@@ -224,6 +350,7 @@ int run(int argc, char** argv) {
                 p.secs += dur;
             }
             p.c = c;
+            sink_ops(os);
             wres[w] = std::move(p);
             { std::lock_guard<std::mutex> lk(mu); ++done; }
             cv_done.notify_one();

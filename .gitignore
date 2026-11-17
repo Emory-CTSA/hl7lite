@@ -69,6 +69,7 @@ opencode.json
 
 # hl7bench: generated corpus and third-party checkouts
 bench/corpus/
+bench/corpus_repro/
 bench/third_party/
 bench/runners/dotnet/obj/
 bench/runners/dotnet/bin/

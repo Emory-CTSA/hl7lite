@@ -101,20 +101,79 @@ macro_rules! tree_walk {
                 commit(ex, numeric, touched, sum);
                 true
             }
+
+            /// frugal: ISS-332  tree: the owned model is the tree (tree_in_parse): the visit of every atom, its raw length rebuilt
+            /// with the library's escape (as extract); MSH-1/MSH-2 are not atoms of its MSH (fields[0] = MSH-3... see fld).
+            pub fn tree(m: &Message, s: &mut OpSum) {
+                let d = &m.delims;
+                for sg in &m.segments {
+                    let skip = if &sg.id == b"MSH" { 1 } else { 0 }; // its MSH fields[0] = MSH-2
+                    for f in sg.fields.iter().skip(skip) {
+                        for r in &f.reps {
+                            for c in &r.comps {
+                                for a in &c.subs {
+                                    s.leaf(atom_len(a, d));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     };
 }
 
 pub mod a {
     use super::{commit, gate, token, wave_class, Checks, Cow, ExtractSum};
-    use hl7v2::{Atom, Comp, Delims, Field, Segment};
+    use crate::OpSum;
+    use hl7v2::{Atom, Comp, Delims, Field, Message, Segment};
     tree_walk!(w, hl7v2::parse, hl7v2::escape_text, hl7v2::needs_escaping);
 }
 pub mod b {
     use super::{commit, gate, token, wave_class, Checks, Cow, ExtractSum};
-    use hl7v2_model::{Atom, Comp, Delims, Field, Segment};
+    use crate::OpSum;
+    use hl7v2_model::{Atom, Comp, Delims, Field, Message, Segment};
     tree_walk!(w, hl7v2_parser::parse, hl7v2_escape::escape_text, hl7v2_escape::needs_escaping);
 }
 
 pub use a::w::process as process_hl7v2;
 pub use b::w::process as process_hl7v2_parser;
+
+// ---------------------------------------------------------------- operation tasks (frugal: ISS-332). get: unsupported (its `get` returns
+// one atom of the first segment of a name: no whole-field read, no segment occurrence; owner rule: no own get logic). tree: the visit of
+// the owned model. render: hl7v2's writer `write` (hl7v2-parser has none). validate: unsupported (the `profile` feature pulls sqlx,
+// reqwest and tokio and needs a profile YAML: owner decision pending, RESULTS_NOTES.md).
+use crate::{Op, OpSum, Parsed};
+
+struct V2(hl7v2::Message);
+
+impl Parsed for V2 {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        match op {
+            Op::Tree => a::w::tree(&self.0, s),
+            Op::Render => s.rendered(String::from_utf8_lossy(&hl7v2::write(&self.0)).into_owned()),
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub fn prep_hl7v2(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    hl7v2::parse(rec.as_bytes()).ok().map(|m| Box::new(V2(m)) as Box<dyn Parsed>)
+}
+
+struct V2p(hl7v2_model::Message);
+
+impl Parsed for V2p {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        match op {
+            Op::Tree => b::w::tree(&self.0, s),
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub fn prep_hl7v2_parser(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    hl7v2_parser::parse(rec.as_bytes()).ok().map(|m| Box::new(V2p(m)) as Box<dyn Parsed>)
+}

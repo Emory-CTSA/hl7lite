@@ -105,3 +105,77 @@ func processBugs(rec []byte, extract bool, c *checks, ex *extractSum) (ok bool) 
 	ex.sum = sum
 	return true
 }
+
+// frugal: ISS-332  operation tasks: get through the library's path Get (the last OBX through Get("OBX")'s SegmentList, its occurrence n
+// counted at parse), tree = its lazy node tree visited down to the SubComponent leaves (Raw: the text as sent), render = String() (the
+// unmodified message's stored text: segments joined by its newline, LF for LF input). validate is unsupported (the library checks builder
+// MessageHeader specs only, not a parsed message). Splitting nodes is lazy, so the first access inside the timer pays for it; a library
+// panic in an operation is one error.
+type bugsParsed struct {
+	m    *builder.Message
+	nObx int
+}
+
+func prepBugs(rec []byte) (p opParsed) {
+	defer func() {
+		if recover() != nil {
+			p = nil
+		}
+	}()
+	m, err := builder.NewMessage(builder.MessageOptions{Text: string(rec)})
+	if err != nil {
+		return nil
+	}
+	return bugsParsed{m, m.TotalSegment("OBX")}
+}
+
+// bugsRaw: the raw length of a Get result (0 for the library's EmptyNode, whose Raw panics).
+func bugsRaw(n builder.HL7Node) int {
+	if _, e := n.(*builder.EmptyNode); e || n == nil {
+		return 0
+	}
+	return len(n.Raw())
+}
+
+var bugsPaths = [...]string{"MSH.10", "PID.3.1", "PID.5.1", "PV1.3", "OBR.4.1"}
+
+func (p bugsParsed) op(k int, s *opSum) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	switch k {
+	case opGet:
+		for _, q := range bugsPaths {
+			s.read(bugsRaw(p.m.Get(q)))
+		}
+		if l, isList := p.m.Get("OBX").(*builder.SegmentList); isList && p.nObx > 0 {
+			s.read(bugsRaw(l.Segments()[p.nObx-1].Read([]string{"5"})))
+		}
+	case opTree:
+		for _, sg := range p.m.ToArray() {
+			start := 1 // child 0: the segment name
+			if sg.Name() == "MSH" {
+				start = 2 // and MSH-2 (MSH-1 is no child)
+			}
+			for fi, f := range sg.ToArray() {
+				if fi < start {
+					continue
+				}
+				for _, r := range f.ToArray() {
+					for _, c := range r.ToArray() {
+						for _, x := range c.ToArray() {
+							s.leaf(len(x.Raw()))
+						}
+					}
+				}
+			}
+		}
+	case opRender:
+		s.rendered(p.m.String())
+	default:
+		return false
+	}
+	return true
+}

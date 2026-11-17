@@ -13,19 +13,25 @@ rows (run_bench.compare); `partial` rows are tabulated but never compared. For e
 import argparse
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_bench import LAYER, SEMANTICS  # noqa: E402  frugal: ISS-177  one task -> layer table
+from run_bench import LAYER, OP_TASKS, SEMANTICS  # noqa: E402  frugal: ISS-177  one task -> layer table; ISS-332 operations
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
-TASKS = ["tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-bed", "extract-scan", "tokenize-scan"]
+TASKS = ["parse", "get", "tree", "validate", "render", "tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-bed", "extract-scan", "tokenize-scan"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
-TASK_DOC = {"tokenize": "split records into segments/fields only",
+TASK_DOC = {"parse": "the library's parse, text in, message object out (= tokenize/4; a `tokenize` row tagged tokenize/4 is read as parse/1)",
+            "get": "6 reads (MSH-10, PID-3.1, PID-5.1, PV1-3, OBR-4.1, last OBX-5) from an already parsed message; ns/op = per read",
+            "tree": "build the library's navigable tree of a parsed message and visit every leaf",
+            "validate": "NON-COMPARABLE: the library's own validation of a parsed message, each against its own rules (per contestant only)",
+            "render": "write a parsed, unmodified message back to ER7",
+            "tokenize": "split records into segments/fields only (alias of parse for one release; rows not tagged tokenize/4)",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
             "records": "equal-work typed records: per message and per OBX fixed fields, checksum compared across contestants (SPEC.md)",
             "extract-scan": "NON-COMPARABLE hl7core-py/C ABI scan engine (type-gated float32, field sizes folded into one sink; ISS-172); the comparable hl7core-py extract is `extract`",
@@ -37,6 +43,81 @@ TASK_DOC = {"tokenize": "split records into segments/fields only",
             "full-take": "NON-COMPARABLE (ISS-183) cost of add + take() at N messages per take (`group`); hl7core-py and C++ hl7core, report-only sweep: see bench/group_report.py",
             "extract-bed": "NON-COMPARABLE (ISS-218, ISS-296) C++ hl7core extract through PlanExtractor::store_rows into the bed-kind columns, a take per N messages (`group`); `store_unbound` 0 or 1 is part of the row key",
             "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
+
+
+# frugal: ISS-332  owner Q1: `tokenize` is renamed `parse`; a tokenize/4 row is the same work as parse/1 (matched by its tag)
+def as_parse(r):
+    if isinstance(r, dict) and r.get("task") == "tokenize" and r.get("semantics") == SEMANTICS["tokenize"]:
+        r = dict(r, task="parse", semantics=SEMANTICS["parse"])
+    return r
+
+
+# frugal: ISS-334  a pair of rows of one contestant/task/class/threads (any group, any report) whose msgs/s differ by more than this
+# share of the larger is flagged `noisy`: the call mode changes only per-call overhead, so such a gap is measurement noise
+NOISY_PCT = 20.0
+GET_READS = 6  # the reads of one `get` call (SPEC.md "Operation tasks")
+DELIMS = re.compile(rb"[|^~&\r\n]")
+
+
+def noisy(rows):
+    """{id(row): note} for rows that have a partner (same contestant, task, semantics, class, threads, layer) > NOISY_PCT apart."""
+    by = defaultdict(list)
+    for r in rows:
+        if r.get("msgs_per_s"):
+            by[(r.get("contestant"), r.get("task"), r.get("semantics"), r.get("class"), r.get("threads"), r.get("layer"))].append(r)
+    out = {}
+    for grp in by.values():
+        for r in grp:
+            for o in grp:
+                if o is r:
+                    continue
+                hi = max(r["msgs_per_s"], o["msgs_per_s"])
+                d = 100.0 * abs(r["msgs_per_s"] - o["msgs_per_s"]) / hi
+                if d > NOISY_PCT and d > out.get(id(r), (0, ""))[0]:
+                    out[id(r)] = (d, f"noisy: {d:.0f}% from the group {o.get('group') or 1} row")
+    return {k: v[1] for k, v in out.items()}
+
+
+_DELIM_CACHE = {}
+
+
+def bytes_per_delimiter(cls):
+    """Record bytes per delimiter (`|^~&` and segment terminators) of a synthetic class file (bench/corpus, bench/corpus_repro),
+    None when the class is not one of those files (user data is never read here)."""
+    if cls not in _DELIM_CACHE:
+        _DELIM_CACHE[cls] = None
+        for d in ("corpus", "corpus_repro"):
+            f = ROOT / "bench" / d / f"{cls}.hl7"
+            if f.exists():
+                b = f.read_bytes()
+                n = len(DELIMS.findall(b))
+                _DELIM_CACHE[cls] = len(b) / n if n else None
+                break
+    return _DELIM_CACHE[cls]
+
+
+def op_table(rows, task, noise):
+    """frugal: ISS-334  one operation's table (never mixed with another task): rate, ns per operation (get: per read), the class's
+    bytes/msg and bytes per delimiter, so a small-message claim is compared at its own size."""
+    out = ["| contestant | version | threads | group | msgs/s | MB/s | ns/op | bytes/msg | B/delim | notes |",
+           "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
+    per = GET_READS if task == "get" else 1
+    for r in sorted(rows, key=lambda r: (-(r.get("msgs_per_s") or 0), r["contestant"])):
+        ns = r["seconds"] / r["messages"] / per * 1e9 if r.get("seconds") and r.get("messages") else None
+        bpm = r["bytes"] / r["messages"] if r.get("bytes") and r.get("messages") else None
+        notes = [noise[id(r)]] if id(r) in noise else []
+        if (r.get("group") or 1) > 1 and r.get("p50_us") is not None:
+            p99m = f"; p99 {r['p99_us'] / r['group']:.1f} us/msg" if r.get("p99_us") is not None else ""
+            notes.append(f"p50/p99 per call of {r['group']} msgs; p50 {r['p50_us'] / r['group']:.1f} us/msg{p99m} (per-message = per call / {r['group']})")
+        if r.get("msgs_subset"):
+            notes.append(f"first {r['messages']} msgs only (time budget)")
+        if r.get("errors"):
+            notes.append(f"{r['errors']} errors")
+        if r.get("capped_bytes"):
+            notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
+        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {r.get('group') or 1} | {fmt(r.get('msgs_per_s'))} | "
+                   f"{fmt(r.get('mb_per_s'), 2)} | {fmt(ns)} | {fmt(bpm)} | {fmt(bytes_per_delimiter(r['class']), 2)} | {'; '.join(notes)} |")
+    return out
 
 
 def class_order(rows):
@@ -64,7 +145,7 @@ def not_comparable(r):
     return bool(r.get("corpus_note")) or r.get("corpus_verified") is False
 
 
-def table(rows, foot=None, vs=True):
+def table(rows, foot=None, vs=True, noise=None):
     bases = {n: {r["threads"]: r for r in rows if r["contestant"] == n} for n in BASES}
     out = ["| contestant | version | layer | threads | msgs/s | MB/s | p50 us | p99 us | peak RSS MB | vs hl7lite | vs hl7lite-0.1.5 | vs hl7lite-0.2.0 | notes |",
            "|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
@@ -81,7 +162,7 @@ def table(rows, foot=None, vs=True):
 
     for r in sorted(rows, key=lambda r: (BASES.index(r["contestant"]) if r["contestant"] in BASES else len(BASES), r["contestant"], r["threads"])):
         sp = " | ".join(ratio(r, bases[n].get(r["threads"])) for n in BASES)
-        notes = []
+        notes = [noise[id(r)]] if noise and id(r) in noise else []
         if (r.get("group") or 1) > 1 and r.get("p50_us") is not None:  # frugal: ISS-189  p50/p99 are per call: show per message too
             p99m = f"; p99 {r['p99_us'] / r['group']:.1f} us/msg" if r.get("p99_us") is not None else ""
             notes.append(f"p50/p99 per call of {r['group']} msgs; p50 {r['p50_us'] / r['group']:.1f} us/msg{p99m} (per-message = per call / {r['group']})")
@@ -260,7 +341,7 @@ def load_ledger_rows(path):
     """current (latest per key) rows of a ledger; a torn last line is ignored by ledger.read"""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import ledger
-    return newest_only(ledger.current(ledger.read(path)))
+    return newest_only(ledger.current([as_parse(r) for r in ledger.read(path)]))  # frugal: ISS-332  tokenize/4 rows as parse/1
 
 
 NOISE_PCT = 2.0  # |adapter share| below this (or a negative difference) is flagged as noise
@@ -294,7 +375,7 @@ def adapter_share(task_rows, all_rows):
     the task table gives tokenize, or the contestant's tokenize at that identity is only the non-comparable tokenize-scan."""
     tok, scan = {}, {}
     for r in all_rows:
-        if r.get("task") == "tokenize":
+        if r.get("task") in ("tokenize", "parse"):  # frugal: ISS-332  parse = the renamed tokenize
             tok[_ident(r)] = r
         elif r.get("task") == "tokenize-scan":
             scan[_ident(r)] = r
@@ -310,8 +391,8 @@ def adapter_share(task_rows, all_rows):
             d["flag"] = "tokenize non-comparable (tokenize-scan only)"
         elif t is None:
             continue
-        elif t.get("semantics") != SEMANTICS["tokenize"]:
-            d["flag"] = f"tokenize tag {t.get('semantics') or 'none'}, current is {SEMANTICS['tokenize']}"
+        elif t.get("semantics") not in (SEMANTICS["tokenize"], SEMANTICS["parse"]):
+            d["flag"] = f"tokenize tag {t.get('semantics') or 'none'}, current is {SEMANTICS['parse']}"
         elif (t.get("layer") or "") != LAYER["tokenize"]:
             d["flag"] = f"tokenize layer {t.get('layer') or 'none'} differs from {LAYER['tokenize']}"
         elif _coverage(t) != _coverage(r):  # frugal: ISS-188
@@ -447,7 +528,7 @@ def main():
         paths = [Path(p) for p in a.reports]
         rows, mism, have_eq = [], 0, False
         for p in paths:
-            rows += json.loads(p.read_text())
+            rows += [as_parse(r) for r in json.loads(p.read_text())]  # frugal: ISS-332
             eq = p.with_suffix(".equiv.json")
             if eq.exists():
                 have_eq = True
@@ -544,11 +625,19 @@ def main():
          "- ISS-314 contestants (`rust-*` beyond `rust-hl7-parser`, `go-bugs5382-hl7`, `node-*`, `dotnet-*`): tokenize and extract "
          "only; per-library limits (unescaping trees, CR->LF inside the timer for health-level-seven-parser, NHapi's MSH-12 "
          "requirement) are in `bench/RESULTS_NOTES.md` \"New contestants\".", ""]
+    noise = noisy(ok)
     for task in TASKS:
         trows = [r for r in ok if r["task"] == task]
         if not trows:
             continue
         L += [f"## Task: {task}", ""]
+        if task == "validate":  # frugal: ISS-334  NON-COMPARABLE: one table per contestant (its own rules)
+            for cls in class_order(trows):
+                crow = [r for r in trows if r["class"] == cls]
+                for c in sorted({r["contestant"] for r in crow}):
+                    L += [f"### validate / {cls} / {c} (NON-COMPARABLE: the library's own rules)", ""]
+                    L += op_table([r for r in crow if r["contestant"] == c], task, noise) + [""]
+            continue
         for cls in class_order(trows):
             crow = [r for r in trows if r["class"] == cls]
             for lay in layer_order(crow):  # frugal: ISS-177  never mix layers in one table
@@ -559,7 +648,10 @@ def main():
                     grow = [r for r in lrow if (r.get("group") or 1) == g]
                     if len(modes) > 1:
                         L += [f"#### {'per message (group 1)' if g == 1 else f'batched (group {g})'}", ""]
-                    L += table(grow, foot, vs=task != "full") + [""]
+                    if task in OP_TASKS:  # frugal: ISS-334  operation table: ns/op, bytes/msg, B/delim
+                        L += op_table(grow, task, noise) + [""]
+                    else:
+                        L += table(grow, foot, vs=task != "full", noise=noise) + [""]
         if task == "full":
             L += ["`vs hl7lite*` is `n/c` here: hl7lite `full` builds row dicts, hl7core `full` is columnar; compare hl7lite "
                   "with hl7core-py under `full-rows`.", ""]
@@ -585,7 +677,8 @@ def main():
             L.append(f"| {c} | {t} | {why} | {', '.join(sorted(cls))} |")
         L += ["", "`unsupported_task`: the contestant has no `full` (typed-record) implementation. `timeout`: the run "
               "exceeded its time limit. `unsupported_group`: the runner cannot take a batched call (`group` > 1) yet "
-              "(ISS-189); its per-message rows are unaffected."]
+              "(ISS-189); its per-message rows are unaffected. `unsupported_op`: the library has no such operation, or it would "
+              "need our own logic on top of the library (owner rule; bench/SPEC.md operation table)."]
     else:
         L.append("None.")
     L.append("")

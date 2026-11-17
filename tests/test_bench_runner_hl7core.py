@@ -63,10 +63,10 @@ def test_cpp_tokenize_returns_before_any_value_count():
         a = s.index(fn)
         assert s.index("if (!extract) { g_sink", a) < s.index("count_rep_comp(v)", a), fn
     assert re.search(r"untimed_counts\(sv rec, Checks& c\) \{ if \(g_full \|\| g_records \|\| g_tokenize[^)]*\) lexical_counts", s)  # ISS-218 adds g_bed
-    assert '"tokenize") g_tokenize = true' in s
+    assert '== "tokenize" || std::string_view(argv[i + 1]) == "parse")) g_tokenize = true' in s  # ISS-332: parse = tokenize
     h = S._text("cpp", "harness.hpp")  # the grouped path counts after its clock pair too
     g = h.index("auto g1 = clk::now();")
-    assert "R::untimed_counts(recs[ri], c)" in h[g:g + 400]
+    assert "R::untimed_counts(recs[ri], c)" in h[g:g + 600]  # ISS-332: the get branch counts first
 
 
 # frugal: verifies ISS-173

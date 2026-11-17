@@ -52,9 +52,9 @@ def test_summarize_never_mixes_layers_and_renders_legacy(tmp_path):
     for tab in re.split(r"\n### ", md)[1:]:
         body = tab.split("\n## ")[0]
         assert len({m for m in re.findall(r"\| (lib\+accessors|lib|app) \|", body)}) <= 1
-    t = md.split("### tokenize / adt / layer lib\n")[1].split("\n###")[0]
+    t = md.split("### parse / adt / layer lib\n")[1].split("\n###")[0]  # ISS-332: a tokenize/4 row is shown as parse
     assert "newlib" in t and "oldlib" not in t
-    leg = md.split("### tokenize / adt / layer (none, legacy rows)")[1].split("\n###")[0]
+    leg = md.split("### parse / adt / layer (none, legacy rows)")[1].split("\n###")[0]
     assert "oldlib" in leg
 
 

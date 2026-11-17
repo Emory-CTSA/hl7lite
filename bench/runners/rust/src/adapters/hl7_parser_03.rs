@@ -51,3 +51,49 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
     commit(ex, numeric, touched, sum);
     true
 }
+
+// ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = query (raw_value); tree =
+// the parsed borrowed tree (tree_in_parse, partial: positions, no names): the visit of every subcomponent; render = the library's
+// MessageBuilder from the parsed message, then its Display. No validate.
+use crate::{Op, OpSum, Parsed};
+
+struct P03<'m> {
+    m: Message<'m>,
+    last_obx: String,
+}
+
+impl Parsed for P03<'_> {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        let m = &self.m;
+        match op {
+            Op::Get => {
+                for q in ["MSH.10", "PID.3.1", "PID.5.1", "PV1.3", "OBR.4.1", self.last_obx.as_str()] {
+                    s.read(m.query(q).map_or(0, |v| v.raw_value().len()));
+                }
+            }
+            Op::Tree => {
+                for sg in m.segments() {
+                    let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
+                    for f in sg.fields.iter().skip(skip) {
+                        for r in &f.repeats {
+                            for c in &r.components {
+                                for x in &c.subcomponents {
+                                    s.leaf(x.value.len());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Op::Render => s.rendered(hl7_parser_03::builder::MessageBuilder::from(m).to_string()),
+            Op::Validate => return false,
+        }
+        true
+    }
+}
+
+pub fn prep(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    let m = Message::parse_with_lenient_newlines(rec, true).ok()?;
+    let n = m.segments().filter(|s| s.name == "OBX").count().max(1);
+    Some(Box::new(P03 { m, last_obx: format!("OBX[{n}].5") }))
+}

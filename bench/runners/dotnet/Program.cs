@@ -25,10 +25,27 @@ namespace Hl7Bench
 
     public delegate bool ProcessFn(string rec, bool extract, Checks c, ExSum ex);
 
+    // frugal: ISS-332  the operations of bench/SPEC.md "Operation tasks" (parse = tokenize: Process with extract = false)
+    public enum Op { Get, Tree, Validate, Render }
+
+    // The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length).
+    // Keep (--op-checksum only): render stores its output in Last for the untimed round-trip comparison.
+    public sealed class OpSum
+    {
+        public long A, B; public bool Keep; public string Last = "";
+        public void Read(int len) { if (len > 0) { A++; B += len; } }
+        public void Rendered(string o) { B += o.Length; if (Keep) Last = o; }
+    }
+
+    // A message the library parsed (untimed), ready for one timed operation; an exception is the record's error.
+    public interface IParsed { void Run(Op op, OpSum s); }
+
     public sealed class Lib
     {
         public string Name, Version;
         public ProcessFn Process;
+        public Func<string, IParsed> Prep; // frugal: ISS-332  the parse of the operation tasks (null = parse error)
+        public Op[] Ops = Array.Empty<Op>(); // the operations it runs (manifest `tasks`; others: unsupported_op)
     }
 
     public static class Program
@@ -132,6 +149,19 @@ namespace Hl7Bench
                         }
                     }
                 }
+                p = e + 1;
+            }
+        }
+
+        // lexical (segments, obx) of one record: non-empty lines and those starting with "OBX|" (operation rows, as the Rust runner)
+        static void LexCounts(string rec, Checks c)
+        {
+            int n = rec.Length, p = 0;
+            while (p < n)
+            {
+                int e = p;
+                while (e < n && rec[e] != '\r' && rec[e] != '\n') e++;
+                if (e > p) { c.Seg++; if (e - p >= 4 && string.CompareOrdinal(rec, p, "OBX|", 0, 4) == 0) c.Obx++; }
                 p = e + 1;
             }
         }
@@ -336,6 +366,179 @@ namespace Hl7Bench
             catch (Exception) { return false; }
         }
 
+        // ---- operation tasks (frugal: ISS-332) ----
+        // get: MSH-10, PV1-3 and OBX-5 of the last OBX are whole fields (Field.UndecodedValue: raw, every repetition); PID-3.1, PID-5.1, OBR-4.1
+        // through GetValue (decoded text: length <= raw; GetValue throws HL7Exception on an absent segment or field: not found). tree: the
+        // library's Segment/Field/Component/SubComponent model, raw UndecodedValue per leaf. render: SerializeMessage(false). validate: none
+        // (HL7-V2 / HL7.Dotnetcore validate only inside ParseMessage, not on a parsed message).
+        sealed class V2Parsed : IParsed
+        {
+            readonly Efferent.HL7.V2.Message m;
+            public V2Parsed(Efferent.HL7.V2.Message m) { this.m = m; }
+            int Whole(string name, int n, bool last) { var l = m.Segments(name); return l.Count == 0 ? 0 : l[last ? l.Count - 1 : 0].Fields(n)?.UndecodedValue?.Length ?? 0; }
+            int Path(string p) { try { return m.GetValue(p)?.Length ?? 0; } catch (Efferent.HL7.V2.HL7Exception) { return 0; } }
+            static void Leaves(Efferent.HL7.V2.Field f, OpSum s)
+            {
+                var cs = f.Components(); // a field without `^` holds one component (its `&` split); empty for a repeating, uncomponentized field
+                if (cs == null || cs.Count == 0) { s.Read(f.UndecodedValue?.Length ?? 0); return; }
+                foreach (var c in cs)
+                    if (!c.IsSubComponentized) s.Read(c.UndecodedValue?.Length ?? 0);
+                    else foreach (var x in c.SubComponents()) s.Read(x.UndecodedValue?.Length ?? 0);
+            }
+            public void Run(Op op, OpSum s)
+            {
+                switch (op)
+                {
+                    case Op.Get:
+                        s.Read(Whole("MSH", 10, false)); s.Read(Path("PID.3.1")); s.Read(Path("PID.5.1")); s.Read(Whole("PV1", 3, false)); s.Read(Path("OBR.4.1")); s.Read(Whole("OBX", 5, true));
+                        break;
+                    case Op.Tree:
+                        foreach (var sg in m.Segments())
+                        {
+                            var fs = sg.GetAllFields();
+                            for (int i = sg.Name == "MSH" ? 2 : 0; i < fs.Count; i++) // MSH-1, MSH-2: the separators
+                            {
+                                if (fs[i].HasRepetitions) foreach (var r in fs[i].Repetitions()) Leaves(r, s); else Leaves(fs[i], s);
+                            }
+                        }
+                        break;
+                    case Op.Render: s.Rendered(m.SerializeMessage(false)); break;
+                    default: throw new NotSupportedException();
+                }
+            }
+        }
+
+        static IParsed PrepV2(string rec)
+        {
+            try { var m = new Efferent.HL7.V2.Message(rec); m.ParseMessage(true); return new V2Parsed(m); } catch (Exception) { return null; }
+        }
+
+        // HL7.Dotnetcore: the same code over its namespace (notes of V2Parsed).
+        sealed class DcParsed : IParsed
+        {
+            readonly HL7.Dotnetcore.Message m;
+            public DcParsed(HL7.Dotnetcore.Message m) { this.m = m; }
+            int Whole(string name, int n, bool last) { var l = m.Segments(name); return l.Count == 0 ? 0 : l[last ? l.Count - 1 : 0].Fields(n)?.UndecodedValue?.Length ?? 0; }
+            int Path(string p) { try { return m.GetValue(p)?.Length ?? 0; } catch (HL7.Dotnetcore.HL7Exception) { return 0; } }
+            static void Leaves(HL7.Dotnetcore.Field f, OpSum s)
+            {
+                var cs = f.Components(); // a field without `^` holds one component (its `&` split); empty for a repeating, uncomponentized field
+                if (cs == null || cs.Count == 0) { s.Read(f.UndecodedValue?.Length ?? 0); return; }
+                foreach (var c in cs)
+                    if (!c.IsSubComponentized) s.Read(c.UndecodedValue?.Length ?? 0);
+                    else foreach (var x in c.SubComponents()) s.Read(x.UndecodedValue?.Length ?? 0);
+            }
+            public void Run(Op op, OpSum s)
+            {
+                switch (op)
+                {
+                    case Op.Get:
+                        s.Read(Whole("MSH", 10, false)); s.Read(Path("PID.3.1")); s.Read(Path("PID.5.1")); s.Read(Whole("PV1", 3, false)); s.Read(Path("OBR.4.1")); s.Read(Whole("OBX", 5, true));
+                        break;
+                    case Op.Tree:
+                        foreach (var sg in m.Segments())
+                        {
+                            var fs = sg.GetAllFields();
+                            for (int i = sg.Name == "MSH" ? 2 : 0; i < fs.Count; i++)
+                            {
+                                if (fs[i].HasRepetitions) foreach (var r in fs[i].Repetitions()) Leaves(r, s); else Leaves(fs[i], s);
+                            }
+                        }
+                        break;
+                    case Op.Render: s.Rendered(m.SerializeMessage(false)); break;
+                    default: throw new NotSupportedException();
+                }
+            }
+        }
+
+        static IParsed PrepDc(string rec)
+        {
+            try { var m = new HL7.Dotnetcore.Message(rec); m.ParseMessage(true); return new DcParsed(m); } catch (Exception) { return null; }
+        }
+
+        // NHapi: Terser paths of the get reads taken from the root names at parse (generic model: every segment at the root, a repeated name renamed
+        // OBX, OBX2; null = segment absent); a whole field is NhField, `.1` the first component of the first repetition encoded by PipeParser.Encode.
+        // tree: NHapi's model below each field repetition (Varies -> Data, IComposite -> Components, a primitive is a leaf, encoded length).
+        // validate: MessageValidator(DefaultValidation, failOnError false).Validate returns only a bool: a failing message is one error.
+        // render: PipeParser.Encode (drops trailing empty fields/components/repetitions).
+        static readonly string[] GetS = { "MSH", "PID", "PID", "PV1", "OBR", "OBX" };
+        static readonly int[] GetF = { 10, 3, 5, 3, 4, 5 };
+        static readonly bool[] GetC = { false, true, true, false, true, false };
+        [ThreadStatic] static NHapi.Base.Validation.MessageValidator nhValidator;
+
+        static int NhFirst(NHapi.Base.Model.ISegment g, int n)
+        {
+            if (n > g.NumFields()) return 0;
+            var reps = g.GetField(n);
+            if (reps.Length == 0) return 0;
+            NHapi.Base.Model.IType t = reps[0] is NHapi.Base.Model.Varies v ? v.Data : reps[0];
+            if (t is NHapi.Base.Model.IComposite c) t = c.Components[0];
+            return NHapi.Base.Parser.PipeParser.Encode(t, NhEnc).Length;
+        }
+
+        static void NhLeaves(NHapi.Base.Model.IType t, OpSum s)
+        {
+            if (t is NHapi.Base.Model.Varies v) t = v.Data;
+            if (t is NHapi.Base.Model.IComposite c) { foreach (var x in c.Components) NhLeaves(x, s); }
+            else s.Read(NHapi.Base.Parser.PipeParser.Encode(t, NhEnc).Length);
+        }
+
+        sealed class NhParsed : IParsed
+        {
+            readonly NHapi.Base.Model.IMessage m;
+            readonly NHapi.Base.Util.Terser t;
+            readonly string[] path = new string[6];
+            public NhParsed(NHapi.Base.Model.IMessage m)
+            {
+                this.m = m;
+                t = new NHapi.Base.Util.Terser(m);
+                foreach (var n in m.Names)
+                {
+                    var all = m.GetAll(n);
+                    if (all.Length == 0) continue;
+                    string sn = NhName((NHapi.Base.Model.ISegment)all[0]);
+                    for (int k = 0; k < 6; k++)
+                        if (sn == GetS[k] && (k == 5 || path[k] == null)) path[k] = k == 5 ? "/." + n + "(" + (all.Length - 1) + ")" : "/." + n;
+                }
+            }
+            public void Run(Op op, OpSum s)
+            {
+                switch (op)
+                {
+                    case Op.Get:
+                        for (int k = 0; k < 6; k++)
+                        {
+                            if (path[k] == null) continue;
+                            var g = t.GetSegment(path[k]);
+                            s.Read(GetC[k] ? NhFirst(g, GetF[k]) : NhField(g, GetF[k]).Length);
+                        }
+                        break;
+                    case Op.Tree:
+                        foreach (var n in m.Names)
+                            foreach (var st in m.GetAll(n))
+                            {
+                                var g = (NHapi.Base.Model.ISegment)st;
+                                int nf = g.NumFields();
+                                for (int i = NhName(g) == "MSH" ? 3 : 1; i <= nf; i++) foreach (var r in g.GetField(i)) NhLeaves(r, s); // MSH-1, MSH-2: the separators
+                            }
+                        break;
+                    case Op.Validate:
+                        var v = nhValidator ??= new NHapi.Base.Validation.MessageValidator(new NHapi.Base.Validation.Implementation.DefaultValidation(), false);
+                        if (!v.Validate(m)) s.A++;
+                        break;
+                    default: s.Rendered((nhParser ??= new NHapi.Base.Parser.PipeParser()).Encode(m)); break;
+                }
+            }
+        }
+
+        static IParsed PrepNhapi(string rec)
+        {
+            var parser = nhParser ??= new NHapi.Base.Parser.PipeParser();
+            try { return new NhParsed(parser.Parse(rec)); } catch (Exception) { return null; }
+        }
+
+        static Op? OpOf(string t) => t switch { "get" => Op.Get, "tree" => Op.Tree, "validate" => Op.Validate, "render" => Op.Render, _ => (Op?)null };
+
         // ---- environment ----
         static string AsmVersion(Type t)
         {
@@ -351,11 +554,11 @@ namespace Hl7Bench
             switch (name)
             {
                 case "dotnet-nhapi":
-                    return new Lib { Name = name, Version = "NHapi " + AsmVersion(typeof(NHapi.Base.Parser.PipeParser)) + " (generic), " + fw, Process = ProcNhapi };
+                    return new Lib { Name = name, Version = "NHapi " + AsmVersion(typeof(NHapi.Base.Parser.PipeParser)) + " (generic), " + fw, Process = ProcNhapi, Prep = PrepNhapi, Ops = new[] { Op.Get, Op.Tree, Op.Validate, Op.Render } };
                 case "dotnet-hl7-v2":
-                    return new Lib { Name = name, Version = "HL7-V2 " + AsmVersion(typeof(Efferent.HL7.V2.Message)) + ", " + fw, Process = ProcV2 };
+                    return new Lib { Name = name, Version = "HL7-V2 " + AsmVersion(typeof(Efferent.HL7.V2.Message)) + ", " + fw, Process = ProcV2, Prep = PrepV2, Ops = new[] { Op.Get, Op.Tree, Op.Render } };
                 case "dotnet-hl7-dotnetcore":
-                    return new Lib { Name = name, Version = "HL7-dotnetcore " + AsmVersion(typeof(HL7.Dotnetcore.Message)) + ", " + fw, Process = ProcDotnetcore };
+                    return new Lib { Name = name, Version = "HL7-dotnetcore " + AsmVersion(typeof(HL7.Dotnetcore.Message)) + ", " + fw, Process = ProcDotnetcore, Prep = PrepDc, Ops = new[] { Op.Get, Op.Tree, Op.Render } };
                 default:
                     return null;
             }
@@ -442,6 +645,47 @@ namespace Hl7Bench
                 }
                 return 0;
             }
+            k = args.IndexOf("--op-checksum");
+            if (k >= 0) // frugal: ISS-332 `TASK [--limit N] FILE...`: per file `NAME BASENAME CHECKSUM errors`, parsing and operating untimed
+            {
+                string t = k + 1 < args.Count ? args[k + 1] : "";
+                if (t == "tokenize") t = "parse";
+                Op? cop = OpOf(t);
+                if (t != "parse" && !(cop.HasValue && lib.Ops.Contains(cop.Value))) { Console.Error.WriteLine("--op-checksum: task not run by this library"); return 2; }
+                int limit = int.MaxValue; var fl = new List<string>();
+                for (int i = k + 2; i < args.Count; i++)
+                {
+                    if (args[i] == "--limit" && i + 1 < args.Count) { i++; if (!int.TryParse(args[i], out limit)) limit = int.MaxValue; }
+                    else if (!args[i].StartsWith("-")) fl.Add(args[i]);
+                }
+                foreach (var f in fl)
+                {
+                    var raw = ReadFile(f);
+                    var c = new Checks(); var ex = new ExSum(); var osk = new OpSum { Keep = true }; long errs = 0, exact = 0, bytes = 0;
+                    foreach (var (o, l) in SplitRecords(raw).Take(limit))
+                    {
+                        var r = Utf8(raw, o, l);
+                        bool ok;
+                        if (!cop.HasValue) { ok = process(r, false, c, ex); if (ok) RawValues(r, c); }
+                        else
+                        {
+                            var p = lib.Prep(r);
+                            ok = p != null;
+                            if (ok) { try { p.Run(cop.Value, osk); } catch (Exception) { ok = false; } }
+                            if (ok && cop.Value == Op.Render)
+                            {
+                                string outs = osk.Last.TrimEnd('\r', '\n');
+                                if (outs == r.Replace("\r\n", "\r").Replace('\n', '\r')) exact++;
+                                bytes += outs.Length;
+                            }
+                        }
+                        if (!ok) errs++;
+                    }
+                    string ck = !cop.HasValue ? c.Seg + ":" + c.Obx + ":" + c.Val : cop.Value == Op.Render ? exact + ":" + bytes : osk.A + ":" + osk.B;
+                    Console.WriteLine("{0} {1} {2} {3}", lib.Name, Path.GetFileName(f), ck, errs);
+                }
+                return 0;
+            }
             string task = "", outp = "", listPath = "";
             var files = new List<string>();
             int cores = Environment.ProcessorCount, threads = cores, grp = 1;
@@ -468,9 +712,11 @@ namespace Hl7Bench
                 }
                 catch (Exception) { Console.Error.WriteLine("cannot read corpus list"); return 1; }
             }
-            if ((task != "tokenize" && task != "extract") || outp.Length == 0 || files.Count == 0)
+            Op? op = OpOf(task); // frugal: ISS-332
+            if (op.HasValue && !lib.Ops.Contains(op.Value)) op = null;
+            if ((task != "tokenize" && task != "parse" && task != "extract" && !op.HasValue) || outp.Length == 0 || files.Count == 0)
             {
-                Console.Error.WriteLine("usage: --lib NAME --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS]");
+                Console.Error.WriteLine("usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS]");
                 return 2;
             }
             bool extract = task == "extract";
@@ -489,7 +735,14 @@ namespace Hl7Bench
                     {
                         if (left == 0) break;
                         var r = Utf8(raw, o, l);
-                        if (process(r, extract, pre, pex)) RawValues(r, pre); // `values` is lexical for both tasks (SPEC.md; NHapi drops trailing empties)
+                        if (op.HasValue) // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
+                        {
+                            var p = lib.Prep(r);
+                            bool ok = p != null;
+                            if (ok) { try { p.Run(op.Value, new OpSum()); } catch (Exception) { ok = false; } }
+                            if (ok) { LexCounts(r, pre); RawValues(r, pre); }
+                        }
+                        else if (process(r, extract, pre, pex)) RawValues(r, pre); // `values` is lexical for both tasks (SPEC.md; NHapi drops trailing empties)
                         left--;
                         pbytes += l;
                         if (pbytes >= 1_048_576) left = 0;
@@ -521,6 +774,8 @@ namespace Hl7Bench
                         bool kp = Volatile.Read(ref keep) != 0;
                         var w = new WRes();
                         var ex = new ExSum();
+                        var osum = new OpSum();
+                        var prepd = new IParsed[op.HasValue ? grp : 0];
                         while (true)
                         {
                             if (Volatile.Read(ref cut) != 0) break;
@@ -538,15 +793,28 @@ namespace Hl7Bench
                                 if (Volatile.Read(ref cut) != 0 || Expired()) { Volatile.Write(ref cut, 1); break; }
                                 int g1 = Math.Min(g0 + grp, recs.Count), gn = g1 - g0;
                                 for (int j = 0; j < gn; j++) gr[j] = Utf8(raw, recs[g0 + j].o, recs[g0 + j].l);
+                                // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
+                                if (op.HasValue) for (int j = 0; j < gn; j++) prepd[j] = lib.Prep(gr[j]);
                                 long t0 = Stopwatch.GetTimestamp();
-                                for (int j = 0; j < gn; j++) oks[j] = process(gr[j], extract, w.C, ex);
+                                if (op.HasValue)
+                                {
+                                    for (int j = 0; j < gn; j++)
+                                    {
+                                        bool ok = prepd[j] != null;
+                                        if (ok) { try { prepd[j].Run(op.Value, osum); } catch (Exception) { ok = false; } }
+                                        oks[j] = ok;
+                                    }
+                                }
+                                else for (int j = 0; j < gn; j++) oks[j] = process(gr[j], extract, w.C, ex);
                                 double d = (Stopwatch.GetTimestamp() - t0) / (double)Stopwatch.Frequency; // the timer stops before the untimed counts
+                                if (op.HasValue) Array.Clear(prepd);
                                 for (int j = 0; j < gn; j++)
                                 {
                                     var (o, l) = recs[g0 + j];
                                     w.Bytes += l; w.Msgs++;
                                     if (oks[j])
                                     {
+                                        if (op.HasValue) LexCounts(gr[j], w.C); // frugal: ISS-332  segments/obx lexical for an operation row
                                         RawValues(gr[j], w.C); // untimed lexical value count (tokenize and extract, as the Go runner)
                                     }
                                     else
@@ -562,7 +830,7 @@ namespace Hl7Bench
                             }
                             w.Secs += dur;
                         }
-                        GC.KeepAlive(ex);
+                        GC.KeepAlive(ex); GC.KeepAlive(osum);
                         lock (results) results.Add(w);
                         endB.SignalAndWait();
                     }

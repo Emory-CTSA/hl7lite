@@ -40,6 +40,7 @@ func selectLib(args []string) ([]string, bool) {
 		case "go-esequiel378-hl7":
 		case "go-bugs5382-hl7":
 			contestant, ckTag, libVersion, processFn, hasRecords = "go-bugs5382-hl7", "go-bugs5382-hl7", bugsVersion, processBugs, false
+			prepFn, libOps = prepBugs, map[int]bool{opGet: true, opTree: true, opRender: true} // frugal: ISS-332
 		default:
 			return nil, false
 		}
@@ -128,6 +129,7 @@ func splitRecords(d []byte) [][]byte {
 }
 
 var sink float64
+var opSink uint64 // frugal: ISS-332 keeps the operation results live
 
 // rawValues adds the lexical value count of every OBX.5 in the raw record: 0 if empty, else 1 + (#'~' + #'^').
 func rawValues(rec []byte, c *checks) {
@@ -385,6 +387,8 @@ func main() {
 			os.Exit(recordsChecksumMode(args[i+1:]))
 		case "--extract-checksum": // frugal: ISS-169
 			os.Exit(extractChecksumMode(args[i+1:]))
+		case "--op-checksum": // frugal: ISS-332
+			os.Exit(opChecksumMode(args[i+1:]))
 		case "--task":
 			i++
 			task = args[i]
@@ -426,8 +430,12 @@ func main() {
 			}
 		}
 	}
-	if (task != "tokenize" && task != "extract" && !(task == "records" && hasRecords)) || out == "" || len(files) == 0 || threads < 1 {
-		fmt.Fprintln(os.Stderr, "usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
+	opK := opNames[task] // frugal: ISS-332  operation task (0: none); parse = tokenize
+	if !libOps[opK] {
+		opK = 0
+	}
+	if (task != "tokenize" && task != "parse" && task != "extract" && !(task == "records" && hasRecords) && opK == 0) || out == "" || len(files) == 0 || threads < 1 {
+		fmt.Fprintln(os.Stderr, "usage: --task parse|tokenize|extract|records|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]")
 		os.Exit(2)
 	}
 	extract := task == "extract"
@@ -460,6 +468,11 @@ func main() {
 				if records {
 					if processRecords(r, &preRec) { // the counts are of accepted records only (as the passes)
 						lexCounts(r, &pre)
+					}
+				} else if opK != 0 { // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
+					var s opSum
+					if runOp(r, opK, &s) {
+						opCheckLexical(r, &pre)
 					}
 				} else {
 					if processFn(r, extract, &pre, &pex) {
@@ -495,6 +508,8 @@ func main() {
 				var cs checks
 				var rs recSum
 				var oks []bool
+				var os_ opSum           // frugal: ISS-332 operation sink
+				var parsed []opParsed // the call's records parsed untimed
 				for atomic.LoadInt32(&cutFlag) == 0 {
 					if expired() {
 						atomic.StoreInt32(&cutFlag, 1)
@@ -521,8 +536,22 @@ func main() {
 							g1 = len(recs)
 						}
 						oks = oks[:0]
+						if opK != 0 { // frugal: ISS-332  the library parses the call's records before the clock starts
+							parsed = parsed[:0]
+							for _, r := range recs[g0:g1] {
+								parsed = append(parsed, prepFn(r))
+							}
+						}
 						t0 := time.Now()
+						if opK != 0 {
+							for _, p := range parsed {
+								oks = append(oks, p != nil && p.op(opK, &os_))
+							}
+						}
 						for _, r := range recs[g0:g1] {
+							if opK != 0 {
+								break
+							}
 							if records {
 								oks = append(oks, processRecords(r, &rs))
 							} else {
@@ -534,7 +563,9 @@ func main() {
 							p.bytes += int64(len(r))
 							p.msgs++
 							if oks[k] {
-								if records {
+								if opK != 0 {
+									opCheckLexical(r, &cs) // frugal: ISS-332
+								} else if records {
 									lexCounts(r, &cs) // frugal: ISS-168
 								} else {
 									rawValues(r, &cs) // frugal: ISS-169 ISS-173
@@ -558,6 +589,8 @@ func main() {
 					data, recs = nil, nil // release this file before the next one
 				}
 				_, _ = ex.sum, rs
+				atomic.AddUint64(&opSink, os_.a+os_.b)
+				clear(parsed)
 				p.c = cs
 				resCh <- p
 			}

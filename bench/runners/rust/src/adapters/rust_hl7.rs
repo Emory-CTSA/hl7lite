@@ -61,3 +61,47 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
     commit(ex, numeric, touched, sum);
     true
 }
+
+// ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = Message::query for the
+// first-segment paths (it panics on a missing segment: caught, one error) and Segment::query("F5") of the last OBX (its query has no
+// segment occurrence); tree = the parsed borrowed slices (tree_in_parse, partial): the visit of every subcomponent slice.
+// render: unsupported (as_str returns the source; no writer).
+use crate::{Op, OpSum, Parsed};
+
+struct RH<'a>(Message<'a>);
+
+impl Parsed for RH<'_> {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        let m = &self.0;
+        match op {
+            Op::Get => {
+                // its MSH field numbers start at MSH-2 (fields[1]): MSH-10 is "MSH.F9"; a missing segment panics: caught, not found
+                for q in ["MSH.F9", "PID.F3.R1.C1", "PID.F5.R1.C1", "PV1.F3", "OBR.F4.R1.C1"] {
+                    s.read(super::guarded(|| Some(m.query(q).len())).unwrap_or(0));
+                }
+                s.read(m.segments.iter().rev().find(|x| name(x) == "OBX").map_or(0, |x| x.query("F5").len()));
+                true
+            }
+            Op::Tree => {
+                for sg in &m.segments {
+                    let skip = if name(sg) == "MSH" { 2 } else { 1 }; // fields[0] = the name; MSH fields[1] = MSH-2
+                    for f in sg.fields.iter().skip(skip) {
+                        for r in &f.subcomponents {
+                            for c in r {
+                                for x in c {
+                                    s.leaf(x.len());
+                                }
+                            }
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn prep(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    super::guarded(|| Message::try_from(rec).ok()).map(|m| Box::new(RH(m)) as Box<dyn Parsed>)
+}

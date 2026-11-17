@@ -1,8 +1,9 @@
 'use strict';
 // hl7bench/1 runner for three npm libraries (frugal: ISS-318); same protocol as bench/runners/rust/src/lib.rs (the reference).
 // `--lib NAME`: node-hl7 (npm hl7 1.1.1), node-hl7-parser (npm hl7-parser 0.2.1), node-health-level-seven-parser (npm health-level-seven-parser 1.2.2).
-// Usage: --lib NAME --task tokenize|extract --corpus FILE... | --corpus-list LIST --out OUT [--threads N] [--group G] [--budget SECS]
+// Usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LIST --out OUT [--threads N] [--group G] [--budget SECS]
 //        --lib NAME --extract-checksum [--limit N] FILE...
+//        --lib NAME --op-checksum TASK [--limit N] FILE...
 // Library notes (the adapters below do the extract/4 rule on each library's own result, nothing is worked around):
 //  - hl7: segments split on '\r' only; a result is [name, field...] with field = [repeat][component][string | [subcomponent]]; parse returns null unless
 //    the text starts with 'MSH'. Raw text is rebuilt from the tree with the literal separators '&', '^', '~'.
@@ -225,6 +226,80 @@ function adapters(name) {
   };
 }
 
+// ---- operation tasks (frugal: ISS-332, DES-054; bench/SPEC.md "Operation tasks", shape of the Rust runner) ----------------------------
+// operations(name) -> { ops: Set of task names, prep(rec) -> the library's parse (null = parse error, untimed), op(parsed, task, s) -> false =
+// the operation failed }. s = { a, b, keep, last }: get (found, raw length), tree (leaves, leaf length), render (-, length).
+//  - hl7: tree = the parseString result itself (tree_in_parse: the visit only), MSH entries 1/2 are the separators; render = serializeJSON.
+//    No get (no accessor API), no validation.
+//  - hl7-parser: tree = parse().raw (segments grouped by name; each [field][repeat][component][subcomponent] strings). No get (`get` is an empty
+//    stub), no validation, no message serializer (collapse() joins one segment or field, and the grouping loses the segment order).
+//  - health-level-seven-parser: tree = the getHl7Model element tree (CR -> LF before the parse, untimed here: the parse is outside the timer);
+//    it stops at components (SubField children), so the visit splits a leaf on '&' (tree_component_leaves). No get (getElementByName returns
+//    the first element of a name in the whole message: no occurrence for the last OBX, no component of a field without '^'), no validation,
+//    no render (getRawHl7Message is a TODO stub).
+function subLeaves(v, s) { for (const x of v.split('&')) if (x.length) { s.a++; s.b += L(x); } }
+function operations(name) {
+  const req = createRequire(TP);
+  if (name === 'node-hl7') {
+    const { parseString, serializeJSON } = req('hl7');
+    return {
+      ops: new Set(['tree', 'render']),
+      prep: (rec) => { try { return parseString(rec) || null; } catch (e) { return null; } },
+      op: (segs, task, s) => {
+        try {
+          if (task === 'render') { const out = serializeJSON(segs); s.b += L(out); if (s.keep) s.last = out; return true; }
+          for (const sg of segs) {
+            for (let k = sg[0] === 'MSH' ? 3 : 1; k < sg.length; k++) {
+              for (const rep of sg[k]) for (const c of rep) {
+                if (typeof c === 'string') { if (c.length) { s.a++; s.b += L(c); } } else for (const x of c) if (x.length) { s.a++; s.b += L(x); }
+              }
+            }
+          }
+          return true;
+        } catch (e) { return false; }
+      },
+    };
+  }
+  if (name === 'node-hl7-parser') {
+    const parse = req('hl7-parser').parse;
+    return {
+      ops: new Set(['tree']),
+      prep: (rec) => { try { const m = parse(rec); return (m && m.raw) || null; } catch (e) { return null; } },
+      op: (r, task, s) => {
+        try {
+          for (const nm in r) {
+            for (const e of r[nm]) {
+              const sg = e.segment;
+              for (let k = nm === 'MSH' ? 2 : 1; k < sg.length; k++) {
+                for (const rep of sg[k]) for (const c of rep) for (const x of c) if (x.length) { s.a++; s.b += L(x); }
+              }
+            }
+          }
+          return true;
+        } catch (e) { return false; }
+      },
+    };
+  }
+  const M = req('health-level-seven-parser'); // loaded (and its file-name bug worked around) by adapters()
+  const parser = new M.Hl7Parser();
+  const visit = (el, s) => { if (el.children) for (const c of el.children) visit(c, s); else subLeaves(el.value, s); };
+  return {
+    ops: new Set(['tree']),
+    prep: (rec) => { try { const m = parser.getHl7Model(rec.replace(/\r/g, '\n')); return m && m.children ? m : null; } catch (e) { return null; } },
+    op: (m, task, s) => {
+      try {
+        for (const sg of m.children) {
+          if (!sg) continue;
+          for (let k = sg.name === 'MSH' ? 2 : 1; k < sg.children.length; k++) visit(sg.children[k], s);
+        }
+        return true;
+      } catch (e) { return false; }
+    },
+  };
+}
+const OPS = ['get', 'tree', 'validate', 'render'];
+const lexCounts = (rec, c) => { for (const x of rec.split(/[\r\n]/)) if (x.length) { c.seg++; if (x.startsWith('OBX|')) c.obx++; } };
+
 function versionOf(name) {
   const pkg = LIBS[name][0];
   const v = JSON.parse(fs.readFileSync(path.join(path.dirname(TP), 'node_modules', pkg, 'package.json'), 'utf8')).version;
@@ -235,8 +310,10 @@ const rec = (buf, ascii, text, o, l) => (ascii ? text.slice(o, o + l) : buf.toSt
 
 // ---- worker ---------------------------------------------------------------------------------------------------------------------------
 if (!isMainThread) {
-  const { lib, files, extract, grp, ctlSab, dlSab } = workerData;
+  const { lib, files, extract, grp, ctlSab, dlSab, task } = workerData;
   const process_ = adapters(lib);
+  const opr = OPS.includes(task) ? operations(lib) : null; // frugal: ISS-332
+  const so = { a: 0, b: 0, keep: false, last: '' };
   const ctl = new Int32Array(ctlSab), dl = new Float64Array(dlSab); // ctl: [0] next file, [1] cut, [2] any call done
   const expired = () => Atomics.load(ctl, 2) === 1 && Date.now() > dl[0];
   parentPort.on('message', (m) => {
@@ -259,13 +336,15 @@ if (!isMainThread) {
         const g1 = Math.min(g0 + grp, recs.length); // one clock pair per call of `grp` records; the file's last call takes the remainder
         const gr = [], oks = [];
         for (let k = g0; k < g1; k++) gr.push(rec(buf, ascii, text, recs[k][0], recs[k][1]));
+        const parsed = opr ? gr.map(opr.prep) : null; // frugal: ISS-332  the library parses the call's records before the clock starts
         const t0 = performance.now();
-        for (let k = 0; k < gr.length; k++) oks.push(process_(gr[k], extract, w.c, ex));
+        if (opr) for (let k = 0; k < gr.length; k++) oks.push(parsed[k] !== null && opr.op(parsed[k], task, so));
+        else for (let k = 0; k < gr.length; k++) oks.push(process_(gr[k], extract, w.c, ex));
         const d = (performance.now() - t0) / 1e3; // the timer stops before the untimed lexical value counts
         for (let k = 0; k < gr.length; k++) {
           const [o, l] = recs[g0 + k];
           w.bytes += l; w.msgs++;
-          if (oks[k]) { if (!extract) rawValues(gr[k], w.c); } else {
+          if (oks[k]) { if (opr) lexCounts(gr[k], w.c); if (!extract) rawValues(gr[k], w.c); } else {
             w.errs++;
             if (kp && w.ep.length < 20) w.ep.push([fi, g0 + k, l, segCount(buf, o, l)]);
           }
@@ -277,7 +356,7 @@ if (!isMainThread) {
       }
       w.secs += dur;
     }
-    sink = ex.sum;
+    sink = ex.sum + so.a + so.b;
     w.lat = Float64Array.from(w.lat);
     parentPort.postMessage(w);
   });
@@ -317,6 +396,40 @@ async function main() {
     }
     return;
   }
+  const oc = args.indexOf('--op-checksum');
+  if (oc >= 0) { // frugal: ISS-332  TASK [--limit N] FILE...: per file `NAME BASENAME CHECKSUM ERRORS`
+    const t = args[oc + 1] === 'tokenize' ? 'parse' : args[oc + 1];
+    const opr = operations(lib);
+    if (t !== 'parse' && !opr.ops.has(t)) die('--op-checksum: task not run by this library', 2);
+    let limit = Infinity; const fl = [];
+    for (let i = oc + 2; i < args.length; i++) {
+      if (args[i] === '--limit' && i + 1 < args.length) { i++; limit = Number(args[i]); if (!(limit >= 0)) limit = Infinity; } else if (!args[i].startsWith('-')) fl.push(args[i]);
+    }
+    for (const f of fl) {
+      let buf; try { buf = fs.readFileSync(f); } catch (e) { die('cannot read file'); }
+      const ascii = isAscii(buf), text = ascii ? buf.latin1Slice() : null;
+      asc = ascii;
+      const c = { seg: 0, obx: 0, val: 0 }, ex = { numeric: 0, touched: 0, sum: 0 }, s = { a: 0, b: 0, keep: true, last: '' };
+      let errs = 0, exact = 0;
+      for (const [o, l] of splitRecords(buf).slice(0, limit)) {
+        const r = rec(buf, ascii, text, o, l);
+        let ok;
+        if (t === 'parse') { ok = process_(r, false, c, ex); if (ok) rawValues(r, c); } else {
+          const p = opr.prep(r), b0 = s.b;
+          ok = p !== null && opr.op(p, t, s);
+          if (ok && t === 'render') {
+            const outr = s.last.replace(/[\r\n]+$/, '');
+            if (outr === r.replace(/\r\n|\n/g, '\r')) exact++;
+            s.b = b0 + L(outr);
+          }
+        }
+        if (!ok) errs++;
+      }
+      const ck = t === 'parse' ? `${c.seg}:${c.obx}:${c.val}` : t === 'render' ? `${exact}:${s.b}` : `${s.a}:${s.b}`;
+      console.log(`${lib} ${base(f)} ${ck} ${errs}`);
+    }
+    return;
+  }
   let task = '', out = '', listPath = '', budget = Infinity, grp = 1;
   const files = [];
   const cores = os.availableParallelism();
@@ -337,7 +450,8 @@ async function main() {
     let b; try { b = fs.readFileSync(listPath, 'latin1'); } catch (e) { die('cannot read corpus list'); }
     files.push(...b.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l));
   }
-  if ((task !== 'tokenize' && task !== 'extract') || !out || !files.length) die('usage: --lib NAME --task tokenize|extract --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS]', 2);
+  const opr = OPS.includes(task) ? operations(lib) : null; // frugal: ISS-332
+  if ((task !== 'tokenize' && task !== 'parse' && task !== 'extract' && !(opr && opr.ops.has(task))) || !out || !files.length) die('usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS]', 2);
   const extract = task === 'extract';
   // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
   const pre = { seg: 0, obx: 0, val: 0 }, pex = { numeric: 0, touched: 0, sum: 0 };
@@ -350,7 +464,8 @@ async function main() {
     for (const [o, l] of splitRecords(buf)) {
       if (left === 0) break;
       const r = rec(buf, ascii, text, o, l);
-      if (process_(r, extract, pre, pex) && !extract) rawValues(r, pre);
+      if (opr) { const p = opr.prep(r); if (p !== null && opr.op(p, task, { a: 0, b: 0, keep: false, last: '' })) { lexCounts(r, pre); rawValues(r, pre); } } // ISS-332
+      else if (process_(r, extract, pre, pex) && !extract) rawValues(r, pre);
       left--; pbytes += l;
       if (pbytes >= 1048576) left = 0;
     }
@@ -361,7 +476,7 @@ async function main() {
   const ctl = new Int32Array(ctlSab), dl = new Float64Array(dlSab);
   const workers = [];
   for (let i = 0; i < nW; i++) {
-    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab } });
+    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab, task } });
     w.on('error', (e) => die(`worker failed: ${e && e.message}`));
     workers.push(w);
   }

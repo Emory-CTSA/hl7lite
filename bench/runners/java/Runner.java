@@ -6,6 +6,7 @@ import ca.uhn.hl7v2.model.GenericMessage;
 import ca.uhn.hl7v2.parser.EncodingCharacters;
 import ca.uhn.hl7v2.parser.GenericModelClassFactory;
 import ca.uhn.hl7v2.parser.PipeParser;
+import ca.uhn.hl7v2.util.Terser;
 import ca.uhn.hl7v2.validation.impl.ValidationContextFactory;
 
 import java.io.*;
@@ -255,6 +256,142 @@ public class Runner {
         }
     }
 
+    // ---------------------------------------------------------------- operation tasks (frugal: ISS-332, bench/SPEC.md "Operation tasks")
+    static final int GET = 0, TREE = 1, VALIDATE = 2, RENDER = 3;
+    static int opOf(String t) { switch (t) { case "get": return GET; case "tree": return TREE; case "validate": return VALIDATE; case "render": return RENDER; default: return -1; } }
+
+    /** The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length);
+     *  `keep` (--op-checksum only) stores the render output in `last`. */
+    static final class OpSum {
+        long a, b; boolean keep; String last = "";
+        void read(int len) { if (len > 0) { a++; b += len; } }
+    }
+
+    /** get: segment name, field, first component only (`.1`) or the whole field; the 6th read is OBX-5 of the last OBX. */
+    static final String[] GET_S = {"MSH", "PID", "PID", "PV1", "OBR", "OBX"};
+    static final int[] GET_F = {10, 3, 5, 3, 4, 5};
+    static final boolean[] GET_C = {false, true, true, false, true, false};
+
+    /** A message HAPI parsed (untimed) and the Terser paths of the get reads (null = segment absent). The generic model holds every
+     *  segment at the root; a name repeated after another segment is renamed (OBX, OBX2), so the paths are taken from the root names. */
+    static final class Prepared { Message m; Terser t; final String[] path = new String[6]; }
+
+    static Prepared prep(PipeParser p, String rec) throws Exception {
+        Prepared x = new Prepared();
+        x.m = p.parse(rec);
+        x.t = new Terser(x.m);
+        for (String n : x.m.getNames()) {
+            Structure[] all = x.m.getAll(n);
+            if (all.length == 0) continue;
+            String s = all[0].getName();
+            for (int k = 0; k < 6; k++) if (s.equals(GET_S[k]) && (k == 5 || x.path[k] == null)) x.path[k] = k == 5 ? "/." + n + "(" + (all.length - 1) + ")" : "/." + n;
+        }
+        return x;
+    }
+
+    /** First repetition, first component (subcomponents included) of field n, encoded by HAPI; 0 when absent. */
+    static int firstComponent(Segment g, int n) throws Exception {
+        if (n > g.numFields()) return 0;
+        Type[] reps = g.getField(n);
+        if (reps.length == 0) return 0;
+        Type t = reps[0] instanceof Varies ? ((Varies) reps[0]).getData() : reps[0];
+        if (t instanceof Composite) t = ((Composite) t).getComponent(0);
+        return PipeParser.encode(t, ENC).length();
+    }
+
+    /** tree leaves: HAPI's model below a field repetition (Varies -> data, Composite -> components); a primitive is a leaf, length as encoded. */
+    static void leaves(Type t, OpSum s) throws Exception {
+        if (t instanceof Varies) t = ((Varies) t).getData();
+        if (t instanceof Composite) { for (Type c : ((Composite) t).getComponents()) leaves(c, s); }
+        else s.read(PipeParser.encode(t, ENC).length());
+    }
+
+    /** validate: HAPI's DefaultValidator reports each diagnostic to this handler; ERROR counts as an error, any other severity a warning. */
+    static final class Diag implements ca.uhn.hl7v2.validation.ValidationExceptionHandler<Boolean> {
+        long e, w;
+        public void onExceptions(ca.uhn.hl7v2.validation.ValidationException... xs) { for (ca.uhn.hl7v2.validation.ValidationException x : xs) { if (x.getSeverity() == ca.uhn.hl7v2.Severity.ERROR) e++; else w++; } }
+        public Boolean result() { return e == 0; }
+        public void setValidationSubject(Object o) { }
+        public boolean hasFailed() { return e > 0; }
+    }
+
+    static ca.uhn.hl7v2.validation.DefaultValidator<Boolean> newValidator() {
+        return new ca.uhn.hl7v2.validation.DefaultValidator<>(ValidationContextFactory.defaultValidation());
+    }
+
+    /** One timed operation on a prepared message; an exception is the record's error. */
+    static void op(int op, Prepared x, PipeParser p, ca.uhn.hl7v2.validation.DefaultValidator<Boolean> v, OpSum s) throws Exception {
+        switch (op) {
+            case GET:
+                for (int k = 0; k < 6; k++) {
+                    if (x.path[k] == null) continue;
+                    Segment g = x.t.getSegment(x.path[k]);
+                    s.read(GET_C[k] ? firstComponent(g, GET_F[k]) : rawField(g, GET_F[k]).length());
+                }
+                break;
+            case TREE:
+                for (String n : x.m.getNames()) for (Structure st : x.m.getAll(n)) {
+                    Segment g = (Segment) st;
+                    for (int i = g.getName().equals("MSH") ? 3 : 1; i <= g.numFields(); i++) for (Type t : g.getField(i)) leaves(t, s);  // MSH-1, MSH-2: the separators
+                }
+                break;
+            case VALIDATE: {
+                Diag d = new Diag();
+                v.validate(x.m, d);
+                s.a += d.e; s.b += d.w;
+                break;
+            }
+            default: {
+                String o = p.encode(x.m);
+                s.b += o.length();
+                if (s.keep) s.last = o;
+            }
+        }
+    }
+
+    /** `--op-checksum TASK [--limit N] FILE...`: per file `java-hapi-hl7v2 BASENAME CHECKSUM errors`, parsing and operating untimed. */
+    static int opChecksumMode(String[] a, int from) throws Exception {
+        String task = from < a.length ? a[from] : "";
+        if (task.equals("tokenize")) task = "parse";
+        final int op = opOf(task);
+        if (!task.equals("parse") && op < 0) { System.err.println("--op-checksum: task not run by this library"); return 2; }
+        int limit = -1;
+        List<String> fl = new ArrayList<>();
+        for (int i = from + 1; i < a.length; i++) {
+            if (a[i].equals("--limit") && i + 1 < a.length) limit = Integer.parseInt(a[++i]);
+            else if (!a[i].startsWith("-")) fl.add(a[i]);
+        }
+        final PipeParser parser = newParser();
+        final ca.uhn.hl7v2.validation.DefaultValidator<Boolean> v = newValidator();
+        for (String fn : fl) {
+            byte[] raw = Files.readAllBytes(Paths.get(fn));
+            Checks c = new Checks();
+            Ex w = new Ex();
+            OpSum s = new OpSum();
+            s.keep = true;
+            long errs = 0, exact = 0, bytes = 0;
+            int k = 0;
+            for (int[] ix : splitRecords(raw)) {
+                if (limit >= 0 && k++ >= limit) break;
+                String r = normalise(raw, ix);
+                try {
+                    if (op < 0) { walkMsg(parser.parse(r), false, c, w); rawValues(r, c); continue; }
+                    op(op, prep(parser, r), parser, v, s);
+                    if (op == RENDER) {
+                        String o = s.last;
+                        int e = o.length();
+                        while (e > 0 && (o.charAt(e - 1) == '\r' || o.charAt(e - 1) == '\n')) e--;
+                        if (o.regionMatches(0, r, 0, e) && e == r.length()) exact++;
+                        bytes += e;
+                    }
+                } catch (Exception e) { errs++; }
+            }
+            String ck = op < 0 ? c.seg + ":" + c.obx + ":" + c.val : op == RENDER ? exact + ":" + bytes : s.a + ":" + s.b;
+            System.out.println(CONTESTANT + " " + Paths.get(fn).getFileName() + " " + ck + " " + errs);
+        }
+        return 0;
+    }
+
     static PipeParser newParser() {
         HapiContext ctx = new DefaultHapiContext();
         ctx.setValidationContext(ValidationContextFactory.noValidation());
@@ -373,6 +510,7 @@ public class Runner {
             switch (a[i]) {
                 case "--records-checksum": System.exit(recordsChecksumMode(a, i + 1)); break;  // frugal: ISS-168
                 case "--extract-checksum": System.exit(extractChecksumMode(a, i + 1)); break;  // frugal: ISS-169
+                case "--op-checksum": System.exit(opChecksumMode(a, i + 1)); break;  // frugal: ISS-332
                 case "--task": task = a[++i]; break;
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
@@ -390,8 +528,9 @@ public class Runner {
                 if (!l.isEmpty()) files.add(l);
             }
         }
-        if ((!task.equals("tokenize") && !task.equals("extract") && !task.equals("records")) || out.isEmpty() || files.isEmpty()) {
-            System.err.println("usage: --task tokenize|extract|records --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
+        final int op = opOf(task);  // frugal: ISS-332  get|tree|validate|render; parse = tokenize
+        if ((!task.equals("tokenize") && !task.equals("parse") && !task.equals("extract") && !task.equals("records") && op < 0) || out.isEmpty() || files.isEmpty()) {
+            System.err.println("usage: --task parse|tokenize|extract|records|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
             System.exit(2);
         }
         final int G = grp;
@@ -405,8 +544,10 @@ public class Runner {
         final int Tmax = Math.min(threads, files.size());
         ExecutorService ex = Executors.newFixedThreadPool(Tmax); // created once, reused by every pass
         final PipeParser[] parsers = new PipeParser[Tmax];
+        final List<ca.uhn.hl7v2.validation.DefaultValidator<Boolean>> validators = new ArrayList<>();
         for (int t = 0; t < Tmax; t++) {
             parsers[t] = newParser();
+            validators.add(newValidator());
         }
         // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
         final Checks pre = new Checks();
@@ -422,6 +563,8 @@ public class Runner {
                     String r = new String(raw, ix[0], ix[1], StandardCharsets.ISO_8859_1).replace("\r\n", "\r").replace('\n', '\r');
                     if (records) {
                         try { processRecords(parsers[0].parse(r), preRec); lexCounts(r, pre); } catch (Exception e) { }  // counts: accepted records only (as the passes)
+                    } else if (op >= 0) {  // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
+                        try { op(op, prep(parsers[0], r), parsers[0], validators.get(0), new OpSum()); lexCounts(r, pre); rawValues(r, pre); } catch (Exception e) { }
                     } else {
                         try { walkMsg(parsers[0].parse(r), extract, pre, pex); rawValues(r, pre); } catch (Exception e) { }
                     }
@@ -454,6 +597,8 @@ public class Runner {
                     int nl = 0;
                     final Ex wex = new Ex();
                     final RecSum rs = new RecSum();
+                    final OpSum osum = new OpSum();
+                    final Prepared[] prepd = new Prepared[op >= 0 ? G : 0];
                     long dur = 0;
                     for (int fi; !cutFlag.get() && (fi = next.getAndIncrement()) < fl.size(); ) {
                         if (expired.getAsBoolean()) { cutFlag.set(true); break; }
@@ -472,10 +617,18 @@ public class Runner {
                         for (int g0 = 0; g0 < recs.length; g0 += G) {
                             if (cutFlag.get() || expired.getAsBoolean()) { cutFlag.set(true); break; }
                             final int g1 = Math.min(recs.length, g0 + G);  // frugal: ISS-189 one clock pair per call of G records; the file's last call takes the remainder
+                            // frugal: ISS-332  operation tasks: HAPI parses the call's records before the clock starts
+                            if (op >= 0) for (int k = g0; k < g1; k++) { try { prepd[k - g0] = prep(parsers[ww], recs[k]); } catch (Exception e) { prepd[k - g0] = null; } }
                             long t0 = System.nanoTime();
                             for (int k = g0; k < g1; k++) {
                                 boolean accepted = true;
                                 try {
+                                    if (op >= 0) {  // frugal: ISS-332  the operation on the prepared message (null: HAPI rejected the record)
+                                        if (prepd[k - g0] == null) accepted = false;
+                                        else op(op, prepd[k - g0], parsers[ww], validators.get(ww), osum);
+                                        oks[k - g0] = accepted;
+                                        continue;
+                                    }
                                     Message m = parsers[ww].parse(recs[k]);
                                     if (records) {
                                         processRecords(m, rs);
@@ -496,13 +649,15 @@ public class Runner {
                                     if (keep && p.ep.size() < 20) p.ep.add(new int[]{fi, k, idx.get(k)[1], segCount(recs[k])});
                                 } else if (records) lexCounts(recs[k], p.c);  // frugal: ISS-168
                                 else rawValues(recs[k], p.c);  // frugal: ISS-169 ISS-173
+                                if (oks[k - g0] && op >= 0) lexCounts(recs[k], p.c);  // frugal: ISS-332  operation rows: segments/obx lexical
                             }
+                            if (op >= 0) Arrays.fill(prepd, null);
                             dur += d;
                             if (keep) lat[nl++] = d / 1000.0;
                             if (!anyDone.get()) anyDone.set(true);
                         }
                     }
-                    if (wex.sum == 0.123456789 || rs.num == 0.123456789) System.err.print("");
+                    if (wex.sum == 0.123456789 || rs.num == 0.123456789 || osum.a + osum.b == 123456789L) System.err.print("");
                     p.secs = dur / 1e9;
                     p.lat = Arrays.copyOf(lat, nl);
                     res[ww] = p;

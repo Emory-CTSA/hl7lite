@@ -108,3 +108,103 @@ pub fn process_hl7_2(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractS
         Err(_) => false,
     }
 }
+
+// ---------------------------------------------------------------- operation tasks (frugal: ISS-332, DES-054)
+// hl7-2: its own get (decoded text: its length), tree() + visit of every leaf node (leaf text re-escaped with er7's escape), validate(),
+// to_er7(). er7: query_path_raw (raw text), the parsed tree is the tree (tree_in_parse: the visit only), to_er7(). The last OBX's
+// occurrence n is counted at parse time (untimed); the paths are the library's path strings.
+use crate::{Op, OpSum, Parsed};
+
+/// The 5 fixed get paths plus `OBX[n]-5` of the last OBX (n counted untimed).
+fn get_paths(n_obx: usize) -> [String; 6] {
+    ["MSH-10".into(), "PID-3.1".into(), "PID-5.1".into(), "PV1-3".into(), "OBR-4.1".into(), format!("OBX[{}]-5", n_obx.max(1))]
+}
+
+/// MSH-1 / MSH-2 nodes (path `MSH[k]-1...` / `MSH[k]-2...`): the separators, not leaves of the definition.
+fn msh_separator(p: &str) -> bool {
+    p.starts_with("MSH") && p.split_once('-').is_some_and(|(_, f)| {
+        let d: String = f.chars().take_while(|c| c.is_ascii_digit()).collect();
+        d == "1" || d == "2"
+    })
+}
+
+struct Hl72 {
+    m: hl7_2::Message,
+    paths: [String; 6],
+}
+
+impl Parsed for Hl72 {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        let sp = self.m.separators();
+        match op {
+            Op::Get => {
+                for p in &self.paths {
+                    match self.m.get(p) {
+                        Ok(v) => s.read(v.map_or(0, |v| v.len())), // decoded text: its length (<= the raw length)
+                        Err(_) => return false,
+                    }
+                }
+            }
+            Op::Tree => {
+                let t = self.m.tree();
+                for n in t.descendants().filter(|n| n.is_leaf() && !msh_separator(n.path())) {
+                    s.leaf(er7::escape::escape(n.text(), sp).len());
+                }
+            }
+            Op::Validate => {
+                for d in self.m.validate() {
+                    if d.severity == hl7_2::Severity::Error { s.a += 1 } else { s.b += 1 }
+                }
+            }
+            Op::Render => s.rendered(self.m.to_er7()),
+        }
+        true
+    }
+}
+
+pub fn prep_hl7_2(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    let m = hl7_2::parse(rec).ok()?;
+    let n = m.raw().segments_named("OBX").count();
+    Some(Box::new(Hl72 { m, paths: get_paths(n) }))
+}
+
+struct Er7 {
+    m: Message,
+    paths: [er7::Path; 6],
+}
+
+impl Parsed for Er7 {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        match op {
+            Op::Get => {
+                for p in &self.paths {
+                    s.read(self.m.query_path_raw(p).first().map_or(0, |v| v.len()));
+                }
+            }
+            Op::Tree => {
+                for sg in &self.m.segments {
+                    let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
+                    for f in sg.fields.iter().skip(skip) {
+                        for r in &f.repetitions {
+                            for c in &r.components {
+                                for x in &c.subcomponents {
+                                    s.leaf(x.raw.len());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Op::Validate => return false,
+            Op::Render => s.rendered(self.m.to_er7()),
+        }
+        true
+    }
+}
+
+pub fn prep_er7(rec: &str) -> Option<Box<dyn Parsed + '_>> {
+    let m = er7::parse(rec).ok()?;
+    let n = m.segments_named("OBX").count();
+    let paths = get_paths(n).map(|p| er7::Path::parse(&p).expect("fixed path"));
+    Some(Box::new(Er7 { m, paths }))
+}

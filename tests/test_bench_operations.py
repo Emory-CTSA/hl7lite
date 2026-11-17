@@ -1,0 +1,346 @@
+"""Operation tasks parse/get/tree/validate/render (DES-054): the lexical oracle of `--op-checksum`, every contestant's checksum against it,
+the manifest `tasks` against the SPEC.md operation table, the `unsupported_op` skip row and the `tokenize` alias.
+
+frugal: verifies ISS-332, verifies ISS-333, verifies DES-054
+"""
+import argparse
+import json
+import re
+import subprocess
+
+import pytest
+
+from tests import bench_support as S
+
+run_bench = S.run_bench
+OPS_FIX = [f for f in S.FIXTURES]
+
+# Checksum relations that differ from the oracle by a documented library behaviour (bench/RESULTS_NOTES.md "Operation tasks"):
+#   len_le: the library returns decoded text (found/leaves equal, length <= raw); len_ge: it re-escapes decoded text with its own escape
+#   (hex and formatting escapes come back longer); le: found and length both <= (dropped trailing empty repetitions); exact_le: render drops trailing empty fields/components or re-escapes (round trips <=);
+#   errors: {fixture: n} records the library cannot parse or build.
+KNOWN = {
+    ("rust-hl7-2", "get"): "len_le", ("rust-hl7-2", "tree"): "len_ge",
+    ("rust-hl7v2", "tree"): "len_ge", ("rust-hl7v2-parser", "tree"): "len_ge", ("hl7apy", "tree"): "len_ge",
+    ("rust-hl7v2", "render"): "exact_le", ("rust-hl7-parser-0.3", "render"): "exact_le", ("hl7apy", "render"): "exact_le",
+    # HAPI / NHapi drop trailing empty repetitions (`~` reads as not found) and fields on encode; NHapi re-escapes `\X0D\` longer
+    ("java-hapi-hl7v2", "get"): "le", ("dotnet-nhapi", "get"): "le",
+    ("java-hapi-hl7v2", "render"): "exact_le", ("dotnet-nhapi", "render"): "exact_le",
+}
+KNOWN_ERRORS = {("hl7lite", "tree", "records_edge"): 3,  # HierarchicalMessage: an OBX before any OBR raises (as extract)
+                # HAPI / NHapi reject the message without MSH-12 (as extract, records)
+                **{(n, t, "records_edge"): 1 for n in ("java-hapi-hl7v2", "dotnet-nhapi") for t in ("parse", "get", "tree", "validate", "render")}}
+
+
+# ---------------------------------------------------------------- the oracle on hand-checked input
+MSG = ("MSH|^~\\&|LAB|ACME|EHR|CLINIC|20260814080000||ADT^A08|MSG00042|P|2.5\r"
+       "PID|1||444333222^^^ACME&1.2.3.4&ISO^MR~X2||EVERYWOMAN^EVE^E\r"
+       "PV1|1|O|OP^^^ACME\r"
+       "OBX|1|NM|a||5^6\rOBX|2|NM|a||7~8\\T\\|")
+
+
+def test_oracle_get_reads_the_six_paths():
+    # MSH-10 MSG00042 (8), PID-3.1 444333222 (9), PID-5.1 EVERYWOMAN (10), PV1-3 OP^^^ACME (9), OBR-4.1 absent, last OBX-5 7~8\T\ (6)
+    assert S.op_oracle([MSG], "get") == "5:42"
+
+
+def test_oracle_tree_counts_non_empty_subcomponents_without_msh_1_2():
+    segs = [s.split("|") for s in MSG.split("\r")]
+    leaves = [x for f in segs for k, fld in enumerate(f[1:], 1) if not (f[0] == "MSH" and k == 1) for x in re.split(r"[~^&]", fld) if x]
+    assert "^~\\&" not in leaves and "ACME" in leaves and "1.2.3.4" in leaves
+    assert S.op_oracle([MSG], "tree") == f"{len(leaves)}:{sum(map(len, leaves))}"
+
+
+def test_oracle_render_writes_cr_terminators():
+    assert S.op_oracle([MSG.replace("\r", "\n")], "render") == f"1:{len(MSG)}"
+
+
+def test_oracle_parse_is_the_tokenize_counts():
+    assert S.op_oracle([MSG], "parse") == "5:2:4"
+
+
+# ---------------------------------------------------------------- checksums against the oracle
+def _relation(name, task, fix, got, want):
+    errs = KNOWN_ERRORS.get((name, task, fix), 0)
+    if task == "validate":
+        return re.fullmatch(r"\d+:\d+", got[0]) is not None and got[1] == errs
+    if got[1] != errs:
+        return False
+    if errs:
+        return True  # counts of the accepted records only
+    rel = KNOWN.get((name, task))
+    (ga, gb), (wa, wb) = map(int, got[0].split(":")[:2]), map(int, want.split(":")[:2])
+    if rel == "len_le":
+        return ga == wa and gb <= wb
+    if rel == "len_ge":
+        return ga == wa and gb >= wb
+    if rel == "le":
+        return ga <= wa and gb <= wb
+    if rel == "exact_le":
+        return ga <= wa
+    return got[0] == want
+
+
+def _manifest_tasks(name):
+    return [t for t in run_bench.load_manifest()[name].get("tasks", []) if t in run_bench.OP_TASKS]
+
+
+EXTERNAL = sorted(n for n, s in run_bench.load_manifest().items() if set(s.get("tasks", [])) & set(run_bench.PREPARSED))
+
+
+@pytest.mark.parametrize("name", EXTERNAL)
+def test_native_op_checksums_match_the_oracle_on_fixtures(name):
+    cmd = S._manifest_prefix(name)
+    if cmd is None:
+        pytest.skip(f"{name} runner not built")
+    files = [S._fix(f) for f in OPS_FIX]
+    for task in _manifest_tasks(name):
+        got = S.op_checksums(name, cmd, task, files)
+        if not got:
+            pytest.skip(f"{name} runner predates --op-checksum (rebuild it)")
+        for f, p in zip(OPS_FIX, files):
+            want = S.op_want(p, task) if task != "validate" else ""
+            assert _relation(name, task, f, got[p.name], want), (name, task, f, got[p.name], want)
+
+
+@pytest.mark.parametrize("name", EXTERNAL)
+def test_native_op_checksums_match_the_oracle_on_corpus_heads(name):
+    cmd = S._manifest_prefix(name)
+    if cmd is None:
+        pytest.skip(f"{name} runner not built")
+    files = S.corpus_heads()
+    for task in _manifest_tasks(name):
+        got = S.op_checksums(name, cmd, task, files)
+        for f in files:
+            assert _relation(name, task, f.stem, got[f.name], S.op_want(f, task) if task != "validate" else ""), (name, task, f.name, got[f.name])
+
+
+@pytest.mark.parametrize("name", ["python-hl7", "hl7apy"])
+def test_python_op_checksums_match_the_oracle_on_fixtures(name):
+    if name not in S._inproc():
+        pytest.skip(f"{name} not installed")
+    for task in run_bench.PY_TASKS[name]:
+        for f in OPS_FIX:
+            recs = run_bench.load_records(str(S._fix(f)))
+            got = run_bench.op_checksum(task, run_bench.MAKERS[name](task), recs)
+            assert _relation(name, task, f, got, S.op_oracle(recs, task) if task != "validate" else ""), (name, task, f, got)
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.2.0"])
+def test_pinned_hl7lite_op_checksums_match_the_oracle(version):
+    ref = S._ref(version)
+    if ref is None:
+        pytest.skip(f"build/refs/hl7lite-{version} not built")
+    code = ("import sys, json; sys.path.insert(0, 'bench'); import run_bench as R; out = {}\n"
+            "for t in R.PY_TASKS['hl7lite']:\n"
+            "    for f in sys.argv[1:]:\n"
+            "        out[t + ' ' + f] = R.op_checksum(t, R.MAKERS['hl7lite'](t), R.load_records(f))\n"
+            "print(json.dumps(out))")
+    files = [str(S._fix(f)) for f in OPS_FIX]
+    env = dict(S.os.environ, PYTHONPATH=str(ref), HL7LITE_REF=str(ref))
+    p = subprocess.run([S.sys.executable, "-c", code, *files], env=env, capture_output=True, text=True, timeout=600, cwd=S.ROOT)
+    assert p.returncode == 0, p.stderr[-300:]
+    got = json.loads(p.stdout)
+    for t in run_bench.PY_TASKS["hl7lite"]:
+        for f, path in zip(OPS_FIX, files):
+            assert _relation("hl7lite", t, f, tuple(got[f"{t} {path}"]), S.op_want(path, t)), (t, f)
+
+
+# ---------------------------------------------------------------- SPEC operation table vs what runs
+def _spec_table():
+    rows = {}
+    cols = ("parse", "get", "tree", "validate", "render")
+    for ln in (S.BENCH / "SPEC.md").read_text().splitlines():
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        if len(c) == 7 and c[0] not in ("contestant", "---"):
+            rows[c[0]] = {k: v.split()[0] if v else "" for k, v in zip(cols, c[1:6])}
+    return rows
+
+
+SPEC_NAME = {"hl7core": "hl7core (C++)", "rust-hl7-parser": "rust-hl7-parser (0.2)", "rust-rusthl7": "rust-rusthl7 (rust-hl7 0.5)",
+             "rust-hl7v2": "rust-hl7v2 (1.5, AGPL)", "rust-hl7v2-parser": "rust-hl7v2-parser (1.2, AGPL)",
+             "dotnet-hl7-v2": "dotnet-hl7-v2 (Efferent)", "node-hl7": "node-hl7 (amida)", "java-hapi-hl7v2": "java-hapi-hl7v2 (hapi-base 2.3)",
+             **{n: "hl7lite 0.1.0 / 0.1.5 / 0.2.0" for n in run_bench.HL7LITE_NAMES}}
+
+
+def test_every_run_operation_is_a_supported_or_partial_cell():
+    table = _spec_table()
+    runs = {n: _manifest_tasks(n) for n in run_bench.load_manifest()}
+    runs.update({n: list(t) for n, t in run_bench.PY_TASKS.items()})
+    for name, tasks in runs.items():
+        cells = table[SPEC_NAME.get(name, name)]
+        for t in tasks:
+            assert cells[t].startswith(("✓", "partial")), (name, t, cells[t])
+
+
+def test_tokenize_alias_lists_parse():
+    for name, spec in run_bench.load_manifest().items():
+        tasks = spec.get("tasks", ["tokenize"])
+        assert "tokenize" in tasks, name  # the alias stays accepted for one release
+        if set(tasks) & set(run_bench.PREPARSED):
+            assert "parse" in tasks, name
+
+
+# ---------------------------------------------------------------- orchestrator rows
+def test_unsupported_operation_is_a_skipped_row(tmp_path):
+    f = S._fix("adt")
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0, min_passes=1)
+    row = run_bench.run_external(a, "x", {"cmd": "nothing --task {task}", "tasks": ["parse", "tokenize"]}, "validate", ("g", lst, [f]), 1,
+                                 tmp_path)[0]
+    assert row["skipped"] and row["skip_reason"] == "unsupported_op" and row["layer"] == "lib"
+
+
+def test_parse_on_a_runner_without_parse_runs_tokenize_and_is_relabelled(tmp_path, monkeypatch):
+    seen = {}
+
+    class P:
+        returncode = 0
+
+    def launch(cmd, **kw):
+        seen["cmd"] = cmd
+        out = cmd[cmd.index("--out") + 1]
+        S.Path(out).write_text(json.dumps([{"schema": "hl7bench/1", "contestant": "x", "task": "tokenize", "class": "g", "messages": 1}]))
+        return P()
+
+    monkeypatch.setattr(run_bench, "_launch", launch)
+    f = S._fix("adt")
+    lst = run_bench.write_list("g", [f], tmp_path)
+    spec = {"cmd": "/bin/true --task {task} --out {out}", "tasks": ["tokenize", "extract"]}
+    row = run_bench.run_external(argparse.Namespace(budget=0, min_passes=1), "x", spec, "parse", ("g", lst, [f]), 1, tmp_path)[0]
+    assert seen["cmd"][seen["cmd"].index("--task") + 1] == "tokenize"
+    assert (row["task"], row["semantics"], row["layer"]) == ("parse", "parse/1", "lib")
+
+
+def test_python_operation_row_parses_outside_the_timer(tmp_path):
+    if "python-hl7" not in S._inproc():
+        pytest.skip("python-hl7 not installed")
+    f = S._fix("extract_edge")
+    lst = run_bench.write_list("g", [f], tmp_path)
+    a = argparse.Namespace(budget=0, min_passes=1, threads=1)
+    for task in ("get", "tree", "render", "validate"):
+        rows = run_bench.run_one(argparse.Namespace(budget=0, min_passes=1, call_modes=None, group_size=None, cap_bytes=None),
+                                 {}, "python-hl7", task, ("g", lst, [f]), 1, tmp_path)
+        for r in rows:
+            if task == "validate":
+                assert r["skip_reason"] == "unsupported_op"
+                continue
+            assert not r.get("skipped"), r
+            assert (r["semantics"], r["errors"]) == (f"{task}/1", 0)
+            lex = S._lex(f)
+            assert r["checks"] == {"segments": lex["segments"], "obx": lex["obx"], "values": None}
+    assert a
+
+
+def test_python_op_contestants_have_prep():
+    if "python-hl7" not in S._inproc():
+        pytest.skip("python-hl7 not installed")
+    for task in run_bench.PREPARSED:
+        fn = run_bench.MAKERS["python-hl7"](task)
+        if task in run_bench.PY_TASKS["python-hl7"]:
+            assert callable(fn.prep), task
+        else:
+            assert fn is None, task
+
+
+# ---------------------------------------------------------------- summarize (ISS-334)
+def _srow(contestant, task, mps, group=1, cls="adt", **kw):
+    r = {"schema": "hl7bench/1", "contestant": contestant, "version": "1", "task": task, "class": cls, "threads": 1, "messages": 1000,
+         "bytes": 177000, "seconds": 1000 / mps, "msgs_per_s": mps, "mb_per_s": 177000 / 1e6 * mps / 1000, "p50_us": 1.0, "p99_us": 2.0,
+         "peak_rss_kb": 1, "errors": 0, "machine": {"cpu_model": "X", "cores": 2, "os": "L"}, "group": group,
+         "semantics": run_bench.SEMANTICS[task], "layer": run_bench.LAYER[task]}
+    r.update(kw)
+    return r
+
+
+def test_summarize_reads_a_tokenize_row_as_parse():
+    import summarize
+    r = summarize.as_parse(_srow("a", "tokenize", 10.0))
+    assert (r["task"], r["semantics"]) == ("parse", "parse/1")
+    old = _srow("a", "tokenize", 10.0, semantics="tokenize/3")
+    assert summarize.as_parse(old) is old
+
+
+def test_summarize_flags_a_noisy_pair_over_20_percent():
+    import summarize
+    a, b, c = _srow("er7", "extract", 2314.0), _srow("er7", "extract", 3822.0, group=100), _srow("x", "extract", 1000.0)
+    n = summarize.noisy([a, b, c, _srow("x", "extract", 1100.0, group=100)])
+    assert set(n) == {id(a), id(b)} and "noisy: 39% from the group 100 row" == n[id(a)]
+
+
+def test_summarize_one_table_per_operation_get_ns_per_read(tmp_path):
+    rows = [_srow("lib", "get", 1000.0), _srow("lib", "parse", 500.0), _srow("v1", "validate", 10.0), _srow("v2", "validate", 20.0)]
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps(rows))
+    p = subprocess.run([S.sys.executable, str(S.BENCH / "summarize.py"), str(rep), "--synthetic", "--out", str(tmp_path / "r.md")],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-300:]
+    md = (tmp_path / "r.md").read_text()
+    get = md.split("## Task: get")[1].split("\n## ")[0]
+    assert "| lib | 1 | 1 | 1 | 1,000 |" in get and "| 166,667 | 177 |" in get  # 1 ms per call / 6 reads; bytes/msg
+    assert "parse" not in get.split("| contestant")[1]
+    assert "### validate / adt / v1 (NON-COMPARABLE" in md and "### validate / adt / v2 (NON-COMPARABLE" in md
+
+
+# ---------------------------------------------------------------- repro corpus (ISS-335)
+def test_repro_corpus_sizes_and_counts(tmp_path):
+    """frugal: verifies ISS-335  the library messages at their published sizes, each file >= the minimum, one class per file."""
+    import gen_repro_corpus as G
+    res = {c: (n, b) for c, n, b in G.write(tmp_path, min_bytes=4096)}
+    assert res["repro-hl7-2-small"][1] == 177 and res["repro-hl7-2-large"][1] == 29104
+    assert {k: v[1] for k, v in res.items() if k.startswith("repro-esequiel378")} == {
+        "repro-esequiel378-simple": 63, "repro-esequiel378-multi": 248, "repro-esequiel378-repetitions": 104}
+    for cls, (n, b) in res.items():
+        if not n:
+            continue
+        f = tmp_path / f"{cls}.hl7"
+        recs = run_bench.load_records(str(f))
+        assert len(recs) == n and sum(map(len, recs)) >= 4096 and len(set(recs)) == 1, cls
+        assert "\n" not in recs[0] and recs[0].startswith("MSH|^~\\&|"), cls
+    large = run_bench.load_records(str(tmp_path / "repro-hl7-2-large.hl7"))[0].split("\r")
+    assert [sum(1 for s in large if s.startswith(t)) for t in ("OBR|", "OBX|", "NTE|")] == [200, 200, 200]
+
+
+def test_repro_files_are_one_class_each_and_synthetic(tmp_path):
+    import gen_repro_corpus as G
+    G.write(run_bench.REPRO_DIR)  # the real location (gitignored, default size: regenerating it changes nothing): build_groups keys on it
+    files = sorted(run_bench.REPRO_DIR.glob("repro-hl7-2-*.hl7"))
+    a = argparse.Namespace(corpus=[str(f) for f in files], group=None, glob="*.hl7", recursive=True)
+    groups = run_bench.build_groups(a)
+    assert [g[0] for g in groups] == [f.stem for f in files]
+    assert run_bench.default_ledger(groups).name == "ledger.jsonl"
+
+
+# ---------------------------------------------------------------- LF segment ends (the corpus uses CR; SPEC allows LF)
+LF_MSG = ("MSH|^~\\&|A|B|C|D|20240101||ORU^R01|M1|P|2.3\nPID|1||X1^^^H&1.2&ISO~X2||DOE^J\nPV1|1|I|W^1^2\nOBR|1|2|3|4^L\n"
+          "OBX|1|NM|a^b||5^6|u")
+# (contestant, task) whose checksum differs from the oracle on LF segment ends (observed 2026-11-16): the library splits segments
+# on CR only (one long segment: get/tree wrong), rejects the record, or renders with the input's LF (render exact 0)
+LF_DIFFERS = {("dotnet-hl7-v2", "render"), ("dotnet-nhapi", "get"), ("dotnet-nhapi", "tree"), ("dotnet-nhapi", "render"),
+              ("go-bugs5382-hl7", "render"), ("node-hl7", "tree"), ("node-hl7", "render"), ("node-hl7-parser", "tree"),
+              ("rust-hl7v2", "tree"), ("rust-hl7v2", "render"), ("rust-hl7v2-parser", "tree"), ("rust-rusthl7", "get"),
+              ("rust-rusthl7", "tree"), ("python-hl7", "get"), ("python-hl7", "tree"), ("python-hl7", "render"), ("hl7apy", "get"),
+              ("hl7apy", "tree"), ("hl7apy", "render")}
+
+
+def test_lf_segment_ends_differ_only_where_documented(tmp_path):
+    """Regression (go-bugs5382 render joins with the input's newline): on LF segment ends every operation equals the oracle except the
+    documented LF_DIFFERS pairs, which must still differ (a library change shows up here)."""
+    f = tmp_path / "lf.hl7"
+    f.write_bytes((LF_MSG + "\n\n").encode())
+    got = {}
+    for name in EXTERNAL:
+        cmd = S._manifest_prefix(name)
+        if cmd is None:
+            continue
+        for t in _manifest_tasks(name):
+            if t in ("get", "tree", "render"):
+                got[(name, t)] = S.op_checksums(name, cmd, t, [f]).get("lf.hl7")
+    for name in ("python-hl7", "hl7apy"):
+        if name in S._inproc():
+            for t in run_bench.PY_TASKS[name]:
+                if t in ("get", "tree", "render"):
+                    got[(name, t)] = run_bench.op_checksum(t, run_bench.MAKERS[name](t), run_bench.load_records(str(f)))
+    for k, v in got.items():
+        same = v == (S.op_want(f, k[1]), 0)
+        assert same != (k in LF_DIFFERS), (k, v, S.op_want(f, k[1]))
