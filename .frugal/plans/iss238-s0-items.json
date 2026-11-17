@@ -1,0 +1,30 @@
+[
+ {
+  "ref": "$f2",
+  "type": "issue",
+  "title": "Waveform period OBX decodes only through f32; SI/IS periods counted bad",
+  "tags": [
+   "bug"
+  ],
+  "body": "session.cpp:765-772 period_value. Fix: PlanExtractor number decode for any numeric engine. Test: session_test SI period of 2 gives sample_period_ms=2, numbers.bad unchanged.",
+  "links": {
+   "part_of": [
+    "ISS-234"
+   ]
+  }
+ },
+ {
+  "ref": "$f3",
+  "type": "issue",
+  "title": "Waveform sample selection and OBX-5 routing read different OBX-2 slices",
+  "tags": [
+   "bug"
+  ],
+  "body": "session.cpp:827 (first rep, exact bytes) vs extract.hpp:166 (whole field). Align; test in session_test (NA~X).",
+  "links": {
+   "part_of": [
+    "ISS-234"
+   ]
+  }
+ }
+]

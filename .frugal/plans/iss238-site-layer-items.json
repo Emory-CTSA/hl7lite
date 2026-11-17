@@ -1,0 +1,9 @@
+[
+ {"ref":"$f2","type":"issue","title":"Waveform period OBX decodes only through f32; SI/IS periods counted bad","tags":["bug"],"body":"session.cpp:765-772 period_value. Fix: PlanExtractor number decode for any numeric engine. Test: session_test SI period of 2 gives sample_period_ms=2, numbers.bad unchanged.","links":{"part_of":["ISS-234"]}},
+ {"ref":"$f3","type":"issue","title":"Waveform sample selection and OBX-5 routing read different OBX-2 slices","tags":["bug"],"body":"session.cpp:827 (first rep, exact bytes) vs extract.hpp:166 (whole field). Align; test in session_test (NA~X).","links":{"part_of":["ISS-234"]}},
+ {"ref":"$diff","type":"issue","title":"Test-only Session reference and differential test for the ISS-238 stages","tags":["task"],"body":"session_diff_test was deleted at B3; recreate it for the stages, delete it at S5.","links":{"part_of":["ISS-238"]}},
+ {"ref":"$keys","type":"design","title":"Site profile keys: header recipe slots and reject list, defaults equal today","body":"Replaces kHdrSet/kHdrOut (session.cpp:216-219); profile_format stays 1.","links":{"part_of":["ISS-238"]}},
+ {"ref":"$facade","type":"design","title":"PlanExtractor is the single engine; hl7c_session_* and Python Session are facades, no ABI 7","links":{"part_of":["ISS-238"]}},
+ {"ref":"$move","type":"issue","title":"Move rejects, dispatch memo, OBR grouping and waveform walk into PlanExtractor","tags":["task"],"links":{"part_of":["ISS-238"]}},
+ {"ref":"$rows","type":"issue","title":"ADT, patient_to_bed and message rows through StoreBindings","tags":["task"],"body":"F4: they copy raw text outside plan routing today.","links":{"part_of":["ISS-238"]}}
+]

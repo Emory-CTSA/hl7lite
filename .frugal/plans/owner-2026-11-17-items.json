@@ -1,0 +1,201 @@
+[
+ {
+  "ref": "$diff",
+  "type": "issue",
+  "title": "Test-only Session reference and differential test for the ISS-238 stages",
+  "tags": [
+   "task"
+  ],
+  "body": "session_diff_test was deleted at B3; recreate it for the stages (frozen copy of today's Session::State, diff on fixtures and the 3 corpora), delete it at the last stage. Owner 2026-11-17.",
+  "links": {
+   "part_of": [
+    "ISS-238"
+   ]
+  }
+ },
+ {
+  "ref": "$keys",
+  "type": "design",
+  "title": "Site profile keys: header recipe slots and reject list, defaults equal today",
+  "body": "Owner 2026-11-17 Q1 (a): `header` block (slot -> field, recipe, outputs) replaces kHdrSet/kHdrOut (session.cpp:216-219); `rejects` lists which fixed reject codes apply; profile_format stays 1.",
+  "links": {
+   "part_of": [
+    "REQ-068"
+   ]
+  }
+ },
+ {
+  "ref": "$engine",
+  "type": "design",
+  "title": "PlanExtractor is the single engine; ABI 7 exposes multi-output extractor calls; Session stays a facade",
+  "body": "Owner 2026-11-17 Q2/Q3: ABI 7 now. Public C and Python calls store one message into several batches under a site profile; hl7c_session_* and Python Session remain as facades over the same engine.",
+  "links": {
+   "part_of": [
+    "REQ-068"
+   ]
+  }
+ },
+ {
+  "ref": "$move",
+  "type": "issue",
+  "title": "Move rejects, dispatch memo, OBR grouping and waveform walk into PlanExtractor",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-238"
+   ]
+  }
+ },
+ {
+  "ref": "$rows",
+  "type": "issue",
+  "title": "ADT, patient_to_bed and message rows through StoreBindings",
+  "tags": [
+   "task"
+  ],
+  "body": "They copy raw text outside plan routing today (session.cpp:691-753, 1104-1141).",
+  "links": {
+   "part_of": [
+    "ISS-238"
+   ]
+  }
+ },
+ {
+  "ref": "$abi7",
+  "type": "issue",
+  "title": "ABI 7: public multi-output extractor calls and hl7c_profile_* -> hl7c_site_* in one bump",
+  "tags": [
+   "feature"
+  ],
+  "body": "Owner 2026-11-17: one ABI break bundling ISS-238's multi-output extractor calls and ISS-200's C site rename. abi6 compat tests stay for the old library; docs/ABI_CHANGES.md; freeze ABI 7 when both land.",
+  "links": {
+   "part_of": [
+    "ISS-238"
+   ]
+  }
+ },
+ {
+  "ref": "$b0",
+  "type": "issue",
+  "title": "ISS-200 B0: record identifier forms in GLOSSARY; full_profile row; stale extras_table line",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-17: ParsePlan* identifiers, PlanRouting* routing identifiers, Python Profile/ProfileError/load_profile -> Site/SiteError/load_site without alias, tool hl7core-profile and profiles/ keep their names, open items + all titles rewritten.",
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ]
+  }
+ },
+ {
+  "ref": "$b1",
+  "type": "issue",
+  "title": "ISS-200 B1: KindSpec::output -> record, kKindOutputKey, bed_schema_kind (R22/N4 leftovers)",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ],
+   "depends_on": [
+    "$b0"
+   ]
+  }
+ },
+ {
+  "ref": "$b2",
+  "type": "issue",
+  "title": "ISS-200 B2: site sense: Profile, ProfileError, load_profile, profile_err_name, full_profile -> site names (C++, Python, no alias)",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ],
+   "depends_on": [
+    "$b0"
+   ]
+  }
+ },
+ {
+  "ref": "$b3",
+  "type": "issue",
+  "title": "ISS-200 B3: ParsePlan* identifier renames (PlanEntry, PlanRef, PlanExtractor, Python Extractor ...)",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ],
+   "depends_on": [
+    "$b0"
+   ]
+  }
+ },
+ {
+  "ref": "$b4",
+  "type": "issue",
+  "title": "ISS-200 B4: PlanRouting* identifier renames (RoutingTable, routing_key, router.hpp, runner process_router ...)",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ],
+   "depends_on": [
+    "$b0"
+   ]
+  }
+ },
+ {
+  "ref": "$b5",
+  "type": "issue",
+  "title": "ISS-200 B5: docs, open items and all titles: profile/plan/routing/profiling senses (R16)",
+  "tags": [
+   "task"
+  ],
+  "links": {
+   "part_of": [
+    "ISS-200"
+   ],
+   "depends_on": [
+    "$b0"
+   ]
+  }
+ },
+ {
+  "ref": "$capm",
+  "type": "issue",
+  "title": "Bench: measure which rows are wall-cap bound before lowering the cap for all runners",
+  "tags": [
+   "task"
+  ],
+  "body": "Owner 2026-11-17 (ISS-352 follow-up): measure first. From the operations_class_t1 logs: per row, wall vs timed vs cap, passes; then propose a cap change toward ~40 min.",
+  "links": {
+   "part_of": [
+    "DES-054"
+   ]
+  }
+ },
+ {
+  "ref": "$prefix",
+  "type": "issue",
+  "title": "Bench: untimed prefix check runs on streams shorter than the compare window (hl7apy, up to ~7.5 s per row)",
+  "tags": [
+   "bug"
+  ],
+  "body": "run_bench.py _work(head) prefix check runs even when the stream is shorter than EQUIV_PREFIX_BYTES, so compare() never reads it. Fix: skip it then. Test: a short stream gives prefix_checks None.",
+  "links": {
+   "part_of": [
+    "ISS-352"
+   ]
+  }
+ }
+]

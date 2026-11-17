@@ -1002,7 +1002,7 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
 }
 
 namespace {
-// frugal: ISS-310  every column covered by exactly one item or the extras column; row metadata int64 for record_offset, else int32
+// frugal: ISS-310, ISS-283  every column covered by exactly one item or the extras column; row metadata int64 for record_offset, else int32
 // seen: scratch, resized to the column count and cleared here
 PlanExtractor::StoreStatus check_binding(const PlanExtractor::StoreBinding& sb, const RecordBatch& b, std::size_t len,
                                          std::vector<unsigned char>& seen) {
