@@ -243,11 +243,8 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
       return index < std::size(kSplitNames) ? kSplitNames[index] : nullptr;
     case HL7C_ENUM_TAKE:
       return index < hl7core::kSessionFixedOutputs ? hl7core::SessionOutputs::fixed()[index].name : nullptr;
-    case HL7C_ENUM_TIME: {  // retired slots 7 and 8 -> NULL
-      if (index >= static_cast<uint32_t>(hl7core::kTimeErrSlots)) return nullptr;
-      const char* n = hl7core::time_err_name(static_cast<hl7core::TimeErr>(index));
-      return n[0] == '?' ? nullptr : n;
-    }
+    case HL7C_ENUM_TIME:  // retired slots 7 and 8 -> NULL
+      return index < static_cast<uint32_t>(hl7core::kTimeErrSlots) ? hl7core::time_err_slot_name(static_cast<int>(index)) : nullptr;
     // frugal: ISS-232  SN code tables (engine_ids.yaml code_tables): the text by code, 0 = ""
     case HL7C_ENUM_SN_COMPARATOR:
       return index < hl7core::kCmpOpCount ? hl7core::kCmpOpText[index] : nullptr;

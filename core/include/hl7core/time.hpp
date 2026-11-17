@@ -62,6 +62,8 @@ inline constexpr int kTimeErrSlots = static_cast<int>(TimeErr::no_zone) + 1;  //
 
 // Fixed ASCII name (static storage); "?" for a retired or unknown slot.
 const char* time_err_name(TimeErr e);
+// frugal: ISS-311  the name of slot i, or nullptr for a retired or out-of-range slot (HL7C_ENUM_TIME)
+const char* time_err_slot_name(int i);
 
 // frugal: REQ-036
 struct TimeValue {

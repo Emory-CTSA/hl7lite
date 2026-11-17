@@ -28,6 +28,12 @@ const char* time_err_name(TimeErr e) {
   return i < static_cast<unsigned>(kTimeErrSlots) && kNames[i] ? kNames[i] : "?";
 }
 
+const char* time_err_slot_name(int i) {
+  if (i < 0 || i >= kTimeErrSlots) return nullptr;
+  const char* n = time_err_name(static_cast<TimeErr>(i));
+  return n[0] == '?' ? nullptr : n;
+}
+
 // frugal: ISS-222
 // frugal: ISS-269  the fold anomaly names
 const char* time_counter_name(int i) {
