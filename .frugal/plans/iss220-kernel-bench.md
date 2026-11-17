@@ -51,3 +51,19 @@ ISS-220 > REQ-058; R24, R14, CON-007, Q4; related ISS-210, ISS-216, ISS-207; API
 ## Owner decisions 2026-11-16
 Q1: wait for R24's per-call `SimdTier` parameter before building kernel_bench. Q2-Q5 as recommended (SimdTier and ISS-210 first;
 add the x86-64-v2 preset; core/bench/ until step 10; docs/KERNEL_SELECTION.md). ISS-220 stays open, blocked on SimdTier.
+
+## Refresh 2026-11-17 (ISS-307 per-call SimdTier now in the tree)
+One release binary measures every tier of every kernel (no per-preset builds, no merge tool). Rows: decode_ints<int32_t,T>
+(kIntsTiers), decode_floats_impl<T> (kF32Tiers), f64 number_walk_as<NumWin> mapped scalar/sse2=w16/avx2=lock8 (kF64Tiers; no SimdTier
+entry), for_each_split<T>, delim_mask16<T>, find_boundary_tier<R>, parse_as/valid_utf8_as (run-time Scan). Inputs: short fields, long
+NA lists, long messages (fixed-seed splitmix64). CLI `hl7core_kernel_bench [--check] [--reps=N] [--filter=S]`; pass size from the L2
+size read at run time; JSON lines with kernel, tier, input, ns_op, ns_byte, cyc_byte, march, cpu, compiler. `--check`: every tier
+equals scalar, as ctest `core:kernel_bench_check` (dev preset). Record docs/KERNEL_SELECTION.md (measurement record; "highest
+compiled tier" for every kernel; no selection entries from one machine). Edit scope: `core/bench/kernel_bench.cpp`,
+`core/CMakeLists.txt`, `docs/KERNEL_SELECTION.md`, `docs/TESTING.md`, `docs/API_REVIEW_2026-11-14.md`. Sequence: commit ISS-307 ->
+kernel_bench + --check -> timing mode -> ASan at stage end -> record on a quiet machine after dev work (v3 release + a release
+configure with -DHL7CORE_MARCH=x86-64-v2). No product code: no timing gate.
+Owner questions: Q1 v2 record from a separate release configure (the x86-64-v2 preset is Debug, microbench off) [yes];
+Q2 f64 rows only for scalar/w16/lock8 [yes]; Q3 retitle ISS-220 to "measurement record", selection table to R14 [yes];
+Q4 decode_ints int32 only [yes]; Q5 --check ctest only in dev, matrix presets rely on unit parity tests [yes].
+Owner decisions 2026-11-17: Q1 v2 record from a separate release configure (-DHL7CORE_MARCH=x86-64-v2), no new preset; Q2 f64 three mapped windows; Q3 retitle ISS-220 to a measurement record, selection table later under R14; Q4 decode_ints int32 only; Q5 --check ctest in the dev preset only.

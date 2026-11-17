@@ -26,8 +26,8 @@ Non-goals
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
 - Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
 - Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it, not removes it).
-- Deprecation (H6, ISS-135): `hl7core.Rows(...)` emits a `DeprecationWarning` on construction pointing to `hl7core.Session`; the class and ABI 4 stay.
-  Removed at ABI 6 (R3, ISS-208): `hl7core.Rows`, `hl7c_rows_*`, `LegacyRowBuilder` (docs/ABI_CHANGES.md).
+- History: `hl7core.Rows` (ABI 4) was deprecated in H6 (ISS-135) and removed at ABI 6 (R3, ISS-208) with `hl7c_rows_*` and
+  `LegacyRowBuilder` (docs/ABI_CHANGES.md); use `hl7core.Session`.
 
 ## 2. Python API
 
@@ -36,7 +36,7 @@ import hl7core as hc
 
 prof = hc.load_profile(path_or_json)          # str path, PathLike, JSON text or dict -> Profile (immutable, shareable)
 prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)], family in bed|adt|patient
-prof.recipe(name, text) -> dict[str, str]      # run one recipe (pv1_3, pid_3, ...); for tests of bed ids
+# prof.recipe: no such call exists (planned, never built); recipe results are columns (bed_id, patient_id, ...)
 
 s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
 s.add(message: str | bytes) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
@@ -340,6 +340,9 @@ C++ API changes outside ABI coverage (the snapshot and compat tests see only the
 
 ## 5. Compat layer for B6 (`tests/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
 
+Users moving from hl7lite: `docs/MIGRATION.md` (call table, column renames). The compat layer below is test-only (legacy
+parity); the wheel ships no `hl7lite` package (ISS-010).
+
 Test files using hl7lite API: tests/differential/{test_baseline_dv,test_app_parity}.py (the earlier names test_core_rows, test_engine_parity_app, test_time_engines never existed),
 tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtrip,test_smoke,test_time_dst}.py.
 
@@ -357,9 +360,9 @@ tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtr
 | convert_msg_to_json(msg) (hl7_io) | json.dumps(parse_message(...).to_row_dicts(time="ns")) |
 | get_file_list(dir, ext) (emory.fs_utils) | copied, pure path code |
 | write_hl7data_parquet, hl7_to_parquet_bed, hl7_to_parquet_direct, finalize_parquet, load_direct_parquets, load_bed_parquets, load_bed_parquet, load_bed_parquets2 (io_utils.parquet_io) | `hl7core.testing.parquet`, same layouts (fastparquet/pyarrow), no HL7 logic |
-| extract_bed_id (hl7_extractor_common) | prof.recipe("pv1_3", text) |
+| extract_bed_id (hl7_extractor_common) | not in compat; bed columns (`hospital`, `bed_unit`, `bed_id`) come from recipe `pv1_3` |
 | missing_values (hl7_datatypes) | constants dict (str '', int INT64_MIN, float NaN) |
-| parse_time / c_parse_time / parse_time_ns (hl7_datatypes, parse_time_tz) | `hc.parse_time(prof, text, stream=None) -> (ns, offset_min, err)` |
+| parse_time / c_parse_time / parse_time_ns (hl7_datatypes, parse_time_tz) | not in compat; no such call exists (planned `parse_time` was never built): times are `*_ns` columns, `hc.format_time` formats them |
 | hl7lite.hl7_core_path (CoreRows, extract_obx_numbers, ...) | not in compat: Group C, retired by H6 |
 
 ## 6. Work breakdown and sequence

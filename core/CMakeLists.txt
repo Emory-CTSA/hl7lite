@@ -100,9 +100,14 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_router_bench PRIVATE hl7core)
     add_executable(hl7core_dispatch_bench bench/dispatch_bench.cpp)   # ISS-217
     target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
+    add_executable(hl7core_kernel_bench bench/kernel_bench.cpp)   # ISS-220: kernel x tier x input record; HL7CORE_MARCH: provenance
+    target_link_libraries(hl7core_kernel_bench PRIVATE hl7core)
+    target_compile_definitions(hl7core_kernel_bench PRIVATE "HL7CORE_MARCH=\"${HL7CORE_MARCH}\"")
     if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only
         add_test(NAME core:simd_bench_time_smoke
                  COMMAND hl7core_simd_bench --filter=time/ --reps=1 --warm-mb=1 --no-cold)
+        # ISS-220: every tier equals the scalar tier on the kernel_bench inputs (dev preset only, owner 2026-11-17 Q5)
+        add_test(NAME core:kernel_bench_check COMMAND hl7core_kernel_bench --check)
     endif()
 endif()
 if(HL7CORE_BUILD_TESTS)

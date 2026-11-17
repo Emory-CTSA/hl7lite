@@ -6,11 +6,20 @@ git filter-repo --path hl7lite/ --path emory/ --path io_utils/ --path LICENSE --
 ```
 
 
+# hl7core
+
+C++ HL7 v2 parser with a C ABI and a Python package, `hl7core`: messages in, typed columnar records out; vendor and site
+rules are profile data. Architecture: `docs/ARCHITECTURE.md`; Python API: `docs/HL7CORE_PY.md`; tests: `docs/TESTING.md`.
+
 # Building
 
+The Python package is built with scikit-build-core (venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`): `pip install bindings/python` (needs a C++ compiler, CMake).
+
+# hl7lite (legacy)
+
 `hl7lite/`, `io_utils/`, `emory/`, `setup.py` and the Cython extensions were removed from `main` (B4, ISS-129); they live
-in the tags `v0.1.0`, `v0.1.5`, `v0.2.0` (`tools/hl7lite_ref.sh VERSION` checks one out). The Python binding of the C++
-core is built with scikit-build-core (venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`): `pip install bindings/python` (needs a C++ compiler, CMake).
+in the tags `hl7lite-v0.1.0`, `hl7lite-v0.1.5`, `hl7lite-v0.2.0` (`tools/hl7lite_ref.sh VERSION` checks one out). Moving
+to hl7core: `docs/MIGRATION.md`; for unchanged behaviour pin `hl7lite-v0.2.0`.
 
 
 
@@ -88,7 +97,6 @@ here are some tasks that need to be done to improve performance
 #    PID.18 is should be visit id?
 # b. duplicates : may be due to test vs prod, or 2 tests.
 
-## hl7core engine (ISS-093, partial; also ISS-010 note)
-In tags up to `v0.2.0`, `hl7lite.hl7_core_path` ran extraction through `hl7core` (`HL7LITE_ENGINE=auto|hl7core|python`).
-On `main` that bridge is gone: use the `hl7core` binding (`bindings/python`; the test-only `tests/hl7core_py/compat.py` rebuilds the old
-`read_hl7_file` API for parity tests); the profile is `profiles/site/emory.profile.json`. See docs/EXTRACT_WIRING.md "Legacy rows".
+## hl7core engine (ISS-093, partial)
+In tags up to `hl7lite-v0.2.0`, `hl7lite.hl7_core_path` ran extraction through `hl7core` (`HL7LITE_ENGINE=auto|hl7core|python`).
+On `main` that bridge is gone: use the `hl7core` package (`docs/MIGRATION.md`); the profile is `profiles/site/emory.profile.json`.

@@ -38,7 +38,8 @@
   {"name": "bench-ext-cppsplit", "tests": ["tests/test_bench_ext_cppsplit.py"], "srcs": ["bench/runners/cpp/split_baseline.cpp"], "depends_on": ["bench-harness"]},
   {"name": "bench-operations", "tests": ["tests/test_bench_operations.py"], "depends_on": ["bench-harness", "bench-ext-python", "bench-ext-java", "bench-ext-rust", "bench-ext-go", "bench-ext-node", "bench-ext-dotnet", "bench-hl7core"]},
   {"name": "packaging", "runner": "ctest", "tests": ["tests/test_packaging_guard.py"], "shared": ["cmake/*", "tests/packaging/*", "bindings/python/pyproject.toml"], "depends_on": []},
-  {"name": "test-infra", "tests": ["tests/test_conftest_exit.py", "tests/test_impact_policy.py", "tests/unit/test_conftest_baseline.py"], "depends_on": []}
+  {"name": "test-infra", "tests": ["tests/test_conftest_exit.py", "tests/test_impact_policy.py", "tests/unit/test_conftest_baseline.py"], "depends_on": []},
+  {"name": "migration-note", "tests": ["tests/test_migration_note.py"], "shared": ["docs/MIGRATION.md", "docs/HL7CORE_PY.md"], "depends_on": ["pybind"]}
  ],
  "integration": {},
  "impl_seeds": {},
@@ -272,7 +273,7 @@
  },
  "class_rules": {
   "all": ["CMakeLists.txt", "bench/data/*", "bench/profiles/extract4.profile.json", "conftest.py", "core/bench_c/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/tests/CMakeLists.txt", "core/tests/ctest_names.cmake", "core/tools/profile/CMakeLists.txt", "core/tests/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "profiles/field_engines/*", "profiles/site/*", "profiles/vendor/*", "pyproject.toml", "requirements.txt", "schema/*.yaml", "schema/generated/*", "tests/conftest.py", "tests/fixtures/*.hl7", "tests/fixtures/conformance/*", "tests/fixtures/profile/*", "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml"],
-  "none": [".frugal/*", ".claude/*", ".opencode/*", ".gitignore", "LICENSE", "AGENTS.md", "README.md", "TODO.md", "CMakePresets.json", "opencode.json", "bench/RESULTS_NOTES.md", "bench/SPEC.md", "bench/gate_ab.py", "bench/glue/*", "bench/results/*","core/bench/dispatch_bench.cpp", "core/bench/doubles_bench.cpp", "core/bench/engines_bench.cpp", "core/bench/floats_bench.cpp", "core/bench/ints_bench.cpp", "core/bench/router_bench.cpp", "core/bench/time_bench.cpp", "core/tests/compat/abi5/README.md", "core/tests/compat/abi6/README.md", "docs/ABI_CHANGES.md", "docs/API_REVIEW.md", "docs/ARCHITECTURE.md", "docs/BATCH_TARGETS.md", "docs/BENCHMARKS.md", "docs/BENCHMARKS_REALDATA.md", "docs/DESIGN.md", "docs/ENGINES.md", "docs/ENGINE_PARITY.md", "docs/EXTRACT_WIRING.md", "docs/FIELD_PLANS.md", "docs/GLOSSARY.md", "docs/HL7CORE_PY.md", "docs/HL7CORE_REVIEW.md", "docs/HL7LITE_HL7CORE_DIVERGENCES.md", "docs/PROFILES.md", "docs/REVIEW.md", "docs/ROUTER_DESIGN_DISCUSSION.md", "docs/SIMD_BASELINE.md", "docs/TESTING.md", "docs/TYPE_LENGTHS.md", "scripts/*","tools/e2e_bench.sh", "tools/packaging_test.*", "tools/perf_stage.sh", "tools/slow_tests.cmd", "tools/test_matrix.sh"],
+  "none": [".frugal/*", ".claude/*", ".opencode/*", ".gitignore", "LICENSE", "AGENTS.md", "README.md", "TODO.md", "CMakePresets.json", "opencode.json", "bench/RESULTS_NOTES.md", "bench/SPEC.md", "bench/gate_ab.py", "bench/glue/*", "bench/results/*","core/bench/dispatch_bench.cpp", "core/bench/doubles_bench.cpp", "core/bench/engines_bench.cpp", "core/bench/floats_bench.cpp", "core/bench/ints_bench.cpp", "core/bench/router_bench.cpp", "core/bench/time_bench.cpp", "core/tests/compat/abi5/README.md", "core/tests/compat/abi6/README.md", "docs/ABI_CHANGES.md", "docs/API_REVIEW.md", "docs/API_REVIEW_2026-11-14.md", "docs/ARCHITECTURE.md", "docs/BATCH_TARGETS.md", "docs/BENCHMARKS.md", "docs/BENCHMARKS_REALDATA.md", "docs/DESIGN.md", "docs/ENGINES.md", "docs/ENGINE_PARITY.md", "docs/EXTRACT_WIRING.md", "docs/FIELD_PLANS.md", "docs/GLOSSARY.md", "docs/HL7CORE_REVIEW.md", "docs/HL7LITE_HL7CORE_DIVERGENCES.md", "docs/PROFILES.md", "docs/REVIEW.md", "docs/ROUTER_DESIGN_DISCUSSION.md", "docs/SIMD_BASELINE.md", "docs/TESTING.md", "docs/TYPE_LENGTHS.md", "scripts/*","tools/e2e_bench.sh", "tools/packaging_test.*", "tools/perf_stage.sh", "tools/slow_tests.cmd", "tools/test_matrix.sh"],
   "select": ["*"]
  },
  "component_ctest": {
@@ -282,7 +283,7 @@
   "profile": ["^profile_parity_script_"],
   "packaging": ["^packaging_clean_install$"]
  },
- "path_ctest": {"core/bench/simd_bench.cpp": ["core:simd_bench_time_smoke"]},
+ "path_ctest": {"core/bench/simd_bench.cpp": ["core:simd_bench_time_smoke"], "core/bench/kernel_bench.cpp": ["core:kernel_bench_check"]},
  "bench": {},
  "tests": ["tests/test_*.py", "tests/unit/test_*.py", "tests/hl7lite/test_*.py", "tests/differential/test_*.py", "tests/hl7core_py/test_*.py", "bindings/python/tests/test_*.py", "core/tests/*_test.cpp", "core/tests/conformance/*_test.cpp", "core/bench_c/tests/*_test.cpp"],
  "python_dirs": ["tests", "bindings/python/tests"]

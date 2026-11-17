@@ -3,46 +3,32 @@
 ## Layout
 
 ```
-tests/
-  conftest.py                      fixtures: oru_waveform_msg, adt_msg, oru_file (synthetic messages; fake names/ids)
-  test_smoke.py                    import checks for every module (Cython extensions removed in B4)
-  test_bed_id.py                   NOT a pytest suite: CLI script (see Gaps)
-  unit/test_tokenizer.py           tokenize_hl7_message, level depth helpers, _segment_to_fields, get_with_default
-  unit/test_datatypes.py           fix_time, parse_time_python, convert_field (scalar/missing/list/as_string), missing_values
-  unit/test_string_utils.py        sanitize_nonascii_python, compress/decompress roundtrip (zlib, lz4, none)
-  integration/test_hl7_parsing.py  tokenizer -> HierarchicalMessage -> hl7_data_factory -> to_row_dicts, convert_msg_to_json
-  integration/test_parquet_roundtrip.py  write_hl7data_parquet, load_bed_parquet(s2)
+core/tests/                 C++ (Catch2) and C ABI tests; ctest
+bindings/python/tests/      hl7core Python binding
+tests/hl7core_py/           hl7core Session/records/threading; compat.py (test-only hl7lite-shaped API, legacy parity)
+tests/unit/                 spec tools and generated tables
+tests/test_bench_*.py       benchmark harness and one file per contestant (bodies in tests/bench_support.py)
+tests/packaging/            install and wheel checks (selected only)
+tests/test_migration_note.py  docs/MIGRATION.md names exist in hl7core (ISS-010)
+tests/hl7lite/              legacy-parity suite: hl7lite tests run on an hl7lite baseline or on compat.py
+tests/differential/         legacy-parity suite: hl7lite baseline vs hl7core, per divergence row
+tests/fixtures/             synthetic messages, goldens, profiles
 ```
 
-Config: `pyproject.toml` `[tool.pytest.ini_options] testpaths=["tests"], addopts="-v"`.
+Config: `pyproject.toml` `[tool.pytest.ini_options]` (`testpaths`, default `-m 'not slow'`). The venv:
+`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`; the binding is staged by the build (section "C++ and
+binding tests").
 
-## Coverage by suite
+## Legacy-parity suites (hl7lite)
 
-- **Tokenizer**: return type, segment count, segment names, MSH-first check, depth levels 2-5, repetition split, MSH.2 preserved, missing/unknown field handling.
-- **Datatypes**: timezone offset repair (`-0359/-0401/-0459/-0501`), Python time parser (tz, no tz, fraction, epoch ns, error), conversions for each `DataType`, sentinels.
-- **String utils**: unicode-to-ASCII substitution, compression roundtrips and base64 shape.
-- **HL7 parsing (integration)**: required MSH/PID/PV1, OBR/OBX nesting, factory dispatch (waveform, ADT, unknown OBR raises), row dict keys, JSON output validity.
-- **Parquet**: file creation/append, directory creation, bed key and column preservation, multi-file load.
-- **Smoke**: imports load (the Cython modules were removed in B4).
-
-## Running
-
-Prerequisites: the repo venv (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`), then build the hl7core binding (`pip install bindings/python`; the Cython extensions and `setup.py` were removed in B4) and install runtime deps (`pandas`, `numpy`, `wfdb`, `fastparquet`, plus **`lz4`**, which is undeclared in `pyproject.toml`). Then:
-
-```
-pytest tests/unit tests/integration tests/hl7lite tests/differential
-pytest tests/hl7lite/test_tokenizer.py -k level      # subset
-```
-
-Run `pytest tests` only after fixing `test_bed_id.py` collection (below). Baseline observed on 2026-10-16 in an environment lacking `lz4` and `fastparquet`: 107 passed, 3 failed (`test_evn_stored_for_adt` real defect; `test_import_string_utils`, `test_import_io_utils` environment), plus collection errors for `test_string_utils.py` and `test_parquet_roundtrip.py` from the missing packages.
-
-## Selecting an hl7lite baseline
-
-- `pytest --hl7lite-ref 0.1.0|0.1.5|0.2.0|main|PATH` (or env `HL7LITE_REF`) runs `tests/hl7lite/` against that hl7lite version or checkout.
-- `tools/hl7lite_ref.sh VERSION` prepares a reference checkout for a version.
-- Per-version expectations (known xfail/skip) live in `tests/hl7lite/versions.py`.
-- `frugal test` skips pytest: also run the full `.venv/bin/python -m pytest -q`.
-- Known hl7lite/hl7core differences: `docs/HL7LITE_HL7CORE_DIVERGENCES.md`.
+hl7lite left `main` in ISS-129; these suites keep hl7core comparable to it (users: `docs/MIGRATION.md`).
+- `pytest tests/hl7lite --hl7lite-ref 0.1.0|0.1.5|0.2.0|PATH` (or env `HL7LITE_REF`; default 0.2.0) runs `tests/hl7lite/`
+  against that hl7lite baseline (tag `hl7lite-vVERSION`, prepared by `tools/hl7lite_ref.sh VERSION`); `--backend=hl7core`
+  runs the same tests on `tests/hl7core_py/compat.py`.
+- Per-version expectations (known xfail/skip) live in `tests/hl7lite/versions.py`; each hl7core difference names a row
+  of `docs/HL7LITE_HL7CORE_DIVERGENCES.md`.
+- `tests/differential/` compares a baseline with hl7core row by row.
+- The hl7lite-era layout, coverage and gaps (untested legacy modules) were listed here until ISS-010 (`git show 1777eb3:docs/TESTING.md`).
 
 ## Tiers (REQ-042)
 
@@ -91,18 +77,6 @@ pytest tests/test_bench_runtime.py                                     # run-tim
 Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic, 50 MB real), so their rows carry
 `capped_bytes` and are prefix rates. The correctness tests use tiny budgets and never assert throughput.
 
-## Gaps
-
-- `tests/hl7lite/test_bed_id.py` runs code at import (`sys.argv`, `sys.exit(1)`, reads a file) and is collected by `pytest tests`, breaking the run; it needs `BEDS.tsv` data that is not in `tests/`. Convert to a parametrised test with synthetic PV1.3 strings.
-- No tests for: `hl7_extractor_obx` (`extract_pid_from_obx`, `_pid_codes`), `extract_pid`, `hl7_waveform`, `hl7_aecg_test._verify_hl7_msg`, `hl7_io.read_hl7_file*`/`update_patient_info`, `io_utils/wfdb_io.py`, `emory/fs_utils.py`.
-- Bed-id parsing only covered via the string form in fixtures; no per-format cases (Epic 11, Neuron 9, SJ/JC 4-5, EUH 2) or canonicalisation maps.
-- Cython time parser tested only for import (smoke) and via the Python reference `parse_time_python`; `c_parse_time` lacks direct tests (fraction >9 digits, no-offset DST, bad input).
-- Vitals and alarm message paths have no fixture; only waveform and ADT messages exist.
-- Tokenizer non-default separators and escape sequences untested (and unsupported).
-- Parquet schema/row column mismatch (`pat_fn` vs `first_name`) is not caught because tests build their own DataFrame.
-- Suggested regression tests: EVN stored for ADT (exists, failing); OBX before OBR; `Signal` with unknown OBR type; custom MSH separators; `lz4` in declared deps (import check).
-- No CI configuration or coverage tooling found in the repo.
-
 ## C++ and binding tests
 
 - Configure and build: `cmake --preset dev`, `cmake --build build`; run `ctest --test-dir build`. The `asan` preset builds with sanitizers.
@@ -128,6 +102,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 - `message_test.cpp` (parse/emit round trip, numbering, errors), `text_test.cpp` (components, escapes, numeric decode), `corpus_test.cpp` (record splitting), `fuzz_test.cpp` (`kFuzzIterations` = 20000 parse/emit iterations; about 1 s dev, 5.7 s under ASan). Shared helpers: `test_util.hpp`.
 - Scalar-reference tests (DES-017): `fuzz_test.cpp` compares every vector scan path in the build (SSE2, AVX2) with the scalar reference (`detail::parse_as`) on the raw index arrays, for samples, fixtures, seeded fuzz mutations and edge shapes (lengths 0..130, a delimiter at every offset, CR/LF runs across vector boundaries, BOM/MLLP); `text_test.cpp` compares the fused number scan with split-then-parse. DES-018 adds: every field/terminator density per 32-byte block against the scalar reference; the windowed SWAR number scan against split-then-parse for every token length, sign, shape and offset (exact-size buffers, so the asan builds catch over-reads); `for_each_field` against `field()`. Every build type gets `-march=${HL7CORE_MARCH}` (default `x86-64-v3`, so the default Debug build runs the AVX2 tier; on a CPU without AVX2 configure with `-DHL7CORE_MARCH=x86-64` or `native`, else SIGILL). The scalar/sse2/asan/tsan presets pin `HL7CORE_MARCH=x86-64` (SSE2 only), so the AVX2 code and its over-read guards (REQ-045) are compiled and checked only by the `asan-avx2` preset (`HL7CORE_MARCH=x86-64-v3`, asan+ubsan); the `scalar` preset is the scalar-only build.
 - DES-019 tests (`fuzz_test.cpp`): single-pass index vs scalar reference (lengths 0..200, capacity growth, second fuzz seed), Message reuse large/small/large with copy and move, MLLP framing combinations, lazy tag vs byte loop for names 0..6 at every offset on exact-size buffers. Test matrix before finishing a change to the scan or the number decode: `tools/test_matrix.sh` (one line per preset; a preset name argument runs just that one; `tools/test_matrix.sh stage` is the per-stage sanitizer run, asan-avx2 only, and the seven presets run at phase close-out (ISS-330); the matrix presets inherit the hidden `matrix` preset, so they build neither the microbenches nor the Python module; wraps the sanitizer presets in `setarch -R`, no CI service exists in this repo and a CI job would call this script): `scalar` (build/scalar), `sse2` (build/sse2, `HL7CORE_MARCH=x86-64`, Debug), `x86-64-v2` (build/x86-64-v2, `HL7CORE_MARCH=x86-64-v2`, Debug: SSE4.2/POPCNT allowed to the compiler; no kernel has an SSE4 tier yet, so it runs the SSE2 paths, ISS-308), `test-avx2` (build/avx2, Release, -march=x86-64-v3, no schemagen so fewer tests), `asan` (SSE2), `asan-avx2` and `tsan`. Sanitizer builds are for testing only, never for benchmarking. End-to-end before/after of the number and parse work: `tools/e2e_bench.sh [--corpus PATH... | --group LABEL PATH...] [--glob PATTERN] [--no-recursive] [--cpu N] [--repeat N] [--out DIR] [--stats-only]` (corpus arguments as `bench/run_bench.py`; default: the synthetic set) (builds the pre-SIMD library as a reference tree, runs the hl7core runner at one thread, pinned, and prints numbers-only tables by `tools/e2e_report.py`; results in docs/SIMD_BASELINE.md, S6).
+- Kernel tiers (ISS-220, R24): `hl7core_kernel_bench` (HL7CORE_BUILD_MICROBENCH) runs every tier this build compiles of every tiered kernel (decode_ints int32, decode_floats, the f64 number walk as scalar/w16/lock8, for_each_split, delim_mask16, find_boundary, parse_as, valid_utf8_as) on fixed-seed short fields, long NA lists and long messages, each input half the L2 size read at run time; best of `--reps=N` passes (default 11), one JSON line per kernel x tier x input with ns/op, ns/byte, TSC cycles/byte and provenance (-march, CPU, compiler, TSC MHz); `--filter=S` keeps rows whose kernel/tier/input contains S. `--check` compares every tier with the scalar tier unit by unit (exit 1 on a mismatch) and is the ctest `core:kernel_bench_check`, dev preset only (the matrix presets rely on the unit parity tests). A measurement record, not a selection table (owner Q4: the highest compiled tier runs; selection later under R14): measure a `release` build and a separate release configure with `-DHL7CORE_MARCH=x86-64-v2`, on a quiet machine, pinned (`taskset -c N`).
 - Benchmark runner: `cmake --preset release && cmake --build build/release --target hl7core_runner`. Conformance against the malformed-form matrix: `frugal test tests/test_bench_runner_hl7core.py` (and the other `tests/test_bench_{ext_*}.py` per contestant; the forms table `EXPECT` and the runner lists are in `tests/bench_support.py`, hard-coded, not manifest-driven).
 - Benchmark: `python bench/run_bench.py --task tokenize extract --contestants hl7core hl7lite ...` (see `bench/SPEC.md`), then `python bench/summarize.py FILE`.
 
