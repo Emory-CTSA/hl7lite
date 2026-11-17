@@ -702,9 +702,11 @@ namespace Hl7Bench
                 Op? cop = OpOf(t);
                 if (t != "parse" && !(cop.HasValue && lib.Ops.Contains(cop.Value))) { Console.Error.WriteLine("--op-checksum: task not run by this library"); return 2; }
                 int limit = int.MaxValue; var fl = new List<string>();
+                bool reuseCk = false; // frugal: ISS-372  --reuse: the operation runs twice on the parsed message, the second run is the checksum
                 for (int i = k + 2; i < args.Count; i++)
                 {
                     if (args[i] == "--limit" && i + 1 < args.Count) { i++; if (!int.TryParse(args[i], out limit)) limit = int.MaxValue; }
+                    else if (args[i] == "--reuse") reuseCk = true;
                     else if (!args[i].StartsWith("-")) fl.Add(args[i]);
                 }
                 foreach (var f in fl)
@@ -720,6 +722,7 @@ namespace Hl7Bench
                         {
                             var p = Prepare(lib, cop.Value, r);
                             ok = p != null;
+                            if (ok && reuseCk) { try { p.Run(cop.Value, new OpSum { Keep = true }); } catch (Exception) { ok = false; } }
                             if (ok) { try { p.Run(cop.Value, osk); } catch (Exception) { ok = false; } }
                             if (ok && cop.Value == Op.Render)
                             {
@@ -739,6 +742,7 @@ namespace Hl7Bench
             var files = new List<string>();
             int cores = Environment.ProcessorCount, threads = cores, grp = 1;
             double budget = double.PositiveInfinity;
+            bool reuseParsed = false; // frugal: ISS-372  --reuse-parsed: parse once per row, every pass runs the operation on the kept parsed messages
             int minPasses = 3; // optional --min-passes N (as the Java runner): the early-stop rule is passes >= N and timed total >= 2.0 s
             for (int i = 0; i < args.Count; i++)
             {
@@ -750,6 +754,7 @@ namespace Hl7Bench
                     case "--group": if (i + 1 < args.Count) { if (!int.TryParse(args[++i], out grp)) grp = 1; grp = Math.Max(grp, 1); } break;
                     case "--budget": if (i + 1 < args.Count) { if (!double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out budget)) budget = double.PositiveInfinity; } break;
                     case "--min-passes": if (i + 1 < args.Count) { if (!int.TryParse(args[++i], out minPasses)) minPasses = 3; minPasses = Math.Max(minPasses, 1); } break;
+                    case "--reuse-parsed": reuseParsed = true; break;
                     case "--corpus-list": if (i + 1 < args.Count) listPath = args[++i]; break;
                     case "--corpus": while (i + 1 < args.Count && !args[i + 1].StartsWith("-")) files.Add(args[++i]); break;
                 }
@@ -771,6 +776,25 @@ namespace Hl7Bench
                 return 2;
             }
             bool extract = task == "extract";
+            // frugal: ISS-372  per file: raw bytes, record offsets, parse results (null = rejected), filled by the first worker that needs the file (untimed)
+            bool reuse = reuseParsed && op.HasValue;
+            var fcache = new (byte[] raw, List<(int o, int l)> recs, IParsed[] parsed)?[files.Count];
+            var fcacheLock = Enumerable.Range(0, files.Count).Select(_ => new object()).ToArray();
+            (byte[] raw, List<(int o, int l)> recs, IParsed[] parsed) CachedFile(int fi)
+            {
+                lock (fcacheLock[fi])
+                {
+                    if (fcache[fi] == null)
+                    {
+                        var rw = ReadFile(files[fi]);
+                        var rs = SplitRecords(rw);
+                        var ps = new IParsed[rs.Count];
+                        for (int j = 0; j < rs.Count; j++) ps[j] = Prepare(lib, op.Value, Utf8(rw, rs[j].o, rs[j].l));
+                        fcache[fi] = (rw, rs, ps);
+                    }
+                    return fcache[fi].Value;
+                }
+            }
             string os = "Linux " + (File.Exists("/proc/sys/kernel/osrelease") ? File.ReadAllText("/proc/sys/kernel/osrelease").Trim() : "");
 
             // Untimed prefix checks: first records in file order until 100 records or >= 1 MiB of record bytes (SPEC.md).
@@ -833,8 +857,10 @@ namespace Hl7Bench
                             if (Expired()) { Volatile.Write(ref cut, 1); break; }
                             int fi = Interlocked.Increment(ref next) - 1;
                             if (fi >= files.Count) break;
-                            var raw = ReadFile(files[fi]);
-                            var recs = SplitRecords(raw);
+                            IParsed[] kept = null;
+                            byte[] raw; List<(int o, int l)> recs;
+                            if (reuse) { var cf = CachedFile(fi); raw = cf.raw; recs = cf.recs; kept = cf.parsed; }
+                            else { raw = ReadFile(files[fi]); recs = SplitRecords(raw); }
                             double dur = 0;
                             var oks = new bool[grp];
                             var gr = new string[grp];
@@ -845,7 +871,7 @@ namespace Hl7Bench
                                 int g1 = Math.Min(g0 + grp, recs.Count), gn = g1 - g0;
                                 for (int j = 0; j < gn; j++) gr[j] = Utf8(raw, recs[g0 + j].o, recs[g0 + j].l);
                                 // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
-                                if (op.HasValue) for (int j = 0; j < gn; j++) prepd[j] = Prepare(lib, op.Value, gr[j]);
+                                if (op.HasValue) for (int j = 0; j < gn; j++) prepd[j] = kept != null ? kept[g0 + j] : Prepare(lib, op.Value, gr[j]);
                                 long t0 = Stopwatch.GetTimestamp();
                                 if (op.HasValue)
                                 {

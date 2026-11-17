@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -95,9 +96,11 @@ int op_checksum(int argc, char** argv) {
     std::string task;
     long limit = -1;
     std::vector<std::string> files;
+    bool reuse_ck = false;   // frugal: ISS-372  --reuse: the operation runs twice on the parsed message, the second run is the checksum
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--op-checksum" && i + 1 < argc) task = argv[++i];
+        else if (a == "--reuse") reuse_ck = true;
         else if (a == "--limit" && i + 1 < argc) limit = std::atol(argv[++i]);
         else if (!a.empty() && a[0] != '-') files.push_back(std::string(a));
     }
@@ -121,6 +124,7 @@ int op_checksum(int argc, char** argv) {
             } else if constexpr (has_get<R>::value) {
                 typename R::Parsed p;
                 ok = R::prep(st, r, p);
+                if (ok && reuse_ck) { OpSum scratch; R::get(p, scratch); }
                 if (ok) R::get(p, os);
             }
             if (!ok) ++errs;
@@ -135,6 +139,14 @@ int op_checksum(int argc, char** argv) {
 template <class R, class = void> struct parsed_of { using type = char; };
 template <class R> struct parsed_of<R, std::void_t<typename R::Parsed>> { using type = typename R::Parsed; };
 template <class R> using ParsedT = typename parsed_of<R>::type;
+// frugal: ISS-372  one file kept by --reuse-parsed: the mapped file (the parses view into it), its records and the untimed parse results
+template <class R>
+struct KeptFile {
+    typename R::File f;
+    std::vector<sv> recs;
+    std::vector<ParsedT<R>> parsed;
+    std::vector<char> ok;
+};
 inline std::atomic<unsigned long long> g_op_sink{0};
 inline void sink_ops(const OpSum& o) { g_op_sink += o.a + o.b; }   // keeps the timed reads observable
 
@@ -172,6 +184,7 @@ int run(int argc, char** argv) {
     double budget = 1e300;  // optional --budget SECS: stop after a pass once timed total >= budget
     int threads = (int)std::max(1u, std::thread::hardware_concurrency());
     size_t grp = 1;  // frugal: ISS-166  --group N: messages per timed call (tokenize/extract; p50/p99 then per call)
+    bool reuse_parsed = false;  // frugal: ISS-372  --reuse-parsed: parse once per row, every pass runs get on the kept parsed messages
     bool checks = true;  // frugal: ISS-160  --no-check: skip the untimed prefix pass and untimed counts (perf_stage counts timed work only)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -181,6 +194,7 @@ int run(int argc, char** argv) {
         else if (a == "--min-passes" && i + 1 < argc) min_passes = zero_passes = std::max(1, atoi(argv[++i]));
         else if (a == "--budget" && i + 1 < argc) budget = atof(argv[++i]);
         else if (a == "--no-check") checks = false;
+        else if (a == "--reuse-parsed") reuse_parsed = true;
         else if (a == "--group" && i + 1 < argc) grp = (size_t)std::max(1, atoi(argv[++i]));
         else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
@@ -261,6 +275,24 @@ int run(int argc, char** argv) {
     std::atomic<bool> keep_flag{false}, stop_flag{false}, cut_flag{false}, any_done{false};
     clk::time_point deadline;  // per-pass wall deadline (pass start + budget); set before each pass starts
     auto expired = [&] { return any_done.load(std::memory_order_relaxed) && clk::now() > deadline; };
+    // frugal: ISS-372  per file (shared by the workers: heap memory): built by the first worker that needs it (untimed), then read only
+    const bool reuse = reuse_parsed && get_task;
+    std::vector<std::unique_ptr<KeptFile<R>>> kcache(files.size());
+    std::vector<std::once_flag> kflag(files.size());
+    auto get_kept = [&](size_t fi, State& st) -> KeptFile<R>* {
+        std::call_once(kflag[fi], [&] {
+            auto k = std::make_unique<KeptFile<R>>();
+            if (!k->f.open(files[fi].c_str())) { std::fprintf(stderr, "cannot open corpus file\n"); std::exit(1); }
+            k->f.records(k->recs);
+            if constexpr (has_get<R>::value) {
+                k->parsed.resize(k->recs.size());
+                k->ok.assign(k->recs.size(), 1);
+                for (size_t i = 0; i < k->recs.size(); ++i) k->ok[i] = R::prep(st, k->recs[i], k->parsed[i]);
+            }
+            kcache[fi] = std::move(k);
+        });
+        return kcache[fi].get();
+    };
     std::vector<Pass> wres(nW);
     std::mutex mu; std::condition_variable cv_start, cv_done;
     long gen = 0; int done = 0;
@@ -279,9 +311,13 @@ int run(int argc, char** argv) {
             for (size_t fi; !cut_flag && (fi = next.fetch_add(1)) < files.size(); ) {
                 if (expired()) { cut_flag = true; break; }
                 File f;
+                KeptFile<R>* kept = nullptr;
+                if (reuse) { kept = get_kept(fi, st); recs = kept->recs; }
+                else {
                 if (!f.open(files[fi].c_str())) { std::fprintf(stderr, "cannot open corpus file\n"); std::exit(1); }
                 recs.clear();
                 f.records(recs);
+                }
                 if (keep_lat) p.lat.reserve(p.lat.size() + recs.size());
                 double dur = 0;
                 // frugal: ISS-166  group > 1: one timed call per `grp` records (one clock pair per group)
@@ -295,12 +331,12 @@ int run(int argc, char** argv) {
                         if (get_task) {
                             if (parsed.size() < ge - gi) parsed.resize(ge - gi);
                             for (size_t ri = gi; ri < ge; ++ri)
-                                if (!R::prep(st, recs[ri], parsed[ri - gi])) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
+                                if (!(kept ? (bool)kept->ok[ri] : R::prep(st, recs[ri], parsed[ri - gi]))) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
                         }
                     }
                     auto g0 = clk::now();
                     if constexpr (has_get<R>::value) {
-                        if (get_task) for (size_t ri = gi; ri < ge; ++ri) { if (gok[ri - gi]) R::get(parsed[ri - gi], os); }
+                        if (get_task) for (size_t ri = gi; ri < ge; ++ri) { if (gok[ri - gi]) R::get(kept ? kept->parsed[ri] : parsed[ri - gi], os); }
                     }
                     for (size_t ri = gi; !get_task && ri < ge; ++ri) {
                         if (!R::process(st, recs[ri], extract, c)) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
@@ -326,7 +362,7 @@ int run(int argc, char** argv) {
                     if constexpr (has_get<R>::value) {   // frugal: ISS-332  untimed parse, then the timed reads
                         if (get_task) {
                             if (parsed.empty()) parsed.resize(1);
-                            ok = R::prep(st, r, parsed[0]);
+                            ok = kept ? (bool)kept->ok[ri] : R::prep(st, r, parsed[0]);
                             if (!ok) {
                                 ++p.errors;
                                 if (p.pos.size() < kMaxPos) p.pos.push_back({fi, ri, r.size(), count_segments(r)});
@@ -335,7 +371,7 @@ int run(int argc, char** argv) {
                         }
                     }
                     auto t0 = clk::now();
-                    if constexpr (has_get<R>::value) { if (get_task) R::get(parsed[0], os); }
+                    if constexpr (has_get<R>::value) { if (get_task) R::get(kept ? kept->parsed[ri] : parsed[0], os); }
                     if (!get_task) ok = R::process(st, r, extract, c);
                     auto t1 = clk::now();
                     if (get_task && checks) lexical_checks(r, c);

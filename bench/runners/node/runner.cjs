@@ -324,7 +324,8 @@ const rec = (buf, ascii, text, o, l) => (ascii ? text.slice(o, o + l) : buf.toSt
 
 // ---- worker ---------------------------------------------------------------------------------------------------------------------------
 if (!isMainThread) {
-  const { lib, files, extract, grp, ctlSab, dlSab, task } = workerData;
+  const { lib, files, extract, grp, ctlSab, dlSab, task, reuse } = workerData;
+  const keptFiles = new Map(); // frugal: ISS-372  --reuse-parsed: this worker's files (buffer, records, parse results; null = rejected), kept until the row ends
   const process_ = adapters(lib);
   const opr = OPS.includes(task) ? operations(lib) : null; // frugal: ISS-332
   const oprep = opr ? opr.prepFor(task) : null;
@@ -341,9 +342,19 @@ if (!isMainThread) {
       if (expired()) { Atomics.store(ctl, 1, 1); break; }
       const fi = Atomics.add(ctl, 0, 1);
       if (fi >= files.length) break;
-      const buf = readFile(files[fi]);
-      const recs = splitRecords(buf);
-      const ascii = isAscii(buf), text = ascii ? buf.latin1Slice() : null;
+      let buf, recs, ascii, text, keptParsed = null;
+      const fc = reuse ? keptFiles.get(fi) : undefined;
+      if (fc) ({ buf, recs, ascii, text, keptParsed } = fc);
+      else {
+        buf = readFile(files[fi]);
+        recs = splitRecords(buf);
+        ascii = isAscii(buf); text = ascii ? buf.latin1Slice() : null;
+        asc = ascii;
+        if (reuse) { // untimed: the library parses the whole file once; later passes reuse the results
+          keptParsed = recs.map(([o, l]) => oprep(rec(buf, ascii, text, o, l)));
+          keptFiles.set(fi, { buf, recs, ascii, text, keptParsed });
+        }
+      }
       asc = ascii;
       let dur = 0;
       for (let g0 = 0; g0 < recs.length;) {
@@ -351,7 +362,7 @@ if (!isMainThread) {
         const g1 = Math.min(g0 + grp, recs.length); // one clock pair per call of `grp` records; the file's last call takes the remainder
         const gr = [], oks = [];
         for (let k = g0; k < g1; k++) gr.push(rec(buf, ascii, text, recs[k][0], recs[k][1]));
-        const parsed = opr ? gr.map(oprep) : null; // frugal: ISS-332  the library parses the call's records before the clock starts
+        const parsed = opr ? (keptParsed ? keptParsed.slice(g0, g1) : gr.map(oprep)) : null; // frugal: ISS-332  the library parses the call's records before the clock starts
         const t0 = performance.now();
         if (opr) for (let k = 0; k < gr.length; k++) oks.push(parsed[k] !== null && opr.op(parsed[k], task, so));
         else for (let k = 0; k < gr.length; k++) oks.push(process_(gr[k], extract, w.c, ex));
@@ -416,9 +427,9 @@ async function main() {
     const t = args[oc + 1] === 'tokenize' ? 'parse' : args[oc + 1];
     const opr = operations(lib);
     if (t !== 'parse' && !opr.ops.has(t)) die('--op-checksum: task not run by this library', 2);
-    let limit = Infinity; const fl = [];
+    let limit = Infinity, reuseCk = false; const fl = []; // frugal: ISS-372  --reuse: the operation runs twice on the parsed message, the second run is the checksum
     for (let i = oc + 2; i < args.length; i++) {
-      if (args[i] === '--limit' && i + 1 < args.length) { i++; limit = Number(args[i]); if (!(limit >= 0)) limit = Infinity; } else if (!args[i].startsWith('-')) fl.push(args[i]);
+      if (args[i] === '--limit' && i + 1 < args.length) { i++; limit = Number(args[i]); if (!(limit >= 0)) limit = Infinity; } else if (args[i] === '--reuse') reuseCk = true; else if (!args[i].startsWith('-')) fl.push(args[i]);
     }
     for (const f of fl) {
       let buf; try { buf = fs.readFileSync(f); } catch (e) { die('cannot read file'); }
@@ -431,7 +442,7 @@ async function main() {
         let ok;
         if (t === 'parse') { ok = process_(r, false, c, ex); if (ok) rawValues(r, c); } else {
           const p = opr.prepFor(t)(r), b0 = s.b;
-          ok = p !== null && opr.op(p, t, s);
+          ok = p !== null && (!reuseCk || opr.op(p, t, { a: 0, b: 0, keep: true, last: '' })) && opr.op(p, t, s);
           if (ok && t === 'render') {
             const outr = s.last.replace(/[\r\n]+$/, '');
             if (outr === r.replace(/\r\n|\n/g, '\r')) exact++;
@@ -446,7 +457,7 @@ async function main() {
     return;
   }
   let minPasses = 3, zeroPasses = 1; // --min-passes N sets both; at --budget 0 exactly zeroPasses passes (ISS-187)
-  let task = '', out = '', listPath = '', budget = Infinity, grp = 1;
+  let task = '', out = '', listPath = '', budget = Infinity, grp = 1, reuseParsed = false; // frugal: ISS-372
   const files = [];
   const cores = os.availableParallelism();
   let threads = cores;
@@ -455,6 +466,7 @@ async function main() {
       case '--task': task = args[++i] || ''; break;
       case '--out': out = args[++i] || ''; break;
       case '--threads': threads = Math.max(1, parseInt(args[++i], 10) || 1); break;
+      case '--reuse-parsed': reuseParsed = true; break;
       case '--group': grp = Math.max(1, parseInt(args[++i], 10) || 1); break;
       case '--min-passes': { const n = parseInt(args[++i], 10); if (n >= 1) { minPasses = n; zeroPasses = n; } break; }
       case '--budget': { const b = parseFloat(args[++i]); budget = Number.isNaN(b) ? Infinity : b; break; }
@@ -493,7 +505,7 @@ async function main() {
   const ctl = new Int32Array(ctlSab), dl = new Float64Array(dlSab);
   const workers = [];
   for (let i = 0; i < nW; i++) {
-    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab, task } });
+    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab, task, reuse: reuseParsed && opr !== null } });
     w.on('error', (e) => die(`worker failed: ${e && e.message}`));
     workers.push(w);
   }

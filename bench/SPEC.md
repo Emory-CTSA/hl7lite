@@ -55,13 +55,15 @@ Status (ISS-189 pass 2): batched rows exist for every contestant (Python, C++ `h
 `--group N` (messages per timed call, default 1), starts one clock pair per call of N consecutive records of a file (the last
 call of a file takes the remainder), does the same per-record work and error counting inside it, emits `"group": N` in the row
 and, for a failed record, still counts the error (position optional).
-Each row carries `semantics`, a per-task version tag (`parse/2` (= `tokenize/5`), `get/2`, `tree/2`, `validate/1`, `render/2`, `tokenize/5`, `extract/5`, `records/1`, `extract-np/3`, `full/3`,
+Each row carries `semantics`, a per-task version tag (`parse/2` (= `tokenize/5`), `get/3`, `tree/3`, `validate/2`, `render/3`, `tokenize/5`, `extract/5`, `records/1`, `extract-np/3`, `full/3`,
 `full-rows/2`, `full-take/1`, `extract-bed/1` (C++ runner rows only, ISS-296), `extract-scan/1`, `tokenize-scan/1`; `SEMANTICS` in `run_bench.py`): a tag is bumped when the work or output definition changes, and
 `summarize.py` compares only rows with the same (task, semantics). The "Timer footprint" rule (owner 2026-11-17, bf3ec28) bumped
 `parse/1`, `get/1`, `tree/1`, `render/1`, `tokenize/4` and `extract/4` to the tags above (cpp-split-baseline no longer counts `values` in the
 parse/tokenize/extract timer; get/tree/render keep re-escaping and text out of the timer; tree of a `tree_in_parse` library = parse + visit);
-`validate/1` is kept (no existing contestant's validate changed; HL7-V2/HL7.Dotnetcore validate rows are new). `extract/5` is the `extract/4`
-work definition below under that rule. Rows of an older tag are listed as superseded, never compared with the new tag; `--resume` and the
+`validate/1` was kept then (no existing contestant's validate changed; HL7-V2/HL7.Dotnetcore validate rows are new). `extract/5` is the `extract/4`
+work definition below under that rule. The parse-reuse rule (ISS-372, owner 2026-11-17, "Parse outside the timer") bumped `get/2`, `tree/2`,
+`render/2` and `validate/1` to `get/3`, `tree/3`, `render/3` and `validate/2`: the timed operation now runs on a parsed message that is cold
+(parsed by an earlier pass), not on one just parsed. Rows of an older tag are listed as superseded, never compared with the new tag; `--resume` and the
 frozen tier rerun a combination whose current row has an older tag (`stale_tag`).
 
 ### Layer (ISS-177)
@@ -131,10 +133,10 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 | task | semantics | timed work | `--op-checksum` (untimed) |
 |---|---|---|---|
 | `parse` | `parse/2` | as `tokenize/5`: the library's parse, its segment/OBX counts, no value work | `segments:obx:values` (segments/obx from the library, values lexical) |
-| `get` | `get/2` | 6 reads from the parsed message: MSH-10, PID-3.1, PID-5.1, PV1-3, OBR-4.1, OBX-5 of the last OBX (n counted before the timer); each read's value length added to a sink | `found:raw_len` |
-| `tree` | `tree/2` | build the library's navigable tree of the whole message and visit every leaf (count + length into a sink); where the library's parse call is what builds the tree (`tree_in_parse`), the timed call is that parse + the visit (owner 2026-11-17) | `leaves:leaf_len` |
-| `validate` | `validate/1` | the library's own validation call on the parsed message | `errors:warnings` (NON-COMPARABLE across libraries) |
-| `render` | `render/2` | write the parsed, unmodified message back to ER7 text (its length into a sink) | `exact:bytes` |
+| `get` | `get/3` | 6 reads from the parsed message: MSH-10, PID-3.1, PID-5.1, PV1-3, OBR-4.1, OBX-5 of the last OBX (n counted before the timer); each read's value length added to a sink | `found:raw_len` |
+| `tree` | `tree/3` | build the library's navigable tree of the whole message and visit every leaf (count + length into a sink); where the library's parse call is what builds the tree (`tree_in_parse`), the timed call is that parse + the visit (owner 2026-11-17) | `leaves:leaf_len` |
+| `validate` | `validate/2` | the library's own validation call on the parsed message | `errors:warnings` (NON-COMPARABLE across libraries) |
+| `render` | `render/3` | write the parsed, unmodified message back to ER7 text (its length into a sink) | `exact:bytes` |
 
 - **Timer footprint** (owner 2026-11-17): "fair" is hard to enforce, so the harness keeps as little of its own work inside the timer as
   it can, even where return types then differ between libraries. Each operation times the library function most directly mapped to it,
@@ -156,6 +158,19 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 - **Parse outside the timer** (get, tree, validate, render, except above): per call of `group` records the runner parses the records untimed, then
   starts one clock pair around the operation on all of them. A record the library cannot parse, or whose operation fails (exception,
   panic), is one error (counted, positioned); its operation is not timed. `get` is reported per read too: ns/read = seconds / (6 x messages).
+- **Parse reuse** (ISS-372, owner 2026-11-17; `--reuse-parsed`): a runner given the flag keeps, per file, the records and their parse results
+  (a rejected record = no result) from the first pass that needs them, and every later pass (the measured ones too) runs the operation on
+  those parsed messages: one parse per row, not per pass. The parse stays untimed; counts, errors, `checks`, `messages`, `bytes` and
+  `error_positions` equal a row without the flag; the wall cap counts from the first measured pass as before. The messages are cold (parsed
+  an earlier pass ago), which is why the tags bumped. Memory: a worker holds its parsed files for the whole row, so the orchestrator passes
+  the flag only when stream_bytes x copies x AMP <= MemAvailable / 2 (copies = threads for Python and Node, whose workers are separate
+  heaps, else 1; AMP = parsed bytes per raw byte, measured once per contestant by `bench/measure_amp.py` into `amp` of the manifest entry /
+  `PY_META`; no `amp` = no reuse) and the contestant is eligible (`reuse_parsed` true in the manifest entry / `PY_META`). Not eligible, so
+  parsed again every pass: `go-bugs5382-hl7` (lazy node split: a reused message would time a warm cache) and `hl7apy` (its proxies are
+  filled on first access; render has one pass, nothing to gain). A library whose internals were not checked is eligible (it is read-only by
+  signature); a row that reuses records `reuse_parsed: true`. Tree rows of `tree_in_parse` libraries and raw-record validates are unaffected
+  (nothing is parsed untimed). `--op-checksum TASK --reuse FILE...` parses each file once, runs the operation twice on the parsed set and
+  prints the second run's checksum (the oracle's value: the operation does not change the message).
 - **Paths** (`get`): first segment of that name; field n of MSH = MSH-n (MSH-1 = the field separator); `.1` = first repetition, first
   component (its subcomponents included); a field path = the whole field (every repetition and component, with separators). A read is
   *found* when its value is non-empty; `raw_len` = sum over found reads of the value's length as sent (escaped). A library that unescapes
@@ -181,7 +196,8 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 ## Runner CLI
 `<runner> --task parse|get|tree|validate|render|extract[|records|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
 (`tokenize` = `parse`, one release.) `<runner> --op-checksum TASK [--limit N] FILE...` prints per file `TAG BASENAME CHECKSUM ERRORS`
-(TAG = the `--lib` name, CHECKSUM as in "Operation tasks"), parsing and operating untimed.
+(TAG = the `--lib` name, CHECKSUM as in "Operation tasks"), parsing and operating untimed. `--reuse` (with `--op-checksum`) and `--reuse-parsed`
+(with `--task`): see "Parse reuse".
 Method: one warm-up pass, then repeat full passes until >= 2 s of timed processing and >= 3 passes (`--min-passes N`); report the median pass.
 Wall cap: a row also stops once passes >= min-passes and its wall time since the first measured pass, untimed prep (the operation tasks'
 per-pass parse) included, reaches max(budget, 2 s) x 4; so a fast operation on a small file ends in bounded time. `--budget 0` has no time stop:
@@ -210,7 +226,7 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
 - Parallelism is across files (`--threads N` = N workers, started once per run and reused across passes; never per
   file). Files are handed out dynamically in stream order (shared atomic counter / work queue). Each worker holds at
   most one file, so at most N files are in memory; at N=1 the stream is read strictly one file at a time in order.
-  There is no parallelism inside a file. A stream with fewer files than N uses min(N, files) workers; the row's
+  (With `--reuse-parsed`, "Parse reuse": a worker keeps the files it has parsed until the row ends.) There is no parallelism inside a file. A stream with fewer files than N uses min(N, files) workers; the row's
   `threads` is that effective count, and the orchestrator does not run an N>1 row for a single-file group.
 - Timing: each worker sums its own timed processing durations; the pass time is the maximum over workers of that sum
   (reads and pool startup are excluded); throughput = stream bytes / pass time, msgs/s likewise. This understates idle
@@ -378,7 +394,8 @@ ISS-314 (DES-052) adds 13 externals, tokenize + extract only, tier frozen: Rust 
 `go-bugs5382-hl7`; Node `node-hl7`, `node-hl7-parser`, `node-health-level-seven-parser`; .NET `dotnet-nhapi`, `dotnet-hl7-v2`,
 `dotnet-hl7-dotnetcore`. One runner per language; `--lib NAME` (NAME = the manifest name, also the `--extract-checksum` tag) selects
 the library. Manifest key `requires`: repo paths the runner needs besides cmd[0] (a PATH command such as `node`); one missing gives a
-`skipped` row, reason `missing_runner`. Per-library API and limits: `bench/RESULTS_NOTES.md` "New contestants".
+`skipped` row, reason `missing_runner`. Manifest keys `reuse_parsed` (eligible for parse reuse) and `amp` (measured parse amplification), see
+"Parse reuse". Per-library API and limits: `bench/RESULTS_NOTES.md` "New contestants".
 
 ### hl7lite baselines (ISS-134, H5)
 - Pinned: `hl7lite` = tag `hl7lite-v0.1.0` (keeps its ledger identity, so existing rows stay valid; tier `measured`),

@@ -119,6 +119,27 @@ pub fn prepare<'a>(lib: &Lib, op: Op, r: &'a str) -> Option<Box<dyn Parsed + 'a>
     }
 }
 
+/// frugal: ISS-372  one file kept by `--reuse-parsed`: record offsets, the records' text (leaked: it lives until the process ends, which
+/// is the point of reuse) and the library's parse results (None = rejected).
+struct FileCache {
+    recs: Vec<(usize, usize)>,
+    texts: Vec<&'static str>,
+    parsed: Vec<Option<Box<dyn Parsed + 'static>>>,
+}
+
+/// A parse result may hold non-Send state (Rc, Cell); a file's cache is touched by one worker per pass (its Mutex is held for the file)
+/// and the passes are separated by barriers, so the whole object graph only ever moves between threads, never runs on two at once.
+struct Kept(FileCache);
+unsafe impl Send for Kept {}
+
+fn build_cache(lib: &Lib, op: Op, path: &str) -> FileCache {
+    let raw = fs::read(path).unwrap_or_else(|_| { eprintln!("cannot read corpus file"); std::process::exit(1) });
+    let recs = split_records(&raw);
+    let texts: Vec<&'static str> = recs.iter().map(|&(o, l)| &*Box::leak(String::from_utf8_lossy(&raw[o..o + l]).into_owned().into_boxed_str())).collect();
+    let parsed = texts.iter().map(|&t| prepare(lib, op, t)).collect();
+    FileCache { recs, texts, parsed }
+}
+
 pub struct Lib {
     /// manifest contestant name (= --lib value), written into the row
     pub name: &'static str,
@@ -261,9 +282,10 @@ pub fn run(lib: &Lib, args: Vec<String>) {
             std::process::exit(2);
         }
         let (mut limit, mut fl) = (usize::MAX, Vec::new());
+        let mut reuse_ck = false; // frugal: ISS-372  --reuse: the operation runs twice on the parsed message, the second run is the checksum
         let mut i = k + 2;
         while i < args.len() {
-            if args[i] == "--limit" && i + 1 < args.len() { i += 1; limit = args[i].parse().unwrap_or(usize::MAX); } else if !args[i].starts_with('-') { fl.push(args[i].clone()); }
+            if args[i] == "--limit" && i + 1 < args.len() { i += 1; limit = args[i].parse().unwrap_or(usize::MAX); } else if args[i] == "--reuse" { reuse_ck = true; } else if !args[i].starts_with('-') { fl.push(args[i].clone()); }
             i += 1;
         }
         for f in fl {
@@ -276,6 +298,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                     Some(op) => match prepare(lib, op, &r) {
                         None => false,
                         Some(p) => {
+                            if reuse_ck && !p.op(op, &mut OpSum { keep: true, ..Default::default() }) { errs += 1; continue; }
                             let b0 = os.b;
                             let ok = p.op(op, &mut os);
                             if ok && op == Op::Render {
@@ -319,12 +342,14 @@ pub fn run(lib: &Lib, args: Vec<String>) {
     let mut budget = f64::INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
     let (mut min_passes, mut zero_passes) = (3usize, 1usize); // --min-passes N sets both; at --budget 0 exactly zero_passes passes (ISS-187)
     let mut grp = 1usize;
+    let mut reuse_parsed = false; // frugal: ISS-372  --reuse-parsed: parse once per row, every pass runs the operation on the kept parsed messages
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--task" => { i += 1; task = args[i].clone(); }
             "--out" => { i += 1; out = args[i].clone(); }
             "--threads" => { i += 1; threads = args[i].parse().unwrap_or(1).max(1); }
+            "--reuse-parsed" => { reuse_parsed = true; }
             "--group" => { i += 1; grp = args[i].parse().unwrap_or(1).max(1); } // frugal: ISS-189
             "--min-passes" => { i += 1; if let Ok(n) = args[i].parse::<usize>() { if n >= 1 { min_passes = n; zero_passes = n; } } }
             "--budget" => { i += 1; budget = args[i].parse().unwrap_or(f64::INFINITY); }
@@ -348,6 +373,8 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         std::process::exit(2);
     }
     let extract = task == "extract";
+    let reuse = reuse_parsed && op.is_some(); // frugal: ISS-372
+    let cache: Vec<Mutex<Option<Kept>>> = (0..files.len()).map(|_| Mutex::new(None)).collect();
     let records = task == "records"; // frugal: ISS-168
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
     let mut rows: Vec<String> = Vec::new();
@@ -421,6 +448,11 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                     if expired() { cut.store(true, Ordering::SeqCst); break; }
                     let fi = next.fetch_add(1, Ordering::SeqCst);
                     if fi >= files.len() { break; }
+                    // frugal: ISS-372  reuse: the file's cache (built untimed by the first worker that needs it) is held for the file
+                    let mut cg = if reuse { Some(cache[fi].lock().unwrap()) } else { None };
+                    if let Some(g) = cg.as_mut() { if g.is_none() { **g = Some(Kept(build_cache(&lib, op.unwrap(), &files[fi]))); } }
+                    let fc: Option<&FileCache> = cg.as_ref().map(|g| &g.as_ref().unwrap().0);
+                    let (recs, text, rawk) = if let Some(fc) = fc { (fc.recs.clone(), String::new(), None) } else {
                     let raw = match fs::read(&files[fi]) { Ok(r) => r, Err(_) => { eprintln!("cannot read corpus file"); std::process::exit(1); } };
                     let recs = split_records(&raw);
                     // ASCII corpora: offsets identical; keep raw bytes only when lossy conversion was needed
@@ -428,6 +460,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                         Ok(s) => (s, None),
                         Err(e) => { let b = e.into_bytes(); (String::from_utf8_lossy(&b).into_owned(), Some(b)) }
                     };
+                    (recs, text, rawk) };
                     if kp { w.lat.reserve(recs.len()); }
                     let mut dur = 0f64;
                     let mut oks: Vec<bool> = Vec::with_capacity(grp);
@@ -436,16 +469,18 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                         if cut.load(Ordering::Relaxed) || expired() { cut.store(true, Ordering::SeqCst); break; }
                         // frugal: ISS-189 one clock pair per call of `grp` records; the file's last call takes the remainder
                         let g1 = (g0 + grp).min(recs.len());
-                        let gr: Vec<std::borrow::Cow<str>> = recs[g0..g1].iter().map(|&(o, l)| match &rawk {
-                            Some(b) => String::from_utf8_lossy(b.get(o..o + l).unwrap_or(&[])),
-                            None => std::borrow::Cow::Borrowed(text.get(o..o + l).unwrap_or("")),
+                        let gr: Vec<std::borrow::Cow<str>> = recs[g0..g1].iter().enumerate().map(|(k, &(o, l))| match (&rawk, fc) {
+                            (_, Some(fc)) => std::borrow::Cow::Borrowed(fc.texts[g0 + k]),
+                            (Some(b), _) => String::from_utf8_lossy(b.get(o..o + l).unwrap_or(&[])),
+                            (None, _) => std::borrow::Cow::Borrowed(text.get(o..o + l).unwrap_or("")),
                         }).collect();
                         oks.clear();
                         // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
-                        let parsed: Vec<Option<Box<dyn Parsed + '_>>> = match op { Some(o) => gr.iter().map(|r| prepare(&lib, o, r)).collect(), None => Vec::new() };
+                        let parsed: Vec<Option<Box<dyn Parsed + '_>>> = match (op, fc) { (Some(o), None) => gr.iter().map(|r| prepare(&lib, o, r)).collect(), _ => Vec::new() };
+                        let prs: Vec<&Option<Box<dyn Parsed + '_>>> = match fc { Some(fc) => fc.parsed[g0..g1].iter().collect(), None => parsed.iter().collect() };
                         let t0 = Instant::now();
                         if let Some(op) = op {
-                            for p in &parsed {
+                            for p in &prs {
                                 oks.push(match p { Some(p) => p.op(op, &mut os), None => false });
                             }
                         } else {
@@ -454,6 +489,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                             }
                         }
                         let d_rec = t0.elapsed().as_secs_f64(); // the timer stops before the untimed counts of accepted records
+                        drop(prs);
                         drop(parsed);
                         for (k, r) in gr.iter().enumerate() {
                             let (o, l) = recs[g0 + k];
@@ -465,7 +501,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                             if !ok {
                                 w.errs += 1;
                                 if kp && w.ep.len() < 20 {
-                                    let rb: &[u8] = match &rawk { Some(b) => b.get(o..o + l).unwrap_or(&[]), None => &text.as_bytes()[o..o + l] };
+                                    let rb: &[u8] = match (&rawk, fc) { (_, Some(_)) => r.as_bytes(), (Some(b), _) => b.get(o..o + l).unwrap_or(&[]), (None, _) => &text.as_bytes()[o..o + l] };
                                     w.ep.push([fi, g0 + k, l, seg_count(rb)]);
                                 }
                             }

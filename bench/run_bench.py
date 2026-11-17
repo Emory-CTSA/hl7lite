@@ -32,12 +32,14 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
             "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer",
-            "store_unbound", "wall_capped")  # frugal: ISS-352  wall_capped: the row deadline cut the work  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
+            "store_unbound", "wall_capped", "reuse_parsed")  # frugal: ISS-352  wall_capped: the row deadline cut the work  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
 # Owner rule 2026-11-17 (bf3ec28, SPEC.md "Timer footprint"): parse/2, get/2, tree/2, render/2, tokenize/5 and extract/5 replace
 # parse/1, get/1, tree/1, render/1, tokenize/4 and extract/4 (cpp-split-baseline no longer counts `values` in the parse/tokenize/extract
 # timer; get/tree/render keep re-escaping and text out of the timer; tree of a tree_in_parse library = parse + visit); validate/1 kept.
+# frugal: ISS-372  parse reuse (SPEC.md "Parse reuse", owner 2026-11-17): get/3, tree/3, render/3, validate/2 replace get/2, tree/2, render/2, validate/1
+# (the timed operation runs on a cold parsed message of an earlier pass).
 SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "extract-np/3", "records": "records/1",
              "full": "full/3", "full-rows": "full-rows/2",
              "extract-bed": "extract-bed/1",  # frugal: ISS-296  C++ runner extract-bed rows (store_unbound in the row), never run here
@@ -49,7 +51,7 @@ SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "ex
              "tokenize-scan": "tokenize-scan/1",
              # frugal: ISS-332  hl7-2's five operations (DES-054, SPEC.md "Operation tasks"); parse/N = the work of the tokenize tag
              # in TOKENIZE_AS_PARSE (`tokenize` stays an alias for one release: summarize.py reads its rows as parse by that map)
-             "parse": "parse/2", "get": "get/2", "tree": "tree/2", "validate": "validate/1", "render": "render/2"}
+             "parse": "parse/2", "get": "get/3", "tree": "tree/3", "validate": "validate/2", "render": "render/3"}
 # frugal: ISS-332  the parse tag of each tokenize tag that is the same work (tokenize/4 = parse/1, tokenize/5 = parse/2)
 TOKENIZE_AS_PARSE = {"tokenize/4": "parse/1", "tokenize/5": "parse/2"}
 # frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
@@ -117,9 +119,11 @@ HL7LITE_NAMES = tuple(BASELINES)
 # capped: the orchestrator feeds a size-capped prefix of the stream (max_bytes_synth/max_bytes_real override the global
 # caps below); warmup: false = no separate warm-up pass; slow: min-passes 1. External runners carry the same keys in
 # bench/runners/manifest.json. A contestant without them is measured, uncapped, warm-up on, not slow.
-PY_META = {"hl7lite": {"tier": "frozen"},  # v0.1.0 = 25c5e25, the original baseline (owner, 2026-10-29)
-           "hl7lite-0.1.5": {"tier": "frozen"}, "hl7lite-0.2.0": {"tier": "frozen"},
-           "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True},
+# frugal: ISS-372  reuse_parsed: eligible for parse reuse (SPEC.md "Parse reuse"; hl7apy fills proxies on first access: not eligible);
+# amp: parsed bytes per raw byte, measured by bench/measure_amp.py 2026-11-17 (the memory guard of reuse_parsed_for; no amp = no reuse)
+PY_META = {"hl7lite": {"tier": "frozen", "reuse_parsed": True, "amp": 13.06},  # v0.1.0 = 25c5e25, the original baseline (owner, 2026-10-29)
+           "hl7lite-0.1.5": {"tier": "frozen", "reuse_parsed": True, "amp": 12.89}, "hl7lite-0.2.0": {"tier": "frozen", "reuse_parsed": True, "amp": 12.89},
+           "python-hl7": {"tier": "frozen", "capped": True, "warmup": False, "slow": True, "reuse_parsed": True, "amp": 117.07},
            # hl7apy runs about 0.02-0.06 MB/s: 300 KB keeps a synthetic pass near 15 s (2 MB took about 100 s)
            "hl7apy": {"tier": "frozen", "capped": True, "warmup": False, "slow": True, "max_bytes_synth": 300_000}}
 CAP_SYNTH_BYTES = 2_000_000    # capped contestant, synthetic class: first records up to this many record bytes
@@ -236,9 +240,15 @@ def _get_sink(vals):
             _OPS[1] += len(v)
 
 
-def op_checksum(task, fn, records):
+def op_checksum(task, fn, records, reuse=False):
     """frugal: ISS-332  untimed `--op-checksum` of a Python contestant over `records` -> (checksum string, errors); SPEC.md
-    "Operation tasks". parse: the library's segments/obx + lexical values of the accepted records."""
+    "Operation tasks". parse: the library's segments/obx + lexical values of the accepted records. frugal: ISS-372  reuse: every
+    record is parsed once, the operation runs twice on the parsed message and the second run's checksum is reported (the operation
+    must not change the message)."""
+    if reuse and task != "parse":
+        parsed = [_prep_one(fn.prep, m) for m in records]
+        op_checksum_parsed(task, fn, records, parsed)  # first run: its sinks are dropped
+        return op_checksum_parsed(task, fn, records, parsed)
     _OPS[:] = [0, 0]
     errs = seg = obx = val = exact = 0
     for m in records:
@@ -263,6 +273,30 @@ def op_checksum(task, fn, records):
             errs += 1
     if task == "parse":
         return f"{seg}:{obx}:{val}", errs
+    return (f"{exact}:{_OPS[1]}" if task == "render" else f"{_OPS[0]}:{_OPS[1]}"), errs
+
+
+def op_checksum_parsed(task, fn, records, parsed):
+    """frugal: ISS-372  one operation run of op_checksum over already parsed messages (`parsed[i]` is _BAD for a rejected record)."""
+    _OPS[:] = [0, 0]
+    errs = exact = 0
+    for m, x in zip(records, parsed):
+        try:
+            if x is _BAD:
+                raise ValueError("rejected")
+            n0 = _OPS[1]
+            if getattr(fn, "check", None) is None:
+                fn(x)
+            else:
+                keep = list(_OPS)
+                r = fn.op(x)
+                _OPS[:] = keep
+                fn.check(x, r)
+            if task == "render":
+                exact += _LAST[0].rstrip("\r\n") == "\r".join(_TERM.split(m))
+                _OPS[1] = n0 + len(_LAST[0].rstrip("\r\n"))
+        except Exception:
+            errs += 1
     return (f"{exact}:{_OPS[1]}" if task == "render" else f"{_OPS[0]}:{_OPS[1]}"), errs
 
 
@@ -909,11 +943,12 @@ def machine_info():
 _FN = None  # inherited by forked workers
 
 
-def _work(recs, a, b, deadline=None, fail=None):
-    """Process recs[a:b]; `fail`, if a list, receives the index of every record that raised."""
+def _work(recs, a, b, deadline=None, fail=None, pre=None):
+    """Process recs[a:b]; `fail`, if a list, receives the index of every record that raised. `pre` (frugal: ISS-372): the parse
+    results of recs (_BAD = rejected) kept from an earlier pass: the operation runs on them, nothing is parsed here."""
     fn = _FN
     if getattr(fn, "group", 1) > 1:  # frugal: ISS-166
-        return _work_groups(recs, a, b, deadline, fail)
+        return _work_groups(recs, a, b, deadline, fail, pre)
     seg = obx = vals = errs = 0
     times = array("d")
     pc = time.perf_counter
@@ -924,9 +959,10 @@ def _work(recs, a, b, deadline=None, fail=None):
         # untimed file read can use up a pass's budget, and a measured pass with no message has no time (IndexError, w = 0)
         if deadline is not None and i > a and pc() > deadline:
             break
-        x = recs[i]
+        x = recs[i] if pre is None else pre[i]
         if prep is not None:
-            x = _prep_one(prep, x)
+            if pre is None:
+                x = _prep_one(prep, x)
             if x is _BAD:  # the library cannot parse it: one error, no time sample
                 errs += 1
                 if fail is not None:
@@ -951,6 +987,8 @@ def _work(recs, a, b, deadline=None, fail=None):
     return seg + x[0], obx + x[1], vals + x[2], errs, times, done - a
 
 
+_REUSE = [False]  # frugal: ISS-372  parse reuse of this row (set before the pool forks)
+_PARSED = {}  # frugal: ISS-372  per process: path -> (records, parse results with _BAD for a rejected record)
 _BAD = object()  # frugal: ISS-332  a record the untimed parse rejected (skipped by the timed operation)
 
 
@@ -995,7 +1033,7 @@ def _batched(fn, g):
     return wrapped
 
 
-def _work_groups(recs, a, b, deadline=None, fail=None):
+def _work_groups(recs, a, b, deadline=None, fail=None, pre=None):
     """frugal: ISS-166  _work for a contestant that takes `fn.group` messages per call (`fn.batch(chunk)` -> rejected
     count, counts to _EXTRA_COUNTS): the sample is one per CALL (slicing the group included), so p50/p99 are per call;
     a rejected message counts as an error but has no failing position (SPEC.md). The trailing partial group is a call too."""
@@ -1009,9 +1047,10 @@ def _work_groups(recs, a, b, deadline=None, fail=None):
         if deadline is not None and i > a and pc() > deadline:
             break
         j = min(i + g, b)
-        chunk = recs[i:j]
+        chunk = recs[i:j] if pre is None else pre[i:j]
         if prep is not None:  # frugal: ISS-332  parse the call's records untimed; a rejected one is an error with its position
-            chunk = [_prep_one(prep, m) for m in chunk]
+            if pre is None:
+                chunk = [_prep_one(prep, m) for m in chunk]
             pb = [k for k, m in enumerate(chunk) if m is _BAD]
             errs += len(pb)
             if fail is not None:
@@ -1080,12 +1119,20 @@ def _file_job(job):
     if not force and time.perf_counter() > deadline:
         return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, []
     t_read = time.perf_counter()
-    recs = load_records(path)
+    pre = None
+    if _REUSE[0]:  # frugal: ISS-372  parse once per row: the first pass that needs the file parses it (untimed), later passes reuse it
+        if path not in _PARSED:
+            recs = load_records(path)
+            prep = getattr(_FN, "prep", None)
+            _PARSED[path] = (recs, [_prep_one(prep, r) for r in recs] if prep else None)
+        recs, pre = _PARSED[path]
+    else:
+        recs = load_records(path)
     n = len(recs)
     fail = []
     t0 = time.perf_counter()
     deadline += t0 - t_read  # frugal: ISS-157  the untimed read does not use up the pass's processing budget
-    seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail)
+    seg, obx, vals, errs, times, done = _work(recs, 0, n, deadline, fail, pre)
     if _FLUSH_FN is not None:  # frugal: ISS-156  the trailing partial group is processed (timed) too
         errs += _FLUSH_FN()
     busy = time.perf_counter() - t0
@@ -1158,6 +1205,8 @@ def child_run(a):
         _child_run(a)
     finally:
         _GROUP[0], _GROUP_GIVEN[0] = old, old_given
+        _REUSE[0] = False  # frugal: ISS-372
+        _PARSED.clear()
 
 
 def _child_run(a):
@@ -1165,6 +1214,7 @@ def _child_run(a):
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
     global _FN, _COUNT_FN, _FLUSH_FN
+    _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in PREPARSED  # frugal: ISS-372
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
     _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
     if a.contestant == "hl7core-py" and a.task in ("tokenize", "parse") and not _pure_scan_available():
@@ -1281,6 +1331,8 @@ def _child_run(a):
         "prefix_checks": prefix,
         "machine": machine_info(), "msgs_subset": subset, "warmup_skipped": warm_skipped,
     }
+    if _REUSE[0]:
+        row["reuse_parsed"] = True  # frugal: ISS-372
     if ((a.contestant, a.task) in GROUPABLE and (_GROUP_GIVEN[0] or (a.contestant, a.task) not in GROUPED)) or a.task in BATCH_TASKS:
         row["group"] = _GROUP[0]  # frugal: ISS-166  messages per call of this row
     stamp(row, a.contestant)
@@ -1398,7 +1450,7 @@ def _launch(cmd, core=None, **kw):
 
 
 # frugal: REQ-041
-def run_child(args, contestant, task, group, threads, tmpdir, per_call=None):
+def run_child(args, contestant, task, group, threads, tmpdir, per_call=None, reuse=False):
     label, lst, _ = group
     out = Path(tmpdir) / f"{contestant}.{task}.{label}.{threads}.{per_call or 0}.json"
     meta = contestant_meta(contestant)
@@ -1408,6 +1460,8 @@ def run_child(args, contestant, task, group, threads, tmpdir, per_call=None):
            "--out", str(out)]
     if not meta["warmup"]:
         cmd.append("--no-warmup")
+    if reuse:
+        cmd.append("--reuse-parsed")  # frugal: ISS-372
     if per_call:  # frugal: ISS-166  messages per call (the --group-size sweep)
         cmd += ["--child-group", str(per_call)]
     env = child_env(contestant)
@@ -1453,7 +1507,7 @@ def planned_contestants():
 
 # frugal: REQ-032
 # frugal: REQ-041
-def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None):
+def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None, reuse=False):
     cls, lst, files = group
     tasks = spec.get("tasks", ["tokenize", "extract"])
     run_as = task
@@ -1478,6 +1532,8 @@ def run_external(args, name, spec, task, group, threads, tmpdir, per_call=None):
     cmd = [str(exe) if "/" in tmpl[0] else tmpl[0]] + [t.format(**sub) for t in tmpl[1:]]
     if per_call and spec.get("supports_group"):  # frugal: ISS-166  messages per timed call
         cmd += ["--group", str(per_call)]
+    if reuse:
+        cmd.append("--reuse-parsed")  # frugal: ISS-372
     if spec.get("supports_min_passes"):  # only runners that implement the flag are given it
         cmd += ["--min-passes", str(1 if spec.get("slow") else getattr(args, "min_passes", DEFAULT_MIN_PASSES))]
     try:
@@ -1830,6 +1886,29 @@ def print_rerun_plan(a, targets, kept):
     return 0
 
 
+def _mem_available():
+    """frugal: ISS-372  MemAvailable of /proc/meminfo in bytes (0 when unreadable: no reuse)."""
+    try:
+        for ln in Path("/proc/meminfo").read_text().splitlines():
+            if ln.startswith("MemAvailable:"):
+                return int(ln.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+# frugal: ISS-372
+def reuse_parsed_for(name, meta, task, nthreads, stream_bytes, avail=None):
+    """Parse reuse for one row (SPEC.md "Parse reuse"): the contestant is eligible (`reuse_parsed`), the task parses untimed
+    (PREPARSED), its `amp` was measured and stream_bytes x copies x amp <= MemAvailable / 2; copies = workers for the contestants
+    whose workers are separate heaps (Python, Node), else 1."""
+    amp = meta.get("amp")
+    if not meta.get("reuse_parsed") or task not in PREPARSED or not amp:
+        return False
+    copies = max(1, nthreads) if (name in PY_CONTESTANTS or name.startswith("node-")) else 1
+    return stream_bytes * copies * amp <= (_mem_available() if avail is None else avail) / 2
+
+
 def call_modes(a, name, task):
     """frugal: ISS-189  messages-per-call values to run for one (contestant, task): the --group-size sweep for a GROUPABLE pair;
     else (1, BATCH_GROUP) for a comparable task (--call-modes overrides); else [None] = the task's default call shape."""
@@ -1852,6 +1931,7 @@ def run_one(a, manifest, name, task, c, th, tmp):
         return rows
     c, cap = stream_for(a, manifest, name, c, th, tmp)
     rows = []
+    reuse = reuse_parsed_for(name, contestant_meta(name, manifest), task, min(th, len(c[2])), _identity(c[2])[1])  # frugal: ISS-372
     # frugal: ISS-166  --group-size sweep: one run per messages-per-call value (only the GROUPABLE pairs); default: one run
     for g in call_modes(a, name, task):
         extra = (g,) if g else ()  # the default call shape is unchanged (no per-call value)
@@ -1859,11 +1939,13 @@ def run_one(a, manifest, name, task, c, th, tmp):
         if name in PY_CONTESTANTS and task in OP_TASKS and task not in PY_TASKS.get(name, ()):  # frugal: ISS-332
             new.append(skipped_row(name, task, c[0], "unsupported_op"))
         elif name in PY_CONTESTANTS:
-            d, skip = run_child(a, name, task, c, th, tmp, *extra)
+            d, skip = run_child(a, name, task, c, th, tmp, *extra, reuse=reuse)
             new.append(skip if skip else d["row"])
         else:
-            new += run_external(a, name, manifest[name], task, c, th, tmp, *extra)
+            new += run_external(a, name, manifest[name], task, c, th, tmp, *extra, reuse=reuse)
         for r in new:
+            if task in PREPARSED and not r.get("skipped"):
+                r["reuse_parsed"] = reuse  # frugal: ISS-372
             if r.get("skipped") and (g or task in BATCH_TASKS):
                 r.setdefault("group", g or 1)  # frugal: ISS-189  a skipped batched row must not share the per-message ledger key
         rows += new
@@ -2198,6 +2280,7 @@ def main(argv=None):
                     help="messages per timed call of the comparable tasks (tokenize, extract, extract-np, records): one row "
                     "per value (default: 1 100 = per message and batched; see bench/SPEC.md 'Call modes')")
     ap.add_argument("--child-group", dest="child_group", type=int, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--reuse-parsed", dest="reuse_parsed", action="store_true", help=argparse.SUPPRESS)  # frugal: ISS-372  child: parse once per row
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--contestant", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

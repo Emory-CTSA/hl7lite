@@ -12,6 +12,8 @@
   },
   {
    "name": "hl7core",
+   "amp": 2.92,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
@@ -23,6 +25,8 @@
   },
   {
    "name": "go-esequiel378-hl7",
+   "amp": 4.12,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22), go1.26.11",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache ../../third_party/go1.26.11/bin/go build -o build/hl7bench-go .",
@@ -33,6 +37,8 @@
   },
   {
    "name": "rust-hl7-parser",
+   "amp": 58.7,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7-parser 0.2.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
@@ -43,6 +49,8 @@
   },
   {
    "name": "java-hapi-hl7v2",
+   "amp": 611.14,
+   "reuse_parsed": true,
    "version": "hapi-base 2.3 generic parser, JDK 21",
    "build": "javac -cp 'bench/third_party/hapi/*' -d bench/runners/java/build bench/runners/java/Runner.java",
    "cmd": "java -cp 'bench/runners/java/build:bench/third_party/hapi/*' Runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -57,6 +65,8 @@
   },
   {
    "name": "rust-hl7-parser-0.3",
+   "amp": 65.56,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7-parser 0.3.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
@@ -67,6 +77,8 @@
   },
   {
    "name": "rust-hl7-2",
+   "amp": 44.61,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7-2 0.3.2 (generic mode, er7 0.2.2)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
@@ -77,6 +89,8 @@
   },
   {
    "name": "rust-rusthl7",
+   "amp": 55.37,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "rust-hl7 0.5.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
@@ -87,6 +101,8 @@
   },
   {
    "name": "rust-er7",
+   "amp": 42.69,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "er7 0.2.2",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
@@ -97,6 +113,8 @@
   },
   {
    "name": "rust-hl7v2",
+   "amp": 22.77,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7v2 1.5.0 (AGPL-3.0-or-later, default features off)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
@@ -108,6 +126,8 @@
   },
   {
    "name": "rust-hl7v2-parser",
+   "amp": 2.15,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7v2-parser 1.2.0 (AGPL-3.0-or-later)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
@@ -129,6 +149,8 @@
   },
   {
    "name": "node-hl7",
+   "amp": 64.11,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7 1.1.1 (amida-tech), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
@@ -140,6 +162,8 @@
   },
   {
    "name": "node-hl7-parser",
+   "amp": 26.33,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "hl7-parser 0.2.1 (dugword), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
@@ -151,6 +175,8 @@
   },
   {
    "name": "node-health-level-seven-parser",
+   "amp": 27.44,
+   "reuse_parsed": true,
    "supports_min_passes": true,
    "version": "health-level-seven-parser 1.2.2, Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
@@ -163,6 +189,8 @@
   },
   {
    "name": "dotnet-nhapi",
+   "amp": 63.08,
+   "reuse_parsed": true,
    "version": "NHapi.Base 3.2.3 (GenericMessage by MSH-12), .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-nhapi --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -175,6 +203,8 @@
   },
   {
    "name": "dotnet-hl7-v2",
+   "amp": 70.83,
+   "reuse_parsed": true,
    "version": "HL7-V2 3.8.1 (Efferent), .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-hl7-v2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -186,6 +216,8 @@
   },
   {
    "name": "dotnet-hl7-dotnetcore",
+   "amp": 66.01,
+   "reuse_parsed": true,
    "version": "HL7-dotnetcore 2.39.1, .NET 10.0.404 SDK",
    "build": "DOTNET_ROOT=$PWD/bench/third_party/dotnet DOTNET_CLI_HOME=$PWD/bench/third_party/dotnet-home NUGET_PACKAGES=$PWD/bench/third_party/nuget-packages DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 bench/third_party/dotnet/dotnet build bench/runners/dotnet/Hl7Bench.csproj -c Release -p:RestoreLockedMode=true -o bench/runners/dotnet/build",
    "cmd": "bench/third_party/dotnet/dotnet bench/runners/dotnet/build/Hl7Bench.dll --lib dotnet-hl7-dotnetcore --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",

@@ -1,7 +1,7 @@
 """Operation tasks parse/get/tree/validate/render (DES-054): the lexical oracle of `--op-checksum`, every contestant's checksum against it,
 the manifest `tasks` against the SPEC.md operation table, the `unsupported_op` skip row and the `tokenize` alias.
 
-frugal: verifies ISS-332, verifies ISS-333, verifies DES-054
+frugal: verifies ISS-332, verifies ISS-333, verifies DES-054, verifies ISS-372
 """
 import argparse
 import json
@@ -319,9 +319,9 @@ def test_old_and_new_operation_tags_stay_apart(tmp_path):
     led.write_text("".join(json.dumps(r) + "\n" for r in rows))
     kept, other = summarize.split_semantics(summarize.load_ledger_rows(led))
     assert sorted((r["contestant"], r["task"], r["semantics"], r["msgs_per_s"]) for r in kept) == [
-        ("a", "tree", "tree/2", 200.0), ("d", "parse", "parse/2", 20.0)]
+        ("a", "tree", "tree/3", 200.0), ("d", "parse", "parse/2", 20.0)]
     assert sorted((r["contestant"], r["semantics"], why) for r, why in other) == [
-        ("b", "tree/1", "superseded: tree/1, current is tree/2"), ("c", "parse/1", "superseded: parse/1, current is parse/2")]
+        ("b", "tree/1", "superseded: tree/1, current is tree/3"), ("c", "parse/1", "superseded: parse/1, current is parse/2")]
     assert [run_bench.stale_tag(r) for r in rows] == [True, True, False, True, False]
     assert not run_bench.stale_tag({"task": "tree"}) and not run_bench.stale_tag({"task": "tree", "semantics": "tree/1", "skipped": True})
 
@@ -427,3 +427,170 @@ def test_lf_segment_ends_differ_only_where_documented(tmp_path):
     for k, v in got.items():
         same = v == (S.op_want(f, k[1]), 0)
         assert same != (k in LF_DIFFERS), (k, v, S.op_want(f, k[1]))
+
+
+# ---------------------------------------------------------------- parse reuse (ISS-372, SPEC.md "Parse reuse")
+REUSE_PY = [n for n in ("hl7lite", "python-hl7") if run_bench.PY_META[n].get("reuse_parsed")]
+
+
+@pytest.mark.parametrize("name", REUSE_PY)
+def test_python_reuse_second_run_checksum_is_the_oracle(name):
+    """frugal: verifies ISS-372  --op-checksum --reuse: parse once, run twice, the second run's checksum equals the first and the oracle."""
+    if name not in S._inproc():
+        pytest.skip(f"{name} not installed")
+    for task in run_bench.PY_TASKS[name]:
+        if task == "parse":
+            continue
+        for f in OPS_FIX:
+            recs = run_bench.load_records(str(S._fix(f)))
+            fn = run_bench.MAKERS[name](task)
+            once = run_bench.op_checksum(task, fn, recs)
+            twice = run_bench.op_checksum(task, fn, recs, reuse=True)
+            assert twice == once, (name, task, f)
+            assert _relation(name, task, f, twice, S.op_oracle(recs, task) if task != "validate" else ""), (name, task, f, twice)
+
+
+def test_file_job_parses_a_file_once_per_row_with_reuse():
+    """frugal: verifies ISS-372  the second pass over a file runs the operation on the parsed set: no prep call."""
+    f = S._fix("records_edge")
+    n = len(run_bench.load_records(str(f)))
+    calls = []
+
+    def prep(m):
+        calls.append(m)
+        return m
+
+    def fn(x):
+        return (0, 0, None)
+    fn.prep = prep
+    old = run_bench._FN
+    try:
+        run_bench._FN = fn
+        for reuse, want in ((False, 2 * n), (True, n)):
+            calls.clear()
+            run_bench._REUSE[0] = reuse
+            run_bench._PARSED.clear()
+            if reuse is False:  # no reuse: _work parses in the pass
+                for _ in range(2):
+                    run_bench._file_job((str(f), float("inf"), True, 0))
+            else:
+                for _ in range(2):
+                    r = run_bench._file_job((str(f), float("inf"), True, 0))
+                assert r[7] == n and r[9]
+            assert len(calls) == want, (reuse, len(calls))
+    finally:
+        run_bench._FN = old
+        run_bench._REUSE[0] = False
+        run_bench._PARSED.clear()
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_reuse_rows_equal_the_re_parse_rows_with_a_rejected_record(tmp_path, threads):
+    """frugal: verifies ISS-372  with and without reuse: equal messages, errors, checks and error positions (a rejected record in the stream)."""
+    if "hl7lite" not in S._inproc():
+        pytest.skip("hl7lite not installed")
+    files = [S._fix("records_edge"), S._fix("adt")]
+    lst = run_bench.write_list("g", files, tmp_path)
+    a = argparse.Namespace(budget=0, min_passes=2)
+    for task in ("tree",):
+        got = {}
+        for reuse in (False, True):
+            d, skip = run_bench.run_child(a, "hl7lite", task, ("g", lst, files), threads, tmp_path, None, reuse=reuse)
+            assert skip is None, skip
+            got[reuse] = d["row"]
+        assert got[False]["errors"] > 0  # the rejected record is in the stream
+        assert got[True].get("reuse_parsed") is True and "reuse_parsed" not in got[False]
+        for k in ("messages", "bytes", "errors", "checks", "error_positions", "passes", "threads"):
+            assert got[True].get(k) == got[False].get(k), (task, threads, k)
+
+
+def test_orchestrator_reuse_eligibility_and_memory_rule():
+    """frugal: verifies ISS-372  reuse_parsed_for: eligible + parsed task + measured amp + stream_bytes x copies x amp <= avail / 2."""
+    f = run_bench.reuse_parsed_for
+    meta = {"reuse_parsed": True, "amp": 4.0}
+    assert f("hl7lite", meta, "get", 1, 1000, avail=8000)                  # 1000 x 1 x 4 = 4000 <= 4000
+    assert not f("hl7lite", meta, "get", 1, 1001, avail=8000)              # just over half
+    assert f("python-hl7", meta, "get", 1, 1000, avail=8000)
+    assert not f("python-hl7", meta, "get", 2, 1000, avail=8000)           # Python: one copy per worker
+    assert f("java-hapi-hl7v2", meta, "get", 8, 1000, avail=8000)          # JVM / Rust / .NET / C++ / Go: one copy
+    assert not f("node-hl7", meta, "render", 2, 1000, avail=8000)          # Node: one copy per worker
+    assert not f("hl7lite", meta, "parse", 1, 1, avail=10**12)             # parse has no untimed parse to reuse
+    assert not f("hl7lite", {"reuse_parsed": True}, "get", 1, 1, avail=10**12)  # amp not measured: no guard, no reuse
+    assert not f("hl7apy", {"amp": 1.0}, "get", 1, 1, avail=10**12)        # not eligible
+    assert not f("hl7lite", meta, "get", 1, 1, avail=0)
+    assert run_bench.PY_META["hl7apy"].get("reuse_parsed") is not True
+    assert "reuse_parsed" not in run_bench.load_manifest()["go-bugs5382-hl7"]
+
+
+def test_run_one_passes_reuse_by_the_memory_rule(tmp_path, monkeypatch):
+    """frugal: verifies ISS-372  run_one hands --reuse-parsed to the child only when the rule holds; the row records reuse_parsed."""
+    if "hl7lite" not in S._inproc():
+        pytest.skip("hl7lite not installed")
+    f = S._fix("records_edge")
+    lst = run_bench.write_list("g", [f], tmp_path)
+    monkeypatch.setitem(run_bench.PY_META["hl7lite"], "amp", 3.0)
+    seen = []
+    real = run_bench.run_child
+
+    def spy(*a, **kw):
+        seen.append(kw.get("reuse"))
+        return real(*a, **kw)
+    monkeypatch.setattr(run_bench, "run_child", spy)
+    a = argparse.Namespace(budget=0, min_passes=1, call_modes=None, group_size=None, cap_bytes=None)
+    for avail, want in ((10**12, True), (0, False)):
+        monkeypatch.setattr(run_bench, "_mem_available", lambda avail=avail: avail)
+        rows = run_bench.run_one(a, {}, "hl7lite", "tree", ("g", lst, [f]), 1, tmp_path)
+        assert seen[-1] is want and all(r.get("reuse_parsed") is want for r in rows if not r.get("skipped")), (avail, rows)
+
+
+REUSE_EXT = sorted(n for n, sp in run_bench.load_manifest().items() if sp.get("reuse_parsed") and set(sp.get("tasks", [])) & set(run_bench.PREPARSED))
+_SAME_KEYS = ("messages", "bytes", "errors", "checks", "error_positions", "passes", "threads")
+
+
+@pytest.mark.parametrize("name", REUSE_EXT)
+def test_native_reuse_second_run_checksum_is_the_oracle(name):
+    """frugal: verifies ISS-372  `--op-checksum TASK --reuse`: the operation runs twice on the parsed message; the second run equals the oracle's relation."""
+    cmd = S._manifest_prefix(name)
+    if cmd is None:
+        pytest.skip(f"{name} runner not built")
+    files = [S._fix(f) for f in OPS_FIX]
+    for task in _manifest_tasks(name):
+        if task == "parse":
+            continue
+        got = S.op_checksums(name, cmd, task, ["--reuse", *files])  # "--reuse" rides in the file list: it is placed after TASK
+        if not got:
+            pytest.skip(f"{name} runner predates --op-checksum (rebuild it)")
+        once = S.op_checksums(name, cmd, task, files)
+        for f, p in zip(OPS_FIX, files):
+            assert got[p.name] == once[p.name], (name, task, f, got[p.name], once[p.name])
+            want = S.op_want(p, task) if task != "validate" else ""
+            assert _relation(name, task, f, got[p.name], want), (name, task, f, got[p.name], want)
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+@pytest.mark.parametrize("name", REUSE_EXT)
+def test_native_reuse_rows_equal_the_re_parse_rows_with_a_rejected_record(name, threads, tmp_path):
+    """frugal: verifies ISS-372  with and without --reuse-parsed: equal messages, errors, checks, error positions at threads 1 and 2."""
+    cmd = S._manifest_prefix(name)
+    if cmd is None:
+        pytest.skip(f"{name} runner not built")
+    spec = run_bench.load_manifest()[name]
+    task = next(t for t in run_bench.PREPARSED if t in spec["tasks"])
+    files = [S._fix("records_edge"), S._fix("adt")]
+    lst = run_bench.write_list("g", files, tmp_path)
+    a = argparse.Namespace(budget=0, min_passes=2)
+    got = {}
+    for reuse in (False, True):
+        rows = run_bench.run_external(a, name, spec, task, ("g", lst, files), threads, tmp_path, None, reuse=reuse)
+        assert len(rows) == 1 and not rows[0].get("skipped"), (name, task, reuse, rows)
+        got[reuse] = rows[0]
+    for k in _SAME_KEYS:
+        assert got[True].get(k) == got[False].get(k), (name, task, threads, k, got[True].get(k), got[False].get(k))
+
+
+def test_every_reuse_eligible_contestant_has_a_measured_amp_and_the_two_exclusions_stay():
+    """frugal: verifies ISS-372  the memory guard needs amp (bench/measure_amp.py) for every contestant that reuses; hl7apy and go-bugs5382 parse every pass."""
+    man = run_bench.load_manifest()
+    elig = {n: m for n, m in {**run_bench.PY_META, **man}.items() if m.get("reuse_parsed")}
+    assert elig and all(m.get("amp", 0) > 0 for m in elig.values()), [n for n, m in elig.items() if not m.get("amp")]
+    assert "hl7apy" not in elig and "go-bugs5382-hl7" not in elig

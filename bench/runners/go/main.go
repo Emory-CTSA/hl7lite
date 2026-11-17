@@ -405,6 +405,7 @@ func main() {
 			if grp < 1 {
 				grp = 1
 			}
+		case "--reuse-parsed": // frugal: ISS-372  accepted, nothing to keep: go-esequiel378's tree is its parse (tree_in_parse) and go-bugs5382 is not given the flag (its lazy node split would time a warm cache)
 		case "--min-passes":
 			i++
 			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 {

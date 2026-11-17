@@ -373,9 +373,11 @@ public class Runner {
         final int op = opOf(task);
         if (!task.equals("parse") && op < 0) { System.err.println("--op-checksum: task not run by this library"); return 2; }
         int limit = -1;
+        boolean reuseCk = false;  // frugal: ISS-372  --reuse: the operation runs twice on the parsed message, the second run is the checksum
         List<String> fl = new ArrayList<>();
         for (int i = from + 1; i < a.length; i++) {
             if (a[i].equals("--limit") && i + 1 < a.length) limit = Integer.parseInt(a[++i]);
+            else if (a[i].equals("--reuse")) reuseCk = true;
             else if (!a[i].startsWith("-")) fl.add(a[i]);
         }
         final PipeParser parser = newParser();
@@ -393,7 +395,9 @@ public class Runner {
                 String r = normalise(raw, ix);
                 try {
                     if (op < 0) { walkMsg(parser.parse(r), false, c, w); rawValues(r, c); continue; }
-                    op(op, prep(parser, r), parser, v, s);
+                    Prepared pp = prep(parser, r);
+                    if (reuseCk) { OpSum s0 = new OpSum(); s0.keep = true; op(op, pp, parser, v, s0); }
+                    op(op, pp, parser, v, s);
                     if (op == RENDER) {
                         String o = s.last;
                         int e = o.length();
@@ -407,6 +411,23 @@ public class Runner {
             System.out.println(CONTESTANT + " " + Paths.get(fn).getFileName() + " " + ck + " " + errs);
         }
         return 0;
+    }
+
+    /** frugal: ISS-372  one file kept by --reuse-parsed: record offsets, normalised records and HAPI's parse results (null = rejected). */
+    static final class FileCache { List<int[]> idx; String[] recs; Prepared[] parsed; }
+
+    static FileCache buildCache(String path, PipeParser parser) {
+        byte[] raw;
+        try { raw = Files.readAllBytes(Paths.get(path)); } catch (IOException e) { System.err.println("cannot read corpus file"); System.exit(1); return null; }
+        FileCache fc = new FileCache();
+        fc.idx = splitRecords(raw);
+        fc.recs = new String[fc.idx.size()];
+        fc.parsed = new Prepared[fc.recs.length];
+        for (int k = 0; k < fc.recs.length; k++) {
+            fc.recs[k] = normalise(raw, fc.idx.get(k));
+            try { fc.parsed[k] = prep(parser, fc.recs[k]); } catch (Exception e) { fc.parsed[k] = null; }
+        }
+        return fc;
     }
 
     static PipeParser newParser() {
@@ -523,6 +544,7 @@ public class Runner {
         int minPasses = 3; // optional --min-passes N: the early-stop rule is passes >= N and timed total >= 2.0 s
         int cores = Runtime.getRuntime().availableProcessors(), threads = cores;
         int grp = 1;
+        boolean reuseParsed = false;  // frugal: ISS-372  --reuse-parsed: parse once per row, every pass runs the operation on the kept parsed messages
         for (int i = 0; i < a.length; i++) {
             switch (a[i]) {
                 case "--records-checksum": System.exit(recordsChecksumMode(a, i + 1)); break;  // frugal: ISS-168
@@ -532,6 +554,7 @@ public class Runner {
                 case "--out": out = a[++i]; break;
                 case "--threads": threads = Math.max(1, Integer.parseInt(a[++i])); break;
                 case "--group": grp = Math.max(1, Integer.parseInt(a[++i])); break;  // frugal: ISS-189
+                case "--reuse-parsed": reuseParsed = true; break;
                 case "--budget": budget = Double.parseDouble(a[++i]); break;
                 case "--min-passes": minPasses = Math.max(1, Integer.parseInt(a[++i])); break;
                 case "--corpus-list": listPath = a[++i]; break;
@@ -599,6 +622,10 @@ public class Runner {
         final java.util.concurrent.atomic.AtomicBoolean anyDone = new java.util.concurrent.atomic.AtomicBoolean();
         final java.util.function.BooleanSupplier expired = () -> limited[0] && anyDone.get() && System.nanoTime() - dl[0] > 0;
         final double budgetF = budget;
+        final boolean reuse = reuseParsed && op >= 0;
+        final FileCache[] fcs = new FileCache[fl.size()];
+        final Object[] fcLock = new Object[fl.size()];
+        for (int k = 0; k < fcLock.length; k++) fcLock[k] = new Object();
         java.util.function.Function<Boolean, Pass> runPass = (keep) -> {
             final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
             cutFlag.set(false); anyDone.set(false);
@@ -619,23 +646,33 @@ public class Runner {
                     long dur = 0;
                     for (int fi; !cutFlag.get() && (fi = next.getAndIncrement()) < fl.size(); ) {
                         if (expired.getAsBoolean()) { cutFlag.set(true); break; }
+                        final List<int[]> idx;
+                        final String[] recs;
+                        final Prepared[] kept;  // frugal: ISS-372  reuse: the file's parse results from the first pass that needed it (untimed)
+                        if (reuse) {
+                            FileCache fc;
+                            synchronized (fcLock[fi]) { if (fcs[fi] == null) fcs[fi] = buildCache(fl.get(fi), parsers[ww]); fc = fcs[fi]; }
+                            idx = fc.idx; recs = fc.recs; kept = fc.parsed;
+                        } else {
                         byte[] raw;
                         try { raw = Files.readAllBytes(Paths.get(fl.get(fi))); } catch (IOException e) { System.err.println("cannot read corpus file"); System.exit(1); return; }
-                        List<int[]> idx = splitRecords(raw);
+                        idx = splitRecords(raw);
+                        kept = null;
                         // HAPI requires \r segment separators: normalise \r\n and \n to \r per file (outside timing).
-                        final String[] recs = new String[idx.size()];
+                        recs = new String[idx.size()];
                         for (int k = 0; k < recs.length; k++) {
                             String r = new String(raw, idx.get(k)[0], idx.get(k)[1], StandardCharsets.ISO_8859_1);
                             recs[k] = r.replace("\r\n", "\r").replace('\n', '\r');
                         }
                         raw = null;
+                        }
                         if (keep && nl + recs.length > lat.length) lat = Arrays.copyOf(lat, Math.max(lat.length * 2, nl + recs.length));
                         final boolean[] oks = new boolean[G];
                         for (int g0 = 0; g0 < recs.length; g0 += G) {
                             if (cutFlag.get() || expired.getAsBoolean()) { cutFlag.set(true); break; }
                             final int g1 = Math.min(recs.length, g0 + G);  // frugal: ISS-189 one clock pair per call of G records; the file's last call takes the remainder
                             // frugal: ISS-332  operation tasks: HAPI parses the call's records before the clock starts
-                            if (op >= 0) for (int k = g0; k < g1; k++) { try { prepd[k - g0] = prep(parsers[ww], recs[k]); } catch (Exception e) { prepd[k - g0] = null; } }
+                            if (op >= 0) for (int k = g0; k < g1; k++) { if (kept != null) { prepd[k - g0] = kept[k]; continue; } try { prepd[k - g0] = prep(parsers[ww], recs[k]); } catch (Exception e) { prepd[k - g0] = null; } }
                             long t0 = System.nanoTime();
                             for (int k = g0; k < g1; k++) {
                                 boolean accepted = true;

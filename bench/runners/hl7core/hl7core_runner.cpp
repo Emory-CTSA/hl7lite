@@ -1327,7 +1327,7 @@ int extract_checksum_mode(int argc, char** argv) {
 const char* unknown_arg(int argc, char** argv) {
     static constexpr std::string_view kFlag0[] = {"--number-stats", "--digit-stats", "--no-escape-flag", "--f64", "--f64-bulk", "--router", "--eq",
                                                   "--store-unbound=0", "--store-unbound=1", "--extract-bed", "--no-check", "--records-checksum",
-                                                  "--extract-checksum"};
+                                                  "--extract-checksum", "--reuse-parsed", "--reuse"};  // frugal: ISS-372
     // frugal: ISS-332  --op-checksum takes a value (the task), then bare FILE arguments
     static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--min-passes", "--group", "--corpus-list", "--field-types", "--limit", "--op-checksum"};
     const auto in = [](std::string_view a, const auto& set) { return std::find(std::begin(set), std::end(set), a) != std::end(set); };

@@ -200,6 +200,10 @@ HL7.Dotnetcore validate times `ParseMessage(false)` (bench/SPEC.md "Parse inside
 (`--op-checksum`, `run_bench.op_checksum`) and are compared with the lexical oracle by `tests/test_bench_operations.py`.
 Tags: this rule bumped `parse/1`, `get/1`, `tree/1`, `render/1`, `tokenize/4` and `extract/4` to `parse/2`, `get/2`, `tree/2`, `render/2`,
 `tokenize/5` and `extract/5` (`validate/1` kept); rows measured before it keep the old tag and show as superseded until rerun.
+ISS-372 (parse reuse, SPEC.md "Parse reuse") then bumped `get/2`, `tree/2`, `render/2` and `validate/1` to `get/3`, `tree/3`, `render/3` and
+`validate/2`: a row parses once and every pass runs the operation on the cold parsed message (rows record `reuse_parsed`); `go-bugs5382-hl7`
+and `hl7apy` parse again every pass (reuse would time a warm cache). Rows of the older tags show as superseded until rerun. The measured
+parse amplification (`amp`, bench/measure_amp.py) of each contestant is in `bench/runners/manifest.json` / `PY_META`.
 
 Checksum relations to the oracle (fixtures and corpus heads); every pair not listed is exact:
 - `len_le` (decoded text, length shorter where escapes are present): rust-hl7-2 get (its `get` decodes).
