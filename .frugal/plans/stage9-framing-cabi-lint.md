@@ -23,7 +23,7 @@ Draft 2026-11-16, read-only survey (API_REVIEW_2026-11-14 R17, R21, 1.1a, 5.3 st
    MappedFile and includes framing.hpp, so its includers need no edits (step 10 moves both).
 2. Bind check (ISS-310): one PlanExtractor member validates a StoreBinding against a RecordBatch (coverage, extras column,
    row-metadata types, record_length range) and resolves text items; it returns {error kind, column}; c_api.cpp maps it to
-   HL7C_E_BINDING/HL7C_E_RANGE. The parse -> begin -> store -> counters sequence stays in cabi (it only calls core).
+   HL7C_E_BINDING/HL7C_E_RANGE. The parse -> begin -> store -> counters sequence also moves into core (owner Q2, see decisions below).
    `have_extras` moves into StoreBinding (or is passed in).
 3. Lint (ISS-311): `tests/test_cabi_wrapper.py`, fast suite: every function in c_api.cpp is an hl7c_* export or on a helper
    allowlist with a reason each (ok, err, create, resolve, make_extractor, pack_tag, store, build_counters, fill_outcome); no

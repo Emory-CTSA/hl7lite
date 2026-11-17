@@ -4,5 +4,11 @@
 ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `frugal test --slow exclude` leaves them out
 pytest = "slow"    # the pytest marker (tools/slow_tests.cmd runs `pytest -m slow`)
 
+[permit]
+agent_status_branches = ["batch/*"]  # owner 2026-11-16 (frugal ISS-368): agents may set implemented on batch/* branches
+
 [select]
 include_dirs = ["core/include/hl7core", "schema/generated"]  # bench/glue/CMakeLists.txt HL7_INC (glue has no compile command)
+# owner 2026-11-16 (fast dev loop): narrower policy selection (frugal ISS-363, ISS-346)
+component_scope = "changed"
+dependents = "changed"
