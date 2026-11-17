@@ -57,17 +57,17 @@ def test_core_pinned_oracle_table_equals_the_python_oracle():
 
 
 def test_semantics_tags_bumped():
-    assert run_bench.SEMANTICS["extract"] == "extract/4" and run_bench.SEMANTICS["extract-np"] == "extract-np/3"
-    assert "`extract/4`" in (BENCH / "SPEC.md").read_text()
+    assert run_bench.SEMANTICS["extract"] == "extract/5" and run_bench.SEMANTICS["extract-np"] == "extract-np/3"
+    assert "`extract/5`" in (BENCH / "SPEC.md").read_text() and "`extract/4`" in (BENCH / "SPEC.md").read_text()
     # ISS-206: hl7core (C++ runner) and hl7core-py (hl7core.bench.EqExtract) both run extract/4; no PENDING mark is left
     assert not hasattr(run_bench, "PENDING_SEMANTICS")
-    assert run_bench.stamp({"task": "extract"}, "hl7core")["semantics"] == "extract/4"
-    assert run_bench.stamp({"task": "extract"}, "hl7core-py")["semantics"] == "extract/4"
+    assert run_bench.stamp({"task": "extract"}, "hl7core")["semantics"] == "extract/5"
+    assert run_bench.stamp({"task": "extract"}, "hl7core-py")["semantics"] == "extract/5"
     assert "PENDING" not in (BENCH / "extract_audit.py").read_text()
     import json
     hc = [r for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"] if r["name"] == "hl7core"]
     assert hc and "extract/4" in hc[0]["task_notes"]["extract"] and "PENDING" not in hc[0]["task_notes"]["extract"]
-    assert run_bench.stamp({"task": "extract"}, "go-esequiel378-hl7")["semantics"] == "extract/4"
+    assert run_bench.stamp({"task": "extract"}, "go-esequiel378-hl7")["semantics"] == "extract/5"
 
 
 # ---------------------------------------------------------------- ISS-179: the bulk number helpers are the definition, exactly

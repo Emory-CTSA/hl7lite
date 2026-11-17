@@ -35,7 +35,10 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
             "store_unbound")  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
-SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "extract-np/3", "records": "records/1",
+# Owner rule 2026-11-17 (bf3ec28, SPEC.md "Timer footprint"): parse/2, get/2, tree/2, render/2, tokenize/5 and extract/5 replace
+# parse/1, get/1, tree/1, render/1, tokenize/4 and extract/4 (cpp-split-baseline no longer counts `values` in the parse/tokenize/extract
+# timer; get/tree/render keep re-escaping and text out of the timer; tree of a tree_in_parse library = parse + visit); validate/1 kept.
+SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "extract-np/3", "records": "records/1",
              "full": "full/3", "full-rows": "full-rows/2",
              "extract-bed": "extract-bed/1",  # frugal: ISS-296  C++ runner extract-bed rows (store_unbound in the row), never run here
              "full-take": "full-take/1",  # frugal: ISS-183  add per message + take every `group` messages (the take-cost sweep): NON-COMPARABLE
@@ -44,9 +47,11 @@ SEMANTICS = {"tokenize": "tokenize/4", "extract": "extract/4", "extract-np": "ex
              # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE, also the fallback
              # task of `tokenize` when the installed hl7core has no "tokenize-pure" mode (ABI 5 before ISS-180)
              "tokenize-scan": "tokenize-scan/1",
-             # frugal: ISS-332  hl7-2's five operations (DES-054, SPEC.md "Operation tasks"); parse/1 = the work of tokenize/4
-             # (`tokenize` stays an alias for one release: its rows keep tokenize/4, summarize.py reads them as parse/1)
-             "parse": "parse/1", "get": "get/1", "tree": "tree/1", "validate": "validate/1", "render": "render/1"}
+             # frugal: ISS-332  hl7-2's five operations (DES-054, SPEC.md "Operation tasks"); parse/N = the work of the tokenize tag
+             # in TOKENIZE_AS_PARSE (`tokenize` stays an alias for one release: summarize.py reads its rows as parse by that map)
+             "parse": "parse/2", "get": "get/2", "tree": "tree/2", "validate": "validate/1", "render": "render/2"}
+# frugal: ISS-332  the parse tag of each tokenize tag that is the same work (tokenize/4 = parse/1, tokenize/5 = parse/2)
+TOKENIZE_AS_PARSE = {"tokenize/4": "parse/1", "tokenize/5": "parse/2"}
 # frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
 # lib = library parse with a minimal adapter; lib+accessors = parse + the library's public accessors + our adapter loop inside
 # the timer; app = hl7core native pipeline (NON-COMPARABLE). Rows without `layer` are legacy (empty layer).
@@ -1923,12 +1928,19 @@ def append_ledger(ctx, rows):
         ledger.append(ctx["path"], r)
 
 
+# frugal: ISS-165
+def stale_tag(r):
+    """A measured row tagged with another semantics than its task's current one (e.g. tree/1 after the tree/2 bump): its work is
+    not the current task's, so --resume and the frozen tier run the combination again. Rows without a tag keep the old rule."""
+    return not r.get("skipped") and bool(r.get("semantics")) and r["semantics"] != SEMANTICS.get(r.get("task"))
+
+
 # frugal: REQ-040
 def filter_plan(a, plan, groups, ctx, cid_of=None):
     """--resume / --refresh over a planned matrix -> (plan to run, count already current). --refresh NAMES forces those
     contestants' combinations (only them unless --resume also given); --resume drops combinations with a CURRENT
-    non-skipped ledger row for (corpus_id, contestant, task, class, threads, host), or a skipped one whose reason is not
-    in --rerun-reasons. cid_of(t) = the corpus_id of the stream combination t runs (default: the full class stream)."""
+    non-skipped ledger row (of the task's current semantics tag, stale_tag) for (corpus_id, contestant, task, class, threads,
+    host), or a skipped one whose reason is not in --rerun-reasons. cid_of(t) = the corpus_id of the stream combination t runs (default: the full class stream)."""
     import ledger
     forced = set(a.refresh or ())
     if not a.resume:
@@ -1940,7 +1952,7 @@ def filter_plan(a, plan, groups, ctx, cid_of=None):
     todo = []
     for t in plan:
         r = cur.get(((cid_of(t) if cid_of else cid[t[2]]), t[0], t[1], t[2], t[3], host))
-        done = r is not None and not (r.get("skipped") and r.get("skip_reason") in reasons)
+        done = r is not None and not (r.get("skipped") and r.get("skip_reason") in reasons) and not stale_tag(r)
         if t[0] in forced or not done:
             todo.append(t)
     return todo, len(plan) - len(todo)
@@ -1949,7 +1961,8 @@ def filter_plan(a, plan, groups, ctx, cid_of=None):
 # frugal: REQ-041
 def tier_filter(plan, manifest, ctx, cid_of):
     """Ledger tiers -> (plan to run, count skipped as current). Measured contestants always run; a frozen contestant's
-    combination runs only when it has no current non-skipped ledger row for its key (the --resume key rule)."""
+    combination runs only when it has no current non-skipped ledger row of the current semantics tag for its key (the --resume
+    key rule)."""
     import ledger
     cur = ledger.cells(ledger.current(ledger.read(ctx["path"])))  # frugal: ISS-189  one representative row per cell
     host = ledger.host({"machine": ctx["mach"]})
@@ -1957,7 +1970,7 @@ def tier_filter(plan, manifest, ctx, cid_of):
     for t in plan:
         if contestant_meta(t[0], manifest)["tier"] == "frozen":
             r = cur.get((cid_of(t), t[0], t[1], t[2], t[3], host))
-            if r is not None and not r.get("skipped"):
+            if r is not None and not r.get("skipped") and not stale_tag(r):
                 continue
         todo.append(t)
     return todo, len(plan) - len(todo)

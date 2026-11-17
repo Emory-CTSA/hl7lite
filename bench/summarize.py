@@ -20,18 +20,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_bench import LAYER, OP_TASKS, SEMANTICS  # noqa: E402  frugal: ISS-177  one task -> layer table; ISS-332 operations
+from run_bench import LAYER, OP_TASKS, SEMANTICS, TOKENIZE_AS_PARSE  # noqa: E402  frugal: ISS-177  one task -> layer table; ISS-332 operations
 CLASSES = ["adt", "vitals", "alarm", "waveform", "lab", "mixed"]
 TASKS = ["parse", "get", "tree", "validate", "render", "tokenize", "extract", "records", "extract-np", "full", "full-rows", "full-take", "extract-bed", "extract-scan", "tokenize-scan"]
 BASE = "hl7lite"  # v0.1.0, the frozen original
 BASES = ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")  # baselines: each row is also compared with every baseline
 CHECKS = ["segments", "obx", "values"]
-TASK_DOC = {"parse": "the library's parse, text in, message object out (= tokenize/4; a `tokenize` row tagged tokenize/4 is read as parse/1)",
+TASK_DOC = {"parse": "the library's parse, text in, message object out (= tokenize; a `tokenize` row tagged tokenize/5 is read as parse/2, tokenize/4 as parse/1)",
             "get": "6 reads (MSH-10, PID-3.1, PID-5.1, PV1-3, OBR-4.1, last OBX-5) from an already parsed message; ns/op = per read",
             "tree": "build the library's navigable tree of a parsed message and visit every leaf",
             "validate": "NON-COMPARABLE: the library's own validation of a parsed message, each against its own rules (per contestant only)",
             "render": "write a parsed, unmodified message back to ER7",
-            "tokenize": "split records into segments/fields only (alias of parse for one release; rows not tagged tokenize/4)",
+            "tokenize": "split records into segments/fields only (alias of parse for one release; rows not tagged tokenize/4 or tokenize/5)",
             "extract": "also read PID, PV1, OBR and every OBX.5 value (numeric types converted)",
             "records": "equal-work typed records: per message and per OBX fixed fields, checksum compared across contestants (SPEC.md)",
             "extract-scan": "NON-COMPARABLE hl7core-py/C ABI scan engine (type-gated float32, field sizes folded into one sink; ISS-172); the comparable hl7core-py extract is `extract`",
@@ -45,10 +45,11 @@ TASK_DOC = {"parse": "the library's parse, text in, message object out (= tokeni
             "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 
-# frugal: ISS-332  owner Q1: `tokenize` is renamed `parse`; a tokenize/4 row is the same work as parse/1 (matched by its tag)
+# frugal: ISS-332  owner Q1: `tokenize` is renamed `parse`; a tokenize row is read as the parse tag of the same work
+# (TOKENIZE_AS_PARSE: tokenize/4 -> parse/1, tokenize/5 -> parse/2; each old pair stays apart from the newer tags)
 def as_parse(r):
-    if isinstance(r, dict) and r.get("task") == "tokenize" and r.get("semantics") == SEMANTICS["tokenize"]:
-        r = dict(r, task="parse", semantics=SEMANTICS["parse"])
+    if isinstance(r, dict) and r.get("task") == "tokenize" and r.get("semantics") in TOKENIZE_AS_PARSE:
+        r = dict(r, task="parse", semantics=TOKENIZE_AS_PARSE[r["semantics"]])
     return r
 
 
@@ -357,7 +358,7 @@ def load_ledger_rows(path):
     """current (latest per key) rows of a ledger; a torn last line is ignored by ledger.read"""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import ledger
-    return newest_only(ledger.current([as_parse(r) for r in ledger.read(path)]))  # frugal: ISS-332  tokenize/4 rows as parse/1
+    return newest_only(ledger.current([as_parse(r) for r in ledger.read(path)]))  # frugal: ISS-332  tokenize rows as parse (TOKENIZE_AS_PARSE)
 
 
 NOISE_PCT = 2.0  # |adapter share| below this (or a negative difference) is flagged as noise

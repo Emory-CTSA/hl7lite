@@ -43,7 +43,7 @@ def _child(task, tmp_path, f, group=1):
 
 # frugal: verifies ISS-180
 def test_tags_and_summary_know_the_tasks():
-    assert run_bench.SEMANTICS["tokenize"] == "tokenize/4"
+    assert run_bench.SEMANTICS["tokenize"] == "tokenize/5"
     assert run_bench.SEMANTICS["tokenize-scan"] == "tokenize-scan/1" != run_bench.SEMANTICS["tokenize"]
     assert ("hl7core-py", "tokenize-scan") in run_bench.GROUPABLE and ("hl7core-py", "tokenize") in run_bench.GROUPABLE
     assert "tokenize-scan" in summarize.TASKS and "tokenize-scan" in summarize.TASK_DOC
@@ -77,7 +77,7 @@ def test_pure_mode_tokenize_counts_equal_lexical_and_calls_only_the_pure_mode(tm
     for group in (1, 8):
         monkeypatch.setattr(run_bench, "_COUNT_FN", None)
         row = _child("tokenize", tmp_path, f, group)
-        assert (row["task"], row["semantics"]) == ("tokenize", "tokenize/4"), row
+        assert (row["task"], row["semantics"]) == ("tokenize", "tokenize/5"), row
         assert row["errors"] == 1 and row["messages"] == len(recs), row
         assert row["checks"] == {"segments": seg, "obx": obx, "values": None}, (group, row["checks"])
         assert row["prefix_checks"]["segments"] == seg and row["prefix_checks"]["obx"] == obx

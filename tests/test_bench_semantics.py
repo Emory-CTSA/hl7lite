@@ -73,10 +73,10 @@ def test_import_carries_group_and_semantics(tmp_path):
 
 def test_stamp_new_rows_only():
     r = run_bench.stamp({"task": "tokenize"}, "hl7core-py")
-    assert (r["group"], r["semantics"]) == (1, "tokenize/4")  # ISS-166: per message by default
+    assert (r["group"], r["semantics"]) == (1, "tokenize/5")  # ISS-166: per message by default
     assert run_bench.stamp({"task": "full"}, "hl7core-py")["group"] == 512
     r = run_bench.stamp({"task": "extract"}, "hl7lite")
-    assert (r["group"], r["semantics"]) == (1, "extract/4")
+    assert (r["group"], r["semantics"]) == (1, "extract/5")
     assert run_bench.stamp({"task": "full", "skipped": True}, "hl7core-py") == {"task": "full", "skipped": True, "layer": "app"}
     assert run_bench.stamp({"task": "full", "group": 7, "semantics": "full/9"}, "hl7core") == {
         "task": "full", "group": 7, "semantics": "full/9", "layer": "app"}

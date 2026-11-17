@@ -209,7 +209,7 @@ def test_parse_on_a_runner_without_parse_runs_tokenize_and_is_relabelled(tmp_pat
     spec = {"cmd": "/bin/true --task {task} --out {out}", "tasks": ["tokenize", "extract"]}
     row = run_bench.run_external(argparse.Namespace(budget=0, min_passes=1), "x", spec, "parse", ("g", lst, [f]), 1, tmp_path)[0]
     assert seen["cmd"][seen["cmd"].index("--task") + 1] == "tokenize"
-    assert (row["task"], row["semantics"], row["layer"]) == ("parse", "parse/1", "lib")
+    assert (row["task"], row["semantics"], row["layer"]) == ("parse", "parse/2", "lib")
 
 
 def test_python_operation_row_parses_outside_the_timer(tmp_path):
@@ -226,7 +226,7 @@ def test_python_operation_row_parses_outside_the_timer(tmp_path):
                 assert r["skip_reason"] == "unsupported_op"
                 continue
             assert not r.get("skipped"), r
-            assert (r["semantics"], r["errors"]) == (f"{task}/1", 0)
+            assert (r["semantics"], r["errors"]) == (run_bench.SEMANTICS[task], 0)
             lex = S._lex(f)
             assert r["checks"] == {"segments": lex["segments"], "obx": lex["obx"], "values": None}
     assert a
@@ -296,9 +296,31 @@ def _srow(contestant, task, mps, group=1, cls="adt", **kw):
 def test_summarize_reads_a_tokenize_row_as_parse():
     import summarize
     r = summarize.as_parse(_srow("a", "tokenize", 10.0))
-    assert (r["task"], r["semantics"]) == ("parse", "parse/1")
+    assert (r["task"], r["semantics"]) == ("parse", "parse/2")
     old = _srow("a", "tokenize", 10.0, semantics="tokenize/3")
     assert summarize.as_parse(old) is old
+
+
+# frugal: verifies ISS-165
+def test_old_and_new_operation_tags_stay_apart(tmp_path):
+    """bf3ec28 bump: a tree/1 row and a tree/2 row (same contestant/class) are not merged; tokenize/4 reads as parse/1, apart from
+    parse/2; a stale tag reruns under --resume / the frozen tier."""
+    import summarize
+    prov = {"corpus_id": "c", "harness_version": 1}
+    rows = [_srow("a", "tree", 100.0, semantics="tree/1", ts="2026-11-16T00:00:00+00:00", **prov),
+            _srow("b", "tree", 50.0, semantics="tree/1", ts="2026-11-16T00:00:00+00:00", **prov),
+            _srow("a", "tree", 200.0, ts="2026-11-18T00:00:00+00:00", **prov),
+            _srow("c", "tokenize", 10.0, semantics="tokenize/4", ts="2026-11-16T00:00:00+00:00", **prov),
+            _srow("d", "tokenize", 20.0, ts="2026-11-18T00:00:00+00:00", **prov)]
+    led = tmp_path / "ledger.jsonl"
+    led.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    kept, other = summarize.split_semantics(summarize.load_ledger_rows(led))
+    assert sorted((r["contestant"], r["task"], r["semantics"], r["msgs_per_s"]) for r in kept) == [
+        ("a", "tree", "tree/2", 200.0), ("d", "parse", "parse/2", 20.0)]
+    assert sorted((r["contestant"], r["semantics"], why) for r, why in other) == [
+        ("b", "tree/1", "superseded: tree/1, current is tree/2"), ("c", "parse/1", "superseded: parse/1, current is parse/2")]
+    assert [run_bench.stale_tag(r) for r in rows] == [True, True, False, True, False]
+    assert not run_bench.stale_tag({"task": "tree"}) and not run_bench.stale_tag({"task": "tree", "semantics": "tree/1", "skipped": True})
 
 
 def test_summarize_flags_a_noisy_pair_over_20_percent():

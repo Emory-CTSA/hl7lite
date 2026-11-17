@@ -353,7 +353,7 @@ def check_native_extract_row_counts_and_errors(name, tmp_path):
     assert not row.get("skipped"), row
     assert row["passes"] == 1, row["passes"]
     _, _, _, seg, obx, val = oracle(run_bench.load_records(str(EDGE)))
-    assert row["errors"] == 0 and row["semantics"] == ("extract/4" if _v4(name) else "extract/3")  # ISS-206: cpp pending step 5
+    assert row["errors"] == 0 and row["semantics"] == ("extract/5" if _v4(name) else "extract/3")  # ISS-206: cpp pending step 5
     assert row["checks"] == {"segments": seg, "obx": obx, "values": val}
     assert row["prefix_checks"] == {"segments": seg, "obx": obx, "values": val}
 
@@ -372,7 +372,7 @@ def _lex(path):
 
 
 def check_native_tokenize_row_counts_are_the_lexical_counts(name, fixture, tmp_path):
-    """A smoke `--task tokenize` row through the manifest command: tag tokenize/4 (ISS-180), no errors, checks and prefix_checks = the oracle's lexical counts."""
+    """A smoke `--task tokenize` row through the manifest command: tag tokenize/5 (ISS-180, bf3ec28), no errors, checks and prefix_checks = the oracle's lexical counts."""
     _cmd(name)
     spec = run_bench.load_manifest()[MANIFEST[name]]
     f = FIX / f"{fixture}.hl7"
@@ -381,7 +381,7 @@ def check_native_tokenize_row_counts_are_the_lexical_counts(name, fixture, tmp_p
     row = run_bench.run_external(a, MANIFEST[name], spec, "tokenize", ("g", lst, [f]), 1, tmp_path)[0]
     assert not row.get("skipped"), row
     assert row["passes"] == 1, row["passes"]
-    assert row["errors"] == 0 and row["semantics"] == "tokenize/4"
+    assert row["errors"] == 0 and row["semantics"] == "tokenize/5"
     want = _lex(f)
     assert row["checks"] == want and row["prefix_checks"] == want
 

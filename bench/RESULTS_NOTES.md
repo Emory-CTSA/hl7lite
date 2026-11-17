@@ -65,7 +65,7 @@ as `missing_runner` (run_bench.run_external).
   the stream until 100 records or 1,048,576 record bytes, per SPEC.md; computed untimed before the passes).
 - `segments`: non-empty segments after splitting on \r/\n; libraries use their own segment parser (rust: lenient separators;
   go: normalises \r\n and \r to \n; blank line inside a record would be an error there).
-- `extract` (`extract/4`, ISS-169, ISS-206, see "`extract` audit" below): every field of every PID/PV1/OBR is read (raw text length) and every OBX.5
+- `extract` (`extract/4` work, tagged `extract/5` since the 2026-11-17 timer footprint rule: cpp-split-baseline counts `values` after the timer; ISS-169, ISS-206, see "`extract` audit" below): every field of every PID/PV1/OBR is read (raw text length) and every OBX.5
   repetition/component that is a number by the shared rule (bench/records.py) of an OBX whose OBX-2 is `NM` or `NA` is converted and summed
   (float32 for `NA` in the waveform class, double otherwise; SPEC "extract"); other OBX-2 values convert nothing. **Rows tagged `extract/2` or
   `extract/3` are NOT comparable with `extract/4`** (`extract/3` had no OBX-2 gate: an ST `12` was numeric; `extract/2` was the older per-type rule).
@@ -198,6 +198,8 @@ node-health-level-seven-parser, go-esequiel378-hl7, python-hl7, hl7apy) the tree
 HL7.Dotnetcore validate times `ParseMessage(false)` (bench/SPEC.md "Parse inside the timer"). Timed results: one quiet run per size class,
 `bench/results/operations_class_t1.md` (2026-11-17; its "Rerun list" names the rows this rule changed). The checksums are untimed
 (`--op-checksum`, `run_bench.op_checksum`) and are compared with the lexical oracle by `tests/test_bench_operations.py`.
+Tags: this rule bumped `parse/1`, `get/1`, `tree/1`, `render/1`, `tokenize/4` and `extract/4` to `parse/2`, `get/2`, `tree/2`, `render/2`,
+`tokenize/5` and `extract/5` (`validate/1` kept); rows measured before it keep the old tag and show as superseded until rerun.
 
 Checksum relations to the oracle (fixtures and corpus heads); every pair not listed is exact:
 - `len_le` (decoded text, length shorter where escapes are present): rust-hl7-2 get (its `get` decodes).
