@@ -61,3 +61,22 @@ abi_surface + live abi_compat; reg gate `flock build/meas/timing.lock .venv/bin/
   `tools/test_matrix.sh stage` + packaging. ABI 7 frozen here; ISS-342 depends on S6.
 ABI 7 bookkeeping: HL7C_ABI_VERSION 7 (SOVERSION follows), abi_surface regenerated once with --allow-breaking, pin compat/abi7
 per compat/abi6/README.md, `## ABI 7` in docs/ABI_CHANGES.md; ABI-literal test pins (test_abi.py, test_session.py) move to 7.
+
+## S3/S4 design (planner 2026-11-17; owner Q1-Q5 open)
+- S3: Session::State (session.cpp:274-1201) becomes PlanExtractor::Site in `core/src/extract_site.cpp`, moved as is (in-class
+  bodies, member order, anonymous helpers 37-268 with it). extract.hpp: forward `struct Site;`, trailing unique_ptr member,
+  out-of-line dtor, friend Session. Private facade API: open_site, store_outputs(msg, source_offset, span<RecordBatch*>),
+  site_report, reset_site_report, reset_stream, set_debug_log. No LTO in the build: every per-OBX function stays in the site TU
+  (S0 lesson); attributes only if a screen fails and perf annotate names the helper.
+- Sub-steps, each screened with `tools/gate.py reg BASE HEAD --rows auto --max 1` (screen limit), cycles `--max 9` at S3 end:
+  S3a hook + `tools/rowmap.py` / `.frugal/impact.json` entries; S3b move State into Site; S3c caller batches (O5); S3d header /
+  rejects from the profile (after S2).
+- S4: adt_event, patient_to_bed, message_unrouted/error as StoreBindings (text items for raw slices, fills for derived values,
+  row metadata). Canons byte-identical if: nullable check on empty strings, errors.shape counted only in header()/dtime, first
+  PID/PV1/EVN, no unescape, utf8 rule kept, text-only bindings add nothing to numbers. A canon diff is explained cell by cell in
+  `tests/fixtures/conformance/README.md` and approved by the owner.
+- Scope fixes: `hl7core_pybuild.py` (repo root) scans core/src, no edit; add `tools/rowmap.py`, `tests/test_tools_gate.py`,
+  `.frugal/impact.json`, `core/tests/session_test.cpp` to S3; S4 adds `core/tests/session_test.cpp`.
+- Risks: ADT rows may exceed the screen in S4 (~15 std::function fills vs ~25 direct writes); one extra call per message (S3b).
+- Owner questions: Q1 only multiple_msh and missing_pid can be disabled? Q2 attach Site in S3a? Q3 raw-slice sources as a table in
+  extract_site.cpp (no schema regen)? Q4 if S4 fails the screen on ADT rows: accept or keep the hand-written ADT row?

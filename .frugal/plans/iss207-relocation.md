@@ -106,3 +106,23 @@ AGENTS.md move to eval/ too; AGENTS.md (owner section) and docs/TESTING.md follo
 number decoders get their own directory core/parse/parsers/decoders/ holding f64, ints, f32 and dec (one term: "decoder"; "engine"
 keeps the Engine-interface meaning in dispatch/engines). Q8: split engine.hpp into one header per engine in this relocation (after
 ISS-307 and ISS-328 land). Q9: remove the number forwarders.
+
+## Revision 2026-11-17 at d0cbdab (planner; owner Q10-Q13 open)
+Upstream done: ISS-307, ISS-309..313, ISS-289, ISS-359/360; ISS-342 (S5) waits only on ISS-370 (ISS-238 S6, ABI 7 frozen).
+extract.cpp is 2320 lines (ISS-290 title stale); ISS-238 S3 adds core/src/extract_site.cpp to the parse module.
+Findings: F4 gate.py tree_of/code_files and test_tools_gate hard-code <tree>/bench/runners/hl7core and <tree>/core/*.a (a gate across
+S3 times all rows); F5 test_cabi_wrapper.py assumes one public include root (fix at S5); F6 ~70 Python/shell files compute ROOT
+from their depth (fix in the moving step); F7 scan_test.cpp:121 corpus path via fixtures dir (compile definition at S3); F8 files
+that get RecordSplitter through corpus.hpp must include framing.hpp at S7; F9 clean_install_test stage_sdist_tree lists
+(S2/S4/S5/S10); F11 untracked bench/results files must be committed or dropped before S3; F12 compat/abi7 stand_ins.cmake include
+dirs change at S4/S5.
+Per-step path changes: see the planner's revision list (S1 CMake/impact/test_impact_policy/TESTING; S2 core/CMakeLists 87-110,
+hl7core_pybuild.py:19, packaging guard; S3 rowmap RULES, gate.py, gate_ab.py, impact bench-*, pyproject, F6/F7; S4 cabi target,
+rowmap, test_cabi_wrapper, abi7 glue; S5 rowmap session paths, test_cabi_wrapper include roots, hl7core_pybuild SHARED_SOURCES;
+S8 tools -> eval/perf incl. AGENTS.md owner section and docs/TESTING.md; S9 tests -> eval/tests/python, fixtures dirs, 49 depth fixes).
+Every step: git grep old path strings, frugal index, frugal annotate check.
+Recommended order: (1) S2 now (disjoint from ISS-238); (2) ISS-238 S1..S6; (3) S1; (4) S3 after ISS-371..373 and a clean bench/;
+(5) S4; (6) S5 modules, ISS-343, S6 (ISS-290), S7, S8, S9, S10, docs; (7) ISS-200 B2-B5.
+Owner questions: Q10 C header spelling stays "hl7core/hl7core_c.h" (and bench_c headers as is)? Q11 may S4/S5 edit compat/abi7 build
+glue (not pinned headers/clients)? Q12 gate across S3 just times all rows (no dual-layout code)? Q13 sdist includes
+eval/tests/support for _testing?
