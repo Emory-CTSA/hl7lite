@@ -29,7 +29,8 @@ namespace Hl7Bench
     public enum Op { Get, Tree, Validate, Render }
 
     // The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length).
-    // Keep (--op-checksum only): render stores its output in Last for the untimed round-trip comparison.
+    // Keep (--op-checksum only, untimed): render stores its output in Last for the round-trip comparison, and NHapi's get/tree take the
+    // raw lengths with PipeParser.Encode only then: the timed get/tree touch only the library's model (owner rule 2026-11-17).
     public sealed class OpSum
     {
         public long A, B; public bool Keep; public string Last = "";
@@ -45,6 +46,8 @@ namespace Hl7Bench
         public string Name, Version;
         public ProcessFn Process;
         public Func<string, IParsed> Prep; // frugal: ISS-332  the parse of the operation tasks (null = parse error)
+        // validate of a library that validates only inside its parse call (owner 2026-11-17): the raw record, parsed + validated in the timer
+        public Func<string, IParsed> ValidateRaw;
         public Op[] Ops = Array.Empty<Op>(); // the operations it runs (manifest `tasks`; others: unsupported_op)
     }
 
@@ -369,8 +372,8 @@ namespace Hl7Bench
         // ---- operation tasks (frugal: ISS-332) ----
         // get: MSH-10, PV1-3 and OBX-5 of the last OBX are whole fields (Field.UndecodedValue: raw, every repetition); PID-3.1, PID-5.1, OBR-4.1
         // through GetValue (decoded text: length <= raw; GetValue throws HL7Exception on an absent segment or field: not found). tree: the
-        // library's Segment/Field/Component/SubComponent model, raw UndecodedValue per leaf. render: SerializeMessage(false). validate: none
-        // (HL7-V2 / HL7.Dotnetcore validate only inside ParseMessage, not on a parsed message).
+        // library's Segment/Field/Component/SubComponent model, raw UndecodedValue per leaf. render: SerializeMessage(false). validate: the
+        // timed ParseMessage(false) of the raw record (V2Validate / DcValidate below).
         sealed class V2Parsed : IParsed
         {
             readonly Efferent.HL7.V2.Message m;
@@ -407,6 +410,33 @@ namespace Hl7Bench
                 }
             }
         }
+
+        // validate (owner 2026-11-17): HL7-V2 / HL7.Dotnetcore validate only inside ParseMessage, so the timed call is
+        // `new Message(text).ParseMessage(false)` (validation on). A message it rejects (HL7Exception, or false) is one validation error
+        // (errors = failing messages, as NHapi; a record its parse cannot read also lands here); any other exception is the record's error.
+        sealed class V2Validate : IParsed
+        {
+            readonly string r;
+            public V2Validate(string r) { this.r = r; }
+            public void Run(Op op, OpSum s)
+            {
+                if (op != Op.Validate) throw new NotSupportedException();
+                try { if (!new Efferent.HL7.V2.Message(r).ParseMessage(false)) s.A++; } catch (Efferent.HL7.V2.HL7Exception) { s.A++; }
+            }
+        }
+
+        sealed class DcValidate : IParsed
+        {
+            readonly string r;
+            public DcValidate(string r) { this.r = r; }
+            public void Run(Op op, OpSum s)
+            {
+                if (op != Op.Validate) throw new NotSupportedException();
+                try { if (!new HL7.Dotnetcore.Message(r).ParseMessage(false)) s.A++; } catch (HL7.Dotnetcore.HL7Exception) { s.A++; }
+            }
+        }
+
+        static IParsed Prepare(Lib lib, Op op, string r) => op == Op.Validate && lib.ValidateRaw != null ? lib.ValidateRaw(r) : lib.Prep(r);
 
         static IParsed PrepV2(string rec)
         {
@@ -457,8 +487,10 @@ namespace Hl7Bench
         }
 
         // NHapi: Terser paths of the get reads taken from the root names at parse (generic model: every segment at the root, a repeated name renamed
-        // OBX, OBX2; null = segment absent); a whole field is NhField, `.1` the first component of the first repetition encoded by PipeParser.Encode.
-        // tree: NHapi's model below each field repetition (Varies -> Data, IComposite -> Components, a primitive is a leaf, encoded length).
+        // OBX, OBX2; null = segment absent); timed: the field model (NhModel); the checksum's text: a whole field is NhField, `.1` the first
+        // component of the first repetition encoded by PipeParser.Encode (untimed, Keep).
+        // tree: NHapi's model below each field repetition (Varies -> Data, IComposite -> Components, a primitive is a leaf: timed its value
+        // length, the checksum its encoded length).
         // validate: MessageValidator(DefaultValidation, failOnError false).Validate returns only a bool: a failing message is one error.
         // render: PipeParser.Encode (drops trailing empty fields/components/repetitions).
         static readonly string[] GetS = { "MSH", "PID", "PID", "PV1", "OBR", "OBX" };
@@ -476,11 +508,27 @@ namespace Hl7Bench
             return NHapi.Base.Parser.PipeParser.Encode(t, NhEnc).Length;
         }
 
+        // get, timed: NHapi's field model only (field n's repetitions; `.1` also the first repetition's first component); the sink holds
+        // the model's size. The text (PipeParser.Encode) is the checksum's, after the clock (Keep).
+        static void NhModel(NHapi.Base.Model.ISegment g, int n, bool comp, OpSum s)
+        {
+            if (n > g.NumFields()) return;
+            var reps = g.GetField(n);
+            if (reps.Length == 0) return;
+            if (!comp) { s.A += reps.Length; return; }
+            NHapi.Base.Model.IType t = reps[0] is NHapi.Base.Model.Varies v ? v.Data : reps[0];
+            if (t is NHapi.Base.Model.IComposite c) t = c.Components[0];
+            if (t != null) s.A++;
+        }
+
+        // tree leaves, timed: the primitive's stored value length; Keep (untimed checksum): its encoded (re-escaped) length.
         static void NhLeaves(NHapi.Base.Model.IType t, OpSum s)
         {
             if (t is NHapi.Base.Model.Varies v) t = v.Data;
             if (t is NHapi.Base.Model.IComposite c) { foreach (var x in c.Components) NhLeaves(x, s); }
-            else s.Read(NHapi.Base.Parser.PipeParser.Encode(t, NhEnc).Length);
+            else if (s.Keep) s.Read(NHapi.Base.Parser.PipeParser.Encode(t, NhEnc).Length);
+            else if (t is NHapi.Base.Model.IPrimitive p) s.Read(p.Value?.Length ?? 0);
+            else s.Read(1);
         }
 
         sealed class NhParsed : IParsed
@@ -510,7 +558,8 @@ namespace Hl7Bench
                         {
                             if (path[k] == null) continue;
                             var g = t.GetSegment(path[k]);
-                            s.Read(GetC[k] ? NhFirst(g, GetF[k]) : NhField(g, GetF[k]).Length);
+                            if (s.Keep) s.Read(GetC[k] ? NhFirst(g, GetF[k]) : NhField(g, GetF[k]).Length);
+                            else NhModel(g, GetF[k], GetC[k], s);
                         }
                         break;
                     case Op.Tree:
@@ -556,9 +605,9 @@ namespace Hl7Bench
                 case "dotnet-nhapi":
                     return new Lib { Name = name, Version = "NHapi " + AsmVersion(typeof(NHapi.Base.Parser.PipeParser)) + " (generic), " + fw, Process = ProcNhapi, Prep = PrepNhapi, Ops = new[] { Op.Get, Op.Tree, Op.Validate, Op.Render } };
                 case "dotnet-hl7-v2":
-                    return new Lib { Name = name, Version = "HL7-V2 " + AsmVersion(typeof(Efferent.HL7.V2.Message)) + ", " + fw, Process = ProcV2, Prep = PrepV2, Ops = new[] { Op.Get, Op.Tree, Op.Render } };
+                    return new Lib { Name = name, Version = "HL7-V2 " + AsmVersion(typeof(Efferent.HL7.V2.Message)) + ", " + fw, Process = ProcV2, Prep = PrepV2, ValidateRaw = r => new V2Validate(r), Ops = new[] { Op.Get, Op.Tree, Op.Validate, Op.Render } };
                 case "dotnet-hl7-dotnetcore":
-                    return new Lib { Name = name, Version = "HL7-dotnetcore " + AsmVersion(typeof(HL7.Dotnetcore.Message)) + ", " + fw, Process = ProcDotnetcore, Prep = PrepDc, Ops = new[] { Op.Get, Op.Tree, Op.Render } };
+                    return new Lib { Name = name, Version = "HL7-dotnetcore " + AsmVersion(typeof(HL7.Dotnetcore.Message)) + ", " + fw, Process = ProcDotnetcore, Prep = PrepDc, ValidateRaw = r => new DcValidate(r), Ops = new[] { Op.Get, Op.Tree, Op.Validate, Op.Render } };
                 default:
                     return null;
             }
@@ -669,7 +718,7 @@ namespace Hl7Bench
                         if (!cop.HasValue) { ok = process(r, false, c, ex); if (ok) RawValues(r, c); }
                         else
                         {
-                            var p = lib.Prep(r);
+                            var p = Prepare(lib, cop.Value, r);
                             ok = p != null;
                             if (ok) { try { p.Run(cop.Value, osk); } catch (Exception) { ok = false; } }
                             if (ok && cop.Value == Op.Render)
@@ -739,7 +788,7 @@ namespace Hl7Bench
                         var r = Utf8(raw, o, l);
                         if (op.HasValue) // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
                         {
-                            var p = lib.Prep(r);
+                            var p = Prepare(lib, op.Value, r);
                             bool ok = p != null;
                             if (ok) { try { p.Run(op.Value, new OpSum()); } catch (Exception) { ok = false; } }
                             if (ok) { LexCounts(r, pre); RawValues(r, pre); }
@@ -796,7 +845,7 @@ namespace Hl7Bench
                                 int g1 = Math.Min(g0 + grp, recs.Count), gn = g1 - g0;
                                 for (int j = 0; j < gn; j++) gr[j] = Utf8(raw, recs[g0 + j].o, recs[g0 + j].l);
                                 // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
-                                if (op.HasValue) for (int j = 0; j < gn; j++) prepd[j] = lib.Prep(gr[j]);
+                                if (op.HasValue) for (int j = 0; j < gn; j++) prepd[j] = Prepare(lib, op.Value, gr[j]);
                                 long t0 = Stopwatch.GetTimestamp();
                                 if (op.HasValue)
                                 {

@@ -261,7 +261,8 @@ public class Runner {
     static int opOf(String t) { switch (t) { case "get": return GET; case "tree": return TREE; case "validate": return VALIDATE; case "render": return RENDER; default: return -1; } }
 
     /** The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length);
-     *  `keep` (--op-checksum only) stores the render output in `last`. */
+     *  `keep` (--op-checksum only, untimed) stores the render output in `last`, and get/tree then take the raw lengths with
+     *  PipeParser.encode: the timed get/tree touch only HAPI's model (no encode in the timer, owner rule 2026-11-17). */
     static final class OpSum {
         long a, b; boolean keep; String last = "";
         void read(int len) { if (len > 0) { a++; b += len; } }
@@ -299,11 +300,26 @@ public class Runner {
         return PipeParser.encode(t, ENC).length();
     }
 
-    /** tree leaves: HAPI's model below a field repetition (Varies -> data, Composite -> components); a primitive is a leaf, length as encoded. */
+    /** get, timed: HAPI's field model only (field n's repetitions; `.1` reads also take the first repetition's first component); the
+     *  sink holds the model's size. The text (PipeParser.encode) is the checksum's, after the clock (keep). */
+    static void getModel(Segment g, int n, boolean comp, OpSum s) throws Exception {
+        if (n > g.numFields()) return;
+        Type[] reps = g.getField(n);
+        if (reps.length == 0) return;
+        if (!comp) { s.a += reps.length; return; }
+        Type t = reps[0] instanceof Varies ? ((Varies) reps[0]).getData() : reps[0];
+        if (t instanceof Composite) t = ((Composite) t).getComponent(0);
+        s.a += t == null ? 0 : 1;
+    }
+
+    /** tree leaves: HAPI's model below a field repetition (Varies -> data, Composite -> components); a primitive is a leaf. Timed: its
+     *  stored value's length; keep (untimed checksum): its length as encoded (re-escaped). */
     static void leaves(Type t, OpSum s) throws Exception {
         if (t instanceof Varies) t = ((Varies) t).getData();
         if (t instanceof Composite) { for (Type c : ((Composite) t).getComponents()) leaves(c, s); }
-        else s.read(PipeParser.encode(t, ENC).length());
+        else if (s.keep) s.read(PipeParser.encode(t, ENC).length());
+        else if (t instanceof Primitive) { String v = ((Primitive) t).getValue(); s.read(v == null ? 0 : v.length()); }
+        else s.read(1);
     }
 
     /** validate: HAPI's DefaultValidator reports each diagnostic to this handler; ERROR counts as an error, any other severity a warning. */
@@ -326,7 +342,8 @@ public class Runner {
                 for (int k = 0; k < 6; k++) {
                     if (x.path[k] == null) continue;
                     Segment g = x.t.getSegment(x.path[k]);
-                    s.read(GET_C[k] ? firstComponent(g, GET_F[k]) : rawField(g, GET_F[k]).length());
+                    if (s.keep) s.read(GET_C[k] ? firstComponent(g, GET_F[k]) : rawField(g, GET_F[k]).length());
+                    else getModel(g, GET_F[k], GET_C[k], s);
                 }
                 break;
             case TREE:

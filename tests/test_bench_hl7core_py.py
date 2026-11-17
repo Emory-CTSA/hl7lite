@@ -96,6 +96,24 @@ def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
         assert (ck, errs) == (_want(f, 300), 0), f.name
 
 
+@pytest.mark.parametrize("task", ["parse", "tokenize"])
+def test_hl7core_py_parse_task_has_a_maker(monkeypatch, task):
+    """`parse` (the renamed tokenize, ISS-332) is the pure scan for hl7core-py too: the maker returned None for `parse` and the rows
+    were unsupported_op (operations_class_t1.md). A fake binding: no build needed."""
+    import types
+    calls = []
+    hc = types.ModuleType("hl7core")
+    hc.load_profile = lambda p: None
+    hc.Session = lambda prof: None
+    hb = types.SimpleNamespace(SCAN_MODES=("tokenize-pure",), scan_one=lambda m, md: (calls.append(md), (1, 0, 3, 0, 0, 0, 0))[1])
+    monkeypatch.setitem(__import__("sys").modules, "hl7core", hc)
+    monkeypatch.setattr(run_bench, "_scan_api", lambda: hb)
+    fn = run_bench._make_hl7core_py(task)
+    assert callable(fn)
+    fn("MSH|^~\\&|A\rPID|1")
+    assert calls == ["tokenize-pure"]
+
+
 def test_hl7core_py_scan_is_a_separate_non_comparable_task():
     """frugal: verifies ISS-172  the legacy type-gated float32 C ABI scan stays as `extract-scan` (own tag): its `numbers` differ from
     the definition's numeric tokens on the edge fixture (it decodes by OBX-2 type, not by the shared rule); the counts still agree."""

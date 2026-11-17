@@ -61,14 +61,11 @@ static void process(sv rec, bool extract, Checks& c) {
             acc += (double)total * 0;  // keep total live
             if (isobx) {
                 ++c.obx;
-                if (!f5.empty()) {
-                    c.val += 1 + (long)std::count_if(f5.begin(), f5.end(), [](char ch) { return ch == '~' || ch == '^'; });
+                if (extract && !f5.empty()) {  // `values`: counted after the timer (untimed_counts), as the other runners
                     each_tok(f5, '~', [&](sv rep) {
-                        if (extract) {
-                            if (f2 == "NM") parse_num(rep, acc);
-                            else if (f2 == "NA") each_tok(rep, '^', [&](sv x) { parse_num(x, acc); });
-                            else acc += (double)rep.size();
-                        }
+                        if (f2 == "NM") parse_num(rep, acc);
+                        else if (f2 == "NA") each_tok(rep, '^', [&](sv x) { parse_num(x, acc); });
+                        else acc += (double)rep.size();
                     });
                 }
             }
@@ -120,6 +117,12 @@ struct Baseline {
         void records(std::vector<sv>& out) { split_records(data, out); }
     };
     static bool process(State&, sv rec, bool extract, Checks& c) { ::process(rec, extract, c); return true; }
+    // lexical `values` of an accepted record, after the timer (the harness calls it untimed; segments/obx are the split's own counts)
+    static void untimed_counts(sv rec, Checks& c) {
+        Checks lex;
+        hl7bench::lexical_checks(rec, lex);
+        c.val += lex.val;
+    }
 };
 
 int main(int argc, char** argv) { return hl7bench::run<Baseline>(argc, argv); }

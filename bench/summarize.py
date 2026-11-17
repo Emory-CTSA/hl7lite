@@ -63,7 +63,7 @@ def noisy(rows):
     """{id(row): note} for rows that have a partner (same contestant, task, semantics, class, threads, layer) > NOISY_PCT apart."""
     by = defaultdict(list)
     for r in rows:
-        if r.get("msgs_per_s"):
+        if r.get("msgs_per_s") and not all_rejected(r):
             by[(r.get("contestant"), r.get("task"), r.get("semantics"), r.get("class"), r.get("threads"), r.get("layer"))].append(r)
     out = {}
     for grp in by.values():
@@ -96,14 +96,28 @@ def bytes_per_delimiter(cls):
     return _DELIM_CACHE[cls]
 
 
+def all_rejected(r):
+    """Every timed message failed (errors == messages): the row times the library's rejection, not the operation (e.g. hl7lite
+    tree/extract on hl7-2-large). Its rate cells are marked, not ranked (owner 2026-11-17)."""
+    return bool(r.get("errors")) and bool(r.get("messages")) and r["errors"] >= r["messages"]
+
+
+REJECTED_CELL = "rejected"
+REJECTED_NOTE = "every message rejected: time to reject, not throughput"
+
+
+def rate(r, key, nd=0):
+    return REJECTED_CELL if all_rejected(r) else fmt(r.get(key), nd)
+
+
 def op_table(rows, task, noise):
     """frugal: ISS-334  one operation's table (never mixed with another task): rate, ns per operation (get: per read), the class's
     bytes/msg and bytes per delimiter, so a small-message claim is compared at its own size."""
     out = ["| contestant | version | threads | group | msgs/s | MB/s | ns/op | bytes/msg | B/delim | notes |",
            "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
     per = GET_READS if task == "get" else 1
-    for r in sorted(rows, key=lambda r: (-(r.get("msgs_per_s") or 0), r["contestant"])):
-        ns = r["seconds"] / r["messages"] / per * 1e9 if r.get("seconds") and r.get("messages") else None
+    for r in sorted(rows, key=lambda r: (all_rejected(r), -(r.get("msgs_per_s") or 0), r["contestant"])):
+        ns = r["seconds"] / r["messages"] / per * 1e9 if r.get("seconds") and r.get("messages") and not all_rejected(r) else None
         bpm = r["bytes"] / r["messages"] if r.get("bytes") and r.get("messages") else None
         notes = [noise[id(r)]] if id(r) in noise else []
         if (r.get("group") or 1) > 1 and r.get("p50_us") is not None:
@@ -112,11 +126,11 @@ def op_table(rows, task, noise):
         if r.get("msgs_subset"):
             notes.append(f"first {r['messages']} msgs only (time budget)")
         if r.get("errors"):
-            notes.append(f"{r['errors']} errors")
+            notes.append(REJECTED_NOTE if all_rejected(r) else f"{r['errors']} errors")
         if r.get("capped_bytes"):
             notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
-        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {r.get('group') or 1} | {fmt(r.get('msgs_per_s'))} | "
-                   f"{fmt(r.get('mb_per_s'), 2)} | {fmt(ns)} | {fmt(bpm)} | {fmt(bytes_per_delimiter(r['class']), 2)} | {'; '.join(notes)} |")
+        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {r.get('group') or 1} | {rate(r, 'msgs_per_s')} | "
+                   f"{rate(r, 'mb_per_s', 2)} | {fmt(ns) if not all_rejected(r) else REJECTED_CELL} | {fmt(bpm)} | {fmt(bytes_per_delimiter(r['class']), 2)} | {'; '.join(notes)} |")
     return out
 
 
@@ -153,6 +167,8 @@ def table(rows, foot=None, vs=True, noise=None):
     def ratio(r, b):
         if not vs:  # frugal: ISS-156  columnar `full` vs the hl7lite row-dict rows: not comparable
             return "n/c"
+        if all_rejected(r) or (b and all_rejected(b)):
+            return "-"
         if r is b:
             return "1.0x"
         if b and b.get("mb_per_s") and r.get("mb_per_s") is not None:
@@ -169,7 +185,7 @@ def table(rows, foot=None, vs=True, noise=None):
         if r.get("msgs_subset"):
             notes.append(f"first {r['messages']} msgs only (time budget)")
         if r.get("errors"):
-            notes.append(f"{r['errors']} errors")
+            notes.append(REJECTED_NOTE if all_rejected(r) else f"{r['errors']} errors")
         if r.get("partial"):
             notes.append("partial (rescued from a summary)")
         if r.get("parallel"):
@@ -178,8 +194,8 @@ def table(rows, foot=None, vs=True, noise=None):
             notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
         if foot is not None and r.get("corpus_note"):
             notes.append(f"corpus note [{foot.setdefault(r['corpus_note'], len(foot) + 1)}]")
-        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r.get('layer') or ''} | {r['threads']} | {fmt(r.get('msgs_per_s'))} | "
-                   f"{fmt(r.get('mb_per_s'), 2)} | {fmt(r.get('p50_us'), 1)} | {fmt(r.get('p99_us'), 1)} | "
+        out.append(f"| {r['contestant']} | {r.get('version', '')} | {r.get('layer') or ''} | {r['threads']} | {rate(r, 'msgs_per_s')} | "
+                   f"{rate(r, 'mb_per_s', 2)} | {rate(r, 'p50_us', 1)} | {rate(r, 'p99_us', 1)} | "
                    f"{fmt(r['peak_rss_kb'] / 1024 if r.get('peak_rss_kb') is not None else None, 0)} | {sp} | {'; '.join(notes)} |")
     return out
 

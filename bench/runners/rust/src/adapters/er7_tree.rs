@@ -110,8 +110,9 @@ pub fn process_hl7_2(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractS
 }
 
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332, DES-054)
-// hl7-2: its own get (decoded text: its length), tree() + visit of every leaf node (leaf text re-escaped with er7's escape), validate(),
-// to_er7(). er7: query_path_raw (raw text), the parsed tree is the tree (tree_in_parse: the visit only), to_er7(). The last OBX's
+// hl7-2: its own get (decoded text: its length), tree() + visit of every leaf node (timed: its decoded text length; the checksum
+// re-escapes each leaf with er7's escape, untimed: OpSum::keep), validate(),
+// to_er7(). er7: query_path_raw (raw text), the parsed tree is the tree (tree_in_parse: parse + visit timed, tree_raw_er7), to_er7(). The last OBX's
 // occurrence n is counted at parse time (untimed); the paths are the library's path strings.
 use crate::{Op, OpSum, Parsed};
 
@@ -148,7 +149,7 @@ impl Parsed for Hl72 {
             Op::Tree => {
                 let t = self.m.tree();
                 for n in t.descendants().filter(|n| n.is_leaf() && !msh_separator(n.path())) {
-                    s.leaf(er7::escape::escape(n.text(), sp).len());
+                    s.leaf(if s.keep { er7::escape::escape(n.text(), sp).len() } else { n.text().len() });
                 }
             }
             Op::Validate => {
@@ -181,25 +182,32 @@ impl Parsed for Er7 {
                     s.read(self.m.query_path_raw(p).first().map_or(0, |v| v.len()));
                 }
             }
-            Op::Tree => {
-                for sg in &self.m.segments {
-                    let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
-                    for f in sg.fields.iter().skip(skip) {
-                        for r in &f.repetitions {
-                            for c in &r.components {
-                                for x in &c.subcomponents {
-                                    s.leaf(x.raw.len());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Op::Tree => er7_visit(&self.m, s),
             Op::Validate => return false,
             Op::Render => s.rendered(self.m.to_er7()),
         }
         true
     }
+}
+
+fn er7_visit(m: &Message, s: &mut OpSum) {
+    for sg in &m.segments {
+        let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
+        for f in sg.fields.iter().skip(skip) {
+            for r in &f.repetitions {
+                for c in &r.components {
+                    for x in &c.subcomponents {
+                        s.leaf(x.raw.len());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// er7 tree: the parse is the tree (owner 2026-11-17): parse + visit, timed together.
+pub fn tree_raw_er7(rec: &str, s: &mut OpSum) -> bool {
+    er7::parse(rec).map(|m| er7_visit(&m, s)).is_ok()
 }
 
 pub fn prep_er7(rec: &str) -> Option<Box<dyn Parsed + '_>> {

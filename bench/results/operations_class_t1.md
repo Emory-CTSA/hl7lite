@@ -4,7 +4,7 @@ Synthetic data only. Single thread, one message per call, quiet machine under th
 Units: messages per second (higher is better). n/a = the library has no such operation (minimal-glue rule, bench/SPEC.md).
 Classes: identical ~2 MB samples of whole messages per class (bench/corpus_sample) and hl7-2's own benchmark messages (bench/corpus_repro).
 get/tree/validate/render time only the operation on an already-parsed message (parse untimed); validate is per library, not comparable.
-Java HAPI and the Python libraries run a time-budget prefix of the sample when slow; compare them per class.
+Java HAPI, dotnet-nhapi (9 rows: waveform, mixed render, hl7-2-large) and the Python libraries run a time-budget prefix of the sample when slow; compare them per class.
 † go Bugs5382 render: String() of an unmodified message returns its stored text without re-serializing; kept (owner), not comparable to libraries that serialize.
 
 Logs: build/meas/operations_class_t1.part1.log (all but two .NET contestants; run stopped for laptop sleep) + operations_class_t1b.log (dotnet-hl7-v2, dotnet-hl7-dotnetcore).
@@ -182,6 +182,17 @@ Logs: build/meas/operations_class_t1.part1.log (all but two .NET contestants; ru
 | python-hl7 | 43 | 42 | 37 | n/a | 36 | 39 |
 | dotnet-nhapi | 12 | 40 | 266 | 66,138 | 214 | 12 |
 | hl7apy | 2 | 2 | 1 | 1 | 2 | 2 |
+
+## Next run: full pinned rerun (owner 2026-11-17)
+
+The next run reruns every row (all contestants, operations and classes), single thread and pinned: `run_bench.py` now pins every
+sequential single-thread row to one core, while this run was unpinned (Methods). The harness changes since this run (bench/SPEC.md
+"Timer footprint", "Parse inside the timer") change what several rows time: re-escaping and text rendering moved to the untimed
+checksum (rust-hl7-2, rust-hl7v2, rust-hl7v2-parser tree; rust-hl7v2 render; HAPI/NHapi and hl7apy get/tree); tree of the
+`tree_in_parse` libraries now times parse + visit; dotnet-hl7-v2 / dotnet-hl7-dotnetcore validate now runs (timed `ParseMessage(false)`);
+hl7core-py parse runs (was n/a); cpp-split-baseline counts `values` after the timer; rust-rusthl7 finds the last OBX at parse.
+The tables above are superseded by that rerun; hl7lite tree/extract on hl7-2-large (every record rejected) are marked `rejected` by
+`summarize.py`.
 
 ## Methods
 

@@ -22,6 +22,8 @@ import ledger  # noqa: E402
 import run_bench  # noqa: E402
 import summarize  # noqa: E402
 
+_REAL_RUN_CHILD = run_bench.run_child
+
 MSG = ("MSH|^~\\&|A|B|C|D|20240101||ADT^A01|{i}|P|2.5\rPID|1||X{i}||N\rPV1|1|I|L^1\rOBR|1||A|B|C^D\r"
        "OBX|1|NM|X||{i}")
 
@@ -478,6 +480,26 @@ def test_children_are_pinned_to_the_requested_core():
     finally:
         run_bench._PIN.core = None
     assert p.stdout.strip() == str([cores[-1]])
+
+
+# frugal: verifies REQ-041
+def test_sequential_single_thread_rows_are_pinned_multi_thread_rows_not(env, monkeypatch):
+    # owner 2026-11-17 (SPEC.md "Parallel frozen phase"): a sequential single-thread row is pinned like a parallel worker's
+    monkeypatch.setattr(run_bench, "run_child", _REAL_RUN_CHILD)
+    seen = []
+
+    def fake_run(cmd, **kw):
+        if "--child" in cmd:
+            seen.append((cmd[cmd.index("--threads") + 1], getattr(run_bench._PIN, "core", None), "preexec_fn" in kw))
+        return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+    monkeypatch.setattr(run_bench.subprocess, "run", fake_run)
+    env(names=("python-hl7",))
+    core = min(os.sched_getaffinity(0))
+    assert run_bench.sequential_core() == core
+    assert ("1", core, True) in seen
+    assert [s for s in seen if s[0] != "1"] and all(s[1:] == (None, False) for s in seen if s[0] != "1")
+    assert getattr(run_bench._PIN, "core", None) is None  # released after the loop
 
 
 # frugal: verifies REQ-041

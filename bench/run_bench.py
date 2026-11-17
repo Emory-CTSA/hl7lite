@@ -196,13 +196,20 @@ _LAST = [None]  # render: the last output, compared with the input by op_checksu
 _TERM = re.compile(r"\r\n|\n|\r")
 
 
-def _op(prep, op):
-    """An operation contestant: `prep(m)` is the library's parse (untimed in _work), `op(parsed)` the timed operation."""
+def _op(prep, op, check=None):
+    """An operation contestant: `prep(m)` is the library's parse (untimed in _work), `op(parsed)` the timed operation. `check(parsed,
+    result)` (optional): the checksum sink of an operation whose timed call returns the library's objects only (owner rule
+    2026-11-17: re-escaping and text rendering stay out of the timer); op_checksum runs it after `op`, untimed."""
     def fn(x):
         op(x)
         return _NO_COUNTS  # segments/obx: lexical, of the accepted records, untimed (_COUNT_FN)
-    fn.prep = prep
+    fn.prep, fn.op, fn.check = prep, op, check
     return fn
+
+
+def _raw(m):
+    """prep of a tree whose library builds it in its parse call (owner 2026-11-17): the record itself; the timed op parses + visits."""
+    return m
 
 
 def _leaf_sink(leaves):
@@ -236,7 +243,14 @@ def op_checksum(task, fn, records):
                 seg, obx, val = seg + s, obx + o, val + _lexical_values(m)
                 continue
             n0 = _OPS[1]
-            fn(fn.prep(m))
+            x = fn.prep(m)
+            if getattr(fn, "check", None) is None:
+                fn(x)
+            else:  # the timed call's own sink is dropped; the checksum comes from check (re-escape / text, untimed)
+                keep = list(_OPS)
+                r = fn.op(x)
+                _OPS[:] = keep
+                fn.check(x, r)
             if task == "render":
                 exact += _LAST[0].rstrip("\r\n") == "\r".join(_TERM.split(m))
                 _OPS[1] = n0 + len(_LAST[0].rstrip("\r\n"))
@@ -256,16 +270,6 @@ def _lexical_values(m):
             if len(f) > 5 and f[5]:
                 n += 1 + f[5].count("~") + f[5].count("^")
     return n
-
-
-def _first(segs, name, last=False):
-    hit = None
-    for sg in segs:
-        if sg[0] == name:
-            hit = sg
-            if not last:
-                break
-    return hit
 
 
 def _check_ref():
@@ -466,8 +470,8 @@ def _make_python_hl7(task):
             for y in x:
                 yield from ph_leaves(y)
 
-    def ph_tree(msg):  # parse already yields the nested containers (tree_in_parse): the visit only, MSH-1/MSH-2 skipped
-        for sg in msg:
+    def ph_tree(m):  # the parse yields the nested containers (tree_in_parse): parse + visit timed together, MSH-1/MSH-2 skipped
+        for sg in hl7.parse(m):
             _leaf_sink(ph_leaves(sg[3:] if str(sg[0]) == "MSH" else sg[1:]))
 
     def ph_render(msg):
@@ -477,7 +481,7 @@ def _make_python_hl7(task):
 
     ops = {"get": ph_get, "tree": ph_tree, "render": ph_render}
     if task in ops:
-        return _op(hl7.parse, ops[task])
+        return _op(_raw if task == "tree" else hl7.parse, ops[task])
     return {"tokenize": tok, "parse": tok, "extract": extract}.get(task)
 
 
@@ -534,9 +538,9 @@ def _make_hl7apy(task):
         _commit(numeric, total, touched)
         return len(ch), nobx, nvals
 
-    def ap_field(msg, name, n, last=False):  # frugal: ISS-332  the field's repetitions (ElementProxy) of the first/last segment
-        sg = _first([(c.name, c) for c in msg.children], name, last)
-        return getattr(sg[1], f"{name.lower()}_{n}") if sg is not None else None
+    def ap_field(msg, seg, fld, last=False):  # frugal: ISS-332  the field's repetitions (ElementProxy) of the first/last segment
+        sgs = getattr(msg, seg)  # the library's child access by name (an absent segment: an empty proxy)
+        return getattr(sgs[-1] if last else sgs[0], fld) if len(sgs) else None
 
     def ap_text(f):  # the library's to_er7 of every repetition (to_er7 of the proxy writes the first one only)
         return "~".join([r.to_er7() for r in f]) if f is not None else ""
@@ -545,9 +549,12 @@ def _make_hl7apy(task):
         kids = f[0].children if f is not None and len(f) else ()
         return kids[0].to_er7() if kids and (kids[0].name or "").endswith("_1") else (f[0].to_er7() if f is not None and len(f) and not kids else "")
 
-    def ap_get(msg):
-        _get_sink((ap_text(ap_field(msg, "MSH", 10)), ap_comp1(ap_field(msg, "PID", 3)), ap_comp1(ap_field(msg, "PID", 5)),
-                   ap_text(ap_field(msg, "PV1", 3)), ap_comp1(ap_field(msg, "OBR", 4)), ap_text(ap_field(msg, "OBX", 5, True))))
+    def ap_get(msg):  # timed: the library's field access only; to_er7 (re-escaping) runs in ap_get_check, untimed (owner 2026-11-17)
+        return (ap_field(msg, "msh", "msh_10"), ap_field(msg, "pid", "pid_3"), ap_field(msg, "pid", "pid_5"),
+                ap_field(msg, "pv1", "pv1_3"), ap_field(msg, "obr", "obr_4"), ap_field(msg, "obx", "obx_5", True))
+
+    def ap_get_check(msg, r):
+        _get_sink((ap_text(r[0]), ap_comp1(r[1]), ap_comp1(r[2]), ap_text(r[3]), ap_comp1(r[4]), ap_text(r[5])))
 
     def ap_leaves(e):
         kids = e.children
@@ -557,8 +564,26 @@ def _make_hl7apy(task):
             for k in kids:
                 yield from ap_leaves(k)
 
-    def ap_tree(msg):  # parse_message yields the element tree (tree_in_parse): the visit only, MSH-1/MSH-2 skipped
-        for sg in msg.children:
+    def ap_count(e):  # leaves below e: the library's stored leaf value is read, not re-escaped
+        kids = e.children
+        if not kids:
+            return e.value is not None
+        n = 0
+        for k in kids:
+            n += ap_count(k)
+        return n
+
+    def ap_tree(m):  # parse_message yields the element tree (tree_in_parse): parse + visit timed together, MSH-1/MSH-2 skipped
+        n = 0
+        for sg in parse(m).children:
+            msh = sg.name == "MSH"
+            for f in sg.children:
+                if not (msh and f.name in ("MSH_1", "MSH_2")):
+                    n += ap_count(f)
+        _OPS[0] += n
+
+    def ap_tree_check(m, r):  # the checksum: each leaf's to_er7 (re-escaped raw text), untimed (parsed again here)
+        for sg in parse(m).children:
             _leaf_sink(x for f in sg.children if not (sg.name == "MSH" and f.name in ("MSH_1", "MSH_2")) for x in ap_leaves(f))
 
     def ap_render(msg):
@@ -569,17 +594,17 @@ def _make_hl7apy(task):
     from hl7apy.exceptions import ValidationError
     from hl7apy.validation import Validator
 
-    def ap_validate(msg):  # STRICT rules; the library raises its first error only: errors = failing messages (RESULTS_NOTES.md)
+    def ap_validate(msg):  # hl7apy's Validator (message parsed at validation_level=2, TOLERANT); the library raises its first error only: errors = failing messages (RESULTS_NOTES.md)
         try:
             Validator.validate(msg)
         except ValidationError:
             _OPS[0] += 1
 
-    if task == "validate":  # the message structure (groups) is part of what STRICT checks
+    if task == "validate":  # the message structure (groups) is part of what the Validator checks
         return _op(lambda m: parse_message(m, find_groups=True, validation_level=2), ap_validate)
-    ops = {"get": ap_get, "tree": ap_tree, "render": ap_render}
+    ops = {"get": (ap_get, ap_get_check), "tree": (ap_tree, ap_tree_check), "render": (ap_render, None)}
     if task in ops:
-        return _op(parse, ops[task])
+        return _op(_raw if task == "tree" else parse, *ops[task])
     return {"tokenize": tok, "parse": tok, "extract": extract}.get(task)
 
 
@@ -821,7 +846,7 @@ def _make_hl7core_py(task):
         fn.group, fn.batch = _GROUP[0], batch
         return fn
 
-    if task == "tokenize":  # frugal: ISS-180  None (unsupported) on a build without the pure mode: child_run relabels to tokenize-scan
+    if task in ("tokenize", "parse"):  # frugal: ISS-180  None (unsupported) on a build without the pure mode: child_run relabels to tokenize-scan
         return make_scan_pure() if _pure_scan_available() else None
     if task in ("tokenize-scan", "extract-scan") and hb is None:
         return None
@@ -1938,6 +1963,13 @@ def tier_filter(plan, manifest, ctx, cid_of):
     return todo, len(plan) - len(todo)
 
 
+# frugal: REQ-041
+def sequential_core():
+    """The core a sequential single-thread row's child is pinned to: the first of this process's allowed cores (the first
+    worker slot of run_parallel), derived from os.sched_getaffinity; None where the platform has no affinity call."""
+    return min(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+
+
 def split_phases(plan, manifest):
     """-> (frozen single-thread combinations, the rest), each in plan order. The rest is the measured phase: measured
     contestants and every multi-thread row."""
@@ -2035,8 +2067,13 @@ def orchestrate(a, targets=None, old=()):
                     r["parallel"] = workers
                 record(t, new)
             run_parallel(a, manifest, first, corpus, tmp, workers, record_contended)
-        for t in rest:
-            record(t, run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp))
+        core = sequential_core()
+        for t in rest:  # single-thread rows pinned as a parallel worker's (SPEC.md); multi-thread rows unpinned
+            _PIN.core = core if t[3] == 1 else None
+            try:
+                record(t, run_one(a, manifest, t[0], t[1], corpus[t[2]], t[3], tmp))
+            finally:
+                _PIN.core = None
     if a.out:
         print(f"wrote {a.out} ({len(rows)} rows); equivalence mismatches: {n_mism} (see {eq_path.name})")
     if ctx:

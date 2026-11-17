@@ -102,8 +102,9 @@ macro_rules! tree_walk {
                 true
             }
 
-            /// frugal: ISS-332  tree: the owned model is the tree (tree_in_parse): the visit of every atom, its raw length rebuilt
-            /// with the library's escape (as extract); MSH-1/MSH-2 are not atoms of its MSH (fields[0] = MSH-3... see fld).
+            /// frugal: ISS-332  tree: the owned model is the tree (tree_in_parse): the visit of every atom (timed: its decoded
+            /// length; `keep`, the untimed checksum: the raw length rebuilt with the library's escape, as extract); MSH-1/MSH-2 are
+            /// not atoms of its MSH (fields[0] = MSH-3... see fld).
             pub fn tree(m: &Message, s: &mut OpSum) {
                 let d = &m.delims;
                 for sg in &m.segments {
@@ -112,7 +113,7 @@ macro_rules! tree_walk {
                         for r in &f.reps {
                             for c in &r.comps {
                                 for a in &c.subs {
-                                    s.leaf(atom_len(a, d));
+                                    s.leaf(if s.keep { atom_len(a, d) } else { a.as_text().map_or(0, str::len) });
                                 }
                             }
                         }
@@ -151,11 +152,20 @@ impl Parsed for V2 {
     fn op(&self, op: Op, s: &mut OpSum) -> bool {
         match op {
             Op::Tree => a::w::tree(&self.0, s),
-            Op::Render => s.rendered(String::from_utf8_lossy(&hl7v2::write(&self.0)).into_owned()),
+            Op::Render => s.rendered_bytes(hl7v2::write(&self.0)),
             _ => return false,
         }
         true
     }
+}
+
+/// tree: the parse is the tree (owner 2026-11-17): parse + visit, timed together (hl7v2 and hl7v2-parser).
+pub fn tree_raw_hl7v2(rec: &str, s: &mut OpSum) -> bool {
+    hl7v2::parse(rec.as_bytes()).map(|m| a::w::tree(&m, s)).is_ok()
+}
+
+pub fn tree_raw_hl7v2_parser(rec: &str, s: &mut OpSum) -> bool {
+    hl7v2_parser::parse(rec.as_bytes()).map(|m| b::w::tree(&m, s)).is_ok()
 }
 
 pub fn prep_hl7v2(rec: &str) -> Option<Box<dyn Parsed + '_>> {

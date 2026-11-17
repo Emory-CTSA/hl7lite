@@ -53,15 +53,15 @@ pub fn libs() -> Vec<Lib> {
     vec![
         // records only for the pinned 0.2.0 contestant (ISS-168); its tag stays `rust` (existing --extract-checksum consumers)
         Lib { name: "rust-hl7-parser", tag: "rust", version: ver("hl7-parser 0.2.0"), process: hl7_parser_02::process, records: true,
-              prep: Some(hl7_parser_02::prep), ops: &[Op::Get, Op::Tree] },
+              prep: Some(hl7_parser_02::prep), tree_raw: Some(hl7_parser_02::tree_raw), ops: &[Op::Get, Op::Tree] },
         Lib { name: "rust-hl7-parser-0.3", tag: "rust-hl7-parser-0.3", version: ver("hl7-parser 0.3.0"), process: hl7_parser_03::process, records: false,
-              prep: Some(hl7_parser_03::prep), ops: &[Op::Get, Op::Tree, Op::Render] },
+              prep: Some(hl7_parser_03::prep), tree_raw: Some(hl7_parser_03::tree_raw), ops: &[Op::Get, Op::Tree, Op::Render] },
         Lib { name: "rust-hl7-2", tag: "rust-hl7-2", version: ver("hl7-2 0.3.2 (generic, er7 0.2.2)"), process: er7_tree::process_hl7_2, records: false,
-              prep: Some(er7_tree::prep_hl7_2), ops: &[Op::Get, Op::Tree, Op::Validate, Op::Render] },
+              prep: Some(er7_tree::prep_hl7_2), tree_raw: None, ops: &[Op::Get, Op::Tree, Op::Validate, Op::Render] },
         Lib { name: "rust-er7", tag: "rust-er7", version: ver("er7 0.2.2"), process: er7_tree::process_er7, records: false,
-              prep: Some(er7_tree::prep_er7), ops: &[Op::Get, Op::Tree, Op::Render] },
+              prep: Some(er7_tree::prep_er7), tree_raw: Some(er7_tree::tree_raw_er7), ops: &[Op::Get, Op::Tree, Op::Render] },
         Lib { name: "rust-rusthl7", tag: "rust-rusthl7", version: ver("rust-hl7 0.5.0"), process: rust_hl7::process, records: false,
-              prep: Some(rust_hl7::prep), ops: &[Op::Get, Op::Tree] },
+              prep: Some(rust_hl7::prep), tree_raw: Some(rust_hl7::tree_raw), ops: &[Op::Get, Op::Tree] },
     ]
 }
 
@@ -70,9 +70,9 @@ pub fn libs() -> Vec<Lib> {
 pub fn agpl_libs() -> Vec<Lib> {
     vec![
         Lib { name: "rust-hl7v2", tag: "rust-hl7v2", version: ver("hl7v2 1.5.0 (default features off)"), process: hl7v2::process_hl7v2, records: false,
-              prep: Some(hl7v2::prep_hl7v2), ops: &[Op::Tree, Op::Render] },
+              prep: Some(hl7v2::prep_hl7v2), tree_raw: Some(hl7v2::tree_raw_hl7v2), ops: &[Op::Tree, Op::Render] },
         Lib { name: "rust-hl7v2-parser", tag: "rust-hl7v2-parser", version: ver("hl7v2-parser 1.2.0"), process: hl7v2::process_hl7v2_parser, records: false,
-              prep: Some(hl7v2::prep_hl7v2_parser), ops: &[Op::Tree] },
+              prep: Some(hl7v2::prep_hl7v2_parser), tree_raw: Some(hl7v2::tree_raw_hl7v2_parser), ops: &[Op::Tree] },
     ]
 }
 

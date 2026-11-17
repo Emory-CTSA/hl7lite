@@ -53,7 +53,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
 }
 
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = query (raw_value); tree =
-// the parsed borrowed tree (tree_in_parse, partial: positions, no names): the visit of every subcomponent; render = the library's
+// the parsed borrowed tree (tree_in_parse, partial: positions, no names; parse + visit timed, tree_raw): the visit of every subcomponent; render = the library's
 // MessageBuilder from the parsed message, then its Display. No validate.
 use crate::{Op, OpSum, Parsed};
 
@@ -71,25 +71,32 @@ impl Parsed for P03<'_> {
                     s.read(m.query(q).map_or(0, |v| v.raw_value().len()));
                 }
             }
-            Op::Tree => {
-                for sg in m.segments() {
-                    let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
-                    for f in sg.fields.iter().skip(skip) {
-                        for r in &f.repeats {
-                            for c in &r.components {
-                                for x in &c.subcomponents {
-                                    s.leaf(x.value.len());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Op::Tree => visit(m, s),
             Op::Render => s.rendered(hl7_parser_03::builder::MessageBuilder::from(m).to_string()),
             Op::Validate => return false,
         }
         true
     }
+}
+
+fn visit(m: &Message, s: &mut OpSum) {
+    for sg in m.segments() {
+        let skip = if sg.name == "MSH" { 2 } else { 0 }; // MSH-1, MSH-2: the separators
+        for f in sg.fields.iter().skip(skip) {
+            for r in &f.repeats {
+                for c in &r.components {
+                    for x in &c.subcomponents {
+                        s.leaf(x.value.len());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// tree: the parse is the tree (owner 2026-11-17): parse + visit, timed together.
+pub fn tree_raw(rec: &str, s: &mut OpSum) -> bool {
+    Message::parse_with_lenient_newlines(rec, true).map(|m| visit(&m, s)).is_ok()
 }
 
 pub fn prep(rec: &str) -> Option<Box<dyn Parsed + '_>> {

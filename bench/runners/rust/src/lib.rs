@@ -44,7 +44,9 @@ impl Op {
 }
 
 /// The timed operation's sink: get (found, raw length), tree (leaves, leaf length), validate (errors, warnings), render (-, length).
-/// `keep` (--op-checksum only): render stores its output in `last` for the untimed round-trip comparison.
+/// `keep` (--op-checksum only, untimed): render stores its output in `last` for the round-trip comparison, and an adapter whose timed
+/// operation returns the library's own (decoded) values rebuilds the raw (escaped) lengths of the checksum here, never in the timer
+/// (owner rule 2026-11-17).
 #[derive(Default)]
 pub struct OpSum {
     pub a: u64,
@@ -70,6 +72,14 @@ impl OpSum {
             self.b += len as u64;
         }
     }
+    /// One `render` output as the library's bytes (no text conversion in the timer; `keep` converts for the comparison).
+    #[inline]
+    pub fn rendered_bytes(&mut self, out: Vec<u8>) {
+        self.b += out.len() as u64;
+        if self.keep {
+            self.last = String::from_utf8_lossy(&out).into_owned();
+        }
+    }
     /// One `render` output.
     #[inline]
     pub fn rendered(&mut self, out: String) {
@@ -88,6 +98,27 @@ pub trait Parsed {
 /// The library's parse for the operation tasks (None = parse error).
 pub type PrepFn = for<'a> fn(&'a str) -> Option<Box<dyn Parsed + 'a>>;
 
+/// frugal: ISS-332  tree of a library whose tree is its parse result (owner 2026-11-17): parse + visit in one call, timed together;
+/// false = the parse failed (one error, timed as a parse row's).
+pub type TreeFn = fn(&str, &mut OpSum) -> bool;
+
+/// The raw record of a `tree_raw` library: nothing is parsed before the clock.
+struct RawTree<'a>(&'a str, TreeFn);
+
+impl Parsed for RawTree<'_> {
+    fn op(&self, op: Op, s: &mut OpSum) -> bool {
+        op == Op::Tree && (self.1)(self.0, s)
+    }
+}
+
+/// The untimed preparation of one record for `op`: the library's parse, or for the tree of a `tree_raw` library the raw text.
+pub fn prepare<'a>(lib: &Lib, op: Op, r: &'a str) -> Option<Box<dyn Parsed + 'a>> {
+    match (op, lib.tree_raw) {
+        (Op::Tree, Some(t)) => Some(Box::new(RawTree(r, t))),
+        _ => (lib.prep?)(r),
+    }
+}
+
 pub struct Lib {
     /// manifest contestant name (= --lib value), written into the row
     pub name: &'static str,
@@ -99,6 +130,8 @@ pub struct Lib {
     pub records: bool,
     /// frugal: ISS-332  the parse of the operation tasks and the operations it supports (manifest `tasks`; others: unsupported_op)
     pub prep: Option<PrepFn>,
+    /// the tree is the parse result: Some = the tree task times parse + visit (TreeFn), not the visit of an untimed parse
+    pub tree_raw: Option<TreeFn>,
     pub ops: &'static [Op],
 }
 // Canonical split (bench/SPEC.md): separator = run of >=2 line terminators (\n or \r\n); pieces trimmed of \r/\n only.
@@ -240,7 +273,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                 let r = String::from_utf8_lossy(&raw[o..o + l]);
                 let ok = match op {
                     None => { let ok = process(&r, false, &mut c, &mut ex); if ok { raw_values(&r, &mut c); } ok }
-                    Some(op) => match (lib.prep.unwrap())(&r) {
+                    Some(op) => match prepare(lib, op, &r) {
                         None => false,
                         Some(p) => {
                             let b0 = os.b;
@@ -314,7 +347,6 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         eprintln!("usage: --task parse|tokenize|extract|records|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N]");
         std::process::exit(2);
     }
-    let prep = lib.prep;
     let extract = task == "extract";
     let records = task == "records"; // frugal: ISS-168
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
@@ -339,7 +371,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                 } else if let Some(op) = op { // frugal: ISS-332  untimed parse + operation; lexical counts of an accepted record
                     let r = String::from_utf8_lossy(&raw[o..o + l]);
                     let mut os = OpSum::default();
-                    if (prep.unwrap())(&r).is_some_and(|p| p.op(op, &mut os)) {
+                    if prepare(&lib, op, &r).is_some_and(|p| p.op(op, &mut os)) {
                         lex_counts(r.as_bytes(), &mut pre.seg, &mut pre.obx);
                         raw_values(&r, &mut pre);
                     }
@@ -410,7 +442,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
                         }).collect();
                         oks.clear();
                         // frugal: ISS-332  operation tasks: the library parses the call's records before the clock starts
-                        let parsed: Vec<Option<Box<dyn Parsed + '_>>> = match op { Some(_) => gr.iter().map(|r| (prep.unwrap())(r)).collect(), None => Vec::new() };
+                        let parsed: Vec<Option<Box<dyn Parsed + '_>>> = match op { Some(o) => gr.iter().map(|r| prepare(&lib, o, r)).collect(), None => Vec::new() };
                         let t0 = Instant::now();
                         if let Some(op) = op {
                             for p in &parsed {

@@ -232,6 +232,46 @@ def test_python_operation_row_parses_outside_the_timer(tmp_path):
     assert a
 
 
+@pytest.mark.parametrize("task", ["get", "tree"])
+def test_hl7apy_timed_operation_does_not_re_escape(task):
+    """Owner rule 2026-11-17: the timed get/tree is the library's own access/visit; to_er7 (re-escaping each value or leaf) runs only in
+    the untimed checksum step (`fn.check`), whose result the oracle tests above keep exact."""
+    import sys
+    if "hl7apy" not in S._inproc():
+        pytest.skip("hl7apy not installed")
+    fn = run_bench.MAKERS["hl7apy"](task)
+    parsed = [x for f in OPS_FIX for m in run_bench.load_records(str(S._fix(f)))
+              if (x := run_bench._prep_one(fn.prep, m)) is not run_bench._BAD]
+    assert parsed and fn.check is not None
+    hits = []
+
+    def prof(frame, event, arg):
+        if event == "call" and frame.f_code.co_name in ("to_er7", "_escape_value"):
+            hits.append(frame.f_code.co_name)
+
+    sys.setprofile(prof)
+    try:
+        for x in parsed:
+            fn(x)
+    finally:
+        sys.setprofile(None)
+    assert hits == []
+
+
+@pytest.mark.parametrize("name", ["python-hl7", "hl7apy"])
+def test_tree_in_parse_tree_times_the_parse(name):
+    """Owner 2026-11-17: a library whose parse call builds its tree times parse + visit; its prep hands over the raw record (no
+    untimed parse), while get keeps the untimed parse."""
+    if name not in S._inproc():
+        pytest.skip(f"{name} not installed")
+    tree, get = run_bench.MAKERS[name]("tree"), run_bench.MAKERS[name]("get")
+    assert tree.prep is run_bench._raw and get.prep is not run_bench._raw
+    m = run_bench.load_records(str(S._fix("adt")))[0]
+    assert tree.prep(m) is m
+    with pytest.raises(Exception):  # the parse runs inside the timed call: a broken record raises there (one timed error)
+        tree("not an HL7 message")
+
+
 def test_python_op_contestants_have_prep():
     if "python-hl7" not in S._inproc():
         pytest.skip("python-hl7 not installed")
@@ -280,6 +320,24 @@ def test_summarize_one_table_per_operation_get_ns_per_read(tmp_path):
     assert "| lib | 1 | 1 | 1 | 1,000 |" in get and "| 166,667 | 177 |" in get  # 1 ms per call / 6 reads; bytes/msg
     assert "parse" not in get.split("| contestant")[1]
     assert "### validate / adt / v1 (NON-COMPARABLE" in md and "### validate / adt / v2 (NON-COMPARABLE" in md
+
+
+def test_summarize_marks_an_all_error_row_as_time_to_reject(tmp_path):
+    """errors == messages (hl7lite tree on hl7-2-large): the rate is the time to reject, not throughput: marked, ranked last."""
+    import summarize
+    bad = _srow("lite", "tree", 5000.0, errors=1000)
+    ok = _srow("lib", "tree", 1000.0)
+    assert summarize.all_rejected(bad) and not summarize.all_rejected(ok)
+    assert not summarize.all_rejected(_srow("lib", "tree", 1000.0, errors=999))
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps([bad, ok]))
+    p = subprocess.run([S.sys.executable, str(S.BENCH / "summarize.py"), str(rep), "--synthetic", "--out", str(tmp_path / "r.md")],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-300:]
+    tree = (tmp_path / "r.md").read_text().split("## Task: tree")[1].split("\n## ")[0]
+    rows = [ln for ln in tree.splitlines() if ln.startswith("| lib |") or ln.startswith("| lite |")]
+    assert rows[0].startswith("| lib |") and "5,000" not in rows[1]
+    assert "| rejected | rejected | rejected |" in rows[1] and summarize.REJECTED_NOTE in rows[1]
 
 
 # ---------------------------------------------------------------- repro corpus (ISS-335)

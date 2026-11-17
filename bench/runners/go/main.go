@@ -40,7 +40,7 @@ func selectLib(args []string) ([]string, bool) {
 		case "go-esequiel378-hl7":
 		case "go-bugs5382-hl7":
 			contestant, ckTag, libVersion, processFn, hasRecords = "go-bugs5382-hl7", "go-bugs5382-hl7", bugsVersion, processBugs, false
-			prepFn, libOps = prepBugs, map[int]bool{opGet: true, opTree: true, opRender: true} // frugal: ISS-332
+			prepFn, libOps, treeRaw = prepBugs, map[int]bool{opGet: true, opTree: true, opRender: true}, nil // frugal: ISS-332
 		default:
 			return nil, false
 		}
@@ -545,7 +545,7 @@ func main() {
 						if opK != 0 { // frugal: ISS-332  the library parses the call's records before the clock starts
 							parsed = parsed[:0]
 							for _, r := range recs[g0:g1] {
-								parsed = append(parsed, prepFn(r))
+								parsed = append(parsed, prepare(r, opK))
 							}
 						}
 						t0 := time.Now()

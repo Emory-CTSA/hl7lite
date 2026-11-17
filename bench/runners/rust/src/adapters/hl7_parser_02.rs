@@ -74,7 +74,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
 
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = query_value (no segment
 // occurrence in its query syntax: the last OBX is the last of the library's OBX list, field 5 via its field API); tree = the parsed
-// position tree (tree_in_parse, partial: positions, no names): the visit of every sub-component. No validate, no render.
+// position tree (tree_in_parse, partial: positions, no names; parse + visit timed, tree_raw): the visit of every sub-component. No validate, no render.
 use crate::{Op, OpSum, Parsed};
 
 struct P02<'s>(ParsedMessage<'s>);
@@ -92,26 +92,33 @@ impl Parsed for P02<'_> {
                 }
                 s.read(m.segments.get("OBX").and_then(|g| g.0.last()).and_then(|x| x.field(nz(5))).map_or(0, |f| f.source(m.source).len()));
             }
-            Op::Tree => {
-                for (name, segs) in m.segments.iter() {
-                    for sg in segs.0.iter() {
-                        let skip = if *name == "MSH" { 1 } else { 0 }; // its MSH fields start at MSH-2
-                        for f in sg.fields.iter().skip(skip) {
-                            for r in &f.repeats {
-                                for c in &r.components {
-                                    for x in &c.sub_components {
-                                        s.leaf(x.range.len());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Op::Tree => visit(m, s),
             _ => return false,
         }
         true
     }
+}
+
+fn visit(m: &ParsedMessage, s: &mut OpSum) {
+    for (name, segs) in m.segments.iter() {
+        for sg in segs.0.iter() {
+            let skip = if *name == "MSH" { 1 } else { 0 }; // its MSH fields start at MSH-2
+            for f in sg.fields.iter().skip(skip) {
+                for r in &f.repeats {
+                    for c in &r.components {
+                        for x in &c.sub_components {
+                            s.leaf(x.range.len());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// tree: the parse is the tree (owner 2026-11-17): parse + visit, timed together.
+pub fn tree_raw(rec: &str, s: &mut OpSum) -> bool {
+    ParsedMessage::parse(rec, true).map(|m| visit(&m, s)).is_ok()
 }
 
 pub fn prep(rec: &str) -> Option<Box<dyn Parsed + '_>> {
