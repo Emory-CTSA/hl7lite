@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/corpus.hpp"
 #include "hl7core/extract.hpp"
+#include "hl7core/framing.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/session.hpp"
@@ -153,54 +153,6 @@ hl7c_status store(hl7c_extractor* e, hl7c_batch* b, const char* msg, std::int64_
   }
 }
 
-// Message spans (offset, length) of a whole-file buffer (hl7c_split_buffer). false: unknown mode.
-// frugal: ISS-132
-bool split_spans(std::string_view buf, int32_t mode, std::vector<std::pair<std::int64_t, std::int64_t>>& out) {
-  // leading whitespace and trailing blank lines trimmed (spaces before the last terminator stay); blank pieces dropped
-  auto push = [&](std::size_t b, std::size_t e) {
-    while (b < e && (buf[b] == '\r' || buf[b] == '\n' || buf[b] == ' ' || buf[b] == '\t')) ++b;
-    for (std::size_t k = e; k > b; --k) {
-      const char c = buf[k - 1];
-      if (c == '\r' || c == '\n') e = k - 1;
-      else if (c != ' ' && c != '\t') break;
-    }
-    std::size_t k = b;
-    while (k < e && (buf[k] == ' ' || buf[k] == '\t')) ++k;
-    if (k < e) out.emplace_back(static_cast<std::int64_t>(b), static_cast<std::int64_t>(e - b));
-  };
-  if (mode == HL7C_SPLIT_AUTO) mode = buf.find('\x0b') != std::string_view::npos ? HL7C_SPLIT_MLLP : HL7C_SPLIT_MSH;
-  switch (mode) {
-    case HL7C_SPLIT_BLANK: {
-      hl7core::RecordSplitter sp(buf);
-      std::string_view r;
-      while (sp.next(r)) out.emplace_back(r.data() - buf.data(), static_cast<std::int64_t>(r.size()));
-      return true;
-    }
-    case HL7C_SPLIT_MLLP: {
-      std::size_t p = 0;
-      while ((p = buf.find('\x0b', p)) != std::string_view::npos) {
-        const std::size_t b = p + 1;
-        std::size_t e = buf.find('\x1c', b);
-        if (e == std::string_view::npos) e = buf.size();
-        push(b, e);
-        p = e;
-      }
-      return true;
-    }
-    case HL7C_SPLIT_MSH: {
-      std::size_t start = 0;
-      for (std::size_t i = 0; i + 3 <= buf.size(); ++i) {
-        if ((i == 0 || buf[i - 1] == '\r' || buf[i - 1] == '\n') && buf.compare(i, 3, "MSH") == 0) {
-          push(start, i);
-          start = i;
-        }
-      }
-      push(start, buf.size());
-      return true;
-    }
-    default: return false;
-  }
-}
 
 // frugal: ISS-225  names of HL7C_ENUM_ITEM_KIND (0 none, then HL7C_ITEM_*) and HL7C_ENUM_SPLIT (HL7C_SPLIT_*), by value
 // frugal: ISS-283  6 text and 7 fill are named, not bindable; 8..11 the row-metadata kinds
@@ -216,6 +168,10 @@ static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 
 constexpr const char* kSplitNames[] = {"auto", "blank", "mllp", "msh"};
 static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP == 2 && HL7C_SPLIT_MSH == 3 &&
               std::size(kSplitNames) == HL7C_SPLIT_MSH + 1);
+// frugal: ISS-309
+using hl7core::SplitMode;
+static_assert(HL7C_SPLIT_AUTO == static_cast<int>(SplitMode::automatic) && HL7C_SPLIT_BLANK == static_cast<int>(SplitMode::blank) &&
+              HL7C_SPLIT_MLLP == static_cast<int>(SplitMode::mllp) && HL7C_SPLIT_MSH == static_cast<int>(SplitMode::msh));
 // frugal: ISS-242  HL7C_ENUM_FAMILY: hl7c_kind_info.family
 constexpr const char* kFamilyNames[] = {"bed", "adt", "patient"};
 static_assert(HL7C_FAMILY_BED == 0 && HL7C_FAMILY_ADT == 1 && HL7C_FAMILY_PATIENT == 2 && std::size(kFamilyNames) == HL7C_FAMILY_PATIENT + 1);
@@ -648,7 +604,8 @@ hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64
   if (!n) return err(HL7C_E_ARG, 6);
   try {
     std::vector<std::pair<std::int64_t, std::int64_t>> sp;
-    if (!split_spans(std::string_view(buf ? buf : "", static_cast<std::size_t>(len)), split, sp)) return err(HL7C_E_RANGE, split);
+    if (!hl7core::split_buffer(std::string_view(buf ? buf : "", static_cast<std::size_t>(len)), static_cast<hl7core::SplitMode>(split), sp))
+      return err(HL7C_E_RANGE, split);
     for (std::size_t i = 0; i < sp.size() && static_cast<std::int64_t>(i) < cap; ++i) {
       offsets[i] = sp[i].first;
       lengths[i] = sp[i].second;

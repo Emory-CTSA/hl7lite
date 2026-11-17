@@ -68,3 +68,29 @@ def test_optional_components_are_absent_not_required():
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+
+
+# frugal: verifies ISS-309
+def test_split_buffer_spans_match_core_per_mode():
+    """_core.split_buffer (hl7c_split_buffer -> hl7core::split_buffer) gives the core records, as core/tests/corpus_test.cpp pins."""
+    a, b = b"MSH|^~\\&|A\rPID|1\r", b"MSH|^~\\&|B\rOBX|1\r"
+    two = [a[:-1], b[:-1]]
+    mllp = b"\x0b" + a + b"\x1c\r" + b"junk\x0b" + b + b"\x1c\r"
+    cases = [
+        ("msh", a + b, two),
+        ("auto", a + b"\n\n  \n" + b, two),
+        ("blank", a + b"\n\n" + b + b"\n\n", two),
+        ("blank", a + b, [(a + b)[:-1]]),
+        ("mllp", mllp, two),
+        ("auto", mllp, two),
+        ("msh", b"MSH|x \r\n\r\n", [b"MSH|x "]),  # space before the last terminator stays
+        ("auto", b"", []),
+    ]
+    for mode, buf, want in cases:
+        off, ln = hl7core._core.split_buffer(buf, mode)
+        assert [buf[o:o + n] for o, n in zip(off, ln)] == want, mode
+    many = b"".join(a for _ in range(1000))  # more spans than the first capacity guess (len/256 + 1)
+    off, ln = hl7core._core.split_buffer(many, "msh")
+    assert len(off) == 1000 and len(ln) == 1000
+    with pytest.raises(ValueError, match="split: auto | blank | mllp | msh"):
+        hl7core._core.split_buffer(a, "nope")

@@ -279,3 +279,30 @@ TEST_CASE("corpus split equals the memchr form on terminator soup of every lengt
       same_as_reference(string_view(buf.get(), t.size()));
     }
 }
+
+// frugal: verifies ISS-309
+TEST_CASE("framing split_buffer per mode (auto, blank, mllp, msh, trimming, unknown mode)") {
+  auto spans = [](const string& buf, SplitMode mode) {
+    std::vector<std::pair<std::int64_t, std::int64_t>> sp;
+    REQUIRE(split_buffer(buf, mode, sp));
+    Recs out;
+    for (const auto& [o, l] : sp) out.push_back(buf.substr(static_cast<std::size_t>(o), static_cast<std::size_t>(l)));
+    return out;
+  };
+  const string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";
+  const Recs two{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"};
+  CHECK(spans(a + b, SplitMode::msh) == two);
+  CHECK(spans(a + "\n\n  \n" + b, SplitMode::automatic) == two);
+  CHECK(spans(a + "\n\n" + b + "\n\n", SplitMode::blank) == two);
+  CHECK(spans(a + b, SplitMode::blank).size() == 1);  // no blank line: one record
+  const string mllp = "\x0b" + a + "\x1c\r" + "junk\x0b" + b + "\x1c\r";
+  CHECK(spans(mllp, SplitMode::mllp) == two);
+  CHECK(spans(mllp, SplitMode::automatic).size() == 2);
+  CHECK(spans("\x0b" + a + b, SplitMode::mllp).size() == 1);  // unterminated frame runs to the end
+  CHECK(spans("", SplitMode::automatic).empty());
+  CHECK(spans("\r\n \n", SplitMode::msh).empty());
+  CHECK(spans("  \t MSH|x \r\n\r\n", SplitMode::msh) == Recs{"MSH|x "});  // spaces before the last terminator stay
+  std::vector<std::pair<std::int64_t, std::int64_t>> sp;
+  CHECK_FALSE(split_buffer("MSH|x", static_cast<SplitMode>(99), sp));
+  CHECK(sp.empty());
+}

@@ -130,7 +130,7 @@ flowchart TD
   capi -->|hl7c_extractor| extractor
   capi -->|hl7c_profile; check_site_profile| profile
   capi -->|hl7c_batch| batch
-  capi -->|split_spans| splitter
+  capi -->|split_buffer| splitter
 
   bedrows --> message
   bedrows --> resolver
@@ -254,7 +254,7 @@ unless stated.
 | `hl7c_session`, `HL7C_SESSION_NO_PATIENT_TO_BED/NO_ADT`, `hl7c_session_create/free/bed_count/bed_kind` | hl7core_c.h | streaming ingest handle (holds a `BedRowBuilder` until phase 2); output switches; bed outputs | B, T | header comment cites bed_rows.hpp (N12) | cabi; N3 | |
 | `HL7C_BED_*` (6), `HL7C_WARN_COUNT`, `hl7c_outcome` | hl7core_c.h | reject/count codes; per-message result incl. `warn[5]` (ISS-242) | B, T | NAME (Bed* on the new Session, N3) | `HL7C_BED_*` / `HL7C_ENUM_BED_ERROR` -> `Session*` names while ABI 6 is unreleased (Q10) | |
 | `hl7c_session_add`, `hl7c_session_add_many` | hl7core_c.h | add one / n messages with source offsets | B, T; `add`: no C test | - | done 4b8ba2e: `add_many` added (ISS-208), `hl7c_session_add_buffer` removed (R17) | |
-| `HL7C_SPLIT_*` (4), `hl7c_split_buffer` | hl7core_c.h | message spans of a whole-file buffer | B (`split_buffer`, `add_buffer`), T; no C test | logic in c_api.cpp `split_spans` | forwarder to core/parse/framing (R17, not started) | owner 2026-11-06: libhl7core-c does not expose buffer splitting (superseded by R17) |
+| `HL7C_SPLIT_*` (4), `hl7c_split_buffer` | hl7core_c.h | message spans of a whole-file buffer | B (`split_buffer`, `add_buffer`), T; no C test | logic in core `hl7core::split_buffer` (framing.cpp, ISS-309) | forwarder (c_api.cpp) | owner 2026-11-06: libhl7core-c does not expose buffer splitting (superseded by R17) |
 | `hl7c_session_reset_stream`, `hl7c_session_take`, `HL7C_SESSION_TAKE_FIXED` (4) | hl7core_c.h | new DST fold stream; move batches out (one form, `bed_count + 4`) | B, T; `reset_stream`: no C test | - | done 4b8ba2e (R9: one take form) | |
 | `hl7c_session_counter`, `hl7c_session_reset_report`, `hl7c_session_set_debug_log` | hl7core_c.h | counters by name (one enumeration); zero; debug sink | B, T; `reset_report`, `set_debug_log`: no C test | - | done 4b8ba2e (R9): replaces `hl7c_session_report/get_report/counter_count`, `HL7C_COUNTERS_*` | |
 | `hl7c_type` (15; `HL7C_T_UINT32 = 14`, ISS-212) | hl7core_schema.h | column value types | B, T | - | core/generated/records | |
@@ -267,7 +267,7 @@ Owner, 2026-10-31: the C ABI gets its own top-level directory, `cabi/` (libhl7co
 
 - `check_bindings` / `store` (extractor bind validation and message-to-column store): move into `PlanExtractor` (bind validation
   is core logic, CON-010).
-- `split_spans`: move to core/parse/framing; `hl7c_split_buffer` stays a forwarder.
+- `split_spans`: moved to core `split_buffer` (framing.hpp, ISS-309); `hl7c_split_buffer` is a forwarder.
 - `struct hl7c_session` holds a `BedRowBuilder` and profile load calls `check_site_profile` (N7 done ISS-288): the builder goes at the phase-2 switch / 5f.
 
 Role of the C ABI: DES-008 (CAP-004, REQ-027): "schema files plus a plain C ABI plus a conformance suite"; REQ-067, REQ-069.
@@ -277,7 +277,7 @@ Role of the C ABI: DES-008 (CAP-004, REQ-027): "schema files plus a plain C ABI 
 | What the C ABI is for | the one interface every language can load at run time with no compiled glue (ctypes/cffi, Julia, Go cgo, Rust FFI, Java Panama, C#, R, MATLAB); zero-copy buffers, `hl7c_status` errors with no input text, `HL7C_ABI_VERSION` check | - | |
 | Languages that can use the C++ API directly | only through C++ glue built with the core's compiler and standard library | - | |
 | Python route | `_core` calls only hl7core_c.h; `_bench` calls C++ directly (bench.cpp includes extract.hpp, message.hpp, text.hpp, time.hpp) | (A) keep Python on the C ABI | Owner, 2026-11-06: keep the C ABI (A). Decided (owner Q5, 2026-11-14): CON-011 stays as written; rewrite `_bench` over the C ABI (a C ABI client or a C++ executable, as R23 planned) |
-| Order | - | audit first: `check_bindings`, `store`, `split_spans` move into core | still open (R17) |
+| Order | - | audit first: `check_bindings`, `store` move into core (`split_spans` done, ISS-309) | still open (R17) |
 
 ### 1.2 C components outside the ABI
 
@@ -630,7 +630,7 @@ done <commit/items> / partly: what is left / not started / deferred / superseded
 | R14 | SIMD tiers and -march | Baseline `-march=x86-64-v3`; scalar and SSE2 compiled and test-forced via `Scan`; function multi-versioning on the tiered kernels when AVX-512 hardware is available; `HL7CORE_MARCH=native` for host-only benchmarks; Debug same flags; window sizes as template parameters; one `simd/` selection header | CON-007, REQ-065, REQ-069 | agreed: x86-64-v3 baseline, scalar + SSE2 + AVX2 tiers, multi-versioning; AVX-512 deferred. Decided (owner Q4, 2026-11-14): with R24 below | baseline done (every build type gets `-march`, ISS-291); multi-versioning, `simd/` header, template window sizes not started (step 8) |
 | R15 | Spec validation | Deferred: a compact `required \| max_reps \| max_len \| type` table per (version, segment, field) next to `routing_tables.hpp`, walked after `parse()`; `ParseOptions` flag + `validation` counter group; off by default | CAP-008, REQ-056 | deferred until the hl7 spec YAML is updated | deferred (CAP-008 childless) |
 | R16 | Docs and items | Re-word stale docs (ARCHITECTURE, PROFILES, HL7CORE_PY, about 18 docs naming old paths); apply GLOSSARY renames (ISS-200); re-word ISS-207, 182, 184, 202, 203; `docs/API_REVIEW.pdf` generated (gitignore) | ISS-200, 207, 010 | agreed | not started (step 11). Also item status drift (N13): ISS-203, 208, 212, 213, 215, 222-231 `accepted` though landed; ISS-202 superseded by ISS-234 (Q11) |
-| R17 | Framing and the C ABI as a wrapper | framing (`RecordSplitter`, `split_spans`) in core/parse/framing; C ABI keeps `hl7c_split_buffer` as a forwarder, drops `hl7c_session_add_buffer`; `MappedFile` to tools; cabi holds no logic; a lint enforces it | ISS-207, 208 | agreed: C ABI is a wrapper only | partly: `add_buffer` dropped (4b8ba2e). Left: `split_spans`, `check_bindings`, `store` in c_api.cpp (move bind validation into `PlanExtractor`, CON-010); `MappedFile` in core; no lint (step 9) |
+| R17 | Framing and the C ABI as a wrapper | framing (`RecordSplitter`, `split_spans`) in core/parse/framing; C ABI keeps `hl7c_split_buffer` as a forwarder, drops `hl7c_session_add_buffer`; `MappedFile` to tools; cabi holds no logic; a lint enforces it | ISS-207, 208 | agreed: C ABI is a wrapper only | partly: `add_buffer` dropped (4b8ba2e). `split_spans` moved to core `split_buffer` (ISS-309). Left: `check_bindings`, `store` in c_api.cpp (move bind validation into `PlanExtractor`, CON-010); `MappedFile` in core; no lint (step 9) |
 | R18 | Legacy record layouts | Drop the five legacy records: 12 -> 7 | ISS-208, REQ-056 | agreed | done 4b8ba2e |
 | R19 | Compat layer | None left after R3 and golden files; compat.py to eval/tests/python | ISS-203 (retired) | agreed | done in substance (no golden files: ISS-203 retired); tests/hl7lite (18 files) still run via compat (R26) |
 | R20 | Persistence | DES-008 restated; schemagen keeps the DDL emitters (tools/pipeline/ddl); `tools/pipeline` = Python `hl7core.pipeline` (file(s) -> Session -> Parquet / HDF5 / TSDB, CLI `hl7core-pipeline`); no writers in libhl7core; ISS-009 retired | DES-008, CAP-003/004/007, ISS-009 | agreed (DDL for rapids and TSDB). Decided (owner Q7, 2026-11-14): code part "deferred: out of scope A" (TODO.md plan outline: "File/DB output is out of scope for A"); DDL emitters stay until step 10 | items done (ISS-209, ec28bc8); code not started |
