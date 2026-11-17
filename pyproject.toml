@@ -4,4 +4,5 @@
 [tool.pytest.ini_options]
 testpaths = ["tests", "bindings/python/tests"]
 addopts = "-v -m 'not slow'"
-markers = ["slow: takes more than about 10 seconds; excluded by default, run with -m slow"]
+markers = ["slow: takes more than about 10 seconds; excluded by default, run with -m slow",
+           "bench: benchmark-harness test (tests/test_bench_*, except the hl7core ones); excluded by default, run by naming the file or -m bench"]

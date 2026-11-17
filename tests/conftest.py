@@ -59,6 +59,33 @@ def pytest_configure(config):
     config._hl7lite_version = version
 
 
+# ISS-374: tests/test_bench_* test the benchmark harness and competitor runners, not the product. They carry the `bench` marker
+# and stay out of a default run unless the invocation names the file, or `-m` mentions bench (tools/bench_tests.cmd). The
+# checks of hl7core itself (its runner and its Python contestant against the oracle) stay in the default run.
+_BENCH_KEEP = {"test_bench_runner_hl7core.py", "test_bench_hl7core_py.py", "test_bench_segment_field_table.py"}
+
+
+def _is_bench(path):
+    p = Path(path)
+    return p.name.startswith("test_bench_") and p.name not in _BENCH_KEEP and p.parent.name == "tests"
+
+
+# frugal: ISS-374
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    named = {Path(a.split("::")[0]).resolve() for a in config.args}
+    by_mark = "bench" in (config.getoption("markexpr", "") or "")
+    drop = []
+    for item in items:
+        if _is_bench(item.path):
+            item.add_marker(pytest.mark.bench)
+            if not by_mark and Path(item.path).resolve() not in named:
+                drop.append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = [i for i in items if i not in drop]
+
+
 _deselected = []
 
 
