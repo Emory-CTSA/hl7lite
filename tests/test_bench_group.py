@@ -125,7 +125,7 @@ def test_run_one_emits_group_1_and_100_rows_and_skips_unsupported_cleanly(tmp_pa
           "msgs_per_s": 1.0, "mb_per_s": 1.0, "errors": 0}
     seen = []
 
-    def child(args, name, task, group, th, tmp, *extra):
+    def child(args, name, task, group, th, tmp, *extra, reuse=False):
         seen.append(extra)
         return {"row": {**ok, "group": extra[0] if extra else 1}}, None
     monkeypatch.setattr(run_bench, "run_child", child)

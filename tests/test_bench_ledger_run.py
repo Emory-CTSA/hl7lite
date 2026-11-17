@@ -39,14 +39,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_bench, "preflight", lambda names: [])
     st = {"calls": [], "seen": [], "skip": set(), "mb": 1.0}
 
-    def child(args, name, task, group, th, tmp, *extra):
+    def child(args, name, task, group, th, tmp, *extra, reuse=False):
         st["calls"].append((name, th) + extra)
         st["seen"].append(len(ledger.read(st["path"])) if Path(st["path"]).exists() else 0)
         if (name, th) in st["skip"]:
             return None, run_bench.skipped_row(name, task, group[0], "timeout")
         return {"row": {**_ok(name, task, group[0], th, st["mb"]), "group": extra[0] if extra else 1}}, None
 
-    def ext(args, name, spec, task, group, th, tmp, *extra):
+    def ext(args, name, spec, task, group, th, tmp, *extra, reuse=False):
         st["calls"].append((name, th) + extra)
         st["seen"].append(len(ledger.read(st["path"])) if Path(st["path"]).exists() else 0)
         return [{**{k: v for k, v in _ok(name, task, group[0], th, st["mb"]).items() if k != "threads"},
