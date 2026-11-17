@@ -13,13 +13,8 @@
 
 #include "batch_handle.hpp"
 #include "extras_view.hpp"
+#include "hl7core/bench/eq_c.h"
 #include "hl7core/bench/scan_c.h"
-#include "hl7core/extract.hpp"
-#include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/separators.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
 
 namespace py = pybind11;
 
@@ -123,19 +118,16 @@ py::tuple segment_field_table(py::object self, int col, const std::string& segme
   return py::make_tuple(sa, fa, cols);
 }
 
-// frugal: ISS-193
+// frugal: ISS-193, ISS-289
 // extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)
-// Thin wrapper over core's decode_numbers_f64 (the f64 engine): every entry of (segment, field) is decoded as an OBX-5 text with the
-// single-ASCII separators comp / rep. `values` holds the numbers the engine parsed, in entry then token order; `tokens` counts every
-// token including empty and non-numeric ones (count(rep) + count(comp) + 1 per entry). No rule or parser lives here.
+// Every entry of (segment, field) is decoded as an OBX-5 text with the single-ASCII separators comp / rep by hl7cb_decode_f64 (the f64
+// engine). `values` holds the numbers the engine parsed, in entry then token order; `tokens` counts every token including empty and
+// non-numeric ones (count(rep) + count(comp) + 1 per entry). No rule or parser lives here.
 py::tuple extras_numbers(py::object self, int col, const std::string& segment, int32_t field, const std::string& comp,
                          const std::string& rep, int64_t row) {
   if (comp.size() != 1 || rep.size() != 1 || static_cast<unsigned char>(comp[0]) >= 0x80 || static_cast<unsigned char>(rep[0]) >= 0x80)
     throw std::invalid_argument("extras_numbers: comp and rep must each be one ASCII character");
   const hl7py::ExtrasView v(self.cast<hl7py::Batch&>().b, col, row, "extras_numbers");
-  hl7core::Separators seps;
-  seps.comp = comp[0];
-  seps.rep = rep[0];
   std::vector<double> vals;
   int64_t tokens = 0;
   for (int64_t i = v.lo; i < v.hi; ++i) {
@@ -144,31 +136,34 @@ py::tuple extras_numbers(py::object self, int col, const std::string& segment, i
     tokens += 1 + std::count(t.begin(), t.end(), comp[0]) + (rep[0] != comp[0] ? std::count(t.begin(), t.end(), rep[0]) : 0);
     const std::size_t at = vals.size();
     vals.resize(at + t.size() / 2 + 1);  // at most one number per token, and a token needs a separator or is the last
-    hl7core::NumberCounts c;
-    const std::size_t n = hl7core::decode_numbers_f64(t, seps, vals.data() + at, vals.size() - at, c);
-    vals.resize(at + n);
+    int64_t n = 0;
+    check(hl7cb_decode_f64(t.data(), static_cast<int64_t>(t.size()), comp[0], rep[0], vals.data() + at,
+                           static_cast<int64_t>(vals.size() - at), &n), "extras_numbers");
+    vals.resize(at + static_cast<std::size_t>(n));
   }
   py::array_t<double> va(static_cast<py::ssize_t>(vals.size()));
   if (!vals.empty()) std::memcpy(va.mutable_data(), vals.data(), vals.size() * sizeof(double));
   return py::make_tuple(va, tokens);
 }
 
-// frugal: ISS-193
+// frugal: ISS-193, ISS-289
 // extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])
-// Thin wrapper over core's TimeParser (a profile without a tz block: UTC for offset-less text). One slot per entry of (segment, field),
-// in entry order. status 1: parsed; 0: TimeParser error (epoch_ns 0), which includes an instant beyond int64 ns (years after 2262).
+// hl7cb_epoch_ns per entry of (segment, field), in entry order. status 1: parsed; 0: parse error (epoch_ns 0), which includes an
+// instant beyond int64 ns (years after 2262).
 py::tuple extras_epoch_ns(py::object self, int col, const std::string& segment, int32_t field, int64_t row) {
-  static const hl7core::TimeParser tp{hl7core::Profile{}};
   const hl7py::ExtrasView v(self.cast<hl7py::Batch&>().b, col, row, "extras_epoch_ns");
   std::vector<int32_t> ids;
   std::vector<int64_t> ns;
   std::vector<uint8_t> st;
   for (int64_t i = v.lo; i < v.hi; ++i) {
     if (v.fld[i] != field || !v.seg_is(i, segment)) continue;
-    const hl7core::TimeValue r = tp.parse(v.raw(i));
+    const std::string_view t = v.raw(i);
+    int64_t x = 0;
+    int32_t ok = 0;
+    check(hl7cb_epoch_ns(t.data(), static_cast<int64_t>(t.size()), &x, &ok), "extras_epoch_ns");
     ids.push_back(v.sid[i]);
-    ns.push_back(r.ok() ? r.utc_ns : 0);
-    st.push_back(r.ok() ? 1 : 0);
+    ns.push_back(x);
+    st.push_back(ok ? 1 : 0);
   }
   py::array_t<int32_t> ia(static_cast<py::ssize_t>(ids.size()));
   py::array_t<int64_t> na(static_cast<py::ssize_t>(ns.size()));
@@ -181,71 +176,51 @@ py::tuple extras_epoch_ns(py::object self, int col, const std::string& segment, 
   return py::make_tuple(ia, na, sa);
 }
 
-// frugal: ISS-206
+// frugal: ISS-206, ISS-289
 // EqExtract(profile_json).run(message) -> (touched, tokens, [values ndarray per decoded OBX-5, in message order])
-// Wraps the route of the C++ runner's process_eq (bench/runners/hl7core/hl7core_runner.cpp): core parse, PlanExtractor::plan (the
-// profile's value_rules, resolved per OBX) for OBX-5 of an OBX whose OBX-2 is exactly NM or NA, then the plan's decode engine over the
-// field: the f32 engine (decode_numbers) gives a float32 array, the f64 engine (for_each_number_f64) a float64 array; a plan that is not
-// a single stream of those engines decodes nothing. touched = bytes of every PID/PV1/OBR field; tokens = 1 + count of '~' and '^' bytes
-// per non-empty OBX-5 (the benchmark's lexical `values`). No rule, type decision or number parser lives here: the caller only sums the
-// arrays in order (float32 widens to double exactly). A message that does not parse raises ValueError.
+// Over hl7cb_eq_*: the route of the C++ runner's process_eq (core parse, the profile's value_rules plan per OBX-5 of an OBX whose OBX-2
+// is NM or NA, the plan's engine: f32 -> float32 array, f64 -> float64 array). touched = bytes of every PID/PV1/OBR field; tokens = 1 +
+// count of '~' and '^' bytes per non-empty OBX-5. No rule, type decision or number parser lives here. A message that does not parse
+// raises ValueError.
 class EqExtract {
  public:
   explicit EqExtract(const std::string& profile_json) {
-    const hl7core::LoadResult lr = hl7core::load_profile(profile_json);
-    if (!lr.ok()) throw std::invalid_argument(std::string("profile: ") + hl7core::profile_err_name(lr.error.code));
-    ex_ = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
-    ex_->set_value_rules(lr.profile);
+    const hl7c_status s = hl7cb_eq_open(profile_json.data(), static_cast<int64_t>(profile_json.size()), &h_);
+    if (s.code) throw std::invalid_argument("profile: rejected");
   }
+  ~EqExtract() { hl7cb_eq_close(h_); }
+  EqExtract(const EqExtract&) = delete;
+  EqExtract& operator=(const EqExtract&) = delete;
   py::tuple run(const py::object& message) {
     const std::string_view text = msg_view(message);
-    if (!hl7core::parse(text, msg_, hl7core::ParseOptions{true}).ok()) throw py::value_error("message does not parse");
-    const hl7core::Message& m = msg_;
-    const hl7core::Separators& sp = m.separators();
-    static constexpr std::uint32_t kObx = hl7core::segment_tag("OBX"), kPid = hl7core::segment_tag("PID"),
-                                   kPv1 = hl7core::segment_tag("PV1"), kObr = hl7core::segment_tag("OBR");
-    std::uint64_t touched = 0;
-    std::int64_t tokens = 0;
+    uint64_t touched = 0;
+    int64_t tokens = 0, na = 0;
+    const hl7c_status s = hl7cb_eq_run(h_, text.data(), static_cast<int64_t>(text.size()), &touched, &tokens, &na);
+    if (s.code == HL7C_E_PARSE) throw py::value_error("message does not parse");
+    check(s, "eq_run");
     py::list arrays;
-    ex_->begin(m);
-    for (std::size_t i = 0, n = m.segment_count(); i < n; ++i) {
-      const std::uint32_t tg = m.tag(i);
-      if (tg == kObx && m.is_segment(i, kObx)) {
-        const std::string_view v = m.field(i, 5);
-        if (v.empty()) continue;
-        tokens += 1 + std::count(v.begin(), v.end(), '~') + std::count(v.begin(), v.end(), '^');
-        const std::string_view ty = m.field(i, 2);
-        if (ty != "NM" && ty != "NA") continue;
-        const hl7core::PlanRef& plan = ex_->plan(m, i, 5);
-        if (plan.n != 1 || plan.e[0].comp != 0) continue;
-        const std::uint8_t eng = plan.e[0].engine;
-        if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
-          f32_.resize(v.size() / 2 + 1);
-          hl7core::NumberCounts nc;
-          const std::size_t k = hl7core::decode_numbers(v, sp, f32_.data(), f32_.size(), nc);
-          py::array_t<float> a(static_cast<py::ssize_t>(k));
-          if (k) std::memcpy(a.mutable_data(), f32_.data(), k * sizeof(float));
-          arrays.append(std::move(a));
-        } else if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f64)) {
-          f64_.clear();
-          hl7core::for_each_number_f64(v, sp, [&](double d) { f64_.push_back(d); });
-          py::array_t<double> a(static_cast<py::ssize_t>(f64_.size()));
-          if (!f64_.empty()) std::memcpy(a.mutable_data(), f64_.data(), f64_.size() * sizeof(double));
-          arrays.append(std::move(a));
-        }
-      } else if ((tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
-        m.for_each_field(i, [&](std::size_t, std::string_view f) { touched += f.size(); });
+    for (int64_t i = 0; i < na; ++i) {
+      int32_t kind = 0;
+      const void* data = nullptr;
+      int64_t n = 0;
+      check(hl7cb_eq_array(h_, i, &kind, &data, &n), "eq_array");
+      if (kind == HL7CB_EQ_F32) {
+        py::array_t<float> a(static_cast<py::ssize_t>(n));
+        if (n) std::memcpy(a.mutable_data(), data, static_cast<size_t>(n) * sizeof(float));
+        arrays.append(std::move(a));
+      } else {
+        py::array_t<double> a(static_cast<py::ssize_t>(n));
+        if (n) std::memcpy(a.mutable_data(), data, static_cast<size_t>(n) * sizeof(double));
+        arrays.append(std::move(a));
       }
     }
     return py::make_tuple(touched, tokens, arrays);
   }
 
  private:
-  std::unique_ptr<hl7core::PlanExtractor> ex_;
-  hl7core::Message msg_;
-  std::vector<float> f32_;
-  std::vector<double> f64_;
+  hl7cb_eq* h_ = nullptr;
 };
+
 
 }  // namespace
 
