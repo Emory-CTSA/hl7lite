@@ -18,7 +18,8 @@ switch (old engine of BASE vs new engine of HEAD, flags from pstat.engines): med
 Rows: keep / reg = pstat rows x CORPORA; switch = phase2 rows x CORPORA. Each (corpus, row) runs on a corpus sized so one
 base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling writer, ISS-325; no literal message counts).
 Exit 0 PASS, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row). Synthetic data only.
-frugal: DES-053, ISS-324, ISS-325
+--rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (tools/rowmap.py); none -> PASS.
+frugal: DES-053, ISS-324, ISS-325, ISS-349
 """
 import argparse
 import os
@@ -35,6 +36,7 @@ for _d in (ROOT / "tools", ROOT / "bench"):  # appended: tools/ and bench/ must 
     if str(_d) not in sys.path:
         sys.path.append(str(_d))
 import gate_ab  # noqa: E402  calibrate_prefix, MSG_SEP
+import rowmap  # noqa: E402  ISS-349
 import phase2  # noqa: E402  switch rows, one plain run (msgs/s)
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
@@ -83,6 +85,16 @@ def make_rows(mode, targets=(), eng=None, log=print):
         r.target = r.name in targets or r.key in targets
         r.limit = 1 / SWITCH_MIN if mode == "switch" else (KEEP_TARGET if r.target else NO_ROW)
     return rows
+
+
+def auto_rows(rows, mode, classes):
+    """frugal: ISS-349  The rows a change of `classes` (rowmap.classify) can reach: "all" -> every row; Session only -> the
+    new-engine rows (switch: all, its rows have no engine tag); python only or nothing -> none (gate_ab --python)."""
+    if "all" in classes or (classes and mode == "switch"):
+        return list(rows)
+    if "session" in classes:
+        return [r for r in rows if pstat.engine(r.name) == "new"]
+    return []
 
 
 def screen_ok(mode, row, instr_ratio):
@@ -238,6 +250,8 @@ def main(argv=None):
     ap.add_argument("head", help="hl7core_runner of the head build (switch: the new-engine side)")
     ap.add_argument("--target", nargs="*", default=[], help="keep: the rows the change targets (name or corpus/name)")
     ap.add_argument("--max", type=int, help=f"max pairs (default {MAX_PAIRS}; switch {SWITCH_PAIRS}); 9 on the hot path")
+    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
+    ap.add_argument("--changed", nargs="*", help="--rows auto: changed files (default: git diff --name-only HEAD)")
     ap.add_argument("--core", help="pinned CPU (default: pstat.pin_core of the allowed CPUs)")
     a = ap.parse_args(argv)
     if a.mode == "keep" and not a.target:
@@ -246,6 +260,13 @@ def main(argv=None):
         sys.exit("gate: perf not found on PATH")
     base, head = (str(Path(p).resolve()) for p in (a.base, a.head))
     rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)))
+    if a.rows:
+        classes, why = rowmap.classify(rowmap.changed_files(a.changed))
+        rows = auto_rows(rows, a.mode, classes)
+        print(f"rows auto: {len(rows)} rows ({', '.join(sorted({r.name for r in rows})) or 'none'}); {why}", flush=True)
+        if not rows:
+            print("PASS: no row reaches the change; nothing timed")
+            return 0
     if a.mode != "switch" and identical(base, head):
         print("PASS: identical code (symhash of libraries and runner objects); nothing timed")
         return 0

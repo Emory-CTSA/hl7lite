@@ -18,7 +18,8 @@ runtime from a measured base-side pass rate so one pass takes about PASS_S secon
 N is printed per corpus (ISS-295).
 Before each repeat waits (bounded, printed) for tools/pstat.py's instantaneous quiet check of the other allowed CPUs; each
 corpus prints its worst busy share (ISS-323).
-frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325
+--rows auto [--changed FILE ...] (ISS-349): only the rows the changed files reach (tools/rowmap.py); none -> PASS.
+frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349
 """
 import argparse
 import json
@@ -32,6 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "tools"))  # appended: tools/ must not shadow other modules
+import rowmap  # noqa: E402  frugal: ISS-349
 from pstat import Quiet  # noqa: E402  frugal: ISS-323  derived busy limit, bounded waits
 CFG = [(f"session g{g}", ["--task", "full-take", "--group", str(g)]) for g in (1, 100)] + \
       [(f"extract g{g} u{u}", ["--task", "extract", "--extract-bed", "--group", str(g), f"--store-unbound={u}"])
@@ -83,6 +85,16 @@ def calibrate_prefix(src, total, measure, tmp, target_s=PASS_S, write=write_pref
         n *= 4
 
 
+def auto_cfg(cfg, python, classes):
+    """frugal: ISS-349  The rows a change of `classes` (rowmap.classify) can reach: Python mode: every row for any timed
+    change; runner mode: "all" -> every row, Session only -> the session rows, python only or nothing -> none."""
+    if python:
+        return list(cfg) if classes else []
+    if "all" in classes:
+        return list(cfg)
+    return [c for c in cfg if c[0].startswith("session")] if "session" in classes else []
+
+
 def command(a, side, args, corpus, out):
     """The pinned command for one run of one side (base or head)."""
     pin = ["taskset", "-c", a.core]
@@ -106,9 +118,18 @@ def main(argv=None):
     ap.add_argument("--repeats", type=int, default=9)
     ap.add_argument("--core", default=str(max(os.sched_getaffinity(0))))  # frugal: ISS-246 (derived, not a literal core)
     ap.add_argument("--python", action="store_true", help="BASE/HEAD are hl7core Python build trees (see above)")
+    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
+    ap.add_argument("--changed", nargs="*", help="--rows auto: changed files (default: git diff --name-only HEAD)")
     ap.add_argument("--corpus", nargs="*", default=["mixed", "vitals", "waveform"])
     a = ap.parse_args(argv)
     cfg = PY_CFG if a.python else CFG
+    if a.rows:
+        classes, why = rowmap.classify(rowmap.changed_files(a.changed))
+        cfg = auto_cfg(cfg, a.python, classes)
+        print(f"rows auto: {', '.join(n for n, _ in cfg) or 'none'}; {why}", flush=True)
+        if not cfg:
+            print("PASS: no row reaches the change; nothing timed")
+            return 0
     bins = {"base": Path(a.base).resolve(), "head": Path(a.head).resolve()}
     out = Path(tempfile.mkdtemp()) / "r.json"
     q = Quiet(os.sched_getaffinity(0), a.core)

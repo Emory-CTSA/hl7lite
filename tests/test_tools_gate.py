@@ -199,3 +199,37 @@ def test_measure_reads_fake_perf_output(tmp_path, monkeypatch):
         Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"messages": 10}]))
     monkeypatch.setattr(pstat.subprocess, "run", fake_run)
     assert pstat.stat(3, "runner", ["--task", "full-take"], "c.hl7", tmp_path) == (400.0, 300.0)
+
+
+# ---------------------------------------------------------------- --rows auto (ISS-349)
+def _auto(files, mode="keep"):
+    rowmap = sys.modules["rowmap"]
+    classes, why = rowmap.classify(files)
+    rows = gate.make_rows(mode)
+    return {r.name for r in gate.auto_rows(rows, mode, classes)}, why
+
+
+def test_auto_rows_kernel_and_unknown_reach_all():  # frugal: verifies ISS-349
+    every = {r.name for r in gate.make_rows("keep")}
+    for f in ("core/include/hl7core/kernels/x.hpp", "core/src/extract.cpp", "CMakeLists.txt", "new/unknown.bin"):
+        assert _auto([f])[0] == every
+    assert _auto(["core/src/session.cpp", "core/src/extract.cpp"])[0] == every
+
+
+def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
+    names, _ = _auto(["core/src/session.cpp", "core/include/hl7core/session.hpp"])
+    assert names and all(n.startswith("new") for n in names)
+    assert _auto(["core/src/session.cpp"], "switch")[0] == {r.name for r in gate.make_rows("switch", eng=({"new": [], "old": ["--old-session"]},) * 2)}
+
+
+def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349
+    assert _auto(["core/src/c_api.cpp"])[0] == set()
+    assert _auto(["bindings/python/CMakeLists.txt"])[0] == set()
+    names, why = _auto(["docs/TESTING.md", "tools/gate.py", "bench/x.py", "tests/test_a.py"])
+    assert names == set() and "non-timed" in why
+    assert _auto([])[0] == {r.name for r in gate.make_rows("keep")}   # nothing found -> all, never a silent PASS
+    assert _auto(["bench/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}
+
+
+def test_auto_rows_reason_names_files():  # frugal: verifies ISS-349
+    assert "core/src/session.cpp" in _auto(["core/src/session.cpp"])[1]

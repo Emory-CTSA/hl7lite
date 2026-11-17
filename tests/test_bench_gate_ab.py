@@ -64,3 +64,16 @@ def test_calibrate_grows_probe_until_pass_is_long_enough(tmp_path):
 
     n = gate_ab.calibrate_prefix(src, 1000, measure, tmp_path, target_s=2.0)
     assert seen == [1, 4, 16, 64] and n == 200
+
+
+def test_auto_cfg_maps_classes_to_rows():  # frugal: verifies ISS-349
+    rowmap = sys.modules["rowmap"]
+
+    def cfg(files, python=False):
+        return [n for n, _ in gate_ab.auto_cfg(gate_ab.PY_CFG if python else gate_ab.CFG, python, rowmap.classify(files)[0])]
+    assert cfg(["core/src/extract.cpp"]) == [n for n, _ in gate_ab.CFG]
+    assert cfg(["core/src/unknown.cpp"]) == [n for n, _ in gate_ab.CFG]
+    assert cfg(["core/src/session.cpp"]) == ["session g1", "session g100"]
+    assert cfg(["core/src/c_api.cpp"]) == [] and cfg(["docs/A.md", "tools/gate.py"]) == []
+    assert cfg(["core/src/c_api.cpp"], True) == [n for n, _ in gate_ab.PY_CFG]
+    assert cfg(["docs/A.md"], True) == []

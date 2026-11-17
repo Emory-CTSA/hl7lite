@@ -47,6 +47,10 @@ stay in the default set whatever their time. Tests that assert pass counts or a 
 budget behaviour); count-only runner tests pass `--budget 0` (one measured pass) and assert `passes == 1`. `frugal test` picks the
 marker setting up from `pyproject.toml`, so slow tests show as `deselected` in its log. Times measured 2026-11-10 on WSL2.
 
+ISS-350 (default suite 7.5 min -> under 4 min): slow-tagged bench-runner checks, each still run by `pytest -m slow`: the corpus-head oracle checks of `java-hapi-hl7v2`,
+`dotnet-nhapi`, `dotnet-hl7-dotnetcore` (`test_bench_operations.py`, `test_bench_ext_dotnet.py`), the Rust wall-cap test, the `waveform` corpus NA-token
+check, and the `--budget 0` check of every new contestant after the first per language (`new_contestant_tests` in `tests/bench_support.py`).
+
 ### Module test sets (REQ-074, DES-048)
 
 A change runs the tests of the module it touches (C++ by include graph, Python by name graph), not the whole suite:
@@ -118,3 +122,6 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 ## hl7spec-derived tables and reports (REQ-055, REQ-056)
 - `tests/unit/test_hl7_structures.py`, `test_hl7_reports.py` and the widths join in `test_loc_stats.py` run on a small synthetic spec (`tests/unit/hl7spec_mini.py`), so edits to the live hl7spec files cannot break them.
 - `tests/unit/test_hl7_spec_live.py` checks the live YAML (lock matches, generated tables and docs current, HAPI cross-check) and is opt-in. After the hl7spec YAML changes, regenerate and then check: `python3 tools/gen_field_engines.py && python3 tools/render_field_tables.py && python3 tools/hl7_widths.py && python3 tools/hl7_conversions.py`, then `HL7SPEC_CHECK=1 python3 -m pytest -q tests/unit/test_hl7_spec_live.py`.
+
+## Speed gate row selection (ISS-349)
+- `tools/gate.py` and `bench/gate_ab.py` take `--rows auto [--changed FILE ...]` (default: `git diff --name-only HEAD` plus untracked files; nothing found -> all rows, so pass `--changed` when the base is older than HEAD): the table in `tools/rowmap.py` maps the changed files to the rows they reach (C ABI / `bindings/python` -> `gate_ab.py --python` rows; Session only -> the `new` / `session` rows; anything else in core or unlisted -> all rows; the hl7core runner -> all; only other `bench/`, `tools/`, `docs/`, `tests/` -> none, PASS). The chosen rows and the reason print on one line; without `--rows` nothing changes.

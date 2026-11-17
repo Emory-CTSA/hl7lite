@@ -1,0 +1,8 @@
+[
+  {"ref": "$rows", "type": "issue", "title": "gate.py --rows auto: time only the rows a change can reach", "tags": ["feature"],
+   "body": "gate.py keep|reg|switch and gate_ab.py take --rows auto: map the source files that differ between A and B (symhash per object file / git diff) to the rows they reach: C ABI or Python path -> gate_ab --python rows; Session-only -> new rows; kernels/engine -> all rows; bench/ or tools/ only -> no rows (exit 0, says why). Unknown file -> all rows (safe default).\n\nAcceptance: unit tests of the mapping (each class above plus unknown -> all); an identical-rows case prints the chosen rows and the reason; default behaviour without --rows unchanged.",
+   "links": {"part_of": ["REQ-075"]}},
+  {"ref": "$trim", "type": "issue", "title": "Trim the full suite to the 4-minute budget: tag or narrow slow bench tests", "tags": ["task"],
+   "body": "Measure per-test durations of the default suite (pytest --durations); tag tests over ~10 s `slow` (still run at phase close-out via tools/slow_tests.cmd) or shrink their inputs (corpus heads, budgets) where coverage is unchanged; make sure frugal selection still picks bench tests when bench/ or a runner changes.\n\nAcceptance: default suite wall time <= 4 min on this machine, measured before/after; no test deleted; each moved test still runs in `pytest -m slow`.",
+   "links": {"part_of": ["REQ-075"]}}
+]
