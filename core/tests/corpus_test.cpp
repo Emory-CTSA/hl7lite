@@ -163,6 +163,32 @@ TEST_CASE("corpus split agrees with the regex reference on seeded random termina
   }
 }
 
+// frugal: verifies ISS-216
+TEST_CASE("corpus find_boundary tiers equal scalar on every buffer misalignment 0..31") {
+  std::mt19937_64 rng(4242);
+  const char* tok[] = {"\r", "\n", "\r\n", "A", "B", "  ", "\r\r", "MSH|x"};
+  constexpr int kStreams = 3000 / 100;  // named iteration count, not hardware tuned
+  for (int i = 0; i < kStreams; ++i) {
+    string d;
+    const int n = static_cast<int>(rng() % 160);
+    for (int k = 0; k < n; ++k) d += rng() % 40 ? tok[rng() % 8] : string(rng() % 400, 'x');
+    for (std::size_t off = 0; off < 32; ++off) {
+      // buf + off ends exactly at the allocation end, so a read past it is an ASan finding
+      const auto raw = std::make_unique<char[]>(d.size() + off + (d.empty() && !off));
+      char* const p = raw.get() + off;
+      if (!d.empty()) std::memcpy(p, d.data(), d.size());
+      INFO("stream size " << d.size() << " off " << off);
+      for (std::size_t from = 0; from <= d.size(); ++from) {
+        const std::size_t want = detail::find_boundary<SimdTier::scalar>(p, d.size(), from);
+        detail::for_each_tier<detail::kBoundaryTiers>([&](auto t) {
+          INFO("tier " << static_cast<unsigned>(decltype(t)::value) << " from " << from);
+          REQUIRE(detail::find_boundary<decltype(t)::value>(p, d.size(), from) == want);
+        });
+      }
+    }
+  }
+}
+
 // frugal: verifies REQ-016
 TEST_CASE("corpus MappedFile maps a file, reads an empty one and fails on a missing path") {
   const char* tdir = getenv("TMPDIR");
