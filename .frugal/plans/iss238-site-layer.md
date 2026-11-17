@@ -26,21 +26,38 @@ already declares dispatch and kinds (rows, map, channel_type, sample_value_type,
 - Q3 facade vs rename: facade recommended (C and Python signatures unchanged, no ABI 7); a rename or public multi-output
   extractor calls need ABI 7.
 
-## Stages
-Each stage: frugal test selection; `tests/fixtures/conformance/expected/{session,extract}.canon` byte-identical (S4: reviewed
-change allowed); the F1 differential test; abi_compat_abi6; speed `flock build/meas/timing.lock .venv/bin/python tools/gate.py
-reg BASE HEAD --rows auto`.
-- S0 F2 + F3: `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`, `core/src/session.cpp`, `core/tests/session_test.cpp`
-  (after ISS-351). reg gate.
-- S1 reference + differential test: `core/tests/session_ref.cpp`, `core/tests/session_diff_test.cpp`, `core/tests/CMakeLists.txt`.
-- S2 Q1 keys, defaults only: `core/include/hl7core/profile.hpp`, `core/src/profile.cpp`, `core/tests/profile_test.cpp`,
-  `docs/PROFILES.md`.
-- S3 rejects, memo, grouping, walk, period into PlanExtractor: `core/src/extract_site.cpp` (new), `core/CMakeLists.txt`,
-  `bindings/python/hl7core_pybuild.py`. reg gate.
-- S4 ADT, patient_to_bed, message rows as StoreBindings; header recipes from Q1: `tests/fixtures/conformance/README.md` if a
-  canon changes. reg gate.
-- S5 Session becomes a facade: `core/include/hl7core/session.hpp`, `docs/ABI_CHANGES.md`; delete S1 files. reg gate +
-  `bench/gate_ab.py --python`; stage ASan; packaging test.
+## Decisions 2026-11-17 (owner, ABI 7 replan)
+O1 the C site rename lands in S5, so ABI 7 is one bump frozen at the end of S6, before step-10 S5/S6. O2 every C profile
+name: hl7c_profile* -> hl7c_site*, hl7c_profile_error -> hl7c_site_error, HL7C_E_PROFILE -> HL7C_E_SITE,
+HL7C_ENUM_PROFILE_ERROR -> HL7C_ENUM_SITE_ERROR, hl7c_extractor_create's profile wording. O3 compat/abi6 stays unedited and is
+skipped at 7 (ABI 5 precedent); an ABI 6 stand-in library must be refused. O4 the C extractor calls are renamed in the same bump:
+hl7c_extractor_* -> hl7c_parse_plan_extractor_*; ISS-362 B3 is C++/Python only afterwards. O5 caller-provided batches: the
+multi-output store takes N caller batches (no extractor-owned take).
 
-Order: S0 after ISS-351; S5 after ISS-309; all of S0-S5 before relocation S5/S6 (ISS-342, ISS-290), never interleaved.
-Proposed items: `.frugal/plans/iss238-site-layer-items.json`.
+## Public multi-output API (ABI 7, S5)
+hl7c_parse_plan_extractor_open(site, outputs, n, &e) (outputs: site bed kinds + adt_event, patient_to_bed, message_unrouted,
+message_error; NULL/0 = all in hl7c_session_take order; unknown name -> HL7C_E_RANGE at its index); _output_count; _output_name;
+_store_outputs(e, msg, len, source_offset, batches[n], &outcome) (rejects and outcome as hl7c_session_add); _reset_stream;
+free/counter/reset_report/set_debug_log reused (site counters = hl7c_session_counter). Plan-mode calls on a site extractor ->
+HL7C_E_ARG and the reverse. Python: Extractor.open(site, outputs=None), .outputs(), .store_outputs(message, batches,
+source_offset=0), .reset_stream(); report() has the Session.report shape with a site.
+
+## Stages
+Each: frugal test selection; session/extract canons byte-identical (S4 reviewed); ISS-355 differential test until S6;
+abi_surface + live abi_compat; reg gate `flock build/meas/timing.lock .venv/bin/python tools/gate.py reg BASE HEAD --rows auto`.
+- S0 ISS-353/354: `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`, `core/src/session.cpp`, `core/tests/session_test.cpp`. reg.
+- S1 ISS-355: `core/tests/session_ref.cpp`, `core/tests/session_diff_test.cpp`, `core/tests/CMakeLists.txt`.
+- S2 DES-056 keys, defaults only: `core/include/hl7core/profile.hpp`, `core/src/profile.cpp`, `core/tests/profile_test.cpp`, `docs/PROFILES.md`.
+- S3 ISS-356: `core/src/extract_site.cpp` (new), `core/CMakeLists.txt`, `bindings/python/hl7core_pybuild.py`. reg.
+- S4 ISS-357: `tests/fixtures/conformance/README.md` if a canon changes. reg.
+- S5 ISS-358 ABI 7: `core/include/hl7core/hl7core_c.h`, `core/src/c_api.cpp`, `core/tests/capi_test.cpp`,
+  `core/tests/c/conformance_client.c`, `core/tests/c/c_abi_test.c`, `core/tests/abi_surface.txt`, `core/tests/compat/abi7/*`,
+  `core/tests/compat/abi6/README.md`, `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/session.py`,
+  `bindings/python/tests/test_abi.py`, `tests/hl7core_py/test_session.py`, `bench/glue/c_ref.c`, `bench/glue/cffi_glue.py`,
+  `bench/glue/nb/core_nb.cpp`, `docs/ABI_CHANGES.md`, `docs/HL7CORE_PY.md`, `docs/EXTRACT_WIRING.md`, `docs/GLOSSARY.md`.
+  Gates: abi_compat_abi7 (+surface, detects_break), older-library detection (ABI 6 stand-in refused), version match, c_abi
+  parity, packaging (SOVERSION 7), reg.
+- S6 Session as a facade over S5: `core/include/hl7core/session.hpp`; delete S1 files. reg + `bench/gate_ab.py --python` +
+  `tools/test_matrix.sh stage` + packaging. ABI 7 frozen here; ISS-342 depends on S6.
+ABI 7 bookkeeping: HL7C_ABI_VERSION 7 (SOVERSION follows), abi_surface regenerated once with --allow-breaking, pin compat/abi7
+per compat/abi6/README.md, `## ABI 7` in docs/ABI_CHANGES.md; ABI-literal test pins (test_abi.py, test_session.py) move to 7.

@@ -1,0 +1,5 @@
+[
+ {"ref":"$crename","type":"issue","title":"ABI 7 C renames: hl7c_profile* -> hl7c_site*, hl7c_extractor_* -> hl7c_parse_plan_extractor_*, error names","tags":["task"],"body":"Owner O1/O2/O4 2026-11-17: in ISS-238 S5, one bump. Also HL7C_E_PROFILE -> HL7C_E_SITE, HL7C_ENUM_PROFILE_ERROR -> HL7C_ENUM_SITE_ERROR. C header, c_api, bindings, bench glue, C tests, docs. C++/Python names follow in ISS-361/362.","links":{"part_of":["ISS-358"]}},
+ {"ref":"$pin","type":"issue","title":"Pin compat/abi7; ABI 6 stand-in library refused; abi6 baseline skipped","tags":["task"],"body":"Owner O3: compat/abi6 unedited, skipped at 7. abi_compat_abi7 (+surface, detects_break), older_library_detection with an ABI 6 stand-in.","links":{"part_of":["ISS-358"]}},
+ {"ref":"$facade","type":"issue","title":"Session becomes a facade over the multi-output extractor; delete the S1 reference; freeze ABI 7","tags":["task"],"body":"hl7c_session_* and Python Session delegate to hl7c_parse_plan_extractor_open/store_outputs (caller-provided batches, O5); C surface unchanged.","links":{"part_of":["ISS-238"],"depends_on":["ISS-358"]}}
+]
