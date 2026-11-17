@@ -53,20 +53,13 @@ def test_rows_limits_and_targets():
     tgt = {r.key for r in rows if r.target}
     assert tgt == {f"{c}/new g1" for c in gate.CORPORA} | {"vitals/bed g100"}
     assert all(r.limit == (gate.KEEP_TARGET if r.target else gate.NO_ROW) for r in rows)
-    sw = _rows("switch")
-    assert {r.name for r in sw} == {"full-take g100", "full-take g1"} and len(sw) == 2 * len(gate.CORPORA)
-    assert all(r.side_args == (["--old-session"], []) and r.limit == pytest.approx(1 / 0.95) for r in sw)
     old = next(r for r in rows if r.key == "mixed/old g1")
     assert old.side_args == (["--old-session"], ["--old-session"])
-    pre = {"new": ["--new-session"], "old": []}  # pre-flip base runner
     post = {"new": [], "old": ["--old-session"]}
-    assert all(r.side_args == ([], []) for r in gate.make_rows("switch", eng=(pre, post)))
     gone = {"new": [], "old": None}  # step 5 B: old engine deleted
     notes = []
     rows_b = gate.make_rows("reg", eng=(post, gone), log=lambda *a, **k: notes.append(a[0]))
     assert not [r for r in rows_b if r.name.startswith("old")] and notes == ["old rows skipped: a runner has no old engine (BedRowBuilder)"]
-    with pytest.raises(SystemExit):
-        gate.make_rows("switch", eng=(gone, gone))
     with pytest.raises(SystemExit):
         _rows("keep", ["no such row"])
 
@@ -135,16 +128,6 @@ def test_noisy_row_gives_exit_2():
 
 
 # frugal: verifies ISS-324
-def test_switch_fixed_pairs_median():
-    rows = _rows("switch")
-    slow = [1.0, 1.2, 1.0, 1.2, 1.2, 1.0, 1.2, 1.2, 1.0]  # median 1.2 > 1/0.95
-    measure, calls = _fake({"*": [1.0, 1.1, 0.9], "vitals/full-take g1": slow})
-    assert gate.run_gate("switch", rows, measure, _Quiet, gate.SWITCH_PAIRS) == 1
-    assert all(len(r.ratios) == 9 for r in rows)  # no screen, no early stop
-    assert {r.key: r.decision for r in rows if r.decision == "FAIL"} == {"vitals/full-take g1": "FAIL"}
-
-
-# frugal: verifies ISS-324
 def test_identical_code_passes_without_timing(tmp_path, monkeypatch):
     for t in ("a", "b"):
         (tmp_path / t / "core").mkdir(parents=True)
@@ -191,7 +174,7 @@ def test_corpus_sized_by_measured_rate_cycles_past_the_end(tmp_path):
     recs = ["MSH|1\rPID|1", "MSH|2", "MSH|3"]
     assert gate.write_cycled(src, 7, tmp_path / "o.hl7") == 7
     assert list(gate._records(str(tmp_path / "o.hl7"))) == (recs * 3)[:7]
-    rows = _rows("switch")[:1]
+    rows = _rows("reg")[:1]
     rows[0].path = src
     rate = 4000 / gate.PASS_S  # msgs/s: one PASS_S pass = 4000 messages
     gate.size_rows(rows, lambda r, p: rate, tmp_path, log=lambda *a, **k: None)
@@ -226,7 +209,6 @@ def test_auto_rows_kernel_and_unknown_reach_all():  # frugal: verifies ISS-349
 def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
     names, _ = _auto(["core/src/session.cpp", "core/include/hl7core/session.hpp"])
     assert names and all(n.startswith("new") for n in names)
-    assert _auto(["core/src/session.cpp"], "switch")[0] == {r.name for r in gate.make_rows("switch", eng=({"new": [], "old": ["--old-session"]},) * 2)}
 
 
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349

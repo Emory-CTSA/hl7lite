@@ -1,4 +1,4 @@
-"""gate.py keep|reg|switch BASE_RUNNER HEAD_RUNNER [--target ROW ...] [--max N] [--core N]: one speed gate (DES-053).
+"""gate.py keep|reg BASE_RUNNER HEAD_RUNNER [--target ROW ...] [--max N] [--core N]: one speed gate (DES-053).
 
     .venv/bin/python tools/gate.py keep build/cmp/SHA/build/bench/runners/hl7core/hl7core_runner \\
         build/release/bench/runners/hl7core/hl7core_runner --target "new g1"
@@ -15,18 +15,17 @@ Procedure (DES-053):
     A screen failure is FAIL without cycle pairs. The screen run is the first A/B pair.
  2. Cycles: A/B pairs interleaved (order alternating), pinned to pin_core, one thread, --budget 0. Per row, from MIN_PAIRS
     pairs on, the row stops once its paired head/base cycles ratios (min..max) lie wholly on one side of its limit (a FAIL needs at least MIN_FAIL_PAIRS); at most
-    --max pairs (owner: 5 off the hot path, 9 on it). A row that clearly fails stops the gate. switch: fixed SWITCH_PAIRS
-    pairs, decided by the median ratio.
+    --max pairs (owner: 5 off the hot path, 9 on it). A row that clearly fails stops the gate.
  3. Before every run pair: pstat's instantaneous quiet check of the other allowed CPUs (bounded, printed wait).
-Limits (head/base cycles per message): keep: target rows <= KEEP_TARGET, other rows <= NO_ROW; reg: every row <= NO_ROW;
-switch (old engine of BASE vs new engine of HEAD, flags from pstat.engines): median <= 1 / SWITCH_MIN (new >= 0.95 x old).
-Rows: keep / reg = pstat rows x CORPORA; switch = phase2 rows x CORPORA. Each (corpus, row) runs on a corpus sized so one
+Limits (head/base cycles per message): keep: target rows <= KEEP_TARGET, other rows <= NO_ROW; reg: every row <= NO_ROW.
+Rows: pstat rows x CORPORA. Each (corpus, row) runs on a corpus sized so one
 base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling writer, ISS-325; no literal message counts).
 Exit 0 PASS, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row). Synthetic data only.
 --rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (tools/rowmap.py); none -> PASS.
-frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377
 """
 import argparse
+import json
 import os
 import shutil
 import statistics as st
@@ -43,19 +42,16 @@ for _d in (ROOT / "tools", ROOT / "bench"):  # appended: tools/ and bench/ must 
 import gate_ab  # noqa: E402  calibrate_prefix, MSG_SEP
 import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
-import phase2  # noqa: E402  switch rows, one plain run (msgs/s)
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
 SYNTH = ROOT / "bench/data/synth"
-CORPORA = phase2.CORPORA
+CORPORA = ("mixed", "vitals", "waveform")  # bench/data/synth/<name>.hl7 (frugal: ISS-377)
 KEEP_TARGET = 0.99  # G-keep: target row cycles -1% (step5-refactor.md)
 NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
 REG_INSTR = 1.002  # screen for a correctness item: instructions rise at most 0.2%
-SWITCH_MIN = 0.95  # switch gate: new >= 0.95 x old
 MIN_PAIRS = 3
 MIN_FAIL_PAIRS = 5  # a FAIL needs this many pairs all above the limit (3 gave false FAILs on ~2% noise, REQ-075 timing 2026-11-17)
 MAX_PAIRS = 5  # owner N off the hot path; pass --max 9 on it
-SWITCH_PAIRS = 9
 PASS_S = 0.25  # seconds of one base-side pass per run (ISS-325)
 EXIT = {"PASS": 0, "FAIL": 1, "inconclusive": 2, "noisy": 2}
 
@@ -73,31 +69,26 @@ class Row:
 def make_rows(mode, targets=(), eng=None, log=print):
     """Rows of a mode with their limits and per-side engine flags (eng = pstat.engines of base and head; default: a
     post-5A pair, new engine the default); targets are row names ("new g1": every corpus) or keys ("vitals/new g1").
-    keep / reg: old-engine rows only when both runners hold the old engine. switch: base's old engine vs head's new one."""
+    Old-engine rows only when both runners hold the old engine."""
     eng = eng or ({"new": [], "old": ["--old-session"]},) * 2
-    if mode == "switch":
-        if eng[0]["old"] is None:
-            raise SystemExit("gate: switch needs a BASE runner with the old engine (BedRowBuilder)")
-        rows = [Row(c, n, a, (eng[0]["old"], eng[1]["new"])) for c in CORPORA for n, a in phase2.rows()]
-    else:
-        old = all(e["old"] is not None for e in eng)
-        if not old:
-            log("old rows skipped: a runner has no old engine (BedRowBuilder)", flush=True)
-        rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in CORPORA for n, a in pstat.rows(False, old)]
+    old = all(e["old"] is not None for e in eng)
+    if not old:
+        log("old rows skipped: a runner has no old engine (BedRowBuilder)", flush=True)
+    rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in CORPORA for n, a in pstat.rows(False, old)]
     names = {r.name for r in rows} | {r.key for r in rows}
     bad = [t for t in targets if t not in names]
     if bad:
         raise SystemExit(f"gate: unknown target row(s) {bad}; rows: {sorted({r.name for r in rows})}")
     for r in rows:
         r.target = r.name in targets or r.key in targets
-        r.limit = 1 / SWITCH_MIN if mode == "switch" else (KEEP_TARGET if r.target else NO_ROW)
+        r.limit = KEEP_TARGET if r.target else NO_ROW
     return rows
 
 
 def auto_rows(rows, mode, classes):
     """frugal: ISS-349  The rows a change of `classes` (rowmap.classify) can reach: "all" -> every row; Session only -> the
-    new-engine rows (switch: all, its rows have no engine tag); python only or nothing -> none (gate_ab --python)."""
-    if "all" in classes or (classes and mode == "switch"):
+    new-engine rows; python only or nothing -> none (gate_ab --python)."""
+    if "all" in classes:
         return list(rows)
     if "session" in classes:
         return [r for r in rows if pstat.engine(r.name) == "new"]
@@ -112,10 +103,8 @@ def screen_ok(mode, row, instr_ratio):
     return True
 
 
-def decide(ratios, limit, fixed=False):
-    """PASS (all ratios <= limit), FAIL (all > limit over at least MIN_FAIL_PAIRS pairs), else None (fixed: the median decides)."""
-    if fixed:
-        return "PASS" if st.median(ratios) <= limit else "FAIL"
+def decide(ratios, limit):
+    """PASS (all ratios <= limit), FAIL (all > limit over at least MIN_FAIL_PAIRS pairs), else None."""
     if max(ratios) <= limit:
         return "PASS"
     if min(ratios) > limit and len(ratios) >= MIN_FAIL_PAIRS:
@@ -135,24 +124,22 @@ def _pair(row, measure, i):
 def run_gate(mode, rows, measure, quiet, max_pairs, min_pairs=MIN_PAIRS):
     """measure(side, row) -> (instructions, cycles) per message; quiet() -> a pstat.Quiet-like object per row.
     Sets each row's decision and reason; -> exit code."""
-    fixed = mode == "switch"
     for r in rows:
         r.quiet = quiet()
     active = list(rows)
-    if not fixed:  # screen = pair 1
+    for r in rows:  # screen = pair 1
+        _pair(r, measure, 0)
+        if not screen_ok(mode, r, r.instr[1][0] / r.instr[0][0]):
+            r.decision, r.reason = "FAIL", "screen: instructions"
+    if any(r.decision for r in rows):
         for r in rows:
-            _pair(r, measure, 0)
-            if not screen_ok(mode, r, r.instr[1][0] / r.instr[0][0]):
-                r.decision, r.reason = "FAIL", "screen: instructions"
-        if any(r.decision for r in rows):
-            for r in rows:
-                r.reason = r.reason or "not timed (screen failed)"
-            return 1
+            r.reason = r.reason or "not timed (screen failed)"
+        return 1
     stop = None
-    for i in range(1 if not fixed else 0, max_pairs):
+    for i in range(1, max_pairs):
         for r in active:
             _pair(r, measure, i)
-        if fixed or i + 1 < min_pairs:
+        if i + 1 < min_pairs:
             continue
         for r in active:
             r.decision = decide(r.ratios, r.limit)
@@ -167,10 +154,7 @@ def run_gate(mode, rows, measure, quiet, max_pairs, min_pairs=MIN_PAIRS):
     for r in rows:
         if r.decision:
             continue
-        if fixed:
-            r.decision, r.reason = decide(r.ratios, r.limit, fixed=True), f"median of {len(r.ratios)} pairs"
-        else:
-            r.decision, r.reason = "inconclusive", stop or f"unclear at max {len(r.ratios)} pairs"
+        r.decision, r.reason = "inconclusive", stop or f"unclear at max {len(r.ratios)} pairs"
     for r in rows:
         if r.quiet.noisy and r.decision in ("PASS", "FAIL"):
             r.decision, r.reason = "noisy", f"{r.reason}; a quiet wait timed out"
@@ -240,6 +224,13 @@ def write_cycled(src, n, dst):
     return n
 
 
+def _rate(runner, core, args, corpus, out):
+    """frugal: ISS-377  One plain pinned run (one thread, --budget 0) -> msgs/s."""
+    subprocess.run(["taskset", "-c", core, runner, *args, "--threads", "1", "--corpus", str(corpus),
+                    "--budget", "0", "--out", str(out)], capture_output=True, check=True)
+    return json.loads(out.read_text())[0]["msgs_per_s"]
+
+
 def size_rows(rows, rate, tmp, log=print):
     """Per row: rate(row, path) -> base-side msgs/s; writes the row's corpus sized to about PASS_S per pass."""
     for r in rows:
@@ -252,12 +243,12 @@ def size_rows(rows, rate, tmp, log=print):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=("keep", "reg", "switch"))
+    ap.add_argument("mode", choices=("keep", "reg"))
     ap.add_argument("runners", nargs="+", metavar="RUNNER",
-                    help="BASE HEAD hl7core_runner (switch: old-engine, new-engine side); with --base-sha: HEAD only")
+                    help="BASE HEAD hl7core_runner; with --base-sha: HEAD only")
     ap.add_argument("--base-sha", help="base commit: its reused tree build/cmp/SHA/build supplies the base runner (ISS-376)")
     ap.add_argument("--target", nargs="*", default=[], help="keep: the rows the change targets (name or corpus/name)")
-    ap.add_argument("--max", type=int, help=f"max pairs (default {MAX_PAIRS}; switch {SWITCH_PAIRS}); 9 on the hot path")
+    ap.add_argument("--max", type=int, help=f"max pairs (default {MAX_PAIRS}); 9 on the hot path")
     ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
     ap.add_argument("--changed", nargs="*", help="--rows auto: changed files (default: git diff --name-only HEAD)")
     ap.add_argument("--core", help="pinned CPU (default: pstat.pin_core of the allowed CPUs)")
@@ -280,19 +271,19 @@ def main(argv=None):
         if not rows:
             print("PASS: no row reaches the change; nothing timed")
             return 0
-    if a.mode != "switch" and identical(base, head):
+    if identical(base, head):
         print("PASS: identical code (symhash of libraries and runner objects); nothing timed")
         return 0
     cpus = os.sched_getaffinity(0)
     core = a.core or str(pstat.pin_core(cpus))
-    max_pairs = a.max or (SWITCH_PAIRS if a.mode == "switch" else MAX_PAIRS)
-    print(f"{a.mode}: core {core}, busy limit {pstat.busy_limit(cpus):.1f}, pairs {MIN_PAIRS if a.mode != 'switch' else max_pairs}"
+    max_pairs = a.max or MAX_PAIRS
+    print(f"{a.mode}: core {core}, busy limit {pstat.busy_limit(cpus):.1f}, pairs {MIN_PAIRS}"
           f"..{max_pairs}", flush=True)
     with tempfile.TemporaryDirectory() as td, gate_base.equal_length_copies(base, head) as runners:
         tmp = Path(td)
         out = tmp / "rate.json"
         with gate_base.timing_lock():   # ISS-376: no build runs while timing
-            size_rows(rows, lambda r, p: phase2.run(str(runners[0]), core, [*r.args, *r.side_args[0]], p, out), tmp)
+            size_rows(rows, lambda r, p: _rate(str(runners[0]), core, [*r.args, *r.side_args[0]], p, out), tmp)
 
             def measure(s, r):
                 return pstat.stat(core, str(runners[s]), [*r.args, *r.side_args[s]], r.path, tmp)
