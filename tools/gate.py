@@ -9,7 +9,7 @@ Procedure (DES-053):
     target row's instructions must fall; reg (a correctness item): no row's instructions may rise more than REG_INSTR.
     A screen failure is FAIL without cycle pairs. The screen run is the first A/B pair.
  2. Cycles: A/B pairs interleaved (order alternating), pinned to pin_core, one thread, --budget 0. Per row, from MIN_PAIRS
-    pairs on, the row stops once its paired head/base cycles ratios (min..max) lie wholly on one side of its limit; at most
+    pairs on, the row stops once its paired head/base cycles ratios (min..max) lie wholly on one side of its limit (a FAIL needs at least MIN_FAIL_PAIRS); at most
     --max pairs (owner: 5 off the hot path, 9 on it). A row that clearly fails stops the gate. switch: fixed SWITCH_PAIRS
     pairs, decided by the median ratio.
  3. Before every run pair: pstat's instantaneous quiet check of the other allowed CPUs (bounded, printed wait).
@@ -47,6 +47,7 @@ NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
 REG_INSTR = 1.002  # screen for a correctness item: instructions rise at most 0.2%
 SWITCH_MIN = 0.95  # switch gate: new >= 0.95 x old
 MIN_PAIRS = 3
+MIN_FAIL_PAIRS = 5  # a FAIL needs this many pairs all above the limit (3 gave false FAILs on ~2% noise, REQ-075 timing 2026-11-17)
 MAX_PAIRS = 5  # owner N off the hot path; pass --max 9 on it
 SWITCH_PAIRS = 9
 PASS_S = 0.25  # seconds of one base-side pass per run (ISS-325)
@@ -106,12 +107,12 @@ def screen_ok(mode, row, instr_ratio):
 
 
 def decide(ratios, limit, fixed=False):
-    """PASS / FAIL, or None while the paired ratios straddle the limit (fixed: the median decides)."""
+    """PASS (all ratios <= limit), FAIL (all > limit over at least MIN_FAIL_PAIRS pairs), else None (fixed: the median decides)."""
     if fixed:
         return "PASS" if st.median(ratios) <= limit else "FAIL"
     if max(ratios) <= limit:
         return "PASS"
-    if min(ratios) > limit:
+    if min(ratios) > limit and len(ratios) >= MIN_FAIL_PAIRS:
         return "FAIL"
     return None
 

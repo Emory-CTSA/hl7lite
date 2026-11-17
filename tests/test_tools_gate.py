@@ -116,7 +116,14 @@ def test_clear_fail_stops_the_gate():
     measure, _ = _fake({"*": [1.0, 1.0, 1.0, 1.01], "vitals/old g100": [1.02]})
     assert gate.run_gate("reg", rows, measure, _Quiet, 9) == 1
     assert next(r for r in rows if r.key == "vitals/old g100").decision == "FAIL"
-    assert max(len(r.ratios) for r in rows) == 3
+    assert max(len(r.ratios) for r in rows) == gate.MIN_FAIL_PAIRS
+
+
+def test_three_pairs_above_the_limit_are_not_yet_a_fail():
+    """Regression (REQ-075 timing 2026-11-17): 1.007, 1.092, 1.008 after 3 pairs FAILed a row that passed on rerun."""
+    assert gate.decide([1.007, 1.092, 1.008], gate.NO_ROW) is None
+    assert gate.decide([1.007, 1.092, 1.008, 1.01, 1.02], gate.NO_ROW) == "FAIL"
+    assert gate.decide([0.99, 1.0, 1.001], gate.NO_ROW) == "PASS"
 
 
 # frugal: verifies ISS-324
