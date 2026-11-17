@@ -729,7 +729,9 @@ struct Session::State {
     if (!t.ns) ++rep_.patient_to_bed.null_time;
   }
 
-  // One message_unrouted / message_error row; MSH-7 parsed without the fold stream and without counting.
+  // One message_unrouted / message_error row. frugal: ISS-351  MSH-7 through the dt engine (decode_time), as an accepted row's msg_time:
+  // the message is begun on the fold stream (its anchor, its sender's state) and the stream rolled back after the decode, so the row
+  // advances nothing; the decode's counters are dropped (a message_* row counts no time item).
   void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, SessionErr code, bool parsed) {
     Row w(b, b.kind(), rep_.bad_utf8);
     if (parsed) {
@@ -738,8 +740,15 @@ struct Session::State {
       w.str(f_control_id, c.substr(0, c.find(sp.rep)));
       const std::string_view t7 = msg_.field(0, 7);
       const std::string_view s = nul(comp(t7.substr(0, t7.find(sp.rep)), 1, sp.comp));
-      if (!s.empty())
-        if (const TimeValue v = tp_.parse(s); v.ok()) w.ts(f_msg_time_ns, v.utc_ns);
+      if (!s.empty()) {
+        const TimeResolver::Mark mk = tres_.mark();
+        tres_.begin_message(msg_);
+        hx_->begin(msg_);
+        const std::optional<TimeValue> v = hx_->decode_time(msg_, 0, 7, s, hrep_);
+        tres_.rollback(mk);
+        std::fill(std::begin(hrep_.time), std::end(hrep_.time), 0);
+        if (v) w.ts(f_msg_time_ns, v->utc_ns);
+      }
       w.str(f_hl7_type, msg_.field(0, 9));
     }
     w.str(f_code, session_err_name(code));

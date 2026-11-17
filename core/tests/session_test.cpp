@@ -1242,6 +1242,57 @@ TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order and r
   }
 }
 
+// frugal: verifies ISS-351
+// The same MSH-7 gives the same msg_time on an accepted, a message_unrouted and a message_error row (the dt engine, the sender's fold
+// state); a message_* row neither counts nor advances the fold stream.
+TEST_CASE("message rows: MSH-7 decoded like an accepted row's; no counters, no stream change", "[bed_rows][fold][iss351]") {
+  const auto prof = emory();
+  const auto prime = [](Session& rb) {   // sender APP: 01:50, 01:58 EDT, then 01:02 offset-less = the fold step (sticky on EST)
+    REQUIRE(rb.add(msh("ADT^A01", "2.6", "20241103015000") + kPid + kPv1).err == SessionErr::ok);
+    REQUIRE(rb.add(msh("ADT^A01", "2.6", "20241103015800") + kPid + kPv1).err == SessionErr::ok);
+    REQUIRE(rb.add(msh("ADT^A01", "2.6", "20241103010200") + kPid + kPv1).err == SessionErr::ok);
+  };
+  const auto times = [](const Session& rb) {
+    std::vector<std::uint64_t> t;
+    for (int i = 0; i < kTimeCounterCount; ++i) t.push_back(rb.report().time[static_cast<std::size_t>(i)]);
+    return t;
+  };
+  for (const char* t7 : {"20241103010300", "20241103010300-0400", "20241103015900", "20241103020100", "20240102030405-0500"}) {
+    INFO("MSH-7 " << t7);
+    Session a(prof), u(prof), e(prof);
+    prime(a), prime(u), prime(e);
+    const auto te = times(e);
+    REQUIRE(a.add(msh("ADT^A01", "2.6", t7) + kPid + kPv1).err == SessionErr::ok);
+    const auto want = i64(a.outputs().adt_events, "msg_time_ns", 3);
+    REQUIRE(want.has_value());
+    REQUIRE(u.add(msh("ORM^O01^ORM_O01", "2.6", t7) + kPid + kPv1).err == SessionErr::ok);
+    REQUIRE(e.add(msh("ADT^A01", "2.6", t7) + kPv1).err == SessionErr::missing_pid);
+    REQUIRE(u.outputs().message_unrouted.rows() == 1);
+    REQUIRE(e.outputs().message_error.rows() == 1);
+    CHECK(i64(u.outputs().message_unrouted, "msg_time_ns", 0) == want);
+    CHECK(i64(e.outputs().message_error, "msg_time_ns", 0) == want);
+    CHECK(times(e) == te);   // a reject counts no time item
+  }
+  // a bad MSH-7: no msg_time, no TimeErr counter from the message_* row
+  Session u(prof), e(prof);
+  const auto te = times(e);
+  REQUIRE(e.add(msh("ADT^A01", "2.6", "2020130101") + kPv1).err == SessionErr::missing_pid);
+  CHECK(!i64(e.outputs().message_error, "msg_time_ns", 0).has_value());
+  CHECK(times(e) == te);
+  REQUIRE(u.add(msh("ORM^O01^ORM_O01", "2.6", "2020130101") + kPid + kPv1).err == SessionErr::ok);
+  CHECK(!i64(u.outputs().message_unrouted, "msg_time_ns", 0).has_value());
+  CHECK(times(u) == te);
+  // the stream: a rejected probe between two accepted messages changes nothing the accepted rows see
+  Session x(prof), y(prof);
+  prime(x), prime(y);
+  REQUIRE(y.add(msh("ADT^A01", "2.6", "20241103010100") + kPv1).err == SessionErr::missing_pid);   // would be a delay step if it advanced
+  const string last = msh("ADT^A01", "2.6", "20241103010400") + kPid + kPv1;
+  REQUIRE(x.add(last).err == SessionErr::ok);
+  REQUIRE(y.add(last).err == SessionErr::ok);
+  CHECK(i64(y.outputs().adt_events, "msg_time_ns", 3) == i64(x.outputs().adt_events, "msg_time_ns", 3));
+  CHECK(times(y) == times(x));
+}
+
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
 TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first one", "[bed_rows]") {
