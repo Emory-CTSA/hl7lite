@@ -98,8 +98,9 @@ def test_report_whitelist_schema(run):
             assert isinstance(r[k], (int, float)) and r[k] >= 0, k
         assert set(r["checks"]) == set(run_bench.CHECK_KEYS)
         assert all(v is None or isinstance(v, int) for v in r["checks"].values())
-        assert set(r["prefix_checks"]) == set(run_bench.CHECK_KEYS)
-        assert all(v is None or (isinstance(v, int) and v >= 0) for v in r["prefix_checks"].values())
+        if r["prefix_checks"] is not None:  # frugal: ISS-366  None: stream shorter than the prefix window
+            assert set(r["prefix_checks"]) == set(run_bench.CHECK_KEYS)
+            assert all(v is None or (isinstance(v, int) and v >= 0) for v in r["prefix_checks"].values())
         assert set(r["machine"]) == {"cpu_model", "cores", "os"}
         if "error_positions" in r:
             assert r["errors"] > 0 and len(r["error_positions"]) <= 20
@@ -1225,3 +1226,12 @@ def test_summarize_shows_both_modes_and_the_unsupported_group_reason(tmp_path):
     assert "#### per message (group 1)" in t and "#### batched (group 100)" in t
     assert "p50/p99 per call of 100 msgs; p50 2.0 us/msg; p99 3.0 us/msg (per-message = per call / 100)" in t
     assert "unsupported_group (group 100 not yet supported: Go runner has no --group)" in t
+
+
+# frugal: verifies ISS-352
+def test_summarize_notes_a_wall_capped_row():
+    import summarize
+    r = {"contestant": "hl7apy", "version": "1", "task": "extract", "class": "x", "threads": 1, "messages": 3, "bytes": 9,
+         "passes": 1, "seconds": 1.0, "msgs_per_s": 3.0, "mb_per_s": 1.0, "p50_us": 1.0, "p99_us": 2.0,
+         "peak_rss_kb": 2048, "errors": 0, "wall_capped": True, "msgs_subset": True}
+    assert any("wall cap (1 passes run)" in ln for ln in summarize.table([r]))

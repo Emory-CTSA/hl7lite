@@ -717,3 +717,31 @@ def test_hl7core_py_scan_tasks_group_counts_and_errors_like_the_cpp_runner(tmp_p
     assert run_bench._drain_counts() == (0, 0, 0) and fn.batch(good[:7] + ["garbage"]) == 1  # a group: counts drained
     assert run_bench._drain_counts()[0] == sum(run_bench._lexical_counts(r)[0] for r in good[:7])
     assert fn.batch([]) == 0 and run_bench._drain_counts() == (0, 0, 0)  # nothing left pending
+
+
+# ---------------------------------------------------------------- wall cap and short-stream prefix (ISS-352, ISS-366)
+def _py_hl7_child(tmp_path, n, monkeypatch, factor=None, pad=0):
+    pytest.importorskip("hl7")
+    f = tmp_path / "w.hl7"
+    _write_records(f, _records(n, pad))
+    lst = run_bench.write_list("w", [f], tmp_path)
+    if factor is not None:
+        monkeypatch.setattr(run_bench, "WALL_CAP_FACTOR", factor)
+    o = tmp_path / "w.json"
+    run_bench.child_run(argparse.Namespace(contestant="python-hl7", task="extract", corpus=None, corpus_list=str(lst),
+                                           label="w", threads=1, budget=100.0, out=str(o), no_warmup=True, min_passes=3))
+    return json.loads(o.read_text())["row"]
+
+
+# frugal: verifies ISS-352
+def test_row_deadline_cuts_python_child_and_row_is_a_valid_ledger_row(tmp_path, monkeypatch):
+    row = _py_hl7_child(tmp_path, 5, monkeypatch, factor=0)
+    assert row["wall_capped"] is True and row["passes"] == 1 and row["messages"] >= 1
+    assert row["msgs_subset"] is True and row["prefix_checks"] is None
+    ledger.append(tmp_path / "l.jsonl", run_bench.clean_row(row))
+
+
+# frugal: verifies ISS-366
+def test_short_stream_skips_the_prefix_check(tmp_path, monkeypatch):
+    row = _py_hl7_child(tmp_path, 5, monkeypatch)
+    assert row["prefix_checks"] is None and "wall_capped" not in row

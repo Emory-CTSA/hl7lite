@@ -32,7 +32,7 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
             "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer",
-            "store_unbound")  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
+            "store_unbound", "wall_capped")  # frugal: ISS-352  wall_capped: the row deadline cut the work  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
 # Owner rule 2026-11-17 (bf3ec28, SPEC.md "Timer footprint"): parse/2, get/2, tree/2, render/2, tokenize/5 and extract/5 replace
@@ -1046,6 +1046,15 @@ def take_prefix(record_lists):
     return head
 
 
+def _stream_bytes_below(paths, limit):  # frugal: ISS-366  sum of file sizes < limit (stops early)
+    total = 0
+    for p in paths:
+        total += os.stat(p).st_size
+        if total >= limit:
+            return False
+    return True
+
+
 # frugal: REQ-032
 def select_prefix(paths):
     """take_prefix over the files at `paths`; files are read lazily, only until the bound is met."""
@@ -1177,14 +1186,18 @@ def _child_run(a):
     if fn is None:
         raise SystemExit(3)
     _FLUSH_FN = getattr(fn, "flush", None)
+    row_t0 = time.perf_counter()  # frugal: ISS-352  row deadline starts after the library is built
+    row_deadline = float("inf") if a.budget <= 0 else row_t0 + max(a.budget, 2.0) * WALL_CAP_FACTOR
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
     # frugal: ISS-189  batched mode for a comparable task whose contestant has no native batch call: loop the group in one timed call
     _FN = _batched(fn, _GROUP[0]) if (_GROUP[0] > 1 and a.task in BATCH_TASKS and getattr(fn, "group", 1) <= 1) else fn
     workers = max(1, min(a.threads, len(paths)))
     # prefix checks: deterministic bounded prefix of the stream in file order (untimed, in the parent)
-    head = select_prefix(paths)
+    skip_prefix = a.task != "records" and _stream_bytes_below(paths, EQUIV_PREFIX_BYTES)  # frugal: ISS-366  compare() never reads it
+    head = [] if skip_prefix else select_prefix(paths)
     head_bad = []
-    eq = _work(head, 0, len(head), fail=head_bad)
+    eq = _work(head, 0, len(head), row_deadline, fail=head_bad)
+    prefix_cut = eq[5] < len(head)  # frugal: ISS-352
     if _FLUSH_FN is not None:
         e = _FLUSH_FN()
         x = _drain_counts()  # frugal: ISS-157
@@ -1205,6 +1218,8 @@ def _child_run(a):
         eq = (sum(x[0] for x in c), sum(x[1] for x in c)) + tuple(eq[2:])
         _COUNT_FN = _lexical_counts
     prefix = {k: (v if (k != "values" or a.task in ("extract", "extract-scan")) else None) for k, v in zip(CHECK_KEYS, eq[:3])}
+    if skip_prefix or prefix_cut:  # frugal: ISS-352, ISS-366  not compared
+        prefix = None
     if a.task == "records":  # frugal: ISS-167  untimed checksum of the prefix (compared across contestants)
         rec_prefix = records_glue.stream_checksum(fn, [head])[0]
     del head
@@ -1216,19 +1231,29 @@ def _child_run(a):
     warm_skipped = bool(getattr(a, "no_warmup", False))
     try:
         results, passes, total, subset = [], 0, 0.0, False
+        wall_capped = prefix_cut  # frugal: ISS-352
+
+        def pass_deadline():  # min(budget deadline, row deadline); -> (deadline, row deadline binds)
+            b = time.perf_counter() + budget
+            return (row_deadline, True) if row_deadline < b else (b, False)
+
         if not warm_skipped:
-            w = stream_pass(paths, pool, time.perf_counter() + budget)  # warm-up
+            dl, rb = pass_deadline()
+            w = stream_pass(paths, pool, dl)  # warm-up
             if not w[8]:  # cut by the budget: it is the only measured pass, no second one
                 results, passes, total, subset, warm_skipped = [w], 1, w[0], True, True
+                wall_capped = wall_capped or rb
         done = bool(results)
         loop_t0 = time.perf_counter()  # wall cap: stop once passes >= min_passes and wall time (untimed prep included) reaches the cap
         while not done:
-            r = stream_pass(paths, pool, time.perf_counter() + budget)
+            dl, rb = pass_deadline()
+            r = stream_pass(paths, pool, dl)
             results.append(r)
             total += r[0]
             passes += 1
             if not r[8]:
                 subset, done = True, True
+                wall_capped = wall_capped or rb
             elif untimed_stop:
                 done = passes >= min_passes
             elif total >= a.budget or (passes >= min_passes and (total >= 2.0 or time.perf_counter() - loop_t0 >= max(a.budget, 2.0) * WALL_CAP_FACTOR)):
@@ -1259,6 +1284,8 @@ def _child_run(a):
     if ((a.contestant, a.task) in GROUPABLE and (_GROUP_GIVEN[0] or (a.contestant, a.task) not in GROUPED)) or a.task in BATCH_TASKS:
         row["group"] = _GROUP[0]  # frugal: ISS-166  messages per call of this row
     stamp(row, a.contestant)
+    if wall_capped:
+        row["wall_capped"] = True  # frugal: ISS-352
     if a.task == "records":  # frugal: ISS-167  untimed checksum of the whole stream (a cut pass has none: it is a subset)
         full = None if subset else records_glue.stream_checksum(fn, (r for r, _ in iter_stream(paths)))[0]
         row["records_checksum"] = {"prefix": rec_prefix, "full": full}
@@ -1387,7 +1414,8 @@ def run_child(args, contestant, task, group, threads, tmpdir, per_call=None):
     if env is None:
         return None, skipped_row(contestant, task, label, "missing_runner", "baseline checkout")
     try:
-        p = _launch(cmd, capture_output=True, timeout=args.budget * 4 + 300, env=env)
+        # frugal: ISS-352
+        p = _launch(cmd, capture_output=True, timeout=args.budget * WALL_CAP_FACTOR + 300, env=env)
     except subprocess.TimeoutExpired:
         return None, skipped_row(contestant, task, label, "timeout")
     if p.returncode == 3:

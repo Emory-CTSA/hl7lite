@@ -130,6 +130,8 @@ def op_table(rows, task, noise):
             notes.append(REJECTED_NOTE if all_rejected(r) else f"{r['errors']} errors")
         if r.get("capped_bytes"):
             notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
+        if r.get("wall_capped"):  # frugal: ISS-352
+            notes.append(f"wall cap ({r.get('passes')} passes run)")
         out.append(f"| {r['contestant']} | {r.get('version', '')} | {r['threads']} | {r.get('group') or 1} | {rate(r, 'msgs_per_s')} | "
                    f"{rate(r, 'mb_per_s', 2)} | {fmt(ns) if not all_rejected(r) else REJECTED_CELL} | {fmt(bpm)} | {fmt(bytes_per_delimiter(r['class']), 2)} | {'; '.join(notes)} |")
     return out
@@ -193,6 +195,8 @@ def table(rows, foot=None, vs=True, noise=None):
             notes.append(f"contended ({r['parallel']} runs overlapped)")
         if r.get("capped_bytes"):
             notes.append(f"prefix of {r['capped_bytes'] / 1e6:g} MB")
+        if r.get("wall_capped"):  # frugal: ISS-352
+            notes.append(f"wall cap ({r.get('passes')} passes run)")
         if foot is not None and r.get("corpus_note"):
             notes.append(f"corpus note [{foot.setdefault(r['corpus_note'], len(foot) + 1)}]")
         out.append(f"| {r['contestant']} | {r.get('version', '')} | {r.get('layer') or ''} | {r['threads']} | {rate(r, 'msgs_per_s')} | "

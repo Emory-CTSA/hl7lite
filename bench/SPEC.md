@@ -186,6 +186,10 @@ Method: one warm-up pass, then repeat full passes until >= 2 s of timed processi
 Wall cap: a row also stops once passes >= min-passes and its wall time since the first measured pass, untimed prep (the operation tasks'
 per-pass parse) included, reaches max(budget, 2 s) x 4; so a fast operation on a small file ends in bounded time. `--budget 0` has no time stop:
 exactly min-passes passes.
+Python children also apply the cap as a row deadline from child start (after the library is built), covering the untimed prefix check and
+every pass (a pass stops at min(budget deadline, row deadline)); a row the deadline cuts is flagged `wall_capped` with the passes run, the
+cut pass is the sample (`msgs_subset`), and a cut prefix check is not compared (`prefix_checks` null). The parent's child timeout is
+budget x 4 + 300 s. (ISS-352)
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
 Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside
@@ -217,6 +221,8 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   total time reaches `--budget` seconds (at least one full pass). If a slow library hits the budget inside a pass it
   stops there and the row is flagged `msgs_subset` (as before). `passes` reports how many ran. `--budget 0` (tests) disables
   every time stop: exactly `--min-passes` whole passes run, so counts do not depend on build speed.
+- The untimed prefix check is skipped (`prefix_checks` null) when the stream is shorter than the prefix window (sum of file sizes <
+  1 MiB), as compare() never reads it (ISS-366); the `records` task still runs it.
 - Checks (`segments`, `obx`, `values`) are summed over the stream. Every runner (Python and external) also reports
   `prefix_checks{segments,obx,values}` over the prefix of the stream in file order, computed once before the timed
   passes (not timed). The prefix is deterministic and bounded so a slow library cannot spend minutes on it: the

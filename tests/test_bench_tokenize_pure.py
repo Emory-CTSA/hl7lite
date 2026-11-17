@@ -80,7 +80,7 @@ def test_pure_mode_tokenize_counts_equal_lexical_and_calls_only_the_pure_mode(tm
         assert (row["task"], row["semantics"]) == ("tokenize", "tokenize/5"), row
         assert row["errors"] == 1 and row["messages"] == len(recs), row
         assert row["checks"] == {"segments": seg, "obx": obx, "values": None}, (group, row["checks"])
-        assert row["prefix_checks"]["segments"] == seg and row["prefix_checks"]["obx"] == obx
+        assert row["prefix_checks"] is None  # stream below EQUIV_PREFIX_BYTES: prefix check skipped (ISS-366)
     assert run_bench._GROUP[0] == 1  # the grouped child runs above restored it
     seen = []
     real_one, real_scan = hc.scan_one, hc.scan
