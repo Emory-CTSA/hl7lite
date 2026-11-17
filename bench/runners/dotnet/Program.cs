@@ -690,6 +690,7 @@ namespace Hl7Bench
             var files = new List<string>();
             int cores = Environment.ProcessorCount, threads = cores, grp = 1;
             double budget = double.PositiveInfinity;
+            int minPasses = 3; // optional --min-passes N (as the Java runner): the early-stop rule is passes >= N and timed total >= 2.0 s
             for (int i = 0; i < args.Count; i++)
             {
                 switch (args[i])
@@ -699,6 +700,7 @@ namespace Hl7Bench
                     case "--threads": if (i + 1 < args.Count) { if (!int.TryParse(args[++i], out threads)) threads = 1; threads = Math.Max(threads, 1); } break;
                     case "--group": if (i + 1 < args.Count) { if (!int.TryParse(args[++i], out grp)) grp = 1; grp = Math.Max(grp, 1); } break;
                     case "--budget": if (i + 1 < args.Count) { if (!double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out budget)) budget = double.PositiveInfinity; } break;
+                    case "--min-passes": if (i + 1 < args.Count) { if (!int.TryParse(args[++i], out minPasses)) minPasses = 3; minPasses = Math.Max(minPasses, 1); } break;
                     case "--corpus-list": if (i + 1 < args.Count) listPath = args[++i]; break;
                     case "--corpus": while (i + 1 < args.Count && !args[i + 1].StartsWith("-")) files.Add(args[++i]); break;
                 }
@@ -716,7 +718,7 @@ namespace Hl7Bench
             if (op.HasValue && !lib.Ops.Contains(op.Value)) op = null;
             if ((task != "tokenize" && task != "parse" && task != "extract" && !op.HasValue) || outp.Length == 0 || files.Count == 0)
             {
-                Console.Error.WriteLine("usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS]");
+                Console.Error.WriteLine("usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--group G] [--budget SECS] [--min-passes N]");
                 return 2;
             }
             bool extract = task == "extract";
@@ -866,6 +868,7 @@ namespace Hl7Bench
             }
             RunPass(false); // warm-up pass (also covers JIT)
             double total = 0;
+            var loopSw = System.Diagnostics.Stopwatch.StartNew(); // wall cap (SPEC.md Operation tasks)
             while (true)
             {
                 var p = RunPass(true);
@@ -874,7 +877,7 @@ namespace Hl7Bench
                 if (passes.Count == 0) firstEp = new List<int[]>(p.Ep);
                 passes.Add(p);
                 if (wasCut) { subset = true; break; }
-                if (total >= budget || (passes.Count >= 3 && total >= 2.0)) break;
+                if (budget <= 0 ? passes.Count >= minPasses : (total >= budget || (passes.Count >= minPasses && (total >= 2.0 || loopSw.Elapsed.TotalSeconds >= Math.Max(budget, 2.0) * 4)))) break; // ISS-187: budget 0 = no time stop
             }
             Volatile.Write(ref stop, 1);
             startB.SignalAndWait();

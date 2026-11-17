@@ -168,6 +168,7 @@ int run(int argc, char** argv) {
     std::string task, out;
     std::vector<std::string> files;
     std::string list_path;
+    int min_passes = 3, zero_passes = 1;  // --min-passes N sets both; at --budget 0 exactly zero_passes passes (ISS-187)
     double budget = 1e300;  // optional --budget SECS: stop after a pass once timed total >= budget
     int threads = (int)std::max(1u, std::thread::hardware_concurrency());
     size_t grp = 1;  // frugal: ISS-166  --group N: messages per timed call (tokenize/extract; p50/p99 then per call)
@@ -177,6 +178,7 @@ int run(int argc, char** argv) {
         if (a == "--task" && i + 1 < argc) task = argv[++i];
         else if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--threads" && i + 1 < argc) threads = std::max(1, atoi(argv[++i]));
+        else if (a == "--min-passes" && i + 1 < argc) min_passes = zero_passes = std::max(1, atoi(argv[++i]));
         else if (a == "--budget" && i + 1 < argc) budget = atof(argv[++i]);
         else if (a == "--no-check") checks = false;
         else if (a == "--group" && i + 1 < argc) grp = (size_t)std::max(1, atoi(argv[++i]));
@@ -386,13 +388,14 @@ int run(int argc, char** argv) {
     if (auto p = cls.rfind('.'); p != std::string::npos) cls = cls.substr(0, p);
     run_pass(false);  // warm-up
     std::vector<Pass> passes; double total = 0;
+    const auto loop_t0 = clk::now();
     std::vector<Pos> first_pos;  // error locator: first measured pass only
     bool subset = false;
     for (;;) {
         passes.push_back(run_pass(true)); total += passes.back().secs;
         if (passes.size() == 1) first_pos = passes.back().pos;
         if (passes.back().cut) { subset = true; break; }
-        if (total >= budget || (passes.size() >= 3 && total >= 2.0)) break;
+        if (budget <= 0 ? (int)passes.size() >= zero_passes : (total >= budget || ((int)passes.size() >= min_passes && (total >= 2.0 || std::chrono::duration<double>(clk::now() - loop_t0).count() >= std::max(budget, 2.0) * 4)))) break;  // wall cap (SPEC.md Operation tasks)
     }
     if constexpr (has_records<R>::value) {  // frugal: ISS-168  whole-stream checksum: one sequential untimed pass in stream order (not for a cut pass)
         if (checks && task == "records" && !subset) {

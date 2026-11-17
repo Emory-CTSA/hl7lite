@@ -2,6 +2,7 @@
  "runners": [
   {
    "name": "cpp-split-baseline",
+   "supports_min_passes": true,
    "version": "g++ -O2, non-library baseline",
    "build": "g++ -O2 -std=c++17 -pthread bench/runners/cpp/split_baseline.cpp -o bench/runners/cpp/build/split_baseline",
    "cmd": "bench/runners/cpp/build/split_baseline --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -11,6 +12,7 @@
   },
   {
    "name": "hl7core",
+   "supports_min_passes": true,
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
@@ -21,6 +23,7 @@
   },
   {
    "name": "go-esequiel378-hl7",
+   "supports_min_passes": true,
    "version": "esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22), go1.26.11",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache ../../third_party/go1.26.11/bin/go build -o build/hl7bench-go .",
    "cmd": "bench/runners/go/build/hl7bench-go --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -30,6 +33,7 @@
   },
   {
    "name": "rust-hl7-parser",
+   "supports_min_passes": true,
    "version": "hl7-parser 0.2.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -53,6 +57,7 @@
   },
   {
    "name": "rust-hl7-parser-0.3",
+   "supports_min_passes": true,
    "version": "hl7-parser 0.3.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-hl7-parser-0.3 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -62,6 +67,7 @@
   },
   {
    "name": "rust-hl7-2",
+   "supports_min_passes": true,
    "version": "hl7-2 0.3.2 (generic mode, er7 0.2.2)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-hl7-2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -71,6 +77,7 @@
   },
   {
    "name": "rust-rusthl7",
+   "supports_min_passes": true,
    "version": "rust-hl7 0.5.0",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-rusthl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -80,6 +87,7 @@
   },
   {
    "name": "rust-er7",
+   "supports_min_passes": true,
    "version": "er7 0.2.2",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust --lib rust-er7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -89,6 +97,7 @@
   },
   {
    "name": "rust-hl7v2",
+   "supports_min_passes": true,
    "version": "hl7v2 1.5.0 (AGPL-3.0-or-later, default features off)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust-agpl --lib rust-hl7v2 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -99,6 +108,7 @@
   },
   {
    "name": "rust-hl7v2-parser",
+   "supports_min_passes": true,
    "version": "hl7v2-parser 1.2.0 (AGPL-3.0-or-later)",
    "build": "cd bench/runners/rust && CARGO_HOME=$PWD/../../third_party/cargo-home CARGO_TARGET_DIR=$PWD/../../third_party/rust-target cargo build --release --offline --features agpl --bin hl7bench-rust-agpl",
    "cmd": "bench/third_party/rust-target/release/hl7bench-rust-agpl --lib rust-hl7v2-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -109,6 +119,7 @@
   },
   {
    "name": "go-bugs5382-hl7",
+   "supports_min_passes": true,
    "version": "Bugs5382/go-hl7 v1.1.1, go1.26.11",
    "build": "cd bench/runners/go && GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off GOPATH=$PWD/../../third_party/gopath GOMODCACHE=$PWD/../../third_party/gomod GOCACHE=$PWD/../../third_party/gocache ../../third_party/go1.26.11/bin/go build -o build/hl7bench-go .",
    "cmd": "bench/runners/go/build/hl7bench-go --lib go-bugs5382-hl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -118,6 +129,7 @@
   },
   {
    "name": "node-hl7",
+   "supports_min_passes": true,
    "version": "hl7 1.1.1 (amida-tech), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-hl7 --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -128,6 +140,7 @@
   },
   {
    "name": "node-hl7-parser",
+   "supports_min_passes": true,
    "version": "hl7-parser 0.2.1 (dugword), Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-hl7-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -138,6 +151,7 @@
   },
   {
    "name": "node-health-level-seven-parser",
+   "supports_min_passes": true,
    "version": "health-level-seven-parser 1.2.2, Node 22",
    "build": "mkdir -p bench/third_party/node && cp bench/runners/node/package.json bench/runners/node/package-lock.json bench/third_party/node/ && npm ci --offline --ignore-scripts --no-audit --no-fund --cache bench/third_party/npm-cache --prefix bench/third_party/node",
    "cmd": "node bench/runners/node/runner.cjs --lib node-health-level-seven-parser --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
@@ -156,6 +170,7 @@
    "supports_group": true,
    "tier": "frozen",
    "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"],
+   "supports_min_passes": true,
    "task_notes": {"extract": "NHapi rejects a message without MSH-12 and drops trailing empty fields/components/repetitions on re-encode (RESULTS_NOTES.md)"}
   },
   {
@@ -166,7 +181,8 @@
    "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
-   "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"]
+   "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"],
+   "supports_min_passes": true
   },
   {
    "name": "dotnet-hl7-dotnetcore",
@@ -176,7 +192,8 @@
    "tasks": ["parse", "tokenize", "extract", "get", "tree", "render"],
    "supports_group": true,
    "tier": "frozen",
-   "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"]
+   "requires": ["bench/runners/dotnet/build/Hl7Bench.dll"],
+   "supports_min_passes": true
   }
  ]
 }

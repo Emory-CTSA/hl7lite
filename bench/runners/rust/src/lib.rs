@@ -284,6 +284,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
     let mut threads = cores;
     let mut list_path = String::new();
     let mut budget = f64::INFINITY; // optional --budget SECS: stop after a pass once timed total >= budget
+    let (mut min_passes, mut zero_passes) = (3usize, 1usize); // --min-passes N sets both; at --budget 0 exactly zero_passes passes (ISS-187)
     let mut grp = 1usize;
     let mut i = 0;
     while i < args.len() {
@@ -292,6 +293,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
             "--out" => { i += 1; out = args[i].clone(); }
             "--threads" => { i += 1; threads = args[i].parse().unwrap_or(1).max(1); }
             "--group" => { i += 1; grp = args[i].parse().unwrap_or(1).max(1); } // frugal: ISS-189
+            "--min-passes" => { i += 1; if let Ok(n) = args[i].parse::<usize>() { if n >= 1 { min_passes = n; zero_passes = n; } } }
             "--budget" => { i += 1; budget = args[i].parse().unwrap_or(f64::INFINITY); }
             "--corpus-list" => { i += 1; list_path = args[i].clone(); }
             "--corpus" => {
@@ -472,6 +474,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         };
         run_pass(false);
         let mut total = 0.0;
+        let loop_t0 = Instant::now(); // wall cap (SPEC.md Operation tasks)
         loop {
             let p = run_pass(true);
             total += p.secs;
@@ -479,7 +482,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
             if passes.is_empty() { first_ep = p.ep.clone(); }
             passes.push(p);
             if was_cut { subset = true; break; }
-            if total >= budget || (passes.len() >= 3 && total >= 2.0) { break; }
+            if if budget <= 0.0 { passes.len() >= zero_passes } else { total >= budget || (passes.len() >= min_passes && (total >= 2.0 || loop_t0.elapsed().as_secs_f64() >= budget.max(2.0) * 4.0)) } { break; }
         }
         stop.store(true, Ordering::SeqCst);
         start_b.wait();

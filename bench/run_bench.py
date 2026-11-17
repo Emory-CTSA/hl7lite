@@ -120,6 +120,7 @@ PY_META = {"hl7lite": {"tier": "frozen"},  # v0.1.0 = 25c5e25, the original base
 CAP_SYNTH_BYTES = 2_000_000    # capped contestant, synthetic class: first records up to this many record bytes
 CAP_REAL_BYTES = 50_000_000    # capped contestant, real data: first files up to this many file bytes (and >= threads files)
 DEFAULT_MIN_PASSES = 3
+WALL_CAP_FACTOR = 4  # row wall-time cap = max(budget, 2 s timed target) * this; runners hold the same literal (SPEC.md Operation tasks)
 EQUIV_PREFIX = 100  # prefix bound: records ...
 EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
 MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # canonical record separator (SPEC.md "Record splitting")
@@ -1190,6 +1191,7 @@ def _child_run(a):
             if not w[8]:  # cut by the budget: it is the only measured pass, no second one
                 results, passes, total, subset, warm_skipped = [w], 1, w[0], True, True
         done = bool(results)
+        loop_t0 = time.perf_counter()  # wall cap: stop once passes >= min_passes and wall time (untimed prep included) reaches the cap
         while not done:
             r = stream_pass(paths, pool, time.perf_counter() + budget)
             results.append(r)
@@ -1199,7 +1201,7 @@ def _child_run(a):
                 subset, done = True, True
             elif untimed_stop:
                 done = passes >= min_passes
-            elif total >= a.budget or (passes >= min_passes and total >= 2.0):
+            elif total >= a.budget or (passes >= min_passes and (total >= 2.0 or time.perf_counter() - loop_t0 >= max(a.budget, 2.0) * WALL_CAP_FACTOR)):
                 done = True
     finally:
         if pool is not None:

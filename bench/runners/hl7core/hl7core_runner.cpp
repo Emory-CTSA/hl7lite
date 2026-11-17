@@ -1329,7 +1329,7 @@ const char* unknown_arg(int argc, char** argv) {
                                                   "--store-unbound=0", "--store-unbound=1", "--extract-bed", "--no-check", "--records-checksum",
                                                   "--extract-checksum"};
     // frugal: ISS-332  --op-checksum takes a value (the task), then bare FILE arguments
-    static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--group", "--corpus-list", "--field-types", "--limit", "--op-checksum"};
+    static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--min-passes", "--group", "--corpus-list", "--field-types", "--limit", "--op-checksum"};
     const auto in = [](std::string_view a, const auto& set) { return std::find(std::begin(set), std::end(set), a) != std::end(set); };
     bool files_ok = false;
     for (int i = 1; i < argc; ++i) {

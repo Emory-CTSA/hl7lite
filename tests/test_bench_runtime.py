@@ -52,7 +52,7 @@ def test_contestant_table_and_manifest_tiers():
     assert {n for n, v in meta.items() if v["capped"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if v["slow"]} == {"python-hl7", "hl7apy", "java-hapi-hl7v2"}
     assert {n for n, v in meta.items() if not v["warmup"]} == {"python-hl7", "hl7apy"}
-    assert {n for n, v in m.items() if v.get("supports_min_passes")} == {"java-hapi-hl7v2"}
+    assert {n for n, v in m.items() if v.get("supports_min_passes")} == set(m)  # every external runner parses --min-passes
     assert run_bench.CAP_SYNTH_BYTES == 2_000_000 and run_bench.CAP_REAL_BYTES == 50_000_000
     a = argparse.Namespace(cap_bytes=None)
     assert run_bench.cap_for(meta["python-hl7"], True, a) == 2_000_000

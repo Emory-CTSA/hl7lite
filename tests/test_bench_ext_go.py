@@ -107,3 +107,15 @@ def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # 
 
 # frugal: verifies ISS-314, verifies ISS-320  go-bugs5382-hl7 (--lib in the same module, ISS-317)
 globals().update(S.new_contestant_tests(S.NEW_GO))
+
+
+@pytest.mark.parametrize("name", CONTESTANT + S.NEW_GO)
+def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
+    """frugal: verifies ISS-187  --budget 0 has no time stop: exactly --min-passes whole passes."""
+    out = tmp_path / "o.json"
+    lst = S.run_bench.write_list("g", [S.EDGE], tmp_path)
+    cmd = S.runner_cmd(name, "extract", lst, out, budget="0")
+    if cmd is None:
+        pytest.skip(f"{name} not built")
+    S.subprocess.run(cmd + ["--min-passes", "2"], check=True, capture_output=True, cwd=S.ROOT)
+    assert S.json.loads(out.read_text())[0]["passes"] == 2

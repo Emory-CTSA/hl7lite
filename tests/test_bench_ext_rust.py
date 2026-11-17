@@ -136,3 +136,32 @@ def test_row_version_names_the_building_rustc(name, tmp_path):
     row = S.run_bench.run_external(a, name, spec, "extract", ("g", lst, [S.EDGE]), 1, tmp_path)[0]
     assert not row.get("skipped"), row
     assert f"({v}, release)" in row["version"], (row["version"], v)
+
+
+@pytest.mark.parametrize("name", CONTESTANT + S.NEW_RUST)
+def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
+    """frugal: verifies ISS-187  --budget 0 has no time stop: exactly --min-passes whole passes."""
+    out = tmp_path / "o.json"
+    lst = S.run_bench.write_list("g", [S.EDGE], tmp_path)
+    cmd = S.runner_cmd(name, "extract", lst, out, budget="0")
+    if cmd is None:
+        pytest.skip(f"{name} not built")
+    S.subprocess.run(cmd + ["--min-passes", "2"], check=True, capture_output=True, cwd=S.ROOT)
+    assert S.json.loads(out.read_text())[0]["passes"] == 2
+
+
+def test_wall_cap_ends_a_fast_op_with_expensive_untimed_prep(tmp_path):
+    """frugal: verifies ISS-187  `get` times little per pass but re-parses every record untimed (corpus_sample/adt.hl7, 1,826 records):
+    reaching the 2 s timed target would take far longer than the harness timeout; the wall cap (max(budget, 2 s) x 4, SPEC.md
+    Operation tasks) ends the row."""
+    import time
+    corpus = S.ROOT / "bench/corpus_sample/adt.hl7"
+    out = tmp_path / "o.json"
+    lst = S.run_bench.write_list("g", [corpus], tmp_path) if corpus.exists() else None
+    cmd = lst and S.runner_cmd("rust-hl7-parser", "get", lst, out, budget="1")
+    if not cmd:
+        pytest.skip("rust runner not built or corpus_sample missing")
+    t0 = time.perf_counter()
+    S.subprocess.run(cmd + ["--min-passes", "3"], check=True, capture_output=True, cwd=S.ROOT, timeout=120)
+    assert time.perf_counter() - t0 < 60
+    assert S.json.loads(out.read_text())[0]["passes"] >= 3

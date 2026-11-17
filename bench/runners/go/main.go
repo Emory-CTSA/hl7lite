@@ -62,26 +62,26 @@ type machine struct {
 }
 
 type row struct {
-	Schema     string  `json:"schema"`
-	Contestant string  `json:"contestant"`
-	Version    string  `json:"version"`
-	Task       string  `json:"task"`
-	Class      string  `json:"class"`
-	Messages   int     `json:"messages"`
-	Bytes      int64   `json:"bytes"`
-	Passes     int     `json:"passes"`
-	Seconds    float64 `json:"seconds"`
-	MsgsPerS   float64 `json:"msgs_per_s"`
-	MBPerS     float64 `json:"mb_per_s"`
-	P50us      float64 `json:"p50_us"`
-	P99us      float64 `json:"p99_us"`
-	PeakRSSKB  int64   `json:"peak_rss_kb"`
-	Threads    int     `json:"threads"`
-	Errors     int64   `json:"errors"`
-	Checks     any     `json:"checks"`
-	Prefix     any     `json:"prefix_checks"`
-	Machine    machine `json:"machine"`
-MsgsSubset bool    `json:"msgs_subset,omitempty"`
+	Schema     string   `json:"schema"`
+	Contestant string   `json:"contestant"`
+	Version    string   `json:"version"`
+	Task       string   `json:"task"`
+	Class      string   `json:"class"`
+	Messages   int      `json:"messages"`
+	Bytes      int64    `json:"bytes"`
+	Passes     int      `json:"passes"`
+	Seconds    float64  `json:"seconds"`
+	MsgsPerS   float64  `json:"msgs_per_s"`
+	MBPerS     float64  `json:"mb_per_s"`
+	P50us      float64  `json:"p50_us"`
+	P99us      float64  `json:"p99_us"`
+	PeakRSSKB  int64    `json:"peak_rss_kb"`
+	Threads    int      `json:"threads"`
+	Errors     int64    `json:"errors"`
+	Checks     any      `json:"checks"`
+	Prefix     any      `json:"prefix_checks"`
+	Machine    machine  `json:"machine"`
+	MsgsSubset bool     `json:"msgs_subset,omitempty"`
 	ErrPos     [][4]int `json:"error_positions,omitempty"`
 	RecCk      *recCk   `json:"records_checksum,omitempty"` // frugal: ISS-168 task records only
 	Group      int      `json:"group"`                      // frugal: ISS-189 messages per timed call
@@ -351,7 +351,7 @@ type pass struct {
 	msgs  int
 	bytes int64
 	T     int
-cut   bool
+	cut   bool
 	ep    [][4]int
 }
 
@@ -369,7 +369,8 @@ func main() {
 	var task, out string
 	var files []string
 	var listPath string
-	budget := math.Inf(1) // optional --budget SECS: stop after a pass once timed total >= budget
+	minPasses, zeroPasses := 3, 1 // --min-passes N sets both: the early-stop rule is passes >= N and total >= 2 s; at --budget 0 exactly zeroPasses passes (ISS-187)
+	budget := math.Inf(1)         // optional --budget SECS: stop after a pass once timed total >= budget
 	threads := runtime.NumCPU()
 	grp := 1
 	args, okLib := selectLib(os.Args[1:])
@@ -403,6 +404,11 @@ func main() {
 			grp, _ = strconv.Atoi(args[i])
 			if grp < 1 {
 				grp = 1
+			}
+		case "--min-passes":
+			i++
+			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 {
+				minPasses, zeroPasses = n, n
 			}
 		case "--budget":
 			i++
@@ -508,7 +514,7 @@ func main() {
 				var cs checks
 				var rs recSum
 				var oks []bool
-				var os_ opSum           // frugal: ISS-332 operation sink
+				var os_ opSum         // frugal: ISS-332 operation sink
 				var parsed []opParsed // the call's records parsed untimed
 				for atomic.LoadInt32(&cutFlag) == 0 {
 					if expired() {
@@ -635,6 +641,7 @@ func main() {
 	runPass(false)
 	var passes []pass
 	total := 0.0
+	loopT0 := time.Now() // wall cap (SPEC.md Operation tasks)
 	subset := false
 	for {
 		p := runPass(true)
@@ -644,7 +651,7 @@ func main() {
 			subset = true
 			break
 		}
-		if total >= budget || (len(passes) >= 3 && total >= 2.0) {
+		if (budget <= 0 && len(passes) >= zeroPasses) || (budget > 0 && (total >= budget || (len(passes) >= minPasses && (total >= 2.0 || time.Since(loopT0).Seconds() >= math.Max(budget, 2.0)*4)))) {
 			break
 		}
 	}

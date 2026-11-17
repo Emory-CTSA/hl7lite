@@ -430,6 +430,7 @@ async function main() {
     }
     return;
   }
+  let minPasses = 3, zeroPasses = 1; // --min-passes N sets both; at --budget 0 exactly zeroPasses passes (ISS-187)
   let task = '', out = '', listPath = '', budget = Infinity, grp = 1;
   const files = [];
   const cores = os.availableParallelism();
@@ -440,6 +441,7 @@ async function main() {
       case '--out': out = args[++i] || ''; break;
       case '--threads': threads = Math.max(1, parseInt(args[++i], 10) || 1); break;
       case '--group': grp = Math.max(1, parseInt(args[++i], 10) || 1); break;
+      case '--min-passes': { const n = parseInt(args[++i], 10); if (n >= 1) { minPasses = n; zeroPasses = n; } break; }
       case '--budget': { const b = parseFloat(args[++i]); budget = Number.isNaN(b) ? Infinity : b; break; }
       case '--corpus-list': listPath = args[++i] || ''; break;
       case '--corpus': while (i + 1 < args.length && !args[i + 1].startsWith('-')) files.push(args[++i]); break;
@@ -495,7 +497,7 @@ async function main() {
     t.cut = ctl[1] === 1;
     return t;
   };
-  const passes = []; let subset = false, firstEp = [], total = 0;
+  const passes = []; let subset = false, firstEp = [], total = 0, loopT0 = Date.now(); // wall cap (SPEC.md Operation tasks)
   await runPass(false); // warm-up
   for (;;) {
     const p = await runPass(true);
@@ -503,7 +505,7 @@ async function main() {
     if (!passes.length) firstEp = p.ep.slice();
     passes.push(p);
     if (p.cut) { subset = true; break; }
-    if (total >= budget || (passes.length >= 3 && total >= 2.0)) break;
+    if (budget <= 0 ? passes.length >= zeroPasses : (total >= budget || (passes.length >= minPasses && (total >= 2.0 || (Date.now() - loopT0) / 1e3 >= Math.max(budget, 2.0) * 4)))) break;
   }
   for (const w of workers) w.postMessage({ cmd: 'stop' });
   await Promise.all(workers.map((w) => w.terminate()));

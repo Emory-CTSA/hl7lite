@@ -158,7 +158,10 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 `<runner> --task parse|get|tree|validate|render|extract[|records|full] (--corpus FILE | --corpus-list LISTFILE) --out report.json [--threads N]`
 (`tokenize` = `parse`, one release.) `<runner> --op-checksum TASK [--limit N] FILE...` prints per file `TAG BASENAME CHECKSUM ERRORS`
 (TAG = the `--lib` name, CHECKSUM as in "Operation tasks"), parsing and operating untimed.
-Method: one warm-up pass, then repeat full passes until >= 2 s of wall time and >= 3 passes; report the median pass.
+Method: one warm-up pass, then repeat full passes until >= 2 s of timed processing and >= 3 passes (`--min-passes N`); report the median pass.
+Wall cap: a row also stops once passes >= min-passes and its wall time since the first measured pass, untimed prep (the operation tasks'
+per-pass parse) included, reaches max(budget, 2 s) x 4; so a fast operation on a small file ends in bounded time. `--budget 0` has no time stop:
+exactly min-passes passes.
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
 Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside
