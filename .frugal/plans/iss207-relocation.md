@@ -126,3 +126,6 @@ Recommended order: (1) S2 now (disjoint from ISS-238); (2) ISS-238 S1..S6; (3) S
 Owner questions: Q10 C header spelling stays "hl7core/hl7core_c.h" (and bench_c headers as is)? Q11 may S4/S5 edit compat/abi7 build
 glue (not pinned headers/clients)? Q12 gate across S3 just times all rows (no dual-layout code)? Q13 sdist includes
 eval/tests/support for _testing?
+Owner answers 2026-11-17: Q10 C header spellings mirror the directories ("hl7core/cabi/hl7core_c.h", eval bench C headers likewise);
+the spelling change rides the ABI 7 bump, so step-10 S4 (cabi move) runs before ISS-238 S5. Q11 S4/S5 may edit compat/abi7 build
+glue only (never pinned headers or clients). Q12/Q13 not asked yet (defaults: a gate across S3 times all rows; verify sdist at S1).
