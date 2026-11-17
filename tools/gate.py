@@ -1,7 +1,12 @@
 """gate.py keep|reg|switch BASE_RUNNER HEAD_RUNNER [--target ROW ...] [--max N] [--core N]: one speed gate (DES-053).
 
-    flock build/meas/timing.lock .venv/bin/python tools/gate.py keep build/cmp/SHA/bench/runners/hl7core/hl7core_runner \\
+    .venv/bin/python tools/gate.py keep build/cmp/SHA/build/bench/runners/hl7core/hl7core_runner \\
         build/release/bench/runners/hl7core/hl7core_runner --target "new g1"
+    .venv/bin/python tools/gate.py reg --base-sha SHA build/release/bench/runners/hl7core/hl7core_runner
+
+ISS-376: --base-sha SHA replaces BASE_RUNNER: tools/gate_base.py base_tree builds (once, then reuses) build/cmp/SHA/build.
+The gate holds build/meas/timing.lock EXCLUSIVE around its timed part (no external flock: it would deadlock); builds take it
+shared through tools/build.sh. Both runners are copied to equal-length temp paths before timing and deleted after.
 
 Procedure (DES-053):
  0. keep / reg: tools/symhash.sh over both trees' release libraries (core/*.a) and runner objects; identical -> PASS, no timing.
@@ -19,7 +24,7 @@ Rows: keep / reg = pstat rows x CORPORA; switch = phase2 rows x CORPORA. Each (c
 base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling writer, ISS-325; no literal message counts).
 Exit 0 PASS, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row). Synthetic data only.
 --rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (tools/rowmap.py); none -> PASS.
-frugal: DES-053, ISS-324, ISS-325, ISS-349
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376
 """
 import argparse
 import os
@@ -36,6 +41,7 @@ for _d in (ROOT / "tools", ROOT / "bench"):  # appended: tools/ and bench/ must 
     if str(_d) not in sys.path:
         sys.path.append(str(_d))
 import gate_ab  # noqa: E402  calibrate_prefix, MSG_SEP
+import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
 import phase2  # noqa: E402  switch rows, one plain run (msgs/s)
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
@@ -247,8 +253,9 @@ def size_rows(rows, rate, tmp, log=print):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", choices=("keep", "reg", "switch"))
-    ap.add_argument("base", help="hl7core_runner of the base build (switch: the old-engine side)")
-    ap.add_argument("head", help="hl7core_runner of the head build (switch: the new-engine side)")
+    ap.add_argument("runners", nargs="+", metavar="RUNNER",
+                    help="BASE HEAD hl7core_runner (switch: old-engine, new-engine side); with --base-sha: HEAD only")
+    ap.add_argument("--base-sha", help="base commit: its reused tree build/cmp/SHA/build supplies the base runner (ISS-376)")
     ap.add_argument("--target", nargs="*", default=[], help="keep: the rows the change targets (name or corpus/name)")
     ap.add_argument("--max", type=int, help=f"max pairs (default {MAX_PAIRS}; switch {SWITCH_PAIRS}); 9 on the hot path")
     ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
@@ -259,7 +266,12 @@ def main(argv=None):
         ap.error("keep needs --target")
     if shutil.which("perf") is None:
         sys.exit("gate: perf not found on PATH")
-    base, head = (str(Path(p).resolve()) for p in (a.base, a.head))
+    if len(a.runners) != (1 if a.base_sha else 2):
+        ap.error("give BASE HEAD, or --base-sha SHA with HEAD only")
+    if a.base_sha:
+        tree = gate_base.base_tree(a.base_sha)
+        a.runners = [str(tree / gate_base.RUNNER_REL), *a.runners]
+    base, head = (str(Path(p).resolve()) for p in a.runners)
     rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)))
     if a.rows:
         classes, why = rowmap.classify(rowmap.changed_files(a.changed))
@@ -276,16 +288,16 @@ def main(argv=None):
     max_pairs = a.max or (SWITCH_PAIRS if a.mode == "switch" else MAX_PAIRS)
     print(f"{a.mode}: core {core}, busy limit {pstat.busy_limit(cpus):.1f}, pairs {MIN_PAIRS if a.mode != 'switch' else max_pairs}"
           f"..{max_pairs}", flush=True)
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory() as td, gate_base.equal_length_copies(base, head) as runners:
         tmp = Path(td)
         out = tmp / "rate.json"
-        size_rows(rows, lambda r, p: phase2.run(base, core, [*r.args, *r.side_args[0]], p, out), tmp)
-        runners = (base, head)
+        with gate_base.timing_lock():   # ISS-376: no build runs while timing
+            size_rows(rows, lambda r, p: phase2.run(str(runners[0]), core, [*r.args, *r.side_args[0]], p, out), tmp)
 
-        def measure(s, r):
-            return pstat.stat(core, runners[s], [*r.args, *r.side_args[s]], r.path, tmp)
+            def measure(s, r):
+                return pstat.stat(core, str(runners[s]), [*r.args, *r.side_args[s]], r.path, tmp)
 
-        code = run_gate(a.mode, rows, measure, lambda: pstat.Quiet(cpus, core), max_pairs)
+            code = run_gate(a.mode, rows, measure, lambda: pstat.Quiet(cpus, core), max_pairs)
     print(table(rows))
     print({0: "PASS", 1: "FAIL", 2: "INCONCLUSIVE (noisy or unclear): rerun on a quiet host or raise --max"}[code])
     return code

@@ -19,9 +19,14 @@ N is printed per corpus (ISS-295).
 Before each repeat waits (bounded, printed) for tools/pstat.py's instantaneous quiet check of the other allowed CPUs; each
 corpus prints its worst busy share (ISS-323).
 --rows auto [--changed FILE ...] (ISS-349): only the rows the changed files reach (tools/rowmap.py); none -> PASS.
-frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349
+ISS-376: the timed part holds build/meas/timing.lock EXCLUSIVE (no external flock; builds use tools/build.sh, shared); both
+sides are copied to equal-length temp paths before timing (runner file, or with --python the <tree>/python dir put on
+PYTHONPATH) and deleted after. --base-sha SHA: BASE is the reused tree tools/gate_base.py base_tree builds (the python tree
+with --python).
+frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376
 """
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -34,6 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "tools"))  # appended: tools/ must not shadow other modules
 import rowmap  # noqa: E402  frugal: ISS-349
+import gate_base  # noqa: E402  frugal: ISS-376
 from pstat import Quiet  # noqa: E402  frugal: ISS-323  derived busy limit, bounded waits
 CFG = [(f"session g{g}", ["--task", "full-take", "--group", str(g)]) for g in (1, 100)] + \
       [(f"extract g{g} u{u}", ["--task", "extract", "--extract-bed", "--group", str(g), f"--store-unbound={u}"])
@@ -113,8 +119,8 @@ def run_env(a, side):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("base")
-    ap.add_argument("head")
+    ap.add_argument("paths", nargs="+", metavar="BASE_HEAD", help="BASE HEAD (with --base-sha: HEAD only)")
+    ap.add_argument("--base-sha", help="frugal: ISS-376  base commit: BASE = its reused tree build/cmp/SHA/build")
     ap.add_argument("--repeats", type=int, default=9)
     ap.add_argument("--core", default=str(max(os.sched_getaffinity(0))))  # frugal: ISS-246 (derived, not a literal core)
     ap.add_argument("--python", action="store_true", help="BASE/HEAD are hl7core Python build trees (see above)")
@@ -130,7 +136,17 @@ def main(argv=None):
         if not cfg:
             print("PASS: no row reaches the change; nothing timed")
             return 0
-    bins = {"base": Path(a.base).resolve(), "head": Path(a.head).resolve()}
+    if len(a.paths) != (1 if a.base_sha else 2):
+        ap.error("give BASE HEAD, or --base-sha SHA with HEAD only")
+    if a.base_sha:
+        tree = gate_base.base_tree(a.base_sha, python=a.python)
+        a.paths = [str(tree if a.python else tree / gate_base.RUNNER_REL), *a.paths]
+    stack = contextlib.ExitStack()  # frugal: ISS-376  equal-length copies and the exclusive timing lock, to the end
+    srcs = [Path(p).resolve() for p in a.paths]
+    cps = stack.enter_context(gate_base.equal_length_copies(*(p / "python" if a.python else p for p in srcs),
+                                                            python=a.python))
+    stack.enter_context(gate_base.timing_lock())
+    bins = {"base": cps[0].parent if a.python else cps[0], "head": cps[1].parent if a.python else cps[1]}
     out = Path(tempfile.mkdtemp()) / "r.json"
     q = Quiet(os.sched_getaffinity(0), a.core)
     print(f"core {a.core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs", flush=True)
@@ -171,6 +187,7 @@ def main(argv=None):
                 row += f" {best[(n, 'base')] / sb:.2f} | {best[(n, 'head')] / sh:.2f} |"
             print(row, flush=True)
     tmp.cleanup()
+    stack.close()
 
 
 if __name__ == "__main__":

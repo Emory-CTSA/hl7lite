@@ -77,3 +77,11 @@ def test_auto_cfg_maps_classes_to_rows():  # frugal: verifies ISS-349
     assert cfg(["core/src/c_api.cpp"]) == [] and cfg(["docs/A.md", "tools/gate.py"]) == []
     assert cfg(["core/src/c_api.cpp"], True) == [n for n, _ in gate_ab.PY_CFG]
     assert cfg(["docs/A.md"], True) == []
+
+
+def test_gate_ab_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
+    import pytest
+    with pytest.raises(SystemExit):
+        gate_ab.main(["--base-sha", "abc", "a", "b"])
+    with pytest.raises(SystemExit):
+        gate_ab.main(["only_one"])

@@ -240,3 +240,116 @@ def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-34
 
 def test_auto_rows_reason_names_files():  # frugal: verifies ISS-349
     assert "core/src/session.cpp" in _auto(["core/src/session.cpp"])[1]
+
+
+# ---------------------------------------------------------------- ISS-376: lock, base trees, equal-length copies
+gb = gate.gate_base
+
+
+def _try(path, mode):
+    import fcntl
+    with open(path, "a") as f:
+        try:
+            fcntl.flock(f, mode | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+
+
+def test_timing_lock_exclusive_blocks_builds_shared_allows_shared(tmp_path):  # frugal: verifies ISS-376
+    import fcntl
+    lk = tmp_path / "m/timing.lock"
+    with gb.timing_lock(True, lk):
+        assert not _try(lk, fcntl.LOCK_SH) and not _try(lk, fcntl.LOCK_EX)   # no build while a gate times
+    with gb.timing_lock(False, lk):
+        assert _try(lk, fcntl.LOCK_SH) and not _try(lk, fcntl.LOCK_EX)       # builds overlap, a gate waits
+    assert _try(lk, fcntl.LOCK_EX)
+
+
+def test_locked_build_takes_shared_lock_and_forwards_args():  # frugal: verifies ISS-376
+    seen = []
+
+    @__import__("contextlib").contextmanager
+    def lock(exclusive):
+        seen.append(("lock", exclusive))
+        yield
+
+    class R:
+        returncode = 3
+    rc = gb.locked_build(["t", "--target", "x"], run=lambda c: (seen.append(c), R)[1], lock=lock)
+    assert rc == 3 and seen == [("lock", False), ["cmake", "--build", "t", "--target", "x"]]
+    sh = (ROOT / "tools/build.sh").read_text()
+    assert "flock -s" in sh and "timing.lock" in sh and "cmake --build" in sh
+
+
+def _cache(tmp_path):
+    c = tmp_path / "CMakeCache.txt"
+    c.write_text("HL7CORE_BUILD_BENCH:BOOL=OFF\nHL7CORE_BUILD_PYTHON:BOOL=ON\nHL7CORE_DEBUG_OPT:STRING=1\n"
+                 "HL7CORE_CCACHE:FILEPATH=/usr/bin/ccache\nCMAKE_BUILD_TYPE:STRING=Release\n")
+    return c
+
+
+def test_base_options_copy_release_cache_and_force_bench(tmp_path):  # frugal: verifies ISS-376
+    o = gb.base_options(False, _cache(tmp_path))
+    assert o["HL7CORE_BUILD_BENCH"] == ("BOOL", "ON") and o["HL7CORE_BUILD_PYTHON"] == ("BOOL", "OFF")
+    assert o["HL7CORE_DEBUG_OPT"] == ("STRING", "1") and "HL7CORE_CCACHE" not in o
+    assert gb.base_options(True, _cache(tmp_path))["HL7CORE_BUILD_PYTHON"] == ("BOOL", "ON")
+
+
+def test_base_tree_builds_once_then_reuses_while_options_match(tmp_path):  # frugal: verifies ISS-376
+    calls, builds = [], []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "git":
+            return type("P", (), {"stdout": b""})
+        if cmd[0] == "cmake":   # the configure creates nothing; the build step makes the runner
+            assert "-DHL7CORE_BUILD_BENCH:BOOL=ON" in cmd and "-DCMAKE_BUILD_TYPE=Release" in cmd
+
+    def build(args):
+        builds.append(args)
+        r = Path(args[0]) / gb.RUNNER_REL
+        r.parent.mkdir(parents=True, exist_ok=True)
+        r.write_text("x")
+        return 0
+
+    kw = dict(cmp_dir=tmp_path, cache=_cache(tmp_path), run=run, build=build, log=lambda *a, **k: None)
+    (tmp_path / "abc/src").mkdir(parents=True)
+    (tmp_path / "abc/src/CMakeLists.txt").write_text("")   # already extracted: no git archive
+    t = gb.base_tree("abc", **kw)
+    assert t == tmp_path / "abc/build" and builds == [[str(t), "--target", "hl7core_runner"]]
+    n = len(calls)
+    assert gb.base_tree("abc", **kw) == t and len(calls) == n and len(builds) == 1   # reused
+    (tmp_path / "other.txt").write_text("HL7CORE_DEBUG_OPT:STRING=3\n")
+    kw["cache"] = tmp_path / "other.txt"
+    gb.base_tree("abc", **kw)
+    assert len(builds) == 2   # options changed: reconfigure and rebuild
+
+
+def test_equal_length_copies_same_length_same_content_removed(tmp_path):  # frugal: verifies ISS-376
+    a, b = tmp_path / "base_runner_long_name", tmp_path / "h"
+    a.write_bytes(b"AAA")
+    b.write_bytes(b"BBBB")
+    with gb.equal_length_copies(a, b, parent=tmp_path / "meas") as (ca, cb):
+        assert len(str(ca)) == len(str(cb)) and ca != cb
+        assert ca.read_bytes() == b"AAA" and cb.read_bytes() == b"BBBB"
+        dirs = [ca.parent, cb.parent]
+    assert not any(d.exists() for d in dirs)
+
+
+def test_equal_length_copies_python_trees(tmp_path):  # frugal: verifies ISS-376
+    for n in ("x", "yy"):
+        (tmp_path / n / "python/hl7core").mkdir(parents=True)
+        (tmp_path / n / "python/hl7core/__init__.py").write_text(n)
+    with gb.equal_length_copies(tmp_path / "x/python", tmp_path / "yy/python", parent=tmp_path / "m", python=True) as (ca, cb):
+        assert len(str(ca)) == len(str(cb)) and (ca / "hl7core/__init__.py").read_text() == "x"
+        assert (cb / "hl7core/__init__.py").read_text() == "yy"
+        d = ca.parent
+    assert not d.exists()
+
+
+def test_reg_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
+    with pytest.raises(SystemExit):
+        gate.main(["reg", "--base-sha", "abc", "a", "b"])
+    with pytest.raises(SystemExit):
+        gate.main(["reg", "only_one"])

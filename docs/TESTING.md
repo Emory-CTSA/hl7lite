@@ -32,12 +32,15 @@ hl7lite left `main` in ISS-129; these suites keep hl7core comparable to it (user
 
 ## Tiers (REQ-042)
 
+Benchmark-harness tests (`tests/test_bench_*.py`) test the harness and the competitor runners, not the product. `tests/conftest.py` marks them `bench` and deselects them unless the invocation names the file (frugal narrow selection that reaches a `bench-*` component does) or `-m` mentions `bench`; a default or `--all` run skips them. The hl7core checks (`test_bench_runner_hl7core.py`, `test_bench_hl7core_py.py`, `test_bench_segment_field_table.py`) stay in the default run. `-m slow` alone does not include slow bench tests; `-m bench` does (ISS-374).
+
 | Tier | Command | Typical time |
 |---|---|---|
 | Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
 | Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests that assert counts or structure only pass `--budget 0` (whole passes, no time budget, ISS-327); corpus-head checks read the first 40 (records: 10) messages of each bench/corpus file from head files written once per test process (ISS-326); no throughput claims | `tests/test_bench_*.py` (800 node ids): about 250 s serial, was about 470 s (2026-11-16, WSL2, host not quiet) |
 | Slow correctness | `pytest -m slow` (overrides the default), or `frugal test --cmd-file tools/slow_tests.cmd`; run at phase close-out (next to `tools/test_matrix.sh asan`) and before a release | 17 tests, about 6 min serial (2026-11-10) |
 | Packaging (selected only) | `ctest --test-dir build -L packaging` (registered as `packaging_clean_install` in the dev preset, `HL7CORE_PKG_TEST=ON`; it exits 77 = skipped unless ctest's command line names `packaging` or `HL7CORE_PKG_RUN=1`, so plain `ctest`, `frugal test` and `tools/test_matrix.sh` (also `-LE packaging`) never run it; frugal's `packaging` component selects it on a packaging-input edit). Standalone: `tools/packaging_test.sh` (`cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging`) (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)` on the static `hl7core::hl7core_c` and on the shared `hl7core::hl7core_c_shared` (libhl7core-c.so.<HL7C_ABI_VERSION>, ISS-312), wheel + sdist (the wheel must ship neither `hl7core/bench` nor `hl7core/testing`, `wheel.exclude`; `_bench` is built only with `HL7CORE_BUILD_BENCH`, ON in the dev and release presets, ISS-313), fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
+| Benchmark harness | `frugal test --cmd-file tools/bench_tests.cmd` (`pytest -m bench`); phase close-out and before a benchmark run | tests/test_bench_* (ISS-374) |
 | Benchmarks | `python bench/run_bench.py ...`, the ledger and `bench/summarize.py` only; real-data runs are the data owner's | hours |
 
 Slow is a classification, not a runtime constant: a test that measured over about 10 s serial (`pytest --durations=0 -o addopts=""`)
@@ -125,3 +128,8 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 
 ## Speed gate row selection (ISS-349)
 - `tools/gate.py` and `bench/gate_ab.py` take `--rows auto [--changed FILE ...]` (default: `git diff --name-only HEAD` plus untracked files; nothing found -> all rows, so pass `--changed` when the base is older than HEAD): the table in `tools/rowmap.py` maps the changed files to the rows they reach (C ABI / `bindings/python` -> `gate_ab.py --python` rows; Session only -> the `new` / `session` rows; anything else in core or unlisted -> all rows; the hl7core runner -> all; only other `bench/`, `tools/`, `docs/`, `tests/` -> none, PASS). The chosen rows and the reason print on one line; without `--rows` nothing changes.
+
+## Speed gate setup (ISS-376)
+- `build/meas/timing.lock`: `tools/gate.py` and `bench/gate_ab.py` hold it exclusive around their timed part (no external `flock`: it would deadlock); builds take it shared, so agents and scripts build through `tools/build.sh BUILD_DIR [args]` (or `tools/gate_base.py build ...`). `frugal test` only runs ctest/pytest and never builds (it has no lock hook); wrap a build in `frugal test --cmd-file` with `flock -s` if needed.
+- `--base-sha SHA` (replaces the BASE argument: `gate.py reg --base-sha SHA HEAD_RUNNER`): `tools/gate_base.py base_tree` makes `build/cmp/SHA/build` once (git archive, Release, the `HL7CORE_*` options of `build/release/CMakeCache.txt`, runner only; `gate_ab.py --python` also the package) and reuses it while its recorded options match.
+- Both runners (or both `<tree>/python` dirs) are copied to temp dirs of equal full-path length under `build/meas` before timing and deleted after; the runner links core statically (no RPATH), so the single file suffices.

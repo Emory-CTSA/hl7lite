@@ -44,7 +44,7 @@ source_offset=0), .reset_stream(); report() has the Session.report shape with a 
 
 ## Stages
 Each: frugal test selection; session/extract canons byte-identical (S4 reviewed); ISS-355 differential test until S6;
-abi_surface + live abi_compat; reg gate `flock build/meas/timing.lock .venv/bin/python tools/gate.py reg BASE HEAD --rows auto`.
+abi_surface + live abi_compat; reg gate `.venv/bin/python tools/gate.py reg BASE HEAD --rows auto`.
 - S0 ISS-353/354: `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`, `core/src/session.cpp`, `core/tests/session_test.cpp`. reg.
 - S1 ISS-355: `core/tests/session_ref.cpp`, `core/tests/session_diff_test.cpp`, `core/tests/CMakeLists.txt`.
 - S2 DES-056 keys, defaults only: `core/include/hl7core/profile.hpp`, `core/src/profile.cpp`, `core/tests/profile_test.cpp`, `docs/PROFILES.md`.
@@ -80,3 +80,6 @@ per compat/abi6/README.md, `## ABI 7` in docs/ABI_CHANGES.md; ABI-literal test p
 - Risks: ADT rows may exceed the screen in S4 (~15 std::function fills vs ~25 direct writes); one extra call per message (S3b).
 - Owner questions: Q1 only multiple_msh and missing_pid can be disabled? Q2 attach Site in S3a? Q3 raw-slice sources as a table in
   extract_site.cpp (no schema regen)? Q4 if S4 fails the screen on ADT rows: accept or keep the hand-written ADT row?
+Owner answers 2026-11-17 (S3/S4): Q1 only multiple_msh and missing_pid can be disabled; Q2 attach Site in S3a; Q3 raw-slice sources
+as `source:` entries in the schema yaml (regenerates schema/generated); Q4 if S4 fails the screen on ADT rows, stop and report the
+numbers. Gates take the timing lock themselves since ISS-376: never wrap gate.py/gate_ab.py in flock.
