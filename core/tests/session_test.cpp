@@ -160,7 +160,7 @@ TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the gener
   CHECK(bed_of(o, "vitals")->kind() == HL7C_RECORD_NUMERIC_SAMPLE);
   CHECK(bed_of(o, "waveform")->kind() == HL7C_RECORD_WAVEFORM_SEGMENT);
   CHECK(bed_of(o, "alarm")->kind() == HL7C_RECORD_ALARM);
-  CHECK(bed_schema_kind("lab_result") == -1);
+  CHECK(record_id_for_name("lab_result") == -1);
   // bed kinds carry no patient columns (G3)
   for (const RecordBatch& b : o.bed)
     for (std::size_t c = 0; c < b.column_count(); ++c) CHECK(string(b.column(c).desc.name).find("patient") == string::npos);

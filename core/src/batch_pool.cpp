@@ -129,7 +129,7 @@ void refill(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const s
   out.bed.clear();
   out.bed.reserve(n);
   for (std::uint32_t i = 0; i < n; ++i)
-    out.bed.push_back(BatchPool::make(pool, i, bed_schema_kind(specs[i]->output),
+    out.bed.push_back(BatchPool::make(pool, i, record_id_for_name(specs[i]->record),
                                       like && i < like->bed.size() ? &like->bed[i] : nullptr));
   const auto& f = SessionOutputs::fixed();
   for (std::uint32_t j = 0; j < f.size(); ++j) {

@@ -225,7 +225,7 @@ struct SessionOutputs {
 };
 
 // The generated record (hl7c_record) of a `kinds.<k>.record` name, or -1.
-int bed_schema_kind(std::string_view output);
+int record_id_for_name(std::string_view record);
 
 // frugal: ISS-234
 // frugal: REQ-068

@@ -503,11 +503,11 @@ hl7c_status hl7c_profile_kind(const hl7c_profile* p, int32_t i, hl7c_kind_info* 
   if (i < 0 || static_cast<std::size_t>(i) >= p->p->kinds.size()) return err(HL7C_E_RANGE, i);
   const hl7core::KindSpec& k = p->p->kinds[static_cast<std::size_t>(i)];
   out->name = k.name.c_str();
-  out->record = k.output.c_str();
+  out->record = k.record.c_str();
   out->family = k.family == hl7core::KindSpec::Family::bed   ? HL7C_FAMILY_BED
                 : k.family == hl7core::KindSpec::Family::adt ? HL7C_FAMILY_ADT
                                                              : HL7C_FAMILY_PATIENT;
-  out->record_id = k.family == hl7core::KindSpec::Family::patient ? -1 : hl7core::bed_schema_kind(k.output);
+  out->record_id = k.family == hl7core::KindSpec::Family::patient ? -1 : hl7core::record_id_for_name(k.record);
   return ok();
 }
 

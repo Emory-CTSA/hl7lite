@@ -108,7 +108,7 @@ TEST_CASE("emory: OBR.4 and message type dispatch to a kind", "[emory]") {
   CHECK(string(r.kind_for(m, 3)) == "waveform");
   // the kinds come from the IHE layer, channel_to_type from the converted hl7lite table
   REQUIRE(p->kind("vitals"));
-  CHECK(p->kind("vitals")->output == "numeric_sample");
+  CHECK(p->kind("vitals")->record == "numeric_sample");
   CHECK(p->kind("vitals")->map_obx_codes);
   CHECK(p->kind("waveform")->sample_value_type == "NA");
   CHECK(p->kind("waveform")->sample_period_contains == "TIME_PD_SAMP");

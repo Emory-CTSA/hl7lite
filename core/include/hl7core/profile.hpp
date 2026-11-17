@@ -215,9 +215,9 @@ struct KindSpec {
   enum class Family : std::uint8_t { bed, adt, patient };
   enum class Rows : std::uint8_t { per_obx, per_sample_obx, per_message };
   std::string name;               // the dispatch kind name
-  std::string output;             // adt_event, numeric_sample, alarm, waveform_segment, lab_result
-  Family family = Family::bed;    // default from `output`: adt_event -> adt, lab_result -> patient, else bed
-  Rows rows = Rows::per_obx;      // default from `output`: waveform_segment -> per_sample_obx, adt_event -> per_message
+  std::string record;             // adt_event, numeric_sample, alarm, waveform_segment, lab_result
+  Family family = Family::bed;    // default from `record`: adt_event -> adt, lab_result -> patient, else bed
+  Rows rows = Rows::per_obx;      // default from `record`: waveform_segment -> per_sample_obx, adt_event -> per_message
   bool map_header = false;        // `map` has `header`: a patient_to_bed observation from PID/PV1 at MSH-7
   bool map_obx_codes = false;     // `map` has `obx_codes`: one from the vendor OBX patient codes at OBR-7
   std::uint32_t channel_type_table = kNone;  // `channel_type.table` (channel name -> [type]); kNone: none

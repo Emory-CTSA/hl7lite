@@ -90,7 +90,7 @@ bool regex_in_subset(std::string_view p) {
 namespace profile_impl {
 
 // The key of a `kinds` entry naming its output record: one constant, so a rename touches one line.
-inline constexpr std::string_view kKindOutputKey = "record";   // frugal: ISS-208  R22 (was "output", ABI 5)
+inline constexpr std::string_view kKindRecordKey = "record";   // frugal: ISS-208  R22 (was "output", ABI 5)
 
 // ---- sections ------------------------------------------------------------------------------------------------------
 
@@ -381,23 +381,23 @@ bool Loader::dispatch(Value v) {
   });
 }
 
-// `kinds`: kind name -> {<kKindOutputKey>, family?, rows?, map?, channel_type?, sample_value_type?, sample_period?}. Defaults by output.
+// `kinds`: kind name -> {<kKindRecordKey>, family?, rows?, map?, channel_type?, sample_value_type?, sample_period?}. Defaults by record.
 bool Loader::kinds(Value v) {
   if (!want(v, Kind::object)) return false;
   p_.has_kinds = true;
   return each_named(v, [&](std::string_view name, Value e) {
     if (name.empty()) return fail(ProfileErr::bad_value);
-    if (!object_with(e, {kKindOutputKey, "family", "rows", "map", "channel_type", "sample_value_type", "sample_period"})) return false;
+    if (!object_with(e, {kKindRecordKey, "family", "rows", "map", "channel_type", "sample_value_type", "sample_period"})) return false;
     KindSpec k;
     k.name = std::string(name);
-    if (!fields(e, {Fld::text(kKindOutputKey, k.output)})) return false;
+    if (!fields(e, {Fld::text(kKindRecordKey, k.record)})) return false;
     using F = KindSpec::Family;
     using R = KindSpec::Rows;
-    if (k.output == "adt_event") k.family = F::adt, k.rows = R::per_message;
-    else if (k.output == "lab_result") k.family = F::patient, k.rows = R::per_obx;
-    else if (k.output == "waveform_segment") k.rows = R::per_sample_obx;
-    else if (k.output != "numeric_sample" && k.output != "alarm") {
-      Seg s2(*this, kKindOutputKey);
+    if (k.record == "adt_event") k.family = F::adt, k.rows = R::per_message;
+    else if (k.record == "lab_result") k.family = F::patient, k.rows = R::per_obx;
+    else if (k.record == "waveform_segment") k.rows = R::per_sample_obx;
+    else if (k.record != "numeric_sample" && k.record != "alarm") {
+      Seg s2(*this, kKindRecordKey);
       return fail(ProfileErr::bad_value);
     }
     std::string t;
@@ -445,7 +445,7 @@ bool Loader::kinds(Value v) {
         return fail(ProfileErr::unknown_table);
       }
     }
-    const bool wave = k.output == "waveform_segment";
+    const bool wave = k.record == "waveform_segment";
     if (e.find("sample_value_type") && !wave) {
       Seg s2(*this, "sample_value_type");
       return fail(ProfileErr::unknown_key);

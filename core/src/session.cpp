@@ -339,7 +339,7 @@ struct Session::State {
       if (!k || k->family != KindSpec::Family::bed) throw std::invalid_argument("session: an option names no bed kind");
     }
     for (const KindSpec* k : bed_specs_) {
-      const int rec = bed_schema_kind(k->output);
+      const int rec = record_id_for_name(k->record);
       if (rec < 0) throw std::invalid_argument("session: a bed kind has no record");
       if (!bind_[static_cast<std::size_t>(rec)].ex) make_bind(rec);
     }
@@ -1233,11 +1233,11 @@ const char* session_err_name(SessionErr e) {
   return i < static_cast<unsigned>(kSessionErrCount) ? kNames[i] : "?";
 }
 
-int bed_schema_kind(std::string_view output) {
-  if (output == "numeric_sample") return HL7C_RECORD_NUMERIC_SAMPLE;
-  if (output == "alarm") return HL7C_RECORD_ALARM;
-  if (output == "waveform_segment") return HL7C_RECORD_WAVEFORM_SEGMENT;
-  if (output == "adt_event") return HL7C_RECORD_ADT_EVENT;
+int record_id_for_name(std::string_view record) {
+  if (record == "numeric_sample") return HL7C_RECORD_NUMERIC_SAMPLE;
+  if (record == "alarm") return HL7C_RECORD_ALARM;
+  if (record == "waveform_segment") return HL7C_RECORD_WAVEFORM_SEGMENT;
+  if (record == "adt_event") return HL7C_RECORD_ADT_EVENT;
   return -1;
 }
 
