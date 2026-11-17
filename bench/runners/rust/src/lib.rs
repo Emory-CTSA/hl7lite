@@ -506,7 +506,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         };
         run_pass(false);
         let mut total = 0.0;
-        let loop_t0 = Instant::now(); // wall cap (SPEC.md Operation tasks)
+        let loop_t0 = Instant::now(); // wall cap (SPEC.md Operation tasks); frugal: ISS-371 shared by every adapter incl. the agpl bin
         loop {
             let p = run_pass(true);
             total += p.secs;

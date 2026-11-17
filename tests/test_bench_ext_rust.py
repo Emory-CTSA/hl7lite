@@ -166,3 +166,37 @@ def test_wall_cap_ends_a_fast_op_with_expensive_untimed_prep(tmp_path):
     S.subprocess.run(cmd + ["--min-passes", "3"], check=True, capture_output=True, cwd=S.ROOT, timeout=120)
     assert time.perf_counter() - t0 < 60
     assert S.json.loads(out.read_text())[0]["passes"] >= 3
+
+
+AGPL = ["rust-hl7v2-parser", "rust-hl7v2"]
+
+
+def _agpl_row(name, tmp_path, budget, passes):
+    corpus = S.ROOT / "bench/corpus_sample/adt.hl7"
+    out = tmp_path / "o.json"
+    lst = S.run_bench.write_list("g", [corpus], tmp_path) if corpus.exists() else None
+    cmd = lst and S.runner_cmd(name, "tree", lst, out, budget=budget)
+    if not cmd:
+        pytest.skip(f"{name} not built or corpus_sample missing")
+    S.subprocess.run(cmd + ["--min-passes", str(passes)], check=True, capture_output=True, cwd=S.ROOT, timeout=120)
+    return S.json.loads(out.read_text())[0]
+
+
+@pytest.mark.parametrize("name", AGPL)
+def test_agpl_runner_pass_deadline_cuts_the_pass(name, tmp_path):
+    """frugal: verifies ISS-371  the AGPL bin (rust-hl7v2, rust-hl7v2-parser) checks the row deadline inside a pass: a tiny budget
+    cuts the first measured pass (msgs_subset) and the row ends after it, not after hundreds of passes."""
+    r = _agpl_row(name, tmp_path, "0.0005", 3)
+    assert r.get("msgs_subset") is True and r["passes"] == 1, r
+
+
+@pytest.mark.slow  # ~8 s each: the cap floor is max(budget, 2 s) x 4
+@pytest.mark.parametrize("name", AGPL)
+def test_agpl_runner_wall_cap_ends_a_tree_row(name, tmp_path):
+    """frugal: verifies ISS-371  tree times little per pass (untimed parse dominates): the timed target is never reached, the wall
+    cap (8 s at budget 1) must end the row within one pass of the deadline (ISS-365 saw 229-279 passes, 35-46 s)."""
+    import time
+    t0 = time.perf_counter()
+    r = _agpl_row(name, tmp_path, "1", 3)
+    assert time.perf_counter() - t0 < 8 + 4, r
+    assert r["passes"] >= 3
