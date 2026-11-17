@@ -615,6 +615,36 @@ TEST_CASE("bed rows: a period OBX applies to the samples since the previous peri
   CHECK(i64(w, "obr_end_ns", 0) == i64(w, "obr_start_ns", 0));
 }
 
+// frugal: verifies ISS-353
+TEST_CASE("bed rows: an SI period OBX decodes through its integer engine, numbers.bad unchanged", "[bed_rows][iss353]") {
+  Session rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|\r"
+                   "OBX|1|NA|1^W1^MDC|1|1\r"
+                   "OBX|2|SI|0^MDC_ATTR_TIME_PD_SAMP^MDC||2|ms\r";
+  REQUIRE(rb.add(m).err == SessionErr::ok);
+  const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
+  REQUIRE(w.rows() == 1);
+  CHECK(f32(w, "sample_period_ms", 0) == 2.0f);
+  CHECK(rb.report().numbers.bad == 0);
+  CHECK(err(rb, SessionErr::no_period) == 0);
+}
+
+// frugal: verifies ISS-354
+TEST_CASE("bed rows: a repeated OBX-2 (NA~X) is not a sample: selection reads the whole field as the router does", "[bed_rows][iss354]") {
+  Session rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|\r"
+                   "OBX|1|NA|1^W1^MDC|1|1\r"
+                   "OBX|2|NA~X|2^W2^MDC|1|2\r"
+                   "OBX|3|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\r";
+  REQUIRE(rb.add(m).err == SessionErr::ok);
+  const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
+  REQUIRE(w.rows() == 1);   // the NA~X OBX has no sample plan, so it is no row
+  CHECK(err(rb, SessionErr::skipped_obx) == 1);
+  CHECK(f32(w, "sample_period_ms", 0) == 4.0f);
+}
+
 // frugal: verifies ISS-143
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234

@@ -761,8 +761,8 @@ struct Session::State {
     w.end();
   }
 
-  // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the f32
-  // engine when the OBX-2 plan is an f32 one (NM); any other plan is no number (counted bad). Counted into numbers.*.
+  // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the first numeric
+  // engine of the OBX-2 plan (ISS-353: NM, SI, IS, ...); a plan with none, or a token that does not parse, is counted bad. Counted into numbers.*.
   std::optional<float> period_value(PlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
     const Message& m = msg_;
     const Separators& sp = m.separators();
@@ -771,14 +771,26 @@ struct Session::State {
       ++rep_.numbers.empty;
       return std::nullopt;
     }
+    // NM (the f32 plan, the common case) is decoded here as before; any other numeric engine (SI, IS, ...) by PlanExtractor::decode_number.
+    // frugal: ISS-353  (this f32 body stays inline in this TU: without it the inlining of group()/Row shifts and costs ~1.5% instructions)
     const PlanRef& p = ex.plan(m, seg, 5);
     bool f32 = false;
     for (unsigned k = 0; k < p.n && !f32; ++k) f32 = p.e[k].engine == static_cast<std::uint8_t>(EngineId::f32);
     float v = 0;
-    const ValueCount c = f32 ? F32().decode(t, sp, &v, 1) : ValueCount{};
-    if (!f32 || c.parsed != 1) {
-      ++rep_.numbers.bad;
-      return std::nullopt;
+    ValueCount c;
+    if (f32) {
+      c = F32().decode(t, sp, &v, 1);
+      if (c.parsed != 1) {
+        ++rep_.numbers.bad;
+        return std::nullopt;
+      }
+    } else {
+      const std::optional<double> d = ex.decode_number(m, seg, 5, t, c);
+      if (!d) {
+        ++rep_.numbers.bad;
+        return std::nullopt;
+      }
+      v = static_cast<float>(*d);
     }
     rep_.numbers.parsed += 1;
     rep_.numbers.rounded += c.rounded;
@@ -833,7 +845,7 @@ struct Session::State {
         pending = rows.size();
         continue;
       }
-      if (k.sample_value_type.empty() || first_rep(cur.rep, cur.field(2)) == k.sample_value_type) rows.push_back(cur);
+      if (k.sample_value_type.empty() || cur.field(2) == k.sample_value_type) rows.push_back(cur);   // frugal: ISS-354  OBX-2 whole, as the OBX-5 router reads it
       else count(SessionErr::skipped_obx);
     }
     if (wave && pending < rows.size()) count(SessionErr::no_period, rows.size() - pending);

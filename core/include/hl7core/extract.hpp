@@ -105,6 +105,10 @@ class PlanExtractor {
   // counted; no dt entry in the field's plan). Needs begin(m) for this message; fold times resolve against the stream's anchor
   // (ISS-267: the owner of a shared stream calls TimeResolver::begin_message; an own stream is begun by begin(m)).
   std::optional<TimeValue> decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep);
+  // frugal: ISS-353  one number alone (Session's waveform period OBX): `text` through the first numeric engine entry (i16, i32, i64, u16, u32,
+  // f32, f64, dec) of the field's router plan, as that engine's decode counts it: `c` = the engine's ValueCount (parsed / bad / too_wide /
+  // rounded). nullopt: no numeric entry in the plan (c stays zero) or the token did not parse (c.parsed == 0). dec: mantissa * 10^-scale.
+  std::optional<double> decode_number(const Message& m, std::size_t seg, unsigned field, std::string_view text, ValueCount& c);
 
   // Selects the version table of this message (MSH-12), once per message (a message that repeats the previous one's MSH-12 text costs
   // one comparison). frugal: ISS-267  An extractor that owns its fold stream also begins the message there (the MSH-7 anchor),
