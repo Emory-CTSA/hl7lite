@@ -365,6 +365,20 @@ TEST_CASE("vector scan index equals the scalar reference for every field and ter
   }
 }
 
+// frugal: verifies ISS-382
+TEST_CASE("segment terminators and ends agree across scan kernels for CR/LF/CRLF runs crossing 16 and 32 byte boundaries") {
+  const string head = "MSH|^~\\&|";
+  const char* const runs[] = {"\r", "\n", "\r\n", "\n\r", "\r\r", "\r\n\r\n", "\r\n\n\r"};
+  for (std::size_t at = 0; at < 100; ++at) {
+    for (const char* r : runs) {
+      const string s = head + string(at, 'a') + r + "PID|1|2\r" + "PV1|x" + r;
+      compare_scans(s);
+      compare_scans(s + "OBX|1");
+      compare_scans(head + string(at, 'a') + r);  // run at the very end
+    }
+  }
+}
+
 // frugal: verifies DES-017
 TEST_CASE("inline accessors, MSH flag and segment tags match a naive reference on fuzzed messages") {
   std::vector<string> pool = seeds();

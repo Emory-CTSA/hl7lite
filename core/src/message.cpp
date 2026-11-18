@@ -113,7 +113,8 @@ struct Avx2Scan {
 // encoding-characters field (has_escape(); that field lies inside the first block, whose escape bits are masked, and the scalar tail compares
 // q >= ek). One pass writes through raw pointers into
 // uninitialised, reused storage: capacity is checked once per vector block (a block adds at most kW tokens and kW/2
-// segment entries). Vector blocks never read past the buffer; the tail is scalar.
+// segment entries). Vector blocks never read past the buffer; the tail is scalar. seg_term_ is filled in a short pass
+// after the scan (the rest is still written in one pass).
 // frugal: DES-019
 template <class V, bool Esc>
 Status Message::parse_impl(std::string_view in, Message& m) {
@@ -190,28 +191,39 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     return {};
   } else {
     constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
-    std::uint32_t *sb = nullptr, *se = nullptr, *st = nullptr, *fi = nullptr, *fb = nullptr, *f = nullptr;
+    // seg_term_ is filled after the scan (st[j] = sb[j + 1] - se[j]): fewer pointers live in the block loop (ISS-382)
+    std::uint32_t *sb = nullptr, *se = nullptr, *fi = nullptr, *fb = nullptr, *f = nullptr;
     std::size_t scap = 0, fcap = 0;
-    std::size_t k = 0, ke = 0;  // current segment, ends written
+    std::size_t k = 0;  // current segment; segment ends written = k + carry at a block start
+    // The arrays' storage after a reserve.
+    struct Bufs {
+      std::uint32_t *sb, *se, *fi, *fb;
+      std::size_t scap, fcap;
+    };
+    // Makes room for `fneed` tokens (keeping `nf`) and `sneed` segment entries (keeping `keep`). Out of line (ISS-382):
+    // inlined, its allocation path made GCC keep the block loop's scalars and accumulators on the stack. Not `cold`:
+    // the unconditional first call would make GCC move the whole scan into .text.unlikely.
+    const auto reserve_all = [](Message& mm, std::size_t fneed, std::size_t nf, std::size_t sneed,
+                                std::size_t keep) __attribute__((noinline)) {
+      mm.field_begin_.reserve(fneed, nf);
+      mm.seg_begin_.reserve(sneed, keep);
+      mm.seg_end_.reserve(sneed, keep);
+      mm.seg_term_.reserve(sneed, keep);
+      mm.first_.reserve(sneed, keep);
+      return Bufs{mm.seg_begin_.data(), mm.seg_end_.data(), mm.first_.data(),
+                  mm.field_begin_.data(), mm.seg_begin_.capacity(), mm.field_begin_.capacity()};
+    };
     // Makes room for `fneed` tokens and `sneed` segment entries, keeping what is written so far.
     const auto grow = [&](std::size_t fneed, std::size_t sneed) {
       const std::size_t nf_now = static_cast<std::size_t>(f - fb);
-      const std::size_t keep = f ? k + 2 : 0;
-      if (fneed > fcap) m.field_begin_.reserve(fneed, nf_now);
-      if (sneed > scap) {
-        m.seg_begin_.reserve(sneed, keep);
-        m.seg_end_.reserve(sneed, keep);
-        m.seg_term_.reserve(sneed, keep);
-        m.first_.reserve(sneed, keep);
-      }
-      sb = m.seg_begin_.data();
-      se = m.seg_end_.data();
-      st = m.seg_term_.data();
-      fi = m.first_.data();
-      fb = m.field_begin_.data();
+      const Bufs r = reserve_all(m, fneed, nf_now, sneed, f ? k + 2 : 0);
+      sb = r.sb;
+      se = r.se;
+      fi = r.fi;
+      fb = r.fb;
       f = fb + nf_now;
-      fcap = m.field_begin_.capacity();
-      scap = m.seg_begin_.capacity();
+      fcap = r.fcap;
+      scap = r.scap;
     };
     grow(n / 16 + 2 * V::kW, n / 32 + 2 * kSegSlack);
     sb[0] = 0;
@@ -225,7 +237,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     auto racc = V::acc_zero();
     std::uint32_t rep_first = 0;
     for (; i + V::kW <= n; i += V::kW) {
-      if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
+      if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) [[unlikely]] {
         grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
       }
       std::uint32_t mf, mt;
@@ -242,6 +254,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       const std::uint32_t prev = (mt << 1) | carry;
       std::uint32_t ends = mt & ~prev & V::kMask, begs = ~mt & prev & V::kMask;
       const std::size_t before = static_cast<std::size_t>(f - fb);
+      std::size_t ke = k + carry;
       while (ends) {
         se[ke++] = static_cast<std::uint32_t>(i + static_cast<std::size_t>(std::countr_zero(ends)));
         ends &= ends - 1;
@@ -253,7 +266,6 @@ Status Message::parse_impl(std::string_view in, Message& m) {
         ++k;
         sb[k] = pos;
         fi[k] = static_cast<std::uint32_t>(before + static_cast<std::size_t>(std::popcount(mf & ((1u << bit) - 1u))));
-        st[k - 1] = pos - se[k - 1];
       }
       while (mf) {
         *f++ = static_cast<std::uint32_t>(i + static_cast<std::size_t>(std::countr_zero(mf)) + 1);
@@ -261,10 +273,11 @@ Status Message::parse_impl(std::string_view in, Message& m) {
       }
       carry = (mt >> (V::kW - 1)) & 1u;
     }
-    if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) {
+    if (static_cast<std::size_t>(f - fb) + V::kW > fcap || k + kSegSlack > scap) [[unlikely]] {
       grow(static_cast<std::size_t>(f - fb) + V::kW, k + kSegSlack);
     }
     bool pt = carry != 0;
+    std::size_t ke = k + carry;  // ends written
     for (std::size_t q = i; q < n; ++q) {
       const char c = base[q];
       const bool t = c == '\r' || c == '\n';
@@ -274,13 +287,14 @@ Status Message::parse_impl(std::string_view in, Message& m) {
         ++k;
         sb[k] = static_cast<std::uint32_t>(q);
         fi[k] = static_cast<std::uint32_t>(f - fb);
-        st[k - 1] = static_cast<std::uint32_t>(q) - se[k - 1];
       }
       if (c == fs) *f++ = static_cast<std::uint32_t>(q + 1);
       if (Esc && c == esc && q >= ek) esc_first = 1;
       if (Esc && c == s.rep && q >= ek) rep_first = 1;
       pt = t;
     }
+    std::uint32_t* const st = m.seg_term_.data();
+    for (std::size_t j = 0; j < k; ++j) st[j] = sb[j + 1] - se[j];
     if (pt) {
       st[k] = static_cast<std::uint32_t>(n) - se[k];
     } else {
