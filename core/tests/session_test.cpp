@@ -2553,3 +2553,79 @@ TEST_CASE("site: rejects left out of the profile list do not apply (multiple_msh
   CHECK(all.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPv1).err == SessionErr::missing_pid);
   CHECK(all.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + msh("ORU^R01", "2.6")).err == SessionErr::multiple_msh);
 }
+
+// ISS-357: adt_event / patient_to_bed text items read the first PID and PV1 when a message repeats them.
+// frugal: verifies ISS-357
+TEST_CASE("site: adt_event and patient_to_bed text items read the first PID and PV1", "[bed_rows][iss357]") {
+  Session rb(emory());
+  const string pid2 = "PID|1||MRN9^^^^MR||ROE^JOHN^^^^^L||19800101|F||||||||||V99\r";
+  const string pv1a = "PV1|1|I|EUH-4TN-T434|||EUH-4TN-T435|||||||||||||VPV1\r";
+  const string pv1b = "PV1|1|O|EUH-5TN-T500|||EUH-5TN-T501|||||||||||||VPV2\r";
+  REQUIRE(rb.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPid + pid2 + pv1a + pv1b).err == SessionErr::ok);
+  const RecordBatch& a = rb.outputs().adt_events;
+  REQUIRE(a.rows() == 1);
+  CHECK(str(a, "bed_raw", 0) == "EUH-4TN-T434");
+  CHECK(str(a, "visit_id_pv119", 0) == "VPV1");
+  CHECK(str(a, "patient_id", 0) == "MRN7");
+  CHECK(str(a, "prior_bed_raw", 0) == "EUH-4TN-T435");
+  CHECK(str(a, "prior_bed_id", 0) == "T435-01");
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
+  CHECK(str(p, "patient_name", 0) == "DOE^JANE^Q^^^^L");
+  CHECK(str(p, "patient_class", 0) == "I");
+  CHECK(str(p, "bed_raw", 0) == "EUH-4TN-T434");
+  CHECK(str(p, "visit_id_pv119", 0) == "VPV1");
+}
+
+// ISS-357 (owner 2026-11-18): a raw-slice column takes the first NON-EMPTY occurrence of its field: a later PV1/PID fills a field
+// the first one leaves empty, as in the bed rows; derived (recipe) columns still read the first PV1/PID.
+// frugal: verifies ISS-357
+TEST_CASE("site: a field empty in the first PV1/PID is taken from a later one (raw slices)", "[bed_rows][iss357]") {
+  Session rb(emory());
+  const string pid2 = "PID|1||MRN9^^^^MR||ROE^JOHN^^^^^L||19800101|F||||||||||V99\r";
+  const string pid0 = "PID|1||MRN7^^^^MR||||19800101|F||||||||||V77\r";   // PID-5 empty
+  const string pv1b = "PV1|1|O|EUH-5TN-T500|||EUH-5TN-T501|||||||||||||VPV2\r";
+  REQUIRE(rb.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + pid0 + pid2 + kPv1 + pv1b).err == SessionErr::ok);
+  const RecordBatch& a = rb.outputs().adt_events;
+  REQUIRE(a.rows() == 1);
+  CHECK(str(a, "prior_bed_raw", 0) == "EUH-5TN-T501");   // the first PV1 has no PV1-6
+  CHECK(str(a, "prior_bed_id", 0) == std::nullopt);      // recipe input: the first PV1's PV1-6 (empty)
+  CHECK(str(a, "bed_raw", 0) == "EUH-4TN-T434");
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  CHECK(str(p, "patient_name", 0) == "ROE^JOHN^^^^^L");    // the first PID has no PID-5
+  CHECK(str(p, "family_name", 0) == std::nullopt);          // recipe input: the first PID's PID-5
+  CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
+}
+
+// ISS-357: an empty message is a parse reject whose message_error text is "" (a non-nullable column), not null.
+// frugal: verifies ISS-357
+TEST_CASE("site: an empty message gives a message_error row with text \"\"", "[bed_rows][iss357]") {
+  Session rb(emory());
+  REQUIRE(rb.add("", 5).err == SessionErr::parse);
+  const RecordBatch& e = rb.outputs().message_error;
+  REQUIRE(e.rows() == 1);
+  CHECK(str(e, "text", 0) == "");
+  CHECK(str(e, "code", 0) == "parse");
+  CHECK(str(e, "control_id", 0) == std::nullopt);
+  CHECK(str(e, "hl7_type", 0) == std::nullopt);
+  CHECK(i64(e, "msg_time_ns", 0) == std::nullopt);
+  CHECK(i64(e, "source_offset", 0) == 5);
+  CHECK(i32(e, "source_length", 0) == 0);
+  CHECK_FALSE(b8(e, "truncated", 0));
+}
+
+// ISS-357: a repeated MSH-10 counts errors.shape once per message (header), not again per text item; every row stores rep 1.
+// frugal: verifies ISS-357
+TEST_CASE("site: a repeated MSH-10 counts errors.shape once", "[bed_rows][iss357]") {
+  Session rb(emory());
+  REQUIRE(rb.add(msh("ADT^A01", "2.6", "20240102030405-0500", "A~B") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err ==
+          SessionErr::ok);
+  CHECK(err(rb, SessionErr::shape) == 1);
+  CHECK(str(rb.outputs().adt_events, "control_id", 0) == "A");
+  CHECK(str(rb.outputs().patient_to_bed, "control_id", 0) == "A");
+  REQUIRE(rb.add(msh("ORM^O01", "2.6", "20240102030405-0500", "U~V") + kPid + kPv1).err == SessionErr::ok);
+  CHECK(err(rb, SessionErr::shape) == 1);   // an unrouted message reads no header
+  CHECK(str(rb.outputs().message_unrouted, "control_id", 0) == "U");
+}

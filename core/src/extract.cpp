@@ -1027,8 +1027,105 @@ struct FoldGuard {
 PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                         std::size_t record, const RowMeta& meta) {
   b.trim_runs();   // frugal: ISS-273  a batch store_rows left runs open on: exact buffers for the appenders below
+  if (sb.extras_col == StoreBinding::kNoExtras && lean(sb)) return store_lean(m, b, sb, rep, record, meta, nullptr);   // frugal: ISS-357
   // frugal: ISS-277  store_rows with no row list, every item message scope; the row stays open (the caller's end_row() closes it)
   return store_rows_impl(m, b, sb, 0, {}, rep, record, {}, meta, true);
+}
+
+// frugal: ISS-357
+PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                                        std::size_t record, const RowMeta& meta, std::span<const std::string_view> fields) {
+  b.trim_runs();
+  if (sb.extras_col != StoreBinding::kNoExtras || !lean(sb) || fields.size() != lean_.size())
+    throw std::invalid_argument("store_message: fields need a binding of text items and row metadata, one field per text item");
+  return store_lean(m, b, sb, rep, record, meta, fields.data());
+}
+
+// frugal: ISS-357
+bool PlanExtractor::lean(const StoreBinding& sb) {
+  // the prepare key of prepared(): a versioned binding by address and version, else by its items (counted in prepares() alike)
+  if (lean_sb_ && (sb.version != 0 ? &sb == lean_sb_ && sb.version == lean_ver_ : lean_key_ == sb.items)) return lean_ok_;
+  lean_key_.assign(sb.items.begin(), sb.items.end());
+  lean_.clear();
+  lean_meta_.clear();
+  lean_tags_ = {};
+  lean_ok_ = true;
+  for (std::size_t k = 0; k < sb.items.size(); ++k) {
+    const StoreBinding::Item& it = sb.items[k];
+    if (it.ncols != 1) {   // the general path checks or rejects it
+      lean_ok_ = false;
+    } else if (it.kind == StoreBinding::text && it.when == StoreBinding::always) {
+      lean_.push_back({it.tag, it.field, static_cast<std::uint32_t>(k)});
+      if (std::find(lean_tags_.begin(), lean_tags_.end(), it.tag) == lean_tags_.end()) {
+        const auto free = std::find(lean_tags_.begin(), lean_tags_.end(), 0u);
+        if (free == lean_tags_.end()) lean_ok_ = false;   // more bound tags than the segment filter holds
+        else *free = it.tag;
+      }
+    } else if (it.kind >= StoreBinding::row_ordinal) {
+      lean_meta_.push_back(static_cast<std::uint32_t>(k));
+    } else {
+      lean_ok_ = false;
+    }
+  }
+  lean_sb_ = &sb;
+  lean_ver_ = sb.version;
+  if (lean_ok_) ++prepares_;   // a binding the general path takes is counted by prepared()
+  return lean_ok_;
+}
+
+// frugal: ISS-357
+PlanExtractor::StoreResult PlanExtractor::store_lean(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+                                                     std::size_t record, const RowMeta& meta, const std::string_view* given) {
+  record_ = record;
+  StoreResult r;
+  const std::size_t n = lean_.size();
+  // a text item's cell from its field text f (non-empty): store_text's rule without extras (a kNoExtras text item: the first
+  // repetition / component part; "" and `""` null in a nullable column, kept in a non-nullable one; invalid UTF-8 null + bad_utf8)
+  const auto cell = [&](const LeanItem& li, std::string_view f) {
+    const StoreBinding::Item& it = sb.items[li.k];
+    if (it.col >= b.column_count()) return false;
+    const ColumnDesc& d = b.column(it.col).desc;
+    if (d.type != HL7C_T_STRING) return false;
+    const std::string_view txt = it.first_rep || it.comp ? part(f, m.separators(), it.comp) : f;
+    text_cell(m, b, it.col, txt, 1, d.nullable && (txt.empty() || hl7_null(txt)), rep);
+    return true;
+  };
+  if (given) {   // the caller's fields (store_message with fields)
+    for (std::size_t j = 0; j < n; ++j) {
+      if (!given[j].empty() && cell(lean_[j], given[j])) ++r.typed;
+      else null_item(b, sb.items[lean_[j].k], 1);
+    }
+  } else {
+    lean_done_.assign(n, 0);
+    std::size_t left = n;
+    const auto [t0, t1, t2, t3] = lean_tags_;
+    for (std::size_t i = 0, nseg = m.segment_count(); i < nseg && left; ++i) {
+      const std::uint32_t tag = m.tag(i);
+      if (tag != t0 && tag != t1 && tag != t2 && tag != t3) continue;   // a segment with no bound field
+      const Message::FieldCursor fc = m.fields(i);
+      for (std::size_t j = 0; j < n; ++j) {
+        const LeanItem& li = lean_[j];
+        if (li.tag != tag || lean_done_[j]) continue;
+        const std::string_view f = fc.field(li.field);
+        if (f.empty()) continue;   // the first non-empty occurrence (as store_segment): a later segment of the tag may have it
+        --left;
+        lean_done_[j] = cell(li, f) ? 1 : 2;
+        if (lean_done_[j] == 1) ++r.typed;
+      }
+    }
+    for (std::size_t j = 0; j < n; ++j)
+      if (lean_done_[j] != 1) null_item(b, sb.items[lean_[j].k], 1);
+  }
+  for (const std::uint32_t k : lean_meta_) {
+    const StoreBinding::Item& it = sb.items[k];
+    switch (it.kind) {
+      case StoreBinding::row_ordinal: b.append_i32(it.col, meta.ordinal); break;
+      case StoreBinding::row_segment: b.append_i32(it.col, -1); break;
+      case StoreBinding::record_length: b.append_int(it.col, meta.length); break;
+      default: b.append_int(it.col, meta.offset); break;   // record_offset
+    }
+  }
+  return r;
 }
 
 namespace {

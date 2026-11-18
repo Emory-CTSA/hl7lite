@@ -9,8 +9,8 @@ fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)
   - {name: patient_id, type: string, nullable: true, doc: "event key: PID-3 (recipe pid_3)"}
   - {name: visit_id, type: string, nullable: true, doc: "event key: PID-18 (recipe pid_18), else PV1-19"}
   - {name: visit_id_pid18, type: string, nullable: true, doc: "candidate: PID-18 (recipe pid_18)"}
-  - {name: visit_id_pv119, type: string, nullable: true, doc: "candidate: PV1-19"}
+  - {name: visit_id_pv119, type: string, nullable: true, source: PV1-19.1, doc: "candidate: PV1-19"}
   - {name: prior_hospital, type: string, nullable: true, doc: "PV1-6 hospital (recipe pv1_3)"}
   - {name: prior_bed_unit, type: string, nullable: true, doc: "PV1-6 unit (recipe pv1_3)"}
   - {name: prior_bed_id, type: string, nullable: true, doc: "PV1-6 bed (recipe pv1_3)"}
-  - {name: prior_bed_raw, type: string, nullable: true, doc: "PV1-6 W"}
+  - {name: prior_bed_raw, type: string, nullable: true, source: PV1-6, doc: "PV1-6 W"}

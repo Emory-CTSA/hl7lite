@@ -35,7 +35,7 @@ struct Session::State {
     for (const SessionFixedOutput& f : SessionOutputs::fixed()) ptrs_.push_back(&(out_.*f.batch));
   }
   SessionOutputs take() {
-    for (RecordBatch& b : out_.bed) b.trim_runs();   // frugal: ISS-273  the batches leave with exact buffers
+    for (RecordBatch* b : ptrs_) b->trim_runs();   // frugal: ISS-273  the batches leave with exact buffers (ISS-357: fixed ones too)
     SessionOutputs r = take_outputs(out_, pool_, ex.site_bed_names(), ex.site_bed_specs());   // frugal: ISS-237
     point();
     return r;
@@ -55,7 +55,7 @@ SessionOutputs Session::take() { return s_->take(); }
 // frugal: ISS-298  exact buffers, as take() gives: an open run column is sized to its capacity with uninitialised tail bytes
 // (ISS-273); trimming closes the runs and the next add() reopens them.
 const SessionOutputs& Session::outputs() const {
-  for (RecordBatch& b : s_->out_.bed) b.trim_runs();
+  for (RecordBatch* b : s_->ptrs_) b->trim_runs();   // frugal: ISS-357  the fixed outputs are stored in runs too
   return s_->out_;
 }
 const SessionReport& Session::report() const { return s_->ex.site_report(); }

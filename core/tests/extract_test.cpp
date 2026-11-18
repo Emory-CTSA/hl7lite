@@ -1381,6 +1381,54 @@ TEST_CASE("prepare key: a binding changed in place (when, comp) is prepared agai
   CHECK_FALSE(valid(c, 1, 2));
 }
 
+// ISS-357: store_message of a text-and-row-metadata binding (no extras column) gives the general path's cells: the first non-empty
+// occurrence (a second PID fills PID-5), parts, "" vs null by nullability, row metadata; store_message with the caller's fields gives the
+// same row; a field count that does not match throws and writes nothing.
+// frugal: verifies ISS-357
+TEST_CASE("store_message: a text-only binding, searched or with the caller's fields, gives the general path's cells") {
+  constexpr ColumnDesc cols[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, false},    {"name", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"cls", HL7C_T_STRING, HL7C_T_STRING, true},    {"none", HL7C_T_STRING, HL7C_T_STRING, false},
+                                 {"seq", HL7C_T_INT32, HL7C_T_INT32, false},     {"off", HL7C_T_INT64, HL7C_T_INT64, false}};
+  const std::uint32_t kMsh = segment_tag("MSH");
+  SBk sb;
+  sb.items = {{.tag = kMsh, .field = 10, .col = 0, .ncols = 1, .kind = SBk::text, .first_rep = true},
+              {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text},
+              {.tag = kPv1, .field = 2, .col = 2, .ncols = 1, .kind = SBk::text, .comp = 1},
+              {.tag = kPv1, .field = 60, .col = 3, .ncols = 1, .kind = SBk::text},
+              {.col = 4, .ncols = 1, .kind = SBk::row_ordinal},
+              {.col = 5, .ncols = 1, .kind = SBk::record_offset}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  Rig r;
+  r.load("MSH|^~\\&|A|B|C|D|20240102030405||ADT^A01|X1~X2|P|2.6\rPID|1||9||\rPID|1||8||DOE^J\rPV1|1|I^W\r");
+  PlanExtractor::RowMeta meta;
+  meta.ordinal = 3;
+  meta.offset = 40;
+  RecordBatch a{std::span<const ColumnDesc>(cols)}, b{std::span<const ColumnDesc>(cols)};
+  r.ex.store_message(r.m, a, sb, r.rep, 0, meta);
+  a.end_row();
+  const std::array<std::string_view, 4> given = {r.m.field(0, 10), r.m.field(2, 5), r.m.field(3, 2), {}};
+  r.ex.store_message(r.m, b, sb, r.rep, 0, meta, std::span<const std::string_view>(given));
+  b.end_row();
+  for (const RecordBatch* x : {&a, &b}) {
+    REQUIRE(x->rows() == 1);
+    const auto txt = [&](std::size_t col) {
+      const Column& k = x->column(col);
+      return string(reinterpret_cast<const char*>(k.data.data()) + k.offsets[0], static_cast<std::size_t>(k.offsets[1] - k.offsets[0]));
+    };
+    CHECK(txt(0) == "X1");
+    CHECK(txt(1) == "DOE^J");   // the first PID's PID-5 is empty: the second one's
+    CHECK(txt(2) == "I");
+    CHECK(txt(3).empty());      // absent, non-nullable: ""
+    CHECK(cell<std::int32_t>(*x, 4, 0) == 3);
+    CHECK(cell<std::int64_t>(*x, 5, 0) == 40);
+  }
+  RecordBatch d{std::span<const ColumnDesc>(cols)};
+  CHECK_THROWS_AS(r.ex.store_message(r.m, d, sb, r.rep, 0, meta, std::span<const std::string_view>(given.data(), 3)),
+                  std::invalid_argument);
+  CHECK(d.column(0).length == 0);
+}
+
 // frugal: verifies ISS-234
 // The field program caches put_fast's shape of an op_plan item per router version and column table: one binding stored into batches of
 // alternating column types (a dt group, a timestamp alone, a string column it cannot type) decodes into each as put() would, with the

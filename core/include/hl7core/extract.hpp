@@ -343,6 +343,12 @@ class PlanExtractor {
   // The row-metadata items of sb get meta's values (row_segment: -1).
   StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record = 0,
                             const hl7core::RowMeta& meta = {});
+  // frugal: ISS-357  The same store with the caller's field texts: `fields[j]` is the text of the j-th text item of sb (binding order),
+  // the first non-empty occurrence of its field the caller already found (empty: none), so the message is not searched again. Cells
+  // follow the text-item rules above. Only a binding with no extras column and nothing but text items (when = always, one column) and
+  // row metadata, with fields.size() equal to its text-item count; anything else throws std::invalid_argument, nothing written.
+  StoreResult store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
+                            const hl7core::RowMeta& meta, std::span<const std::string_view> fields);
 
   // Per-segment row mode (REQ-055, REQ-066): one row per occurrence of the segment `row_tag` (e.g. segment_tag("OBX")). Items of `sb` whose
   // tag is row_tag are filled from that row's own segment (its typed value; every undecoded part goes to that row's extras). Items of any
@@ -413,6 +419,25 @@ class PlanExtractor {
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
                               BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
+  // frugal: ISS-357  the lean store_message: a kNoExtras binding of text items (when = always) and row metadata only (Session's
+  // adt_event / patient_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
+  // its field, else null / ""), without begin(), plans, scopes or runs. lean() caches the check per binding object and version.
+  struct LeanItem {
+    std::uint32_t tag = 0;
+    unsigned field = 0;
+    std::uint32_t k = 0;
+  };
+  std::vector<LeanItem> lean_;
+  std::vector<std::uint32_t> lean_meta_;
+  std::vector<StoreBinding::Item> lean_key_;   // the items lean() last checked (a binding with version 0 is compared by them)
+  std::array<std::uint32_t, 4> lean_tags_{};   // the bound segment tags (0: unused; a segment that matches it has no item)
+  std::vector<std::uint8_t> lean_done_;
+  const StoreBinding* lean_sb_ = nullptr;
+  std::uint64_t lean_ver_ = 0;
+  bool lean_ok_ = false;
+  bool lean(const StoreBinding& sb);
+  StoreResult store_lean(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record, const RowMeta& meta,
+                         const std::string_view* given);
   std::vector<std::uint32_t> meta_;   // frugal: ISS-275  the row-metadata items of the prepared binding (never in by_scope_)
   // frugal: ISS-234  one extras entry: to the open row's list, or to the row buffer while xbuffer_ (store_rows with extras: a row stored
   // before the last non-row segment; its entries are replayed in row order once row 0 holds every non-row extra)

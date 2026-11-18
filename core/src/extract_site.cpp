@@ -107,67 +107,6 @@ struct Tm {
   std::optional<std::int16_t> off;
 };
 
-// One site-written row (adt_event, patient_to_bed, message_*): values by field; unwritten nullable columns get null.
-class Row {
- public:
-  // bad_utf8: the report counter an invalid derived text raises (ISS-321)
-  Row(RecordBatch& b, int kind, std::uint64_t& bad_utf8, bool trusted = false)
-      : b_(b), pos_(schema::field_pos[static_cast<std::size_t>(kind)].data()), n_(b.column_count()), bad_(bad_utf8), trusted_(trusted) {}
-  bool has(F f) const { return pos_[f] != kNoCol; }
-  // frugal: ISS-322  derived text: invalid UTF-8 is null, not thrown (checked here, then the trusted append)
-  // frugal: ISS-321  and counted bad_utf8
-  void str(F f, std::string_view v) {
-    if (!has(f)) return;  // an unwritten column or no text: no scan
-    const bool ok = v.empty() || valid_utf8(v);
-    if (!ok) ++bad_;
-    put(f, ok ? v : std::string_view(), true);
-  }
-  void field(F f, std::string_view v) { put(f, v, trusted_); }  // a slice of the message
-  void ts(F f, const std::optional<std::int64_t>& v) {
-    if (has(f) && v) b_.append_int(pos_[f], *v), done_[pos_[f]] = 1;
-  }
-  void i16(F f, const std::optional<std::int16_t>& v) {
-    if (has(f) && v) b_.append_i16(pos_[f], *v), done_[pos_[f]] = 1;
-  }
-  void i32(F f, std::int32_t v) {
-    if (has(f)) b_.append_i32(pos_[f], v), done_[pos_[f]] = 1;
-  }
-  void i64(F f, std::int64_t v) {
-    if (has(f)) b_.append_i64(pos_[f], v), done_[pos_[f]] = 1;
-  }
-  void u8(F f, std::uint8_t v) {
-    if (has(f)) b_.append_u8(pos_[f], v), done_[pos_[f]] = 1;
-  }
-  void b8(F f, bool v) {
-    if (has(f)) b_.append_int(pos_[f], v ? 1 : 0), done_[pos_[f]] = 1;
-  }
-  void end() {
-    for (std::size_t c = 0; c < n_; ++c) {
-      if (done_[c]) continue;
-      const hl7c_type t = b_.column(c).desc.type;
-      if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) b_.end_list(c);
-      else b_.append_null(c);
-    }
-    b_.end_row();
-  }
-
- private:
-  void put(F f, std::string_view v, bool trust) {  // "" and `""` -> null in a nullable column (ISS-144, O-8)
-    if (!has(f)) return;
-    const std::size_t c = pos_[f];
-    if (nul(v).empty() && b_.column(c).desc.nullable) b_.append_null(c);
-    else if (trust) b_.append_bytes_trusted(c, v);
-    else b_.append_bytes(c, v);
-    done_[c] = 1;
-  }
-  RecordBatch& b_;
-  const std::size_t* pos_;
-  std::size_t n_;
-  std::array<std::uint8_t, schema::kMaxColumns> done_{};
-  std::uint64_t& bad_;
-  bool trusted_;
-};
-
 // frugal: ISS-234  a bed column's `source:` (schema/common.yaml grammar, checked by schemagen): SEG-N, SEG-N[1], SEG-N.C, " inexact"
 struct Source {
   std::uint32_t tag = 0;
@@ -199,7 +138,10 @@ Source parse_source(std::string_view s) {
 // message by the dt engine, PlanExtractor::decode_time)
 enum class Fill : std::uint8_t {
   none, channel, channel_type, period,   // row
-  msg_time, msg_tz, hospital, bed_unit, bed_id  // message
+  msg_time, msg_tz, hospital, bed_unit, bed_id,  // message
+  // frugal: ISS-357  the derived cells of adt_event, patient_to_bed and message_* rows (FixedVals; one row per store call)
+  event_code, event_time, event_tz, patient_id, visit_id, visit18, given, family, middle, prior_hospital, prior_unit, prior_bed,
+  time, source, pid_pid, pid_obx, code, text, truncated, err_time
 };
 
 // The timestamp_ns cell at row r of column c (nullopt: null)
@@ -251,6 +193,7 @@ struct Obr {
 };
 struct Header {
   std::size_t pid = kNoCol, pv1 = kNoCol, evn = kNoCol;
+  bool dup = false;   // frugal: ISS-357  a second MSH, PID, PV1 or EVN: a field empty in the first one may be in a later one
   std::int64_t offset = 0;
   Tm msh_time;
   std::string_view hl7_type, control_id, processing_id, bed_raw, patient_class, pv119, pid3_raw, pid5_raw, event_code;
@@ -261,6 +204,16 @@ struct ObxPat {
   bool found = false;
   std::optional<std::string_view> mrn, visit, first, last, middle;
   Tm obr_time;
+};
+// frugal: ISS-357  the derived values of the adt_event / patient_to_bed / message_* row in hand (read by fill())
+struct FixedVals {
+  Tm event, time;
+  std::optional<std::int64_t> err_time;
+  std::string_view event_code, patient_id, visit_id, visit18, given, family, middle, pid_pid, pid_obx, code, text;
+  std::array<std::string_view, 3> prior;
+  bool pat_slice = false;   // patient_id .. middle are message slices (the OBX codes), not derived text
+  std::uint8_t source = 0;
+  bool truncated = false;
 };
 
 }  // namespace
@@ -277,6 +230,11 @@ struct PlanExtractor::Site {
     std::vector<Fill> what;
     std::unique_ptr<PlanExtractor> ex;
     std::size_t obr7 = kNoCol;   // the OBR-7 column (patient_to_bed's OBX-code time)
+    // frugal: ISS-357  a site-written record (adt_event, patient_to_bed, message_*): its derived columns, written by fixed_cell
+    // into the row store_message leaves open (not fill items: one switch per column, no ScopeFill call)
+    std::vector<std::pair<std::size_t, Fill>> direct;
+    // frugal: ISS-357  its text items' (tag, field), binding order: the fields store_fixed hands to store_message (header segments)
+    std::vector<std::pair<std::uint32_t, unsigned>> given;
   };
 
   std::shared_ptr<const Profile> prof_;
@@ -315,6 +273,10 @@ struct PlanExtractor::Site {
   const Bind* cur_ = nullptr;
   RecordBatch* curb_ = nullptr;
   const Header* curh_ = nullptr;
+  FixedVals fx_;          // frugal: ISS-357  the adt_event / patient_to_bed / message_* row in hand (store_fixed)
+  std::array<std::string_view, schema::kMaxColumns> given_{};   // frugal: ISS-357  store_fixed's field texts
+  const Header hnone_{};  // curh_ of a message_* row (no header)
+  const Message empty_{}; // frugal: ISS-357  the message of a message_error row whose text did not parse: every text item null
   PlanExtractor::ScopeFill sfill_;
   SessionReport rep_;
   // frugal: ISS-356  the caller's batches of the call in hand (O5), in take() order: bed kinds (bed_specs_ order), then the
@@ -347,6 +309,8 @@ struct PlanExtractor::Site {
       if (rec < 0) throw std::invalid_argument("session: a bed kind has no record");
       if (!bind_[static_cast<std::size_t>(rec)].ex) make_bind(rec);
     }
+    // frugal: ISS-357  the site-written records: one binding and child extractor each
+    for (const int rec : {HL7C_RECORD_ADT_EVENT, HL7C_RECORD_PATIENT_TO_BED, HL7C_RECORD_MESSAGE_UNROUTED, HL7C_RECORD_MESSAGE_ERROR}) make_bind(rec, true);
     obx3_set_ = res_.find("obx_3");
     for (int s = 0; s < 4; ++s) {   // frugal: DES-056  the profile's `header` slots
       const HeaderSlot& hs = prof_->header[static_cast<std::size_t>(s)];
@@ -375,7 +339,7 @@ struct PlanExtractor::Site {
   }
 
   // frugal: ISS-234  Q5: the binding of bed record `rec` from the generated column indexes and column sources
-  void make_bind(int rec) {
+  void make_bind(int rec, bool direct = false) {
     Bind& bd = bind_[static_cast<std::size_t>(rec)];
     const schema::KindDesc& kd = schema::kinds[static_cast<std::size_t>(rec)];
     for (std::size_t c = 0; c < kd.column_count; ++c) {
@@ -431,9 +395,39 @@ struct PlanExtractor::Site {
           case f_hospital: w = Fill::hospital; break;
           case f_bed_unit: w = Fill::bed_unit; break;
           case f_bed_id: w = Fill::bed_id; break;
+          // frugal: ISS-357  adt_event, patient_to_bed, message_*: derived values (FixedVals)
+          case f_event_code: w = Fill::event_code; break;
+          case f_event_time_ns: w = Fill::event_time; break;
+          case f_event_tz_offset_min: w = Fill::event_tz; break;
+          case f_patient_id: w = Fill::patient_id; break;
+          case f_visit_id: w = Fill::visit_id; break;
+          case f_visit_id_pid18: w = Fill::visit18; break;
+          case f_given_name: w = Fill::given; break;
+          case f_family_name: w = Fill::family; break;
+          case f_middle_initial: w = Fill::middle; break;
+          case f_prior_hospital: w = Fill::prior_hospital; break;
+          case f_prior_bed_unit: w = Fill::prior_unit; break;
+          case f_prior_bed_id: w = Fill::prior_bed; break;
+          case f_time_ns: w = Fill::time; break;
+          case f_source: w = Fill::source; break;
+          case f_patient_id_pid: w = Fill::pid_pid; break;
+          case f_patient_id_obx: w = Fill::pid_obx; break;
+          case f_code: w = Fill::code; break;
+          case f_text: w = Fill::text; break;
+          case f_truncated: w = Fill::truncated; break;
+          case f_msg_time_ns: w = Fill::err_time; break;   // message_*: no source (the decode is rolled back, put_message)
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
         it.scope = w <= Fill::period ? SB::row : SB::message;
+      }
+      if (direct && it.kind == SB::fill) {   // frugal: ISS-357  written by fixed_cell (MSH-7 included)
+        bd.direct.emplace_back(c, w);
+        continue;
+      }
+      if (direct && it.kind < SB::row_ordinal) {
+        if (it.kind != SB::text || (it.tag != kMsh && it.tag != kPid && it.tag != kPv1 && it.tag != kEvn))
+          throw std::logic_error(std::string("session: a site-written column with no header source: ") + d.name);
+        bd.given.emplace_back(it.tag, it.field);
       }
       bd.sb.items.push_back(it);
       bd.what.push_back(w);
@@ -693,42 +687,62 @@ struct PlanExtractor::Site {
     return hfield_[s] == def ? raw : msg_.field(seg, hfield_[s]);
   }
 
+  // frugal: ISS-357  one adt_event / patient_to_bed / message_* row through its binding (make_bind): text items for the raw slices
+  // (the first non-empty occurrence in the message, no unescape) and row metadata from meta by store_message; the derived values
+  // (fx_, the header) by fixed_cell into the open row, then the row is ended. Text-only: nothing to add to numbers.
+  // supply: h holds the message's header segments (header()) and no tag repeats (!h.dup): the first segment's field is the first
+  // non-empty occurrence, so the fields are handed over (store_message with fields) instead of searched again.
+  void store_fixed(RecordBatch& b, const Message& m, const Header& h, std::int32_t ordinal, std::int64_t offset, bool trusted, bool supply) {
+    Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
+    PlanExtractor::RowMeta meta;
+    meta.ordinal = ordinal;
+    meta.offset = offset;
+    meta.length = len32_;   // frugal: ISS-284
+    bd.ex->set_trusted_text(trusted);
+    xrep_.bad_utf8 = 0;   // the one counter a text-only store touches
+    const std::size_t rec = static_cast<std::size_t>(rep_.messages - 1);
+    if (supply && !h.dup) {
+      const std::size_t n = bd.given.size();
+      for (std::size_t j = 0; j < n; ++j) {
+        const auto [tag, fno] = bd.given[j];
+        const std::size_t seg = tag == kMsh ? 0 : tag == kPid ? h.pid : tag == kPv1 ? h.pv1 : h.evn;
+        given_[j] = seg == kNoCol ? std::string_view() : m.field(seg, fno);
+      }
+      bd.ex->store_message(m, b, bd.sb, xrep_, rec, meta, std::span<const std::string_view>(given_.data(), n));
+    } else {
+      bd.ex->store_message(m, b, bd.sb, xrep_, rec, meta);
+    }
+    rep_.bad_utf8 += xrep_.bad_utf8;   // frugal: ISS-321  an invalid slice (untrusted text): null, counted
+    for (const auto& [c, w] : bd.direct) fixed_cell(b, c, w, h);
+    b.end_row();
+  }
+
   void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
-    Row w(fixed_out(kOutP2b), HL7C_RECORD_PATIENT_TO_BED, rep_.bad_utf8, trusted_);
-    w.str(f_hospital, h.hospital);
-    w.str(f_bed_unit, h.unit);
-    w.str(f_bed_id, h.bed);
-    w.field(f_bed_raw, h.bed_raw);
-    w.i64(f_source_offset, h.offset);
-    w.field(f_event_code, h.event_code);
-    w.field(f_patient_id_raw, h.pid3_raw);
-    w.field(f_patient_name, h.pid5_raw);
-    w.str(f_visit_id_pid18, h.visit18);
-    w.field(f_visit_id_pv119, h.pv119);
+    fx_ = {};
+    fx_.event_code = h.event_code;
+    fx_.visit18 = h.visit18;
     std::string_view pid;
     if (pat) {
       pid = pat->mrn.value_or(std::string_view());
-      w.field(f_patient_id, pid);
-      w.field(f_visit_id, pat->visit.value_or(std::string_view()));
-      w.field(f_given_name, pat->first.value_or(std::string_view()));
-      w.field(f_family_name, pat->last.value_or(std::string_view()));
-      w.field(f_middle_initial, pat->middle.value_or(std::string_view()));
+      fx_.pat_slice = true;
+      fx_.patient_id = pid;
+      fx_.visit_id = pat->visit.value_or(std::string_view());
+      fx_.given = pat->first.value_or(std::string_view());
+      fx_.family = pat->last.value_or(std::string_view());
+      fx_.middle = pat->middle.value_or(std::string_view());
     } else {
       pid = h.mrn;
-      w.str(f_patient_id, pid);
-      w.str(f_visit_id, !h.visit18.empty() ? h.visit18 : h.pv119);
-      w.str(f_given_name, h.first);
-      w.str(f_family_name, h.last);
-      w.str(f_middle_initial, h.middle);
+      fx_.patient_id = pid;
+      fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
+      fx_.given = h.first;
+      fx_.family = h.last;
+      fx_.middle = h.middle;
     }
-    w.field(f_patient_class, h.patient_class);
-    w.ts(f_time_ns, t.ns);
-    w.u8(f_source, static_cast<std::uint8_t>(src));
-    w.field(f_control_id, h.control_id);
-    w.i32(f_seq, seq);
-    w.str(f_patient_id_pid, h.mrn);
-    w.field(f_patient_id_obx, cand.mrn.value_or(std::string_view()));
-    w.end();
+    fx_.time = t;
+    fx_.source = static_cast<std::uint8_t>(src);
+    fx_.pid_pid = h.mrn;
+    fx_.pid_obx = cand.mrn.value_or(std::string_view());
+    store_fixed(fixed_out(kOutP2b), msg_, h, seq, h.offset, trusted_, true);
     ++rep_.patient_to_bed.obs;
     if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
     if (!t.ns) ++rep_.patient_to_bed.null_time;
@@ -737,12 +751,11 @@ struct PlanExtractor::Site {
   // One message_unrouted / message_error row. frugal: ISS-351  MSH-7 through the dt engine (decode_time), as an accepted row's msg_time:
   // the message is begun on the fold stream (its anchor, its sender's state) and the stream rolled back after the decode, so the row
   // advances nothing; the decode's counters are dropped (a message_* row counts no time item).
+  // frugal: ISS-357  control_id and hl7_type are text items of the parsed message (none of a message that did not parse: empty_)
   void put_message(RecordBatch& b, std::string_view msg, std::int64_t source_offset, SessionErr code, bool parsed) {
-    Row w(b, b.kind(), rep_.bad_utf8);
+    fx_ = {};
     if (parsed) {
       const Separators& sp = msg_.separators();
-      const std::string_view c = msg_.field(0, 10);
-      w.str(f_control_id, c.substr(0, c.find(sp.rep)));
       const std::string_view t7 = msg_.field(0, 7);
       const std::string_view s = nul(comp(t7.substr(0, t7.find(sp.rep)), 1, sp.comp));
       if (!s.empty()) {
@@ -752,18 +765,14 @@ struct PlanExtractor::Site {
         const std::optional<TimeValue> v = hx_->decode_time(msg_, 0, 7, s, hrep_);
         tres_.rollback(mk);
         std::fill(std::begin(hrep_.time), std::end(hrep_.time), 0);
-        if (v) w.ts(f_msg_time_ns, v->utc_ns);
+        if (v) fx_.err_time = v->utc_ns;
       }
-      w.str(f_hl7_type, msg_.field(0, 9));
     }
-    w.str(f_code, session_err_name(code));
-    w.i64(f_source_offset, source_offset);
-    w.i32(f_source_length, len32_);   // frugal: ISS-284
+    fx_.code = session_err_name(code);
     std::string text;
-    const bool cut = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
-    w.str(f_text, text);
-    w.b8(f_truncated, cut);
-    w.end();
+    fx_.truncated = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
+    fx_.text = text;
+    store_fixed(b, parsed ? msg_ : empty_, hnone_, 0, source_offset, parsed && trusted_, false);   // a reject: MSH may repeat
   }
 
   // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the first numeric
@@ -978,6 +987,26 @@ struct PlanExtractor::Site {
     if (v) b.append_int_repeat(c, *v, n);
     else b.append_null_repeat(c, n);
   }
+  // frugal: ISS-357  the cells of a FixedVals row (one row: fill_rows() is 1). derived: site text (a recipe output, profile text):
+  // frugal: ISS-322  invalid UTF-8 is null, not thrown
+  // frugal: ISS-321  and counted bad_utf8; "" and `""` are null in a nullable column, kept in a non-nullable one (ISS-144, O-8)
+  void derived(RecordBatch& b, std::size_t c, std::string_view v) {
+    const bool ok = v.empty() || valid_utf8(v);
+    if (!ok) ++rep_.bad_utf8, v = {};
+    if (nul(v).empty() && b.column(c).desc.nullable) b.append_null(c);
+    else b.append_bytes_trusted(c, v);
+  }
+  void slice(RecordBatch& b, std::size_t c, std::string_view v) const {   // a slice of the message (an OBX code value, event_code)
+    if (nul(v).empty() && b.column(c).desc.nullable) b.append_null(c);
+    else if (trusted_) b.append_bytes_trusted(c, v);
+    else b.append_bytes(c, v);
+  }
+  void pat_text(RecordBatch& b, std::size_t c, std::string_view v) {
+    if (fx_.pat_slice) slice(b, c, v);
+    else derived(b, c, v);
+  }
+  static std::optional<std::int64_t> tz(const Tm& t) { return t.off ? std::optional<std::int64_t>(*t.off) : std::nullopt; }
+
   void fill(std::size_t item, std::size_t seg) {
     RecordBatch& b = *curb_;
     const std::size_t c = cur_->sb.items[item].col;
@@ -1009,9 +1038,45 @@ struct PlanExtractor::Site {
       case Fill::hospital: return text_n(b, c, h.hospital, n, rep_.bad_utf8);
       case Fill::bed_unit: return text_n(b, c, h.unit, n, rep_.bad_utf8);
       case Fill::bed_id: return text_n(b, c, h.bed, n, rep_.bad_utf8);
-      case Fill::none: break;
+      default: break;
     }
     b.append_null_repeat(c, n);
+  }
+
+  // frugal: ISS-357  one derived cell of an adt_event / patient_to_bed / message_* row (FixedVals; h: the message header)
+  static void int1(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v) {   // one cell: no repeat machinery
+    if (v) b.append_int(c, *v);
+    else b.append_null(c);
+  }
+  void fixed_cell(RecordBatch& b, std::size_t c, Fill w, const Header& h) {
+    switch (w) {
+      case Fill::msg_time: return int1(b, c, h.msh_time.ns);
+      case Fill::msg_tz: return int1(b, c, tz(h.msh_time));
+      case Fill::hospital: return derived(b, c, h.hospital);
+      case Fill::bed_unit: return derived(b, c, h.unit);
+      case Fill::bed_id: return derived(b, c, h.bed);
+      case Fill::event_code: return slice(b, c, fx_.event_code);
+      case Fill::event_time: return int1(b, c, fx_.event.ns);
+      case Fill::event_tz: return int1(b, c, tz(fx_.event));
+      case Fill::patient_id: return pat_text(b, c, fx_.patient_id);
+      case Fill::visit_id: return pat_text(b, c, fx_.visit_id);
+      case Fill::given: return pat_text(b, c, fx_.given);
+      case Fill::family: return pat_text(b, c, fx_.family);
+      case Fill::middle: return pat_text(b, c, fx_.middle);
+      case Fill::visit18: return derived(b, c, fx_.visit18);
+      case Fill::prior_hospital: return derived(b, c, fx_.prior[0]);
+      case Fill::prior_unit: return derived(b, c, fx_.prior[1]);
+      case Fill::prior_bed: return derived(b, c, fx_.prior[2]);
+      case Fill::time: return int1(b, c, fx_.time.ns);
+      case Fill::source: return b.append_u8(c, fx_.source);
+      case Fill::pid_pid: return derived(b, c, fx_.pid_pid);
+      case Fill::pid_obx: return slice(b, c, fx_.pid_obx);
+      case Fill::code: return derived(b, c, fx_.code);
+      case Fill::text: return derived(b, c, fx_.text);
+      case Fill::truncated: return b.append_int(c, fx_.truncated ? 1 : 0);
+      case Fill::err_time: return int1(b, c, fx_.err_time);
+      default: return b.append_null(c);
+    }
   }
 
   // frugal: ISS-267  a message that leaves add() by an exception (after begin_message) rolls the fold stream back: anchor, sender,
@@ -1062,13 +1127,18 @@ struct PlanExtractor::Site {
     tags_[0] = kMsh;
     for (std::size_t i = 1; i < nseg; ++i) {
       const std::uint32_t t = tags_[i] = m.exact_tag(i);
-      if (t == kMsh && reject_on(Reject::multiple_msh)) return reject(SessionErr::multiple_msh);   // frugal: DES-056
-      if (t == kPid) {
+      if (t == kMsh) {
+        if (reject_on(Reject::multiple_msh)) return reject(SessionErr::multiple_msh);   // frugal: DES-056
+        h.dup = true;
+      } else if (t == kPid) {
         if (h.pid == kNoCol) h.pid = i;
+        else h.dup = true;
       } else if (t == kPv1) {
         if (h.pv1 == kNoCol) h.pv1 = i;
+        else h.dup = true;
       } else if (t == kEvn) {
         if (h.evn == kNoCol) h.evn = i;
+        else h.dup = true;
       } else if (t == kObr) {
         if (first_obr == kNoCol) first_obr = i;
       } else if (t == kObx && first_obr == kNoCol) {
@@ -1127,41 +1197,17 @@ struct PlanExtractor::Site {
       const std::string_view evn =
           h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
       h.event_code = !msh.empty() ? msh : evn;
-      if (opt_.adt) {
-        Row w(fixed_out(kOutAdt), HL7C_RECORD_ADT_EVENT, rep_.bad_utf8, trusted_);
-        w.ts(f_msg_time_ns, h.msh_time.ns);
-        w.i16(f_msg_tz_offset_min, h.msh_time.off);
-        w.field(f_control_id, h.control_id);
-        w.field(f_hl7_type, h.hl7_type);
-        w.field(f_sending_app, m.field(0, 3));
-        w.field(f_sending_facility, m.field(0, 4));
-        w.field(f_processing_id, h.processing_id);
-        w.field(f_msg_profile, m.field(0, 21));
-        w.str(f_hospital, h.hospital);
-        w.str(f_bed_unit, h.unit);
-        w.str(f_bed_id, h.bed);
-        w.field(f_bed_raw, h.bed_raw);
-        w.i64(f_source_offset, h.offset);
-        w.i32(f_source_length, len32_);   // frugal: ISS-284
-        w.i32(f_seq, 0);
-        w.field(f_event_code, h.event_code);
-        w.ts(f_event_time_ns, et.ns);
-        w.i16(f_event_tz_offset_min, et.off);
-        w.str(f_patient_id, h.mrn);
-        w.str(f_visit_id, !h.visit18.empty() ? h.visit18 : h.pv119);
-        w.str(f_visit_id_pid18, h.visit18);
-        w.field(f_visit_id_pv119, h.pv119);
-        if (h.pv1 != kNoCol) {
-          const std::string_view p6raw = m.field(h.pv1, 6);
-          w.field(f_prior_bed_raw, p6raw);
-          if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), p6raw)); !p6.empty())
-            if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) {
-              w.str(f_prior_hospital, o[0]);
-              w.str(f_prior_bed_unit, o[1]);
-              w.str(f_prior_bed_id, o[2]);
-            }
-        }
-        w.end();
+      if (opt_.adt) {   // frugal: ISS-357  through the adt_event binding (store_fixed)
+        fx_ = {};
+        fx_.event_code = h.event_code;
+        fx_.event = et;
+        fx_.patient_id = h.mrn;
+        fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
+        fx_.visit18 = h.visit18;
+        if (h.pv1 != kNoCol)   // errors.shape and the recipe of PV1-6 (prior_bed_raw is its text item)
+          if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), m.field(h.pv1, 6))); !p6.empty())
+            if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) fx_.prior = o;
+        store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, trusted_, true);
         o.rows = 1;
         add_rows(*mspec, 1);
       }

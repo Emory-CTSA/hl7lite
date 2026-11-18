@@ -6,10 +6,10 @@ fields:   # one row per patient/bed observation, nothing merged (docs/HL7CORE_PY
   - {name: hospital, type: string, nullable: true, doc: "bed key: PV1-3 hospital (recipe pv1_3)"}
   - {name: bed_unit, type: string, nullable: true, doc: "bed key: PV1-3 unit (recipe pv1_3)"}
   - {name: bed_id, type: string, nullable: true, doc: "bed key: PV1-3 bed (recipe pv1_3)"}
-  - {name: bed_raw, type: string, nullable: true, doc: "PV1-3 W"}
+  - {name: bed_raw, type: string, nullable: true, source: PV1-3, doc: "PV1-3 W"}
   - {name: time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "MSH-7, or OBR-7 for OBX codes; null kept (Q34)"}
   - {name: source, type: uint8, doc: "0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient codes"}
-  - {name: control_id, type: string, doc: "MSH-10 message control id"}
+  - {name: control_id, type: string, source: "MSH-10[1]", doc: "MSH-10 message control id"}
   - {name: seq, type: int32, doc: "observation ordinal within the message, 0-based"}
   - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source (joins to the other kinds)"}
   - {name: event_code, type: string, nullable: true, doc: "ADT rows: MSH-9 component 2, else EVN-1; null on bed messages"}
