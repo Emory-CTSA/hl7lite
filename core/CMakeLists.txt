@@ -84,7 +84,9 @@ if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS)
     add_subdirectory(tools/profile)   # ISS-207: the coding compiler lib builds for tests; the yaml tool only with HL7CORE_BUILD_PROFILE_TOOL
 endif()
 if(HL7CORE_BUILD_MICROBENCH)
-    add_executable(hl7core_simd_bench bench/simd_bench.cpp)
+    # ISS-379: simd_bench.cpp compiles for 150-200 s and is rebuilt on any kernel-header edit; it leaves the default build and is
+    # built on demand (`--target hl7core_simd_bench`, or by the ctest fixture core:simd_bench_build below).
+    add_executable(hl7core_simd_bench EXCLUDE_FROM_ALL bench/simd_bench.cpp)
     target_link_libraries(hl7core_simd_bench PRIVATE hl7core)
     add_executable(hl7core_floats_bench bench/floats_bench.cpp)
     target_link_libraries(hl7core_floats_bench PRIVATE hl7core)
@@ -104,8 +106,12 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_kernel_bench PRIVATE hl7core)
     target_compile_definitions(hl7core_kernel_bench PRIVATE "HL7CORE_MARCH=\"${HL7CORE_MARCH}\"")
     if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only
+        add_test(NAME core:simd_bench_build
+                 COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target hl7core_simd_bench)
+        set_tests_properties(core:simd_bench_build PROPERTIES FIXTURES_SETUP simd_bench_built)
         add_test(NAME core:simd_bench_time_smoke
                  COMMAND hl7core_simd_bench --filter=time/ --reps=1 --warm-mb=1 --no-cold)
+        set_tests_properties(core:simd_bench_time_smoke PROPERTIES FIXTURES_REQUIRED simd_bench_built)
         # ISS-220: every tier equals the scalar tier on the kernel_bench inputs (dev preset only, owner 2026-11-17 Q5)
         add_test(NAME core:kernel_bench_check COMMAND hl7core_kernel_bench --check)
     endif()
