@@ -552,9 +552,10 @@ struct Hl7coreRunner {
         for (std::size_t i = 0; i < p.msg.segment_count(); ++i) if (p.msg.is_segment(i, hl7core::segment_tag("OBX"))) p.last_obx = i;
         return true;
     }
-    static std::size_t first_seg(const hl7core::Message& m, sv name) {
-        for (std::size_t i = 0; i < m.segment_count(); ++i) if (m.segment_name(i) == name) return i;
-        return SIZE_MAX;
+    // frugal: ISS-382  the library's segment find over the parse's tag array
+    template <std::size_t N>
+    static std::size_t first_seg(const hl7core::Message& m, const char (&name)[N]) {
+        return m.find_segment(hl7core::segment_tag(name));
     }
     static sv comp1(sv f, const hl7core::Separators& s) {
         sv r1, c1;

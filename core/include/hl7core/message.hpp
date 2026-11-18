@@ -161,6 +161,27 @@ class Message {
     const std::uint32_t t = tag_of(i, nl);
     return tag_len(t) == nl ? t : 0;
   }
+  // Index of the first segment at or after `from` whose exact_tag() equals `tag` (segment_tag("PV1")), or SIZE_MAX if
+  // none; tag 0 never matches. A linear scan: the first bytes of each segment filter, is_segment() confirms.
+  // frugal: ISS-382
+  std::size_t find_segment(std::uint32_t tag, std::size_t from = 0) const {
+    if (tag == 0) return SIZE_MAX;
+    const std::uint32_t nl = tag_len(tag);
+    const std::uint32_t mask = nl >= 4 ? ~0u : (1u << (8 * nl)) - 1u;
+    const std::uint32_t* const sb = seg_begin_.data();
+    const char* const b = body_.data();
+    const std::size_t bn = body_.size();
+    for (std::size_t i = from, n = seg_begin_.size(); i < n; ++i) {
+      const std::size_t p = sb[i];
+      if (p + 4 <= bn) {  // the first four bytes filter
+        std::uint32_t w;
+        std::memcpy(&w, b + p, 4);
+        if ((w & mask) != tag) continue;
+      }
+      if (is_segment(i, tag)) return i;
+    }
+    return SIZE_MAX;
+  }
   // The repetition separator may occur in segment i outside the encoding-characters field (MSH-2 of segment 0): exact after
   // a parse with ParseOptions::escape_flag (an accumulator in the same scan, then a per-segment search only in a message
   // that has one); true for every segment after escape_flag = false; false for an out-of-range i. A field of a segment

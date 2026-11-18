@@ -527,6 +527,61 @@ TEST_CASE("exact_tag equals is_segment for unusual segment names") {
   CHECK(m.exact_tag(m.segment_count() - 4) == segment_tag("OBX"));
 }
 
+// frugal: verifies ISS-382
+TEST_CASE("find_segment: first match, from, absent name in a 600-segment message, names over 4 bytes") {
+  string text = "MSH|^~\\&|A";
+  for (int i = 0; i < 640; ++i) text += "\rOBX|" + std::to_string(i);
+  text += "\rZOBXX|1\rPV1|1\rOBX|last";
+  Message m;
+  REQUIRE(parse(text, m).ok());
+  const std::size_t pv1 = m.segment_count() - 2;
+  CHECK(m.find_segment(segment_tag("MSH")) == 0);
+  CHECK(m.find_segment(segment_tag("OBX")) == 1);
+  CHECK(m.find_segment(segment_tag("OBX"), 1) == 1);
+  CHECK(m.find_segment(segment_tag("OBX"), 2) == 2);
+  CHECK(m.find_segment(segment_tag("OBX"), pv1) == m.segment_count() - 1);
+  CHECK(m.find_segment(segment_tag("PV1")) == pv1);
+  CHECK(m.find_segment(segment_tag("PV1"), pv1 + 1) == SIZE_MAX);
+  CHECK(m.find_segment(segment_tag("PID")) == SIZE_MAX);
+  CHECK(m.find_segment(segment_tag("OBX"), m.segment_count()) == SIZE_MAX);
+  CHECK(m.find_segment(segment_tag("OBX"), SIZE_MAX) == SIZE_MAX);
+  CHECK(m.find_segment(0) == SIZE_MAX);
+  CHECK(m.find_segment(segment_tag("ZOBX")) == SIZE_MAX);  // ZOBXX has five bytes: its first four never match
+  CHECK(m.exact_tag(m.segment_count() - 3) == 0);
+  Message e;
+  CHECK(e.find_segment(segment_tag("MSH")) == SIZE_MAX);
+}
+
+// frugal: verifies ISS-382
+TEST_CASE("find_segment agrees with a scan using segment_name on fixtures, in every scan kernel") {
+  const char* const names[] = {"MSH", "PID", "PV1", "OBX", "OBR", "NTE", "EVN", "ZZZ"};
+  for (const char* name : testutil::kFixtureFiles)
+    for (const string& rec : testutil::fixture_records(name)) {
+      for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+        if (!detail::scan_available(k)) continue;
+        Message m;
+        if (!detail::parse_as(k, rec, m).ok()) continue;
+        for (std::size_t i = 0; i < m.segment_count(); ++i) {
+          const std::string_view sn = m.segment_name(i);
+          std::uint32_t ref = 0;
+          if (sn.size() <= 4 && !sn.empty() && sn.back() != '\0') {
+            for (std::size_t j = 0; j < sn.size(); ++j) ref |= static_cast<std::uint32_t>(static_cast<unsigned char>(sn[j])) << (8 * j);
+          }
+          CHECK(m.exact_tag(i) == ref);
+        }
+        for (const char* n : names) {
+          std::size_t first = SIZE_MAX;
+          for (std::size_t i = 0; i < m.segment_count(); ++i)
+            if (m.segment_name(i) == n) { first = i; break; }
+          const std::uint32_t t = static_cast<std::uint32_t>(static_cast<unsigned char>(n[0])) |
+                                  (static_cast<std::uint32_t>(static_cast<unsigned char>(n[1])) << 8) |
+                                  (static_cast<std::uint32_t>(static_cast<unsigned char>(n[2])) << 16);
+          CHECK(m.find_segment(t) == first);
+        }
+      }
+    }
+}
+
 // frugal: verifies REQ-046
 TEST_CASE("has_escape opt-out: escape_flag = false parses the same index and reports true in every scan kernel") {
   ParseOptions off;
