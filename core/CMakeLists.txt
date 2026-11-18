@@ -15,49 +15,7 @@ if(HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core PUBLIC HL7CORE_FORCE_SCALAR=1)
 endif()
 
-add_library(hl7core_c src/c_api.cpp)
-target_link_libraries(hl7core_c PRIVATE hl7core)
-target_include_directories(hl7core_c PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
-    $<INSTALL_INTERFACE:include/hl7core>
-    $<INSTALL_INTERFACE:include>)
-set_target_properties(hl7core_c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-
-# Shared C ABI library libhl7core-c (ISS-312), beside the static one: SOVERSION is HL7C_ABI_VERSION read from the header. It exports
-# only hl7c_* on every platform: hidden visibility for c_api.cpp; the symbols of the static hl7core linked into it are hidden by a
-# version script (ELF) or an exported-symbols list (Mach-O); on Windows HL7C_API is dllexport while building it and dllimport for
-# its consumers (HL7C_BUILDING_SHARED / HL7C_SHARED), so the DLL exports the HL7C_API functions only. macOS/Windows: untested.
-# frugal: ISS-312
-file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/include/hl7core/hl7core_c.h _hl7c_abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
-string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _hl7c_abi_m "${_hl7c_abi_line}")
-if(NOT CMAKE_MATCH_1)
-    message(FATAL_ERROR "HL7C_ABI_VERSION not found in include/hl7core/hl7core_c.h")
-endif()
-set(HL7C_ABI_SOVERSION ${CMAKE_MATCH_1})
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/hl7core/hl7core_c.h)
-add_library(hl7core_c_shared SHARED src/c_api.cpp)
-target_link_libraries(hl7core_c_shared PRIVATE hl7core)
-target_include_directories(hl7core_c_shared PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
-    $<INSTALL_INTERFACE:include/hl7core>
-    $<INSTALL_INTERFACE:include>)
-set_target_properties(hl7core_c_shared PROPERTIES OUTPUT_NAME hl7core-c SOVERSION ${HL7C_ABI_SOVERSION}
-                      CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-if(WIN32)
-    target_compile_definitions(hl7core_c_shared PRIVATE HL7C_BUILDING_SHARED INTERFACE HL7C_SHARED)
-elseif(APPLE)
-    set(_hl7c_exports ${CMAKE_CURRENT_BINARY_DIR}/hl7core-c.exports)
-    file(WRITE ${_hl7c_exports} "_hl7c_*\n")
-    target_link_options(hl7core_c_shared PRIVATE "LINKER:-exported_symbols_list,${_hl7c_exports}")
-    set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_exports})
-else()
-    set(_hl7c_map ${CMAKE_CURRENT_BINARY_DIR}/hl7core-c.map)
-    file(WRITE ${_hl7c_map} "{ global: hl7c_*; local: *; };\n")
-    target_link_options(hl7core_c_shared PRIVATE "LINKER:--version-script=${_hl7c_map}")
-    set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_map})
-endif()
+add_subdirectory(${PROJECT_SOURCE_DIR}/cabi ${CMAKE_CURRENT_BINARY_DIR}/cabi)   # step-10 S4: hl7core_c, hl7core_c_shared
 
 # Catch2 cases as ctest entries, one per TEST_CASE, named PREFIX + the TEST_CASE name with '_' for ' ' (frugal selects by name,
 # ISS-371): tests/ctest_names.cmake rewrites the discovered names after catch_discover_tests' own POST_BUILD step; the TEST_CASE
@@ -136,7 +94,9 @@ if(HL7CORE_INSTALL)
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(DIRECTORY include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
-    # Generated headers (hl7core_schema.h, records.hpp) sit beside hl7core_c.h / batch.hpp.
+    install(DIRECTORY ${PROJECT_SOURCE_DIR}/cabi/include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING PATTERN "*.h")   # include/hl7core/cabi/hl7core_c.h (step-10 S4)
+    # Generated headers (hl7core_schema.h, records.hpp) sit beside batch.hpp.
     install(FILES ${HL7CORE_GENERATED_DIR}/hl7core_schema.h ${HL7CORE_GENERATED_DIR}/records.hpp
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hl7core)
     install(EXPORT hl7core-targets NAMESPACE hl7core:: FILE hl7core-targets.cmake

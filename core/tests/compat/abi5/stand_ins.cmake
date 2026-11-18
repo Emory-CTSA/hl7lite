@@ -11,7 +11,11 @@ foreach(v IN ITEMS abi4:4:0 abi5_old:5:0 abi5_cur:5:1)
     set_target_properties(compat_shim_${vname} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF PREFIX "" C_VISIBILITY_PRESET hidden)
 endforeach()
 add_executable(compat_detect_client ${dir}/detect_client.c)
-target_include_directories(compat_detect_client PRIVATE ${PROJECT_SOURCE_DIR}/core/include ${HL7CORE_GENERATED_DIR})
+# detect_client.c (a pinned client) includes the live header as "hl7core/hl7core_c.h": a forwarder keeps that spelling until the
+# ABI 7 bump (step-10 S4: the header moved to hl7core/cabi/).
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/compat_detect_include/hl7core/hl7core_c.h "#include \"hl7core/cabi/hl7core_c.h\"\n")
+target_include_directories(compat_detect_client PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/compat_detect_include
+    ${PROJECT_SOURCE_DIR}/cabi/include ${HL7CORE_GENERATED_DIR})
 target_link_libraries(compat_detect_client PRIVATE ${CMAKE_DL_LIBS})
 set_target_properties(compat_detect_client PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 add_dependencies(compat_detect_client compat_shim_abi4 compat_shim_abi5_old compat_shim_abi5_cur compat_shim_notlib)

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # frugal: ISS-349  first match wins; a path not listed here is "all" (safe default)
 RULES = (
     (("bench/runners/hl7core/",), "all"),   # the timed runner itself
-    (("core/src/c_api.cpp", "core/include/hl7core/hl7core_c.h", "bindings/python/"), "python"),
+    (("cabi/src/c_api.cpp", "cabi/include/hl7core/cabi/hl7core_c.h", "bindings/python/"), "python"),
     (("core/src/session.cpp", "core/include/hl7core/session.hpp"), "session"),
     (("bench/", "tools/", "docs/", "tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
 )

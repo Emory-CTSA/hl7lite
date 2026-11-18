@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 namespace nb = nanobind;
 

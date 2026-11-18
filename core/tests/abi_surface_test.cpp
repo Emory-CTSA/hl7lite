@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 #ifndef HL7C_ABI_HEADER
 #error "HL7C_ABI_HEADER, HL7C_ABI_SCHEMA_HEADER, HL7C_ABI_SNAPSHOT must be defined"

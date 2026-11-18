@@ -228,7 +228,7 @@ def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
 
 
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349
-    assert _auto(["core/src/c_api.cpp"])[0] == set()
+    assert _auto(["cabi/src/c_api.cpp"])[0] == set()
     assert _auto(["bindings/python/CMakeLists.txt"])[0] == set()
     names, why = _auto(["docs/TESTING.md", "tools/gate.py", "bench/x.py", "tests/test_a.py"])
     assert names == set() and "non-timed" in why

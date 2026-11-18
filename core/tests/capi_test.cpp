@@ -13,7 +13,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/profile.hpp"
 #include "records.hpp"
 

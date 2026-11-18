@@ -2,7 +2,7 @@
 
 Same work per call as the pybind11 _core Session: add -> (kind, error, rows, control_id); add_list -> 5 lists (ABI 6: one
 hl7c_session_add_many call, the patient_to_bed count from each outcome); take -> zero-copy numpy views; report -> dict.
-Declarations are copied from core/include/hl7core/hl7core_c.h (HL7C_API stripped); only what the Session needs.
+Declarations are copied from cabi/include/hl7core/cabi/hl7core_c.h (HL7C_API stripped); only what the Session needs.
 """
 
 from __future__ import annotations

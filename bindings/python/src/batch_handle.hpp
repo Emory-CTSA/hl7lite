@@ -2,7 +2,7 @@
 // batch made by the test-support module is the same Python type.
 #pragma once
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 namespace hl7py {
 

@@ -1,4 +1,4 @@
-"""core/src/c_api.cpp is a thin C wrapper: hl7c_* exports plus allowlisted marshaling helpers, no framing or byte logic.
+"""cabi/src/c_api.cpp is a thin C wrapper: hl7c_* exports plus allowlisted marshaling helpers, no framing or byte logic.
 
 ISS-311, CON-010. Static scan of the source (comments and string literals removed, line splices applied).
 """
@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-CAPI = ROOT / "core" / "src" / "c_api.cpp"
-PUBLIC = ROOT / "core" / "include" / "hl7core"
-C_HEADER = PUBLIC / "hl7core_c.h"
+CAPI = ROOT / "cabi" / "src" / "c_api.cpp"
+PUBLIC = (ROOT / "core" / "include", ROOT / "cabi" / "include")   # public include roots (step-10 S4: cabi has its own)
+C_HEADER = ROOT / "cabi" / "include" / "hl7core" / "cabi" / "hl7core_c.h"
 
 # Non-export functions c_api.cpp may define (names as the lint sees them), each with its reason. Adding one is a review decision.
 HELPER_ALLOWLIST = {
@@ -164,7 +164,7 @@ def check(text, exports, allowlist=HELPER_ALLOWLIST, public=None, check_stale=Tr
         if inc[0] == "<":
             ok_inc = re.fullmatch(r"[a-z_]+", body) is not None  # std headers only
         else:
-            ok_inc = body == "batch_internal.hpp" or (body.startswith("hl7core/") and (public is None or (public / body[8:]).is_file()))
+            ok_inc = body == "batch_internal.hpp" or (body.startswith("hl7core/") and (public is None or any((root / body).is_file() for root in public)))
         if not ok_inc:
             bad.append("include not allowed: " + inc)
     return bad
@@ -177,11 +177,11 @@ def _exports():
 # frugal: verifies ISS-311, CON-010
 def test_c_api_is_thin_wrapper():
     bad = check(CAPI.read_text(), _exports(), public=PUBLIC)
-    assert not bad, "core/src/c_api.cpp holds more than wrappers and allowlisted helpers:\n  " + "\n  ".join(bad)
+    assert not bad, "cabi/src/c_api.cpp holds more than wrappers and allowlisted helpers:\n  " + "\n  ".join(bad)
 
 
 GOOD = r'''
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 #include <cstring>
 #include "batch_internal.hpp"
 // comment with memchr( and 'x' == c is ignored
@@ -237,4 +237,4 @@ def test_self_stale_allowlist_entry_fails():
 
 def test_self_real_include_checked_against_public_dir():
     assert _self(GOOD, public=PUBLIC) == []
-    assert _self(GOOD.replace('"hl7core/hl7core_c.h"', '"hl7core/absent.h"'), public=PUBLIC)
+    assert _self(GOOD.replace('"hl7core/cabi/hl7core_c.h"','"hl7core/absent.h"'), public=PUBLIC)

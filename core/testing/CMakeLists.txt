@@ -2,5 +2,6 @@
 # hl7core_c or the install; built only when tests or the Python binding are.
 add_library(hl7core_testing STATIC src/fixtures.cpp src/fixtures_c.cpp src/canonical.cpp)
 target_include_directories(hl7core_testing PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(hl7core_testing PRIVATE ${PROJECT_SOURCE_DIR}/cabi/src)   # fixtures_c.cpp: batch_internal.hpp (step-10 S4)
 target_link_libraries(hl7core_testing PUBLIC hl7core PRIVATE hl7core_c)
 set_target_properties(hl7core_testing PROPERTIES POSITION_INDEPENDENT_CODE ON)

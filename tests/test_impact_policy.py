@@ -70,7 +70,7 @@ def test_packaging_inputs_select_only_the_packaging_component(path):
 @pytest.mark.parametrize("path,comp", [
     ("core/include/hl7core/text.hpp", "core"),            # ISS-254: was `none`
     ("core/tests/simd_parity_test.cpp", "core"),
-    ("core/src/c_api.cpp", "cabi"),
+    ("cabi/src/c_api.cpp", "cabi"),
     ("eval/benches/c/src/scan.cpp", "scan"),
     ("bindings/python/hl7core/session.py", "pybind"),
     ("tests/hl7core_py/compat.py", "pybind"),             # owner A3
@@ -108,7 +108,7 @@ def test_each_contestant_test_file_is_owned_by_one_component():
 
 # frugal: verifies ISS-257  the C header is the cabi surface (owner 2026-11-14), not a run-everything scenario
 def test_c_header_edit_runs_cabi_and_its_dependents():
-    path = "core/include/hl7core/hl7core_c.h"
+    path = "cabi/include/hl7core/cabi/hl7core_c.h"
     assert select.classify(path, CFG["class_rules"]) != "all"
     res = select.decide(CFG, [path], {"affected": []}, lookups=LOOKUPS)
     assert res["mode"] == "narrow"

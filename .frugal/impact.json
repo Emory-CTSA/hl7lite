@@ -9,8 +9,8 @@
    "shared": ["core/tests/test_util.hpp", "core/tests/text_helpers.hpp", "core/tests/golden_replay.hpp", "core/tests/time_ref.hpp", "core/tests/fixtures/perf/*", "core/tests/perf_hashes.txt", "core/tests/extract_oracle.txt", "core/testing/*"],
    "depends_on": []},
   {"name": "cabi", "tests": ["core/tests/abi_surface_test.cpp", "core/tests/capi_test.cpp", "core/tests/conformance/conformance_test.cpp", "tests/test_cabi_wrapper.py"],
-   "srcs": ["core/src/c_api.cpp"],
-   "surface": ["core/include/hl7core/hl7core_c.h"],
+   "srcs": ["cabi/src/c_api.cpp", "cabi/src/batch_internal.hpp"],
+   "surface": ["cabi/include/hl7core/cabi/hl7core_c.h"],
    "shared": ["core/tests/c/*", "core/tests/compat/*", "core/tests/abi_surface.txt", "core/tests/digests.txt", "core/tests/canon_dump.cpp"],
    "depends_on": ["core"]},
   {"name": "scan", "tests": ["eval/benches/c/tests/scan_test.cpp", "eval/benches/c/tests/eq_test.cpp"], "srcs": ["eval/benches/c/src/*", "eval/benches/c/include/*"], "depends_on": ["core", "cabi"]},
@@ -121,6 +121,8 @@
   "eval/benches/c/include/hl7core/eval/benches/c/eq_c.h": "scan",
   "eval/benches/c/src/eq.cpp": "scan",
   "eval/benches/c/tests/bench_py_c_only.cmake": "scan",
+  "cabi/src/batch_internal.hpp": "cabi",
+  "cabi/src/c_api.cpp": "cabi",
   "core/include/hl7core/batch.hpp": "core",
   "core/include/hl7core/cmp.hpp": "core",
   "core/include/hl7core/code.hpp": "core",
@@ -146,8 +148,6 @@
   "core/include/hl7core/text.hpp": "core",
   "core/include/hl7core/time.hpp": "core",
   "core/src/batch.cpp": "core",
-  "core/src/batch_internal.hpp": "core",
-  "core/src/c_api.cpp": "cabi",
   "core/src/coding.cpp": "core",
   "core/src/corpus.cpp": "core",
   "core/src/extract.cpp": "core",
@@ -278,7 +278,7 @@
   "tools/tiny_report.py": "spec-tools"
  },
  "class_rules": {
-  "all": ["CMakeLists.txt", "bench/data/*", "bench/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/tests/CMakeLists.txt", "core/tests/ctest_names.cmake", "core/tools/profile/CMakeLists.txt", "core/tests/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "profiles/field_engines/*", "profiles/site/*", "profiles/vendor/*", "pyproject.toml", "requirements.txt", "schema/*.yaml", "schema/generated/*", "tests/conftest.py", "tests/fixtures/*.hl7", "tests/fixtures/conformance/*", "tests/fixtures/profile/*", "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml"],
+  "all": ["CMakeLists.txt", "cabi/CMakeLists.txt", "bench/data/*", "bench/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/tests/CMakeLists.txt", "core/tests/ctest_names.cmake", "core/tools/profile/CMakeLists.txt", "core/tests/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "profiles/field_engines/*", "profiles/site/*", "profiles/vendor/*", "pyproject.toml", "requirements.txt", "schema/*.yaml", "schema/generated/*", "tests/conftest.py", "tests/fixtures/*.hl7", "tests/fixtures/conformance/*", "tests/fixtures/profile/*", "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml"],
   "none": [".frugal/*", ".claude/*", ".opencode/*", ".gitignore", "LICENSE", "AGENTS.md", "README.md", "TODO.md", "CMakePresets.json", "opencode.json", "bench/RESULTS_NOTES.md", "bench/SPEC.md", "bench/gate_ab.py", "bench/glue/*", "bench/results/*","eval/benches/micro/dispatch_bench.cpp", "eval/benches/micro/doubles_bench.cpp", "eval/benches/micro/engines_bench.cpp", "eval/benches/micro/floats_bench.cpp", "eval/benches/micro/ints_bench.cpp", "eval/benches/micro/router_bench.cpp", "eval/benches/micro/time_bench.cpp", "core/tests/compat/abi5/README.md", "core/tests/compat/abi6/README.md", "docs/ABI_CHANGES.md", "docs/API_REVIEW.md", "docs/API_REVIEW_2026-11-14.md", "docs/ARCHITECTURE.md", "docs/BATCH_TARGETS.md", "docs/BENCHMARKS.md", "docs/BENCHMARKS_REALDATA.md", "docs/DESIGN.md", "docs/ENGINES.md", "docs/ENGINE_PARITY.md", "docs/EXTRACT_WIRING.md", "docs/FIELD_PLANS.md", "docs/GLOSSARY.md", "docs/HL7CORE_REVIEW.md", "docs/HL7LITE_HL7CORE_DIVERGENCES.md", "docs/PROFILES.md", "docs/REVIEW.md", "docs/ROUTER_DESIGN_DISCUSSION.md", "docs/SIMD_BASELINE.md", "docs/TESTING.md", "docs/TYPE_LENGTHS.md", "scripts/*","tools/e2e_bench.sh", "tools/packaging_test.*", "tools/perf_stage.sh", "tools/slow_tests.cmd", "tools/bench_tests.cmd", "tools/test_matrix.sh"],
   "select": ["*"]
  },

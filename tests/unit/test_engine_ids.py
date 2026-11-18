@@ -63,7 +63,7 @@ def test_sn_code_tables_generated():  # frugal: verifies ISS-232
     hpp = (ROOT / "core/include/hl7core/generated/engine_ids.hpp").read_text()
     assert 'kSnSepText[kSnSepCount] = {"", "-", "+", "/", ".", ":"}' in hpp and "enum class CmpOp" in hpp
     assert "enum class CmpOp" not in (ROOT / "core/include/hl7core/cmp.hpp").read_text()   # no second list
-    capi = (ROOT / "core/include/hl7core/hl7core_c.h").read_text()
+    capi = (ROOT / "cabi/include/hl7core/cabi/hl7core_c.h").read_text()
     assert all(c["group"] in capi for c in cts.values())
 
 

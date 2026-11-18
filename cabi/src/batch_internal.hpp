@@ -6,7 +6,7 @@
 #include <string>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 // frugal: DES-013
 struct hl7c_batch {

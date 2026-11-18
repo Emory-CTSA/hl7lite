@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 /* frugal: verifies REQ-069 */
 int main(int argc, char** argv) {

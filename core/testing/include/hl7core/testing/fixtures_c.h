@@ -3,7 +3,7 @@
 #ifndef HL7CORE_TESTING_FIXTURES_C_H
 #define HL7CORE_TESTING_FIXTURES_C_H
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 #ifdef __cplusplus
 extern "C" {

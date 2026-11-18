@@ -1,7 +1,7 @@
 # ISS-219 (R23): glue prototypes over the C ABI. Not product code; see bench/glue/README in .frugal/plans/night/iss-219.md.
 #   cmake -S bench/glue -B build/glue -G Ninja -DCMAKE_BUILD_TYPE=Release \
 #         -DHL7CORE_C_BUILD=build/a-glue -Dnanobind_DIR=$(python -m nanobind --cmake_dir)
-# Produces build/glue/libhl7core_c.so (one shared C ABI library: core/src/c_api.cpp compiled here + the PIC static libhl7core.a),
+# Produces build/glue/libhl7core_c.so (one shared C ABI library: cabi/src/c_api.cpp compiled here + the PIC static libhl7core.a),
 # build/glue/_core_nb*.so (nanobind module, links the .so) and build/glue/c_ref (pure-C reference loop).
 cmake_minimum_required(VERSION 3.20)
 project(hl7core_glue LANGUAGES C CXX)
@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(REPO ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
 set(HL7CORE_C_BUILD "${REPO}/build/a-glue" CACHE PATH "build tree holding core/libhl7core.a (its hl7core target; c_api.cpp is compiled here)")
 get_filename_component(HL7CORE_C_BUILD ${HL7CORE_C_BUILD} ABSOLUTE BASE_DIR ${REPO})
-set(HL7_INC ${REPO}/core/include/hl7core ${REPO}/schema/generated)
+set(HL7_INC ${REPO}/cabi/include ${REPO}/schema/generated)
 
 # One self-contained shared library exporting only hl7c_*, built as core/CMakeLists.txt builds hl7core_c_shared (ISS-312): c_api.cpp
 # compiled here with hidden visibility (on Windows HL7C_BUILDING_SHARED makes HL7C_API dllexport; consumers get HL7C_SHARED, dllimport),
@@ -22,8 +22,8 @@ load_cache(${HL7CORE_C_BUILD} READ_WITH_PREFIX CORE_ HL7CORE_MARCH HL7CORE_FORCE
 if(NOT CORE_HL7CORE_MARCH)
     set(CORE_HL7CORE_MARCH "x86-64-v3")  # the root CMakeLists.txt default (ISS-291)
 endif()
-add_library(hl7core_c_shared SHARED ${REPO}/core/src/c_api.cpp)
-target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${REPO}/core/include ${REPO}/core/src)
+add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp)
+target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${REPO}/core/include ${REPO}/cabi/src)
 target_compile_options(hl7core_c_shared PRIVATE -march=${CORE_HL7CORE_MARCH})
 if(CORE_HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core_c_shared PRIVATE HL7CORE_FORCE_SCALAR=1)

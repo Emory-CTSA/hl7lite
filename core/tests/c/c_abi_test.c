@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/testing/fixtures_c.h"
 
 static void die(const char* what, hl7c_status s) {

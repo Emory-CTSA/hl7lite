@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-#include "hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 static char* slurp(const char* path, long* n) {
   FILE* f = fopen(path, "rb");

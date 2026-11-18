@@ -84,7 +84,7 @@ set(ABI_SNAPSHOT ${CMAKE_CURRENT_SOURCE_DIR}/abi_surface.txt)
 add_executable(abi_surface_test abi_surface_test.cpp)
 target_link_libraries(abi_surface_test PRIVATE hl7core_c)
 target_compile_definitions(abi_surface_test PRIVATE
-    HL7C_ABI_HEADER="${PROJECT_SOURCE_DIR}/core/include/hl7core/hl7core_c.h"
+    HL7C_ABI_HEADER="${PROJECT_SOURCE_DIR}/cabi/include/hl7core/cabi/hl7core_c.h"
     HL7C_ABI_SCHEMA_HEADER="${HL7CORE_GENERATED_DIR}/hl7core_schema.h"
     HL7C_ABI_SNAPSHOT="${ABI_SNAPSHOT}")
 find_program(HL7C_NM nm)
@@ -113,7 +113,7 @@ add_custom_target(abi_surface_update_breaking COMMAND abi_surface_test update --
 # detection must cope with an older library (stand-ins). A baseline whose ABI version is not the current one is skipped (a bump
 # is where breaking changes are allowed): pin the new baseline then.
 set(HL7C_LIVE_ABI "")
-file(STRINGS ${PROJECT_SOURCE_DIR}/core/include/hl7core/hl7core_c.h _abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
+file(STRINGS ${PROJECT_SOURCE_DIR}/cabi/include/hl7core/cabi/hl7core_c.h _abi_line REGEX "^#define HL7C_ABI_VERSION [0-9]+")
 # the number after the name (a bare "[0-9]+" matched the 7 of "HL7C", so every baseline looked current; ISS-208)
 string(REGEX MATCH "HL7C_ABI_VERSION ([0-9]+)" _m "${_abi_line}")
 set(HL7C_LIVE_ABI "${CMAKE_MATCH_1}")

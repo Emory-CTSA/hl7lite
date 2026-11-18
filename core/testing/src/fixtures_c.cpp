@@ -2,7 +2,7 @@
 
 #include <new>
 
-#include "../../src/batch_internal.hpp"
+#include "batch_internal.hpp"
 #include "hl7core/testing/fixtures.hpp"
 
 // frugal: ISS-182

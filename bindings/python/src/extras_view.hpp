@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 namespace hl7py {
 

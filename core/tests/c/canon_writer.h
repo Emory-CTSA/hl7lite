@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 static void cw_die(const char* what, hl7c_status s) {
   fprintf(stderr, "canon_writer: %s: code %d position %" PRId64 "\n", what, (int)s.code, s.position);

@@ -1,6 +1,6 @@
 /* Clean-install consumer (REQ-069): find_package(hl7core) + the C ABI only. */
 #include <stdio.h>
-#include "hl7core/hl7core_c.h"
+#include "hl7core/cabi/hl7core_c.h"
 
 int main(void) {
   int64_t n = 0;

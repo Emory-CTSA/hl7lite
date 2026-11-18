@@ -26,7 +26,7 @@ def step(msg):
 
 def stage_sdist_tree(dst: Path):
     """Self-contained source tree (the wheel project's cmake.source-dir is the repo root)."""
-    for d in ("core", "eval/benches/c", "schema/generated", "cmake"):
+    for d in ("core", "cabi", "eval/benches/c", "schema/generated", "cmake"):
         top = ROOT / d
 
         def skip(path, names, top=top):
@@ -49,7 +49,7 @@ def stage_sdist_tree(dst: Path):
 
 def abi_version() -> int:
     """HL7C_ABI_VERSION from the header (the shared library's SOVERSION)."""
-    m = re.search(r"^#define HL7C_ABI_VERSION (\d+)", (ROOT / "core/include/hl7core/hl7core_c.h").read_text(), re.M)
+    m = re.search(r"^#define HL7C_ABI_VERSION (\d+)", (ROOT / "cabi/include/hl7core/cabi/hl7core_c.h").read_text(), re.M)
     return int(m.group(1))
 
 
@@ -108,7 +108,7 @@ def main():
         run(["cmake", "--build", build, "-j"])
         run(["cmake", "--install", build, "--prefix", prefix])
         for f in ("lib/cmake/hl7core/hl7core-config.cmake", "lib/cmake/hl7core/hl7core-config-version.cmake",
-                  "lib/cmake/hl7core/hl7core-targets.cmake", "include/hl7core/hl7core_c.h",
+                  "lib/cmake/hl7core/hl7core-targets.cmake", "include/hl7core/cabi/hl7core_c.h",
                   "include/hl7core/hl7core_schema.h"):
             if not (prefix / f).is_file():
                 sys.exit(f"FAIL: missing {f}")
