@@ -335,7 +335,7 @@ this run timed the visit only, now parse + visit). **Now:** = the current harnes
   a `MessageBuilder` copy first (`hl7_parser_03.rs:88`; the library's own render path, kept), so render ≈ its parse rate. rust-hl7v2
   added a `from_utf8_lossy(..).into_owned()` copy in this run (`hl7v2.rs:154`; now in the checksum). HAPI/NHapi drop trailing empties
   (`exact` < records) and are slowest on large messages (HAPI waveform 1/s).
-- extract on hl7-2-large for hl7lite x3: all 37 records raise (HierarchicalMessage rejects an OBX before any OBR), and the time of the
+- extract on hl7-2-large for hl7lite x3: all 37 records raise (HierarchicalMessage requires a PV1 segment: `ValueError: missing some keywords {'PV1'}`; hl7-2's ORU^R01 has none, which HL7 allows; corrected 2026-11-18), and the time of the
   failing call is still recorded (`run_bench.py:905-917`); the tree/extract cells (912-1,028) are a time to reject, not throughput.
   The equivalence file flags them (segments/obx/values 0); `summarize.py` now prints such all-rejected rows as `rejected`.
 

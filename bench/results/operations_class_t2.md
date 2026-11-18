@@ -341,9 +341,9 @@ Summary of causes:
 | 8 | prefix100 | extract | values | 0 | 7,400 |
 
 Verdict: known difference, not an ISS-372 bug. The hl7lite tree and extract rows on hl7-2-large have `errors` = 37 = `messages` (every
-record rejected: `HierarchicalMessage` rejects an OBX before any OBR, `error_positions` [0, 0, 29104, 602] = file 0, record 0, 29,104 B,
-602 segments); counts of accepted records are 0 by construction. This is documented in `bench/RESULTS_NOTES.md` ("errors: hl7lite tree rejects
-an OBX before any OBR") and in t1.md, and t1 had the same set (without reuse). The extract rows never reuse (not a pre-parsed task), the tree
+record rejected: `HierarchicalMessage` requires a PV1 segment (`ValueError: missing some keywords {'PV1'}`); hl7-2's ORU^R01 messages have none,
+which HL7 allows, and their OBX segments follow their OBR (owner check 2026-11-18); `error_positions` [0, 0, 29104, 602] = file 0, record 0, 29,104 B,
+602 segments); counts of accepted records are 0 by construction. The earlier explanation ("an OBX before any OBR", which applies to the records_edge fixture, not to this class) is corrected in t1.md; and t1 had the same set (without reuse). The extract rows never reuse (not a pre-parsed task), the tree
 rows (`reuse_parsed` true) parse tokens untimed and fail in the timed build identically each pass, and none of the 242 reuse rows with a
 full-pass t1 row differs in `checks`, `errors`, `messages` or `bytes`. No regression test needed (the all-rejected rows are already printed as
 `rejected` by `summarize.py`).
