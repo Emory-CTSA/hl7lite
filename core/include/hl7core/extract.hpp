@@ -38,6 +38,7 @@
 #include "hl7core/message.hpp"
 #include "hl7core/recipe.hpp"
 #include "hl7core/router.hpp"
+#include "hl7core/session.hpp"
 #include "hl7core/slicer.hpp"
 #include "hl7core/time.hpp"
 
@@ -687,6 +688,28 @@ class PlanExtractor {
                      BatchReport& rep);
   // frugal: ISS-304  a non-null text cell at run row `at` (n rows): the leaf of text_cell_run and the row program
   void run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n, BatchReport& rep);
+
+  // frugal: ISS-356  the site layer (core/src/extract_site.cpp): set only on a site extractor (Session's); last member, so the
+  // layout of the members above is unchanged. The deleter is out of line (Site is complete only there), so the inline constructor
+  // needs no complete Site.
+  struct Site;
+  struct SiteDelete {
+    void operator()(Site* s) const noexcept;
+  };
+  std::unique_ptr<Site, SiteDelete> site_;
+  friend class Session;
+  // frugal: ISS-356  the site facade (Session's calls, extract_site.cpp): open_site makes this a site extractor; the others need one
+  void open_site(std::shared_ptr<const Profile> profile, SessionOptions opt);
+  // One message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order; the site writes only
+  // into these. std::invalid_argument on a wrong count.
+  Session::Outcome store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  const std::vector<std::string>& site_bed_names() const;
+  const std::vector<const KindSpec*>& site_bed_specs() const;
+  const SessionReport& site_report() const;
+  void reset_site_report();
+  const Profile& site_profile() const;
+  void reset_stream();
+  void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };
 
 }  // namespace hl7core

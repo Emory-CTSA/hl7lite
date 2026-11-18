@@ -270,7 +270,8 @@ struct CodingRef {
 };
 
 // `header` (DES-056): where a header recipe slot reads and which recipe outputs it takes. The slots are fixed; the defaults are the
-// table that was compiled into the session. Loaded and validated only; the session does not read it yet.
+// table that was compiled into the session. The site layer (extract_site.cpp, ISS-356) reads it; a slot's field must stay in its
+// default segment (PV1 for pv1_3, PID for the others), else the Session constructor throws std::invalid_argument.
 // frugal: DES-056
 inline constexpr std::size_t kHeaderSlots = 4;      // pv1_3, pid_3, pid_5, pid_18
 inline constexpr std::size_t kHeaderOutputs = 3;    // outputs a slot takes (empty name: none)

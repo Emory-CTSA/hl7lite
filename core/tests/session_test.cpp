@@ -2487,3 +2487,69 @@ TEST_CASE("bed rows: MSH-7 time anchors and time edges, fixed expectations", "[b
     CHECK(vrow(v, r) == want[r]);
   }
 }
+
+// O5: Session owns the batches and passes them to the site extractor on every add; the site keeps none between calls.
+// frugal: verifies ISS-356
+TEST_CASE("site: each add writes only the batches Session passes it; taken batches stay unchanged", "[bed_rows][iss356]") {
+  Session rb(emory());
+  const string v = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r";
+  REQUIRE(rb.add(v).err == SessionErr::ok);
+  const SessionOutputs t = rb.take();
+  REQUIRE(bed_of(t, "vitals")->rows() == 1);
+  REQUIRE(t.patient_to_bed.rows() == 1);
+  REQUIRE(rb.add(v).err == SessionErr::ok);
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == SessionErr::ok);
+  REQUIRE(rb.add("garbage").err == SessionErr::parse);
+  CHECK(bed_of(t, "vitals")->rows() == 1);
+  CHECK(t.patient_to_bed.rows() == 1);
+  CHECK(t.adt_events.rows() == 0);
+  CHECK(t.message_error.rows() == 0);
+  const SessionOutputs& o = rb.outputs();
+  CHECK(bed_of(o, "vitals")->rows() == 1);
+  CHECK(o.adt_events.rows() == 1);
+  CHECK(o.message_error.rows() == 1);
+  CHECK(o.patient_to_bed.rows() == 2);   // the vitals PID observation and the ADT one
+}
+
+// DES-056: a `header` slot moves its recipe input; the raw columns keep their fields; another segment is refused.
+// frugal: verifies DES-056
+TEST_CASE("site: a profile header slot moves a recipe's input field, raw columns keep theirs", "[bed_rows][des056]") {
+  string j = emory_json();
+  j.insert(1, R"("header":{"pid_3":{"field":"PID.2","outputs":["mrn"],"recipe":"pid_3"}},)");
+  Session rb(load(j));
+  const string pid = "PID|1|ALT9^^^^MR|MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + pid + kPv1).err == SessionErr::ok);
+  const RecordBatch& a = rb.outputs().adt_events;
+  REQUIRE(a.rows() == 1);
+  CHECK(str(a, "patient_id", 0) == "ALT9");
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 1);
+  CHECK(str(p, "patient_id", 0) == "ALT9");
+  CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
+  string other = emory_json();
+  other.insert(1, R"("header":{"pid_3":{"field":"PV1.3","outputs":["mrn"],"recipe":"pid_3"}},)");
+  CHECK_THROWS_AS(Session(load(other)), std::invalid_argument);
+}
+
+// DES-056: only multiple_msh and missing_pid may be left out of `rejects`; a left-out code does not reject.
+// frugal: verifies DES-056
+// frugal: verifies ISS-356
+TEST_CASE("site: rejects left out of the profile list do not apply (multiple_msh, missing_pid)", "[bed_rows][des056]") {
+  string j = emory_json();
+  j.insert(1, R"("rejects":["utf8","parse"],)");
+  Session rb(load(j));
+  const auto a = rb.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPv1);
+  CHECK(a.err == SessionErr::ok);
+  CHECK(a.rows == 1);
+  CHECK(err(rb, SessionErr::missing_pid) == 0);
+  CHECK(rb.outputs().adt_events.rows() == 1);
+  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);
+  const auto v = rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r" + msh("ORU^R01", "2.6"));
+  CHECK(v.err == SessionErr::ok);
+  CHECK(v.rows == 1);
+  CHECK(err(rb, SessionErr::multiple_msh) == 0);
+  CHECK(rb.outputs().message_error.rows() == 0);
+  Session all(emory());   // no `rejects`: all four apply
+  CHECK(all.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPv1).err == SessionErr::missing_pid);
+  CHECK(all.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + msh("ORU^R01", "2.6")).err == SessionErr::multiple_msh);
+}

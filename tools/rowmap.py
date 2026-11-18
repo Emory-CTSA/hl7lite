@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RULES = (
     (("bench/runners/hl7core/",), "all"),   # the timed runner itself
     (("cabi/src/c_api.cpp", "cabi/include/hl7core/cabi/hl7core_c.h", "bindings/python/"), "python"),
-    (("core/src/session.cpp", "core/include/hl7core/session.hpp"), "session"),
+    (("core/src/session.cpp", "core/src/extract_site.cpp", "core/include/hl7core/session.hpp"), "session"),
     (("bench/", "tools/", "docs/", "tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
 )
 

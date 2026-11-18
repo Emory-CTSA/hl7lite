@@ -225,6 +225,7 @@ def test_auto_rows_kernel_and_unknown_reach_all():  # frugal: verifies ISS-349
 def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
     names, _ = _auto(["core/src/session.cpp", "core/include/hl7core/session.hpp"])
     assert names and all(n.startswith("new") for n in names)
+    assert _auto(["core/src/extract_site.cpp"])[0] == names   # frugal: verifies ISS-356  the site layer's TU
 
 
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349

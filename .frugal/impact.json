@@ -151,6 +151,7 @@
   "core/src/coding.cpp": "core",
   "core/src/corpus.cpp": "core",
   "core/src/extract.cpp": "core",
+  "core/src/extract_site.cpp": "core",
   "core/src/json.cpp": "core",
   "core/src/message.cpp": "core",
   "core/src/profile.cpp": "core",
