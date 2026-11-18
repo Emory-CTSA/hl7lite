@@ -188,7 +188,8 @@ TEST_CASE("session diff: conformance fixtures, default options", "[session_diff]
 TEST_CASE("session diff: conformance fixtures, one kind, no adt, no patient_to_bed", "[session_diff]") {
   const auto msgs = conformance_messages();
   SessionOptions opt;
-  for (const auto& k : emory()->kinds)
+  const auto prof = emory();  // keep the Profile alive: a range over emory()->kinds dangles (ASan heap-use-after-free)
+  for (const auto& k : prof->kinds)
     if (k.family == KindSpec::Family::bed) {
       opt.kinds = {k.name};
       break;
