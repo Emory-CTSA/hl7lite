@@ -303,7 +303,7 @@ HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 HL7C_API hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user);
 
 /* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
- * core/bench_c/include/hl7core/bench/scan_c.h); they are not part of this ABI. */
+ * eval/benches/c/include/hl7core/eval/benches/c/scan_c.h); they are not part of this ABI. */
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,5 @@
 // Benchmark number / time / equal-work hooks (ISS-289): the former direct C++ calls of bindings/python/src/bench.cpp.
-#include "hl7core/bench/eq_c.h"
+#include "hl7core/eval/benches/c/eq_c.h"
 
 #include <algorithm>
 #include <cstddef>

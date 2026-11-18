@@ -16,7 +16,7 @@ MODULES = ("_core",)
 OPTIONAL_MODULES = ("_bench", "_testing")
 # What each module is built from (bindings/python/CMakeLists.txt) beyond SHARED_SOURCES; paths are dirs or files.
 MODULE_SOURCES = {"_core": ("bindings/python/src/bindings.cpp",),
-                  "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "core/bench_c"),
+                  "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "eval/benches/c"),
                   "_testing": ("bindings/python/src/testing.cpp",)}
 
 

@@ -17,7 +17,7 @@ SCENARIOS = [
     "bench/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
     "hl7core_pybuild.py", "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
-    "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "core/bench_c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
+    "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["tests/fixtures/adt.hl7", "tests/fixtures/conformance/01_vitals_nm.hl7", "tests/fixtures/profile/time.json",
@@ -71,7 +71,7 @@ def test_packaging_inputs_select_only_the_packaging_component(path):
     ("core/include/hl7core/text.hpp", "core"),            # ISS-254: was `none`
     ("core/tests/simd_parity_test.cpp", "core"),
     ("core/src/c_api.cpp", "cabi"),
-    ("core/bench_c/src/scan.cpp", "scan"),
+    ("eval/benches/c/src/scan.cpp", "scan"),
     ("bindings/python/hl7core/session.py", "pybind"),
     ("tests/hl7core_py/compat.py", "pybind"),             # owner A3
     ("bench/run_bench.py", "bench-harness"),

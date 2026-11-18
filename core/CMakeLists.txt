@@ -75,7 +75,7 @@ if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON)
     add_subdirectory(testing)   # ISS-182: fixtures live outside the library
 endif()
 if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # Python alone needs no bench_c: _bench is built only with HL7CORE_BUILD_BENCH (ISS-313)
-    add_subdirectory(bench_c)   # ISS-184: scan hooks live outside hl7core_c
+    add_subdirectory(${PROJECT_SOURCE_DIR}/eval/benches/c ${CMAKE_CURRENT_BINARY_DIR}/bench_c)   # ISS-184: scan hooks live outside hl7core_c
 endif()
 if(HL7CORE_BUILD_SCHEMAGEN)
     add_subdirectory(tools/schemagen)
@@ -86,23 +86,24 @@ endif()
 if(HL7CORE_BUILD_MICROBENCH)
     # ISS-379: simd_bench.cpp compiles for 150-200 s and is rebuilt on any kernel-header edit; it leaves the default build and is
     # built on demand (`--target hl7core_simd_bench`, or by the ctest fixture core:simd_bench_build below).
-    add_executable(hl7core_simd_bench EXCLUDE_FROM_ALL bench/simd_bench.cpp)
+    set(HL7CORE_MICROBENCH_DIR ${PROJECT_SOURCE_DIR}/eval/benches/micro)   # step-10 S2: sources moved out of core/bench; targets stay here
+    add_executable(hl7core_simd_bench EXCLUDE_FROM_ALL ${HL7CORE_MICROBENCH_DIR}/simd_bench.cpp)
     target_link_libraries(hl7core_simd_bench PRIVATE hl7core)
-    add_executable(hl7core_floats_bench bench/floats_bench.cpp)
+    add_executable(hl7core_floats_bench ${HL7CORE_MICROBENCH_DIR}/floats_bench.cpp)
     target_link_libraries(hl7core_floats_bench PRIVATE hl7core)
-    add_executable(hl7core_ints_bench bench/ints_bench.cpp)
+    add_executable(hl7core_ints_bench ${HL7CORE_MICROBENCH_DIR}/ints_bench.cpp)
     target_link_libraries(hl7core_ints_bench PRIVATE hl7core)
-    add_executable(hl7core_time_bench bench/time_bench.cpp)
+    add_executable(hl7core_time_bench ${HL7CORE_MICROBENCH_DIR}/time_bench.cpp)
     target_link_libraries(hl7core_time_bench PRIVATE hl7core)
-    add_executable(hl7core_doubles_bench bench/doubles_bench.cpp)
+    add_executable(hl7core_doubles_bench ${HL7CORE_MICROBENCH_DIR}/doubles_bench.cpp)
     target_link_libraries(hl7core_doubles_bench PRIVATE hl7core)
-    add_executable(hl7core_engines_bench bench/engines_bench.cpp)
+    add_executable(hl7core_engines_bench ${HL7CORE_MICROBENCH_DIR}/engines_bench.cpp)
     target_link_libraries(hl7core_engines_bench PRIVATE hl7core)
-    add_executable(hl7core_router_bench bench/router_bench.cpp)
+    add_executable(hl7core_router_bench ${HL7CORE_MICROBENCH_DIR}/router_bench.cpp)
     target_link_libraries(hl7core_router_bench PRIVATE hl7core)
-    add_executable(hl7core_dispatch_bench bench/dispatch_bench.cpp)   # ISS-217
+    add_executable(hl7core_dispatch_bench ${HL7CORE_MICROBENCH_DIR}/dispatch_bench.cpp)   # ISS-217
     target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
-    add_executable(hl7core_kernel_bench bench/kernel_bench.cpp)   # ISS-220: kernel x tier x input record; HL7CORE_MARCH: provenance
+    add_executable(hl7core_kernel_bench ${HL7CORE_MICROBENCH_DIR}/kernel_bench.cpp)  # ISS-220: kernel x tier x input record; HL7CORE_MARCH: provenance
     target_link_libraries(hl7core_kernel_bench PRIVATE hl7core)
     target_compile_definitions(hl7core_kernel_bench PRIVATE "HL7CORE_MARCH=\"${HL7CORE_MARCH}\"")
     if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only

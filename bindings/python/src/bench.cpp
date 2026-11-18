@@ -13,8 +13,8 @@
 
 #include "batch_handle.hpp"
 #include "extras_view.hpp"
-#include "hl7core/bench/eq_c.h"
-#include "hl7core/bench/scan_c.h"
+#include "hl7core/eval/benches/c/eq_c.h"
+#include "hl7core/eval/benches/c/scan_c.h"
 
 namespace py = pybind11;
 

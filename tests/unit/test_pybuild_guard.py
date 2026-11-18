@@ -58,7 +58,7 @@ def test_direct_path_run_uses_the_staged_build():  # frugal: verifies REQ-073
 
 def _two_module_tree(tmp_path, core_t, bench_t, touch):
     """Own sources per module: touch maps a source path to its mtime; others are old."""
-    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "core/bench_c/src/scan.cpp",
+    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "eval/benches/c/src/scan.cpp",
              "bindings/python/src/testing.cpp"]
     for rel in paths:
         f = tmp_path / rel
@@ -88,7 +88,7 @@ def test_testing_module_checked_only_when_staged(tmp_path):  # frugal: verifies 
 def test_bench_module_optional(tmp_path):  # frugal: verifies ISS-313
     """Regression: _bench is built only with HL7CORE_BUILD_BENCH, so a stage with _core and no _bench is fresh; a staged
     _bench is still checked for staleness."""
-    root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={"core/bench_c/src/scan.cpp": 2000})
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={"eval/benches/c/src/scan.cpp": 2000})
     (root / "bt/python/hl7core/_bench.cpython-312-x86_64-linux-gnu.so").unlink()
     assert pb.check("bt", root) is None
     b = root / "bt/python/hl7core/_bench.cpython-312-x86_64-linux-gnu.so"
@@ -104,9 +104,9 @@ def test_core_only_source_does_not_flag_older_bench(tmp_path):  # frugal: verifi
 
 
 def test_bench_source_newer_than_bench_is_stale(tmp_path):  # frugal: verifies REQ-073
-    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/bench_c/src/scan.cpp": 2000})
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"eval/benches/c/src/scan.cpp": 2000})
     msg = pb.check("bt", root)
-    assert "_bench" in msg and "older than core/bench_c/src/scan.cpp" in msg
+    assert "_bench" in msg and "older than eval/benches/c/src/scan.cpp" in msg
 
 
 def test_shared_source_flags_the_older_module(tmp_path):  # frugal: verifies REQ-073

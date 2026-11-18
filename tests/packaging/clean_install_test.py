@@ -26,12 +26,12 @@ def step(msg):
 
 def stage_sdist_tree(dst: Path):
     """Self-contained source tree (the wheel project's cmake.source-dir is the repo root)."""
-    for d in ("core", "schema/generated", "cmake"):
+    for d in ("core", "eval/benches/c", "schema/generated", "cmake"):
         top = ROOT / d
 
         def skip(path, names, top=top):
-            # Only the top-level tests/bench/tools of each copied root go; a nested `bench` (core/bench_c/include/hl7core/bench,
-            # the scan_c.h header the _bench extension needs) stays. __pycache__ anywhere.
+            # Only the top-level tests/bench/tools of each copied root go; the _bench extension's scan_c.h header
+            # (eval/benches/c/include/hl7core/eval/benches/c) stays. __pycache__ anywhere.
             drop = {"__pycache__"} | ({"tests", "bench", "tools"} if Path(path) == top else set())
             return [n for n in names if n in drop]
 

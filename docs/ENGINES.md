@@ -50,7 +50,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 Ids are append-only (`tod` 10, `code` 11, `cmp` 12). Their plans in `tools/data/engine_policy.yaml` are built
 (`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `date32`, `b64` (`dec`, `i64`: see below). Scalar oracles and benchmark
-rows (`core/bench/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
+rows (`eval/benches/micro/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
 `docs/ENGINE_PARITY.md`; tests are `core/tests/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
 
 **tod** (`time.hpp`, `Tod` in `engine.hpp`). TM -> `int64_t` nanoseconds since midnight (0 .. 86399999900000) of the wall clock as written. Forms:

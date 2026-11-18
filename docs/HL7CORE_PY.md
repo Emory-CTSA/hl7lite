@@ -72,7 +72,7 @@ hb.scan_one(message: str | bytes, mode="tokenize") -> tuple   # ISS-166: one mes
 # ScanCounts(messages, errors, segments, obx, values, numbers, sink): errors = messages that do not parse (counted in
 # nothing else); values = 1 + the '~'/'^' bytes of each non-empty OBX-5; extract also decodes the OBX-5 numbers of OBX-2
 # NM/NA (float32; numbers = their count, sink = their sum plus the sizes of other OBX-5 repetitions and PID/PV1/OBR fields)
-# ISS-180: `tokenize-pure` (HL7C_SCAN_TOKENIZE_PURE = 2 of core/bench_c/include/hl7core/bench/scan_c.h) parses and counts messages, errors and
+# ISS-180: `tokenize-pure` (HL7C_SCAN_TOKENIZE_PURE = 2 of eval/benches/c/include/hl7core/eval/benches/c/scan_c.h) parses and counts messages, errors and
 # segments only; obx = values = numbers = sink = 0 (no value work). Feature-detect: `"tokenize-pure" in hb.SCAN_MODES` (absent on an older build).
 ```
 

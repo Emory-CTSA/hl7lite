@@ -1,5 +1,5 @@
 // Benchmark scan hooks (ISS-184): the former hl7c_scan_* of c_api.cpp, on the public parse-into-a-reused-Message API only.
-#include "hl7core/bench/scan_c.h"
+#include "hl7core/eval/benches/c/scan_c.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -42,7 +42,7 @@
 #include "hl7core/profile.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
-#include "../tests/text_helpers.hpp"  // unescape() left the product API (R13)
+#include "../../../core/tests/text_helpers.hpp"  // unescape() left the product API (R13)
 
 using namespace hl7core;
 using std::size_t;

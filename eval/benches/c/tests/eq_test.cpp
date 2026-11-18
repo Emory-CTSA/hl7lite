@@ -6,7 +6,7 @@
 #include <iterator>
 #include <string>
 
-#include "hl7core/bench/eq_c.h"
+#include "hl7core/eval/benches/c/eq_c.h"
 
 // frugal: verifies ISS-289
 TEST_CASE("eq: decode_f64 and epoch_ns", "[eq]") {
