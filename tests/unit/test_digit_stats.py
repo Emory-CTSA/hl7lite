@@ -136,7 +136,7 @@ def test_msh9_split_counts(tmp_path):
 @pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
 def test_site_codes_are_hashed_and_raw_only_on_request(tmp_path):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("hash_code", RUNNER.parents[5] / "tools/hash_code.py")
+    spec = importlib.util.spec_from_file_location("hash_code", pathlib.Path(__file__).resolve().parents[2] / "tools/hash_code.py")
     hc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hc)
     out, t = run_split(tmp_path)
