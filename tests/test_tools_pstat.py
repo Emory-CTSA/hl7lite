@@ -13,12 +13,16 @@ pstat = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pstat)  # must not run perf or create temp dirs
 
 
+def _NO_SMT(cpu):
+    return set()
+
+
 # frugal: verifies ISS-323
 def test_core_and_busy_limit_derived_from_affinity():
-    assert pstat.pin_core({0, 3, 5}) == 5
+    assert pstat.pin_core({0, 3, 5}, topo=_NO_SMT) == 5
     for cpus in ({0, 1, 2, 3}, set(range(16)), {7}):
         assert pstat.busy_limit(cpus) == pstat.BUSY_FRACTION * len(cpus)
-    q = pstat.Quiet({0, 2, 5}, 5)
+    q = pstat.Quiet({0, 2, 5}, 5, topo=_NO_SMT)
     assert q.others == {0, 2} and q.limit == pstat.busy_limit({0, 2, 5})
 
 
@@ -74,7 +78,7 @@ def test_wait_quiet_waits_until_quiet_and_prints():
 # frugal: verifies ISS-323
 def test_wait_quiet_is_bounded_and_row_flagged_noisy():
     clock, log = _Clock(), []
-    q = pstat.Quiet({0, 1, 2, 3}, 3, max_wait=10.0, sample=_sampler([5.0] * 100, clock, 1.0), clock=clock,
+    q = pstat.Quiet({0, 1, 2, 3}, 3, topo=_NO_SMT, max_wait=10.0, sample=_sampler([5.0] * 100, clock, 1.0), clock=clock,
                     log=lambda *a, **k: log.append(a[0]))
     assert q.wait() is False and clock.t == pytest.approx(10.0)  # samples for max_wait s, then gives up
     assert log[-1].startswith("still busy after") and q.share() == f"{5.0 / 3:.0%} run 0% noisy"
@@ -91,7 +95,7 @@ def test_in_run_busy_above_one_cpu_discards_the_pair():  # frugal: verifies ISS-
     busy = "".join(f"cpu{c} 25 0 0 1075 0 0 0 0 0 0\n" for c in cpus)   # 25% busy each: 1.75 CPUs on 7 others
     calm = "".join(f"cpu{c} {10 if c == 0 else 0} 0 0 {1090 if c == 0 else 1100} 0 0 0 0 0 0\n" for c in cpus)
     reads = iter([idle, busy, idle, calm])
-    q = pstat.Quiet(cpus, 7, read=lambda: next(reads))
+    q = pstat.Quiet(cpus, 7, read=lambda: next(reads), topo=_NO_SMT)
     assert 1.75 <= pstat.busy_limit(cpus)   # the pre-pair wait would admit this load (the diagnosis case)
     q.begin()
     assert q.end() is False and q.discarded == 1
@@ -139,3 +143,66 @@ def test_missing_perf_exits_with_one_line(monkeypatch):
     with pytest.raises(SystemExit) as e:
         pstat.main(["a", "b"])
     assert e.value.code == "pstat: perf not found on PATH"
+
+
+# frugal: verifies ISS-378
+def test_parse_sibling_lists_and_topology_read(tmp_path):
+    assert pstat.parse_cpu_list("6-7\n") == {6, 7}
+    assert pstat.parse_cpu_list("6,7") == {6, 7}
+    assert pstat.parse_cpu_list("7") == {7}
+    assert pstat.parse_cpu_list("0-1,4,6-7") == {0, 1, 4, 6, 7}
+    d = tmp_path / "cpu7/topology"
+    d.mkdir(parents=True)
+    (d / "thread_siblings_list").write_text("6-7\n")
+    assert pstat.siblings_of(7, root=tmp_path) == {6}
+    assert pstat.siblings_of(3, root=tmp_path) == set()  # no topology file: no SMT info
+
+
+# frugal: verifies ISS-378
+def test_pin_core_prefers_core_with_allowed_siblings():
+    pairs = {0: {1}, 1: {0}, 2: {3}, 3: {2}, 4: {5}, 5: {4}, 6: {7}, 7: {6}}
+    topo = pairs.get
+    assert pstat.pin_core(set(range(8)), topo=topo) == 7
+    assert pstat.pin_core({0, 1, 2, 3, 4, 5, 7}, topo=topo) == 5  # 7's sibling 6 is not allowed -> cannot be watched
+    assert pstat.pin_core({0, 1, 3}, topo=topo) == 1  # 3's sibling 2 is not allowed, 1's sibling 0 is
+    assert pstat.pin_core({1, 3, 6}, topo=topo) == 6  # no core fully watchable: highest allowed
+    assert pstat.pin_core({0, 3, 5}, topo=_NO_SMT) == 5  # no SMT info: highest allowed
+
+
+def _stat(busy):
+    """8 CPUs; busy = {cpu: busy jiffies in a 100-jiffy window after a 1000-jiffy idle start} (None: the idle start)."""
+    return "".join(f"cpu{c} {(busy or {}).get(c, 0)} 0 0 {1000 + (100 - (busy or {}).get(c, 0) if busy is not None else 0)}"
+                   " 0 0 0 0 0 0\n" for c in range(8))
+
+
+# frugal: verifies ISS-378
+def test_busy_sibling_blocks_a_pair_but_other_cpu_below_limit_does_not(capsys):
+    cpus = {0, 1, 2, 3, 4, 5, 6, 7}
+    topo = {7: {6}}.get
+    idle = _stat(None)
+    for busy, kept in (({6: 50}, False), ({0: 50}, True)):  # half a CPU: under run_limit (1.0), over the sibling limit (0.25)
+        reads = iter([idle, _stat(busy)])
+        q = pstat.Quiet(cpus, 7, read=lambda: next(reads), topo=topo)
+        assert q.sibs == {6} and q.sib_limit == pstat.busy_limit({6})
+        q.begin()
+        assert q.end() is kept and q.discarded == (0 if kept else 1)
+    assert "SMT sibling cpu 6 busy 0.50" in capsys.readouterr().out
+
+
+# frugal: verifies ISS-378
+def test_busy_sibling_makes_the_pre_pair_wait_name_it_and_no_smt_falls_back():
+    clock, log = _Clock(), []
+    seen = []
+
+    def sample(others):
+        clock.t += 1.0
+        seen.append(set(others))
+        return 0.9 if others == {6} else 0.0  # sibling busy, the other CPUs quiet
+
+    q = pstat.Quiet({0, 1, 6, 7}, 7, topo={7: {6}}.get, max_wait=3.0, sample=sample, clock=clock,
+                    log=lambda *a, **k: log.append(a[0]))
+    assert q.wait() is False and q.noisy and {6} in seen
+    assert any(m.startswith("SMT sibling cpu [6]: busy 0.9") for m in log)
+    seen.clear()
+    q = pstat.Quiet({0, 1, 6, 7}, 7, topo=_NO_SMT, max_wait=3.0, sample=sample, clock=clock, log=lambda *a, **k: None)
+    assert q.sibs == set() and q.wait() is True and {6} not in seen

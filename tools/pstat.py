@@ -10,7 +10,9 @@ short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each
 bench/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
 ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); tools/gate.py
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
-frugal: ISS-301, ISS-323, ISS-367
+ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
+in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
+frugal: ISS-301, ISS-323, ISS-367, ISS-378
 """
 import json
 import os
@@ -33,8 +35,33 @@ CFG = [("new g100", ["--task", "full-take", "--group", "100"]),  # engine flags:
        ("bed g100", ["--task", "extract", "--extract-bed", "--group", "100", "--store-unbound=0"])]
 
 
-def pin_core(cpus):
-    """Highest allowed CPU, away from core 0's interrupt load."""
+def parse_cpu_list(text):
+    """Kernel CPU list ('6-7', '6,7', '7') -> set of CPU numbers."""
+    out = set()
+    for part in text.strip().split(","):
+        if part.strip():
+            lo, _, hi = part.partition("-")
+            out.update(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+# frugal: ISS-378
+def siblings_of(cpu, root="/sys/devices/system/cpu"):
+    """SMT siblings of `cpu` (itself excluded) from topology/thread_siblings_list; empty when the host gives no SMT info."""
+    try:
+        text = (Path(root) / f"cpu{cpu}/topology/thread_siblings_list").read_text()
+        return parse_cpu_list(text) - {int(cpu)}
+    except (OSError, ValueError):
+        return set()
+
+
+# frugal: ISS-378
+def pin_core(cpus, topo=siblings_of):
+    """Highest allowed CPU whose SMT siblings are all allowed too (so they can be watched), away from core 0's interrupt
+    load; no such CPU -> the highest allowed one."""
+    for c in sorted(cpus, reverse=True):
+        if topo(c) <= set(cpus):
+            return c
     return max(cpus)
 
 
@@ -108,8 +135,10 @@ class Quiet:
     """Per-row quiet checks: worst busy share of the other CPUs, whether any wait timed out, and (ISS-367) the in-run busy
     CPUs of each timed pair (begin()/end(); end() is False when the pair ran above run_limit and must be discarded)."""
 
-    def __init__(self, cpus, core, read=read_proc_stat, **kw):
+    def __init__(self, cpus, core, read=read_proc_stat, topo=siblings_of, **kw):
         self.others = set(cpus) - {int(core)}
+        self.sibs = set(topo(int(core))) & self.others  # ISS-378: the pinned core's SMT siblings, watched on their own
+        self.sib_limit = busy_limit(self.sibs)  # same idle rule as the other CPUs: BUSY_FRACTION of the set
         self.limit, self.run_limit, self.read, self.kw = busy_limit(cpus), run_limit(cpus), read, kw
         self.reset()
 
@@ -122,14 +151,28 @@ class Quiet:
         busy, _, quiet = wait_quiet(self.others, self.run_limit if strict else self.limit, **self.kw)
         self.worst = max(self.worst, busy)
         self.noisy |= not quiet and not strict
+        if self.sibs:  # ISS-378: the pinned core's SMT siblings must be idle as well
+            log = self.kw.get("log", print)
+            _, _, squiet = wait_quiet(self.sibs, self.sib_limit, **{**self.kw, "log": lambda m, **k: log(
+                f"SMT sibling cpu {sorted(self.sibs)}: {m}", **k)})
+            self.noisy |= not squiet and not strict
+            quiet &= squiet
         return quiet
 
     def begin(self):
         self._t0 = cpu_jiffies(self.read(), self.others)
 
     def end(self):
-        """frugal: ISS-367  In-run busy CPUs since begin(); -> True when at most run_limit (keep the pair)."""
-        busy = busy_cpus(self._t0, cpu_jiffies(self.read(), self.others))
+        """frugal: ISS-367  In-run busy CPUs since begin(); -> True when at most run_limit (keep the pair) and (ISS-378)
+        the pinned core's SMT siblings stayed idle."""
+        after = cpu_jiffies(self.read(), self.others)
+        busy = busy_cpus(self._t0, after)
+        sib = busy_cpus({c: v for c, v in self._t0.items() if c in self.sibs}, {c: v for c, v in after.items() if c in self.sibs})
+        if sib > self.sib_limit:
+            self.discarded += 1
+            busiest = max((c for c in self.sibs if c in after and c in self._t0), key=lambda c: busy_cpus({c: self._t0[c]}, {c: after[c]}))
+            print(f"pair discarded: SMT sibling cpu {busiest} busy {sib:.2f} CPUs > {self.sib_limit:.2f}", flush=True)
+            return False
         if busy > self.run_limit:
             self.discarded += 1
             return False
