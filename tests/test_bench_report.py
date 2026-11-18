@@ -638,11 +638,11 @@ def rr(tmp_path, monkeypatch):
     monkeypatch.setattr(run_bench, "load_manifest", lambda: {"cpp-split-baseline": {"cmd": ["x"]}})
     monkeypatch.setattr(run_bench, "preflight", lambda names: [])
 
-    def child(args, name, task, group, th, tmp):
+    def child(args, name, task, group, th, tmp, reuse=False):
         calls.append((name, task, group[0], th))
         return {"row": _ok(name, task, group[0], th)}, None
 
-    def ext(args, name, spec, task, group, th, tmp):
+    def ext(args, name, spec, task, group, th, tmp, reuse=False):
         calls.append((name, task, group[0], th))
         return [{k: v for k, v in _ok(name, task, group[0], th).items() if k != "threads"}]  # runner omitted threads
 
@@ -706,7 +706,7 @@ def test_rerun_other_reasons_kept_unless_listed(rr):
 
 def test_rerun_again_skipped_replaces_old_skip(rr, monkeypatch):
     """A target that times out again yields one new skipped row (with threads), replacing the old one."""
-    monkeypatch.setattr(run_bench, "run_child", lambda a, n, t, g, th, tmp: (None, _sk(n, t, g[0], "timeout")))
+    monkeypatch.setattr(run_bench, "run_child", lambda a, n, t, g, th, tmp, reuse=False: (None, _sk(n, t, g[0], "timeout")))
     old = _full(rr.ident, skip={("hl7lite", 3)}) + [_sk("hl7lite", "tokenize", "g", "timeout", 3)]
     rows, _, _ = rr(old, "--contestants", "hl7lite")
     sk = [r for r in rows if r.get("skipped")]
@@ -770,9 +770,9 @@ def test_report_is_written_after_every_combination(rr, monkeypatch):
     out = rr.dir.parent / "o.json"
     seen, orig = [], run_bench.run_child
 
-    def spy(*args):
+    def spy(*args, **kw):
         seen.append(len(json.loads(out.read_text())))
-        return orig(*args)
+        return orig(*args, **kw)
 
     monkeypatch.setattr(run_bench, "run_child", spy)
     rows, calls, _ = rr([], "--contestants", "hl7lite", out=out)
@@ -798,7 +798,7 @@ def test_interrupted_run_keeps_finished_rows_and_rerun_completes_it(rr, monkeypa
     out = rr.dir.parent / "o.json"
     n = []
 
-    def dies(args, name, task, group, th, tmp):
+    def dies(args, name, task, group, th, tmp, reuse=False):
         n.append(th)
         if len(n) == 2:
             raise KeyboardInterrupt

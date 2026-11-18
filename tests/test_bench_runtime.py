@@ -123,11 +123,11 @@ def env(tmp_path, monkeypatch):
         with st["lock"]:
             st["active"] -= 1
 
-    def child(args, name, task, group, th, tmp):
+    def child(args, name, task, group, th, tmp, reuse=False):
         _run(name, task, group, th)
         return {"row": _ok(name, task, group[0], th)}, None
 
-    def ext(args, name, spec, task, group, th, tmp):
+    def ext(args, name, spec, task, group, th, tmp, reuse=False):
         _run(name, task, group, th)
         return [{k: v for k, v in _ok(name, task, group[0], th).items() if k != "threads"}]
 
@@ -224,7 +224,7 @@ def test_capped_synthetic_class_runs_on_a_slice_file(env, monkeypatch, tmp_path)
     monkeypatch.setattr(run_bench, "SYNTH_DIR", tmp_path)  # the file counts as a synthetic class
     seen = []
 
-    def child(args, name, task, group, th, tmp):
+    def child(args, name, task, group, th, tmp, reuse=False):
         seen.append((name, group[2], Path(group[2][0]).read_bytes() if name == "python-hl7" else None))
         return {"row": _ok(name, task, group[0], th)}, None
 
