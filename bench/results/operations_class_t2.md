@@ -2,7 +2,7 @@
 
 Synthetic data only. Single thread, pinned to one core, one message per call, quiet machine under the timing lock, budget 3 s per row.
 **Wall cap = 3 x max(budget, 2 s) = 9 s (t1: 4 x = 12 s); parse reuse per SPEC (ISS-372, `bench/SPEC.md` "Parse reuse"); Python row deadline
-(ISS-352, `wall_capped`).** Current tags: `parse/2`, `get/3`, `tree/3`, `validate/2`, `render/3`, `extract/5`. Units: messages per second
+(ISS-352, `wall_capped`).** hl7core and hl7core-py rows rerun after ISS-382 (2026-11-18, `operations_class_t2_hl7core_iss382.json`). Current tags: `parse/2`, `get/3`, `tree/3`, `validate/2`, `render/3`, `extract/5`. Units: messages per second
 (higher is better). n/a = the library has no such operation (minimal-glue rule, bench/SPEC.md).
 Classes: identical ~2 MB samples of whole messages per class (bench/corpus_sample) and hl7-2's own benchmark messages (bench/corpus_repro).
 get/tree/validate/render time only the operation on an already-parsed message (parse untimed, done once per row and reused by every
@@ -25,8 +25,8 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 1,355,442 | 4,099,336 | n/a | n/a | n/a | 1,181,928 |
-| hl7core-py | 503,281 w | n/a | n/a | n/a | n/a | 467,602 w |
+| hl7core | 1,586,742 | 4,364,213 | n/a | n/a | n/a | 1,350,140 |
+| hl7core-py | 519,980 w | n/a | n/a | n/a | n/a | 440,426 w |
 | cpp-split-baseline | 483,817 | n/a | n/a | n/a | n/a | 472,704 |
 | rust-er7 | 41,320 | 569,224 | 38,950 | n/a | 166,007 | 40,838 |
 | node-health-level-seven-parser | 39,590 | n/a | 27,646 | n/a | n/a | 34,888 |
@@ -54,8 +54,8 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 209,989 | 3,038,448 | n/a | n/a | n/a | 67,450 |
-| hl7core-py | 131,930 w | n/a | n/a | n/a | n/a | 13,858 w |
+| hl7core | 239,870 | 2,950,820 | n/a | n/a | n/a | 70,735 |
+| hl7core-py | 140,653 w | n/a | n/a | n/a | n/a | 13,759 w |
 | cpp-split-baseline | 46,048 | n/a | n/a | n/a | n/a | 40,910 |
 | node-health-level-seven-parser | 3,452 | n/a | 2,096 | n/a | n/a | 3,056 |
 | hl7lite-0.2.0 | 3,430 | n/a | 2,087 | n/a | n/a | 2,154 |
@@ -83,8 +83,8 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 90,209 | 3,311,636 | n/a | n/a | n/a | 11,205 |
-| hl7core-py | 62,120 w | n/a | n/a | n/a | n/a | 5,098 w |
+| hl7core | 119,382 | 3,454,437 | n/a | n/a | n/a | 11,529 |
+| hl7core-py | 67,086 w | n/a | n/a | n/a | n/a | 5,067 w |
 | cpp-split-baseline | 22,058 | n/a | n/a | n/a | n/a | 3,063 |
 | hl7lite-0.1.5 | 1,642 w | n/a | 225 | n/a | n/a | 222 |
 | hl7lite | 1,609 w | n/a | 240 | n/a | n/a | 219 |
@@ -112,8 +112,8 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 568,282 | 3,594,599 | n/a | n/a | n/a | 197,712 |
-| hl7core-py | 269,008 w | n/a | n/a | n/a | n/a | 50,637 w |
+| hl7core | 672,045 | 3,635,880 | n/a | n/a | n/a | 208,035 |
+| hl7core-py | 282,813 w | n/a | n/a | n/a | n/a | 51,080 w |
 | cpp-split-baseline | 152,984 | n/a | n/a | n/a | n/a | 88,508 |
 | hl7lite-0.2.0 | 11,309 | n/a | 5,333 | n/a | n/a | 5,165 |
 | hl7lite | 11,080 | n/a | 5,335 | n/a | n/a | 5,155 |
@@ -141,9 +141,9 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 5,041,892 | 7,199,516 | n/a | n/a | n/a | 4,080,106 |
+| hl7core | 5,536,990 | 6,727,542 | n/a | n/a | n/a | 4,180,018 |
 | cpp-split-baseline | 2,707,516 | n/a | n/a | n/a | n/a | 2,269,297 |
-| hl7core-py | 803,759 w | n/a | n/a | n/a | n/a | 733,702 w |
+| hl7core-py | 784,407 w | n/a | n/a | n/a | n/a | 674,312 w |
 | rust-er7 | 133,932 | 427,774 | 133,925 | n/a | 401,565 | 130,758 |
 | rust-hl7-2 | 122,410 | 358,680 | 22,671 | 62,235 | 414,956 | 119,045 |
 | node-health-level-seven-parser | 119,527 | n/a | 82,918 | n/a | n/a | 116,949 |
@@ -170,8 +170,8 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 
 | contestant | parse | get | tree | validate | render | extract |
 |---|--:|--:|--:|--:|--:|--:|
-| hl7core | 86,492 | 429,259 | n/a | n/a | n/a | 31,401 |
-| hl7core-py | 64,347 w | n/a | n/a | n/a | n/a | 7,642 w |
+| hl7core | 114,285 | 774,691 | n/a | n/a | n/a | 35,944 |
+| hl7core-py | 80,555 w | n/a | n/a | n/a | n/a | 7,641 w |
 | cpp-split-baseline | 16,200 | n/a | n/a | n/a | n/a | 14,457 |
 | hl7lite | 1,010 | n/a | 316,949 r | n/a | n/a | 1,023 r |
 | hl7lite-0.1.5 | 1,007 | n/a | 311,902 r | n/a | n/a | 1,005 r |
@@ -327,8 +327,10 @@ Summary of causes:
   rust-hl7-parser answers from a name -> segments map built in its untimed parse (O(1)), which hl7core's `Message` lacks: a capability gap,
   not a fairness bug. Fixed 2026-11-18 (473702d, 487e7f5): `Message::find_segment` scans `seg_begin_` + 4 body bytes and confirms (no new array),
   and parse_impl's block loop keeps its values in registers. Measured base -> fixed, same session (build/meas/iss382exp/): get hl7-2-large
-  cold ~+95% (about 1.35M msg/s, ~1.9x rust-hl7-parser); parse instructions -13.0/-2.7/-9.8% (hl7-2-large/small/adt). The t2 table cells
-  above are from before the fix; the next full run will show the new rates.
+  cold ~+95%; parse instructions -13.0/-2.7/-9.8% (hl7-2-large/small/adt). In the benchmark (hl7core and hl7core-py rows rerun 2026-11-18,
+  `operations_class_t2_hl7core_iss382.json`, 0 equivalence mismatches; competitors and harness unchanged, so not rerun): get hl7-2-large
+  429K -> 775K msg/s (1.80x; now 1.1x rust-hl7-parser), parse 1.10-1.32x, extract 1.02-1.14x; hl7core-py within noise except parse
+  hl7-2-large 1.25x. The tables and ratios in this document carry the rerun values for hl7core and hl7core-py.
 
 ## Equivalence (8 mismatches; all known, no bug)
 `operations_class_t2.equiv.json` lists 8 mismatch sets, all hl7lite, hl7lite-0.1.5 and hl7lite-0.2.0 (the three agree) against the other
@@ -424,24 +426,24 @@ that runs the operation (excludes cpp-split-baseline, hl7core-py, hl7lite, go-bu
 
 | class | op | hl7core | fastest competitor | its rate | hl7core / it |
 |---|---|--:|---|--:|--:|
-| adt | parse | 1,355,442 | rust-er7 | 41,320 | 32.8x |
-| vitals | parse | 209,989 | node-health-level-seven-parser | 3,452 | 60.8x |
-| waveform | parse | 90,209 | go-esequiel378-hl7 | 1,332 | 67.7x |
-| mixed | parse | 568,282 | node-health-level-seven-parser | 8,675 | 65.5x |
-| hl7-2-small | parse | 5,041,892 | rust-er7 | 133,932 | 37.6x |
-| hl7-2-large | parse | 86,492 | node-health-level-seven-parser | 954 | 90.7x |
-| adt | get | 4,099,336 | rust-hl7-parser | 601,218 | 6.8x |
-| vitals | get | 3,038,448 | rust-hl7-parser | 561,531 | 5.4x |
-| waveform | get | 3,311,636 | rust-hl7-parser | 562,386 | 5.9x |
-| mixed | get | 3,594,599 | rust-hl7-parser | 590,567 | 6.1x |
-| hl7-2-small | get | 7,199,516 | rust-hl7-parser-0.3 | 616,457 | 11.7x |
-| hl7-2-large | get | 429,259 | rust-hl7-parser | 714,272 | 0.6x |
-| adt | extract | 1,181,928 | rust-er7 | 40,838 | 28.9x |
-| vitals | extract | 67,450 | node-health-level-seven-parser | 3,056 | 22.1x |
-| waveform | extract | 11,205 | go-esequiel378-hl7 | 686 | 16.3x |
-| mixed | extract | 197,712 | node-health-level-seven-parser | 7,245 | 27.3x |
-| hl7-2-small | extract | 4,080,106 | rust-er7 | 130,758 | 31.2x |
-| hl7-2-large | extract | 31,401 | node-health-level-seven-parser | 862 | 36.4x |
+| adt | parse | 1,586,742 | rust-er7 | 41,320 | 38.4x |
+| vitals | parse | 239,870 | node-health-level-seven-parser | 3,452 | 69.5x |
+| waveform | parse | 119,382 | go-esequiel378-hl7 | 1,332 | 89.6x |
+| mixed | parse | 672,045 | node-health-level-seven-parser | 8,675 | 77.5x |
+| hl7-2-small | parse | 5,536,990 | rust-er7 | 133,932 | 41.3x |
+| hl7-2-large | parse | 114,285 | node-health-level-seven-parser | 954 | 119.8x |
+| adt | get | 4,364,213 | rust-hl7-parser | 601,218 | 7.3x |
+| vitals | get | 2,950,820 | rust-hl7-parser | 561,531 | 5.3x |
+| waveform | get | 3,454,437 | rust-hl7-parser | 562,386 | 6.1x |
+| mixed | get | 3,635,880 | rust-hl7-parser | 590,567 | 6.2x |
+| hl7-2-small | get | 6,727,542 | rust-hl7-parser-0.3 | 616,457 | 10.9x |
+| hl7-2-large | get | 774,691 | rust-hl7-parser | 714,272 | 1.1x |
+| adt | extract | 1,350,140 | rust-er7 | 40,838 | 33.1x |
+| vitals | extract | 70,735 | node-health-level-seven-parser | 3,056 | 23.1x |
+| waveform | extract | 11,529 | go-esequiel378-hl7 | 686 | 16.8x |
+| mixed | extract | 208,035 | node-health-level-seven-parser | 7,245 | 28.7x |
+| hl7-2-small | extract | 4,180,018 | rust-er7 | 130,758 | 32.0x |
+| hl7-2-large | extract | 35,944 | node-health-level-seven-parser | 862 | 41.7x |
 | adt | tree | n/a | java-hapi-hl7v2 | 199,264 | - |
 | vitals | tree | n/a | java-hapi-hl7v2 | 20,505 | - |
 | waveform | tree | n/a | java-hapi-hl7v2 | 5,037 | - |
@@ -461,14 +463,14 @@ that runs the operation (excludes cpp-split-baseline, hl7core-py, hl7lite, go-bu
 | hl7-2-small | validate | n/a | java-hapi-hl7v2 | 191,479 | - |
 | hl7-2-large | validate | n/a | dotnet-nhapi | 49,449 | - |
 
-- parse: 33x (adt) to 91x (hl7-2-large) the fastest competitor; the leader is rust-er7 on the small-message classes (adt, hl7-2-small) and
+- parse: 38x (adt) to 120x (hl7-2-large) the fastest competitor (after ISS-382; t2 before it: 33x-91x); the leader is rust-er7 on the small-message classes (adt, hl7-2-small) and
   node-health-level-seven-parser on vitals, mixed and hl7-2-large (go-esequiel378 on waveform), so the fastest competitor changes with the class and
-  never exceeds 134K msg/s (hl7core 86K on hl7-2-large to 5.0M on hl7-2-small). Unchanged from t1 (33x-91x).
-- extract: 16x (waveform) to 36x (hl7-2-large); the same leaders as parse. Extract costs hl7core more than the others (waveform: 11.2K vs
-  90K parse; competitors' extract is ~parse), which narrows the lead on the number-heavy classes.
-- get (cold message, new): 5.4x-11.7x on five classes, **0.6x on hl7-2-large** (F3: a full segment scan for the absent PV1 on a cold message; fixed in ISS-382, not yet in these cells). The competitors' get is mostly 0.5-0.6 M/s (rust-hl7-parser
+  never exceeds 134K msg/s (hl7core 114K on hl7-2-large to 5.5M on hl7-2-small).
+- extract: 17x (waveform) to 42x (hl7-2-large); the same leaders as parse. Extract costs hl7core more than the others (waveform: 11.5K vs
+  119K parse; competitors' extract is ~parse), which narrows the lead on the number-heavy classes.
+- get (cold message, new): 5.3x-10.9x on five classes and 1.1x on hl7-2-large (F3: was 0.6x, a full segment scan for the absent PV1 on a cold message; fixed in ISS-382). The competitors' get is mostly 0.5-0.6 M/s (rust-hl7-parser
   and -0.3 lead); hl7core's 3.0-7.2 M/s sits near the per-call clock floor (p50 ~0.2 us). The reuse change lowered hl7core get by 0.3-0.4 on
-  adt/vitals/mixed/large vs t1, the lead remains large except on hl7-2-large.
+  adt/vitals/mixed/large vs t1, the lead remains large; on hl7-2-large it is now narrow (1.1x).
 - tree, render, validate: no hl7core row. The leaders are not like for like: HAPI tree (model walk, parse untimed) 199K on adt vs
   parse + visit rows of the others (best: rust-er7 and hl7-parser at parse rate, 41K adt); render leader rust-hl7-2 (`to_er7`, 169K adt);
   validate (HAPI/NHapi) is non-comparable.
