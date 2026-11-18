@@ -295,25 +295,61 @@ def _same(name, got, want):
     return got == (want, 0)
 
 
+# frugal: ISS-375  one runner start per (runner, mode) per test process: the first request stages the requested files together with the
+# fixtures the other tests of that mode ask for (copies under unique names: fixture and corpus-head names collide), runs the runner
+# once, and caches {path: (checksum, errors)}; later requests are lookups. A failed run is cached too (rc, stderr tail).
+_SHARED = {}
+
+
+def _pool(mode):
+    """Files the other tests of a mode request later: the fixtures. Corpus heads stay their own run (a slow runner, e.g. HAPI, takes ~40 s
+    on them, which would land on the fast fixture tests)."""
+    return [_fix(f) for f in (REC_FIXTURES if mode == "--records-checksum" else FIXTURES)]
+
+
+def _shared_checksums(mode, name, cmd, files, timeout):
+    """-> (returncode, stderr tail, {basename: (checksum, errors)} of `files`) from one run of `cmd mode FILE...` per (runner, mode)."""
+    key = (mode, tuple(cmd))
+    store = _SHARED.setdefault(key, {})
+    files = [Path(f) for f in files]
+    if any(str(f) not in store for f in files):
+        want = list(dict.fromkeys(files + [f for f in _pool(mode) if str(f) not in store]))
+        d = Path(tempfile.mkdtemp(prefix="hl7shared_"))
+        staged = {}
+        for i, f in enumerate(want):
+            (d / f"{i:03d}__{f.name}").write_bytes(f.read_bytes())
+            staged[f"{i:03d}__{f.name}"] = str(f)
+        p = subprocess.run(cmd + [mode] + [str(d / n) for n in staged], capture_output=True, text=True, timeout=timeout, cwd=ROOT)
+        rc, err, rows = p.returncode, p.stderr[-300:], {}
+        for ln in p.stdout.splitlines():
+            t = ln.split()
+            if len(t) == 4 and t[0] == TAG[name] and t[1] in staged:
+                rows[staged[t[1]]] = (t[2], int(t[3]))
+        for f in want:
+            store[str(f)] = (rc, err, rows.get(str(f)))
+        shutil.rmtree(d, ignore_errors=True)
+    rc, err, _ = store[str(files[0])]
+    return rc, err, {f.name: store[str(f)][2] for f in files if store[str(f)][2] is not None}
+
+
 def _cmd(name):
     cmd = RUNNERS[name]()
     if cmd is None:
         pytest.skip(f"{name} runner not built")
-    p = subprocess.run(cmd + ["--extract-checksum", str(EDGE)], capture_output=True, text=True, timeout=300)
-    if p.returncode != 0 or TAG[name] not in p.stdout:
+    rc, _, got = _shared_checksums("--extract-checksum", name, cmd, [EDGE], 600)
+    if rc != 0 or not got:
         pytest.skip(f"{name} runner predates ISS-169 (rebuild it with its bench/runners/manifest.json build command)")
     return cmd
 
 
 def _checksums(name, cmd, files, limit=None):
-    p = subprocess.run(cmd + ["--extract-checksum"] + (["--limit", str(limit)] if limit else []) + [str(f) for f in files],
-                       capture_output=True, text=True, timeout=600, cwd=ROOT)
-    assert p.returncode == 0, (name, p.stderr[-300:])
-    out = {}
-    for ln in p.stdout.splitlines():
-        t = ln.split()
-        if len(t) == 4 and t[0] == TAG[name]:
-            out[t[1]] = (t[2], int(t[3]))
+    if limit:  # a limited run is its own invocation
+        p = subprocess.run(cmd + ["--extract-checksum", "--limit", str(limit)] + [str(f) for f in files],
+                           capture_output=True, text=True, timeout=600, cwd=ROOT)
+        assert p.returncode == 0, (name, p.stderr[-300:])
+        return {t[1]: (t[2], int(t[3])) for t in (ln.split() for ln in p.stdout.splitlines()) if len(t) == 4 and t[0] == TAG[name]}
+    rc, err, out = _shared_checksums("--extract-checksum", name, cmd, files, 600)
+    assert rc == 0, (name, err)
     return out
 
 
@@ -409,13 +445,12 @@ def _rec_run(name, cmd, args):
 
 
 def _rec_checksums(name, cmd, files, limit=None):
-    out = _rec_run(name, cmd, ["--records-checksum"] + (["--limit", str(limit)] if limit else []) + [str(f) for f in files])
-    rows = {}
-    for line in out.splitlines():
-        t = line.split()
-        if len(t) == 4 and t[0] == TAG[name]:
-            rows[t[1]] = (t[2], int(t[3]))
-    return rows
+    if limit:
+        out = _rec_run(name, cmd, ["--records-checksum", "--limit", str(limit)] + [str(f) for f in files])
+        return {t[1]: (t[2], int(t[3])) for t in (ln.split() for ln in out.splitlines()) if len(t) == 4 and t[0] == TAG[name]}
+    rc, err, out = _shared_checksums("--records-checksum", name, cmd, files, REC_TIMEOUT.get(name, 300))
+    assert rc == 0, (name, rc, err)
+    return out
 
 
 def _rec_reference(files, limit=None):
@@ -1089,8 +1124,14 @@ def op_want(path, task, limit=None):
     return op_oracle(run_bench.load_records(str(path))[:limit], task)
 
 
+_OPS = {}
+
+
 def op_checksums(name, cmd, task, files, limit=None, timeout=600):
     """{basename: (checksum, errors)} of `<runner> --op-checksum TASK [--limit N] FILE...` (lines `TAG BASENAME CHECKSUM ERRORS`)."""
+    key = (tuple(cmd), task, limit, tuple(str(f) for f in files))
+    if key in _OPS:  # frugal: ISS-375 the same invocation twice (fixtures: oracle test and --reuse test) runs once
+        return dict(_OPS[key])
     p = subprocess.run(cmd + ["--op-checksum", task] + (["--limit", str(limit)] if limit else []) + [str(f) for f in files],
                        capture_output=True, text=True, timeout=timeout, cwd=ROOT)
     assert p.returncode == 0, (name, task, p.stderr[-300:])
@@ -1099,4 +1140,5 @@ def op_checksums(name, cmd, task, files, limit=None, timeout=600):
         t = ln.split()
         if len(t) == 4 and t[3].isdigit():  # one library per call: its tag (the --lib name; legacy `rust` for rust-hl7-parser)
             out[t[1]] = (t[2], int(t[3]))
-    return out
+    _OPS[key] = out
+    return dict(out)
