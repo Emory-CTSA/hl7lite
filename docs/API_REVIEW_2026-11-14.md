@@ -60,7 +60,7 @@ the directory move, has not run); only Today is updated. Top level: `core`, `cab
 | `eval/tests/bindings/python` | the Python binding test suites | bindings/python/tests | as above | owner 2026-11-06: renamed from tests/bindings/python |
 | `eval/tests/python` | the top-level Python suites; compat.py (R19) | tests/; tests/hl7core_py/compat.py (704), tests/hl7lite/compat.py | as above | owner 2026-11-06: renamed from tests |
 | `eval/perf` | profiling and diagnostic tools | - | micro-benchmarks go to eval/benches | agreed |
-| `eval/benches` | benchmarks: cross-library harness, runners, micro-benchmarks | eval/benches/, core/bench | runners, glue and harness from eval/benches/; micro-benchmarks in eval/benches/micro | owner 2026-11-06: renamed from eval/bench |
+| `eval/benches` | benchmarks: cross-library harness, runners, micro-benchmarks | bench/, core/bench | runners, glue and harness from bench/; micro-benchmarks in eval/benches/micro | owner 2026-11-06: renamed from eval/bench |
 | `eval/benches/micro` | the micro-benchmarks (`*_bench.cpp`) | core/bench (8 files, incl. dispatch_bench) | - | owner 2026-11-06: agreed |
 | `eval/benches/c` | the C tokenize scan used by the benchmark | core/bench_c | - | owner 2026-11-06 |
 | `eval/stats` | data surveys (digit statistics, separator counts) | runner `digit_stats_mode` (not moved) | - | agreed |
@@ -370,7 +370,7 @@ Removed since 2026-11-07: `_core.Rows`, `hl7core.Rows` (R3), `KindBatch` (-> `Re
 
 ### 1.5 Tools and executables
 
-Runner: eval/benches/runners/hl7core/hl7core_runner.cpp (1351 lines); rows name functions, not lines.
+Runner: bench/runners/hl7core/hl7core_runner.cpp (1351 lines); rows name functions, not lines.
 
 | Name | Where | Purpose | Now | Users | Flags | Proposed | Review |
 |---|---|---|---|---|---|---|---|
@@ -379,7 +379,7 @@ Runner: eval/benches/runners/hl7core/hl7core_runner.cpp (1351 lines); rows name 
 | `tools/gen_field_engines.py`, `tools/render_field_tables.py` | tools/ | routing/field tables from the HL7 spec (lock-checked) | core tool | build | `gen_field_engines` now writes `routing_tables.hpp` (N10) | tools/codegen; rename at step 10 | |
 | `number_digest` | core/tests/number_digest.cpp | FNV-1a over decoded number bits (cross-build identity) | test + perf | ctest, tools/e2e_bench.sh | - | done a8b7962 (ISS-197) | |
 | `simd_bench`, `dispatch_bench`, `floats_bench`, `ints_bench`, `doubles_bench`, `time_bench`, `engines_bench`, `router_bench` | core/bench/*.cpp (8) | micro-benchmarks | perf | developers, tools/*_report.py | - | eval/benches/micro | |
-| `hl7bench::run`, `Checks`, `rss_kb`, `cpu_model`, `count_segments`, `has_*` | eval/benches/runners/cpp/harness.hpp | shared CLI, threading, timing, JSON report | bench | runners | - | eval/benches; `g_sink` -> `g_keep` | |
+| `hl7bench::run`, `Checks`, `rss_kb`, `cpu_model`, `count_segments`, `has_*` | bench/runners/cpp/harness.hpp | shared CLI, threading, timing, JSON report | bench | runners | - | eval/benches; `g_sink` -> `g_keep` | |
 | runner `process` | hl7core_runner.cpp | tokenize or extract (f32 / `--f64` / `--f64-bulk`) | bench | run_bench | NAME; DUP of bench_c scan | split `process_tokenize`, `process_extract_typed`; low priority | |
 | runner `process_eq` | hl7core_runner.cpp | equal-work extract/4 through `PlanExtractor::plan` (5190b3c) | bench | run_bench | - | `process_extract_equal_work` | |
 | runner `process_records`, `recbench::number`, `recbench::epoch_wrap`, `recbench::Checksum` | hl7core_runner.cpp, records.hpp | equal-work records task | bench | run_bench | `recbench::number` DUP of `parse_double` | eval/benches | |
@@ -387,9 +387,9 @@ Runner: eval/benches/runners/hl7core/hl7core_runner.cpp (1351 lines); rows name 
 | runner `process_router` / `router_slice` | hl7core_runner.cpp | OBX-5 typed by `PlanExtractor::obx5()`; f32 decoded, others sliced | bench | run_bench `--router` | `obx5()` ignores value_rules | `process_extract_routed` | |
 | runner `sum_array`, `count_rep_comp`, `lexical_counts`, `column_bytes`, `batch_bytes`, `full_profile`, `print_number_stats` | hl7core_runner.cpp | sinks, untimed counts, `NumberStats` print | bench / perf | runner | `count_rep_comp` DUP of scan.cpp `rep_comp_count`; `full_profile` (glossary profiling) | eval/benches, eval/perf | |
 | runner `digit_stats_mode` (`--digit-stats`) | hl7core_runner.cpp | digit survey per field type | bench | owner surveys | decided 2026-11-02: moves to a profiling tool; not moved | eval/stats | |
-| runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string`, `rec_string` | hl7core_runner.cpp | equal-work audit strings | bench | eval/benches/extract_audit.py, eval/benches/tests/test_bench_* | NAME ("checksum" for 3 things) | `records_audit`, `extract_audit`, `extract_audit_string` | |
-| `run_bench.py`, `summarize.py`, `ledger.py`, `import_reports.py`, `group_report.py`, `gate_ab.py`, records/extract glue, `gen_corpus.py`, `gen_synth_corpus.py` | eval/benches/ | orchestrator, reports, step-5 speed gate (ISS-236), corpora | bench | users | - | eval/benches | |
-| `eval/benches/glue/` (glue_bench, ISS-219) | eval/benches/glue | pybind11/nanobind/cffi overhead per call | bench | R23 | - | eval/benches | |
+| runner `records_checksum_mode`, `extract_checksum_mode`, `eq_string`, `rec_string` | hl7core_runner.cpp | equal-work audit strings | bench | bench/extract_audit.py, tests/test_bench_* | NAME ("checksum" for 3 things) | `records_audit`, `extract_audit`, `extract_audit_string` | |
+| `run_bench.py`, `summarize.py`, `ledger.py`, `import_reports.py`, `group_report.py`, `gate_ab.py`, records/extract glue, `gen_corpus.py`, `gen_synth_corpus.py` | bench/ | orchestrator, reports, step-5 speed gate (ISS-236), corpora | bench | users | - | eval/benches | |
+| `bench/glue/` (glue_bench, ISS-219) | bench/glue | pybind11/nanobind/cffi overhead per call | bench | R23 | - | eval/benches | |
 | `tools/perf_stage.sh`, `tools/e2e_bench.sh`, `tools/*_report.py`, `tools/test_matrix.sh` | tools/ | profiling, before/after runs, tier presets | perf | developers | not reviewed | eval/perf | |
 | `tools/pipeline` | - | - | - | - | - | R20 code part (Re-decide, Q7) | |
 
@@ -639,7 +639,7 @@ done <commit/items> / partly: what is left / not started / deferred / superseded
 | R23 | Python glue and whether a C ABI is needed | Measure pybind11, nanobind, cffi over the C ABI; keep the C ABI unless (a) Python is the only non-C++ consumer, (b) rapids uses the core's compiler and library, (c) compiled glue is materially faster; otherwise every binding is a C ABI client (no C++ bypass; `_bench` becomes a C++ executable) | DES-008, REQ-068, REQ-069 | 2026-11-07: keep pybind11 over the C ABI for now, revisit nanobind later. Decided (owner Q5, 2026-11-14): `_bench` binds C++ directly, against CON-011: CON-011 stays; rewrite `_bench` over the C ABI | decided (ISS-219, a593d6c) |
 | R24 | SIMD tier parity (5.4.1) | Every tiered kernel has scalar, SSE2, SSE4 and AVX2 implementations selected per call by one `SimdTier` template parameter, one parity test per kernel; add an `x86-64-v2` preset; fix `kBuildTier`; the consolidated token splitter written once with all tiers. Selection per kernel and per ISA level by a `kernel_bench`, results fixing a checked-in per-kernel table `{v2, v3}`, re-measured when a kernel changes | R14, CON-007, REQ-065 | agreed 2026-11-07; SSE4.1/4.2 + SSSE3 tier required; one machine for now. Decided (owner Q4, 2026-11-14): a table measured on one machine is a tuned literal (AGENTS rule 2): CPUID picks the highest compiled tier at load by default; a per-kernel override only when `kernel_bench` shows a consistent loss on >= 2 machines, with provenance; window sizes become template parameters (N18) | in progress: per-call `SimdTier` on every tiered kernel with parity tests, `kBuildTier` fixed (ISS-307, ISS-210, 2026-11-17); `kernel_bench` built with its `--check` parity ctest (ISS-220, 2026-11-17; a measurement record, the per-kernel selection table moves to R14, owner 2026-11-17); open: the measured record (docs/KERNEL_SELECTION.md, release v3 + an x86-64-v2 release configure, quiet machine), SSE4 tiers; the x86-64-v2 preset exists (ISS-308) |
 | R25 | Data-type parity (5.4.2) | One behaviour per HL7 type, defined in `engine_policy.yaml`, executed by one row builder (R2); per-type conformance fixtures run at all three layers (R26). Rules: `""` -> null everywhere; OBX-5 routed by OBX-2 everywhere; separators from the message; escapes decided once. Clean-up: `generated/field_engines.hpp` deleted (ISS-213); `u32` engine kept and given a target: `HL7C_T_UINT32 = 14` for unsigned integer NM overrides (ISS-212, 80c5885; the 2026-11-07 text "orphan `u32` removed, id 9 reserved" was wrong); `date32` and `b64` plans get engines or the targets go; `decode_sn` gets a caller or goes; Python reassembles dt/dec/cmp/code/tod in `Records` | R2, R5, REQ-056, 060, 053 | agreed 2026-11-07. Decided (owner, 2026-11-14): Python reassembly item dropped (can return as its own item if a user needs it) | mostly done: 10b957d (ISS-232), ISS-233, ISS-211 (`""` -> null), ISS-213, ISS-215 (`decode_sn` deleted), 80c5885 (ISS-212). Left: OBX-2 routing on the shipped Session (phase 2); `date32`/`b64` still engine 255 (`unbuilt_engines`, engine_policy.yaml); Python reassembly absent |
-| R26 | Layer parity: tests, perf, benchmarks (5.4.3) | One fixture-driven conformance test per feature through C++, plain C and Python, sharing canonical digests; a plain-C test covering every function; an `hl7core-c` runner contestant; micro-benches for Session, `store_rows`, `RecordBatch`, recipes, profile load; Python glue micro-benches; retire tests/hl7lite with R19; move `eval/benches/tests/test_bench_*` with the harness | R19, R23, REQ-069, CAP-006 | agreed 2026-11-07 | partly: three-layer conformance exists (core/tests/conformance/conformance_test.cpp, core/tests/c/conformance_client.c, bindings/python/tests/test_conformance.py; 20 fixtures). Left: C coverage 29/46 (cover the 17 after the R9 drops), `hl7core-c` contestant, Python micro-benches, retire tests/hl7lite, move `eval/benches/tests/test_bench_*` |
+| R26 | Layer parity: tests, perf, benchmarks (5.4.3) | One fixture-driven conformance test per feature through C++, plain C and Python, sharing canonical digests; a plain-C test covering every function; an `hl7core-c` runner contestant; micro-benches for Session, `store_rows`, `RecordBatch`, recipes, profile load; Python glue micro-benches; retire tests/hl7lite with R19; move `tests/test_bench_*` with the harness | R19, R23, REQ-069, CAP-006 | agreed 2026-11-07 | partly: three-layer conformance exists (core/tests/conformance/conformance_test.cpp, core/tests/c/conformance_client.c, bindings/python/tests/test_conformance.py; 20 fixtures). Left: C coverage 29/46 (cover the 17 after the R9 drops), `hl7core-c` contestant, Python micro-benches, retire tests/hl7lite, move `tests/test_bench_*` |
 | R27 | Split extract.cpp (N15) | extract.cpp is 2106 lines (3x since 1dc1fb4): split into store program, time/dt, dictionaries/extras, row metadata, at step 10 | ISS-207 | - | agreed (owner Q12, 2026-11-14): at step 10 |
 | R28 | Placement and naming leftovers | N1: coding reader, `Sha256`, `MappedFile` out of libhl7core until a run-time consumer exists (or record them as planned run-time API, REQ-038); N2: `ExtractorReport` split from `BatchReport`; N3: `Bed*` -> `Session*` (C names before the ABI 6 freeze, C++ at 5f); N4: `KindSpec::output` -> `record`; N16: schemagen emits parsed column sources (no run-time `parse_source`); N17: remove the `NumberCount` alias with the text.hpp split | ISS-207 (N1), ISS-191 (N2-N4, N17), REQ-056 (N16) | - | agreed in part (owner 2026-11-14): N1 placement decided at step 10 (Q6); Bed* -> Session* renames, C and C++, at 5f before the ABI 6 freeze (Q10) |
 
@@ -723,7 +723,7 @@ Engines and plans [2026-11-14]: `u32` has a plan target and C type (`HL7C_T_UINT
 (conformance_test.cpp), ctest tools (abi_surface, abi compat baselines abi5 and abi6, schemagen cases, `c_abi_<record>_<seed>` byte
 parity). C: core/tests/c/c_abi_test.c + conformance_client.c call 29 of 46 functions (uncovered: section 1.1, "no C test").
 Conformance fixtures: 20, run at all three layers. Python: 44 tests in bindings/python/tests, 44 in tests/hl7core_py, 221 in
-tests/hl7lite (18 files, via compat), about 310 in 23 `eval/benches/tests/test_bench_*` files (incl. the untracked test_bench_gate_ab.py).
+tests/hl7lite (18 files, via compat), about 310 in 23 `tests/test_bench_*` files (incl. the untracked test_bench_gate_ab.py).
 Micro-benches: 8 files in core/bench, C++ only. The runner `hl7core_runner` calls C++ directly; no Python micro-benchmarks.
 
 The feature-by-layer table of 2026-11-07 is not re-verified row by row; rows changed since then:
@@ -732,7 +732,7 @@ The feature-by-layer table of 2026-11-07 is not re-verified row by row; rows cha
 |---|---|---|---|---|---|---|
 | per-type conformance (R25 matrix) | conformance_test | conformance_client.c | test_conformance | - | - | - |
 | PlanExtractor store / extras / dictionaries / row metadata | extract, e2e, conformance | conformance_client.c (`clear_dictionaries`, `store`, `counter` uncovered) | test_extract, test_e2e | dispatch_bench | extract, extract-bed | - |
-| Session add / take / counters / outcomes | bed_rows_test, session_diff_test | conformance_client.c (`add`, `reset_stream`, `reset_report`, `set_debug_log` uncovered) | test_session | dispatch_bench (OBX-5 only) | full, full-take, `--new-session` (C++ only) | perf_stage.sh, eval/benches/gate_ab.py |
+| Session add / take / counters / outcomes | bed_rows_test, session_diff_test | conformance_client.c (`add`, `reset_stream`, `reset_report`, `set_debug_log` uncovered) | test_session | dispatch_bench (OBX-5 only) | full, full-take, `--new-session` (C++ only) | perf_stage.sh, bench/gate_ab.py |
 | Profile load / validation | profile, profile_tool, json | load only (`name`, `zone`, `fixed_offset`, `kind*` uncovered) | load_profile errors | - | - | profile_parity.py |
 | legacy rows | removed (4b8ba2e) | removed | removed | - | - | - |
 
@@ -755,13 +755,13 @@ micro-benchmarks. Plan: R26.
 
 #### 5.4.5 Step 2 measurements (agent-run 2026-11-07, i7-11850H under WSL2, `taskset -c 2`, loaded machine)
 
-Historical; unchanged. Details: `.frugal/plans/night/iss-217.md`, `iss-218.md`, `iss-219.md`; corpus `eval/benches/gen_synth_corpus.py` (ISS-221).
+Historical; unchanged. Details: `.frugal/plans/night/iss-217.md`, `iss-218.md`, `iss-219.md`; corpus `bench/gen_synth_corpus.py` (ISS-221).
 
 | Bench | Result | Reading |
 |---|---|---|
 | ISS-217 dispatch_bench | vitals ns/OBX: direct 102.8, engine without lookup 87.7, routed uncached 107.3 (+4%, +18% in a second run), routed cached 100.5 (-2%), `PlanExtractor::obx5` cache 89.1 (-13%); waveform ns/sample: direct 5.37, routed 4.6-4.8; full `store_rows` 30x (vitals) / 4.4x (waveform) direct | The 5% rule holds when the plan lookup is cached; the engine is faster than Session's hand loops. (c) is extras pushes, timestamp parsing and per-row re-stores, not dispatch. Design gap: OBX-5 dual binding by OBX-2 |
 | ISS-218 runner `--extract-bed` | mixed corpus: `full-take` 24-27k msg/s (g1), 64k (g100); `extract --extract-bed` 9-10k; `extract --eq` 200k | End to end the extractor was 2.5-6.5x slower than Session (about 67 extras pushes per message). R2 needed string targets, no per-row re-store, OBX-5 dual binding |
-| ISS-219 glue_bench (`eval/benches/glue/`) | overhead per message over C (g1/g100): pybind11 0.46/0.10 us, nanobind 0.23/0.14 us, cffi 1.95/2.49 us; `take()` ms/call nanobind 0.60 vs pybind11 0.87 | Compiled glue wins; cffi pays for a Python loop over `add` (fixed by `hl7c_session_add_many`). `hl7core_c` static only; would export 656 internal symbols without hidden visibility |
+| ISS-219 glue_bench (`bench/glue/`) | overhead per message over C (g1/g100): pybind11 0.46/0.10 us, nanobind 0.23/0.14 us, cffi 1.95/2.49 us; `take()` ms/call nanobind 0.60 vs pybind11 0.87 | Compiled glue wins; cffi pays for a Python loop over `add` (fixed by `hl7c_session_add_many`). `hl7core_c` static only; would export 656 internal symbols without hidden visibility |
 
 R2 decision (owner, 2026-11-07): accepted; step 5 proceeds as a design (`.frugal/plans/session-on-planextractor.md`). R23 (owner,
 2026-11-07): stay on pybind11 over the C ABI, revisit nanobind later.
