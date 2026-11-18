@@ -12,8 +12,8 @@ call (`tree_in_parse`) time parse + visit. Pass rule: one warm-up pass, then pas
 pass / its timed seconds. Python rows also stop at a row deadline of 9 s from child start (`wall_capped`; the cut pass is the sample).
 
 Marks in the tables: † go Bugs5382 render: `String()` of an unmodified message returns its stored text without re-serializing (owner; not
-comparable). ‡ hl7apy get/render/validate: **the rate includes the untimed parse** (finding F1 below; the p50 in the row is correct, the
-rate is understated by 1 to 4 orders of magnitude; do not compare). `w` = `wall_capped` (rate of the row-deadline-cut pass). `p` = prefix of
+comparable). hl7apy get/validate/render cells: **fixed 2026-11-18 (ISS-381)**: the t2 rate included the untimed parse (finding F1 below); the cells are
+the rerun in `bench/results/operations_class_t2_hl7apy_fix.json` (rate = timed calls only; the old ‡ marks are removed). `w` = `wall_capped` (rate of the row-deadline-cut pass). `p` = prefix of
 the class sample (`msgs_subset`, budget cut: Java HAPI 5 rows, dotnet-nhapi 3). `r` = every record rejected (hl7lite tree/extract on
 hl7-2-large: time to reject, not throughput).
 
@@ -48,7 +48,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | go-bugs5382-hl7 | 3,827 | 123,961 | 12,913 | n/a | 6,686,661 † | 3,730 |
 | python-hl7 | 1,875 | 16,873 | 1,596 | n/a | 6,922 | 1,789 |
 | dotnet-nhapi | 1,400 | 9,888 | 18,159 | 75,934 | 4,885 | 1,266 |
-| hl7apy | 74 p | 75 ‡ p | 74 p | 66 ‡ p | 69 ‡ p | 74 p |
+| hl7apy | 74 p | 11,726 p | 74 p | 299 p | 614 p | 74 p |
 
 ## vitals (average 8,534 B per message)
 
@@ -77,7 +77,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | dotnet-hl7-dotnetcore | 466 | 14,539 | 5,415 | 448 | 995 | 465 |
 | python-hl7 | 132 | 3,053 | 117 | n/a | 579 | 126 |
 | dotnet-nhapi | 105 | 4,473 | 1,707 | 271,378 | 308 | 93 |
-| hl7apy | 4.4 w | 4.3 ‡ w | 4.3 w | 4.3 ‡ w | 4.6 ‡ w | 4.8 w |
+| hl7apy | 4.4 w | 4,737 w | 4.3 w | 32 w | 50 w | 4.8 w |
 
 ## waveform (average 67,610 B per message)
 
@@ -106,7 +106,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | python-hl7 | 18 | 481 | 16 | n/a | 86 | 16 |
 | dotnet-nhapi | 10 | 17,219 | 926 | 205,063 | 3.8 p | 11 |
 | java-hapi-hl7v2 | 7.2 p | 64,539 | 5,037 | 508,727 | 1.8 p | 1.3 p |
-| hl7apy | 0.5 w | 0.5 ‡ w | 0.5 w | 0.5 ‡ w | 0.5 ‡ w | 0.4 w |
+| hl7apy | 0.5 w | 11,659 w | 0.5 w | 311 w | 4.5 w | 0.4 w |
 
 ## mixed (average 3,480 B per message)
 
@@ -135,7 +135,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | python-hl7 | 370 | 7,187 | 320 | n/a | 1,617 | 335 |
 | java-hapi-hl7v2 | 351 | 26,101 | 55,435 | 434,688 | 139 p | 125 p |
 | dotnet-nhapi | 220 | 6,135 | 5,734 | 77,977 | 201 | 209 |
-| hl7apy | 10.0 w | 9.9 ‡ w | 11 w | 61 ‡ w | 67 ‡ w | 67 w |
+| hl7apy | 10.0 w | 15,758 w | 11 w | 168 w | 748 w | 67 w |
 
 ## hl7-2-small (average 177 B per message)
 
@@ -164,7 +164,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | go-esequiel378-hl7 | 7,033 | n/a | 6,938 | n/a | n/a | 7,214 |
 | python-hl7 | 6,070 | 31,930 | 5,053 | n/a | 20,317 | 5,142 |
 | dotnet-nhapi | 4,386 | 10,726 | 55,100 | 89,357 | 8,320 | 2,552 |
-| hl7apy | 162 p | 164 ‡ p | 162 p | 165 ‡ p | 150 ‡ p | 162 p |
+| hl7apy | 162 p | 7,542 p | 162 p | 70,383 p | 1,469 p | 162 p |
 
 ## hl7-2-large (average 29,104 B per message)
 
@@ -193,7 +193,7 @@ Logs: `build/night/bench2.log` (wall 47 min 14 s), rows in `bench/results/operat
 | java-hapi-hl7v2 | 82 | 90 | 2,693 | 32,311 | 523 | 71 |
 | python-hl7 | 43 | 604 | 37 | n/a | 182 | 39 |
 | dotnet-nhapi | 12 p | 45 | 559 | 49,449 | 354 | 11 p |
-| hl7apy | 1.7 w | 1.7 ‡ w | 1.6 w | 1.2 ‡ w | 1.6 ‡ w | 1.6 w |
+| hl7apy | 1.7 w | 10,645 w | 1.6 w | 5.7 w | 19 w | 1.6 w |
 
 ## Changes vs t1
 
@@ -308,7 +308,9 @@ Summary of causes:
   (no reuse) have identical `checks`, `errors`, `messages` and `bytes`; every reuse row equals its own t2 parse row in segments and OBX.
 
 ### Findings (surfaced; F1-F3 need an owner decision)
-- F1 (bug, bench/run_bench.py): Python-child rows without parse reuse (hl7apy get/render/validate; any Python row the memory guard
+- F1 (FIXED 2026-11-18, ISS-381: `_file_job` returns the timed-call sum for `seconds`; regression test
+  `test_python_op_rate_excludes_the_untimed_prep`; hl7apy rows rerun into `operations_class_t2_hl7apy_fix.json`, tables above updated; the
+  "vs t1" ratio columns below still hold the pre-fix hl7apy values). Original finding: Python-child rows without parse reuse (hl7apy get/render/validate; any Python row the memory guard
   excludes) report `seconds` = `busy` = wall of the whole file pass, which includes the untimed per-record parse (`_file_job`
   `busy = perf_counter() - t0` around `_work`, lines 1133-1138; summed at 1161-1194; `seconds` at 1327), while p50/p99 come from the timed
   calls. Impact: hl7apy get/render/validate rates (and t1's python-hl7/hl7lite rows) are understated; the t2 hl7apy get waveform row shows 0.5 msg/s

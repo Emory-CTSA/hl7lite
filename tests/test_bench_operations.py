@@ -494,6 +494,31 @@ def test_file_job_parses_a_file_once_per_row_with_reuse():
         run_bench._PARSED.clear()
 
 
+def test_python_op_rate_excludes_the_untimed_prep():
+    """frugal: verifies ISS-381  an op row's pass time = the timed calls only: 50 ms untimed prep + ~1 ms op -> 1e6 / (msgs/s) ~ p50."""
+    import time
+    f = str(S._fix("records_edge"))
+
+    def prep(m):
+        time.sleep(0.05)
+        return m
+
+    def fn(x):
+        time.sleep(0.001)
+        return (0, 0, None)
+    fn.prep = prep
+    old = run_bench._FN
+    try:
+        run_bench._FN = fn
+        run_bench._REUSE[0] = False
+        w, _, _, _, _, times, n, *_ = run_bench.stream_pass([f], None, float("inf"))
+    finally:
+        run_bench._FN = old
+    p50 = sorted(times)[len(times) // 2] * 1e6
+    per_msg = w / n * 1e6
+    assert p50 / 2 <= per_msg <= p50 * 2, (per_msg, p50)
+
+
 @pytest.mark.parametrize("threads", [1, 2])
 def test_reuse_rows_equal_the_re_parse_rows_with_a_rejected_record(tmp_path, threads):
     """frugal: verifies ISS-372  with and without reuse: equal messages, errors, checks and error positions (a rejected record in the stream)."""

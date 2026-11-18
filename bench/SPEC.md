@@ -157,7 +157,9 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
   HAPI/NHapi/HL7-V2/HL7.Dotnetcore (separate model walks), hl7lite (separate `HierarchicalMessage` build, timed).
 - **Parse outside the timer** (get, tree, validate, render, except above): per call of `group` records the runner parses the records untimed, then
   starts one clock pair around the operation on all of them. A record the library cannot parse, or whose operation fails (exception,
-  panic), is one error (counted, positioned); its operation is not timed. `get` is reported per read too: ns/read = seconds / (6 x messages).
+  panic), is one error (counted, positioned); its operation is not timed. `seconds` (hence `msgs_per_s`, `mb_per_s`) = the sum of the timed
+  operation calls, as the native runners; the untimed parse counts only toward the wall cap (ISS-381: Python rows before the fix of 2026-11-18
+  included it, understating msgs/s; the work definition is unchanged, so the tags are not bumped, those rows are superseded by rerun). `get` is reported per read too: ns/read = seconds / (6 x messages).
 - **Parse reuse** (ISS-372, owner 2026-11-17; `--reuse-parsed`): a runner given the flag keeps, per file, the records and their parse results
   (a rejected record = no result) from the first pass that needs them, and every later pass (the measured ones too) runs the operation on
   those parsed messages: one parse per row, not per pass. The parse stays untimed; counts, errors, `checks`, `messages`, `bytes` and

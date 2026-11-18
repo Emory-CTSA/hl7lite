@@ -1117,7 +1117,7 @@ def _file_job(job):
     path, deadline, force, fidx = job
     pid = os.getpid()
     if not force and time.perf_counter() > deadline:
-        return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, []
+        return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, [], 0.0
     t_read = time.perf_counter()
     pre = None
     if _REUSE[0]:  # frugal: ISS-372  parse once per row: the first pass that needs the file parses it (untimed), later passes reuse it
@@ -1136,6 +1136,8 @@ def _file_job(job):
     if _FLUSH_FN is not None:  # frugal: ISS-156  the trailing partial group is processed (timed) too
         errs += _FLUSH_FN()
     busy = time.perf_counter() - t0
+    # frugal: ISS-381  an op task that parses in the pass: its time is the timed calls only (as the native runners), not the untimed parse
+    timed = sum(times) if (pre is None and getattr(_FN, "prep", None) is not None) else busy
     x = _drain_counts()  # frugal: ISS-157  the trailing group's counts
     seg, obx, vals = seg + x[0], obx + x[1], vals + x[2]
     if _COUNT_FN is not None:  # frugal: ISS-150  untimed: the timed call returned no counts
@@ -1145,7 +1147,7 @@ def _file_job(job):
     pos = [(fidx, i, len(recs[i]), _seg_count(recs[i])) for i in fail[:MAX_ERROR_POSITIONS]]
     nbytes = sum(len(r) for r in recs) if done == n else sum(len(r) for r in recs[:done])
     del recs
-    return pid, busy, seg, obx, vals, errs, times, done, nbytes, done == n, pos
+    return pid, busy, seg, obx, vals, errs, times, done, nbytes, done == n, pos, timed
 
 
 def _new_pool(workers):
@@ -1169,7 +1171,7 @@ def stream_pass(paths, pool, deadline):
     def add(r):
         nonlocal seg, obx, vals, errs, msgs, nbytes, complete
         pos.extend(r[10])
-        busy[r[0]] = busy.get(r[0], 0.0) + r[1]
+        busy[r[0]] = busy.get(r[0], 0.0) + r[11]  # frugal: ISS-381  timed work (r[1] = wall, used for the deadline below)
         seg += r[2]
         obx += r[3]
         vals += r[4]
