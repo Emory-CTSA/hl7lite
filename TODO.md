@@ -9,6 +9,18 @@
 * reorg repo so that schema handling, profile loading, routing, and value generators (parsers) are placed in logically organized directories, IF they can be considered as modules.
 * clean up and simplify code.  should engine.hpp and engine.cpp be split into multiple engines?
 * build the API documentation.
+* tree, render and validate operations for hl7core (owner 2026-11-18; the competitor benchmark has them, hl7core does not): add
+  each only if it makes sense.
+  - validate: probably useful; the YAML specification (schema/*.yaml, the hl7 spec) may drive it.
+  - tree: unsure what an hl7core tree would be or who would use it.
+  - render: useful for round-tripping (lossless L1 round-trip, REQ-014); likely needs a real use case first.
+* register-pressure audit of the other hot loops (owner 2026-11-18). ISS-382 found that parse_impl's block loop kept its values on
+  the stack because an inlined cold helper (`grow`) could allocate; moving it out of line (noinline, never `cold`), marking its call
+  `[[unlikely]]`, carrying one fewer value between blocks and filling seg_term after the scan cut parse instructions 3-13%
+  (487e7f5). Are there similar opportunities elsewhere (number/time kernels, store_rows / store_segment, the site walk,
+  extract_site.cpp, RecordSplitter)? Profile to find them: per hot function, perf annotate + objdump for rsp-relative spills inside
+  loops and inlined allocation/slow paths, then the same isolate-by-variant method and a durability check (`-O2`, another march, an
+  unrelated edit) before keeping a change; gate each with tools/gate.py.
 
 ## Plan outline (owner 2026-11-10; status 2026-11-16; stage table: `frugal plan status`, `.frugal/plans/api-review-stages.md`)
 File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14.md` section 5.3.
