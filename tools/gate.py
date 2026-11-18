@@ -1,8 +1,8 @@
 """gate.py keep|reg BASE_RUNNER HEAD_RUNNER [--target ROW ...] [--max N] [--core N]: one speed gate (DES-053).
 
-    .venv/bin/python tools/gate.py keep build/cmp/SHA/build/bench/runners/hl7core/hl7core_runner \\
-        build/release/bench/runners/hl7core/hl7core_runner --target "new g1"
-    .venv/bin/python tools/gate.py reg --base-sha SHA build/release/bench/runners/hl7core/hl7core_runner
+    .venv/bin/python tools/gate.py keep build/cmp/SHA/build/eval/benches/runners/hl7core/hl7core_runner \\
+        build/release/eval/benches/runners/hl7core/hl7core_runner --target "new g1"
+    .venv/bin/python tools/gate.py reg --base-sha SHA build/release/eval/benches/runners/hl7core/hl7core_runner
 
 ISS-376: --base-sha SHA replaces BASE_RUNNER: tools/gate_base.py base_tree builds (once, then reuses) build/cmp/SHA/build.
 The gate holds build/meas/timing.lock EXCLUSIVE around its timed part (no external flock: it would deadlock); builds take it
@@ -43,7 +43,7 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for _d in (ROOT / "tools", ROOT / "bench"):  # appended: tools/ and bench/ must not shadow other modules
+for _d in (ROOT / "tools", ROOT / "eval" / "benches"):  # appended: tools/ and eval/benches/ must not shadow other modules
     if str(_d) not in sys.path:
         sys.path.append(str(_d))
 import gate_ab  # noqa: E402  calibrate_prefix, MSG_SEP
@@ -51,8 +51,8 @@ import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
-SYNTH = ROOT / "bench/data/synth"
-CORPORA = ("mixed", "vitals", "waveform")  # bench/data/synth/<name>.hl7 (frugal: ISS-377)
+SYNTH = ROOT / "eval/benches/data/synth"
+CORPORA = ("mixed", "vitals", "waveform")  # eval/benches/data/synth/<name>.hl7 (frugal: ISS-377)
 KEEP_TARGET = 0.99  # G-keep: target row cycles -1% (step5-refactor.md)
 NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
 REG_INSTR = 1.002  # screen for a correctness item: instructions rise at most 0.2%
@@ -247,17 +247,17 @@ def table(rows):
 
 # ---------------------------------------------------------------- step 0: identical code
 def tree_of(runner):
-    """The build tree a runner binary was built in (it sits under <tree>/bench/runners/hl7core and the tree holds
+    """The build tree a runner binary was built in (it sits under <tree>/eval/benches/runners/hl7core and the tree holds
     core/libhl7core.a), or None: a copied runner (build/meas/...) has no tree of its own, so its code cannot be compared."""
     r = Path(runner).resolve()
     for p in r.parents:
         if (p / "core" / "libhl7core.a").exists():
-            return p if r.is_relative_to(p / "bench" / "runners" / "hl7core") else None
+            return p if r.is_relative_to(p / "eval" / "benches" / "runners" / "hl7core") else None
     return None
 
 
 def code_files(tree):
-    return sorted(tree.glob("core/*.a")) + sorted((tree / "bench/runners/hl7core").rglob("*.o"))
+    return sorted(tree.glob("core/*.a")) + sorted((tree / "eval/benches/runners/hl7core").rglob("*.o"))
 
 
 def symhash(path):

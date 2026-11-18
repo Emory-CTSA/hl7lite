@@ -19,15 +19,18 @@ def pytest_addoption(parser):
 
 def _covers_repo_tests(config):
     """Any run that includes a repo test binds the baseline: tests/hl7lite and the bench hl7lite contestants
-    (tests/test_bench_*) import hl7lite, so a run of a bench file alone needs it as much as a full run does."""
+    (eval/benches/tests/test_bench_*) import hl7lite, so a run of a bench file alone needs it as much as a full run does."""
     tests = Path(__file__).resolve().parent
     if not (tests.parent / "tools" / "hl7lite_ref.sh").exists():
         return False  # a conftest copied out of the repo
     args = [a.split("::")[0] for a in config.args] or [str(config.rootpath / t) for t in config.getini("testpaths")]
-    return any(Path(a).resolve().is_relative_to(tests) or tests.is_relative_to(Path(a).resolve()) for a in args)
+    roots = (tests, tests.parent / "eval" / "benches" / "tests")
+    return any(Path(a).resolve().is_relative_to(r) or r.is_relative_to(Path(a).resolve()) for a in args for r in roots)
 
 
 def pytest_configure(config):
+    if hasattr(config, "_hl7lite_version"):
+        return  # eval/benches/tests/conftest.py re-exports this hook: a run that loads both binds once
     if config.getoption("--backend") == "hl7core":
         # tests/hl7lite import hl7lite / io_utils / emory by name: bind those names to tests/hl7core_py/compat.py (B6, R19).
         from tests.hl7core_py import compat
@@ -59,7 +62,7 @@ def pytest_configure(config):
     config._hl7lite_version = version
 
 
-# ISS-374: tests/test_bench_* test the benchmark harness and competitor runners, not the product. They carry the `bench` marker
+# ISS-374: eval/benches/tests/test_bench_* test the benchmark harness and competitor runners, not the product. They carry the `bench` marker
 # and stay out of a default run unless the invocation names the file, or `-m` mentions bench (tools/bench_tests.cmd). The
 # checks of hl7core itself (its runner and its Python contestant against the oracle) stay in the default run.
 _BENCH_KEEP = {"test_bench_runner_hl7core.py", "test_bench_hl7core_py.py", "test_bench_segment_field_table.py"}

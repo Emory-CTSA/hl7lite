@@ -16,7 +16,7 @@
 // Output: per group (vitals: no NA OBX; wave: any NA OBX) and variant, min over reps of ns/message and ns/OBX (ns/sample for wave),
 // the delta to a_direct, and the checksum.
 // Usage: hl7core_dispatch_bench [--reps=N] [--min-ms=M] [--cpu=N] [--synth=N] [FILE.hl7 ...]
-//   no FILE: bench/data/synth/vitals.hl7 and bench/data/synth/waveform.hl7 when they exist, else N (default 2000) in-memory
+//   no FILE: eval/benches/data/synth/vitals.hl7 and eval/benches/data/synth/waveform.hl7 when they exist, else N (default 2000) in-memory
 //   synthetic ORU^R01 messages (half vitals NM, half waveform NA).
 // Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_dispatch_bench).
 #include <algorithm>
@@ -496,7 +496,7 @@ int main(int argc, char** argv) {
     if (sched_setaffinity(0, sizeof set, &set) != 0) std::perror("sched_setaffinity");
   }
   if (files.empty() && !synth_set) {
-    for (const char* d : {"bench/data/synth/vitals.hl7", "bench/data/synth/waveform.hl7"})
+    for (const char* d : {"eval/benches/data/synth/vitals.hl7", "eval/benches/data/synth/waveform.hl7"})
       if (std::ifstream(d)) files.emplace_back(d);
   }
   // records: views into `texts` (file contents) or the synthetic strings

@@ -6,7 +6,7 @@ import sys
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RUNNER = ROOT / "build/release/bench/runners/hl7core/hl7core_runner"
+RUNNER = ROOT / "build/release/eval/benches/runners/hl7core/hl7core_runner"
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hl7_widths as W  # noqa: E402

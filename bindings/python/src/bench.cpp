@@ -246,7 +246,7 @@ PYBIND11_MODULE(_bench, m) {
     check(hl7c_scan_messages(ptrs.data(), lens.data(), static_cast<int64_t>(n), md, &c), "scan");
     return scan_tuple(c);
   }, py::arg("messages"), py::arg("mode") = "tokenize");
-  // One message without the sequence, holder and vector allocations (per-call overhead, bench/SPEC.md; ISS-166).
+  // One message without the sequence, holder and vector allocations (per-call overhead, eval/benches/SPEC.md; ISS-166).
   m.def("scan_one", [](const py::object& msg, const std::string& mode) {
     const int32_t md = scan_mode(mode);
     const std::string_view v = msg_view(msg);

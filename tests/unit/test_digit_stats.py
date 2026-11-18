@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-RUNNER = pathlib.Path(__file__).resolve().parents[2] / "build/release/bench/runners/hl7core/hl7core_runner"
+RUNNER = pathlib.Path(__file__).resolve().parents[2] / "build/release/eval/benches/runners/hl7core/hl7core_runner"
 
 MSG = "".join([
     "MSH|^~\\&|A|B|C|D|20240101120000||ADT^A01|1|P|2.5\r",

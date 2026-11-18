@@ -1,6 +1,6 @@
 # Pinned extract/4 checksum `numeric:touched:sum_bits` per tests/fixtures file (ISS-252, REQ-074). One line: NAME CHECKSUM.
-# NAME is the tests/bench_support.py FIXTURES name (extract4_edge = tests/fixtures/extract4_lf_edge.hl7 with CR segment ends).
-# Owner: the independent Python oracle (tests/bench_support.py oracle(), bench/SPEC.md "extract"); tests/test_bench_extract_equal_work.py
+# NAME is the eval/benches/tests/bench_support.py FIXTURES name (extract4_edge = tests/fixtures/extract4_lf_edge.hl7 with CR segment ends).
+# Owner: the independent Python oracle (eval/benches/tests/bench_support.py oracle(), eval/benches/SPEC.md "extract"); eval/benches/tests/test_bench_extract_equal_work.py
 # asserts this table equals it, core/tests/extract_test.cpp asserts the core plan route reproduces it. Change only with the oracle.
 adt 0:65:0000000000000000
 alarm 0:151:0000000000000000

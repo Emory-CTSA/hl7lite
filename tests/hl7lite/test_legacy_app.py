@@ -33,7 +33,7 @@ from io_utils.parquet_io import (
 )
 
 FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures")
-CORPUS = os.path.join(os.path.dirname(__file__), "..", "..", "bench", "corpus")
+CORPUS = os.path.join(os.path.dirname(__file__), "..", "..", "eval", "benches", "corpus")
 NA = missing_values[int]  # INT64_MIN, the open-ended sentinel
 T0, T1, T2 = "20000101120000-0500", "20000101121500-0500", "20000101130000-0500"
 E0 = 946746000000000000  # epoch ns of T0
@@ -610,7 +610,7 @@ def test_get_file_list_empty_dir(tmp_path):
     assert get_file_list(str(tmp_path)) == {}
 
 
-# ================================================================ corpus slices (bench/corpus, first messages)
+# ================================================================ corpus slices (eval/benches/corpus, first messages)
 def _slice(tmp_path, kind, n=12):
     with open(os.path.join(CORPUS, f"{kind}.hl7"), newline="") as f:
         head = f.read(200_000)

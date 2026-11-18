@@ -34,7 +34,7 @@ def _samples():
     for f in ("extract_edge.hl7", "records_edge.hl7"):
         out += _split((ROOT / "tests" / "fixtures" / f).read_text(encoding="latin-1"))
     for c in ("adt", "vitals", "lab", "mixed", "alarm", "waveform"):  # bench corpus (synthetic, generated, untracked): first 300 KB
-        p = ROOT / "bench" / "corpus" / f"{c}.hl7"
+        p = ROOT / "eval" / "benches" / "corpus" / f"{c}.hl7"
         if p.exists():
             with open(p, encoding="latin-1", newline="") as fh:
                 out += _split(fh.read(300_000))[:-1]  # the last piece is cut

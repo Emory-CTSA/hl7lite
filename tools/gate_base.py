@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = ROOT / "build/meas/timing.lock"
-RUNNER_REL = Path("bench/runners/hl7core/hl7core_runner")
+RUNNER_REL = Path("eval/benches/runners/hl7core/hl7core_runner")
 RELEASE = ROOT / "build/release"
 
 

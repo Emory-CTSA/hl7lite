@@ -6,8 +6,8 @@ A record of measured kernel throughput per tier, not a selection table. CON-007 
 
 | run | march | CPU | compiler | TSC MHz | date | commit |
 |---|---|---|---|---|---|---|
-| v3 (`bench/results/kernel_2026-11-17_v3.jsonl`) | x86-64-v3 | 11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz | gcc 13.3.0 | 2504 | 2026-11-17 | a207a66 |
-| v2 (`bench/results/kernel_2026-11-17_v2.jsonl`) | x86-64-v2 | 11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz | gcc 13.3.0 | 2504 | 2026-11-17 | a207a66 |
+| v3 (`eval/benches/results/kernel_2026-11-17_v3.jsonl`) | x86-64-v3 | 11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz | gcc 13.3.0 | 2504 | 2026-11-17 | a207a66 |
+| v2 (`eval/benches/results/kernel_2026-11-17_v2.jsonl`) | x86-64-v2 | 11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz | gcc 13.3.0 | 2504 | 2026-11-17 | a207a66 |
 
 Units: ns per input byte (the raw files also hold cyc/byte at the TSC rate). Lower is faster. Fastest = lowest ns/byte; margin = highest compiled tier ns/byte divided by the fastest tier ns/byte (> 1.00 means a lower tier wins). Tiers are those compiled into the run; march v2 builds have no avx2 tier.
 

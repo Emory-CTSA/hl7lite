@@ -84,7 +84,7 @@ hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out)
 void hl7cb_eq_close(hl7cb_eq* h) { delete h; }
 
 // frugal: ISS-289
-// The route of the C++ runner's process_eq (bench/runners/hl7core/hl7core_runner.cpp).
+// The route of the C++ runner's process_eq (eval/benches/runners/hl7core/hl7core_runner.cpp).
 hl7c_status hl7cb_eq_run(hl7cb_eq* h, const char* msg, int64_t len, uint64_t* touched, int64_t* tokens, int64_t* arrays) {
   if (!h) return st(HL7C_E_ARG, 1);
   if (!msg && len) return st(HL7C_E_ARG, 2);

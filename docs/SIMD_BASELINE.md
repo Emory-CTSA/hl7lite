@@ -5,7 +5,7 @@ i7-11850H, TSC 2524 MHz, 1 thread, warm 4 MB working set, median of 11 reps. Val
 quiet machine (load < 1.1); run-to-run difference: 60 of 66 rows within 3%, worst 7.5% (record/wave_crlf). **A variant must beat
 these by more than that to count (CON-009).** An earlier pair taken while other jobs ran differed by up to 200% and was discarded.
 
-Rows: `bench/regime/variant`, tokens per pass, ns and TSC cycles per token (record: per record, time: per timestamp).
+Rows: `eval/benches/regime/variant`, tokens per pass, ns and TSC cycles per token (record: per record, time: per timestamp).
 `current` = the shipped `for_each_number`; `split_ref` = scalar reference `for_each_number_split`. Separator `~` (repetition)
 and `^` (component) behave the same, so only `~` is listed.
 
@@ -1077,7 +1077,7 @@ compares `q >= ek`, the scalar reference uses `find`. `clear()` resets it. A han
 position of bodies of 0..140 trailing bytes with CR, LF and CRLF terminators (block edges included); non-default escape characters with encoding fields of 3, 4 and 5 characters and two
 field separators, an escape at every position; false for an escape only in MSH-2 (also twice, with a fifth encoding character equal to it), true after it, reset by `clear()` and by the next parse.
 
-**Tokenize overhead** (`escape/<corpus>/parse` in `hl7core_simd_bench`, the first 4 MB of `bench/corpus/<name>.hl7` cut at a record boundary, cycles per record, minimum of five pinned runs, flag
+**Tokenize overhead** (`escape/<corpus>/parse` in `hl7core_simd_bench`, the first 4 MB of `eval/benches/corpus/<name>.hl7` cut at a record boundary, cycles per record, minimum of five pinned runs, flag
 compiled out versus in, same source): messages 0.4-70 KB.
 
 | corpus | records | with an escape outside MSH-2 | parse without | with | ratio | extra cycles/record |
@@ -1167,7 +1167,7 @@ records and all three counters), `time_test.cpp` (`parse` against `parse_referen
 
 ## S6: end-to-end before/after in the runner (ISS-033)
 `tools/e2e_bench.sh` builds `hl7core_runner` for the library as of 0e77a78 (before the SIMD work: `git archive` into `build/e2e_before_src`, today's runner source on top with `-DHL7CORE_RUNNER_LEGACY_LIB=1`)
-and for the working tree (callback form, bulk form with `-DHL7CORE_RUNNER_BULK=1`, a stats build with `-DHL7CORE_RUNNER_NUMBER_STATS=ON`), and runs each on the generated corpora (`bench/corpus/*.hl7`, 22 MB each) at one thread,
+and for the working tree (callback form, bulk form with `-DHL7CORE_RUNNER_BULK=1`, a stats build with `-DHL7CORE_RUNNER_NUMBER_STATS=ON`), and runs each on the generated corpora (`eval/benches/corpus/*.hl7`, 22 MB each) at one thread,
 pinned (`taskset -c 2`, `setarch -R`), the runner's own pass rule (warm-up, then >= 2 s and >= 3 passes, median pass), three runs per cell, median of the three. `noesc` is the tokenize task with `--no-escape-flag`
 (`ParseOptions{false}`). Every variant's `segments`/`obx`/`values` equal `before`'s, and a `number_digest` pass (tool `core/tests/number_digest.cpp`, ISS-197; formerly the runner's `--checksum`) hashes the bit pattern of every decoded number (FNV-1a, stream order) per build: all agree. Reports and tables carry numbers only.
 Machine: i7-11850H, 2.5 GHz TSC; `tools/e2e_report.py` prints the tables below.
@@ -1231,7 +1231,7 @@ Machine: i7-11850H, 2.5 GHz TSC; `tools/e2e_report.py` prints the tables below.
 ```
 tools/e2e_bench.sh --group adt DIR_ADT --group mixed DIR_MIXED --cpu 2 --out OUT
 ```
-The corpus arguments are those of `bench/run_bench.py` (`--corpus`, `--group LABEL PATH...`, `--glob`, `--recursive`/`--no-recursive`); the labels are the classes in every table and no file name or path is printed. The script writes the list files to `OUT/lists/<label>.list`, builds the before/after trees if needed (the first call builds four, about 4 minutes), runs 3 repeats of each variant, and
+The corpus arguments are those of `eval/benches/run_bench.py` (`--corpus`, `--group LABEL PATH...`, `--glob`, `--recursive`/`--no-recursive`); the labels are the classes in every table and no file name or path is printed. The script writes the list files to `OUT/lists/<label>.list`, builds the before/after trees if needed (the first call builds four, about 4 minutes), runs 3 repeats of each variant, and
 prints the same four tables. Run it on a quiet machine; `--repeat 5` narrows the noise further.
 
 ## Open decisions investigated after S6
@@ -1283,7 +1283,7 @@ These corpora are generated; they say nothing about real data, and the real-data
 ```
 tools/e2e_bench.sh --stats-only --group adt DIR_ADT --group mixed DIR_MIXED --out OUT
 ```
-The corpus arguments are those of `bench/run_bench.py` (same expansion code): `--corpus PATH...`, `--group LABEL PATH...` (repeatable; the label is the class in the tables), `--glob` (default `*.hl7`), `--recursive` (default) or `--no-recursive`; directories are searched recursively, dot files and directories skipped.
+The corpus arguments are those of `eval/benches/run_bench.py` (same expansion code): `--corpus PATH...`, `--group LABEL PATH...` (repeatable; the label is the class in the tables), `--glob` (default `*.hl7`), `--recursive` (default) or `--no-recursive`; directories are searched recursively, dot files and directories skipped.
 
 ## Bench fixes found while taking the baseline
 - `make_time_data` retried forever on regimes the parser rejects (12-digit, 8-digit timestamps: `too_short`), which spun at 100% CPU

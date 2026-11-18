@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(hb is None, reason="hl7core.bench (the _bench ex
 
 
 def _lexical(msgs):
-    """bench/SPEC.md lexical counts: (segments, obx, values) summed over msgs."""
+    """eval/benches/SPEC.md lexical counts: (segments, obx, values) summed over msgs."""
     seg = obx = val = 0
     for m in msgs:
         for s in (x for x in m.replace("\n", "\r").split("\r") if x):

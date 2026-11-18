@@ -35,8 +35,8 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
   return value, then the old form (an `hl7c_enum_name` group the library does not know -> NULL).
 - The skip rule had a bug until ABI 6 (ISS-208): the CMake check read the first digits of the `#define HL7C_ABI_VERSION` line, the 7
   of `HL7C`, so every baseline looked current; it now reads the number after the name (core/tests/CMakeLists.txt).
-- Python: `bindings/python/tests/test_abi.py` (older library refused by `abi_version`; bench/testing extensions optional) and
-  `tests/test_bench_tokenize_pure.py` (bench harness on an install without `SCAN_MODES` or `hl7core.bench`).
+- Python: `bindings/python/tests/test_abi.py` (older library refused by `abi_version`; eval/benches/testing extensions optional) and
+  `eval/benches/tests/test_bench_tokenize_pure.py` (bench harness on an install without `SCAN_MODES` or `hl7core.bench`).
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 

@@ -4,10 +4,12 @@ Fake ledger rows in tmp_path; no benchmark process.
 frugal: verifies ISS-299
 """
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
-from tests.bench_support import run_bench  # noqa: F401  (puts bench/ on sys.path)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval" / "benches"))
 import baseline_report as B  # noqa: E402
 
 BASE, AFTER = "base note", "after note"

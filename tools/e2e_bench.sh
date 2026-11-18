@@ -3,12 +3,12 @@
 # for the library as of REF (default 0e77a78: before the SIMD work, double engine) and for the working tree: f64 (--f64, double callback),
 # f32 (the default: decode_numbers(float*) bulk) and the escape flag off (plan D10).
 # usage: tools/e2e_bench.sh [corpus arguments] [--cpu N] [--repeat N] [--before REF] [--out DIR] [--stats-only] [--profile XML]...
-#   corpus arguments are those of bench/run_bench.py (one expansion code, tools/e2e_lists.py):
-#     --corpus PATH ...            files and/or directories; bench/corpus files are one class each, everything else is ONE class `corpus`
+#   corpus arguments are those of eval/benches/run_bench.py (one expansion code, tools/e2e_lists.py):
+#     --corpus PATH ...            files and/or directories; eval/benches/corpus files are one class each, everything else is ONE class `corpus`
 #     --group LABEL PATH ...       a class named LABEL (repeatable), e.g. --group adt DIR1 --group mixed DIR2
 #     --glob PATTERN               names taken from directories (default *.hl7, case-sensitive; files named explicitly are not filtered)
 #     --recursive | --no-recursive directories are searched recursively by default; dot files and directories are skipped
-#   no corpus argument: the synthetic set bench/corpus/{adt,vitals,alarm,lab,waveform,mixed}.hl7 (python bench/gen_corpus.py makes it)
+#   no corpus argument: the synthetic set eval/benches/corpus/{adt,vitals,alarm,lab,waveform,mixed}.hl7 (python eval/benches/gen_corpus.py makes it)
 #   --profile XML : HL7 conformance profile (repeatable, site profile first): its field data types label the digit statistics (tools/hl7_field_types.py); without it the generated HL7 structure tables
 #   --stats-only : only the digit statistics (how many integer digits and significant figures the numbers need): no before tree, no timing
 # Prints markdown tables of numbers only (rates, counts, checksums, class labels); reports and lists stay in DIR (default: a temp directory).
@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || out=$(mktemp -d)
 mkdir -p "$out/lists" "$out/reports"
-runner=bench/runners/hl7core/hl7core_runner
+runner=eval/benches/runners/hl7core/hl7core_runner
 
 build() {  # build DIR SRC [extra cmake flags...]: configure once, build the runner
   dir=$1; src=$2; shift 2
@@ -52,9 +52,9 @@ else
     mkdir -p build/e2e_before_src
     git archive "$ref" | tar -x -C build/e2e_before_src
   fi
-  cp bench/runners/hl7core/hl7core_runner.cpp build/e2e_before_src/bench/runners/hl7core/hl7core_runner.cpp
-  cp bench/runners/hl7core/records.hpp build/e2e_before_src/bench/runners/hl7core/records.hpp   # frugal: ISS-176  included by the runner, absent in REF
-  cp bench/runners/cpp/harness.hpp build/e2e_before_src/bench/runners/cpp/harness.hpp
+  cp eval/benches/runners/hl7core/hl7core_runner.cpp build/e2e_before_src/eval/benches/runners/hl7core/hl7core_runner.cpp
+  cp eval/benches/runners/hl7core/records.hpp build/e2e_before_src/eval/benches/runners/hl7core/records.hpp   # frugal: ISS-176  included by the runner, absent in REF
+  cp eval/benches/runners/cpp/harness.hpp build/e2e_before_src/eval/benches/runners/cpp/harness.hpp
   build build/e2e_before build/e2e_before_src -DCMAKE_CXX_FLAGS=-DHL7CORE_RUNNER_LEGACY_LIB=1
   build build/e2e_after . -DCMAKE_CXX_FLAGS=
   build build/e2e_stats . -DHL7CORE_RUNNER_NUMBER_STATS=ON

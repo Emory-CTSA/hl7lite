@@ -47,7 +47,7 @@ TEST_CASE("c abi 5: scan counts tokenize / extract, errors, buffer = list", "[sc
 }
 
 namespace {
-// Lexical segment count of one record: non-empty pieces between CR / LF (the bench oracle, bench/run_bench.py _lexical_counts).
+// Lexical segment count of one record: non-empty pieces between CR / LF (the bench oracle, eval/benches/run_bench.py _lexical_counts).
 std::int64_t lexical_segments(const std::string& r) {
   std::int64_t n = 0;
   bool in = false;
@@ -118,7 +118,7 @@ TEST_CASE("c abi 5 additive: pure tokenize scan = lexical segment counts, no val
   }
   // bench corpus samples (synthetic, generated, not tracked): the first 400 KB of each file when present
   for (const char* c : {"adt", "alarm", "lab", "mixed", "vitals", "waveform"}) {
-    std::ifstream in(std::string(HL7CORE_FIXTURES_DIR) + "/../../bench/corpus/" + c + ".hl7", std::ios::binary);
+    std::ifstream in(std::string(HL7CORE_BENCH_CORPUS_DIR) + "/" + c + ".hl7", std::ios::binary);
     if (!in) continue;
     std::string txt(400 * 1024, '\0');
     in.read(txt.data(), static_cast<std::streamsize>(txt.size()));

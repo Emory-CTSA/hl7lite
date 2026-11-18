@@ -1,4 +1,4 @@
-// Message framing: canonical record splitting of a corpus file (bench/SPEC.md "Record splitting") and the whole-buffer
+// Message framing: canonical record splitting of a corpus file (eval/benches/SPEC.md "Record splitting") and the whole-buffer
 // framing modes of hl7c_split_buffer.
 #pragma once
 

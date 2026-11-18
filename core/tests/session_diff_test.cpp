@@ -1,7 +1,7 @@
 // Differential test for the ISS-238 stages (ISS-355): the real Session and the frozen reference (session_ref.cpp, hl7core::testref)
 // get the same inputs; every output batch (bed kinds, adt_event, patient_to_bed, message_unrouted, message_error) is compared
 // column buffer by column buffer, with the per-message outcomes and the counter report. Inputs: the conformance fixtures
-// (tests/fixtures/conformance) and the head of each synthetic corpus (bench/data/synth: mixed, vitals, waveform).
+// (tests/fixtures/conformance) and the head of each synthetic corpus (eval/benches/data/synth: mixed, vitals, waveform).
 // The reference and this test are deleted at stage S6. frugal: verifies ISS-355
 #include <catch2/catch_test_macros.hpp>
 
@@ -166,7 +166,7 @@ string head_of(const string& path) {
 
 void corpus_head(const char* name) {
   const string path = string(HL7CORE_SYNTH_DIR) + "/" + name + ".hl7";
-  if (!fs::exists(path)) SKIP("synthetic corpus missing: " << path << " (bench/gen_corpus.py)");
+  if (!fs::exists(path)) SKIP("synthetic corpus missing: " << path << " (eval/benches/gen_corpus.py)");
   const string text = head_of(path);
   REQUIRE(!text.empty());
   std::vector<std::string_view> msgs;

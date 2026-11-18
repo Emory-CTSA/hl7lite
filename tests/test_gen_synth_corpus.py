@@ -1,4 +1,4 @@
-"""Synthetic corpus (bench/gen_synth_corpus.py) routes cleanly through hl7core.Session with the emory profile."""
+"""Synthetic corpus (eval/benches/gen_synth_corpus.py) routes cleanly through hl7core.Session with the emory profile."""
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 hl7core = pytest.importorskip("hl7core")
 
 ROOT = Path(__file__).resolve().parent.parent
-GEN = ROOT / "bench" / "gen_synth_corpus.py"
+GEN = ROOT / "eval" / "benches" / "gen_synth_corpus.py"
 PROFILE = ROOT / "profiles" / "site" / "emory.profile.json"
 KINDS = ("vitals", "alarm", "waveform", "adt")
 RATIO = {"waveform": 0.60, "vitals": 0.30, "alarm": 0.05, "adt": 0.05}

@@ -148,10 +148,10 @@ def test_identical_code_passes_without_timing(tmp_path, monkeypatch):
     for t in ("a", "b"):
         (tmp_path / t / "core").mkdir(parents=True)
         (tmp_path / t / "core" / "libhl7core.a").write_text(t)
-        (tmp_path / t / "bench/runners/hl7core/CMakeFiles").mkdir(parents=True)
-        (tmp_path / t / "bench/runners/hl7core/CMakeFiles/r.o").write_text("same")
-        (tmp_path / t / "bench/runners/hl7core/hl7core_runner").write_text("")
-    ra, rb = (tmp_path / t / "bench/runners/hl7core/hl7core_runner" for t in ("a", "b"))
+        (tmp_path / t / "eval/benches/runners/hl7core/CMakeFiles").mkdir(parents=True)
+        (tmp_path / t / "eval/benches/runners/hl7core/CMakeFiles/r.o").write_text("same")
+        (tmp_path / t / "eval/benches/runners/hl7core/hl7core_runner").write_text("")
+    ra, rb = (tmp_path / t / "eval/benches/runners/hl7core/hl7core_runner" for t in ("a", "b"))
     assert gate.identical(ra, rb, hash_fn=lambda p: "h")
     assert not gate.identical(ra, rb, hash_fn=lambda p: Path(p).read_text())  # libraries differ
     assert not gate.identical(ra, tmp_path / "elsewhere", hash_fn=lambda p: "h")  # no tree found
@@ -171,7 +171,7 @@ def test_copied_runners_in_one_tree_are_never_identical(tmp_path):
         (meas / n).write_text("")
     assert gate.tree_of(meas / "runner_A") is None
     assert not gate.identical(meas / "runner_A", meas / "runner_B", hash_fn=lambda p: "h")
-    built = tmp_path / "bench/runners/hl7core"
+    built = tmp_path / "eval/benches/runners/hl7core"
     built.mkdir(parents=True)
     (built / "hl7core_runner").write_text("")
     assert not gate.identical(built / "hl7core_runner", built / "hl7core_runner", hash_fn=lambda p: "h")  # same tree
@@ -231,10 +231,10 @@ def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349
     assert _auto(["cabi/src/c_api.cpp"])[0] == set()
     assert _auto(["bindings/python/CMakeLists.txt"])[0] == set()
-    names, why = _auto(["docs/TESTING.md", "tools/gate.py", "bench/x.py", "tests/test_a.py"])
+    names, why = _auto(["docs/TESTING.md", "tools/gate.py", "eval/benches/x.py", "tests/test_a.py"])
     assert names == set() and "non-timed" in why
     assert _auto([])[0] == {r.name for r in gate.make_rows("keep")}   # nothing found -> all, never a silent PASS
-    assert _auto(["bench/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}
+    assert _auto(["eval/benches/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}
 
 
 def test_auto_rows_reason_names_files():  # frugal: verifies ISS-349
@@ -454,12 +454,12 @@ def test_layout_band_cached_per_model_tree_row_and_refreshed_when_stale(tmp_path
 
 def test_link_command_and_seeded_member_order(tmp_path):  # frugal: verifies ISS-367
     (tmp_path / "build.ninja").write_text("")
-    out = ": && /usr/bin/c++ -O3 -DNDEBUG  a.o -o bench/runners/hl7core/hl7core_runner  core/libhl7core.a && :\n"
+    out = ": && /usr/bin/c++ -O3 -DNDEBUG  a.o -o eval/benches/runners/hl7core/hl7core_runner  core/libhl7core.a && :\n"
 
     class R:
         stdout = "c++ -c x.cpp\n" + out
     assert gb.link_command(tmp_path, run=lambda *a, **k: R()) == [
-        "/usr/bin/c++", "-O3", "-DNDEBUG", "a.o", "-o", "bench/runners/hl7core/hl7core_runner", "core/libhl7core.a"]
+        "/usr/bin/c++", "-O3", "-DNDEBUG", "a.o", "-o", "eval/benches/runners/hl7core/hl7core_runner", "core/libhl7core.a"]
     with pytest.raises(gb.LayoutUnavailable):
         gb.link_command(tmp_path / "none")
     m = [f"m{i}.o" for i in range(15)]

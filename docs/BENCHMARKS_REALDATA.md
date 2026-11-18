@@ -1,9 +1,9 @@
 # Real-data benchmark results (hl7bench, P0b)
 
-Numbers only. They come from `bench/results/phi_all.2.json` (report) and `phi_all.2.md` (full tables), produced by running
-`bench/run_bench.py` on two user-supplied clinical streams that never entered this repository or any LLM session. The
+Numbers only. They come from `eval/benches/results/phi_all.2.json` (report) and `phi_all.2.md` (full tables), produced by running
+`eval/benches/run_bench.py` on two user-supplied clinical streams that never entered this repository or any LLM session. The
 reports hold counts, timings and enums, no field values and no file names (REQ-030, CON-006). The synthetic-corpus results
-are in `docs/BENCHMARKS.md`; the harness contract is `bench/SPEC.md`.
+are in `docs/BENCHMARKS.md`; the harness contract is `eval/benches/SPEC.md`.
 
 ## Setup
 
@@ -107,7 +107,7 @@ hl7lite itself, messages per second and per-message latency (single thread): tok
 - The C++ rows are not parsers and do less work than any library row, so their ratios are an upper reference, not an
   achievable target.
 - Rust, Go and HAPI use their own segment and field models and normalise separators, so their `extract` work differs from
-  hl7lite's (`bench/RESULTS_NOTES.md`). Go allocates a 1 MiB scanner buffer per message, which depresses its ADT numbers;
+  hl7lite's (`eval/benches/RESULTS_NOTES.md`). Go allocates a 1 MiB scanner buffer per message, which depresses its ADT numbers;
   its poor multi-thread scaling on ADT is not profiled.
 - Peak RSS is not a per-parser memory cost (it includes the file and, for 8 threads, the parent).
 - Single machine, WSL2, one run per row (passes within a run are medians, runs are not repeated); treat differences under
@@ -119,17 +119,17 @@ Run on your own streams; nothing leaves your machine and reports are numbers onl
 
 ```
 cmake --preset release && cmake --build build/release --target hl7core_runner
-python bench/run_bench.py --plan --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
-python bench/run_bench.py --task tokenize extract --budget 600 --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
-python bench/summarize.py --real --out bench/results/phi_summary.md
+python eval/benches/run_bench.py --plan --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
+python eval/benches/run_bench.py --task tokenize extract --budget 600 --group adt ADT_DIR --group mixed MIXED_DIR --contestants hl7core hl7lite
+python eval/benches/summarize.py --real --out eval/benches/results/phi_summary.md
 ```
 
-Rows append to `bench/results/phi_ledger.jsonl` (git-ignored; numbers only). A rerun supersedes older rows for the same
+Rows append to `eval/benches/results/phi_ledger.jsonl` (git-ignored; numbers only). A rerun supersedes older rows for the same
 stream; `--resume` runs only missing combinations and `--refresh CONTESTANT...` reruns chosen ones. Slow contestants
 (hl7apy, python-hl7, HAPI) run a prefix of at least 50 MB and at least one file per thread; their rows carry `capped_bytes`.
-`bench/import_reports.py --verified` marks rows from a stream you have checked as the clean `.hl7`-only one; `--note`
+`eval/benches/import_reports.py --verified` marks rows from a stream you have checked as the clean `.hl7`-only one; `--note`
 records a near match (for example `near: +2 files`). The older real-data reports were imported (`corpus_verified` false
-except the clean-stream hl7core rows) and archived in `bench/results/phi_archive.tar.gz` (git-ignored). A clean rerun of
+except the clean-stream hl7core rows) and archived in `eval/benches/results/phi_archive.tar.gz` (git-ignored). A clean rerun of
 the competitors on the `.hl7`-only stream, with `--contestants hl7lite python-hl7 hl7apy java-hapi-hl7v2 rust-hl7-parser go-esequiel378-hl7 cpp-split-baseline`, will supersede the near rows.
 
 Compare against hl7lite extract at 1 thread (25.3 MB/s on ADT, 27.1 MB/s on mixed). The REQ-034 bars (5x) are about 126 MB/s on ADT and 135 MB/s on mixed.

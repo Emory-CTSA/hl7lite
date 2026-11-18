@@ -1,0 +1,12 @@
+{
+  "name": "hl7bench-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "hl7bench/1 runner for Node (eval/benches/runners/node/runner.cjs); installed into eval/benches/third_party/node with npm ci --ignore-scripts",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "health-level-seven-parser": "1.2.2",
+    "hl7": "1.1.1",
+    "hl7-parser": "0.2.1"
+  }
+}

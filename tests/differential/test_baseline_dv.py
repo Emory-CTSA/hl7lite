@@ -724,7 +724,7 @@ def classify(fname, fld, a, b):
     return None
 
 
-# What each baseline differs on across tests/fixtures/*.hl7 and bench/corpus/*.hl7 (synthetic; first 150 messages per file),
+# What each baseline differs on across tests/fixtures/*.hl7 and eval/benches/corpus/*.hl7 (synthetic; first 150 messages per file),
 # as (register row, field). Core-wide: a new entry means a new difference: add a DV row, then pin it.
 _COMMON = {("DV-13", "profile"), ("DV-30", "hl7_type"), ("DV-34", "visit_id"), ("DV-34", "middle_initial"), ("DV-34", "src"),
            ("DV-34", "ref_range"), ("DV-34", "UoM"), ("DV-34", "obx_start_t"), ("DV-34", "pat.visit_id"),
@@ -740,7 +740,7 @@ SWEEP = {"0.1.0": _COMMON | {("DV-02", "kind"), ("DV-01", "kind")}, "0.1.5": _CO
 
 def _sweep_files():
     fx = [f for f in sorted((H.ROOT / "tests/fixtures").glob("*.hl7")) if not f.name.endswith("_edge.hl7")]
-    return fx + sorted((H.ROOT / "bench/corpus").glob("*.hl7"))
+    return fx + sorted((H.ROOT / "eval/benches/corpus").glob("*.hl7"))
 
 
 # frugal: verifies ISS-133

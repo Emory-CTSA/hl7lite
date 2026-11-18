@@ -11,7 +11,7 @@ except ImportError:  # an install without the _bench extension
     hb = None
 pytestmark = pytest.mark.skipif(not getattr(hb, "HAS_EQ_EXTRACT", False), reason="hl7core.bench.EqExtract is not built in this install")
 
-PROFILE = (Path(__file__).resolve().parents[3] / "bench" / "profiles" / "extract4.profile.json").read_text(encoding="utf-8")
+PROFILE = (Path(__file__).resolve().parents[3] / "eval" / "benches" / "profiles" / "extract4.profile.json").read_text(encoding="utf-8")
 WAVE_OBR = "OBR|1|||69121^MDC_OBS_WAVE_ECG^MDC\r"
 HEAD = "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\rPID|1||123\r"
 

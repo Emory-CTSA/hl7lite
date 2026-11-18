@@ -8,7 +8,7 @@
 // Cycles are TSC reference cycles (constant rate), not core cycles: under turbo they differ; ns/token is the
 // primary figure. To add a variant, append a {name, function} entry to the kXxxVariants list of that benchmark.
 // Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_simd_bench). Usage: hl7core_simd_bench [--filter=SUBSTR]
-//   [--warm-mb=N] [--cold-mb=N] [--reps=N] [--no-cold] (a trailing $ anchors the filter at the row end). Row: bench/regime/variant, tokens/pass, warm ns cyc MB/s, cold.
+//   [--warm-mb=N] [--cold-mb=N] [--reps=N] [--no-cold] (a trailing $ anchors the filter at the row end). Row: eval/benches/regime/variant, tokens/pass, warm ns cyc MB/s, cold.
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -651,7 +651,7 @@ void bench_record() {
 }
 
 // ── escape: Message::has_escape() (S4) ─────────────────────────────────────────────────────────────────────────────────
-// Corpus files (bench/corpus/<name>.hl7, or $HL7CORE_BENCH_CORPUS/<name>.hl7): the first warm-MB bytes cut at a record boundary. Rows
+// Corpus files (eval/benches/corpus/<name>.hl7, or $HL7CORE_BENCH_CORPUS/<name>.hl7): the first warm-MB bytes cut at a record boundary. Rows
 // escape/<corpus>/<variant>, per record: parse = Message parse only (tokenize cost, with the flag in the scan);
 // unesc_all = parse + unescape() of every field (what a handler without the flag does); unesc_guarded = the same behind has_escape().
 std::uint64_t unescape_fields(const Message& m) {
@@ -663,7 +663,7 @@ std::uint64_t unescape_fields(const Message& m) {
 }
 void bench_escape() {
   const char* env = std::getenv("HL7CORE_BENCH_CORPUS");
-  const string dir = env && *env ? env : "bench/corpus";
+  const string dir = env && *env ? env : "eval/benches/corpus";
   for (const char* name : {"adt", "vitals", "alarm", "lab", "waveform", "mixed"}) {
     if (!selected(string("escape/") + name + "/")) continue;
     std::ifstream f(dir + "/" + name + ".hl7", std::ios::binary);

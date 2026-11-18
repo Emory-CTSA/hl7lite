@@ -8,7 +8,7 @@ set -u
 file=${1:-}; [ -f "$file" ] || { echo "usage: $0 CORPUS_FILE [CORE]" >&2; exit 2; }
 core=${2:-$(( $(nproc) - 1 ))}
 root=$(cd "$(dirname "$0")/.." && pwd)
-runner=${RUNNER:-$root/build/release/bench/runners/hl7core/hl7core_runner}
+runner=${RUNNER:-$root/build/release/eval/benches/runners/hl7core/hl7core_runner}
 [ -x "$runner" ] || { echo "perf_stage: runner not built: $runner (cmake --build build/release)" >&2; exit 2; }
 command -v taskset >/dev/null || { echo "perf_stage: taskset not found" >&2; exit 2; }
 command -v perf >/dev/null || { echo "perf_stage: perf not found; install linux-tools and allow perf_event_paranoid<=1" >&2; exit 2; }

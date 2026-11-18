@@ -78,8 +78,8 @@ hb.scan_one(message: str | bytes, mode="tokenize") -> tuple   # ISS-166: one mes
 
 **Per-call overhead and the streaming flush policy (ISS-166).** Every call crosses the binding once; the C++ work per
 message is the same at any group size, so a call costs `work x messages + overhead`. Smoke numbers (hl7core-py `tokenize`
-of `bench/corpus/adt.hl7`, one core, shared dev machine, not ledger rows; `run_bench.py --group-size 1 8 64 512 --no-ledger
---out REPORT` then `python bench/group_report.py REPORT` gives the table and the fit `ns/msg = work + overhead / group`):
+of `eval/benches/corpus/adt.hl7`, one core, shared dev machine, not ledger rows; `run_bench.py --group-size 1 8 64 512 --no-ledger
+--out REPORT` then `python eval/benches/group_report.py REPORT` gives the table and the fit `ns/msg = work + overhead / group`):
 tight loop `hb.scan([m])` ~2.0 us/msg, `hb.scan_one(m)` ~1.2 us/msg; through the bench loop (timer pair, result
 unpacking) group 1 (`scan_one`) 2.2 us/msg (p50 1.75 us per message), group 8 1.23, group 64 0.96, group 512 0.88 us/msg:
 fitted per-call overhead ~1.2 us in Python, work ~0.9 us/msg. The C++ runner has no binding: its per-call cost is the
@@ -98,12 +98,12 @@ streaming consumer (MLLP socket, queue): **flush by count OR age**, whichever co
 - flush on shutdown and on a connection idle timeout; keep the policy in the caller: the binding takes lists and single
   messages and never buffers on its own;
 - a rejected message is a per-message outcome (`errors`, `Outcome.error`): a group never fails as a whole.
-Group size affects only throughput and latency, never the counts or rows (tests/test_bench_group.py).
+Group size affects only throughput and latency, never the counts or rows (eval/benches/tests/test_bench_group.py).
 
 **Cost of `add` + `take()` by batch size (ISS-183, task `full-take`).** The numbers above cover tokenize/extract only. The
 `full-take` sweep (`run_bench.py --group-size 1 8 64 512 --task full-take --contestants hl7core-py hl7core --no-ledger
---out REPORT`, then `python bench/group_report.py REPORT`) times `Session.add` per message and one `take()` (every column
-buffer touched) per N messages, over the synthetic classes of `bench/corpus`. Smoke run, shared noisy dev machine, one
+--out REPORT`, then `python eval/benches/group_report.py REPORT`) times `Session.add` per message and one `take()` (every column
+buffer touched) per N messages, over the synthetic classes of `eval/benches/corpus`. Smoke run, shared noisy dev machine, one
 thread, budget 1 s, NOT ledger rows; the idle pinned-core numbers come with the owner's Q6 run. Fit `ns/msg = work + take/N`:
 
 | class | py us/msg at N=1 / 8 / 64 / 512 | py fitted per-take overhead | C++ us/msg at N=1 / 8 / 64 / 512 | C++ per-take overhead |
@@ -139,7 +139,7 @@ the fixed per-take cost, on one noisy shared machine (single run, smoke budget; 
 C++ waveform overhead is within noise). They do not show absolute throughput (the Q6 pinned-core run does), the cost
 of a real sink (the bench only sums column sizes and a last byte), allocations per take (not measured), multi-thread
 behavior, or the cost split between `take()` and the Python touch loop. Group size changes cost only: the counts and
-checks of every N are identical (tests/test_bench_group.py).
+checks of every N are identical (eval/benches/tests/test_bench_group.py).
 
 Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names), `.schema` (name, type, nullable),
 `column(name) -> np.ndarray` (zero-copy view tied to the batch's lifetime; timestamps int64 ns, nulls masked by

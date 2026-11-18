@@ -19,7 +19,7 @@ namespace {
 inline hl7c_status err(int32_t code, int64_t pos) { return hl7c_status{code, pos}; }
 
 // frugal: ISS-184
-// Number of '~' and '^' bytes of v (the lexical value count of bench/SPEC.md): 16-byte blocks where SSE2 exists, scalar tail.
+// Number of '~' and '^' bytes of v (the lexical value count of eval/benches/SPEC.md): 16-byte blocks where SSE2 exists, scalar tail.
 std::int64_t rep_comp_count(std::string_view v) {
   const char* p = v.data();
   const std::size_t n = v.size();
@@ -37,7 +37,7 @@ std::int64_t rep_comp_count(std::string_view v) {
 }
 
 // frugal: ISS-184
-// The tokenize / extract walk of the bench C++ runner (bench/runners/hl7core: process, router off, f32 numbers) over one reused
+// The tokenize / extract walk of the bench C++ runner (eval/benches/runners/hl7core: process, router off, f32 numbers) over one reused
 // Message; counts aggregated into c.
 struct Scanner {
   static constexpr std::uint32_t kObx = hl7core::segment_tag("OBX"), kPid = hl7core::segment_tag("PID"),

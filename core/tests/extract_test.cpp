@@ -2883,7 +2883,7 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // extract/4 equal-work checksum per tests/fixtures file against a committed table (core/tests/extract_oracle.txt), the fast per-change
 // check of the core extract route without the bench: the same walk and plan route as the bench runner's process_eq (benchmark profile
-// bench/profiles/extract4.profile.json value_rules, PlanExtractor::plan, f32/f64 engines, one sequential double sum).
+// eval/benches/profiles/extract4.profile.json value_rules, PlanExtractor::plan, f32/f64 engines, one sequential double sum).
 namespace {
 std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
   const LoadResult lr = load_profile(testutil::read_text(string(HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json"));

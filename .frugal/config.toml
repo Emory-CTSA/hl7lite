@@ -2,7 +2,7 @@
 
 [tests]
 # owner 2026-11-18 (frugal REQ-321): frugal test/verify and the commit gate hold the timing lock shared; tools/gate.py,
-# bench/gate_ab.py and timed runs hold it exclusive, so no test run or rebuild overlaps a speed gate or benchmark.
+# eval/benches/gate_ab.py and timed runs hold it exclusive, so no test run or rebuild overlaps a speed gate or benchmark.
 lock = "build/meas/timing.lock"
 
 [tests.slow]
@@ -13,7 +13,7 @@ pytest = "slow"    # the pytest marker (tools/slow_tests.cmd runs `pytest -m slo
 agent_status_branches = ["batch/*"]  # owner 2026-11-16 (frugal ISS-368): agents may set implemented on batch/* branches
 
 [select]
-include_dirs = ["core/include/hl7core", "schema/generated"]  # bench/glue/CMakeLists.txt HL7_INC (glue has no compile command)
+include_dirs = ["core/include/hl7core", "schema/generated"]  # eval/benches/glue/CMakeLists.txt HL7_INC (glue has no compile command)
 # owner 2026-11-16 (fast dev loop): narrower policy selection (frugal ISS-363, ISS-346)
 component_scope = "changed"
 dependents = "changed"

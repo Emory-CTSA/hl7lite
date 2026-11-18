@@ -7,7 +7,7 @@ Engine flags per runner come from engines() (step 5 A made the new Session the d
 runners still hold the old engine, else they are skipped with a note.
 Before each repeat, waits (bounded, printed) until the other allowed CPUs are quiet: their instantaneous busy CPUs over a
 short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 x
-bench/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
+eval/benches/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
 ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); tools/gate.py
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SYNTH = ROOT / "bench/data/synth"
+SYNTH = ROOT / "eval/benches/data/synth"
 BUSY_FRACTION = 0.25  # owner D5/B4: busy host = other CPUs busier than a quarter of the allowed CPUs (in CPUs)
 WINDOW_S = 0.25  # one busy sample: /proc/stat jiffies over this window
 MAX_WAIT_S = 120.0  # a busy host past this is measured anyway and the row is flagged noisy
