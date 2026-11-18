@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "hl7core/batch.hpp"
+#include "hl7core/canonical.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
@@ -4459,5 +4460,104 @@ TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type
     REQUIRE(r.ex.store_record(two, r.m, b, sb, kObx, r.rep, m).error == SE::none);
     CHECK(m.rows == 2);
     CHECK(b.rows() == 2);
+  }
+}
+
+namespace {
+std::vector<string> site_msgs() {
+  std::vector<string> v;
+  for (const char* f : {"vitals", "alarm", "waveform", "adt"}) v.push_back(golden::slurp(string(HL7CORE_FIXTURES_DIR) + "/" + f + ".hl7"));
+  v.push_back("XYZ|nope");   // message_error (parse)
+  v.push_back("MSH|^~\\&|A|F|R|R|20240102030405-0500||ORM^O01|C2|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+              "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r");   // message_unrouted
+  v.push_back("MSH|^~\\&|A|F|R|R|20240102030405-0500||ORU^R01|C3|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+              "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r");   // no PID: dropped_no_pid
+  return v;
+}
+string counters_text(const SessionReport& r, const Profile& p) {
+  string s;
+  for_each_counter(r, p, [&s](const char* g, std::string_view k, std::int64_t v) { s += string(g) + "." + string(k) + "=" + std::to_string(v) + ";"; });
+  return s;
+}
+}  // namespace
+
+// frugal: verifies ISS-358
+TEST_CASE("site extractor: named outputs resolve (the error carries the index), write only those, and count as a Session",
+          "[extract][site][iss358]") {
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  REQUIRE(lr.ok());
+  const auto idx_of = [&](std::vector<string> names) -> std::size_t {
+    PlanExtractor x{EngineContext()};
+    try {
+      x.open_site(lr.profile, names);
+    } catch (const PlanExtractor::SiteOutputError& e) {
+      return e.index;
+    }
+    return 999;
+  };
+  CHECK(idx_of({"vitals", "nope"}) == 1);
+  CHECK(idx_of({"vitals", "alarm", "vitals"}) == 2);
+  CHECK(idx_of({"adt"}) == 0);   // the adt kind is not an output name: adt_event is
+
+  {  // no names: every output in take() order, with its record
+    PlanExtractor x{EngineContext()};
+    x.open_site(lr.profile, std::span<const string>());
+    std::vector<string> want = x.site_bed_names();
+    for (const SessionFixedOutput& f : SessionOutputs::fixed()) want.emplace_back(f.name);
+    const auto& outs = x.site_outputs();
+    REQUIRE(outs.size() == want.size());
+    for (std::size_t i = 0; i < want.size(); ++i) CHECK(outs[i].name == want[i]);
+    CHECK(outs.back().record == static_cast<int>(HL7C_RECORD_MESSAGE_ERROR));
+    CHECK(outs[outs.size() - 4].record == static_cast<int>(HL7C_RECORD_ADT_EVENT));
+  }
+
+  struct Case {
+    std::vector<string> names;
+    SessionOptions opt;   // the Session the extractor must match
+  };
+  std::vector<Case> cases;
+  cases.push_back({{"patient_to_bed", "vitals", "message_error"}, [] { SessionOptions o; o.kinds = {"vitals"}; o.adt = false; return o; }()});
+  cases.push_back({{"adt_event"}, [] { SessionOptions o; o.no_bed = true; o.patient_to_bed = false; return o; }()});   // no bed kind
+  cases.push_back({{"message_unrouted", "alarm", "waveform", "adt_event", "patient_to_bed"},
+                   [] { SessionOptions o; o.kinds = {"alarm", "waveform"}; return o; }()});
+  for (const Case& c : cases) {
+    INFO(c.names[0]);
+    const auto msgs = site_msgs();
+    Session ref(lr.profile, c.opt);
+    PlanExtractor x{EngineContext()};
+    x.open_site(lr.profile, c.names);
+    std::vector<RecordBatch> mine;
+    for (const auto& o : x.site_outputs()) mine.emplace_back(o.record);
+    std::vector<RecordBatch*> ptrs;
+    for (RecordBatch& b : mine) ptrs.push_back(&b);
+    std::int64_t off = 0;
+    for (const string& m : msgs) {
+      const Session::Outcome a = ref.add(m, off), b = x.store_named_outputs(m, off, ptrs);
+      CHECK((a.kind == b.kind && a.err == b.err && a.rows == b.rows && a.control_id == b.control_id && a.patient_to_bed == b.patient_to_bed &&
+             a.warn == b.warn));
+      off += 100;
+    }
+    CHECK(counters_text(ref.report(), ref.profile()) == counters_text(x.site_report(), x.site_profile()));
+    const SessionOutputs& ro = ref.outputs();
+    for (std::size_t i = 0; i < mine.size(); ++i) {   // each named output equals the Session's batch of that name
+      const string& name = x.site_outputs()[i].name;
+      const RecordBatch* want = nullptr;
+      for (std::size_t k = 0; k < ro.bed_kinds.size(); ++k)
+        if (ro.bed_kinds[k] == name) want = &ro.bed[k];
+      for (const SessionFixedOutput& f : SessionOutputs::fixed())
+        if (name == f.name) want = &(ro.*f.batch);
+      REQUIRE(want);
+      string a, b;
+      write_canonical(*want, a);
+      write_canonical(mine[i], b);
+      CHECK(a == b);
+    }
+    // a wrong count or record
+    std::vector<RecordBatch*> fewer(ptrs.begin(), ptrs.end() - 1);
+    CHECK_THROWS_AS(x.store_named_outputs(msgs[0], 0, fewer), std::invalid_argument);
+    RecordBatch other(static_cast<int>(mine[0].kind() == HL7C_RECORD_ALARM ? HL7C_RECORD_ADT_EVENT : HL7C_RECORD_ALARM));
+    std::vector<RecordBatch*> wrong = ptrs;
+    wrong[0] = &other;
+    CHECK_THROWS_AS(x.store_named_outputs(msgs[0], 0, wrong), std::invalid_argument);
   }
 }

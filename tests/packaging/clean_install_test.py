@@ -66,6 +66,16 @@ def check_shared_consumer(prefix: Path, exe: Path):
     print("    shared: " + run([exe]).strip())
 
 
+# frugal: verifies ISS-384
+def check_plain_include(prefix: Path, src: Path, obj: Path):
+    """The installed public header compiles with only -I<prefix>/include (hl7core_c.h includes "hl7core/hl7core_schema.h"; a
+    find_package consumer also gets include/hl7core from the target, which hid a flat include)."""
+    cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if not cc:
+        sys.exit("FAIL: no C compiler for the plain -I consumer")
+    run([cc, "-std=c11", "-Wall", "-Werror", f"-I{prefix / 'include'}", "-c", src, "-o", obj])
+
+
 # frugal: verifies ISS-313
 def check_wheel_contents(wheel: Path):
     """The wheel ships neither hl7core/bench nor hl7core/testing (nor the _bench / _testing extensions)."""
@@ -122,6 +132,7 @@ def main():
         run(["cmake", "--build", cons / "b"])
         print("    " + run([cons / "b/consumer"]).strip())
         check_shared_consumer(prefix, cons / "b/consumer_shared")
+        check_plain_include(prefix, cons / "consumer.c", cons / "plain_include.o")
 
         step("wheel + sdist")
         wheels, sd = work / "wheels", work / "sdist"

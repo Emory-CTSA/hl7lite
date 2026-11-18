@@ -116,6 +116,7 @@ struct SessionOptions {
   std::vector<std::string> kinds;  // bed kind names to emit; empty: every bed kind of the profile
   bool patient_to_bed = true;
   bool adt = true;
+  bool no_bed = false;             // frugal: ISS-358  emit no bed kind (kinds must be empty): only fixed outputs are named
 };
 
 // The time counters (TimeCounter, report.hpp): TimeErr values 0..kTimeErrSlots-1 (names: time_err_name; 7, 8 retired, never

@@ -1,9 +1,14 @@
 # hl7core C ABI (CON-010): the static hl7core_c and the shared libhl7core-c, both from src/c_api.cpp, with the public header
 # hl7core/cabi/hl7core_c.h. Added by core/CMakeLists.txt after the hl7core target (HL7CORE_GENERATED_DIR is set there). Step-10 S4.
+# frugal: ISS-384  hl7core_c.h includes "hl7core/hl7core_schema.h" (the installed layout, resolved with only -I<prefix>/include); the
+# generated header is flat in the source tree, so the build tree gets a copy at that relative path (refreshed when it changes)
+set(HL7C_BUILD_INCLUDE ${CMAKE_CURRENT_BINARY_DIR}/include)
+configure_file(${HL7CORE_GENERATED_DIR}/hl7core_schema.h ${HL7C_BUILD_INCLUDE}/hl7core/hl7core_schema.h COPYONLY)
 add_library(hl7core_c src/c_api.cpp)
 target_link_libraries(hl7core_c PRIVATE hl7core)
 target_include_directories(hl7core_c PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${HL7C_BUILD_INCLUDE}>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
     $<INSTALL_INTERFACE:include/hl7core>
     $<INSTALL_INTERFACE:include>)
@@ -26,6 +31,7 @@ add_library(hl7core_c_shared SHARED src/c_api.cpp)
 target_link_libraries(hl7core_c_shared PRIVATE hl7core)
 target_include_directories(hl7core_c_shared PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${HL7C_BUILD_INCLUDE}>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
     $<INSTALL_INTERFACE:include/hl7core>
     $<INSTALL_INTERFACE:include>)

@@ -26,7 +26,7 @@ typedef struct hl7cb_eq hl7cb_eq;
 #define HL7CB_EQ_F32 0 /* the array holds float32 */
 #define HL7CB_EQ_F64 1 /* the array holds float64 */
 
-hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out); /* HL7C_E_PROFILE when rejected */
+hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out); /* HL7C_E_SITE when rejected */
 void hl7cb_eq_close(hl7cb_eq* h);
 /* *touched = bytes of every PID/PV1/OBR field; *tokens = 1 + '~' and '^' bytes per non-empty OBX-5; *arrays = decoded arrays in
  * message order. HL7C_E_PARSE when the message does not parse. */

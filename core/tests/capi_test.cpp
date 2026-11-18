@@ -155,13 +155,13 @@ const char kMsg[] =
     "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
     "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r";
 
-// The extractor's named counters as a map (hl7c_extractor_counter until HL7C_E_RANGE).
-std::map<std::string, int64_t> extractor_counters(const hl7c_extractor* e) {
+// The extractor's named counters as a map (hl7c_parse_plan_extractor_counter until HL7C_E_RANGE).
+std::map<std::string, int64_t> extractor_counters(const hl7c_parse_plan_extractor* e) {
   std::map<std::string, int64_t> c;
   for (int32_t i = 0;; ++i) {
     const char* nm = nullptr;
     int64_t v = 0;
-    const hl7c_status st = hl7c_extractor_counter(e, i, &nm, &v);
+    const hl7c_status st = hl7c_parse_plan_extractor_counter(e, i, &nm, &v);
     if (st.code == HL7C_E_RANGE) break;
     REQUIRE(st.code == HL7C_OK);
     c[nm] = v;
@@ -179,12 +179,12 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
                                    {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
                                    {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "TOOLONG", 7, 1, 3).code == HL7C_E_ARG);
-  CHECK(hl7c_extractor_set_extras(e, 4).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "TOOLONG", 7, 1, 3).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 4).code == HL7C_OK);
 
   // the C++ reference
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
@@ -210,10 +210,10 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
     RecordBatch rb{std::span<const ColumnDesc>(descs)};
     BatchReport rep;
     if (rows) {
-      REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
+      REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
       ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
     } else {
-      REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
+      REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
       ex.store_message(m, rb, sb, rep);
       rb.end_row();
     }
@@ -243,11 +243,11 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
       CHECK(c.size() == 16);
       const char* nm = nullptr;
       int64_t v = 0;
-      CHECK(hl7c_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);
-      CHECK(hl7c_extractor_counter(e, 0, nullptr, &v).code == HL7C_E_ARG);
-      CHECK(hl7c_extractor_counter(e, -1, &nm, &v).code == HL7C_E_RANGE);
+      CHECK(hl7c_parse_plan_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);
+      CHECK(hl7c_parse_plan_extractor_counter(e, 0, nullptr, &v).code == HL7C_E_ARG);
+      CHECK(hl7c_parse_plan_extractor_counter(e, -1, &nm, &v).code == HL7C_E_RANGE);
     }
-    hl7c_extractor_reset_report(e);
+    hl7c_parse_plan_extractor_reset_report(e);
     hl7c_batch_free(cb);
   }
 
@@ -255,19 +255,19 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   hl7c_batch* cb = nullptr;
   const hl7c_column_spec wide[] = {cols[0], cols[1], cols[2], cols[3], cols[4], {"extra_col", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
   REQUIRE(hl7c_batch_create_columns(wide, 6, &cb).code == HL7C_OK);
-  auto st = hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
+  auto st = hl7c_parse_plan_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
   CHECK(st.code == HL7C_E_BINDING);
   CHECK(st.position == 5);
   hl7c_batch_free(cb);
   REQUIRE(hl7c_batch_create_columns(cols, 5, &cb).code == HL7C_OK);
-  CHECK(hl7c_extractor_store(e, cb, "not hl7", 7, nullptr, 0).code == HL7C_E_PARSE);
-  CHECK(hl7c_extractor_store(nullptr, cb, "x", 1, nullptr, 0).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_store(e, cb, "not hl7", 7, nullptr, 0).code == HL7C_E_PARSE);
+  CHECK(hl7c_parse_plan_extractor_store(nullptr, cb, "x", 1, nullptr, 0).code == HL7C_E_ARG);
   CHECK(hl7c_batch_row_count(cb) == 0);
   hl7c_batch_free(cb);
-  hl7c_extractor_free(e);
-  hl7c_extractor_free(nullptr);
-  hl7c_extractor* bad = nullptr;
-  CHECK(hl7c_extractor_create("{", -1, &bad).code == HL7C_E_PROFILE);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_parse_plan_extractor_free(nullptr);
+  hl7c_parse_plan_extractor* bad = nullptr;
+  CHECK(hl7c_parse_plan_extractor_create("{", -1, &bad).code == HL7C_E_SITE);
 }
 
 // frugal: verifies ISS-212
@@ -279,17 +279,17 @@ TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / u
   hl7c_batch* bad = nullptr;
   const hl7c_column_spec past[] = {{"x", HL7C_T_UINT32 + 1, HL7C_T_UINT32 + 1, 1}};
   CHECK(hl7c_batch_create_columns(past, 1, &bad).code == HL7C_E_RANGE);
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_bind(e, "PID", 25, 0, 1).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_bind(e, "SPM", 13, 1, 1).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "PID", 25, 0, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "SPM", 13, 1, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
   hl7c_batch* cb = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 3, &cb).code == HL7C_OK);
   const auto put = [&](const std::string& pid25, const std::string& spm13) {
     const std::string t = "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + std::string(25, '|') + pid25 + "\rSPM" +
                           std::string(13, '|') + spm13 + "\r";
-    REQUIRE(hl7c_extractor_store(e, cb, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_store(e, cb, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
   };
   put("12", "4294967295");
   put("-1", "4294967296");
@@ -315,7 +315,7 @@ TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / u
   CHECK((b[0] == 4294967295u && b[2] == 0));
   CHECK(extractor_counters(e).at("numbers.bad") == 2);
   hl7c_batch_free(cb);
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 // frugal: verifies REQ-067
@@ -332,18 +332,18 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
   std::vector<ColumnDesc> descs;
   for (const auto& c : cols) descs.push_back({c.name, static_cast<hl7c_type>(c.type), static_cast<hl7c_type>(c.elem_type), c.nullable != 0});
 
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 4).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH3, 4, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH4, 5, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 6, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX6, 7, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, 0, 0, 1).code == HL7C_E_RANGE);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 3).code == HL7C_E_RANGE);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 0, 2).code == HL7C_E_RANGE);
-  CHECK(hl7c_extractor_set_dictionaries(e, 16).code == HL7C_E_RANGE);
-  CHECK(hl7c_extractor_set_extras(e, 8).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 4).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH3, 4, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH4, 5, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 6, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX6, 7, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, 0, 0, 1).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 3).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 0, 2).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_set_dictionaries(e, 16).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 8).code == HL7C_OK);
 
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
@@ -362,9 +362,9 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
   for (const int flags : {0, 15}) {
     for (const bool rows : {false, true}) {
       INFO("flags " << flags << (rows ? " rows" : " message"));
-      hl7c_extractor_clear_dictionaries(e);
+      hl7c_parse_plan_extractor_clear_dictionaries(e);
       ex.clear_dictionaries();
-      REQUIRE(hl7c_extractor_set_dictionaries(e, flags).code == HL7C_OK);
+      REQUIRE(hl7c_parse_plan_extractor_set_dictionaries(e, flags).code == HL7C_OK);
       ex.set_dictionaries({(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0});
       ex.begin(m);
       hl7c_batch* cb = nullptr;
@@ -372,10 +372,10 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
       RecordBatch rb{std::span<const ColumnDesc>(descs)};
       BatchReport rep;
       if (rows) {
-        REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
+        REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), "OBX", 0).code == HL7C_OK);
         ex.store_rows(m, rb, sb, segment_tag("OBX"), rep);
       } else {
-        REQUIRE(hl7c_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
+        REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), static_cast<int64_t>(text.size()), nullptr, 0).code == HL7C_OK);
         ex.store_message(m, rb, sb, rep);
         rb.end_row();
       }
@@ -388,7 +388,7 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
         for (std::uint32_t i = 0; i < 6; ++i) {
           const char* t = nullptr;
           int64_t n = -1;
-          REQUIRE(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3 + k, i, &t, &n).code == HL7C_OK);
+          REQUIRE(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3 + k, i, &t, &n).code == HL7C_OK);
           CHECK(std::string(t ? t : "", static_cast<size_t>(n)) == std::string(ex.dictionary(dk[k]).text(i)));
         }
         CHECK(ex.dictionary(dk[k]).size() == (flags ? ex.dictionary(dk[k]).size() : 0));
@@ -397,19 +397,19 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
         CHECK(ex.dictionary(K::dict_msh3).size() == 1);   // "APP" interned
         const char* t = nullptr;
         int64_t n = 0;
-        REQUIRE(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &t, &n).code == HL7C_OK);
+        REQUIRE(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &t, &n).code == HL7C_OK);
         CHECK(std::string(t, static_cast<size_t>(n)) == "APP");
       } else {
         for (const auto k : dk) CHECK(ex.dictionary(k).size() == 0);   // default off: nothing interned, columns null
       }
-      hl7c_extractor_reset_report(e);
+      hl7c_parse_plan_extractor_reset_report(e);
       hl7c_batch_free(cb);
     }
   }
   const char* t = nullptr;
   int64_t n = 0;
-  CHECK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_PARTITION_KEY, 0, &t, &n).code == HL7C_E_RANGE);
-  hl7c_extractor_free(e);
+  CHECK(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_PARTITION_KEY, 0, &t, &n).code == HL7C_E_RANGE);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 // ---- ABI 5: bed-centric sessions (ISS-132) ----
@@ -418,10 +418,10 @@ namespace {
 std::string emory_profile_json() { return golden::slurp(std::string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"); }
 std::string fixture_text(const char* name) { return golden::slurp(std::string(HL7CORE_FIXTURES_DIR) + "/" + name); }
 
-hl7c_profile* load_emory() {
+hl7c_site* load_emory() {
   const std::string js = emory_profile_json();
-  hl7c_profile* p = nullptr;
-  REQUIRE(hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &p, nullptr).code == HL7C_OK);
+  hl7c_site* p = nullptr;
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, nullptr).code == HL7C_OK);
   return p;
 }
 
@@ -467,31 +467,31 @@ std::string bed_error_name(int32_t e) {
 // frugal: verifies ISS-132
 // frugal: verifies REQ-068
 TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry code and path", "[capi][bed]") {
-  hl7c_profile_error pe;
-  hl7c_profile* p = nullptr;
+  hl7c_site_error pe;
+  hl7c_site* p = nullptr;
   const char* nokinds = R"({"profile_format":1,"name":"t"})";
-  CHECK(hl7c_profile_load(nokinds, -1, &p, &pe).code == HL7C_E_PROFILE);
+  CHECK(hl7c_site_load(nokinds, -1, &p, &pe).code == HL7C_E_SITE);
   CHECK(p == nullptr);
   CHECK(std::string(pe.name) == "missing_key");
   CHECK(std::string(pe.path) == "/kinds");
-  CHECK(hl7c_profile_load("{", -1, &p, &pe).code == HL7C_E_PROFILE);
+  CHECK(hl7c_site_load("{", -1, &p, &pe).code == HL7C_E_SITE);
   CHECK(pe.code != 0);
-  CHECK(hl7c_profile_load(nullptr, -1, &p, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_site_load(nullptr, -1, &p, nullptr).code == HL7C_E_ARG);
 
   p = load_emory();
-  CHECK(std::string(hl7c_profile_name(p)) == "emory");
-  CHECK(std::string(hl7c_profile_zone(p)) == "America/New_York");
+  CHECK(std::string(hl7c_site_name(p)) == "emory");
+  CHECK(std::string(hl7c_site_zone(p)) == "America/New_York");
   std::vector<std::string> bed, other;
-  for (int32_t i = 0; i < hl7c_profile_kind_count(p); ++i) {
+  for (int32_t i = 0; i < hl7c_site_kind_count(p); ++i) {
     hl7c_kind_info k;
-    REQUIRE(hl7c_profile_kind(p, i, &k).code == HL7C_OK);
+    REQUIRE(hl7c_site_kind(p, i, &k).code == HL7C_OK);
     (k.family == HL7C_FAMILY_BED ? bed : other).push_back(k.name);
     if (std::string(k.name) == "vitals") CHECK((k.record_id == HL7C_RECORD_NUMERIC_SAMPLE && std::string(k.record) == "numeric_sample"));
     if (std::string(k.name) == "adt") CHECK((k.family == HL7C_FAMILY_ADT && k.record_id == HL7C_RECORD_ADT_EVENT));
   }
   CHECK(bed == std::vector<std::string>{"alarm", "vitals", "waveform"});
   hl7c_kind_info k;
-  CHECK(hl7c_profile_kind(p, hl7c_profile_kind_count(p), &k).code == HL7C_E_RANGE);
+  CHECK(hl7c_site_kind(p, hl7c_site_kind_count(p), &k).code == HL7C_E_RANGE);
 
   hl7c_session* s = nullptr;
   const char* bad[] = {"vitals", "adt"};
@@ -505,7 +505,7 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
   const hl7c_status bs = hl7c_session_bed_kind(s, 1, &bk);
   CHECK((bs.code == HL7C_E_RANGE && bs.position == 1 && bk == nullptr));
   CHECK(hl7c_session_bed_kind(s, 0, nullptr).code == HL7C_E_ARG);
-  hl7c_profile_free(p);  // the session holds its own reference
+  hl7c_site_free(p);  // the session holds its own reference
   const std::string v = fixture_text("vitals.hl7");
   hl7c_outcome o;
   REQUIRE(hl7c_session_add(s, v.data(), static_cast<int64_t>(v.size()), 7, &o).code == HL7C_OK);
@@ -528,32 +528,32 @@ TEST_CASE("c abi 5: profile handle, kinds from the profile, load errors carry co
 // frugal: verifies ISS-132
 // ABI 6: add_many (offset = index), one counter enumeration, enum names
 // frugal: verifies ISS-245
-TEST_CASE("c abi 6: hl7c_profile_fixed_offset, fixed and named zone", "[capi][bed]") {
+TEST_CASE("c abi 6: hl7c_site_fixed_offset, fixed and named zone", "[capi][bed]") {
   std::string js = emory_profile_json();
   const std::string named = R"("tz":{"repair":[{"snap_offset_minutes":1}],"zone":"America/New_York"})";
   const std::size_t at = js.find(named);
   REQUIRE(at != std::string::npos);
   js.replace(at, named.size(), R"("tz":{"fixed_offset_minutes":-300})");
-  hl7c_profile* fx = nullptr;
-  REQUIRE(hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &fx, nullptr).code == HL7C_OK);
+  hl7c_site* fx = nullptr;
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &fx, nullptr).code == HL7C_OK);
   int32_t m = 99;
-  CHECK(hl7c_profile_fixed_offset(fx, &m) == 1);
+  CHECK(hl7c_site_fixed_offset(fx, &m) == 1);
   CHECK(m == -300);
-  CHECK(std::string(hl7c_profile_zone(fx)).empty());
-  hl7c_profile_free(fx);
+  CHECK(std::string(hl7c_site_zone(fx)).empty());
+  hl7c_site_free(fx);
 
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   m = 99;
-  CHECK(hl7c_profile_fixed_offset(p, &m) == 0);
+  CHECK(hl7c_site_fixed_offset(p, &m) == 0);
   CHECK(m == 0);
-  CHECK(hl7c_profile_fixed_offset(nullptr, &m) == 0);
-  CHECK(hl7c_profile_fixed_offset(p, nullptr) == 0);
-  hl7c_profile_free(p);
+  CHECK(hl7c_site_fixed_offset(nullptr, &m) == 0);
+  CHECK(hl7c_site_fixed_offset(p, nullptr) == 0);
+  hl7c_site_free(p);
 }
 
 // frugal: verifies ISS-208
 TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   REQUIRE(hl7c_session_bed_count(s) == 3);
@@ -621,14 +621,14 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   CHECK(counter(s, "messages") == 0);
   CHECK(counter(s, "errors.parse") == 0);
   hl7c_session_free(s);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
   hl7c_session_free(nullptr);
-  hl7c_profile_free(nullptr);
+  hl7c_site_free(nullptr);
 }
 
 // frugal: verifies ISS-242
 TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add, add_many, across reset_report)", "[capi][bed]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   const std::string bad = "XYZ|nope";
@@ -681,7 +681,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
   snap(now);
   for (int i = 0; i < HL7C_WARN_COUNT; ++i) CHECK(sum[i] == now[i] - before[i]);
   hl7c_session_free(s);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
 }
 
 // ISS-145/146: the message_unrouted / message_error take slots and the patient_to_bed counters; ABI 6 has one take()
@@ -691,7 +691,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-225
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 15}, {HL7C_ENUM_PROFILE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 15}, {HL7C_ENUM_SITE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
       {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}};
   for (const auto& w : want) {
@@ -705,7 +705,7 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   }
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 0)) == "none");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TAKE, 3)) == "message_error");
-  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PROFILE_ERROR, 1)) == "json_syntax");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 1)) == "json_syntax");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, 11)) == "extras");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 0)) == "dropped_no_pid");  // frugal: ISS-242
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 4)) == "errors");
@@ -734,7 +734,7 @@ TEST_CASE("c abi 6: SN code tables: comparator and separator texts by code, 0 is
 
 // frugal: verifies ISS-223
 TEST_CASE("c abi 6: session counters carry the first too_wide message ordinal and field offset", "[capi][bed]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   CHECK(counter(s, "numbers.first_too_wide_index") == -1);  // none: -1, listed even when 0 messages
@@ -753,11 +753,11 @@ TEST_CASE("c abi 6: session counters carry the first too_wide message ordinal an
   hl7c_session_reset_report(s);
   CHECK(counter(s, "numbers.first_too_wide_index") == -1);
   hl7c_session_free(s);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
 }
 
 // frugal: verifies ISS-269
-// The fold debug sink through the C API (session and extractor) gets the exact lines, no time text; hl7c_extractor_counter reports
+// The fold debug sink through the C API (session and extractor) gets the exact lines, no time text; hl7c_parse_plan_extractor_counter reports
 // time.* (Q4). New_York 2020-11-01: MSH-7 01:50 first seen in the fold window (rule 6), then 01:40 (rule 3b, out of order).
 TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters report time.*", "[capi][bed][fold]") {
   std::vector<std::string> lines;
@@ -771,7 +771,7 @@ TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters
   const std::vector<std::string> want = {"hl7core: fold_unresolved message 0 MSH[1]-7 (rule 6)",
                                          "hl7core: fold_out_of_order message 1 MSH[1]-7 (rule 3b)"};
   {  // session (emory: America/New_York)
-    hl7c_profile* p = load_emory();
+    hl7c_site* p = load_emory();
     hl7c_session* s = nullptr;
     REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
     CHECK(hl7c_session_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
@@ -785,40 +785,40 @@ TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters
     for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_session_add(s, m->data(), static_cast<int64_t>(m->size()), 0, nullptr).code == HL7C_OK);
     CHECK(lines.empty());
     hl7c_session_free(s);
-    hl7c_profile_free(p);
+    hl7c_site_free(p);
   }
   {  // extractor: MSH-7 into (t, p, z); the message ordinal is the batch row
     static const char kNy[] = R"({"profile_format":1,"name":"c","tz":{"zone":"America/New_York"}})";
-    hl7c_extractor* e = nullptr;
-    REQUIRE(hl7c_extractor_create(kNy, static_cast<int64_t>(sizeof kNy - 1), &e).code == HL7C_OK);
-    REQUIRE(hl7c_extractor_bind(e, "MSH", 7, 0, 3).code == HL7C_OK);
+    hl7c_parse_plan_extractor* e = nullptr;
+    REQUIRE(hl7c_parse_plan_extractor_create(kNy, static_cast<int64_t>(sizeof kNy - 1), &e).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_bind(e, "MSH", 7, 0, 3).code == HL7C_OK);
     const hl7c_column_spec cols[] = {{"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1}, {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1},
                                      {"z", HL7C_T_INT16, HL7C_T_INT16, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-    REQUIRE(hl7c_extractor_set_extras(e, 3).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 3).code == HL7C_OK);
     hl7c_batch* b = nullptr;
     REQUIRE(hl7c_batch_create_columns(cols, 4, &b).code == HL7C_OK);
-    CHECK(hl7c_extractor_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
-    REQUIRE(hl7c_extractor_set_debug_log(e, sink, &lines).code == HL7C_OK);
+    CHECK(hl7c_parse_plan_extractor_set_debug_log(nullptr, sink, &lines).code == HL7C_E_ARG);
+    REQUIRE(hl7c_parse_plan_extractor_set_debug_log(e, sink, &lines).code == HL7C_OK);
     lines.clear();
-    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_extractor_store(e, b, m->data(), static_cast<int64_t>(m->size()), nullptr, 0).code == HL7C_OK);
+    for (const std::string* m : {&m1, &m2}) REQUIRE(hl7c_parse_plan_extractor_store(e, b, m->data(), static_cast<int64_t>(m->size()), nullptr, 0).code == HL7C_OK);
     CHECK(lines == want);
     for (const std::string& l : lines) CHECK(l.find("2020") == std::string::npos);
     std::map<std::string, int64_t> c;
     const char* nm = nullptr;
     int64_t v = 0;
-    for (int32_t i = 0; hl7c_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) c[nm] = v;
+    for (int32_t i = 0; hl7c_parse_plan_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) c[nm] = v;
     CHECK(c["time.fold_unresolved"] == 1);
     CHECK(c["time.fold_out_of_order"] == 1);
     CHECK(c.count("time.fold_ambiguous") == 0);   // sparse: zero counters are not listed
-    hl7c_extractor_reset_report(e);
-    for (int32_t i = 0; hl7c_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) CHECK(std::string(nm).rfind("time.", 0) != 0);
+    hl7c_parse_plan_extractor_reset_report(e);
+    for (int32_t i = 0; hl7c_parse_plan_extractor_counter(e, i, &nm, &v).code == HL7C_OK; ++i) CHECK(std::string(nm).rfind("time.", 0) != 0);
     hl7c_batch_free(b);
-    hl7c_extractor_free(e);
+    hl7c_parse_plan_extractor_free(e);
   }
 }
 
 TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   const int32_t nb = hl7c_session_bed_count(s);
@@ -861,13 +861,13 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   hl7c_session_reset_report(s);
   CHECK(counter(s, "patient_to_bed.dropped_no_pid") == 0);
   hl7c_session_free(s);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
 }
 
 // add_many honours caller offsets (as hl7c_session_add); NULL offsets -> message index
 // frugal: verifies ISS-208
 TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   const int32_t nb = hl7c_session_bed_count(s);
@@ -898,7 +898,7 @@ TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
   REQUIRE(hl7c_session_add_many(s, msgs, lens, nullptr, 3, nullptr).code == HL7C_OK);
   CHECK(unrouted_offsets() == std::vector<int64_t>{0, 1, 2});
   hl7c_session_free(s);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
 }
 
 // frugal: verifies ISS-132
@@ -928,26 +928,26 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
 }
 
 // frugal: verifies ISS-283
-TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal the C++ PlanExtractor with the same RowMeta", "[capi]") {
+TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_store equal the C++ PlanExtractor with the same RowMeta", "[capi]") {
   using namespace hl7core;
   using SB = PlanExtractor::StoreBinding;
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ord", HL7C_T_INT32, HL7C_T_INT32, 0},
                                    {"seg", HL7C_T_INT32, HL7C_T_INT32, 0},       {"off", HL7C_T_INT64, HL7C_T_INT64, 0},
                                    {"len", HL7C_T_INT32, HL7C_T_INT32, 0},       {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_SEGMENT, 2, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_RECORD_OFFSET, 3, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_RECORD_LENGTH, 4, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_set_extras(e, 5).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_ROW_SEGMENT, 2, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_RECORD_OFFSET, 3, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_RECORD_LENGTH, 4, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 5).code == HL7C_OK);
   for (const int32_t k : {6, 7, 12}) {   // text, fill: named, not bindable; 12: past the last kind
-    const hl7c_status st = hl7c_extractor_bind_kind(e, k, 1, 1);
+    const hl7c_status st = hl7c_parse_plan_extractor_bind_kind(e, k, 1, 1);
     CHECK(st.code == HL7C_E_RANGE);
     CHECK(st.position == k);
   }
-  CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 2).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 1, 2).code == HL7C_E_RANGE);
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 6)) == "text");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, 7)) == "fill");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, HL7C_ITEM_ROW_ORDINAL)) == "row_ordinal");
@@ -977,7 +977,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
     REQUIRE(hl7c_batch_create_columns(cols, 6, &cb).code == HL7C_OK);
     RecordBatch rb{std::span<const ColumnDesc>(descs)};
     BatchReport rep;
-    REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, rows ? "OBX" : nullptr, 1234).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), len, rows ? "OBX" : nullptr, 1234).code == HL7C_OK);
     if (rows) {
       ex.store_rows(m, rb, sb, segment_tag("OBX"), rep, 0, {}, meta);
     } else {
@@ -1004,75 +1004,75 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_extractor_store equal th
     hl7c_batch_free(cb);
   }
 
-  // hl7c_extractor_store: source_offset 0
+  // hl7c_parse_plan_extractor_store: source_offset 0
   hl7c_batch* cb = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 6, &cb).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, nullptr, 0).code == HL7C_OK);
-  REQUIRE(hl7c_extractor_store(e, cb, text.data(), len, "OBX", 0).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), len, nullptr, 0).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, cb, text.data(), len, "OBX", 0).code == HL7C_OK);
   hl7c_span d{};
   REQUIRE(hl7c_column_data(cb, 3, -1, &d).code == HL7C_OK);
   REQUIRE(d.len == 4);
   for (int64_t r = 0; r < 4; ++r) CHECK(static_cast<const int64_t*>(d.ptr)[r] == 0);
   // len above INT32_MAX with record_length bound: HL7C_E_RANGE position 3, before the message is read
-  const hl7c_status big = hl7c_extractor_store(e, cb, text.data(), int64_t{INT32_MAX} + 1, "OBX", 0);
+  const hl7c_status big = hl7c_parse_plan_extractor_store(e, cb, text.data(), int64_t{INT32_MAX} + 1, "OBX", 0);
   CHECK(big.code == HL7C_E_RANGE);
   CHECK(big.position == 3);
   CHECK(hl7c_batch_row_count(cb) == 4);
   hl7c_batch_free(cb);
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 
   // a wrong column type: HL7C_E_BINDING at the column (int64 row_ordinal, int32 record_offset)
   for (const bool off64 : {false, true}) {
     hl7c_column_spec bad[] = {cols[0], cols[1], cols[2], cols[3], cols[4], cols[5]};
     const int32_t col = off64 ? 3 : 1;
     bad[col].type = bad[col].elem_type = off64 ? HL7C_T_INT32 : HL7C_T_INT64;
-    REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-    CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+    CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
     for (int32_t k = HL7C_ITEM_ROW_ORDINAL; k <= HL7C_ITEM_RECORD_LENGTH; ++k)
-      CHECK(hl7c_extractor_bind_kind(e, k, k - HL7C_ITEM_ROW_ORDINAL + 1, 1).code == HL7C_OK);
-    CHECK(hl7c_extractor_set_extras(e, 5).code == HL7C_OK);
+      CHECK(hl7c_parse_plan_extractor_bind_kind(e, k, k - HL7C_ITEM_ROW_ORDINAL + 1, 1).code == HL7C_OK);
+    CHECK(hl7c_parse_plan_extractor_set_extras(e, 5).code == HL7C_OK);
     REQUIRE(hl7c_batch_create_columns(bad, 6, &cb).code == HL7C_OK);
-    const hl7c_status st = hl7c_extractor_store(e, cb, text.data(), len, "OBX", 0);
+    const hl7c_status st = hl7c_parse_plan_extractor_store(e, cb, text.data(), len, "OBX", 0);
     CHECK(st.code == HL7C_E_BINDING);
     CHECK(st.position == col);
     CHECK(hl7c_batch_row_count(cb) == 0);
     hl7c_batch_free(cb);
-    hl7c_extractor_free(e);
+    hl7c_parse_plan_extractor_free(e);
   }
 }
 
 // frugal: verifies ISS-310
 TEST_CASE("c abi extractor: store forwards the core bind check (no extras column: HL7C_E_BINDING at -1)", "[capi]") {
   const hl7c_column_spec cols[] = {{"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = nullptr;
+  hl7c_parse_plan_extractor* e = nullptr;
   hl7c_batch* cb = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
   REQUIRE(hl7c_batch_create_columns(cols, 2, &cb).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
-  const hl7c_status st = hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  const hl7c_status st = hl7c_parse_plan_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0);
   CHECK(st.code == HL7C_E_BINDING);
   CHECK(st.position == -1);
   CHECK(hl7c_batch_row_count(cb) == 0);
-  CHECK(hl7c_extractor_set_extras(e, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0).code == HL7C_OK);
   CHECK(hl7c_batch_row_count(cb) == 1);
   hl7c_batch_free(cb);
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 // frugal: verifies ISS-229
 TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whole-field text item (no longer null + extras)", "[capi]") {
   const hl7c_column_spec cols[] = {{"obx2", HL7C_T_STRING, HL7C_T_STRING, 1}, {"obx6", HL7C_T_STRING, HL7C_T_STRING, 1},
                                    {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 2, 0, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 6, 1, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 2, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 6, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
   hl7c_batch* b = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 3, &b).code == HL7C_OK);
   const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X|7|5|bpm\r";
-  REQUIRE(hl7c_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code == HL7C_OK);
   hl7c_span d{}, off{}, v{};
   REQUIRE(hl7c_column_data(b, 0, -1, &d).code == HL7C_OK);
   REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
@@ -1087,21 +1087,21 @@ TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whol
   CHECK(rp.at("typed") == 2);
   CHECK(rp.at("extras") >= 1);
   hl7c_batch_free(b);
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 // frugal: verifies ISS-233
 // frugal: verifies ISS-211
 TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions, NaN at index 2; \"\" is null, counted empty", "[capi]") {
   const hl7c_column_spec cols[] = {{"samples", HL7C_T_LIST, HL7C_T_FLOAT32, 0}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = nullptr;
-  REQUIRE(hl7c_extractor_create(nullptr, -1, &e).code == HL7C_OK);
-  CHECK(hl7c_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
-  CHECK(hl7c_extractor_set_extras(e, 1).code == HL7C_OK);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 1).code == HL7C_OK);
   hl7c_batch* b = nullptr;
   REQUIRE(hl7c_batch_create_columns(cols, 2, &b).code == HL7C_OK);
   const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NA|X||1^2^x^-4^5\rOBX|2|NA|X||1^\"\"^3\r";
-  REQUIRE(hl7c_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX", 0).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX", 0).code == HL7C_OK);
   hl7c_span d{}, off{};
   REQUIRE(hl7c_column_offsets(b, 0, -1, &off).code == HL7C_OK);
   REQUIRE(hl7c_column_data(b, 0, 0, &d).code == HL7C_OK);
@@ -1115,14 +1115,14 @@ TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions
   int64_t bad = -1, empty = -1;
   const char* name = nullptr;
   int64_t v = 0;
-  for (int32_t i = 0; hl7c_extractor_counter(e, i, &name, &v).code == HL7C_OK; ++i) {
+  for (int32_t i = 0; hl7c_parse_plan_extractor_counter(e, i, &name, &v).code == HL7C_OK; ++i) {
     if (std::string(name) == "numbers.bad") bad = v;
     if (std::string(name) == "numbers.empty") empty = v;
   }
   CHECK(bad == 1);
   CHECK(empty == 1);
   hl7c_batch_free(b);
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 namespace {
@@ -1150,7 +1150,7 @@ std::string spans_of(const Taken& t) {
 
 // frugal: verifies ISS-237
 TEST_CASE("c abi: freed batches are reused; kept batches stay equal; free after the session and on another thread", "[capi][bed][iss237]") {
-  hl7c_profile* p = load_emory();
+  hl7c_site* p = load_emory();
   hl7c_session* s = nullptr;
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   const std::string corpus = fixture_text("corpus_lf.hl7");
@@ -1195,5 +1195,263 @@ TEST_CASE("c abi: freed batches are reused; kept batches stay equal; free after 
   hl7c_session_free(s);            // batches outlive the session (ASan: no use after free)
   CHECK(spans_of(*late) == want);
   delete late;
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
+}
+
+// ---- ABI 7: the site (multi-output) extractor (ISS-358) ----
+namespace {
+
+// the messages of the equality tests: the corpus, an unparsable one, an unknown kind, an ORU without PID
+std::vector<std::pair<std::string, int64_t>> site_messages() {
+  const std::string corpus = fixture_text("corpus_lf.hl7");
+  std::vector<int64_t> off(8), len(8);
+  int64_t n = 0;
+  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 8, &n).code ==
+          HL7C_OK);
+  std::vector<std::pair<std::string, int64_t>> out;
+  for (int64_t i = 0; i < n; ++i) out.emplace_back(corpus.substr(static_cast<std::size_t>(off[static_cast<std::size_t>(i)]),
+                                                                 static_cast<std::size_t>(len[static_cast<std::size_t>(i)])), off[static_cast<std::size_t>(i)]);
+  out.emplace_back("XYZ|nope", 1000);
+  out.emplace_back("MSH|^~\\&|A|F|R|R|20240102030405-0500||ORM^O01|C2|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                   "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r", 1100);
+  out.emplace_back("MSH|^~\\&|A|F|R|R|20240102030405-0500||ORU^R01|C3|P|2.6\rPV1|1|I|EUH-4TN-T434\r"
+                   "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r", 1200);
+  return out;
+}
+
+// every counter "name=value" of a site extractor (hl7c_parse_plan_extractor_counter) or of a session, in order
+std::string counters_of(const hl7c_parse_plan_extractor* e) {
+  std::string s;
+  for (int32_t i = 0;; ++i) {
+    const char* n = nullptr;
+    int64_t v = 0;
+    const hl7c_status st = hl7c_parse_plan_extractor_counter(e, i, &n, &v);
+    if (st.code == HL7C_E_RANGE) break;
+    REQUIRE(st.code == HL7C_OK);
+    s += std::string(n) + "=" + std::to_string(v) + ";";
+  }
+  return s;
+}
+std::string counters_of(const hl7c_session* e) {
+  std::string s;
+  for (int32_t i = 0;; ++i) {
+    const char* n = nullptr;
+    int64_t v = 0;
+    const hl7c_status st = hl7c_session_counter(e, i, &n, &v);
+    if (st.code == HL7C_E_RANGE) break;
+    REQUIRE(st.code == HL7C_OK);
+    s += std::string(n) + "=" + std::to_string(v) + ";";
+  }
+  return s;
+}
+
+// A session fed the messages and its taken batches, for comparison
+struct SessionRun {
+  hl7c_session* s = nullptr;
+  Taken t;
+  std::vector<hl7c_outcome> o;
+  std::vector<std::string> kinds, ctrl;
+  SessionRun(const hl7c_site* p, const std::vector<std::pair<std::string, int64_t>>& msgs, const char* const* bed = nullptr,
+             int32_t nbed = 0, int32_t flags = 0) {
+    REQUIRE(hl7c_session_create(p, bed, nbed, flags, &s).code == HL7C_OK);
+    for (const auto& m : msgs) {
+      hl7c_outcome oc;
+      REQUIRE(hl7c_session_add(s, m.first.data(), static_cast<int64_t>(m.first.size()), m.second, &oc).code == HL7C_OK);
+      kinds.emplace_back(oc.kind, static_cast<std::size_t>(oc.kind_len));
+      ctrl.emplace_back(oc.control_id, static_cast<std::size_t>(oc.control_id_len));
+      o.push_back(oc);
+    }
+    take_all(s, t);
+  }
+  ~SessionRun() { hl7c_session_free(s); }
+};
+
+}  // namespace
+
+// frugal: verifies ISS-358
+TEST_CASE("c abi 7: site extractor over every output equals a session (batches, outcomes, counters)", "[capi][bed][iss358]") {
+  hl7c_site* p = load_emory();
+  const auto msgs = site_messages();
+  SessionRun ref(p, msgs);
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_open(p, nullptr, 0, &e).code == HL7C_OK);
+  hl7c_site_free(p);   // the extractor holds its own reference
+  const int32_t n = hl7c_parse_plan_extractor_output_count(e);
+  REQUIRE(n == static_cast<int32_t>(ref.t.b.size()));
+  const int32_t nb = n - HL7C_SESSION_TAKE_FIXED;
+  for (int32_t i = 0; i < n; ++i) {   // names: the bed kinds, then the HL7C_ENUM_TAKE names
+    const char* name = nullptr;
+    REQUIRE(hl7c_parse_plan_extractor_output_name(e, i, &name).code == HL7C_OK);
+    if (i < nb) {
+      const char* bk = nullptr;
+      REQUIRE(hl7c_session_bed_kind(ref.s, i, &bk).code == HL7C_OK);
+      CHECK(std::string(name) == bk);
+    } else {
+      CHECK(std::string(name) == hl7c_enum_name(HL7C_ENUM_TAKE, static_cast<uint32_t>(i - nb)));
+    }
+  }
+  Taken mine;   // one batch per output, of the output's record (the session's batch kinds)
+  for (int32_t i = 0; i < n; ++i) {
+    hl7c_batch* b = nullptr;
+    int32_t rec = -1;
+    if (i < nb) {
+      const char* name = nullptr;
+      hl7c_parse_plan_extractor_output_name(e, i, &name);
+      rec = std::string(name) == "vitals" ? HL7C_RECORD_NUMERIC_SAMPLE : std::string(name) == "alarm" ? HL7C_RECORD_ALARM : HL7C_RECORD_WAVEFORM_SEGMENT;
+    } else {
+      rec = i - nb == 0 ? HL7C_RECORD_ADT_EVENT : i - nb == 1 ? HL7C_RECORD_PATIENT_TO_BED : i - nb == 2 ? HL7C_RECORD_MESSAGE_UNROUTED : HL7C_RECORD_MESSAGE_ERROR;
+    }
+    REQUIRE(hl7c_batch_create(rec, &b).code == HL7C_OK);
+    mine.b.push_back(b);
+  }
+  for (std::size_t m = 0; m < msgs.size(); ++m) {
+    hl7c_outcome oc;
+    REQUIRE(hl7c_parse_plan_extractor_store_outputs(e, msgs[m].first.data(), static_cast<int64_t>(msgs[m].first.size()), msgs[m].second,
+                                                    mine.b.data(), &oc).code == HL7C_OK);
+    CHECK(std::string(oc.kind, static_cast<std::size_t>(oc.kind_len)) == ref.kinds[m]);
+    CHECK(std::string(oc.control_id, static_cast<std::size_t>(oc.control_id_len)) == ref.ctrl[m]);
+    CHECK((oc.error == ref.o[m].error && oc.rows == ref.o[m].rows && oc.patient_to_bed == ref.o[m].patient_to_bed));
+    for (int w = 0; w < HL7C_WARN_COUNT; ++w) CHECK(oc.warn[w] == ref.o[m].warn[w]);
+  }
+  CHECK(spans_of(mine) == spans_of(ref.t));
+  CHECK(counters_of(e) == counters_of(ref.s));
+  CHECK(hl7c_parse_plan_extractor_reset_stream(e).code == HL7C_OK);
+  hl7c_parse_plan_extractor_reset_report(e);
+  CHECK(counters_of(e) != counters_of(ref.s));
+  CHECK(hl7c_parse_plan_extractor_set_debug_log(e, nullptr, nullptr).code == HL7C_OK);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_parse_plan_extractor_free(nullptr);
+}
+
+// frugal: verifies ISS-358
+TEST_CASE("c abi 7: site extractor with some outputs, in the caller's order, emits those and nothing else", "[capi][bed][iss358]") {
+  hl7c_site* p = load_emory();
+  const auto msgs = site_messages();
+  const char* vitals_only[] = {"vitals"};   // the session the first extractor below matches: no other bed kind, no adt_event
+  SessionRun ref(p, msgs, vitals_only, 1, HL7C_SESSION_NO_ADT);
+  const int32_t nb = hl7c_session_bed_count(ref.s);
+  auto ref_of = [&](const char* name) -> const hl7c_batch* {
+    for (int32_t i = 0; i < nb; ++i) {
+      const char* bk = nullptr;
+      hl7c_session_bed_kind(ref.s, i, &bk);
+      if (std::string(bk) == name) return ref.t.b[static_cast<std::size_t>(i)];
+    }
+    for (uint32_t k = 0; k < HL7C_SESSION_TAKE_FIXED; ++k)
+      if (std::string(hl7c_enum_name(HL7C_ENUM_TAKE, k)) == name) return ref.t.b[static_cast<std::size_t>(nb) + k];
+    return nullptr;
+  };
+  const char* want[] = {"patient_to_bed", "vitals", "message_error"};   // not the profile order; no adt_event, no unrouted
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_open(p, want, 3, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_output_count(e) == 3);
+  Taken mine;
+  const int32_t recs[] = {HL7C_RECORD_PATIENT_TO_BED, HL7C_RECORD_NUMERIC_SAMPLE, HL7C_RECORD_MESSAGE_ERROR};
+  for (int i = 0; i < 3; ++i) {
+    const char* name = nullptr;
+    REQUIRE(hl7c_parse_plan_extractor_output_name(e, i, &name).code == HL7C_OK);
+    CHECK(std::string(name) == want[i]);
+    hl7c_batch* b = nullptr;
+    REQUIRE(hl7c_batch_create(recs[i], &b).code == HL7C_OK);
+    mine.b.push_back(b);
+  }
+  for (const auto& m : msgs)
+    REQUIRE(hl7c_parse_plan_extractor_store_outputs(e, m.first.data(), static_cast<int64_t>(m.first.size()), m.second, mine.b.data(),
+                                                    nullptr).code == HL7C_OK);
+  for (int i = 0; i < 3; ++i) CHECK(spans_of(mine.b[static_cast<std::size_t>(i)]) == spans_of(ref_of(want[i])));
+  CHECK(counters_of(e) == counters_of(ref.s));   // an output left out is still counted
+  hl7c_parse_plan_extractor_free(e);
+
+  const char* none_bed[] = {"adt_event"};   // no bed kind named: none emitted
+  REQUIRE(hl7c_parse_plan_extractor_open(p, none_bed, 1, &e).code == HL7C_OK);
+  hl7c_batch* ab = nullptr;
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_ADT_EVENT, &ab).code == HL7C_OK);
+  for (const auto& m : msgs)
+    REQUIRE(hl7c_parse_plan_extractor_store_outputs(e, m.first.data(), static_cast<int64_t>(m.first.size()), m.second, &ab, nullptr).code ==
+            HL7C_OK);
+  SessionRun adt_ref(p, msgs, nullptr, 0, HL7C_SESSION_NO_PATIENT_TO_BED);
+  CHECK(spans_of(ab) == spans_of(adt_ref.t.b[static_cast<std::size_t>(hl7c_session_bed_count(adt_ref.s))]));   // adt_event follows the beds
+  hl7c_batch_free(ab);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies ISS-358
+// frugal: verifies ISS-368
+TEST_CASE("c abi 7: site extractor errors and the two modes refuse each other's calls", "[capi][bed][iss358]") {
+  hl7c_site* p = load_emory();
+  hl7c_parse_plan_extractor* e = nullptr;
+  CHECK((hl7c_parse_plan_extractor_open(p, nullptr, 0, nullptr).code == HL7C_E_ARG));
+  CHECK((hl7c_parse_plan_extractor_open(nullptr, nullptr, 0, &e).code == HL7C_E_ARG && e == nullptr));
+  CHECK((hl7c_parse_plan_extractor_open(p, nullptr, 2, &e).code == HL7C_E_ARG && e == nullptr));
+  CHECK((hl7c_parse_plan_extractor_open(p, nullptr, -1, &e).code == HL7C_E_ARG));
+  const char* unknown[] = {"vitals", "nope"};
+  hl7c_status st = hl7c_parse_plan_extractor_open(p, unknown, 2, &e);
+  CHECK((st.code == HL7C_E_RANGE && st.position == 1 && e == nullptr));
+  const char* twice[] = {"vitals", "alarm", "vitals"};
+  st = hl7c_parse_plan_extractor_open(p, twice, 3, &e);
+  CHECK((st.code == HL7C_E_RANGE && st.position == 2));
+  const char* adt_kind[] = {"adt"};   // the profile's adt kind is not an output name: adt_event is
+  CHECK((hl7c_parse_plan_extractor_open(p, adt_kind, 1, &e).code == HL7C_E_RANGE));
+  const char* nulled[] = {"vitals", nullptr};
+  CHECK((hl7c_parse_plan_extractor_open(p, nulled, 2, &e).code == HL7C_E_ARG));
+
+  const char* two[] = {"vitals", "message_error"};
+  REQUIRE(hl7c_parse_plan_extractor_open(p, two, 2, &e).code == HL7C_OK);
+  const char* nm = nullptr;
+  st = hl7c_parse_plan_extractor_output_name(e, 2, &nm);
+  CHECK((st.code == HL7C_E_RANGE && st.position == 2 && nm == nullptr));
+  CHECK(hl7c_parse_plan_extractor_output_name(e, -1, &nm).code == HL7C_E_RANGE);
+  CHECK(hl7c_parse_plan_extractor_output_name(e, 0, nullptr).code == HL7C_E_ARG);
+  // plan-mode calls on a site extractor
+  hl7c_batch* b[2] = {nullptr, nullptr};
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_NUMERIC_SAMPLE, &b[0]).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_MESSAGE_ERROR, &b[1]).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_ROW_ORDINAL, 0, 1).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_set_dictionaries(e, 1).code == HL7C_E_ARG);
+  const char* tx = nullptr;
+  int64_t tl = 0;
+  CHECK(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3, 0, &tx, &tl).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 0).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_store(e, b[0], "MSH|", 4, nullptr, 0).code == HL7C_E_ARG);
+  hl7c_parse_plan_extractor_clear_dictionaries(e);   // a no-op on a site extractor
+  // store_outputs arguments
+  const std::string v = fixture_text("vitals.hl7");
+  const int64_t vl = static_cast<int64_t>(v.size());
+  CHECK(hl7c_parse_plan_extractor_store_outputs(nullptr, v.data(), vl, 0, b, nullptr).code == HL7C_E_ARG);
+  CHECK((hl7c_parse_plan_extractor_store_outputs(e, nullptr, vl, 0, b, nullptr).position == 1));
+  CHECK((hl7c_parse_plan_extractor_store_outputs(e, v.data(), -1, 0, b, nullptr).code == HL7C_E_ARG));
+  CHECK((hl7c_parse_plan_extractor_store_outputs(e, v.data(), vl, 0, nullptr, nullptr).code == HL7C_E_ARG));
+  hl7c_batch* swapped[2] = {b[1], b[0]};   // not the outputs' records
+  st = hl7c_parse_plan_extractor_store_outputs(e, v.data(), vl, 0, swapped, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 4));
+  hl7c_batch* holed[2] = {b[0], nullptr};
+  CHECK(hl7c_parse_plan_extractor_store_outputs(e, v.data(), vl, 0, holed, nullptr).code == HL7C_E_ARG);
+  hl7c_batch* same[2] = {b[0], b[0]};
+  CHECK(hl7c_parse_plan_extractor_store_outputs(e, v.data(), vl, 0, same, nullptr).code == HL7C_E_ARG);
+  CHECK((hl7c_batch_row_count(b[0]) == 0 && hl7c_batch_row_count(b[1]) == 0));   // nothing stored by the refused calls
+  hl7c_outcome oc;
+  CHECK(hl7c_parse_plan_extractor_store_outputs(e, v.data(), vl, 0, b, &oc).code == HL7C_OK);
+  CHECK((oc.error == HL7C_SESSION_OK && hl7c_batch_row_count(b[0]) == 2));
+  hl7c_batch_free(b[0]);
+  hl7c_batch_free(b[1]);
+  hl7c_parse_plan_extractor_free(e);
+
+  // site calls on a plan extractor
+  hl7c_parse_plan_extractor* pe = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &pe).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_output_count(pe) == 0);
+  CHECK(hl7c_parse_plan_extractor_output_count(nullptr) == 0);
+  CHECK(hl7c_parse_plan_extractor_output_name(pe, 0, &nm).code == HL7C_E_ARG);
+  hl7c_batch* pb = nullptr;
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_NUMERIC_SAMPLE, &pb).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_store_outputs(pe, v.data(), vl, 0, &pb, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_reset_stream(pe).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_reset_stream(nullptr).code == HL7C_E_ARG);
+  hl7c_batch_free(pb);
+  hl7c_parse_plan_extractor_free(pe);
+  // the renamed error code and enum group (ISS-368)
+  CHECK(hl7c_parse_plan_extractor_create("{", -1, &pe).code == HL7C_E_SITE);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 0)) == "ok");
+  hl7c_site_free(p);
 }

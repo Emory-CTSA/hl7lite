@@ -69,7 +69,7 @@ hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out)
   if (!profile_json) return st(HL7C_E_ARG, 1);
   if (!out) return st(HL7C_E_ARG, 3);
   const hl7core::LoadResult lr = hl7core::load_profile(std::string_view(profile_json, static_cast<std::size_t>(len)));
-  if (!lr.ok()) return st(HL7C_E_PROFILE, -1);
+  if (!lr.ok()) return st(HL7C_E_SITE, -1);
   try {
     auto h = std::make_unique<hl7cb_eq>();
     h->ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});

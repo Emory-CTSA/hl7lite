@@ -64,9 +64,9 @@ int main(int argc, char** argv) {
     tiny_msgs[i] = "X";
     tiny_lens[i] = 1;
   }
-  hl7c_profile* p = NULL;
-  hl7c_profile_error pe;
-  die("profile", hl7c_profile_load(prof, plen, &p, &pe));
+  hl7c_site* p = NULL;
+  hl7c_site_error pe;
+  die("profile", hl7c_site_load(prof, plen, &p, &pe));
   double best[3] = {1e30, 1e30, 1e30};
   for (int r = 0; r < reps; ++r) {
     for (int mode = 0; mode < 2; ++mode) {
@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
   printf("single_us=%.4f group_us=%.4f take_us=%.4f tiny_single_us=%.4f tiny_group_us=%.4f messages=%lld\n",
          1e6 * best[0] / (double)n, 1e6 * best[1] / (double)n, 1e6 * best[2] / (double)n, 1e6 * tiny[0] / (double)n,
          1e6 * tiny[1] / (double)n, (long long)n);
-  hl7c_profile_free(p);
+  hl7c_site_free(p);
   free(oc); free(tiny_lens); free(lens); free(tiny_msgs); free(msgs);
   free(off); free(len); free(buf); free(prof);
   return 0;

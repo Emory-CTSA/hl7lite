@@ -26,7 +26,7 @@
 #include "hl7core/canonical.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/cabi/hl7core_c.h"   // status codes only (HL7C_E_PARSE = what hl7c_extractor_store returns)
+#include "hl7core/cabi/hl7core_c.h"   // status codes only (HL7C_E_PARSE = what hl7c_parse_plan_extractor_store returns)
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/session.hpp"
@@ -124,7 +124,7 @@ const ColumnDesc kCols[] = {
 
 string run_extract(const std::vector<Fixture>& fx) {
   using K = PlanExtractor::StoreBinding;
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_extractor_create(NULL)
+  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_parse_plan_extractor_create(NULL)
   REQUIRE(lr.ok());
   TimeParser tp(*lr.profile);
   EngineContext ctx(tp);

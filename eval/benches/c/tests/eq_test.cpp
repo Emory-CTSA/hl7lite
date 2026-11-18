@@ -33,7 +33,7 @@ TEST_CASE("eq: eq_run counts, arrays, errors", "[eq]") {
   const std::string prof((std::istreambuf_iterator<char>(f)), {});
   REQUIRE(!prof.empty());
   hl7cb_eq* h = nullptr;
-  REQUIRE(hl7cb_eq_open("not json", 8, &h).code == HL7C_E_PROFILE);
+  REQUIRE(hl7cb_eq_open("not json", 8, &h).code == HL7C_E_SITE);
   REQUIRE(hl7cb_eq_open(prof.data(), static_cast<int64_t>(prof.size()), &h).code == HL7C_OK);
   const std::string m = "MSH|^~\\&|A\rPID|1||MRN7\rOBX|1|NM|HR||72~73^74|bpm\rOBX|2|ST|T||ab~c";
   uint64_t touched = 0;

@@ -72,12 +72,13 @@ py::object debug_logger() { return py::module_::import("logging").attr("getLogge
 
 // frugal: REQ-067
 struct Extractor {
-  hl7c_extractor* e = nullptr;
+  hl7c_parse_plan_extractor* e = nullptr;
+  bool site = false;  // ISS-358: made by Extractor.open (outputs, store_outputs, the Session report shape)
   py::object debug;   // ISS-269: debug_sink's target (~Extractor frees e before the members go)
   Extractor() = default;
   Extractor(const Extractor&) = delete;
   Extractor& operator=(const Extractor&) = delete;
-  ~Extractor() { hl7c_extractor_free(e); }
+  ~Extractor() { hl7c_parse_plan_extractor_free(e); }
 };
 
 // Index of `name` in an hl7c_enum_name group (gaps allowed up to 64 slots), or -1. frugal: ISS-225
@@ -156,11 +157,11 @@ py::list column_strings(py::object& self, int col, int child, bool text) {
 // frugal: REQ-033
 // ABI 5 profile handle: immutable, shared by every Session (any thread).
 struct Profile {
-  hl7c_profile* p = nullptr;
+  hl7c_site* p = nullptr;
   Profile() = default;
   Profile(const Profile&) = delete;
   Profile& operator=(const Profile&) = delete;
-  ~Profile() { hl7c_profile_free(p); }
+  ~Profile() { hl7c_site_free(p); }
 };
 
 // frugal: ISS-132
@@ -217,13 +218,15 @@ void split_spans(std::string_view v, int32_t mode, std::vector<int64_t>& off, st
 
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
 // goes to d[group][key], a name without a group to d[name]. frugal: ISS-208
-py::dict report(const hl7c_session* s) {
+// frugal: ISS-358  counter(i, &name, &value) is hl7c_session_counter or, of a site extractor, hl7c_parse_plan_extractor_counter
+template <class Counter>
+py::dict report_of(Counter&& counter) {
   py::dict d;
   for (const char* g : {"numbers", "rows", "errors", "time", "patient_to_bed"}) d[g] = py::dict();
   for (int32_t i = 0;; ++i) {
     const char* n = nullptr;
     int64_t v = 0;
-    const hl7c_status st = hl7c_session_counter(s, i, &n, &v);
+    const hl7c_status st = counter(i, &n, &v);
     if (st.code == HL7C_E_RANGE && st.position == i) break;
     check(st, "report");
     const std::string_view name(n);
@@ -240,6 +243,26 @@ py::dict report(const hl7c_session* s) {
     }
   }
   return d;
+}
+
+py::dict report(const hl7c_session* s) {
+  return report_of([s](int32_t i, const char** n, int64_t* v) { return hl7c_session_counter(s, i, n, v); });
+}
+
+// -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242), None when all zero (ISS-294))
+// frugal: ISS-358  Session.add's and Extractor.store_outputs' result
+py::tuple outcome_tuple(const hl7c_outcome& o) {
+  // frugal: ISS-294  None when every count is zero (Session.add maps it to a shared zero tuple): no tuple built per clean message
+  py::object w = py::none();
+  bool any = false;
+  for (int i = 0; i < HL7C_WARN_COUNT; ++i) any = any || o.warn[i] != 0;
+  if (any) {
+    py::tuple t(HL7C_WARN_COUNT);
+    for (int i = 0; i < HL7C_WARN_COUNT; ++i) t[static_cast<size_t>(i)] = o.warn[i];
+    w = std::move(t);
+  }
+  return py::make_tuple(py::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
+                        py::str(o.control_id, static_cast<size_t>(o.control_id_len)), w);
 }
 
 py::list names(hl7c_enum_group group) {
@@ -308,10 +331,20 @@ PYBIND11_MODULE(_core, m) {
 
   // frugal: REQ-067
   // columns: list of (name, type[, nullable[, elem_type]]); type/elem_type are names ("float32", "list", "extras", ...) or hl7c_type ints.
-  m.def("new_batch", [](const py::list& columns) {
+  // frugal: ISS-358  a record name ("numeric_sample", "patient_to_bed", ...) instead: an empty batch of that record, an output batch of
+  // Extractor.store_outputs
+  m.def("new_batch", [](const py::object& columns) {
+    if (py::isinstance<py::str>(columns)) {
+      const std::string rec = columns.cast<std::string>();
+      const int32_t r = enum_index(HL7C_ENUM_RECORD, rec);
+      if (r < 0) throw std::invalid_argument("new_batch: unknown record: " + rec);
+      auto rb = std::make_unique<Batch>();
+      check(hl7c_batch_create(r, &rb->b), "new_batch");
+      return rb;
+    }
     std::vector<std::string> names;
     std::vector<hl7c_column_spec> specs;
-    for (const auto& item : columns) {
+    for (const auto& item : py::cast<py::list>(columns)) {
       py::tuple t = py::cast<py::tuple>(item);
       if (t.size() < 2 || t.size() > 4) throw std::invalid_argument("column spec: (name, type[, nullable[, elem_type]])");
       names.push_back(t[0].cast<std::string>());
@@ -330,54 +363,100 @@ PYBIND11_MODULE(_core, m) {
       .def(py::init([](py::object profile_json) {
         auto x = std::make_unique<Extractor>();
         if (profile_json.is_none()) {
-          check(hl7c_extractor_create(nullptr, -1, &x->e), "Extractor");
+          check(hl7c_parse_plan_extractor_create(nullptr, -1, &x->e), "Extractor");
         } else {
           const std::string js = profile_json.cast<std::string>();
-          check(hl7c_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "Extractor");
+          check(hl7c_parse_plan_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "Extractor");
         }
         x->debug = debug_logger();
-        check(hl7c_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor");   // frugal: ISS-269
+        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor");   // frugal: ISS-269
         return x;
       }), py::arg("profile_json") = py::none())
+      // frugal: ISS-358  the site extractor: site = a Profile (or hl7core.Profile), outputs = names or None (every output)
+      .def_static("open", [](const py::object& site, const py::object& outputs) {
+        const py::object raw = py::hasattr(site, "_raw") ? site.attr("_raw") : site;
+        const auto p = raw.cast<std::shared_ptr<Profile>>();
+        std::vector<std::string> names;
+        if (!outputs.is_none())
+          for (const auto& k : outputs) names.push_back(k.cast<std::string>());
+        std::vector<const char*> ptrs;
+        for (const auto& n : names) ptrs.push_back(n.c_str());
+        auto x = std::make_unique<Extractor>();
+        const hl7c_status st = hl7c_parse_plan_extractor_open(p->p, ptrs.empty() ? nullptr : ptrs.data(), static_cast<int32_t>(ptrs.size()),
+                                                              &x->e);
+        if (st.code == HL7C_E_RANGE)
+          throw std::invalid_argument("outputs: unknown or repeated output: " + names.at(static_cast<std::size_t>(st.position)));
+        check(st, "Extractor.open");
+        x->site = true;
+        x->debug = debug_logger();
+        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor.open");
+        return x;
+      }, py::arg("site"), py::arg("outputs") = py::none())
+      .def("outputs", [](const Extractor& s) {
+        py::list l;
+        for (int32_t i = 0; i < hl7c_parse_plan_extractor_output_count(s.e); ++i) {
+          const char* n = nullptr;
+          check(hl7c_parse_plan_extractor_output_name(s.e, i, &n), "outputs");
+          l.append(n);
+        }
+        return l;
+      })
+      // batches: one Batch per output, in outputs() order, each of the output's record (new_batch("<record>")); -> Session.add's tuple
+      .def("store_outputs", [](Extractor& s, const py::object& msg, const py::sequence& batches, int64_t source_offset) {
+        const std::string_view v = msg_view(msg);
+        std::vector<hl7c_batch*> bs;
+        for (const auto& b : batches) bs.push_back(b.cast<Batch&>().b);
+        if (static_cast<int32_t>(bs.size()) != hl7c_parse_plan_extractor_output_count(s.e))
+          throw std::invalid_argument("store_outputs: one batch per output");
+        hl7c_outcome o;
+        check(hl7c_parse_plan_extractor_store_outputs(s.e, v.data(), static_cast<int64_t>(v.size()), source_offset, bs.data(), &o),
+              "store_outputs");
+        return outcome_tuple(o);
+      }, py::arg("message"), py::arg("batches"), py::arg("source_offset") = 0)
+      .def("reset_stream", [](Extractor& s) { check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
       .def("bind", [](Extractor& s, const std::string& segment, int field, int col, int ncols) {
-        check(hl7c_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
+        check(hl7c_parse_plan_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, py::arg("segment"), py::arg("field"), py::arg("col"), py::arg("ncols") = 1)
       .def("bind_kind", [](Extractor& s, const std::string& kind, int col) {
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, kind);  // frugal: ISS-225  0 is "none": not bindable
         if (k > 0) {
-          check(hl7c_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
+          check(hl7c_parse_plan_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
           return;
         }
         throw std::invalid_argument("unknown item kind: " + kind);
       }, py::arg("kind"), py::arg("col"))
       .def("set_dictionaries", [](Extractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
-        check(hl7c_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
+        check(hl7c_parse_plan_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
       }, py::arg("obx3") = false, py::arg("obx6") = false, py::arg("msh3") = false, py::arg("msh4") = false)
-      .def("clear_dictionaries", [](Extractor& s) { hl7c_extractor_clear_dictionaries(s.e); })
+      .def("clear_dictionaries", [](Extractor& s) { hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
       .def("dictionary_text", [](Extractor& s, const std::string& kind, uint32_t index) {
         // "obx3" .. "msh4" = the dict_* item kinds without the prefix (frugal: ISS-225)
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, "dict_" + kind);
         if (k > 0) {
           const char* t = nullptr;
           int64_t n = 0;
-          check(hl7c_extractor_dictionary_text(s.e, k, index, &t, &n), "dictionary_text");
+          check(hl7c_parse_plan_extractor_dictionary_text(s.e, k, index, &t, &n), "dictionary_text");
           return std::string(t ? t : "", static_cast<size_t>(n));
         }
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, py::arg("kind"), py::arg("index"))
-      .def("set_extras", [](Extractor& s, int col) { check(hl7c_extractor_set_extras(s.e, col), "set_extras"); })
+      .def("set_extras", [](Extractor& s, int col) { check(hl7c_parse_plan_extractor_set_extras(s.e, col), "set_extras"); })
       // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
       .def("store_message", [](Extractor& s, Batch& b, const py::object& text, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
-        check(hl7c_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), nullptr, source_offset), "store_message");
+        check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), nullptr, source_offset), "store_message");
       }, py::arg("batch"), py::arg("message"), py::arg("source_offset") = 0)
       .def("store_rows", [](Extractor& s, Batch& b, const py::object& text, const std::string& row_segment, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
-        check(hl7c_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str(), source_offset), "store_rows");
+        check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str(), source_offset), "store_rows");
       }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX", py::arg("source_offset") = 0)
-      .def("report", [](Extractor& s) {
+      .def("report", [](Extractor& s) -> py::dict {
+        if (s.site) {   // frugal: ISS-358  the Session.report shape
+          const hl7c_parse_plan_extractor* e = s.e;
+          return report_of([e](int32_t i, const char** n, int64_t* v) { return hl7c_parse_plan_extractor_counter(e, i, n, v); });
+        }
         // frugal: ISS-224  from the named-counter enumeration; "numbers." keys lose the prefix, error = too_wide > 0;
         // frugal: ISS-269  "time.<name>" goes to d["time"][name] (nonzero only), as Session.report()
         py::dict d, time;
@@ -386,7 +465,7 @@ PYBIND11_MODULE(_core, m) {
         for (int32_t i = 0;; ++i) {
           const char* n = nullptr;
           int64_t v = 0;
-          const hl7c_status st = hl7c_extractor_counter(s.e, i, &n, &v);
+          const hl7c_status st = hl7c_parse_plan_extractor_counter(s.e, i, &n, &v);
           if (st.code == HL7C_E_RANGE && st.position == i) break;
           check(st, "report");
           std::string_view name(n);
@@ -402,25 +481,25 @@ PYBIND11_MODULE(_core, m) {
         d["error"] = too_wide > 0;
         return d;
       })
-      .def("reset_report", [](Extractor& s) { hl7c_extractor_reset_report(s.e); });
+      .def("reset_report", [](Extractor& s) { hl7c_parse_plan_extractor_reset_report(s.e); });
 
   // frugal: ISS-132
   // ABI 5 (bed-centric outputs). profile_load(json) -> (Profile | None, error name, path, offset); the Python layer
   // (hl7core.session) raises ProfileError from it.
   py::class_<Profile, std::shared_ptr<Profile>>(m, "Profile")
-      .def_property_readonly("name", [](const Profile& s) { return std::string(hl7c_profile_name(s.p)); })
-      .def_property_readonly("zone", [](const Profile& s) { return std::string(hl7c_profile_zone(s.p)); })
+      .def_property_readonly("name", [](const Profile& s) { return std::string(hl7c_site_name(s.p)); })
+      .def_property_readonly("zone", [](const Profile& s) { return std::string(hl7c_site_zone(s.p)); })
       // frugal: ISS-245. Minutes east of UTC for a fixed-offset zone, else None.
       .def_property_readonly("fixed_offset", [](const Profile& s) -> py::object {
         int32_t m = 0;
-        if (!hl7c_profile_fixed_offset(s.p, &m)) return py::none();
+        if (!hl7c_site_fixed_offset(s.p, &m)) return py::none();
         return py::int_(m);
       })
       .def("kinds", [](const Profile& s) {
         py::list l;
-        for (int32_t i = 0; i < hl7c_profile_kind_count(s.p); ++i) {
+        for (int32_t i = 0; i < hl7c_site_kind_count(s.p); ++i) {
           hl7c_kind_info k;
-          check(hl7c_profile_kind(s.p, i, &k), "kinds");
+          check(hl7c_site_kind(s.p, i, &k), "kinds");
           const char* fam = hl7c_enum_name(HL7C_ENUM_FAMILY, static_cast<uint32_t>(k.family));  // frugal: ISS-242
           if (!fam) throw std::runtime_error("kinds: unknown family");
           l.append(py::make_tuple(k.name, k.record, fam, k.record_id));
@@ -429,15 +508,15 @@ PYBIND11_MODULE(_core, m) {
       });
   m.def("profile_load", [](const std::string& js) -> py::tuple {
     auto p = std::make_shared<Profile>();
-    hl7c_profile_error e;
-    const hl7c_status st = hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &p->p, &e);
-    if (st.code == HL7C_E_PROFILE) return py::make_tuple(py::none(), std::string(e.name), std::string(e.path), e.offset);
+    hl7c_site_error e;
+    const hl7c_status st = hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p->p, &e);
+    if (st.code == HL7C_E_SITE) return py::make_tuple(py::none(), std::string(e.name), std::string(e.path), e.offset);
     check(st, "profile_load");
     return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
   }, py::arg("json"));
   m.def("session_error_names", [] { return names(HL7C_ENUM_SESSION_ERROR); });
   // frugal: ISS-225  the other groups of hl7c_enum_name
-  m.def("profile_error_names", [] { return names(HL7C_ENUM_PROFILE_ERROR); });
+  m.def("profile_error_names", [] { return names(HL7C_ENUM_SITE_ERROR); });
   m.def("type_names", [] { return names(HL7C_ENUM_TYPE); });
   m.def("item_kind_names", [] { return names(HL7C_ENUM_ITEM_KIND); });
   m.def("split_names", [] { return names(HL7C_ENUM_SPLIT); });
@@ -492,22 +571,12 @@ PYBIND11_MODULE(_core, m) {
         }
         return l;
       })
-      // -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242), None when all zero (ISS-294))
+      // -> outcome_tuple
       .def("add", [](Session& s, const py::object& msg, int64_t source_offset) {
         const std::string_view v = msg_view(msg);
         hl7c_outcome o;
         check(hl7c_session_add(s.s, v.data(), static_cast<int64_t>(v.size()), source_offset, &o), "add");
-        // frugal: ISS-294  None when every count is zero (Session.add maps it to a shared zero tuple): no tuple built per clean message
-        py::object w = py::none();
-        bool any = false;
-        for (int i = 0; i < HL7C_WARN_COUNT; ++i) any = any || o.warn[i] != 0;
-        if (any) {
-          py::tuple t(HL7C_WARN_COUNT);
-          for (int i = 0; i < HL7C_WARN_COUNT; ++i) t[static_cast<size_t>(i)] = o.warn[i];
-          w = std::move(t);
-        }
-        return py::make_tuple(py::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
-                              py::str(o.control_id, static_cast<size_t>(o.control_id_len)), w);
+        return outcome_tuple(o);
       }, py::arg("message"), py::arg("source_offset") = 0)
       // frugal: ISS-138
       // Batch add: messages (sequence of str/bytes), source_offsets (sequence of int, or None = message index + base) ->

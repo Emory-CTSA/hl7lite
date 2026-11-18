@@ -12,9 +12,9 @@ from ._msgs import EMORY, adt, fixture_bytes, oru
 # frugal: verifies ISS-132
 # frugal: verifies REQ-069
 # frugal: verifies ISS-208
-def test_abi_version_is_6_legacy_rows_and_records_are_gone():
-    assert hc.ABI_VERSION == 6
-    assert hc._core.abi_version() == 6
+def test_abi_version_is_7_legacy_rows_and_records_are_gone():
+    assert hc.ABI_VERSION == 7
+    assert hc._core.abi_version() == 7
     assert not hasattr(hc, "Rows") and not hasattr(hc._core, "Rows")  # R3: removed with LegacyRowBuilder
     assert not hasattr(hc, "kind_names") and not hasattr(hc._core, "kind_names")  # R22: record_names
     assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "patient_to_bed",
@@ -726,3 +726,65 @@ def test_kept_numpy_views_and_arrow_tables_survive_batch_reuse(prof):
         np.testing.assert_array_equal(a, copies[c])
     assert {k: t.to_pylist() for k, t in tables.items()} == want
     assert isinstance(next(iter(tables.values())), pa.Table)
+
+
+def _site_msgs():
+    return [oru(cid="C1"), adt(), oru(code="999", cid="C2"), "XYZ|nope", oru(pid=False, cid="C3")]
+
+
+def _records_of(prof, x, name, raw):
+    rec = prof._records().get(name, name)   # a bed kind names its record, a fixed output is its own record
+    return hc.session.Records(raw, name, rec)
+
+
+# frugal: verifies ISS-358
+def test_site_extractor_equals_session(prof):
+    """Extractor.open(prof) with every output stores what a Session adds: batches, outcomes, report."""
+    msgs = _site_msgs()
+    s = hc.Session(prof)
+    ref_outcomes = [s._s.add(m, 100 * i) for i, m in enumerate(msgs)]   # the raw tuples (Session.add would warn)
+    ref = s.take()
+    x = hc.Extractor.open(prof)
+    names = x.outputs()
+    assert names == s.bed_kinds + ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
+    batches = [hc.new_batch(prof._records().get(n, n)) for n in names]
+    for i, m in enumerate(msgs):
+        o = x.store_outputs(m, batches, 100 * i)
+        assert o == ref_outcomes[i]
+    got = {n: _records_of(prof, x, n, b) for n, b in zip(names, batches)}
+    want = {**ref.bed, "adt_event": ref.adt_events, "patient_to_bed": ref.patient_to_bed,
+            "message_unrouted": ref.message_unrouted, "message_error": ref.message_error}
+    for n in names:
+        assert got[n].to_row_dicts() == want[n].to_row_dicts(), n
+    assert x.report() == dict(s.report())
+    x.reset_report()
+    assert x.report()["messages"] == 0
+    x.reset_stream()
+
+
+# frugal: verifies ISS-358
+def test_site_extractor_some_outputs_and_errors(prof):
+    x = hc.Extractor.open(prof, ["patient_to_bed", "vitals"])
+    assert x.outputs() == ["patient_to_bed", "vitals"]
+    b = [hc.new_batch("patient_to_bed"), hc.new_batch("numeric_sample")]
+    o = x.store_outputs(oru(), b)
+    assert o[1] == 0 and o[2] == 1 and b[0].rows == 1 and b[1].rows == 1
+    with pytest.raises(ValueError, match="unknown or repeated output: nope"):
+        hc.Extractor.open(prof, ["vitals", "nope"])
+    with pytest.raises(ValueError, match="repeated output: vitals"):
+        hc.Extractor.open(prof, ["vitals", "vitals"])
+    with pytest.raises(ValueError, match="one batch per output"):
+        x.store_outputs(oru(), b[:1])
+    with pytest.raises(ValueError, match="code 1 position 4"):   # HL7C_E_ARG: not the outputs' records
+        x.store_outputs(oru(), b[::-1])
+    with pytest.raises(ValueError, match="unknown record"):
+        hc.new_batch("nope")
+    for call in (lambda: x.bind("OBX", 5, 0), lambda: x.set_extras(0), lambda: x.set_dictionaries(obx3=True)):
+        with pytest.raises(ValueError, match="code 1 position 0"):   # a plan call on a site extractor
+            call()
+    plan = hc.Extractor()
+    with pytest.raises(ValueError, match="code 1 position 0"):   # and a site call on a plan extractor
+        plan.store_outputs(oru(), [])
+    with pytest.raises(ValueError, match="code 1 position 0"):
+        plan.reset_stream()
+    assert plan.outputs() == []

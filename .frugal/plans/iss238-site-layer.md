@@ -50,11 +50,22 @@ abi_surface + live abi_compat; reg gate `.venv/bin/python tools/gate.py reg BASE
 - S2 DES-056 keys, defaults only: `core/include/hl7core/profile.hpp`, `core/src/profile.cpp`, `core/tests/profile_test.cpp`, `docs/PROFILES.md`.
 - S3 ISS-356: `core/src/extract_site.cpp` (new), `core/CMakeLists.txt`, `bindings/python/hl7core_pybuild.py`. reg.
 - S4 ISS-357: `tests/fixtures/conformance/README.md` if a canon changes. reg.
-- S5 ISS-358 ABI 7: `core/include/hl7core/hl7core_c.h`, `core/src/c_api.cpp`, `core/tests/capi_test.cpp`,
-  `core/tests/c/conformance_client.c`, `core/tests/c/c_abi_test.c`, `core/tests/abi_surface.txt`, `core/tests/compat/abi7/*`,
-  `core/tests/compat/abi6/README.md`, `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/session.py`,
-  `bindings/python/tests/test_abi.py`, `tests/hl7core_py/test_session.py`, `bench/glue/c_ref.c`, `bench/glue/cffi_glue.py`,
-  `bench/glue/nb/core_nb.cpp`, `docs/ABI_CHANGES.md`, `docs/HL7CORE_PY.md`, `docs/EXTRACT_WIRING.md`, `docs/GLOSSARY.md`.
+- S5 ISS-358 ABI 7 (paths after step-10 S3/S4): `cabi/include/hl7core/cabi/hl7core_c.h`, `cabi/src/c_api.cpp`,
+  `cabi/CMakeLists.txt`, `core/tests/CMakeLists.txt`, `core/tests/capi_test.cpp`, `core/tests/abi_surface_test.cpp`,
+  `core/tests/conformance/conformance_test.cpp`, `core/tests/c/conformance_client.c`, `core/tests/c/c_abi_test.c`,
+  `core/tests/abi_surface.txt`, `core/tests/compat/abi7/*`, `core/tests/compat/abi6/README.md`,
+  `core/include/hl7core/extract.hpp`, `core/include/hl7core/profile.hpp` (comments naming the C calls),
+  `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/session.py`, `bindings/python/tests/test_abi.py`,
+  `tests/hl7core_py/test_session.py`, `tests/packaging/*` (ISS-384 consumer), `eval/benches/glue/c_ref.c`,
+  `eval/benches/glue/cffi_glue.py`, `eval/benches/glue/nb/core_nb.cpp`, `eval/benches/c/include/hl7core/eval/benches/c/eq_c.h`,
+  `eval/benches/c/src/eq.cpp`, `eval/benches/c/tests/eq_test.cpp`, `tests/fixtures/conformance/README.md`,
+  `docs/ABI_CHANGES.md`, `docs/HL7CORE_PY.md`, `docs/EXTRACT_WIRING.md`, `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ENGINES.md`.
+  Dated reviews (`docs/API_REVIEW*.md`) and `.frugal/` history keep the old names.
+  Owner 2026-11-18 (S5 review): output selection lives in core, not C: `core/src/extract_site.cpp`, `core/include/hl7core/session.hpp`
+  (a no-beds option if needed), `core/tests/extract_test.cpp`; the C calls forward. Also `eval/benches/glue/CMakeLists.txt`
+  (HL7_INC for the ISS-384 include) and `tests/test_cabi_wrapper.py` (allowlist wording). The named-output form lives in
+  `core/src/session.cpp` (code added to extract_site.cpp shifted GCC's inlining there: +0.2-0.45% Session instructions); S6 moves
+  it into its own translation unit.
   Gates: abi_compat_abi7 (+surface, detects_break), older-library detection (ABI 6 stand-in refused), version match, c_abi
   parity, packaging (SOVERSION 7), reg.
 - S6 Session as a facade over S5: `core/include/hl7core/session.hpp`; delete S1 files. reg + `bench/gate_ab.py --python` +

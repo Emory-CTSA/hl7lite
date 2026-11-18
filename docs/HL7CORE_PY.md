@@ -185,10 +185,10 @@ ABI mismatch is `ImportError` at import (REQ-069).
 
 Fold debug (ISS-269): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly
 (`hl7core: fold_ambiguous message 7 MSH[1]-7 (rule 3)`): the message ordinal and the field, never a time value, MSH-10 or sender
-(docs/DESIGN.md). The binding installs a sink on `hl7c_session_set_debug_log` / `hl7c_extractor_set_debug_log`, no environment
+(docs/DESIGN.md). The binding installs a sink on `hl7c_session_set_debug_log` / `hl7c_parse_plan_extractor_set_debug_log`, no environment
 variable; the sink is installed on every `Session` and `Extractor`, so setting the logger to `DEBUG` at any time turns the lines on
 (the lines are formatted only for an anomaly, which is rare). The extractor's counters are `report()["time"]` too (nonzero keys
-only), now that `hl7c_extractor_counter` reports `time.*`.
+only), now that `hl7c_parse_plan_extractor_counter` reports `time.*`.
 
 Profile: `dispatch` keeps its rule form; three additions replace hl7lite's hard-coded factory and `Signal` names.
 

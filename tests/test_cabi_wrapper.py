@@ -18,7 +18,7 @@ HELPER_ALLOWLIST = {
     "err": "builds an error status",
     "create": "new hl7c_batch from a kind, mapping exceptions to status codes",
     "resolve": "maps (col, child) handles to a Column with range checks",
-    "make_extractor": "builds the hl7c_extractor handle from profile JSON (object wiring, no parsing logic)",
+    "make_extractor": "builds the hl7c_parse_plan_extractor handle from site JSON (object wiring, no parsing logic)",
     "pack_tag": "packs a row_segment C string into the core tag integer (marshaling of one argument)",
     "store": "argument checks, one core store_record call, core error kind to HL7C_E_* mapping",
     "build_counters": "copies core counters into the handle's name/value list",

@@ -4,7 +4,7 @@ import pytest
 
 # frugal: verifies REQ-069
 def test_abi_version_matches_headers():
-    assert hl7core.ABI_VERSION == 6  # 6: legacy rows/records removed, records renamed (ISS-208)
+    assert hl7core.ABI_VERSION == 7  # 7: site names, site extractor (ISS-358); 6: legacy rows/records removed (ISS-208)
     assert hl7core._core.abi_version() == hl7core.ABI_VERSION
 
 

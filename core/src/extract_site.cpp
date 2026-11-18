@@ -292,6 +292,7 @@ struct PlanExtractor::Site {
     if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
+      if (opt_.no_bed) continue;   // frugal: ISS-358
       if (!opt_.kinds.empty() && std::find(opt_.kinds.begin(), opt_.kinds.end(), k.name) == opt_.kinds.end()) continue;
       bed_names_.push_back(k.name);
       bed_specs_.push_back(&k);

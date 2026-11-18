@@ -145,11 +145,16 @@ foreach(tag IN LISTS _compat_dirs)
     set_target_properties(compat_client_${tag} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF LINKER_LANGUAGE CXX)
     add_test(NAME abi_compat_${tag}
         COMMAND compat_client_${tag} run ${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json ${PROJECT_SOURCE_DIR}/tests/fixtures)
+    # the pinned schema header: beside hl7core_c.h up to ABI 6, at hl7core/hl7core_schema.h from ABI 7 (ISS-384)
+    set(pin_schema ${dir}/hl7core_schema.h)
+    if(EXISTS ${dir}/hl7core/hl7core_schema.h)
+        set(pin_schema ${dir}/hl7core/hl7core_schema.h)
+    endif()
     add_test(NAME abi_compat_${tag}_surface
-        COMMAND abi_surface_test compat $<TARGET_FILE:compat_client_${tag}> ${dir}/hl7core_c.h ${dir}/hl7core_schema.h
+        COMMAND abi_surface_test compat $<TARGET_FILE:compat_client_${tag}> ${dir}/hl7core_c.h ${pin_schema}
                 $<TARGET_FILE:hl7core_c> ${HL7C_NM})
     add_test(NAME abi_compat_${tag}_detects_break
-        COMMAND abi_surface_test compat --selftest $<TARGET_FILE:compat_client_${tag}> ${dir}/hl7core_c.h ${dir}/hl7core_schema.h)
+        COMMAND abi_surface_test compat --selftest $<TARGET_FILE:compat_client_${tag}> ${dir}/hl7core_c.h ${pin_schema})
     # Older-library stand-ins and the live client's feature-detection test (ctest abi_compat_older_library_detection).
     add_library(compat_shim_notlib MODULE compat/notlib.c)
     set_target_properties(compat_shim_notlib PROPERTIES PREFIX "")

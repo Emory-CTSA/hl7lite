@@ -30,12 +30,12 @@ hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* ou
 hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
 hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
 
-typedef struct hl7c_profile hl7c_profile;
+typedef struct hl7c_site hl7c_site;
 typedef struct hl7c_session hl7c_session;
-typedef struct hl7c_profile_error { int32_t code; const char* name; int64_t offset; char path[256]; } hl7c_profile_error;
-hl7c_status hl7c_profile_load(const char* json, int64_t len, hl7c_profile** out, hl7c_profile_error* error);
-void hl7c_profile_free(hl7c_profile* p);
-hl7c_status hl7c_session_create(const hl7c_profile* p, const char* const* kinds, int32_t nkinds, int32_t flags,
+typedef struct hl7c_site_error { int32_t code; const char* name; int64_t offset; char path[256]; } hl7c_site_error;
+hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_site_error* error);
+void hl7c_site_free(hl7c_site* p);
+hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
                                 hl7c_session** out);
 void hl7c_session_free(hl7c_session* s);
 int32_t hl7c_session_bed_count(const hl7c_session* s);
@@ -119,10 +119,10 @@ class Session:
 
     def __init__(self, profile_json: str | bytes):
         js = profile_json.encode() if isinstance(profile_json, str) else profile_json
-        pp = ffi.new("hl7c_profile**")
-        err = ffi.new("hl7c_profile_error*")
-        _check(lib.hl7c_profile_load(js, len(js), pp, err), "profile_load")
-        self._p = ffi.gc(pp[0], lib.hl7c_profile_free)
+        pp = ffi.new("hl7c_site**")
+        err = ffi.new("hl7c_site_error*")
+        _check(lib.hl7c_site_load(js, len(js), pp, err), "profile_load")
+        self._p = ffi.gc(pp[0], lib.hl7c_site_free)
         sp = ffi.new("hl7c_session**")
         _check(lib.hl7c_session_create(self._p, ffi.NULL, 0, 0, sp), "Session")
         self._s = ffi.gc(sp[0], lib.hl7c_session_free)

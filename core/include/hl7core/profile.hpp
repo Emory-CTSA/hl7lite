@@ -343,7 +343,7 @@ struct LoadResult {
 // frugal: REQ-019
 LoadResult load_profile(std::string_view json);
 
-// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_profile_load and Session.
+// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_site_load and Session.
 // frugal: ISS-288
 ProfileError check_site_profile(const Profile& p);
 

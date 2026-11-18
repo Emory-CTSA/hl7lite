@@ -31,18 +31,18 @@ struct Batch {
 };
 
 struct Session {
-  hl7c_profile* p = nullptr;
+  hl7c_site* p = nullptr;
   hl7c_session* s = nullptr;
   explicit Session(const std::string& js) {
-    hl7c_profile_error e;
-    check(hl7c_profile_load(js.data(), static_cast<int64_t>(js.size()), &p, &e), "profile_load");
+    hl7c_site_error e;
+    check(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, &e), "profile_load");
     check(hl7c_session_create(p, nullptr, 0, 0, &s), "Session");
   }
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
   ~Session() {
     hl7c_session_free(s);
-    hl7c_profile_free(p);
+    hl7c_site_free(p);
   }
 };
 

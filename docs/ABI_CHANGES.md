@@ -16,8 +16,10 @@ anything other than `hl7c_*`; `abi_surface_detects_foreign_export` proves that c
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
-Baseline: `core/tests/compat/abi6/` holds the frozen `hl7core_c.h` / `hl7core_schema.h` of ABI 6 and, since ABI 6, its own old
-client and stand-ins (README there); `compat/abi5/` (headers, client, stand-ins as written for ABI 5) is skipped from ABI 6 on.
+Baseline: `core/tests/compat/abi7/` holds the frozen `hl7core_c.h` / `hl7core/hl7core_schema.h` of ABI 7 and its own old client and
+stand-ins (README there); `compat/abi6/` and `compat/abi5/` (headers, client, stand-ins as written for those ABIs) are skipped
+from ABI 7 and ABI 6 on. The entries below are named for ABI 6 as they were written; at ABI 7 read `abi7`, and the detection test
+runs `abi7/older_lib_shim.c` (an ABI 6 library, refused; the ABI 7 shape; a non-hl7core module).
 ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 - `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
   dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `tests/fixtures` (identity and enum
@@ -40,7 +42,29 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 6 (current, frozen at 5f; `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
+## ABI 7 (current; `HL7C_ABI_VERSION` 7; ISS-358, ISS-368, ISS-369, ISS-384; docs/EXTRACT_WIRING.md)
+43 -> 48 functions (the C ABI breaks once, here: names and the site extractor). Snapshot `core/tests/abi_surface.txt` regenerated with
+`--allow-breaking`; compat baseline `core/tests/compat/abi7/` pinned (`compat/abi6/` stays as written and is skipped at ABI 7);
+SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-361, ISS-362).
+- Renamed, the site handle (ISS-368): every `hl7c_profile*` -> `hl7c_site*` (`hl7c_site`, `hl7c_site_error`, `hl7c_site_load`,
+  `_free`, `_name`, `_zone`, `_fixed_offset`, `_kind_count`, `_kind`); `HL7C_E_PROFILE` -> `HL7C_E_SITE`;
+  `HL7C_ENUM_PROFILE_ERROR` -> `HL7C_ENUM_SITE_ERROR`; the wording of `hl7c_extractor_create` (`site_json`). Values and layouts
+  are unchanged.
+- Renamed, the plan extractor (ISS-368): every `hl7c_extractor_*` -> `hl7c_parse_plan_extractor_*` (the handle type too).
+- Added, the site (multi-output) extractor (ISS-358): `hl7c_parse_plan_extractor_open(site, outputs, n, &e)` (outputs: the site's
+  bed kinds and `adt_event`, `patient_to_bed`, `message_unrouted`, `message_error`; NULL / 0 = all in `hl7c_session_take` order; an
+  unknown or repeated name: `HL7C_E_RANGE`, position = its index), `_output_count`, `_output_name`,
+  `_store_outputs(e, msg, len, source_offset, batches, &outcome)` (caller-provided batches, one per output, each of the output's
+  record, none twice, else `HL7C_E_ARG` position 4; rejects and the outcome as `hl7c_session_add`), `_reset_stream`.
+  `_free`, `_counter` (the keys of `hl7c_session_counter`), `_reset_report`, `_set_debug_log` serve both extractors; a plan-mode
+  call on a site extractor and a site call on a plan extractor return `HL7C_E_ARG`, position 0. Python: `Extractor.open(site,
+  outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`, `new_batch("<record>")`.
+- Include path (ISS-384): `hl7core_c.h` includes `"hl7core/hl7core_schema.h"`, so a consumer needs only `-I<prefix>/include`
+  (the build tree gets a copy of the generated header at that path); tests/packaging compiles a consumer that way.
+- Compat: `abi_compat_abi7`, `_surface`, `_detects_break`; `abi_compat_older_library_detection` refuses an ABI 6 stand-in library
+  (every call of the old names is gone from an ABI 7 library).
+
+## ABI 6 (frozen at 5f; `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
 53 -> 41 functions. Snapshot `core/tests/abi_surface.txt` re-pinned; compat baseline `core/tests/compat/abi6/` added.
 - Removed, legacy rows (R3): `hl7c_rows` and `hl7c_rows_create`, `hl7c_rows_free`, `hl7c_rows_option`, `hl7c_rows_kind_name`,
   `hl7c_rows_error_name`, `hl7c_rows_batch_create`, `hl7c_extract_message`; `HL7C_ROWS_KIND_COUNT`, `HL7C_ROWS_PAT`,

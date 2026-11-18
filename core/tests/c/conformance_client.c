@@ -119,13 +119,13 @@ static void abi_extras(const hl7c_batch* message_error) {
 static void run_session(const char* profile_path, int nfx, char** fx, char** msgs, size_t* lens, cw_buf* out) {
   size_t plen;
   char* pj = slurp(profile_path, &plen);
-  hl7c_profile* p = NULL;
-  hl7c_profile_error pe;
-  CW_CHECK(hl7c_profile_load(pj, (int64_t)plen, &p, &pe));
+  hl7c_site* p = NULL;
+  hl7c_site_error pe;
+  CW_CHECK(hl7c_site_load(pj, (int64_t)plen, &p, &pe));
   free(pj);
   hl7c_session* s = NULL;
   CW_CHECK(hl7c_session_create(p, NULL, 0, 0, &s));
-  hl7c_profile_free(p);   /* the session holds its own reference */
+  hl7c_site_free(p);   /* the session holds its own reference */
   /* one hl7c_session_add_many call: message i gets source_offset i (= the protocol's file index) */
   hl7c_outcome* oc = calloc((size_t)nfx, sizeof *oc);
   if (!oc) exit(2);
@@ -194,18 +194,18 @@ static void run_extract(int nfx, char** fx, char** msgs, size_t* lens, cw_buf* o
       {"msh7_zone", HL7C_T_INT16, HL7C_T_INT16, 1},             {"obx2_code", HL7C_T_UINT8, HL7C_T_UINT8, 1},
       {"obx2_raw", HL7C_T_STRING, HL7C_T_STRING, 1},            {"obx3_dict", HL7C_T_UINT16, HL7C_T_UINT16, 1},
       {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1},             {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_extractor* e = NULL;
-  CW_CHECK(hl7c_extractor_create(NULL, -1, &e));
-  CW_CHECK(hl7c_extractor_set_dictionaries(e, 1));
-  CW_CHECK(hl7c_extractor_bind(e, "MSH", 7, 0, 3));
-  CW_CHECK(hl7c_extractor_bind(e, "OBX", 2, 3, 2));
-  CW_CHECK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 5, 1));
-  CW_CHECK(hl7c_extractor_bind(e, "OBX", 5, 6, 1));
-  CW_CHECK(hl7c_extractor_set_extras(e, 7));
+  hl7c_parse_plan_extractor* e = NULL;
+  CW_CHECK(hl7c_parse_plan_extractor_create(NULL, -1, &e));
+  CW_CHECK(hl7c_parse_plan_extractor_set_dictionaries(e, 1));
+  CW_CHECK(hl7c_parse_plan_extractor_bind(e, "MSH", 7, 0, 3));
+  CW_CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 2, 3, 2));
+  CW_CHECK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 5, 1));
+  CW_CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 6, 1));
+  CW_CHECK(hl7c_parse_plan_extractor_set_extras(e, 7));
   for (int i = 0; i < nfx; ++i) {
     hl7c_batch* b = NULL;
     CW_CHECK(hl7c_batch_create_columns(cols, 8, &b));
-    const hl7c_status st = hl7c_extractor_store(e, b, msgs[i], (int64_t)lens[i], "OBX", 0);
+    const hl7c_status st = hl7c_parse_plan_extractor_store(e, b, msgs[i], (int64_t)lens[i], "OBX", 0);
     cw_puts(out, "# store "); cw_puts(out, base_name(fx[i]));
     put_kv(out, "code", st.code); put_kv(out, "rows", hl7c_batch_row_count(b));
     cw_putc(out, '\n');
@@ -220,7 +220,7 @@ static void run_extract(int nfx, char** fx, char** msgs, size_t* lens, cw_buf* o
       int64_t v = 0;
       for (int32_t c = 0;; ++c) {
         const char* nm; int64_t cv;
-        CW_CHECK(hl7c_extractor_counter(e, c, &nm, &cv));
+        CW_CHECK(hl7c_parse_plan_extractor_counter(e, c, &nm, &cv));
         if (strcmp(nm, keys[k]) == 0) { v = cv; break; }
       }
       put_kv(out, strchr(keys[k], '.') ? strchr(keys[k], '.') + 1 : keys[k], v);
@@ -229,12 +229,12 @@ static void run_extract(int nfx, char** fx, char** msgs, size_t* lens, cw_buf* o
   cw_puts(out, "\n# dict_obx3");
   for (uint32_t i = 2;; ++i) {
     const char* t; int64_t n;
-    CW_CHECK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3, i, &t, &n));
+    CW_CHECK(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_DICT_OBX3, i, &t, &n));
     if (n == 0) break;
     cw_putc(out, ' '); cw_put_i64(out, (int64_t)i); cw_putc(out, '='); cw_put(out, t, (size_t)n);
   }
   cw_putc(out, '\n');
-  hl7c_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e);
 }
 
 /* 0 when got equals the file EXPECTED/name, else prints the first differing line and returns 1. */

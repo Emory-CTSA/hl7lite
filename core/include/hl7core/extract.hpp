@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -381,7 +382,7 @@ class PlanExtractor {
   StoreResult store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, BatchReport& rep,
                          std::size_t record = 0, const ScopeFill& sfill = {}, const RowMeta& meta = {});
 
-  // frugal: ISS-310  The store sequence of one record (the C ABI's hl7c_extractor_store): check the binding against the batch, resolve
+  // frugal: ISS-310  The store sequence of one record (the C ABI's hl7c_parse_plan_extractor_store): check the binding against the batch, resolve
   // text items, parse `text` into `m`, begin(), store, count. The binding check: an extras column (extras_col != kNoExtras, type
   // extras), every column of `b` covered by exactly one item or the extras column (no gap, no overlap, none out of range), each
   // row-metadata item on an int32 column (int64 for record_offset), and no record_length item when text is longer than INT32_MAX.
@@ -722,11 +723,39 @@ class PlanExtractor {
     void operator()(Site* s) const noexcept;
   };
   std::unique_ptr<Site, SiteDelete> site_;
+  // frugal: ISS-358  the named-outputs form's state (core/src/session.cpp: the Session's own translation unit, so the site layer's
+  // code is the one the Session always ran); null unless open_site(profile, names) made this extractor
+  struct SiteNamed;
+  struct SiteNamedDelete {
+    void operator()(SiteNamed* s) const noexcept;
+  };
+  std::unique_ptr<SiteNamed, SiteNamedDelete> named_;
   friend class Session;
-  // frugal: ISS-356  the site facade (Session's calls, extract_site.cpp): open_site makes this a site extractor; the others need one
+
+ public:
+  // frugal: ISS-356, ISS-358  the site facade (extract_site.cpp): Session's calls and the C hl7c_parse_plan_extractor_open /
+  // _store_outputs / _reset_stream; open_site makes this a site extractor; the others need one
   void open_site(std::shared_ptr<const Profile> profile, SessionOptions opt);
-  // One message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order; the site writes only
-  // into these. std::invalid_argument on a wrong count.
+  // A site extractor for the named outputs (ISS-358): a bed kind of the profile or one of SessionOutputs::fixed() (adt_event,
+  // patient_to_bed, message_unrouted, message_error); empty = every output in take() order. site_outputs() lists them in the
+  // caller's order. SiteOutputError (the index of the name) for an unknown or repeated name. What no output names is not made: a bed
+  // kind, adt_event and patient_to_bed are not derived (so no row of them and none that needs them), message_unrouted / message_error
+  // rows are counted as ever but not kept.
+  struct SiteOutput {
+    std::string name;
+    int record;   // the hl7c_record of its batch
+  };
+  struct SiteOutputError : std::invalid_argument {
+    std::size_t index;   // of the offending name
+    explicit SiteOutputError(std::size_t i) : std::invalid_argument("site: unknown or repeated output name"), index(i) {}
+  };
+  void open_site(std::shared_ptr<const Profile> profile, std::span<const std::string> outputs);
+  const std::vector<SiteOutput>& site_outputs() const;   // of the named-outputs form
+  // The named-outputs form's store: one batch per site_outputs(), in that order, each of its record; the site writes only into
+  // these. std::invalid_argument on a wrong count or record.
+  Session::Outcome store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  // The Session form (open_site with options): one message into the caller's batches (O5): site_bed_specs() order, then
+  // SessionOutputs::fixed() order, all of them. std::invalid_argument on a wrong count.
   Session::Outcome store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
   const std::vector<std::string>& site_bed_names() const;
   const std::vector<const KindSpec*>& site_bed_specs() const;

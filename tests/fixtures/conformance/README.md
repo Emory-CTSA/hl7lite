@@ -18,7 +18,7 @@ reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs
   as `# take <label> rows=<n>` + its canonical JSON lines (DES-012; bed kinds in profile order, adt_event,
   patient_to_bed, message_unrouted, message_error), then `# report ...` and one `# <group> k=v ...` line per counter
   group (rows, errors, time, patient_to_bed; keys sorted).
-- `extract.canon`: one PlanExtractor (UTC profile = `hl7c_extractor_create(NULL)`), fixed binding set: MSH-7 -> dt group
+- `extract.canon`: one PlanExtractor (UTC profile = `hl7c_parse_plan_extractor_create(NULL)`), fixed binding set: MSH-7 -> dt group
   (timestamp_ns, uint8, int16), OBX-2 -> code group (uint8, string), OBX-3 -> `dict_obx3` (uint16, dictionaries on),
   OBX-5 -> float32 (routed by OBX-2), extras. Per fixture `store_rows(..., "OBX")` into a fresh batch:
   `# store <file> code=<C status> rows=<n>` + canonical lines; then `# report ...` and `# dict_obx3 <i>=<text> ...`.

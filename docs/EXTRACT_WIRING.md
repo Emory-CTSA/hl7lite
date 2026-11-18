@@ -46,7 +46,7 @@
   the `RowMeta` of the store call on every row, in store_message and store_rows alike: row_ordinal = `RowMeta::ordinal` + the row's index
   (int32), row_segment = the row's segment index or -1 (int32), record_offset = `RowMeta::offset` (int64 column in the C ABI),
   record_length = `RowMeta::length` (int32). C ABI: `HL7C_ITEM_ROW_ORDINAL` 8 .. `HL7C_ITEM_RECORD_LENGTH` 11 with
-  `hl7c_extractor_bind_kind`, values from `hl7c_extractor_store(e, b, msg, len, row_segment, source_offset)` (ordinal from 0, offset =
+  `hl7c_parse_plan_extractor_bind_kind`, values from `hl7c_parse_plan_extractor_store(e, b, msg, len, row_segment, source_offset)` (ordinal from 0, offset =
   source_offset, length = len; len > INT32_MAX with record_length bound: `HL7C_E_RANGE` position 3); a wrong column type is
   `HL7C_E_BINDING` at the column. Python: `bind_kind("row_ordinal", col)` etc., `store_message(..., source_offset=)` /
   `store_rows(..., source_offset=)`. Session's seq, obx_seg, source_offset, source_length are these kinds (Session clamps a length above
@@ -82,6 +82,16 @@
 ## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
 - `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
   `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
+- ABI 7 (ISS-358, ISS-368): the C calls are `hl7c_parse_plan_extractor_*` (the list above under its ABI 3 names). The site extractor
+  (`PlanExtractor::open_site` / `store_outputs`, the engine of `Session`) is public in C and Python: `hl7c_parse_plan_extractor_open(site,
+  outputs, n, &e)` names the outputs (site bed kinds, `adt_event`, `patient_to_bed`, `message_unrouted`, `message_error`; none: all in
+  `hl7c_session_take` order), `_store_outputs(e, msg, len, source_offset, batches, &outcome)` appends one message to the caller's
+  batches (one per output, each of its record; rejects and the outcome as `hl7c_session_add`), `_output_count`, `_output_name`,
+  `_reset_stream`; `_counter` / `_reset_report` / `_set_debug_log` / `_free` are shared. An output left out is not emitted: a bed kind, `adt_event` or
+  `patient_to_bed` named by no output is not derived (its rows and the rows of the messages that need it are not made), while a reject
+  or unrouted row with no output is dropped but counted. A plan-mode call on a site extractor, and the reverse, return `HL7C_E_ARG`.
+  Python: `Extractor.open(site, outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`,
+  `new_batch("<record>")` for an output batch; `report()` has the `Session.report` shape. docs/ABI_CHANGES.md.
 - Removed from main (ISS-129; history and baselines via tags): `hl7lite.hl7_core_path` (`HL7LITE_ENGINE`, `extract_obx_numbers`, `CoreRows`).
 - Legacy rows: REMOVED at ABI 6 (R3, ISS-208; docs/ABI_CHANGES.md); the text below describes ABI 4/5 for the history. (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the
   pure-Python `HL7*Data.to_row_dicts()` rows and `get_pid_loc_mapping()` entries from one message: kinds adt/vitals/alarm/waveform by the
