@@ -652,7 +652,7 @@ func main() {
 			subset = true
 			break
 		}
-		if (budget <= 0 && len(passes) >= zeroPasses) || (budget > 0 && (total >= budget || (len(passes) >= minPasses && (total >= 2.0 || time.Since(loopT0).Seconds() >= math.Max(budget, 2.0)*4)))) {
+		if (budget <= 0 && len(passes) >= zeroPasses) || (budget > 0 && (total >= budget || (len(passes) >= minPasses && (total >= 2.0 || time.Since(loopT0).Seconds() >= math.Max(budget, 2.0)*3)))) { // frugal: ISS-373
 			break
 		}
 	}

@@ -740,7 +740,7 @@ public class Runner {
         while (true) {
             Pass p = runPass.apply(true); total += p.secs; passes.add(p);
             if (p.cut) { subset = true; break; }
-            if (budget <= 0 ? passes.size() >= minPasses : (total >= budget || (passes.size() >= minPasses && (total >= 2.0 || (System.nanoTime() - loopT0) * 1e-9 >= Math.max(budget, 2.0) * 4)))) break; // wall cap (SPEC.md Operation tasks) // ISS-187: budget 0 = no time stop
+            if (budget <= 0 ? passes.size() >= minPasses : (total >= budget || (passes.size() >= minPasses && (total >= 2.0 || (System.nanoTime() - loopT0) * 1e-9 >= Math.max(budget, 2.0) * 3)))) break; // frugal: ISS-373 wall cap (SPEC.md Operation tasks) // ISS-187: budget 0 = no time stop
         }
         ex.shutdown();
         List<Pass> sorted = new ArrayList<>(passes);

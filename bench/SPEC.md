@@ -200,12 +200,12 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 (with `--task`): see "Parse reuse".
 Method: one warm-up pass, then repeat full passes until >= 2 s of timed processing and >= 3 passes (`--min-passes N`); report the median pass.
 Wall cap: a row also stops once passes >= min-passes and its wall time since the first measured pass, untimed prep (the operation tasks'
-per-pass parse) included, reaches max(budget, 2 s) x 4; so a fast operation on a small file ends in bounded time. `--budget 0` has no time stop:
+per-pass parse) included, reaches max(budget, 2 s) x 3; so a fast operation on a small file ends in bounded time. `--budget 0` has no time stop:
 exactly min-passes passes.
 Python children also apply the cap as a row deadline from child start (after the library is built), covering the untimed prefix check and
 every pass (a pass stops at min(budget deadline, row deadline)); a row the deadline cuts is flagged `wall_capped` with the passes run, the
 cut pass is the sample (`msgs_subset`), and a cut prefix check is not compared (`prefix_checks` null). The parent's child timeout is
-budget x 4 + 300 s. (ISS-352)
+budget x 3 + 300 s. (ISS-352)
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
 Orchestrator input: `run_bench.py --corpus PATH [PATH ...]` where each PATH is a file or a directory. Files outside

@@ -952,7 +952,7 @@ namespace Hl7Bench
                 if (passes.Count == 0) firstEp = new List<int[]>(p.Ep);
                 passes.Add(p);
                 if (wasCut) { subset = true; break; }
-                if (budget <= 0 ? passes.Count >= minPasses : (total >= budget || (passes.Count >= minPasses && (total >= 2.0 || loopSw.Elapsed.TotalSeconds >= Math.Max(budget, 2.0) * 4)))) break; // ISS-187: budget 0 = no time stop
+                if (budget <= 0 ? passes.Count >= minPasses : (total >= budget || (passes.Count >= minPasses && (total >= 2.0 || loopSw.Elapsed.TotalSeconds >= Math.Max(budget, 2.0) * 3)))) break; // frugal: ISS-373 // ISS-187: budget 0 = no time stop
             }
             Volatile.Write(ref stop, 1);
             startB.SignalAndWait();

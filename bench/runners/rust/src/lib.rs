@@ -550,7 +550,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
             if passes.is_empty() { first_ep = p.ep.clone(); }
             passes.push(p);
             if was_cut { subset = true; break; }
-            if if budget <= 0.0 { passes.len() >= zero_passes } else { total >= budget || (passes.len() >= min_passes && (total >= 2.0 || loop_t0.elapsed().as_secs_f64() >= budget.max(2.0) * 4.0)) } { break; }
+            if if budget <= 0.0 { passes.len() >= zero_passes } else { total >= budget || (passes.len() >= min_passes && (total >= 2.0 || loop_t0.elapsed().as_secs_f64() >= budget.max(2.0) * 3.0)) } { break; } // frugal: ISS-373
         }
         stop.store(true, Ordering::SeqCst);
         start_b.wait();

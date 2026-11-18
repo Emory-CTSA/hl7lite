@@ -153,7 +153,7 @@ def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
 @pytest.mark.slow  # ~8 s (ISS-350)
 def test_wall_cap_ends_a_fast_op_with_expensive_untimed_prep(tmp_path):
     """frugal: verifies ISS-187  `get` times little per pass but re-parses every record untimed (corpus_sample/adt.hl7, 1,826 records):
-    reaching the 2 s timed target would take far longer than the harness timeout; the wall cap (max(budget, 2 s) x 4, SPEC.md
+    reaching the 2 s timed target would take far longer than the harness timeout; the wall cap (max(budget, 2 s) x 3, SPEC.md
     Operation tasks) ends the row."""
     import time
     corpus = S.ROOT / "bench/corpus_sample/adt.hl7"
@@ -190,13 +190,13 @@ def test_agpl_runner_pass_deadline_cuts_the_pass(name, tmp_path):
     assert r.get("msgs_subset") is True and r["passes"] == 1, r
 
 
-@pytest.mark.slow  # ~8 s each: the cap floor is max(budget, 2 s) x 4
+@pytest.mark.slow  # ~6 s each: the cap floor is max(budget, 2 s) x 3
 @pytest.mark.parametrize("name", AGPL)
 def test_agpl_runner_wall_cap_ends_a_tree_row(name, tmp_path):
     """frugal: verifies ISS-371  tree times little per pass (untimed parse dominates): the timed target is never reached, the wall
-    cap (8 s at budget 1) must end the row within one pass of the deadline (ISS-365 saw 229-279 passes, 35-46 s)."""
+    cap (6 s at budget 1) must end the row within one pass of the deadline (ISS-365 saw 229-279 passes, 35-46 s)."""
     import time
     t0 = time.perf_counter()
     r = _agpl_row(name, tmp_path, "1", 3)
-    assert time.perf_counter() - t0 < 8 + 4, r
+    assert time.perf_counter() - t0 < 6 + 4, r
     assert r["passes"] >= 3

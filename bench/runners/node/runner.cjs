@@ -532,7 +532,7 @@ async function main() {
     if (!passes.length) firstEp = p.ep.slice();
     passes.push(p);
     if (p.cut) { subset = true; break; }
-    if (budget <= 0 ? passes.length >= zeroPasses : (total >= budget || (passes.length >= minPasses && (total >= 2.0 || (Date.now() - loopT0) / 1e3 >= Math.max(budget, 2.0) * 4)))) break;
+    if (budget <= 0 ? passes.length >= zeroPasses : (total >= budget || (passes.length >= minPasses && (total >= 2.0 || (Date.now() - loopT0) / 1e3 >= Math.max(budget, 2.0) * 3)))) break; // frugal: ISS-373
   }
   for (const w of workers) w.postMessage({ cmd: 'stop' });
   await Promise.all(workers.map((w) => w.terminate()));

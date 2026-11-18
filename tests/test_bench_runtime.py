@@ -745,3 +745,12 @@ def test_row_deadline_cuts_python_child_and_row_is_a_valid_ledger_row(tmp_path, 
 def test_short_stream_skips_the_prefix_check(tmp_path, monkeypatch):
     row = _py_hl7_child(tmp_path, 5, monkeypatch)
     assert row["prefix_checks"] is None and "wall_capped" not in row
+
+
+# frugal: verifies ISS-373
+@pytest.mark.parametrize("rel", ["cpp/harness.hpp", "rust/src/lib.rs", "go/main.go", "java/Runner.java", "dotnet/Program.cs",
+                                 "node/runner.cjs"])
+def test_runner_wall_cap_factor_matches_orchestrator(rel):
+    src = (BENCH / "runners" / rel).read_text()
+    found = re.findall(r"2\.0\)\s*\*\s*(\d+)(?:\.0)?", src)
+    assert found and set(found) == {str(run_bench.WALL_CAP_FACTOR)}, (rel, found)

@@ -431,7 +431,7 @@ int run(int argc, char** argv) {
         passes.push_back(run_pass(true)); total += passes.back().secs;
         if (passes.size() == 1) first_pos = passes.back().pos;
         if (passes.back().cut) { subset = true; break; }
-        if (budget <= 0 ? (int)passes.size() >= zero_passes : (total >= budget || ((int)passes.size() >= min_passes && (total >= 2.0 || std::chrono::duration<double>(clk::now() - loop_t0).count() >= std::max(budget, 2.0) * 4)))) break;  // wall cap (SPEC.md Operation tasks)
+        if (budget <= 0 ? (int)passes.size() >= zero_passes : (total >= budget || ((int)passes.size() >= min_passes && (total >= 2.0 || std::chrono::duration<double>(clk::now() - loop_t0).count() >= std::max(budget, 2.0) * 3)))) break;  // wall cap (SPEC.md Operation tasks) // frugal: ISS-373
     }
     if constexpr (has_records<R>::value) {  // frugal: ISS-168  whole-stream checksum: one sequential untimed pass in stream order (not for a cut pass)
         if (checks && task == "records" && !subset) {

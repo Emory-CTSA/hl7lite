@@ -129,7 +129,7 @@ PY_META = {"hl7lite": {"tier": "frozen", "reuse_parsed": True, "amp": 13.06},  #
 CAP_SYNTH_BYTES = 2_000_000    # capped contestant, synthetic class: first records up to this many record bytes
 CAP_REAL_BYTES = 50_000_000    # capped contestant, real data: first files up to this many file bytes (and >= threads files)
 DEFAULT_MIN_PASSES = 3
-WALL_CAP_FACTOR = 4  # row wall-time cap = max(budget, 2 s timed target) * this; runners hold the same literal (SPEC.md Operation tasks)
+WALL_CAP_FACTOR = 3  # frugal: ISS-373  row wall-time cap = max(budget, 2 s timed target) * this; runners hold the same literal (SPEC.md Operation tasks)
 EQUIV_PREFIX = 100  # prefix bound: records ...
 EQUIV_PREFIX_BYTES = 1048576  # ... or cumulative record bytes, whichever first (SPEC.md)
 MSG_SEP = re.compile(r"(?:\r?\n){2,}")  # canonical record separator (SPEC.md "Record splitting")
