@@ -1,0 +1,18 @@
+[
+  {"ref": "$r1", "type": "issue", "title": "Register pressure: F32::decode_marked inlines ListMark::bad's push_back in the token loop",
+   "tags": ["task"],
+   "body": "Survey 2026-11-18 (build/meas/regsurvey/report.md #1): decode_floats_marked (f32.hpp:804-813) keeps loop values on the stack (14% of hot samples on rsp/rbp operations); the vector growth of ListMark::bad is inlined in the scan loop, as ISS-382's grow was. Fix: move the append into a noinline helper, [[unlikely]] at the call. Keep only after variants, a durability check (-O2, another march, an unrelated edit) and tools/gate.py. Owner 2026-11-18: implement now, first of three.",
+   "links": {"part_of": ["REQ-034"]}},
+  {"ref": "$r2", "type": "issue", "title": "Register pressure: store_program/row_program keep typed and the loop counter in memory",
+   "tags": ["task"],
+   "body": "Survey 2026-11-18 #2/#3: PlanExtractor::store_program (extract.cpp:1596, 16% stack ops) and row_program (extract.cpp:1569, 30%) update size_t& typed through a reference and inline growth/plan_for/utf8/sib tails. Fix: a local typed written back on return; op_sib and the plan_for/utf8 text tails noinline + [[unlikely]]. Same keep rule as the decode_marked item. Owner 2026-11-18: second of three.",
+   "links": {"part_of": ["REQ-034"], "depends_on": ["$r1"]}},
+  {"ref": "$r3", "type": "issue", "title": "Register pressure: put_fit's time branch realigns the frame for every cell",
+   "tags": ["task"],
+   "body": "Survey 2026-11-18 #5: PlanExtractor::put_fit (extract.cpp:361) realigns its frame to 32 bytes for the TimeValue ymm path, with a store-forward stall, on numeric cells too. Fix: move the time branch into a noinline helper. Same keep rule. Owner 2026-11-18: third of three.",
+   "links": {"part_of": ["REQ-034"], "depends_on": ["$r2"]}},
+  {"ref": "$r4", "type": "issue", "title": "Bench: the runner's lexical_counts check dilutes gate rows (9-21%, parse 48-76%)",
+   "tags": ["task"],
+   "body": "Survey 2026-11-18: lexical_counts (runner side, not the library) is 9-21% of full-take gate rows and 48-76% of --task parse rows, so a library gain shows smaller in tools/gate.py. Owner 2026-11-18: file, decide later (options: move it outside the timer; leave).",
+   "links": {"part_of": ["REQ-032"]}}
+]
