@@ -8,7 +8,9 @@ runners still hold the old engine, else they are skipped with a note.
 Before each repeat, waits (bounded, printed) until the other allowed CPUs are quiet: their instantaneous busy CPUs over a
 short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 x
 bench/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
-frugal: ISS-301, ISS-323
+ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); tools/gate.py
+discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
+frugal: ISS-301, ISS-323, ISS-367
 """
 import json
 import os
@@ -94,26 +96,52 @@ def wait_quiet(others, limit, max_wait=MAX_WAIT_S, sample=sample_busy, clock=tim
     return busy, waited, quiet
 
 
-class Quiet:
-    """Per-row quiet checks: worst busy share of the other CPUs and whether any wait timed out."""
+def run_limit(cpus):
+    """frugal: ISS-367  Busy CPUs allowed on the other CPUs DURING a timed run: one CPU's worth of load (a single competing
+    process for shared cache, memory bandwidth and the SMT sibling), capped at busy_limit on small hosts. Rule from the
+    ISS-367 diagnosis: the noisy gates ran at 16-29% busy of 7 other CPUs (1.1-2.0 CPUs, all above one CPU) with pair ratios
+    swinging +-15%; quiet pairs there ran at about 0.5 CPU."""
+    return min(1.0, busy_limit(cpus))
 
-    def __init__(self, cpus, core, **kw):
+
+class Quiet:
+    """Per-row quiet checks: worst busy share of the other CPUs, whether any wait timed out, and (ISS-367) the in-run busy
+    CPUs of each timed pair (begin()/end(); end() is False when the pair ran above run_limit and must be discarded)."""
+
+    def __init__(self, cpus, core, read=read_proc_stat, **kw):
         self.others = set(cpus) - {int(core)}
-        self.limit, self.kw = busy_limit(cpus), kw
+        self.limit, self.run_limit, self.read, self.kw = busy_limit(cpus), run_limit(cpus), read, kw
         self.reset()
 
     def reset(self):
-        self.worst, self.noisy = 0.0, False
+        self.worst, self.noisy, self.run_worst, self.discarded, self._t0 = 0.0, False, 0.0, 0, None
 
-    def wait(self):
-        busy, _, quiet = wait_quiet(self.others, self.limit, **self.kw)
+    def wait(self, strict=False):
+        """The quiet wait before a pair; strict (a retry after a discarded pair) waits for run_limit instead, and its
+        timeout is not flagged (the retried pair's own in-run check decides)."""
+        busy, _, quiet = wait_quiet(self.others, self.run_limit if strict else self.limit, **self.kw)
         self.worst = max(self.worst, busy)
-        self.noisy |= not quiet
+        self.noisy |= not quiet and not strict
         return quiet
 
+    def begin(self):
+        self._t0 = cpu_jiffies(self.read(), self.others)
+
+    def end(self):
+        """frugal: ISS-367  In-run busy CPUs since begin(); -> True when at most run_limit (keep the pair)."""
+        busy = busy_cpus(self._t0, cpu_jiffies(self.read(), self.others))
+        if busy > self.run_limit:
+            self.discarded += 1
+            return False
+        self.run_worst = max(self.run_worst, busy)
+        return True
+
     def share(self):
-        """Worst busy share of the other CPUs since reset, e.g. '3%' or '41% noisy'."""
-        return f"{self.worst / max(1, len(self.others)):.0%}{' noisy' if self.noisy else ''}"
+        """Worst busy share of the other CPUs since reset (before pairs, and in kept runs), e.g. '3% run 5%', '41% noisy',
+        '3% run 5% 2 discarded'."""
+        n = max(1, len(self.others))
+        return (f"{self.worst / n:.0%} run {self.run_worst / n:.0%}{' noisy' if self.noisy else ''}"
+                f"{f' {self.discarded} discarded' if self.discarded else ''}")
 
 
 def rows(nog1, old=True):

@@ -77,9 +77,27 @@ def test_wait_quiet_is_bounded_and_row_flagged_noisy():
     q = pstat.Quiet({0, 1, 2, 3}, 3, max_wait=10.0, sample=_sampler([5.0] * 100, clock, 1.0), clock=clock,
                     log=lambda *a, **k: log.append(a[0]))
     assert q.wait() is False and clock.t == pytest.approx(10.0)  # samples for max_wait s, then gives up
-    assert log[-1].startswith("still busy after") and q.share() == f"{5.0 / 3:.0%} noisy"
+    assert log[-1].startswith("still busy after") and q.share() == f"{5.0 / 3:.0%} run 0% noisy"
     q.reset()
-    assert q.share() == "0%"
+    assert q.share() == "0% run 0%"
+
+
+def test_in_run_busy_above_one_cpu_discards_the_pair():  # frugal: verifies ISS-367
+    """In-run quiet (ISS-367): /proc/stat before/after each pair; above run_limit (one CPU) the pair is discarded, while the
+    pre-pair wait limit (a quarter of the CPUs) would have admitted it."""
+    cpus = set(range(8))
+    assert pstat.run_limit(cpus) == 1.0 < pstat.busy_limit(cpus) and pstat.run_limit({0, 1}) == pstat.busy_limit({0, 1})
+    idle = "".join(f"cpu{c} 0 0 0 1000 0 0 0 0 0 0\n" for c in cpus)
+    busy = "".join(f"cpu{c} 25 0 0 1075 0 0 0 0 0 0\n" for c in cpus)   # 25% busy each: 1.75 CPUs on 7 others
+    calm = "".join(f"cpu{c} {10 if c == 0 else 0} 0 0 {1090 if c == 0 else 1100} 0 0 0 0 0 0\n" for c in cpus)
+    reads = iter([idle, busy, idle, calm])
+    q = pstat.Quiet(cpus, 7, read=lambda: next(reads))
+    assert 1.75 <= pstat.busy_limit(cpus)   # the pre-pair wait would admit this load (the diagnosis case)
+    q.begin()
+    assert q.end() is False and q.discarded == 1
+    q.begin()
+    assert q.end() is True and q.run_worst == pytest.approx(0.1)
+    assert q.share() == "0% run 1% 1 discarded"
 
 
 def test_rows_have_old_engine_and_nog1_drops_g1():

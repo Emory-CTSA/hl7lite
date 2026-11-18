@@ -2,8 +2,10 @@
 
 frugal: verifies DES-053
 """
+import contextlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,12 +19,26 @@ pstat = sys.modules["pstat"]
 
 
 class _Quiet:
-    def __init__(self, noisy=False):
-        self.noisy, self.waits = noisy, 0
+    """busy: in-run busy CPUs per pair attempt (last one repeats); above run_limit (1.0) end() discards the pair."""
 
-    def wait(self):
+    def __init__(self, noisy=False, busy=(0.0,)):
+        self.noisy, self.waits, self.busy, self.discarded, self.n, self.strict = noisy, 0, busy, 0, 0, 0
+
+    def wait(self, strict=False):
         self.waits += 1
+        self.strict += strict
         return not self.noisy
+
+    def begin(self):
+        pass
+
+    def end(self):
+        b = self.busy[min(self.n, len(self.busy) - 1)]
+        self.n += 1
+        if b > 1.0:
+            self.discarded += 1
+            return False
+        return True
 
     def share(self):
         return "0%"
@@ -335,3 +351,117 @@ def test_reg_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
         gate.main(["reg", "--base-sha", "abc", "a", "b"])
     with pytest.raises(SystemExit):
         gate.main(["reg", "only_one"])
+
+
+# ---------------------------------------------------------------- ISS-367: layout verdict, in-run quiet, band cache
+def _one(key="vitals/bed g100"):
+    return [r for r in _rows("reg") if r.key == key]
+
+
+def test_equal_instructions_inside_band_is_layout_exit_0():  # frugal: verifies ISS-367
+    """ISS-309 case: vitals/bed g100 1.005..1.030 on identical instructions; band 0.995..1.0075 (+0.0125 -> 1.02)."""
+    rows, asked = _one(), []
+    measure, _ = _fake({"*": [1.005, 1.011, 1.030, 1.009, 1.012]})
+    band = lambda r: asked.append(r.key) or (0.995, 1.0075)
+    assert gate.run_gate("reg", rows, measure, _Quiet, 9, band=band) == 0
+    assert rows[0].decision == "layout" and "0.9950..1.0075" in rows[0].reason and asked == ["vitals/bed g100"]
+    assert "layout: instr equal" in gate.table(rows)
+
+
+def test_outside_band_or_more_instructions_stays_fail():  # frugal: verifies ISS-367
+    rows = _one()
+    measure, _ = _fake({"*": [1.03]})
+    assert gate.run_gate("reg", rows, measure, _Quiet, 9, band=lambda r: (0.995, 1.0075)) == 1
+    assert rows[0].decision == "FAIL" and "outside layout band" in rows[0].reason
+    rows, asked = _one(), []
+    measure, _ = _fake({"*": [1.01]}, instr={"vitals/bed g100": 0.99})     # fewer instructions: not a layout question
+    assert gate.run_gate("reg", rows, measure, _Quiet, 9, band=lambda r: asked.append(r) or (0.99, 1.02)) == 1
+    assert rows[0].decision == "FAIL" and not asked
+
+
+def test_inconclusive_equal_instructions_gets_layout_and_clear_rows_pay_nothing():  # frugal: verifies ISS-367
+    rows, asked = _rows("reg"), []
+    measure, _ = _fake({"*": [1.0], "mixed/new g100": [1.0, 1.01]})   # straddles 1.005: inconclusive
+    assert gate.run_gate("reg", rows, measure, _Quiet, 5, band=lambda r: asked.append(r.key) or (0.995, 1.0075)) == 0
+    assert asked == ["mixed/new g100"]   # only the suspicious row pays for relinks
+    assert next(r for r in rows if r.key == "mixed/new g100").decision == "layout"
+    rows = _rows("reg")
+    assert gate.run_gate("reg", rows, measure, _Quiet, 5, band=lambda r: None) == 2   # no band: unchanged
+    assert next(r for r in rows if r.key == "mixed/new g100").reason.endswith("no layout band")
+
+
+def test_noisy_pairs_are_discarded_and_never_give_a_three_pair_pass():  # frugal: verifies ISS-367
+    """Regression (ISS-367 diagnosis): pairs 0.849..1.001 at 16-29% busy gave 'PASS: clear after 3 pairs'. Busy pairs are
+    discarded and retried after a strict wait; a row that cannot get quiet pairs is `noisy` (exit 2)."""
+    rows = _one()
+    measure, calls = _fake({"*": [0.849, 0.95, 1.001]})
+    assert gate.run_gate("reg", rows, measure, lambda: _Quiet(busy=(2.0,)), 9) == 2
+    r = rows[0]
+    assert r.decision == "noisy" and not r.ratios and r.quiet.discarded == 10 and r.quiet.strict == 9
+    rows = _one()   # two busy attempts then quiet: the busy ones leave no ratio
+    measure, calls = _fake({"*": [1.0]})
+    assert gate.run_gate("reg", rows, measure, lambda: _Quiet(busy=(2.0, 2.0, 0.3)), 9) == 0
+    assert rows[0].decision == "PASS" and len(rows[0].ratios) == gate.MIN_PAIRS and len(calls[rows[0].key]) == 10
+
+
+def test_time_pairs_median_of_kept_pairs_base_args_both_sides():  # frugal: verifies ISS-367
+    row = _one("mixed/old g100")[0]
+    seen = []
+
+    def measure(s, t):
+        seen.append(t.side_args[s])
+        return 1000.0, 1000.0 * (1.0 if s == 0 else (1.004, 0.998, 1.006)[len(t.cycles[1])])
+    assert gate.time_pairs(row, measure, _Quiet(), 3) == pytest.approx(1.004)
+    assert all(a == row.side_args[0] for a in seen)
+    assert gate.time_pairs(row, measure, _Quiet(busy=(5.0,)), 3) is None
+
+
+def _band_env(tmp_path):
+    tree = tmp_path / "tree"
+    (tree / gb.RUNNER_REL).parent.mkdir(parents=True)
+    (tree / gb.RUNNER_REL).write_bytes(b"x")
+    made = []
+
+    @contextlib.contextmanager
+    def relink(t, base, seeds):
+        made.append(list(seeds))
+        yield {s: f"r{s}" for s in seeds}
+    return tree, made, relink
+
+
+def test_layout_band_cached_per_model_tree_row_and_refreshed_when_stale(tmp_path):  # frugal: verifies ISS-367
+    tree, made, relink = _band_env(tmp_path)
+    cache = tmp_path / "layout_band.json"
+    ratios = {"r1": 1.0058, "r2": 0.9949, "r3": 1.0007}
+    kw = dict(cache=cache, relink=relink, model="cpu X", log=lambda *a, **k: None)
+    now = os.path.getmtime(tree / gb.RUNNER_REL) + 10
+    band = gb.layout_band(tree, "base", "vitals/bed g100", ratios.get, 3, clock=lambda: now, **kw)
+    assert band == (0.9949, 1.0058) and made == [[1, 2, 3]]
+    saved = json.loads(cache.read_text())["cpu X"][str(tree.resolve())]["vitals/bed g100"]
+    assert saved["ratios"] == [1.0058, 0.9949, 1.0007]
+    assert saved["time"] == now and saved["seeds"] == [1, 2, 3]
+    assert gb.layout_band(tree, "base", "vitals/bed g100", None, 3, **kw) == band and len(made) == 1   # cached
+    assert gb.layout_band(tree, "base", "vitals/bed g100", lambda p: 1.002, 3, model="cpu Y",
+                                 **{k: v for k, v in kw.items() if k != "model"}) == (1.0, 1.002)   # other host: remeasured
+    assert len(made) == 2
+    os.utime(tree / gb.RUNNER_REL, (now + 5, now + 5))   # base rebuilt after the band: stale
+    assert gb.layout_band(tree, "base", "vitals/bed g100", lambda p: 1.001, 3, clock=lambda: now + 6,
+                                 **kw) == (1.0, 1.001) and len(made) == 3
+    assert gb.layout_band(tree, "base", "mixed/new g1", lambda p: None, 3, **kw) is None   # noisy: no band, not cached
+    assert "mixed/new g1" not in json.loads(cache.read_text())["cpu X"][str(tree.resolve())]
+
+
+def test_link_command_and_seeded_member_order(tmp_path):  # frugal: verifies ISS-367
+    (tmp_path / "build.ninja").write_text("")
+    out = ": && /usr/bin/c++ -O3 -DNDEBUG  a.o -o bench/runners/hl7core/hl7core_runner  core/libhl7core.a && :\n"
+
+    class R:
+        stdout = "c++ -c x.cpp\n" + out
+    assert gb.link_command(tmp_path, run=lambda *a, **k: R()) == [
+        "/usr/bin/c++", "-O3", "-DNDEBUG", "a.o", "-o", "bench/runners/hl7core/hl7core_runner", "core/libhl7core.a"]
+    with pytest.raises(gb.LayoutUnavailable):
+        gb.link_command(tmp_path / "none")
+    m = [f"m{i}.o" for i in range(15)]
+    assert gb.shuffled(m, 0) == m and sorted(gb.shuffled(m, 1)) == sorted(m)
+    assert gb.shuffled(m, 1) == gb.shuffled(m, 1) != gb.shuffled(m, 2) != m
+    assert gb.cpu_model("processor\t: 0\nmodel name\t: Fake CPU @ 1GHz\n") == "Fake CPU @ 1GHz"

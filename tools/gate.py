@@ -20,9 +20,16 @@ Procedure (DES-053):
 Limits (head/base cycles per message): keep: target rows <= KEEP_TARGET, other rows <= NO_ROW; reg: every row <= NO_ROW.
 Rows: pstat rows x CORPORA. Each (corpus, row) runs on a corpus sized so one
 base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling writer, ISS-325; no literal message counts).
-Exit 0 PASS, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row). Synthetic data only.
+ 4. ISS-367 in-run quiet: the other CPUs' busy load is also measured during each pair; a pair above pstat.run_limit (one
+    CPU) is discarded and retried after a strict quiet wait; more than --max discards make the row `noisy`.
+ 5. ISS-367 layout: a row about to FAIL or stay inconclusive whose instructions are unchanged (within REG_INSTR) gets the
+    layout control: gate_base.layout_band relinks the base with LAYOUT_SEEDS shuffled archive orders and times each
+    against the base (MIN_PAIRS pairs, median), band lo..hi includes the shipped order (1.0); cached per host CPU model and
+    base tree in build/meas/layout_band.json. Median head/base ratio within lo..hi + (hi - lo) -> `layout`, exit 0.
+Exit 0 PASS or layout, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row, or too many
+pairs discarded for in-run load). Synthetic data only.
 --rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (tools/rowmap.py); none -> PASS.
-frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367
 """
 import argparse
 import json
@@ -53,7 +60,8 @@ MIN_PAIRS = 3
 MIN_FAIL_PAIRS = 5  # a FAIL needs this many pairs all above the limit (3 gave false FAILs on ~2% noise, REQ-075 timing 2026-11-17)
 MAX_PAIRS = 5  # owner N off the hot path; pass --max 9 on it
 PASS_S = 0.25  # seconds of one base-side pass per run (ISS-325)
-EXIT = {"PASS": 0, "FAIL": 1, "inconclusive": 2, "noisy": 2}
+EXIT = {"PASS": 0, "FAIL": 1, "inconclusive": 2, "noisy": 2, "layout": 0}
+LAYOUT_SEEDS = MIN_PAIRS  # ISS-367: shuffled relinks per layout band = the fewest samples the pair statistics call clear
 
 
 class Row:
@@ -112,39 +120,97 @@ def decide(ratios, limit):
     return None
 
 
-def _pair(row, measure, i):
-    row.quiet.wait()
-    for s in ((0, 1) if i % 2 == 0 else (1, 0)):
-        ins, cyc = measure(s, row)
-        row.instr[s].append(ins)
-        row.cycles[s].append(cyc)
+def _pair(row, measure, i, retries):
+    """One A/B pair (order alternating with i). frugal: ISS-367  A pair whose in-run busy load exceeds the quiet object's
+    run limit is discarded and retried after a strict quiet wait; -> False once row.quiet.discarded passes `retries`."""
+    q, strict = row.quiet, False
+    while True:
+        q.wait(strict)
+        q.begin()
+        got = {s: measure(s, row) for s in ((0, 1) if i % 2 == 0 else (1, 0))}
+        if q.end():
+            break
+        if q.discarded > retries:
+            return False
+        strict = True
+    for s in (0, 1):
+        row.instr[s].append(got[s][0])
+        row.cycles[s].append(got[s][1])
     row.ratios.append(row.cycles[1][-1] / row.cycles[0][-1])
+    return True
 
 
-def run_gate(mode, rows, measure, quiet, max_pairs, min_pairs=MIN_PAIRS):
-    """measure(side, row) -> (instructions, cycles) per message; quiet() -> a pstat.Quiet-like object per row.
-    Sets each row's decision and reason; -> exit code."""
+def _noisy_pairs(row):
+    row.decision, row.reason = "noisy", f"{row.quiet.discarded} pairs discarded (other CPUs busy during the run)"
+
+
+def instr_equal(row):
+    """Instructions unchanged: the head/base ratio of the per-side minima within REG_INSTR either way."""
+    q = min(row.instr[1]) / min(row.instr[0])
+    return 1 / REG_INSTR <= q <= REG_INSTR
+
+
+def layout_check(row, band):
+    """frugal: ISS-367  A row about to FAIL or stay inconclusive with unchanged instructions: band(row) -> (lo, hi), this
+    host's link-order spread of the cycles ratio (gate_base.layout_band), or None. Median pair ratio inside lo..hi + (hi - lo)
+    (the band extended by its own width at the top: more seeds widen the tail) -> decision `layout`, True."""
+    if band is None or not row.ratios or not instr_equal(row):
+        return False
+    b = band(row)
+    if b is None:
+        row.reason += "; no layout band"
+        return False
+    lo, hi = b
+    top, med = hi + (hi - lo), st.median(row.ratios)
+    if lo <= med <= top:
+        row.decision, row.reason = "layout", (f"instr equal, cycles med {med:.4f} inside layout band {lo:.4f}..{hi:.4f} "
+                                              f"(+{hi - lo:.4f} -> {top:.4f}); was {row.decision or 'unclear'}")
+        return True
+    row.reason += f"; outside layout band {lo:.4f}..{top:.4f}"
+    return False
+
+
+def time_pairs(row, measure, quiet, n):
+    """frugal: ISS-367  n kept pairs of a copy of `row` (base side args on both sides: base vs a relink of the base) ->
+    median head/base cycles ratio, or None when the pairs cannot run quiet."""
+    t = Row(row.corpus, row.name, row.args, (row.side_args[0],) * 2)
+    t.path, t.quiet = row.path, quiet
+    for i in range(n):
+        if not _pair(t, measure, i, n):
+            return None
+    return st.median(t.ratios)
+
+
+def run_gate(mode, rows, measure, quiet, max_pairs, min_pairs=MIN_PAIRS, band=None):
+    """measure(side, row) -> (instructions, cycles) per message; quiet() -> a pstat.Quiet-like object per row; band(row) ->
+    the row's layout band or None (layout_check; None: no layout control). Pairs discarded for in-run load beyond
+    max_pairs per row -> `noisy`. Sets each row's decision and reason; -> exit code."""
     for r in rows:
         r.quiet = quiet()
-    active = list(rows)
     for r in rows:  # screen = pair 1
-        _pair(r, measure, 0)
-        if not screen_ok(mode, r, r.instr[1][0] / r.instr[0][0]):
+        if not _pair(r, measure, 0, max_pairs):
+            _noisy_pairs(r)
+        elif not screen_ok(mode, r, r.instr[1][0] / r.instr[0][0]):
             r.decision, r.reason = "FAIL", "screen: instructions"
-    if any(r.decision for r in rows):
+    if any(r.decision == "FAIL" for r in rows):
         for r in rows:
             r.reason = r.reason or "not timed (screen failed)"
         return 1
+    active = [r for r in rows if not r.decision]
     stop = None
     for i in range(1, max_pairs):
         for r in active:
-            _pair(r, measure, i)
+            if not _pair(r, measure, i, max_pairs):
+                _noisy_pairs(r)
+        active = [r for r in active if not r.decision]
         if i + 1 < min_pairs:
             continue
         for r in active:
             r.decision = decide(r.ratios, r.limit)
             if r.decision:
                 r.reason = f"clear after {i + 1} pairs"
+            if r.decision == "FAIL":
+                layout_check(r, band)
         if any(r.decision == "FAIL" for r in active):
             stop = f"stopped: another row failed after {i + 1} pairs"
             break
@@ -155,8 +221,10 @@ def run_gate(mode, rows, measure, quiet, max_pairs, min_pairs=MIN_PAIRS):
         if r.decision:
             continue
         r.decision, r.reason = "inconclusive", stop or f"unclear at max {len(r.ratios)} pairs"
+        if not stop:
+            layout_check(r, band)
     for r in rows:
-        if r.quiet.noisy and r.decision in ("PASS", "FAIL"):
+        if r.quiet.noisy and r.decision in ("PASS", "FAIL", "layout"):
             r.decision, r.reason = "noisy", f"{r.reason}; a quiet wait timed out"
     codes = [EXIT[r.decision] for r in rows]
     return 1 if 1 in codes else max(codes)
@@ -288,9 +356,26 @@ def main(argv=None):
             def measure(s, r):
                 return pstat.stat(core, str(runners[s]), [*r.args, *r.side_args[s]], r.path, tmp)
 
-            code = run_gate(a.mode, rows, measure, lambda: pstat.Quiet(cpus, core), max_pairs)
+            def band(r):  # frugal: ISS-367
+                def time_relink(path):
+                    return time_pairs(r, lambda s, t: pstat.stat(core, str((runners[0], path)[s]),
+                                                                 [*t.args, *t.side_args[0]], t.path, tmp),
+                                      pstat.Quiet(cpus, core), MIN_PAIRS)
+                tree = tree_of(base)
+                if tree is None:
+                    print(f"{r.key}: no layout band: the base runner has no build tree", flush=True)
+                    return None
+                try:
+                    return gate_base.layout_band(tree, runners[0], r.key, time_relink, LAYOUT_SEEDS)
+                except (gate_base.LayoutUnavailable, subprocess.CalledProcessError) as e:
+                    print(f"{r.key}: no layout band: {e}", flush=True)
+                    return None
+
+            code = run_gate(a.mode, rows, measure, lambda: pstat.Quiet(cpus, core), max_pairs, band=band)
     print(table(rows))
-    print({0: "PASS", 1: "FAIL", 2: "INCONCLUSIVE (noisy or unclear): rerun on a quiet host or raise --max"}[code])
+    lay = any(r.decision == "layout" for r in rows)
+    print({0: "PASS (layout rows: slower within this host's link-order spread, instructions unchanged)" if lay else "PASS",
+           1: "FAIL", 2: "INCONCLUSIVE (noisy or unclear): rerun on a quiet host or raise --max"}[code])
     return code
 
 

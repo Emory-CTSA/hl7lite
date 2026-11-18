@@ -10,17 +10,24 @@
    the recorded options match and the products exist.
  - equal_length_copies(): the runner (it links core statically; NEEDED libs are system ones, no RPATH) or the python package
    copied under temp dirs whose full paths have the same length, so path length cannot shift stack/env alignment.
-frugal: ISS-376
+ - layout_band() (ISS-367): this host's link-order spread for a row. relinks() relinks the base runner from its own tree
+   (`ninja -t commands`, every in-tree archive rebuilt by `ar` in a seeded shuffled member order; seed 0 = archive order
+   must reproduce the runner byte for byte); the gate times base vs each relink with its own pairs. Cached per (CPU
+   model, tree, row) in build/meas/layout_band.json, remeasured when missing or older than the tree.
+frugal: ISS-376, ISS-367
 """
 import contextlib
 import fcntl
 import json
 import os
+import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -132,6 +139,142 @@ def equal_length_copies(a, b, parent=None, python=False):
     finally:
         for d in dirs:
             shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- layout band (ISS-367)
+class LayoutUnavailable(RuntimeError):
+    """The base tree cannot be relinked (no build.ninja, no in-tree archive, or seed 0 does not reproduce the runner)."""
+
+
+def cpu_model(text=None):
+    """The host CPU model name (/proc/cpuinfo 'model name'), or the machine type when absent."""
+    try:
+        text = Path("/proc/cpuinfo").read_text() if text is None else text
+    except OSError:
+        text = ""
+    for ln in text.splitlines():
+        if ln.startswith("model name"):
+            return ln.split(":", 1)[1].strip()
+    return os.uname().machine
+
+
+def link_command(tree, run=subprocess.run):
+    """frugal: ISS-367  The runner's link command in a ninja tree (`ninja -t commands`, last line, the `&&` part with -o)."""
+    if not (Path(tree) / "build.ninja").exists():
+        raise LayoutUnavailable(f"{tree}: no build.ninja")
+    out = run(["ninja", "-C", str(tree), "-t", "commands", str(RUNNER_REL)], capture_output=True, text=True,
+              check=True).stdout
+    segs = [[]]
+    for tok in shlex.split(out.strip().splitlines()[-1]):
+        if tok == "&&":
+            segs.append([])
+        else:
+            segs[-1].append(tok)
+    cmd = next((s for s in segs if "-o" in s), None)
+    if not cmd:
+        raise LayoutUnavailable(f"{tree}: no link command for {RUNNER_REL}")
+    return cmd
+
+
+def shuffled(members, seed):
+    """Archive member order for one seed: seed 0 keeps the archive's order (the control), others a seeded shuffle."""
+    out = list(members)
+    if seed:
+        random.Random(seed).shuffle(out)
+    return out
+
+
+@contextlib.contextmanager
+def relinks(tree, base_runner, seeds, parent=None, run=subprocess.run):
+    """frugal: ISS-367  Relink the tree's runner from its own objects once per seed, every in-tree archive of the link
+    rebuilt with its members in shuffled(members, seed) order; yield {seed: runner path}. Each runner sits at
+    <parent>/gate-l-XXXXXXXX/runner (the same path length as equal_length_copies). Seed 0 (archive order) must reproduce
+    base_runner byte for byte, else LayoutUnavailable. Temp dirs are deleted after."""
+    tree = Path(tree)
+    cmd = link_command(tree, run)
+    archives = [i for i, t in enumerate(cmd) if t.endswith(".a") and (tree / t).is_file()]
+    if not archives:
+        raise LayoutUnavailable(f"{tree}: the link uses no in-tree archive")
+    par = Path(parent or ROOT / "build/meas")
+    par.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="layout-", dir=par))
+    dirs = [work]
+    try:
+        members = {}
+        for i in archives:
+            x = work / f"x{i}"
+            x.mkdir()
+            names = run(["ar", "t", str((tree / cmd[i]).resolve())], capture_output=True, text=True,
+                        check=True).stdout.split()
+            if len(set(names)) != len(names):
+                raise LayoutUnavailable(f"{cmd[i]}: duplicate member names")
+            run(["ar", "x", str((tree / cmd[i]).resolve())], cwd=x, check=True)
+            members[i] = names
+        out = {}
+        for seed in [0, *[s for s in seeds if s]]:
+            d = Path(tempfile.mkdtemp(prefix="gate-l-", dir=par))
+            dirs.append(d)
+            c = list(cmd)
+            for i in archives:
+                a = d / f"lib{i}.a"
+                run(["ar", "rcsD", str(a), *shuffled(members[i], seed)], cwd=work / f"x{i}", check=True)
+                c[i] = str(a)
+            c[c.index("-o") + 1] = str(d / "runner")
+            run(c, cwd=tree, check=True, capture_output=True)
+            out[seed] = d / "runner"
+        if out[0].read_bytes() != Path(base_runner).read_bytes():
+            raise LayoutUnavailable("seed 0 relink does not reproduce the base runner")
+        yield {s: p for s, p in out.items() if s in seeds}
+    finally:
+        for d in dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def tree_time(tree):
+    """Newest mtime of the tree's runner and archives: a band older than this is stale."""
+    tree = Path(tree)
+    return max([p.stat().st_mtime for p in [tree / RUNNER_REL, *tree.glob("core/*.a")] if p.exists()], default=0.0)
+
+
+def _load(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def layout_band(tree, base_runner, key, time_relink, n, cache=None, relink=relinks, model=None, clock=time.time,
+                log=print):
+    """frugal: ISS-367  This host's link-order spread for one row: (lo, hi) of the cycles ratio relink/base over n
+    shuffled seeds and the shipped order (1.0, itself one layout). time_relink(path) -> median ratio, or None (no quiet
+    pairs: no band). Cached per (CPU model, tree, row) in build/meas/layout_band.json with a timestamp; remeasured when
+    missing or older than the tree (tree_time). -> (lo, hi) or None."""
+    path = Path(cache or ROOT / "build/meas/layout_band.json")
+    model, tkey = model or cpu_model(), str(Path(tree).resolve())
+    data = _load(path)
+    hit = data.get(model, {}).get(tkey, {}).get(key)
+    if hit and hit.get("time", 0) >= tree_time(tree):
+        return hit["lo"], hit["hi"]
+    seeds = list(range(1, n + 1))
+    log(f"{key}: layout band: relinking the base with {n} shuffled archive orders", flush=True)
+    ratios = []
+    with relink(tree, base_runner, seeds) as runners:
+        for s in seeds:
+            r = time_relink(runners[s])
+            if r is None:
+                log(f"{key}: layout band: no quiet pairs (seed {s}); no band", flush=True)
+                return None
+            ratios.append(r)
+    lo, hi = min(1.0, *ratios), max(1.0, *ratios)
+    data = _load(path)  # re-read: another gate may have written meanwhile
+    data.setdefault(model, {}).setdefault(tkey, {})[key] = {"lo": lo, "hi": hi, "ratios": ratios, "seeds": seeds,
+                                                            "time": clock()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(path)
+    log(f"{key}: layout band {lo:.4f}..{hi:.4f} (seeds {', '.join(f'{r:.4f}' for r in ratios)})", flush=True)
+    return lo, hi
 
 
 if __name__ == "__main__":
