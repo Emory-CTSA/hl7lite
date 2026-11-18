@@ -50,7 +50,7 @@ func epochWrap(t string) (uint64, bool) {
 // number: the value rule [+-]? (digits+ ("." digits*)? | "." digits+), ASCII digits, correctly rounded IEEE double.
 func number(t string) (float64, bool) { return numberBits(t, 64) }
 
-// numberBits is number with the conversion type of extract/4: bits 32 parses to a float32 (float32(strconv.ParseFloat(t, 32))) which
+// numberBits is number with the conversion type of extract/5: bits 32 parses to a float32 (float32(strconv.ParseFloat(t, 32))) which
 // widens to the returned double, 64 to a double.
 func numberBits(t string, bits int) (float64, bool) {
 	i, n := 0, len(t)

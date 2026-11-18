@@ -1,0 +1,665 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  }
+ ]
+}

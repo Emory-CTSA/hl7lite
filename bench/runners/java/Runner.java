@@ -32,7 +32,7 @@ public class Runner {
     static void walkMsg(Structure s, boolean extract, Checks c, Ex w) throws Exception {
         final long n0 = w.numeric, t0 = w.touched;
         final double s0 = w.sum;
-        if (extract) {  // extract/4 class test: first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_ (literal `^`)
+        if (extract) {  // extract/5 class test: first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_ (literal `^`)
             String[] f = new String[2];
             firstFields(s, f);
             w.wave = f[0] != null && (f[0].equals("ORU^R01") || f[0].startsWith("ORU^R01^")) && f[1] != null && f[1].startsWith("69121^MDC_OBS_WAVE_");
@@ -77,7 +77,7 @@ public class Runner {
             }
             if (name.equals("OBX")) {
                 c.obx++;
-                // extract/4: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
+                // extract/5: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
                 String t2 = extract && seg.numFields() >= 5 ? rawField(seg, 2) : "";
                 final boolean f32 = t2.equals("NA") && w.wave;
                 if (extract && seg.numFields() >= 5 && (t2.equals("NM") || t2.equals("NA"))) {

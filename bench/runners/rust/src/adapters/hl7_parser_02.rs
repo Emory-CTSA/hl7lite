@@ -17,7 +17,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
         Err(_) => return false,
     };
     let (mut numeric, mut touched, mut sum) = (0u64, 0u64, ex.sum);
-    // extract/4 class test (literal `^`; first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_)
+    // extract/5 class test (literal `^`; first MSH-9 is ORU^R01 and first OBR-4 starts with 69121^MDC_OBS_WAVE_)
     let wave = extract && {
         let m9 = msg.segments.get("MSH").and_then(|g| g.0.first()).map_or("", |s| fld(s, 9, rec));
         let o4 = msg.segments.get("OBR").and_then(|g| g.0.first()).map_or("", |s| fld(s, 4, rec));
@@ -47,7 +47,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
             if !extract {
                 continue; // frugal: ISS-173  tokenize does no value work: `values` is counted from the raw text after the timer (raw_values)
             }
-            // extract/4: OBX-2 NM -> f64, NA -> f32 in the waveform class (f64 otherwise), any other OBX-2 adds nothing
+            // extract/5: OBX-2 NM -> f64, NA -> f32 in the waveform class (f64 otherwise), any other OBX-2 adds nothing
             let t2 = fld(s, 2, rec);
             let f32_conv = t2 == "NA" && wave;
             let convert = t2 == "NM" || t2 == "NA";

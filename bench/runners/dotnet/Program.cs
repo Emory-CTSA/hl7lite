@@ -3,7 +3,7 @@
 //   dotnet-nhapi            NHapi.Base 3.2.3, PipeParser + GenericMessage (version-independent, no model assembly; see AdaptNhapi)
 //   dotnet-hl7-v2           Efferent.HL7.V2 (package "HL7-V2") 3.8.1, Message(string).ParseMessage(true)
 //   dotnet-hl7-dotnetcore   HL7.Dotnetcore (package "HL7-dotnetcore") 2.39.1, the predecessor of HL7-V2 with the same shape
-// Protocol, split, prefix rule, pass loop and row keys copy bench/runners/rust/src/lib.rs; extract/4 copies the adapter
+// Protocol, split, prefix rule, pass loop and row keys copy bench/runners/rust/src/lib.rs; extract/5 copies the adapter
 // bench/runners/rust/src/adapters/hl7_parser_02.rs; the number rule copies records.rs (lex_number, number, number_f32).
 using System;
 using System.Collections.Generic;
@@ -169,11 +169,11 @@ namespace Hl7Bench
             }
         }
 
-        // ---- shared extract/4 pieces ----
+        // ---- shared extract/5 pieces ----
         static bool IsWave(string m9, string o4) =>
             (m9 == "ORU^R01" || m9.StartsWith("ORU^R01^", StringComparison.Ordinal)) && o4.StartsWith("69121^MDC_OBS_WAVE_", StringComparison.Ordinal);
 
-        // one OBX-5 token under the extract/4 OBX-2 gate (NM -> f64, NA -> f32 in the waveform class else f64, anything else adds nothing)
+        // one OBX-5 token under the extract/5 OBX-2 gate (NM -> f64, NA -> f32 in the waveform class else f64, anything else adds nothing)
         static void Token(string tok, bool convert, bool f32, ref ulong numeric, ref double sum)
         {
             if (!convert) return;

@@ -1,0 +1,2438 @@
+[
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 6,
+  "seconds": 0.407342,
+  "msgs_per_s": 4482.72,
+  "mb_per_s": 4.91,
+  "p50_us": 213.595,
+  "p99_us": 375.332,
+  "peak_rss_kb": 77012,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 8,
+  "seconds": 0.259828,
+  "msgs_per_s": 900.6,
+  "mb_per_s": 7.69,
+  "p50_us": 972.612,
+  "p99_us": 3797.237,
+  "peak_rss_kb": 75972,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 12,
+  "seconds": 0.166978,
+  "msgs_per_s": 173.68,
+  "mb_per_s": 11.74,
+  "p50_us": 3468.578,
+  "p99_us": 14859.173,
+  "peak_rss_kb": 86244,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 6,
+  "seconds": 0.363908,
+  "msgs_per_s": 1577.32,
+  "mb_per_s": 5.49,
+  "p50_us": 247.583,
+  "p99_us": 8447.211,
+  "peak_rss_kb": 81104,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 11,
+  "seconds": 0.106796,
+  "msgs_per_s": 55479.64,
+  "mb_per_s": 9.82,
+  "p50_us": 15.685,
+  "p99_us": 58.664,
+  "peak_rss_kb": 60404,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 10,
+  "seconds": 0.2131,
+  "msgs_per_s": 173.63,
+  "mb_per_s": 5.05,
+  "p50_us": 5660.58,
+  "p99_us": 12482.018,
+  "peak_rss_kb": 61932,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 67,
+  "seconds": 0.023189,
+  "msgs_per_s": 78744.68,
+  "mb_per_s": 86.25,
+  "p50_us": 11.082,
+  "p99_us": 40.756,
+  "peak_rss_kb": 78320,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 59,
+  "seconds": 0.006068,
+  "msgs_per_s": 38562.55,
+  "mb_per_s": 329.09,
+  "p50_us": 23.164,
+  "p99_us": 59.218,
+  "peak_rss_kb": 82804,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 51,
+  "seconds": 0.000485,
+  "msgs_per_s": 59792.83,
+  "mb_per_s": 4042.57,
+  "p50_us": 15.968,
+  "p99_us": 28.284,
+  "peak_rss_kb": 91240,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 67,
+  "seconds": 0.009164,
+  "msgs_per_s": 62639.61,
+  "mb_per_s": 217.97,
+  "p50_us": 11.949,
+  "p99_us": 57.527,
+  "peak_rss_kb": 81816,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 33,
+  "seconds": 0.056067,
+  "msgs_per_s": 105676.37,
+  "mb_per_s": 18.7,
+  "p50_us": 8.822,
+  "p99_us": 24.126,
+  "peak_rss_kb": 61588,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "get",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 82,
+  "seconds": 0.004373,
+  "msgs_per_s": 8461.83,
+  "mb_per_s": 246.27,
+  "p50_us": 110.017,
+  "p99_us": 200.44,
+  "peak_rss_kb": 71404,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 83,
+  "seconds": 0.00478,
+  "msgs_per_s": 381981.2,
+  "mb_per_s": 418.38,
+  "p50_us": 2.439,
+  "p99_us": 5.371,
+  "peak_rss_kb": 78012,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 61,
+  "seconds": 0.008353,
+  "msgs_per_s": 28012.92,
+  "mb_per_s": 239.06,
+  "p50_us": 31.594,
+  "p99_us": 82.824,
+  "peak_rss_kb": 82884,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 52,
+  "seconds": 0.005389,
+  "msgs_per_s": 5381.08,
+  "mb_per_s": 363.81,
+  "p50_us": 167.417,
+  "p99_us": 325.916,
+  "peak_rss_kb": 94856,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 66,
+  "seconds": 0.006573,
+  "msgs_per_s": 87325.69,
+  "mb_per_s": 303.87,
+  "p50_us": 3.309,
+  "p99_us": 144.217,
+  "peak_rss_kb": 81180,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 107,
+  "seconds": 0.004882,
+  "msgs_per_s": 1213530.34,
+  "mb_per_s": 214.79,
+  "p50_us": 0.712,
+  "p99_us": 1.576,
+  "peak_rss_kb": 65528,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 81,
+  "seconds": 0.005877,
+  "msgs_per_s": 6295.38,
+  "mb_per_s": 183.22,
+  "p50_us": 153.485,
+  "p99_us": 218.48,
+  "peak_rss_kb": 71576,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "adt",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "vitals",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "waveform",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "mixed",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "hl7-2-small",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "task": "validate",
+  "class": "hl7-2-large",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 51,
+  "seconds": 0.032948,
+  "msgs_per_s": 55421.47,
+  "mb_per_s": 60.7,
+  "p50_us": 17.146,
+  "p99_us": 44.524,
+  "peak_rss_kb": 78372,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 58,
+  "seconds": 0.031836,
+  "msgs_per_s": 7350.24,
+  "mb_per_s": 62.73,
+  "p50_us": 121.246,
+  "p99_us": 250.684,
+  "peak_rss_kb": 82572,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 47,
+  "seconds": 0.023454,
+  "msgs_per_s": 1236.49,
+  "mb_per_s": 83.6,
+  "p50_us": 750.28,
+  "p99_us": 1731.393,
+  "peak_rss_kb": 91744,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 55,
+  "seconds": 0.031558,
+  "msgs_per_s": 18189.0,
+  "mb_per_s": 63.29,
+  "p50_us": 21.185,
+  "p99_us": 692.051,
+  "peak_rss_kb": 77768,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 95,
+  "seconds": 0.018957,
+  "msgs_per_s": 312556.58,
+  "mb_per_s": 55.32,
+  "p50_us": 2.93,
+  "p99_us": 6.401,
+  "peak_rss_kb": 64812,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "render",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 73,
+  "seconds": 0.026009,
+  "msgs_per_s": 1422.61,
+  "mb_per_s": 41.4,
+  "p50_us": 514.007,
+  "p99_us": 7217.726,
+  "peak_rss_kb": 72076,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 7,
+  "seconds": 0.326505,
+  "msgs_per_s": 5592.56,
+  "mb_per_s": 6.13,
+  "p50_us": 147.253,
+  "p99_us": 445.933,
+  "peak_rss_kb": 78076,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 8,
+  "seconds": 0.268163,
+  "msgs_per_s": 872.6,
+  "mb_per_s": 7.45,
+  "p50_us": 1015.624,
+  "p99_us": 4056.229,
+  "peak_rss_kb": 75684,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 10,
+  "seconds": 0.195519,
+  "msgs_per_s": 148.32,
+  "mb_per_s": 10.03,
+  "p50_us": 4827.98,
+  "p99_us": 21660.395,
+  "peak_rss_kb": 71688,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 6,
+  "seconds": 0.400417,
+  "msgs_per_s": 1433.5,
+  "mb_per_s": 4.99,
+  "p50_us": 231.679,
+  "p99_us": 10781.679,
+  "peak_rss_kb": 81564,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 10,
+  "seconds": 0.153088,
+  "msgs_per_s": 38703.2,
+  "mb_per_s": 6.85,
+  "p50_us": 23.501,
+  "p99_us": 64.656,
+  "peak_rss_kb": 60628,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-v2",
+  "version": "HL7-V2 3.8.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 11,
+  "seconds": 0.211521,
+  "msgs_per_s": 174.92,
+  "mb_per_s": 5.09,
+  "p50_us": 4809.07,
+  "p99_us": 11254.346,
+  "peak_rss_kb": 61976,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 12,
+  "seconds": 0.125732,
+  "msgs_per_s": 14522.9,
+  "mb_per_s": 15.91,
+  "p50_us": 61.489,
+  "p99_us": 282.035,
+  "peak_rss_kb": 66052,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 9,
+  "seconds": 0.195361,
+  "msgs_per_s": 1197.78,
+  "mb_per_s": 10.22,
+  "p50_us": 658.669,
+  "p99_us": 3428.654,
+  "peak_rss_kb": 70612,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 7,
+  "seconds": 0.285854,
+  "msgs_per_s": 101.45,
+  "mb_per_s": 6.86,
+  "p50_us": 11118.403,
+  "p99_us": 17900.604,
+  "peak_rss_kb": 70032,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 8,
+  "seconds": 0.300423,
+  "msgs_per_s": 1910.64,
+  "mb_per_s": 6.65,
+  "p50_us": 149.985,
+  "p99_us": 10840.631,
+  "peak_rss_kb": 72320,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 17,
+  "seconds": 0.09066,
+  "msgs_per_s": 65354.42,
+  "mb_per_s": 11.57,
+  "p50_us": 13.818,
+  "p99_us": 40.004,
+  "peak_rss_kb": 56528,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "parse",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 14,
+  "seconds": 0.13342,
+  "msgs_per_s": 277.32,
+  "mb_per_s": 8.07,
+  "p50_us": 2185.596,
+  "p99_us": 10229.215,
+  "peak_rss_kb": 57720,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "parse/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 72,
+  "seconds": 0.026517,
+  "msgs_per_s": 68862.3,
+  "mb_per_s": 75.42,
+  "p50_us": 13.024,
+  "p99_us": 38.476,
+  "peak_rss_kb": 77996,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 54,
+  "seconds": 0.008017,
+  "msgs_per_s": 29187.68,
+  "mb_per_s": 249.08,
+  "p50_us": 27.498,
+  "p99_us": 64.942,
+  "peak_rss_kb": 78996,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 28,
+  "seconds": 0.000781,
+  "msgs_per_s": 37147.86,
+  "mb_per_s": 2511.55,
+  "p50_us": 25.526,
+  "p99_us": 51.84,
+  "peak_rss_kb": 105808,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 53,
+  "seconds": 0.011284,
+  "msgs_per_s": 50869.15,
+  "mb_per_s": 177.01,
+  "p50_us": 14.45,
+  "p99_us": 51.934,
+  "peak_rss_kb": 84064,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 28,
+  "seconds": 0.066726,
+  "msgs_per_s": 88795.44,
+  "mb_per_s": 15.72,
+  "p50_us": 10.572,
+  "p99_us": 28.299,
+  "peak_rss_kb": 63768,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "get",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 63,
+  "seconds": 0.005022,
+  "msgs_per_s": 7368.08,
+  "mb_per_s": 214.44,
+  "p50_us": 124.438,
+  "p99_us": 259.724,
+  "peak_rss_kb": 73292,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 86,
+  "seconds": 0.004687,
+  "msgs_per_s": 389582.82,
+  "mb_per_s": 426.7,
+  "p50_us": 2.442,
+  "p99_us": 4.551,
+  "peak_rss_kb": 72904,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 54,
+  "seconds": 0.008856,
+  "msgs_per_s": 26422.2,
+  "mb_per_s": 225.48,
+  "p50_us": 33.213,
+  "p99_us": 94.45,
+  "peak_rss_kb": 77684,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 28,
+  "seconds": 0.00593,
+  "msgs_per_s": 4890.44,
+  "mb_per_s": 330.64,
+  "p50_us": 187.297,
+  "p99_us": 394.5,
+  "peak_rss_kb": 96376,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 55,
+  "seconds": 0.007097,
+  "msgs_per_s": 80876.7,
+  "mb_per_s": 281.43,
+  "p50_us": 3.412,
+  "p99_us": 175.021,
+  "peak_rss_kb": 73016,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 117,
+  "seconds": 0.004538,
+  "msgs_per_s": 1305661.68,
+  "mb_per_s": 231.1,
+  "p50_us": 0.662,
+  "p99_us": 1.507,
+  "peak_rss_kb": 66764,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "tree",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 63,
+  "seconds": 0.005886,
+  "msgs_per_s": 6286.56,
+  "mb_per_s": 182.96,
+  "p50_us": 152.801,
+  "p99_us": 294.56,
+  "peak_rss_kb": 68408,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "tree/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "adt",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "vitals",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "waveform",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "mixed",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "hl7-2-small",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "task": "validate",
+  "class": "hl7-2-large",
+  "skipped": true,
+  "skip_reason": "unsupported_op",
+  "layer": "lib",
+  "group": 1,
+  "threads": 1,
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 39,
+  "seconds": 0.050047,
+  "msgs_per_s": 36485.6,
+  "mb_per_s": 39.96,
+  "p50_us": 24.74,
+  "p99_us": 57.457,
+  "peak_rss_kb": 65716,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 27,
+  "seconds": 0.076321,
+  "msgs_per_s": 3065.99,
+  "mb_per_s": 26.16,
+  "p50_us": 242.777,
+  "p99_us": 2444.865,
+  "peak_rss_kb": 76760,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 13,
+  "seconds": 0.157822,
+  "msgs_per_s": 183.75,
+  "mb_per_s": 12.42,
+  "p50_us": 2621.27,
+  "p99_us": 15053.842,
+  "peak_rss_kb": 91648,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 22,
+  "seconds": 0.095926,
+  "msgs_per_s": 5983.76,
+  "mb_per_s": 20.82,
+  "p50_us": 43.947,
+  "p99_us": 1800.868,
+  "peak_rss_kb": 76604,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 59,
+  "seconds": 0.032128,
+  "msgs_per_s": 184419.36,
+  "mb_per_s": 32.64,
+  "p50_us": 4.871,
+  "p99_us": 10.751,
+  "peak_rss_kb": 58648,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "render",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 33,
+  "seconds": 0.060646,
+  "msgs_per_s": 610.09,
+  "mb_per_s": 17.76,
+  "p50_us": 775.567,
+  "p99_us": 7742.53,
+  "peak_rss_kb": 68172,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "render/1",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "adt",
+  "messages": 1826,
+  "bytes": 1999987,
+  "passes": 12,
+  "seconds": 0.123499,
+  "msgs_per_s": 14785.51,
+  "mb_per_s": 16.19,
+  "p50_us": 60.973,
+  "p99_us": 275.015,
+  "peak_rss_kb": 66228,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 29256,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 2003639
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 234,
+  "bytes": 1996920,
+  "passes": 8,
+  "seconds": 0.206142,
+  "msgs_per_s": 1135.14,
+  "mb_per_s": 9.69,
+  "p50_us": 689.811,
+  "p99_us": 3522.282,
+  "peak_rss_kb": 71744,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 26059,
+   "obx": 24407,
+   "values": 24399
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1997388
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 29,
+  "bytes": 1960678,
+  "passes": 7,
+  "seconds": 0.319455,
+  "msgs_per_s": 90.78,
+  "mb_per_s": 6.14,
+  "p50_us": 11427.956,
+  "p99_us": 19229.255,
+  "peak_rss_kb": 71036,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 304,
+   "obx": 159,
+   "values": 480979
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1960736
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 574,
+  "bytes": 1997373,
+  "passes": 9,
+  "seconds": 0.240452,
+  "msgs_per_s": 2387.17,
+  "mb_per_s": 8.31,
+  "p50_us": 110.317,
+  "p99_us": 8781.029,
+  "peak_rss_kb": 73416,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 18911,
+   "obx": 11533,
+   "values": 154770
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1998521
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "hl7-2-small",
+  "messages": 5925,
+  "bytes": 1048725,
+  "passes": 16,
+  "seconds": 0.090781,
+  "msgs_per_s": 65266.91,
+  "mb_per_s": 11.55,
+  "p50_us": 13.825,
+  "p99_us": 42.369,
+  "peak_rss_kb": 56748,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 23700,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 400,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1060575
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "dotnet-hl7-dotnetcore",
+  "version": "HL7-dotnetcore 2.39.1, .NET 10.0.15",
+  "task": "extract",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 13,
+  "seconds": 0.138543,
+  "msgs_per_s": 267.07,
+  "mb_per_s": 7.77,
+  "p50_us": 2264.259,
+  "p99_us": 10343.647,
+  "peak_rss_kb": 58712,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+   "cores": 8,
+   "os": "Linux 6.18.33.2-microsoft-standard-WSL2"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/4",
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ }
+]

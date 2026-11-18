@@ -178,7 +178,7 @@ type extractSum struct {
 }
 
 // addNum tests one OBX-5 token with the shared number rule (numberBits, records.go) and adds a number to sum; bits is 32 for a
-// waveform-class NA token (float32, widened for the sum) and 64 otherwise (extract/4).
+// waveform-class NA token (float32, widened for the sum) and 64 otherwise (extract/5).
 func addNum(t string, bits int, n *uint64, sum *float64) {
 	if d, ok := numberBits(t, bits); ok {
 		*n++
@@ -186,7 +186,7 @@ func addNum(t string, bits int, n *uint64, sum *float64) {
 	}
 }
 
-// waveformClass: extract/4 class test, literal `^` (benchmark data uses `^~\&`): the first MSH-9 is ORU^R01 (alone or followed by `^`)
+// waveformClass: extract/5 class test, literal `^` (benchmark data uses `^~\&`): the first MSH-9 is ORU^R01 (alone or followed by `^`)
 // and the first OBR-4 starts with `69121^MDC_OBS_WAVE_`.
 func waveformClass(msg *hl7.GenericMessage) bool {
 	var msh9, obr4 string
@@ -233,7 +233,7 @@ func process(rec []byte, extract bool, c *checks, ex *extractSum) bool {
 		if f.Value == "" {
 			continue
 		}
-		bits := 64 // extract/4: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
+		bits := 64 // extract/5: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), any other OBX-2 adds nothing
 		switch fld(s, 2) {
 		case "NM":
 		case "NA":

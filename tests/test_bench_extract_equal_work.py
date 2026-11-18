@@ -14,6 +14,7 @@ in tests/test_bench_{runner_hl7core,hl7core_py,ext_*}.py with their bodies in te
 import re
 import struct
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -66,7 +67,7 @@ def test_semantics_tags_bumped():
     assert "PENDING" not in (BENCH / "extract_audit.py").read_text()
     import json
     hc = [r for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"] if r["name"] == "hl7core"]
-    assert hc and "extract/4" in hc[0]["task_notes"]["extract"] and "PENDING" not in hc[0]["task_notes"]["extract"]
+    assert hc and "extract/5" in hc[0]["task_notes"]["extract"] and "PENDING" not in hc[0]["task_notes"]["extract"]
     assert run_bench.stamp({"task": "extract"}, "go-esequiel378-hl7")["semantics"] == "extract/5"
 
 
@@ -236,3 +237,29 @@ def test_numbers_sum_float32_conversion_is_the_definition():
     assert records.is_waveform("ORU^R01", "69121^MDC_OBS_WAVE_CTS^MDC") and records.is_waveform("ORU^R01^ORU_R01", "69121^MDC_OBS_WAVE_X")
     assert not records.is_waveform("ORU^R03", "69121^MDC_OBS_WAVE_CTS^MDC") and not records.is_waveform("ORU^R01", "T^test^L")
     assert not records.is_waveform("ORU^R011", "69121^MDC_OBS_WAVE_CTS^MDC")
+
+
+# frugal: verifies ISS-375
+def test_shared_checksums_start_one_process_per_runner_and_mode(monkeypatch):
+    """A second checksum request for the same runner/mode/files (or for a fixture the first run already staged) starts no new process."""
+    import subprocess
+
+    from tests import bench_support as S
+    launches = []
+
+    def fake_run(cmd, **kw):
+        launches.append(cmd)
+        out = "".join(f"hl7core {Path(a).name} ck 0\n" for a in cmd if a.endswith(".hl7"))
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    cmd = ["fake-runner-iss375"]
+    monkeypatch.setattr(S.subprocess, "run", fake_run)
+    try:
+        first = S._shared_checksums("--extract-checksum", "cpp", cmd, [EDGE], 5)
+        again = S._shared_checksums("--extract-checksum", "cpp", cmd, [EDGE], 5)
+        pooled = S._shared_checksums("--extract-checksum", "cpp", cmd, [_fix("adt")], 5)
+    finally:
+        S._SHARED.pop(("--extract-checksum", tuple(cmd)), None)
+    assert len(launches) == 1
+    assert first == again and first[0] == 0 and set(first[2]) == {"extract_edge.hl7"}
+    assert set(pooled[2]) == {"adt.hl7"}

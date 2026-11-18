@@ -20,7 +20,7 @@
    "cmd": "build/release/bench/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
    "tasks": ["parse", "tokenize", "get", "extract", "records", "full", "full-take"],
    "supports_group": true,
-   "task_notes": {"extract": "extract/4 (ISS-206, ISS-201): OBX-2 NM/NA gate, OBX-5 plan by the value_rules of bench/profiles/extract4.profile.json (na_f32 waveform NA via the f32 engine, nm_f64 otherwise via the f64 engine)", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
+   "task_notes": {"extract": "extract/5 (ISS-206, ISS-201): OBX-2 NM/NA gate, OBX-5 plan by the value_rules of bench/profiles/extract4.profile.json (na_f32 waveform NA via the f32 engine, nm_f64 otherwise via the f64 engine)", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
    "tier": "measured"
   },
   {

@@ -77,7 +77,7 @@ func processBugs(rec []byte, extract bool, c *checks, ex *extractSum) (ok bool) 
 		if len(ch) <= 5 || ch[5] == nil || ch[5].Raw() == "" {
 			continue
 		}
-		bits := 64 // extract/4: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), other OBX-2 adds nothing
+		bits := 64 // extract/5: OBX-2 NM -> double, NA -> float32 in the waveform class (double otherwise), other OBX-2 adds nothing
 		switch bugsField(s, nm, 2) {
 		case "NM":
 		case "NA":

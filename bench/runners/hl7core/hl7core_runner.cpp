@@ -220,7 +220,7 @@ std::shared_ptr<const hl7core::Profile> full_profile() {
     return p;
 }
 
-// frugal: ISS-206, ISS-201  equal-work extract/4: the benchmark profile (bench/profiles/extract4.profile.json) whose value_rules pick the
+// frugal: ISS-206, ISS-201  equal-work extract/5: the benchmark profile (bench/profiles/extract4.profile.json) whose value_rules pick the
 // OBX-5 plan: na_f32 for NA in the waveform class, nm_f64 for every other NM/NA. A benchmark file, not a core path.
 std::shared_ptr<const hl7core::Profile> extract_profile() {
     static std::shared_ptr<const hl7core::Profile> p = [] {
@@ -413,7 +413,7 @@ struct Hl7coreRunner {
 
     // frugal: ISS-169
     // Equal-work `extract` (bench/SPEC.md "extract"): parse, one walk; every field of every PID, PV1 and OBR segment read (its text length added to
-    // `touched`); extract/4 (ISS-206, ISS-201): the OBX-5 of an OBX whose OBX-2 is exactly NM or NA (the benchmark's gate, as every contestant)
+    // `touched`); extract/5 (ISS-206, ISS-201): the OBX-5 of an OBX whose OBX-2 is exactly NM or NA (the benchmark's gate, as every contestant)
     // goes through the parse_plan routing: PlanExtractor::plan with the benchmark profile's value_rules names the plan, whose engine decodes the
     // tokens (f32 engine for na_f32 = waveform NA, each float widened for the sum only; f64 engine for nm_f64); each number is added to one running
     // double sum (message order, token order). Every other OBX-2 adds nothing. Nothing is committed when the parse fails.
@@ -456,7 +456,7 @@ struct Hl7coreRunner {
                 m.for_each_field(i, [&](std::size_t, sv v) { touched += v.size(); });
             }
         }
-#else   // the legacy tree has no plan routing: the extract/3 rule (no OBX-2 gate, recbench::number), rows not comparable with extract/4
+#else   // the legacy tree has no plan routing: the extract/3 rule (no OBX-2 gate, recbench::number), rows not comparable with extract/5
         for (std::size_t i = 0; i < n; ++i) {
             const std::uint32_t tg = m.tag(i);
             if (tg == kObx && m.is_segment(i, kObx)) {

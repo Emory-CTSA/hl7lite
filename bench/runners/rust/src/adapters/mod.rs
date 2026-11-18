@@ -1,4 +1,4 @@
-// frugal: ISS-314  one adapter per library (DES-052): `process(rec, extract, checks, sums)` in the extract/4 rule of bench/SPEC.md
+// frugal: ISS-314  one adapter per library (DES-052): `process(rec, extract, checks, sums)` in the extract/5 rule of bench/SPEC.md
 // (adapters/hl7_parser_02.rs is the reference shape). --lib NAME (= manifest contestant name) selects one.
 use crate::records::{number, number_f32};
 use crate::{ExtractSum, Lib, Op, RUSTC};
@@ -10,14 +10,14 @@ pub mod rust_hl7;
 #[cfg(feature = "agpl")]
 pub mod hl7v2;
 
-/// extract/4 waveform class (literal `^`): the first MSH-9 is ORU^R01 (alone or followed by `^`) and the first OBR-4 starts with
+/// extract/5 waveform class (literal `^`): the first MSH-9 is ORU^R01 (alone or followed by `^`) and the first OBR-4 starts with
 /// `69121^MDC_OBS_WAVE_`.
 #[inline]
 pub fn wave_class(m9: &str, o4: &str) -> bool {
     (m9 == "ORU^R01" || m9.starts_with("ORU^R01^")) && o4.starts_with("69121^MDC_OBS_WAVE_")
 }
 
-/// extract/4 OBX-2 gate: None = add nothing; Some(true) = float32 (NA in the waveform class); Some(false) = double.
+/// extract/5 OBX-2 gate: None = add nothing; Some(true) = float32 (NA in the waveform class); Some(false) = double.
 #[inline]
 pub fn gate(t2: &str, wave: bool) -> Option<bool> {
     match t2 {

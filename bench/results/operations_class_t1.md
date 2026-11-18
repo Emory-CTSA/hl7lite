@@ -1,5 +1,9 @@
 # Competitor benchmark: operations per size class (2026-11-17)
 
+**The result tables are from the earlier run: unpinned, harness before bf3ec28, tags `parse/1` (`tokenize/4`), `get/1`, `tree/1`,
+`validate/1`, `render/1`, `extract/4`.** The current harness (Methods, "Harness now") changes what several rows time; a full pinned
+rerun with the new tags is scheduled ("Rerun list"). The header lines below describe the earlier run.
+
 Synthetic data only. Single thread, one message per call, quiet machine under the timing lock, budget 3 s per row with the wall-clock cap.
 Units: messages per second (higher is better). n/a = the library has no such operation (minimal-glue rule, bench/SPEC.md).
 Classes: identical ~2 MB samples of whole messages per class (bench/corpus_sample) and hl7-2's own benchmark messages (bench/corpus_repro).
@@ -183,16 +187,14 @@ Logs: build/meas/operations_class_t1.part1.log (all but two .NET contestants; ru
 | dotnet-nhapi | 12 | 40 | 266 | 66,138 | 214 | 12 |
 | hl7apy | 2 | 2 | 1 | 1 | 2 | 2 |
 
-## Next run: full pinned rerun (owner 2026-11-17)
+## Rerun list: full pinned rerun (owner 2026-11-17; scheduled, not run)
 
-The next run reruns every row (all contestants, operations and classes), single thread and pinned: `run_bench.py` now pins every
-sequential single-thread row to one core, while this run was unpinned (Methods). The harness changes since this run (bench/SPEC.md
-"Timer footprint", "Parse inside the timer") change what several rows time: re-escaping and text rendering moved to the untimed
-checksum (rust-hl7-2, rust-hl7v2, rust-hl7v2-parser tree; rust-hl7v2 render; HAPI/NHapi and hl7apy get/tree); tree of the
-`tree_in_parse` libraries now times parse + visit; dotnet-hl7-v2 / dotnet-hl7-dotnetcore validate now runs (timed `ParseMessage(false)`);
-hl7core-py parse runs (was n/a); cpp-split-baseline counts `values` after the timer; rust-rusthl7 finds the last OBX at parse.
-The tables above are superseded by that rerun; hl7lite tree/extract on hl7-2-large (every record rejected) are marked `rejected` by
-`summarize.py`.
+Every row (all contestants, operations and classes), single thread, pinned, with the new tags `parse/2`, `get/2`, `tree/2`,
+`render/2`, `extract/5`, `tokenize/5` (`validate/1` kept). Owner: the Python libraries (python-hl7, hl7apy, hl7core-py) are capped per
+row. Every row of the tables above carries an old tag, so `stale_tag` makes `--resume` and the frozen tier rerun it, and `summarize.py`
+lists old-tag rows as superseded, never compared with the new tags. The rows whose timed work changed are listed in Methods, "Harness
+now"; the rest change only by pinning. All-rejected rows (hl7lite x3 tree/extract on hl7-2-large) will show as `rejected` ("time to
+reject, not throughput", `summarize.py` `all_rejected`).
 
 ## Methods
 
@@ -213,16 +215,41 @@ The tables above are superseded by that rerun; hl7lite tree/extract on hl7-2-lar
 - Slow contestants (`slow`: python-hl7, hl7apy, HAPI) run min-passes 1 and no separate warm-up for the Python two (`run_bench.py:115-119`);
   a pass cut by the 3 s budget is reported as a prefix (`msgs_subset`): hl7apy 36 rows, HAPI 9, and also dotnet-nhapi 9 (waveform,
   mixed render, hl7-2-large), which is not flagged `slow`. hl7apy is further capped to the first 300 KB of each class.
-- Quiet machine: run under `flock build/meas/timing.lock` (header). CPU pinning: none in this run. `run_bench.py` pins children
-  (`os.sched_setaffinity`) only in the ledger's parallel frozen phase with `--parallel` >= 2 (`run_bench.py:2024-2037`); the logs have
-  no "parallel phase" line and no row carries `parallel`, so every row ran sequentially and unpinned. Go sets `GOMAXPROCS(1)`
-  (`go/main.go:449`); Node runs the work in one worker thread (`runner.cjs:481`).
+- Quiet machine: run under `flock build/meas/timing.lock` (header). CPU pinning: none in this run. The harness of this run pinned
+  children (`os.sched_setaffinity`) only in the ledger's parallel frozen phase with `--parallel` >= 2; the logs have no "parallel
+  phase" line and no row carries `parallel`, so every row ran sequentially and unpinned. Since bf3ec28 every sequential single-thread
+  row is pinned to `sequential_core()` (the lowest core of `os.sched_getaffinity(0)`); multi-thread rows stay unpinned. Go sets
+  `GOMAXPROCS(1)` (`go/main.go:449`); Node runs the work in one worker thread (`runner.cjs:481`).
 - Corpus classes: `bench/corpus_sample/{adt,vitals,waveform,mixed}.hl7` = the first ~2 MB of whole messages of each 22 MB class file
   in `bench/corpus` (1.96-2.00 MB each; 1,826 / 234 / 29 / 574 messages). `bench/corpus_repro/repro-hl7-2-{small,large}.hl7` from
   `bench/gen_repro_corpus.py`: hl7-2 0.3.2's own `benches/parse.rs` messages (177 B ADT^A08, 29,104 B ORU^R01), copied verbatim
   and repeated to >= 1 MiB (5,925 and 37 identical messages). Records are split on blank lines outside the timer.
 
-### Operations (`bench/SPEC.md` "Operation tasks")
+### Harness now (bf3ec28 + the in-tree tag bump; not yet measured)
+Owner rule 2026-11-17 (bench/SPEC.md "Timer footprint"): the timer holds the library's function for the operation, directly (plus its
+parse when that function parses), and as little harness work as possible, even where return types then differ; re-escaping, text
+rendering and value counting for the checksum run after the clock. Changes against this run:
+- Pinned sequential single-thread rows (Run conditions).
+- Moved out of the timer: cpp-split-baseline `values` count (parse/extract); rust-hl7-2, rust-hl7v2, rust-hl7v2-parser tree escape
+  (the visit sums decoded leaf text); rust-hl7v2 render UTF-8 copy; HAPI/NHapi `encode` in get and tree; hl7apy `to_er7` in get and tree.
+- get returns models: HAPI/NHapi `Terser` segment + `getField` (the field model); hl7apy attribute access (`msg.obx[-1]` for the last
+  OBX). rust-rusthl7 finds the last OBX index at parse (untimed).
+- tree = parse + visit where the tree comes from the library's parse call (`tree_in_parse`, SPEC "Parse inside the timer"): rust-er7,
+  rust-hl7-parser 0.2/0.3, rust-rusthl7, rust-hl7v2, rust-hl7v2-parser, node-hl7, node-hl7-parser, node-health-level-seven-parser,
+  go-esequiel378-hl7, python-hl7, hl7apy. Visit-only (parse untimed): rust-hl7-2 (separate `tree()`), go-bugs5382 (lazy tree),
+  HAPI, NHapi, HL7-V2, HL7.Dotnetcore (model walks), hl7lite (`HierarchicalMessage` build, timed).
+- validate: dotnet-hl7-v2 / dotnet-hl7-dotnetcore now run: timed `new Message(text).ParseMessage(false)` (their only validation is
+  inside the parse; an HL7Exception = one error, errors = failing messages). hl7apy stays at `validation_level=2` = TOLERANT (owner).
+- hl7core-py parse runs (`tokenize-pure` scan; the maker took only `tokenize` before, so n/a here).
+- Kept inside the timer because the library needs them: node-health-level-seven-parser CR->LF before `getHl7Model` (parse, extract,
+  tree); go-bugs5382 `[]byte`->`string` copy. go-bugs5382 render kept with the † note.
+- Tags (`run_bench.py` `SEMANTICS`): `parse/2`, `get/2`, `tree/2`, `render/2`, `extract/5`, `tokenize/5`; `validate/1` kept. A row with
+  an older tag is stale (`stale_tag`): rerun by `--resume`/frozen tier, listed as superseded by `summarize.py`.
+- `summarize.py` prints an all-rejected row (errors = messages) as `rejected`: time to reject, not throughput.
+- `bench/glue/CMakeLists.txt` now compiles `c_api.cpp` into `libhl7core_c` (hidden visibility, exports `hl7c_*` only); no contestant
+  in this table uses it.
+
+### Operations (`bench/SPEC.md` "Operation tasks"; as in this run, old tags)
 | task | timed | untimed | checksum of equal work (`--op-checksum`) |
 |---|---|---|---|
 | parse | the library's parse of one message (+ its own segment/OBX count where it has one) | file read, record split, lexical `values` count | `segments:obx:values` |
@@ -239,33 +266,34 @@ tree/extract on hl7-2-large (every record rejected, below). Parsed messages are 
 GC runtimes the garbage of the untimed parse can be collected inside a timed call.
 
 ### Contestants
-Versions and build flags; harness calls per operation (P = parse, G = get, T = tree, V = validate, R = render). "visit" = a walk of
-the library's own parsed structure (`tree_in_parse`).
+Versions and build flags; harness calls per operation (P = parse, G = get, T = tree, V = validate, R = render) as in this run;
+file:line references point at the pre-bf3ec28 sources. "visit" = a walk of the library's own parsed structure (`tree_in_parse`;
+this run timed the visit only, now parse + visit). **Now:** = the current harness where it differs (Harness now).
 
 | contestant | version, dependencies, build | P | G / T / V / R | harness additions inside the timer |
 |---|---|---|---|---|
 | hl7core | repo C++20 core, g++ 13.3 `-O3 -march=x86-64-v3` (CMake Release, `CMakeLists.txt:53-56`); extract with `--eq` | `hl7core::parse` into one reused `Message` (`hl7core_runner.cpp:341-366`) | G: `Message::field` of the first segment of a name + `for_each_repetition/component` (`:545-571`); T/V/R n/a | none (string_view reads) |
-| cpp-split-baseline | `g++ -O2 -std=c++17`, no library | string_view split into fields | n/a | counts OBX-5 values (`split_baseline.cpp:65`) |
-| hl7core-py | repo pybind11 binding `hl7core._core` over the C ABI (`bindings/python`), row version "unknown" | n/a: `unsupported_op`, although `PY_TASKS` lists parse (`run_bench.py:62`); the maker maps only `tokenize` (`:824`) | extract only: `hl7core.bench.EqExtract.run` per message | array sum in Python |
+| cpp-split-baseline | `g++ -O2 -std=c++17`, no library | string_view split into fields | n/a | counts OBX-5 values (`split_baseline.cpp:65`). **Now:** none (count after the timer) |
+| hl7core-py | repo pybind11 binding `hl7core._core` over the C ABI (`bindings/python`), row version "unknown" | n/a: `unsupported_op`, although `PY_TASKS` lists parse (`run_bench.py:62`); the maker maps only `tokenize` (`:824`). **Now:** the `tokenize-pure` scan | extract only: `hl7core.bench.EqExtract.run` per message | array sum in Python |
 | hl7lite, -0.1.5, -0.2.0 | tags v0.1.0 / v0.1.5 / v0.2.0, Cython extensions built in `build/refs/` | `tokenize_hl7_message` | T: `HierarchicalMessage(*tokens)` build + visit (`run_bench.py:380`) | tree build is timed (not `tree_in_parse`) |
-| python-hl7 | hl7 0.4.5 (pure Python) | `hl7.parse` | G: `segments(name)` + index; T: visit; R: `str(msg)` (`run_bench.py:458-476`) | none |
-| hl7apy | 1.3.5 | `parse_message(find_groups=False, validation_level=2)` (`:488`) | G: attribute access + `to_er7` per repetition (`:548`); T: visit with `to_er7` per leaf (`:560`); V: re-parse with `find_groups=True`, `Validator.validate` (`:572-579`); R: `to_er7` | `to_er7` of each leaf/value |
-| rust-hl7-parser | hl7-parser 0.2.0; all Rust: `opt-level=3`, no LTO, default codegen-units, no target-cpu (`Cargo.toml`), 41 crates in `Cargo.lock` | `ParsedMessage::parse(rec, true)` | G: `query_value` x5 + last of its OBX list (`hl7_parser_02.rs:86-93`); T: visit | none |
-| rust-hl7-parser-0.3 | hl7-parser 0.3.0 | `Message::parse_with_lenient_newlines(rec, true)` | G: `query("OBX[n].5")` (`hl7_parser_03.rs:70`); T: visit; R: `MessageBuilder::from(m).to_string()` (`:88`) | R builds an owned builder copy first |
-| rust-hl7-2 | hl7-2 0.3.2 (default features off, generic) over er7 0.2.2 | `hl7_2::parse` | G: `m.get(path string)` (`er7_tree.rs:141-146`); T: `tree()` + visit (`:148-152`); V: `validate()`; R: `to_er7()` | T: `er7::escape::escape` of every leaf (allocates) |
-| rust-er7 | er7 0.2.2 | `er7::parse` | G: `query_path_raw` with pre-parsed `Path` (`er7_tree.rs:181,208`); T: visit; R: `to_er7()` | none |
-| rust-rusthl7 | rust-hl7 0.5.0 | `Message::try_from` in `catch_unwind` (`rust_hl7.rs:106`) | G: `query("MSH.F9" ...)` each in `catch_unwind` (`:80`) + `Segment::query("F5")`; T: visit | `catch_unwind` per read |
-| rust-hl7v2 | hl7v2 1.5.0 (AGPL, default features off) | `hl7v2::parse` | T: visit (`hl7v2.rs:107`); R: `hl7v2::write` (`:154`) | T: `escape_text` only where `needs_escaping` (`:19`); R: `from_utf8_lossy(..).into_owned()` copy |
-| rust-hl7v2-parser | hl7v2-parser 1.2.0 (AGPL) + hl7v2-model/escape 1.2.0 | `hl7v2_parser::parse` | T: visit | as rust-hl7v2 T |
-| go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22), x/text v0.40.0; `go build` defaults; `SetGCPercent(100)` | `hl7.ParseGeneric` (`main.go:210`) | T: visit + `&` split of components (`ops.go:74-121`) | T: the `&` split |
-| go-bugs5382-hl7 | Bugs5382/go-hl7 v1.1.1 | `builder.NewMessage{Text: string(rec)}` (`bugs5382.go:37`) | G: `Get(path).Raw()`, last OBX via `Get("OBX")` SegmentList; T: lazy node tree visit; R: `String()` (`:176`) | P: `[]byte`->`string` copy; G/T: lazy splitting on first access |
-| node-hl7 | hl7 1.1.1 (amida), no other packages | `parseString` | T: visit; R: `serializeJSON` (writes ER7, `runner.cjs:250`) | none |
-| node-hl7-parser | hl7-parser 0.2.1 | `parse(rec).raw` | T: visit (`runner.cjs:267-281`) | none |
-| node-health-level-seven-parser | health-level-seven-parser 1.2.2 | `getHl7Model(rec.replace(/\r/g,'\n'))` (`runner.cjs:189`) | T: visit + `&` split (`:286-298`; CR->LF untimed here, `:288`) | P: CR->LF conversion |
-| dotnet-nhapi | NHapi.Base 3.2.3 (+3 System.* 8.0 transitive, `packages.lock.json`); Release, workstation GC, `InvariantGlobalization` | `PipeParser.Parse` -> GenericMessage by MSH-12 (`Program.cs:537`) | G: `Terser.GetSegment` (paths built at prep, `:489-499`) + `PipeParser.Encode` (`:469-477`); T: model walk, `Encode` per primitive (`:479-484`); V: `MessageValidator(DefaultValidation)` bool (`:526`); R: `PipeParser.Encode(m)` | `Encode` per value/leaf |
-| dotnet-hl7-v2 | HL7-V2 3.8.1 (Efferent) | `new Message(rec).ParseMessage(true)` (bypass validation, `:413`) | G: `Fields(n).UndecodedValue` (whole fields) + `GetValue("PID.3.1")` (`:378-393`); T: `UndecodedValue` walk; R: `SerializeMessage(false)` | none |
-| dotnet-hl7-dotnetcore | HL7-dotnetcore 2.39.1 | as HL7-V2 (`:456`) | as HL7-V2 (`:420-448`) | none |
-| java-hapi-hl7v2 | hapi-base 2.3 + slf4j-api 1.7.36 (no binding); `javac` defaults, JVM defaults (no flags) | `PipeParser` with `noValidation` + `GenericModelClassFactory` (`Runner.java:395-399`) | G: `Terser.getSegment` (paths built at prep, `:279-289`) + `PipeParser.encode`; T: walk, `encode` per primitive; V: `DefaultValidator(defaultValidation)` with a counting handler; R: `p.encode(m)` (`:323-350`) | `encode` per value/leaf; CR normalisation untimed (`:609-612`) |
+| python-hl7 | hl7 0.4.5 (pure Python) | `hl7.parse` | G: `segments(name)` + index; T: visit; R: `str(msg)` (`run_bench.py:458-476`) | none. **Now:** T = parse + visit |
+| hl7apy | 1.3.5 | `parse_message(find_groups=False, validation_level=2)` (`:488`) | G: attribute access + `to_er7` per repetition (`:548`); T: visit with `to_er7` per leaf (`:560`); V: re-parse with `find_groups=True`, `Validator.validate` (`:572-579`); R: `to_er7` | `to_er7` of each leaf/value. **Now:** G attribute access only (last OBX `msg.obx[-1]`), T parse + visit of stored leaf values, `to_er7` in the checksum only; V unchanged (TOLERANT) |
+| rust-hl7-parser | hl7-parser 0.2.0; all Rust: `opt-level=3`, no LTO, default codegen-units, no target-cpu (`Cargo.toml`), 41 crates in `Cargo.lock` | `ParsedMessage::parse(rec, true)` | G: `query_value` x5 + last of its OBX list (`hl7_parser_02.rs:86-93`); T: visit | none. **Now:** T = parse + visit |
+| rust-hl7-parser-0.3 | hl7-parser 0.3.0 | `Message::parse_with_lenient_newlines(rec, true)` | G: `query("OBX[n].5")` (`hl7_parser_03.rs:70`); T: visit; R: `MessageBuilder::from(m).to_string()` (`:88`) | R builds an owned builder copy first. **Now:** T = parse + visit |
+| rust-hl7-2 | hl7-2 0.3.2 (default features off, generic) over er7 0.2.2 | `hl7_2::parse` | G: `m.get(path string)` (`er7_tree.rs:141-146`); T: `tree()` + visit (`:148-152`); V: `validate()`; R: `to_er7()` | T: `er7::escape::escape` of every leaf (allocates). **Now:** T sums decoded leaf text; escape in the checksum only; T stays visit-only |
+| rust-er7 | er7 0.2.2 | `er7::parse` | G: `query_path_raw` with pre-parsed `Path` (`er7_tree.rs:181,208`); T: visit; R: `to_er7()` | none. **Now:** T = parse + visit |
+| rust-rusthl7 | rust-hl7 0.5.0 | `Message::try_from` in `catch_unwind` (`rust_hl7.rs:106`) | G: `query("MSH.F9" ...)` each in `catch_unwind` (`:80`) + `Segment::query("F5")`; T: visit | `catch_unwind` per read. **Now:** last OBX index found at parse (untimed); T = parse + visit |
+| rust-hl7v2 | hl7v2 1.5.0 (AGPL, default features off) | `hl7v2::parse` | T: visit (`hl7v2.rs:107`); R: `hl7v2::write` (`:154`) | T: `escape_text` only where `needs_escaping` (`:19`); R: `from_utf8_lossy(..).into_owned()` copy. **Now:** none (escape and copy in the checksum); T = parse + visit of decoded lengths |
+| rust-hl7v2-parser | hl7v2-parser 1.2.0 (AGPL) + hl7v2-model/escape 1.2.0 | `hl7v2_parser::parse` | T: visit | as rust-hl7v2 T. **Now:** as rust-hl7v2 T |
+| go-esequiel378-hl7 | esequiel378/hl7 v0.1.0 (go.mod patched to go 1.22), x/text v0.40.0; `go build` defaults; `SetGCPercent(100)` | `hl7.ParseGeneric` (`main.go:210`) | T: visit + `&` split of components (`ops.go:74-121`) | T: the `&` split. **Now:** T = parse + visit (split kept) |
+| go-bugs5382-hl7 | Bugs5382/go-hl7 v1.1.1 | `builder.NewMessage{Text: string(rec)}` (`bugs5382.go:37`) | G: `Get(path).Raw()`, last OBX via `Get("OBX")` SegmentList; T: lazy node tree visit; R: `String()` (`:176`) | P: `[]byte`->`string` copy; G/T: lazy splitting on first access. **Now:** unchanged (copy kept: the library takes a string; T visit-only) |
+| node-hl7 | hl7 1.1.1 (amida), no other packages | `parseString` | T: visit; R: `serializeJSON` (writes ER7, `runner.cjs:250`) | none. **Now:** T = parse + visit |
+| node-hl7-parser | hl7-parser 0.2.1 | `parse(rec).raw` | T: visit (`runner.cjs:267-281`) | none. **Now:** T = parse + visit |
+| node-health-level-seven-parser | health-level-seven-parser 1.2.2 | `getHl7Model(rec.replace(/\r/g,'\n'))` (`runner.cjs:189`) | T: visit + `&` split (`:286-298`; CR->LF untimed here, `:288`) | P: CR->LF conversion. **Now:** T = parse + visit, CR->LF included (kept: the library splits on `\n` only) |
+| dotnet-nhapi | NHapi.Base 3.2.3 (+3 System.* 8.0 transitive, `packages.lock.json`); Release, workstation GC, `InvariantGlobalization` | `PipeParser.Parse` -> GenericMessage by MSH-12 (`Program.cs:537`) | G: `Terser.GetSegment` (paths built at prep, `:489-499`) + `PipeParser.Encode` (`:469-477`); T: model walk, `Encode` per primitive (`:479-484`); V: `MessageValidator(DefaultValidation)` bool (`:526`); R: `PipeParser.Encode(m)` | `Encode` per value/leaf. **Now:** G `GetSegment` + `GetField` (the field model), T reads each primitive's `Value`; `Encode` in the checksum only |
+| dotnet-hl7-v2 | HL7-V2 3.8.1 (Efferent) | `new Message(rec).ParseMessage(true)` (bypass validation, `:413`) | G: `Fields(n).UndecodedValue` (whole fields) + `GetValue("PID.3.1")` (`:378-393`); T: `UndecodedValue` walk; R: `SerializeMessage(false)` | none. **Now:** V = timed `new Message(text).ParseMessage(false)` |
+| dotnet-hl7-dotnetcore | HL7-dotnetcore 2.39.1 | as HL7-V2 (`:456`) | as HL7-V2 (`:420-448`) | none. **Now:** V as HL7-V2 |
+| java-hapi-hl7v2 | hapi-base 2.3 + slf4j-api 1.7.36 (no binding); `javac` defaults, JVM defaults (no flags) | `PipeParser` with `noValidation` + `GenericModelClassFactory` (`Runner.java:395-399`) | G: `Terser.getSegment` (paths built at prep, `:279-289`) + `PipeParser.encode`; T: walk, `encode` per primitive; V: `DefaultValidator(defaultValidation)` with a counting handler; R: `p.encode(m)` (`:323-350`) | `encode` per value/leaf; CR normalisation untimed (`:609-612`). **Now:** G `getSegment` + `getField` (the field model), T reads each primitive's `getValue()`; `encode` in the checksum only |
 
 ## Discussion
 
@@ -288,22 +316,28 @@ the library's own parsed structure (`tree_in_parse`).
 - get: measured on an already-parsed message that was parsed immediately before the timed call, so it is cache-resident; rates of
   0.1-7 M/s are close to the per-call clock cost (below). Lazy libraries pay their splitting here: go-bugs5382 get includes the split
   of the segments it touches. Path-string libraries parse the path inside the timer (hl7-2 `get("...")`, `er7_tree.rs:142`), while
-  the er7 adapter pre-parses `er7::Path` untimed (`er7_tree.rs:208`); HAPI/NHapi re-encode whole fields with `PipeParser.encode`
-  (waveform OBX-5: HAPI 7, NHapi 22 msg/s).
-- tree: not one kind of work. `tree_in_parse` rows (er7, hl7-parser, rust-hl7, node-hl7, node-hl7-parser, esequiel378, python-hl7,
-  hl7apy) only visit a structure already built, so they often exceed their own parse rate. hl7-2 `tree()` builds a named node tree per
-  call (adt 10,725 vs parse 29,778; waveform 127) and the adapter re-escapes every leaf with an allocating `er7::escape::escape`
-  (`er7_tree.rs:151`) inside the timer; the share of that escape is not measured. hl7lite builds `HierarchicalMessage` in the timer.
-  go-bugs5382 splits its lazy tree in the timer (adt 12,639). HAPI/NHapi encode each primitive.
+  the er7 adapter pre-parses `er7::Path` untimed (`er7_tree.rs:208`); in this run HAPI/NHapi re-encoded whole fields with
+  `PipeParser.encode` (waveform OBX-5: HAPI 7, NHapi 22 msg/s) and hl7apy ran `to_er7` per repetition. Now those get rows return the
+  library's model (field model, attribute access) with the encode in the checksum, so their rates should rise; rust-rusthl7 now finds
+  the last OBX at parse.
+- tree: not one kind of work. In this run `tree_in_parse` rows (er7, hl7-parser, rust-hl7, hl7v2, hl7v2-parser, node-hl7,
+  node-hl7-parser, health-level-seven-parser, esequiel378, python-hl7, hl7apy) only visited a structure already built, so they often
+  exceeded their own parse rate; now they time parse + visit, so tree ≤ parse for them. hl7-2 `tree()` builds a named node tree per
+  call (adt 10,725 vs parse 29,778; waveform 127); in this run the adapter also re-escaped every leaf with an allocating
+  `er7::escape::escape` (`er7_tree.rs:151`) inside the timer (now in the checksum; hl7v2/hl7v2-parser `escape_text` likewise), so the
+  rerun shows that share. hl7lite builds `HierarchicalMessage` in the timer. go-bugs5382 splits its lazy tree in the timer (adt
+  12,639). HAPI/NHapi encoded each primitive in this run; now they read each primitive's value.
 - validate: NON-COMPARABLE across libraries. HAPI/NHapi on a GenericMessage run DefaultValidation with no typed model, which may check
   few rules (hypothesis: rates of 18K-680K/s, up to 25K/s on waveform, far above their parse); hl7-2 validates against its v2.x
-  dictionaries; hl7apy re-parses with `find_groups=True` before validating (`run_bench.py:579`), and that parse is untimed.
-- render: go-bugs5382 `String()` returns the stored text (†), not comparable. rust-hl7-parser-0.3 builds a `MessageBuilder` copy
-  first (`hl7_parser_03.rs:88`), so render ≈ its parse rate. rust-hl7v2 adds a `from_utf8_lossy(..).into_owned()` copy
-  (`hl7v2.rs:154`). HAPI/NHapi drop trailing empties (`exact` < records) and are slowest on large messages (HAPI waveform 1/s).
+  dictionaries; hl7apy re-parses with `find_groups=True` at TOLERANT before validating (`run_bench.py:579`), and that parse is
+  untimed. HL7-V2/HL7.Dotnetcore had no validate row here; now validate = timed `ParseMessage(false)`, so it includes their parse.
+- render: go-bugs5382 `String()` returns the stored text (†), not comparable; kept with that note (owner). rust-hl7-parser-0.3 builds
+  a `MessageBuilder` copy first (`hl7_parser_03.rs:88`; the library's own render path, kept), so render ≈ its parse rate. rust-hl7v2
+  added a `from_utf8_lossy(..).into_owned()` copy in this run (`hl7v2.rs:154`; now in the checksum). HAPI/NHapi drop trailing empties
+  (`exact` < records) and are slowest on large messages (HAPI waveform 1/s).
 - extract on hl7-2-large for hl7lite x3: all 37 records raise (HierarchicalMessage rejects an OBX before any OBR), and the time of the
-  failing call is still recorded (`run_bench.py:905-917`); the tree/extract cells (912-1,028) are a time-to-reject, not throughput.
-  The equivalence file flags them (segments/obx/values 0).
+  failing call is still recorded (`run_bench.py:905-917`); the tree/extract cells (912-1,028) are a time to reject, not throughput.
+  The equivalence file flags them (segments/obx/values 0); `summarize.py` now prints such all-rejected rows as `rejected`.
 
 ### Runtime effects (hypotheses unless stated)
 - JIT warm-up: Java and .NET get one warm-up pass. HAPI/NHapi on large classes run one measured pass (prefix), possibly before tiered
@@ -320,7 +354,7 @@ the library's own parsed structure (`tree_in_parse`).
 hl7-2's ~350K msg/s figure for parse/small vs 122,955 here on its own 177-byte message. ISS-337 (`.frugal/items/ISS-337.md`, result
 2026-11-17) records: hl7-2's own Criterion `parse/small` = 157K msg/s on this machine (so the machine accounts for ~2.2x), our
 harness 122.5K = 78% of Criterion (per-call clock pair, distinct copies), and an LTO fat + codegen-units 1 + target-cpu native build
-+7% (130.9K). These checks are recorded as done in the item; `bench/RESULTS_NOTES.md:247` still says "prepared, not run".
++7% (130.9K). `bench/RESULTS_NOTES.md` "hl7-2 gap" records the same result (since bf3ec28).
 
 ### Does the harness affect results
 - Per-call clock pair: at 1 message per call, rows above ~1 M msg/s (hl7core parse/get, rust-er7/hl7-parser get and tree, go-bugs5382
@@ -330,18 +364,20 @@ harness 122.5K = 78% of Criterion (per-call clock pair, distinct copies), and an
 - Untimed prep and the wall cap: get/tree/validate/render parse every record untimed each pass, so fast operations hit the 12 s wall
   cap before 2 s timed (hl7core get adt: 2,837 passes x 0.32 ms = 0.9 s). The median pass is still reported; the rate is less precise,
   not biased (hypothesis).
-- Conversions inside the timer: node-health-level-seven-parser CR->LF on parse/extract (`runner.cjs:189`); go-bugs5382 `string(rec)`
-  copy (`bugs5382.go:37`); hl7-2 tree escape; HAPI/NHapi/hl7apy encoding per value; rust-hl7v2 render copy; cpp-split-baseline counts
-  OBX-5 values (`split_baseline.cpp:65`). Each is a small or unmeasured share; only hl7-2 tree and the HAPI/NHapi encodes plausibly
-  matter.
+- Conversions inside the timer in this run: node-health-level-seven-parser CR->LF on parse/extract (`runner.cjs:189`); go-bugs5382
+  `string(rec)` copy (`bugs5382.go:37`); hl7-2 tree escape; HAPI/NHapi/hl7apy encoding per value; rust-hl7v2 render copy;
+  cpp-split-baseline counts OBX-5 values (`split_baseline.cpp:65`). Each is a small or unmeasured share; only hl7-2 tree and the
+  HAPI/NHapi encodes plausibly matter. Now (owner rule: minimal timer footprint, the library's functions called directly) only the
+  first two stay, because the library needs them; the rest run in the untimed checksum.
 - `catch_unwind` (rust-hl7 parse and each get read) costs little on the non-panic path (hypothesis).
 - No pinning and WSL2: the scheduler may migrate the process between the VM's vCPUs and Hyper-V may migrate vCPUs; turbo clocks vary
-  with laptop thermals. Runs were sequential under the timing lock; one run was split by laptop sleep (header), so its two parts may
+  with laptop thermals. The rerun pins each row to one vCPU, which removes the first (not Hyper-V's vCPU migration or turbo). Runs were sequential under the timing lock; one run was split by laptop sleep (header), so its two parts may
   differ in machine state.
 
 ### Other library functions that may fit better
 - get: hl7-2 could read through `m.raw()` (er7) with a pre-parsed `er7::Path` as rust-er7 does (`er7_tree.rs:105,208`), but that is
-  er7's API, not hl7-2's. HAPI/NHapi `Terser.get("/.OBX(n)-5")` returns one primitive; whole-field reads need `encode`, as done.
+  er7's API, not hl7-2's. HAPI/NHapi `Terser.get("/.OBX(n)-5")` returns one primitive; whole-field text needs `encode` (this run timed it; now
+  get returns the field model and `encode` runs in the checksum).
   python-hl7 `msg.extract_field` / `msg['PID.F5.R1.C1']` are its path API (the adapter indexes directly, `run_bench.py:440-462`).
   node-hl7-parser has index accessors (its `get` is a stub). esequiel378 typed-struct unmarshal and hl7lite `get_with_default`
   convert types, so they are a different operation.
@@ -352,5 +388,6 @@ harness 122.5K = 78% of Criterion (per-call clock pair, distinct copies), and an
   a message without a valid MSH-12 throws).
 - validate: HAPI/NHapi with typed structure packages (hapi-structures-v2x, NHapi.Model.V2x) would check message structure; the generic
   model limits what DefaultValidation can check. hl7v2's `profile` feature stays off (owner decision). hl7apy parses at
-  `validation_level=2`, which is TOLERANT in hl7apy 1.3.5 (`hl7apy/consts.py:75-77`), not STRICT.
+  `validation_level=2`, which is TOLERANT in hl7apy 1.3.5 (`hl7apy/consts.py:75-77`), not STRICT; the owner keeps TOLERANT.
+  HL7-V2/HL7.Dotnetcore validate only inside `ParseMessage`, hence the timed `ParseMessage(false)` rows now.
 - tree: hl7-2's tree is named; for a positional visit its `m.raw()` er7 tree is the rust-er7 row.

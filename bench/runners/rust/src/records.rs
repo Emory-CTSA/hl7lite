@@ -113,7 +113,7 @@ pub fn number(t: &str) -> Option<f64> {
     }
 }
 
-/// extract/4 (ISS-206): the same rule with a float32 conversion (`parse::<f32>()`, out of range gives +-inf) widened for the sum.
+/// extract/5 (ISS-206): the same rule with a float32 conversion (`parse::<f32>()`, out of range gives +-inf) widened for the sum.
 pub fn number_f32(t: &str) -> Option<f64> {
     if lex_number(t) {
         t.parse::<f32>().ok().map(|x| x as f64)

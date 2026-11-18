@@ -19,7 +19,7 @@ pub struct Checks {
 }
 
 /// One library: `process(rec, extract, checks, sums)` parses one record through the library and returns false on a parse error
-/// (extract/4 rule, bench/SPEC.md; tokenize = parse + the library's segment and OBX counts, no value work).
+/// (extract/5 rule, bench/SPEC.md; tokenize = parse + the library's segment and OBX counts, no value work).
 pub type ProcessFn = fn(&str, bool, &mut Checks, &mut ExtractSum) -> bool;
 
 /// frugal: ISS-332  the operations of bench/SPEC.md "Operation tasks" (parse is `process` with extract = false).

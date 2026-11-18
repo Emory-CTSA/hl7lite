@@ -1,0 +1,2139 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "cpp-split-baseline",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "cpp-split-baseline",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "cpp-split-baseline",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "cpp-split-baseline",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "parse",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "corpus",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  }
+ ]
+}

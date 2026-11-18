@@ -4,7 +4,7 @@
 // Usage: --lib NAME --task parse|tokenize|extract|get|tree|validate|render --corpus FILE... | --corpus-list LIST --out OUT [--threads N] [--group G] [--budget SECS]
 //        --lib NAME --extract-checksum [--limit N] FILE...
 //        --lib NAME --op-checksum TASK [--limit N] FILE...
-// Library notes (the adapters below do the extract/4 rule on each library's own result, nothing is worked around):
+// Library notes (the adapters below do the extract/5 rule on each library's own result, nothing is worked around):
 //  - hl7: segments split on '\r' only; a result is [name, field...] with field = [repeat][component][string | [subcomponent]]; parse returns null unless
 //    the text starts with 'MSH'. Raw text is rebuilt from the tree with the literal separators '&', '^', '~'.
 //  - hl7-parser: segments split on '\r' only, grouped by name in `.raw` (order kept within a name only); an empty line counts as a segment.
