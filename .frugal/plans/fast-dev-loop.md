@@ -81,4 +81,4 @@ B5: owner installs ccache. B6 profile first. B7 budgets accepted. B9 rebase once
 gating after step D (answer in the session: phase2 is only the old-vs-new engine switch gate; after B there is no old engine, so later
 speed changes are gated by gate.py keep/reg against the commit before, and releases by the baseline compare, ISS-299).
 
-B8 confirmed (owner 2026-11-16): retire tools/phase2.py after step D (its last run is the record at D); later speed changes use gate.py keep|reg, releases the baseline compare (ISS-299).
+B8 confirmed (owner 2026-11-16; retired directly 2026-11-18, owner: needs a two-engine runner, old engine gone, ISS-235; D's record is bench/step5_baseline.py + bench/baseline_report.py): retire tools/phase2.py after step D (its last run is the record at D); later speed changes use gate.py keep|reg, releases the baseline compare (ISS-299).

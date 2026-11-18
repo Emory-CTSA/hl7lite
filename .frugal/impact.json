@@ -47,7 +47,6 @@
   "bench/debug_records.py": "bench-harness",
   "tools/build.sh": "bench-harness",
   "tools/gate.py": "bench-harness",
-  "tools/phase2.py": "bench-harness",
   "tools/symhash.sh": "bench-harness",
   "bench/extract_audit.py": "bench-harness",
   "bench/extract_records.py": "bench-harness",

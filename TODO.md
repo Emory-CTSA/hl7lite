@@ -22,7 +22,7 @@ File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14
       0.90-0.97). Row program (`compiled-store-program.md`): S1 ISS-304 kept (vitals new g100 -2%), S2 ISS-300 and S3 ISS-305 not
       kept. **Owner 2026-11-16: switch at the measured ratios (alternative A).** Done: ISS-306 + ISS-322 (d64ff0f), ISS-321
       (0fa375a), A = ISS-234 switch (e309b39), B = ISS-235 (old engine deleted, renames, NumberCount alias gone, ABI 6 frozen).
-      Next: D = after-run vs the baseline (ISS-299; phase2.py once on build/meas/hl7core_runner_preflip, then retired); ISS-202;
+      Next: D = after-run vs the baseline (ISS-299; record = bench/step5_baseline.py + bench/baseline_report.py; phase2.py retired 2026-11-18, owner); ISS-202;
       Session speed work on Session alone (gate.py).
     - **A.1.2 Step 8, kernels** (stage 8): ISS-291 and ISS-087 (text.hpp split, 4c9543b) done. ISS-307 per-call SimdTier
       (`iss307-simd-tier.md`, approved; also fixes ISS-210 and the HAVE_* macro bug) before ISS-309; ISS-220 kernel_bench waits for
@@ -39,7 +39,7 @@ File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14
   timing gate; best of 5 off the hot path, 9 on it; instruction screen first; profile before building; quiet machine while timing;
   ASan once per stage.
 - **Small open items**: conftest hardening (a stale staged build fails, not skips); `tools/test_matrix.sh` leaks its temp log on a
-  failed build (fix not decided); proposed gate command wrapping pstat.py/phase2.py (not decided); frugal bugs: 9 (open by choice),
+  failed build (fix not decided); proposed gate command wrapping pstat.py/gate.py (not decided); frugal bugs: 9 (open by choice),
   12 likely fixed in 0.3.3, frugal-capture skill example uses `"ref": "two"` (CLI needs `$name`).
 - **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests, packaging.
 
