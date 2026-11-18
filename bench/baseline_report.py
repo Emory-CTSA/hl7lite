@@ -27,14 +27,19 @@ ISS228 = {("mixed", 1): 28802, ("mixed", 100): 97787, ("vitals", 1): 37192, ("vi
 COMPARE_FIELDS = ("semantics", "corpus_id", "threads", "host", "harness_version")
 
 
-def load_cells(ledger, note):
-    """(class, contestant, task, store_unbound, group) -> rows with corpus_note == note."""
+def load_cells(ledger, note, skipped=None):
+    """(class, contestant, task, store_unbound, group) -> rows with corpus_note == note. Rows without msgs_per_s (skipped
+    cells) are not cells: they go to `skipped` when given (ISS-296)."""
     cells = defaultdict(list)
     with open(ledger) as f:
         for line in f:
             if line.strip():
                 r = json.loads(line)
                 if r.get("corpus_note") == note:
+                    if "msgs_per_s" not in r:
+                        if skipped is not None:
+                            skipped.append(r)
+                        continue
                     cells[(r["class"], r["contestant"], r["task"], r.get("store_unbound"), r.get("group"))].append(r)
     return cells
 
@@ -67,7 +72,7 @@ def g_reg(rs, base):
     return bmed, m / bmed, "REGRESSION" if regressed else "pass"
 
 
-def report(note, ledger, cells, base_note=None, base_cells=None):
+def report(note, ledger, cells, base_note=None, base_cells=None, skipped=()):
     mine = [r for rs in cells.values() for r in rs]
     r0 = mine[0]
     title = f"After-run vs \"{base_note}\" (ISS-299)" if base_note else "Pre-refactor throughput baseline (ISS-296)"
@@ -114,6 +119,15 @@ def report(note, ledger, cells, base_note=None, base_cells=None):
         if missing:
             out.append("\nBaseline cells without an after-run row: " + ", ".join(
                 f"{c} {LAYER.get(cont, cont)} {t}{'' if u is None else f' u{int(u)}'} g{g}" for c, cont, t, u, g in missing) + ".")
+    if skipped:
+        why = defaultdict(list)
+        for r in skipped:
+            why[(r.get("class"), r.get("contestant"), r.get("task"), r.get("skip_reason"))].append(r.get("group"))
+        out.append(f"\nSkipped rows (no msgs_per_s, excluded from the tables): {len(skipped)}.\n")
+        out.append("| corpus | layer | task | skip_reason | groups |")
+        out.append("|---|---|---|---|---|")
+        for (c, cont, t, why_), gs in sorted(why.items(), key=str):
+            out.append(f"| {c} | {LAYER.get(cont, cont)} | {t} | {why_} | {', '.join(str(g) for g in sorted(set(gs), key=lambda x: (x is None, x)))} ({len(gs)} rows) |")
     return "\n".join(out)
 
 
@@ -123,7 +137,8 @@ def main(argv=None):
     ap.add_argument("ledger", nargs="?", default="bench/results/ledger.jsonl")
     ap.add_argument("--baseline", metavar="BASE_NOTE", help="compare mode (ISS-299): G-reg verdict per row against this note")
     a = ap.parse_args(argv)
-    cells = load_cells(a.ledger, a.note)
+    skipped = []
+    cells = load_cells(a.ledger, a.note, skipped)
     if not cells:
         sys.exit(f"no ledger rows with corpus_note {a.note!r}")
     base_cells = None
@@ -131,7 +146,7 @@ def main(argv=None):
         base_cells = load_cells(a.ledger, a.baseline)
         if not base_cells:
             sys.exit(f"no ledger rows with corpus_note {a.baseline!r}")
-    print(report(a.note, a.ledger, cells, a.baseline, base_cells))
+    print(report(a.note, a.ledger, cells, a.baseline, base_cells, skipped))
 
 
 if __name__ == "__main__":

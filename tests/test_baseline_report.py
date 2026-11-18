@@ -75,6 +75,17 @@ def test_plain_mode_unchanged(tmp_path, capsys):
     assert out.startswith("# Pre-refactor throughput baseline (ISS-296)") and "G-reg" not in out
 
 
+def test_skipped_rows_listed_not_crashing(tmp_path, capsys):
+    # frugal: verifies ISS-296  (skipped rows have no msgs_per_s: KeyError in best-of before the fix)
+    skip = {k: v for k, v in _row(AFTER, 0, cont="hl7core-cffi", group=8).items() if k != "msgs_per_s"}
+    skip.update(skipped=True, skip_reason="no cffi")
+    rows = [_row(BASE, 100), _row(AFTER, 100), skip]
+    out = _run(tmp_path, rows, capsys)
+    assert _line(out, "full-take", 100).endswith(" | pass |")
+    assert "Skipped rows (no msgs_per_s, excluded from the tables): 1." in out
+    assert "| mixed | C ABI (cffi) | full-take | no cffi | 8 (1 rows) |" in out
+
+
 def test_unknown_baseline_note_exits(tmp_path):
     with pytest.raises(SystemExit, match="no ledger rows with corpus_note 'base note'"):
         B.main([AFTER, str(_ledger(tmp_path, [_row(AFTER, 100)])), "--baseline", BASE])
