@@ -387,3 +387,71 @@ TEST_CASE("check_site_profile: missing_key at /kinds without a kinds block, ok w
   REQUIRE(with.ok());
   CHECK(check_site_profile(*with.profile).ok());
 }
+
+// frugal: verifies DES-056
+TEST_CASE("header and rejects default to the compiled-in table and all four codes", "[profile][des056]") {
+  const LoadResult r = load_profile(top(""));
+  REQUIRE(r.ok());
+  const Profile& p = *r.profile;
+  const char* want[4][5] = {{"pv1_3", "hospital", "unit", "bed", ""},
+                            {"pid_3", "mrn", "", "", ""},
+                            {"pid_5", "last_name", "first_name", "middle_initial", ""},
+                            {"pid_18", "visit", "", "", ""}};
+  const std::uint32_t fld[4] = {3, 3, 5, 18};
+  for (int i = 0; i < 4; ++i) {
+    CHECK(p.header[i].name == want[i][0]);
+    CHECK(p.header[i].recipe == want[i][0]);
+    CHECK(p.header[i].field.field == fld[i]);
+    for (int j = 0; j < 3; ++j) CHECK(p.header[i].outputs[j] == want[i][j + 1]);
+  }
+  CHECK(p.header[0].field.tag == (0x50u | 0x56u << 8 | 0x31u << 16));  // "PV1"
+  CHECK(p.header[1].field.tag == (0x50u | 0x49u << 8 | 0x44u << 16));  // "PID"
+  CHECK(p.rejects == kRejectsAll);
+  for (Reject c : {Reject::utf8, Reject::parse, Reject::multiple_msh, Reject::missing_pid}) CHECK(p.rejects_on(c));
+}
+
+// frugal: verifies DES-056
+TEST_CASE("header override and rejects subset load", "[profile][des056]") {
+  const string rec = R"("recipes":{"q":{"outputs":["a","b"],"rules":[{"id":"x","take":{"a":"1","b":"2"}}]}})";
+  const LoadResult r = load_profile(top(
+      "," + rec + R"(,"header":{"pid_3":{"field":"PID.4","recipe":"q","outputs":["b"]}},"rejects":["utf8","parse","multiple_msh"])"));
+  REQUIRE(r.ok());
+  const Profile& p = *r.profile;
+  CHECK(p.header[1].field.field == 4);
+  CHECK(p.header[1].recipe == "q");
+  CHECK(p.header[1].outputs[0] == "b");
+  CHECK(p.header[1].outputs[1].empty());
+  CHECK(p.header[0].recipe == "pv1_3");  // untouched slot keeps its default
+  CHECK(p.rejects_on(Reject::multiple_msh));
+  CHECK_FALSE(p.rejects_on(Reject::missing_pid));
+  const LoadResult none = load_profile(top(R"(,"rejects":["parse","utf8"])"));
+  REQUIRE(none.ok());
+  CHECK(none.profile->rejects == kRejectsMandatory);
+}
+
+// frugal: verifies DES-056
+TEST_CASE("header and rejects defects name the failing key", "[profile][des056]") {
+  const string rec = R"("recipes":{"q":{"outputs":["a"],"rules":[{"id":"x","take":{"a":"1"}}]}},)";
+  struct C { string extra; ProfileErr code; const char* path; };
+  const C cases[] = {
+      {R"("rejects":["parse"])", ProfileErr::missing_key, "/rejects"},
+      {R"("rejects":["utf8"])", ProfileErr::missing_key, "/rejects"},
+      {R"("rejects":["utf8","parse","bogus"])", ProfileErr::bad_value, "/rejects/2"},
+      {R"("rejects":["utf8","parse","utf8"])", ProfileErr::bad_value, "/rejects/2"},
+      {R"("rejects":"utf8")", ProfileErr::wrong_type, "/rejects"},
+      {R"("header":{"pid_9":{}})", ProfileErr::unknown_key, "/header/[0]"},
+      {rec + R"("header":{"pid_3":{"field":"PID.4","recipe":"q","outputs":["a"],"x":1}})", ProfileErr::unknown_key, "/header/pid_3/[3]"},
+      {rec + R"("header":{"pid_3":{"field":"PID4","recipe":"q","outputs":["a"]}})", ProfileErr::bad_value, "/header/pid_3/field"},
+      {rec + R"("header":{"pid_3":{"field":"PID.4","recipe":"nope","outputs":["a"]}})", ProfileErr::unknown_recipe, "/header/pid_3/recipe"},
+      {rec + R"("header":{"pid_3":{"field":"PID.4","recipe":"q","outputs":["zz"]}})", ProfileErr::undefined_output, "/header/pid_3/outputs/0"},
+      {rec + R"("header":{"pid_3":{"field":"PID.4","recipe":"q","outputs":[]}})", ProfileErr::bad_value, "/header/pid_3/outputs"},
+      {rec + R"("header":{"pid_3":{"field":"PID.4","recipe":"q"}})", ProfileErr::missing_key, "/header/pid_3/outputs"},
+  };
+  for (const C& c : cases) {
+    INFO(c.extra);
+    const LoadResult r = load_profile(top("," + c.extra));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error.code == c.code);
+    CHECK(r.error.path == c.path);
+  }
+}

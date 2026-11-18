@@ -10,6 +10,7 @@
 // are not meant to be built by hand.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -268,6 +269,35 @@ struct CodingRef {
   std::string id, version, sha256, file;
 };
 
+// `header` (DES-056): where a header recipe slot reads and which recipe outputs it takes. The slots are fixed; the defaults are the
+// table that was compiled into the session. Loaded and validated only; the session does not read it yet.
+// frugal: DES-056
+inline constexpr std::size_t kHeaderSlots = 4;      // pv1_3, pid_3, pid_5, pid_18
+inline constexpr std::size_t kHeaderOutputs = 3;    // outputs a slot takes (empty name: none)
+struct HeaderSlot {
+  std::string_view name;                            // fixed slot name
+  FieldRef field;
+  std::string recipe;                               // recipe set name
+  std::string outputs[kHeaderOutputs];              // output names of that set, in slot order
+};
+
+// The built-in table, equal to the one compiled into the session (kHdrSet/kHdrOut in session.cpp).
+inline std::array<HeaderSlot, kHeaderSlots> default_header() {
+  const auto tag = [](char a, char b, char c) {
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(a)) | static_cast<std::uint32_t>(static_cast<unsigned char>(b)) << 8 |
+           static_cast<std::uint32_t>(static_cast<unsigned char>(c)) << 16;
+  };
+  return {{{"pv1_3", {tag('P', 'V', '1'), 3}, "pv1_3", {"hospital", "unit", "bed"}},
+           {"pid_3", {tag('P', 'I', 'D'), 3}, "pid_3", {"mrn", "", ""}},
+           {"pid_5", {tag('P', 'I', 'D'), 5}, "pid_5", {"last_name", "first_name", "middle_initial"}},
+           {"pid_18", {tag('P', 'I', 'D'), 18}, "pid_18", {"visit", "", ""}}}};
+}
+
+// `rejects` (DES-056): the reject codes that apply. utf8 and parse are mandatory; multiple_msh and missing_pid may be omitted.
+enum class Reject : std::uint8_t { utf8, parse, multiple_msh, missing_pid };
+inline constexpr std::uint8_t kRejectsAll = 0x0F;
+inline constexpr std::uint8_t kRejectsMandatory = 0x03;  // utf8 | parse
+
 // Immutable once loaded: every method is const, so one Profile is shared by all threads.
 // frugal: DES-020
 // frugal: REQ-033
@@ -288,6 +318,9 @@ struct Profile {
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
   // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.
   std::int64_t error_text_max_bytes = 1048576;  // frugal: ISS-146
+  std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
+  std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject
+  bool rejects_on(Reject r) const { return (rejects >> static_cast<unsigned>(r)) & 1u; }
 
   // Index of the named table / recipe set, or kNone.
   std::uint32_t table_index(std::string_view n) const;

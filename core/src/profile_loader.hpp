@@ -256,6 +256,8 @@ class Loader {
   bool kinds(Value v);
   bool value_rules(Value v);
   bool coding(Value v);
+  bool header(Value v);
+  bool rejects(Value v);
   bool cycles();
 
   // ---- recipe pieces

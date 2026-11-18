@@ -56,6 +56,8 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `dispatch` | array | [kind dispatch](#dispatch) rules |
 | `kinds` | object | [records and options](#kinds) of the dispatched kind names (bed-centric row builder) |
 | `options` | object | builder options (ISS-146): `error_text_max_bytes` (integer 0..2147483647, default 1048576) caps the `text` of `message_unrouted` / `message_error` rows (`truncated` set); layers merge it by key |
+| `header` | object | (DES-056) header recipe slots `pv1_3`, `pid_3`, `pid_5`, `pid_18`, each `{field, recipe, outputs}`: `field` a field reference (`PID.3`), `recipe` an existing recipe set, `outputs` 1..3 output names of that set, in slot order. An omitted slot keeps its default (`PV1.3` -> `pv1_3` [hospital, unit, bed]; `PID.3` -> `pid_3` [mrn]; `PID.5` -> `pid_5` [last_name, first_name, middle_initial]; `PID.18` -> `pid_18` [visit]). Loaded and validated only; the session does not read it yet |
+| `rejects` | array | (DES-056) the reject codes that apply, from `utf8`, `parse`, `multiple_msh`, `missing_pid`; default all four. `utf8` and `parse` are mandatory (a list without one is `missing_key` at `/rejects`); only `multiple_msh` and `missing_pid` may be left out. Unknown or repeated code: `bad_value` |
 | `examples` | array | [executable examples](#examples): read by the profile tool only; the runtime loader ignores the key (a compiled profile carries none) |
 | `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_pinned_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
 

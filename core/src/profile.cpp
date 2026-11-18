@@ -555,6 +555,60 @@ bool Loader::coding(Value v) {
   });
 }
 
+// `header` (DES-056): any of the fixed slots; an omitted slot keeps its default. Runs after the recipes are compiled.
+// frugal: DES-056
+bool Loader::header(Value v) {
+  if (!want(v, Kind::object)) return false;
+  if (!check_keys(v, {"pv1_3", "pid_3", "pid_5", "pid_18"})) return false;
+  for (HeaderSlot& slot : p_.header) {
+    const Value s = v.find(slot.name);
+    if (!s) continue;
+    Seg sg(*this, slot.name);
+    if (!object_with(s, {"field", "recipe", "outputs"})) return false;
+    if (!field_at(s, "field", slot.field)) return false;
+    if (!fields(s, {Fld::text("recipe", slot.recipe)})) return false;
+    const RecipeSet* rs = p_.recipe(slot.recipe);
+    {
+      Seg sr(*this, "recipe");
+      if (!rs) return fail(ProfileErr::unknown_recipe);
+    }
+    const Value o = s.find("outputs");
+    Seg so(*this, "outputs");
+    if (!o) return fail(ProfileErr::missing_key);
+    std::vector<std::string> names;
+    if (!string_list(o, names)) return false;
+    if (names.empty() || names.size() > kHeaderOutputs) return fail(ProfileErr::bad_value);
+    for (std::size_t i = 0; i < kHeaderOutputs; ++i) {
+      slot.outputs[i] = i < names.size() ? names[i] : std::string();
+      if (i < names.size() && rs->output_index(names[i]) == kNone) {
+        Seg si(*this, i);
+        return fail(ProfileErr::undefined_output);
+      }
+    }
+  }
+  return true;
+}
+
+// `rejects` (DES-056): the reject codes that apply. utf8 and parse are mandatory (missing_key); multiple_msh and missing_pid may
+// be left out.
+// frugal: DES-056
+bool Loader::rejects(Value v) {
+  std::vector<std::string> codes;
+  if (!string_list(v, codes)) return false;
+  static constexpr std::string_view kNames[] = {"utf8", "parse", "multiple_msh", "missing_pid"};
+  std::uint8_t mask = 0;
+  for (std::size_t i = 0; i < codes.size(); ++i) {
+    unsigned k = 0;
+    while (k < 4 && codes[i] != kNames[k]) ++k;
+    Seg s(*this, i);
+    if (k == 4 || (mask >> k & 1u)) return fail(ProfileErr::bad_value);
+    mask = static_cast<std::uint8_t>(mask | 1u << k);
+  }
+  if ((mask & kRejectsMandatory) != kRejectsMandatory) return fail(ProfileErr::missing_key);
+  p_.rejects = mask;
+  return true;
+}
+
 // frugal: DES-021
 bool Loader::cycles() {
   const std::size_t n = p_.recipes.size();
@@ -587,7 +641,7 @@ bool Loader::cycles() {
 bool Loader::run(Value root) {
   if (!want(root, Kind::object)) return false;
   if (!check_keys(root, {"profile_format", "name", "layers", "tz", "tables", "recipes", "vendors", "dispatch", "kinds",
-                         "value_rules", "examples", "coding", "options"}))  // frugal: ISS-286  `examples` is accepted and ignored (the profile tool reads it)
+                         "value_rules", "examples", "coding", "options", "header", "rejects"}))  // frugal: ISS-286  `examples` is accepted and ignored (the profile tool reads it)
     return false;
   {
     Seg s(*this, "profile_format");
@@ -617,7 +671,8 @@ bool Loader::run(Value root) {
     Seg s(*this, "recipes");
     if (!recipe_bodies(rc)) return false;
   }
-  return sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) && sect("kinds", &Loader::kinds) &&
+  return sect("header", &Loader::header) && sect("rejects", &Loader::rejects) &&  // frugal: DES-056
+         sect("vendors", &Loader::vendors) && sect("dispatch", &Loader::dispatch) && sect("kinds", &Loader::kinds) &&
          sect("value_rules", &Loader::value_rules) &&
          sect("coding", &Loader::coding) && cycles();
 }
