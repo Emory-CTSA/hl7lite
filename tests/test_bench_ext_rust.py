@@ -106,7 +106,7 @@ def test_external_runners_budget_zero_processes_all_records(tmp_path, name):  # 
 
 
 # frugal: verifies ISS-314, verifies ISS-320  the new Rust contestants (bins hl7bench-rust and, feature agpl, hl7bench-rust-agpl)
-globals().update(S.new_contestant_tests(S.NEW_RUST + S.NEW_RUST_AGPL))
+globals().update(S.new_contestant_tests(S.NEW_RUST + S.NEW_RUST_AGPL, legacy=True))
 
 
 def _rustc_v():
@@ -138,7 +138,7 @@ def test_row_version_names_the_building_rustc(name, tmp_path):
     assert f"({v}, release)" in row["version"], (row["version"], v)
 
 
-@pytest.mark.parametrize("name", CONTESTANT + S.NEW_RUST)
+@pytest.mark.parametrize("name", S.first_per_language(CONTESTANT + S.NEW_RUST))  # ISS-380: first per language in the default set
 def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
     """frugal: verifies ISS-187  --budget 0 has no time stop: exactly --min-passes whole passes."""
     out = tmp_path / "o.json"

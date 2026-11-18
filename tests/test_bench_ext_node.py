@@ -19,7 +19,7 @@ def test_requires_missing_is_missing_runner(tmp_path):
     assert row["skipped"] and row["skip_reason"] == "missing_runner"
 
 
-@pytest.mark.parametrize("name", S.NEW_NODE)
+@pytest.mark.parametrize("name", S.first_per_language(S.NEW_NODE))  # ISS-380: first per language in the default set
 def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
     """frugal: verifies ISS-187  --budget 0 has no time stop: exactly --min-passes whole passes."""
     out = tmp_path / "o.json"

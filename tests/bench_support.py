@@ -1006,13 +1006,22 @@ if __name__ == "__main__":  # derive the conformance expectation table
 
 
 # ================================================================ ISS-314 contestants: the shared test set (tokenize + extract only)
-def new_contestant_tests(names):
+def first_per_language(names):
+    """ISS-350, ISS-380: parametrize values of one language's contestants: the first runs in the default bench set, the rest are slow-tagged
+    (they still run under tools/bench_tests.cmd = `pytest -m bench`)."""
+    return [n if i == 0 else pytest.param(n, marks=pytest.mark.slow) for i, n in enumerate(names)]
+
+
+def new_contestant_tests(names, legacy=False):
     """frugal: verifies ISS-314  -> {test name: function} for the new contestants `names`; a per-language test module adds them with
     globals().update(...) (and imports the canon/forms_dir fixtures). Every check skips a contestant whose runner is not built."""
     p_name = pytest.mark.parametrize("name", names)
     # ISS-350: default suite keeps the first contestant per language; the rest run under `pytest -m slow`
-    p_first = pytest.mark.parametrize("name", [n if i == 0 else pytest.param(n, marks=pytest.mark.slow) for i, n in enumerate(names)])
-    p_heads = pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) if n == "dotnet-nhapi" else n for n in names])  # ~10 s
+    p_first = pytest.mark.parametrize("name", first_per_language(names))
+    # ISS-380: corpus heads cost 5-10 s per contestant; the fixtures test keeps every contestant covered. One head check per language: the
+    # first contestant, or none when the language's module already has a legacy contestant with its own head checks (`legacy`).
+    p_heads = pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) for n in names]
+                                        if legacy or "dotnet-nhapi" in names else first_per_language(names))  # nhapi ~10 s: .NET heads all slow
 
     @p_name
     def test_new_matches_oracle_on_fixtures(name):

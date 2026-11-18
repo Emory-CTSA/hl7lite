@@ -10,7 +10,7 @@ from tests.bench_support import canon, forms_dir  # noqa: F401  fixtures
 globals().update(S.new_contestant_tests(S.NEW_DOTNET))
 
 
-@S.pytest.mark.parametrize("name", S.NEW_DOTNET)
+@S.pytest.mark.parametrize("name", S.first_per_language(S.NEW_DOTNET))  # ISS-380
 def test_min_passes_one_gives_one_pass(name, tmp_path):
     """frugal: verifies ISS-319  the .NET runner parses --min-passes as the Java runner does (it used to ignore it, fixed 3);
     run_bench passes it because the manifest says supports_min_passes."""
@@ -25,7 +25,7 @@ def test_min_passes_one_gives_one_pass(name, tmp_path):
     assert row["passes"] == 1
 
 
-@pytest.mark.parametrize("name", S.NEW_DOTNET)
+@pytest.mark.parametrize("name", S.first_per_language(S.NEW_DOTNET))  # ISS-380: first per language in the default set
 def test_budget_zero_min_passes_two_gives_two_passes(name, tmp_path):
     """frugal: verifies ISS-187  --budget 0 has no time stop: exactly --min-passes whole passes."""
     out = tmp_path / "o.json"
