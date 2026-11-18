@@ -320,10 +320,13 @@ Summary of causes:
   tests/test_bench_python_timing.py). Owner to decide whether to add it.
 - F2: t1 python-hl7 get/render and hl7lite tree rows are affected by the same defect (the t1 tables overstate the gap to the others); the t2
   rows replace them.
-- F3 (open, not explained): hl7core get on hl7-2-large is 429,259 msg/s, 0.6x of rust-hl7-parser (714,272), whereas t1 had 684,678 vs 315,409 (2.2x
-  ahead). rust-hl7-parser keeps its segments grouped by name (`segments.get("OBX")...last()` is O(1)) and rose 2.3x vs t1 on this class;
-  hl7core slowed 0.63x (cold message). Check first: p50 of hl7core get hl7-2-large with and without reuse (`--reuse-parsed`); hypotheses: the
-  first-segment lookups (`first_seg` scans from the start) and the field read at the end of a 29 KB message on a cold parsed index.
+- F3 (explained 2026-11-18, ISS-382; fix in progress): hl7core get on hl7-2-large is 429,259 msg/s, 0.6x of rust-hl7-parser (714,272), whereas
+  t1 had 684,678 vs 315,409 (2.2x ahead). Cause (build/meas/iss382/): hl7-2-large messages have 602 segments and no PV1, so the get's
+  `first_seg(m, "PV1")` scans every segment, each step reading four index arrays and the segment bytes; with parse reuse the message is cold
+  (37 x 29 KB exceeds L2), so the scan runs from L3 (p50 1.47 us hot, 2.17 us reused). Not a harness artifact (no extra work in the timer).
+  rust-hl7-parser answers from a name -> segments map built in its untimed parse (O(1)), which hl7core's `Message` lacks: a capability gap,
+  not a fairness bug. Fix under evaluation: a compact per-message segment-tag array and `Message::find_segment` (get 432K -> 1.64M msg/s,
+  2.3x rust-hl7-parser), currently costing parse 10-20% on the hl7-2 files; that cost is being diagnosed before the owner decides.
 
 ## Equivalence (8 mismatches; all known, no bug)
 `operations_class_t2.equiv.json` lists 8 mismatch sets, all hl7lite, hl7lite-0.1.5 and hl7lite-0.2.0 (the three agree) against the other
@@ -461,7 +464,7 @@ that runs the operation (excludes cpp-split-baseline, hl7core-py, hl7lite, go-bu
   never exceeds 134K msg/s (hl7core 86K on hl7-2-large to 5.0M on hl7-2-small). Unchanged from t1 (33x-91x).
 - extract: 16x (waveform) to 36x (hl7-2-large); the same leaders as parse. Extract costs hl7core more than the others (waveform: 11.2K vs
   90K parse; competitors' extract is ~parse), which narrows the lead on the number-heavy classes.
-- get (cold message, new): 5.4x-11.7x on five classes, **0.6x on hl7-2-large** (F3). The competitors' get is mostly 0.5-0.6 M/s (rust-hl7-parser
+- get (cold message, new): 5.4x-11.7x on five classes, **0.6x on hl7-2-large** (F3: a full segment scan for the absent PV1 on a cold message; fix in progress, ISS-382). The competitors' get is mostly 0.5-0.6 M/s (rust-hl7-parser
   and -0.3 lead); hl7core's 3.0-7.2 M/s sits near the per-call clock floor (p50 ~0.2 us). The reuse change lowered hl7core get by 0.3-0.4 on
   adt/vitals/mixed/large vs t1, the lead remains large except on hl7-2-large.
 - tree, render, validate: no hl7core row. The leaders are not like for like: HAPI tree (model walk, parse untimed) 199K on adt vs
