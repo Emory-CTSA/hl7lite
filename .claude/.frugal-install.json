@@ -4,7 +4,7 @@
       "hook": {
         "hooks": [
           {
-            "command": "input=$(cat); cmd=$(printf %s \"$input\" | sed -n 's/.*\"tool_name\" *: *\"Bash\".*\"command\" *: *\"\\([^\"]*\\)\".*/\\1/p'); case \"$cmd\" in \"\"|*[!A-Za-z0-9._/=:@%+,\\ -]*|*--output*|*-exec*|*--no-index*) ;; 'git status'|'git status '*|'git log'|'git log '*|'git diff'|'git diff '*|'git show'|'git show '*|'git rev-parse'|'git rev-parse '*|'git ls-files'|'git ls-files '*|'ls'|'ls '*|'cat'|'cat '*|'head'|'head '*|'tail'|'tail '*|'wc'|'wc '*|'pwd'|'pwd '*|'which'|'which '*|'stat'|'stat '*|'du'|'du '*|'df'|'df '*|'date'|'date '*|'uname'|'uname '*|'whoami'|'whoami '*|'frugal symbol'|'frugal symbol '*|'frugal refs'|'frugal refs '*|'frugal outline'|'frugal outline '*|'frugal deps'|'frugal deps '*|'frugal callers'|'frugal callers '*|'frugal find'|'frugal find '*|'frugal map'|'frugal map '*|'frugal status'|'frugal status '*|'frugal affected'|'frugal affected '*|'frugal tree'|'frugal tree '*|'frugal trace-req'|'frugal trace-req '*) exit 0;; esac; if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" index --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal index --hook; fi; true",
+            "command": "input=$(cat); cmd=$(printf %s \"$input\" | sed -n 's/.*\"tool_name\" *: *\"Bash\".*\"command\" *: *\"\\([^\"]*\\)\".*/\\1/p'); case \"$cmd\" in \"\"|*[!A-Za-z0-9._/=:@%+,\\ \\|-]*|*\"||\"*|*--output*|*\" -o\"*|*-exec*|*--no-index*) ;; *) ro=1; set -f; IFS=\"|\"; for seg in $cmd; do seg=${seg#\"${seg%%[! ]*}\"}; case \"$seg\" in 'git status'|'git status '*|'git log'|'git log '*|'git diff'|'git diff '*|'git show'|'git show '*|'git rev-parse'|'git rev-parse '*|'git ls-files'|'git ls-files '*|'ls'|'ls '*|'cat'|'cat '*|'head'|'head '*|'tail'|'tail '*|'wc'|'wc '*|'pwd'|'pwd '*|'which'|'which '*|'stat'|'stat '*|'du'|'du '*|'df'|'df '*|'date'|'date '*|'uname'|'uname '*|'whoami'|'whoami '*|'grep'|'grep '*|'rg'|'rg '*|'sort'|'sort '*|'cut'|'cut '*|'tr'|'tr '*|'echo'|'echo '*|'frugal symbol'|'frugal symbol '*|'frugal refs'|'frugal refs '*|'frugal outline'|'frugal outline '*|'frugal deps'|'frugal deps '*|'frugal callers'|'frugal callers '*|'frugal find'|'frugal find '*|'frugal map'|'frugal map '*|'frugal status'|'frugal status '*|'frugal affected'|'frugal affected '*|'frugal tree'|'frugal tree '*|'frugal trace-req'|'frugal trace-req '*|'frugal wait'|'frugal wait '*|'frugal plan status'|'frugal plan status '*) ;; *) ro=0;; esac; done; unset IFS; set +f; [ \"$ro\" = 1 ] && exit 0;; esac; d=\"$CLAUDE_PROJECT_DIR/.frugal\"; if [ -n \"$CLAUDE_PROJECT_DIR\" ] && [ -d \"$d\" ] && grep -qx dirty \"$d/.gitignore\" 2>/dev/null; then fp=$(printf %s \"$input\" | sed -n 's/.*\"file_path\" *: *\"\\([^\"]*\\)\".*/\\1/p'); case \"$fp\" in \"\"|*\\\\*) fp=\"*\";; esac; printf '%s\\n' \"$fp\" >> \"$d/dirty\"; else if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" index --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal index --hook; fi; fi; true",
             "event": "PostToolUse",
             "matcher": "Edit|MultiEdit|Write|NotebookEdit|Bash"
           },
@@ -68,6 +68,7 @@
             "Bash(.venv/bin/frugal mcp *)",
             "Bash(.venv/bin/frugal outline *)",
             "Bash(.venv/bin/frugal plan files *)",
+            "Bash(.venv/bin/frugal plan status *)",
             "Bash(.venv/bin/frugal refs *)",
             "Bash(.venv/bin/frugal req list *)",
             "Bash(.venv/bin/frugal req show *)",
@@ -86,6 +87,7 @@
             "Bash(.venv/bin/frugal usage phase list *)",
             "Bash(.venv/bin/frugal usage rollup *)",
             "Bash(.venv/bin/frugal usage tasks *)",
+            "Bash(.venv/bin/frugal wait *)",
             "Bash(.venv/bin/frugal who *)",
             "Bash(frugal affected *)",
             "Bash(frugal analyze --doctor*)",
@@ -122,6 +124,7 @@
             "Bash(frugal mcp *)",
             "Bash(frugal outline *)",
             "Bash(frugal plan files *)",
+            "Bash(frugal plan status *)",
             "Bash(frugal refs *)",
             "Bash(frugal req list *)",
             "Bash(frugal req show *)",
@@ -140,6 +143,7 @@
             "Bash(frugal usage phase list *)",
             "Bash(frugal usage rollup *)",
             "Bash(frugal usage tasks *)",
+            "Bash(frugal wait *)",
             "Bash(frugal who *)",
             "mcp__frugal__*",
             "mcp__plugin_frugal_frugal__*"
@@ -147,33 +151,21 @@
           "[\"permissions\", \"ask\"]": [
             "Bash(frugal goal approve *)",
             "Bash(.venv/bin/frugal goal approve *)",
-            "Bash(frugal goal set-status *)",
-            "Bash(.venv/bin/frugal goal set-status *)",
             "Bash(frugal capability approve *)",
             "Bash(.venv/bin/frugal capability approve *)",
-            "Bash(frugal capability set-status *)",
-            "Bash(.venv/bin/frugal capability set-status *)",
             "Bash(frugal constraint approve *)",
             "Bash(.venv/bin/frugal constraint approve *)",
-            "Bash(frugal constraint set-status *)",
-            "Bash(.venv/bin/frugal constraint set-status *)",
             "Bash(frugal req approve *)",
             "Bash(.venv/bin/frugal req approve *)",
-            "Bash(frugal req set-status *)",
-            "Bash(.venv/bin/frugal req set-status *)",
             "Bash(frugal design approve *)",
             "Bash(.venv/bin/frugal design approve *)",
-            "Bash(frugal design set-status *)",
-            "Bash(.venv/bin/frugal design set-status *)",
             "Bash(frugal issue approve *)",
-            "Bash(.venv/bin/frugal issue approve *)",
-            "Bash(frugal issue set-status *)",
-            "Bash(.venv/bin/frugal issue set-status *)"
+            "Bash(.venv/bin/frugal issue approve *)"
           ]
         }
       }
     }
   },
-  "frugal_version": "0.3.1",
+  "frugal_version": "0.3.6",
   "schema": 1
 }

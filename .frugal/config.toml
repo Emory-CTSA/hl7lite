@@ -1,5 +1,10 @@
 # frugal config. Committed: items, notes, plans, config, baselines. Local (ignored): the DB caches.
 
+[tests]
+# owner 2026-11-18 (frugal REQ-321): frugal test/verify and the commit gate hold the timing lock shared; tools/gate.py,
+# bench/gate_ab.py and timed runs hold it exclusive, so no test run or rebuild overlaps a speed gate or benchmark.
+lock = "build/meas/timing.lock"
+
 [tests.slow]
 ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `frugal test --slow exclude` leaves them out
 pytest = "slow"    # the pytest marker (tools/slow_tests.cmd runs `pytest -m slow`)

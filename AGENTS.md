@@ -3,7 +3,7 @@
 
 - Surface bugs and issues immediately, whatever their relevance or severity; never auto-defer as out of scope.
   State what/where/impact tersely, with a fix plan: root cause, the specific fix, affected files.
-- Never commit automatically. Commit messages: subject ≤ 72 chars, imperative, finding IDs in parentheses; body
+- Commit on a branch, never on the default branch, once the selected tests are green; never push, tag or merge. Commit messages: subject ≤ 72 chars, imperative, finding IDs in parentheses; body
   optional, ≤ 5 short bullets of what/why not obvious from the diff; keep required trailers (e.g. Co-Authored-By).
 - Report terse status: one line per intermediate step, more only on unexpected output or an error; don't narrate
   diffs. Keep console output of generated code and tests terse but readable.
@@ -30,6 +30,8 @@ backticks, so it prompts regardless of allow rules):
   use Edit/Write, Read/Grep/Glob or frugal queries.
 - `$(...)`, `$VAR`, quoted structured input (`--title "..."`, heredoc JSON): write the value out, or use file inputs
   (`--title-file`, `--body-file`, `frugal items apply FILE`, `frugal annotate apply FILE`).
+- Waiting for a run: `frugal wait`, or a command that prints a marker line, watched with Monitor; never `pgrep -f` or
+  `pkill -f` your own command text, never `sleep` loops.
 - Run `.venv/bin/frugal` or `frugal` from the project root (no `cd DIR &&`, no absolute path to the binary; `--root DIR`
   for another project). Filter with frugal flags (`--only`, `--ids`, `--limit N`, `--json` read with Read), not a
   quoted `grep`; an unquoted `| head -N` or `| tail -N` is fine.
@@ -52,6 +54,9 @@ Plans, items and approval:
 - Approval is the human's yes in the permission prompt of `frugal <type> approve ID ...`. Run it yourself (no `--by`,
   never `--by <agent>`) so the prompt appears; don't hand the user a command to type;
   never approve your own items without that prompt.
+- A batch has no one to answer: never wait on a prompt or retry a denied command in another form; report it and do other
+  work. Leave `set-status` and `approve` to the human and list the ids, unless `[permit] agent_status_branches` names this
+  branch (then an accepted item whose tests pass may be set implemented).
 
 Hooks enforce (gates are the user's): Stop runs `frugal test --changed`, blocks on failure; agent `git commit`/
 bare `pytest` denied; unplanned edits ask; `~/.claude` writes denied.
@@ -118,7 +123,7 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
 
 - Stage end (owner 2026-11-16, ISS-330): `tools/test_matrix.sh stage` (asan-avx2 only, ASan+UBSan full suite), once per
   stage, not per item.
-- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh` (all six presets; owner
+- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh` (all seven presets; owner
   2026-11-10/16; a CI job takes this over once a CI service exists, ISS-247) and the slow tests
   (`frugal test --cmd-file tools/slow_tests.cmd`, i.e. `pytest -m slow`) and the benchmark-harness tests
   (`frugal test --cmd-file tools/bench_tests.cmd`, i.e. `pytest -m bench`; also before a benchmark run; owner 2026-11-17, ISS-374).

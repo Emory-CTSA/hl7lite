@@ -102,6 +102,7 @@
           "[\"permission\", \"bash\", \"frugal plan allow *\"]": "ask",
           "[\"permission\", \"bash\", \"frugal plan files *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal plan reconcile *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal plan status *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal plugin build *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal refs *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal rename *\"]": "allow",
@@ -138,6 +139,7 @@
           "[\"permission\", \"bash\", \"frugal usage rollup *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal usage tasks *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal verify *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal wait *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal who *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal workspace find *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal workspace status *\"]": "allow"
@@ -145,6 +147,6 @@
       }
     }
   },
-  "frugal_version": "0.3.1",
+  "frugal_version": "0.3.6",
   "schema": 1
 }

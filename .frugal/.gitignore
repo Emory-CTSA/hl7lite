@@ -17,3 +17,6 @@ testmap.sqlite
 plan-scope.json
 busy.json
 busy.lock
+dirty
+dirty.*
+index-hook.lock

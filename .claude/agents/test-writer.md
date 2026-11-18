@@ -22,6 +22,8 @@ Conventions to follow:
   verify this by running the project's test command before and after,
   when the fix is available to test against.
 - Keep test output terse (no prints unless asserting on them).
+- Write test files with the Write or Edit tool, never a shell heredoc or redirect: a shell write to a tracked file can stall on a
+  permission prompt nobody answers.
 - Don't add tests for scenarios that can't occur given the code's actual
   input handling -- check the calling code first.
 

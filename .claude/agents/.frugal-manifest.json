@@ -20,7 +20,7 @@
     "sha256": "60e214048e102ae6d13ca3b4f6f50e256eba4175e0865ef9aaa12573ee872b16"
   },
   "test-writer.md": {
-    "frugal_version": "0.3.0",
-    "sha256": "898049bbf746275114056f9b1e15ea99d04d9a9512c2bbdf6a7e9e86ee311e12"
+    "frugal_version": "0.3.3",
+    "sha256": "c958c72c7c2321bb860ad64950b3e48b4dc41d457bfa4296c3a92a01049b6e05"
   }
 }
