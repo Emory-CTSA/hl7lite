@@ -1,4 +1,4 @@
-// The named-outputs form of the site extractor (ISS-358, ISS-370): PlanExtractor::open_site(profile, names), site_outputs and
+// The named-outputs form of the site extractor (ISS-358, ISS-370): ParsePlanExtractor::open_site(profile, names), site_outputs and
 // store_named_outputs. Its own translation unit, not extract_site.cpp or session.cpp: the Session's hot path is unchanged code.
 #include <algorithm>
 #include <array>
@@ -19,16 +19,16 @@ namespace hl7core {
 // batch of every slot per call (null: not written: the site never writes an output its options turned off), and a kept scratch batch
 // for a message_unrouted / message_error no output names (its row is still made, so the counters, e.g. bad_utf8, are the Session's),
 // replaced once it holds kScratchRows rows: no allocation per message.
-struct PlanExtractor::SiteNamed {
+struct ParsePlanExtractor::SiteNamed {
   std::vector<SiteOutput> req;
   std::vector<std::size_t> slot;
   std::vector<RecordBatch*> slots;
   std::array<std::unique_ptr<RecordBatch>, 2> scratch;   // [0] message_unrouted, [1] message_error
   static constexpr std::int64_t kScratchRows = 256;
 };
-void PlanExtractor::SiteNamedDelete::operator()(SiteNamed* s) const noexcept { delete s; }
+void ParsePlanExtractor::SiteNamedDelete::operator()(SiteNamed* s) const noexcept { delete s; }
 
-void PlanExtractor::open_site(std::shared_ptr<const Profile> profile, std::span<const std::string> outputs) {
+void ParsePlanExtractor::open_site(std::shared_ptr<const Profile> profile, std::span<const std::string> outputs) {
   const auto& fixed = SessionOutputs::fixed();
   auto fixed_index = [&](const std::string& n) {
     std::size_t k = 0;
@@ -84,9 +84,9 @@ void PlanExtractor::open_site(std::shared_ptr<const Profile> profile, std::span<
   named_.reset(s.release());
 }
 
-const std::vector<PlanExtractor::SiteOutput>& PlanExtractor::site_outputs() const { return named_->req; }
+const std::vector<ParsePlanExtractor::SiteOutput>& ParsePlanExtractor::site_outputs() const { return named_->req; }
 
-Session::Outcome PlanExtractor::store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
+Session::Outcome ParsePlanExtractor::store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
   SiteNamed& s = *named_;
   if (outputs.size() != s.req.size()) throw std::invalid_argument("site: wrong output batch count");
   for (std::size_t i = 0; i < outputs.size(); ++i)

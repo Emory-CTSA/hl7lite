@@ -41,7 +41,7 @@ TASK_DOC = {"parse": "the library's parse, text in, message object out (= tokeni
                     "(bed-centric builder); hl7lite rows are row dicts, comparable only to full-rows (hl7core-py rows before the ISS-156 "
                     "change were row dicts too)",
             "full-take": "NON-COMPARABLE (ISS-183) cost of add + take() at N messages per take (`group`); hl7core-py and C++ hl7core, report-only sweep: see eval/benches/group_report.py",
-            "extract-bed": "NON-COMPARABLE (ISS-218, ISS-296) C++ hl7core extract through PlanExtractor::store_rows into the bed-kind columns, a take per N messages (`group`); `store_unbound` 0 or 1 is part of the row key",
+            "extract-bed": "NON-COMPARABLE (ISS-218, ISS-296) C++ hl7core extract through ParsePlanExtractor::store_rows into the bed-kind columns, a take per N messages (`group`); `store_unbound` 0 or 1 is part of the row key",
             "full-rows": "NON-COMPARABLE whole-record build as row dicts (hl7lite hl7_data_factory + to_row_dicts; hl7core-py to_row_dicts)"}
 
 

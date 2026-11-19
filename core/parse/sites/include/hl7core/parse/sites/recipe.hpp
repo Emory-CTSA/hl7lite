@@ -95,9 +95,9 @@ class Resolver {
   // (MSH-12). Empty plan = leave the field as text. The reference stays valid for the Resolver's and the table's lifetime.
   // frugal: DES-041
   // frugal: REQ-055
-  PlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
+  ParsePlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
   // Opt-in per-message cache: after begin_message(m), value_rule tests on a segment other than the queried one are evaluated once
-  // for `m` (PlanExtractor::begin calls it). Call again for every new message (or an edited one); without a call nothing is cached.
+  // for `m` (ParsePlanExtractor::begin calls it). Call again for every new message (or an edited one); without a call nothing is cached.
   // frugal: REQ-055
   void begin_message(const Message& m);
   // The vendor layer selected by message content (its `match`), else the default vendor, else nullptr.
@@ -137,7 +137,7 @@ class Resolver {
   std::size_t ntests_ = 0;
   const Message* cache_msg_ = nullptr;
   std::uint64_t cache_gen_ = 0;   // Message::generation() at begin_message: a re-parse of the same object drops the cache
-  std::vector<PlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
+  std::vector<ParsePlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
   std::size_t cap_;

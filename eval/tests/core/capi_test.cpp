@@ -174,7 +174,7 @@ std::map<std::string, int64_t> extractor_counters(const hl7c_parse_plan_extracto
 // frugal: verifies REQ-067
 // frugal: verifies REQ-055
 // frugal: verifies ISS-287
-TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ PlanExtractor output", "[capi]") {
+TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ ParsePlanExtractor output", "[capi]") {
   using namespace hl7core;
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
                                    {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
@@ -191,8 +191,8 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   REQUIRE(lr.ok());
   TimeParser tp(*lr.profile);
   EngineContext ctx(tp);
-  PlanExtractor ex(ctx);
-  PlanExtractor::StoreBinding sb;
+  ParsePlanExtractor ex(ctx);
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = {{segment_tag("OBX"), 5, 0, 1}, {segment_tag("MSH"), 7, 1, 3}};
   sb.extras_col = 4;
   std::vector<ColumnDesc> descs = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
@@ -320,9 +320,9 @@ TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / u
 
 // frugal: verifies REQ-067
 // frugal: verifies ISS-108
-TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ PlanExtractor output (dictionaries default off)", "[capi]") {
+TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ ParsePlanExtractor output (dictionaries default off)", "[capi]") {
   using namespace hl7core;
-  using K = PlanExtractor::StoreBinding;
+  using K = ParsePlanExtractor::StoreBinding;
   const hl7c_column_spec cols[] = {
       {"c76", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"r76", HL7C_T_STRING, HL7C_T_STRING, 1},
       {"c3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"r3", HL7C_T_STRING, HL7C_T_STRING, 1},
@@ -349,7 +349,7 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
   REQUIRE(lr.ok());
   TimeParser tp(*lr.profile);
   EngineContext ctx(tp);
-  PlanExtractor ex(ctx);
+  ParsePlanExtractor ex(ctx);
   K sb;
   sb.items = {{0, 0, 0, 4, K::partition_key}, {0, 0, 4, 1, K::dict_msh3}, {0, 0, 5, 1, K::dict_msh4},
               {0, 0, 6, 1, K::dict_obx3}, {0, 0, 7, 1, K::dict_obx6}};
@@ -928,9 +928,9 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
 }
 
 // frugal: verifies ISS-283
-TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_store equal the C++ PlanExtractor with the same RowMeta", "[capi]") {
+TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_store equal the C++ ParsePlanExtractor with the same RowMeta", "[capi]") {
   using namespace hl7core;
-  using SB = PlanExtractor::StoreBinding;
+  using SB = ParsePlanExtractor::StoreBinding;
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ord", HL7C_T_INT32, HL7C_T_INT32, 0},
                                    {"seg", HL7C_T_INT32, HL7C_T_INT32, 0},       {"off", HL7C_T_INT64, HL7C_T_INT64, 0},
                                    {"len", HL7C_T_INT32, HL7C_T_INT32, 0},       {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
@@ -957,7 +957,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_sto
   REQUIRE(lr.ok());
   TimeParser tp(*lr.profile);
   EngineContext ctx(tp);
-  PlanExtractor ex(ctx);
+  ParsePlanExtractor ex(ctx);
   SB sb;
   sb.items = {{segment_tag("OBX"), 5, 0, 1}, {0, 0, 1, 1, SB::row_ordinal}, {0, 0, 2, 1, SB::row_segment},
               {0, 0, 3, 1, SB::record_offset}, {0, 0, 4, 1, SB::record_length}};

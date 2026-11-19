@@ -309,7 +309,7 @@ class RecordBatch {
   void reserve_like(const RecordBatch& o) {
     for (std::size_t i = 0; i < cols_.size() && i < o.cols_.size(); ++i) reserve_like(cols_[i], o.cols_[i]);
   }
-  // frugal: ISS-273  open text runs across store calls (PlanExtractor, kNoExtras store_rows). A writer that owns some string columns
+  // frugal: ISS-273  open text runs across store calls (ParsePlanExtractor, kNoExtras store_rows). A writer that owns some string columns
   // opens a run per column with open_run (sized to the buffers' existing capacity: no allocation; rows written at k from the
   // column's length at open, RunCol::put_bytes / put_bytes_n, a null writes nothing), sets its nonzero token, and before each
   // end_rows(n) advances every run column with close_rows. Between calls the batch is closed (length == rows() for all columns) but

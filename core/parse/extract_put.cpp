@@ -1,4 +1,4 @@
-// PlanExtractor: one field into its cells (put, put_fast, put_fit, put_general), the dt token path they call, the code engine cache and push_extra. Split from extract.cpp (ISS-290); kept in one unit so the compiler inlines the cell writers and dt decode into put_fit / put_general as before.
+// ParsePlanExtractor: one field into its cells (put, put_fast, put_fit, put_general), the dt token path they call, the code engine cache and push_extra. Split from extract.cpp (ISS-290); kept in one unit so the compiler inlines the cell writers and dt decode into put_fit / put_general as before.
 #include "extract_internal.hpp"
 
 namespace hl7core {
@@ -14,7 +14,7 @@ namespace hl7core {
 // frugal: ISS-211
 // frugal: ISS-233
 // frugal: ISS-232
-std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+std::size_t ParsePlanExtractor::put(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   // frugal: ISS-234  the fast path lives apart (put_fast, not inlined) so that this function's general path keeps its inlined slicer and
   // dt decode (gate regression: put grew past the inliner's limit and the dt path went out of line)
@@ -28,7 +28,7 @@ std::size_t PlanExtractor::put(PlanRef plan, std::string_view field, const Messa
 // frugal: ISS-234  fast path: a one-entry float or dt plan with no extras whose slice is the whole field (a stream entry, or component 1
 // of a field with no repetition or component separator; no escapes) and whose column group fits exactly. Same counts, columns and
 // last_exact_ as the general path, without its per-entry tables. false = not this shape (nothing written).
-bool PlanExtractor::put_fast(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+bool ParsePlanExtractor::put_fast(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                              std::size_t record, std::uint32_t pos, BatchReport& rep, std::size_t& stored) {
   const FastFit ff = fast_fit(plan, b, col, ncols);
   if (!ff.kind) return false;
@@ -41,10 +41,10 @@ bool PlanExtractor::put_fast(PlanRef plan, std::string_view field, const Message
 }
 
 // frugal: ISS-234  put_fast's static shape test (everything but the slice): a one-entry float or dt plan whose column group fits
-PlanExtractor::FastFit PlanExtractor::fast_fit(const PlanRef& plan, const RecordBatch& b, std::size_t col, std::size_t ncols) const {
+ParsePlanExtractor::FastFit ParsePlanExtractor::fast_fit(const ParsePlanRef& plan, const RecordBatch& b, std::size_t col, std::size_t ncols) const {
   FastFit ff;
   if (plan.n != 1) return ff;
-  const PlanEntry& e = plan.e[0];
+  const ParsePlanEntry& e = plan.e[0];
   if (e.comp > 1 || (e.comp == 1 && e.sub != 0)) return ff;
   const Tgt t = supported(e);
   if (t == t_float) {
@@ -59,11 +59,11 @@ PlanExtractor::FastFit PlanExtractor::fast_fit(const PlanRef& plan, const Record
 
 // frugal: ISS-274  the cells of a plan item: into its run columns (prc_, at row prc_k_) when it is a run item, else the batch's
 // appenders. A run item's unwritten row is null (validity 0, zero slot), so a null writes nothing.
-[[gnu::always_inline]] inline void PlanExtractor::cell_null(RecordBatch& b, std::size_t c) {
+[[gnu::always_inline]] inline void ParsePlanExtractor::cell_null(RecordBatch& b, std::size_t c) {
   if (!prc_) b.append_null(c);
 }
 
-[[gnu::always_inline]] inline void PlanExtractor::cell_f32(RecordBatch& b, std::size_t c, bool have, float v) {
+[[gnu::always_inline]] inline void ParsePlanExtractor::cell_f32(RecordBatch& b, std::size_t c, bool have, float v) {
   if (RunCol* r = prc_) {
     if (have) r[c - prc_col_].put(prc_k_, v);
     return;
@@ -73,7 +73,7 @@ PlanExtractor::FastFit PlanExtractor::fast_fit(const PlanRef& plan, const Record
 }
 
 // a dt value (or null) into its group: all three columns (sub 0), or the members a group_sub binding has (bit j)
-[[gnu::always_inline]] inline void PlanExtractor::cell_dt_group(RecordBatch& b, std::size_t at, unsigned sub, bool have, std::int64_t ns,
+[[gnu::always_inline]] inline void ParsePlanExtractor::cell_dt_group(RecordBatch& b, std::size_t at, unsigned sub, bool have, std::int64_t ns,
                                                                 std::uint8_t prec, std::int16_t zone) {
   if (RunCol* r = prc_) {
     if (!have) return;
@@ -104,7 +104,7 @@ PlanExtractor::FastFit PlanExtractor::fast_fit(const PlanRef& plan, const Record
 }
 
 // frugal: ISS-234  put_fast's write: `field` is the entry's whole slice; clean = it has no repetition or component separator (one token)
-std::size_t PlanExtractor::put_fit(const FastFit& ff, const PlanEntry& e, std::string_view field, bool clean, const Separators& seps, RecordBatch& b,
+std::size_t ParsePlanExtractor::put_fit(const FastFit& ff, const ParsePlanEntry& e, std::string_view field, bool clean, const Separators& seps, RecordBatch& b,
                                    std::size_t col, std::size_t ncols, std::size_t record, std::uint32_t pos, BatchReport& rep) {
   NumberCounts nc;
   std::size_t undec = 0;
@@ -171,7 +171,7 @@ std::size_t PlanExtractor::put_fit(const FastFit& ff, const PlanEntry& e, std::s
   return have ? 1 : 0;
 }
 
-std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+std::size_t ParsePlanExtractor::put_general(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                        std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes) {
   constexpr unsigned kMax = 8;
   // code / tristate dictionary of this field (the caller's, else the EngineContext's); an empty one means no decoder (text)
@@ -198,7 +198,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
   for (unsigned k = 0; k < n; ++k) {
     Asg& g = a[k];
     if (g.absorbed) continue;
-    const PlanEntry& e = plan.e[k];
+    const ParsePlanEntry& e = plan.e[k];
     g.tgt = supported(e);
     if (g.tgt == t_dt && !ctx_.time) g.tgt = t_none;
     if (g.tgt == t_flist && list_k != kMax) g.tgt = t_none;   // one list per binding
@@ -253,7 +253,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
     if (!is_bad) ++undec;   // a rejected token is counted `bad` by the engine, not `undecoded`
   };
   // a plan entry's own position (its comp / sub are 1-based, 0 = whole) in repetition rp
-  const auto push_entry = [&](const PlanEntry& e, std::uint32_t rp, std::string_view t, bool is_bad) {
+  const auto push_entry = [&](const ParsePlanEntry& e, std::uint32_t rp, std::string_view t, bool is_bad) {
     if (e.comp == 0) return push(-1, -1, -1, t, is_bad);
     push(static_cast<std::int32_t>(rp), static_cast<std::int32_t>(e.comp) - 1, e.sub ? static_cast<std::int32_t>(e.sub) - 1 : -1, t, is_bad);
   };
@@ -332,7 +332,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
     // Position of `tok` (a piece of `text`, the slice of entry k in repetition rp) in the extras: the entry's own component when it has
     // one; for a stream entry (comp 0) the whole field is -1/-1/-1, a piece of it counts repetitions and components inside the text.
     const auto push_tok = [&](unsigned k, std::uint32_t rp, std::string_view text, std::string_view tok, bool is_bad) {
-      const PlanEntry& e = plan.e[k];
+      const ParsePlanEntry& e = plan.e[k];
       if (e.comp != 0) return push_entry(e, rp, tok, is_bad);
       if (tok.size() == text.size()) return push(-1, -1, -1, tok, is_bad);
       std::uint32_t reps = 0, comps = 0;
@@ -373,7 +373,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
         c.empty += empties;
         // the bad tokens in text order: `""` is no value (empty, nothing to extras); the others go to extras at their position (push_tok's
         // rule, with the repetition / component count of a stream entry carried from one bad token to the next)
-        const PlanEntry& e = plan.e[k];
+        const ParsePlanEntry& e = plan.e[k];
         std::size_t scan = 0;
         std::uint32_t reps = 0, comps = 0;
         for (const std::size_t o : bad_at_) {
@@ -427,7 +427,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
     };
     const auto decode_one = [&](unsigned k, std::string_view text) {
       Slot& s = slot[k];
-      const PlanEntry& e = plan.e[k];
+      const ParsePlanEntry& e = plan.e[k];
       const Tgt tgt = a[k].tgt;
       if (s.have) {   // a second repetition of a scalar target
         ++undec;
@@ -620,7 +620,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
 // frugal: ISS-234
 // frugal: REQ-020
 // frugal: ISS-199
-[[gnu::always_inline]] inline bool PlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
+[[gnu::always_inline]] inline bool ParsePlanExtractor::dt_token(std::string_view tok, bool store, TimeValue& v, BatchReport& rep) {
   v = tres_->parse_text(tok);   // frugal: ISS-259  resolved in place (resolve_cell): no TimeValue copies; ISS-267  MSH-7's parse reused
   if (!v.ok() || v.offset_minutes < -1440 || v.offset_minutes > 1440) {
     ++rep.time[v.ok() ? static_cast<int>(TimeErr::bad_offset) : static_cast<int>(v.err)];
@@ -638,7 +638,7 @@ std::size_t PlanExtractor::put_general(PlanRef plan, std::string_view field, con
 // frugal: ISS-234
 // frugal: ISS-236  dt_text of a text with no repetition or component separator (the only token, parsed directly); `out` is written
 // on a value only as far as the caller reads it (a failed parse leaves it unspecified)
-bool PlanExtractor::dt_one(std::string_view text, TimeValue& out, std::uint8_t& digits, ValueCount& c, BatchReport& rep) {
+bool ParsePlanExtractor::dt_one(std::string_view text, TimeValue& out, std::uint8_t& digits, ValueCount& c, BatchReport& rep) {
   if (text.empty()) return false;
   if (hl7_null(text)) {   // frugal: ISS-211
     ++c.empty;
@@ -653,7 +653,7 @@ bool PlanExtractor::dt_one(std::string_view text, TimeValue& out, std::uint8_t& 
   return true;
 }
 
-bool PlanExtractor::dt_text(std::string_view text, const Separators& s, TimeValue& out, std::uint8_t& digits, ValueCount& c, BatchReport& rep) {
+bool ParsePlanExtractor::dt_text(std::string_view text, const Separators& s, TimeValue& out, std::uint8_t& digits, ValueCount& c, BatchReport& rep) {
   bool have = false;
   bool one = true;   // frugal: ISS-236  no repetition or component separator: the text is the only token, parsed directly
   for (const char ch : text)
@@ -678,7 +678,7 @@ bool PlanExtractor::dt_text(std::string_view text, const Separators& s, TimeValu
   return have;
 }
 
-const Code16& PlanExtractor::code_engine(const CodeTableView& v) {
+const Code16& ParsePlanExtractor::code_engine(const CodeTableView& v) {
   for (const auto& c : codes_)
     if (c->strings == v.strings && c->refs == v.refs && c->count == v.count && c->table == v.table) return c->eng;
   codes_.push_back(std::make_unique<CodeSlot>(CodeSlot{v.strings, v.refs, v.count, v.table, Code16(v)}));
@@ -686,7 +686,7 @@ const Code16& PlanExtractor::code_engine(const CodeTableView& v) {
 }
 
 // frugal: ISS-234
-void PlanExtractor::push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
+void ParsePlanExtractor::push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
                                std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted) {
   if (xbuffer_) {
     xbuf_.push_back({seg, raw, col, set_id, field, rep0, comp0, sub0, trusted});

@@ -47,7 +47,7 @@ bool ci_contains(std::string_view s, std::string_view p) {
 Resolver::Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries)
     : prof_(std::move(profile)), cap_(memo_entries) {
   for (const ValueRule& r : prof_->value_rules) {
-    PlanEntry e;
+    ParsePlanEntry e;
     e.engine = r.engine;
     switch (static_cast<EngineId>(r.engine)) {   // index into kPlanRoutingTargets
       case EngineId::i16: e.target = 1; break;
@@ -385,15 +385,15 @@ void Resolver::begin_message(const Message& m) {
 
 // frugal: DES-041
 // frugal: REQ-055
-PlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
+ParsePlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
   std::size_t at = 0;
   if (const ValueRule* r = rule_for(m, seg, field, &at))
-    return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : PlanRef{&rule_single_[at], 1, 255};
+    return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
   const PlanRoutingTable& rt = PlanRoutingTable::builtin();
   const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view());
   const std::uint32_t tag = m.tag(seg);
   if (tag == segment_tag("OBX") && field == 5) return rt.type_plan(v, m.field(seg, 2));
-  return rt.engine_plan(v, tag, field);
+  return rt.engine_parse_plan(v, tag, field);
 }
 
 // frugal: DES-020

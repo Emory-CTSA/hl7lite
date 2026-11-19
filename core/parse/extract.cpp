@@ -1,10 +1,10 @@
-// PlanExtractor store program: store_message / store_rows / store_segment / store_program, the lean path, binding preparation and row programs. The rest of the old extract.cpp is in extract_{put,decode,prepare}.cpp (ISS-290).
+// ParsePlanExtractor store program: store_message / store_rows / store_segment / store_program, the lean path, binding preparation and row programs. The rest of the old extract.cpp is in extract_{put,decode,prepare}.cpp (ISS-290).
 #include "extract_internal.hpp"
 
 namespace hl7core {
 
 // frugal: ISS-274  run item k's cells after its row `at` (the scope's run row) was written: n more rows of its scope, copies
-void PlanExtractor::run_repeat(const StoreBinding::Item& it, std::size_t k, std::size_t n) {
+void ParsePlanExtractor::run_repeat(const StoreBinding::Item& it, std::size_t k, std::size_t n) {
   if (n == 0) return;
   const std::size_t at = scope_k_[esc_[k]];
   RunCol* r = &rc_[irun_[k] - 1];
@@ -12,7 +12,7 @@ void PlanExtractor::run_repeat(const StoreBinding::Item& it, std::size_t k, std:
 }
 
 // frugal: ISS-274  run item k with no value in n rows of its scope: null (already: nothing to write), or its empty_from item's cells
-void PlanExtractor::run_none(const StoreBinding& sb, std::size_t k, std::size_t n) {
+void ParsePlanExtractor::run_none(const StoreBinding& sb, std::size_t k, std::size_t n) {
   const StoreBinding::Item& it = sb.items[k];
   if (!it.empty_from) return;
   const std::size_t s = it.empty_from - 1u, at = scope_k_[esc_[k]];
@@ -46,7 +46,7 @@ struct FoldGuard {
 // frugal: REQ-055
 // frugal: REQ-064
 // frugal: REQ-066
-PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                         std::size_t record, const RowMeta& meta) {
   b.trim_runs();   // frugal: ISS-273  a batch store_rows left runs open on: exact buffers for the appenders below
   if (sb.extras_col == StoreBinding::kNoExtras && lean(sb)) return store_lean(m, b, sb, rep, record, meta, nullptr);   // frugal: ISS-357
@@ -55,7 +55,7 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
 }
 
 // frugal: ISS-357
-PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_message(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                         std::size_t record, const RowMeta& meta, std::span<const std::string_view> fields) {
   b.trim_runs();
   if (sb.extras_col != StoreBinding::kNoExtras || !lean(sb) || fields.size() != lean_.size())
@@ -64,7 +64,7 @@ PlanExtractor::StoreResult PlanExtractor::store_message(const Message& m, Record
 }
 
 // frugal: ISS-357
-bool PlanExtractor::lean(const StoreBinding& sb) {
+bool ParsePlanExtractor::lean(const StoreBinding& sb) {
   // the prepare key of prepared(): a versioned binding by address and version, else by its items (counted in prepares() alike)
   if (lean_sb_ && (sb.version != 0 ? &sb == lean_sb_ && sb.version == lean_ver_ : lean_key_ == sb.items)) return lean_ok_;
   lean_key_.assign(sb.items.begin(), sb.items.end());
@@ -96,7 +96,7 @@ bool PlanExtractor::lean(const StoreBinding& sb) {
 }
 
 // frugal: ISS-357
-PlanExtractor::StoreResult PlanExtractor::store_lean(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_lean(const Message& m, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                                      std::size_t record, const RowMeta& meta, const std::string_view* given) {
   record_ = record;
   StoreResult r;
@@ -153,10 +153,10 @@ PlanExtractor::StoreResult PlanExtractor::store_lean(const Message& m, RecordBat
 namespace {
 // frugal: ISS-310, ISS-283  every column covered by exactly one item or the extras column; row metadata int64 for record_offset, else int32
 // seen: scratch, resized to the column count and cleared here
-PlanExtractor::StoreStatus check_binding(const PlanExtractor::StoreBinding& sb, const RecordBatch& b, std::size_t len,
+ParsePlanExtractor::StoreStatus check_binding(const ParsePlanExtractor::StoreBinding& sb, const RecordBatch& b, std::size_t len,
                                          std::vector<unsigned char>& seen) {
-  using SB = PlanExtractor::StoreBinding;
-  using SE = PlanExtractor::StoreError;
+  using SB = ParsePlanExtractor::StoreBinding;
+  using SE = ParsePlanExtractor::StoreError;
   const std::size_t n = b.column_count();
   if (sb.extras_col == SB::kNoExtras) return {SE::binding, -1};
   seen.assign(n, 0);
@@ -179,8 +179,8 @@ PlanExtractor::StoreStatus check_binding(const PlanExtractor::StoreBinding& sb, 
 }
 
 // frugal: ISS-229  a plan item (ncols == 1) on a nullable string column is a whole-field text item for this batch
-void resolve_text_items(PlanExtractor::StoreBinding& sb, const RecordBatch& b) {
-  using SB = PlanExtractor::StoreBinding;
+void resolve_text_items(ParsePlanExtractor::StoreBinding& sb, const RecordBatch& b) {
+  using SB = ParsePlanExtractor::StoreBinding;
   for (auto& it : sb.items) {
     if (it.kind != SB::plan && it.kind != SB::text) continue;
     const auto& d = b.column(it.col).desc;
@@ -190,7 +190,7 @@ void resolve_text_items(PlanExtractor::StoreBinding& sb, const RecordBatch& b) {
 }  // namespace
 
 // frugal: ISS-310
-PlanExtractor::StoreStatus PlanExtractor::store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag,
+ParsePlanExtractor::StoreStatus ParsePlanExtractor::store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag,
                                                        BatchReport& rep, StoreCounts& counts, const RowMeta& meta) {
   if (const StoreStatus s = check_binding(sb, b, text.size(), bind_seen_); s.error != StoreError::none) return s;
   resolve_text_items(sb, b);
@@ -218,7 +218,7 @@ PlanExtractor::StoreStatus PlanExtractor::store_record(std::string_view text, Me
 // frugal: ISS-099
 // A dictionary or partition-key item takes its field when it can hold it (option on, column shape right, no overflow); false = the caller
 // stores the field whole in extras like any other. Row-mode repeats call this with extras = false (counters go to a scratch report).
-bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
+bool ParsePlanExtractor::store_special(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
                                   BatchReport& rep) {
   if (it.kind != StoreBinding::partition_key) {
     if (!dict_on(it.kind) || it.ncols != 1 || it.col >= b.column_count()) return false;
@@ -279,7 +279,7 @@ bool PlanExtractor::store_special(const Message& m, const StoreBinding::Item& it
 // frugal: ISS-229
 // Text item (cost 1): the field text goes straight into its nullable string column, no plan lookup. false = the column has another shape
 // and the caller stores the field whole in extras. Text the item does not store (other repetitions, other components) goes to extras.
-bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
+bool ParsePlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, std::string_view f, RecordBatch& b, const ExtraCtx& x, bool extras,
                                BatchReport& rep, std::size_t n) {
   if (it.ncols != 1 || it.col >= b.column_count()) return false;
   const ColumnDesc& d = b.column(it.col).desc;
@@ -322,7 +322,7 @@ bool PlanExtractor::store_text(const Message& m, const StoreBinding::Item& it, s
   return true;
 }
 
-void PlanExtractor::set_ids(const Message& m) {
+void ParsePlanExtractor::set_ids(const Message& m) {
   seen_.clear();
   sets_.assign(m.segment_count(), 0);
   for (std::size_t i = 0; i < m.segment_count(); ++i) {
@@ -341,7 +341,7 @@ void PlanExtractor::set_ids(const Message& m) {
 // frugal: ISS-231
 // Only items whose effective scope bit is set in `mask` may take a field (ISS-230; esc_ holds each item's scope). With !extras a field
 // that no eligible binding takes is skipped (its text is stored elsewhere) and put() runs without ExtraCtx.
-std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                          std::size_t record, unsigned mask, bool extras, const TagIdx* ti) {
   std::size_t typed = 0;
   const std::uint32_t tag = m.tag(i);
@@ -416,7 +416,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
       if (all) whole(n, f);
       return;
     }
-    const PlanRef p = plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
+    const ParsePlanRef p = plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
     const auto decode = [&](const StoreBinding::Item& it, std::string_view t, const ExtraCtx* xp) {
       ++decodes_;
       CodeTableView tv;
@@ -498,7 +498,7 @@ std::size_t PlanExtractor::store_segment(const Message& m, std::size_t i, Record
 // One op_sib field (its plan item kp and raw sibling kr, done_ already set by the caller): the scan's sibling-group rule with the fit of
 // the plan cached in the op. kRow: the row program (both are run items; no done_ write).
 template <bool kRow>
-[[gnu::always_inline]] inline std::size_t PlanExtractor::sib_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+[[gnu::always_inline]] inline std::size_t ParsePlanExtractor::sib_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
                                                                   const StoreBinding& sb, BatchReport& rep, std::size_t record, FieldOp& op,
                                                                   std::string_view f, std::uint32_t tag) {
   const Separators& seps = m.separators();
@@ -507,7 +507,7 @@ template <bool kRow>
   const std::uint32_t kp = ip.k, kr = ir.k;
   std::size_t typed = 0;
   if (const std::uint32_t r = irun_[kp]) prc_ = &rc_[r - 1], prc_col_ = ip.col, prc_k_ = scope_k_[ip.esc];   // frugal: ISS-274
-  const PlanRef& p = plan_at(m, i, tag, fc, op.field);   // frugal: ISS-258
+  const ParsePlanRef& p = plan_at(m, i, tag, fc, op.field);   // frugal: ISS-258
   bool exact = false;
   if (p.n && (rules_ || op.plan.e != p.e || op.plan.n != p.n || op.gen != gen_ || op.fkey != shape_key_)) {
     op.plan = p;
@@ -554,12 +554,12 @@ template <bool kRow>
 // One op_plan field (its one plan item; the caller checked done_ and the scope): decoded as the scan's single-item path does, with the
 // plan cached per op. kRow: the row program (a run item; no done_ write).
 template <bool kRow>
-[[gnu::always_inline]] inline std::size_t PlanExtractor::plan_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+[[gnu::always_inline]] inline std::size_t ParsePlanExtractor::plan_cell(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
                                                                    BatchReport& rep, std::size_t record, FieldOp& op, std::string_view f,
                                                                    std::uint32_t tag) {
   const Separators& seps = m.separators();
   const TItem& it = titems_[op.first];   // frugal: ISS-281
-  const PlanRef* p;
+  const ParsePlanRef* p;
   const CodeTableView* codes = nullptr;
   const FastFit* ff = nullptr;
   CodeTableView tv;
@@ -617,7 +617,7 @@ template <bool kRow>
 // frugal: ISS-304
 // The row program of a row segment (row_program_used): each step's field read once per run of steps of that field, an empty field
 // skipped, the same cells, counts and fold-stream order as store_program over the row-scope items.
-std::size_t PlanExtractor::row_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
+std::size_t ParsePlanExtractor::row_program(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep,
                                        std::size_t record) {
   const Message::FieldCursor fc = m.fields(i);
   const Separators& seps = m.separators();
@@ -644,7 +644,7 @@ std::size_t PlanExtractor::row_program(const Message& m, std::size_t i, RecordBa
 // frugal: ISS-234
 // Ops [q, op_count) of the tag's program until an op_general one: its index (op_count = all done). Text ops store each text item's part
 // (store_text without extras); an op_plan decodes its one plan item as the scan's single-item path does, with the plan cached per op.
-std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
+std::uint32_t ParsePlanExtractor::store_program(const Message& m, std::size_t i, const Message::FieldCursor& fc, RecordBatch& b,
                                            const StoreBinding& sb, BatchReport& rep, std::size_t record, unsigned mask, const TagIdx& ti, std::uint32_t q, std::size_t& typed) {
   const Separators& seps = m.separators();
   const std::uint32_t tag = ti.tag;
@@ -686,7 +686,7 @@ std::uint32_t PlanExtractor::store_program(const Message& m, std::size_t i, cons
 // frugal: REQ-066
 // frugal: ISS-230
 // n nulls in every column of the item (an empty list per row for a list column)
-void PlanExtractor::null_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
+void ParsePlanExtractor::null_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
   for (std::size_t c = it.col; c < it.col + it.ncols; ++c) {
     if (b.column(c).desc.type == HL7C_T_LIST) {
       for (std::size_t k = 0; k < n; ++k) b.end_list(c);
@@ -702,7 +702,7 @@ void PlanExtractor::null_item(RecordBatch& b, const StoreBinding::Item& it, std:
 
 // frugal: ISS-234
 // an item with no value of its own: n nulls, or n copies of its empty_from item's cells
-void PlanExtractor::none_item(RecordBatch& b, const StoreBinding& sb, const StoreBinding::Item& it, std::size_t n) {
+void ParsePlanExtractor::none_item(RecordBatch& b, const StoreBinding& sb, const StoreBinding::Item& it, std::size_t n) {
   if (const std::size_t k = static_cast<std::size_t>(&it - sb.items.data()); irun_[k]) return run_none(sb, k, n);   // frugal: ISS-274
   if (it.kind != StoreBinding::plan || !it.empty_from) return null_item(b, it, n);
   const StoreBinding::Item& src = sb.items[it.empty_from - 1u];
@@ -711,14 +711,14 @@ void PlanExtractor::none_item(RecordBatch& b, const StoreBinding& sb, const Stor
 
 // frugal: ISS-230
 // n more copies of the one value just stored in every column of the item
-void PlanExtractor::repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
+void ParsePlanExtractor::repeat_item(RecordBatch& b, const StoreBinding::Item& it, std::size_t n) {
   if (n == 0) return;
   for (std::size_t c = it.col; c < it.col + it.ncols; ++c) b.append_last_repeat(c, n);
 }
 
 // frugal: REQ-055
 // frugal: REQ-066
-PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                      BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta) {
   rowlist_.clear();
   for (std::size_t i = 0; i < m.segment_count(); ++i)
@@ -727,7 +727,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBat
 }
 
 // frugal: ISS-230
-PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows(const Message& m, RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows,
                                                      BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta) {
   const std::uint32_t row_tag = rows.empty() || rows.front().seg >= m.segment_count() ? 0 : m.tag(rows.front().seg);
   return store_rows_impl(m, b, sb, row_tag, rows, rep, record, sfill, meta);
@@ -738,7 +738,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows(const Message& m, RecordBat
 // build_program also read first_rep, comp, when, empty_from, col and ncols; frugal: ISS-234), mode and row tag; otherwise remembers them
 // as the new key and returns false (the caller rebuilds). A binding changed in place misses the key.
 // frugal: ISS-234  a versioned binding (StoreBinding::version) seen last at this address and version is not compared (debug: asserted).
-bool PlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag) {
+bool ParsePlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag) {
   if (prep_mode_ == mode && prep_row_tag_ == row_tag) {
     if (sb.version != 0 && &sb == prep_sb_ && sb.version == prep_ver_) {
       assert(prep_x_ == sb.extras_col && prep_ == sb.items);
@@ -758,7 +758,7 @@ bool PlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std::uin
 }
 
 // frugal: ISS-273  every run column opened on b (a trim first when runs are open on it: ours or another writer's)
-void PlanExtractor::open_runs(RecordBatch& b) {
+void ParsePlanExtractor::open_runs(RecordBatch& b) {
   b.trim_runs();
   run_base_ = b.rows();
   run_cap_ = static_cast<std::size_t>(-1);
@@ -772,7 +772,7 @@ void PlanExtractor::open_runs(RecordBatch& b) {
 }
 
 // frugal: ISS-273  room for `rows` rows from run_base_ in every run column (at least doubling: amortized as push_back growth)
-void PlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
+void ParsePlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
   rows = std::max(rows, 2 * run_cap_);
   run_cap_ = static_cast<std::size_t>(-1);
   for (RunCol& r : rc_) {
@@ -784,7 +784,7 @@ void PlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
 // frugal: ISS-275
 // The row-metadata items for the nrows rows of this call: a run item at the run rows from run_k0_, else appended. Rows of one column
 // are written in order, once each.
-void PlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta) {
+void ParsePlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta) {
   for (const std::uint32_t k : meta_) {
     const StoreBinding::Item& it = sb.items[k];
     RunCol* r = irun_[k] ? &rc_[irun_[k] - 1] : nullptr;
@@ -816,7 +816,7 @@ void PlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std::span
 // order; the extras of every non-row segment still land in row 0, as before), the message cells repeated after it. Parent items: reset at
 // each parent segment, settled (repeated for the group's rows, or null) right after it. Row items: per row. All columns are written
 // column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
-PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
+ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
                                                           const ScopeFill& sfill, const RowMeta& meta, bool msg) {
   record_ = record;   // frugal: ISS-271
@@ -888,7 +888,7 @@ PlanExtractor::StoreResult PlanExtractor::store_rows_impl(const Message& m, Reco
 
   // frugal: ISS-234  C per-call state, reset however the call ends
   struct Reset {
-    PlanExtractor& e;
+    ParsePlanExtractor& e;
     ~Reset() {
       e.xbuffer_ = false;
       e.xbuf_.clear();

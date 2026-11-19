@@ -20,7 +20,7 @@ inline void check_status(hl7c_status s, const char* what) {
 // frugal: ISS-181
 // Read-only view of the flattened entries of an extras column (children: 0 segment, 1 set_id, 2 field, 6 raw), optionally limited
 // to the entries of one row. Selection and the number rule run here, in C++, over the batch's own buffers (no per-entry Python
-// object): the bulk read-back of the generic Extractor's `store everything` output.
+// object): the bulk read-back of the generic ParsePlanExtractor's `store everything` output.
 struct ExtrasView {
   const char* sdata = nullptr;
   const int64_t* soff = nullptr;

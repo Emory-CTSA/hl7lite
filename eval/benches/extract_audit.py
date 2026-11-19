@@ -5,7 +5,7 @@ sequentially and outside any timer, and prints one line per file: `CONTESTANT FI
 (converted OBX-5 tokens: OBX-2 NM/NA only, extract/4; characters of every PID/PV1/OBR field read, the double sum of the converted
 tokens (float32 widened for waveform-class NA, double otherwise) as 16 hex digits of its bit pattern, rejected messages). The native runners print the same line with `--extract-checksum` (their own name as first word).
 hl7lite versions: put the pinned checkout (tools/hl7lite_ref.sh VERSION) on PYTHONPATH and in HL7LITE_REF.
-`hl7core-py` (ISS-172) runs the equal-work Extractor path (C++ tokenize + extras build + Python read-back, as `records`); its legacy
+`hl7core-py` (ISS-172) runs the equal-work ParsePlanExtractor path (C++ tokenize + extras build + Python read-back, as `records`); its legacy
 f32 C ABI scan is the separate non-comparable task `extract-scan` and has no audit line (it cannot report these numbers).
 """
 import argparse

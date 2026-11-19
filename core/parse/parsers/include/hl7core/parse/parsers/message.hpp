@@ -382,7 +382,7 @@ struct BatchReport {
   bool error = false;                            // too_wide > 0
   FirstTooWide first_too_wide;                      // batch position of the first message with a too_wide value + its field's byte offset
   // frugal: ISS-234  dt values by TimeCounter index (TimeErr name of each bad token, gap_shifted / fold_second of a stored value); also
-  // counted in `values` unless PlanExtractor::set_time_apart(true). for_each_counter names them `time.*` (ISS-269), as the Session report.
+  // counted in `values` unless ParsePlanExtractor::set_time_apart(true). for_each_counter names them `time.*` (ISS-269), as the Session report.
   std::uint64_t time[kTimeCounterCount] = {};
   static constexpr std::size_t kNoIndex = FirstTooWide::kNoIndex;
   // frugal: REQ-053

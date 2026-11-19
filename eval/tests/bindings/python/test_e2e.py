@@ -1,4 +1,4 @@
-"""End-to-end tests (REQ-070, ISS-095): hand-made HL7 2.3 and 2.6 messages (no PHI) -> hl7core Extractor (parse, router, extract) -> batch ->
+"""End-to-end tests (REQ-070, ISS-095): hand-made HL7 2.3 and 2.6 messages (no PHI) -> hl7core ParsePlanExtractor (parse, router, extract) -> batch ->
 canonical text. Same messages and hand-reasoned expectations as eval/tests/core/e2e_test.cpp (seconds since epoch: 2024-01-01 = 1704067200,
 +74 d = 2024-03-15, +60 d = 2024-03-01, 2023-12-25 = -7 d, 1980-02-03 = 318384000)."""
 import json
@@ -58,7 +58,7 @@ ADT_COLS = dt_cols("m") + dt_cols("b") + dt_cols("d") + dt_cols("u") + dt_cols("
 
 
 def oru_extractor():
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 5, 0)
     e.bind("OBX", 14, 1, 3)
     e.bind("MSH", 7, 4, 3)
@@ -67,7 +67,7 @@ def oru_extractor():
 
 
 def adt_extractor():
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     for seg_name, field, col, n in [("MSH", 7, 0, 3), ("PID", 7, 3, 3), ("PID", 29, 6, 3), ("PID", 33, 9, 3), ("PV1", 44, 12, 3),
                                     ("PV1", 47, 15, 2)]:
         e.bind(seg_name, field, col, n)
@@ -215,7 +215,7 @@ def test_batch_counters_with_garbage_and_bad_date():
 @pytest.mark.parametrize("ver", ["2.3", "2.6"])
 def test_canonical_text_small_oru(ver):
     b = hl7core.new_batch([("value", "float32", True), ("ex", "extras")])
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 5, 0)
     e.set_extras(1)
     e.store_message(b, msh("ORU^R01", "C1", ver) + seg("OBX", {1: "1", 2: "NM", 3: "HR", 5: "72.5", 6: "bpm"}))

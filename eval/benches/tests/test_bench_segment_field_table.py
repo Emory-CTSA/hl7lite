@@ -1,4 +1,4 @@
-"""hl7core_bench.segment_field_table (ISS-241; formerly Batch.extras_table, ISS-181): bulk selection over the generic Extractor's
+"""hl7core_bench.segment_field_table (ISS-241; formerly Batch.extras_table, ISS-181): bulk selection over the generic ParsePlanExtractor's
 extras column, the benchmark's `records` read-back. The number / timestamp decode is tested in
 eval/tests/bindings/python/test_bench_extras.py (ISS-193)."""
 import numpy as np
@@ -17,7 +17,7 @@ HEAD = "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\r"
 
 
 def _store(msg):
-    ex = hl7core.Extractor()
+    ex = hl7core.ParsePlanExtractor()
     ex.set_extras(0)
     b = hl7core.new_batch([("ex", "extras")])
     ex.store_rows(b, msg, "OBX")

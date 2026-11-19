@@ -28,15 +28,15 @@ struct hl7c_parse_plan_extractor {
   std::shared_ptr<const hl7core::Profile> prof;
   std::unique_ptr<hl7core::TimeParser> tp;
   hl7core::EngineContext ctx;
-  std::unique_ptr<hl7core::PlanExtractor> ex;
-  hl7core::PlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_parse_plan_extractor_set_extras
+  std::unique_ptr<hl7core::ParsePlanExtractor> ex;
+  hl7core::ParsePlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_parse_plan_extractor_set_extras
   hl7core::Message msg;
   hl7core::BatchReport rep;
-  hl7core::PlanExtractor::StoreCounts counts;
+  hl7core::ParsePlanExtractor::StoreCounts counts;
   // hl7c_parse_plan_extractor_counter: "group.key" = value, rebuilt after a store or reset_report. frugal: ISS-224
   mutable std::vector<std::pair<std::string, std::int64_t>> counters;
   mutable bool counters_stale = true;
-  // frugal: ISS-358  site mode (hl7c_parse_plan_extractor_open): ex is a site extractor (PlanExtractor::open_site), the plan members
+  // frugal: ISS-358  site mode (hl7c_parse_plan_extractor_open): ex is a site extractor (ParsePlanExtractor::open_site), the plan members
   // above are unused
   bool site = false;
   std::vector<hl7core::RecordBatch*> ptrs;                     // store_outputs: the caller's batches (member: no allocation per call)
@@ -49,7 +49,7 @@ struct hl7c_site {
 };
 
 // One Session per session handle (one thread at a time). frugal: ISS-132, REQ-068
-// frugal: ISS-234  the Session on PlanExtractor (session.hpp) since step 5 A
+// frugal: ISS-234  the Session on ParsePlanExtractor (session.hpp) since step 5 A
 struct hl7c_session {
   explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::SessionOptions o) : rb(std::move(p), std::move(o)) {}
   hl7core::Session rb;
@@ -107,8 +107,8 @@ hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_parse_plan_e
     e->prof = lr.profile;
     e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
     e->ctx = hl7core::EngineContext(*e->tp);
-    e->ex = std::make_unique<hl7core::PlanExtractor>(e->ctx);
-    e->sb.extras_col = hl7core::PlanExtractor::StoreBinding::kNoExtras;
+    e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
+    e->sb.extras_col = hl7core::ParsePlanExtractor::StoreBinding::kNoExtras;
     e->ex->set_value_rules(e->prof);   // value_rules route plans (REQ-055); no rules: unchanged
     *out = e.release();
   } catch (const std::bad_alloc&) {
@@ -129,19 +129,19 @@ bool pack_tag(const char* s, std::uint32_t& tag) {
 }
 
 // frugal: ISS-283  source_offset and len are the RowMeta of the row-metadata kinds (row_ordinal from 0 per call)
-// frugal: ISS-310  the store sequence is PlanExtractor::store_record; this maps its error kind to HL7C_E_*
+// frugal: ISS-310  the store sequence is ParsePlanExtractor::store_record; this maps its error kind to HL7C_E_*
 hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, std::int64_t len, const char* row_segment,
                   std::int64_t source_offset) {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (!b) return err(HL7C_E_ARG, 1);
   if (!msg || len < 0) return err(HL7C_E_ARG, 2);
-  std::uint32_t row_tag = hl7core::PlanExtractor::kNoRowTag;
+  std::uint32_t row_tag = hl7core::ParsePlanExtractor::kNoRowTag;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
   hl7core::RowMeta meta;
   meta.offset = source_offset;
   e->counters_stale = true;
   try {
-    using SE = hl7core::PlanExtractor::StoreError;
+    using SE = hl7core::ParsePlanExtractor::StoreError;
     const auto s = e->ex->store_record(std::string_view(msg, static_cast<std::size_t>(len)), e->msg, b->b, e->sb, row_tag, e->rep,
                                        e->counts, meta);
     switch (s.error) {
@@ -163,7 +163,7 @@ hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, 
 // frugal: ISS-283  6 text and 7 fill are named, not bindable; 8..11 the row-metadata kinds
 constexpr const char* kItemKindNames[] = {"none",      "dict_obx3",   "dict_obx6",   "dict_msh3",     "dict_msh4",    "partition_key",
                                           "text",      "fill",        "row_ordinal", "row_segment",   "record_offset", "record_length"};
-using ItemKind = hl7core::PlanExtractor::StoreBinding;
+using ItemKind = hl7core::ParsePlanExtractor::StoreBinding;
 static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 == ItemKind::dict_obx6 &&
               HL7C_ITEM_DICT_MSH3 == ItemKind::dict_msh3 && HL7C_ITEM_DICT_MSH4 == ItemKind::dict_msh4 &&
               HL7C_ITEM_PARTITION_KEY == ItemKind::partition_key && ItemKind::text == 6 && ItemKind::fill == 7 &&
@@ -392,7 +392,7 @@ hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor*
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_DICT_MSH4) return err(HL7C_E_RANGE, kind);
   if (!text || !len) return err(HL7C_E_ARG, 3);
-  const std::string_view t = e->ex->dictionary(static_cast<hl7core::PlanExtractor::StoreBinding::Kind>(kind)).text(index);
+  const std::string_view t = e->ex->dictionary(static_cast<hl7core::ParsePlanExtractor::StoreBinding::Kind>(kind)).text(index);
   *text = t.data();
   *len = static_cast<int64_t>(t.size());
   return ok();
@@ -419,7 +419,7 @@ void hl7c_parse_plan_extractor_reset_report(hl7c_parse_plan_extractor* e) {
   e->counters_stale = true;
 }
 
-// frugal: ISS-269  the extractor's own fold stream debug sink (PlanExtractor::set_debug_log); NULL fn: off
+// frugal: ISS-269  the extractor's own fold stream debug sink (ParsePlanExtractor::set_debug_log); NULL fn: off
 hl7c_status hl7c_parse_plan_extractor_set_debug_log(hl7c_parse_plan_extractor* e, void (*fn)(void* user, const char* line), void* user) {
   if (!e) return err(HL7C_E_ARG, 0);
   if (e->site) e->ex->site_debug_log(fn, user);   // frugal: ISS-358
@@ -685,7 +685,7 @@ hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, c
   return ok();
 }
 
-// ---- ABI 7: the site (multi-output) extractor over PlanExtractor::open_site / store_outputs (ISS-358) ----
+// ---- ABI 7: the site (multi-output) extractor over ParsePlanExtractor::open_site / store_outputs (ISS-358) ----
 
 // frugal: ISS-358
 hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* const* outputs, int32_t n, hl7c_parse_plan_extractor** out) {
@@ -701,10 +701,10 @@ hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* co
     }
     auto e = std::make_unique<hl7c_parse_plan_extractor>();
     e->site = true;
-    e->ex = std::make_unique<hl7core::PlanExtractor>(e->ctx);
+    e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
     e->ex->open_site(site->p, names);
     *out = e.release();
-  } catch (const hl7core::PlanExtractor::SiteOutputError& x) {   // an unknown or repeated name
+  } catch (const hl7core::ParsePlanExtractor::SiteOutputError& x) {   // an unknown or repeated name
     return err(HL7C_E_RANGE, static_cast<std::int64_t>(x.index));
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);

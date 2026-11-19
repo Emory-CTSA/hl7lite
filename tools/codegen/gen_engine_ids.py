@@ -83,7 +83,7 @@ def header(names, tgts=None, cts=None):
          "  hl7c_type elem = HL7C_T_BOOL;   // element type when type[0] is a list",
          "  std::uint8_t opt = 0;           // bit j: type[j] may be absent from a binding (engine_ids.yaml `optional`, ISS-234)",
          "};", "",
-         "// Plan targets, in the order of generated::kPlanRoutingTargets: Tgt is the index (the PlanEntry::target value).",
+         "// Plan targets, in the order of generated::kPlanRoutingTargets: Tgt is the index (the ParsePlanEntry::target value).",
          "enum Tgt : std::uint8_t { " + ", ".join(f't_{t["sym"]}' for t in tgts) + " };",
          f"inline constexpr std::size_t kTargetCount = {len(tgts)};",
          "struct TargetDef {", "  const char* name;", "  EngineId engine;   // the engine that decodes it (none: no decoder in the extract layer)", "  TargetColumns columns;", "};",

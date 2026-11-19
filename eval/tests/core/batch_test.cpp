@@ -736,7 +736,7 @@ void append_row(RecordBatch& a, std::size_t g) {
   else a.append_int(2, static_cast<std::int64_t>(g));
 }
 
-// run mode: rows [g, g + n) of a call at run row k0, as PlanExtractor writes them (the int64 through its appender)
+// run mode: rows [g, g + n) of a call at run row k0, as ParsePlanExtractor writes them (the int64 through its appender)
 void run_rows(RecordBatch& r, RunCol (&rc)[2], std::size_t k0, std::size_t g, std::size_t n) {
   for (RunCol& x : rc)
     if (x.rows < k0 + n) r.grow_run(x, k0 + n);

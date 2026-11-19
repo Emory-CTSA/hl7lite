@@ -31,7 +31,7 @@ trailer:   # appended to the `common` kinds only; the named groups below carry n
 # repetitions, one string.
 # In the named-group kinds HL7 `""` (explicit null) and "" are null in every nullable string column (ISS-144, O-8).
 # `source:` (Q5, ISS-234, ISS-357; emitted by schemagen as schema::column_source): the HL7 field a column of a named-group kind
-# is filled from, read by the Session site layer to bind the column to a PlanExtractor item. Grammar: SEG-N (the whole field, all repetitions),
+# is filled from, read by the Session site layer to bind the column to a ParsePlanExtractor item. Grammar: SEG-N (the whole field, all repetitions),
 # SEG-N[1] (the first repetition), SEG-N.C (component C of the first repetition), each optionally followed by " inexact" (the
 # raw-text sibling: the whole field when the typed value of the same field is not exact). A string column takes the text, a
 # timestamp_ns column the parsed time (Session time rules), any other type the value decoded by the field's router plan.

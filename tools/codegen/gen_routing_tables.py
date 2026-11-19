@@ -135,7 +135,7 @@ def table_bytes(versions, rows):
 # File "H7FE2\0\0\0" (little endian, offsets from the file start):
 #   header 48 B: magic[8], u16 nver, u16 nplan, u16 nentry, u16 nroles, u32 plans_off, entries_off, pool_off, pool_len, vers_off, blocks_off, body_len, roles_off
 #   plans   nplan x 20 B: name[16] NUL padded, u16 first entry, u8 entry count, u8 flags (bit0 unbuilt: the router returns none, bit1 narrowing)
-#   entries nentry x 4 B: PlanEntry {u8 comp, u8 sub, u8 engine id (255 = engine not in engine_ids.yaml), u8 target index}
+#   entries nentry x 4 B: ParsePlanEntry {u8 comp, u8 sub, u8 engine id (255 = engine not in engine_ids.yaml), u8 target index}
 #   pool    plan-id bytes: one run per (version, segment), identical runs stored once; a field entry is pool[fs + rank]
 #   vers    nver x 32 B: name[16], u32 seg_off, u16 seg_m, u16 seg_nb, u32 typ_off, u16 typ_m, u16 typ_nb
 #   blocks  deduplicated: SegEnt[m] (20 B: u32 tag, u16 fs, u8 hi_base, u8 0, u64 lo, u32 hi) then u16 disp[nb];

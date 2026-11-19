@@ -76,7 +76,7 @@ bool g_tokenize = false;       // --task tokenize (ISS-173): the timed region is
 bool g_records = false;        // --task records: the equal-work records task (ISS-168): Message walk + the shared epoch routine
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, eval/benches/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
-bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with PlanExtractor::store_rows (not the equal-work extract)
+bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with ParsePlanExtractor::store_rows (not the equal-work extract)
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's SessionReport when it ends
 constexpr std::size_t kSessKinds = 16;
@@ -299,11 +299,11 @@ struct Hl7coreRunner {
         // frugal: ISS-218  --extract-bed: two batch shapes (OBX-5 as a float column / as a float list), taken every g_take_every; one extractor per
         // binding ([0] numeric, [1] waveform), as Session keeps one per bed record, so each keeps its prepared binding (ISS-234)
         std::unique_ptr<hl7core::TimeParser> bed_tp;
-        std::unique_ptr<hl7core::PlanExtractor> bed_ex[2];
+        std::unique_ptr<hl7core::ParsePlanExtractor> bed_ex[2];
         std::unique_ptr<hl7core::RecordBatch> bed_num, bed_wave;
         hl7core::BatchReport bed_rep;
         unsigned bed_n = 0;
-        std::unique_ptr<hl7core::PlanExtractor> ex;   // --router and --eq (with the extract4 value_rules): version selected once per message, then plan lookups
+        std::unique_ptr<hl7core::ParsePlanExtractor> ex;   // --router and --eq (with the extract4 value_rules): version selected once per message, then plan lookups
 #endif
         State() = default;
         State(const State&) = delete;
@@ -415,7 +415,7 @@ struct Hl7coreRunner {
     // frugal: ISS-169
     // Equal-work `extract` (eval/benches/SPEC.md "extract"): parse, one walk; every field of every PID, PV1 and OBR segment read (its text length added to
     // `touched`); extract/5 (ISS-206, ISS-201): the OBX-5 of an OBX whose OBX-2 is exactly NM or NA (the benchmark's gate, as every contestant)
-    // goes through the parse_plan routing: PlanExtractor::plan with the benchmark profile's value_rules names the plan, whose engine decodes the
+    // goes through the parse_plan routing: ParsePlanExtractor::plan with the benchmark profile's value_rules names the plan, whose engine decodes the
     // tokens (f32 engine for na_f32 = waveform NA, each float widened for the sum only; f64 engine for nm_f64); each number is added to one running
     // double sum (message order, token order). Every other OBX-2 adds nothing. Nothing is committed when the parse fails.
     static bool process_eq(State& st, sv rec, Checks& c) {
@@ -428,7 +428,7 @@ struct Hl7coreRunner {
         const std::size_t n = m.segment_count();
 #if !HL7CORE_RUNNER_LEGACY_LIB
         if (!st.ex) {
-            st.ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
+            st.ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{});
             st.ex->set_value_rules(extract_profile());
         }
         st.ex->begin(m);   // once per message: resets the value_rules per-message cache (Resolver::begin_message)
@@ -442,7 +442,7 @@ struct Hl7coreRunner {
                 val += 1 + seps;   // the lexical `values` check (tokens = separators + 1)
                 const sv ty = m.field(i, 2);
                 if (ty != "NM" && ty != "NA") continue;
-                const hl7core::PlanRef& plan = st.ex->plan(m, i, 5);   // value_rules route (has_rules: the profile always has them)
+                const hl7core::ParsePlanRef& plan = st.ex->plan(m, i, 5);   // value_rules route (has_rules: the profile always has them)
                 if (plan.n != 1 || plan.e[0].comp != 0) continue;
                 if (plan.e[0].engine == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
                     if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);
@@ -592,7 +592,7 @@ struct Hl7coreRunner {
     }
 
     // frugal: ISS-218
-    // --extract-bed (extract task): Session's work as far as PlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
+    // --extract-bed (extract task): Session's work as far as ParsePlanExtractor gets. Parse (same ParseOptions), then store_rows per OBX. Typed columns: MSH-7 and OBX-14
     // (dt), MSH-9 (partition_key: MSH-9.1/9.2 codes), MSH-3, MSH-4, OBX-3, OBX-6 (text dictionaries), MSH-11 and OBX-11 (code, if the version has a table), OBX-5 by
     // OBX-2 through the built-in router (NM -> float column; NA -> float list column); ISS-228 adds OBR-7/OBR-8 (dt, first OBR); ISS-229 binds 11 string columns as text items (MSH-10, PV1-3, PID-3, PID-5, OBR-4, OBR-21,
     // OBX-2, -4, -7, -8, -21; the message is UTF-8 validated once, text items run trusted); ISS-230 scopes (MSH/PID/PV1 message, OBR parent); ISS-231 OBX-5 as a
@@ -636,8 +636,8 @@ struct Hl7coreRunner {
         static const std::vector<ColumnDesc> num = mk(false), wave_ = mk(true);
         return wave ? wave_ : num;
     }
-    static const hl7core::PlanExtractor::StoreBinding& bed_binding(bool wave) {
-        using SB = hl7core::PlanExtractor::StoreBinding;
+    static const hl7core::ParsePlanExtractor::StoreBinding& bed_binding(bool wave) {
+        using SB = hl7core::ParsePlanExtractor::StoreBinding;
         static const auto mk = [](bool w) {
             const std::uint32_t msh = hl7core::segment_tag("MSH");
             SB sb;
@@ -676,7 +676,7 @@ struct Hl7coreRunner {
         if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
         auto& ex = st.bed_ex[wave ? 1 : 0];
         if (!ex) {
-            ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{*st.bed_tp});
+            ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{*st.bed_tp});
             ex->set_dictionaries({true, true, true, true});
             ex->set_trusted_text(true);
         }
@@ -684,14 +684,14 @@ struct Hl7coreRunner {
         if (!slot) slot = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(wave)));
         const std::int64_t before = slot->rows();
         // frugal: ISS-230  row list: every OBX, with the OBR it follows as its parent (the site layer's job; Session's walk does the same)
-        static thread_local std::vector<hl7core::PlanExtractor::RowRef> rows;
+        static thread_local std::vector<hl7core::ParsePlanExtractor::RowRef> rows;
         rows.clear();
-        std::size_t obr = hl7core::PlanExtractor::kNoSegment;
+        std::size_t obr = hl7core::ParsePlanExtractor::kNoSegment;
         for (std::size_t i = 0, n = m.segment_count(); i < n; ++i) {
             if (m.tag(i) == kObr) obr = i;
             else if (m.tag(i) == kObx) rows.push_back({i, obr});
         }
-        const auto r = ex->store_rows(m, *slot, bed_binding(wave), std::span<const hl7core::PlanExtractor::RowRef>(rows), st.bed_rep);
+        const auto r = ex->store_rows(m, *slot, bed_binding(wave), std::span<const hl7core::ParsePlanExtractor::RowRef>(rows), st.bed_rep);
         g_bed_rows.fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);
         g_bed_rows_shape[wave ? 1 : 0].fetch_add(static_cast<unsigned long long>(slot->rows() - before), std::memory_order_relaxed);   // frugal: ISS-228
         g_bed_msgs.fetch_add(1, std::memory_order_relaxed);
@@ -714,10 +714,10 @@ struct Hl7coreRunner {
         return true;
     }
 
-    // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (PlanExtractor: version selected once per message, plan
+    // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (ParsePlanExtractor: version selected once per message, plan
     // lookups cached) instead of the NM/NA test. A single f32 stream plan decodes as above; other non-empty plans are sliced (a sliced
     // field's slice sizes stand for its decode); no plan = repetition sizes, as for text. FNV checksums equal router off on NM/NA data.
-    [[gnu::noinline]] static double plan_routing_slice(sv v, const hl7core::PlanRef& plan, const hl7core::Message& m) {
+    [[gnu::noinline]] static double plan_routing_slice(sv v, const hl7core::ParsePlanRef& plan, const hl7core::Message& m) {
         double acc = 0;
         hl7core::slice_field(v, plan, m.separators(), m.has_escape(), [&](std::uint32_t, std::uint8_t, sv t) {
             acc += (double)t.size();
@@ -734,9 +734,9 @@ struct Hl7coreRunner {
         long obx = 0, val = 0;
         const std::size_t n = m.segment_count();
         if (extract) {
-            if (!st.ex) st.ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
+            if (!st.ex) st.ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{});
         }
-        const hl7core::PlanExtractor::Routed* memo = nullptr;
+        const hl7core::ParsePlanExtractor::Routed* memo = nullptr;
         std::uint16_t memo_w = 0;
         for (std::size_t i = 0; i < n; ++i) {
             const std::uint32_t tg = m.tag(i);
@@ -757,7 +757,7 @@ struct Hl7coreRunner {
                             memo_w = ty.size() == 2 ? w : 0;
                         }
                         const auto& routed = *memo;
-                        const hl7core::PlanRef& plan = routed.plan;
+                        const hl7core::ParsePlanRef& plan = routed.plan;
                         if (routed.f32_stream) {
                             if (g_mode == NumMode::f32) {
                                 if (st.nums.size() < static_cast<std::size_t>(seps) + 1) st.nums.resize(seps + 1);

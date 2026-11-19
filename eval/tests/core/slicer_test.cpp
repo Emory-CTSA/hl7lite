@@ -36,7 +36,7 @@ vector<string_view> split(string_view s, char c) {
 }
 
 // The independent oracle: split into repetitions, components, subcomponents with plain loops, then pick what each entry names.
-vector<Rec> naive(string_view f, const vector<PlanEntry>& plan, const Separators& s) {
+vector<Rec> naive(string_view f, const vector<ParsePlanEntry>& plan, const Separators& s) {
   vector<Rec> out;
   for (unsigned i = 0; i < plan.size(); ++i)
     if (plan[i].comp == 0 && !f.empty()) out.push_back({0, i, string(f)});
@@ -44,7 +44,7 @@ vector<Rec> naive(string_view f, const vector<PlanEntry>& plan, const Separators
   for (std::uint32_t r = 0; r < reps.size(); ++r) {
     const auto comps = split(reps[r], s.comp);
     for (unsigned i = 0; i < plan.size(); ++i) {
-      const PlanEntry& e = plan[i];
+      const ParsePlanEntry& e = plan[i];
       if (e.comp == 0 || e.comp > comps.size()) continue;
       string_view t = comps[e.comp - 1];
       if (e.sub != 0) {
@@ -59,15 +59,15 @@ vector<Rec> naive(string_view f, const vector<PlanEntry>& plan, const Separators
   return out;
 }
 
-PlanRef ref(const vector<PlanEntry>& v) { return PlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255}; }
+ParsePlanRef ref(const vector<ParsePlanEntry>& v) { return ParsePlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255}; }
 // A plan classified at build time (shape and maxc set), as the router hands it out.
-PlanRef ref_shaped(const vector<PlanEntry>& v) {
-  return PlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255, plan_shape(v.data(), v.size()), plan_maxc(v.data(), v.size())};
+ParsePlanRef ref_shaped(const vector<ParsePlanEntry>& v) {
+  return ParsePlanRef{v.data(), static_cast<std::uint8_t>(v.size()), 255, parse_plan_shape(v.data(), v.size()), parse_plan_maxc(v.data(), v.size())};
 }
 
 enum class How { dispatch, shaped, scalar, a, b, escape };
 
-vector<Rec> run(string_view f, const vector<PlanEntry>& plan, const Separators& s, How how) {
+vector<Rec> run(string_view f, const vector<ParsePlanEntry>& plan, const Separators& s, How how) {
   vector<Rec> out;
   const auto sink = [&](std::uint32_t rep, std::uint8_t entry, string_view t) {
     out.push_back({rep, entry, string(t)});
@@ -84,14 +84,14 @@ vector<Rec> run(string_view f, const vector<PlanEntry>& plan, const Separators& 
   return out;
 }
 
-bool all_c1(const vector<PlanEntry>& p) {
+bool all_c1(const vector<ParsePlanEntry>& p) {
   for (const auto& e : p)
     if (!(e.comp == 1 && e.sub == 0)) return false;
   return true;
 }
 
 // Every method that applies to the plan against the oracle (sorted) and against the scalar machine (exact order).
-void check(string_view f, const vector<PlanEntry>& plan, const Separators& s = {}) {
+void check(string_view f, const vector<ParsePlanEntry>& plan, const Separators& s = {}) {
   INFO("field [" << f << "] comp=" << s.comp << " rep=" << s.rep << " sub=" << s.sub << " entries=" << plan.size());
   const auto want = naive(f, plan, s);
   const auto sc = run(f, plan, s, How::scalar);
@@ -107,10 +107,10 @@ void check(string_view f, const vector<PlanEntry>& plan, const Separators& s = {
   if (all_c1(plan)) REQUIRE(run(f, plan, s, How::b) == sc);
 }
 
-PlanEntry pe(unsigned comp, unsigned sub = 0) { return PlanEntry{static_cast<std::uint8_t>(comp), static_cast<std::uint8_t>(sub), 4, 5}; }
+ParsePlanEntry pe(unsigned comp, unsigned sub = 0) { return ParsePlanEntry{static_cast<std::uint8_t>(comp), static_cast<std::uint8_t>(sub), 4, 5}; }
 
-vector<vector<PlanEntry>> plans() {
-  vector<vector<PlanEntry>> v = {
+vector<vector<ParsePlanEntry>> plans() {
+  vector<vector<ParsePlanEntry>> v = {
       {pe(0)}, {pe(1)}, {pe(1), pe(1)}, {pe(2)}, {pe(1), pe(2), pe(4)},      // stream, CQ/TS, SN
       {pe(1, 1)}, {pe(1, 1), pe(3), pe(4)},                                  // CP
       {pe(17, 1), pe(17, 2), pe(19, 1), pe(20, 1)},                          // XCN dates
@@ -152,16 +152,16 @@ TEST_CASE("slicer: built-in plans on random fields") {
   const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const Separators s{};
   for (unsigned id = 1; id < t.plan_count(); ++id) {
-    const PlanRef pr = t.plan(id);
+    const ParsePlanRef pr = t.plan(id);
     if (pr.none()) continue;
-    const vector<PlanEntry> plan(pr.begin(), pr.end());
+    const vector<ParsePlanEntry> plan(pr.begin(), pr.end());
     for (int i = 0; i < 400; ++i) check(random_field(g, s, 120), plan, s);
   }
 }
 
 // frugal: verifies DES-041
 TEST_CASE("slicer: named cases (empty components, missing delimiters, repetitions, escapes)") {
-  const vector<vector<PlanEntry>> ps = plans();
+  const vector<vector<ParsePlanEntry>> ps = plans();
   for (const string_view f : {"", "^", "~", "&", "^^^", "~~", "^~^", "a", "a^", "^a", "a^b^c", "a~b~c", "a~", "~a", "&a&", "a&b^c&d~e&f^g&h",
                               "\\F\\^\\S\\&x\\T\\", "\\.br\\", "1^2^3^4^5^6^7^8^9^10^11^12^13^14^15^16^17^18^19^20^21^22",
                               "0123456789abcdef^0123456789abcde~0123456789abcdefg^h"})
@@ -202,12 +202,12 @@ TEST_CASE("slicer: XCN.19, SN and CP.1.1 positions") {
   const Separators s{};
   // XCN.19 is the 19th component, with 18 separators before it
   string xcn = string(18, '^') + "20240101&Z";
-  const vector<PlanEntry> x19 = {pe(19, 1)};
+  const vector<ParsePlanEntry> x19 = {pe(19, 1)};
   auto r = run(xcn, x19, s, How::dispatch);
   REQUIRE(r.size() == 1);
   CHECK(r[0].text == "20240101");
   // SN: comparator ^ num1 ^ separator ^ num2 : components 1, 2, 4
-  const vector<PlanEntry> sn = {pe(1), pe(2), pe(4)};
+  const vector<ParsePlanEntry> sn = {pe(1), pe(2), pe(4)};
   r = run(">^12^-^15", sn, s, How::dispatch);
   REQUIRE(r.size() == 3);
   CHECK((r[0].text == ">" && r[1].text == "12" && r[2].text == "15" && r[2].entry == 2));
@@ -215,7 +215,7 @@ TEST_CASE("slicer: XCN.19, SN and CP.1.1 positions") {
   REQUIRE(r.size() == 1);
   CHECK((r[0].entry == 1 && r[0].text == "12"));
   // repeated XCN: each repetition sliced on its own
-  const vector<PlanEntry> c1 = {pe(1)};
+  const vector<ParsePlanEntry> c1 = {pe(1)};
   r = run("a^x~b&y^z~~c", c1, s, How::dispatch);
   REQUIRE(r.size() == 3);
   CHECK((r[0].rep == 0 && r[0].text == "a" && r[1].rep == 1 && r[1].text == "b&y" && r[2].rep == 3 && r[2].text == "c"));
@@ -223,7 +223,7 @@ TEST_CASE("slicer: XCN.19, SN and CP.1.1 positions") {
 
 // frugal: verifies DES-041
 TEST_CASE("slicer: caller-sized buffer reports overflow") {
-  const vector<PlanEntry> c1 = {pe(1)};
+  const vector<ParsePlanEntry> c1 = {pe(1)};
   const Separators s{};
   SliceRec buf[8];
   bool over = true;
@@ -245,7 +245,7 @@ TEST_CASE("slicer: caller-sized buffer reports overflow") {
   slice_field(f, ref(c1), s, false, [&](std::uint32_t, std::uint8_t, string_view) { return ++seen < 2; });
   CHECK(seen == 2);
   // the empty plan produces nothing
-  CHECK(slice_into(f, PlanRef{}, s, false, buf, 8, &over) == 0);
+  CHECK(slice_into(f, ParsePlanRef{}, s, false, buf, 8, &over) == 0);
 }
 
 // frugal: verifies DES-041
@@ -254,7 +254,7 @@ TEST_CASE("slicer: uses the message's own separators, subcomponent included") {
   s.comp = '$';
   s.rep = '*';
   s.sub = '#';
-  const vector<PlanEntry> p = {pe(1, 1), pe(2, 2)};
+  const vector<ParsePlanEntry> p = {pe(1, 1), pe(2, 2)};
   const auto r = run("a#b$c#d*e#f$g#h", p, s, How::dispatch);
   REQUIRE(r.size() == 4);
   CHECK((r[0].text == "a" && r[1].text == "d" && r[2].text == "e" && r[3].text == "h"));

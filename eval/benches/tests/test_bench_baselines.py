@@ -43,7 +43,7 @@ def test_hl7core_py_maker_counts_match_lexical_checks():
     recs = run_bench.load_records(str(BENCH / "corpus" / "vitals.hl7"))[:5]
     want = (sum(len([s for s in m.replace("\n", "\r").split("\r") if s]) for m in recs),
             sum(m.count("\rOBX|") + m.startswith("OBX|") for m in recs))
-    for task in ("tokenize-scan", "extract-scan", "full", "full-rows"):  # ISS-180 tokenize = the pure mode: eval/benches/tests/test_bench_tokenize_pure.py;  # frugal: verifies ISS-172  extract = Extractor glue, see test_bench_extract_equal_work
+    for task in ("tokenize-scan", "extract-scan", "full", "full-rows"):  # ISS-180 tokenize = the pure mode: eval/benches/tests/test_bench_tokenize_pure.py;  # frugal: verifies ISS-172  extract = ParsePlanExtractor glue, see test_bench_extract_equal_work
         fn = run_bench._make_hl7core_py(task)
         if task.startswith("full"):  # ISS-150: counts come from _lexical_counts, outside the timer
             assert [fn(m) for m in recs] == [run_bench._NO_COUNTS] * len(recs)

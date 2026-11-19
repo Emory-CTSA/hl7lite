@@ -92,14 +92,14 @@ inline std::size_t find_char(const char* d, std::size_t from, std::size_t n, cha
 template <class Sink>
 struct SliceMachine {
   const char* d;
-  const PlanRef& plan;
+  const ParsePlanRef& plan;
   Sink& sink;
   std::uint32_t rep = 0, comp = 1, sub = 1;
   std::size_t pstart = 0, cstart = 0;   // start of the current piece (between any two delimiters) and of the current component
   bool live = true;
   std::uint64_t want[4] = {0, 0, 0, 0};   // bit c: some entry wants component c (a delimiter inside any other component only moves the counters)
 
-  SliceMachine(const char* data, const PlanRef& p, Sink& s) : d(data), plan(p), sink(s) {
+  SliceMachine(const char* data, const ParsePlanRef& p, Sink& s) : d(data), plan(p), sink(s) {
     for (unsigned i = 0; i < p.n; ++i) want[p.e[i].comp >> 6] |= std::uint64_t{1} << (p.e[i].comp & 63);
   }
   bool wanted() const { return comp < 256 && (want[comp >> 6] >> (comp & 63) & 1); }
@@ -143,11 +143,11 @@ struct SliceMachine {
 // Comp 0 entries: the whole field, once. Returns the largest component any other entry wants (0: none) and whether all of them are
 // component 1 as a whole.
 template <class Sink>
-inline unsigned slice_stream_entries(std::string_view f, const PlanRef& plan, Sink& sink, bool& all_c1, bool& live) {
+inline unsigned slice_stream_entries(std::string_view f, const ParsePlanRef& plan, Sink& sink, bool& all_c1, bool& live) {
   unsigned maxc = 0;
   all_c1 = true;
   for (unsigned i = 0; i < plan.n; ++i) {
-    const PlanEntry& e = plan.e[i];
+    const ParsePlanEntry& e = plan.e[i];
     if (e.comp == 0) {
       if (live && !f.empty()) live = sink(0u, static_cast<std::uint8_t>(i), f);
       continue;
@@ -162,7 +162,7 @@ inline unsigned slice_stream_entries(std::string_view f, const PlanRef& plan, Si
 // frugal: DES-044
 // frugal: REQ-055
 template <class Sink>
-void slice_scalar(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
+void slice_scalar(std::string_view f, ParsePlanRef plan, const Separators& s, Sink&& sink) {
   bool all_c1, live = true;
   if (slice_stream_entries(f, plan, sink, all_c1, live) == 0 || !live) return;
   SliceMachine<std::remove_reference_t<Sink>> m{f.data(), plan, sink};
@@ -177,7 +177,7 @@ void slice_scalar(std::string_view f, PlanRef plan, const Separators& s, Sink&& 
 // frugal: DES-044
 // frugal: REQ-055
 template <class Sink>
-__attribute__((noinline)) void slice_a_body(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink, unsigned maxc) {
+__attribute__((noinline)) void slice_a_body(std::string_view f, ParsePlanRef plan, const Separators& s, Sink&& sink, unsigned maxc) {
   SliceMachine<std::remove_reference_t<Sink>> m{f.data(), plan, sink};
   const char* const d = f.data();
   const std::size_t n = f.size();
@@ -205,7 +205,7 @@ __attribute__((noinline)) void slice_a_body(std::string_view f, PlanRef plan, co
 }
 
 template <class Sink>
-void slice_a(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
+void slice_a(std::string_view f, ParsePlanRef plan, const Separators& s, Sink&& sink) {
   bool all_c1, live = true;
   const unsigned maxc = slice_stream_entries(f, plan, sink, all_c1, live);
   if (maxc == 0 || !live) return;
@@ -216,7 +216,7 @@ void slice_a(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
 // frugal: DES-044
 // frugal: REQ-055
 template <class Sink>
-__attribute__((noinline)) void slice_b_body(std::string_view f, PlanRef plan, Sink&& sink, const Separators& s) {
+__attribute__((noinline)) void slice_b_body(std::string_view f, ParsePlanRef plan, Sink&& sink, const Separators& s) {
   const char* const d = f.data();
   const std::size_t n = f.size();
   std::uint32_t rep = 0;
@@ -249,7 +249,7 @@ __attribute__((noinline)) void slice_b_body(std::string_view f, PlanRef plan, Si
 }
 
 template <class Sink>
-void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink) {
+void slice_b(std::string_view f, ParsePlanRef plan, const Separators& s, Sink&& sink) {
   bool all_c1, live = true;
   slice_stream_entries(f, plan, sink, all_c1, live);
   if (!all_c1 || !live) return;
@@ -262,7 +262,7 @@ void slice_b(std::string_view f, PlanRef plan, const Separators& s, Sink&& sink)
 // machine. The separators must be distinct (parse() guarantees it).
 // frugal: DES-041
 template <class Sink>
-void slice_field(std::string_view field, PlanRef plan, const Separators& seps, bool has_escape, Sink&& sink) {
+void slice_field(std::string_view field, ParsePlanRef plan, const Separators& seps, bool has_escape, Sink&& sink) {
   if (has_escape) return detail::slice_scalar(field, plan, seps, sink);
   if (field.empty()) return;   // an empty field yields no record, as in the scalar machine
   if (plan.shape == kShapeC1) return detail::slice_b_body(field, plan, sink, seps);   // classified at plan build: no entry pass
@@ -277,7 +277,7 @@ void slice_field(std::string_view field, PlanRef plan, const Separators& seps, b
   bool all_c1 = true, live = true;
   unsigned maxc = 0;
   for (unsigned i = 0; i < plan.n; ++i) {
-    const PlanEntry& e = plan.e[i];
+    const ParsePlanEntry& e = plan.e[i];
     if (e.comp == 0) {
       all_c1 = false;
       if (live) live = sink(0u, static_cast<std::uint8_t>(i), field);
@@ -294,7 +294,7 @@ void slice_field(std::string_view field, PlanRef plan, const Separators& seps, b
 // Into a caller-sized buffer: returns the records written; `*overflow` (if given) is set when more were produced than `cap` holds
 // (the slicing stops there).
 // frugal: DES-041
-inline std::size_t slice_into(std::string_view field, PlanRef plan, const Separators& seps, bool has_escape, SliceRec* out, std::size_t cap,
+inline std::size_t slice_into(std::string_view field, ParsePlanRef plan, const Separators& seps, bool has_escape, SliceRec* out, std::size_t cap,
                               bool* overflow = nullptr) {
   std::size_t n = 0;
   bool over = false;

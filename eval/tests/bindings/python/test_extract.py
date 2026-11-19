@@ -4,7 +4,7 @@ import pytest
 import hl7core
 import hl7core_testing
 
-# Same message and digests as eval/tests/core/capi_test.cpp (C++ PlanExtractor reference). Synthetic, no PHI.
+# Same message and digests as eval/tests/core/capi_test.cpp (C++ ParsePlanExtractor reference). Synthetic, no PHI.
 MSG = (
     "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
     "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r"
@@ -15,7 +15,7 @@ COLS = [("value", "float32", True), ("t", "timestamp_ns", True), ("p", "uint8", 
 
 def _run(mode):
     b = hl7core.new_batch(COLS)
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 5, 0)
     e.bind("MSH", 7, 1, 3)
     e.set_extras(4)
@@ -41,7 +41,7 @@ def test_extract_matches_cpp_digest(mode):
 # frugal: verifies ISS-229
 def test_string_column_bind_is_a_whole_field_text_item():
     b = hl7core.new_batch([("obx2", "string", True), ("obx7", "string", True), ("ex", "extras")])
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 2, 0)
     e.bind("OBX", 7, 1)
     e.set_extras(2)
@@ -66,7 +66,7 @@ def test_typed_columns_and_extras():
 
 # frugal: verifies REQ-067
 def test_errors_are_values():
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 5, 0)
     e.set_extras(1)
     b = hl7core.new_batch([("value", "float32", True), ("ex", "extras")])
@@ -76,7 +76,7 @@ def test_errors_are_values():
     with pytest.raises(ValueError, match="code 7 position 1"):   # HL7C_E_BINDING: column 1 uncovered
         e.store_message(wide, MSG)
     with pytest.raises(ValueError):
-        hl7core.Extractor("{")
+        hl7core.ParsePlanExtractor("{")
     with pytest.raises(ValueError):
         hl7core.new_batch([("x", "nope")])
     assert b.rows == 0
@@ -92,7 +92,7 @@ def test_item_kinds_and_dictionaries():
 
     def run(on):
         b = hl7core.new_batch(cols)
-        e = hl7core.Extractor()
+        e = hl7core.ParsePlanExtractor()
         e.bind_kind("partition_key", 0)
         e.bind_kind("dict_msh3", 4)
         e.bind_kind("dict_obx3", 5)
@@ -127,7 +127,7 @@ def test_row_metadata_kinds_and_source_offset():
 
     def run(store):
         b = hl7core.new_batch(cols)
-        e = hl7core.Extractor()
+        e = hl7core.ParsePlanExtractor()
         e.bind("OBX", 5, 0)
         for col, kind in enumerate(["row_ordinal", "row_segment", "record_offset", "record_length"], start=1):
             e.bind_kind(kind, col)
@@ -139,7 +139,7 @@ def test_row_metadata_kinds_and_source_offset():
     assert run(lambda e, b: e.store_rows(b, MSG, "OBX", source_offset=1234)) == [[0, 1, 2], [2, 3, 4], [1234] * 3, [n] * 3]
     assert run(lambda e, b: e.store_message(b, MSG, source_offset=99)) == [[0], [-1], [99], [n]]
     assert run(lambda e, b: e.store_rows(b, MSG)) == [[0, 1, 2], [2, 3, 4], [0] * 3, [n] * 3]
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     for kind in ["text", "fill"]:   # named, not bindable
         with pytest.raises(Exception):
             e.bind_kind(kind, 0)
@@ -154,7 +154,7 @@ BIG = "MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||1234567890
 
 # frugal: verifies REQ-055
 def test_extractor_profile_value_rules_route_to_float64():
-    e = hl7core.Extractor(RULES)
+    e = hl7core.ParsePlanExtractor(RULES)
     e.bind("OBX", 5, 0)
     e.set_extras(1)
     b = hl7core.new_batch([("d", "float64", True), ("ex", "extras")])
@@ -162,7 +162,7 @@ def test_extractor_profile_value_rules_route_to_float64():
     assert b.data(0).view("float64").tolist() == [123456789012.25]   # exact: float32 would round
     assert e.report()["too_wide"] == 0
     # no rules (default and a rule-less profile): unchanged float32 routing, the double column takes no value
-    for e2 in (hl7core.Extractor(), hl7core.Extractor('{"profile_format":1,"name":"n","tz":{"zone":"UTC"}}')):
+    for e2 in (hl7core.ParsePlanExtractor(), hl7core.ParsePlanExtractor('{"profile_format":1,"name":"n","tz":{"zone":"UTC"}}')):
         e2.bind("OBX", 5, 0)
         e2.set_extras(1)
         b2 = hl7core.new_batch([("v", "float32", True), ("ex", "extras")])
@@ -174,7 +174,7 @@ def test_extractor_profile_value_rules_route_to_float64():
 # frugal: verifies ISS-211
 def test_na_list_keeps_positions_nan_for_bad_and_null_tokens():
     b = hl7core.new_batch([("samples", "list", False, "float32"), ("ex", "extras")])
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("OBX", 5, 0)
     e.set_extras(1)
     msg = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NA|X||1^2^x^-4^5\rOBX|2|NA|X||1^\"\"^3\r"
@@ -199,7 +199,7 @@ def _int_nm(pid25, spm13):   # PID-25 (NM 2) -> nm_u16, SPM-13 (NM 6) -> nm_u32
 def test_uint32_column_and_unsigned_integer_nm_overrides():
     assert hl7core._core.type_names()[14] == "uint32"
     b = hl7core.new_batch([("pid25", "uint16", True), ("spm13", "uint32", True), ("ex", "extras")])
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.bind("PID", 25, 0)
     e.bind("SPM", 13, 1)
     e.set_extras(2)
@@ -217,7 +217,7 @@ def test_uint32_column_and_unsigned_integer_nm_overrides():
 # frugal: verifies ISS-269
 def test_extractor_report_time_and_fold_debug_lines(caplog):
     prof = '{"profile_format":1,"name":"c","tz":{"zone":"America/New_York"}}'
-    e = hl7core.Extractor(prof)
+    e = hl7core.ParsePlanExtractor(prof)
     e.bind("MSH", 7, 0, 3)
     e.set_extras(3)
     b = hl7core.new_batch([("t", "timestamp_ns", True), ("p", "uint8", True), ("z", "int16", True), ("ex", "extras")])

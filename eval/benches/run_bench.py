@@ -649,7 +649,7 @@ def _make_hl7apy(task):
 
 def _make_hl7core_py_extract():
     """frugal: ISS-206, ISS-201  extract/4 for hl7core-py: one call per message to hl7core_bench.EqExtract (bindings/python/src/bench.cpp), which
-    runs the core route of the C++ runner's process_eq (parse, PlanExtractor::plan with eval/benches/profiles/extract4.profile.json per OBX,
+    runs the core route of the C++ runner's process_eq (parse, ParsePlanExtractor::plan with eval/benches/profiles/extract4.profile.json per OBX,
     the plan's f32 / f64 decode engine over OBX-5 of OBX-2 NM/NA) and returns (touched, tokens, [float32 / float64 array per decoded
     field, message and token order]). This glue only keeps `touched` and sums the arrays in order from the running total (float32
     widens to double exactly; np.cumsum is strictly sequential, not sum()). Returns (0, 0, tokens): segments/obx are counted lexically

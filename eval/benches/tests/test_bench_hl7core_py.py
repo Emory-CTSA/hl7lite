@@ -42,7 +42,7 @@ def test_python_extract_row_counts_agree_with_native(name):
 
 
 def test_hl7core_py_extract_agrees_with_the_definition():
-    """frugal: verifies ISS-172  hl7core-py extract is equal work through the Extractor: the audit CLI runs it (no refusal) and its
+    """frugal: verifies ISS-172  hl7core-py extract is equal work through the ParsePlanExtractor: the audit CLI runs it (no refusal) and its
     checksum equals the lexical oracle's on the committed fixtures (incl. extract_edge/records_edge), errors 0."""
     import subprocess
     import sys
@@ -202,7 +202,7 @@ def test_hl7core_py_records_waveform_is_not_an_error_path():
 
 
 def test_hl7core_py_has_a_records_glue():
-    """frugal: verifies ISS-167  hl7core-py meets the definition through the generic Extractor (no bindings, extras column)."""
+    """frugal: verifies ISS-167  hl7core-py meets the definition through the generic ParsePlanExtractor (no bindings, extras column)."""
     pytest.importorskip("hl7core")
     assert S.G.make("hl7core-py") is not None and S.G.make("nope") is None
     assert run_bench.MAKERS["hl7core-py"]  # still a measured contestant for the other tasks
@@ -235,7 +235,7 @@ def test_msh12_is_required_for_every_contestant(name):
 
 
 def test_hl7core_py_obx_row_counting(tmp_path):
-    """frugal: verifies ISS-167  the Extractor stores only non-empty fields: empty OBX segments are still rows when the message has
+    """frugal: verifies ISS-167  the ParsePlanExtractor stores only non-empty fields: empty OBX segments are still rows when the message has
     another OBX (store_rows has one row per OBX); a message whose only OBX is entirely empty counts 0 rows (RESULTS_NOTES.md)."""
     pytest.importorskip("hl7core")
     G = S.G

@@ -1,4 +1,4 @@
-// Router micro-benchmark (D14/D15, REQ-055/064): the plan lookup (engine_plan, OBX.2 type hash) and the slicer (scalar machine, method A,
+// Router micro-benchmark (D14/D15, REQ-055/064): the plan lookup (engine_parse_plan, OBX.2 type hash) and the slicer (scalar machine, method A,
 // method B, dispatcher) per field class. Output: id  field-bytes  min cycles per call (TSC reference cycles, minimum over reps).
 // Lookups run over a pre-drawn random query list (no branch pattern), slices over a list of random fields of the class. Every slicer
 // row is checked against the scalar machine before timing. Usage: hl7core_plan_routing_bench [--reps=N] [--filter=S] [--cpu=N] [--list]
@@ -43,7 +43,7 @@ struct Query {
 };
 
 __attribute__((noinline)) unsigned lookup_field(const PlanRoutingTable& t, const Query& q) { return t.field_plan_id(q.v, q.tag, q.field); }
-__attribute__((noinline)) unsigned lookup_plan(const PlanRoutingTable& t, const Query& q) { return t.engine_plan(q.v, q.tag, q.field).n; }
+__attribute__((noinline)) unsigned lookup_plan(const PlanRoutingTable& t, const Query& q) { return t.engine_parse_plan(q.v, q.tag, q.field).n; }
 __attribute__((noinline)) unsigned lookup_type(const PlanRoutingTable& t, unsigned v, std::string_view s) { return t.type_plan_id(v, s); }
 __attribute__((noinline)) unsigned lookup_cached(const PlanRoutingTable& t, const std::uint8_t* ent, unsigned f) { return t.entry_plan_id(ent, f); }
 
@@ -65,11 +65,11 @@ double time_loop(int reps, int n, F&& f) {
 
 struct Class {
   std::string id;
-  std::vector<PlanEntry> plan;
+  std::vector<ParsePlanEntry> plan;
   std::vector<std::string> fields;
 };
 
-PlanEntry pe(unsigned comp, unsigned sub = 0) { return PlanEntry{static_cast<std::uint8_t>(comp), static_cast<std::uint8_t>(sub), 4, 5}; }
+ParsePlanEntry pe(unsigned comp, unsigned sub = 0) { return ParsePlanEntry{static_cast<std::uint8_t>(comp), static_cast<std::uint8_t>(sub), 4, 5}; }
 
 std::string digits(Rng& r, unsigned n) {
   std::string s;
@@ -85,7 +85,7 @@ std::string text(Rng& r, unsigned n) {
 std::vector<Class> classes() {
   Rng r(42);
   std::vector<Class> v;
-  const auto add = [&](const char* id, std::vector<PlanEntry> plan, auto gen) {
+  const auto add = [&](const char* id, std::vector<ParsePlanEntry> plan, auto gen) {
     Class c{id, std::move(plan), {}};
     for (int i = 0; i < 512; ++i) c.fields.push_back(gen());
     v.push_back(std::move(c));
@@ -121,7 +121,7 @@ struct Count {
   bool operator()(std::uint32_t, std::uint8_t, std::string_view t) { ++n; bytes += t.size(); return true; }
 };
 
-__attribute__((noinline)) std::size_t slice_one(How how, std::string_view f, PlanRef p, const Separators& s) {
+__attribute__((noinline)) std::size_t slice_one(How how, std::string_view f, ParsePlanRef p, const Separators& s) {
   Count c;
   switch (how) {
     case kScalar: detail::slice_scalar(f, p, s, c); break;
@@ -132,7 +132,7 @@ __attribute__((noinline)) std::size_t slice_one(How how, std::string_view f, Pla
   return c.n * 1000003 + c.bytes;
 }
 
-PlanRef ref(const Class& c) { return PlanRef{c.plan.data(), static_cast<std::uint8_t>(c.plan.size()), 255, plan_shape(c.plan.data(), c.plan.size()), plan_maxc(c.plan.data(), c.plan.size())}; }
+ParsePlanRef ref(const Class& c) { return ParsePlanRef{c.plan.data(), static_cast<std::uint8_t>(c.plan.size()), 255, parse_plan_shape(c.plan.data(), c.plan.size()), parse_plan_maxc(c.plan.data(), c.plan.size())}; }
 
 bool all_c1(const Class& c) {
   for (const auto& e : c.plan)
@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
   if (want("lookup/field_plan_id/hit")) emit("lookup/field_plan_id/hit", 0, time_loop(reps, kQueries, [&](int i) { return lookup_field(t, hit[i]); }));
   if (want("lookup/field_plan_id/v251")) emit("lookup/field_plan_id/v251", 0, time_loop(reps, kQueries, [&](int i) { return lookup_field(t, same_ver[i]); }));
   if (want("lookup/field_plan_id/miss")) emit("lookup/field_plan_id/miss", 0, time_loop(reps, kQueries, [&](int i) { return lookup_field(t, miss[i]); }));
-  if (want("lookup/engine_plan/v251")) emit("lookup/engine_plan/v251", 0, time_loop(reps, kQueries, [&](int i) { return lookup_plan(t, same_ver[i]); }));
+  if (want("lookup/engine_parse_plan/v251")) emit("lookup/engine_parse_plan/v251", 0, time_loop(reps, kQueries, [&](int i) { return lookup_plan(t, same_ver[i]); }));
   {
     static const char* const kTypes[] = {"NM", "ST", "CWE", "SN", "TS", "NA", "ED", "DT"};
     if (want("lookup/type_plan_id/obx2")) emit("lookup/type_plan_id/obx2", 0, time_loop(reps, kQueries, [&](int i) { return lookup_type(t, v251, kTypes[hit[i].field & 7]); }));

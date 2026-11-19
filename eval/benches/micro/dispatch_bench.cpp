@@ -3,10 +3,10 @@
 //   a_direct    what the old builder did (bed_rows.cpp:1100-1160 at e309b39, deleted at 5f): detail::float_token on the first token of an NM field,
 //               sample_tokens + decode_floats for an NA field (the OBX-2 text picks the path, standing in for the bed kind)
 //   b_fixed     no lookup: the v251 NM / NA plan picked by the same OBX-2 compare as a_direct, then the engine decode() (engine cost alone)
-//   b_routed    obx5_plan(version, OBX-2) per OBX (version once per message), then the plan's engine decode() (F32 / F64)
+//   b_routed    obx5_parse_plan(version, OBX-2) per OBX (version once per message), then the plan's engine decode() (F32 / F64)
 //   b_cached    as b_routed, the plan cached per (MSH-9 message type, OBX-2) in a small direct-mapped table across messages
-//   b_extobx5   PlanExtractor::begin + PlanExtractor::obx5 (the extractor's own type cache), then the engine decode()
-//   c_store     PlanExtractor::store_rows (one row per OBX) with bed-kind-like StoreBindings: MSH-7 dt, OBX-14 dt, OBX-5 as f32
+//   b_extobx5   ParsePlanExtractor::begin + ParsePlanExtractor::obx5 (the extractor's own type cache), then the engine decode()
+//   c_store     ParsePlanExtractor::store_rows (one row per OBX) with bed-kind-like StoreBindings: MSH-7 dt, OBX-14 dt, OBX-5 as f32
 //               (vitals) or the sibling group f32 + list<f32> picked by OBX-2 (waveform, ISS-231), extras; the binding is picked
 //               per message outside the timed region
 //   c_store0    as c_store with store_unbound = false (unbound fields skipped, not stored in extras; ISS-229)
@@ -215,12 +215,12 @@ inline float* direct_obx(std::string_view obx2, std::string_view f5raw, const Se
 }
 
 // (b) the plan's engine on one OBX-5: a scalar float target keeps the first value, a float_list target every value
-inline float* routed_obx(const PlanRef& p, std::string_view f5, const Separators& sp, float* out, Counts& c) {
+inline float* routed_obx(const ParsePlanRef& p, std::string_view f5, const Separators& sp, float* out, Counts& c) {
   if (p.n != 1 || p.e[0].comp != 0) {
     ++c.text;
     return out;
   }
-  const PlanEntry& e = p.e[0];
+  const ParsePlanEntry& e = p.e[0];
   ValueCount k;
   if (e.engine == static_cast<std::uint8_t>(EngineId::f32)) {
     if (e.target == kTFloat) {
@@ -250,14 +250,14 @@ struct PlanCache {
   struct Slot {
     std::uint64_t mt = 0;
     std::uint32_t ty = 0;
-    PlanRef plan;
+    ParsePlanRef plan;
   };
   static constexpr unsigned kSlots = 16;
   Slot s[kSlots];
   unsigned ver = 0;
   std::uint64_t last_v = ~0ull;
   std::uint64_t mt = 0;
-  static std::uint64_t pack8(std::string_view v) { return v.size() <= 8 ? PlanExtractor::pack8(v.data(), v.size()) | (std::uint64_t{v.size()} << 60) : 0; }
+  static std::uint64_t pack8(std::string_view v) { return v.size() <= 8 ? ParsePlanExtractor::pack8(v.data(), v.size()) | (std::uint64_t{v.size()} << 60) : 0; }
   static std::uint64_t fnv(std::string_view v) {   // message type key: MSH-9 whole ("ORU^R01^ORU_R01" is longer than 8 bytes)
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (const char ch : v) h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ull;
@@ -274,13 +274,13 @@ struct PlanCache {
     }
     mt = fnv(m.field(0, 9));
   }
-  const PlanRef& plan(std::string_view obx2) {
+  const ParsePlanRef& plan(std::string_view obx2) {
     const std::uint32_t ty = plan_routing_key(obx2);
     Slot& x = s[static_cast<unsigned>((mt * 0x9E3779B97F4A7C15ull ^ ty) >> 59) & (kSlots - 1)];
     if (x.mt != mt || x.ty != ty || mt == 0 || ty == 0) {
       x.mt = mt;
       x.ty = ty;
-      x.plan = obx5_plan(ver, obx2);
+      x.plan = obx5_parse_plan(ver, obx2);
     }
     return x.plan;
   }
@@ -312,8 +312,8 @@ constexpr ColumnDesc kWav[] = {kVit[0], kVit[1], kVit[2], kVit[3], kVit[4], kVit
 constexpr std::size_t kValCol = 6, kSamplesCol = 7;
 
 // frugal: ISS-231
-PlanExtractor::StoreBinding binding(bool wave, bool store_unbound) {
-  PlanExtractor::StoreBinding sb;
+ParsePlanExtractor::StoreBinding binding(bool wave, bool store_unbound) {
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = {{segment_tag("MSH"), 7, 0, 3}, {kObx, 14, 3, 3}, {kObx, 5, kValCol, 1}};
   if (wave) sb.items.push_back({kObx, 5, kSamplesCol, 1});
   sb.extras_col = wave ? 8 : 7;
@@ -352,9 +352,9 @@ struct Bench {
   std::shared_ptr<const Profile> prof;
   std::unique_ptr<TimeParser> tp;
   std::unique_ptr<EngineContext> ctx;
-  std::unique_ptr<PlanExtractor> ex;
+  std::unique_ptr<ParsePlanExtractor> ex;
   std::vector<float> out;
-  PlanRef plan_nm = obx5_plan(plan_routing_version_index("2.5.1"), "NM"), plan_na = obx5_plan(plan_routing_version_index("2.5.1"), "NA"), plan_none;
+  ParsePlanRef plan_nm = obx5_parse_plan(plan_routing_version_index("2.5.1"), "NM"), plan_na = obx5_parse_plan(plan_routing_version_index("2.5.1"), "NA"), plan_none;
   Bench() {
     const LoadResult lr = load_profile(R"({"profile_format":1,"name":"bench","tz":{"zone":"UTC"}})");
     if (!lr.ok()) {
@@ -364,7 +364,7 @@ struct Bench {
     prof = lr.profile;
     tp = std::make_unique<TimeParser>(*prof);
     ctx = std::make_unique<EngineContext>(*tp);
-    ex = std::make_unique<PlanExtractor>(*ctx);
+    ex = std::make_unique<ParsePlanExtractor>(*ctx);
   }
 
   // One pass over the group; returns elapsed ns and fills `s` with the stored values.
@@ -372,12 +372,12 @@ struct Bench {
     using clk = std::chrono::steady_clock;
     if (v == V::c_store || v == V::c_store0) {
       const bool unbound = v == V::c_store;   // c_store0: store_unbound = false (ISS-229), the cost without the unbound-field extras
-      const PlanExtractor::StoreBinding sbv = binding(false, unbound), sbw = binding(true, unbound);
+      const ParsePlanExtractor::StoreBinding sbv = binding(false, unbound), sbw = binding(true, unbound);
       auto nvb = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(kVit));
       auto nwb = std::make_unique<RecordBatch>(std::span<const ColumnDesc>(kWav));
       if (vb) nvb->reserve_like(*vb), nwb->reserve_like(*wb);
       std::vector<RecordBatch*> dst;
-      std::vector<const PlanExtractor::StoreBinding*> bnd;
+      std::vector<const ParsePlanExtractor::StoreBinding*> bnd;
       dst.reserve(g.msgs.size());
       bnd.reserve(g.msgs.size());
       for (const auto& m : g.msgs) {
@@ -412,14 +412,14 @@ struct Bench {
           for (std::size_t i = 0; i < ns; ++i) {
             if (m.tag(i) != kObx) continue;
             const std::string_view t = m.field(i, 2);
-            const PlanRef& p = t == "NM" ? plan_nm : t == "NA" ? plan_na : plan_none;
+            const ParsePlanRef& p = t == "NM" ? plan_nm : t == "NA" ? plan_na : plan_none;
             o = routed_obx(p, m.field(i, 5), sp, o, c);
           }
           break;
         case V::b_routed: {
           const unsigned ver = plan_routing_version_index(m.field(0, 12));
           for (std::size_t i = 0; i < ns; ++i)
-            if (m.tag(i) == kObx) o = routed_obx(obx5_plan(ver, m.field(i, 2)), m.field(i, 5), sp, o, c);
+            if (m.tag(i) == kObx) o = routed_obx(obx5_parse_plan(ver, m.field(i, 2)), m.field(i, 5), sp, o, c);
           break;
         }
         case V::b_cached:
@@ -461,7 +461,7 @@ std::string cpu_model() {
 }
 
 std::string plan_desc(std::string_view ty) {
-  const PlanRef p = obx5_plan(plan_routing_version_index("2.5.1"), ty);
+  const ParsePlanRef p = obx5_parse_plan(plan_routing_version_index("2.5.1"), ty);
   if (p.none()) return std::string(ty) + "=none";
   char b[96];
   std::snprintf(b, sizeof b, "%.*s=%.*s(n%u eng%u %s)", static_cast<int>(ty.size()), ty.data(), static_cast<int>(PlanRoutingTable::builtin().plan_name(p.id).size()),

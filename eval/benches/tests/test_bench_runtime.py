@@ -702,7 +702,7 @@ def test_hl7core_py_scan_tasks_group_counts_and_errors_like_the_cpp_runner(tmp_p
               if s[:4] == "OBX|" for v in [(s.split("|", 6) + [""] * 6)[5]] if v)
     lst = run_bench.write_list("g", [f], tmp_path)
     a = argparse.Namespace(budget=0, min_passes=1)
-    for t in ("tokenize", "extract-scan", "extract"):  # frugal: verifies ISS-172  extract (Extractor glue) reports the same lexical counts
+    for t in ("tokenize", "extract-scan", "extract"):  # frugal: verifies ISS-172  extract (ParsePlanExtractor glue) reports the same lexical counts
         d, skip = run_bench.run_child(a, "hl7core-py", t, ("g", lst, [f]), 1, tmp_path)
         assert skip is None, skip
         row = d["row"]

@@ -441,7 +441,7 @@ int main(int argc, char** argv) {
                 if (is_obx) {
                     const sv type = msg.field(i, 2);
                     ++nobx;
-                    nundecoded_obx += !msg.field(i, 5).empty() && hl7core::obx5_plan(ver, type).none();   // R14: OBX.5 left as text (no plan or an unbuilt engine)
+                    nundecoded_obx += !msg.field(i, 5).empty() && hl7core::obx5_parse_plan(ver, type).none();   // R14: OBX.5 left as text (no plan or an unbuilt engine)
                     numeric_type = type == "NM" || type == "NA";
                     obx5_type = type.empty() ? "none" : upper(type, 2, 3, false) ? std::string(type) : std::string("other");
                     if (numeric_type) { ++nobx_num; nobx_empty += msg.field(i, 5).empty(); }
@@ -454,7 +454,7 @@ int main(int argc, char** argv) {
                     if (v.empty() || (msh && n <= 2)) return;  // MSH-1 and MSH-2 are the separators
                     // only fields the router sends to an engine plan are parsed; the rest are tokenized text and are not tallied.
                     // A location is one plan entry: SEG-n (whole field), SEG-n-c (component) or SEG-n-c-s (subcomponent); OBX.5 is one location per OBX.2 type.
-                    const hl7core::PlanRef plan = is_obx && n == 5 ? hl7core::obx5_plan(ver, obx5_type) : hl7core::engine_plan(ver, msg.tag(i), static_cast<unsigned>(n));
+                    const hl7core::ParsePlanRef plan = is_obx && n == 5 ? hl7core::obx5_parse_plan(ver, obx5_type) : hl7core::engine_parse_plan(ver, msg.tag(i), static_cast<unsigned>(n));
                     if (plan.none()) return;
                     const hl7core::EngineId eng = plan.e[0].engine < hl7core::kEngineIdCount ? static_cast<hl7core::EngineId>(plan.e[0].engine) : hl7core::EngineId::none;
                     {
@@ -464,7 +464,7 @@ int main(int argc, char** argv) {
                             ls.time = eng == hl7core::EngineId::dt;
                             ls.field(v, sp, 0);
                         } else {
-                            for (const hl7core::PlanEntry& pe : plan) {
+                            for (const hl7core::ParsePlanEntry& pe : plan) {
                                 LocStat& ls = by_loc[sg + "-" + std::to_string(n) + (pe.comp ? "-" + std::to_string(pe.comp) + (pe.sub ? "-" + std::to_string(pe.sub) : std::string()) : std::string())];
                                 ls.time = pe.engine == static_cast<std::uint8_t>(hl7core::EngineId::dt);
                                 ls.field(v, sp, pe.comp, pe.sub);

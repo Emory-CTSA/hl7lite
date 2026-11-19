@@ -9,7 +9,7 @@ harness_version also match (.frugal/plans/pre-refactor-baseline.md 'Comparabilit
 Engine mapping: the ledger rows name the layer, not the engine. In the pre-refactor baseline, full-take (C++ runner, cffi, nanobind,
 Python) and full-rows ran hl7c_session / hl7core.Session, which then held BedRowBuilder; 5f (ISS-235) deleted BedRowBuilder and renamed
 the new engine to Session behind the same entry points. So those baseline rows map to the after-run Session rows with the same
-corpus, layer, task and group (no semantics bump: R25 changes outputs, not the work). extract-bed is PlanExtractor::store_rows in both.
+corpus, layer, task and group (no semantics bump: R25 changes outputs, not the work). extract-bed is ParsePlanExtractor::store_rows in both.
 frugal: ISS-296
 """
 import argparse

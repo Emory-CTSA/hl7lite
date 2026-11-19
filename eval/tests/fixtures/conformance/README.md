@@ -6,7 +6,7 @@ One fixture set and one expected-output set, consumed by three runners that must
 |---|---|---|
 | C++ (reference) | `eval/tests/core/conformance/conformance_test.cpp` (in `hl7core_cabi_tests`, tag `[conformance]`) | `ctest -R conformance` |
 | plain C | `eval/tests/core/c/conformance_client.c` (only `hl7core_c.h`; writer `eval/tests/core/c/canon_writer.h`) | ctest `conformance_c` (`eval/tests/core/c/conformance.cmake`) |
-| Python | `eval/tests/bindings/python/test_conformance.py` (`hl7core.Session`, `Extractor`, `hl7core_testing.canonical_text`) | `pytest eval/tests/bindings/python/test_conformance.py` |
+| Python | `eval/tests/bindings/python/test_conformance.py` (`hl7core.Session`, `ParsePlanExtractor`, `hl7core_testing.canonical_text`) | `pytest eval/tests/bindings/python/test_conformance.py` |
 
 `*.hl7` here are small synthetic messages (no real data), one message per file, LF segment ends in the file. Every runner
 reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs.
@@ -18,15 +18,15 @@ reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs
   as `# take <label> rows=<n>` + its canonical JSON lines (DES-012; bed kinds in profile order, adt_event,
   patient_to_bed, message_unrouted, message_error), then `# report ...` and one `# <group> k=v ...` line per counter
   group (rows, errors, time, patient_to_bed; keys sorted).
-- `extract.canon`: one PlanExtractor (UTC profile = `hl7c_parse_plan_extractor_create(NULL)`), fixed binding set: MSH-7 -> dt group
+- `extract.canon`: one ParsePlanExtractor (UTC profile = `hl7c_parse_plan_extractor_create(NULL)`), fixed binding set: MSH-7 -> dt group
   (timestamp_ns, uint8, int16), OBX-2 -> code group (uint8, string), OBX-3 -> `dict_obx3` (uint16, dictionaries on),
   OBX-5 -> float32 (routed by OBX-2), extras. Per fixture `store_rows(..., "OBX")` into a fresh batch:
   `# store <file> code=<C status> rows=<n>` + canonical lines; then `# report ...` and `# dict_obx3 <i>=<text> ...`.
 - `digests.txt`: FNV-1a 64 of each `.canon` file (every runner checks both the file and its digest).
 
-**These files record the current behaviour, not the R25 rules.** Since step 5d the Extractor follows the R25 null, list and
+**These files record the current behaviour, not the R25 rules.** Since step 5d the ParsePlanExtractor follows the R25 null, list and
 conversion rules; the Session follows them from step 5e. Examples visible in them today: DTM, TM, CWE and CE OBX-5 values get a numeric
-`value` in the Session while TS does not; the Extractor stores a duplicate-MSH message the Session rejects; with this binding
+`value` in the Session while TS does not; the ParsePlanExtractor stores a duplicate-MSH message the Session rejects; with this binding
 set NA/SN/TS/TM OBX-5 values go to extras as text. When R25 (or any deliberate behaviour change) lands, regenerate and
 review the diff, and add an entry under "Expected-file history".
 
@@ -56,7 +56,7 @@ review the diff, and add an entry under "Expected-file history".
   (e660d76c30ab4aee -> d46e772776121de5). Nothing else changed; `extract.canon` untouched.
 
 - ABI 6 (ISS-208): `session.canon` label `# take patient_adt_event` -> `# take adt_event` (record rename, R18). Nothing else.
-- Step 5 A (ISS-234, owner review 2026-11-16): `session.canon` now comes from the Session on PlanExtractor (`hl7c_session_*` and
+- Step 5 A (ISS-234, owner review 2026-11-16): `session.canon` now comes from the Session on ParsePlanExtractor (`hl7c_session_*` and
   the C++ writer both), OBX-5 typed by OBX-2. Every changed line is one of the R25 rules listed in eval/tests/core/session_diff_test.cpp;
   `extract.canon` untouched. Rows (23):
   - `q2_value_null`: OBX-2 with no float target -> `value` null, OBX-5 kept in `value_text`: 02 DTM/TM/CWE/CE, 03 NA,
@@ -71,7 +71,7 @@ review the diff, and add an entry under "Expected-file history".
     OBX 2/3 `74~""`/`75^""` +1 each: r25_null_token, every token counted; OBX 13 CQ `""^bpm` bad -> empty: R25 `""` -> null),
     14 -1 (SN `""`), 15 -1 (NA `""` in a numeric row), 16 -2 (DTM/TM `""`), 17 -4 (CWE/IS/ST/MO `""`): no float attempt on a
     non-numeric OBX-2 (q2_numbers); 18 +1 (the waveform `""` sample, r25_null_token). 13 OBX 11 SI `70000` is bad (r25_si_range).
-- REQ-067 row-mode dictionaries (step 7 Task A, core/parse/extract.cpp `PlanExtractor::store_segment`, now line 579):
+- REQ-067 row-mode dictionaries (step 7 Task A, core/parse/extract.cpp `ParsePlanExtractor::store_segment`, now line 579):
   `extract.canon` vs the 02:18 build/a-suite output (build/a-suite/core/tests/conformance/extract.canon). Root cause of the
   old output: kind items (`dict_obx3`, `dict_obx6`, `dict_msh3`, `dict_msh4`, `partition_key`) are bound with `tag == 0`, and
   the old row filter `(it.tag == row_tag) != row_items` therefore skipped them for every OBX row segment; the fix compares

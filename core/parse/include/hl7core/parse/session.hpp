@@ -1,4 +1,4 @@
-// Session: the bed-centric rows on PlanExtractor (ISS-131 / H2, REQ-068, ISS-234, ISS-235; docs/HL7CORE_PY.md sections 2, 3, 7).
+// Session: the bed-centric rows on ParsePlanExtractor (ISS-131 / H2, REQ-068, ISS-234, ISS-235; docs/HL7CORE_PY.md sections 2, 3, 7).
 // Per message it emits, by the profile's `dispatch` (per OBR, Resolver::kind_for(m, seg)) and `kinds` (KindSpec), with no site
 // literal in code:
 //  - bed rows per bed kind (record numeric_sample, alarm, waveform_segment: the generated records of the same names):
@@ -19,7 +19,7 @@
 //    fold stream, so neither table moves it.
 // The H2 kinds are additions to the generated schema (REQ-024 additive-only): the `common` kinds and ABI 4 stay as they were.
 //
-// The bed-kind rows are built by PlanExtractor::store_rows (.frugal/plans/session-on-planextractor.md sections 3, 5):
+// The bed-kind rows are built by ParsePlanExtractor::store_rows (.frugal/plans/session-on-planextractor.md sections 3, 5):
 //  - one StoreBinding per bed record, built at construction from the generated column indexes and each column's `source:`
 //    (profiles/records/*.yaml, schema::column_source, Q5): a string column with a source is a text item, `SEG-N inexact` the raw-text
 //    sibling, a typed column (value, samples) a plan item (OBX-5 routed by OBX-2: R25, Q2/Q3), a timestamp column and every
@@ -131,7 +131,7 @@ struct SessionReport {
   std::vector<std::uint8_t> rows_touched;              // 1: the kind was stored to, even with 0 rows (the sparse rule of the enumeration)
   std::array<std::uint64_t, kSessionErrCount> errors{};  // by SessionErr (rejects and counted problems)
   std::array<std::uint64_t, kTimeCounterCount> time{};  // by TimeCounter index (TimeErr value or gap_shifted / fold_second)
-  NumberCounts numbers;                                // parsed stays 0 (PlanExtractor counts it)
+  NumberCounts numbers;                                // parsed stays 0 (ParsePlanExtractor counts it)
   FirstTooWide first_too_wide;                         // index = message ordinal since reset_report (0 based), pos = field byte offset
   std::uint64_t bad_utf8 = 0;  // frugal: ISS-321  text cells with invalid UTF-8 stored as null
   void init_kinds(std::size_t n) {

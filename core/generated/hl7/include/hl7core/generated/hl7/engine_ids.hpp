@@ -28,7 +28,7 @@ struct TargetColumns {
   std::uint8_t opt = 0;           // bit j: type[j] may be absent from a binding (engine_ids.yaml `optional`, ISS-234)
 };
 
-// Plan targets, in the order of generated::kPlanRoutingTargets: Tgt is the index (the PlanEntry::target value).
+// Plan targets, in the order of generated::kPlanRoutingTargets: Tgt is the index (the ParsePlanEntry::target value).
 enum Tgt : std::uint8_t { t_none, t_i16, t_i32, t_i64, t_u16, t_float, t_double, t_dt, t_tod, t_code, t_tri, t_cmp, t_flist, t_date32, t_b64, t_dec, t_sep, t_u32 };
 inline constexpr std::size_t kTargetCount = 18;
 struct TargetDef {

@@ -147,7 +147,7 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
 
 Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_table` and `HAS_EXTRAS_TABLE`). With a generic
-`Extractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), read the entries back with
+`ParsePlanExtractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), read the entries back with
 `strings`/`data` of the extras children; the benchmark's pivot is `hl7core_bench.segment_field_table` below.
 - Benchmark-side wrappers (ISS-193; not product API, in the extension `hl7core_bench`, built with the tests/bench runner and never installed; flags
   `hl7core_bench.HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH`): thin wrappers over core, with no rule or parser of their own.
@@ -186,7 +186,7 @@ ABI mismatch is `ImportError` at import (REQ-069).
 Fold debug (ISS-269): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly
 (`hl7core: fold_ambiguous message 7 MSH[1]-7 (rule 3)`): the message ordinal and the field, never a time value, MSH-10 or sender
 (docs/DESIGN.md). The binding installs a sink on `hl7c_session_set_debug_log` / `hl7c_parse_plan_extractor_set_debug_log`, no environment
-variable; the sink is installed on every `Session` and `Extractor`, so setting the logger to `DEBUG` at any time turns the lines on
+variable; the sink is installed on every `Session` and `ParsePlanExtractor`, so setting the logger to `DEBUG` at any time turns the lines on
 (the lines are formatted only for an anomaly, which is rare). The extractor's counters are `report()["time"]` too (nonzero keys
 only), now that `hl7c_parse_plan_extractor_counter` reports `time.*`.
 

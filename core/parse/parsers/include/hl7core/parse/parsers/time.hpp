@@ -166,7 +166,7 @@ class TimeParser {
 //    detected. A Message re-parsed or cleared after begin_message (Message::generation() changed) without a new begin takes rule 6.
 // Errors pass through. The sender map grows with the senders seen (one entry per sender); reset() clears it.
 // Ownership: one TimeResolver per stream (file, batch, Session), used by one thread at a time; copyable. The stream's owner
-// begins each message (Session, PlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
+// begins each message (Session, ParsePlanExtractor::begin for its own stream); begin_message is idempotent by MSH-7 +
 // MSH-3/4 + MSH-10. mark()/rollback() undo one begin_message (a rejected message, a throwing call) in O(1) without
 // allocating. The TimeParser is shared and must outlive it.
 // frugal: REQ-020

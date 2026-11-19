@@ -53,7 +53,7 @@ py::array view(py::object self, const py::dtype& dt, const hl7c_span& sp) {
   return a;
 }
 
-// frugal: ISS-269  the fold debug sink of a Session / Extractor: logging.getLogger("hl7core").debug(line). The core calls it only
+// frugal: ISS-269  the fold debug sink of a Session / ParsePlanExtractor: logging.getLogger("hl7core").debug(line). The core calls it only
 // inside add / store (the GIL is held: no call releases it), once per counted fold anomaly; a logging error never reaches the core.
 void debug_sink(void* user, const char* line) {
   try {
@@ -71,14 +71,14 @@ void debug_sink(void* user, const char* line) {
 py::object debug_logger() { return py::module_::import("logging").attr("getLogger")("hl7core").attr("debug"); }
 
 // frugal: REQ-067
-struct Extractor {
+struct ParsePlanExtractor {
   hl7c_parse_plan_extractor* e = nullptr;
-  bool site = false;  // ISS-358: made by Extractor.open (outputs, store_outputs, the Session report shape)
-  py::object debug;   // ISS-269: debug_sink's target (~Extractor frees e before the members go)
-  Extractor() = default;
-  Extractor(const Extractor&) = delete;
-  Extractor& operator=(const Extractor&) = delete;
-  ~Extractor() { hl7c_parse_plan_extractor_free(e); }
+  bool site = false;  // ISS-358: made by ParsePlanExtractor.open (outputs, store_outputs, the Session report shape)
+  py::object debug;   // ISS-269: debug_sink's target (~ParsePlanExtractor frees e before the members go)
+  ParsePlanExtractor() = default;
+  ParsePlanExtractor(const ParsePlanExtractor&) = delete;
+  ParsePlanExtractor& operator=(const ParsePlanExtractor&) = delete;
+  ~ParsePlanExtractor() { hl7c_parse_plan_extractor_free(e); }
 };
 
 // Index of `name` in an hl7c_enum_name group (gaps allowed up to 64 slots), or -1. frugal: ISS-225
@@ -250,7 +250,7 @@ py::dict report(const hl7c_session* s) {
 }
 
 // -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242), None when all zero (ISS-294))
-// frugal: ISS-358  Session.add's and Extractor.store_outputs' result
+// frugal: ISS-358  Session.add's and ParsePlanExtractor.store_outputs' result
 py::tuple outcome_tuple(const hl7c_outcome& o) {
   // frugal: ISS-294  None when every count is zero (Session.add maps it to a shared zero tuple): no tuple built per clean message
   py::object w = py::none();
@@ -332,7 +332,7 @@ PYBIND11_MODULE(_core, m) {
   // frugal: REQ-067
   // columns: list of (name, type[, nullable[, elem_type]]); type/elem_type are names ("float32", "list", "extras", ...) or hl7c_type ints.
   // frugal: ISS-358  a record name ("numeric_sample", "patient_to_bed", ...) instead: an empty batch of that record, an output batch of
-  // Extractor.store_outputs
+  // ParsePlanExtractor.store_outputs
   m.def("new_batch", [](const py::object& columns) {
     if (py::isinstance<py::str>(columns)) {
       const std::string rec = columns.cast<std::string>();
@@ -359,17 +359,17 @@ PYBIND11_MODULE(_core, m) {
     return b;
   }, py::arg("columns"));
 
-  py::class_<Extractor>(m, "Extractor")
+  py::class_<ParsePlanExtractor>(m, "ParsePlanExtractor")
       .def(py::init([](py::object profile_json) {
-        auto x = std::make_unique<Extractor>();
+        auto x = std::make_unique<ParsePlanExtractor>();
         if (profile_json.is_none()) {
-          check(hl7c_parse_plan_extractor_create(nullptr, -1, &x->e), "Extractor");
+          check(hl7c_parse_plan_extractor_create(nullptr, -1, &x->e), "ParsePlanExtractor");
         } else {
           const std::string js = profile_json.cast<std::string>();
-          check(hl7c_parse_plan_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "Extractor");
+          check(hl7c_parse_plan_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "ParsePlanExtractor");
         }
         x->debug = debug_logger();
-        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor");   // frugal: ISS-269
+        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "ParsePlanExtractor");   // frugal: ISS-269
         return x;
       }), py::arg("profile_json") = py::none())
       // frugal: ISS-358  the site extractor: site = a Profile (or hl7core.Profile), outputs = names or None (every output)
@@ -381,18 +381,18 @@ PYBIND11_MODULE(_core, m) {
           for (const auto& k : outputs) names.push_back(k.cast<std::string>());
         std::vector<const char*> ptrs;
         for (const auto& n : names) ptrs.push_back(n.c_str());
-        auto x = std::make_unique<Extractor>();
+        auto x = std::make_unique<ParsePlanExtractor>();
         const hl7c_status st = hl7c_parse_plan_extractor_open(p->p, ptrs.empty() ? nullptr : ptrs.data(), static_cast<int32_t>(ptrs.size()),
                                                               &x->e);
         if (st.code == HL7C_E_RANGE)
           throw std::invalid_argument("outputs: unknown or repeated output: " + names.at(static_cast<std::size_t>(st.position)));
-        check(st, "Extractor.open");
+        check(st, "ParsePlanExtractor.open");
         x->site = true;
         x->debug = debug_logger();
-        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "Extractor.open");
+        check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "ParsePlanExtractor.open");
         return x;
       }, py::arg("site"), py::arg("outputs") = py::none())
-      .def("outputs", [](const Extractor& s) {
+      .def("outputs", [](const ParsePlanExtractor& s) {
         py::list l;
         for (int32_t i = 0; i < hl7c_parse_plan_extractor_output_count(s.e); ++i) {
           const char* n = nullptr;
@@ -402,7 +402,7 @@ PYBIND11_MODULE(_core, m) {
         return l;
       })
       // batches: one Batch per output, in outputs() order, each of the output's record (new_batch("<record>")); -> Session.add's tuple
-      .def("store_outputs", [](Extractor& s, const py::object& msg, const py::sequence& batches, int64_t source_offset) {
+      .def("store_outputs", [](ParsePlanExtractor& s, const py::object& msg, const py::sequence& batches, int64_t source_offset) {
         const std::string_view v = msg_view(msg);
         std::vector<hl7c_batch*> bs;
         for (const auto& b : batches) bs.push_back(b.cast<Batch&>().b);
@@ -413,11 +413,11 @@ PYBIND11_MODULE(_core, m) {
               "store_outputs");
         return outcome_tuple(o);
       }, py::arg("message"), py::arg("batches"), py::arg("source_offset") = 0)
-      .def("reset_stream", [](Extractor& s) { check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
-      .def("bind", [](Extractor& s, const std::string& segment, int field, int col, int ncols) {
+      .def("reset_stream", [](ParsePlanExtractor& s) { check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
+      .def("bind", [](ParsePlanExtractor& s, const std::string& segment, int field, int col, int ncols) {
         check(hl7c_parse_plan_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, py::arg("segment"), py::arg("field"), py::arg("col"), py::arg("ncols") = 1)
-      .def("bind_kind", [](Extractor& s, const std::string& kind, int col) {
+      .def("bind_kind", [](ParsePlanExtractor& s, const std::string& kind, int col) {
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, kind);  // frugal: ISS-225  0 is "none": not bindable
         if (k > 0) {
           check(hl7c_parse_plan_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
@@ -425,11 +425,11 @@ PYBIND11_MODULE(_core, m) {
         }
         throw std::invalid_argument("unknown item kind: " + kind);
       }, py::arg("kind"), py::arg("col"))
-      .def("set_dictionaries", [](Extractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
+      .def("set_dictionaries", [](ParsePlanExtractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
         check(hl7c_parse_plan_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
       }, py::arg("obx3") = false, py::arg("obx6") = false, py::arg("msh3") = false, py::arg("msh4") = false)
-      .def("clear_dictionaries", [](Extractor& s) { hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
-      .def("dictionary_text", [](Extractor& s, const std::string& kind, uint32_t index) {
+      .def("clear_dictionaries", [](ParsePlanExtractor& s) { hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
+      .def("dictionary_text", [](ParsePlanExtractor& s, const std::string& kind, uint32_t index) {
         // "obx3" .. "msh4" = the dict_* item kinds without the prefix (frugal: ISS-225)
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, "dict_" + kind);
         if (k > 0) {
@@ -440,19 +440,19 @@ PYBIND11_MODULE(_core, m) {
         }
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, py::arg("kind"), py::arg("index"))
-      .def("set_extras", [](Extractor& s, int col) { check(hl7c_parse_plan_extractor_set_extras(s.e, col), "set_extras"); })
+      .def("set_extras", [](ParsePlanExtractor& s, int col) { check(hl7c_parse_plan_extractor_set_extras(s.e, col), "set_extras"); })
       // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
-      .def("store_message", [](Extractor& s, Batch& b, const py::object& text, int64_t source_offset) {
+      .def("store_message", [](ParsePlanExtractor& s, Batch& b, const py::object& text, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), nullptr, source_offset), "store_message");
       }, py::arg("batch"), py::arg("message"), py::arg("source_offset") = 0)
-      .def("store_rows", [](Extractor& s, Batch& b, const py::object& text, const std::string& row_segment, int64_t source_offset) {
+      .def("store_rows", [](ParsePlanExtractor& s, Batch& b, const py::object& text, const std::string& row_segment, int64_t source_offset) {
         std::string hold;
         const auto v = text_view(text, hold);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), static_cast<int64_t>(v.size()), row_segment.c_str(), source_offset), "store_rows");
       }, py::arg("batch"), py::arg("message"), py::arg("row_segment") = "OBX", py::arg("source_offset") = 0)
-      .def("report", [](Extractor& s) -> py::dict {
+      .def("report", [](ParsePlanExtractor& s) -> py::dict {
         if (s.site) {   // frugal: ISS-358  the Session.report shape
           const hl7c_parse_plan_extractor* e = s.e;
           return report_of([e](int32_t i, const char** n, int64_t* v) { return hl7c_parse_plan_extractor_counter(e, i, n, v); });
@@ -481,7 +481,7 @@ PYBIND11_MODULE(_core, m) {
         d["error"] = too_wide > 0;
         return d;
       })
-      .def("reset_report", [](Extractor& s) { hl7c_parse_plan_extractor_reset_report(s.e); });
+      .def("reset_report", [](ParsePlanExtractor& s) { hl7c_parse_plan_extractor_reset_report(s.e); });
 
   // frugal: ISS-132
   // ABI 5 (bed-centric outputs). profile_load(json) -> (Profile | None, error name, path, offset); the Python layer

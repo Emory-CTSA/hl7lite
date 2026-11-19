@@ -118,7 +118,7 @@ YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM (missing parts are the start of the perio
 
 ## f32 versus f64 (ISS-201, REQ-053; owner 2026-10-31)
 - The static router answer is float32 (`nm_f32`, `na_f32`); waveform OBX-5 with OBX-2 = NA is always float32 and a column holds one data type, so there is no dynamic f32-to-f64 fallback. The majority of waveform values are float32.
-- `f64` is used where the plan names a float64 target: `PlanExtractor` with a profile whose `value_rules` select `nm_f64` (`set_value_rules`, `hl7c_parse_plan_extractor_create(profile_json)`, Python `Extractor(profile_json)`). Rules are consulted only when the profile has any (one branch in `PlanExtractor::plan`); `obx5(ty)` has no message and ignores them.
+- `f64` is used where the plan names a float64 target: `ParsePlanExtractor` with a profile whose `value_rules` select `nm_f64` (`set_value_rules`, `hl7c_parse_plan_extractor_create(profile_json)`, Python `ParsePlanExtractor(profile_json)`). Rules are consulted only when the profile has any (one branch in `ParsePlanExtractor::plan`); `obx5(ty)` has no message and ignores them.
 - A float32 token beyond the range rules (int32, 8 decimal digits, float range) is `too_wide`: stored as the nearest float (+-inf beyond range), counted, and `BatchReport::error` is set with the record index and field byte offset; never widened. Mantissa above 2^24 is `rounded`, not an error.
 - Exponent forms (`1e3`): `bad` for f32; accepted by f64 through parse_double (off the hot path). The engines disagree on them by design.
 

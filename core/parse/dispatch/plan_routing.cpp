@@ -163,11 +163,11 @@ PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanR
     pl.narrowing = flags >> 1 & 1;
     pl.unbuilt = flags & 1;
     for (unsigned k = 0; k < cnt; ++k) {
-      const PlanEntry& e = t.entries_[first + k];
+      const ParsePlanEntry& e = t.entries_[first + k];
       // an engine this build does not instantiate (or the file marks 255) is an unbuilt plan, whatever the flag says
       if (e.engine >= kEngineIdCount || !engine_instantiated(static_cast<EngineId>(e.engine))) pl.unbuilt = true;
     }
-    pl.ref = pl.unbuilt || cnt == 0 ? PlanRef{nullptr, 0, static_cast<std::uint8_t>(i)} : PlanRef{t.entries_.data() + first, static_cast<std::uint8_t>(cnt), static_cast<std::uint8_t>(i), plan_shape(t.entries_.data() + first, cnt), plan_maxc(t.entries_.data() + first, cnt)};
+    pl.ref = pl.unbuilt || cnt == 0 ? ParsePlanRef{nullptr, 0, static_cast<std::uint8_t>(i)} : ParsePlanRef{t.entries_.data() + first, static_cast<std::uint8_t>(cnt), static_cast<std::uint8_t>(i), parse_plan_shape(t.entries_.data() + first, cnt), parse_plan_maxc(t.entries_.data() + first, cnt)};
   }
   for (std::uint64_t i = 0; i < pool_len; ++i)
     if (p[pool_off + i] >= nplan) return PlanRoutingErr::bad_layout;
@@ -395,7 +395,7 @@ PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::
     wr<std::uint16_t>(plan_recs, static_cast<std::uint16_t>(nent));
     wr<std::uint8_t>(plan_recs, static_cast<std::uint8_t>(p.entries.size()));
     wr<std::uint8_t>(plan_recs, static_cast<std::uint8_t>((p.unbuilt ? 1 : 0) | (p.narrowing ? 2 : 0)));
-    for (const PlanEntry& e : p.entries) {
+    for (const ParsePlanEntry& e : p.entries) {
       entry_bytes.insert(entry_bytes.end(), {e.comp, e.sub, e.engine, e.target});
       ++nent;
     }

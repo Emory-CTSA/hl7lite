@@ -1,13 +1,13 @@
-// PlanExtractor: decode_time and decode_number (one field's value through the plan, for the callers that want the value, not a column). Split from extract.cpp (ISS-290).
+// ParsePlanExtractor: decode_time and decode_number (one field's value through the plan, for the callers that want the value, not a column). Split from extract.cpp (ISS-290).
 #include "extract_internal.hpp"
 
 namespace hl7core {
 
 // frugal: ISS-234
 // frugal: REQ-055
-std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep) {
+std::optional<TimeValue> ParsePlanExtractor::decode_time(const Message& m, std::size_t seg, unsigned field, std::string_view text, BatchReport& rep) {
   if (!ctx_.time || text.empty() || hl7_null(text)) return std::nullopt;
-  const PlanRef& p = plan(m, seg, field);
+  const ParsePlanRef& p = plan(m, seg, field);
   unsigned k = 0;
   while (k < p.n && supported(p.e[k]) != t_dt) ++k;
   if (k == p.n) return std::nullopt;
@@ -19,7 +19,7 @@ std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_
   bool have = false;
   // frugal: ISS-236  one dt entry whose slice is the whole text (put_fast's shape: a stream entry, or component 1 of a text with no
   // repetition or component separator; no escapes): dt_text directly, no slicer
-  const PlanEntry& e = p.e[k];
+  const ParsePlanEntry& e = p.e[k];
   bool whole = p.n == 1 && !m.has_escape() && (e.comp == 0 || (e.comp == 1 && e.sub == 0));
   if (whole && e.comp == 1)
     for (const char ch : text)
@@ -43,9 +43,9 @@ std::optional<TimeValue> PlanExtractor::decode_time(const Message& m, std::size_
 }
 
 // frugal: ISS-353
-std::optional<double> PlanExtractor::decode_number(const Message& m, std::size_t seg, unsigned field, std::string_view text, ValueCount& c) {
+std::optional<double> ParsePlanExtractor::decode_number(const Message& m, std::size_t seg, unsigned field, std::string_view text, ValueCount& c) {
   c = ValueCount{};
-  const PlanRef& p = plan(m, seg, field);
+  const ParsePlanRef& p = plan(m, seg, field);
   for (unsigned k = 0; k < p.n; ++k) {
     const EngineId id = static_cast<EngineId>(p.e[k].engine);
     switch (id) {

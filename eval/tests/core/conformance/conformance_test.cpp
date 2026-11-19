@@ -1,5 +1,5 @@
 // Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the C++ reference runner. The same fixtures
-// (eval/tests/fixtures/conformance/*.hl7) go through Session and a PlanExtractor with a fixed binding set; the
+// (eval/tests/fixtures/conformance/*.hl7) go through Session and a ParsePlanExtractor with a fixed binding set; the
 // canonical text (DES-012) must equal eval/tests/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
 // client (eval/tests/core/c/conformance_client.c) and Python (eval/tests/bindings/python/test_conformance.py) write the same text.
 // Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]"; for a review copy
@@ -123,12 +123,12 @@ const ColumnDesc kCols[] = {
     {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},             {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, false}};
 
 string run_extract(const std::vector<Fixture>& fx) {
-  using K = PlanExtractor::StoreBinding;
+  using K = ParsePlanExtractor::StoreBinding;
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_parse_plan_extractor_create(NULL)
   REQUIRE(lr.ok());
   TimeParser tp(*lr.profile);
   EngineContext ctx(tp);
-  PlanExtractor ex(ctx);
+  ParsePlanExtractor ex(ctx);
   ex.set_value_rules(lr.profile);
   ex.set_dictionaries({true, false, false, false});
   K sb;
@@ -196,7 +196,7 @@ std::map<string, string> digests() {
 // frugal: verifies REQ-068
 // frugal: verifies REQ-067
 // frugal: verifies ISS-223
-TEST_CASE("conformance: Session and PlanExtractor over the conformance fixtures equal the expected canonical text", "[conformance]") {
+TEST_CASE("conformance: Session and ParsePlanExtractor over the conformance fixtures equal the expected canonical text", "[conformance]") {
   const auto fx = fixtures();
   REQUIRE(fx.size() >= 10);
   // HL7CORE_CONFORMANCE_OUT=<dir>: write the would-be expected files there for review, the suite untouched (ISS-232)

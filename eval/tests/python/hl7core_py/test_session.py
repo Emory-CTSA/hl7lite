@@ -739,12 +739,12 @@ def _records_of(prof, x, name, raw):
 
 # frugal: verifies ISS-358
 def test_site_extractor_equals_session(prof):
-    """Extractor.open(prof) with every output stores what a Session adds: batches, outcomes, report."""
+    """ParsePlanExtractor.open(prof) with every output stores what a Session adds: batches, outcomes, report."""
     msgs = _site_msgs()
     s = hc.Session(prof)
     ref_outcomes = [s._s.add(m, 100 * i) for i, m in enumerate(msgs)]   # the raw tuples (Session.add would warn)
     ref = s.take()
-    x = hc.Extractor.open(prof)
+    x = hc.ParsePlanExtractor.open(prof)
     names = x.outputs()
     assert names == s.bed_kinds + ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
     batches = [hc.new_batch(prof._records().get(n, n)) for n in names]
@@ -764,15 +764,15 @@ def test_site_extractor_equals_session(prof):
 
 # frugal: verifies ISS-358
 def test_site_extractor_some_outputs_and_errors(prof):
-    x = hc.Extractor.open(prof, ["patient_to_bed", "vitals"])
+    x = hc.ParsePlanExtractor.open(prof, ["patient_to_bed", "vitals"])
     assert x.outputs() == ["patient_to_bed", "vitals"]
     b = [hc.new_batch("patient_to_bed"), hc.new_batch("numeric_sample")]
     o = x.store_outputs(oru(), b)
     assert o[1] == 0 and o[2] == 1 and b[0].rows == 1 and b[1].rows == 1
     with pytest.raises(ValueError, match="unknown or repeated output: nope"):
-        hc.Extractor.open(prof, ["vitals", "nope"])
+        hc.ParsePlanExtractor.open(prof, ["vitals", "nope"])
     with pytest.raises(ValueError, match="repeated output: vitals"):
-        hc.Extractor.open(prof, ["vitals", "vitals"])
+        hc.ParsePlanExtractor.open(prof, ["vitals", "vitals"])
     with pytest.raises(ValueError, match="one batch per output"):
         x.store_outputs(oru(), b[:1])
     with pytest.raises(ValueError, match="code 1 position 4"):   # HL7C_E_ARG: not the outputs' records
@@ -782,7 +782,7 @@ def test_site_extractor_some_outputs_and_errors(prof):
     for call in (lambda: x.bind("OBX", 5, 0), lambda: x.set_extras(0), lambda: x.set_dictionaries(obx3=True)):
         with pytest.raises(ValueError, match="code 1 position 0"):   # a plan call on a site extractor
             call()
-    plan = hc.Extractor()
+    plan = hc.ParsePlanExtractor()
     with pytest.raises(ValueError, match="code 1 position 0"):   # and a site call on a plan extractor
         plan.store_outputs(oru(), [])
     with pytest.raises(ValueError, match="code 1 position 0"):

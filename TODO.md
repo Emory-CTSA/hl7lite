@@ -31,7 +31,7 @@ File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14
   - **A.1 Code refactor and clean-up** (API_REVIEW_2026-11-14 steps 1-12)
     - Done: steps 1-4, 6, 7 (7a R8, 7b binding slimming, Python A/B gate cb6936d), environment (one Python, `.venv`, ISS-293),
       pre-refactor throughput baseline (ISS-296/297, `bench/results/pre_refactor_baseline.md`).
-    - **A.1.1 Step 5, Session on PlanExtractor** (`step5-refactor.md`, approved part by part 2026-11-15). Optimization round
+    - **A.1.1 Step 5, Session on ParsePlanExtractor** (`step5-refactor.md`, approved part by part 2026-11-15). Optimization round
       (`iss237-reuse.md`): ISS-237 batch reuse and ISS-264 kept; ISS-300, ISS-303 deferred. Post-round gate failed (new/old
       0.90-0.97). Row program (`compiled-store-program.md`): S1 ISS-304 kept (vitals new g100 -2%), S2 ISS-300 and S3 ISS-305 not
       kept. **Owner 2026-11-16: switch at the measured ratios (alternative A).** Done: ISS-306 + ISS-322 (d64ff0f), ISS-321

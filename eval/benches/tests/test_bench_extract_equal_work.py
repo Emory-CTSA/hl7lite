@@ -5,7 +5,7 @@ hl7lite of the environment) and as pinned checkouts (build/refs), the native run
 first records of eval/benches/corpus when generated, and a smoke `--task extract` row per runner (errors, equivalence counts, manifest flags).
 A runner whose toolchain or binary is absent (or predates ISS-169) is skipped, never approximated. Documented library limits are pinned as
 such: hl7lite's HierarchicalMessage rejects a message without PID/PV1/OBR-before-OBX and HAPI rejects a message without MSH-12. hl7core-py
-(ISS-172) meets the definition through the generic Extractor (as `records`); its legacy C ABI scan is the non-comparable task `extract-scan`.
+(ISS-172) meets the definition through the generic ParsePlanExtractor (as `records`); its legacy C ABI scan is the non-comparable task `extract-scan`.
 frugal: verifies ISS-169, verifies ISS-172
 
 This file keeps the harness part (oracle pins, bulk number helpers, semantics tags, float32 data guards); the per-contestant checks live

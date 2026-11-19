@@ -1,9 +1,9 @@
 from . import _core
-from ._core import Batch, Extractor, new_batch, record_names, schema_json
+from ._core import Batch, ParsePlanExtractor, new_batch, record_names, schema_json
 from .session import (INT64_MIN, Error, Hl7CoreWarning, KindInfo, MessageError, MessageRecords, Outcome,
                       Outputs, Profile, ProfileError, Records, Report, Session, format_time, load_profile, parse_message)
 
-__all__ = ["Batch", "Extractor", "new_batch", "record_names", "schema_json",
+__all__ = ["Batch", "ParsePlanExtractor", "new_batch", "record_names", "schema_json",
            "INT64_MIN", "Error", "Hl7CoreWarning", "KindInfo", "MessageError", "MessageRecords",
            "Outcome", "Records",
            "Outputs", "Profile", "ProfileError", "Report", "Session", "format_time", "load_profile",

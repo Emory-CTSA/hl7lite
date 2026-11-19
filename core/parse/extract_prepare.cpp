@@ -1,10 +1,10 @@
-// PlanExtractor: binding preparation, once per binding or batch and not per message (index_items, build_program, text_shapes, prepare_rows, prepare_runs, build_row_program). Split from extract.cpp (ISS-290).
+// ParsePlanExtractor: binding preparation, once per binding or batch and not per message (index_items, build_program, text_shapes, prepare_rows, prepare_runs, build_row_program). Split from extract.cpp (ISS-290).
 #include "extract_internal.hpp"
 
 namespace hl7core {
 
 // frugal: ISS-231
-void PlanExtractor::index_items(const StoreBinding& sb) {
+void ParsePlanExtractor::index_items(const StoreBinding& sb) {
   const std::size_t ni = sb.items.size();
   tidx_.clear();
   ifield_.resize(ni);
@@ -76,7 +76,7 @@ void PlanExtractor::index_items(const StoreBinding& sb) {
 
 // frugal: ISS-234
 // The fields of each tag in ascending order (titems_ is sorted by field), one op per field. A tag with a field >= 64 keeps the scan.
-void PlanExtractor::build_program(const StoreBinding& sb) {
+void ParsePlanExtractor::build_program(const StoreBinding& sb) {
   for (TagIdx& t : tidx_) {
     if (t.wide) continue;
     t.op_first = static_cast<std::uint32_t>(fops_.size());
@@ -117,7 +117,7 @@ void PlanExtractor::build_program(const StoreBinding& sb) {
 }
 
 // frugal: ISS-234  store_text's column check, once per store call for every text item of a kNoExtras binding
-void PlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& sb) {
+void ParsePlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& sb) {
   // frugal: ISS-234  a generated record kind has a fixed column table: its shapes hold until the next prepare
   if (b.kind() >= 0 && b.kind() == tshape_kind_ && tshape_prep_ == prepares_) return;
   tshape_kind_ = b.kind(), tshape_prep_ = prepares_;
@@ -134,7 +134,7 @@ void PlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& sb) {
 
 // frugal: ISS-230
 // frugal: ISS-231
-void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg) {
+void ParsePlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg) {
   const std::size_t ni = sb.items.size();
   esc_.resize(ni);
   meta_.clear();
@@ -176,7 +176,7 @@ void PlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, 
 // frugal: ISS-273
 // The run items of a kNoExtras binding in this column table (TItem::shape): a text item of an op_text field, or the raw sibling of an
 // op_sib field, whose (string) column no other item binds. by_scope_ keeps the other items, rscope_ the run items.
-void PlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
+void ParsePlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
   const std::size_t ni = sb.items.size(), nc = b.column_count();
   runs_view_ = true;   // rebuilt below: both views
   irun_.assign(ni, 0);
@@ -267,7 +267,7 @@ void PlanExtractor::prepare_runs(const RecordBatch& b, const StoreBinding& sb) {
 // frugal: ISS-304
 // The row program of the row tag (DES-050) when it covers every row-scope plan / text item (see rp_), else none. The covered items leave
 // the runs view's by_scope_ / rscope_ (row scope keeps its fill items); the append view (alt_*) keeps every item.
-void PlanExtractor::build_row_program(const StoreBinding& sb) {
+void ParsePlanExtractor::build_row_program(const StoreBinding& sb) {
   rp_.clear();
   const TagIdx* t = find_tag(prep_row_tag_);
   if (!t || t->wide || t->op_count == kNoProg) return;

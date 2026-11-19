@@ -1,19 +1,19 @@
 # Extract wiring (P6b; REQ-055, REQ-064, REQ-066, ISS-084, DES-041)
 
 ## Scope
-- `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `PlanExtractor` below. The bench runner's `--router`
+- `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `ParsePlanExtractor` below. The bench runner's `--router`
   task (`process_plan_routing`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for`
   (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
 - Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
 ## Wiring (opt-in; `core/parse/include/hl7core/parse/extract.hpp`, `core/parse/extract.cpp`)
-- `PlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
-  message's); `plan(msg, seg, field)` = OBX.5 by OBX.2 (`obx5(type)`) else `engine_plan`; both cached per version in small direct-mapped
+- `ParsePlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
+  message's); `plan(msg, seg, field)` = OBX.5 by OBX.2 (`obx5(type)`) else `engine_parse_plan`; both cached per version in small direct-mapped
   tables so the perfect-hash modulos run once per distinct type/segment. A `Resolver::plan_for` plan (value_rules) goes to `put` unchanged.
 - `put(plan, field, msg, batch, col, ncols, record, pos, report)`: slices by the plan (`slice_field`, message separators, escape
   fallback), decodes each entry with its own engine (`engine_ops`; dt/tod keep precision and zone), appends with the typed appenders
   (`append_f32/f64/i16/i32/u16/dt/tod/cmp`, `list_push_f32`), and feeds `BatchReport::add_values` (rounded, too_wide + first position, bad).
-- `slice_field` dispatches by `PlanRef` shape (`plan_shape`: C1 / stream-only / mixed / A, plus `maxc`, set at table build; ISS-085, DES-038);
+- `slice_field` dispatches by `ParsePlanRef` shape (`parse_plan_shape`: C1 / stream-only / mixed / A, plus `maxc`, set at table build; ISS-085, DES-038);
   an empty field yields no record. Measurements: docs/SIMD_BASELINE.md "P7 slicer dispatch".
 - Value rules: a rule names a whole plan (`nm_f64`, `cq_f32`, ...); the caller passes `Resolver::plan_for(...)` to `put`.
 
@@ -80,17 +80,17 @@
   the text back. dec, code and tri-state groups reach the C ABI / Python extractor through its generic (segment, field, col, ncols) bindings; the item kinds are ABI 3 (ISS-108, below).
 
 ## C ABI and Python (ISS-092, ISS-093, ISS-094; REQ-067, REQ-068)
-- `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `Extractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
-  `hl7c_batch_create_columns`. The Python binding has `Extractor` and `new_batch`; the wheel checks the ABI version at import.
+- `HL7C_ABI_VERSION` 3 (`hl7core_c.h`; 3 = ISS-108: `hl7c_extractor_bind_kind(kind, col, ncols)`, `set_dictionaries(flags)`, `clear_dictionaries`, `dictionary_text`; Python `ParsePlanExtractor.bind_kind/set_dictionaries/clear_dictionaries/dictionary_text`): `hl7c_extractor_create/free/bind(segment, field, col, ncols)/set_extras/store_message/store_rows/report/reset_report`,
+  `hl7c_batch_create_columns`. The Python binding has `ParsePlanExtractor` and `new_batch`; the wheel checks the ABI version at import.
 - ABI 7 (ISS-358, ISS-368): the C calls are `hl7c_parse_plan_extractor_*` (the list above under its ABI 3 names). The site extractor
-  (`PlanExtractor::open_site` / `store_outputs`, the engine of `Session`) is public in C and Python: `hl7c_parse_plan_extractor_open(site,
+  (`ParsePlanExtractor::open_site` / `store_outputs`, the engine of `Session`) is public in C and Python: `hl7c_parse_plan_extractor_open(site,
   outputs, n, &e)` names the outputs (site bed kinds, `adt_event`, `patient_to_bed`, `message_unrouted`, `message_error`; none: all in
   `hl7c_session_take` order), `_store_outputs(e, msg, len, source_offset, batches, &outcome)` appends one message to the caller's
   batches (one per output, each of its record; rejects and the outcome as `hl7c_session_add`), `_output_count`, `_output_name`,
   `_reset_stream`; `_counter` / `_reset_report` / `_set_debug_log` / `_free` are shared. An output left out is not emitted: a bed kind, `adt_event` or
   `patient_to_bed` named by no output is not derived (its rows and the rows of the messages that need it are not made), while a reject
   or unrouted row with no output is dropped but counted. A plan-mode call on a site extractor, and the reverse, return `HL7C_E_ARG`.
-  Python: `Extractor.open(site, outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`,
+  Python: `ParsePlanExtractor.open(site, outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`,
   `new_batch("<record>")` for an output batch; `report()` has the `Session.report` shape. docs/ABI_CHANGES.md.
 - Removed from main (ISS-129; history and baselines via tags): `hl7lite.hl7_core_path` (`HL7LITE_ENGINE`, `extract_obx_numbers`, `CoreRows`).
 - Legacy rows: REMOVED at ABI 6 (R3, ISS-208; docs/ABI_CHANGES.md); the text below describes ABI 4/5 for the history. (ABI 4; ISS-107, REQ-068; `hl7core/legacy_rows.hpp`, design `.frugal/plans/iss107-design.md`): `LegacyRowBuilder` gives the

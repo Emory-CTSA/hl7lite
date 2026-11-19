@@ -1,5 +1,5 @@
 // Extract layer (component 4, P6b; REQ-055, REQ-064, REQ-066, ISS-084): turns a field of a parsed Message into batch values through the
-// router's plans. Opt-in: parse(), the tokenizer and the index never include or call it; a caller that does not use PlanExtractor gets
+// router's plans. Opt-in: parse(), the tokenizer and the index never include or call it; a caller that does not use ParsePlanExtractor gets
 // exactly the old behavior. See docs/EXTRACT_WIRING.md.
 //
 // Flow: begin(msg) selects the message's HL7 version once (MSH-12); plan(msg, seg, field) is the router answer (OBX.5 by OBX.2, else the
@@ -72,19 +72,19 @@ class TextDictionary {
   std::unordered_map<std::string_view, std::uint32_t> map_;
 };
 
-// frugal: ISS-275  per-call values of the row-metadata kinds (PlanExtractor::StoreBinding::row_ordinal ... record_length)
+// frugal: ISS-275  per-call values of the row-metadata kinds (ParsePlanExtractor::StoreBinding::row_ordinal ... record_length)
 struct RowMeta {
   std::int32_t ordinal = 0;   // row_ordinal of the call's first row
   std::int32_t length = 0;    // record_length
   std::int64_t offset = 0;    // record_offset
 };
 
-class PlanExtractor {
+class ParsePlanExtractor {
  public:
   // The time parser (profile zone) outlives the extractor.
-  explicit PlanExtractor(const EngineContext& ctx) : rt_(&PlanRoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
-  PlanExtractor(const PlanExtractor&) = delete;
-  PlanExtractor& operator=(const PlanExtractor&) = delete;
+  explicit ParsePlanExtractor(const EngineContext& ctx) : rt_(&PlanRoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
+  ParsePlanExtractor(const ParsePlanExtractor&) = delete;
+  ParsePlanExtractor& operator=(const ParsePlanExtractor&) = delete;
   // Starts a new stream for the DST fold resolution of dt values (a new file); an extractor starts with none. frugal: REQ-020
   void reset_time_stream() {
     if (tres_) tres_->reset();
@@ -166,7 +166,7 @@ class PlanExtractor {
   // With profile value_rules (set_value_rules) the answer is Resolver::plan_for (first matching rule, else the same router answer
   // uncached); without rules this costs one predictable branch. obx5(ty) has no message and never consults rules: a loop that uses
   // it must test has_rules() and call plan() instead.
-  const PlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
+  const ParsePlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
     if (rules_) return ruled_ = rules_->plan_for(m, seg, field);
     const std::uint32_t tag = m.tag(seg);
     if (tag == kObxTag && field == 5) return obx5(m.field(seg, 2)).plan;
@@ -175,7 +175,7 @@ class PlanExtractor {
   // frugal: ISS-258  plan(m, seg, field) for a caller holding the segment's tag and FieldCursor: the same answer (plan()'s inputs are the
   // rules, the router version and, for OBX.5, the OBX.2 text: obx5() is the direct-mapped memo keyed by that text and flushed by
   // clear_caches on a version change), without re-deriving the tag and the OBX.2 slice from the message.
-  const PlanRef& plan_at(const Message& m, std::size_t seg, std::uint32_t tag, const Message::FieldCursor& fc, unsigned field) {
+  const ParsePlanRef& plan_at(const Message& m, std::size_t seg, std::uint32_t tag, const Message::FieldCursor& fc, unsigned field) {
     if (rules_) return ruled_ = rules_->plan_for(m, seg, field);
     if (tag == kObxTag && field == 5) return obx5(fc.field(2)).plan;
     return other(tag, field);
@@ -185,7 +185,7 @@ class PlanExtractor {
   struct Routed {
     std::uint32_t key = 0;   // cache key of the type text, 0 = empty slot
     bool f32_stream = false;
-    PlanRef plan;
+    ParsePlanRef plan;
   };
   const Routed& obx5(std::string_view ty) {
     if (ty.size() == 2) {   // the usual case: a two-letter type already in the table (an empty slot has key 0 and no plan)
@@ -203,7 +203,7 @@ class PlanExtractor {
     Routed& s = types_[(k ^ (k >> 8)) & (kSlots - 1)];
     if (s.key != k || k == 0) {
       s.key = k;
-      s.plan = k ? rt_->plan(rt_->type_plan_id(ver_, ty)) : PlanRef{};
+      s.plan = k ? rt_->plan(rt_->type_plan_id(ver_, ty)) : ParsePlanRef{};
       s.f32_stream = s.plan.n == 1 && s.plan.e[0].comp == 0 && s.plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32);
     }
     return s;
@@ -225,15 +225,15 @@ class PlanExtractor {
     // repetitions; component -1: the whole field; subcomponent -1: the whole component). A whole field is therefore (-1, -1, -1).
     bool trusted = false;           // frugal: ISS-236  segment is known valid UTF-8: extras skip its check (list_push_extra_trusted)
   };
-  std::size_t put(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+  std::size_t put(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                   std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x = nullptr,
                   const CodeTableView* codes = nullptr);
 
  private:
   // frugal: ISS-234  put's one-entry float / dt fast path (false: not that shape) and its general path
-  [[gnu::noinline]] bool put_fast(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+  [[gnu::noinline]] bool put_fast(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                                   std::size_t record, std::uint32_t pos, BatchReport& rep, std::size_t& stored);
-  std::size_t put_general(PlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
+  std::size_t put_general(ParsePlanRef plan, std::string_view field, const Message& m, RecordBatch& b, std::size_t col, std::size_t ncols,
                           std::size_t record, std::uint32_t pos, BatchReport& rep, const ExtraCtx* x, const CodeTableView* codes);
   // frugal: ISS-234  put_fast's shape: fast_f32 / fast_dt (sub: the dt group_sub bits, 0 = all three columns); comp1 = the entry is
   // component 1 (the whole field only when it has no repetition or component separator); fast_none = not that shape
@@ -242,8 +242,8 @@ class PlanExtractor {
     std::uint8_t kind = fast_none, sub = 0;
     bool comp1 = false;
   };
-  FastFit fast_fit(const PlanRef& plan, const RecordBatch& b, std::size_t col, std::size_t ncols) const;
-  std::size_t put_fit(const FastFit& ff, const PlanEntry& e, std::string_view field, bool clean, const Separators& seps, RecordBatch& b,
+  FastFit fast_fit(const ParsePlanRef& plan, const RecordBatch& b, std::size_t col, std::size_t ncols) const;
+  std::size_t put_fit(const FastFit& ff, const ParsePlanEntry& e, std::string_view field, bool clean, const Separators& seps, RecordBatch& b,
                       std::size_t col, std::size_t ncols, std::size_t record, std::uint32_t pos, BatchReport& rep);
 
  public:
@@ -509,7 +509,7 @@ class PlanExtractor {
     std::int8_t fit = 0;         // op_sib: fit() of `plan` in the plan item's columns
     std::uint32_t gen = 0;     // op_plan: plan / codes / ff valid when gen == gen_ (0 = not cached) and fkey == shape_key_
     std::uint32_t fkey = 0;
-    PlanRef plan;
+    ParsePlanRef plan;
     CodeTableView codes;
     FastFit ff;                // frugal: ISS-234  put_fast's shape of the plan in the item's columns
   };
@@ -586,7 +586,7 @@ class PlanExtractor {
   std::vector<Group> groups_;
   std::size_t decodes_ = 0;
   std::size_t prepares_ = 0;   // prepared() misses (prepares())
-  const PlanRef& other(std::uint32_t tag, unsigned field) {
+  const ParsePlanRef& other(std::uint32_t tag, unsigned field) {
     SegSlot& s = segs_[(tag ^ (tag >> 8) ^ (tag >> 16)) & (kSlots - 1)];
     if (s.tag != tag || tag == 0) {
       s.tag = tag;
@@ -620,9 +620,9 @@ class PlanExtractor {
   const PlanRoutingTable* rt_;
   Routed types_[kSlots];
   SegSlot segs_[kSlots];
-  PlanRef scratch_;
+  ParsePlanRef scratch_;
   std::unique_ptr<Resolver> rules_;   // set only when the profile has value_rules
-  PlanRef ruled_;                     // plan() result of the rule path
+  ParsePlanRef ruled_;                     // plan() result of the rule path
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
   // frugal: REQ-020

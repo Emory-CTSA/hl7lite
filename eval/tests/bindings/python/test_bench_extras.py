@@ -1,5 +1,5 @@
 """hl7core_bench.extras_numbers / extras_epoch_ns (ISS-193): thin benchmark-side wrappers over core's decode_numbers_f64 and
-TimeParser, read back from the generic Extractor's extras column. They carry no rule of their own; the UTC table of the retired
+TimeParser, read back from the generic ParsePlanExtractor's extras column. They carry no rule of their own; the UTC table of the retired
 benchmark epoch routine (eval/tests/fixtures/profile/time_utc_table.json, ISS-194) runs through the TimeParser wrapper here."""
 import json
 import random
@@ -24,7 +24,7 @@ TABLE = Path(__file__).resolve().parents[4] / "eval" / "tests" / "fixtures" / "p
 
 
 def _store(msg):
-    ex = hl7core.Extractor()
+    ex = hl7core.ParsePlanExtractor()
     ex.set_extras(0)
     b = hl7core.new_batch([("ex", "extras")])
     ex.store_rows(b, msg, "OBX")

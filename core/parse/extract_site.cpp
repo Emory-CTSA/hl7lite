@@ -1,5 +1,5 @@
-// The site layer of PlanExtractor (ISS-238, ISS-356, REQ-068; step 5e, ISS-234): rejects, dispatch memo, OBR grouping, waveform
-// walk, recipe memos, patient_to_bed, ADT and message rows. The bed-kind rows are stored by PlanExtractor::store_rows through one
+// The site layer of ParsePlanExtractor (ISS-238, ISS-356, REQ-068; step 5e, ISS-234): rejects, dispatch memo, OBR grouping, waveform
+// walk, recipe memos, patient_to_bed, ADT and message rows. The bed-kind rows are stored by ParsePlanExtractor::store_rows through one
 // StoreBinding per bed record. Session (session.cpp; semantics: core/parse/include/hl7core/parse/session.hpp) is a facade over it.
 #include "hl7core/parse/extract.hpp"
 
@@ -26,7 +26,7 @@ namespace {
 using schema::Field;
 using enum schema::Field;
 using F = schema::Field;
-using SB = PlanExtractor::StoreBinding;
+using SB = ParsePlanExtractor::StoreBinding;
 constexpr std::size_t kNoCol = schema::kNoCol;
 constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"),
                         kEvn = segment_tag("EVN"), kObr = segment_tag("OBR"), kObx = segment_tag("OBX");
@@ -135,7 +135,7 @@ Source parse_source(std::string_view s) {
 }
 
 // frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance (msg_time / msg_tz: MSH-7 decoded once per
-// message by the dt engine, PlanExtractor::decode_time)
+// message by the dt engine, ParsePlanExtractor::decode_time)
 enum class Fill : std::uint8_t {
   none, channel, channel_type, period,   // row
   msg_time, msg_tz, hospital, bed_unit, bed_id,  // message
@@ -221,14 +221,14 @@ struct FixedVals {
 // frugal: ISS-234
 // frugal: REQ-068
 // frugal: ISS-356
-struct PlanExtractor::Site {
+struct ParsePlanExtractor::Site {
   using Outcome = Session::Outcome;
   // One bed record: its binding (built once from the column sources), the fill meaning of each item, its own extractor (so the
   // prepared binding and the router caches are not rebuilt when the message kinds alternate)
   struct Bind {
     SB sb;
     std::vector<Fill> what;
-    std::unique_ptr<PlanExtractor> ex;
+    std::unique_ptr<ParsePlanExtractor> ex;
     std::size_t obr7 = kNoCol;   // the OBR-7 column (patient_to_bed's OBX-code time)
     // frugal: ISS-357  a site-written record (adt_event, patient_to_bed, message_*): its derived columns, written by fixed_cell
     // into the row store_message leaves open (not fill items: one switch per column, no ScopeFill call)
@@ -243,7 +243,7 @@ struct PlanExtractor::Site {
   // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream); ISS-267: begun once per accepted
   // message (MSH-7 anchor, per sender), its cells resolve against that anchor in any order; a reject comes before begin_message
   TimeResolver tres_{tp_};
-  std::unique_ptr<PlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
+  std::unique_ptr<ParsePlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
   BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
   Resolver res_;
   Message msg_;
@@ -268,7 +268,7 @@ struct PlanExtractor::Site {
   std::vector<Obr> obrs_;
   std::vector<std::size_t> obr_rows_;
   std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX)
-  std::vector<PlanExtractor::RowRef> refs_;       // the group's row list
+  std::vector<ParsePlanExtractor::RowRef> refs_;       // the group's row list
   // the group in hand (read by fill())
   const Bind* cur_ = nullptr;
   RecordBatch* curb_ = nullptr;
@@ -277,7 +277,7 @@ struct PlanExtractor::Site {
   std::array<std::string_view, schema::kMaxColumns> given_{};   // frugal: ISS-357  store_fixed's field texts
   const Header hnone_{};  // curh_ of a message_* row (no header)
   const Message empty_{}; // frugal: ISS-357  the message of a message_error row whose text did not parse: every text item null
-  PlanExtractor::ScopeFill sfill_;
+  ParsePlanExtractor::ScopeFill sfill_;
   SessionReport rep_;
   // frugal: ISS-356  the caller's batches of the call in hand (O5), in take() order: bed kinds (bed_specs_ order), then the
   // SessionOutputs::fixed() outputs. The site writes only into these.
@@ -298,7 +298,7 @@ struct PlanExtractor::Site {
       bed_specs_.push_back(&k);
     }
     rep_.init_kinds(prof_->kinds.size());
-    hx_ = std::make_unique<PlanExtractor>(EngineContext(tp_));
+    hx_ = std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
     hx_->set_time_stream(&tres_);
     hx_->set_time_apart(true);
     for (const std::string& n : opt_.kinds) {
@@ -384,7 +384,7 @@ struct PlanExtractor::Site {
       } else {
         it.kind = SB::fill;
         switch (schema::field_of[static_cast<std::size_t>(rec)][c]) {
-          // frugal: ISS-275  row metadata is written by the extractor (PlanExtractor::RowMeta)
+          // frugal: ISS-275  row metadata is written by the extractor (ParsePlanExtractor::RowMeta)
           case f_seq: it.kind = SB::row_ordinal; break;
           case f_obx_seg: it.kind = SB::row_segment; break;
           case f_source_offset: it.kind = SB::record_offset; break;
@@ -436,7 +436,7 @@ struct PlanExtractor::Site {
     bd.sb.extras_col = SB::kNoExtras;
     bd.sb.store_unbound = false;
     bd.sb.version = 1;   // frugal: ISS-234  fixed for the session's life (one extractor per binding): prepared without a compare
-    bd.ex =std::make_unique<PlanExtractor>(EngineContext(tp_));
+    bd.ex =std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
     bd.ex->set_time_stream(&tres_);   // frugal: ISS-234  one fold stream; time.* apart from numbers.*
     bd.ex->set_time_apart(true);
   }
@@ -695,7 +695,7 @@ struct PlanExtractor::Site {
   // non-empty occurrence, so the fields are handed over (store_message with fields) instead of searched again.
   void store_fixed(RecordBatch& b, const Message& m, const Header& h, std::int32_t ordinal, std::int64_t offset, bool trusted, bool supply) {
     Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
-    PlanExtractor::RowMeta meta;
+    ParsePlanExtractor::RowMeta meta;
     meta.ordinal = ordinal;
     meta.offset = offset;
     meta.length = len32_;   // frugal: ISS-284
@@ -778,7 +778,7 @@ struct PlanExtractor::Site {
 
   // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the first numeric
   // engine of the OBX-2 plan (ISS-353: NM, SI, IS, ...); a plan with none, or a token that does not parse, is counted bad. Counted into numbers.*.
-  std::optional<float> period_value(PlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
+  std::optional<float> period_value(ParsePlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
     const Message& m = msg_;
     const Separators& sp = m.separators();
     const std::string_view t = comp(first_rep(cur.rep, cur.field(5)), 1, sp.comp);
@@ -786,9 +786,9 @@ struct PlanExtractor::Site {
       ++rep_.numbers.empty;
       return std::nullopt;
     }
-    // NM (the f32 plan, the common case) is decoded here as before; any other numeric engine (SI, IS, ...) by PlanExtractor::decode_number.
+    // NM (the f32 plan, the common case) is decoded here as before; any other numeric engine (SI, IS, ...) by ParsePlanExtractor::decode_number.
     // frugal: ISS-353  (this f32 body stays inline in this TU: without it the inlining of group()/Row shifts and costs ~1.5% instructions)
-    const PlanRef& p = ex.plan(m, seg, 5);
+    const ParsePlanRef& p = ex.plan(m, seg, 5);
     bool f32 = false;
     for (unsigned k = 0; k < p.n && !f32; ++k) f32 = p.e[k].engine == static_cast<std::uint8_t>(EngineId::f32);
     float v = 0;
@@ -827,7 +827,7 @@ struct PlanExtractor::Site {
 
   // The row OBX of one OBR into rows_: every OBX of a per_obx kind; waveform: the sample OBX, the period OBX
   // applying to the samples since the previous period OBX (ISS-143), skipped_obx / no_period counted.
-  void walk(const Obr& ob, ObxPat* pat, PlanExtractor& ex) {
+  void walk(const Obr& ob, ObxPat* pat, ParsePlanExtractor& ex) {
     const Message& m = msg_;
     const KindSpec& k = *ob.spec;
     const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
@@ -875,7 +875,7 @@ struct PlanExtractor::Site {
     const KindSpec& k = *first->spec;
     RecordBatch& b = *outs_[first->bed];
     Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
-    PlanExtractor& ex = *bd.ex;
+    ParsePlanExtractor& ex = *bd.ex;
     const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
     const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
     const bool alarm = b.kind() == HL7C_RECORD_ALARM;
@@ -896,7 +896,7 @@ struct PlanExtractor::Site {
     cur_ = &bd;
     curb_ = &b;
     curh_ = &h;
-    PlanExtractor::RowMeta meta;   // frugal: ISS-275  the extractor writes seq, obx_seg and the source offset / length
+    ParsePlanExtractor::RowMeta meta;   // frugal: ISS-275  the extractor writes seq, obx_seg and the source offset / length
     meta.ordinal = seq;
     meta.offset = h.offset;
     meta.length = len32_;   // frugal: ISS-284  clamped by set_length
@@ -908,7 +908,7 @@ struct PlanExtractor::Site {
       if (refs_.empty()) return;
       const std::size_t r0 = static_cast<std::size_t>(b.rows());
       xrep_ = {};
-      const std::span<const PlanExtractor::RowRef> rr(refs_);
+      const std::span<const ParsePlanExtractor::RowRef> rr(refs_);
       ex.store_rows(m, b, bd.sb, rr, xrep_, static_cast<std::size_t>(rep_.messages - 1), sfill_, meta);
       meta.ordinal += static_cast<std::int32_t>(refs_.size());
       rep_.numbers.add(xrep_.values);
@@ -976,7 +976,7 @@ struct PlanExtractor::Site {
     else if (trusted) b.append_bytes_trusted(c, v);
     else b.append_bytes(c, v);
   }
-  // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (PlanExtractor::fill_rows)
+  // frugal: ISS-234  a message cell: its value for all n rows of the store call at once (ParsePlanExtractor::fill_rows)
   // frugal: ISS-306  derived header text: invalid UTF-8 is null, not thrown
   // frugal: ISS-321  and counted in bad: one per cell (n)
   [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n, std::uint64_t& bad) {  // noinline: fill stays a tail call
@@ -1252,28 +1252,28 @@ struct PlanExtractor::Site {
   }
 };
 
-void PlanExtractor::SiteDelete::operator()(Site* s) const noexcept { delete s; }
+void ParsePlanExtractor::SiteDelete::operator()(Site* s) const noexcept { delete s; }
 
 // frugal: ISS-356  the site facade (Session's calls)
-void PlanExtractor::open_site(std::shared_ptr<const Profile> profile, SessionOptions opt) {
+void ParsePlanExtractor::open_site(std::shared_ptr<const Profile> profile, SessionOptions opt) {
   site_.reset(new Site(std::move(profile), std::move(opt)));
 }
 // frugal: ISS-356  one message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order
-Session::Outcome PlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
+Session::Outcome ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
   Site& s = *site_;
   if (outputs.size() != s.bed_specs_.size() + kSessionFixedOutputs) throw std::invalid_argument("site: wrong output batch count");
   s.outs_ = outputs;
   return s.add(msg, source_offset);
 }
-const std::vector<std::string>& PlanExtractor::site_bed_names() const { return site_->bed_names_; }
-const std::vector<const KindSpec*>& PlanExtractor::site_bed_specs() const { return site_->bed_specs_; }
-const SessionReport& PlanExtractor::site_report() const { return site_->rep_; }
-void PlanExtractor::reset_site_report() {
+const std::vector<std::string>& ParsePlanExtractor::site_bed_names() const { return site_->bed_names_; }
+const std::vector<const KindSpec*>& ParsePlanExtractor::site_bed_specs() const { return site_->bed_specs_; }
+const SessionReport& ParsePlanExtractor::site_report() const { return site_->rep_; }
+void ParsePlanExtractor::reset_site_report() {
   site_->rep_ = {};
   site_->rep_.init_kinds(site_->prof_->kinds.size());
 }
-const Profile& PlanExtractor::site_profile() const { return *site_->prof_; }
-void PlanExtractor::reset_stream() { site_->tres_.reset(); }
-void PlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
+const Profile& ParsePlanExtractor::site_profile() const { return *site_->prof_; }
+void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }
+void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
 
 }  // namespace hl7core

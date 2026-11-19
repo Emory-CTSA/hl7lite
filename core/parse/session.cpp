@@ -1,4 +1,4 @@
-// Session (step 5e, ISS-234, REQ-068; semantics: core/parse/include/hl7core/parse/session.hpp): a facade over a site PlanExtractor, whose site
+// Session (step 5e, ISS-234, REQ-068; semantics: core/parse/include/hl7core/parse/session.hpp): a facade over a site ParsePlanExtractor, whose site
 // layer (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, patient_to_bed, ADT and message rows) is
 // core/parse/extract_site.cpp (ISS-356).
 #include "hl7core/parse/session.hpp"
@@ -21,7 +21,7 @@ namespace hl7core {
 // frugal: ISS-356  Session's state: the site extractor (core/parse/extract_site.cpp) it forwards to, and the output batches it owns
 // and passes to every store_outputs call (O5)
 struct Session::State {
-  PlanExtractor ex{EngineContext()};
+  ParsePlanExtractor ex{EngineContext()};
   SessionOutputs out_;
   std::shared_ptr<BatchPool> pool_;   // frugal: ISS-237  recycled output columns (take())
   std::vector<RecordBatch*> ptrs_;    // out_ in take() order (store_outputs' batches); rebuilt when out_ is refilled

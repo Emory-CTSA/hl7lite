@@ -1,4 +1,4 @@
-// Private to the PlanExtractor translation units (extract.cpp, extract_put.cpp, extract_decode.cpp, extract_prepare.cpp):
+// Private to the ParsePlanExtractor translation units (extract.cpp, extract_put.cpp, extract_decode.cpp, extract_prepare.cpp):
 // the file-local helpers (internal linkage, one copy per unit, as when they were one file) and the always-inline text cell members.
 #pragma once
 
@@ -75,7 +75,7 @@ static_assert(routing_targets_match(), "routing_tables.hpp targets and engine_id
 
 // The target this extract layer can decode with the given engine, else t_none (date32, b64, mismatches).
 // frugal: ISS-227  a table lookup (kTargets[t].engine; none = no decoder here) plus the one kept rule: float_list takes whole fields (comp 0)
-[[maybe_unused]] Tgt supported(const PlanEntry& e) {
+[[maybe_unused]] Tgt supported(const ParsePlanEntry& e) {
   if (e.target >= kTargetCount) return t_none;
   const EngineId want = kTargets[e.target].engine;
   if (want == EngineId::none || e.engine != static_cast<std::uint8_t>(want)) return t_none;
@@ -130,7 +130,7 @@ static_assert(routing_targets_match(), "routing_tables.hpp targets and engine_id
 
 // frugal: ISS-231
 // How the first decodable entry of `p` fits the columns [col, col + ncols): 2 = its group, 1 = a numeric scalar into a float column, 0 = no.
-[[maybe_unused]] int fit(const PlanRef& p, const RecordBatch& b, std::size_t col, std::size_t ncols, bool have_time) {
+[[maybe_unused]] int fit(const ParsePlanRef& p, const RecordBatch& b, std::size_t col, std::size_t ncols, bool have_time) {
   for (unsigned k = 0; k < p.n; ++k) {
     Tgt t = supported(p.e[k]);
     if (t == t_dt && !have_time) t = t_none;
@@ -259,7 +259,7 @@ namespace {
 }  // namespace
 
 // frugal: ISS-271
-[[gnu::always_inline]] inline void PlanExtractor::text_cell(const Message& m, RecordBatch& b, std::size_t col, std::string_view txt, std::size_t n,
+[[gnu::always_inline]] inline void ParsePlanExtractor::text_cell(const Message& m, RecordBatch& b, std::size_t col, std::string_view txt, std::size_t n,
                                                             bool null, BatchReport& rep) {
   if (null) {
     if (n == 1) b.append_null(col);
@@ -283,7 +283,7 @@ namespace {
 }  // namespace
 
 // frugal: ISS-304
-[[gnu::always_inline]] inline void PlanExtractor::run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n,
+[[gnu::always_inline]] inline void ParsePlanExtractor::run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n,
                                                            BatchReport& rep) {
   if (!trusted_text_ && !valid_utf8(txt)) [[unlikely]] {
     bad_utf8_run(m, txt, rep, record_);
@@ -295,7 +295,7 @@ namespace {
 
 // frugal: ISS-273  store_program's text cell of item k: at the run row of its scope when k is a run item (a null writes nothing),
 // else text_cell
-[[gnu::always_inline]] inline void PlanExtractor::text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col,
+[[gnu::always_inline]] inline void ParsePlanExtractor::text_cell_run(const Message& m, RecordBatch& b, std::uint32_t k, std::size_t col,
                                                                 std::string_view txt, std::size_t n, bool null, BatchReport& rep) {
   if (const std::uint32_t r = irun_[k]) {
     if (!null) run_text(m, rc_[r - 1], scope_k_[esc_[k]], txt, n, rep);   // frugal: ISS-304

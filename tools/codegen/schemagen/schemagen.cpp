@@ -431,7 +431,7 @@ std::string emit_records(const Schema& s, const std::string& json) {
     o << "}},\n";
   }
   o << "}};\n";
-  // frugal: ISS-234  Q5: the `source:` key of each column (the site layer binds sourced columns to PlanExtractor items)
+  // frugal: ISS-234  Q5: the `source:` key of each column (the site layer binds sourced columns to ParsePlanExtractor items)
   std::size_t maxc = 0;
   for (const auto& k : s.kinds) maxc = std::max(maxc, k.cols.size());
   o << "// column_source[record][column] = the column's `source:` in its record YAML (grammar: profiles/records/common.yaml), nullptr when\n"

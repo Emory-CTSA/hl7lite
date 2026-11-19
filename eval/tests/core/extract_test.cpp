@@ -85,7 +85,7 @@ struct Rig {
   std::shared_ptr<const Profile> prof;
   TimeParser tp{*prof};
   EngineContext ctx{tp};
-  PlanExtractor ex{ctx};
+  ParsePlanExtractor ex{ctx};
   Message m;
   string text;
   BatchReport rep;
@@ -95,10 +95,10 @@ struct Rig {
     ex.begin(m);
   }
   // one binding of the given columns for (segment tag, field); the segment is the first with that tag
-  std::size_t put(std::uint32_t tag, unsigned field, RecordBatch& b, std::size_t ncols, PlanRef forced = {}) {
+  std::size_t put(std::uint32_t tag, unsigned field, RecordBatch& b, std::size_t ncols, ParsePlanRef forced = {}) {
     for (std::size_t i = 0; i < m.segment_count(); ++i) {
       if (!m.is_segment(i, tag)) continue;
-      const PlanRef p = forced.n ? forced : ex.plan(m, i, field);
+      const ParsePlanRef p = forced.n ? forced : ex.plan(m, i, field);
       const std::size_t s = ex.put(p, m.field(i, field), m, b, 0, ncols, 0, 0, rep);
       b.end_row();
       return s;
@@ -180,7 +180,7 @@ TEST_CASE("extract: float32 boundaries (int32, 2^24, 8/9 digits, 30 digits) coun
     for (; obx < r.m.segment_count(); ++obx)
       if (r.m.is_segment(obx, kObx)) break;
     const PlanRoutingTable& rt = PlanRoutingTable::builtin();
-    PlanRef p = r.ex.plan(r.m, obx, 5);
+    ParsePlanRef p = r.ex.plan(r.m, obx, 5);
     for (std::uint8_t id = 0; id < 255; ++id)
       if (rt.plan_name(id) == plan_name) { p = rt.plan(id); break; }
     RecordBatch b{std::span<const ColumnDesc>(cd, 1)};
@@ -378,11 +378,11 @@ TEST_CASE("extract: MSH-7 of a sender's messages resolves the DST fold per extra
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   Rig r(lr.profile);
-  PlanExtractor::StoreBinding sb;
-  PlanExtractor::StoreBinding::Item it{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3};
+  ParsePlanExtractor::StoreBinding sb;
+  ParsePlanExtractor::StoreBinding::Item it{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3};
   it.first_rep = true, it.comp = 1;
   sb.items = {it};
-  sb.extras_col = PlanExtractor::StoreBinding::kNoExtras;
+  sb.extras_col = ParsePlanExtractor::StoreBinding::kNoExtras;
   sb.store_unbound = false;
   auto msh7 = [&](const char* ts) {
     r.load(msg("2.6", "OBX|1|NM|X||1", ts, "19800203", "20240101"));
@@ -415,7 +415,7 @@ TEST_CASE("extract: money PV1-47 routes to the dec plan (exact); a double or flo
     std::size_t pv1 = 0;
     for (; pv1 < r.m.segment_count(); ++pv1)
       if (r.m.is_segment(pv1, kPv1)) break;
-    const PlanRef p = r.ex.plan(r.m, pv1, 47);
+    const ParsePlanRef p = r.ex.plan(r.m, pv1, 47);
     REQUIRE(p.n == 1);
     CHECK(PlanRoutingTable::builtin().plan_name(p.id) == "nm_dec");
     RecordBatch d{std::span<const ColumnDesc>(kDec)};
@@ -440,7 +440,7 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
   std::size_t obx = 0;
   for (; obx < r.m.segment_count(); ++obx)
     if (r.m.is_segment(obx, kObx)) break;
-  const PlanRef ruled = res.plan_for(r.m, obx, 5), typed = r.ex.plan(r.m, obx, 5);
+  const ParsePlanRef ruled = res.plan_for(r.m, obx, 5), typed = r.ex.plan(r.m, obx, 5);
   CHECK(PlanRoutingTable::builtin().plan_name(ruled.id) == "nm_f64");
   CHECK(PlanRoutingTable::builtin().plan_name(typed.id) == "nm_f32");
   RecordBatch b{std::span<const ColumnDesc>(kF64)};
@@ -451,7 +451,7 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
 
 // frugal: verifies REQ-055
 // frugal: verifies DES-041
-TEST_CASE("extract: PlanExtractor routes through profile value_rules (OBR.4 class and OBX.2); no rules leaves routing unchanged") {
+TEST_CASE("extract: ParsePlanExtractor routes through profile value_rules (OBR.4 class and OBX.2); no rules leaves routing unchanged") {
   const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
     {"id":"wave_na","plan":"na_f32","tests":[{"field":"OBR.4","when":{"c2":{"contains":"MDC_OBS_WAVE"}}},{"field":"OBX.2","when":{"c1":"NA"}}]},
     {"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]})j";
@@ -535,13 +535,13 @@ std::vector<Ex> at(const std::vector<Ex>& all, const string& seg, int set, int f
 }
 
 struct Stored {
-  PlanExtractor::StoreResult res;
+  ParsePlanExtractor::StoreResult res;
   std::vector<Ex> ex;
 };
 // One row: the message through store_message into a batch of `cols` (the last column is the extras column).
-Stored store(Rig& r, const string& text, std::span<const ColumnDesc> cols, std::vector<PlanExtractor::StoreBinding::Item> items, RecordBatch& b) {
+Stored store(Rig& r, const string& text, std::span<const ColumnDesc> cols, std::vector<ParsePlanExtractor::StoreBinding::Item> items, RecordBatch& b) {
   r.load(text);
-  PlanExtractor::StoreBinding sb;
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = std::move(items);
   sb.extras_col = cols.size() - 1;
   Stored s;
@@ -711,7 +711,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     r.load(msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "9007199254740993"));
     constexpr ColumnDesc k64[] = {{"i", HL7C_T_INT64, HL7C_T_INT64, true}};
     RecordBatch b{std::span<const ColumnDesc>(k64)};
-    const PlanRef p = PlanRoutingTable::builtin().plan(static_cast<unsigned>(PlanRoutingTable::builtin().plan_id("nm_i64")));
+    const ParsePlanRef p = PlanRoutingTable::builtin().plan(static_cast<unsigned>(PlanRoutingTable::builtin().plan_id("nm_i64")));
     CHECK(r.put(kPv1, 47, b, 1, p) == 1);
     CHECK(cell<std::int64_t>(b, 0, 0) == 9007199254740993LL);
   }
@@ -805,7 +805,7 @@ TEST_CASE("store_rows: one row per OBX, typed OBX.5 per row, message-level typed
     const string text = msg(ver, "OBX|1|NM|X||72.5|bpm") + "OBX|2|ST|X||hello||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a\r";
     r.load(text);
     RecordBatch b{std::span<const ColumnDesc>(kAll)};
-    PlanExtractor::StoreBinding sb;
+    ParsePlanExtractor::StoreBinding sb;
     sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
                 {.tag = kPv1, .field = 47, .col = 1, .ncols = 1},
                 {.tag = segment_tag("MSH"), .field = 7, .col = 2, .ncols = 3}};
@@ -860,7 +860,7 @@ TEST_CASE("store_rows: a message without the row segment gives one row; bindings
   Rig r;
   r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\r");
   RecordBatch b{std::span<const ColumnDesc>(kF32X)};
-  PlanExtractor::StoreBinding sb;
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
   sb.extras_col = 1;
   r.ex.store_rows(r.m, b, sb, kObx, r.rep);
@@ -908,7 +908,7 @@ TEST_CASE("store: a closed-table field fills a code group (index, raw only when 
   CHECK(at(a.ex, "PID", 1, 24).empty());
   // second row: not in the table (index 1 + raw text), tri-state token outside {N, Y}: unknown + exact text kept in extras
   r.load(msg99("QQ", "X"));
-  PlanExtractor::StoreBinding sb;
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = {{.tag = kMshTag, .field = 15, .col = 0, .ncols = 2}, {.tag = kPidTag, .field = 24, .col = 2, .ncols = 1}};
   sb.extras_col = 3;
   r.ex.store_message(r.m, b, sb, r.rep);
@@ -942,7 +942,7 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
   const auto want = [](const CodeTableView& t, std::string_view s) { return t.empty() ? std::size_t{1} : code_index_reference(t, s); };
   Rig r;
   RecordBatch b{std::span<const ColumnDesc>(cols)};
-  const Stored a = store(r, msg99("AL", "Y", "ADT^A01^ADT_A01"), cols, {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = PlanExtractor::StoreBinding::partition_key}}, b);
+  const Stored a = store(r, msg99("AL", "Y", "ADT^A01^ADT_A01"), cols, {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = ParsePlanExtractor::StoreBinding::partition_key}}, b);
   CHECK(cell<std::uint8_t>(b, 0, 0) == want(t76, "ADT"));
   CHECK(cell<std::uint16_t>(b, 2, 0) == want(t3, "A01"));
   CHECK(scell(b, 1, 0) == (want(t76, "ADT") == 1 ? "ADT" : ""));
@@ -951,8 +951,8 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
   CHECK((e[0].raw == "ADT_A01" && e[0].rep == 0 && e[0].comp == 2 && e[0].sub == -1));
   // a repeated MSH-9 is not a key: null group, the field whole in extras
   r.load(msg99("AL", "Y", "ADT^A01~ORU^R01"));
-  PlanExtractor::StoreBinding sb;
-  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = PlanExtractor::StoreBinding::partition_key}};
+  ParsePlanExtractor::StoreBinding sb;
+  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = ParsePlanExtractor::StoreBinding::partition_key}};
   sb.extras_col = 4;
   r.ex.store_message(r.m, b, sb, r.rep);
   b.end_row();
@@ -967,7 +967,7 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
 TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in extras); on, one index per distinct text and the text is recoverable") {
   constexpr ColumnDesc cols[] = {kU16, kU16, kExtras};
   constexpr ColumnDesc one[] = {kU16, kExtras};
-  using K = PlanExtractor::StoreBinding;
+  using K = ParsePlanExtractor::StoreBinding;
   const string obx = "OBX|1|NM|8867-4^HR^LN||60|bpm\rOBX|2|NM|8867-4^HR^LN||61|bpm\rOBX|3|NM|9279-1^RR^LN||15|/min\r";
   // default: nothing dictionary-encoded, the fields are whole extras and the columns are null
   {
@@ -1032,7 +1032,7 @@ TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in ex
 // frugal: verifies REQ-055
 // frugal: verifies ISS-099
 TEST_CASE("store_rows: a full text dictionary counts dict_full; the field goes whole to extras, or the cell stays null without an extras column") {
-  using K = PlanExtractor::StoreBinding;
+  using K = ParsePlanExtractor::StoreBinding;
   for (const bool with_extras : {true, false}) {
     INFO(with_extras);
     constexpr ColumnDesc cols[] = {kU16, kExtras};
@@ -1060,7 +1060,7 @@ TEST_CASE("store_rows: a full text dictionary counts dict_full; the field goes w
 // frugal: verifies REQ-067
 TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is filled per OBX row") {
   constexpr ColumnDesc cols[] = {kU16, kExtras};
-  using K = PlanExtractor::StoreBinding;
+  using K = ParsePlanExtractor::StoreBinding;
   Rig r;
   r.ex.set_dictionaries({true, false, false, false});
   r.load(msg99("AL", "Y", "ORU^R01", "APP", "OBX|1|NM|8867-4^HR^LN||60|bpm\rOBX|2|NM|9279-1^RR^LN||15|/min\r"));
@@ -1080,13 +1080,13 @@ TEST_CASE("store_rows: a dict_obx3 item with tag 0 (kind fixes the tag) is fille
 
 namespace {
 constexpr ColumnDesc kTextX[] = {{"s", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
-using SBk = PlanExtractor::StoreBinding;
+using SBk = ParsePlanExtractor::StoreBinding;
 // One text item (PID, `field`) into column 0 of kTextX; the message is stored as one row. Returns the cell (nullopt = null).
 struct TextOut {
   bool null = true;
   string text;
   std::vector<Ex> ex;
-  PlanExtractor::StoreResult res;
+  ParsePlanExtractor::StoreResult res;
 };
 TextOut text_store(const string& pid, unsigned field, bool first_rep, unsigned comp, bool trusted = false) {
   Rig r;
@@ -1284,17 +1284,17 @@ TEST_CASE("kNoExtras field program: the same typed cells as the item scan of an 
   };
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
+  ParsePlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
   RecordBatch ba{std::span<const ColumnDesc>(cols)}, bb{std::span<const ColumnDesc>(cols, kTyped)};
   BatchReport ra, rb;
-  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}};
   int i = 0;
   for (const char* ver : {"2.3", "2.6", "2.6", "2.3", "2.5"}) {
     const string t = text(ver, i++);
     Message m;
     REQUIRE(parse(t, m).ok());
-    ea.store_rows(m, ba, sb, std::span<const PlanExtractor::RowRef>(rows), ra);
-    eb.store_rows(m, bb, nx, std::span<const PlanExtractor::RowRef>(rows), rb);
+    ea.store_rows(m, ba, sb, std::span<const ParsePlanExtractor::RowRef>(rows), ra);
+    eb.store_rows(m, bb, nx, std::span<const ParsePlanExtractor::RowRef>(rows), rb);
   }
   REQUIRE(ba.rows() == 15);
   REQUIRE(bb.rows() == 15);
@@ -1326,9 +1326,9 @@ TEST_CASE("core: prepare key: a prepare that throws leaves nothing prepared; the
   RecordBatch x{std::span<const ColumnDesc>(xcols)};
   CHECK_THROWS_AS(r.ex.store_message(r.m, x, xb, r.rep), std::invalid_argument);
   CHECK_THROWS_AS(r.ex.store_message(r.m, x, xb, r.rep), std::invalid_argument);   // before the fix: "prepared", stored with half-built state
-  const std::vector<PlanExtractor::RowRef> rows = {{1, PlanExtractor::kNoSegment}};
-  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
-  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{1, ParsePlanExtractor::kNoSegment}};
+  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const ParsePlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+  CHECK_THROWS_AS(r.ex.store_rows(r.m, x, xb, std::span<const ParsePlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
 }
 
 TEST_CASE("prepare key: a binding changed in place (when, comp) is prepared again") {
@@ -1402,7 +1402,7 @@ TEST_CASE("store_message: a text-only binding, searched or with the caller's fie
   sb.store_unbound = false;
   Rig r;
   r.load("MSH|^~\\&|A|B|C|D|20240102030405||ADT^A01|X1~X2|P|2.6\rPID|1||9||\rPID|1||8||DOE^J\rPV1|1|I^W\r");
-  PlanExtractor::RowMeta meta;
+  ParsePlanExtractor::RowMeta meta;
   meta.ordinal = 3;
   meta.offset = 40;
   RecordBatch a{std::span<const ColumnDesc>(cols)}, b{std::span<const ColumnDesc>(cols)};
@@ -1487,7 +1487,7 @@ TEST_CASE("op_sib: the OBX-5 sibling pair equals the item scan across OBX-2 type
   sb.extras_col = kTyped;
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
+  ParsePlanExtractor ea{EngineContext(tp)}, eb{EngineContext(tp)};
   RecordBatch ba{std::span<const ColumnDesc>(cols)}, bb{std::span<const ColumnDesc>(cols, kTyped)};
   BatchReport ra, rb;
   const string obx = "\rOBX|1|NM|A||61|bpm\rOBX|2|NM|B||1.5^mg\rOBX|3|ST|C||text\rOBX|4|NM|D||\"\"\rOBX|5|NM|E||7~8\rOBX|6|NM|F||x1"
@@ -1532,7 +1532,7 @@ TEST_CASE("store_rows: segments outside the row list with no eligible item are n
   base.store_unbound = false;
   const string g1 = "MSH|^~\\&|A|F|R|F|20240102030405||ORU^R01|1|P|2.6\rPID|1||M1\rOBR|1|||P^X|||20240103000001\rOBX|1|NM|HR||61\rOBX|2|NM|RR||12";
   const string g2 = "\rOBR|2|||Q^Y|||20240103000002\rOBX|1|NM|SP||97";
-  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{3, 2}, {4, 2}};
   for (const bool extras : {false, true}) {
     INFO("extras " << extras);
     SBk sb = base;
@@ -1540,7 +1540,7 @@ TEST_CASE("store_rows: segments outside the row list with no eligible item are n
     const std::span<const ColumnDesc> cs(cols, extras ? std::size(cols) : kTyped);
     const auto prof = utc_profile();
     TimeParser tp{*prof};
-    PlanExtractor e1{EngineContext(tp)}, e2{EngineContext(tp)};
+    ParsePlanExtractor e1{EngineContext(tp)}, e2{EngineContext(tp)};
     e1.set_trusted_text(true), e2.set_trusted_text(true);
     RecordBatch b1{cs}, b2{cs};
     BatchReport r1, r2;
@@ -1548,8 +1548,8 @@ TEST_CASE("store_rows: segments outside the row list with no eligible item are n
     const string t1 = g1, t2 = g1 + g2;
     REQUIRE(parse(t1, m1).ok());
     REQUIRE(parse(t2, m2).ok());
-    e1.store_rows(m1, b1, sb, std::span<const PlanExtractor::RowRef>(rows), r1);
-    e2.store_rows(m2, b2, sb, std::span<const PlanExtractor::RowRef>(rows), r2);
+    e1.store_rows(m1, b1, sb, std::span<const ParsePlanExtractor::RowRef>(rows), r1);
+    e2.store_rows(m2, b2, sb, std::span<const ParsePlanExtractor::RowRef>(rows), r2);
     CHECK(e1.decodes() == e2.decodes());
     REQUIRE(b2.rows() == 2);
     for (std::size_t c = 0; c < cs.size(); ++c) {
@@ -1602,15 +1602,15 @@ TEST_CASE("kNoExtras scope cells: written once with the row count; a ScopeFill o
                       "OBR|1|||P^X\rOBX|1|NM|A||1\rOBX|2|NM|B||2\rOBR|2|||\"\"\rOBX|1|NM|C||3\rOBX|2|NM|D||4\rOBX|3|NM|E||5";
   Message m;
   REQUIRE(parse(text, m).ok());
-  const std::vector<PlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {8, 5}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {8, 5}};
   const auto prof = utc_profile();
   TimeParser tp{*prof};
   RecordBatch one{std::span<const ColumnDesc>(cols)}, all{std::span<const ColumnDesc>(cols)};
   std::vector<std::size_t> seen;
   for (const bool bulk : {false, true}) {
-    PlanExtractor ex{EngineContext(tp)};
+    ParsePlanExtractor ex{EngineContext(tp)};
     RecordBatch& b = bulk ? all : one;
-    const PlanExtractor::ScopeFill sf = [&](std::size_t item, std::size_t seg) {
+    const ParsePlanExtractor::ScopeFill sf = [&](std::size_t item, std::size_t seg) {
       const std::size_t n = bulk ? ex.fill_rows() : 1;
       if (bulk) seen.push_back(ex.fill_rows());
       if (item == 4) b.append_int_repeat(4, 77, n);
@@ -1618,7 +1618,7 @@ TEST_CASE("kNoExtras scope cells: written once with the row count; a ScopeFill o
       else b.append_int_repeat(6, static_cast<std::int64_t>(seg), n);
     };
     BatchReport rep;
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,sf);
+    ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0,sf);
     REQUIRE(b.rows() == 5);
   }
   CHECK(seen == std::vector<std::size_t>{2, 1, 1, 3, 1, 1, 1, 5});   // parent 1, its rows, parent 2, its rows, the message
@@ -1778,7 +1778,7 @@ SBk scoped_binding(std::uint8_t msg_scope, std::uint8_t parent_scope) {
 // MSH, PID, then groups of (OBR, n OBX): returns the text; row/parent segment indexes follow the order written
 struct Oru {
   string text;
-  std::vector<PlanExtractor::RowRef> rows;
+  std::vector<ParsePlanExtractor::RowRef> rows;
 };
 Oru oru(const std::vector<int>& groups, const string& msh7 = "20240102030405") {
   Oru o;
@@ -1799,15 +1799,15 @@ Oru oru(const std::vector<int>& groups, const string& msh7 = "20240102030405") {
 struct Scoped {
   RecordBatch b{std::span<const ColumnDesc>(kScoped)};
   BatchReport rep;
-  PlanExtractor::StoreResult res;
+  ParsePlanExtractor::StoreResult res;
   std::size_t decodes = 0;
 };
-Scoped scoped_store(const Oru& o, const SBk& sb, const PlanExtractor::ScopeFill& sf = {}) {
+Scoped scoped_store(const Oru& o, const SBk& sb, const ParsePlanExtractor::ScopeFill& sf = {}) {
   Rig r;
   r.load(o.text);
   Scoped s;
   const std::size_t d0 = r.ex.decodes();
-  s.res = r.ex.store_rows(r.m, s.b, sb, std::span<const PlanExtractor::RowRef>(o.rows), s.rep, 0,sf);
+  s.res = r.ex.store_rows(r.m, s.b, sb, std::span<const ParsePlanExtractor::RowRef>(o.rows), s.rep, 0,sf);
   s.decodes = r.ex.decodes() - d0;
   return s;
 }
@@ -1886,7 +1886,7 @@ TEST_CASE("store_rows scopes: default scope keeps today's behaviour (message-lev
   }
   // explicit parent scope with rows that name no parent: the cells are null
   Oru o = oru({3});
-  for (auto& w : o.rows) w.parent = PlanExtractor::kNoSegment;
+  for (auto& w : o.rows) w.parent = ParsePlanExtractor::kNoSegment;
   const Scoped np = scoped_store(o, scoped_binding(SBk::message, SBk::parent));
   for (std::size_t row = 0; row < 3; ++row) {
     CHECK_FALSE(valid(np.b, 7, row));
@@ -1912,7 +1912,7 @@ TEST_CASE("store_rows scopes: fill items run once per scope instance and their c
   const Oru o = oru({2, 3});
   RecordBatch* bp = nullptr;
   const auto sf = [&](std::size_t item, std::size_t seg) {
-    calls.push_back(item * 1000 + (seg == PlanExtractor::kNoSegment ? 999 : seg));
+    calls.push_back(item * 1000 + (seg == ParsePlanExtractor::kNoSegment ? 999 : seg));
     const std::size_t col = sb.items[item].col;
     bp->append_bytes(col, item == im ? "M" : "S" + std::to_string(seg));
   };
@@ -1921,7 +1921,7 @@ TEST_CASE("store_rows scopes: fill items run once per scope instance and their c
   RecordBatch b{std::span<const ColumnDesc>(kScoped)};
   bp = &b;
   BatchReport rep;
-  r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep, 0,sf);
+  r.ex.store_rows(r.m, b, sb, std::span<const ParsePlanExtractor::RowRef>(o.rows), rep, 0,sf);
   REQUIRE(b.rows() == 5);
   // message fill once, parent fill once per OBR (segments 2 and 5), row fill once per row
   std::size_t nm = 0, np = 0, nr = 0;
@@ -1939,7 +1939,7 @@ TEST_CASE("store_rows scopes: fill items run once per scope instance and their c
   r2.load(o.text);
   RecordBatch b2{std::span<const ColumnDesc>(kScoped)};
   BatchReport rep2;
-  r2.ex.store_rows(r2.m, b2, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep2);
+  r2.ex.store_rows(r2.m, b2, sb, std::span<const ParsePlanExtractor::RowRef>(o.rows), rep2);
   for (std::size_t row = 0; row < 5; ++row)
     for (const std::size_t c : {12u, 13u, 14u}) CHECK_FALSE(valid(b2, c, row));
 }
@@ -1949,14 +1949,14 @@ TEST_CASE("store_rows row list: an invalid list throws before anything is writte
   const SBk sb = scoped_binding(SBk::message, SBk::parent);
   Rig r;
   r.load(oru({2, 2}).text);   // segments: MSH PID OBR OBX OBX OBR OBX OBX
-  using RR = PlanExtractor::RowRef;
+  using RR = ParsePlanExtractor::RowRef;
   const std::vector<std::vector<RR>> bad = {
       {{4, 2}, {3, 2}},             // not ascending
       {{3, 3}},                     // parent not before the row
       {{3, 2}, {4, 3}},             // parent is a row
       {{99, 2}},                    // out of range
       {{6, 5}, {7, 2}},             // parents descend
-      {{3, 2}, {4, PlanExtractor::kNoSegment}},   // rows without a parent come first
+      {{3, 2}, {4, ParsePlanExtractor::kNoSegment}},   // rows without a parent come first
   };
   for (const auto& rows : bad) {
     RecordBatch b{std::span<const ColumnDesc>(kScoped)};
@@ -1983,7 +1983,7 @@ TEST_CASE("store_rows: scratch members are reused across messages (an N-row mess
     shared.load(o.text);
     RecordBatch a{std::span<const ColumnDesc>(kScoped)};
     BatchReport rep;
-    shared.ex.store_rows(shared.m, a, sb, std::span<const PlanExtractor::RowRef>(o.rows), rep);
+    shared.ex.store_rows(shared.m, a, sb, std::span<const ParsePlanExtractor::RowRef>(o.rows), rep);
     const Scoped f = scoped_store(o, sb);
     REQUIRE(a.rows() == f.b.rows());
     for (std::size_t c = 0; c < a.column_count(); ++c) CHECK(a.column(c).data == f.b.column(c).data);
@@ -2387,7 +2387,7 @@ TEST_CASE("store: integer NM overrides are unsigned: PID-25 -> uint16 (nm_u16), 
     for (const auto& [tag, field, eng] : {std::tuple{kPid, 25u, EngineId::u16}, std::tuple{kSpm, 13u, EngineId::u32}}) {
       for (std::size_t i = 0; i < r.m.segment_count(); ++i) {
         if (!r.m.is_segment(i, tag)) continue;
-        const PlanRef p = r.ex.plan(r.m, i, field);
+        const ParsePlanRef p = r.ex.plan(r.m, i, field);
         REQUIRE(p.n == 1);
         CHECK(p.e[0].engine == static_cast<std::uint8_t>(eng));
         CHECK(p.e[0].target == (eng == EngineId::u16 ? t_u16 : t_u32));
@@ -2456,7 +2456,7 @@ SBk time_binding(bool msh7_item = true, std::size_t base = 0) {
 std::int64_t ns_of(const TimeParser& tp, const char* t) { return tp.parse(t).utc_ns; }
 // frugal: verifies ISS-267  a store call of a message of sender (app, FAC) with MSH-7 `msh7` only: it advances the extractor's own
 // fold stream (the sender's previous message)
-void prior_message(PlanExtractor& e, const char* msh7, const char* app = "APP") {
+void prior_message(ParsePlanExtractor& e, const char* msh7, const char* app = "APP") {
   const string t = string("MSH|^~\\&|") + app + "|FAC|A|B|" + msh7 + "||ORU^R01|0|P|2.6";
   Message m0;
   REQUIRE(parse(t, m0).ok());
@@ -2478,14 +2478,14 @@ TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_
                       "OBR|1|||P^X|||20240103000000|^x\rOBX|1|NM|X||1|u||||||||20240104000000~bad\r"
                       "OBR|2|||P^X|||20240105000000|\"\"\rOBX|1|NM|X||2|u||||||||20241301\r"
                       "OBR|3|||P^X|||20240106000000|20240107000000\rOBX|1|NM|X||3|u||||||||\"\"";
-  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}, {6, 5}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{2, 1}, {4, 3}, {6, 5}};
   for (const bool apart : {true, false}) {
     INFO(apart);
     Rig r;
     r.load(text);
     r.ex.set_time_apart(apart);
     RecordBatch b{std::span<const ColumnDesc>(kTimes)};
-    r.ex.store_rows(r.m, b, time_binding(), std::span<const PlanExtractor::RowRef>(rows), r.rep);
+    r.ex.store_rows(r.m, b, time_binding(), std::span<const ParsePlanExtractor::RowRef>(rows), r.rep);
     REQUIRE(b.rows() == 3);
     const auto t = [&](const char* s) { return ns_of(r.tp, s); };
     for (std::size_t row = 0; row < 3; ++row) {   // MSH-7: instant and zone (no precision column), repeated
@@ -2513,7 +2513,7 @@ TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_
     RecordBatch b{std::span<const ColumnDesc>(kTimes)};
     SBk sb = time_binding();
     sb.items[2].empty_from = 4;   // a later item
-    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
   }
   {
     Rig r;
@@ -2521,7 +2521,7 @@ TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_
     RecordBatch b{std::span<const ColumnDesc>(kTimes)};
     SBk sb = time_binding();
     sb.extras_col = 0;   // a narrowed plan item needs a binding without extras
-    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
+    CHECK_THROWS_AS(r.ex.store_rows(r.m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), r.rep), std::invalid_argument);
   }
   RecordBatch c{std::span<const ColumnDesc>(kTimes)};
   c.append_int(0, 5);
@@ -2537,8 +2537,8 @@ TEST_CASE("dt fold stream: extractors and decode_time share one stream begun by 
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   TimeResolver shared{tp};
-  PlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)};
-  for (PlanExtractor* e : {&a, &x}) e->set_time_stream(&shared), e->set_time_apart(true);
+  ParsePlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)};
+  for (ParsePlanExtractor* e : {&a, &x}) e->set_time_stream(&shared), e->set_time_apart(true);
   // 2020-11-01 01:00-02:00 local happens twice. The sender's previous MSH-7 is 01:59, so this MSH-7 01:02 is 01:02 EST (the
   // fold step) and (A - 55 min, A + 5 min] = (01:07 EDT, 01:07 EST]: OBR 2's 01:05 is the second occurrence, the others the first
   const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
@@ -2558,8 +2558,8 @@ TEST_CASE("dt fold stream: extractors and decode_time share one stream begun by 
   CHECK(!a.decode_time(m, 0, 10, "1", ra));     // MSH-10 (ST): no dt entry
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
   RecordBatch b{std::span<const ColumnDesc>(cols)};
-  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
-  x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
+  x.store_rows(m, b, time_binding(false, 2), std::span<const ParsePlanExtractor::RowRef>(rows), rx);
   REQUIRE(b.rows() == 2);
   const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
   const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
@@ -2586,7 +2586,7 @@ TEST_CASE("dt repeated token: resolved and counted per value (fold by the anchor
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
-  PlanExtractor x{EngineContext(tp)};
+  ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   prior_message(x, "202011010159");   // so this MSH-7 01:02 is 01:02 EST: (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
   const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
@@ -2598,9 +2598,9 @@ TEST_CASE("dt repeated token: resolved and counted per value (fold by the anchor
   REQUIRE(parse(text, m).ok());
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
   RecordBatch b{std::span<const ColumnDesc>(cols)};
-  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {5, 4}, {6, 4}, {8, 7}, {9, 7}, {10, 7}, {11, 7}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {5, 4}, {6, 4}, {8, 7}, {9, 7}, {10, 7}, {11, 7}};
   BatchReport rx;
-  x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+  x.store_rows(m, b, time_binding(false, 2), std::span<const ParsePlanExtractor::RowRef>(rows), rx);
   REQUIRE(b.rows() == 8);
   const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
   const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
@@ -2631,7 +2631,7 @@ TEST_CASE("dt fold stream with extras: store_rows resolves by the anchor; non-ro
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   TimeResolver shared{tp};
-  PlanExtractor y{EngineContext(tp)};
+  ParsePlanExtractor y{EngineContext(tp)};
   y.set_time_stream(&shared);
   const string text = "MSH|^~\\&|APP|FAC|A|B|202011010102||ORU^R01|1|P|2.6\r"
                       "OBR|1|||P^X|||202011010150\rOBX|1|NM|X||1|u||||||||202011010155\r"
@@ -2646,12 +2646,12 @@ TEST_CASE("dt fold stream with extras: store_rows resolves by the anchor; non-ro
     sb.items = {{.tag = kObr, .field = 7, .col = 0, .ncols = 1, .scope = SBk::parent}, {.tag = kObx, .field = 14, .col = 1, .ncols = 1}};
     sb.extras_col = 2;
     sb.store_unbound = unbound;
-    const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
+    const std::vector<ParsePlanExtractor::RowRef> rows = {{2, 1}, {4, 3}};
     shared = TimeResolver{tp};
     shared.begin_message("202011010159", "APP", "FAC");   // ISS-267: the owner begins; MSH-7 01:02 is then 01:02 EST
     shared.begin_message(m);
     BatchReport rx;
-    y.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rx);
+    y.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rx);
     REQUIRE(b.rows() == 2);
     const auto first = [&](const char* s) { return tp.parse(s).utc_ns; };
     const auto second = [&](const char* s) { const TimeValue v = tp.parse(s); return v.utc_ns + std::int64_t{v.fold_seconds} * 1000000000; };
@@ -2701,10 +2701,10 @@ TEST_CASE("core: store_rows with extras: message/parent scalar and text cells re
               {.tag = kObx, .field = 14, .col = 4, .ncols = 1}};
   sb.extras_col = 5;
   sb.store_unbound = true;
-  const std::vector<PlanExtractor::RowRef> rows = {{4, 3}, {5, 3}, {6, 3}, {8, 7}, {9, 7}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{4, 3}, {5, 3}, {6, 3}, {8, 7}, {9, 7}};
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   BatchReport rx;
-  r.ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rx);
+  r.ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rx);
   REQUIRE(b.rows() == 5);
   const auto t = [&](const char* s) { return r.tp.parse(s).utc_ns; };
   const char* const ptext[] = {"P1", "P1", "P1", "P2", "P2"};
@@ -2770,7 +2770,7 @@ TEST_CASE("store_rows: one extractor alternating two bindings equals one extract
   };
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor shared{EngineContext(tp)}, ev{EngineContext(tp)}, ew{EngineContext(tp)};
+  ParsePlanExtractor shared{EngineContext(tp)}, ev{EngineContext(tp)}, ew{EngineContext(tp)};
   RecordBatch sv{std::span<const ColumnDesc>(kVit)}, sw{std::span<const ColumnDesc>(kWav)}, dv{std::span<const ColumnDesc>(kVit)},
       dw{std::span<const ColumnDesc>(kWav)};
   BatchReport rsv, rsw, rdv, rdw;
@@ -2837,7 +2837,7 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
   };
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor shared_v{EngineContext(tp)}, shared_x{EngineContext(tp)};
+  ParsePlanExtractor shared_v{EngineContext(tp)}, shared_x{EngineContext(tp)};
   RecordBatch sv{std::span<const ColumnDesc>(kVit)}, sx{std::span<const ColumnDesc>(kWav)}, dv{std::span<const ColumnDesc>(kVit)},
       dx{std::span<const ColumnDesc>(kWav)};
   BatchReport rsv, rsx, rdv, rdx;
@@ -2849,7 +2849,7 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
     REQUIRE(parse(text, m).ok());
     shared_v.store_rows(m, sv, vit, kObx, rsv);
     shared_x.store_rows(m, sx, ext, kObx, rsx);
-    PlanExtractor fv{EngineContext(tp)}, fx{EngineContext(tp)};   // fresh: nothing cached
+    ParsePlanExtractor fv{EngineContext(tp)}, fx{EngineContext(tp)};   // fresh: nothing cached
     fv.store_rows(m, dv, vit, kObx, rdv);
     fx.store_rows(m, dx, ext, kObx, rdx);
     dec_v += static_cast<long>(fv.decodes());
@@ -2884,13 +2884,13 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // extract/4 equal-work checksum per eval/tests/fixtures file against a committed table (eval/tests/core/extract_oracle.txt), the fast per-change
 // check of the core extract route without the bench: the same walk and plan route as the bench runner's process_eq (benchmark profile
-// eval/benches/profiles/extract4.profile.json value_rules, PlanExtractor::plan, f32/f64 engines, one sequential double sum).
+// eval/benches/profiles/extract4.profile.json value_rules, ParsePlanExtractor::plan, f32/f64 engines, one sequential double sum).
 namespace {
 std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
   const LoadResult lr = load_profile(testutil::read_text(string(HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json"));
   REQUIRE(lr.ok());
   REQUIRE(!lr.profile->value_rules.empty());
-  PlanExtractor ex{EngineContext{}};
+  ParsePlanExtractor ex{EngineContext{}};
   ex.set_value_rules(lr.profile);
   constexpr std::uint32_t kObx = segment_tag("OBX"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"), kObr = segment_tag("OBR");
   double sum = 0;
@@ -2909,7 +2909,7 @@ std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
       if (tg == kObx && m.is_segment(i, kObx)) {
         const std::string_view v = m.field(i, 5), ty = m.field(i, 2);
         if (v.empty() || (ty != "NM" && ty != "NA")) continue;
-        const PlanRef& plan = ex.plan(m, i, 5);
+        const ParsePlanRef& plan = ex.plan(m, i, 5);
         if (plan.n != 1 || plan.e[0].comp != 0) continue;
         if (plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32)) {
           f32buf.assign(v.size() + 1, 0.0f);
@@ -2967,14 +2967,14 @@ TEST_CASE("dt fold by anchor: any permutation of OBR-7, OBR-8 and OBX-14 gives t
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
-  PlanExtractor x{EngineContext(tp)};
+  ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   // (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
   std::vector<std::pair<string, string>> cells = {
       {"202011010105", "-0500"}, {"202011010100", "-0500"}, {"202011010158", "-0400"}, {"202011010107", "-0500"}, {"202011010108", "-0400"}};
   std::sort(cells.begin(), cells.end());
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
-  const std::vector<PlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {4, 1}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{2, 1}, {3, 1}, {4, 1}};
   std::size_t n = 0;
   do {
     x.reset_time_stream();
@@ -2987,7 +2987,7 @@ TEST_CASE("dt fold by anchor: any permutation of OBR-7, OBR-8 and OBX-14 gives t
     REQUIRE(parse(text, m).ok());
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     BatchReport rx;
-    x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(rows), rx);
+    x.store_rows(m, b, time_binding(false, 2), std::span<const ParsePlanExtractor::RowRef>(rows), rx);
     REQUIRE(b.rows() == 3);
     INFO(text);
     const auto at = [&](const std::pair<string, string>& p) { return tp.parse(p.first + p.second).utc_ns; };
@@ -3007,7 +3007,7 @@ TEST_CASE("dt fold by anchor: the sender's flag survives a new batch per store c
   TimeParser tp{*lr.profile};
   const char* const ts[] = {"202011010030", "202011010150", "202011010158", "202011010102", "202011010130", "202011010210", "202011010120"};
   const auto run = [&](bool batch_each) {
-    PlanExtractor x{EngineContext(tp)};
+    ParsePlanExtractor x{EngineContext(tp)};
     constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1]};
     SBk sb;
     sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}};
@@ -3067,7 +3067,7 @@ string fold_msg(const char* ts) {
   return string("MSH|^~\\&|APP|FAC|A|B|") + ts + "||ORU^R01|1|P|2.6\rPID|1||123||Doe\rOBX|1|NM|A||1|u||||||||" + ts;
 }
 // store_message of MSH-7 alone; the MSH-7 cell
-std::int64_t store_msh7(PlanExtractor& x, const char* ts, bool begin_first = false) {
+std::int64_t store_msh7(ParsePlanExtractor& x, const char* ts, bool begin_first = false) {
   const string t = fold_msg(ts);
   Message m;
   REQUIRE(parse(t, m).ok());
@@ -3092,13 +3092,13 @@ TEST_CASE("dt fold by anchor: begin(m) before a store call is the same as the st
   const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","ambiguous_default":"second"}})");
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
-  PlanExtractor a{EngineContext(tp)}, b{EngineContext(tp)};
+  ParsePlanExtractor a{EngineContext(tp)}, b{EngineContext(tp)};
   for (const char* t : {"202011010130", "202011010135", "202011010059", "202011010001", "202011010159", "202011010102", "202011010140"}) {
     INFO(t);
     CHECK(store_msh7(a, t) == store_msh7(b, t, true));
   }
   // the cold start 01:30 is 01:30 EST (second) and stays not sticky: then 01:40 (d = 50 < L - G) is out of order, the first
-  PlanExtractor c{EngineContext(tp)};
+  ParsePlanExtractor c{EngineContext(tp)};
   CHECK(store_msh7(c, "202011010130", true) == tp.parse("202011010130-0500").utc_ns);
   CHECK(store_msh7(c, "202011010140", true) == tp.parse("202011010140-0400").utc_ns);
 }
@@ -3113,7 +3113,7 @@ TEST_CASE("dt fold by anchor: a store call that throws rolls the sender back (fi
   REQUIRE(lr.ok());
   TimeParser tp{*lr.profile};
   const auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
-  const auto bad = [&](PlanExtractor& x, const char* ts, int kind) {
+  const auto bad = [&](ParsePlanExtractor& x, const char* ts, int kind) {
     const string t = fold_msg(ts);
     Message m;
     REQUIRE(parse(t, m).ok());
@@ -3126,9 +3126,9 @@ TEST_CASE("dt fold by anchor: a store call that throws rolls the sender back (fi
       sb.extras_col = SBk::kNoExtras;
       sb.store_unbound = false;
       RecordBatch b{std::span<const ColumnDesc>(cols)};
-      const std::vector<PlanExtractor::RowRef> rows = {{2}};
-      const PlanExtractor::ScopeFill boom = [](std::size_t, std::size_t) { throw std::runtime_error("fill failed"); };
-      CHECK_THROWS_AS(x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0, boom), std::runtime_error);
+      const std::vector<ParsePlanExtractor::RowRef> rows = {{2}};
+      const ParsePlanExtractor::ScopeFill boom = [](std::size_t, std::size_t) { throw std::runtime_error("fill failed"); };
+      CHECK_THROWS_AS(x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0, boom), std::runtime_error);
     } else if (kind == 1) {   // store_message: a non-nullable column gets no value: the column check throws
       constexpr ColumnDesc cols[] = {kTimes[0], kTimes[1], {"i", HL7C_T_INT32, HL7C_T_INT32, false}, kExtras};
       sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 2}, {.tag = kMsh, .field = 10, .col = 2, .ncols = 1, .kind = SBk::text}};
@@ -3146,24 +3146,24 @@ TEST_CASE("dt fold by anchor: a store call that throws rolls the sender back (fi
       CHECK_THROWS_AS(x.store_message(m, b, sb, rep), std::invalid_argument);
     }
   };
-  PlanExtractor clean{EngineContext(tp)};
+  ParsePlanExtractor clean{EngineContext(tp)};
   for (const char* t : {"202011010059", "202011010001", "202011010159"}) store_msh7(clean, t);
   CHECK(store_msh7(clean, "202011010102") == at("202011010102-0400"));   // ambiguous: first
   for (int kind = 0; kind < 3; ++kind) {
     INFO("kind " << kind);
-    PlanExtractor x{EngineContext(tp)};
+    ParsePlanExtractor x{EngineContext(tp)};
     store_msh7(x, "202011010059");
     bad(x, "202011010001", kind);   // rolled back: the delay is not learned
     store_msh7(x, "202011010159");
     CHECK(store_msh7(x, "202011010102") == at("202011010102-0500"));   // the fold step
-    PlanExtractor y{EngineContext(tp)};
+    ParsePlanExtractor y{EngineContext(tp)};
     store_msh7(y, "202011010059");
     bad(y, "202011010001", kind);
     store_msh7(y, "202011010001");  // re-stored: as the clean run
     store_msh7(y, "202011010159");
     CHECK(store_msh7(y, "202011010102") == at("202011010102-0400"));
     // a caller's begin(m) then a throwing store call: the message stays begun (as the caller left it), the store call adds nothing
-    PlanExtractor z{EngineContext(tp)};
+    ParsePlanExtractor z{EngineContext(tp)};
     store_msh7(z, "202011010059");
     {
       const string t = fold_msg("202011010001");
@@ -3306,32 +3306,32 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
   const string text = head + "OBX|1|NM|A||1\rOBX|2|NM|B||2\rOBX|3|NM|C||3";
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor ex{EngineContext(tp)};
+  ParsePlanExtractor ex{EngineContext(tp)};
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   Message m;
   BatchReport rep;
 
   SECTION("store_rows: a fill callback throws on the second row") {
     REQUIRE(parse(text, m).ok());
-    const std::vector<PlanExtractor::RowRef> rows = {{2}, {3}, {4}};
+    const std::vector<ParsePlanExtractor::RowRef> rows = {{2}, {3}, {4}};
     std::size_t calls = 0;
-    const PlanExtractor::ScopeFill boom = [&](std::size_t, std::size_t seg) {
+    const ParsePlanExtractor::ScopeFill boom = [&](std::size_t, std::size_t seg) {
       if (++calls == 2) throw std::runtime_error("fill failed");
       b.append_int(3, static_cast<std::int64_t>(seg));
     };
-    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
     CHECK(b.rows() == 0);
     check_closed(b);
     // a first complete message, then a failing one: the cut goes back to rows() == 3, not 0
     calls = 100;
-    const PlanExtractor::ScopeFill good = [&](std::size_t, std::size_t seg) { b.append_int(3, static_cast<std::int64_t>(seg)); };
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,good);
+    const ParsePlanExtractor::ScopeFill good = [&](std::size_t, std::size_t seg) { b.append_int(3, static_cast<std::int64_t>(seg)); };
+    ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0,good);
     REQUIRE(b.rows() == 3);
     calls = 0;
-    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
+    CHECK_THROWS_AS(ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0,boom), std::runtime_error);
     CHECK(b.rows() == 3);
     check_closed(b);
-    ex.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, 0,good);
+    ex.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, 0,good);
     REQUIRE(b.rows() == 6);
     check_closed(b);
     for (std::size_t r = 0; r < 6; ++r) {
@@ -3345,7 +3345,7 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
     // (ISS-271: invalid UTF-8 no longer throws.) Column 2 is a non-nullable int32: the text item bound to it stores nothing (not a string
     // column), so finish_row appends a null there and the column check throws after columns 0 and 1 were written.
     REQUIRE(parse(head, m).ok());
-    PlanExtractor::StoreBinding mb = sb;
+    ParsePlanExtractor::StoreBinding mb = sb;
     mb.items.pop_back();   // no fill item: store_message has no callback
     mb.extras_col = 3;
     constexpr ColumnDesc mcols[] = {cols[0], cols[1], {"i", HL7C_T_INT32, HL7C_T_INT32, false}, cols[4]};
@@ -3378,7 +3378,7 @@ TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or 
   const string head = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||" + bad + "\r";
   const auto prof = utc_profile();
   TimeParser tp{*prof};
-  PlanExtractor ex{EngineContext(tp)};
+  ParsePlanExtractor ex{EngineContext(tp)};
   ex.set_trusted_text(false);
   Message m;
   BatchReport rep;
@@ -3493,21 +3493,21 @@ TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding w
   REQUIRE(parse(t1, m1).ok());
   REQUIRE(parse(t2, m2).ok());
   REQUIRE(parse(t3, m3).ok());
-  using RR = PlanExtractor::RowRef;
+  using RR = ParsePlanExtractor::RowRef;
   const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {8, 5}, {9, 5}}, rows2 = {{3, 2}, {4, 2}}, rows3 = {};
   const auto prof = utc_profile();
   TimeParser tp{*prof};
   RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
-  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  ParsePlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
   BatchReport rx, rn;
   int fills = 0, fail_at = -1;
   const auto fill = [&](RecordBatch& b) {
-    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
+    return ParsePlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
       if (++fills == fail_at) throw std::runtime_error("fill failed");
       b.append_i32(7, static_cast<std::int32_t>(seg));
     });
   };
-  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const ParsePlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
   const Message* ms[] = {&m1, &m2, &m3};
   const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
   std::size_t failed = 0;
@@ -3520,7 +3520,7 @@ TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding w
     const std::span<const RR> rows(*rs[w]);
     for (int side = 0; side < 2; ++side) {
       fills = 0, fail_at = fail ? 3 : -1;
-      PlanExtractor& e = side ? en : ex;
+      ParsePlanExtractor& e = side ? en : ex;
       RecordBatch& b = side ? bn : bx;
       if (fail) {
         CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx), std::runtime_error);
@@ -3585,21 +3585,21 @@ TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copie
   REQUIRE(parse(t1, m1).ok());
   REQUIRE(parse(t2, m2).ok());
   REQUIRE(parse(t3, m3).ok());
-  using RR = PlanExtractor::RowRef;
+  using RR = ParsePlanExtractor::RowRef;
   const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}, {7, 5}, {9, 8}}, rows2 = {{3, 2}}, rows3 = {};
   const auto prof = utc_profile();
   TimeParser tp{*prof};
   RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
-  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  ParsePlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
   BatchReport rx, rn;
   int fills = 0, fail_at = -1;
   const auto fill = [&](RecordBatch& b) {
-    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
+    return ParsePlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t seg) {
       if (++fills == fail_at) throw std::runtime_error("fill failed");
       b.append_i32(7, static_cast<std::int32_t>(seg));
     });
   };
-  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const ParsePlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
   const Message* ms[] = {&m1, &m2, &m3};
   const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
   for (int call = 0; call < 50; ++call) {
@@ -3609,7 +3609,7 @@ TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copie
     const std::span<const RR> rows(*rs[w]);
     for (int side = 0; side < 2; ++side) {
       fills = 0, fail_at = fail ? 3 : -1;
-      PlanExtractor& e = side ? en : ex;
+      ParsePlanExtractor& e = side ? en : ex;
       RecordBatch& b = side ? bn : bx;
       if (fail) {
         CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx), std::runtime_error);
@@ -3704,7 +3704,7 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
   constexpr int kMessages = 300;
   for (const int g : {1, 100}) {
     INFO("g" << g);
-    PlanExtractor en{EngineContext(tp)}, ef{EngineContext(tp)}, ex{EngineContext(tp)};
+    ParsePlanExtractor en{EngineContext(tp)}, ef{EngineContext(tp)}, ex{EngineContext(tp)};
     BatchReport rn, rf, rx;
     std::optional<RecordBatch> bn, bf, bx;
     bool used = false;
@@ -3735,16 +3735,16 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
       Message m;
       REQUIRE(parse(t, m).ok());
       const bool trusted = valid_utf8(t) && i % 2 == 0;
-      std::vector<PlanExtractor::RowRef> rows;
-      std::size_t parent = PlanExtractor::kNoSegment;
+      std::vector<ParsePlanExtractor::RowRef> rows;
+      std::size_t parent = ParsePlanExtractor::kNoSegment;
       for (std::size_t s = 0; s < m.segment_count(); ++s) {
         if (m.tag(s) == kObrT) parent = s;
         else if (m.tag(s) == kObx) rows.push_back({s, parent});
       }
-      const auto store = [&](PlanExtractor& e, RecordBatch& b, const SBk& sb, BatchReport& r) {
+      const auto store = [&](ParsePlanExtractor& e, RecordBatch& b, const SBk& sb, BatchReport& r) {
         e.set_trusted_text(trusted);
-        const PlanExtractor::ScopeFill fill = [&b](std::size_t, std::size_t seg) { b.append_i32(12, static_cast<std::int32_t>(seg)); };
-        e.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), r, static_cast<std::size_t>(i), fill);
+        const ParsePlanExtractor::ScopeFill fill = [&b](std::size_t, std::size_t seg) { b.append_i32(12, static_cast<std::int32_t>(seg)); };
+        e.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), r, static_cast<std::size_t>(i), fill);
       };
       store(en, *bn, sn, rn);
       store(ef, *bf, sf, rf);
@@ -3798,21 +3798,21 @@ TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; run
   REQUIRE(parse(t1, m1).ok());
   REQUIRE(parse(t2, m2).ok());
   REQUIRE(parse(t3, m3).ok());
-  using RR = PlanExtractor::RowRef;
+  using RR = ParsePlanExtractor::RowRef;
   const std::vector<RR> rows1 = {{3, 2}, {4, 2}, {6, 5}}, rows2 = {{3, 2}}, rows3 = {};
   const auto prof = utc_profile();
   TimeParser tp{*prof};
   RecordBatch bx{std::span<const ColumnDesc>(cols)}, bn{std::span<const ColumnDesc>(cols, kBound)};
-  PlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
+  ParsePlanExtractor ex{EngineContext(tp)}, en{EngineContext(tp)};
   BatchReport rx, rn;
   int fills = 0, fail_at = -1;
   const auto fill = [&](RecordBatch& b) {
-    return PlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t) {
+    return ParsePlanExtractor::ScopeFill([&fills, &fail_at, &b](std::size_t, std::size_t) {
       if (++fills == fail_at) throw std::runtime_error("fill failed");
       b.append_null(5);
     });
   };
-  const PlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
+  const ParsePlanExtractor::ScopeFill fx = fill(bx), fn = fill(bn);
   const Message* ms[] = {&m1, &m2, &m3};
   const std::vector<RR>* rs[] = {&rows1, &rows2, &rows3};
   std::vector<std::int32_t> eord, eseg, elen;
@@ -3823,13 +3823,13 @@ TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; run
     const int w = call % 5 == 3 ? 1 : call % 7 == 4 ? 2 : 0;
     const bool fail = call == 12 || call == 29;   // a throw in the second row's fill: the meta cells of every row already written
     const std::span<const RR> rows(*rs[w]);
-    PlanExtractor::RowMeta meta;
+    ParsePlanExtractor::RowMeta meta;
     meta.ordinal = 100 * call;   // a base per call, not a running count
     meta.offset = 1000000007LL * (call + 1);
     meta.length = 50 + call;
     for (int side = 0; side < 2; ++side) {
       fills = 0, fail_at = fail ? 2 : -1;
-      PlanExtractor& e = side ? en : ex;
+      ParsePlanExtractor& e = side ? en : ex;
       RecordBatch& b = side ? bn : bx;
       if (fail) {
         CHECK_THROWS_AS(e.store_rows(*ms[w], b, side ? sn : sx, rows, side ? rn : rx, 0, side ? fn : fx, meta), std::runtime_error);
@@ -3872,7 +3872,7 @@ TEST_CASE("row metadata kinds: ordinal, segment, offset and length per call; run
   // the message path (store_message: one open row, closed by the caller) gets the same meta cells; row_segment is -1
   RecordBatch mx{std::span<const ColumnDesc>(cols)}, mn{std::span<const ColumnDesc>(cols, kBound)};
   for (int call = 0; call < 3; ++call) {
-    PlanExtractor::RowMeta meta;
+    ParsePlanExtractor::RowMeta meta;
     meta.ordinal = 7 + call;
     meta.offset = 5000000000LL + call;
     meta.length = 90 + call;
@@ -3919,7 +3919,7 @@ string fold_text(const FoldCase& c, const char* msh7, const char* app = "APP", c
   return s;
 }
 std::int64_t at_off(const TimeParser& tp, const char* local, const char* off) { return tp.parse(string(local) + off).utc_ns; }
-const std::vector<PlanExtractor::RowRef> kFoldRows = {{2, 1}, {3, 1}, {4, 1}, {5, 1}};
+const std::vector<ParsePlanExtractor::RowRef> kFoldRows = {{2, 1}, {3, 1}, {4, 1}, {5, 1}};
 // rows r0.. of [obr7, obr8, obx14] hold the picks of fold_text: OBR F / S, OBX F, F, S, S
 void check_fold_rows(const RecordBatch& b, std::size_t r0, const TimeParser& tp, const FoldCase& c) {
   const char* off[4] = {c.first_off, c.first_off, c.second_off, c.second_off};
@@ -3941,16 +3941,16 @@ TEST_CASE("dt rule 5: a message spanning the rollback without a usable anchor, a
     for (const char* msh7 : {c.far, ""})
       for (const bool run : {false, true}) {
         INFO(c.zone << " MSH-7 [" << msh7 << "] run " << run);
-        PlanExtractor x{EngineContext(tp)};
+        ParsePlanExtractor x{EngineContext(tp)};
         x.set_time_apart(true);
         RecordBatch b{std::span<const ColumnDesc>(cols)};
         if (run) {   // a batch with rows: the dt items are run items (ISS-274); another sender, no fold
           Message p;
           REQUIRE(parse("MSH|^~\\&|PRE|FAC|A|B|20200601120000||ORU^R01|0|P|2.6\rOBR|1|||P^X|||20200601115000|20200601115500\r"
                         "OBX|1|NM|X||1|u||||||||20200601115800", p).ok());
-          const std::vector<PlanExtractor::RowRef> pr = {{2, 1}};
+          const std::vector<ParsePlanExtractor::RowRef> pr = {{2, 1}};
           BatchReport rp;
-          x.store_rows(p, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(pr), rp);
+          x.store_rows(p, b, time_binding(false, 2), std::span<const ParsePlanExtractor::RowRef>(pr), rp);
           REQUIRE(b.rows() == 1);
         }
         const auto r0 = b.rows();
@@ -3958,7 +3958,7 @@ TEST_CASE("dt rule 5: a message spanning the rollback without a usable anchor, a
         Message m;
         REQUIRE(parse(text, m).ok());
         BatchReport rx;
-        x.store_rows(m, b, time_binding(false, 2), std::span<const PlanExtractor::RowRef>(kFoldRows), rx);
+        x.store_rows(m, b, time_binding(false, 2), std::span<const ParsePlanExtractor::RowRef>(kFoldRows), rx);
         REQUIRE(b.rows() == r0 + 4);
         if (run) CHECK(b.run_token() != 0);
         b.trim_runs();
@@ -3984,8 +3984,8 @@ TEST_CASE("dt rule 5: two extractors on one stream and decode_time give the same
       for (const bool dt_first : {true, false}) {
         INFO(c.zone << " a first " << a_first << " decode_time first " << dt_first);
         TimeResolver shared{tp};
-        PlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)}, h{EngineContext(tp)};
-        for (PlanExtractor* e : {&a, &x, &h}) e->set_time_stream(&shared), e->set_time_apart(true);
+        ParsePlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)}, h{EngineContext(tp)};
+        for (ParsePlanExtractor* e : {&a, &x, &h}) e->set_time_stream(&shared), e->set_time_apart(true);
         shared.begin_message(m);   // the owner begins the message
         h.begin(m);
         std::optional<TimeValue> d4, d8;
@@ -3997,8 +3997,8 @@ TEST_CASE("dt rule 5: two extractors on one stream and decode_time give the same
         RecordBatch ba{std::span<const ColumnDesc>(ca)}, bx{std::span<const ColumnDesc>(cx)};
         if (dt_first) dec();
         for (int k = 0; k < 2; ++k) {
-          if ((k == 0) == a_first) a.store_rows(m, ba, sa, std::span<const PlanExtractor::RowRef>(kFoldRows), ra);
-          else x.store_rows(m, bx, sx, std::span<const PlanExtractor::RowRef>(kFoldRows), rx);
+          if ((k == 0) == a_first) a.store_rows(m, ba, sa, std::span<const ParsePlanExtractor::RowRef>(kFoldRows), ra);
+          else x.store_rows(m, bx, sx, std::span<const ParsePlanExtractor::RowRef>(kFoldRows), rx);
         }
         if (!dt_first) dec();
         REQUIRE(ba.rows() == 4);
@@ -4032,28 +4032,28 @@ TEST_CASE("dt rule 5: a store call throwing after the scan rolls the scan back",
   Message m1, m2;
   REQUIRE(parse(t1, m1).ok());
   REQUIRE(parse(t2, m2).ok());
-  const std::vector<PlanExtractor::RowRef> r2 = {{2, 1}};
+  const std::vector<ParsePlanExtractor::RowRef> r2 = {{2, 1}};
   for (const bool fail : {true, false}) {
     INFO("fail " << fail);
-    PlanExtractor x{EngineContext(tp)};
+    ParsePlanExtractor x{EngineContext(tp)};
     x.set_time_apart(true);
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     int fills = 0;
-    const PlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
+    const ParsePlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
       if (fail && ++fills == 4) throw std::runtime_error("fill failed");   // the last row: the fold cells before it are resolved
       b.append_i32(3, static_cast<std::int32_t>(seg));
     };
     BatchReport rx;
     if (fail) {
-      CHECK_THROWS_AS(x.store_rows(m1, b, sb, std::span<const PlanExtractor::RowRef>(kFoldRows), rx, 0, fill), std::runtime_error);
+      CHECK_THROWS_AS(x.store_rows(m1, b, sb, std::span<const ParsePlanExtractor::RowRef>(kFoldRows), rx, 0, fill), std::runtime_error);
       CHECK(rx.time[static_cast<int>(TimeCounter::fold_second)] > 0);   // a rule 5 pick (the scan) came before the throw
       CHECK(b.rows() == 0);
     } else {
-      x.store_rows(m1, b, sb, std::span<const PlanExtractor::RowRef>(kFoldRows), rx, 0, fill);
+      x.store_rows(m1, b, sb, std::span<const ParsePlanExtractor::RowRef>(kFoldRows), rx, 0, fill);
     }
     const auto r0 = b.rows();
     BatchReport r;
-    x.store_rows(m2, b, sb, std::span<const PlanExtractor::RowRef>(r2), r, 0, fill);
+    x.store_rows(m2, b, sb, std::span<const ParsePlanExtractor::RowRef>(r2), r, 0, fill);
     REQUIRE(b.rows() == r0 + 1);
     const char* off = fail ? c.first_off : c.second_off;
     CHECK(cell<std::int64_t>(b, 0, r0) == at_off(tp, "202011010105", off));
@@ -4076,8 +4076,8 @@ string anomaly_text(const char* app, const char* msh7, const char* ctl, const ch
   for (const char* t : x14) s += string("\rOBX|1|NM|X||1|u||||||||") + t;
   return s;
 }
-std::vector<PlanExtractor::RowRef> obx_rows(const Message& m) {
-  std::vector<PlanExtractor::RowRef> r;
+std::vector<ParsePlanExtractor::RowRef> obx_rows(const Message& m) {
+  std::vector<ParsePlanExtractor::RowRef> r;
   for (std::size_t i = 2; i < m.segment_count(); ++i) r.push_back({i, 1});
   return r;
 }
@@ -4126,7 +4126,7 @@ TEST_CASE("dt fold counters: each kind counted once per message by a store call 
     const auto prof = zone_profile(c.zone);
     const TimeParser tp{*prof};
     for (const bool run : {false, true}) {
-      PlanExtractor x{EngineContext(tp)};
+      ParsePlanExtractor x{EngineContext(tp)};
       x.set_time_apart(true);
       RecordBatch one{std::span<const ColumnDesc>(cols)};
       int i = 0;
@@ -4138,7 +4138,7 @@ TEST_CASE("dt fold counters: each kind counted once per message by a store call 
         RecordBatch fresh{std::span<const ColumnDesc>(cols)};
         const auto rows = obx_rows(m);
         BatchReport rep;
-        x.store_rows(m, run ? one : fresh, sb, std::span<const PlanExtractor::RowRef>(rows), rep, static_cast<std::size_t>(i));
+        x.store_rows(m, run ? one : fresh, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, static_cast<std::size_t>(i));
         CHECK(f5(rep.time) == st.want);
       }
     }
@@ -4157,7 +4157,7 @@ TEST_CASE("dt fold counters: an in-order stream through the fall-back counts zer
   for (const auto& [zone, ts] : zones) {
     const auto prof = zone_profile(zone);
     const TimeParser tp{*prof};
-    PlanExtractor x{EngineContext(tp)};
+    ParsePlanExtractor x{EngineContext(tp)};
     x.set_time_apart(true);
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     int i = 0;
@@ -4168,7 +4168,7 @@ TEST_CASE("dt fold counters: an in-order stream through the fall-back counts zer
       REQUIRE(parse(text, m).ok());
       const auto rows = obx_rows(m);
       BatchReport rep;
-      x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep);
+      x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep);
       CHECK(f5(rep.time) == F5{});
     }
   }
@@ -4188,16 +4188,16 @@ TEST_CASE("dt fold counters: a store call that throws adds nothing", "[extract][
   Message m1, m2;   // views into t1, t2
   REQUIRE(parse(t1, m1).ok());
   REQUIRE(parse(t2, m2).ok());
-  PlanExtractor x{EngineContext(tp)};
+  ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   bool fail = false;
-  const PlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
+  const ParsePlanExtractor::ScopeFill fill = [&](std::size_t, std::size_t seg) {
     if (fail) throw std::runtime_error("fill failed");
     b.append_i32(3, static_cast<std::int32_t>(seg));
   };
   const auto rows = obx_rows(m1);
-  const std::span<const PlanExtractor::RowRef> rr(rows);
+  const std::span<const ParsePlanExtractor::RowRef> rr(rows);
   BatchReport rep;
   x.store_rows(m1, b, sb, rr, rep, 0, fill);
   CHECK(f5(rep.time) == F5{0, 0, 0, 0, 1});
@@ -4238,11 +4238,11 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
   // the extractor on its own stream: OBR-7, OBR-8, OBX-14 of each OBX row (segments: MSH, PID, PV1, OBR, OBX)
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
   SBk sb = time_binding(false, 2);
-  const std::vector<PlanExtractor::RowRef> rows = {{4, 3}};
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{4, 3}};
   for (const bool dt_first : {true, false})
     for (const unsigned dt_field : {7u, 8u}) {
       INFO("decode_time first " << dt_first << " OBR-" << dt_field);
-      PlanExtractor x{EngineContext(tp)};
+      ParsePlanExtractor x{EngineContext(tp)};
       x.set_time_apart(true);
       RecordBatch b{std::span<const ColumnDesc>(cols)};
       BatchReport rep;
@@ -4256,7 +4256,7 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
           dec();
           if (k == 0) CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == 0);   // not counted yet
         }
-        x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, k++);
+        x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, k++);
         if (!dt_first) dec();
       }
       CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
@@ -4286,7 +4286,7 @@ TEST_CASE("dt fold counters: one message in two store calls: the end check sees 
   CHECK(want == 1);
   constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
   SBk sb = time_binding(false, 2);
-  PlanExtractor x{EngineContext(tp)};
+  ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   BatchReport rep;
@@ -4294,9 +4294,9 @@ TEST_CASE("dt fold counters: one message in two store calls: the end check sees 
   for (const string& t : stream) {
     Message m;
     REQUIRE(parse(t, m).ok());
-    const std::vector<PlanExtractor::RowRef> first = {{4, 3}}, second = {{6, 5}};
-    x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(first), rep, k);
-    if (m.segment_count() > 5) x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(second), rep, k);
+    const std::vector<ParsePlanExtractor::RowRef> first = {{4, 3}}, second = {{6, 5}};
+    x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(first), rep, k);
+    if (m.segment_count() > 5) x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(second), rep, k);
     ++k;
   }
   CHECK(rep.time[static_cast<std::size_t>(TimeCounter::fold_end_before_start)] == want);
@@ -4311,7 +4311,7 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   const TimeParser tp{*prof};
   std::vector<string> lines;
   const auto sink = [](void* user, const char* line) { static_cast<std::vector<string>*>(user)->emplace_back(line); };
-  const auto feed = [&](PlanExtractor& x) {
+  const auto feed = [&](ParsePlanExtractor& x) {
     RecordBatch b{std::span<const ColumnDesc>(cols)};
     std::size_t i = 40;
     for (const auto& [msh7, x14] : {std::pair<const char*, const char*>{"202011010150", "202011010030"}, {"202011010140", "202011010030"}}) {
@@ -4320,10 +4320,10 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
       REQUIRE(parse(t, m).ok());
       const auto rows = obx_rows(m);
       BatchReport rep;
-      x.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep, i++);
+      x.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep, i++);
     }
   };
-  PlanExtractor x{EngineContext(tp)};
+  ParsePlanExtractor x{EngineContext(tp)};
   x.set_debug_log(sink, &lines);
   feed(x);
   CHECK(lines == std::vector<string>{"hl7core: fold_unresolved message 40 MSH[1]-7 (rule 6)",
@@ -4331,14 +4331,14 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   for (const string& l : lines) CHECK(l.find("2020") == string::npos);
   // off again: no lines
   lines.clear();
-  PlanExtractor y{EngineContext(tp)};
+  ParsePlanExtractor y{EngineContext(tp)};
   y.set_debug_log(sink, &lines);
   y.set_debug_log(nullptr, nullptr);
   feed(y);
   CHECK(lines.empty());
   // a shared stream: the extractor's sink is its own stream's, not the shared one's; the owner counts and logs
   TimeResolver shared{tp};
-  PlanExtractor z{EngineContext(tp)};
+  ParsePlanExtractor z{EngineContext(tp)};
   z.set_time_stream(&shared);
   z.set_debug_log(sink, &lines);
   const string t = anomaly_text("A", "202011010150", "C1", "", "", {"202011010030"});
@@ -4348,15 +4348,15 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   const auto rows = obx_rows(m);
   RecordBatch b{std::span<const ColumnDesc>(cols)};
   BatchReport rep;
-  z.store_rows(m, b, sb, std::span<const PlanExtractor::RowRef>(rows), rep);
+  z.store_rows(m, b, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rep);
   CHECK(f5(rep.time) == F5{});   // a shared stream is counted by its owner only
   CHECK(lines.empty());
 }
 
 // frugal: verifies ISS-310
 TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type, record_length range) and text-item resolution") {
-  using SB = PlanExtractor::StoreBinding;
-  using SE = PlanExtractor::StoreError;
+  using SB = ParsePlanExtractor::StoreBinding;
+  using SE = ParsePlanExtractor::StoreError;
   constexpr ColumnDesc kI32 = {"i", HL7C_T_INT32, HL7C_T_INT32, false}, kI64 = {"o", HL7C_T_INT64, HL7C_T_INT64, false};
   constexpr ColumnDesc kStr = {"s", HL7C_T_STRING, HL7C_T_STRING, true};
   const string text = msg("2.6", "OBX|1|NM|X^Y||12.5");
@@ -4368,14 +4368,14 @@ TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type
     sb.extras_col = 4;
     return sb;
   };
-  const auto run = [&](SB sb, std::span<const ColumnDesc> cd, std::string_view t, PlanExtractor::StoreCounts& n) {
+  const auto run = [&](SB sb, std::span<const ColumnDesc> cd, std::string_view t, ParsePlanExtractor::StoreCounts& n) {
     Rig r;
     RecordBatch b{cd};
-    const auto s = r.ex.store_record(t, r.m, b, sb, PlanExtractor::kNoRowTag, r.rep, n);
+    const auto s = r.ex.store_record(t, r.m, b, sb, ParsePlanExtractor::kNoRowTag, r.rep, n);
     if (s.error != SE::none) CHECK(b.rows() == 0);
     return s;
   };
-  PlanExtractor::StoreCounts n;
+  ParsePlanExtractor::StoreCounts n;
   SECTION("ok: one row, counted") {
     const auto s = run(binding(), cols, text, n);
     CHECK(s.error == SE::none);
@@ -4442,11 +4442,11 @@ TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type
     sb.extras_col = 1;
     const ColumnDesc sx[] = {kStr, kExtras};
     RecordBatch b{std::span<const ColumnDesc>(sx)};
-    REQUIRE(r.ex.store_record(text, r.m, b, sb, PlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
+    REQUIRE(r.ex.store_record(text, r.m, b, sb, ParsePlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
     CHECK(sb.items[0].kind == SB::text);
     CHECK(b.column(0).offsets[1] - b.column(0).offsets[0] == 3);   // "X^Y" whole
     RecordBatch f{std::span<const ColumnDesc>(kF32X)};
-    REQUIRE(r.ex.store_record(text, r.m, f, sb, PlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
+    REQUIRE(r.ex.store_record(text, r.m, f, sb, ParsePlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
     CHECK(sb.items[0].kind == SB::plan);
   }
   SECTION("row mode: one row per row_tag segment") {
@@ -4456,7 +4456,7 @@ TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type
     Rig r;
     SB sb = binding();
     RecordBatch b{std::span<const ColumnDesc>(cols)};
-    PlanExtractor::StoreCounts m;
+    ParsePlanExtractor::StoreCounts m;
     REQUIRE(r.ex.store_record(two, r.m, b, sb, kObx, r.rep, m).error == SE::none);
     CHECK(m.rows == 2);
     CHECK(b.rows() == 2);
@@ -4487,10 +4487,10 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
   const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
   const auto idx_of = [&](std::vector<string> names) -> std::size_t {
-    PlanExtractor x{EngineContext()};
+    ParsePlanExtractor x{EngineContext()};
     try {
       x.open_site(lr.profile, names);
-    } catch (const PlanExtractor::SiteOutputError& e) {
+    } catch (const ParsePlanExtractor::SiteOutputError& e) {
       return e.index;
     }
     return 999;
@@ -4500,7 +4500,7 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
   CHECK(idx_of({"adt"}) == 0);   // the adt kind is not an output name: adt_event is
 
   {  // no names: every output in take() order, with its record
-    PlanExtractor x{EngineContext()};
+    ParsePlanExtractor x{EngineContext()};
     x.open_site(lr.profile, std::span<const string>());
     std::vector<string> want = x.site_bed_names();
     for (const SessionFixedOutput& f : SessionOutputs::fixed()) want.emplace_back(f.name);
@@ -4524,7 +4524,7 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
     INFO(c.names[0]);
     const auto msgs = site_msgs();
     Session ref(lr.profile, c.opt);
-    PlanExtractor x{EngineContext()};
+    ParsePlanExtractor x{EngineContext()};
     x.open_site(lr.profile, c.names);
     std::vector<RecordBatch> mine;
     for (const auto& o : x.site_outputs()) mine.emplace_back(o.record);

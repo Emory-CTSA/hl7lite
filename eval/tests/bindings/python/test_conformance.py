@@ -59,7 +59,7 @@ def run_session(fx):
 
 
 def run_extract(fx):
-    e = hl7core.Extractor()
+    e = hl7core.ParsePlanExtractor()
     e.set_dictionaries(obx3=True)
     e.bind("MSH", 7, 0, 3)
     e.bind("OBX", 2, 3, 2)

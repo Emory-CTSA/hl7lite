@@ -18,23 +18,23 @@
 namespace hl7core {
 
 // ===== D14/D15 plan tables (REQ-064, DES-044): the H7FE2 file, its runtime builder and the built-in view =====================
-// A plan is a short list of PlanEntry {comp, sub, engine, target}: comp 0 = the engine streams the whole field; comp c / sub s =
+// A plan is a short list of ParsePlanEntry {comp, sub, engine, target}: comp 0 = the engine streams the whole field; comp c / sub s =
 // component c / subcomponent s (sub 0 = the component text with its subcomponents). A field entry of the table is one plan id.
 // Plans that use an engine that is not built (dec, i64, tod, code, cmp, date32, b64) resolve to the empty plan. File layout and the
 // perfect hash: tools/codegen/gen_routing_tables.py. Level 2 (and level 1 through OBX.2) of the router; slicing a field is slicer.hpp.
 
-struct PlanEntry {
+struct ParsePlanEntry {
   std::uint8_t comp = 0, sub = 0, engine = 0, target = 0;   // engine: EngineId value, 255 = not in engine_ids.yaml; target: index into kPlanRoutingTargets
 };
-static_assert(sizeof(PlanEntry) == 4);
+static_assert(sizeof(ParsePlanEntry) == 4);
 inline constexpr std::uint8_t kUnbuiltEngine = 255;
 inline constexpr unsigned kPlanRoutingMaxField = 96;
 
 // A resolved plan: empty (n == 0) for the none plan and for every plan with an unbuilt engine. `id` is the table's plan id (255: a
 // plan made from a profile `engine` key, see ValueRule).
-// `shape` is the slicer's dispatch (plan_shape): 0 = not classified (slice_field classifies per call).
-enum : std::uint8_t { kShapeUnknown = 0, kShapeC1 = 1, kShapeStream = 2, kShapeMixed = 3, kShapeA = 4 };   // A: no whole-field entry; maxc in PlanRef
-inline std::uint8_t plan_shape(const PlanEntry* e, unsigned n) {
+// `shape` is the slicer's dispatch (parse_plan_shape): 0 = not classified (slice_field classifies per call).
+enum : std::uint8_t { kShapeUnknown = 0, kShapeC1 = 1, kShapeStream = 2, kShapeMixed = 3, kShapeA = 4 };   // A: no whole-field entry; maxc in ParsePlanRef
+inline std::uint8_t parse_plan_shape(const ParsePlanEntry* e, unsigned n) {
   bool c1 = true, stream = true, any0 = false;
   for (unsigned i = 0; i < n; ++i) {
     c1 = c1 && e[i].comp == 1 && e[i].sub == 0;
@@ -43,17 +43,17 @@ inline std::uint8_t plan_shape(const PlanEntry* e, unsigned n) {
   }
   return n == 0 ? kShapeMixed : c1 ? kShapeC1 : stream ? kShapeStream : any0 ? kShapeMixed : kShapeA;
 }
-inline std::uint8_t plan_maxc(const PlanEntry* e, unsigned n) {
+inline std::uint8_t parse_plan_maxc(const ParsePlanEntry* e, unsigned n) {
   unsigned m = 0;
   for (unsigned i = 0; i < n; ++i) m = e[i].comp > m ? e[i].comp : m;
   return static_cast<std::uint8_t>(m);
 }
-struct PlanRef {
-  const PlanEntry* e = nullptr;
+struct ParsePlanRef {
+  const ParsePlanEntry* e = nullptr;
   std::uint8_t n = 0, id = 0, shape = kShapeUnknown, maxc = 0;
   bool none() const { return n == 0; }
-  const PlanEntry* begin() const { return e; }
-  const PlanEntry* end() const { return e + n; }
+  const ParsePlanEntry* begin() const { return e; }
+  const ParsePlanEntry* end() const { return e + n; }
   // The engine of a plan with exactly one entry else none.
   EngineId single_engine() const { return n == 1 && e[0].engine < kEngineIdCount ? static_cast<EngineId>(e[0].engine) : EngineId::none; }
 };
@@ -73,7 +73,7 @@ const char* plan_routing_err_name(PlanRoutingErr e);   // fixed ASCII
 // Build input (and the decoded form of a table, PlanRoutingTable::spec()). Plan ids are positions in `plans`; plan 0 is `none`.
 struct ParsePlanSpec {
   std::string name;   // ASCII, at most 16 bytes
-  std::vector<PlanEntry> entries;
+  std::vector<ParsePlanEntry> entries;
   bool unbuilt = false, narrowing = false;
 };
 struct PlanRoutingSegSpec {
@@ -126,7 +126,7 @@ class PlanRoutingTable {
   unsigned plan_count() const { return static_cast<unsigned>(plans_.size()); }
   std::string_view plan_name(unsigned id) const { return id < plans_.size() ? std::string_view(plans_[id].name) : std::string_view(); }
   int plan_id(std::string_view name) const;   // -1 when unknown
-  PlanRef plan(unsigned id) const { return id < plans_.size() ? plans_[id].ref : PlanRef{}; }
+  ParsePlanRef plan(unsigned id) const { return id < plans_.size() ? plans_[id].ref : ParsePlanRef{}; }
 
   // Segment entry of a version (null when the segment has no parsed field), then a field of it: the plan id (0 = none).
   // Fetch the entry once per segment when several fields of it are looked up.
@@ -154,7 +154,7 @@ class PlanRoutingTable {
   }
   std::uint8_t field_plan_id(unsigned v, std::uint32_t tag, unsigned field) const { return entry_plan_id(seg_entry(v, tag), field); }
   // frugal: DES-041
-  PlanRef engine_plan(unsigned v, std::uint32_t tag, unsigned field) const { return plan(field_plan_id(v, tag, field)); }
+  ParsePlanRef engine_parse_plan(unsigned v, std::uint32_t tag, unsigned field) const { return plan(field_plan_id(v, tag, field)); }
   // Type name (OBX.2 or a data type) -> plan id / plan through the version's packed type hash (R11).
   std::uint8_t type_plan_id(unsigned v, std::string_view type) const {
     const std::uint32_t k = plan_routing_key(type);
@@ -163,7 +163,7 @@ class PlanRoutingTable {
     const std::uint8_t* at = probe(r.typ_off, r.typ_m, r.typ_nb, kTypeEnt, k);
     return at ? at[4] : 0;
   }
-  PlanRef type_plan(unsigned v, std::string_view type) const { return plan(type_plan_id(v, type)); }
+  ParsePlanRef type_plan(unsigned v, std::string_view type) const { return plan(type_plan_id(v, type)); }
 
   // frugal: ISS-268
   std::span<const TimeRole> time_roles() const { return roles_; }   // empty for a file without a role block
@@ -179,7 +179,7 @@ class PlanRoutingTable {
   };
   struct Plan {
     std::string name;
-    PlanRef ref;
+    ParsePlanRef ref;
     bool unbuilt = false, narrowing = false;
   };
   static std::uint32_t mix(std::uint32_t x) {
@@ -204,16 +204,16 @@ class PlanRoutingTable {
   const std::uint8_t* pool_ = nullptr;
   std::vector<Ver> vers_;
   std::vector<Plan> plans_;
-  std::vector<PlanEntry> entries_;
+  std::vector<ParsePlanEntry> entries_;
   std::vector<TimeRole> roles_;
 };
 
 // The built-in tables. An unknown version, tag, field or type gives the empty plan.
 inline unsigned plan_routing_version_index(std::string_view msh12) { return PlanRoutingTable::builtin().version_index(msh12); }
 // frugal: DES-041
-inline PlanRef engine_plan(unsigned version, std::uint32_t tag, unsigned field) { return PlanRoutingTable::builtin().engine_plan(version, tag, field); }
+inline ParsePlanRef engine_parse_plan(unsigned version, std::uint32_t tag, unsigned field) { return PlanRoutingTable::builtin().engine_parse_plan(version, tag, field); }
 // OBX.5 by the OBX.2 type name (R11); the empty plan for a type with no plan (ST, CWE, ...) and for plans with an unbuilt engine.
 // frugal: DES-041
-inline PlanRef obx5_plan(unsigned version, std::string_view obx2) { return PlanRoutingTable::builtin().type_plan(version, obx2); }
+inline ParsePlanRef obx5_parse_plan(unsigned version, std::string_view obx2) { return PlanRoutingTable::builtin().type_plan(version, obx2); }
 
 }  // namespace hl7core

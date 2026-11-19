@@ -189,7 +189,7 @@ def make_hl7apy():
 
 # ---------------------------------------------------------------- hl7core-py
 def make_hl7core_py():
-    """frugal: ISS-167  the existing generic `hl7core.Extractor` with no bindings and only the extras column: `store_rows(msg,
+    """frugal: ISS-167  the existing generic `hl7core.ParsePlanExtractor` with no bindings and only the extras column: `store_rows(msg,
     batch, "OBX")` stores every non-empty field of every segment whole and byte-identical (segment, set_id, field number, raw
     text; escapes raw; profile None = UTC) with one row per OBX, and raises on a message it cannot parse. The raw field texts
     are read back from the batch (`strings`/`data` of the extras children) and the shared helpers do the rest. One batch per
@@ -197,7 +197,7 @@ def make_hl7core_py():
     field is a row only when the message has another OBX (a message whose single OBX is entirely empty counts 0 rows);
     PID-3's first component is cut from the raw text at the message's component/repetition separators (MSH-2)."""
     import hl7core as hc
-    ex = hc.Extractor()
+    ex = hc.ParsePlanExtractor()
     ex.set_extras(0)
     cols = [("ex", "extras")]
     col = {3: 0, 4: 1, 5: 2, 6: 3, 11: 4, 14: 5}  # OBX field number -> position in the row tuple

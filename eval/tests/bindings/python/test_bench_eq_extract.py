@@ -1,4 +1,4 @@
-"""hl7core_bench.EqExtract (ISS-206): thin wrapper over the core plan route of the benchmark's extract/4 (PlanExtractor::plan with a
+"""hl7core_bench.EqExtract (ISS-206): thin wrapper over the core plan route of the benchmark's extract/4 (ParsePlanExtractor::plan with a
 value_rules profile, the plan's f32 / f64 engine). Synthetic messages, no PHI."""
 from pathlib import Path
 

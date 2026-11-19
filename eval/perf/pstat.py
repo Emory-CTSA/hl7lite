@@ -2,7 +2,7 @@
 
 Each row runs `perf stat -r 1` repeats times per side, A and B interleaved run by run (order alternating), pinned to the highest
 CPU this process may run on, one thread, --budget 0; prints the best (min) and spread (max - min) per side and B/A of the bests.
-Rows: new (PlanExtractor) and old (BedRowBuilder) Session full-take g100 / g1, extract-bed g100 u0; nog1 drops the g1 rows.
+Rows: new (ParsePlanExtractor) and old (BedRowBuilder) Session full-take g100 / g1, extract-bed g100 u0; nog1 drops the g1 rows.
 Engine flags per runner come from engines() (step 5 A made the new Session the default); the old rows run only when both
 runners still hold the old engine, else they are skipped with a note.
 Before each repeat, waits (bounded, printed) until the other allowed CPUs are quiet: their instantaneous busy CPUs over a

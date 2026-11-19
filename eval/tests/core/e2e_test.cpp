@@ -144,7 +144,7 @@ struct Rig {
   LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
   TimeParser tp{*lr.profile};
   EngineContext ctx{tp};
-  PlanExtractor ex{ctx};
+  ParsePlanExtractor ex{ctx};
   Message m;
   string text;
   BatchReport rep;
@@ -241,7 +241,7 @@ TEST_CASE("e2e: ORU store_rows, 2.3 and 2.6: typed columns, extras positions, co
     Rig r;
     r.load(oru(ver));
     RecordBatch b{std::span<const ColumnDesc>(kOruCols)};
-    PlanExtractor::StoreBinding sb;
+    ParsePlanExtractor::StoreBinding sb;
     sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
                 {.tag = kObx, .field = 14, .col = 1, .ncols = 3},
                 {.tag = kMsh, .field = 7, .col = 4, .ncols = 3}};
@@ -319,8 +319,8 @@ std::vector<ColumnDesc> adt_cols() {
   c.push_back(kEx);
   return c;
 }
-PlanExtractor::StoreBinding adt_binding() {
-  PlanExtractor::StoreBinding sb;
+ParsePlanExtractor::StoreBinding adt_binding() {
+  ParsePlanExtractor::StoreBinding sb;
   sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 3},   {.tag = kPid, .field = 7, .col = 3, .ncols = 3},
               {.tag = kPid, .field = 29, .col = 6, .ncols = 3},  {.tag = kPid, .field = 33, .col = 9, .ncols = 3},
               {.tag = kPv1, .field = 44, .col = 12, .ncols = 3}, {.tag = kPv1, .field = 47, .col = 15, .ncols = 2}};
@@ -463,7 +463,7 @@ TEST_CASE("e2e: canonical text of a small ORU, 2.3 and 2.6") {
     r.load(msh("ORU^R01", "C1", ver) + seg("OBX", {{1, "1"}, {2, "NM"}, {3, "HR"}, {5, "72.5"}, {6, "bpm"}}));
     constexpr ColumnDesc cols[] = {kF32, kEx};
     RecordBatch b{std::span<const ColumnDesc>(cols)};
-    PlanExtractor::StoreBinding sb;
+    ParsePlanExtractor::StoreBinding sb;
     sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
     sb.extras_col = 1;
     r.ex.store_message(r.m, b, sb, r.rep);

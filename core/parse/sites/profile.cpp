@@ -491,7 +491,7 @@ bool Loader::value_rules(Value v) {
       if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) return fail(ProfileErr::bad_value);
       // a plan whose target has no schema column cannot be stored (REQ-062)
       // frugal: REQ-062
-      for (const PlanEntry& pe : rt.plan(static_cast<unsigned>(pid)))
+      for (const ParsePlanEntry& pe : rt.plan(static_cast<unsigned>(pid)))
         if (pe.target >= std::size(generated::kPlanRoutingTargets) || target_columns(generated::kPlanRoutingTargets[pe.target]).n == 0)
           return fail(ProfileErr::bad_value);
       r.plan_id = static_cast<std::uint8_t>(pid);

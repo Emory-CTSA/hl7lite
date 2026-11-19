@@ -145,7 +145,7 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_create(const char* site_json, int
 HL7C_API void hl7c_parse_plan_extractor_free(hl7c_parse_plan_extractor* e); /* NULL is a no-op */
 /* segment: 1..4 ASCII characters (e.g. "OBX"); field: 1-based HL7 field number; plan entries take column groups in order. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_bind(hl7c_parse_plan_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols);
-/* Item kinds (ISS-108, = PlanExtractor::StoreBinding::Kind). PARTITION_KEY: ncols 4 = code groups for MSH-9.1 (0076), MSH-9.2 (0003);
+/* Item kinds (ISS-108, = ParsePlanExtractor::StoreBinding::Kind). PARTITION_KEY: ncols 4 = code groups for MSH-9.1 (0076), MSH-9.2 (0003);
  * DICT_*: ncols 1, a nullable uint16 column = dictionary index of the whole field text (0 absent, 1 full -> text, 2+ position). */
 #define HL7C_ITEM_DICT_OBX3 1
 #define HL7C_ITEM_DICT_OBX6 2

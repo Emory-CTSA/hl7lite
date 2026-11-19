@@ -112,7 +112,7 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
     cached.begin_message(m);
     for (std::size_t seg = 3; seg < m.segment_count(); ++seg)
       for (std::uint32_t f : {3u, 5u}) {
-        const PlanRef a = cached.plan_for(m, seg, f), b = plain.plan_for(m, seg, f);
+        const ParsePlanRef a = cached.plan_for(m, seg, f), b = plain.plan_for(m, seg, f);
         INFO("msg " << i << " seg " << seg << " field " << f);
         CHECK(a.n == b.n);
         CHECK(a.single_engine() == b.single_engine());
@@ -133,7 +133,7 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
   for (int i = 0; i < 4; ++i) {
     text = string("MSH|^~\\&|A|F|A|B|20240101||") + mh[i] + "|1|P|2.5.1\rPID|1||123\rOBR|1|||" + obr[i] + "\rOBX|1|NM|BIG||1\r";
     REQUIRE(parse(text, m).ok());
-    const PlanRef a = cached.plan_for(m, 3, 5), b = plain.plan_for(m, 3, 5);
+    const ParsePlanRef a = cached.plan_for(m, 3, 5), b = plain.plan_for(m, 3, 5);
     INFO("reparse " << i);
     CHECK(a.n == b.n);
     CHECK(a.single_engine() == b.single_engine());
@@ -266,45 +266,45 @@ TEST_CASE("routing: loader and built-in view answer like an independent linear r
 TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through the type hash") {
   const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const unsigned v25 = t.version_index("2.5"), v251 = t.version_index("2.5.1");
-  const auto name = [&](PlanRef p) { return p.none() ? string("none") : string(t.plan_name(p.id)); };
-  CHECK(name(engine_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
-  CHECK(name(engine_plan(v251, segment_tag("PV1"), 47)) == "nm_dec");   // money in an NM field: exact dec (ISS-098)
-  CHECK(name(engine_plan(v251, segment_tag("OBX"), 1)) == "si_u16");
+  const auto name = [&](ParsePlanRef p) { return p.none() ? string("none") : string(t.plan_name(p.id)); };
+  CHECK(name(engine_parse_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
+  CHECK(name(engine_parse_plan(v251, segment_tag("PV1"), 47)) == "nm_dec");   // money in an NM field: exact dec (ISS-098)
+  CHECK(name(engine_parse_plan(v251, segment_tag("OBX"), 1)) == "si_u16");
   // 2.5, 2.3 and 2.6 are tables of their own (real data holds 2.3 and 2.6); 2.6 types its timestamps DTM
   const unsigned v23 = t.version_index("2.3"), v26 = t.version_index("2.6");
   CHECK((v23 != v251 && v26 != v251 && v25 != v251 && v23 != v26));
   for (const unsigned v : {v23, v25, v251, v26}) {
-    CHECK(name(engine_plan(v, segment_tag("PV1"), 47)) == "nm_dec");
-    CHECK(name(engine_plan(v, segment_tag("OBX"), 9)) == "nm_f32");
-    CHECK(name(engine_plan(v, segment_tag("OBX"), 2)) == (v == v23 ? "none" : "code_hl7"));   // 2.3 spec: table 0125 has no kind (reported)
-    for (const std::uint32_t seg : {segment_tag("MSH"), segment_tag("PID"), segment_tag("OBR")}) CHECK(name(engine_plan(v, seg, 7)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
-    CHECK(name(engine_plan(v, segment_tag("PV1"), 44)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
-    CHECK(name(obx5_plan(v, "NM")) == "nm_f32");
+    CHECK(name(engine_parse_plan(v, segment_tag("PV1"), 47)) == "nm_dec");
+    CHECK(name(engine_parse_plan(v, segment_tag("OBX"), 9)) == "nm_f32");
+    CHECK(name(engine_parse_plan(v, segment_tag("OBX"), 2)) == (v == v23 ? "none" : "code_hl7"));   // 2.3 spec: table 0125 has no kind (reported)
+    for (const std::uint32_t seg : {segment_tag("MSH"), segment_tag("PID"), segment_tag("OBR")}) CHECK(name(engine_parse_plan(v, seg, 7)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
+    CHECK(name(engine_parse_plan(v, segment_tag("PV1"), 44)) == (v == v25 || v == v251 ? "ts_c1" : "dt_whole"));
+    CHECK(name(obx5_parse_plan(v, "NM")) == "nm_f32");
   }
-  CHECK(name(engine_plan(v251, segment_tag("OBX"), 5)) == "none");     // typed by OBX.2
-  CHECK(name(engine_plan(v251, segment_tag("OBX"), 4)) == "none");     // an identifier typed ST
-  CHECK(name(engine_plan(v251, segment_tag("ZZZ"), 1)) == "none");
-  CHECK(name(obx5_plan(v251, "NM")) == "nm_f32");
-  CHECK(name(obx5_plan(v251, "NA")) == "na_f32");
-  CHECK(name(obx5_plan(v251, "CQ")) == "cq_f32");
-  CHECK(name(obx5_plan(v251, "MO")) == "mo_dec");
-  CHECK(name(obx5_plan(v251, "ST")) == "none");
-  CHECK(name(obx5_plan(v251, "TOOLONG")) == "none");
-  CHECK(name(obx5_plan(v25, "TS")) == "ts_c1");
+  CHECK(name(engine_parse_plan(v251, segment_tag("OBX"), 5)) == "none");     // typed by OBX.2
+  CHECK(name(engine_parse_plan(v251, segment_tag("OBX"), 4)) == "none");     // an identifier typed ST
+  CHECK(name(engine_parse_plan(v251, segment_tag("ZZZ"), 1)) == "none");
+  CHECK(name(obx5_parse_plan(v251, "NM")) == "nm_f32");
+  CHECK(name(obx5_parse_plan(v251, "NA")) == "na_f32");
+  CHECK(name(obx5_parse_plan(v251, "CQ")) == "cq_f32");
+  CHECK(name(obx5_parse_plan(v251, "MO")) == "mo_dec");
+  CHECK(name(obx5_parse_plan(v251, "ST")) == "none");
+  CHECK(name(obx5_parse_plan(v251, "TOOLONG")) == "none");
+  CHECK(name(obx5_parse_plan(v25, "TS")) == "ts_c1");
   // plans of unbuilt engines (date32, b64) are flagged and resolve to the empty plan, id kept; i64 and dec are built (ISS-097, ISS-078)
   for (const char* u : {"date32_whole", "b64_whole"}) {
     const int id = t.plan_id(u);
     REQUIRE(id > 0);
     CHECK(t.plan(static_cast<unsigned>(id)).none());
   }
-  CHECK(name(obx5_plan(v251, "SN")) == "sn_cmp");   // cmp is built (ISS-081): comparator, then the numbers through f32
-  CHECK(name(obx5_plan(v251, "TM")) == "tod_whole");   // tod is built (ISS-079)
+  CHECK(name(obx5_parse_plan(v251, "SN")) == "sn_cmp");   // cmp is built (ISS-081): comparator, then the numbers through f32
+  CHECK(name(obx5_parse_plan(v251, "TM")) == "tod_whole");   // tod is built (ISS-079)
   for (const char* b : {"nm_i64", "nm_dec", "sn_cmp", "tod_whole", "code_hl7", "code_c1", "tristate", "nm_f32", "nm_f64", "nm_i16", "nm_i32", "si_u16", "dt_whole", "ts_c1", "dr_dates", "cq_f32", "mo_f64", "cp_f64", "xcn_dates"}) {
     const int id = t.plan_id(b);
     REQUIRE(id > 0);
     CHECK(!t.plan(static_cast<unsigned>(id)).none());
   }
-  const PlanRef cp = t.plan(static_cast<unsigned>(t.plan_id("cp_f64")));
+  const ParsePlanRef cp = t.plan(static_cast<unsigned>(t.plan_id("cp_f64")));
   REQUIRE(cp.n == 3);
   CHECK((cp.e[0].comp == 1 && cp.e[0].sub == 1 && cp.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
   CHECK(t.plan_id("nope") == -1);
@@ -341,7 +341,7 @@ TEST_CASE("routing builder: spec of the built-in table rebuilds the same bytes, 
   CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 97) == 0);
   CHECK(site.type_plan_id(v, "ZNM") == f64);
   CHECK(site.field_plan_id(v, segment_tag("PID"), 2) == f64);
-  CHECK(site.engine_plan(v, segment_tag("PID"), 7).id == bi.field_plan_id(v, segment_tag("PID"), 7));   // the rest unchanged
+  CHECK(site.engine_parse_plan(v, segment_tag("PID"), 7).id == bi.field_plan_id(v, segment_tag("PID"), 7));   // the rest unchanged
   CHECK(bi.field_plan_id(v, plan_routing_key("ZPX"), 3) == 0);                                              // the built-in is untouched
   for (unsigned o = 0; o < bi.version_count(); ++o)
     if (o != v) CHECK(site.field_plan_id(o, plan_routing_key("ZPX"), 3) == 0);
@@ -445,7 +445,7 @@ TEST_CASE("routing loader rejects a damaged or inconsistent file") {
   s4.plans[1].name = "a_name_longer_than_16_bytes";
   CHECK(build_plan_routing(s4, out) == PlanRoutingErr::bad_layout);
   auto s5 = s;
-  s5.plans[0].entries.push_back(PlanEntry{});
+  s5.plans[0].entries.push_back(ParsePlanEntry{});
   CHECK(build_plan_routing(s5, out) == PlanRoutingErr::bad_layout);
 }
 
@@ -472,7 +472,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   Message m;
   string text = oru("2.5.1", "NM", "BIG");
   REQUIRE(parse(text, m).ok());
-  PlanRef pl = r.plan_for(m, 3, 5);
+  ParsePlanRef pl = r.plan_for(m, 3, 5);
   REQUIRE(pl.n == 1);
   CHECK((pl.e[0].comp == 0 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
   CHECK(PlanRoutingTable::builtin().plan_name(pl.id) == "nm_f64");
@@ -505,14 +505,14 @@ TEST_CASE("every built plan's targets have a schema column, so a value_rule can 
   const string when = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
   int built = 0;
   for (unsigned id = 1; id < t.plan_count(); ++id) {
-    const PlanRef p = t.plan(id);
+    const ParsePlanRef p = t.plan(id);
     const ProfileErr e = load_err("[{\"id\":\"a\",\"plan\":\"" + string(t.plan_name(id)) + "\"," + when + "}]");
     if (p.none()) {   // unbuilt: rejected for its engine
       CHECK(e == ProfileErr::bad_value);
       continue;
     }
     ++built;
-    for (const PlanEntry& pe : p) CHECK(target_columns(generated::kPlanRoutingTargets[pe.target]).n > 0);
+    for (const ParsePlanEntry& pe : p) CHECK(target_columns(generated::kPlanRoutingTargets[pe.target]).n > 0);
     CHECK(e == ProfileErr::ok);
   }
   CHECK(built > 10);

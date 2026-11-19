@@ -22,7 +22,7 @@ inline hl7c_status st(int32_t code, int64_t pos = 0) { return hl7c_status{code, 
 }  // namespace
 
 struct hl7cb_eq {
-  std::unique_ptr<hl7core::PlanExtractor> ex;
+  std::unique_ptr<hl7core::ParsePlanExtractor> ex;
   hl7core::Message msg;
   std::vector<float> f32;  // scratch
   std::vector<double> f64;  // scratch
@@ -72,7 +72,7 @@ hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out)
   if (!lr.ok()) return st(HL7C_E_SITE, -1);
   try {
     auto h = std::make_unique<hl7cb_eq>();
-    h->ex = std::make_unique<hl7core::PlanExtractor>(hl7core::EngineContext{});
+    h->ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{});
     h->ex->set_value_rules(lr.profile);
     *out = h.release();
   } catch (const std::bad_alloc&) {
@@ -111,7 +111,7 @@ hl7c_status hl7cb_eq_run(hl7cb_eq* h, const char* msg, int64_t len, uint64_t* to
         tok += 1 + std::count(v.begin(), v.end(), '~') + std::count(v.begin(), v.end(), '^');
         const std::string_view ty = m.field(i, 2);
         if (ty != "NM" && ty != "NA") continue;
-        const hl7core::PlanRef& plan = h->ex->plan(m, i, 5);
+        const hl7core::ParsePlanRef& plan = h->ex->plan(m, i, 5);
         if (plan.n != 1 || plan.e[0].comp != 0) continue;
         const std::uint8_t eng = plan.e[0].engine;
         if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
