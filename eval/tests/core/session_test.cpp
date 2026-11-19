@@ -30,7 +30,7 @@ using std::string;
 
 namespace {
 
-string emory_json() { return golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"); }
+string emory_json() { return golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"); }
 
 std::shared_ptr<const Profile> load(const string& json) {
   const LoadResult lr = load_profile(json);
@@ -2414,7 +2414,7 @@ TEST_CASE("bed rows: MSH-7 time anchors and time edges, fixed expectations", "[b
   m.push_back(from("F5Y", "", "T32") + pid + obr(vit, "202011010158", "") + obx(1, "34", "202011010158"));
   m.push_back(from("F5Y", "", "T33") + pid + obr(vit, "202011010103", "") + obx(1, "35", "202011010103"));
   m.push_back(from("F5E", "", "T34") + pid + obr(vit, "202011010150", "202011010147") + obx(1, "36", "202011010148"));
-  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
   Session rb(lr.profile);
   string outcomes;

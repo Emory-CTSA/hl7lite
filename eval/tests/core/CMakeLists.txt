@@ -70,7 +70,7 @@ target_link_libraries(conformance_client PRIVATE hl7core_c)
 set_target_properties(conformance_client PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 add_test(NAME conformance_c
     COMMAND ${CMAKE_COMMAND} -DC_EXE=$<TARGET_FILE:conformance_client>
-            -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json
+            -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/sites/emory.profile.json
             -DFIXTURES=${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures/conformance
             -DEXPECTED=${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures/conformance/expected
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/conformance -P ${CMAKE_CURRENT_SOURCE_DIR}/c/conformance.cmake)
@@ -141,7 +141,7 @@ foreach(tag IN LISTS _compat_dirs)
     target_link_libraries(compat_client_${tag} PRIVATE $<LINK_ONLY:hl7core_c>)
     set_target_properties(compat_client_${tag} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF LINKER_LANGUAGE CXX)
     add_test(NAME abi_compat_${tag}
-        COMMAND compat_client_${tag} run ${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json ${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures)
+        COMMAND compat_client_${tag} run ${PROJECT_SOURCE_DIR}/profiles/sites/emory.profile.json ${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures)
     # the pinned schema header: beside hl7core_c.h up to ABI 6, at hl7core/hl7core_schema.h from ABI 7 (ISS-384)
     set(pin_schema ${dir}/hl7core_schema.h)
     if(EXISTS ${dir}/hl7core/hl7core_schema.h)
@@ -193,7 +193,7 @@ if(HL7CORE_BUILD_SCHEMAGEN)
     endfunction()
 
     # committed generated files match a fresh generation; an edited schema is caught
-    sg_case(regen_matches_committed MODE diff RC 0 SCHEMA_DIR ${PROJECT_SOURCE_DIR}/schema)
+    sg_case(regen_matches_committed MODE diff RC 0 SCHEMA_DIR ${PROJECT_SOURCE_DIR}/profiles/records)
     sg_case(diff_detects_schema_edit MODE diff RC 1 SCHEMA_DIR ${SG}/base)
     # validation
     sg_case(rejects_duplicate_column MODE gen VARIANT invalid_dup RC 1 TEXT "duplicate column")
@@ -221,7 +221,7 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
                                HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures/profile")
     hl7core_catch_tests(hl7core_profile_tests "profile:")   # frugal: implements ISS-248
 
-    # tools/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
+    # eval/parity/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.
     # Set HL7CORE_PARITY_PYTHON to a python that imports hl7lite; by default the repo .venv python, else Python3_EXECUTABLE.
     set(HL7CORE_PARITY_PYTHON "" CACHE FILEPATH "python that imports hl7lite (repo .venv) for the profile_parity ctest")
     if(NOT HL7CORE_PARITY_PYTHON)
@@ -238,9 +238,9 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
     foreach(mode agree detect)
         add_test(NAME profile_parity_script_${mode}
             COMMAND ${CMAKE_COMMAND} -DPYTHON=${parity_python} -DMODE=${mode}
-                    -DSCRIPT=${PROJECT_SOURCE_DIR}/tools/profile_parity.py -DTOOL=$<TARGET_FILE:hl7core-profile>
+                    -DSCRIPT=${PROJECT_SOURCE_DIR}/eval/parity/profile_parity.py -DTOOL=$<TARGET_FILE:hl7core-profile>
                     -DLIST=${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures/profile/parity_list.txt
-                    -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/site/emory.profile.json
+                    -DPROFILE=${PROJECT_SOURCE_DIR}/profiles/sites/emory.profile.json
                     -DOTHER_PROFILE=${PROJECT_SOURCE_DIR}/eval/tests/python/fixtures/profile/parity_other.json
                     -DROOT=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/profile_parity.cmake)
         set_tests_properties(profile_parity_script_${mode} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")

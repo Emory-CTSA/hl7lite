@@ -12,7 +12,7 @@ coding:
   - id: hl7_value_coding
     version: "1"
     sha256: "0367a41e3a668e7d72dcf380f09876dbe01117bbb64523efee92250c7faff65e"
-    file: coding/hl7_value_coding.v1.h7ct
+    file: ../core/generated/hl7/hl7_value_coding.v1.h7ct
 
 # Neutral field shapes (standard HL7 v2 structure only).
 recipes:

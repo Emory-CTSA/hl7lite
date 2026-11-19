@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 VERSIONS = ("0.1.0", "0.1.5", "0.2.0")
-EMORY = ROOT / "profiles" / "site" / "emory.profile.json"
+EMORY = ROOT / "profiles" / "sites" / "emory.profile.json"
 T = "20240102030405-0500"
 NS = 1704182645000000000  # T in epoch ns
 

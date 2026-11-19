@@ -11,7 +11,7 @@
 * build the API documentation.
 * tree, render and validate operations for hl7core (owner 2026-11-18; the competitor benchmark has them, hl7core does not): add
   each only if it makes sense.
-  - validate: probably useful; the YAML specification (schema/*.yaml, the hl7 spec) may drive it.
+  - validate: probably useful; the YAML specification (profiles/records/*.yaml, the hl7 spec) may drive it.
   - tree: unsure what an hl7core tree would be or who would use it.
   - render: useful for round-tripping (lossless L1 round-trip, REQ-014); likely needs a real use case first.
 * next edit of cabi/include/hl7core/cabi/hl7core_c.h (owner 2026-11-19): its comment "(corpus.hpp RecordSplitter)" should name

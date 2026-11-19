@@ -4219,7 +4219,7 @@ TEST_CASE("dt fold counters: a store call that throws adds nothing", "[extract][
 // the store call does not count (the store call's cells are not resolved yet); the store call counts at the message's end; a
 // decode_time() after it counts nothing twice. The same stream through Session counts the same.
 TEST_CASE("dt fold counters: decode_time before or after the store call; the end check runs at the message's end", "[extract][fold][iss269]") {
-  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
+  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).profile;
   REQUIRE(prof);
   const TimeParser tp{*prof};
   const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
@@ -4267,7 +4267,7 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
 // One message stored in two calls on the own stream: the first call's cells settle by rule 4, the second call's open pair triggers the
 // scan; the end check judges the final values once, as Session does for the same stream.
 TEST_CASE("dt fold counters: one message in two store calls: the end check sees the second call's open pair", "[extract][fold][iss269]") {
-  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json")).profile;
+  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).profile;
   REQUIRE(prof);
   const TimeParser tp{*prof};
   const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
@@ -4484,7 +4484,7 @@ string counters_text(const SessionReport& r, const Profile& p) {
 // frugal: verifies ISS-358
 TEST_CASE("site extractor: named outputs resolve (the error carries the index), write only those, and count as a Session",
           "[extract][site][iss358]") {
-  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
   const auto idx_of = [&](std::vector<string> names) -> std::size_t {
     PlanExtractor x{EngineContext()};

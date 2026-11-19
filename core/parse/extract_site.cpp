@@ -107,7 +107,7 @@ struct Tm {
   std::optional<std::int16_t> off;
 };
 
-// frugal: ISS-234  a bed column's `source:` (schema/common.yaml grammar, checked by schemagen): SEG-N, SEG-N[1], SEG-N.C, " inexact"
+// frugal: ISS-234  a bed column's `source:` (profiles/records/common.yaml grammar, checked by schemagen): SEG-N, SEG-N[1], SEG-N.C, " inexact"
 struct Source {
   std::uint32_t tag = 0;
   unsigned field = 0;

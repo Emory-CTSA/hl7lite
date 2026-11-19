@@ -1,4 +1,4 @@
-"""Generators refuse to write when the hl7spec checkout is not at the commit pinned in schema/hl7_spec.lock (ISS-068 drift guard).
+"""Generators refuse to write when the hl7spec checkout is not at the commit pinned in profiles/hl7/hl7_spec.lock (ISS-068 drift guard).
 Hermetic: a temporary git repo holds the mini spec; no dependency on ~/src/hl7spec."""
 import subprocess, sys
 from pathlib import Path

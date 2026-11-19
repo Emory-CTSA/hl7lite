@@ -702,7 +702,7 @@ std::vector<std::string> default_dirs(const std::string& root_file, const Option
   if (!opt.search_dirs.empty()) return opt.search_dirs;
   fs::path d = fs::path(root_file).parent_path();
   if (d.empty()) d = ".";
-  return {d.string(), (d / "..").string()};  // the file's directory and its parent (profiles/ for profiles/site/x.yaml)
+  return {d.string(), (d / "..").string()};  // the file's directory and its parent (profiles/ for profiles/sites/x.yaml)
 }
 
 ToolError from_profile_error(const ProfileError& pe) {

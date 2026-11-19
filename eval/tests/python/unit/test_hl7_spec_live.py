@@ -15,8 +15,8 @@ sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 import gen_routing_tables as G  # noqa: E402
 
 SDIR = G.find_spec()
-LOCK = ROOT / "schema" / "hl7_spec.lock"
-HAPI = ROOT / "schema" / "hl7_structures"
+LOCK = ROOT / "profiles" / "hl7" / "hl7_spec.lock"
+HAPI = ROOT / "profiles" / "hl7" / "hl7_structures"
 pytestmark = pytest.mark.skipif(os.environ.get("HL7SPEC_CHECK") != "1" or SDIR is None,
                                 reason="opt-in: set HL7SPEC_CHECK=1 (and have the hl7spec YAML: --spec / HL7SPEC_YAML / ~/src/hl7spec/yaml)")
 

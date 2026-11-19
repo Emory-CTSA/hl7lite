@@ -48,13 +48,13 @@ loader and YAML tool, `Resolver::engine_for`, `core/tests/router_test.cpp`. Thes
 ## 4. The HAPI source data
 
 > **Superseded as the generator input (2026-10-26).** The generator now reads the hl7spec YAML (`~/src/hl7spec/yaml`, extracted from the HL7
-> PDFs; read directly by the generators, `schema/hl7_spec.lock` pins the commit and file hashes): 14 versions (2.2 to 2.9.1; 2.5, 2.7.1 and 2.8.2 included; 2.1 dropped;
+> PDFs; read directly by the generators, `profiles/hl7/hl7_spec.lock` pins the commit and file hashes): 14 versions (2.2 to 2.9.1; 2.5, 2.7.1 and 2.8.2 included; 2.1 dropped;
 > a message declaring 2.5 uses the v25 table). It carries lengths, optionality, repetitions, table numbers and codes, so HAPI's
-> missing lengths are no longer a gap. The HAPI extractor and `schema/hl7_structures/` stay in the repo; a test pins the fields where the
+> missing lengths are no longer a gap. The HAPI extractor and `profiles/hl7/hl7_structures/` stay in the repo; a test pins the fields where the
 > two sources give different engines. The numbers below are the HAPI measurements, kept as the record of how the design was reached.
 
 `tools/codegen/gen_hl7_structures.py` parses the `this.add(TYPE.class, required, reps, length, ..., "name")` lines of a hapi-hl7v2 checkout
-(`v2.6.0-2`) into `schema/hl7_structures/vNN.yaml`: v2.1, 2.2, 2.3, 2.3.1, 2.4, 2.5, 2.5.1, 2.6, 2.7, 2.8, 2.8.1. HAPI has no source for
+(`v2.6.0-2`) into `profiles/hl7/hl7_structures/vNN.yaml`: v2.1, 2.2, 2.3, 2.3.1, 2.4, 2.5, 2.5.1, 2.6, 2.7, 2.8, 2.8.1. HAPI has no source for
 2.7.1 or 2.8.2 (the module is empty in git; 2.8.2 does not exist there). Composite component types come from `getTyped(i, T.class)`.
 
 Measured on the YAML:

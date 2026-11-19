@@ -415,7 +415,7 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Pla
 // ---- ABI 5: bed-centric sessions (ISS-132) ----
 namespace {
 
-std::string emory_profile_json() { return golden::slurp(std::string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"); }
+std::string emory_profile_json() { return golden::slurp(std::string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"); }
 std::string fixture_text(const char* name) { return golden::slurp(std::string(HL7CORE_FIXTURES_DIR) + "/" + name); }
 
 hl7c_site* load_emory() {

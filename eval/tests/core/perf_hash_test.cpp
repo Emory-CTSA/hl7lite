@@ -54,7 +54,7 @@ string line(const string& kind, const RecordBatch& b) {
 }
 
 void run_text(const string& cls, const string& text, std::vector<string>& out) {
-  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json"));
+  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
   Session rb(lr.profile);
   RecordSplitter sp(text);

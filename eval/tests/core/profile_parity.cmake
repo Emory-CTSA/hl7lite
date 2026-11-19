@@ -1,4 +1,4 @@
-# ctest driver for tools/profile_parity.py (REQ-021): runs the script on the synthetic list and checks that it reports the
+# ctest driver for eval/parity/profile_parity.py (REQ-021): runs the script on the synthetic list and checks that it reports the
 # agreement the committed Emory profile has with the legacy Python, and that it detects a profile that differs.
 # Needs an interpreter with numpy and pandas and the hl7lite v0.2.0 ref (tools/hl7lite_ref.sh); otherwise SKIPPED
 # (ctest SKIP_REGULAR_EXPRESSION "SKIP:").

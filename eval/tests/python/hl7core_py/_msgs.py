@@ -3,7 +3,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 FIXTURES = ROOT / "eval" / "tests" / "python" / "fixtures"
-EMORY = ROOT / "profiles" / "site" / "emory.profile.json"
+EMORY = ROOT / "profiles" / "sites" / "emory.profile.json"
 
 
 def oru(code="182777000", *, cid="C1", ts="20240102030405-0500", obr_ts=None, mrn="MRN7", bed="EUH-4TN-T434",

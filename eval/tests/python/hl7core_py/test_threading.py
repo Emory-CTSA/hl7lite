@@ -59,7 +59,7 @@ def test_one_session_per_thread_over_a_shared_profile_matches_sequential(prof):
 
 # frugal: verifies REQ-033
 def test_profile_outlives_and_is_independent_of_sessions():
-    p = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
+    p = hc.load_profile(ROOT / "profiles" / "sites" / "emory.profile.json")
     sessions = [hc.Session(p) for _ in range(3)]
     del p
     for s in sessions:

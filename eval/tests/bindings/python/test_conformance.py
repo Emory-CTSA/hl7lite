@@ -14,7 +14,7 @@ import hl7core_testing
 ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = Path(os.environ.get("HL7CORE_CONFORMANCE_FIXTURES", ROOT / "eval" / "tests" / "python" / "fixtures" / "conformance"))
 EXPECTED = Path(os.environ.get("HL7CORE_CONFORMANCE_EXPECTED", FIXTURES / "expected"))
-PROFILE = ROOT / "profiles" / "site" / "emory.profile.json"
+PROFILE = ROOT / "profiles" / "sites" / "emory.profile.json"
 
 # the fixed binding set of conformance_test.cpp: MSH-7 dt group, OBX-2 code group, OBX-3 dictionary, OBX-5 float32, extras
 COLS = [("msh7_ts", "timestamp_ns", True), ("msh7_digits", "uint8", True), ("msh7_zone", "int16", True),

@@ -9,7 +9,7 @@ hl7core = pytest.importorskip("hl7core")
 
 ROOT = Path(__file__).resolve().parents[3]
 GEN = ROOT / "eval" / "benches" / "gen_synth_corpus.py"
-PROFILE = ROOT / "profiles" / "site" / "emory.profile.json"
+PROFILE = ROOT / "profiles" / "sites" / "emory.profile.json"
 KINDS = ("vitals", "alarm", "waveform", "adt")
 RATIO = {"waveform": 0.60, "vitals": 0.30, "alarm": 0.05, "adt": 0.05}
 PER_KIND, MIXED = 20, 40

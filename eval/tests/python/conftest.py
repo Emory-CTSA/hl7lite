@@ -34,7 +34,7 @@ def pytest_configure(config):
     if config.getoption("--backend") == "hl7core":
         # eval/tests/python/hl7lite import hl7lite / io_utils / emory by name: bind those names to eval/tests/python/hl7core_py/compat.py (B6, R19).
         from tests.python.hl7core_py import compat
-        compat.install(_ROOT / "profiles" / "site" / "emory.profile.json")
+        compat.install(_ROOT / "profiles" / "sites" / "emory.profile.json")
         config._hl7lite_version = "hl7core"
         return
     ref = config.getoption("--hl7lite-ref") or os.environ.get("HL7LITE_REF")

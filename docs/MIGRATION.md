@@ -9,7 +9,7 @@ hl7lite (the pure-Python package with `hl7lite/`, `io_utils/`, `emory/`) left `m
   one row per difference with the owner's decision.
 - **Full API and column reference**: `docs/HL7CORE_PY.md` (sections 2 and 3).
 
-Below, `import hl7core as hc`; `prof = hc.load_profile("profiles/site/emory.profile.json")`. The profile replaces
+Below, `import hl7core as hc`; `prof = hc.load_profile("profiles/sites/emory.profile.json")`. The profile replaces
 `emory/bed_location_mappings.json`, `hl7_waveform.channel_to_type` and the hard-coded OBR-4 dispatch.
 
 ## Calls

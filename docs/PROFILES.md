@@ -418,7 +418,7 @@ recipes:
 
 `extends` names layer files, resolved as `NAME.yaml` (name segments of letters, digits, `_ - .` separated by `/`, no `..`)
 first in the extending file's directory, then in `--profiles DIR` if given, else in the root file's directory and its
-parent (`profiles/` for `profiles/site/x.yaml`). A missing layer is `unknown_extends`, a cycle `extends_cycle` (path
+parent (`profiles/` for `profiles/sites/x.yaml`). A missing layer is `unknown_extends`, a cycle `extends_cycle` (path
 `/extends` or `/extends/N`). Layers are applied depth first in `extends` order and the file itself last, so later wins; a
 layer reached twice (a diamond) is applied once, at its first position. The compiled `layers` records the applied names:
 each extended layer as written in `extends`, the root by its `name`.
@@ -510,11 +510,11 @@ opened for writing.
 **Pin workflow.** A table is never edited in place; a new release is a new file.
 
 1. Edit the sorted CSV source (or write an overlay source with the same header).
-2. `hl7core-profile table compile SRC.csv -o coding/NAME.vN.h7ct --version N` (refuses to overwrite an existing file unless
+2. `hl7core-profile table compile SRC.csv -o core/generated/hl7/NAME.vN.h7ct --version N` (refuses to overwrite an existing file unless
    `--force`; the output is made read-only). It prints the version and SHA-256. `table overlay-compile` is the same
    command for an overlay source.
 3. Pin it in the profile (quote the version and the hash):
-   `coding: [{id: hl7_value_coding, version: "1", sha256: "...", file: coding/hl7_value_coding.v1.h7ct}]`. A second entry
+   `coding: [{id: hl7_value_coding, version: "1", sha256: "...", file: ../core/generated/hl7/hl7_value_coding.v1.h7ct}]`. A second entry
    with the same `id` is an overlay chained over the first.
 4. `hl7core-profile check` (or `load_pinned_coding(profile, dirs, out)` at run time) opens each pin that has a `file`, found in the first
    of `dirs` that holds it, and fails with `coding_missing` (no file, or not a table), `coding_version_mismatch` (the pin's
@@ -527,19 +527,19 @@ still pinned to it.
 
 ## The Emory profile
 
-`profiles/site/emory.yaml` extends `base`, `vendor/default`, `vendor/ge_carescape`, `vendor/ge_unity`, `vendor/philips_iic`,
-`vendor/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/site/emory.profile.json` (a ctest recompiles the
-YAML and requires the identical file, which holds no examples; regenerate with `hl7core-profile compile profiles/site/emory.yaml -o
-profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own).
+`profiles/sites/emory.yaml` extends `base`, `vendors/default`, `vendors/ge_carescape`, `vendors/ge_unity`, `vendors/philips_iic`,
+`vendors/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/sites/emory.profile.json` (a ctest recompiles the
+YAML and requires the identical file, which holds no examples; regenerate with `hl7core-profile compile profiles/sites/emory.yaml -o
+profiles/sites/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own).
 
 | file | content |
 |---|---|
-| `tools/convert_emory.py` | one-off converter, kept for provenance: `emory/bed_location_mappings.json` -> `profiles/site/emory_tables.yaml` (tables `bed_wildcard_to_unit`, `unit_to_canonical`, `hospital_to_canonical` with the identity rows the legacy loader adds, and the derived `canonical_hospitals`; all keys and values quoted; the `comments` block is not carried over), plus `channel_to_type` from hl7lite v0.2.0 `hl7lite/hl7_waveform.py` (read with `git show hl7lite-v0.2.0:...` unless `--waveform-src` names a file) |
-| `profiles/site/emory.yaml` | recipe sets `pv1_3` (all shapes plus `post` = `_canonicalize_location_id`), `bed_wildcard` (`_bed_id_to_wildcard`), `unit_from_bed` (`_lookup_unit_from_bed`), `unit_from_bed_strict`, `bed_str` (the string form) |
-| `profiles/vendor/ihe_pcd.yaml` | the IHE PCD-01 OBR.4 / MSH.9 `dispatch` (standard codes 182777000, 196616, 69121, each with the MSH.9 `ORU` `requires`), the `kinds` `adt`, `vitals`, `alarm`, `waveform`, and an empty `channel_to_type` table the site fills |
+| `tools/convert_emory.py` | one-off converter, kept for provenance: `emory/bed_location_mappings.json` -> `profiles/sites/emory_tables.yaml` (tables `bed_wildcard_to_unit`, `unit_to_canonical`, `hospital_to_canonical` with the identity rows the legacy loader adds, and the derived `canonical_hospitals`; all keys and values quoted; the `comments` block is not carried over), plus `channel_to_type` from hl7lite v0.2.0 `hl7lite/hl7_waveform.py` (read with `git show hl7lite-v0.2.0:...` unless `--waveform-src` names a file) |
+| `profiles/sites/emory.yaml` | recipe sets `pv1_3` (all shapes plus `post` = `_canonicalize_location_id`), `bed_wildcard` (`_bed_id_to_wildcard`), `unit_from_bed` (`_lookup_unit_from_bed`), `unit_from_bed_strict`, `bed_str` (the string form) |
+| `profiles/vendors/ihe_pcd.yaml` | the IHE PCD-01 OBR.4 / MSH.9 `dispatch` (standard codes 182777000, 196616, 69121, each with the MSH.9 `ORU` `requires`), the `kinds` `adt`, `vitals`, `alarm`, `waveform`, and an empty `channel_to_type` table the site fills |
 | `profiles/base.yaml` | the neutral field shapes `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6`; a missing value is the empty string |
-| `profiles/vendor/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
-| `tools/codegen/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `eval/tests/python/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/site/emory_examples.yaml` |
+| `profiles/vendors/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
+| `tools/codegen/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `eval/tests/python/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/sites/emory_examples.yaml` |
 
 `pv1_3` outputs are `hospital`, `unit`, `bed` (the legacy tuple) and `adt`, a scratch flag (the legacy `likely_adt`).
 PV1.3 shapes by component count: 11 Epic (last component `DEPID`), 9 neuron (first component starting `100`, or holding
@@ -567,17 +567,17 @@ matched; these are fixes, not parity):
 
 ## Verifying your own data
 
-`tools/profile_parity.py` compares the profile with the legacy Python on PV1.3 values from your own data. Run it where
+`eval/parity/profile_parity.py` compares the profile with the legacy Python on PV1.3 values from your own data. Run it where
 `hl7lite` imports (the repo `.venv`) and with a built `hl7core-profile` (flag `--tool`, environment variable
 `HL7CORE_PROFILE`, default `build/core/tools/profile/hl7core-profile`):
 
 ```
-python tools/profile_parity.py LIST.txt            # counts and line numbers only
-python tools/profile_parity.py LIST.txt --show     # also the text and both results of the first 20 disagreements
+python eval/parity/profile_parity.py LIST.txt            # counts and line numbers only
+python eval/parity/profile_parity.py LIST.txt --show     # also the text and both results of the first 20 disagreements
 ```
 
 `LIST.txt` has one PV1.3 value per line, components separated by `^`. For each line the script runs the legacy
-`extract_bed_id` and `hl7core-profile resolve profiles/site/emory.profile.json --set pv1_3 LIST.txt --out CSV` and
+`extract_bed_id` and `hl7core-profile resolve profiles/sites/emory.profile.json --set pv1_3 LIST.txt --out CSV` and
 compares `(hospital, unit, bed)` exactly. It prints `agree= differ= both_error= one_error= lines=` (`both_error`: both
 sides reject the line; `one_error`: exactly one does) and the first 20 line numbers that disagree; line text and values
 appear only with `--show`. Exit code 0 when everything agrees, 1 otherwise, 2 on a usage or tool failure. A synthetic list

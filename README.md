@@ -99,4 +99,4 @@ here are some tasks that need to be done to improve performance
 
 ## hl7core engine (ISS-093, partial)
 In tags up to `hl7lite-v0.2.0`, `hl7lite.hl7_core_path` ran extraction through `hl7core` (`HL7LITE_ENGINE=auto|hl7core|python`).
-On `main` that bridge is gone: use the `hl7core` package (`docs/MIGRATION.md`); the profile is `profiles/site/emory.profile.json`.
+On `main` that bridge is gone: use the `hl7core` package (`docs/MIGRATION.md`); the profile is `profiles/sites/emory.profile.json`.

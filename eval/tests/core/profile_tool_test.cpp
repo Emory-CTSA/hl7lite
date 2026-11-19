@@ -586,12 +586,13 @@ TEST_CASE("profile tool: shipped base profile and its empty coding table", "[pro
   CHECK(set->base().size() == 0);
   CHECK(set->base().column_name(0) == "system");
   CHECK_FALSE(set->lookup({"MDC", "0001"}));
-  CHECK(cli({"table", "verify", kProfiles + "/coding/hl7_value_coding.v1.h7ct"}).rc == 0);
+  const string h7ct = kProfiles + "/../core/generated/hl7/hl7_value_coding.v1.h7ct";
+  CHECK(cli({"table", "verify", h7ct}).rc == 0);
 
   // the shipped compiled file is exactly what the shipped source compiles to
   string csv = slurp(kProfiles + "/coding/hl7_value_coding.csv"), bytes;
   REQUIRE(compile_coding_csv(csv, 1, bytes).ok());
-  CHECK(bytes == slurp(kProfiles + "/coding/hl7_value_coding.v1.h7ct"));
+  CHECK(bytes == slurp(h7ct));
   CHECK(csv.find("system*,code*,standard_code,name,type,unit") == 0);
 }
 
@@ -601,7 +602,7 @@ TEST_CASE("profile tool: shipped base profile and its empty coding table", "[pro
 // frugal: verifies REQ-039
 TEST_CASE("profile tool: emory.yaml runs its examples and replays every legacy golden exactly", "[profile_tool][emory]") {
   Compiled c;
-  const ToolError e = check_yaml(kProfiles + "/site/emory.yaml", Options{}, c);
+  const ToolError e = check_yaml(kProfiles + "/sites/emory.yaml", Options{}, c);
   INFO(e.code << " " << e.path << " " << e.file << " " << e.detail);
   REQUIRE(e.ok());
   REQUIRE(c.profile);
@@ -632,12 +633,12 @@ TEST_CASE("profile tool: emory.yaml runs its examples and replays every legacy g
 // frugal: verifies DES-020
 TEST_CASE("profile tool: recompiling emory.yaml gives the committed emory.profile.json", "[profile_tool][emory]") {
   Compiled c;
-  const ToolError e = check_yaml(kProfiles + "/site/emory.yaml", Options{}, c);
+  const ToolError e = check_yaml(kProfiles + "/sites/emory.yaml", Options{}, c);
   INFO(e.code << " " << e.path << " " << e.file);
   REQUIRE(e.ok());
-  const string committed = slurp(kProfiles + "/site/emory.profile.json");
+  const string committed = slurp(kProfiles + "/sites/emory.profile.json");
   REQUIRE(!committed.empty());
-  INFO("regenerate: hl7core-profile compile profiles/site/emory.yaml -o profiles/site/emory.profile.json");
+  INFO("regenerate: hl7core-profile compile profiles/sites/emory.yaml -o profiles/sites/emory.profile.json");
   CHECK(c.json == committed);
   CHECK(c.layers.front() == "base");
   CHECK(c.layers.back() == "emory");
@@ -645,7 +646,7 @@ TEST_CASE("profile tool: recompiling emory.yaml gives the committed emory.profil
   // the layers that make the profile are the committed ones: vendor layers and the converter's table fragment
   string joined;
   for (const string& l : c.layers) joined += l + " ";
-  for (const char* want : {"vendor/default", "vendor/ge_carescape", "vendor/ge_unity", "vendor/philips_iic", "emory_tables"})
+  for (const char* want : {"vendors/default", "vendors/ge_carescape", "vendors/ge_unity", "vendors/philips_iic", "emory_tables"})
     CHECK(joined.find(want) != string::npos);
 }
 

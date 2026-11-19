@@ -21,7 +21,7 @@
 //
 // The bed-kind rows are built by PlanExtractor::store_rows (.frugal/plans/session-on-planextractor.md sections 3, 5):
 //  - one StoreBinding per bed record, built at construction from the generated column indexes and each column's `source:`
-//    (schema/*.yaml, schema::column_source, Q5): a string column with a source is a text item, `SEG-N inexact` the raw-text
+//    (profiles/records/*.yaml, schema::column_source, Q5): a string column with a source is a text item, `SEG-N inexact` the raw-text
 //    sibling, a typed column (value, samples) a plan item (OBX-5 routed by OBX-2: R25, Q2/Q3), a timestamp column and every
 //    column without a source a `fill` item the site layer writes (time rules, recipes, ordinals, offsets);
 //  - scopes: MSH/PV1 columns once per message, OBR columns once per OBR, OBX columns per row (an explicit row list: the routed

@@ -205,14 +205,14 @@ long count_rep_comp(sv v) {
 }
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
-// full task (ISS-139): per message Session::add with profiles/site/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
+// full task (ISS-139): per message Session::add with profiles/sites/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
 // Pending batches are taken every kTakeEvery messages (bounded memory) and, per column buffer, the sizes and the last data byte are
 // summed into the sink (not every byte; the Python contestants' sink does the same), so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
 constexpr unsigned kTakeEvery = 512;
 
 std::shared_ptr<const hl7core::Profile> full_profile() {
     static std::shared_ptr<const hl7core::Profile> p = [] {
-        std::ifstream f(std::string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json", std::ios::binary);
+        std::ifstream f(std::string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
         const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         const hl7core::LoadResult lr = hl7core::load_profile(txt);
         if (!lr.ok()) { std::fprintf(stderr, "cannot load emory profile: %s\n", hl7core::profile_err_name(lr.error.code)); std::exit(1); }

@@ -40,7 +40,7 @@ namespace {
 
 const string kDir = string(HL7CORE_FIXTURES_DIR) + "/conformance";
 const string kExpected = kDir + "/expected";
-const string kProfile = string(HL7CORE_PROFILES_DIR) + "/site/emory.profile.json";
+const string kProfile = string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json";
 
 string slurp(const string& path) {
   std::ifstream f(path, std::ios::binary);

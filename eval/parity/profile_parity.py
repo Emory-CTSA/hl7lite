@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """User-run parity check of the Emory profile against the legacy Python on YOUR PV1.3 strings (REQ-021).
 
-    python tools/profile_parity.py LIST.txt [--show] [--profile P] [--tool T] [--set pv1_3]
+    python eval/parity/profile_parity.py LIST.txt [--show] [--profile P] [--tool T] [--set pv1_3]
 
 LIST.txt holds one PV1.3 value per line, components separated by `^` (as it appears in the message). For each line the
 script runs the legacy hl7lite.hl7_extractor_common.extract_bed_id and `hl7core-profile resolve P --set pv1_3`, compares
@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def legacy(line):
@@ -35,7 +35,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("list_file")
     ap.add_argument("--show", action="store_true", help="also print the text and both results of the first 20 disagreements")
-    ap.add_argument("--profile", default=os.path.join(ROOT, "profiles", "site", "emory.profile.json"))
+    ap.add_argument("--profile", default=os.path.join(ROOT, "profiles", "sites", "emory.profile.json"))
     ap.add_argument("--tool", default=os.environ.get("HL7CORE_PROFILE", os.path.join(ROOT, "build", "core", "tools", "profile", "hl7core-profile")))
     ap.add_argument("--set", default="pv1_3")
     a = ap.parse_args(argv)

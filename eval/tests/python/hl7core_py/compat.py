@@ -63,14 +63,14 @@ def set_profile(src) -> Profile:
 
 
 def get_profile() -> Profile:
-    """Set profile, else $HL7CORE_PROFILE, else profiles/site/emory.profile.json found from cwd upward."""
+    """Set profile, else $HL7CORE_PROFILE, else profiles/sites/emory.profile.json found from cwd upward."""
     global _PROFILE
     if _PROFILE is None:
         env = os.environ.get("HL7CORE_PROFILE")
         if env:
             return set_profile(env)
         for d in (Path.cwd(), *Path.cwd().parents):
-            p = d / "profiles" / "site" / "emory.profile.json"
+            p = d / "profiles" / "sites" / "emory.profile.json"
             if p.is_file():
                 return set_profile(p)
         raise FileNotFoundError("hl7core compat: no profile (set_profile() or HL7CORE_PROFILE)")

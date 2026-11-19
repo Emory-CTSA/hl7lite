@@ -183,7 +183,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--n", type=int, default=20000, help="first N messages per corpus")
     ap.add_argument("--repeats", type=int, default=5)
-    ap.add_argument("--profile", default=os.path.join(REPO, "profiles", "site", "emory.profile.json"))
+    ap.add_argument("--profile", default=os.path.join(REPO, "profiles", "sites", "emory.profile.json"))
     ap.add_argument("--corpus", nargs="+", default=[os.path.join(REPO, "eval", "benches", "data", "synth", f) for f in
                                                      ("vitals.hl7", "waveform.hl7")])
     args = ap.parse_args()

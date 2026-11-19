@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract HL7 v2 segment and composite data type structures from a hapi-hl7v2 checkout (D12, REQ-056).
 
-usage: tools/codegen/gen_hl7_structures.py --hapi-src DIR [--versions v23 v25 ...] [--out schema/hl7_structures]
+usage: tools/codegen/gen_hl7_structures.py --hapi-src DIR [--versions v23 v25 ...] [--out profiles/hl7/hl7_structures]
 Parses `this.add(TYPE.class, required, reps, length, ..., "name");` lines (no JVM) and writes one YAML per version.
 Only the factual structure is written (HAPI is MPL 1.1 / GPL; no source text is copied beyond names).
 """
@@ -67,7 +67,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hapi-src", required=True)
     ap.add_argument("--versions", nargs="*", default=DEFAULT_VERSIONS)
-    ap.add_argument("--out", default="schema/hl7_structures")
+    ap.add_argument("--out", default="profiles/hl7/hl7_structures")
     a = ap.parse_args()
     src = Path(a.hapi_src)
     try:

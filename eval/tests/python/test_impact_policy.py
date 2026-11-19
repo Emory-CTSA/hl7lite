@@ -13,7 +13,7 @@ CFG = json.loads((ROOT / ".frugal" / "impact.json").read_text())
 LOOKUPS = select.build_lookups(CFG, ROOT)
 
 SCENARIOS = [
-    "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml", "schema/numeric_sample.yaml", "core/generated/records/include/hl7core/generated/records/records.hpp",
+    "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml", "profiles/records/numeric_sample.yaml", "core/generated/records/include/hl7core/generated/records/records.hpp",
     "eval/benches/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "eval/tests/python/conftest.py",
     "hl7core_pybuild.py", "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
@@ -21,7 +21,7 @@ SCENARIOS = [
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["eval/tests/python/fixtures/adt.hl7", "eval/tests/python/fixtures/conformance/01_vitals_nm.hl7", "eval/tests/python/fixtures/profile/time.json",
-               "eval/tests/core/fixtures/profile/base.yaml", "profiles/site/emory.profile.json", "profiles/vendor/default.yaml",
+               "eval/tests/core/fixtures/profile/base.yaml", "profiles/sites/emory.profile.json", "profiles/vendors/default.yaml",
                "profiles/coding/hl7_value_coding.csv", "core/generated/hl7/field_engines.v2.h7fe", "eval/benches/data/synth/adt.hl7"]
 
 

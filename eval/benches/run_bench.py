@@ -737,7 +737,7 @@ def _make_glue(task):  # frugal: ISS-296
         import cffi_glue as g
     else:
         import _core_nb as g
-    sess = g.Session((ROOT / "profiles" / "site" / "emory.profile.json").read_text(encoding="utf-8"))
+    sess = g.Session((ROOT / "profiles" / "sites" / "emory.profile.json").read_text(encoding="utf-8"))
     sink = [0]
 
     def add(m):
@@ -759,7 +759,7 @@ _GLUE_NAME = [None]  # the glue contestant of this child (set by _child_run)
 
 
 def _make_hl7core_py(task):
-    """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize (ISS-180, tokenize/4) = the pure scan
+    """hl7core Python binding (hl7core.Session, profiles/sites/emory.profile.json). tokenize (ISS-180, tokenize/4) = the pure scan
     mode (parse + segment count, no value work; None when the installed build lacks it, see child_run: the row is then the
     non-comparable task tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++). extract-scan (ISS-157) = the C++
     runner's extract task: messages gathered, every _TAKE_EVERY one hl7core_bench.scan() (C++ parse and walk, no rows; extract also
@@ -771,7 +771,7 @@ def _make_hl7core_py(task):
     (full-rows) or is counted as an error (grouped tasks). full's segments/obx are lexical on the raw text (SPEC.md)."""
     import numpy as np
     import hl7core as hc
-    prof = hc.load_profile(ROOT / "profiles" / "site" / "emory.profile.json")
+    prof = hc.load_profile(ROOT / "profiles" / "sites" / "emory.profile.json")
     sess = hc.Session(prof)
     hb = _scan_api()  # frugal: ISS-184  None: no scan hooks installed (the scan tasks are then unsupported)
     n = [0]

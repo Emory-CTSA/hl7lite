@@ -27,7 +27,7 @@ const string kGolden = HL7CORE_GOLDEN_DIR;
 const string kCore = HL7CORE_CORE_DIR;
 
 std::shared_ptr<const Profile> emory() {
-  const string text = golden::slurp(kProfiles + "/site/emory.profile.json");
+  const string text = golden::slurp(kProfiles + "/sites/emory.profile.json");
   REQUIRE(!text.empty());
   const LoadResult lr = load_profile(text);
   REQUIRE(lr.ok());

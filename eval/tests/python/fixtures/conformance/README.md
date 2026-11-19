@@ -13,7 +13,7 @@ reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs
 
 ## Expected output (`expected/`)
 
-- `session.canon`: a Session over the profile `profiles/site/emory.profile.json` (all bed kinds, patient_to_bed and ADT on):
+- `session.canon`: a Session over the profile `profiles/sites/emory.profile.json` (all bed kinds, patient_to_bed and ADT on):
   one `# add <file> kind= error= rows= cid=` line per fixture (source_offset = file index), then every batch of `take()`
   as `# take <label> rows=<n>` + its canonical JSON lines (DES-012; bed kinds in profile order, adt_event,
   patient_to_bed, message_unrouted, message_error), then `# report ...` and one `# <group> k=v ...` line per counter
