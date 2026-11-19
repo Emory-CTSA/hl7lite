@@ -14,7 +14,7 @@ CMake registers every `compat/abi*/` whose `HL7C_ABI_VERSION` equals the live on
 `compat/abi5/` (its client, shim and detect client moved in next to its headers at ABI 6) is skipped from ABI 6 on, and this
 directory from ABI 7 on (`compat/abi7/` replaces it; ISS-369).
 
-Pin the next baseline at the next bump (`HL7C_ABI_VERSION` N -> N+1): `mkdir core/tests/compat/abi<N+1>`, copy the live
+Pin the next baseline at the next bump (`HL7C_ABI_VERSION` N -> N+1): `mkdir eval/tests/core/compat/abi<N+1>`, copy the live
 `cabi/include/hl7core/cabi/hl7core_c.h` and `schema/generated/hl7core_schema.h` into it, and add a `compat_client.c`,
 `stand_ins.cmake` (and the shim / detect client it builds) written against that header. Additive changes inside an ABI never
 touch this directory.

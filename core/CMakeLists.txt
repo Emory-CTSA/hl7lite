@@ -18,9 +18,9 @@ endif()
 add_subdirectory(${PROJECT_SOURCE_DIR}/cabi ${CMAKE_CURRENT_BINARY_DIR}/cabi)   # step-10 S4: hl7core_c, hl7core_c_shared
 
 # Catch2 cases as ctest entries, one per TEST_CASE, named PREFIX + the TEST_CASE name with '_' for ' ' (frugal selects by name,
-# ISS-371): tests/ctest_names.cmake rewrites the discovered names after catch_discover_tests' own POST_BUILD step; the TEST_CASE
+# ISS-371): eval/tests/core/ctest_names.cmake rewrites the discovered names after catch_discover_tests' own POST_BUILD step; the TEST_CASE
 # argument is unchanged. Callers include(Catch) first. frugal: implements ISS-248
-set(HL7CORE_CTEST_NAMES_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/tests/ctest_names.cmake)
+set(HL7CORE_CTEST_NAMES_SCRIPT ${PROJECT_SOURCE_DIR}/eval/tests/core/ctest_names.cmake)
 function(hl7core_catch_tests target prefix)
     catch_discover_tests(${target} TEST_PREFIX "${prefix}" DISCOVERY_MODE POST_BUILD PROPERTIES LABELS unit)
     add_custom_command(TARGET ${target} POST_BUILD
@@ -29,8 +29,8 @@ function(hl7core_catch_tests target prefix)
         VERBATIM)
 endfunction()
 
-if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_PYTHON)
-    add_subdirectory(testing)   # ISS-182: fixtures live outside the library
+if(HL7CORE_BUILD_TESTS)   # every consumer (tests, Python _testing) is tests-only, so a wheel/sdist tree needs no eval/tests
+    add_subdirectory(${PROJECT_SOURCE_DIR}/eval/tests/support ${CMAKE_CURRENT_BINARY_DIR}/testing)   # ISS-182: fixtures live outside the library (step-10 S1)
 endif()
 if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # Python alone needs no bench_c: _bench is built only with HL7CORE_BUILD_BENCH (ISS-313)
     add_subdirectory(${PROJECT_SOURCE_DIR}/eval/benches/c ${CMAKE_CURRENT_BINARY_DIR}/bench_c)   # ISS-184: scan hooks live outside hl7core_c
@@ -76,7 +76,7 @@ if(HL7CORE_BUILD_MICROBENCH)
     endif()
 endif()
 if(HL7CORE_BUILD_TESTS)
-    add_subdirectory(tests)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/eval/tests/core ${CMAKE_CURRENT_BINARY_DIR}/tests)   # step-10 S1
 endif()
 
 # ── Install / export (REQ-069) ────────────────────────────────────────────────

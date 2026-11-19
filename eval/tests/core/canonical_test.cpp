@@ -82,7 +82,7 @@ TEST_CASE("fixture NaN payloads all canonicalize", "[fixtures]") {
   CHECK(found_payload);
 }
 
-// Committed digests: one line per "<kind> <seed> <digest>" (core/tests/digests.txt).
+// Committed digests: one line per "<kind> <seed> <digest>" (eval/tests/core/digests.txt).
 // frugal: verifies REQ-024
 TEST_CASE("committed digests match the reference writer", "[canonical][digest]") {
   std::ifstream f(HL7CORE_DIGESTS_FILE);

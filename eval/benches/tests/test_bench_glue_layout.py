@@ -1,4 +1,4 @@
-"""The cffi glue's struct declarations match the C ABI (core/tests/abi_surface.txt): the same field names.
+"""The cffi glue's struct declarations match the C ABI (eval/tests/core/abi_surface.txt): the same field names.
 
 Regression (2026-11-15): cffi_glue.py declared hl7c_outcome without the ISS-242 `warn` counts, so the library wrote past the
 struct. Needs cffi only (no build): ffi.cdef parses the declarations.
@@ -15,7 +15,7 @@ cffi = pytest.importorskip("cffi")
 def _surface_fields():
     """struct -> its field names (abi_surface.txt lists them sorted, so they compare as sets)."""
     out = {}
-    for line in (ROOT / "core/tests/abi_surface.txt").read_text().splitlines():
+    for line in (ROOT / "eval/tests/core/abi_surface.txt").read_text().splitlines():
         m = re.match(r"field (\w+)\.(\w+) = ", line)
         if m:
             out.setdefault(m[1], set()).add(m[2])

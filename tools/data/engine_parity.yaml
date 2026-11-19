@@ -1,6 +1,6 @@
 # Engine parity matrix source (ISS-071, plan D6/D16, REQ-058). Rendered by tools/gen_engine_parity.py -> docs/ENGINE_PARITY.md.
 # status: done | partial | missing | n.a. | unverified. done/partial need evidence; n.a. and unverified carry a note.
-# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in core/tests/*.cpp), "bench:STR" (substring in eval/benches/micro/simd_bench.cpp, floats_bench.cpp, ints_bench.cpp or doubles_bench.cpp).
+# evidence: "sym:NAME" (word in core/), "test:NAME" (substring in eval/tests/core/*.cpp), "bench:STR" (substring in eval/benches/micro/simd_bench.cpp, floats_bench.cpp, ints_bench.cpp or doubles_bench.cpp).
 # opt: scalar SWAR SSE2 AVX2 benchmarked. p12: order a gap is needed in plan step P1.2 (1 = first).
 columns: [i16, u16, i32, u32, f32, f64, dt]
 rows:

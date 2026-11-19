@@ -1,5 +1,5 @@
 {
-"_doc": "Golden table of text -> UTC epoch ns (or null) read by a UTC TimeParser (profile without tz: offset-less text is UTC); moved from the retired benchmark routine (ISS-194). Expected values computed with Python datetime. Run by core/tests/time_test.cpp and tests/test_hl7core_time_golden.py. Entry forms: {in, ns:int}, {in, ns:null} (must not parse), {in, wide:true} (value beyond int64 ns).",
+"_doc": "Golden table of text -> UTC epoch ns (or null) read by a UTC TimeParser (profile without tz: offset-less text is UTC); moved from the retired benchmark routine (ISS-194). Expected values computed with Python datetime. Run by eval/tests/core/time_test.cpp and tests/test_hl7core_time_golden.py. Entry forms: {in, ns:int}, {in, ns:null} (must not parse), {in, wide:true} (value beyond int64 ns).",
 "cases": [
 {
 "in": "2000",

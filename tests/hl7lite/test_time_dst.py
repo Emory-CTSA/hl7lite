@@ -1,4 +1,4 @@
-"""Python oracle DST rules (ISS-120, REQ-020), mirroring core/tests/time_test.cpp [fold]/[gap] and legacy_rows_test.cpp."""
+"""Python oracle DST rules (ISS-120, REQ-020), mirroring eval/tests/core/time_test.cpp [fold]/[gap] and legacy_rows_test.cpp."""
 import json
 
 import pytest

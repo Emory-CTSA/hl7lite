@@ -48,10 +48,10 @@ def test_float32_class_changes_the_sum_where_a_token_is_not_float32_exact():
 
 
 def test_core_pinned_oracle_table_equals_the_python_oracle():
-    """frugal: verifies REQ-074, verifies ISS-206  core/tests/extract_oracle.txt (the table core/tests/extract_test.cpp pins the plan route
+    """frugal: verifies REQ-074, verifies ISS-206  eval/tests/core/extract_oracle.txt (the table eval/tests/core/extract_test.cpp pins the plan route
     to) holds exactly the independent oracle's numeric:touched:sum_bits of every fixture: the table cannot drift from the definition."""
     from bench_support import FIXTURES, ROOT, _want
-    rows = [ln.split() for ln in (ROOT / "core" / "tests" / "extract_oracle.txt").read_text().splitlines() if ln and not ln.startswith("#")]
+    rows = [ln.split() for ln in (ROOT / "eval" / "tests" / "core" / "extract_oracle.txt").read_text().splitlines() if ln and not ln.startswith("#")]
     assert [r[0] for r in rows] == list(FIXTURES)
     for name, ck in rows:
         assert ck == _want(_fix(name)), name

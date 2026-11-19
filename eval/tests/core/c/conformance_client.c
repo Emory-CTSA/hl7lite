@@ -1,6 +1,6 @@
 /* Three-layer conformance suite (R26): the plain-C runner. Uses only hl7core_c.h (profile, session, extractor, batch and
  * column calls); writes OUTDIR/session.canon and OUTDIR/extract.canon by the protocol of
- * core/tests/conformance/conformance_test.cpp and prints "session <digest>" / "extract <digest>". core/tests/c/conformance.cmake
+ * eval/tests/core/conformance/conformance_test.cpp and prints "session <digest>" / "extract <digest>". eval/tests/core/c/conformance.cmake
  * compares the files with tests/fixtures/conformance/expected.
  * usage: conformance_client PROFILE_JSON OUTDIR EXPECTED_DIR|- FIXTURE.hl7...   (fixtures in file-name order; the ctest
  * script globs them; "-" skips the comparison)

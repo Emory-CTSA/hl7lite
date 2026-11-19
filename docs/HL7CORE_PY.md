@@ -333,7 +333,7 @@ inside `on_ok` (the next record overwrites it); the callbacks run on the calling
 length, Status}`, plain integers plus a `Status` (trivially copyable, no input text held): `offset` is the record start relative to `base`
 (`kNoOffset` when the record is not inside `base`; `base` may be empty), `index` the batch position. It is not part of the C ABI (`hl7core_c.h`),
 so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ API has no stability promise beyond this contract, and
-`core/tests/message_test.cpp` (`parse_batch ... out-of-tree style`) pins it using only the public header. No Python binding.
+`eval/tests/core/message_test.cpp` (`parse_batch ... out-of-tree style`) pins it using only the public header. No Python binding.
 
 C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
 - ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. Session counts `gap_shifted` from it instead of parsing twice.

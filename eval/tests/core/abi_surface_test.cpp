@@ -3,7 +3,7 @@
 // The surface is rebuilt on every run from (1) the text of hl7core_c.h and hl7core_schema.h (function declarations
 // with parameter names dropped, struct fields, enumerators, #define values), (2) a compiled probe (sizeof / alignof /
 // offsetof of every struct) and (3) `nm` of the built library (exported hl7c_* symbols). It is compared with
-// core/tests/abi_surface.txt. Differences are classified: additive (new item) or breaking (removed/changed item);
+// eval/tests/core/abi_surface.txt. Differences are classified: additive (new item) or breaking (removed/changed item);
 // a changed HL7C_ABI_VERSION also fails until the snapshot is regenerated.
 //
 // usage: abi_surface_test check [LIB NM]      compare with the snapshot (LIB/NM: also check exported symbols)
@@ -11,7 +11,7 @@
 //                                              without an ABI version bump unless --allow-breaking)
 //        abi_surface_test selftest            in-process negative test: altered snapshots must be reported
 //        abi_surface_test compat [--selftest] CLIENT PINNED_HDR PINNED_SCHEMA [LIB NM]
-//                                             ISS-186: the surface of the PINNED baseline header (core/tests/compat/abiN/;
+//                                             ISS-186: the surface of the PINNED baseline header (eval/tests/core/compat/abiN/;
 //                                             struct layouts from `CLIENT layout`, compiled against it) must still exist in the live
 //                                             header (and LIB's exports) unchanged; new items are fine (additive), removed or
 //                                             changed items are BREAKING. --selftest: altered live surfaces must be reported.

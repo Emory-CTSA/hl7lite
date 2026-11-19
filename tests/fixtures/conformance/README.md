@@ -4,8 +4,8 @@ One fixture set and one expected-output set, consumed by three runners that must
 
 | Layer | Runner | Run |
 |---|---|---|
-| C++ (reference) | `core/tests/conformance/conformance_test.cpp` (in `hl7core_cabi_tests`, tag `[conformance]`) | `ctest -R conformance` |
-| plain C | `core/tests/c/conformance_client.c` (only `hl7core_c.h`; writer `core/tests/c/canon_writer.h`) | ctest `conformance_c` (`core/tests/c/conformance.cmake`) |
+| C++ (reference) | `eval/tests/core/conformance/conformance_test.cpp` (in `hl7core_cabi_tests`, tag `[conformance]`) | `ctest -R conformance` |
+| plain C | `eval/tests/core/c/conformance_client.c` (only `hl7core_c.h`; writer `eval/tests/core/c/canon_writer.h`) | ctest `conformance_c` (`eval/tests/core/c/conformance.cmake`) |
 | Python | `bindings/python/tests/test_conformance.py` (`hl7core.Session`, `Extractor`, `canonical_text`) | `pytest bindings/python/tests/test_conformance.py` |
 
 `*.hl7` here are small synthetic messages (no real data), one message per file, LF segment ends in the file. Every runner
@@ -57,7 +57,7 @@ review the diff, and add an entry under "Expected-file history".
 
 - ABI 6 (ISS-208): `session.canon` label `# take patient_adt_event` -> `# take adt_event` (record rename, R18). Nothing else.
 - Step 5 A (ISS-234, owner review 2026-11-16): `session.canon` now comes from the Session on PlanExtractor (`hl7c_session_*` and
-  the C++ writer both), OBX-5 typed by OBX-2. Every changed line is one of the R25 rules listed in core/tests/session_diff_test.cpp;
+  the C++ writer both), OBX-5 typed by OBX-2. Every changed line is one of the R25 rules listed in eval/tests/core/session_diff_test.cpp;
   `extract.canon` untouched. Rows (23):
   - `q2_value_null`: OBX-2 with no float target -> `value` null, OBX-5 kept in `value_text`: 02 DTM/TM/CWE/CE, 03 NA,
     15 NA (3 rows)/NR/MA, 16 DTM/TS/DT/TM/DR, 17 CWE (2 rows) and MO (`mo_dec`, an exact decimal; `12.50^USD` was 12.5).

@@ -1,6 +1,6 @@
-/* Minimal "old client" of the pinned ABI 7 header (ISS-186, ISS-369). Compiled against core/tests/compat/abi7/hl7core_c.h ONLY
+/* Minimal "old client" of the pinned ABI 6 header (ISS-186, ISS-208). Compiled against eval/tests/core/compat/abi6/hl7core_c.h ONLY
  * (the live include directory is not on its include path; see the __has_include guard) and linked against the CURRENT
- * libhl7core_c. It exercises the flows an ABI 7 client uses and asserts the results the live tests (capi_test.cpp) assert, on
+ * libhl7core_c. It exercises the flows an ABI 6 client uses and asserts the results the live tests (capi_test.cpp) assert, on
  * the .hl7 files of tests/fixtures; it does not use hl7core_testing or hl7core_bench_c.
  *
  * usage: compat_client run PROFILE_JSON FIXTURES_DIR   run the flows (exit 0 = all hold)
@@ -9,7 +9,7 @@
  * The struct table below is frozen with the baseline: a pinned header never changes, so neither does it.
  */
 #if defined(__has_include)
-#if __has_include(<hl7core/cabi/hl7core_c.h>)
+#if __has_include(<hl7core/hl7core_c.h>)
 #error "the live include directory is visible: the compat client must see only the pinned header"
 #endif
 #endif
@@ -102,29 +102,29 @@ static void flow_errors_and_empty_batch(void) {
   hl7c_batch_free(b);
 }
 
-/* One named extractor counter (hl7c_parse_plan_extractor_counter), or -999 when absent. */
-static int64_t ext_counter(const hl7c_parse_plan_extractor* e, const char* key) {
+/* One named extractor counter (hl7c_extractor_counter), or -999 when absent. */
+static int64_t ext_counter(const hl7c_extractor* e, const char* key) {
   for (int32_t i = 0;; ++i) {
     const char* nm;
     int64_t v;
-    if (hl7c_parse_plan_extractor_counter(e, i, &nm, &v).code != HL7C_OK) return -999;
+    if (hl7c_extractor_counter(e, i, &nm, &v).code != HL7C_OK) return -999;
     if (strcmp(nm, key) == 0) return v;
   }
 }
 
 /* profile + session flows on tests/fixtures (the live "c abi" session tests) */
 static void flow_session(const char* profile, int64_t plen, const char* dir) {
-  hl7c_site_error pe;
-  hl7c_site* p = NULL;
-  CODE(hl7c_site_load("{\"profile_format\":1,\"name\":\"t\"}", -1, &p, &pe), HL7C_E_SITE);
+  hl7c_profile_error pe;
+  hl7c_profile* p = NULL;
+  CODE(hl7c_profile_load("{\"profile_format\":1,\"name\":\"t\"}", -1, &p, &pe), HL7C_E_PROFILE);
   EXPECT(p == NULL && strcmp(pe.name, "missing_key") == 0 && strcmp(pe.path, "/kinds") == 0);
-  CODE(hl7c_site_load(NULL, -1, &p, NULL), HL7C_E_ARG);
-  OK(hl7c_site_load(profile, plen, &p, &pe));
-  EXPECT(p && strcmp(hl7c_site_name(p), "emory") == 0 && strcmp(hl7c_site_zone(p), "America/New_York") == 0);
-  int32_t nk = hl7c_site_kind_count(p), beds = 0, adt = 0;
+  CODE(hl7c_profile_load(NULL, -1, &p, NULL), HL7C_E_ARG);
+  OK(hl7c_profile_load(profile, plen, &p, &pe));
+  EXPECT(p && strcmp(hl7c_profile_name(p), "emory") == 0 && strcmp(hl7c_profile_zone(p), "America/New_York") == 0);
+  int32_t nk = hl7c_profile_kind_count(p), beds = 0, adt = 0;
   for (int32_t i = 0; i < nk; ++i) {
     hl7c_kind_info k;
-    OK(hl7c_site_kind(p, i, &k));
+    OK(hl7c_profile_kind(p, i, &k));
     if (k.family == HL7C_FAMILY_BED) ++beds;
     if (strcmp(k.name, "adt") == 0 && k.family == HL7C_FAMILY_ADT && k.record_id == HL7C_RECORD_ADT_EVENT &&
         strcmp(k.record, "adt_event") == 0)
@@ -132,7 +132,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   }
   EXPECT(beds == 3 && adt == 1);
   hl7c_kind_info ki;
-  CODE(hl7c_site_kind(p, nk, &ki), HL7C_E_RANGE);
+  CODE(hl7c_profile_kind(p, nk, &ki), HL7C_E_RANGE);
 
   hl7c_session* s = NULL;
   const char* badk[] = {"vitals", "adt"};
@@ -144,7 +144,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   OK(hl7c_session_bed_kind(s, 0, &bk));
   EXPECT(bk && strcmp(bk, "vitals") == 0);
   CODE(hl7c_session_bed_kind(s, 1, &bk), HL7C_E_RANGE);
-  hl7c_site_free(p);   /* the session holds its own reference */
+  hl7c_profile_free(p);   /* the session holds its own reference */
   int64_t vlen = 0;
   char* v = slurp(dir, "vitals.hl7", &vlen);
   hl7c_outcome o;
@@ -191,7 +191,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   free(v);
 
   /* split + add_many, counters, take, resets */
-  OK(hl7c_site_load(profile, plen, &p, NULL));
+  OK(hl7c_profile_load(profile, plen, &p, NULL));
   OK(hl7c_session_create(p, NULL, 0, 0, &s));
   EXPECT(hl7c_session_bed_count(s) == 3);
   int64_t clen = 0, nm = 0, off[8], len[8];
@@ -239,49 +239,10 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   hl7c_session_reset_stream(s);
   EXPECT(counter(s, "messages", NULL) == 0 && counter(s, "errors.parse", NULL) == 0);
   hl7c_session_free(s);
-  hl7c_site_free(p);
+  hl7c_profile_free(p);
   hl7c_session_free(NULL);
-  hl7c_site_free(NULL);
+  hl7c_profile_free(NULL);
   free(corpus);
-}
-
-/* The site extractor (ABI 7, ISS-358): two of the outputs, a message into caller batches, plan-mode calls refused */
-static void flow_site_extractor(const char* profile, int64_t plen, const char* dir) {
-  hl7c_site* p = NULL;
-  OK(hl7c_site_load(profile, plen, &p, NULL));
-  hl7c_parse_plan_extractor* e = NULL;
-  const char* bad[] = {"vitals", "nope"};
-  CODE(hl7c_parse_plan_extractor_open(p, bad, 2, &e), HL7C_E_RANGE);
-  const char* want[] = {"patient_to_bed", "vitals"};
-  OK(hl7c_parse_plan_extractor_open(p, want, 2, &e));
-  hl7c_site_free(p);   /* the extractor holds its own reference */
-  EXPECT(hl7c_parse_plan_extractor_output_count(e) == 2);
-  const char* nm = NULL;
-  OK(hl7c_parse_plan_extractor_output_name(e, 0, &nm));
-  EXPECT(strcmp(nm, "patient_to_bed") == 0);
-  CODE(hl7c_parse_plan_extractor_output_name(e, 2, &nm), HL7C_E_RANGE);
-  CODE(hl7c_parse_plan_extractor_set_extras(e, 0), HL7C_E_ARG);   /* a plan call on a site extractor */
-  hl7c_batch* b[2] = {NULL, NULL};
-  OK(hl7c_batch_create(HL7C_RECORD_PATIENT_TO_BED, &b[0]));
-  OK(hl7c_batch_create(HL7C_RECORD_NUMERIC_SAMPLE, &b[1]));
-  int64_t vlen = 0;
-  char* v = slurp(dir, "vitals.hl7", &vlen);
-  hl7c_outcome o;
-  OK(hl7c_parse_plan_extractor_store_outputs(e, v, vlen, 7, b, &o));
-  EXPECT(o.error == HL7C_SESSION_OK && o.rows == 2 && o.patient_to_bed == 1);
-  EXPECT(hl7c_batch_row_count(b[0]) == 1 && hl7c_batch_row_count(b[1]) == 2);
-  EXPECT(hl7c_parse_plan_extractor_reset_stream(e).code == HL7C_OK);
-  const char* cn = NULL;
-  int64_t cv = -1;
-  OK(hl7c_parse_plan_extractor_counter(e, 0, &cn, &cv));
-  EXPECT(strcmp(cn, "messages") == 0 && cv == 1);
-  hl7c_parse_plan_extractor_reset_report(e);
-  OK(hl7c_parse_plan_extractor_counter(e, 0, &cn, &cv));
-  EXPECT(cv == 0);
-  hl7c_batch_free(b[0]);
-  hl7c_batch_free(b[1]);
-  hl7c_parse_plan_extractor_free(e);
-  free(v);
 }
 
 /* split_buffer modes, same inputs as the live test */
@@ -318,17 +279,17 @@ static void flow_extractor(void) {
   const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
                                    {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
                                    {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  hl7c_parse_plan_extractor* e = NULL;
-  CODE(hl7c_parse_plan_extractor_create("{", -1, &e), HL7C_E_SITE);
-  OK(hl7c_parse_plan_extractor_create(NULL, -1, &e));
-  OK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1));
-  OK(hl7c_parse_plan_extractor_bind(e, "MSH", 7, 1, 3));
-  CODE(hl7c_parse_plan_extractor_bind(e, "TOOLONG", 7, 1, 3), HL7C_E_ARG);
-  OK(hl7c_parse_plan_extractor_set_extras(e, 4));
+  hl7c_extractor* e = NULL;
+  CODE(hl7c_extractor_create("{", -1, &e), HL7C_E_PROFILE);
+  OK(hl7c_extractor_create(NULL, -1, &e));
+  OK(hl7c_extractor_bind(e, "OBX", 5, 0, 1));
+  OK(hl7c_extractor_bind(e, "MSH", 7, 1, 3));
+  CODE(hl7c_extractor_bind(e, "TOOLONG", 7, 1, 3), HL7C_E_ARG);
+  OK(hl7c_extractor_set_extras(e, 4));
   for (int rows = 0; rows < 2; ++rows) {
     hl7c_batch* b = NULL;
     OK(hl7c_batch_create_columns(cols, 5, &b));
-    OK(hl7c_parse_plan_extractor_store(e, b, msg, mlen, rows ? "OBX" : NULL, 0));
+    OK(hl7c_extractor_store(e, b, msg, mlen, rows ? "OBX" : NULL, 0));
     EXPECT(hl7c_batch_row_count(b) == (rows ? 3 : 1));
     hl7c_span d, v, o;
     OK(hl7c_column_data(b, 0, -1, &d));
@@ -343,44 +304,44 @@ static void flow_extractor(void) {
     OK(hl7c_column_offsets(b, 4, -1, &o));
     EXPECT(o.len == hl7c_batch_row_count(b) + 1);
     EXPECT(ext_counter(e, "rows") == hl7c_batch_row_count(b) && ext_counter(e, "undecoded") > 0 && ext_counter(e, "records") == 1);
-    hl7c_parse_plan_extractor_reset_report(e);
+    hl7c_extractor_reset_report(e);
     EXPECT(ext_counter(e, "records") == 0 && ext_counter(e, "rows") == 0);
     hl7c_batch_free(b);
   }
   hl7c_batch* b = NULL;
   const hl7c_column_spec wide[] = {cols[0], cols[1], cols[2], cols[3], cols[4], {"extra_col", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
   OK(hl7c_batch_create_columns(wide, 6, &b));
-  hl7c_status st = hl7c_parse_plan_extractor_store(e, b, msg, mlen, NULL, 0);
+  hl7c_status st = hl7c_extractor_store(e, b, msg, mlen, NULL, 0);
   EXPECT(st.code == HL7C_E_BINDING && st.position == 5);
   hl7c_batch_free(b);
   OK(hl7c_batch_create_columns(cols, 5, &b));
-  CODE(hl7c_parse_plan_extractor_store(e, b, "not hl7", 7, NULL, 0), HL7C_E_PARSE);
-  CODE(hl7c_parse_plan_extractor_store(NULL, b, "x", 1, NULL, 0), HL7C_E_ARG);
+  CODE(hl7c_extractor_store(e, b, "not hl7", 7, NULL, 0), HL7C_E_PARSE);
+  CODE(hl7c_extractor_store(NULL, b, "x", 1, NULL, 0), HL7C_E_ARG);
   EXPECT(hl7c_batch_row_count(b) == 0);
   hl7c_batch_free(b);
-  hl7c_parse_plan_extractor_free(e);
-  hl7c_parse_plan_extractor_free(NULL);
+  hl7c_extractor_free(e);
+  hl7c_extractor_free(NULL);
 
   /* item kinds and dictionaries (ABI 3) */
   const hl7c_column_spec kc[] = {{"k0", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"k1", HL7C_T_UINT16, HL7C_T_UINT16, 1},
                                  {"k2", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"k3", HL7C_T_UINT16, HL7C_T_UINT16, 1},
                                  {"d_msh3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-  OK(hl7c_parse_plan_extractor_create(NULL, -1, &e));
-  OK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 4));
-  OK(hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH3, 4, 1));
-  CODE(hl7c_parse_plan_extractor_bind_kind(e, 0, 0, 1), HL7C_E_RANGE);
-  CODE(hl7c_parse_plan_extractor_set_dictionaries(e, 16), HL7C_E_RANGE);
-  OK(hl7c_parse_plan_extractor_set_extras(e, 5));
-  OK(hl7c_parse_plan_extractor_set_dictionaries(e, 4));   /* MSH-3 */
+  OK(hl7c_extractor_create(NULL, -1, &e));
+  OK(hl7c_extractor_bind_kind(e, HL7C_ITEM_PARTITION_KEY, 0, 4));
+  OK(hl7c_extractor_bind_kind(e, HL7C_ITEM_DICT_MSH3, 4, 1));
+  CODE(hl7c_extractor_bind_kind(e, 0, 0, 1), HL7C_E_RANGE);
+  CODE(hl7c_extractor_set_dictionaries(e, 16), HL7C_E_RANGE);
+  OK(hl7c_extractor_set_extras(e, 5));
+  OK(hl7c_extractor_set_dictionaries(e, 4));   /* MSH-3 */
   OK(hl7c_batch_create_columns(kc, 6, &b));
-  OK(hl7c_parse_plan_extractor_store(e, b, msg, mlen, NULL, 0));
+  OK(hl7c_extractor_store(e, b, msg, mlen, NULL, 0));
   const char* text = NULL;
   int64_t tl = 0;
-  OK(hl7c_parse_plan_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &text, &tl));
+  OK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &text, &tl));
   EXPECT(tl == 3 && memcmp(text, "APP", 3) == 0);
-  hl7c_parse_plan_extractor_clear_dictionaries(e);
+  hl7c_extractor_clear_dictionaries(e);
   hl7c_batch_free(b);
-  hl7c_parse_plan_extractor_free(e);
+  hl7c_extractor_free(e);
 }
 
 #define STRUCT_LAYOUT(S) printf("layout " #S " = size %zu align %zu\n", sizeof(S), _Alignof(S))
@@ -392,8 +353,8 @@ static void print_layout(void) {
   FIELD(hl7c_column_desc, nullable); FIELD(hl7c_column_desc, is_list); FIELD(hl7c_column_desc, child_count); FIELD(hl7c_column_desc, elem_width);
   STRUCT_LAYOUT(hl7c_column_spec); FIELD(hl7c_column_spec, name); FIELD(hl7c_column_spec, type); FIELD(hl7c_column_spec, elem_type);
   FIELD(hl7c_column_spec, nullable);
-  STRUCT_LAYOUT(hl7c_site_error); FIELD(hl7c_site_error, code); FIELD(hl7c_site_error, name); FIELD(hl7c_site_error, offset);
-  FIELD(hl7c_site_error, path);
+  STRUCT_LAYOUT(hl7c_profile_error); FIELD(hl7c_profile_error, code); FIELD(hl7c_profile_error, name); FIELD(hl7c_profile_error, offset);
+  FIELD(hl7c_profile_error, path);
   STRUCT_LAYOUT(hl7c_kind_info); FIELD(hl7c_kind_info, name); FIELD(hl7c_kind_info, record); FIELD(hl7c_kind_info, family);
   FIELD(hl7c_kind_info, record_id);
   STRUCT_LAYOUT(hl7c_outcome); FIELD(hl7c_outcome, kind); FIELD(hl7c_outcome, kind_len); FIELD(hl7c_outcome, control_id);
@@ -410,7 +371,6 @@ int main(int argc, char** argv) {
   flow_identity();
   flow_errors_and_empty_batch();
   flow_session(profile, plen, argv[3]);
-  flow_site_extractor(profile, plen, argv[3]);
   flow_split();
   flow_extractor();
   free(profile);

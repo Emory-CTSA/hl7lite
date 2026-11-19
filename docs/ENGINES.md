@@ -32,7 +32,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 2. Append the name to `tools/data/engine_ids.yaml` (append-only; ids are stored in table files), run `tools/gen_engine_ids.py` (it writes `generated/engine_ids.hpp`: `EngineId`, `kEngineNames`, `kEngineIdCount`), and add the `ValueKind`.
 3. Append the type to `Engines` (the only list). `static_assert(Engine<E>)` and the distinct-id check run at compile time.
 4. Run `engines: generic conformance over every registered engine` (ctest). It needs no edit: it takes every token of the
-   pool in `core/tests/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of
+   pool in `eval/tests/core/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of
    2..64 tokens, with one corrupted token at every position, as random soup, at six capacities, in exact-size buffers
    (run the `asan` preset) with a canary past `cap`. Counts, values (bitwise) and, for `dt`, first bad position and `TimeErr` must equal the oracle's.
 5. Add the data types it serves to `tools/data/engine_policy.yaml` (plans; `tools/gen_field_engines.py` compiles it) and its benchmark rows
@@ -51,7 +51,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 Ids are append-only (`tod` 10, `code` 11, `cmp` 12). Their plans in `tools/data/engine_policy.yaml` are built
 (`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `date32`, `b64` (`dec`, `i64`: see below). Scalar oracles and benchmark
 rows (`eval/benches/micro/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
-`docs/ENGINE_PARITY.md`; tests are `core/tests/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
+`docs/ENGINE_PARITY.md`; tests are `eval/tests/core/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
 
 **tod** (`time.hpp`, `Tod` in `engine.hpp`). TM -> `int64_t` nanoseconds since midnight (0 .. 86399999900000) of the wall clock as written. Forms:
 `HH`, `HHMM`, `HHMMSS`, `HHMMSS.S` to `HHMMSS.SSSS`, each with an optional `+/-ZZZZ`. There is no date, so nothing is converted to UTC and the

@@ -1,7 +1,7 @@
-/* Minimal "old client" of the pinned ABI 6 header (ISS-186, ISS-208). Compiled against core/tests/compat/abi6/hl7core_c.h ONLY
- * (the live include directory is not on its include path; see the __has_include guard) and linked against the CURRENT
- * libhl7core_c. It exercises the flows an ABI 6 client uses and asserts the results the live tests (capi_test.cpp) assert, on
- * the .hl7 files of tests/fixtures; it does not use hl7core_testing or hl7core_bench_c.
+/* Minimal "old client" of the pinned ABI 5 header (ISS-186). Compiled against eval/tests/core/compat/abi5/hl7core_c.h ONLY (the live
+ * include directory is not on its include path; see the __has_include guard) and linked against the CURRENT libhl7core_c.
+ * It exercises the flows an older client uses and asserts the results the live tests (capi_test.cpp, legacy_rows_test.cpp) assert,
+ * on the .hl7 files of tests/fixtures; it does not use hl7core_testing or hl7core_bench_c.
  *
  * usage: compat_client run PROFILE_JSON FIXTURES_DIR   run the flows (exit 0 = all hold)
  *        compat_client layout                          print sizeof/alignof/offsetof of the pinned structs (snapshot format);
@@ -47,39 +47,26 @@ static char* slurp(const char* dir, const char* name, int64_t* len) {
   return slurp_path(path, len);
 }
 
-/* counter "group.key" (or "messages") of the one enumeration, 0 when absent; *n = the number of counters */
-static int64_t counter(const hl7c_session* s, const char* name, int32_t* n) {
-  int64_t out = 0;
-  int32_t i = 0;
-  for (;; ++i) {
+static int64_t counter(const hl7c_session* s, int32_t group, const char* name) {
+  for (int32_t i = 0, n = hl7c_session_counter_count(s, group); i < n; ++i) {
     const char* nm = NULL;
     int64_t v = 0;
-    hl7c_status st = hl7c_session_counter(s, i, &nm, &v);
-    if (st.code == HL7C_E_RANGE) { EXPECT(st.position == i); break; }
-    OK(st);
-    if (st.code) break;
-    if (nm && strcmp(nm, name) == 0) out = v;
+    OK(hl7c_session_counter(s, group, i, &nm, &v));
+    if (nm && strcmp(nm, name) == 0) return v;
   }
-  if (n) *n = i;
-  return out;
+  return 0;
 }
 
-/* identity, schema, record and bed error names */
+/* identity, schema, kinds */
 static void flow_identity(void) {
   EXPECT(hl7c_abi_version() == HL7C_ABI_VERSION);
   int64_t n = 0;
   const char* js = hl7c_schema_json(&n);
   EXPECT(js && js[0] == '{' && n == (int64_t)strlen(js));
-  const char* nm = NULL;
-  uint32_t r = 0;
-  while (hl7c_enum_name(HL7C_ENUM_RECORD, r) != NULL) ++r;
-  EXPECT(r >= (uint32_t)HL7C_RECORD_COUNT);   /* the live library may add records (additive); an old client knows its own */
-  nm = hl7c_enum_name(HL7C_ENUM_RECORD, 0);
-  EXPECT(nm && strcmp(nm, "adt_event") == 0);
-  EXPECT(hl7c_enum_name(HL7C_ENUM_RECORD, UINT32_MAX) == NULL);
-  nm = hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_PARSE);
-  EXPECT(nm && strcmp(nm, "parse") == 0);
-  EXPECT(hl7c_enum_name((hl7c_enum_group)99, 0) == NULL);
+  EXPECT(hl7c_kind_count() >= HL7C_KIND_COUNT);   /* the live library may add kinds (additive); an old client knows its own */
+  EXPECT(hl7c_kind_name(0) && strcmp(hl7c_kind_name(0), "adt_event") == 0);
+  EXPECT(hl7c_kind_name(-1) == NULL);
+  EXPECT(hl7c_kind_name(hl7c_kind_count()) == NULL);
 }
 
 /* error codes carry positions; batch access (info, data, offsets, validity) on an empty and a session-built batch */
@@ -90,8 +77,8 @@ static void flow_errors_and_empty_batch(void) {
   hl7c_batch* b = NULL;
   CODE(hl7c_batch_create(999, &b), HL7C_E_RANGE);
   EXPECT(b == NULL);
-  OK(hl7c_batch_create(HL7C_RECORD_ALARM, &b));
-  EXPECT(hl7c_batch_row_count(b) == 0);
+  OK(hl7c_batch_create(HL7C_KIND_ALARM, &b));
+  EXPECT(hl7c_batch_rows(b) == 0);
   hl7c_span sp;
   OK(hl7c_column_offsets(b, 2, -1, &sp));   /* control_id: string, rows + 1 == 1 */
   EXPECT(sp.len == 1);
@@ -102,17 +89,7 @@ static void flow_errors_and_empty_batch(void) {
   hl7c_batch_free(b);
 }
 
-/* One named extractor counter (hl7c_extractor_counter), or -999 when absent. */
-static int64_t ext_counter(const hl7c_extractor* e, const char* key) {
-  for (int32_t i = 0;; ++i) {
-    const char* nm;
-    int64_t v;
-    if (hl7c_extractor_counter(e, i, &nm, &v).code != HL7C_OK) return -999;
-    if (strcmp(nm, key) == 0) return v;
-  }
-}
-
-/* profile + session flows on tests/fixtures (the live "c abi" session tests) */
+/* profile + session flows on tests/fixtures (the live "c abi 5" tests) */
 static void flow_session(const char* profile, int64_t plen, const char* dir) {
   hl7c_profile_error pe;
   hl7c_profile* p = NULL;
@@ -126,9 +103,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
     hl7c_kind_info k;
     OK(hl7c_profile_kind(p, i, &k));
     if (k.family == HL7C_FAMILY_BED) ++beds;
-    if (strcmp(k.name, "adt") == 0 && k.family == HL7C_FAMILY_ADT && k.record_id == HL7C_RECORD_ADT_EVENT &&
-        strcmp(k.record, "adt_event") == 0)
-      ++adt;
+    if (strcmp(k.name, "adt") == 0 && k.family == HL7C_FAMILY_ADT && k.schema_kind == HL7C_KIND_PATIENT_ADT_EVENT) ++adt;
   }
   EXPECT(beds == 3 && adt == 1);
   hl7c_kind_info ki;
@@ -139,11 +114,7 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   CODE(hl7c_session_create(p, badk, 2, 0, &s), HL7C_E_RANGE);
   const char* one[] = {"vitals"};
   OK(hl7c_session_create(p, one, 1, 0, &s));
-  const char* bk = NULL;
-  EXPECT(hl7c_session_bed_count(s) == 1);
-  OK(hl7c_session_bed_kind(s, 0, &bk));
-  EXPECT(bk && strcmp(bk, "vitals") == 0);
-  CODE(hl7c_session_bed_kind(s, 1, &bk), HL7C_E_RANGE);
+  EXPECT(hl7c_session_bed_count(s) == 1 && strcmp(hl7c_session_bed_kind(s, 0), "vitals") == 0 && hl7c_session_bed_kind(s, 1) == NULL);
   hl7c_profile_free(p);   /* the session holds its own reference */
   int64_t vlen = 0;
   char* v = slurp(dir, "vitals.hl7", &vlen);
@@ -151,18 +122,18 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   OK(hl7c_session_add(s, v, vlen, 7, &o));
   EXPECT(o.kind_len == 6 && memcmp(o.kind, "vitals", 6) == 0);
   EXPECT(o.control_id_len == 7 && memcmp(o.control_id, "SYNVIT1", 7) == 0);
-  EXPECT(o.error == HL7C_SESSION_OK && o.rows == 2 && o.patient_to_bed == 1);
+  EXPECT(o.error == HL7C_BED_OK && o.rows == 2);
   hl7c_batch* few[1];
-  CODE(hl7c_session_take(s, NULL, 1 + HL7C_SESSION_TAKE_FIXED), HL7C_E_ARG);
+  CODE(hl7c_session_take(s, NULL, 3), HL7C_E_ARG);
   CODE(hl7c_session_take(s, few, 1), HL7C_E_RANGE);
-  hl7c_batch* t[1 + HL7C_SESSION_TAKE_FIXED];
-  OK(hl7c_session_take(s, t, 1 + HL7C_SESSION_TAKE_FIXED));
-  EXPECT(hl7c_batch_row_count(t[0]) == 2 && hl7c_batch_row_count(t[1]) == 0 && hl7c_batch_row_count(t[2]) == 1);
+  hl7c_batch* t[3];   /* bed_count + 2: the form every ABI 5 client knows */
+  OK(hl7c_session_take(s, t, 3));
+  EXPECT(hl7c_batch_rows(t[0]) == 2 && hl7c_batch_rows(t[1]) == 0 && hl7c_batch_rows(t[2]) == 1);
 
   /* batch column access on the taken vitals batch: info, data, offsets, validity */
   int32_t nc = hl7c_batch_column_count(t[0]);
   EXPECT(nc > 0);
-  int strings = 0, nullable = 0;
+  int strings = 0, lists = 0, nullable = 0;
   for (int32_t c = 0; c < nc; ++c) {
     hl7c_column_desc d;
     hl7c_span data, offs, val;
@@ -172,72 +143,57 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
     OK(hl7c_column_validity(t[0], c, &val));
     EXPECT(d.name && d.name[0]);
     if (d.type == HL7C_T_STRING) { ++strings; EXPECT(offs.len == 3); }
-    else if (d.is_list) EXPECT(offs.len == 3 && d.child_count > 0);
+    else if (d.is_list) { ++lists; EXPECT(offs.len == 3 && d.child_count > 0); }
     else if (d.elem_width > 0) EXPECT(data.len == 2 && data.elem_size == d.elem_width);
     if (d.nullable) { ++nullable; EXPECT(val.ptr && val.len >= 1); }
     else EXPECT(val.ptr == NULL && val.len == 0);
   }
   EXPECT(strings > 0 && nullable > 0);
-  { hl7c_column_desc d; hl7c_span sp; hl7c_batch* xb = NULL;   /* an extras column: a list with 7 children */
-    const hl7c_column_spec xs[] = {{"id", HL7C_T_STRING, HL7C_T_STRING, 0}, {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
-    OK(hl7c_batch_create_columns(xs, 2, &xb));
-    OK(hl7c_column_info(xb, 1, -1, &d));
+  { hl7c_column_desc d; hl7c_span sp; hl7c_batch* ab = NULL;   /* adt_event: the last column is extras, a list with 7 children */
+    OK(hl7c_batch_create(HL7C_KIND_ADT_EVENT, &ab));
+    OK(hl7c_column_info(ab, hl7c_batch_column_count(ab) - 1, -1, &d));
     EXPECT(strcmp(d.name, "extras") == 0 && d.type == HL7C_T_EXTRAS && d.is_list == 1 && d.child_count == 7);
-    CODE(hl7c_column_info(xb, 0, 99, &d), HL7C_E_RANGE);
-    CODE(hl7c_column_data(xb, -1, -1, &sp), HL7C_E_RANGE);
-    hl7c_batch_free(xb); }
-  for (int i = 0; i < 1 + HL7C_SESSION_TAKE_FIXED; ++i) hl7c_batch_free(t[i]);
+    CODE(hl7c_column_info(ab, 0, 99, &d), HL7C_E_RANGE);
+    CODE(hl7c_column_data(ab, -1, -1, &sp), HL7C_E_RANGE);
+    hl7c_batch_free(ab); }
+  for (int i = 0; i < 3; ++i) hl7c_batch_free(t[i]);
   hl7c_session_free(s);
   free(v);
 
-  /* split + add_many, counters, take, resets */
+  /* add_buffer, counters, take with the extra message slots, resets */
   OK(hl7c_profile_load(profile, plen, &p, NULL));
   OK(hl7c_session_create(p, NULL, 0, 0, &s));
   EXPECT(hl7c_session_bed_count(s) == 3);
-  int64_t clen = 0, nm = 0, off[8], len[8];
+  int64_t clen = 0, added = 0;
   char* corpus = slurp(dir, "corpus_lf.hl7", &clen);
-  OK(hl7c_split_buffer(corpus, clen, HL7C_SPLIT_AUTO, off, len, 8, &nm));
-  EXPECT(nm == 5);
-  const char* msgs[8];
-  size_t lens[8];
-  for (int i = 0; i < 5; ++i) { msgs[i] = corpus + off[i]; lens[i] = (size_t)len[i]; }
-  hl7c_outcome oc[5];
-  OK(hl7c_session_add_many(s, msgs, lens, NULL, 5, oc));
-  /* caller offsets (off[]: the byte offsets from split) on a second session; same outcomes */
-  {
-    hl7c_session* s2 = NULL;
-    hl7c_outcome oc2[5];
-    OK(hl7c_session_create(p, NULL, 0, 0, &s2));
-    OK(hl7c_session_add_many(s2, msgs, lens, off, 5, oc2));
-    for (int i = 0; i < 5; ++i) EXPECT(oc2[i].error == oc[i].error && oc2[i].rows == oc[i].rows);
-    hl7c_session_free(s2);
-  }
-  int64_t p2b = 0;
-  for (int i = 0; i < 5; ++i) { EXPECT(oc[i].error == HL7C_SESSION_OK); p2b += oc[i].patient_to_bed; }
+  OK(hl7c_session_add_buffer(s, corpus, clen, HL7C_SPLIT_AUTO, &added));
+  EXPECT(added == 5);
   const char* junk = "XYZ|nope";
   OK(hl7c_session_add(s, junk, (int64_t)strlen(junk), 0, &o));
-  EXPECT(o.error == HL7C_SESSION_PARSE);
-  int32_t ncounters = 0;
-  EXPECT(counter(s, "messages", &ncounters) == 6 && ncounters > 10);
-  EXPECT(counter(s, "patient_to_bed.obs", NULL) == p2b && p2b >= 2);
-  EXPECT(counter(s, "errors.parse", NULL) == 1);
-  EXPECT(counter(s, "rows.adt", NULL) == 1 && counter(s, "rows.vitals", NULL) > 0);
-  { const char* cn = NULL; int64_t val = 0;
-    CODE(hl7c_session_counter(s, -1, &cn, &val), HL7C_E_RANGE);
-    CODE(hl7c_session_counter(s, 0, NULL, &val), HL7C_E_ARG); }
+  EXPECT(o.error == HL7C_BED_PARSE && strcmp(hl7c_bed_error_name(o.error), "parse") == 0);
+  EXPECT(hl7c_bed_error_name(hl7c_bed_error_count()) == NULL);
+  hl7c_session_report r;
+  OK(hl7c_session_get_report(s, &r));
+  EXPECT(r.messages == 6 && r.p2b_obs >= 2);
+  EXPECT(counter(s, HL7C_COUNTERS_ERRORS, "parse") == 1);
+  EXPECT(counter(s, HL7C_COUNTERS_ROWS, "adt") == 1 && counter(s, HL7C_COUNTERS_ROWS, "vitals") > 0);
+  EXPECT(hl7c_session_counter_count(s, HL7C_COUNTERS_PATIENT_TO_BED) == 5);
+  { const char* nm = NULL; int64_t val = 0;
+    CODE(hl7c_session_counter(s, 9, 0, &nm, &val), HL7C_E_RANGE);
+    EXPECT(hl7c_session_counter_count(s, 9) == 0); }
   int32_t nb = hl7c_session_bed_count(s);
-  hl7c_batch* tk[3 + HL7C_SESSION_TAKE_FIXED];
-  CODE(hl7c_session_take(s, tk, nb + 2), HL7C_E_RANGE);   /* the ABI 5 short form is gone */
-  OK(hl7c_session_take(s, tk, nb + HL7C_SESSION_TAKE_FIXED));
+  hl7c_batch* tk[3 + 2 + HL7C_SESSION_TAKE_MESSAGES];
+  OK(hl7c_session_take(s, tk, nb + 2 + HL7C_SESSION_TAKE_MESSAGES));
   int64_t bed_rows = 0;
-  for (int i = 0; i < nb; ++i) bed_rows += hl7c_batch_row_count(tk[i]);
-  EXPECT(bed_rows == counter(s, "rows.vitals", NULL) + counter(s, "rows.alarm", NULL) + counter(s, "rows.waveform", NULL));
-  EXPECT(hl7c_batch_row_count(tk[nb]) == 1 && hl7c_batch_row_count(tk[nb + 1]) == p2b);
-  EXPECT(hl7c_batch_row_count(tk[nb + 3]) == 1);   /* message_error: the XYZ message */
-  for (int i = 0; i < nb + HL7C_SESSION_TAKE_FIXED; ++i) hl7c_batch_free(tk[i]);
+  for (int i = 0; i < nb; ++i) bed_rows += hl7c_batch_rows(tk[i]);
+  EXPECT(bed_rows == counter(s, HL7C_COUNTERS_ROWS, "vitals") + counter(s, HL7C_COUNTERS_ROWS, "alarm") + counter(s, HL7C_COUNTERS_ROWS, "waveform"));
+  EXPECT(hl7c_batch_rows(tk[nb]) == 1 && hl7c_batch_rows(tk[nb + 1]) == r.p2b_obs);
+  EXPECT(hl7c_batch_rows(tk[nb + 3]) == 1);   /* message_error: the XYZ message */
+  for (int i = 0; i < nb + 4; ++i) hl7c_batch_free(tk[i]);
   hl7c_session_reset_report(s);
   hl7c_session_reset_stream(s);
-  EXPECT(counter(s, "messages", NULL) == 0 && counter(s, "errors.parse", NULL) == 0);
+  OK(hl7c_session_get_report(s, &r));
+  EXPECT(r.messages == 0 && hl7c_session_counter_count(s, HL7C_COUNTERS_ERRORS) == 0);
   hl7c_session_free(s);
   hl7c_profile_free(p);
   hl7c_session_free(NULL);
@@ -270,7 +226,7 @@ static void flow_split(void) {
   CODE(hl7c_split_buffer(a, 1, 0, NULL, NULL, 1, &n), HL7C_E_ARG);
 }
 
-/* plan extractor: create/bind/store/counter (the live "c abi extractor" test) */
+/* plan extractor: create/bind/store_message/store_rows/report (the live "c abi extractor" test) */
 static void flow_extractor(void) {
   static const char msg[] =
       "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
@@ -289,12 +245,13 @@ static void flow_extractor(void) {
   for (int rows = 0; rows < 2; ++rows) {
     hl7c_batch* b = NULL;
     OK(hl7c_batch_create_columns(cols, 5, &b));
-    OK(hl7c_extractor_store(e, b, msg, mlen, rows ? "OBX" : NULL, 0));
-    EXPECT(hl7c_batch_row_count(b) == (rows ? 3 : 1));
+    if (rows) OK(hl7c_extractor_store_rows(e, b, msg, mlen, "OBX"));
+    else OK(hl7c_extractor_store_message(e, b, msg, mlen));
+    EXPECT(hl7c_batch_rows(b) == (rows ? 3 : 1));
     hl7c_span d, v, o;
     OK(hl7c_column_data(b, 0, -1, &d));
     OK(hl7c_column_validity(b, 0, &v));
-    EXPECT(d.elem_size == 4 && d.len == hl7c_batch_row_count(b) && v.ptr);
+    EXPECT(d.elem_size == 4 && d.len == hl7c_batch_rows(b) && v.ptr);
     float f0 = 0;
     memcpy(&f0, d.ptr, 4);
     if (rows) {
@@ -302,22 +259,25 @@ static void flow_extractor(void) {
       EXPECT((((const uint8_t*)v.ptr)[0] & 1) && !((((const uint8_t*)v.ptr)[0] >> 1) & 1) && ((((const uint8_t*)v.ptr)[0] >> 2) & 1));   /* "hello" is null */
     }
     OK(hl7c_column_offsets(b, 4, -1, &o));
-    EXPECT(o.len == hl7c_batch_row_count(b) + 1);
-    EXPECT(ext_counter(e, "rows") == hl7c_batch_row_count(b) && ext_counter(e, "undecoded") > 0 && ext_counter(e, "records") == 1);
+    EXPECT(o.len == hl7c_batch_rows(b) + 1);
+    hl7c_report r;
+    OK(hl7c_extractor_report(e, &r));
+    EXPECT(r.rows == hl7c_batch_rows(b) && r.undecoded > 0 && r.records == 1);
     hl7c_extractor_reset_report(e);
-    EXPECT(ext_counter(e, "records") == 0 && ext_counter(e, "rows") == 0);
+    OK(hl7c_extractor_report(e, &r));
+    EXPECT(r.records == 0 && r.rows == 0);
     hl7c_batch_free(b);
   }
   hl7c_batch* b = NULL;
   const hl7c_column_spec wide[] = {cols[0], cols[1], cols[2], cols[3], cols[4], {"extra_col", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
   OK(hl7c_batch_create_columns(wide, 6, &b));
-  hl7c_status st = hl7c_extractor_store(e, b, msg, mlen, NULL, 0);
+  hl7c_status st = hl7c_extractor_store_message(e, b, msg, mlen);
   EXPECT(st.code == HL7C_E_BINDING && st.position == 5);
   hl7c_batch_free(b);
   OK(hl7c_batch_create_columns(cols, 5, &b));
-  CODE(hl7c_extractor_store(e, b, "not hl7", 7, NULL, 0), HL7C_E_PARSE);
-  CODE(hl7c_extractor_store(NULL, b, "x", 1, NULL, 0), HL7C_E_ARG);
-  EXPECT(hl7c_batch_row_count(b) == 0);
+  CODE(hl7c_extractor_store_message(e, b, "not hl7", 7), HL7C_E_PARSE);
+  CODE(hl7c_extractor_store_message(NULL, b, "x", 1), HL7C_E_ARG);
+  EXPECT(hl7c_batch_rows(b) == 0);
   hl7c_batch_free(b);
   hl7c_extractor_free(e);
   hl7c_extractor_free(NULL);
@@ -334,7 +294,7 @@ static void flow_extractor(void) {
   OK(hl7c_extractor_set_extras(e, 5));
   OK(hl7c_extractor_set_dictionaries(e, 4));   /* MSH-3 */
   OK(hl7c_batch_create_columns(kc, 6, &b));
-  OK(hl7c_extractor_store(e, b, msg, mlen, NULL, 0));
+  OK(hl7c_extractor_store_message(e, b, msg, mlen));
   const char* text = NULL;
   int64_t tl = 0;
   OK(hl7c_extractor_dictionary_text(e, HL7C_ITEM_DICT_MSH3, 2, &text, &tl));
@@ -342,6 +302,31 @@ static void flow_extractor(void) {
   hl7c_extractor_clear_dictionaries(e);
   hl7c_batch_free(b);
   hl7c_extractor_free(e);
+}
+
+/* legacy rows (ABI 4) */
+static void flow_rows(const char* profile, int64_t plen, const char* dir) {
+  hl7c_rows* r = NULL;
+  CODE(hl7c_rows_create("{}", 2, &r), HL7C_E_PROFILE);
+  EXPECT(r == NULL);
+  OK(hl7c_rows_create(profile, plen, &r));
+  CODE(hl7c_rows_option(r, 99, "x", ""), HL7C_E_RANGE);
+  OK(hl7c_rows_option(r, HL7C_ROWS_OPT_SIGNAL_TYPE, "monitoring of patient", NULL));
+  hl7c_batch* bs[HL7C_ROWS_BATCH_COUNT];
+  for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) OK(hl7c_rows_batch_create(k, &bs[k]));
+  int32_t kind = 0, error = 0;
+  int64_t rows = 0, vlen = 0;
+  char* v = slurp(dir, "vitals.hl7", &vlen);
+  OK(hl7c_extract_message(r, bs, v, vlen, &kind, &error, &rows));
+  EXPECT(kind == 1 && error == 0 && rows == 2);
+  EXPECT(hl7c_batch_rows(bs[1]) == 2 && hl7c_batch_rows(bs[HL7C_ROWS_PAT]) == 2);
+  hl7c_batch* tmp = bs[0];
+  bs[0] = bs[1]; bs[1] = tmp;
+  CODE(hl7c_extract_message(r, bs, v, vlen, &kind, &error, &rows), HL7C_E_BINDING);
+  EXPECT(strcmp(hl7c_rows_kind_name(3), "waveform") == 0 && hl7c_rows_kind_name(4) == NULL);
+  for (int32_t k = 0; k < HL7C_ROWS_BATCH_COUNT; ++k) hl7c_batch_free(bs[k]);
+  hl7c_rows_free(r);
+  free(v);
 }
 
 #define STRUCT_LAYOUT(S) printf("layout " #S " = size %zu align %zu\n", sizeof(S), _Alignof(S))
@@ -353,16 +338,21 @@ static void print_layout(void) {
   FIELD(hl7c_column_desc, nullable); FIELD(hl7c_column_desc, is_list); FIELD(hl7c_column_desc, child_count); FIELD(hl7c_column_desc, elem_width);
   STRUCT_LAYOUT(hl7c_column_spec); FIELD(hl7c_column_spec, name); FIELD(hl7c_column_spec, type); FIELD(hl7c_column_spec, elem_type);
   FIELD(hl7c_column_spec, nullable);
+  STRUCT_LAYOUT(hl7c_report); FIELD(hl7c_report, records); FIELD(hl7c_report, rows); FIELD(hl7c_report, typed); FIELD(hl7c_report, extras);
+  FIELD(hl7c_report, rounded); FIELD(hl7c_report, too_wide); FIELD(hl7c_report, bad); FIELD(hl7c_report, undecoded);
+  FIELD(hl7c_report, escaped_names); FIELD(hl7c_report, error); FIELD(hl7c_report, first_too_wide_index); FIELD(hl7c_report, first_too_wide_pos);
   STRUCT_LAYOUT(hl7c_profile_error); FIELD(hl7c_profile_error, code); FIELD(hl7c_profile_error, name); FIELD(hl7c_profile_error, offset);
   FIELD(hl7c_profile_error, path);
-  STRUCT_LAYOUT(hl7c_kind_info); FIELD(hl7c_kind_info, name); FIELD(hl7c_kind_info, record); FIELD(hl7c_kind_info, family);
-  FIELD(hl7c_kind_info, record_id);
+  STRUCT_LAYOUT(hl7c_kind_info); FIELD(hl7c_kind_info, name); FIELD(hl7c_kind_info, output); FIELD(hl7c_kind_info, family);
+  FIELD(hl7c_kind_info, schema_kind);
   STRUCT_LAYOUT(hl7c_outcome); FIELD(hl7c_outcome, kind); FIELD(hl7c_outcome, kind_len); FIELD(hl7c_outcome, control_id);
-  FIELD(hl7c_outcome, control_id_len); FIELD(hl7c_outcome, error); FIELD(hl7c_outcome, rows); FIELD(hl7c_outcome, patient_to_bed); FIELD(hl7c_outcome, warn);
+  FIELD(hl7c_outcome, control_id_len); FIELD(hl7c_outcome, error); FIELD(hl7c_outcome, rows);
+  STRUCT_LAYOUT(hl7c_session_report); FIELD(hl7c_session_report, messages); FIELD(hl7c_session_report, rounded);
+  FIELD(hl7c_session_report, too_wide); FIELD(hl7c_session_report, bad); FIELD(hl7c_session_report, empty);
+  FIELD(hl7c_session_report, p2b_obs); FIELD(hl7c_session_report, p2b_null_pid); FIELD(hl7c_session_report, p2b_null_time);
 }
 
 /* frugal: verifies ISS-186 */
-/* frugal: verifies ISS-208 */
 int main(int argc, char** argv) {
   if (argc == 2 && strcmp(argv[1], "layout") == 0) { print_layout(); return 0; }
   if (argc != 4 || strcmp(argv[1], "run") != 0) { fputs("usage: compat_client run PROFILE_JSON FIXTURES_DIR | layout\n", stderr); return 2; }
@@ -373,6 +363,7 @@ int main(int argc, char** argv) {
   flow_session(profile, plen, argv[3]);
   flow_split();
   flow_extractor();
+  flow_rows(profile, plen, argv[3]);
   free(profile);
   if (g_fail) { fprintf(stderr, "compat_client: %d check(s) failed\n", g_fail); return 1; }
   printf("compat_client: ok (pinned ABI %d against library ABI %d)\n", HL7C_ABI_VERSION, (int)hl7c_abi_version());

@@ -1,7 +1,7 @@
 // Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the C++ reference runner. The same fixtures
 // (tests/fixtures/conformance/*.hl7) go through Session and a PlanExtractor with a fixed binding set; the
 // canonical text (DES-012) must equal tests/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
-// client (core/tests/c/conformance_client.c) and Python (bindings/python/tests/test_conformance.py) write the same text.
+// client (eval/tests/core/c/conformance_client.c) and Python (bindings/python/tests/test_conformance.py) write the same text.
 // Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]"; for a review copy
 // elsewhere (suite untouched): HL7CORE_CONFORMANCE_OUT=<dir> hl7core_tests "[conformance]".
 // Protocol (identical in the three runners; see tests/fixtures/conformance/README.md):

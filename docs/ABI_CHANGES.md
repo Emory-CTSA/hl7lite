@@ -5,7 +5,7 @@ without a version bump. Once declared, any removal or layout change needs a bump
 ISS-185 surface snapshot, ISS-186 compatibility test).
 
 ## Surface lock (ISS-185)
-`core/tests/abi_surface.txt` records the surface of `hl7core_c.h` (and the `hl7c_type`/`hl7c_record` enums of `hl7core_schema.h`):
+`eval/tests/core/abi_surface.txt` records the surface of `hl7core_c.h` (and the `hl7c_type`/`hl7c_record` enums of `hl7core_schema.h`):
 function signatures, struct fields/sizes/offsets, enumerators, `#define` values, `HL7C_ABI_VERSION`; ctest `abi_surface` also
 checks the library's exported `hl7c_*` symbols (nm). Any difference fails and says ADDITIVE, BREAKING (removed/changed item, no
 version bump) or VERSION CHANGED. Intended change: `cmake --build <dir> --target abi_surface_update`, review the diff of
@@ -16,7 +16,7 @@ anything other than `hl7c_*`; `abi_surface_detects_foreign_export` proves that c
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
-Baseline: `core/tests/compat/abi7/` holds the frozen `hl7core_c.h` / `hl7core/hl7core_schema.h` of ABI 7 and its own old client and
+Baseline: `eval/tests/core/compat/abi7/` holds the frozen `hl7core_c.h` / `hl7core/hl7core_schema.h` of ABI 7 and its own old client and
 stand-ins (README there); `compat/abi6/` and `compat/abi5/` (headers, client, stand-ins as written for those ABIs) are skipped
 from ABI 7 and ABI 6 on. The entries below are named for ABI 6 as they were written; at ABI 7 read `abi7`, and the detection test
 runs `abi7/older_lib_shim.c` (an ABI 6 library, refused; the ABI 7 shape; a non-hl7core module).

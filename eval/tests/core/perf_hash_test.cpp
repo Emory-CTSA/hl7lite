@@ -1,7 +1,7 @@
 // Output-hash pin (ISS-150, perf plan P0; Session since step 5 A, ISS-234): Session over a small committed slice of each synthetic corpus class
-// (core/tests/fixtures/perf/*.hl7, the first records of eval/benches/corpus via eval/benches/gen_corpus.py) plus a few hand-made
+// (eval/tests/core/fixtures/perf/*.hl7, the first records of eval/benches/corpus via eval/benches/gen_corpus.py) plus a few hand-made
 // rejects; every column buffer (validity, offsets, data, list children) of every output kind is hashed (FNV-1a 64)
-// and compared with core/tests/perf_hashes.txt. Regenerate: HL7CORE_UPDATE_HASHES=1 ./hl7core_tests "[perf_hash]".
+// and compared with eval/tests/core/perf_hashes.txt. Regenerate: HL7CORE_UPDATE_HASHES=1 ./hl7core_tests "[perf_hash]".
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>

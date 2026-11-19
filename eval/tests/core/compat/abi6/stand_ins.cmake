@@ -1,4 +1,4 @@
-# ABI 6 stand-ins (ISS-186, ISS-208), included by core/tests/CMakeLists.txt with `dir` = this directory. Variants
+# ABI 6 stand-ins (ISS-186, ISS-208), included by eval/tests/core/CMakeLists.txt with `dir` = this directory. Variants
 # name:SHIM_ABI:SHIM_ADD_MANY:SHIM_GROUPS (see older_lib_shim.c): an ABI 5 library (refused), an ABI 6 library without a
 # later additive call and enum group (old), and one with both (cur).
 foreach(v IN ITEMS abi5:5:0:1 abi6_old:6:0:1 abi6_cur:6:1:2)

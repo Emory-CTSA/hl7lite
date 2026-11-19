@@ -43,7 +43,7 @@
 // Number engine of the extract task (plan D10): by default the float API, decode_numbers(float*) (bulk array, then summed). There is
 // no float callback sink (decided n.a.), so the callback form is the double engine and is named so: `--f64` = for_each_number_f64
 // (callback), `--f64-bulk` = decode_numbers_f64 (array). The legacy tree (ref 0e77a78) has only the double API and always runs `--f64`.
-// The decoded-number digest (formerly `--checksum`, `--cast-f32`) is the tool core/tests/number_digest.cpp (ISS-197).
+// The decoded-number digest (formerly `--checksum`, `--cast-f32`) is the tool eval/tests/core/number_digest.cpp (ISS-197).
 #if HL7CORE_RUNNER_LEGACY_LIB
 #define RUNNER_DECODE_NUMBERS hl7core::decode_numbers
 #define RUNNER_FOR_EACH_NUMBER hl7core::for_each_number

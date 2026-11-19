@@ -9,7 +9,7 @@ invalid UTF-8, trailing commas and nesting beyond 64 levels are errors).
 
 This document specifies the compiled file (`profile_format: 1`) and the recipe language that its rules use, then the
 YAML authoring form and layering that the `hl7core-profile` tool compiles into it, and the coding tables a profile can
-pin. A worked example is `core/tests/fixtures/profile/site_a.json` (compiled) and `site_a.yaml` (authored, layered on
+pin. A worked example is `eval/tests/core/fixtures/profile/site_a.json` (compiled) and `site_a.yaml` (authored, layered on
 `base.yaml` and `vendor/alpha.yaml`).
 
 Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables), [Recipe sets](#recipe-sets),

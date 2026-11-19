@@ -1,4 +1,4 @@
-# ABI 5 stand-ins (ISS-186), included by core/tests/CMakeLists.txt with `dir` = this directory; registered only while the
+# ABI 5 stand-ins (ISS-186), included by eval/tests/core/CMakeLists.txt with `dir` = this directory; registered only while the
 # live ABI is 5 (never again since ABI 6: kept with the baseline as written).
 foreach(v IN ITEMS abi4:4:0 abi5_old:5:0 abi5_cur:5:1)
     string(REPLACE ":" ";" vp ${v})

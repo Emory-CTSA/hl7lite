@@ -1,6 +1,6 @@
 """Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the Python runner. Same fixtures, same protocol and same
-expected canonical text as the C++ reference (core/tests/conformance/conformance_test.cpp) and the plain-C client
-(core/tests/c/conformance_client.c); see tests/fixtures/conformance/README.md. Synthetic messages, no PHI."""
+expected canonical text as the C++ reference (eval/tests/core/conformance/conformance_test.cpp) and the plain-C client
+(eval/tests/core/c/conformance_client.c); see tests/fixtures/conformance/README.md. Synthetic messages, no PHI."""
 import os
 import re
 import warnings

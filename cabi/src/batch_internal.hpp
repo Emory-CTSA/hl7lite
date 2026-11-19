@@ -1,5 +1,5 @@
 // Private layout of the opaque C handle hl7c_batch. Shared by c_api.cpp and the test-support shim
-// (core/testing); not installed.
+// (eval/tests/support); not installed.
 #pragma once
 
 #include <deque>

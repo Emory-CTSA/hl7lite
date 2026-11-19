@@ -17,11 +17,11 @@ SCENARIOS = [
     "eval/benches/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
     "hl7core_pybuild.py", "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
-    "core/tests/CMakeLists.txt", "core/testing/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
+    "eval/tests/core/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["tests/fixtures/adt.hl7", "tests/fixtures/conformance/01_vitals_nm.hl7", "tests/fixtures/profile/time.json",
-               "core/tests/fixtures/profile/base.yaml", "profiles/site/emory.profile.json", "profiles/vendor/default.yaml",
+               "eval/tests/core/fixtures/profile/base.yaml", "profiles/site/emory.profile.json", "profiles/vendor/default.yaml",
                "profiles/coding/hl7_value_coding.csv", "profiles/field_engines/field_engines.v2.h7fe", "eval/benches/data/synth/adt.hl7"]
 
 
@@ -43,7 +43,7 @@ def test_shared_data_with_several_consumer_components_runs_everything(path):
 
 @pytest.mark.parametrize("path,comp", [
     ("tests/fixtures/golden/adt.json", "hl7lite-legacy"),      # read by tests/hl7lite/test_golden.py only
-    ("core/tests/fixtures/perf/adt.hl7", "core"),              # perf_hash_test only
+    ("eval/tests/core/fixtures/perf/adt.hl7", "core"),              # perf_hash_test only
     ("profiles/base.yaml", "profile"),                         # profile_tool_test only
     ("core/CMakeLists.txt", "core"),
     ("core/tools/schemagen/CMakeLists.txt", "schemagen"), ("eval/benches/runners/hl7core/CMakeLists.txt", "bench-hl7core"),
@@ -69,7 +69,7 @@ def test_packaging_inputs_select_only_the_packaging_component(path):
 
 @pytest.mark.parametrize("path,comp", [
     ("core/include/hl7core/text.hpp", "core"),            # ISS-254: was `none`
-    ("core/tests/simd_parity_test.cpp", "core"),
+    ("eval/tests/core/simd_parity_test.cpp", "core"),
     ("cabi/src/c_api.cpp", "cabi"),
     ("eval/benches/c/src/scan.cpp", "scan"),
     ("bindings/python/hl7core/session.py", "pybind"),

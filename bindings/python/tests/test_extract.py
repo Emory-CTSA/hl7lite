@@ -3,7 +3,7 @@ import pytest
 
 import hl7core
 
-# Same message and digests as core/tests/capi_test.cpp (C++ PlanExtractor reference). Synthetic, no PHI.
+# Same message and digests as eval/tests/core/capi_test.cpp (C++ PlanExtractor reference). Synthetic, no PHI.
 MSG = (
     "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||N^M||19800203|F\r"
     "OBX|1|NM|X||72.5|bpm\rOBX|2|ST|X||hello\\F\\world||\rOBX|3|NM|Y||80|mg~x\rZXY|1|a^b|c~d\r"

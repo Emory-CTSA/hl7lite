@@ -101,9 +101,9 @@ if(UNIX)
         FAIL_REGULAR_EXPRESSION "abi_surface: ok")
 endif()
 add_custom_target(abi_surface_update COMMAND abi_surface_test update $<TARGET_FILE:hl7core_c> ${HL7C_NM}
-                  COMMENT "Rewrite core/tests/abi_surface.txt (record the change in docs/ABI_CHANGES.md)")
+                  COMMENT "Rewrite eval/tests/core/abi_surface.txt (record the change in docs/ABI_CHANGES.md)")
 add_custom_target(abi_surface_update_breaking COMMAND abi_surface_test update --allow-breaking $<TARGET_FILE:hl7core_c> ${HL7C_NM}
-                  COMMENT "Rewrite core/tests/abi_surface.txt including breaking changes (needs an ABI bump)")
+                  COMMENT "Rewrite eval/tests/core/abi_surface.txt including breaking changes (needs an ABI bump)")
 
 # ABI compatibility (ISS-186): an old client built against a PINNED baseline header (compat/abiN/, see its README.md) must keep
 # working against this library; the live header must still contain everything the baseline declares; a live client's feature

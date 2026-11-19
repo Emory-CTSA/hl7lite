@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(fixture_batch is None, reason="hl7core._testing 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build" / "core" / "tests"
 DIGESTS = {}
-for _line in (ROOT / "core" / "tests" / "digests.txt").read_text().split("\n"):
+for _line in (ROOT / "eval" / "tests" / "core" / "digests.txt").read_text().split("\n"):
     if _line.strip():
         _k, _s, _d = _line.split()
         DIGESTS[(_k, int(_s))] = int(_d, 16)

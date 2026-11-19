@@ -1,4 +1,4 @@
-# ABI 7 stand-ins (ISS-186, ISS-369), included by core/tests/CMakeLists.txt with `dir` = this directory. Variants name:SHIM_ABI
+# ABI 7 stand-ins (ISS-186, ISS-369), included by eval/tests/core/CMakeLists.txt with `dir` = this directory. Variants name:SHIM_ABI
 # (see older_lib_shim.c): an ABI 6 library (refused) and the ABI 7 shape.
 foreach(v IN ITEMS abi6:6 abi7:7)
     string(REPLACE ":" ";" vp ${v})

@@ -134,3 +134,9 @@ glue only (never pinned headers or clients). Q12/Q13 not asked yet (defaults: a 
 tools/{perf_stage,e2e_bench,test_matrix,symhash,packaging_test}.sh, e2e_lists/e2e_report/{floats,ints,tiny}_report/pstat/gate/gate_base/rowmap.py,
 slow_tests.cmd, bench_tests.cmd, packaging_test.cmd -> eval/perf (Q5). tools/build.sh, hash_code.py, hl7lite_ref.sh, gen_*/hl7_*: not moved (not named by the plan or Q5).
 digit_stats_mode -> eval/stats/digit_stats.cpp, target `digit_stats` (HL7CORE_BUILD_BENCH); CLI is the old --digit-stats without the flag.
+
+## S1 done 2026-11-19 (ISS-338)
+core/testing -> eval/tests/support, core/tests -> eval/tests/core (C ABI tests stay in eval/tests/core/c). Binary dirs stay build/*/core/{testing,tests}
+(add_subdirectory with explicit binary dir); `hl7core/testing/*` include spellings unchanged. F3 already done at S4 (cabi/src include dir). core/CMakeLists.txt adds
+hl7core_testing only with HL7CORE_BUILD_TESTS (was TESTS or PYTHON; the only consumers are tests-only) so a wheel/sdist tree needs no eval/tests.
+simd_bench.cpp relative include to text_helpers.hpp fixed. ctest -N names identical (573); libhl7core.a symhash identical; frugal items still link old core/tests paths (broken, not edited).

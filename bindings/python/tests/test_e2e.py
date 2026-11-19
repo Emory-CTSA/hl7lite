@@ -1,5 +1,5 @@
 """End-to-end tests (REQ-070, ISS-095): hand-made HL7 2.3 and 2.6 messages (no PHI) -> hl7core Extractor (parse, router, extract) -> batch ->
-canonical text. Same messages and hand-reasoned expectations as core/tests/e2e_test.cpp (seconds since epoch: 2024-01-01 = 1704067200,
+canonical text. Same messages and hand-reasoned expectations as eval/tests/core/e2e_test.cpp (seconds since epoch: 2024-01-01 = 1704067200,
 +74 d = 2024-03-15, +60 d = 2024-03-01, 2023-12-25 = -7 d, 1980-02-03 = 318384000)."""
 import json
 import struct

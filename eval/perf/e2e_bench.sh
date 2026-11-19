@@ -42,7 +42,7 @@ build() {  # build DIR SRC [extra cmake flags...]: configure once, build the run
 }
 digest_tool() {  # digest_tool DIR SRC [flags]: compile number_digest against DIR's library (the target needs the test tree, which these trees skip)
   dir=$1; src=$2; shift 2
-  c++ -std=c++20 -O2 "$@" -I"$src/core/include" -I"$src/schema/generated" core/tests/number_digest.cpp "$dir/core/libhl7core.a" -o "$dir/number_digest" || { echo "number_digest build of $dir failed" >&2; exit 1; }
+  c++ -std=c++20 -O2 "$@" -I"$src/core/include" -I"$src/schema/generated" eval/tests/core/number_digest.cpp "$dir/core/libhl7core.a" -o "$dir/number_digest" || { echo "number_digest build of $dir failed" >&2; exit 1; }
 }
 if [ "$stats_only" = 1 ]; then
   build build/e2e_after . -DCMAKE_CXX_FLAGS=
@@ -74,7 +74,7 @@ for c in $classes; do
   l=$out/lists/$c.list
   build/e2e_after/eval/stats/digit_stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
   [ "$stats_only" = 1 ] && continue
-  # checksums of every decoded number (tool core/tests/number_digest.cpp, ISS-197): before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
+  # checksums of every decoded number (tool eval/tests/core/number_digest.cpp, ISS-197): before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
   $pin build/e2e_before/number_digest --corpus-list "$l" > "$out/reports/${c}_checksum_before.txt"
   $pin build/e2e_after/number_digest --f64 --corpus-list "$l" > "$out/reports/${c}_checksum_f64.txt"
   $pin build/e2e_after/number_digest --f64 --cast-f32 --corpus-list "$l" > "$out/reports/${c}_checksum_f64cast.txt"

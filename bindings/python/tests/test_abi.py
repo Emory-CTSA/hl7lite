@@ -72,7 +72,7 @@ def test_optional_components_are_absent_not_required():
 
 # frugal: verifies ISS-309
 def test_split_buffer_spans_match_core_per_mode():
-    """_core.split_buffer (hl7c_split_buffer -> hl7core::split_buffer) gives the core records, as core/tests/corpus_test.cpp pins."""
+    """_core.split_buffer (hl7c_split_buffer -> hl7core::split_buffer) gives the core records, as eval/tests/core/corpus_test.cpp pins."""
     a, b = b"MSH|^~\\&|A\rPID|1\r", b"MSH|^~\\&|B\rOBX|1\r"
     two = [a[:-1], b[:-1]]
     mllp = b"\x0b" + a + b"\x1c\r" + b"junk\x0b" + b + b"\x1c\r"
