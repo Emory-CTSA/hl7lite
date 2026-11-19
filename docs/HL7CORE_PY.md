@@ -372,7 +372,7 @@ H2 (C++, ISS-131), each step lands with its tests:
    service_code/name), alarm (`code` = OBX-3, + channel_type, value_type), waveform_segment (+value_type, unit,
    ref_range), adt_event (+offset, keys, prior location, event_code_msh/_evn), candidate columns (hospital_pv1/_msh4,
    visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new patient_to_bed (no patient_bed_map);
-   record_version bumps, regenerated `schema/generated/`, digests, DDL.
+   record_version bumps, regenerated `core/generated/records/`, digests, DDL.
 2. Profile: `kinds` and `requires` in the loader/validator (`profile.cpp`) and the `hl7core-profile` compiler;
    `profiles/vendor/ihe_pcd.yaml`, Emory `channel_to_type` table, recompiled `emory.profile.json`; PROFILES.md update.
 3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + patient_to_bed. Reuses from

@@ -1,5 +1,5 @@
 # Engine ids: the single source (REQ-060). Append-only: an id's position is its number, stored in the runtime table file
-# (profiles/field_engines/*.h7fe) and generated into core/include/hl7core/generated/engine_ids.hpp. Never reorder or reuse a name.
+# (core/generated/hl7/*.h7fe) and generated into core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp. Never reorder or reuse a name.
 # `dec` holds 7 since the first generator reserved it; `dec` and `i64` are built (ISS-078, ISS-097).
 # `u32` (id 9) is built again (owner 2026-11-08; retired for a few hours in step 5d, never released): plan nm_u32, target uint32.
 engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32, tod, code, cmp]

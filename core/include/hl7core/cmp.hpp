@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "hl7core/generated/engine_ids.hpp"
+#include "hl7core/generated/hl7/engine_ids.hpp"
 
 namespace hl7core {
 

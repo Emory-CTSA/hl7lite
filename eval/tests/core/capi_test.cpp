@@ -15,7 +15,7 @@
 #include "hl7core/extract.hpp"
 #include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/profile.hpp"
-#include "records.hpp"
+#include "hl7core/generated/records/records.hpp"
 
 // frugal: verifies REQ-027
 // frugal: verifies DES-013

@@ -273,9 +273,9 @@ def test_build_is_deterministic(sdir, pol, built, tmp_path):  # frugal: verifies
 
 
 def test_committed_files_match_each_other_and_the_policy():  # frugal: verifies DES-044
-    hdr = (ROOT / "core/include/hl7core/generated/routing_tables.hpp").read_text()
+    hdr = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
     blob = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", re.search(r"kRoutingFile\[\d+\] = \{(.*?)\};", hdr, re.S)[1]))
-    assert blob == (ROOT / "profiles/field_engines/field_engines.v2.h7fe").read_bytes()
+    assert blob == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes()
     assert f"policy sha256 {hashlib.sha256(POLICY_TEXT.encode()).hexdigest()}" in hdr, "engine_policy.yaml changed: rerun tools/gen_field_engines.py"
     r = Reader(blob)
     assert [n for n, *_ in r.plans] == re.search(r"kRoutingPlanNames\[\] = \{(.*?)\};", hdr)[1].replace('"', "").split(", ")
@@ -348,7 +348,7 @@ def test_built_plan_with_a_target_without_a_column_is_rejected():  # frugal: ver
     r = raw()                                                   # an unbuilt plan may keep such a target
     r["plans"]["date32_whole"]["entries"][0]["target"] = "date32"
     assert G.check_policy(r)["plans"]["date32_whole"]["unbuilt"]
-    hpp = (Path(__file__).resolve().parents[2] / "core/include/hl7core/generated/engine_ids.hpp").read_text()
+    hpp = (Path(__file__).resolve().parents[2] / "core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp").read_text()
     for t in G.COLUMN_TARGETS:                                  # the generated kTargets table names the same targets (ISS-227)
         assert f'{{"{t}", EngineId::' in hpp
 
@@ -403,7 +403,7 @@ def test_generated_file_carries_the_three_roles(pol, built):  # frugal: verifies
     want = [(b"OBR\0", 7, 1, 0), (b"OBR\0", 8, 2, 0), (b"OBX\0", 14, 1, 0)]
     assert pol["roles"] == [("OBR", 7, "start"), ("OBR", 8, "end"), ("OBX", 14, "start")]
     assert role_block(built["file"]) == want
-    assert role_block((ROOT / "profiles/field_engines/field_engines.v2.h7fe").read_bytes()) == want
+    assert role_block((ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes()) == want
 
 
 def test_every_override_names_a_reason_and_overlaps_nothing(pol):  # frugal: verifies REQ-064
@@ -421,7 +421,7 @@ live = pytest.mark.skipif(os.environ.get("HL7SPEC_CHECK") != "1" or LIVE is None
 def test_live_tables_are_current_and_cover_the_listed_cases():  # frugal: verifies REQ-064
     pol = G.load_policy()
     t = G.build_tables(LIVE, pol)
-    assert t["file"] == (ROOT / "profiles/field_engines/field_engines.v2.h7fe").read_bytes(), "hl7spec YAML or policy changed: rerun tools/gen_field_engines.py"
+    assert t["file"] == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes(), "hl7spec YAML or policy changed: rerun tools/gen_field_engines.py"
     r = Reader(t["file"])
     assert t["dropped_over_96"] == 0 and len(t["plans"]) < 64
     for v in ("v23", "v24", "v25", "v251", "v26", "v28", "v291"):

@@ -173,16 +173,14 @@ TEST_CASE("emory: no site or vendor literal appears in core/include or core/src"
 
   std::size_t files = 0;
   std::vector<string> hits;
-  for (const char* dir : {"/include", "/src"}) {
-    for (const auto& e : fs::recursive_directory_iterator(kCore + dir)) {
-      if (!e.is_regular_file()) continue;
-      // The generated HL7 code dictionaries hold the standard's table codes, which can coincide with a site abbreviation by chance (EAC is an HL7 code).
-      if (e.path().filename() == "code_tables.hpp") continue;
-      const string text = golden::slurp(e.path().string());
-      ++files;
-      for (const string& w : words)
-        if (has_word(text, w)) hits.push_back(e.path().filename().string() + ": " + w);
-    }
+  for (const auto& e : fs::recursive_directory_iterator(kCore)) {   // the library tree: every module, not the authoring tools
+    if (!e.is_regular_file() || *fs::relative(e.path(), kCore).begin() == "tools") continue;
+    // The generated HL7 code dictionaries hold the standard's table codes, which can coincide with a site abbreviation by chance (EAC is an HL7 code).
+    if (e.path().filename() == "code_tables.hpp") continue;
+    const string text = golden::slurp(e.path().string());
+    ++files;
+    for (const string& w : words)
+      if (has_word(text, w)) hits.push_back(e.path().filename().string() + ": " + w);
   }
   CHECK(files > 10);
   for (const string& h : hits) INFO(h);

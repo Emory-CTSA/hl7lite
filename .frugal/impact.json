@@ -5,7 +5,7 @@
   {"name": "core", "tests": ["eval/tests/core/batch_test.cpp", "eval/tests/core/canonical_test.cpp", "eval/tests/core/cmp_test.cpp", "eval/tests/core/code_test.cpp", "eval/tests/core/coding_test.cpp", "eval/tests/core/corpus_test.cpp", "eval/tests/core/dec_test.cpp", "eval/tests/core/decode_floats_test.cpp", "eval/tests/core/decode_ints_test.cpp", "eval/tests/core/deprecated_api_test.cpp", "eval/tests/core/e2e_test.cpp", "eval/tests/core/emory_test.cpp", "eval/tests/core/engine_test.cpp", "eval/tests/core/extract_test.cpp", "eval/tests/core/fuzz_test.cpp", "eval/tests/core/json_test.cpp", "eval/tests/core/kernel_tier_test.cpp", "eval/tests/core/message_test.cpp", "eval/tests/core/number_stats_test.cpp", "eval/tests/core/perf_hash_test.cpp", "eval/tests/core/profile_test.cpp", "eval/tests/core/recipe_test.cpp", "eval/tests/core/router_test.cpp", "eval/tests/core/session_test.cpp", "eval/tests/core/simd_parity_test.cpp", "eval/tests/core/slicer_test.cpp", "eval/tests/core/text_test.cpp", "eval/tests/core/time_test.cpp", "eval/tests/core/tiny_fields_test.cpp", "eval/tests/core/tod_test.cpp"],
    "surface": ["core/include/hl7core/batch.hpp", "core/include/hl7core/cmp.hpp", "core/include/hl7core/code.hpp", "core/include/hl7core/corpus.hpp", "core/include/hl7core/dec.hpp", "core/include/hl7core/engine.hpp", "core/include/hl7core/extract.hpp", "core/include/hl7core/message.hpp", "core/include/hl7core/profile.hpp", "core/include/hl7core/recipe.hpp", "core/include/hl7core/report.hpp", "core/include/hl7core/router.hpp", "core/include/hl7core/separators.hpp", "core/include/hl7core/session.hpp", "core/include/hl7core/slicer.hpp", "core/include/hl7core/text.hpp", "core/include/hl7core/time.hpp",
 "core/include/hl7core/kernels/*",
-"core/include/hl7core/engines/*", "core/include/hl7core/generated/code_tables.hpp", "core/include/hl7core/generated/engine_ids.hpp", "core/include/hl7core/generated/field_types.hpp"],
+"core/include/hl7core/engines/*", "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp", "core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp", "core/generated/hl7/include/hl7core/generated/hl7/field_types.hpp"],
    "shared": ["eval/tests/core/test_util.hpp", "eval/tests/core/text_helpers.hpp", "eval/tests/core/golden_replay.hpp", "eval/tests/core/time_ref.hpp", "eval/tests/core/fixtures/perf/*", "eval/tests/core/perf_hashes.txt", "eval/tests/core/extract_oracle.txt", "eval/tests/support/*"],
    "depends_on": []},
   {"name": "cabi", "tests": ["eval/tests/core/abi_surface_test.cpp", "eval/tests/core/capi_test.cpp", "eval/tests/core/conformance/conformance_test.cpp", "tests/test_cabi_wrapper.py"],
@@ -134,10 +134,10 @@
   "core/include/hl7core/dec.hpp": "core",
   "core/include/hl7core/engine.hpp": "core",
   "core/include/hl7core/extract.hpp": "core",
-  "core/include/hl7core/generated/code_tables.hpp": "core",
-  "core/include/hl7core/generated/engine_ids.hpp": "core",
-  "core/include/hl7core/generated/field_types.hpp": "core",
-  "core/include/hl7core/generated/routing_tables.hpp": "core",
+  "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp": "core",
+  "core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp": "core",
+  "core/generated/hl7/include/hl7core/generated/hl7/field_types.hpp": "core",
+  "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp": "core",
   "core/include/hl7core/json.hpp": "core",
   "core/include/hl7core/message.hpp": "core",
   "core/include/hl7core/profile.hpp": "core",
@@ -283,7 +283,7 @@
   "eval/perf/tiny_report.py": "spec-tools"
  },
  "class_rules": {
-  "all": ["CMakeLists.txt", "cabi/CMakeLists.txt", "eval/benches/data/*", "eval/benches/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/tests/core/CMakeLists.txt", "eval/tests/core/ctest_names.cmake", "core/tools/profile/CMakeLists.txt", "eval/tests/core/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "profiles/field_engines/*", "profiles/site/*", "profiles/vendor/*", "pyproject.toml", "requirements.txt", "schema/*.yaml", "schema/generated/*", "tests/conftest.py", "tests/fixtures/*.hl7", "tests/fixtures/conformance/*", "tests/fixtures/profile/*", "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml"],
+  "all": ["CMakeLists.txt", "cabi/CMakeLists.txt", "eval/benches/data/*", "eval/benches/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/tests/core/CMakeLists.txt", "eval/tests/core/ctest_names.cmake", "core/tools/profile/CMakeLists.txt", "eval/tests/core/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "core/generated/hl7/*.h7fe", "profiles/site/*", "profiles/vendor/*", "pyproject.toml", "requirements.txt", "schema/*.yaml", "core/generated/records/include/hl7core/generated/records/*", "tests/conftest.py", "tests/fixtures/*.hl7", "tests/fixtures/conformance/*", "tests/fixtures/profile/*", "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml"],
   "none": [".frugal/*", ".claude/*", ".opencode/*", ".gitignore", "LICENSE", "AGENTS.md", "README.md", "TODO.md", "CMakePresets.json", "opencode.json", "eval/benches/RESULTS_NOTES.md", "eval/benches/SPEC.md", "eval/benches/gate_ab.py", "eval/benches/glue/*", "eval/benches/results/*","eval/benches/micro/dispatch_bench.cpp", "eval/benches/micro/doubles_bench.cpp", "eval/benches/micro/engines_bench.cpp", "eval/benches/micro/floats_bench.cpp", "eval/benches/micro/ints_bench.cpp", "eval/benches/micro/router_bench.cpp", "eval/benches/micro/time_bench.cpp", "eval/tests/core/compat/abi5/README.md", "eval/tests/core/compat/abi6/README.md", "eval/tests/core/compat/abi7/README.md", "docs/ABI_CHANGES.md", "docs/API_REVIEW.md", "docs/API_REVIEW_2026-11-14.md", "docs/ARCHITECTURE.md", "docs/BATCH_TARGETS.md", "docs/BENCHMARKS.md", "docs/BENCHMARKS_REALDATA.md", "docs/DESIGN.md", "docs/ENGINES.md", "docs/ENGINE_PARITY.md", "docs/EXTRACT_WIRING.md", "docs/FIELD_PLANS.md", "docs/GLOSSARY.md", "docs/HL7CORE_REVIEW.md", "docs/HL7LITE_HL7CORE_DIVERGENCES.md", "docs/PROFILES.md", "docs/REVIEW.md", "docs/ROUTER_DESIGN_DISCUSSION.md", "docs/SIMD_BASELINE.md", "docs/TESTING.md", "docs/TYPE_LENGTHS.md", "scripts/*","eval/perf/e2e_bench.sh", "eval/perf/packaging_test.*", "eval/perf/perf_stage.sh", "eval/perf/slow_tests.cmd", "eval/perf/bench_tests.cmd", "eval/perf/test_matrix.sh"],
   "select": ["*"]
  },

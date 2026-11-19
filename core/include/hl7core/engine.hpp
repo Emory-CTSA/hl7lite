@@ -32,7 +32,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "hl7core/generated/engine_ids.hpp"
+#include "hl7core/generated/hl7/engine_ids.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"

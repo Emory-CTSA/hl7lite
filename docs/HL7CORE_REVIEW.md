@@ -1,7 +1,7 @@
 # hl7core data parsing and output columns: review (2026-10-29)
 
 > status 2026-10-29: W1-W13 implemented; this document is the pre-implementation review. For the implemented schema see
-> schema/*.yaml, schema/generated and docs/HL7CORE_PY.md; for decisions see docs/HL7LITE_HL7CORE_DIVERGENCES.md.
+> schema/*.yaml, core/generated/records and docs/HL7CORE_PY.md; for decisions see docs/HL7LITE_HL7CORE_DIVERGENCES.md.
 
 Scope: bed kinds `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed` (legacy kinds
 for context). Sources read: schema/*.yaml, profiles/base.yaml (recipes pid_3/pid_5/pid_18/obx_3/obx_6), profiles/vendor/ihe_pcd.yaml,
@@ -237,7 +237,7 @@ source_length int32, text str (whole message; O-9 caps size). Report counters st
 
 | # | item | files | test impact |
 |---|---|---|---|
-| W1 | MSH whole fields: source_app, hospital_msh4, msg_profile = W; deployment -> processing_id (c1); drop msh_full/put_msh_extras | schema/common.yaml, bed_rows.cpp header()/put_bed_common/put_p2b | schema regen (core/tools/schemagen -> schema/generated/*), record_version bump x5, ABI column layout (HL7C_ABI_VERSION stays 5 unless layout is pinned; decide), bed_rows_test, test_session, test_baseline_dv DV-13 pin, compat `deployment` mapping, divergence DV-13 -> done |
+| W1 | MSH whole fields: source_app, hospital_msh4, msg_profile = W; deployment -> processing_id (c1); drop msh_full/put_msh_extras | schema/common.yaml, bed_rows.cpp header()/put_bed_common/put_p2b | schema regen (core/tools/schemagen -> core/generated/records/*), record_version bump x5, ABI column layout (HL7C_ABI_VERSION stays 5 unless layout is pinned; decide), bed_rows_test, test_session, test_baseline_dv DV-13 pin, compat `deployment` mapping, divergence DV-13 -> done |
 | W2 | drop `profile` column (-> Outputs.profile), `hospital_pv1`, `extras` from bed kinds and patient_to_bed | schema/common.yaml, bed_*.yaml, patient_to_bed.yaml, bed_rows.cpp Row::end/extra, session.py (Outputs) | regen, test_threading digests, test_session, _harness column lists, compat `_alarm_text` (needs W3) |
 | W3 | value_text (numeric when inexact/multi, alarm always), samples_text W (waveform); remove positional OBX extras | bed_rows.cpp oru(), schema bed_*.yaml | regen, bed_rows_test, DV-19 row reworded, compat `_alarm_text` -> `value_text` |
 | W4 | obx_id/obx_subid/obx_instance_id (W of OBX-3/4/21); service (OBR-4 W); drop channel_id, channel_id_obx4_21, channel_id_obx3, alarm code, (O-2) service_name; channel on alarm | schema bed_*.yaml, bed_rows.cpp oru() | regen, DV-02/03/16 pins, compat rebuilds legacy channel_id = obx_subid:obx_instance_id and msg_type = service c2 |

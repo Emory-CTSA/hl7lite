@@ -59,7 +59,7 @@ LIB_PATH = os.environ.get(
 )
 lib = ffi.dlopen(os.path.abspath(LIB_PATH))
 
-# hl7c_type -> numpy dtype (schema/generated/hl7core_schema.h); default uint8 (bool, uint8, arenas, list/extras)
+# hl7c_type -> numpy dtype (core/generated/records/include/hl7core/generated/records/hl7core_schema.h); default uint8 (bool, uint8, arenas, list/extras)
 _DTYPES = {1: np.int8, 2: np.int16, 3: np.int32, 4: np.int64, 5: np.float32, 6: np.float64, 9: np.int64, 13: np.uint16}
 _TAKE_FIXED = 4  # HL7C_SESSION_TAKE_FIXED: adt_event, patient_to_bed, message_unrouted, message_error
 _U8 = np.dtype(np.uint8)

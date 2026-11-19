@@ -11,9 +11,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(REPO ${CMAKE_CURRENT_SOURCE_DIR}/../../.. ABSOLUTE)
 set(HL7CORE_C_BUILD "${REPO}/build/a-glue" CACHE PATH "build tree holding core/libhl7core.a (its hl7core target; c_api.cpp is compiled here)")
 get_filename_component(HL7CORE_C_BUILD ${HL7CORE_C_BUILD} ABSOLUTE BASE_DIR ${REPO})
-# hl7core_c.h includes "hl7core/hl7core_schema.h" (ISS-384): the generated header is flat, so a copy at that relative path
-configure_file(${REPO}/schema/generated/hl7core_schema.h ${CMAKE_CURRENT_BINARY_DIR}/include/hl7core/hl7core_schema.h COPYONLY)
-set(HL7_INC ${REPO}/cabi/include ${CMAKE_CURRENT_BINARY_DIR}/include ${REPO}/schema/generated)
+# hl7core_c.h includes "hl7core/generated/records/hl7core_schema.h" (ISS-384): the include root of the generated records headers
+set(HL7_INC ${REPO}/cabi/include ${REPO}/core/generated/records/include)
+# every include root of the core modules (core/CMakeLists.txt lists them per module; this build sits outside that tree)
+file(GLOB HL7_CORE_INC ${REPO}/core/include ${REPO}/core/generated/*/include ${REPO}/core/parse/include ${REPO}/core/parse/*/include
+     ${REPO}/core/parse/*/*/include)
 
 # One self-contained shared library exporting only hl7c_*, built as core/CMakeLists.txt builds hl7core_c_shared (ISS-312): c_api.cpp
 # compiled here with hidden visibility (on Windows HL7C_BUILDING_SHARED makes HL7C_API dllexport; consumers get HL7C_SHARED, dllimport),
@@ -25,7 +27,7 @@ if(NOT CORE_HL7CORE_MARCH)
     set(CORE_HL7CORE_MARCH "x86-64-v3")  # the root CMakeLists.txt default (ISS-291)
 endif()
 add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp)
-target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${REPO}/core/include ${REPO}/cabi/src)
+target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${HL7_CORE_INC} ${REPO}/cabi/src)
 target_compile_options(hl7core_c_shared PRIVATE -march=${CORE_HL7CORE_MARCH})
 if(CORE_HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core_c_shared PRIVATE HL7CORE_FORCE_SCALAR=1)

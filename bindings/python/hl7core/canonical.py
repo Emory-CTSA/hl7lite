@@ -1,7 +1,7 @@
 """Pure-Python canonical JSON-lines writer (DES-012); reads only through the binding."""
 import numpy as np
 
-# hl7c_type values (schema/generated/hl7core_schema.h)
+# hl7c_type values (core/generated/records/include/hl7core/generated/records/hl7core_schema.h)
 _BOOL, _STRING, _BYTES, _LIST, _EXTRAS = 0, 7, 8, 10, 11
 _FLOAT32, _FLOAT64 = 5, 6
 _NAN_BITS = 0x7FF8000000000000

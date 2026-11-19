@@ -3,7 +3,7 @@
 #include <string>
 
 #include "hl7core/batch.hpp"
-#include "hl7core/generated/routing_tables.hpp"
+#include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/recipe.hpp"
@@ -161,11 +161,11 @@ TEST_CASE("value_rules load errors: unknown or uninstantiated engine, duplicate 
 #include <iterator>
 #include <map>
 
-#include "hl7core/generated/routing_tables.hpp"
+#include "hl7core/generated/hl7/routing_tables.hpp"
 
 namespace {
 std::vector<std::uint8_t> read_h7fe() {
-  std::ifstream f(string(HL7CORE_PROFILES_DIR) + "/field_engines/field_engines.v2.h7fe", std::ios::binary);
+  std::ifstream f(string(HL7CORE_CORE_DIR) + "/generated/hl7/field_engines.v2.h7fe", std::ios::binary);
   return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 std::span<const std::uint8_t> builtin_bytes() { return {generated::kRoutingFile, generated::kRoutingFileSize}; }

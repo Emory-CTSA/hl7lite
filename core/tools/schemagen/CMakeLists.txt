@@ -6,6 +6,6 @@ target_link_libraries(schemagen PRIVATE PkgConfig::YAMLCPP)
 
 # Regenerate the committed outputs: cmake --build build --target schemagen_regen
 add_custom_target(schemagen_regen
-    COMMAND schemagen --schema-dir ${PROJECT_SOURCE_DIR}/schema --out ${PROJECT_SOURCE_DIR}/schema/generated
-    COMMENT "Regenerating schema/generated"
+    COMMAND schemagen --schema-dir ${PROJECT_SOURCE_DIR}/schema --out ${HL7CORE_GENERATED_DIR}/hl7core/generated/records
+    COMMENT "Regenerating core/generated/records"
     VERBATIM)

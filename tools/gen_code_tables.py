@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the closed-table dictionaries of the `code` engine (ISS-080, plan D19.3) from the hl7spec YAML.
 
-usage: tools/gen_code_tables.py [--spec DIR] [--policy tools/data/engine_policy.yaml] [--header core/include/hl7core/generated/code_tables.hpp]
+usage: tools/gen_code_tables.py [--spec DIR] [--policy tools/data/engine_policy.yaml] [--header core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp]
                                 [--baseline tools/data/code_tables_baseline.yaml] [--warnings]
 
 Per version, every table of `kind: hl7` (the closed sets; policy `tables.closed_kind`) becomes a dictionary: code index 2 + position of the code in
@@ -29,7 +29,7 @@ import gen_field_engines as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools/data/code_tables_baseline.yaml"
-HEADER = ROOT / "core/include/hl7core/generated/code_tables.hpp"
+HEADER = ROOT / "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp"
 MAX_CODE_LEN = 30
 _BAD_CHARS = re.compile(r"[\s,;()\"']")
 _PROSE = re.compile(r"^(?:[A-Z][a-z]+|[a-z][a-z-]{2,})\.?$")

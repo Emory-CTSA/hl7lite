@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <type_traits>
 
-#include "hl7core/generated/routing_tables.hpp"
+#include "hl7core/generated/hl7/routing_tables.hpp"
 
 #if defined(HL7CORE_HAVE_SSE2)   // frugal: ISS-291 (HL7CORE_FORCE_SCALAR covers list_gaps)
 #include <emmintrin.h>

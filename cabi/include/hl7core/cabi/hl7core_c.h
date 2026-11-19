@@ -22,7 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "hl7core/hl7core_schema.h"   /* frugal: ISS-384 resolves with only -I<prefix>/include */
+#include "hl7core/generated/records/hl7core_schema.h"   /* frugal: ISS-384 resolves with only -I<prefix>/include */
 
 #ifdef __cplusplus
 extern "C" {

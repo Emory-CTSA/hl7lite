@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core_schema.h"
+#include "hl7core/generated/records/hl7core_schema.h"
 
 namespace hl7core::schema {
 
@@ -722,7 +722,7 @@ struct MessageUnroutedRow {
   bool truncated{};
 };
 
-// The same text as schema/generated/schema.json, for the C ABI (hl7c_schema_json).
+// The same text as schema.json beside this header, for the C ABI (hl7c_schema_json).
 inline constexpr char schema_json[] = R"hl7json({
   "schema_version": 1,
   "primary_key": ["control_id","seq"],

@@ -41,7 +41,7 @@
 #include "hl7core/corpus.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/generated/routing_tables.hpp"
+#include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"
 #include "hl7core/router.hpp"

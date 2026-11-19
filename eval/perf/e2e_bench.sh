@@ -42,7 +42,7 @@ build() {  # build DIR SRC [extra cmake flags...]: configure once, build the run
 }
 digest_tool() {  # digest_tool DIR SRC [flags]: compile number_digest against DIR's library (the target needs the test tree, which these trees skip)
   dir=$1; src=$2; shift 2
-  c++ -std=c++20 -O2 "$@" -I"$src/core/include" -I"$src/schema/generated" eval/tests/core/number_digest.cpp "$dir/core/libhl7core.a" -o "$dir/number_digest" || { echo "number_digest build of $dir failed" >&2; exit 1; }
+  c++ -std=c++20 -O2 "$@" -I"$src/core/include" -I"$src/core/generated/records/include" -I"$src/core/generated/hl7/include" eval/tests/core/number_digest.cpp "$dir/core/libhl7core.a" -o "$dir/number_digest" || { echo "number_digest build of $dir failed" >&2; exit 1; }
 }
 if [ "$stats_only" = 1 ]; then
   build build/e2e_after . -DCMAKE_CXX_FLAGS=

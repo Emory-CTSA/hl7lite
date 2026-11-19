@@ -26,7 +26,7 @@ def step(msg):
 
 def stage_sdist_tree(dst: Path):
     """Self-contained source tree (the wheel project's cmake.source-dir is the repo root)."""
-    for d in ("core", "cabi", "eval/benches/c", "schema/generated", "cmake"):
+    for d in ("core", "cabi", "eval/benches/c", "cmake"):
         top = ROOT / d
 
         def skip(path, names, top=top):
@@ -68,8 +68,8 @@ def check_shared_consumer(prefix: Path, exe: Path):
 
 # frugal: verifies ISS-384
 def check_plain_include(prefix: Path, src: Path, obj: Path):
-    """The installed public header compiles with only -I<prefix>/include (hl7core_c.h includes "hl7core/hl7core_schema.h"; a
-    find_package consumer also gets include/hl7core from the target, which hid a flat include)."""
+    """The installed public header compiles with only -I<prefix>/include (hl7core_c.h includes "hl7core/generated/records/hl7core_schema.h";
+    a find_package consumer also gets include/hl7core from the target, which hid a flat include)."""
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler for the plain -I consumer")
@@ -119,7 +119,7 @@ def main():
         run(["cmake", "--install", build, "--prefix", prefix])
         for f in ("lib/cmake/hl7core/hl7core-config.cmake", "lib/cmake/hl7core/hl7core-config-version.cmake",
                   "lib/cmake/hl7core/hl7core-targets.cmake", "include/hl7core/cabi/hl7core_c.h",
-                  "include/hl7core/hl7core_schema.h"):
+                  "include/hl7core/generated/records/hl7core_schema.h"):
             if not (prefix / f).is_file():
                 sys.exit(f"FAIL: missing {f}")
         for p in (prefix / "lib/cmake/hl7core").glob("*.cmake"):

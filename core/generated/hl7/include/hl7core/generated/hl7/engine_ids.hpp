@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "hl7core_schema.h"
+#include "hl7core/generated/records/hl7core_schema.h"
 
 namespace hl7core {
 

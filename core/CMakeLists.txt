@@ -1,5 +1,9 @@
 # hl7core: C++20 library with no third-party dependencies, plus its plain-C ABI.
-set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/schema/generated)
+# Include roots of the generated headers (step-10 S5): the spelling mirrors the directory, hl7core/generated/{records,hl7}/NAME.
+# core/generated/records holds the schemagen output (hl7core_schema.h, records.hpp, schema.json, DDL); core/generated/hl7 the
+# generator output of tools/gen_*.py and the field-engine tables.
+set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/core/generated/records/include)
+set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
 add_library(hl7core src/batch.cpp src/batch_runs.cpp src/batch_pool.cpp src/message.cpp src/corpus.cpp src/framing.cpp
             src/json.cpp src/profile.cpp src/recipe_compile.cpp src/recipe.cpp src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
@@ -7,7 +11,7 @@ add_library(hl7core src/batch.cpp src/batch_runs.cpp src/batch_pool.cpp src/mess
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
-    $<INSTALL_INTERFACE:include/hl7core>
+    $<BUILD_INTERFACE:${HL7CORE_GENERATED_HL7_DIR}>
     $<INSTALL_INTERFACE:include>)
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
@@ -96,9 +100,9 @@ if(HL7CORE_INSTALL)
             FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
     install(DIRECTORY ${PROJECT_SOURCE_DIR}/cabi/include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             FILES_MATCHING PATTERN "*.h")   # include/hl7core/cabi/hl7core_c.h (step-10 S4)
-    # Generated headers (hl7core_schema.h, records.hpp) sit beside batch.hpp.
-    install(FILES ${HL7CORE_GENERATED_DIR}/hl7core_schema.h ${HL7CORE_GENERATED_DIR}/records.hpp
-            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hl7core)
+    # Generated headers: include/hl7core/generated/records/ (hl7core_schema.h, records.hpp) and generated/hl7/ (the tables).
+    install(DIRECTORY ${HL7CORE_GENERATED_DIR}/hl7core ${HL7CORE_GENERATED_HL7_DIR}/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
     install(EXPORT hl7core-targets NAMESPACE hl7core:: FILE hl7core-targets.cmake
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hl7core)
     configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/hl7core-config.cmake.in

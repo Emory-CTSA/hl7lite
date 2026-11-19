@@ -22,7 +22,7 @@
 #include "hl7core/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
 #include "hl7core/session.hpp"
-#include "hl7core/generated/field_types.hpp"
+#include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/router.hpp"
 #include "hl7core/slicer.hpp"

@@ -66,7 +66,7 @@ ext_rust,ext_go,ext_cppsplit}.py` (bodies in `eval/benches/tests/bench_support.p
 Fast per-change coverage of core behaviour without the bench: the `extract/4` case of `eval/tests/core/extract_test.cpp` against the
 pinned `eval/tests/core/extract_oracle.txt`, `python_contestant_matches_oracle[*-hl7core-py]`, `scan:` cases, `test_dv_pin`.
 
-Scenarios that run everything (not a module subset): `tools/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `schema/generated/*`,
+Scenarios that run everything (not a module subset): `tools/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `core/generated/records/*`,
 `hl7core_c.h`, `eval/benches/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `tests/conftest.py`,
 `hl7core_pybuild.py`, `requirements.txt`. Phase close-out: all tests, the slow tests, `eval/perf/test_matrix.sh asan`.
 Packaging (`eval/perf/packaging_test.sh`) runs at release, at phase close-out and, through the `packaging` component, on a packaging-input edit

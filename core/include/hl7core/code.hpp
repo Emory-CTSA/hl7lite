@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "hl7core/generated/code_tables.hpp"
+#include "hl7core/generated/hl7/code_tables.hpp"
 
 namespace hl7core {
 

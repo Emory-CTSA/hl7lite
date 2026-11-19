@@ -89,10 +89,10 @@ def test_header_is_deterministic_and_complete(built):  # frugal: verifies ISS-08
 
 # ---- the committed header and the recorded baseline (no spec needed) ----------------------------------------------------------------------------
 def test_committed_header_matches_baseline_and_routing_versions():  # frugal: verifies ISS-080
-    h = (ROOT / "core/include/hl7core/generated/code_tables.hpp").read_text()
+    h = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp").read_text()
     base = yaml.safe_load(C.BASELINE.read_text())
     assert int(re.search(r"kCodeWarningCount = (\d+);", h).group(1)) == base["warnings"] == sum(base["by_kind"].values())
-    rv = (ROOT / "core/include/hl7core/generated/routing_tables.hpp").read_text()
+    rv = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
     assert re.search(r"kCodeVersions\[\] = \{([^}]*)\}", h).group(1) == re.search(r"kRoutingVersions\[\] = \{([^}]*)\}", rv).group(1)   # same order
 
 

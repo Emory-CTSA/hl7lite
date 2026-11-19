@@ -38,7 +38,7 @@ hl7core_catch_tests(hl7core_cabi_tests "cabi:")   # frugal: implements ISS-248
 # ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
 add_test(NAME no_double_number_api
     COMMAND ${CMAKE_COMMAND} -DCXX=${CMAKE_CXX_COMPILER} -DSTD=c++20
-            "-DINCLUDES=${PROJECT_SOURCE_DIR}/core/include;${HL7CORE_GENERATED_DIR}"
+            "-DINCLUDES=${PROJECT_SOURCE_DIR}/core/include;${HL7CORE_GENERATED_DIR};${HL7CORE_GENERATED_HL7_DIR}"
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_double_number_api
             -P ${CMAKE_CURRENT_SOURCE_DIR}/no_double_number_api.cmake)
 
@@ -82,7 +82,7 @@ add_executable(abi_surface_test abi_surface_test.cpp)
 target_link_libraries(abi_surface_test PRIVATE hl7core_c)
 target_compile_definitions(abi_surface_test PRIVATE
     HL7C_ABI_HEADER="${PROJECT_SOURCE_DIR}/cabi/include/hl7core/cabi/hl7core_c.h"
-    HL7C_ABI_SCHEMA_HEADER="${HL7CORE_GENERATED_DIR}/hl7core_schema.h"
+    HL7C_ABI_SCHEMA_HEADER="${HL7CORE_GENERATED_DIR}/hl7core/generated/records/hl7core_schema.h"
     HL7C_ABI_SNAPSHOT="${ABI_SNAPSHOT}")
 find_program(HL7C_NM nm)
 if(NOT HL7C_NM)
@@ -178,7 +178,7 @@ if(HL7CORE_BUILD_SCHEMAGEN)
         cmake_parse_arguments(A "" "MODE;VARIANT;RC;TEXT;SCHEMA_DIR" "" ${ARGN})
         set(args -DSCHEMAGEN=$<TARGET_FILE:schemagen> -DMODE=${A_MODE} -DEXPECT_RC=${A_RC}
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/sg_${name}
-                 -DCOMMITTED=${PROJECT_SOURCE_DIR}/schema/generated)
+                 -DCOMMITTED=${HL7CORE_GENERATED_DIR}/hl7core/generated/records)
         if(A_VARIANT)
             list(APPEND args -DVARIANT=${SG}/${A_VARIANT})
         endif()

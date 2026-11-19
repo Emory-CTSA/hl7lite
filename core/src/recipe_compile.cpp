@@ -1,7 +1,7 @@
 #include <cctype>
 
 #include "hl7core/engine.hpp"
-#include "hl7core/generated/routing_tables.hpp"
+#include "hl7core/generated/hl7/routing_tables.hpp"
 #include "profile_loader.hpp"
 
 namespace hl7core::profile_impl {
