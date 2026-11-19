@@ -14,8 +14,8 @@
 #include "hl7core/cmp.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/time.hpp"
 
 using namespace hl7core;

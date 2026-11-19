@@ -17,7 +17,7 @@
 #include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
 #include "hl7core/sha256.hpp"
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 
 std::uint64_t test_alloc_count();  // recipe_test.cpp: counting operator new
 

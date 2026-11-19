@@ -3,8 +3,8 @@
 A profile holds the vendor and site rules for one institution as data: how a field such as PV1.3 is split into
 named values, which table maps a unit to a canonical name, which code table a vendor uses, and which message kind an
 OBR.4 value means. Profiles are authored in YAML in layers (base, vendor, site, overlay), compiled offline into one
-canonical JSON file, and loaded by the core with `load_profile()` (`core/include/hl7core/profile.hpp`). The core has
-no YAML or JSON dependency; `core/src/json.cpp` is a strict RFC 8259 reader (duplicate keys, lone surrogates,
+canonical JSON file, and loaded by the core with `load_profile()` (`core/parse/sites/include/hl7core/parse/sites/profile.hpp`). The core has
+no YAML or JSON dependency; `core/parse/sites/json.cpp` is a strict RFC 8259 reader (duplicate keys, lone surrogates,
 invalid UTF-8, trailing commas and nesting beyond 64 levels are errors).
 
 This document specifies the compiled file (`profile_format: 1`) and the recipe language that its rules use, then the

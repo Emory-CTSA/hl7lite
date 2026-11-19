@@ -8,10 +8,11 @@ set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 # Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
 # its private headers are used from another module, a PRIVATE include dir. Not yet moved: src/ and include/ (S5 parse/parsers, S7).
 add_library(hl7core src/message.cpp src/corpus.cpp src/framing.cpp
-            src/json.cpp src/profile.cpp src/recipe_compile.cpp src/recipe.cpp src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
+            src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
             src/extract_site.cpp src/extract_named.cpp src/session.cpp
-            parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp)
-set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include)
+            parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
+            parse/sites/json.cpp parse/sites/profile.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp)
+set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include parse/sites/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -19,7 +20,8 @@ target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_HL7_DIR}>
     $<INSTALL_INTERFACE:include>
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/parse/records)   # batch_pool.hpp (also used by session.cpp)
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/parse/records   # batch_pool.hpp (also used by session.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/src)            # text_memo.hpp (recipe.cpp); moves with the parse module
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
 if(HL7CORE_FORCE_SCALAR)

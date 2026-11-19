@@ -9,7 +9,7 @@
 #include <string>
 
 #include "hl7core/engine.hpp"
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 
 using namespace hl7core;
 using std::string;

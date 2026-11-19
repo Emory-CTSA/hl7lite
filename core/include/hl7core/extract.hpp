@@ -37,7 +37,7 @@
 #include "hl7core/code.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/router.hpp"
 #include "hl7core/session.hpp"
 #include "hl7core/slicer.hpp"

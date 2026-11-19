@@ -14,9 +14,9 @@
 #include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
 #include "hl7core/engine.hpp"
-#include "hl7core/json.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/json.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 #include "profile_yaml.hpp"
 
 using namespace hl7core;

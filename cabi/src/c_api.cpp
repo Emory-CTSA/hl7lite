@@ -16,7 +16,7 @@
 #include "hl7core/extract.hpp"
 #include "hl7core/framing.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/session.hpp"
 #include "hl7core/text.hpp"
 

@@ -5,7 +5,7 @@
 
 Scope: bed kinds `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed` (legacy kinds
 for context). Sources read: schema/*.yaml, profiles/base.yaml (recipes pid_3/pid_5/pid_18/obx_3/obx_6), profiles/vendor/ihe_pcd.yaml,
-profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/src/recipe.cpp (`kind_for`), core/src/time.cpp,
+profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/parse/sites/recipe.cpp (`kind_for`), core/src/time.cpp,
 bindings/python/hl7core/session.py, bindings/python/hl7core/testing/compat.py, docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md.
 Read-only review: no code changed. Principle applied (owner): extract the minimal set for databasing; a field not parsed to a native
 type is stored as one string, the whole field (or whole segment); no component-level strings in `extras`.

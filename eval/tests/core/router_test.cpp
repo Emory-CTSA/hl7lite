@@ -5,8 +5,8 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/router.hpp"
 #include "hl7core/sha256.hpp"
 

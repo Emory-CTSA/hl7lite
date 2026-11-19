@@ -35,7 +35,7 @@
 #include <vector>
 
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 
 namespace hl7core {
 

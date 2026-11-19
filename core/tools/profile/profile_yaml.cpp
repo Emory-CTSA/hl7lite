@@ -15,7 +15,7 @@
 
 #include "coding_compile.hpp"
 #include "hl7core/coding.hpp"
-#include "hl7core/json.hpp"
+#include "hl7core/parse/sites/json.hpp"
 
 namespace hl7core::profile_tool {
 

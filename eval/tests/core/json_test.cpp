@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/json.hpp"
+#include "hl7core/parse/sites/json.hpp"
 
 using namespace hl7core::json;
 using std::string;

@@ -12,7 +12,7 @@
 
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/separators.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"

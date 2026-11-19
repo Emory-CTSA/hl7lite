@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/json.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/json.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 
 namespace hl7core::profile_impl {
 

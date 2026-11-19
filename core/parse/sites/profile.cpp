@@ -1,4 +1,4 @@
-#include "hl7core/profile.hpp"
+#include "hl7core/parse/sites/profile.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +8,7 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/engine.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
-#include "hl7core/json.hpp"
+#include "hl7core/parse/sites/json.hpp"
 #include "hl7core/router.hpp"
 #include "profile_loader.hpp"
 

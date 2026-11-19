@@ -12,8 +12,8 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 
 namespace hl7core::profile_tool {
 

@@ -13,8 +13,8 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/profile.hpp"
-#include "hl7core/recipe.hpp"
+#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/recipe.hpp"
 
 using namespace hl7core;
 using std::string;
