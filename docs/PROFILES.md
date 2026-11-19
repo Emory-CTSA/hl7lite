@@ -539,7 +539,7 @@ profiles/sites/emory.profile.json`). It reproduces the legacy Python on syntheti
 | `profiles/vendors/ihe_pcd.yaml` | the IHE PCD-01 OBR.4 / MSH.9 `dispatch` (standard codes 182777000, 196616, 69121, each with the MSH.9 `ORU` `requires`), the `kinds` `adt`, `vitals`, `alarm`, `waveform`, and an empty `channel_to_type` table the site fills |
 | `profiles/base.yaml` | the neutral field shapes `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6`; a missing value is the empty string |
 | `profiles/vendors/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
-| `tools/codegen/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `eval/tests/python/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/sites/emory_examples.yaml` |
+| `tools/codegen/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `eval/tests/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/sites/emory_examples.yaml` |
 
 `pv1_3` outputs are `hospital`, `unit`, `bed` (the legacy tuple) and `adt`, a scratch flag (the legacy `likely_adt`).
 PV1.3 shapes by component count: 11 Epic (last component `DEPID`), 9 neuron (first component starting `100`, or holding
@@ -581,7 +581,7 @@ python eval/parity/profile_parity.py LIST.txt --show     # also the text and bot
 compares `(hospital, unit, bed)` exactly. It prints `agree= differ= both_error= one_error= lines=` (`both_error`: both
 sides reject the line; `one_error`: exactly one does) and the first 20 line numbers that disagree; line text and values
 appear only with `--show`. Exit code 0 when everything agrees, 1 otherwise, 2 on a usage or tool failure. A synthetic list
-(`eval/tests/python/fixtures/profile/parity_list.txt`) exercises the script in ctest (`profile_parity_script_*`; skipped when no
+(`eval/tests/fixtures/profile/parity_list.txt`) exercises the script in ctest (`profile_parity_script_*`; skipped when no
 interpreter importing `hl7lite` is found: set `-DHL7CORE_PARITY_PYTHON=/path/to/python` at configure time).
 
 ## Differences from the legacy code

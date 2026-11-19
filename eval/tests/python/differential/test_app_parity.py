@@ -13,7 +13,7 @@ import pytest
 
 import tests.python.differential._harness as H
 
-FILES = sorted((H.ROOT / "eval/tests/python/fixtures").glob("*.hl7")) + sorted((H.ROOT / "eval/benches/corpus").glob("*.hl7"))
+FILES = sorted((H.ROOT / "eval/tests/fixtures").glob("*.hl7")) + sorted((H.ROOT / "eval/benches/corpus").glob("*.hl7"))
 MAX_MSGS = 40
 pytestmark = H.needs_refs()
 

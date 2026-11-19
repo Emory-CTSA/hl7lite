@@ -2,7 +2,7 @@
 """Golden generator for the Emory profile parity tests (REQ-021). Run with the repo `.venv` python (it imports the legacy
 modules, which need numpy and pandas):
 
-    python tools/codegen/gen_profile_goldens.py [--out eval/tests/python/fixtures/profile]
+    python tools/codegen/gen_profile_goldens.py [--out eval/tests/fixtures/profile]
 
 Writes location.json, wildcard.json, pid.json, obx.json, vendor.json, time.json and time_zones.json, and the example layer
 profiles/sites/emory_examples.yaml. Every expected value is produced by calling the
@@ -621,7 +621,7 @@ def write(path, doc_set, cases):
 # frugal: REQ-021
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.join(ROOT, "eval", "tests", "python", "fixtures", "profile"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "eval", "tests", "fixtures", "profile"))
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rng = random.Random(20261021)

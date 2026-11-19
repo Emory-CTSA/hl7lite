@@ -180,7 +180,7 @@ def test_run_bench_rejects_missing_corpus(tmp_path):
     assert not out.exists()
 
 
-FIX = Path(__file__).resolve().parents[3] / "eval" / "tests" / "python" / "fixtures"
+FIX = Path(__file__).resolve().parents[3] / "eval" / "tests" / "fixtures"
 
 
 def _bench(args):

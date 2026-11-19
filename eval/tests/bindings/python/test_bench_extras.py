@@ -1,6 +1,6 @@
 """hl7core_bench.extras_numbers / extras_epoch_ns (ISS-193): thin benchmark-side wrappers over core's decode_numbers_f64 and
 TimeParser, read back from the generic Extractor's extras column. They carry no rule of their own; the UTC table of the retired
-benchmark epoch routine (eval/tests/python/fixtures/profile/time_utc_table.json, ISS-194) runs through the TimeParser wrapper here."""
+benchmark epoch routine (eval/tests/fixtures/profile/time_utc_table.json, ISS-194) runs through the TimeParser wrapper here."""
 import json
 import random
 import re
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not getattr(hb, "HAS_EXTRAS_NUMBERS", False), re
 
 HEAD = "MSH|^~\\&|A|B|C|D|20250101120000+0000||ORU^R01|C1|P|2.5\r"
 NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z", re.ASCII)
-TABLE = Path(__file__).resolve().parents[4] / "eval" / "tests" / "python" / "fixtures" / "profile" / "time_utc_table.json"
+TABLE = Path(__file__).resolve().parents[4] / "eval" / "tests" / "fixtures" / "profile" / "time_utc_table.json"
 
 
 def _store(msg):

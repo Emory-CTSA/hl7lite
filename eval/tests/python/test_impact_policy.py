@@ -20,7 +20,7 @@ SCENARIOS = [
     "eval/tests/core/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "tools/codegen/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
-SHARED_DATA = ["eval/tests/python/fixtures/adt.hl7", "eval/tests/python/fixtures/conformance/01_vitals_nm.hl7", "eval/tests/python/fixtures/profile/time.json",
+SHARED_DATA = ["eval/tests/fixtures/adt.hl7", "eval/tests/fixtures/conformance/01_vitals_nm.hl7", "eval/tests/fixtures/profile/time.json",
                "eval/tests/core/fixtures/profile/base.yaml", "profiles/sites/emory.profile.json", "profiles/vendors/default.yaml",
                "profiles/coding/hl7_value_coding.csv", "core/generated/hl7/field_engines.v2.h7fe", "eval/benches/data/synth/adt.hl7"]
 
@@ -42,7 +42,7 @@ def test_shared_data_with_several_consumer_components_runs_everything(path):
 
 
 @pytest.mark.parametrize("path,comp", [
-    ("eval/tests/python/fixtures/golden/adt.json", "hl7lite-legacy"),      # read by eval/tests/python/hl7lite/test_golden.py only
+    ("eval/tests/fixtures/golden/adt.json", "hl7lite-legacy"),      # read by eval/tests/python/hl7lite/test_golden.py only
     ("eval/tests/core/fixtures/perf/adt.hl7", "core"),              # perf_hash_test only
     ("profiles/base.yaml", "profile"),                         # profile_tool_test only
     ("core/CMakeLists.txt", "core"),

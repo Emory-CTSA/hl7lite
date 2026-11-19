@@ -32,7 +32,7 @@ from io_utils.parquet_io import (
     write_hl7data_parquet,
 )
 
-FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures")
+FIX = os.path.join(os.path.dirname(__file__), "..", "..", "fixtures")
 CORPUS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "benches", "corpus")
 NA = missing_values[int]  # INT64_MIN, the open-ended sentinel
 T0, T1, T2 = "20000101120000-0500", "20000101121500-0500", "20000101130000-0500"

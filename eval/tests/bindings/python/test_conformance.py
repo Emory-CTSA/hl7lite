@@ -1,6 +1,6 @@
 """Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the Python runner. Same fixtures, same protocol and same
 expected canonical text as the C++ reference (eval/tests/core/conformance/conformance_test.cpp) and the plain-C client
-(eval/tests/core/c/conformance_client.c); see eval/tests/python/fixtures/conformance/README.md. Synthetic messages, no PHI."""
+(eval/tests/core/c/conformance_client.c); see eval/tests/fixtures/conformance/README.md. Synthetic messages, no PHI."""
 import os
 import re
 import warnings
@@ -12,7 +12,7 @@ import hl7core
 import hl7core_testing
 
 ROOT = Path(__file__).resolve().parents[4]
-FIXTURES = Path(os.environ.get("HL7CORE_CONFORMANCE_FIXTURES", ROOT / "eval" / "tests" / "python" / "fixtures" / "conformance"))
+FIXTURES = Path(os.environ.get("HL7CORE_CONFORMANCE_FIXTURES", ROOT / "eval" / "tests" / "fixtures" / "conformance"))
 EXPECTED = Path(os.environ.get("HL7CORE_CONFORMANCE_EXPECTED", FIXTURES / "expected"))
 PROFILE = ROOT / "profiles" / "sites" / "emory.profile.json"
 

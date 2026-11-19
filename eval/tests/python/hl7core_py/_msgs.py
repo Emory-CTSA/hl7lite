@@ -2,7 +2,7 @@
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-FIXTURES = ROOT / "eval" / "tests" / "python" / "fixtures"
+FIXTURES = ROOT / "eval" / "tests" / "fixtures"
 EMORY = ROOT / "profiles" / "sites" / "emory.profile.json"
 
 

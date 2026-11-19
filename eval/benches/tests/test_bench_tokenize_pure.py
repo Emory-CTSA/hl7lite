@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 BENCH = Path(__file__).resolve().parent.parent
-FIX = Path(__file__).resolve().parents[3] / "eval" / "tests" / "python" / "fixtures"
+FIX = Path(__file__).resolve().parents[3] / "eval" / "tests" / "fixtures"
 sys.path.insert(0, str(BENCH))
 import run_bench  # noqa: E402
 import summarize  # noqa: E402

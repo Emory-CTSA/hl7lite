@@ -1,4 +1,4 @@
-"""Golden tests on synthetic fixtures (eval/tests/python/fixtures). Regenerate: python eval/tests/python/hl7lite/test_golden.py --regen"""
+"""Golden tests on synthetic fixtures (eval/tests/fixtures). Regenerate: python eval/tests/python/hl7lite/test_golden.py --regen"""
 import json
 import sys
 from pathlib import Path
@@ -9,7 +9,7 @@ from hl7lite.hl7_ds import HierarchicalMessage, hl7_data_factory
 from hl7lite.hl7_io import convert_msg_to_json
 from hl7lite.hl7_tokenizer import tokenize_hl7_message
 
-FIX = Path(__file__).resolve().parent.parent / "fixtures"
+FIX = Path(__file__).resolve().parents[2] / "fixtures"
 GOLD = FIX / "golden"
 KINDS = ["adt", "vitals", "alarm", "waveform", "lab"]
 # only fields verified correct; excluded ones are suspect (see report/REVIEW.md)

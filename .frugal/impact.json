@@ -241,11 +241,11 @@
   "eval/tests/python/differential/__init__.py": "differential",
   "eval/tests/python/differential/_harness.py": "differential",
   "eval/tests/python/differential/_ref_runner.py": "differential",
-  "eval/tests/python/fixtures/golden/adt.json": "hl7lite-legacy",
-  "eval/tests/python/fixtures/golden/alarm.json": "hl7lite-legacy",
-  "eval/tests/python/fixtures/golden/lab.json": "hl7lite-legacy",
-  "eval/tests/python/fixtures/golden/vitals.json": "hl7lite-legacy",
-  "eval/tests/python/fixtures/golden/waveform.json": "hl7lite-legacy",
+  "eval/tests/fixtures/golden/adt.json": "hl7lite-legacy",
+  "eval/tests/fixtures/golden/alarm.json": "hl7lite-legacy",
+  "eval/tests/fixtures/golden/lab.json": "hl7lite-legacy",
+  "eval/tests/fixtures/golden/vitals.json": "hl7lite-legacy",
+  "eval/tests/fixtures/golden/waveform.json": "hl7lite-legacy",
   "eval/tests/python/hl7core_py/__init__.py": "pybind",
   "eval/tests/python/hl7core_py/_msgs.py": "pybind",
   "eval/tests/python/hl7core_py/compat.py": "pybind",
@@ -282,7 +282,7 @@
   "eval/perf/tiny_report.py": "spec-tools"
  },
  "class_rules": {
-  "all": ["CMakeLists.txt", "cabi/CMakeLists.txt", "eval/benches/data/*", "eval/benches/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/tests/core/CMakeLists.txt", "eval/tests/core/ctest_names.cmake", "tools/codegen/profile/CMakeLists.txt", "tools/io/CMakeLists.txt", "tools/pipeline/ddl/*", "eval/tests/core/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "core/generated/hl7/*.h7fe", "core/generated/hl7/*.h7ct","profiles/sites/*", "profiles/vendors/*", "pyproject.toml", "requirements.txt", "profiles/records/*.yaml", "core/generated/records/include/hl7core/generated/records/*", "eval/tests/python/conftest.py", "eval/tests/python/fixtures/*.hl7", "eval/tests/python/fixtures/conformance/*", "eval/tests/python/fixtures/profile/*", "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml"],
+  "all": ["CMakeLists.txt", "cabi/CMakeLists.txt", "eval/benches/data/*", "eval/benches/profiles/extract4.profile.json", "conftest.py", "eval/benches/c/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/tests/core/CMakeLists.txt", "eval/tests/core/ctest_names.cmake", "tools/codegen/profile/CMakeLists.txt", "tools/io/CMakeLists.txt", "tools/pipeline/ddl/*", "eval/tests/core/fixtures/profile/*", "hl7core_pybuild.py", "profiles/coding/*", "core/generated/hl7/*.h7fe", "core/generated/hl7/*.h7ct","profiles/sites/*", "profiles/vendors/*", "pyproject.toml", "requirements.txt", "profiles/records/*.yaml", "core/generated/records/include/hl7core/generated/records/*", "eval/tests/python/conftest.py", "eval/tests/fixtures/*.hl7", "eval/tests/fixtures/conformance/*", "eval/tests/fixtures/profile/*", "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml"],
   "none": [".frugal/*", ".claude/*", ".opencode/*", ".gitignore", "LICENSE", "AGENTS.md", "README.md", "TODO.md", "CMakePresets.json", "opencode.json", "eval/benches/RESULTS_NOTES.md", "eval/benches/SPEC.md", "eval/benches/gate_ab.py", "eval/benches/glue/*", "eval/benches/results/*","eval/benches/micro/dispatch_bench.cpp", "eval/benches/micro/doubles_bench.cpp", "eval/benches/micro/engines_bench.cpp", "eval/benches/micro/floats_bench.cpp", "eval/benches/micro/ints_bench.cpp", "eval/benches/micro/router_bench.cpp", "eval/benches/micro/time_bench.cpp", "eval/tests/core/compat/abi5/README.md", "eval/tests/core/compat/abi6/README.md", "eval/tests/core/compat/abi7/README.md", "docs/ABI_CHANGES.md", "docs/API_REVIEW.md", "docs/API_REVIEW_2026-11-14.md", "docs/ARCHITECTURE.md", "docs/BATCH_TARGETS.md", "docs/BENCHMARKS.md", "docs/BENCHMARKS_REALDATA.md", "docs/DESIGN.md", "docs/ENGINES.md", "docs/ENGINE_PARITY.md", "docs/EXTRACT_WIRING.md", "docs/FIELD_PLANS.md", "docs/GLOSSARY.md", "docs/HL7CORE_REVIEW.md", "docs/HL7LITE_HL7CORE_DIVERGENCES.md", "docs/PROFILES.md", "docs/REVIEW.md", "docs/ROUTER_DESIGN_DISCUSSION.md", "docs/SIMD_BASELINE.md", "docs/TESTING.md", "docs/TYPE_LENGTHS.md", "scripts/*","eval/perf/e2e_bench.sh", "eval/perf/packaging_test.*", "eval/perf/perf_stage.sh", "eval/perf/slow_tests.cmd", "eval/perf/bench_tests.cmd", "eval/perf/test_matrix.sh"],
   "select": ["*"]
  },

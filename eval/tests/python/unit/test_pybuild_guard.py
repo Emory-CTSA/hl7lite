@@ -71,17 +71,39 @@ def _two_module_tree(tmp_path, core_t, bench_t, touch):
         f = stage / f"{m}.cpython-312-x86_64-linux-gnu.so"
         f.write_text("")
         os.utime(f, (t, t))
+    (tmp_path / "bt/python/hl7core_bench").mkdir()   # the wrapper link staged with _bench
     return tmp_path
 
 
 def test_testing_module_checked_only_when_staged(tmp_path):  # frugal: verifies REQ-073
     root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={"bindings/python/src/testing.cpp": 2000})
     assert pb.check("bt", root) is None   # no _testing staged: its source is ignored
+    (root / "bt/python/hl7core_testing").mkdir()
     t = root / "bt/python/hl7core/_testing.cpython-312-x86_64-linux-gnu.so"
     t.write_text("")
     os.utime(t, (1000, 1000))
     assert "_testing" in pb.check("bt", root) and "older than bindings/python/src/testing.cpp" in pb.check("bt", root)
     os.utime(t, (2500, 2500))
+    assert pb.check("bt", root) is None
+
+
+@pytest.mark.parametrize("ext,pkg", [("_bench", "hl7core_bench"), ("_testing", "hl7core_testing")])
+def test_wrapper_link_missing_or_dangling_says_rebuild(tmp_path, ext, pkg):  # frugal: verifies ISS-389
+    """A staged optional extension without its wrapper package link (missing, or dangling after the source moved) fails
+    with the one-line rebuild message, not an ImportError later."""
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=3000, touch={})
+    (root / "bt/python/hl7core" / f"{ext}.cpython-312-x86_64-linux-gnu.so").write_text("")
+    os.utime(root / "bt/python/hl7core" / f"{ext}.cpython-312-x86_64-linux-gnu.so", (3000, 3000))
+    link = root / "bt/python" / pkg
+    if link.is_dir():
+        link.rmdir()
+    for setup in ("missing", "dangling"):
+        if setup == "dangling":
+            link.symlink_to(root / "gone")
+        msg = pb.check("bt", root)
+        assert msg and pkg in msg and "missing or dangling" in msg and "cmake --build bt" in msg and "\n" not in msg
+    link.unlink()
+    link.mkdir()
     assert pb.check("bt", root) is None
 
 

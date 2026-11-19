@@ -14,7 +14,7 @@ eval/tests/python/packaging/            install and wheel checks (selected only)
 eval/tests/python/test_migration_note.py  docs/MIGRATION.md names exist in hl7core (ISS-010)
 eval/tests/python/hl7lite/              legacy-parity suite: hl7lite tests run on an hl7lite baseline or on compat.py
 eval/tests/python/differential/         legacy-parity suite: hl7lite baseline vs hl7core, per divergence row
-eval/tests/python/fixtures/             synthetic messages, goldens, profiles
+eval/tests/fixtures/             synthetic messages, goldens, profiles
 ```
 
 Config: `pyproject.toml` `[tool.pytest.ini_options]` (`testpaths`, default `-m 'not slow'`). The venv:

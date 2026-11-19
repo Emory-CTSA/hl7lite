@@ -24,7 +24,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 BENCH = ROOT / "eval" / "benches"
-FIX = ROOT / "eval" / "tests" / "python" / "fixtures"
+FIX = ROOT / "eval" / "tests" / "fixtures"
 sys.path.insert(0, str(BENCH))
 import records as R  # noqa: E402
 import records_glue as G  # noqa: E402

@@ -22,7 +22,7 @@ from ABI 7 and ABI 6 on. The entries below are named for ABI 6 as they were writ
 runs `abi7/older_lib_shim.c` (an ABI 6 library, refused; the ABI 7 shape; a non-hl7core module).
 ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 - `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
-  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `eval/tests/python/fixtures` (identity and enum
+  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `eval/tests/fixtures` (identity and enum
   names, error codes, empty batch, profile load/free, session create/add/add_many/take/counters/resets, batch
   info/data/offsets/validity, split_buffer, extractor bind/store/counter/dictionaries) and asserts the same
   values as the live `c abi` tests. It does not use `hl7core_testing` or `hl7core_bench_c`.
@@ -228,7 +228,7 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   the Session too): a type with no float target (DTM/TS/DT/DR/TM, CWE/CE, MO, SN, NA/NR/MA in a numeric row, ...) gives `value` null
   with OBX-5 in `value_text`; a `""` token is no value (`""~73` -> 73) and a `""` waveform sample is NaN with no `samples_text`;
   SI is uint16 (out of range: `value` null, raw text kept); `numbers.*` count only numeric types, every token. Each difference is a
-  rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (eval/tests/python/fixtures/conformance/README.md history).
+  rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (eval/tests/fixtures/conformance/README.md history).
 - Renamed before the freeze (5f, ISS-235, owner Q10/B1; exception: ABI 6 unreleased; `abi_surface.txt` regenerated, `compat/abi6`
   re-pinned, same values): `HL7C_BED_OK`, `_UTF8`, `_PARSE`, `_MULTIPLE_MSH`, `_UNKNOWN_KIND`, `_MISSING_PID` -> `HL7C_SESSION_OK`,
   `HL7C_SESSION_UTF8`, `HL7C_SESSION_PARSE`, `HL7C_SESSION_MULTIPLE_MSH`, `HL7C_SESSION_UNKNOWN_KIND`, `HL7C_SESSION_MISSING_PID`;

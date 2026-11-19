@@ -18,7 +18,7 @@ _FULL = re.compile(r"\d{14}(\.\d{1,9})?[+-]\d{4}\Z", re.ASCII)  # the benchmark 
 
 def test_timestamp_ns_agrees_with_core_table_on_explicit_offset_text():
     """frugal: verifies ISS-194  Python's datetime reading (records.timestamp_ns) gives core's value for every explicit-offset, full-form
-    case of the UTC table (eval/tests/python/fixtures/profile/time_utc_table.json); fractions of 7..9 digits are the documented mismatch (datetime
+    case of the UTC table (eval/tests/fixtures/profile/time_utc_table.json); fractions of 7..9 digits are the documented mismatch (datetime
     holds microseconds: None)."""
     cases = json.loads((FIX / "profile" / "time_utc_table.json").read_text(encoding="utf-8"))["cases"]
     full = [c for c in cases if _FULL.match(c["in"]) and "ns" in c and c["ns"] is not None]

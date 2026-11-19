@@ -1,4 +1,4 @@
-# R26 conformance suite, plain-C layer: run conformance_client over eval/tests/python/fixtures/conformance/*.hl7 (file-name order). The
+# R26 conformance suite, plain-C layer: run conformance_client over eval/tests/fixtures/conformance/*.hl7 (file-name order). The
 # client writes WORK/{session,extract}.canon, compares them byte for byte with EXPECTED/*.canon (first differing line on a
 # mismatch) and its digests with EXPECTED/digests.txt.
 #   -DC_EXE -DPROFILE -DFIXTURES -DEXPECTED -DWORK

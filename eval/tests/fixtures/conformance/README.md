@@ -88,7 +88,7 @@ review the diff, and add an entry under "Expected-file history".
 
     cmake --build build/a-suite --target hl7core_cabi_tests
     HL7CORE_CONFORMANCE_UPDATE=1 build/a-suite/core/tests/hl7core_cabi_tests "[conformance]"
-    git diff eval/tests/python/fixtures/conformance/expected      # review: every changed line is a behaviour change
+    git diff eval/tests/fixtures/conformance/expected      # review: every changed line is a behaviour change
     ctest --test-dir build/a-suite -R conformance && pytest eval/tests/bindings/python/test_conformance.py
 
 The C++ runner is the only writer; the C and Python runners never rewrite the expected files. Adding a fixture changes

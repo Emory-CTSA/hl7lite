@@ -1,7 +1,8 @@
 """Select the hl7core Python package for pytest: the one staged by a local CMake build (default), or the installed one.
 
 HL7CORE_PY_BUILD names the build tree (default `build`); `installed` opts out. The staged package
-<tree>/python/hl7core is symlinks to bindings/python/hl7core plus the built extensions (bindings/python/CMakeLists.txt).
+<tree>/python/hl7core is symlinks to bindings/python/hl7core plus the built extensions (bindings/python/CMakeLists.txt);
+<tree>/python/hl7core_testing and hl7core_bench are links staged with the optional extensions and checked with them.
 Used by the root conftest.py before anything imports hl7core.
 """
 import os
@@ -14,6 +15,8 @@ SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
 MODULES = ("_core",)
 # Optional modules, checked only when staged: _bench with HL7CORE_BUILD_BENCH (ISS-313), _testing with the tests.
 OPTIONAL_MODULES = ("_bench", "_testing")
+# The wrapper package staged next to hl7core with each optional extension (ISS-347, bindings/python/CMakeLists.txt): a symlink.
+WRAPPERS = {"_bench": "hl7core_bench", "_testing": "hl7core_testing"}
 # What each module is built from (bindings/python/CMakeLists.txt) beyond SHARED_SOURCES; paths are dirs or files.
 MODULE_SOURCES = {"_core": ("bindings/python/src/bindings.cpp",),
                   "_bench": ("bindings/python/src/bench.cpp", "bindings/python/src/extras_view.hpp", "eval/benches/c"),
@@ -33,6 +36,7 @@ def _newest_source(root, module):
 
 
 # frugal: REQ-073
+# frugal: ISS-389
 def check(tree, root=ROOT):
     """Return None if the staged build under `tree` is fresh, else a one-line failure message."""
     tree = Path(tree)
@@ -51,6 +55,10 @@ def check(tree, root=ROOT):
     for m in OPTIONAL_MODULES:   # checked only when staged
         found = sorted(stage.glob(m + ".*.so")) + sorted(stage.glob(m + ".*.pyd"))
         if found:
+            link = stage.parent / WRAPPERS[m]
+            if not link.exists():   # exists() follows the link: a missing or dangling one
+                return (f"{WRAPPERS[m]} missing or dangling in {stage.parent} (staged with hl7core.{m}): "
+                        f"run `{cmd}` (or set HL7CORE_PY_BUILD=installed)")
             names.append(m)
             mods.append(found[0])
     for m, mod in zip(names, mods):

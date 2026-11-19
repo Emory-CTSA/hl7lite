@@ -32,7 +32,7 @@ def _lexical_segments(m):
 def _samples():
     out = []
     for f in ("extract_edge.hl7", "records_edge.hl7"):
-        out += _split((ROOT / "eval" / "tests" / "python" / "fixtures" / f).read_text(encoding="latin-1"))
+        out += _split((ROOT / "eval" / "tests" / "fixtures" / f).read_text(encoding="latin-1"))
     for c in ("adt", "vitals", "lab", "mixed", "alarm", "waveform"):  # bench corpus (synthetic, generated, untracked): first 300 KB
         p = ROOT / "eval" / "benches" / "corpus" / f"{c}.hl7"
         if p.exists():

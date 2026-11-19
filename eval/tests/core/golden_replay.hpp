@@ -1,4 +1,4 @@
-// Replays the Emory goldens (eval/tests/python/fixtures/profile/*.json, generated from the legacy Python by
+// Replays the Emory goldens (eval/tests/fixtures/profile/*.json, generated from the legacy Python by
 // tools/codegen/gen_profile_goldens.py) through a Resolver. Header-only: used by hl7core_tests (compiled JSON, no YAML) and by
 // hl7core_profile_tests (YAML compiled on the fly). Synthetic location strings only.
 #pragma once
