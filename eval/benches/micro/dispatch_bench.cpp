@@ -44,7 +44,7 @@
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
@@ -57,8 +57,8 @@ namespace {
 using namespace hl7core;
 
 constexpr std::uint32_t kObx = segment_tag("OBX");
-constexpr std::uint8_t kTFloat = 5, kTList = 12;   // indexes into generated::kRoutingTargets
-static_assert(std::string_view(generated::kRoutingTargets[kTFloat]) == "float" && std::string_view(generated::kRoutingTargets[kTList]) == "float_list");
+constexpr std::uint8_t kTFloat = 5, kTList = 12;   // indexes into generated::kPlanRoutingTargets
+static_assert(std::string_view(generated::kPlanRoutingTargets[kTFloat]) == "float" && std::string_view(generated::kPlanRoutingTargets[kTList]) == "float_list");
 
 struct Rng {  // splitmix64
   std::uint64_t s;
@@ -267,7 +267,7 @@ struct PlanCache {
     const std::string_view v = m.field(0, 12);
     const std::uint64_t k = pack8(v);
     if (k == 0 || k != last_v) {
-      const unsigned nv = routing_version_index(v);
+      const unsigned nv = plan_routing_version_index(v);
       if (nv != ver) *this = PlanCache{};
       ver = nv;
       last_v = k;
@@ -275,7 +275,7 @@ struct PlanCache {
     mt = fnv(m.field(0, 9));
   }
   const PlanRef& plan(std::string_view obx2) {
-    const std::uint32_t ty = routing_key(obx2);
+    const std::uint32_t ty = plan_routing_key(obx2);
     Slot& x = s[static_cast<unsigned>((mt * 0x9E3779B97F4A7C15ull ^ ty) >> 59) & (kSlots - 1)];
     if (x.mt != mt || x.ty != ty || mt == 0 || ty == 0) {
       x.mt = mt;
@@ -354,7 +354,7 @@ struct Bench {
   std::unique_ptr<EngineContext> ctx;
   std::unique_ptr<PlanExtractor> ex;
   std::vector<float> out;
-  PlanRef plan_nm = obx5_plan(routing_version_index("2.5.1"), "NM"), plan_na = obx5_plan(routing_version_index("2.5.1"), "NA"), plan_none;
+  PlanRef plan_nm = obx5_plan(plan_routing_version_index("2.5.1"), "NM"), plan_na = obx5_plan(plan_routing_version_index("2.5.1"), "NA"), plan_none;
   Bench() {
     const LoadResult lr = load_profile(R"({"profile_format":1,"name":"bench","tz":{"zone":"UTC"}})");
     if (!lr.ok()) {
@@ -417,7 +417,7 @@ struct Bench {
           }
           break;
         case V::b_routed: {
-          const unsigned ver = routing_version_index(m.field(0, 12));
+          const unsigned ver = plan_routing_version_index(m.field(0, 12));
           for (std::size_t i = 0; i < ns; ++i)
             if (m.tag(i) == kObx) o = routed_obx(obx5_plan(ver, m.field(i, 2)), m.field(i, 5), sp, o, c);
           break;
@@ -461,11 +461,11 @@ std::string cpu_model() {
 }
 
 std::string plan_desc(std::string_view ty) {
-  const PlanRef p = obx5_plan(routing_version_index("2.5.1"), ty);
+  const PlanRef p = obx5_plan(plan_routing_version_index("2.5.1"), ty);
   if (p.none()) return std::string(ty) + "=none";
   char b[96];
-  std::snprintf(b, sizeof b, "%.*s=%.*s(n%u eng%u %s)", static_cast<int>(ty.size()), ty.data(), static_cast<int>(RoutingTable::builtin().plan_name(p.id).size()),
-                RoutingTable::builtin().plan_name(p.id).data(), p.n, p.e[0].engine, generated::kRoutingTargets[p.e[0].target]);
+  std::snprintf(b, sizeof b, "%.*s=%.*s(n%u eng%u %s)", static_cast<int>(ty.size()), ty.data(), static_cast<int>(PlanRoutingTable::builtin().plan_name(p.id).size()),
+                PlanRoutingTable::builtin().plan_name(p.id).data(), p.n, p.e[0].engine, generated::kPlanRoutingTargets[p.e[0].target]);
   return b;
 }
 

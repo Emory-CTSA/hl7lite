@@ -1,4 +1,4 @@
-// SHA-256 (FIPS 180-4), dependency-free. Pins coding tables (coding.hpp) and the H7FE2 routing table (router.cpp).
+// SHA-256 (FIPS 180-4), dependency-free. Pins coding tables (coding.hpp) and the H7FE2 routing table (plan_routing.cpp).
 #pragma once
 
 #include <cstddef>

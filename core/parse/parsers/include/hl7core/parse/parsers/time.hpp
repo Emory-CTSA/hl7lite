@@ -39,7 +39,7 @@
 
 namespace hl7core {
 
-enum class TimeRoleKind : std::uint8_t;  // frugal: ISS-269  defined in router.hpp (which includes this header)
+enum class TimeRoleKind : std::uint8_t;  // frugal: ISS-269  defined in plan_routing.hpp (which includes this header)
 
 // The one list (frugal: ISS-225): X(name, value). 7, 8 retired (ISS-119: gap and fold local times resolve; they were
 // nonexistent_local, ambiguous_local). The numbers stay reserved: TimeCount::err and the dt err_class of the C ABI index
@@ -157,7 +157,7 @@ class TimeParser {
 //    rule 4: the one candidate in (A - D, A + K]; a value equal to MSH-7's wall time takes MSH-7's occurrence;
 //    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second).
 //  - resolve_cell(), per content cell (ISS-268), adds rule 5 between 4 and 6: the first fold cell rule 4 cannot settle scans the
-//    message begin_message(const Message&) saved (its start/end role fields, RoutingTable::builtin().time_roles(), component 1
+//    message begin_message(const Message&) saved (its start/end role fields, PlanRoutingTable::builtin().time_roles(), component 1
 //    of the first repetition, segment order) and decides every role cell once (message-local start/end and step-back
 //    evidence, else the sender's content flag); each cell finds its pick by its offset in Message::body(). A token outside
 //    the body (escaped) or not at a role field's offset (no role, a later repetition) takes rule 6. The sender's content

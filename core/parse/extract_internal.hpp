@@ -24,9 +24,9 @@
 namespace hl7core {
 namespace {
 
-// Tgt (the index into generated::kRoutingTargets) and kTargets come from engine_ids.yaml (ISS-227); the order is checked by
+// Tgt (the index into generated::kPlanRoutingTargets) and kTargets come from engine_ids.yaml (ISS-227); the order is checked by
 // eval/tests/python/unit/test_engine_ids.py and the count here.
-static_assert(kTargetCount == std::size(generated::kRoutingTargets));
+static_assert(kTargetCount == std::size(generated::kPlanRoutingTargets));
 
 struct Slot {
   bool have = false;
@@ -66,9 +66,9 @@ class FirstN {
 // frugal: ISS-236  plan target ids index kTargets directly (no per-call name lookup on the store path): the routing table's target
 // names (engine_policy.yaml targets) and kTargets (engine_ids.yaml targets) must be the same list in the same order.
 constexpr bool routing_targets_match() {
-  if (std::size(generated::kRoutingTargets) != kTargetCount) return false;
+  if (std::size(generated::kPlanRoutingTargets) != kTargetCount) return false;
   for (std::size_t i = 0; i < kTargetCount; ++i)
-    if (std::string_view(generated::kRoutingTargets[i]) != std::string_view(kTargets[i].name)) return false;
+    if (std::string_view(generated::kPlanRoutingTargets[i]) != std::string_view(kTargets[i].name)) return false;
   return true;
 }
 static_assert(routing_targets_match(), "routing_tables.hpp targets and engine_ids.hpp kTargets differ: regenerate both");

@@ -93,7 +93,7 @@ def test_committed_header_matches_baseline_and_routing_versions():  # frugal: ve
     base = yaml.safe_load(C.BASELINE.read_text())
     assert int(re.search(r"kCodeWarningCount = (\d+);", h).group(1)) == base["warnings"] == sum(base["by_kind"].values())
     rv = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
-    assert re.search(r"kCodeVersions\[\] = \{([^}]*)\}", h).group(1) == re.search(r"kRoutingVersions\[\] = \{([^}]*)\}", rv).group(1)   # same order
+    assert re.search(r"kCodeVersions\[\] = \{([^}]*)\}", h).group(1) == re.search(r"kPlanRoutingVersions\[\] = \{([^}]*)\}", rv).group(1)   # same order
 
 
 # ---- opt-in: the live hl7spec YAML ----------------------------------------------------------------------------------------------------------------

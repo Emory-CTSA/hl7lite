@@ -1,5 +1,5 @@
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "text_memo.hpp"
 
 #include <algorithm>
@@ -49,7 +49,7 @@ Resolver::Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entr
   for (const ValueRule& r : prof_->value_rules) {
     PlanEntry e;
     e.engine = r.engine;
-    switch (static_cast<EngineId>(r.engine)) {   // index into kRoutingTargets
+    switch (static_cast<EngineId>(r.engine)) {   // index into kPlanRoutingTargets
       case EngineId::i16: e.target = 1; break;
       case EngineId::i32: e.target = 2; break;
       case EngineId::i64: e.target = 3; break;
@@ -388,8 +388,8 @@ void Resolver::begin_message(const Message& m) {
 PlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
   std::size_t at = 0;
   if (const ValueRule* r = rule_for(m, seg, field, &at))
-    return r->plan_id != 255 ? RoutingTable::builtin().plan(r->plan_id) : PlanRef{&rule_single_[at], 1, 255};
-  const RoutingTable& rt = RoutingTable::builtin();
+    return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : PlanRef{&rule_single_[at], 1, 255};
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
   const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view());
   const std::uint32_t tag = m.tag(seg);
   if (tag == segment_tag("OBX") && field == 5) return rt.type_plan(v, m.field(seg, 2));

@@ -9,7 +9,7 @@ set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 # its private headers are used from another module, a PRIVATE include dir.
 add_library(hl7core parse/framing/framing.cpp
             parse/parsers/message.cpp parse/parsers/time.cpp
-            parse/dispatch/router.cpp parse/dispatch/sha256.cpp
+            parse/dispatch/plan_routing.cpp parse/dispatch/sha256.cpp
             parse/extract.cpp parse/extract_put.cpp parse/extract_decode.cpp parse/extract_prepare.cpp
             parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
@@ -76,8 +76,8 @@ if(HL7CORE_BUILD_MICROBENCH)
     target_link_libraries(hl7core_doubles_bench PRIVATE hl7core)
     add_executable(hl7core_engines_bench ${HL7CORE_MICROBENCH_DIR}/engines_bench.cpp)
     target_link_libraries(hl7core_engines_bench PRIVATE hl7core)
-    add_executable(hl7core_router_bench ${HL7CORE_MICROBENCH_DIR}/router_bench.cpp)
-    target_link_libraries(hl7core_router_bench PRIVATE hl7core)
+    add_executable(hl7core_plan_routing_bench ${HL7CORE_MICROBENCH_DIR}/plan_routing_bench.cpp)
+    target_link_libraries(hl7core_plan_routing_bench PRIVATE hl7core)
     add_executable(hl7core_dispatch_bench ${HL7CORE_MICROBENCH_DIR}/dispatch_bench.cpp)   # ISS-217
     target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
     add_executable(hl7core_kernel_bench ${HL7CORE_MICROBENCH_DIR}/kernel_bench.cpp)  # ISS-220: kernel x tier x input record; HL7CORE_MARCH: provenance

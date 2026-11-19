@@ -14,7 +14,7 @@ count against it, the header repeats it).
 
 Header (all numbers little tables, no per-version copies): kCodeStrings (unique code texts), kCodeRefs (concatenated lists of string indexes),
 kCodeLists {first, count} (unique dictionaries), kCodeTableRows {table, list, flags} sorted by table per version, kCodeVersionSlices {first, count}
-per version (same order as kRoutingVersions), kCodeFields {tag, field, table, versions}: the (segment, field) -> table map for the fields the
+per version (same order as kPlanRoutingVersions), kCodeFields {tag, field, table, versions}: the (segment, field) -> table map for the fields the
 engine policy routes to a `code` plan (the plan entry carries no table number).
 """
 import argparse

@@ -179,7 +179,7 @@ TEST_CASE("extract: float32 boundaries (int32, 2^24, 8/9 digits, 30 digits) coun
     std::size_t obx = 0;
     for (; obx < r.m.segment_count(); ++obx)
       if (r.m.is_segment(obx, kObx)) break;
-    const RoutingTable& rt = RoutingTable::builtin();
+    const PlanRoutingTable& rt = PlanRoutingTable::builtin();
     PlanRef p = r.ex.plan(r.m, obx, 5);
     for (std::uint8_t id = 0; id < 255; ++id)
       if (rt.plan_name(id) == plan_name) { p = rt.plan(id); break; }
@@ -417,7 +417,7 @@ TEST_CASE("extract: money PV1-47 routes to the dec plan (exact); a double or flo
       if (r.m.is_segment(pv1, kPv1)) break;
     const PlanRef p = r.ex.plan(r.m, pv1, 47);
     REQUIRE(p.n == 1);
-    CHECK(RoutingTable::builtin().plan_name(p.id) == "nm_dec");
+    CHECK(PlanRoutingTable::builtin().plan_name(p.id) == "nm_dec");
     RecordBatch d{std::span<const ColumnDesc>(kDec)};
     CHECK(r.put(kPv1, 47, d, 2) == 1);
     CHECK(cell<std::int64_t>(d, 0, 0) == 12345);
@@ -441,8 +441,8 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
   for (; obx < r.m.segment_count(); ++obx)
     if (r.m.is_segment(obx, kObx)) break;
   const PlanRef ruled = res.plan_for(r.m, obx, 5), typed = r.ex.plan(r.m, obx, 5);
-  CHECK(RoutingTable::builtin().plan_name(ruled.id) == "nm_f64");
-  CHECK(RoutingTable::builtin().plan_name(typed.id) == "nm_f32");
+  CHECK(PlanRoutingTable::builtin().plan_name(ruled.id) == "nm_f64");
+  CHECK(PlanRoutingTable::builtin().plan_name(typed.id) == "nm_f32");
   RecordBatch b{std::span<const ColumnDesc>(kF64)};
   CHECK(r.put(kObx, 5, b, 1, ruled) == 1);
   CHECK(cell<double>(b, 0, 0) == 123456789012.25);   // exact in a double, which float32 would round
@@ -457,7 +457,7 @@ TEST_CASE("extract: PlanExtractor routes through profile value_rules (OBR.4 clas
     {"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]})j";
   LoadResult lr = load_profile(doc);
   REQUIRE(lr.ok());
-  const RoutingTable& rt = RoutingTable::builtin();
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
   auto obx_of = [](const Message& m) {
     std::size_t i = 0;
     for (; i < m.segment_count(); ++i)
@@ -711,7 +711,7 @@ TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, 
     r.load(msg("2.6", "OBX|1|NM|X||1", "20240102030405", "19800203", "20240101120000", "9007199254740993"));
     constexpr ColumnDesc k64[] = {{"i", HL7C_T_INT64, HL7C_T_INT64, true}};
     RecordBatch b{std::span<const ColumnDesc>(k64)};
-    const PlanRef p = RoutingTable::builtin().plan(static_cast<unsigned>(RoutingTable::builtin().plan_id("nm_i64")));
+    const PlanRef p = PlanRoutingTable::builtin().plan(static_cast<unsigned>(PlanRoutingTable::builtin().plan_id("nm_i64")));
     CHECK(r.put(kPv1, 47, b, 1, p) == 1);
     CHECK(cell<std::int64_t>(b, 0, 0) == 9007199254740993LL);
   }

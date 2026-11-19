@@ -17,7 +17,7 @@
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/parse/extract.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 
 using sv = std::string_view;
 
@@ -430,7 +430,7 @@ int main(int argc, char** argv) {
             nseg += msg.segment_count();
             const hl7core::Separators& sp = msg.separators();
             bool rec_error = false, rec_round = false;
-            const unsigned ver = hl7core::routing_version_index(msg.segment_count() ? msg.field(0, 12) : sv());
+            const unsigned ver = hl7core::plan_routing_version_index(msg.segment_count() ? msg.field(0, 12) : sv());
             const std::string k9 = msg.segment_count() && msg.segment_name(0) == "MSH" ? msh9_key(msg.field(0, 9), sp.comp) : "none";
             const std::string k3 = hashed_key(msg.segment_count() ? msg.field(0, 3) : sv()), k4 = hashed_key(msg.segment_count() ? msg.field(0, 4) : sv());
             const unsigned long long fields_before = obx5.f_int16 + obx5.f_int32 + obx5.f_float + obx5.f_round + obx5.f_error;

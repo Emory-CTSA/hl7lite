@@ -268,17 +268,17 @@ def test_build_is_deterministic(sdir, pol, built, tmp_path):  # frugal: verifies
                         "--table", str(o / "t1"), "--routing-header", str(o / "r.hpp"), "--routing-table", str(o / "t2"), "--allow-lock-mismatch"], check=True, cwd=ROOT, capture_output=True)
         outs.append({f.name: f.read_bytes() for f in o.iterdir()})
     assert outs[0] == outs[1] and outs[0]["t2"] == built["file"]
-    arr = re.search(r"kRoutingFile\[\d+\] = \{(.*?)\};", outs[0]["r.hpp"].decode(), re.S)[1]
+    arr = re.search(r"kPlanRoutingFile\[\d+\] = \{(.*?)\};", outs[0]["r.hpp"].decode(), re.S)[1]
     assert bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", arr)) == built["file"]
 
 
 def test_committed_files_match_each_other_and_the_policy():  # frugal: verifies DES-044
     hdr = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
-    blob = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", re.search(r"kRoutingFile\[\d+\] = \{(.*?)\};", hdr, re.S)[1]))
+    blob = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", re.search(r"kPlanRoutingFile\[\d+\] = \{(.*?)\};", hdr, re.S)[1]))
     assert blob == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes()
     assert f"policy sha256 {hashlib.sha256(POLICY_TEXT.encode()).hexdigest()}" in hdr, "engine_policy.yaml changed: rerun tools/codegen/gen_routing_tables.py"
     r = Reader(blob)
-    assert [n for n, *_ in r.plans] == re.search(r"kRoutingPlanNames\[\] = \{(.*?)\};", hdr)[1].replace('"', "").split(", ")
+    assert [n for n, *_ in r.plans] == re.search(r"kPlanRoutingPlanNames\[\] = \{(.*?)\};", hdr)[1].replace('"', "").split(", ")
 
 
 # ---- policy validation ---------------------------------------------------------------------------------------------------------------------------

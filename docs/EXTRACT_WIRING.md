@@ -2,7 +2,7 @@
 
 ## Scope
 - `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `PlanExtractor` below. The bench runner's `--router`
-  task (`process_router`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for`
+  task (`process_plan_routing`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for`
   (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
 - Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
@@ -61,7 +61,7 @@
   it, the comparator, SN.3 and SN.4 are text.
 - CQ -> CQ.1 as float32 (units are text). TS -> TS.1 (`ts_c1`) into the dt group (UTC ns, digits given, zone applied; no zone = profile zone).
 - Scalar groups must be nullable (missing/bad -> null).
-- The runner's `process_router` keeps summing only (no batch, no extras).
+- The runner's `process_plan_routing` keeps summing only (no batch, no extras).
 - `too_wide`: stored as the nearest float, counted, `BatchReport::error` set with record index and field offset (REQ-066).
 - Shipped kinds (numeric_sample.value, waveform_segment.samples) already fit `nm_f32`/`na_f32`; dt/tod/code/cmp columns are added to a kind
   only when a kind needs them. See ISS-099 below for code/tri-state, the MSH.9 key and the dictionaries.

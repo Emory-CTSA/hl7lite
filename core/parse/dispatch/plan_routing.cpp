@@ -1,5 +1,5 @@
 // H7FE2 routing table: loader, runtime builder and the built-in view (REQ-064, DES-044). Layout: tools/codegen/gen_routing_tables.py.
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 
 #include <algorithm>
 #include <map>
@@ -103,22 +103,22 @@ std::string name16(const std::uint8_t* p) {
 
 }  // namespace
 
-const char* routing_err_name(RoutingErr e) {
+const char* plan_routing_err_name(PlanRoutingErr e) {
   switch (e) {
-    case RoutingErr::ok: return "ok";
-    case RoutingErr::truncated: return "truncated";
-    case RoutingErr::bad_magic: return "bad_magic";
-    case RoutingErr::bad_hash: return "bad_hash";
-    case RoutingErr::bad_layout: return "bad_layout";
+    case PlanRoutingErr::ok: return "ok";
+    case PlanRoutingErr::truncated: return "truncated";
+    case PlanRoutingErr::bad_magic: return "bad_magic";
+    case PlanRoutingErr::bad_hash: return "bad_hash";
+    case PlanRoutingErr::bad_layout: return "bad_layout";
   }
   return "unknown";
 }
 
 // frugal: REQ-064
 // frugal: ISS-268
-RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable& out, bool copy) {
-  if (bytes.size() < kHdr + 32) return RoutingErr::truncated;
-  if (std::memcmp(bytes.data(), kMagic, 8) != 0) return RoutingErr::bad_magic;
+PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanRoutingTable& out, bool copy) {
+  if (bytes.size() < kHdr + 32) return PlanRoutingErr::truncated;
+  if (std::memcmp(bytes.data(), kMagic, 8) != 0) return PlanRoutingErr::bad_magic;
   const std::uint8_t* p = bytes.data();
   const std::size_t body = bytes.size() - 32;
   {
@@ -126,7 +126,7 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
     h.update(p, body);
     std::uint8_t d[32];
     h.final(d);
-    if (std::memcmp(d, p + body, 32) != 0) return RoutingErr::bad_hash;
+    if (std::memcmp(d, p + body, 32) != 0) return PlanRoutingErr::bad_hash;
   }
   const unsigned nver = rd<std::uint16_t>(p + 8), nplan = rd<std::uint16_t>(p + 10), nent = rd<std::uint16_t>(p + 12);
   const std::uint64_t plans_off = rd<std::uint32_t>(p + 16), ents_off = rd<std::uint32_t>(p + 20), pool_off = rd<std::uint32_t>(p + 24),
@@ -137,11 +137,11 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
   const auto fits = [&](std::uint64_t off, std::uint64_t len) { return off >= kHdr && off + len <= body; };
   if (body_len != body || nplan < 1 || nplan > 256 || !fits(plans_off, std::uint64_t{kPlanRec} * nplan) || !fits(ents_off, std::uint64_t{kPlanEntry} * nent) ||
       !fits(pool_off, pool_len) || !fits(vers_off, std::uint64_t{kVerRec} * nver) || blocks_off > body)
-    return RoutingErr::bad_layout;
+    return PlanRoutingErr::bad_layout;
   // role block (older files: both fields 0): after the blocks, inside the body
-  if (nrole == 0 ? roles_off != 0 : (roles_off < blocks_off || !fits(roles_off, std::uint64_t{kRoleRec} * nrole))) return RoutingErr::bad_layout;
+  if (nrole == 0 ? roles_off != 0 : (roles_off < blocks_off || !fits(roles_off, std::uint64_t{kRoleRec} * nrole))) return PlanRoutingErr::bad_layout;
 
-  RoutingTable t;
+  PlanRoutingTable t;
   if (copy) {
     t.own_.assign(bytes.begin(), bytes.end());
     t.b_ = t.own_.data();
@@ -159,7 +159,7 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
     Plan& pl = t.plans_[i];
     pl.name = name16(r);
     const unsigned first = rd<std::uint16_t>(r + 16), cnt = r[18], flags = r[19];
-    if (first + cnt > nent || (i == 0 && cnt != 0) || pl.name.empty()) return RoutingErr::bad_layout;
+    if (first + cnt > nent || (i == 0 && cnt != 0) || pl.name.empty()) return PlanRoutingErr::bad_layout;
     pl.narrowing = flags >> 1 & 1;
     pl.unbuilt = flags & 1;
     for (unsigned k = 0; k < cnt; ++k) {
@@ -170,7 +170,7 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
     pl.ref = pl.unbuilt || cnt == 0 ? PlanRef{nullptr, 0, static_cast<std::uint8_t>(i)} : PlanRef{t.entries_.data() + first, static_cast<std::uint8_t>(cnt), static_cast<std::uint8_t>(i), plan_shape(t.entries_.data() + first, cnt), plan_maxc(t.entries_.data() + first, cnt)};
   }
   for (std::uint64_t i = 0; i < pool_len; ++i)
-    if (p[pool_off + i] >= nplan) return RoutingErr::bad_layout;
+    if (p[pool_off + i] >= nplan) return PlanRoutingErr::bad_layout;
 
   t.vers_.resize(nver);
   for (unsigned i = 0; i < nver; ++i) {
@@ -185,39 +185,39 @@ RoutingErr RoutingTable::load(std::span<const std::uint8_t> bytes, RoutingTable&
     v.typ_nb = rd<std::uint16_t>(r + 30);
     if (v.seg_off < blocks_off || v.typ_off < blocks_off || !fits(v.seg_off, std::uint64_t{v.seg_m} * kSegEnt + 2u * v.seg_nb) ||
         !fits(v.typ_off, std::uint64_t{v.typ_m} * kTypeEnt + 2u * v.typ_nb) || (v.seg_m && !v.seg_nb) || (v.typ_m && !v.typ_nb))
-      return RoutingErr::bad_layout;
+      return PlanRoutingErr::bad_layout;
     for (unsigned s = 0; s < v.seg_m; ++s) {
       const std::uint8_t* e = p + v.seg_off + kSegEnt * s;
       if (rd<std::uint32_t>(e) == 0) continue;
       const unsigned lo_n = std::popcount(rd<std::uint64_t>(e + 8)), hi_n = std::popcount(rd<std::uint32_t>(e + 16));
-      if (e[6] != lo_n || std::uint64_t{rd<std::uint16_t>(e + 4)} + lo_n + hi_n > pool_len) return RoutingErr::bad_layout;
+      if (e[6] != lo_n || std::uint64_t{rd<std::uint16_t>(e + 4)} + lo_n + hi_n > pool_len) return PlanRoutingErr::bad_layout;
     }
     for (unsigned s = 0; s < v.typ_m; ++s) {
       const std::uint8_t* e = p + v.typ_off + kTypeEnt * s;
-      if (rd<std::uint32_t>(e) != 0 && e[4] >= nplan) return RoutingErr::bad_layout;
+      if (rd<std::uint32_t>(e) != 0 && e[4] >= nplan) return PlanRoutingErr::bad_layout;
     }
   }
   t.roles_.resize(nrole);
   for (unsigned i = 0; i < nrole; ++i) {
     const std::uint8_t* r = p + roles_off + kRoleRec * i;
-    if (rd<std::uint32_t>(r) == 0 || r[4] < 1 || r[4] > kRoutingMaxField || (r[5] != 1 && r[5] != 2) || rd<std::uint16_t>(r + 6) != 0) return RoutingErr::bad_layout;
+    if (rd<std::uint32_t>(r) == 0 || r[4] < 1 || r[4] > kPlanRoutingMaxField || (r[5] != 1 && r[5] != 2) || rd<std::uint16_t>(r + 6) != 0) return PlanRoutingErr::bad_layout;
     t.roles_[i] = TimeRole{rd<std::uint32_t>(r), r[4], static_cast<TimeRoleKind>(r[5])};
   }
   // the table is final: re-point the refs at the (possibly moved) entry vector, then move it in
   out = std::move(t);
-  return RoutingErr::ok;
+  return PlanRoutingErr::ok;
 }
 
-const RoutingTable& RoutingTable::builtin() {
-  static const RoutingTable t = [] {
-    RoutingTable r;
-    if (load({generated::kRoutingFile, generated::kRoutingFileSize}, r, false) != RoutingErr::ok) r = RoutingTable();
+const PlanRoutingTable& PlanRoutingTable::builtin() {
+  static const PlanRoutingTable t = [] {
+    PlanRoutingTable r;
+    if (load({generated::kPlanRoutingFile, generated::kPlanRoutingFileSize}, r, false) != PlanRoutingErr::ok) r = PlanRoutingTable();
     return r;
   }();
   return t;
 }
 
-unsigned RoutingTable::version_index(std::string_view msh12) const {
+unsigned PlanRoutingTable::version_index(std::string_view msh12) const {
   char want[8] = {'v'};
   std::size_t n = 1;
   for (const char c : msh12) {
@@ -234,17 +234,17 @@ unsigned RoutingTable::version_index(std::string_view msh12) const {
   return fallback;
 }
 
-int RoutingTable::plan_id(std::string_view name) const {
+int PlanRoutingTable::plan_id(std::string_view name) const {
   for (unsigned i = 0; i < plans_.size(); ++i)
     if (plans_[i].name == name) return static_cast<int>(i);
   return -1;
 }
 
-RoutingSpec RoutingTable::spec() const {
-  RoutingSpec s;
-  // the pool offset of a run orders the segments the way the generator first used them, so build_routing(spec()) reproduces the bytes
+PlanRoutingSpec PlanRoutingTable::spec() const {
+  PlanRoutingSpec s;
+  // the pool offset of a run orders the segments the way the generator first used them, so build_plan_routing(spec()) reproduces the bytes
   for (unsigned i = 0; i < plans_.size(); ++i) {
-    RoutingPlanSpec ps;
+    ParsePlanSpec ps;
     ps.name = plans_[i].name;
     ps.unbuilt = plans_[i].unbuilt;
     ps.narrowing = plans_[i].narrowing;
@@ -259,16 +259,16 @@ RoutingSpec RoutingTable::spec() const {
     s.plans[i].unbuilt = r[19] & 1;
   }
   for (const Ver& v : vers_) {
-    RoutingVersionSpec vs;
+    PlanRoutingVersionSpec vs;
     vs.name = v.name;
-    std::vector<std::pair<unsigned, RoutingSegSpec>> segs;
+    std::vector<std::pair<unsigned, PlanRoutingSegSpec>> segs;
     for (unsigned k = 0; k < v.seg_m; ++k) {
       const std::uint8_t* e = b_ + v.seg_off + kSegEnt * k;
       const std::uint32_t tag = rd<std::uint32_t>(e);
       if (tag == 0) continue;
-      RoutingSegSpec sg;
+      PlanRoutingSegSpec sg;
       sg.tag = tag;
-      for (unsigned f = 1; f <= kRoutingMaxField; ++f)
+      for (unsigned f = 1; f <= kPlanRoutingMaxField; ++f)
         if (const std::uint8_t id = entry_plan_id(e, f)) sg.fields.emplace_back(f, id);
       segs.emplace_back(rd<std::uint16_t>(e + 4), std::move(sg));
     }
@@ -286,8 +286,8 @@ RoutingSpec RoutingTable::spec() const {
 
 // frugal: REQ-064
 // frugal: DES-044
-RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out) {
-  const auto bad = RoutingErr::bad_layout;
+PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::uint8_t>& out) {
+  const auto bad = PlanRoutingErr::bad_layout;
   const std::size_t nplan = spec.plans.size();
   if (nplan < 1 || nplan > 256 || !spec.plans[0].entries.empty() || spec.versions.size() > 0xFFFF) return bad;
   std::vector<std::uint8_t> pool;
@@ -308,15 +308,15 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
     blocks.push_back(std::move(d));
     return blocks.size() - 1;
   };
-  for (const RoutingVersionSpec& v : spec.versions) {
+  for (const PlanRoutingVersionSpec& v : spec.versions) {
     if (v.name.size() > 16) return bad;
-    std::vector<const RoutingSegSpec*> segs;
+    std::vector<const PlanRoutingSegSpec*> segs;
     std::vector<std::uint32_t> keys;
-    for (const RoutingSegSpec& s : v.segs) {
+    for (const PlanRoutingSegSpec& s : v.segs) {
       if (s.tag == 0) return bad;
       bool any = false;
       for (const auto& f : s.fields) {
-        if (f.first < 1 || f.first > kRoutingMaxField || f.second >= nplan) return bad;
+        if (f.first < 1 || f.first > kPlanRoutingMaxField || f.second >= nplan) return bad;
         any = any || f.second != 0;
       }
       if (!any) continue;   // an all-none segment has no entry
@@ -326,7 +326,7 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
     Phf ph;
     if (std::set<std::uint32_t>(keys.begin(), keys.end()).size() != keys.size() || !make_phf(keys, ph)) return bad;
     std::vector<std::uint8_t> sblk(std::size_t{ph.m} * kSegEnt, 0);
-    for (const RoutingSegSpec* s : segs) {
+    for (const PlanRoutingSegSpec* s : segs) {
       std::map<unsigned, std::uint8_t> fl;
       std::uint64_t lo = 0;
       std::uint32_t hi = 0;
@@ -377,7 +377,7 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
   if (pool.size() > 0x10000) return bad;
   std::vector<std::uint8_t> role_bytes;   // frugal: ISS-268
   for (const TimeRole& r : spec.roles) {
-    if (r.tag == 0 || r.field < 1 || r.field > kRoutingMaxField || (r.role != TimeRoleKind::start && r.role != TimeRoleKind::end)) return bad;
+    if (r.tag == 0 || r.field < 1 || r.field > kPlanRoutingMaxField || (r.role != TimeRoleKind::start && r.role != TimeRoleKind::end)) return bad;
     wr<std::uint32_t>(role_bytes, r.tag);
     wr<std::uint8_t>(role_bytes, r.field);
     wr<std::uint8_t>(role_bytes, static_cast<std::uint8_t>(r.role));
@@ -387,7 +387,7 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
 
   std::vector<std::uint8_t> plan_recs, entry_bytes;
   std::size_t nent = 0;
-  for (const RoutingPlanSpec& p : spec.plans) {
+  for (const ParsePlanSpec& p : spec.plans) {
     if (p.name.empty() || p.name.size() > 16 || p.entries.size() > 255 || nent > 0xFFFF) return bad;
     char nm[16] = {};
     std::memcpy(nm, p.name.data(), p.name.size());
@@ -441,7 +441,7 @@ RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out
   h.final(d);
   o.insert(o.end(), d, d + 32);
   out = std::move(o);
-  return RoutingErr::ok;
+  return PlanRoutingErr::ok;
 }
 
 }  // namespace hl7core

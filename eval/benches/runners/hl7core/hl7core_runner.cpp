@@ -25,7 +25,7 @@
 #include "hl7core/parse/session.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/parse/extract.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #endif
 
@@ -82,7 +82,7 @@ std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_
 constexpr std::size_t kSessKinds = 16;
 std::atomic<unsigned long long> g_sess_msgs{0}, g_sess_rows[kSessKinds];
 std::atomic<unsigned long long> g_bed_rows_shape[2];   // frugal: ISS-228  extract-bed rows by batch shape: [0] float column, [1] float list
-bool g_router = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
+bool g_plan_routing = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
 // Sum of an array with four independent accumulators (a single accumulator is a dependent add chain of ~4 cycles per element,
 // longer than the decode of a locked token).
@@ -361,7 +361,7 @@ struct Hl7coreRunner {
         if (!hl7core::parse(rec, st.msg).ok()) return false;
 #else
         if (g_full) return process_full(st, rec, c);
-        if (g_router) return process_router(st, rec, extract, c);   // a separate function: the router-off loop below is the old code
+        if (g_plan_routing) return process_plan_routing(st, rec, extract, c);   // a separate function: the router-off loop below is the old code
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
         // frugal: ISS-173  tokenize does no value work: the parse is the timed region, segments/OBX/values are counted after the timer
         if (!extract) { g_sink = g_sink + double(m.segment_count()); return true; }
@@ -717,7 +717,7 @@ struct Hl7coreRunner {
     // --router (P6b): the same task with OBX.5 typed by the router plan of OBX.2 (PlanExtractor: version selected once per message, plan
     // lookups cached) instead of the NM/NA test. A single f32 stream plan decodes as above; other non-empty plans are sliced (a sliced
     // field's slice sizes stand for its decode); no plan = repetition sizes, as for text. FNV checksums equal router off on NM/NA data.
-    [[gnu::noinline]] static double router_slice(sv v, const hl7core::PlanRef& plan, const hl7core::Message& m) {
+    [[gnu::noinline]] static double plan_routing_slice(sv v, const hl7core::PlanRef& plan, const hl7core::Message& m) {
         double acc = 0;
         hl7core::slice_field(v, plan, m.separators(), m.has_escape(), [&](std::uint32_t, std::uint8_t, sv t) {
             acc += (double)t.size();
@@ -726,7 +726,7 @@ struct Hl7coreRunner {
         return acc;
     }
     // frugal: REQ-055
-    static bool process_router(State& st, sv rec, bool extract, Checks& c) {
+    static bool process_plan_routing(State& st, sv rec, bool extract, Checks& c) {
         const hl7core::Message& m = st.msg;
         if (!hl7core::parse(rec, st.msg, hl7core::ParseOptions{g_escape_flag}).ok()) return false;
         if (!extract) { g_sink = g_sink + double(m.segment_count()); return true; }   // frugal: ISS-173  as in process()
@@ -773,7 +773,7 @@ struct Hl7coreRunner {
                                 RUNNER_FOR_EACH_NUMBER(v, m.separators(), [&](double d) { acc += d; });
                             }
                         } else if (plan.n) {
-                            acc += router_slice(v, plan, m);   // out of line: keeps the segment loop as tight as the router-off one
+                            acc += plan_routing_slice(v, plan, m);   // out of line: keeps the segment loop as tight as the router-off one
                         } else {
                             hl7core::for_each_repetition(v, m.separators(), [&](sv rep) { acc += (double)rep.size(); });
                         }
@@ -904,7 +904,7 @@ int main(int argc, char** argv) {
         if (a == "--no-escape-flag") g_escape_flag = false;
         if (a == "--f64") g_mode = NumMode::f64;
         if (a == "--f64-bulk") g_mode = NumMode::f64_bulk;
-        if (a == "--router") g_router = true;
+        if (a == "--router") g_plan_routing = true;
         if (a == "--eq") g_eq = true;
         if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
         if (a == "--store-unbound=1") g_store_unbound = true;

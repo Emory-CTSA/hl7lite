@@ -378,7 +378,7 @@ TEST_CASE("e2e: ADT PID/PV1, 2.3 and 2.6: TS and money columns, version-specific
     CHECK(res.typed + res.extras == r.want_values({{kMsh, 7}, {kPid, 7}, {kPid, 29}, {kPid, 33}, {kPv1, 44}, {kPv1, 47}}));
     CHECK(r.rep.values.bad == 0);
     // the router tables differ by version: XPN (PID-5) has a date plan only from 2.5 (its components 12-13 are new there)
-    if (v26) CHECK(RoutingTable::builtin().plan_name(r.ex.plan(r.m, r.first(kPid), 5).id) == "xpn_dates");
+    if (v26) CHECK(PlanRoutingTable::builtin().plan_name(r.ex.plan(r.m, r.first(kPid), 5).id) == "xpn_dates");
     CHECK(r.ex.plan(r.m, r.first(kPid), 5).none() == !v26);
 
     // a 2.3 message that carries a PID-33 anyway: the 2.3 table has no field 33, so it is not decoded; kept raw

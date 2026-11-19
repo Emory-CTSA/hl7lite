@@ -1,4 +1,4 @@
-// Field slicer (D15, REQ-055): cuts one field's text into the slices a plan (router.hpp) asks for, using the message's own separators
+// Field slicer (D15, REQ-055): cuts one field's text into the slices a plan (plan_routing.hpp) asks for, using the message's own separators
 // (separators.hpp), including the subcomponent separator. Needs no Message: the router maps (version, tag, field) -> plan and this
 // slices a string_view; the plan executor (extract layer) calls the engines on the slices. Opt-in: parse() never calls it.
 //
@@ -22,7 +22,7 @@
 #include <type_traits>
 
 #include "hl7core/parse/parsers/message.hpp"   // HL7CORE_HAVE_SSE2, SimdTier
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/parsers/separators.hpp"
 
 #if defined(HL7CORE_HAVE_SSE2)

@@ -38,7 +38,7 @@
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/parse/parsers/time.hpp"
@@ -82,7 +82,7 @@ struct RowMeta {
 class PlanExtractor {
  public:
   // The time parser (profile zone) outlives the extractor.
-  explicit PlanExtractor(const EngineContext& ctx) : rt_(&RoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
+  explicit PlanExtractor(const EngineContext& ctx) : rt_(&PlanRoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
   PlanExtractor(const PlanExtractor&) = delete;
   PlanExtractor& operator=(const PlanExtractor&) = delete;
   // Starts a new stream for the DST fold resolution of dt values (a new file); an extractor starts with none. frugal: REQ-020
@@ -601,7 +601,7 @@ class PlanExtractor {
     std::uint32_t tag = 0;
     const std::uint8_t* ent = nullptr;
   };
-  // routing_key() without the byte loop for the usual 2 to 4 character names; 0 for an empty or longer one. Reads only inside `s`.
+  // plan_routing_key() without the byte loop for the usual 2 to 4 character names; 0 for an empty or longer one. Reads only inside `s`.
   static std::uint32_t type_key(std::string_view s) {
     std::uint32_t k = 0;
     switch (s.size()) {
@@ -617,7 +617,7 @@ class PlanExtractor {
     for (Routed& s : types_) s = Routed{};
     for (SegSlot& s : segs_) s = SegSlot{};
   }
-  const RoutingTable* rt_;
+  const PlanRoutingTable* rt_;
   Routed types_[kSlots];
   SegSlot segs_[kSlots];
   PlanRef scratch_;

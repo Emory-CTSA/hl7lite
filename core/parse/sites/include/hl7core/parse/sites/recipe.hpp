@@ -28,7 +28,7 @@
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 
 namespace hl7core {
 

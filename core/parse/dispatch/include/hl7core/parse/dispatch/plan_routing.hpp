@@ -24,11 +24,11 @@ namespace hl7core {
 // perfect hash: tools/codegen/gen_routing_tables.py. Level 2 (and level 1 through OBX.2) of the router; slicing a field is slicer.hpp.
 
 struct PlanEntry {
-  std::uint8_t comp = 0, sub = 0, engine = 0, target = 0;   // engine: EngineId value, 255 = not in engine_ids.yaml; target: index into kRoutingTargets
+  std::uint8_t comp = 0, sub = 0, engine = 0, target = 0;   // engine: EngineId value, 255 = not in engine_ids.yaml; target: index into kPlanRoutingTargets
 };
 static_assert(sizeof(PlanEntry) == 4);
 inline constexpr std::uint8_t kUnbuiltEngine = 255;
-inline constexpr unsigned kRoutingMaxField = 96;
+inline constexpr unsigned kPlanRoutingMaxField = 96;
 
 // A resolved plan: empty (n == 0) for the none plan and for every plan with an unbuilt engine. `id` is the table's plan id (255: a
 // plan made from a profile `engine` key, see ValueRule).
@@ -62,37 +62,37 @@ struct PlanRef {
 // A start/end time role of a segment field (DES-049 rule 5): data of the H7FE2 role block; the engines do not read it.
 enum class TimeRoleKind : std::uint8_t { start = 1, end = 2 };
 struct TimeRole {
-  std::uint32_t tag = 0;   // routing_key packing of the segment name
-  std::uint8_t field = 0;  // 1..kRoutingMaxField
+  std::uint32_t tag = 0;   // plan_routing_key packing of the segment name
+  std::uint8_t field = 0;  // 1..kPlanRoutingMaxField
   TimeRoleKind role = TimeRoleKind::start;
 };
 
-enum class RoutingErr : std::uint8_t { ok, truncated, bad_magic, bad_hash, bad_layout };
-const char* routing_err_name(RoutingErr e);   // fixed ASCII
+enum class PlanRoutingErr : std::uint8_t { ok, truncated, bad_magic, bad_hash, bad_layout };
+const char* plan_routing_err_name(PlanRoutingErr e);   // fixed ASCII
 
-// Build input (and the decoded form of a table, RoutingTable::spec()). Plan ids are positions in `plans`; plan 0 is `none`.
-struct RoutingPlanSpec {
+// Build input (and the decoded form of a table, PlanRoutingTable::spec()). Plan ids are positions in `plans`; plan 0 is `none`.
+struct ParsePlanSpec {
   std::string name;   // ASCII, at most 16 bytes
   std::vector<PlanEntry> entries;
   bool unbuilt = false, narrowing = false;
 };
-struct RoutingSegSpec {
+struct PlanRoutingSegSpec {
   std::uint32_t tag = 0;                                          // segment_tag packing, non-zero
   std::vector<std::pair<unsigned, std::uint8_t>> fields;         // (field 1..96, plan id); none entries may be left out
 };
-struct RoutingVersionSpec {
+struct PlanRoutingVersionSpec {
   std::string name;                                               // at most 16 bytes, "v251"
-  std::vector<RoutingSegSpec> segs;
+  std::vector<PlanRoutingSegSpec> segs;
   std::vector<std::pair<std::uint32_t, std::uint8_t>> types;     // (packed type name, plan id)
 };
-struct RoutingSpec {
-  std::vector<RoutingPlanSpec> plans;
-  std::vector<RoutingVersionSpec> versions;
+struct PlanRoutingSpec {
+  std::vector<ParsePlanSpec> plans;
+  std::vector<PlanRoutingVersionSpec> versions;
   std::vector<TimeRole> roles;   // ISS-268
 };
 
 // Packs up to four ASCII characters like segment_tag(); 0 for an empty or longer name.
-inline std::uint32_t routing_key(std::string_view s) {
+inline std::uint32_t plan_routing_key(std::string_view s) {
   if (s.empty() || s.size() > 4) return 0;
   std::uint32_t k = 0;
   for (std::size_t i = 0; i < s.size(); ++i) k |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
@@ -101,22 +101,22 @@ inline std::uint32_t routing_key(std::string_view s) {
 
 // Writes the H7FE2 bytes of `spec` (same bytes as tools/codegen/gen_routing_tables.py for the same content). Errors: bad_layout (a width
 // does not fit, a key is zero or repeated, a plan id is out of range, a name is too long).
-RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out);
+PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::uint8_t>& out);
 
 // frugal: DES-044
 // frugal: REQ-064
 // Immutable view of an H7FE2 table. load() checks everything a lookup relies on (magic, SHA-256 trailer, every offset, every plan
 // id, every pool run), so a table that loads cannot make a lookup read outside it. Thread-safe once built.
-class RoutingTable {
+class PlanRoutingTable {
  public:
-  RoutingTable() = default;
-  RoutingTable(const RoutingTable&) = delete;   // plan refs point into the table
-  RoutingTable& operator=(const RoutingTable&) = delete;
-  RoutingTable(RoutingTable&&) = default;
-  RoutingTable& operator=(RoutingTable&&) = default;
+  PlanRoutingTable() = default;
+  PlanRoutingTable(const PlanRoutingTable&) = delete;   // plan refs point into the table
+  PlanRoutingTable& operator=(const PlanRoutingTable&) = delete;
+  PlanRoutingTable(PlanRoutingTable&&) = default;
+  PlanRoutingTable& operator=(PlanRoutingTable&&) = default;
   // `copy` false: the caller keeps `bytes` alive and unchanged for the table's lifetime.
-  static RoutingErr load(std::span<const std::uint8_t> bytes, RoutingTable& out, bool copy = true);
-  static const RoutingTable& builtin();   // generated/routing_tables.hpp
+  static PlanRoutingErr load(std::span<const std::uint8_t> bytes, PlanRoutingTable& out, bool copy = true);
+  static const PlanRoutingTable& builtin();   // generated/routing_tables.hpp
 
   bool empty() const { return vers_.empty(); }
   unsigned version_count() const { return static_cast<unsigned>(vers_.size()); }
@@ -136,7 +136,7 @@ class RoutingTable {
     return probe(r.seg_off, r.seg_m, r.seg_nb, kSegEnt, tag);
   }
   std::uint8_t entry_plan_id(const std::uint8_t* ent, unsigned field) const {
-    if (!ent || field < 1 || field > kRoutingMaxField) return 0;
+    if (!ent || field < 1 || field > kPlanRoutingMaxField) return 0;
     std::uint16_t fs;
     std::memcpy(&fs, ent + 4, 2);
     const unsigned bit = field - 1;
@@ -157,7 +157,7 @@ class RoutingTable {
   PlanRef engine_plan(unsigned v, std::uint32_t tag, unsigned field) const { return plan(field_plan_id(v, tag, field)); }
   // Type name (OBX.2 or a data type) -> plan id / plan through the version's packed type hash (R11).
   std::uint8_t type_plan_id(unsigned v, std::string_view type) const {
-    const std::uint32_t k = routing_key(type);
+    const std::uint32_t k = plan_routing_key(type);
     if (v >= vers_.size() || k == 0) return 0;
     const Ver& r = vers_[v];
     const std::uint8_t* at = probe(r.typ_off, r.typ_m, r.typ_nb, kTypeEnt, k);
@@ -168,7 +168,7 @@ class RoutingTable {
   // frugal: ISS-268
   std::span<const TimeRole> time_roles() const { return roles_; }   // empty for a file without a role block
 
-  RoutingSpec spec() const;   // the decoded content, for a site table that extends this one (build_routing)
+  PlanRoutingSpec spec() const;   // the decoded content, for a site table that extends this one (build_plan_routing)
 
  private:
   static constexpr std::size_t kSegEnt = 20, kTypeEnt = 5;
@@ -209,11 +209,11 @@ class RoutingTable {
 };
 
 // The built-in tables. An unknown version, tag, field or type gives the empty plan.
-inline unsigned routing_version_index(std::string_view msh12) { return RoutingTable::builtin().version_index(msh12); }
+inline unsigned plan_routing_version_index(std::string_view msh12) { return PlanRoutingTable::builtin().version_index(msh12); }
 // frugal: DES-041
-inline PlanRef engine_plan(unsigned version, std::uint32_t tag, unsigned field) { return RoutingTable::builtin().engine_plan(version, tag, field); }
+inline PlanRef engine_plan(unsigned version, std::uint32_t tag, unsigned field) { return PlanRoutingTable::builtin().engine_plan(version, tag, field); }
 // OBX.5 by the OBX.2 type name (R11); the empty plan for a type with no plan (ST, CWE, ...) and for plans with an unbuilt engine.
 // frugal: DES-041
-inline PlanRef obx5_plan(unsigned version, std::string_view obx2) { return RoutingTable::builtin().type_plan(version, obx2); }
+inline PlanRef obx5_plan(unsigned version, std::string_view obx2) { return PlanRoutingTable::builtin().type_plan(version, obx2); }
 
 }  // namespace hl7core

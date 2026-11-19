@@ -1,8 +1,8 @@
 // Router micro-benchmark (D14/D15, REQ-055/064): the plan lookup (engine_plan, OBX.2 type hash) and the slicer (scalar machine, method A,
 // method B, dispatcher) per field class. Output: id  field-bytes  min cycles per call (TSC reference cycles, minimum over reps).
 // Lookups run over a pre-drawn random query list (no branch pattern), slices over a list of random fields of the class. Every slicer
-// row is checked against the scalar machine before timing. Usage: hl7core_router_bench [--reps=N] [--filter=S] [--cpu=N] [--list]
-// Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_router_bench). Pin and quiet the machine to measure (taskset -c N, setarch -R).
+// row is checked against the scalar machine before timing. Usage: hl7core_plan_routing_bench [--reps=N] [--filter=S] [--cpu=N] [--list]
+// Build: -DHL7CORE_BUILD_MICROBENCH=ON (target hl7core_plan_routing_bench). Pin and quiet the machine to measure (taskset -c N, setarch -R).
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -14,7 +14,7 @@
 #include <sched.h>
 #include <x86intrin.h>
 
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 
 namespace {
@@ -42,10 +42,10 @@ struct Query {
   unsigned field;
 };
 
-__attribute__((noinline)) unsigned lookup_field(const RoutingTable& t, const Query& q) { return t.field_plan_id(q.v, q.tag, q.field); }
-__attribute__((noinline)) unsigned lookup_plan(const RoutingTable& t, const Query& q) { return t.engine_plan(q.v, q.tag, q.field).n; }
-__attribute__((noinline)) unsigned lookup_type(const RoutingTable& t, unsigned v, std::string_view s) { return t.type_plan_id(v, s); }
-__attribute__((noinline)) unsigned lookup_cached(const RoutingTable& t, const std::uint8_t* ent, unsigned f) { return t.entry_plan_id(ent, f); }
+__attribute__((noinline)) unsigned lookup_field(const PlanRoutingTable& t, const Query& q) { return t.field_plan_id(q.v, q.tag, q.field); }
+__attribute__((noinline)) unsigned lookup_plan(const PlanRoutingTable& t, const Query& q) { return t.engine_plan(q.v, q.tag, q.field).n; }
+__attribute__((noinline)) unsigned lookup_type(const PlanRoutingTable& t, unsigned v, std::string_view s) { return t.type_plan_id(v, s); }
+__attribute__((noinline)) unsigned lookup_cached(const PlanRoutingTable& t, const std::uint8_t* ent, unsigned f) { return t.entry_plan_id(ent, f); }
 
 template <class F>
 double time_loop(int reps, int n, F&& f) {
@@ -166,17 +166,17 @@ int main(int argc, char** argv) {
     else std::printf("%-28s %6.1f B  %7.1f cycles\n", id.c_str(), bytes, cycles);
   };
 
-  const RoutingTable& t = RoutingTable::builtin();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const unsigned v251 = t.version_index("2.5.1");
   // queries: tags and fields that exist (hit), random version mix, and misses (a tag not in the table)
   static const char* const kSegs[] = {"MSH", "PID", "PV1", "OBR", "OBX", "ORC", "NK1", "IN1", "DG1", "AL1", "EVN", "RXA"};
   std::vector<Query> hit, miss, same_ver;
   Rng r(7);
   for (int i = 0; i < kQueries; ++i) {
-    const std::uint32_t tag = routing_key(kSegs[r.below(12)]);
+    const std::uint32_t tag = plan_routing_key(kSegs[r.below(12)]);
     hit.push_back({r.below(t.version_count()), tag, 1 + r.below(30)});
     same_ver.push_back({v251, tag, 1 + r.below(30)});
-    miss.push_back({v251, routing_key("Z") | (0x41u + r.below(26)) << 8 | 0x5A0000u, 1 + r.below(30)});
+    miss.push_back({v251, plan_routing_key("Z") | (0x41u + r.below(26)) << 8 | 0x5A0000u, 1 + r.below(30)});
   }
   if (want("lookup/field_plan_id/hit")) emit("lookup/field_plan_id/hit", 0, time_loop(reps, kQueries, [&](int i) { return lookup_field(t, hit[i]); }));
   if (want("lookup/field_plan_id/v251")) emit("lookup/field_plan_id/v251", 0, time_loop(reps, kQueries, [&](int i) { return lookup_field(t, same_ver[i]); }));
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
   {
     static const char* const kTypes[] = {"NM", "ST", "CWE", "SN", "TS", "NA", "ED", "DT"};
     if (want("lookup/type_plan_id/obx2")) emit("lookup/type_plan_id/obx2", 0, time_loop(reps, kQueries, [&](int i) { return lookup_type(t, v251, kTypes[hit[i].field & 7]); }));
-    const std::uint8_t* ent = t.seg_entry(v251, routing_key("PV1"));
+    const std::uint8_t* ent = t.seg_entry(v251, plan_routing_key("PV1"));
     if (want("lookup/entry_plan_id/cached")) emit("lookup/entry_plan_id/cached", 0, time_loop(reps, kQueries, [&](int i) { return lookup_cached(t, ent, 1 + (same_ver[i].field % 60)); }));
   }
 

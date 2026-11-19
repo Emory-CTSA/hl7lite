@@ -10,7 +10,7 @@
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -109,8 +109,8 @@ TEST_CASE("code: tri-state tables 0136 and 0532 read 2 false, 3 true, 1 unknown,
 // frugal: verifies ISS-080
 TEST_CASE("code: generated dictionaries, golden facts for 2.3, 2.5.1 and 2.6") {
   // the generated versions are the router's, in the same order
-  REQUIRE(generated::kCodeVersionCount == generated::kRoutingVersionCount);
-  for (unsigned i = 0; i < generated::kCodeVersionCount; ++i) CHECK(string(generated::kCodeVersions[i]) == generated::kRoutingVersions[i]);
+  REQUIRE(generated::kCodeVersionCount == generated::kPlanRoutingVersionCount);
+  for (unsigned i = 0; i < generated::kCodeVersionCount; ++i) CHECK(string(generated::kCodeVersions[i]) == generated::kPlanRoutingVersions[i]);
   const unsigned v23 = code_version_index("v23"), v251 = code_version_index("v251"), v26 = code_version_index("v26");
   // 2.5.1: OBX-2 is table 0125, the HL7 value types
   CodeTableView t = code_table_for_field(v251, segment_tag("OBX"), 2);

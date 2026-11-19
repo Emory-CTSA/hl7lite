@@ -9,7 +9,7 @@
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/sites/json.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "profile_loader.hpp"
 
 namespace hl7core {
@@ -486,13 +486,13 @@ bool Loader::value_rules(Value v) {
     if (has_plan) {
       Seg s2(*this, "plan");
       // a plan that is unknown, is `none`, or uses an engine that is not built (nm_i64, sn_cmp, ...) is a load error
-      const RoutingTable& rt = RoutingTable::builtin();
+      const PlanRoutingTable& rt = PlanRoutingTable::builtin();
       const int pid = rt.plan_id(plan);
       if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) return fail(ProfileErr::bad_value);
       // a plan whose target has no schema column cannot be stored (REQ-062)
       // frugal: REQ-062
       for (const PlanEntry& pe : rt.plan(static_cast<unsigned>(pid)))
-        if (pe.target >= std::size(generated::kRoutingTargets) || target_columns(generated::kRoutingTargets[pe.target]).n == 0)
+        if (pe.target >= std::size(generated::kPlanRoutingTargets) || target_columns(generated::kPlanRoutingTargets[pe.target]).n == 0)
           return fail(ProfileErr::bad_value);
       r.plan_id = static_cast<std::uint8_t>(pid);
       r.engine = static_cast<std::uint8_t>(rt.plan(static_cast<unsigned>(pid)).single_engine());

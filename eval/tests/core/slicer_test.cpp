@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 
 using namespace hl7core;
@@ -149,7 +149,7 @@ TEST_CASE("slicer: random fields, every plan shape, all methods agree with the o
 // frugal: verifies DES-041
 TEST_CASE("slicer: built-in plans on random fields") {
   std::mt19937 g(7);
-  const RoutingTable& t = RoutingTable::builtin();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const Separators s{};
   for (unsigned id = 1; id < t.plan_count(); ++id) {
     const PlanRef pr = t.plan(id);
@@ -170,7 +170,7 @@ TEST_CASE("slicer: named cases (empty components, missing delimiters, repetition
 
 // frugal: verifies DES-041
 TEST_CASE("slicer: the field classes of the plan table") {
-  const RoutingTable& t = RoutingTable::builtin();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const Separators s{};
   const auto texts = [&](string_view f, const char* plan) {
     const int id = t.plan_id(plan);

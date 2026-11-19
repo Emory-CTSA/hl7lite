@@ -49,7 +49,7 @@ inline std::size_t code_index_reference(const CodeTableView& v, std::string_view
 constexpr Tri tri_of(std::size_t index) { return index <= 3 ? static_cast<Tri>(index) : Tri::unknown; }
 
 // ---- lookup in the generated tables ---------------------------------------------------------------------------------------------------
-// `version` is the index into generated::kCodeVersions (the same order as the router's kRoutingVersions); an out-of-range version, an absent
+// `version` is the index into generated::kCodeVersions (the same order as the router's kPlanRoutingVersions); an out-of-range version, an absent
 // table or field gives an empty view.
 
 // The dictionary of HL7 table `table` (number, e.g. 125 for 0125) in `version`, empty when that version has no closed table with that number.
@@ -68,7 +68,7 @@ inline CodeTableView code_table(unsigned version, unsigned table) {
   return CodeTableView{kCodeStrings, kCodeRefs + l.first, l.count, r.table, (r.flags & 1u) != 0};
 }
 
-// The dictionary of segment field `field` (1-based) of the segment with packed tag `segment_tag` (router.hpp) in `version`: the table of the
+// The dictionary of segment field `field` (1-based) of the segment with packed tag `segment_tag` (plan_routing.hpp) in `version`: the table of the
 // fields the engine policy routes to a `code` plan. Empty for every other field.
 inline CodeTableView code_table_for_field(unsigned version, std::uint32_t segment_tag, unsigned field) {
   using namespace generated;

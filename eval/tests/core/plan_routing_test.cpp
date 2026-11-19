@@ -7,7 +7,7 @@
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/sha256.hpp"
 
 using namespace hl7core;
@@ -35,8 +35,8 @@ string oru(const string& version, const string& obx2, const string& obx3 = "X", 
 
 // frugal: verifies REQ-055
 TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as 2.5.1") {
-  const RoutingTable& t = RoutingTable::builtin();
-  const auto at = [&](const char* v) { return std::string_view(generated::kRoutingVersions[t.version_index(v)]); };
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
+  const auto at = [&](const char* v) { return std::string_view(generated::kPlanRoutingVersions[t.version_index(v)]); };
   CHECK(at("2.3") == "v23");
   CHECK(at("2.5") == "v25");
   CHECK(at("2.5.1") == "v251");
@@ -46,7 +46,7 @@ TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1
   CHECK(at("") == "v251");
   CHECK(at("9.9") == "v251");
   CHECK(at("2.1") == "v251");   // dropped version
-  CHECK(routing_version_index("2.5") == t.version_index("2.5"));
+  CHECK(plan_routing_version_index("2.5") == t.version_index("2.5"));
 }
 
 // frugal: verifies REQ-055
@@ -168,7 +168,7 @@ std::vector<std::uint8_t> read_h7fe() {
   std::ifstream f(string(HL7CORE_CORE_DIR) + "/generated/hl7/field_engines.v2.h7fe", std::ios::binary);
   return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
-std::span<const std::uint8_t> builtin_bytes() { return {generated::kRoutingFile, generated::kRoutingFileSize}; }
+std::span<const std::uint8_t> builtin_bytes() { return {generated::kPlanRoutingFile, generated::kPlanRoutingFileSize}; }
 
 template <class T>
 T rdle(const std::uint8_t* p) {
@@ -219,43 +219,43 @@ struct NaiveFile {
 // frugal: verifies REQ-064
 TEST_CASE("routing file: the committed .h7fe equals the compiled-in bytes and loads") {
   const auto file = read_h7fe();
-  REQUIRE(file.size() == generated::kRoutingFileSize);
-  CHECK(std::memcmp(file.data(), generated::kRoutingFile, file.size()) == 0);
-  RoutingTable t;
-  REQUIRE(RoutingTable::load(file, t) == RoutingErr::ok);
-  CHECK(t.version_count() == generated::kRoutingVersionCount);
-  CHECK(t.plan_count() == generated::kRoutingPlanCount);
-  for (unsigned i = 0; i < t.plan_count(); ++i) CHECK(t.plan_name(i) == generated::kRoutingPlanNames[i]);
+  REQUIRE(file.size() == generated::kPlanRoutingFileSize);
+  CHECK(std::memcmp(file.data(), generated::kPlanRoutingFile, file.size()) == 0);
+  PlanRoutingTable t;
+  REQUIRE(PlanRoutingTable::load(file, t) == PlanRoutingErr::ok);
+  CHECK(t.version_count() == generated::kPlanRoutingVersionCount);
+  CHECK(t.plan_count() == generated::kPlanRoutingPlanCount);
+  for (unsigned i = 0; i < t.plan_count(); ++i) CHECK(t.plan_name(i) == generated::kPlanRoutingPlanNames[i]);
 }
 
 // frugal: verifies REQ-064
 TEST_CASE("routing: loader and built-in view answer like an independent linear reader for every version, segment, field and type") {
   const auto file = read_h7fe();
-  RoutingTable loaded;
-  REQUIRE(RoutingTable::load(file, loaded) == RoutingErr::ok);
-  const RoutingTable& bi = RoutingTable::builtin();
+  PlanRoutingTable loaded;
+  REQUIRE(PlanRoutingTable::load(file, loaded) == PlanRoutingErr::ok);
+  const PlanRoutingTable& bi = PlanRoutingTable::builtin();
   REQUIRE(!bi.empty());
   const NaiveFile nf(builtin_bytes());
   REQUIRE(nf.nver == bi.version_count());
   static const char* const kTypes[] = {"NM", "NA", "MA", "NR", "SN", "CQ", "MO", "CP", "TS", "DT", "DTM", "DR", "TM", "SI", "XCN", "XPN", "XAD", "ST", "CWE", "ED", "ZZ", ""};
   std::size_t checked = 0;
   for (unsigned v = 0; v < nf.nver; ++v) {
-    CHECK(nf.vname(v) == generated::kRoutingVersions[v]);
+    CHECK(nf.vname(v) == generated::kPlanRoutingVersions[v]);
     const auto tags = nf.tags(v);
     CHECK(!tags.empty());
     for (const std::uint32_t tag : tags)
-      for (unsigned f = 0; f <= kRoutingMaxField + 2; ++f) {
-        const unsigned want = f >= 1 && f <= kRoutingMaxField ? nf.field(v, tag, f) : 0;
+      for (unsigned f = 0; f <= kPlanRoutingMaxField + 2; ++f) {
+        const unsigned want = f >= 1 && f <= kPlanRoutingMaxField ? nf.field(v, tag, f) : 0;
         REQUIRE(bi.field_plan_id(v, tag, f) == want);
         REQUIRE(loaded.field_plan_id(v, tag, f) == want);
         ++checked;
       }
     for (const char* t : kTypes) {
-      REQUIRE(bi.type_plan_id(v, t) == nf.type(v, routing_key(t)));
-      REQUIRE(loaded.type_plan_id(v, t) == nf.type(v, routing_key(t)));
+      REQUIRE(bi.type_plan_id(v, t) == nf.type(v, plan_routing_key(t)));
+      REQUIRE(loaded.type_plan_id(v, t) == nf.type(v, plan_routing_key(t)));
     }
     // tags that no version table holds
-    for (const char* t : {"QQQ", "Z", "ZZZZ", "pid"}) CHECK(bi.field_plan_id(v, routing_key(t), 3) == 0);
+    for (const char* t : {"QQQ", "Z", "ZZZZ", "pid"}) CHECK(bi.field_plan_id(v, plan_routing_key(t), 3) == 0);
     CHECK(bi.field_plan_id(v, 0, 3) == 0);
   }
   CHECK(checked > 10000);
@@ -264,7 +264,7 @@ TEST_CASE("routing: loader and built-in view answer like an independent linear r
 
 // frugal: verifies REQ-064
 TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through the type hash") {
-  const RoutingTable& t = RoutingTable::builtin();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const unsigned v25 = t.version_index("2.5"), v251 = t.version_index("2.5.1");
   const auto name = [&](PlanRef p) { return p.none() ? string("none") : string(t.plan_name(p.id)); };
   CHECK(name(engine_plan(v251, segment_tag("PID"), 7)) == "ts_c1");   // TS composite: component 1
@@ -312,49 +312,49 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   CHECK(t.version_index("9.9") == t.version_index("2.5.1"));
   CHECK(t.version_index("2.5.1^x") == t.version_index("2.5.1"));
   CHECK(t.version_index("2.3.1") != t.version_index("2.3"));
-  CHECK(routing_version_index("2.8.2") == t.version_index("2.8.2"));
+  CHECK(plan_routing_version_index("2.8.2") == t.version_index("2.8.2"));
 }
 
 // frugal: verifies DES-044
 TEST_CASE("routing builder: spec of the built-in table rebuilds the same bytes, and a site table extends it") {
-  const RoutingTable& bi = RoutingTable::builtin();
-  RoutingSpec spec = bi.spec();
+  const PlanRoutingTable& bi = PlanRoutingTable::builtin();
+  PlanRoutingSpec spec = bi.spec();
   std::vector<std::uint8_t> out;
-  REQUIRE(build_routing(spec, out) == RoutingErr::ok);
-  REQUIRE(out.size() == generated::kRoutingFileSize);
-  CHECK(std::memcmp(out.data(), generated::kRoutingFile, out.size()) == 0);   // same dedup, same hash search, same SHA as the generator
+  REQUIRE(build_plan_routing(spec, out) == PlanRoutingErr::ok);
+  REQUIRE(out.size() == generated::kPlanRoutingFileSize);
+  CHECK(std::memcmp(out.data(), generated::kPlanRoutingFile, out.size()) == 0);   // same dedup, same hash search, same SHA as the generator
 
   // site table: a Z-segment with a float field and a site type, plus a field of PID moved to another plan
   const std::uint8_t f32 = static_cast<std::uint8_t>(bi.plan_id("nm_f32")), f64 = static_cast<std::uint8_t>(bi.plan_id("nm_f64"));
   const unsigned v = bi.version_index("2.5.1");
-  spec.versions[v].segs.push_back({routing_key("ZPX"), {{3, f32}, {70, f64}, {96, f32}}});
-  spec.versions[v].types.emplace_back(routing_key("ZNM"), f64);
+  spec.versions[v].segs.push_back({plan_routing_key("ZPX"), {{3, f32}, {70, f64}, {96, f32}}});
+  spec.versions[v].types.emplace_back(plan_routing_key("ZNM"), f64);
   for (auto& s : spec.versions[v].segs)
     if (s.tag == segment_tag("PID")) s.fields.emplace_back(2, f64);
-  REQUIRE(build_routing(spec, out) == RoutingErr::ok);
-  RoutingTable site;
-  REQUIRE(RoutingTable::load(out, site) == RoutingErr::ok);
-  CHECK(site.field_plan_id(v, routing_key("ZPX"), 3) == f32);
-  CHECK(site.field_plan_id(v, routing_key("ZPX"), 70) == f64);   // across the 64-bit boundary
-  CHECK(site.field_plan_id(v, routing_key("ZPX"), 96) == f32);
-  CHECK(site.field_plan_id(v, routing_key("ZPX"), 4) == 0);
-  CHECK(site.field_plan_id(v, routing_key("ZPX"), 97) == 0);
+  REQUIRE(build_plan_routing(spec, out) == PlanRoutingErr::ok);
+  PlanRoutingTable site;
+  REQUIRE(PlanRoutingTable::load(out, site) == PlanRoutingErr::ok);
+  CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 3) == f32);
+  CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 70) == f64);   // across the 64-bit boundary
+  CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 96) == f32);
+  CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 4) == 0);
+  CHECK(site.field_plan_id(v, plan_routing_key("ZPX"), 97) == 0);
   CHECK(site.type_plan_id(v, "ZNM") == f64);
   CHECK(site.field_plan_id(v, segment_tag("PID"), 2) == f64);
   CHECK(site.engine_plan(v, segment_tag("PID"), 7).id == bi.field_plan_id(v, segment_tag("PID"), 7));   // the rest unchanged
-  CHECK(bi.field_plan_id(v, routing_key("ZPX"), 3) == 0);                                              // the built-in is untouched
+  CHECK(bi.field_plan_id(v, plan_routing_key("ZPX"), 3) == 0);                                              // the built-in is untouched
   for (unsigned o = 0; o < bi.version_count(); ++o)
-    if (o != v) CHECK(site.field_plan_id(o, routing_key("ZPX"), 3) == 0);
+    if (o != v) CHECK(site.field_plan_id(o, plan_routing_key("ZPX"), 3) == 0);
 }
 
 // frugal: verifies ISS-268
 TEST_CASE("routing roles: the built-in table carries OBR-7/OBX-14 start and OBR-8 end; the byte round trip keeps them; a role-less file reads empty") {
-  const RoutingTable& bi = RoutingTable::builtin();
+  const PlanRoutingTable& bi = PlanRoutingTable::builtin();
   const auto roles = bi.time_roles();
   REQUIRE(roles.size() == 3);
   const auto has = [&](const char* seg, unsigned f, TimeRoleKind k) {
     for (const TimeRole& r : roles)
-      if (r.tag == routing_key(seg) && r.field == f && r.role == k) return true;
+      if (r.tag == plan_routing_key(seg) && r.field == f && r.role == k) return true;
     return false;
   };
   CHECK(has("OBR", 7, TimeRoleKind::start));
@@ -362,21 +362,21 @@ TEST_CASE("routing roles: the built-in table carries OBR-7/OBX-14 start and OBR-
   CHECK(has("OBX", 14, TimeRoleKind::start));
   CHECK(bi.spec().roles.size() == 3);
 
-  // load of a copy, and build_routing(spec()) reproduces the bytes (checked against the compiled-in file above too)
+  // load of a copy, and build_plan_routing(spec()) reproduces the bytes (checked against the compiled-in file above too)
   std::vector<std::uint8_t> out;
-  REQUIRE(build_routing(bi.spec(), out) == RoutingErr::ok);
-  CHECK(out.size() == generated::kRoutingFileSize);
-  RoutingTable t;
-  REQUIRE(RoutingTable::load(out, t) == RoutingErr::ok);
+  REQUIRE(build_plan_routing(bi.spec(), out) == PlanRoutingErr::ok);
+  CHECK(out.size() == generated::kPlanRoutingFileSize);
+  PlanRoutingTable t;
+  REQUIRE(PlanRoutingTable::load(out, t) == PlanRoutingErr::ok);
   REQUIRE(t.time_roles().size() == 3);
   CHECK(t.time_roles()[1].field == 8);
 
   // no roles: header count and offset 0, empty span, same lookups
-  RoutingSpec none = bi.spec();
+  PlanRoutingSpec none = bi.spec();
   none.roles.clear();
-  REQUIRE(build_routing(none, out) == RoutingErr::ok);
-  RoutingTable t0;
-  REQUIRE(RoutingTable::load(out, t0) == RoutingErr::ok);
+  REQUIRE(build_plan_routing(none, out) == PlanRoutingErr::ok);
+  PlanRoutingTable t0;
+  REQUIRE(PlanRoutingTable::load(out, t0) == PlanRoutingErr::ok);
   CHECK(t0.time_roles().empty());
   CHECK(t0.field_plan_id(0, segment_tag("PID"), 7) == bi.field_plan_id(0, segment_tag("PID"), 7));
 
@@ -386,67 +386,67 @@ TEST_CASE("routing roles: the built-in table carries OBR-7/OBX-14 start and OBR-
     h.update(b.data(), b.size() - 32);
     h.final(b.data() + b.size() - 32);
   };
-  REQUIRE(build_routing(bi.spec(), out) == RoutingErr::ok);
+  REQUIRE(build_plan_routing(bi.spec(), out) == PlanRoutingErr::ok);
   const auto good = out;
   const auto put32 = [](std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) { std::memcpy(b.data() + at, &v, 4); };
   auto bad = good;
   put32(bad, 44, static_cast<std::uint32_t>(good.size() - 32 - 8));   // block runs past the body
   rehash(bad);
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
   bad = good;
   put32(bad, 44, 16);   // inside the header area
   rehash(bad);
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
   bad = good;
   bad[14] = 0xFF;   // count too large for the file
   bad[15] = 0x7F;
   rehash(bad);
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
   bad = good;
   bad[14] = 0;   // count 0 with a non-zero offset
   bad[15] = 0;
   rehash(bad);
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
   bad = good;
   bad[good.size() - 32 - 8 * 3 + 5] = 3;   // role value neither start nor end
   rehash(bad);
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_layout);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
 }
 
 // frugal: verifies REQ-064
 TEST_CASE("routing loader rejects a damaged or inconsistent file") {
   const auto good = read_h7fe();
-  RoutingTable t;
-  CHECK(RoutingTable::load(std::span<const std::uint8_t>(good.data(), 40), t) == RoutingErr::truncated);
+  PlanRoutingTable t;
+  CHECK(PlanRoutingTable::load(std::span<const std::uint8_t>(good.data(), 40), t) == PlanRoutingErr::truncated);
   auto bad = good;
   bad[0] = 'X';
-  CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_magic);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_magic);
   for (const std::size_t at : {std::size_t{60}, good.size() / 2, good.size() - 40, good.size() - 1}) {
     bad = good;
     bad[at] ^= 0x40;
-    CHECK(RoutingTable::load(bad, t) == RoutingErr::bad_hash);
+    CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_hash);
   }
   bad = good;
   bad.pop_back();
-  CHECK(RoutingTable::load(bad, t) != RoutingErr::ok);
-  // a consistent file (valid hash) with an impossible structure: build_routing refuses the inputs that would make one
-  RoutingSpec s = RoutingTable::builtin().spec();
+  CHECK(PlanRoutingTable::load(bad, t) != PlanRoutingErr::ok);
+  // a consistent file (valid hash) with an impossible structure: build_plan_routing refuses the inputs that would make one
+  PlanRoutingSpec s = PlanRoutingTable::builtin().spec();
   std::vector<std::uint8_t> out;
   auto s1 = s;
   s1.versions[0].segs[0].fields.emplace_back(5, 250);   // plan id out of range
-  CHECK(build_routing(s1, out) == RoutingErr::bad_layout);
+  CHECK(build_plan_routing(s1, out) == PlanRoutingErr::bad_layout);
   auto s2 = s;
   s2.versions[0].segs[0].fields.emplace_back(97, 1);
-  CHECK(build_routing(s2, out) == RoutingErr::bad_layout);
+  CHECK(build_plan_routing(s2, out) == PlanRoutingErr::bad_layout);
   auto s3 = s;
   s3.versions[0].segs.push_back(s3.versions[0].segs[0]);   // repeated tag
-  CHECK(build_routing(s3, out) == RoutingErr::bad_layout);
+  CHECK(build_plan_routing(s3, out) == PlanRoutingErr::bad_layout);
   auto s4 = s;
   s4.plans[1].name = "a_name_longer_than_16_bytes";
-  CHECK(build_routing(s4, out) == RoutingErr::bad_layout);
+  CHECK(build_plan_routing(s4, out) == PlanRoutingErr::bad_layout);
   auto s5 = s;
   s5.plans[0].entries.push_back(PlanEntry{});
-  CHECK(build_routing(s5, out) == RoutingErr::bad_layout);
+  CHECK(build_plan_routing(s5, out) == PlanRoutingErr::bad_layout);
 }
 
 // frugal: verifies REQ-055
@@ -475,7 +475,7 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   PlanRef pl = r.plan_for(m, 3, 5);
   REQUIRE(pl.n == 1);
   CHECK((pl.e[0].comp == 0 && pl.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
-  CHECK(RoutingTable::builtin().plan_name(pl.id) == "nm_f64");
+  CHECK(PlanRoutingTable::builtin().plan_name(pl.id) == "nm_f64");
   CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::f64);
   text = oru("2.5.1", "NM", "CQX");
   REQUIRE(parse(text, m).ok());
@@ -490,18 +490,18 @@ TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream p
   // no rule: OBX.2 types OBX.5 through the version's type hash, other fields through the field table
   text = oru("2.5.1", "NM", "SMALL");
   REQUIRE(parse(text, m).ok());
-  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "nm_f32");
-  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 2, 47).id) == "nm_dec");   // PV1.47 money
+  CHECK(PlanRoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "nm_f32");
+  CHECK(PlanRoutingTable::builtin().plan_name(r.plan_for(m, 2, 47).id) == "nm_dec");   // PV1.47 money
   CHECK(r.plan_for(m, 1, 3).none());                                                 // PID.3 is text
   text = oru("2.5.1", "SN", "SMALL");
   REQUIRE(parse(text, m).ok());
-  CHECK(RoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "sn_cmp");      // SN: comparator through cmp, the numbers through f32
+  CHECK(PlanRoutingTable::builtin().plan_name(r.plan_for(m, 3, 5).id) == "sn_cmp");      // SN: comparator through cmp, the numbers through f32
   CHECK(r.plan_for(m, 3, 5).single_engine() == EngineId::none);                                    // a three-entry plan has no single engine
 }
 
 // frugal: verifies REQ-062
 TEST_CASE("every built plan's targets have a schema column, so a value_rule can name any of them") {
-  const RoutingTable& t = RoutingTable::builtin();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const string when = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
   int built = 0;
   for (unsigned id = 1; id < t.plan_count(); ++id) {
@@ -512,7 +512,7 @@ TEST_CASE("every built plan's targets have a schema column, so a value_rule can 
       continue;
     }
     ++built;
-    for (const PlanEntry& pe : p) CHECK(target_columns(generated::kRoutingTargets[pe.target]).n > 0);
+    for (const PlanEntry& pe : p) CHECK(target_columns(generated::kPlanRoutingTargets[pe.target]).n > 0);
     CHECK(e == ProfileErr::ok);
   }
   CHECK(built > 10);

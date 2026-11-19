@@ -1,7 +1,7 @@
 #include "hl7core/parse/parsers/time.hpp"
 
 #include "hl7core/parse/report.hpp"
-#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/plan_routing.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -449,13 +449,13 @@ TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok
   return Rule::unresolved;
 }
 
-// frugal: ISS-269  the saved message's role cells (RoutingTable::builtin().time_roles(), component 1 of the first repetition,
+// frugal: ISS-269  the saved message's role cells (PlanRoutingTable::builtin().time_roles(), component 1 of the first repetition,
 // segment order) into cells_; an end is paired with its segment's first start. Shared by scan() and check_ends().
 void TimeResolver::collect_roles() {
   const Message& m = *msg_ptr_;
   std::vector<Cell>& cells = cells_;
   cells.clear();
-  const std::span<const TimeRole> roles = RoutingTable::builtin().time_roles();
+  const std::span<const TimeRole> roles = PlanRoutingTable::builtin().time_roles();
   const Separators& sep = m.separators();
   const std::string_view body = m.body();
   for (std::size_t i = 0; i < m.segment_count() && !roles.empty(); ++i) {

@@ -9,7 +9,7 @@ engines: [none, i16, i32, i64, f32, f64, dt, dec, u16, u32, tod, code, cmp]
 retired: []
 
 # Plan targets (ISS-227): the stored form of a plan entry's target and the engine that decodes it. Order = engine_policy.yaml
-# `targets` = generated::kRoutingTargets (tools/tests/test_engine_ids.py); append-only like the ids (a target's position is its
+# `targets` = generated::kPlanRoutingTargets (tools/tests/test_engine_ids.py); append-only like the ids (a target's position is its
 # number in the runtime tables). sym: the C++ enumerator t_<sym> (Tgt); engine: a name of `engines`; columns: the consecutive
 # batch columns a value occupies (hl7c_type names, none = no column: a plan using it is a load error); elem: the element type
 # when the first column is a list, else the first column's type. The float_list comp-0 rule and the code index u8/u16 rule

@@ -59,7 +59,7 @@ def test_records_row_carries_the_checksum(name, tmp_path):
 # frugal: verifies ISS-173
 def test_cpp_tokenize_returns_before_any_value_count():
     s = S._text("hl7core", "hl7core_runner.cpp")
-    for fn in ("static bool process(State& st, sv rec, bool extract, Checks& c)", "static bool process_router(State& st, sv rec, bool extract, Checks& c)"):
+    for fn in ("static bool process(State& st, sv rec, bool extract, Checks& c)", "static bool process_plan_routing(State& st, sv rec, bool extract, Checks& c)"):
         a = s.index(fn)
         assert s.index("if (!extract) { g_sink", a) < s.index("count_rep_comp(v)", a), fn
     assert re.search(r"untimed_counts\(sv rec, Checks& c\) \{ if \(g_full \|\| g_records \|\| g_tokenize[^)]*\) lexical_counts", s)  # ISS-218 adds g_bed
