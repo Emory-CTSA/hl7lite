@@ -51,7 +51,7 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/message.hpp"
-#include "hl7core/slicer.hpp"
+#include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/text.hpp"
 
 #ifndef HL7CORE_MARCH

@@ -42,7 +42,7 @@ Resolution order for (message, segment, field):
    (ST, TX, FT, CWE ...) give no plan, counted `undecoded_obx`.
 2. **Generated tables** by HL7 version (MSH-12; unknown or empty reads as 2.5.1), segment tag and field number.
 
-Implemented so far: `core/include/hl7core/router.hpp` (the first-generation `router_version_index`, `obx_engine` and `field_engine` are removed; use `routing_version_index`, `engine_plan`, `obx5_plan`), `value_rules` in the profile
+Implemented so far: `core/parse/dispatch/include/hl7core/parse/dispatch/router.hpp` (the first-generation `router_version_index`, `obx_engine` and `field_engine` are removed; use `routing_version_index`, `engine_plan`, `obx5_plan`), `value_rules` in the profile
 loader and YAML tool, `Resolver::engine_for`, `core/tests/router_test.cpp`. These use the first-generation tables described in 5.1.
 
 ## 4. The HAPI source data

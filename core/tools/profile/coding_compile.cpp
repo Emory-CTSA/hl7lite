@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <utility>
 
-#include "hl7core/sha256.hpp"
+#include "hl7core/parse/dispatch/sha256.hpp"
 
 namespace hl7core {
 

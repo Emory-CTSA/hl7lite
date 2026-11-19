@@ -22,7 +22,7 @@
 #include <type_traits>
 
 #include "hl7core/message.hpp"   // HL7CORE_HAVE_SSE2, SimdTier
-#include "hl7core/router.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
 #include "hl7core/separators.hpp"
 
 #if defined(HL7CORE_HAVE_SSE2)

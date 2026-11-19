@@ -1,11 +1,11 @@
 // H7FE2 routing table: loader, runtime builder and the built-in view (REQ-064, DES-044). Layout: tools/gen_field_engines.py.
-#include "hl7core/router.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
 
 #include <algorithm>
 #include <map>
 #include <set>
 
-#include "hl7core/sha256.hpp"
+#include "hl7core/parse/dispatch/sha256.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 
 namespace hl7core {

@@ -1,5 +1,5 @@
 // SHA-256 (FIPS 180-4), dependency-free: pins coding tables and the H7FE2 routing table (REQ-038, REQ-064).
-#include "hl7core/sha256.hpp"
+#include "hl7core/parse/dispatch/sha256.hpp"
 
 #include <algorithm>
 #include <cstring>

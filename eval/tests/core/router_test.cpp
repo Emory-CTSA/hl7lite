@@ -7,8 +7,8 @@
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/router.hpp"
-#include "hl7core/sha256.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/sha256.hpp"
 
 using namespace hl7core;
 using std::string;

@@ -14,8 +14,8 @@
 #include <sched.h>
 #include <x86intrin.h>
 
-#include "hl7core/router.hpp"
-#include "hl7core/slicer.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/slicer.hpp"
 
 namespace {
 using namespace hl7core;

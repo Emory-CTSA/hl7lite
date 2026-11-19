@@ -24,8 +24,8 @@
 #include "hl7core/session.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/router.hpp"
-#include "hl7core/slicer.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/slicer.hpp"
 #endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)

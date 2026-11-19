@@ -38,9 +38,9 @@
 #include "hl7core/engine.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/router.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
 #include "hl7core/session.hpp"
-#include "hl7core/slicer.hpp"
+#include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/time.hpp"
 
 namespace hl7core {

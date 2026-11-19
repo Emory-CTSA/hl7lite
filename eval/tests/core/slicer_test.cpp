@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/router.hpp"
-#include "hl7core/slicer.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
+#include "hl7core/parse/dispatch/slicer.hpp"
 
 using namespace hl7core;
 using std::string;

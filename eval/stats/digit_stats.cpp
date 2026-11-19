@@ -16,7 +16,7 @@
 #include "hl7core/text.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/extract.hpp"
-#include "hl7core/router.hpp"
+#include "hl7core/parse/dispatch/router.hpp"
 
 using sv = std::string_view;
 
