@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "hl7core/message.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, detail::Scan
+#include "hl7core/parse/parsers/message.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, detail::Scan
 
 #if defined(HL7CORE_HAVE_SSE2) || defined(HL7CORE_HAVE_AVX2)
 #include <immintrin.h>

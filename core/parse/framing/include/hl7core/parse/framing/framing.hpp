@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/kernels/simd.hpp"  // SimdTier
+#include "hl7core/parse/parsers/kernels/simd.hpp"  // SimdTier
 
 namespace hl7core {
 

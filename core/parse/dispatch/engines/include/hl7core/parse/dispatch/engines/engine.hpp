@@ -33,12 +33,12 @@
 #include <vector>
 
 #include "hl7core/generated/hl7/engine_ids.hpp"
-#include "hl7core/message.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 #include "hl7core/parse/dispatch/engines/code.hpp"
 #include "hl7core/parse/dispatch/engines/cmp.hpp"
-#include "hl7core/dec.hpp"
+#include "hl7core/parse/parsers/decoders/dec.hpp"
 
 namespace hl7core {
 

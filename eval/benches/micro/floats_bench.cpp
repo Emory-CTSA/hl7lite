@@ -20,7 +20,7 @@
 #include <x86intrin.h>
 
 #include "hl7core/parse/dispatch/engines/engine.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 namespace {
 

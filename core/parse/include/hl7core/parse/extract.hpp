@@ -36,12 +36,12 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/dispatch/engines/code.hpp"
 #include "hl7core/parse/dispatch/engines/engine.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/router.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 
 namespace hl7core {
 

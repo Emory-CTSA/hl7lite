@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 

@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 
 namespace time_ref {
 

@@ -4,7 +4,7 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/router.hpp"

@@ -68,7 +68,7 @@ def test_packaging_inputs_select_only_the_packaging_component(path):
 
 
 @pytest.mark.parametrize("path,comp", [
-    ("core/include/hl7core/text.hpp", "core"),            # ISS-254: was `none`
+    ("core/parse/parsers/include/hl7core/parse/parsers/text.hpp", "core"),            # ISS-254: was `none`
     ("eval/tests/core/simd_parity_test.cpp", "core"),
     ("cabi/src/c_api.cpp", "cabi"),
     ("eval/benches/c/src/scan.cpp", "scan"),

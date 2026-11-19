@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 using namespace hl7core;
 using std::string;

@@ -217,7 +217,7 @@ def _auto(files, mode="keep"):
 
 def test_auto_rows_kernel_and_unknown_reach_all():  # frugal: verifies ISS-349
     every = {r.name for r in gate.make_rows("keep")}
-    for f in ("core/include/hl7core/kernels/x.hpp", "core/parse/extract.cpp", "CMakeLists.txt", "new/unknown.bin"):
+    for f in ("core/parse/parsers/include/hl7core/parse/parsers/kernels/x.hpp", "core/parse/extract.cpp", "CMakeLists.txt", "new/unknown.bin"):
         assert _auto([f])[0] == every
     assert _auto(["core/parse/session.cpp", "core/parse/extract.cpp"])[0] == every
 

@@ -5,8 +5,8 @@
 #include <string>
 #include <string_view>
 
-#include "hl7core/message.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 namespace testutil {
 

@@ -6,8 +6,8 @@
 #include <cstring>
 #include <string_view>
 
-#include "hl7core/kernels/simd.hpp"
-#include "hl7core/separators.hpp"
+#include "hl7core/parse/parsers/kernels/simd.hpp"
+#include "hl7core/parse/parsers/separators.hpp"
 
 namespace hl7core {
 

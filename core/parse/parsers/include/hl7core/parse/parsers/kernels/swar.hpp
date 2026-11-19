@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "hl7core/kernels/simd.hpp"
+#include "hl7core/parse/parsers/kernels/simd.hpp"
 
 namespace hl7core {
 

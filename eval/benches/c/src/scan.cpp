@@ -7,8 +7,8 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/message.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 #if defined(__SSE2__)
 #include <emmintrin.h>

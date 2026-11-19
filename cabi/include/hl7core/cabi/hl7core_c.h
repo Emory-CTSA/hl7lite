@@ -188,7 +188,7 @@ HL7C_API void hl7c_parse_plan_extractor_reset_report(hl7c_parse_plan_extractor* 
  * (batch row) and the field, never a time value (docs/DESIGN.md). fn NULL: off (the default). NULL e: HL7C_E_ARG position 0. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_set_debug_log(hl7c_parse_plan_extractor* e, void (*fn)(void* user, const char* line), void* user);
 
-/* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/session.hpp, docs/HL7CORE_PY.md) ----
+/* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/parse/session.hpp, docs/HL7CORE_PY.md) ----
  * A site handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
  * so the site may be freed first. A session (message buffer, recipe resolver, DST fold stream, batches, report) is used
  * by one thread at a time. Message kinds come from the site `dispatch` + `kinds` blocks, by name; no site literal here.

@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "hl7core/parse/extract.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
-#include "hl7core/separators.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/separators.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 
 namespace {
 inline hl7c_status st(int32_t code, int64_t pos = 0) { return hl7c_status{code, pos}; }

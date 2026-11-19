@@ -3,7 +3,7 @@
 #include <bit>
 #include <cstdint>
 
-#include "hl7core/kernels/simd.hpp"  // HL7CORE_HAVE_AVX2
+#include "hl7core/parse/parsers/kernels/simd.hpp"  // HL7CORE_HAVE_AVX2
 #if defined(HL7CORE_HAVE_AVX2)
 #include <immintrin.h>
 #endif

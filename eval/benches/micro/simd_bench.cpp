@@ -40,8 +40,8 @@
 #include "hl7core/corpus.hpp"
 #include "hl7core/parse/dispatch/engines/engine.hpp"
 #include "hl7core/parse/sites/profile.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 #include "../../tests/core/text_helpers.hpp"  // unescape() left the product API (R13)
 
 using namespace hl7core;

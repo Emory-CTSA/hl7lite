@@ -15,10 +15,10 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/framing/framing.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/session.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 // frugal: DES-013
 #include "batch_internal.hpp"

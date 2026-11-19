@@ -50,9 +50,9 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/corpus.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 
 #ifndef HL7CORE_MARCH
 #define HL7CORE_MARCH "unknown"

@@ -417,7 +417,7 @@ def write_examples(path):
 
 # ---- timestamps (REQ-020) --------------------------------------------------------------------------------------------
 # Legacy parse_time_python(fix_time(s), as_epoch_ns=True) over generated timestamps (no real data). Documented
-# differences of the C++ parser (core/include/hl7core/time.hpp) are tagged "diff" with what C++ must return instead.
+# differences of the C++ parser (core/parse/parsers/include/hl7core/parse/parsers/time.hpp) are tagged "diff" with what C++ must return instead.
 
 NY = "America/New_York"
 TIME_OFFSETS = ["", "+0000", "-0400", "-0500", "+0530", "+0100", "-1200", "+1400", "+0545", "-0359", "-0401",

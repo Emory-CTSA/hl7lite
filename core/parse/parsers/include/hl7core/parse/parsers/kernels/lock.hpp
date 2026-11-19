@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-#include "hl7core/kernels/simd.hpp"
+#include "hl7core/parse/parsers/kernels/simd.hpp"
 
 #if HL7CORE_NUMBER_WINDOW32
 namespace hl7core {

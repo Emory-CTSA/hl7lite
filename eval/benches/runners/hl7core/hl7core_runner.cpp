@@ -18,8 +18,8 @@
 #include "../cpp/harness.hpp"
 #include "records.hpp"
 #include "hl7core/corpus.hpp"
-#include "hl7core/message.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 #if !HL7CORE_RUNNER_LEGACY_LIB
 #include "hl7core/parse/session.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"

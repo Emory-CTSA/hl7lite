@@ -21,8 +21,8 @@
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/session.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 #include "time_ref.hpp"
 
 using namespace hl7core;

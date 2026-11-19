@@ -5,7 +5,7 @@
 
 Scope: bed kinds `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed` (legacy kinds
 for context). Sources read: schema/*.yaml, profiles/base.yaml (recipes pid_3/pid_5/pid_18/obx_3/obx_6), profiles/vendor/ihe_pcd.yaml,
-profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/parse/sites/recipe.cpp (`kind_for`), core/src/time.cpp,
+profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/parse/sites/recipe.cpp (`kind_for`), core/parse/parsers/time.cpp,
 bindings/python/hl7core/session.py, bindings/python/hl7core/testing/compat.py, docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md.
 Read-only review: no code changed. Principle applied (owner): extract the minimal set for databasing; a field not parsed to a native
 type is stored as one string, the whole field (or whole segment); no component-level strings in `extras`.
@@ -247,7 +247,7 @@ source_length int32, text str (whole message; O-9 caps size). Report counters st
 | W8 | patient_to_bed: patient_name, patient_id_raw, event_code, source_offset, bed_raw; candidates on every row (F17); OBX mrn/visit = OBX-5 c1 | schema/patient_to_bed.yaml, common.yaml patient_common, bed_rows.cpp put_p2b/obx_codes | regen, join.py PATIENT_COLUMNS, compat get_pid_loc_mapping, compat _split_rows can use source_offset |
 | W9 | no-pid policy (F2/F14): skip empty-pid observations, count dropped_no_pid, warn; pid_conflict count (F15) | bed_rows.cpp/.hpp report, session.py Report doc, testing/join.py doc | DV-11/DV-12 pins, test_session, app parity expected diffs (tests/hl7lite/versions.py) |
 | W10 | ADT: drop event_code_msh/_evn; prior_bed_raw | schema/patient_adt_event.yaml, bed_rows.cpp add() | regen, DV-24 pin |
-| W11 | time: OBR-8 empty -> OBR-7; fraction > 9 digits rounded to 9 (carry into seconds) | bed_rows.cpp oru(), core/src/time.cpp | time tests (Catch2), DV-05/DV-40/DV-41 pins, digests if fixtures change |
+| W11 | time: OBR-8 empty -> OBR-7; fraction > 9 digits rounded to 9 (carry into seconds) | bed_rows.cpp oru(), core/parse/parsers/time.cpp | time tests (Catch2), DV-05/DV-40/DV-41 pins, digests if fixtures change |
 | W12 | message_unrouted / message_error outputs + warnings | new schema kinds, bed_rows.cpp add() reject/unknown paths, c_api, session.py Outputs | new kinds (ABI kind ids append-only: 10, 11), regen, test_session, DV-22/37 |
 | W13 | compat minimal: remove _dedup (DV-17), update_patient_info first-stay (DV-09; keep a pass-through or skip), seg_id (DV-33); verify_message -> warnings.warn + continue (DV-31) | testing/compat.py, tests/hl7lite/versions.py | tests/hl7lite --backend=hl7core expected-diff entries, test_baseline_dv L578-582 (expects raise), test_app_parity |
 | W14 | docs: HL7CORE_PY.md 3.x/5/7 to the target spec; common.yaml docs; register test paths (F20); register rows -> done | docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md, schema docs | none |

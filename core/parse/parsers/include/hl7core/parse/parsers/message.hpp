@@ -23,8 +23,8 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/kernels/simd.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, SimdTier (delimiter-scan paths)
-#include "hl7core/separators.hpp"
+#include "hl7core/parse/parsers/kernels/simd.hpp"  // HL7CORE_HAVE_SSE2 / HL7CORE_HAVE_AVX2, SimdTier (delimiter-scan paths)
+#include "hl7core/parse/parsers/separators.hpp"
 
 namespace hl7core {
 

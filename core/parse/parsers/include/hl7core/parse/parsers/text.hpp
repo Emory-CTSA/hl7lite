@@ -7,15 +7,15 @@
 #include <string_view>
 
 #include "hl7core/parse/report.hpp"
-#include "hl7core/message.hpp"
-#include "hl7core/kernels/simd.hpp"
-#include "hl7core/kernels/split.hpp"
-#include "hl7core/kernels/number_stats.hpp"
-#include "hl7core/kernels/swar.hpp"
-#include "hl7core/kernels/lock.hpp"
-#include "hl7core/engines/f64.hpp"
-#include "hl7core/engines/ints.hpp"
-#include "hl7core/engines/f32.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/kernels/simd.hpp"
+#include "hl7core/parse/parsers/kernels/split.hpp"
+#include "hl7core/parse/parsers/kernels/number_stats.hpp"
+#include "hl7core/parse/parsers/kernels/swar.hpp"
+#include "hl7core/parse/parsers/kernels/lock.hpp"
+#include "hl7core/parse/parsers/decoders/f64.hpp"
+#include "hl7core/parse/parsers/decoders/ints.hpp"
+#include "hl7core/parse/parsers/decoders/f32.hpp"
 
 namespace hl7core {
 

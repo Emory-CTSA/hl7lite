@@ -326,7 +326,7 @@ binding can be reconsidered later.
 
 ## 4b. C++ batch API: `parse_batch` and `Quarantine` (public, C++ only; ISS-204, owner decision D4)
 
-`hl7core/message.hpp`. `BatchReport parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&&, OnError&&, ParseOptions = {})`
+`hl7core/parse/parsers/message.hpp`. `BatchReport parse_batch(std::string_view base, std::span<const std::string_view> records, Message& m, OnOk&&, OnError&&, ParseOptions = {})`
 parses each record into the caller's reused `Message m`: `on_ok(index, const Message&)` per good record (optionally a third `BatchReport&`
 parameter to feed `add_values`, REQ-066; since step 4 `BatchReport` holds `NumberCounts values` (`parsed`, `bad`, `too_wide`, `rounded`, `empty`) and `FirstTooWide first_too_wide` {`index`, `pos`}, `hl7core/report.hpp`, ISS-222), `on_error(const Quarantine&)` per bad one; a bad record never stops the batch. `m` is valid only
 inside `on_ok` (the next record overwrites it); the callbacks run on the calling thread, in record order. `Quarantine` is `{index, offset,
@@ -336,7 +336,7 @@ so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ AP
 `eval/tests/core/message_test.cpp` (`parse_batch ... out-of-tree style`) pins it using only the public header. No Python binding.
 
 C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
-- ISS-199: `TimeValue` (`hl7core/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. Session counts `gap_shifted` from it instead of parsing twice.
+- ISS-199: `TimeValue` (`hl7core/parse/parsers/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. Session counts `gap_shifted` from it instead of parsing twice.
 
 ## 5. Compat layer for B6 (`tests/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
 

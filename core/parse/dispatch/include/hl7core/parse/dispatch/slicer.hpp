@@ -21,9 +21,9 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hl7core/message.hpp"   // HL7CORE_HAVE_SSE2, SimdTier
+#include "hl7core/parse/parsers/message.hpp"   // HL7CORE_HAVE_SSE2, SimdTier
 #include "hl7core/parse/dispatch/router.hpp"
-#include "hl7core/separators.hpp"
+#include "hl7core/parse/parsers/separators.hpp"
 
 #if defined(HL7CORE_HAVE_SSE2)
 #include <emmintrin.h>

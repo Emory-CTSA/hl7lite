@@ -21,7 +21,7 @@
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/report.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 #include "time_ref.hpp"
 
 using namespace hl7core;

@@ -2,7 +2,7 @@
 // kernels/simd.hpp defines HL7CORE_HAVE_SSE2/AVX2 itself (ISS-307; they were defined only in message.hpp, so a file including a
 // kernel header first silently compiled scalar kernels, a one-definition-rule break). The expected tier comes from the compiler's
 // ISA macros here, independently of simd.hpp. Keep kernels/split.hpp the first include.
-#include "hl7core/kernels/split.hpp"
+#include "hl7core/parse/parsers/kernels/split.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 

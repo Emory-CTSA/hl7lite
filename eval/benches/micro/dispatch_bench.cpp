@@ -42,11 +42,11 @@
 #include "hl7core/parse/dispatch/engines/engine.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/dispatch/router.hpp"
-#include "hl7core/text.hpp"
-#include "hl7core/time.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 
 #if HL7CORE_NUMBER_WINDOW
 #include <emmintrin.h>

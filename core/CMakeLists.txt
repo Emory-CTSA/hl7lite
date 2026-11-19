@@ -6,15 +6,15 @@ set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/core/generated/records/include)
 set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
 # Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
-# its private headers are used from another module, a PRIVATE include dir. Not yet moved: src/ and include/ (S5 parse/parsers, S7).
-add_library(hl7core src/message.cpp src/corpus.cpp parse/framing/framing.cpp
-            src/coding.cpp src/time.cpp
+# its private headers are used from another module, a PRIVATE include dir. Not yet moved: coding and corpus in src/ and include/ (S7).
+add_library(hl7core src/corpus.cpp parse/framing/framing.cpp
+            src/coding.cpp parse/parsers/message.cpp parse/parsers/time.cpp
             parse/dispatch/router.cpp parse/dispatch/sha256.cpp
             parse/extract.cpp parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/profile.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp)
 set(HL7CORE_MODULE_INCLUDE_DIRS parse/include parse/records/include parse/sites/include parse/dispatch/include
-    parse/dispatch/engines/include parse/framing/include)
+    parse/dispatch/engines/include parse/framing/include parse/parsers/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

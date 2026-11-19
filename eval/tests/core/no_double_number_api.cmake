@@ -1,7 +1,7 @@
 # ctest no_double_number_api (ISS-074, ISS-198, DES-034): the double number API (the f64 engine; its forwarders were removed,
 # ISS-344) is not deprecated: every name must compile warning-free (-Werror=deprecated-declarations). Needs -DCXX= -DSTD= -DINCLUDES=a;b -DWORK=dir.
 # frugal: verifies DES-034
-set(prelude "#include <string_view>\n#include \"hl7core/text.hpp\"\nusing namespace hl7core;\nvoid f(std::string_view s, const Separators& sp, NumberCounts& c) {\n")
+set(prelude "#include <string_view>\n#include \"hl7core/parse/parsers/text.hpp\"\nusing namespace hl7core;\nvoid f(std::string_view s, const Separators& sp, NumberCounts& c) {\n")
 
 function(try_compile_snippet name body)
     file(WRITE ${WORK}/${name}.cpp "${prelude}${body}\n}\n")

@@ -49,7 +49,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `profile_format` | integer, required | must be `1`; any other value is `bad_format` |
 | `name` | string, required | the profile's name |
 | `layers` | array of strings | informational: the layers merged into this file, in order (base first) |
-| `tz` | object | time-zone policy, see below; consumed by `TimeParser` (`core/include/hl7core/time.hpp`) |
+| `tz` | object | time-zone policy, see below; consumed by `TimeParser` (`core/parse/parsers/include/hl7core/parse/parsers/time.hpp`) |
 | `tables` | object | [tables](#tables) |
 | `recipes` | object | [recipe sets](#recipe-sets) keyed by name; by convention `pv1_3`, `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6` |
 | `vendors` | array | [vendor layers](#vendors) with per-vendor code tables |

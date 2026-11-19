@@ -10,7 +10,7 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/canonical.hpp"
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 
 #include <iterator>
 #include <memory>

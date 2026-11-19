@@ -555,7 +555,7 @@ Reading (cycles per token; the 32-bit rows fold the validity flag into the value
   block fallback), and the scalar columns carry a per-token loop and sign skip the SIMD rows do not, so the speedups are upper bounds on end-to-end gain.
 
 ## T1/T2: production `decode_ints` (REQ-048, DES-028; ISS-037, ISS-041)
-`decode_ints<I>(obx5, seps, out, cap, IntCount&)` for `I` = `int16_t`, `uint16_t`, `int32_t`, `uint32_t` in `core/include/hl7core/text.hpp`: tokens are cut at rep/comp
+`decode_ints<I>(obx5, seps, out, cap, IntCount&)` for `I` = `int16_t`, `uint16_t`, `int32_t`, `uint32_t` in `core/parse/parsers/include/hl7core/parse/parsers/text.hpp`: tokens are cut at rep/comp
 (empty ones skipped), a plain `[+-]digits` token that fits `I` is stored, everything else (decimal, exponent, junk, sign only, out of range, negative for an
 unsigned type other than `-0`) is counted bad; `parsed` counts the integers that fit also past capacity, the return value is `min(parsed, cap)`; nothing at or
 past `out + cap` is written (16-slot vector stores only while 16 slots remain). Scalar tier (`detail::int_token`): 1-10 digits by one branch-free SWAR conversion with a validity test (T2; the T0 winner `swar8_hd_v` family), more digits (leading zeros) and tokens near the
@@ -616,7 +616,7 @@ Reading:
 - Fields shorter than about 180 bytes (a 16-token block plus margin) never lock; they use the window (40+ bytes) or the scalar tier.
 
 ## S3b: decimal and integer text to float, `decode_floats` (REQ-051, DES-029; ISS-030, ISS-043 .. ISS-046)
-`decode_floats(obx5, seps, float* out, cap, NumberCount&)` in `core/include/hl7core/text.hpp`: tokens are cut at rep/comp (empty ones skipped); a token that
+`decode_floats(obx5, seps, float* out, cap, NumberCount&)` in `core/parse/parsers/include/hl7core/parse/parsers/text.hpp`: tokens are cut at rep/comp (empty ones skipped); a token that
 `std::from_chars<float>` accepts after one optional `+` (whole token consumed, finite) is stored, every other non-empty token is counted bad; `parsed` counts
 the numbers also past capacity, the return value is `min(parsed, cap)`; nothing at or past `out + cap` is written (16-lane window stores only while 16
 slots remain). Double output for decimals is not built (deferred, ISS-047), like int64: `for_each_number` / `decode_numbers` are unchanged.
@@ -1069,7 +1069,7 @@ Baseline ("before") is the old window, "after" the shipped one; cycles per token
 
 ## S4: escape flag in the parse scan, `Message::has_escape()` (REQ-046, DES-025; ISS-031, ISS-054, ISS-055)
 `Message::has_escape()` is true iff the escape character (`separators().esc`) occurs in the body outside the encoding-characters field (MSH-2, which holds it by definition, so a plain search
-would always say yes). Set by the parse scan in all three kernels (`core/src/message.cpp`): a vector compare of the escape character ORed into one accumulator per block (a compare and an or per
+would always say yes). Set by the parse scan in all three kernels (`core/parse/parsers/message.cpp`): a vector compare of the escape character ORed into one accumulator per block (a compare and an or per
 32 or 16 bytes, one movemask at the end), the first block's escape bits masked with `~((1 << ek) - 1)` (the encoding field is at most 9 bytes, so it lies inside the first block), the scalar tail
 compares `q >= ek`, the scalar reference uses `find`. `clear()` resets it. A handler can skip `unescape()` and its memchr for the whole message when it is false.
 
@@ -1639,7 +1639,7 @@ Layout note (f64, AVX2): with the default flags the decimal rows of the new bina
 
 SSE2 builds of `hl7core_doubles_bench`: unchanged code (the lock is AVX2 only), every row within 0.8% of the previous binary (f64 21-36 cycles on fixed decimals, f32 21-39: SSE2 f32 has no locks either).
 
-Finding for the owner (not changed here): signed tiny integer tokens cost 13-15 cycles more than unsigned ones on every engine (`tiny/i16/t3s` 35.6 against `t3u` 20.0, AVX2): `ints_tiny` branches on the sign byte and the random sign mispredicts. Plan: branch-free sign (`neg = *p == '-'; p += (*p == '-') | (*p == '+')`), `core/include/hl7core/text.hpp` `ints_tiny` and `int_token`, measured on the `tiny/*/t*s` rows.
+Finding for the owner (not changed here): signed tiny integer tokens cost 13-15 cycles more than unsigned ones on every engine (`tiny/i16/t3s` 35.6 against `t3u` 20.0, AVX2): `ints_tiny` branches on the sign byte and the random sign mispredicts. Plan: branch-free sign (`neg = *p == '-'; p += (*p == '-') | (*p == '+')`), `core/parse/parsers/include/hl7core/parse/parsers/text.hpp` `ints_tiny` and `int_token`, measured on the `tiny/*/t*s` rows.
 
 ## 2026-10-26: double decimal locks and alignment (ISS-072, REQ-043, DES-029)
 Harness `hl7core_doubles_bench` (extended: column 6 = `for_each_number` callback sink; rows `fix/i2f2/pp` constant '+', `mid/*` 24-token fields, `chg/dec` shape changes every 40 tokens). Cycles per token (TSC), minimum of 5 alternated runs x 60 reps, `taskset -c 5 setarch -R`, AVX2 (x86-64-v3, default flags), array sink.

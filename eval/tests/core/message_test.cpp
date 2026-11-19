@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "test_util.hpp"
 #include "text_helpers.hpp"
 

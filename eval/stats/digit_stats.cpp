@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "hl7core/corpus.hpp"
-#include "hl7core/message.hpp"
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/dispatch/router.hpp"

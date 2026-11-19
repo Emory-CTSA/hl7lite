@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/text.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 #include "text_helpers.hpp"
 
 using namespace hl7core;

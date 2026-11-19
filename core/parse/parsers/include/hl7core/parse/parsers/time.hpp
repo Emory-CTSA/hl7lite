@@ -34,7 +34,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "hl7core/message.hpp"
+#include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 
 namespace hl7core {
