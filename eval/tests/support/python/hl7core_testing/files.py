@@ -5,7 +5,7 @@ import json
 import os
 
 from hl7core import _core
-from hl7core.session import Outputs, Profile, Report, Session, parse_message
+from hl7core.session import Outputs, Site, Report, Session, parse_message
 
 
 # frugal: ISS-132
@@ -18,7 +18,7 @@ def split_messages(text, split: str = "auto") -> list:
 
 
 # frugal: ISS-132
-def read_hl7_file(path, prof: Profile, *, kinds=None, split: str = "auto", patient_to_bed: bool = True,
+def read_hl7_file(path, prof: Site, *, kinds=None, split: str = "auto", patient_to_bed: bool = True,
                   adt: bool = True) -> tuple[Outputs, Report]:
     """One file -> (Outputs, Report) on a fresh Session (a new fold stream per file). source_offset = byte offset."""
     with open(os.fspath(path), "rb") as f:
@@ -29,7 +29,7 @@ def read_hl7_file(path, prof: Profile, *, kinds=None, split: str = "auto", patie
 
 
 # frugal: ISS-132
-def convert_msg_to_json(msg, prof: Profile) -> str:
+def convert_msg_to_json(msg, prof: Site) -> str:
     """json.dumps of the message's rows (to_row_dicts(time="ns")) and its patient_to_bed observations."""
     rec = parse_message(prof, msg)
     return json.dumps({"kind": rec.kind, "error": rec.error, "rows": rec.to_row_dicts(time="ns"),

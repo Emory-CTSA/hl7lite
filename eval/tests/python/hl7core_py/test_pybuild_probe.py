@@ -1,5 +1,5 @@
 """REQ-073 probe: inside eval/tests/python/hl7core_py (whose conftest imports hl7core), hl7core and its compiled _core come from the
-staged local build and the conftest's profile is the tests' hl7core.Profile. Run directly by
+staged local build and the conftest's profile is the tests' hl7core.Site. Run directly by
 eval/tests/python/unit/test_pybuild_guard.py::test_direct_path_run_uses_the_staged_build."""
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import hl7core
 
 
 def test_conftest_profile_and_core_come_from_the_staged_build(prof):  # frugal: verifies REQ-073
-    assert isinstance(prof, hl7core.Profile)
+    assert isinstance(prof, hl7core.Site)
     tree = os.environ.get("HL7CORE_PY_BUILD", "build")
     if tree == "installed":
         return

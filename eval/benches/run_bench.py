@@ -771,7 +771,7 @@ def _make_hl7core_py(task):
     (full-rows) or is counted as an error (grouped tasks). full's segments/obx are lexical on the raw text (SPEC.md)."""
     import numpy as np
     import hl7core as hc
-    prof = hc.load_profile(ROOT / "profiles" / "sites" / "emory.profile.json")
+    prof = hc.load_site(ROOT / "profiles" / "sites" / "emory.profile.json")
     sess = hc.Session(prof)
     hb = _scan_api()  # frugal: ISS-184  None: no scan hooks installed (the scan tasks are then unsupported)
     n = [0]

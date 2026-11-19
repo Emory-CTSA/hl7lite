@@ -17,7 +17,7 @@ def test_enum_name_groups_are_exposed():
     assert c.split_names() == ["auto", "blank", "mllp", "msh"]
     assert c.warn_names() == ["dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"]  # frugal: ISS-242
     assert c.type_names()[:2] == ["bool", "int8"] and "extras" in c.type_names()
-    assert c.profile_error_names()[0] == "ok" and "json_syntax" in c.profile_error_names()
+    assert c.site_error_names()[0] == "ok" and "json_syntax" in c.site_error_names()
     t = c.time_error_names()  # index = TimeErr; retired slots 7 and 8 are None
     assert len(t) == 10 and t[7] is None and t[8] is None and t[9] == "no_zone" and t[1] == "too_short"
     from hl7core.session import T, TYPE_NAMES  # frugal: ISS-243

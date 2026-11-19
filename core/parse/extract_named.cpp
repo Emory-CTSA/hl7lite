@@ -28,7 +28,7 @@ struct ParsePlanExtractor::SiteNamed {
 };
 void ParsePlanExtractor::SiteNamedDelete::operator()(SiteNamed* s) const noexcept { delete s; }
 
-void ParsePlanExtractor::open_site(std::shared_ptr<const Profile> profile, std::span<const std::string> outputs) {
+void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, std::span<const std::string> outputs) {
   const auto& fixed = SessionOutputs::fixed();
   auto fixed_index = [&](const std::string& n) {
     std::size_t k = 0;

@@ -26,7 +26,7 @@ struct Session::State {
   std::shared_ptr<BatchPool> pool_;   // frugal: ISS-237  recycled output columns (take())
   std::vector<RecordBatch*> ptrs_;    // out_ in take() order (store_outputs' batches); rebuilt when out_ is refilled
 
-  State(std::shared_ptr<const Profile> p, SessionOptions o) {
+  State(std::shared_ptr<const Site> p, SessionOptions o) {
     ex.open_site(std::move(p), std::move(o));
     pool_ = std::make_shared<BatchPool>(ex.site_bed_specs().size() + kSessionFixedOutputs);
     refill(out_, pool_, ex.site_bed_names(), ex.site_bed_specs(), nullptr);
@@ -46,7 +46,7 @@ struct Session::State {
   }
 };
 
-Session::Session(std::shared_ptr<const Profile> profile, SessionOptions opt)
+Session::Session(std::shared_ptr<const Site> profile, SessionOptions opt)
     : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
 Session::~Session() = default;
 Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) {
@@ -64,7 +64,7 @@ const SessionOutputs& Session::outputs() const {
 }
 const SessionReport& Session::report() const { return s_->ex.site_report(); }
 void Session::reset_report() { s_->ex.reset_site_report(); }
-const Profile& Session::profile() const { return s_->ex.site_profile(); }
+const Site& Session::site() const { return s_->ex.site(); }
 
 
 // frugal: ISS-225

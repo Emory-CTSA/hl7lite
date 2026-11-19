@@ -36,7 +36,7 @@ def emory_json():
 
 @pytest.fixture(scope="session")
 def prof():
-    return hc.load_profile(EMORY)
+    return hc.load_site(EMORY)
 
 
 @pytest.fixture(scope="session")
@@ -46,4 +46,4 @@ def neuro_prof(emory_json):
     d["dispatch"].insert(0, {"id": "neuro", "field": "OBR.4", "when": {"c1": "99999"}, "kind": "neuro",
                              "requires": {"field": "MSH.9", "when": {"c1": "ORU"}}})
     d["kinds"]["neuro"] = {"record": "numeric_sample", "map": "header"}
-    return hc.load_profile(d)
+    return hc.load_site(d)

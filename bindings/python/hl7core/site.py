@@ -14,12 +14,12 @@ class Error(ValueError):
     """hl7core binding error."""
 
 
-class ProfileError(Error):
+class SiteError(Error):
     """A profile that does not load or validate (incl. one without a `kinds` block). `.code`, `.path`, `.offset`."""
 
     def __init__(self, code: str, path: str = "", offset: int = 0, detail: str = ""):
         self.code, self.path, self.offset = code, path, offset
-        super().__init__(f"profile rejected: {code}" + (f" at {path}" if path else "") + (f" ({detail})" if detail else ""))
+        super().__init__(f"site rejected: {code}" + (f" at {path}" if path else "") + (f" ({detail})" if detail else ""))
 
 
 class MessageError(Error):
@@ -40,8 +40,8 @@ class KindInfo(NamedTuple):
 
 
 # frugal: ISS-132
-class Profile:
-    """Immutable, shareable profile (hl7core.load_profile)."""
+class Site:
+    """Immutable, shareable profile (hl7core.load_site)."""
 
     def __init__(self, raw, json_text: str):
         self._raw = raw
@@ -68,12 +68,12 @@ class Profile:
         return {n: _RECORD_NAMES[k] for n, _, _, k in self._raw.kinds() if k >= 0}
 
     def __repr__(self):
-        return f"Profile({self.name!r}, zone={self.zone!r})"
+        return f"Site({self.name!r}, zone={self.zone!r})"
 
 
 # frugal: ISS-132
-def load_profile(src) -> Profile:
-    """str path, PathLike, JSON text, bytes or dict -> Profile. Raises ProfileError."""
+def load_site(src) -> Site:
+    """str path, PathLike, JSON text, bytes or dict -> Site. Raises SiteError."""
     if isinstance(src, dict):
         text = json.dumps(src)
     elif isinstance(src, (bytes, bytearray)):
@@ -83,12 +83,12 @@ def load_profile(src) -> Profile:
             with open(os.fspath(src), encoding="utf-8") as f:
                 text = f.read()
         except OSError as e:
-            raise ProfileError("io", os.fspath(src), detail=e.strerror or "") from None
+            raise SiteError("io", os.fspath(src), detail=e.strerror or "") from None
     elif isinstance(src, str):
         text = src
     else:
-        raise TypeError("load_profile: path, JSON text or dict expected")
-    raw, code, path, offset = _core.profile_load(text)
+        raise TypeError("load_site: path, JSON text or dict expected")
+    raw, code, path, offset = _core.site_load(text)
     if raw is None:
-        raise ProfileError(code, path, offset)
-    return Profile(raw, text)
+        raise SiteError(code, path, offset)
+    return Site(raw, text)

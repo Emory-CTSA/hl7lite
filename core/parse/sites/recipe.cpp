@@ -44,7 +44,7 @@ bool ci_contains(std::string_view s, std::string_view p) {
 
 }  // namespace
 
-Resolver::Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries)
+Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries)
     : prof_(std::move(profile)), cap_(memo_entries) {
   for (const ValueRule& r : prof_->value_rules) {
     ParsePlanEntry e;

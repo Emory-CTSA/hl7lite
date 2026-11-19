@@ -19,7 +19,7 @@ Goals
   `adt_event` rows and `patient_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
 - G4 Times: profile zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
   `tz` required for site profiles); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
-- G5 Threading per docs/DESIGN.md: `Profile` shared and immutable; `Session` (message, resolver, time stream, builders,
+- G5 Threading per docs/DESIGN.md: `Site` shared and immutable; `Session` (message, resolver, time stream, builders,
   batches) per thread. The binding holds the GIL (open question Q27).
 Non-goals
 - Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core_testing`. Seeded synthetic batches (`hl7core_testing.fixture_batch`, extension `hl7core._testing`, built with the tests, not installed; ISS-182) are test support too; `hl7core.fixture_batch` and C `hl7c_fixture_batch` are gone from the library and the ABI.
@@ -34,7 +34,7 @@ Non-goals
 ```python
 import hl7core as hc
 
-prof = hc.load_profile(path_or_json)          # str path, PathLike, JSON text or dict -> Profile (immutable, shareable)
+prof = hc.load_site(path_or_json)          # str path, PathLike, JSON text or dict -> Site (immutable, shareable)
 prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)], family in bed|adt|patient
 # prof.recipe: no such call exists (planned, never built); recipe results are columns (bed_id, patient_id, ...)
 
@@ -54,7 +54,7 @@ out.message_unrouted: Batch                    # unknown dispatch, one row per m
 out.message_error: Batch                       # rejected message (utf8, parse, multiple_msh, missing_pid), whole text
 
 # no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core_testing
-hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" | "utc") -> np.ndarray[str]
+hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="site" | "utc") -> np.ndarray[str]
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
@@ -179,7 +179,7 @@ Per-message problems are values (Outcome/Report), never exceptions. `add()` (tha
 issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of that call: `dropped_no_pid`, `pid_conflict`,
 `no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
 `take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
-Errors: `hc.Error(ValueError)`; `hc.ProfileError(Error)` with `.code` / `.path` (load and validation, incl. a
+Errors: `hc.Error(ValueError)`; `hc.SiteError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
 ABI mismatch is `ImportError` at import (REQ-069).
 
@@ -190,7 +190,7 @@ variable; the sink is installed on every `Session` and `ParsePlanExtractor`, so 
 (the lines are formatted only for an anomaly, which is rare). The extractor's counters are `report()["time"]` too (nonzero keys
 only), now that `hl7c_parse_plan_extractor_counter` reports `time.*`.
 
-Profile: `dispatch` keeps its rule form; three additions replace hl7lite's hard-coded factory and `Signal` names.
+Site: `dispatch` keeps its rule form; three additions replace hl7lite's hard-coded factory and `Signal` names.
 
 ```yaml
 dispatch:                                    # per OBR for OBR.* rules (Q19), per message for MSH.* rules
@@ -231,7 +231,7 @@ names its record with `kinds.<k>.record` (was `output`), so the profile name and
 
 Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
-string column (O-8). The profile name is batch metadata (`Outputs.profile`), not a column.
+string column (O-8). The site name is batch metadata (`Outputs.site`), not a column.
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;
 `control_id str` MSH-10; `seq int32` row ordinal in message; `hl7_type str` MSH-9 W (dispatch reads c1/c2); `sending_app str?`
 MSH-3 W; `sending_facility str?` MSH-4 W; `processing_id str?` MSH-11 c1; `msg_profile str?` MSH-21 W (DV-13); `hospital str?`,
@@ -282,7 +282,7 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | hl7lite | hl7core | reason |
 |---|---|---|
 | msh_time | msg_time_ns (+ msg_tz_offset_min) | epoch ns; offset kept separately |
-| profile (MSH-21 first char) | msg_profile (MSH-21 W); the profile name is `Outputs.profile` | Q11, DV-13 |
+| profile (MSH-21 first char) | msg_profile (MSH-21 W); the site name is `Outputs.site` | Q11, DV-13 |
 | hl7_type (shaped str/list) | hl7_type raw text | Q30 |
 | control_id, deployment | control_id, processing_id (MSH-11 c1) | DV-13 |
 | hospital, bed_unit, bed_id | same (bed_common) + sending_facility (MSH-4 W), sending_app (MSH-3 W) | bed identity stays; Q12 |
@@ -373,7 +373,7 @@ H2 (C++, ISS-131), each step lands with its tests:
    ref_range), adt_event (+offset, keys, prior location, event_code_msh/_evn), candidate columns (hospital_pv1/_msh4,
    visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new patient_to_bed (no patient_bed_map);
    record_version bumps, regenerated `core/generated/records/`, digests, DDL.
-2. Profile: `kinds` and `requires` in the loader/validator (`profile.cpp`) and the `hl7core-profile` compiler;
+2. Site: `kinds` and `requires` in the loader/validator (`site.cpp`) and the `hl7core-profile` compiler;
    `profiles/vendors/ihe_pcd.yaml`, Emory `channel_to_type` table, recompiled `emory.profile.json`; PROFILES.md update.
 3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + patient_to_bed. Reuses from
    legacy_rows.cpp: MSH/PV1/PID header extraction through recipes, the time path (TimeParser + per-builder TimeResolver,
@@ -383,7 +383,7 @@ H2 (C++, ISS-131), each step lands with its tests:
 5. Waveform: sample-OBX selection and period (reused selection logic), samples via `decode_numbers(float*)`.
 6. Catch2 tests for patient_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
 H3 (ISS-132): C ABI 5 (`hl7c_profile_load/free` shared handle, `hl7c_session_create/add/add_buffer/take/report/reset`,
-kinds by name; ABI 4 symbols kept); pybind `Profile`, `Session`, `Batch` name access + numpy views,
+kinds by name; ABI 4 symbols kept); pybind `Site`, `Session`, `Batch` name access + numpy views,
 `to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `hl7core_testing.assign_patients` (reference join in numpy, rule in section 4; not in the public API); `hl7core_testing`
 (parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `eval/tests/python/hl7core_py/`.
 Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat

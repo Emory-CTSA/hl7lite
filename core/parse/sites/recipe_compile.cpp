@@ -2,33 +2,33 @@
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
-#include "profile_loader.hpp"
+#include "site_loader.hpp"
 
-namespace hl7core::profile_impl {
+namespace hl7core::site_impl {
 
 bool Loader::regex(std::string_view pat, bool icase, std::regex& re) {
-  if (!regex_in_subset(pat)) return fail(ProfileErr::bad_regex);
+  if (!regex_in_subset(pat)) return fail(SiteErr::bad_regex);
   try {
     auto flags = std::regex::ECMAScript;
     if (icase) flags |= std::regex::icase;
     re.assign(pat.data(), pat.size(), flags);
   } catch (const std::regex_error&) {
-    return fail(ProfileErr::bad_regex);
+    return fail(SiteErr::bad_regex);
   }
   return true;
 }
 
 bool Loader::field_ref(std::string_view s, FieldRef& out) {
   const auto dot = s.find('.');
-  if (dot == std::string_view::npos || dot == 0 || dot > 4) return fail(ProfileErr::bad_value);
+  if (dot == std::string_view::npos || dot == 0 || dot > 4) return fail(SiteErr::bad_value);
   std::uint32_t tag = 0;
   for (std::size_t i = 0; i < dot; ++i) {
     const char c = s[i];
-    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return fail(ProfileErr::bad_value);
+    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return fail(SiteErr::bad_value);
     tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(c)) << (8 * i);
   }
   std::uint32_t f;
-  if (!parse_uint(s.substr(dot + 1), f) || f == 0 || f > 9999) return fail(ProfileErr::bad_value);
+  if (!parse_uint(s.substr(dot + 1), f) || f == 0 || f > 9999) return fail(SiteErr::bad_value);
   out.tag = tag;
   out.field = f;
   return true;
@@ -104,17 +104,17 @@ bool Loader::matchers(Value spec, std::vector<Matcher>& out, CondInfo* info, boo
       m.op = Matcher::Op::in_table;
       m.table = p_.table_index(v.as_string());
       if (m.table == kNone) {
-        ok = fail(ProfileErr::unknown_table);
+        ok = fail(SiteErr::unknown_table);
         return;
       }
     } else {
-      ok = fail(ProfileErr::unknown_key);
+      ok = fail(SiteErr::unknown_key);
       return;
     }
     out.push_back(std::move(m));
   });
   if (!ok) return false;
-  if (out.size() == before) return fail(ProfileErr::bad_predicate);
+  if (out.size() == before) return fail(SiteErr::bad_predicate);
   return true;
 }
 
@@ -125,7 +125,7 @@ bool Loader::term_of(Value spec, const Ctx& c, Term& t, CondInfo& info, bool neg
   const Value of = spec.find("of");
   if (!of) {
     Seg s(*this, "of");
-    return fail(ProfileErr::missing_key);
+    return fail(SiteErr::missing_key);
   }
   {
     Seg s(*this, "of");
@@ -156,14 +156,14 @@ bool Loader::cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg) {
       kid.type = Cond::Type::count;
       auto one = [&](Value e) {
         if (!e.is_int() || e.as_int() < 1 || e.as_int() > static_cast<std::int64_t>(kMaxComponents)) {
-          ok = fail(e.is_int() ? ProfileErr::bad_value : ProfileErr::wrong_type);
+          ok = fail(e.is_int() ? SiteErr::bad_value : SiteErr::wrong_type);
           return;
         }
         kid.counts.push_back(static_cast<std::uint32_t>(e.as_int()));
         if (!neg) info.count_bound = std::max(info.count_bound, kid.counts.back());
       };
       if (v.is_array()) {
-        if (v.size() == 0) ok = fail(ProfileErr::bad_value);
+        if (v.size() == 0) ok = fail(SiteErr::bad_value);
         std::size_t j = 0;
         v.each([&](Value e) {
           if (!ok) return;
@@ -180,7 +180,7 @@ bool Loader::cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg) {
       }
       kid.type = k == "all" ? Cond::Type::and_ : Cond::Type::or_;
       if (v.size() == 0) {
-        ok = fail(ProfileErr::bad_predicate);
+        ok = fail(SiteErr::bad_predicate);
         return;
       }
       std::size_t j = 0;
@@ -215,7 +215,7 @@ bool Loader::cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg) {
       };
       if (v.is_array()) {
         if (v.size() == 0) {
-          ok = fail(ProfileErr::bad_predicate);
+          ok = fail(SiteErr::bad_predicate);
           return;
         }
         std::size_t j = 0;
@@ -236,7 +236,7 @@ bool Loader::cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg) {
       } else if (k.size() > 1 && k[0] == 'c' && all_digits(k.substr(1))) {
         std::uint32_t n;
         if (!parse_uint(k.substr(1), n) || n < 1 || n > kMaxComponents) {
-          ok = fail(ProfileErr::bad_predicate);
+          ok = fail(SiteErr::bad_predicate);
           return;
         }
         t.src = Term::Src::component;
@@ -244,7 +244,7 @@ bool Loader::cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg) {
       } else {
         const std::uint32_t o = set ? set->output_index(k) : kNone;
         if (o == kNone || !c.readable) {
-          ok = fail(ProfileErr::undefined_output);
+          ok = fail(SiteErr::undefined_output);
           return;
         }
         t.src = Term::Src::output;
@@ -297,8 +297,8 @@ bool Loader::head(std::string_view s, const Ctx& c, std::vector<Part>& out, bool
       std::size_t j = i + 1;
       while (j < s.size() && s[j] >= '0' && s[j] <= '9') ++j;
       std::uint32_t n;
-      if (j == i + 1 || !parse_uint(s.substr(i + 1, j - i - 1), n)) return fail(ProfileErr::bad_template);
-      if (n > c.comp_bound) return fail(ProfileErr::component_range);
+      if (j == i + 1 || !parse_uint(s.substr(i + 1, j - i - 1), n)) return fail(SiteErr::bad_template);
+      if (n > c.comp_bound) return fail(SiteErr::component_range);
       flush();
       Part p;
       p.kind = Part::Kind::component;
@@ -312,11 +312,11 @@ bool Loader::head(std::string_view s, const Ctx& c, std::vector<Part>& out, bool
         continue;
       }
       const auto close = s.find('}', i);
-      if (close == std::string_view::npos) return fail(ProfileErr::bad_template);
+      if (close == std::string_view::npos) return fail(SiteErr::bad_template);
       const std::string_view name = s.substr(i + 1, close - i - 1);
-      if (!is_ident(name)) return fail(ProfileErr::bad_template);
+      if (!is_ident(name)) return fail(SiteErr::bad_template);
       const std::uint32_t o = set ? set->output_index(name) : kNone;
-      if (o == kNone || o >= c.avail.size() || !c.avail[o]) return fail(ProfileErr::undefined_output);
+      if (o == kNone || o >= c.avail.size() || !c.avail[o]) return fail(SiteErr::undefined_output);
       flush();
       Part p;
       p.kind = Part::Kind::output;
@@ -324,7 +324,7 @@ bool Loader::head(std::string_view s, const Ctx& c, std::vector<Part>& out, bool
       out.push_back(std::move(p));
       i = close;
     } else if (ch == '}') {
-      if (nx != '}') return fail(ProfileErr::bad_template);
+      if (nx != '}') return fail(SiteErr::bad_template);
       lit += '}';
       ++i;
     } else if (ch == '%') {
@@ -333,8 +333,8 @@ bool Loader::head(std::string_view s, const Ctx& c, std::vector<Part>& out, bool
         ++i;
         continue;
       }
-      if (nx < '0' || nx > '9') return fail(ProfileErr::bad_template);
-      if (c.groups < 0 || nx - '0' > c.groups) return fail(ProfileErr::bad_capture);
+      if (nx < '0' || nx > '9') return fail(SiteErr::bad_template);
+      if (c.groups < 0 || nx - '0' > c.groups) return fail(SiteErr::bad_capture);
       flush();
       Part p;
       p.kind = Part::Kind::capture;
@@ -423,9 +423,9 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
   std::vector<Arg> args;
   bool ok;
   split_call(seg, name, args, ok);
-  if (!ok) return fail(ProfileErr::bad_template);
+  if (!ok) return fail(SiteErr::bad_template);
   auto arity = [&](std::size_t lo, std::size_t hi) {
-    return args.size() >= lo && args.size() <= hi ? true : fail(ProfileErr::bad_template);
+    return args.size() >= lo && args.size() <= hi ? true : fail(SiteErr::bad_template);
   };
   auto arg_head = [&](const Arg& a, std::vector<Part>& dst) {
     std::size_t used;
@@ -443,7 +443,7 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
   if (name == "take_before") {
     s.op = Op::take_before;
     if (!arity(1, 1)) return false;
-    if (args[0].text.empty()) return fail(ProfileErr::bad_value);
+    if (args[0].text.empty()) return fail(SiteErr::bad_value);
     s.text = args[0].text;
     return true;
   }
@@ -451,13 +451,13 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
     s.op = Op::table_lookup;
     if (!arity(1, 3)) return false;
     s.ref = p_.table_index(args[0].text);
-    if (s.ref == kNone) return fail(ProfileErr::unknown_table);
+    if (s.ref == kNone) return fail(SiteErr::unknown_table);
     s.has_default = true;
     if (args.size() > 1 && !arg_head(args[1], s.arg)) return false;
     if (args.size() > 2) {
       std::uint32_t col;
-      if (args[2].quoted || !parse_uint(args[2].text, col)) return fail(ProfileErr::bad_template);
-      if (col > 1000) return fail(ProfileErr::bad_value);
+      if (args[2].quoted || !parse_uint(args[2].text, col)) return fail(SiteErr::bad_template);
+      if (col > 1000) return fail(SiteErr::bad_value);
       s.n = col;
     }
     return true;
@@ -466,9 +466,9 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
     s.op = Op::recipe;
     if (!arity(2, 3)) return false;
     s.ref = p_.recipe_index(args[0].text);
-    if (s.ref == kNone) return fail(ProfileErr::unknown_recipe);
+    if (s.ref == kNone) return fail(SiteErr::unknown_recipe);
     s.out = p_.recipes[s.ref].output_index(args[1].text);
-    if (s.out == kNone) return fail(ProfileErr::undefined_output);
+    if (s.out == kNone) return fail(SiteErr::undefined_output);
     if (args.size() > 2) {
       s.has_default = true;
       if (!arg_head(args[2], s.arg)) return false;
@@ -479,7 +479,7 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
     }
     return true;
   }
-  return fail(ProfileErr::unknown_transform);
+  return fail(SiteErr::unknown_transform);
 }
 
 bool Loader::steps(std::string_view s, const Ctx& c, std::vector<Step>& out) {
@@ -496,10 +496,10 @@ bool Loader::steps(std::string_view s, const Ctx& c, std::vector<Step>& out) {
       if (ch == '\'') q = !q;
       if (ch != '|' || q) continue;
     } else if (q) {
-      return fail(ProfileErr::bad_template);
+      return fail(SiteErr::bad_template);
     }
     const std::string_view seg = trim(s.substr(b, i - b));
-    if (seg.empty()) return fail(ProfileErr::bad_template);
+    if (seg.empty()) return fail(SiteErr::bad_template);
     Step st;
     if (!step(seg, c, st)) return false;
     out.push_back(std::move(st));
@@ -533,7 +533,7 @@ bool Loader::assigns(Value obj, std::uint32_t set, const Ctx& base, std::vector<
     Seg s(*this, i++, true);
     const std::uint32_t o = rs.output_index(k);
     if (o == kNone) {
-      ok = fail(ProfileErr::undefined_output);
+      ok = fail(SiteErr::undefined_output);
       return;
     }
     if (!want(v, Kind::string)) {
@@ -582,7 +582,7 @@ bool Loader::then_list(Value v, std::uint32_t set, std::vector<ThenStep>& out) {
     const Value set_v = e.find("set");
     Seg ss(*this, "set");
     if (!set_v) {
-      ok = fail(ProfileErr::missing_key);
+      ok = fail(SiteErr::missing_key);
       return;
     }
     if (!assigns(set_v, set, c, t.set, false)) {
@@ -590,7 +590,7 @@ bool Loader::then_list(Value v, std::uint32_t set, std::vector<ThenStep>& out) {
       return;
     }
     if (t.set.empty()) {
-      ok = fail(ProfileErr::bad_value);
+      ok = fail(SiteErr::bad_value);
       return;
     }
     out.push_back(std::move(t));
@@ -606,7 +606,7 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
   for (std::size_t j = 0; j < k; ++j)
     if (rs.rules[j].id == out.id) {
       Seg s(*this, "id");
-      return fail(ProfileErr::duplicate_id);
+      return fail(SiteErr::duplicate_id);
     }
   Ctx c;
   c.set = set;
@@ -623,7 +623,7 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
     const Value a = whens[j];
     const bool same = (!a && !w) || (!a && w.is_object() && w.size() == 0) || (!w && a.is_object() && a.size() == 0) ||
                       (a && w && json::equal(a, w));
-    if (same) return fail(ProfileErr::shadowed_rule);
+    if (same) return fail(SiteErr::shadowed_rule);
   }
   whens.push_back(w);
   if (const Value f = r.find("fail")) {
@@ -632,8 +632,8 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
     out.fail = f.as_bool();
   }
   const Value take = r.find("take"), then = r.find("then");
-  if (out.fail && (take || then)) return fail(ProfileErr::bad_value);
-  if (!out.fail && !take) return fail(ProfileErr::bad_value);
+  if (out.fail && (take || then)) return fail(SiteErr::bad_value);
+  if (!out.fail && !take) return fail(SiteErr::bad_value);
   c.comp_bound = info.count_bound ? info.count_bound : rs.max_components;
   c.groups = info.groups;
   if (take) {
@@ -648,4 +648,4 @@ bool Loader::rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>&
   return true;
 }
 
-}  // namespace hl7core::profile_impl
+}  // namespace hl7core::site_impl

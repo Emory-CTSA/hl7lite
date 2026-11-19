@@ -15,7 +15,7 @@
 #include "coding.hpp"
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/sites/json.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "profile_yaml.hpp"
 
@@ -72,7 +72,7 @@ string mini(const string& rules_yaml) {
   return "name: t\nrecipes:\n  r:\n    outputs: [o]\n    rules:\n" + rules_yaml;
 }
 
-std::vector<string> rule_ids(const Profile& p, const char* set = "r") {
+std::vector<string> rule_ids(const Site& p, const char* set = "r") {
   std::vector<string> ids;
   for (const Rule& r : p.recipe(set)->rules) ids.push_back(r.id);
   return ids;
@@ -134,16 +134,16 @@ TEST_CASE("profile tool: site_a.yaml compiles to the site_a.json profile", "[pro
   CHECK(again.json == c.json);
 
   // through the loader the two profiles behave the same: same examples pass, same sizes
-  LoadResult ref = load_profile(slurp(kFix + "/site_a.json"));
+  LoadResult ref = load_site(slurp(kFix + "/site_a.json"));
   REQUIRE(ref.ok());
-  CHECK(ref.profile->recipes.size() == c.profile->recipes.size());
-  CHECK(ref.profile->tables.size() == c.profile->tables.size());
-  CHECK(ref.profile->vendors.size() == c.profile->vendors.size());
-  CHECK(ref.profile->dispatch.size() == c.profile->dispatch.size());
+  CHECK(ref.site->recipes.size() == c.profile->recipes.size());
+  CHECK(ref.site->tables.size() == c.profile->tables.size());
+  CHECK(ref.site->vendors.size() == c.profile->vendors.size());
+  CHECK(ref.site->dispatch.size() == c.profile->dispatch.size());
   std::vector<Example> ref_examples;
-  REQUIRE(parse_examples(*ref.profile, slurp(kFix + "/site_a.json"), ref_examples).ok());
+  REQUIRE(parse_examples(*ref.site, slurp(kFix + "/site_a.json"), ref_examples).ok());
   CHECK(ref_examples.size() == 21);
-  CHECK(check_examples(ref.profile, ref_examples).empty());   // frugal: verifies REQ-021 (the fixture examples cover every legacy construct)
+  CHECK(check_examples(ref.site, ref_examples).empty());   // frugal: verifies REQ-021 (the fixture examples cover every legacy construct)
   CHECK(check_examples(c.profile, c.examples).empty());
 }
 
@@ -185,7 +185,7 @@ TEST_CASE("profile tool: layer merge ops", "[profile_tool]") {
   const ToolError e = check_yaml(t.path("site.yaml"), opt, c);
   INFO(e.code << " " << e.path << " " << e.file);
   REQUIRE(e.ok());
-  const Profile& p = *c.profile;
+  const Site& p = *c.profile;
   // base applied once although both mid and site extend it; layer names recorded in application order
   CHECK(c.layers == std::vector<string>{"base", "mid", "site"});
   // rules: base a,b,c -> mid: a, a2, b (c gone) -> site: a replaced in place, then z, y appended, pre_z before z
@@ -302,7 +302,7 @@ TEST_CASE("profile tool: kinds merge by name then key, requires compiles", "[pro
   const ToolError e = check_yaml(t.path("site.yaml"), Options{}, c);
   INFO(e.code << " " << e.path << " " << e.file);
   REQUIRE(e.ok());
-  const Profile& p = *c.profile;
+  const Site& p = *c.profile;
   REQUIRE(p.dispatch.size() == 2);
   CHECK(p.dispatch[0].id == "neuro");
   CHECK(p.dispatch[1].has_requires);
@@ -448,7 +448,7 @@ TEST_CASE("profile tool: compile writes canonical json the loader accepts", "[pr
   REQUIRE(r.rc == 0);
   CHECK(r.out.find("ok: site_a, layers 3, examples 21") != string::npos);
   const string js = slurp(out);
-  CHECK(load_profile(js).ok());
+  CHECK(load_site(js).ok());
   // a failing compile leaves no file
   const string bad = t.path("bad.json");
   CHECK(cli({"compile", kFix + "/yaml/err_bad_regex.yaml", "-o", bad}).rc == 1);
@@ -660,10 +660,10 @@ string ex_doc(const string& extra) {
 }
 ToolError parse_ex(const string& examples, std::vector<Example>* out = nullptr) {
   const string doc = ex_doc(R"(,"examples":)" + examples);
-  const LoadResult lr = load_profile(doc);
+  const LoadResult lr = load_site(doc);
   REQUIRE(lr.ok());
   std::vector<Example> tmp;
-  return parse_examples(*lr.profile, doc, out ? *out : tmp);
+  return parse_examples(*lr.site, doc, out ? *out : tmp);
 }
 }  // namespace
 

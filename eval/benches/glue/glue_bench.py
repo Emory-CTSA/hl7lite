@@ -40,7 +40,7 @@ class PybindAdapter:
     def __init__(self, js: str):
         from hl7core import _core
 
-        prof, status, path, _ = _core.profile_load(js)
+        prof, status, path, _ = _core.site_load(js)
         if prof is None:
             raise ValueError(f"profile: {status} {path}")
         self.s = _core.Session(prof)

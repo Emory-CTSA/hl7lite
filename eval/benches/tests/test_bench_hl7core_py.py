@@ -103,7 +103,7 @@ def test_hl7core_py_parse_task_has_a_maker(monkeypatch, task):
     import types
     calls = []
     hc = types.ModuleType("hl7core")
-    hc.load_profile = lambda p: None
+    hc.load_site = lambda p: None
     hc.Session = lambda prof: None
     hb = types.SimpleNamespace(SCAN_MODES=("tokenize-pure",), scan_one=lambda m, md: (calls.append(md), (1, 0, 3, 0, 0, 0, 0))[1])
     monkeypatch.setitem(__import__("sys").modules, "hl7core", hc)

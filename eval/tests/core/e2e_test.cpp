@@ -14,7 +14,7 @@
 #include "hl7core/parse/dispatch/engines/cmp.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
@@ -141,8 +141,8 @@ std::size_t ntok(std::string_view f) {   // non-empty pieces between ~ ^ &
 }
 
 struct Rig {
-  LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
-  TimeParser tp{*lr.profile};
+  LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
+  TimeParser tp{*lr.site};
   EngineContext ctx{tp};
   ParsePlanExtractor ex{ctx};
   Message m;

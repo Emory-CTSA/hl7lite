@@ -58,7 +58,7 @@ def ref_stays(v, *msgs):
 @lru_cache(maxsize=1)
 def _prof():
     import hl7core as hc
-    return hc.load_profile(EMORY)
+    return hc.load_site(EMORY)
 
 
 def core(*msgs):

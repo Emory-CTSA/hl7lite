@@ -35,7 +35,7 @@ def _group(name, d):
 
 
 def run_session(fx):
-    s = hl7core.Session(hl7core.load_profile(PROFILE))
+    s = hl7core.Session(hl7core.load_site(PROFILE))
     out = []
     for i, (name, msg) in enumerate(fx):
         o = s.add(msg, i)

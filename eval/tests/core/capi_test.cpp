@@ -14,7 +14,7 @@
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/cabi/hl7core_c.h"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/generated/records/records.hpp"
 
 // frugal: verifies REQ-027
@@ -187,9 +187,9 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   CHECK(hl7c_parse_plan_extractor_set_extras(e, 4).code == HL7C_OK);
 
   // the C++ reference
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.profile);
+  TimeParser tp(*lr.site);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   ParsePlanExtractor::StoreBinding sb;
@@ -345,9 +345,9 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Par
   CHECK(hl7c_parse_plan_extractor_set_dictionaries(e, 16).code == HL7C_E_RANGE);
   CHECK(hl7c_parse_plan_extractor_set_extras(e, 8).code == HL7C_OK);
 
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.profile);
+  TimeParser tp(*lr.site);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   K sb;
@@ -953,9 +953,9 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_sto
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, HL7C_ITEM_ROW_ORDINAL)) == "row_ordinal");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_ITEM_KIND, HL7C_ITEM_RECORD_LENGTH)) == "record_length");
 
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.profile);
+  TimeParser tp(*lr.site);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   SB sb;

@@ -179,11 +179,11 @@ CsvError compile_coding_csv(std::string_view csv, std::uint32_t version, std::st
 // ---- profile pins ----------------------------------------------------------------------------------------------------
 
 // frugal: REQ-038
-ProfileError load_pinned_coding(const Profile& profile, std::span<const std::string> dirs, LoadedCoding& out) {
+SiteError load_pinned_coding(const Site& profile, std::span<const std::string> dirs, LoadedCoding& out) {
   namespace fs = std::filesystem;
   out = {};
-  ProfileError err;
-  auto fail = [&](ProfileErr c, std::size_t i) {
+  SiteError err;
+  auto fail = [&](SiteErr c, std::size_t i) {
     err.code = c;
     err.path = "/coding/" + std::to_string(i);
     return err;
@@ -202,7 +202,7 @@ ProfileError load_pinned_coding(const Profile& profile, std::span<const std::str
         if (fs::exists(cand, ec)) { path = cand.string(); break; }
       }
     }
-    if (path.empty()) return fail(ProfileErr::coding_missing, i);
+    if (path.empty()) return fail(SiteErr::coding_missing, i);
     CodingExpect ex;
     ex.sha256 = ref.sha256;
     // the pinned version is the decimal release number; anything else cannot match
@@ -212,15 +212,15 @@ ProfileError load_pinned_coding(const Profile& profile, std::span<const std::str
       dec = dec && ch >= '0' && ch <= '9';
       if (dec) v = v * 10 + std::uint64_t(ch - '0');
     }
-    if (!dec) return fail(ProfileErr::coding_version_mismatch, i);
+    if (!dec) return fail(SiteErr::coding_version_mismatch, i);
     ex.check_version = true;
     ex.version = static_cast<std::uint32_t>(v);
     CodingTable t;
     switch (t.open(path.c_str(), ex)) {
       case CodingErr::ok: break;
-      case CodingErr::missing: return fail(ProfileErr::coding_missing, i);
-      case CodingErr::version_mismatch: return fail(ProfileErr::coding_version_mismatch, i);
-      default: return fail(ProfileErr::coding_hash_mismatch, i);  // bad magic, damaged or different content
+      case CodingErr::missing: return fail(SiteErr::coding_missing, i);
+      case CodingErr::version_mismatch: return fail(SiteErr::coding_version_mismatch, i);
+      default: return fail(SiteErr::coding_hash_mismatch, i);  // bad magic, damaged or different content
     }
     std::size_t k = 0;
     while (k < out.ids.size() && out.ids[k] != ref.id) ++k;
@@ -229,7 +229,7 @@ ProfileError load_pinned_coding(const Profile& profile, std::span<const std::str
       out.sets.emplace_back();
       out.sets[k].set_base(std::move(t));
     } else if (!out.sets[k].add_overlay(std::move(t))) {
-      return fail(ProfileErr::bad_value, i);  // overlay with other columns than its base
+      return fail(SiteErr::bad_value, i);  // overlay with other columns than its base
     }
   }
   return err;

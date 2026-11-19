@@ -705,11 +705,11 @@ std::vector<std::string> default_dirs(const std::string& root_file, const Option
   return {d.string(), (d / "..").string()};  // the file's directory and its parent (profiles/ for profiles/sites/x.yaml)
 }
 
-ToolError from_profile_error(const ProfileError& pe) {
+ToolError from_profile_error(const SiteError& pe) {
   ToolError e;
-  e.code = profile_err_name(pe.code);
+  e.code = site_err_name(pe.code);
   e.path = pe.path;
-  if (pe.code == ProfileErr::json_syntax) e.detail = pe.json_error;
+  if (pe.code == SiteErr::json_syntax) e.detail = pe.json_error;
   return e;
 }
 
@@ -773,12 +773,12 @@ static ToolError finish_examples(Compiled& c, std::string_view doc, const Option
 // frugal: REQ-038
 ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   if (ToolError e = compile_yaml(path, opt, c); !e.ok()) return e;
-  LoadResult lr = load_profile(c.json);
+  LoadResult lr = load_site(c.json);
   if (!lr.ok()) return from_profile_error(lr.error);
-  c.profile = lr.profile;
+  c.profile = lr.site;
   const std::vector<std::string> dirs = default_dirs(path, opt);
   LoadedCoding lc;
-  if (ProfileError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+  if (SiteError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
   return finish_examples(c, c.examples_doc, opt);
 }
 
@@ -792,18 +792,18 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
       return e;
     }
     c.json.assign(std::istreambuf_iterator<char>(f), {});
-    LoadResult lr = load_profile(c.json);
+    LoadResult lr = load_site(c.json);
     if (!lr.ok()) {
       ToolError e = from_profile_error(lr.error);
       e.file = path;
       return e;
     }
-    c.profile = lr.profile;
+    c.profile = lr.site;
     const fs::path d = fs::path(path).parent_path();
     LoadedCoding lc;
     std::vector<std::string> dirs = opt.search_dirs;
     if (dirs.empty()) dirs = {d.empty() ? "." : d.string(), (d / "..").string()};
-    if (ProfileError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+    if (SiteError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
     c.examples_doc = c.json;  // frugal: ISS-286  a compiled JSON may still carry `examples` (older files)
     ToolError e = finish_examples(c, c.examples_doc, opt);
     if (!e.ok()) e.file = path;
@@ -814,15 +814,15 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
 
 // frugal: ISS-286
 // frugal: REQ-019
-ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Example>& out) {
+ToolError parse_examples(const Site& p, std::string_view doc, std::vector<Example>& out) {
   using json::Kind;
   using json::Value;
   out.clear();
   ToolError err;
   std::string path = "/examples";
-  auto fail = [&](ProfileErr c) {
+  auto fail = [&](SiteErr c) {
     if (err.ok()) {
-      err.code = profile_err_name(c);
+      err.code = site_err_name(c);
       err.path = path;
     }
     return false;
@@ -834,8 +834,8 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
     if (!v) return true;
     const std::size_t n = path.size();
     path += std::string("/") + key;
-    bool ok = v.kind() == Kind::string ? true : fail(ProfileErr::wrong_type);
-    if (ok && nonempty && v.as_string().empty()) ok = fail(ProfileErr::bad_value);
+    bool ok = v.kind() == Kind::string ? true : fail(SiteErr::wrong_type);
+    if (ok && nonempty && v.as_string().empty()) ok = fail(SiteErr::bad_value);
     if (ok) {
       dst = std::string(v.as_string());
       present = true;
@@ -852,7 +852,7 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
   const Value list = root ? root.find("examples") : Value();
   if (!list) return {};
   if (list.kind() != Kind::array) {
-    fail(ProfileErr::wrong_type);
+    fail(SiteErr::wrong_type);
     return err;
   }
   std::unordered_set<std::string> ids;
@@ -866,14 +866,14 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
       ok = r;
       if (r) path.resize(base);
     };
-    if (e.kind() != Kind::object) return done(fail(ProfileErr::wrong_type));
+    if (e.kind() != Kind::object) return done(fail(SiteErr::wrong_type));
     {
       static constexpr std::string_view allowed[] = {"id", "set", "in", "code", "rule", "out"};
       std::size_t k = 0;
       e.each_member([&](std::string_view key, Value) {
         if (err.ok() && std::find(std::begin(allowed), std::end(allowed), key) == std::end(allowed)) {
           path += "/[" + std::to_string(k) + "]";
-          fail(ProfileErr::unknown_key);
+          fail(SiteErr::unknown_key);
         }
         ++k;
       });
@@ -885,34 +885,34 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
     if (!opt_string(e, "id", x.id, present, true)) return done(false);
     if (present && !ids.insert(x.id).second) {
       path += "/id";
-      return done(fail(ProfileErr::duplicate_id));
+      return done(fail(SiteErr::duplicate_id));
     }
     if (!opt_string(e, "set", set_name, present, true)) return done(false);
     if (!present) {
       path += "/set";
-      return done(fail(ProfileErr::missing_key));
+      return done(fail(SiteErr::missing_key));
     }
     for (std::size_t r = 0; r < p.recipes.size(); ++r)
       if (p.recipes[r].name == set_name) x.set = static_cast<std::uint32_t>(r);
     if (x.set == kNone) {
       path += "/set";
-      return done(fail(ProfileErr::unknown_recipe));
+      return done(fail(SiteErr::unknown_recipe));
     }
     if (!opt_string(e, "in", x.input, present, false)) return done(false);  // "in" may be empty (the empty-field case)
     if (!present) {
       path += "/in";
-      return done(fail(ProfileErr::missing_key));
+      return done(fail(SiteErr::missing_key));
     }
     if (!opt_string(e, "code", x.expect_code, present, true)) return done(false);
     if (present && x.expect_code != "ok" && x.expect_code != "no_match" && x.expect_code != "rule_failed") {
       path += "/code";
-      return done(fail(ProfileErr::bad_value));
+      return done(fail(SiteErr::bad_value));
     }
     if (!present) x.expect_code = "ok";
     if (!opt_string(e, "rule", x.expect_rule, present, true)) return done(false);
     if (const Value o = e.find("out")) {
       path += "/out";
-      if (o.kind() != Kind::object) return done(fail(ProfileErr::wrong_type));
+      if (o.kind() != Kind::object) return done(fail(SiteErr::wrong_type));
       std::size_t j = 0;
       bool oo = true;
       o.each_member([&](std::string_view name, Value val) {
@@ -921,9 +921,9 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
         path += "/[" + std::to_string(j++) + "]";
         const std::uint32_t idx = p.recipes[x.set].output_index(name);
         if (idx == kNone) {
-          oo = fail(ProfileErr::undefined_output);
+          oo = fail(SiteErr::undefined_output);
         } else if (val.kind() != Kind::string) {
-          oo = fail(ProfileErr::wrong_type);
+          oo = fail(SiteErr::wrong_type);
         } else {
           x.out.emplace_back(idx, std::string(val.as_string()));
           path.resize(n);
@@ -938,7 +938,7 @@ ToolError parse_examples(const Profile& p, std::string_view doc, std::vector<Exa
 }
 
 // frugal: DES-021
-std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile, const std::vector<Example>& examples) {
+std::vector<ExampleFailure> check_examples(std::shared_ptr<const Site> profile, const std::vector<Example>& examples) {
   std::vector<ExampleFailure> bad;
   Resolver r(profile, 0);
   for (std::size_t i = 0; i < examples.size(); ++i) {

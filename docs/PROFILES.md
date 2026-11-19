@@ -3,7 +3,7 @@
 A profile holds the vendor and site rules for one institution as data: how a field such as PV1.3 is split into
 named values, which table maps a unit to a canonical name, which code table a vendor uses, and which message kind an
 OBR.4 value means. Profiles are authored in YAML in layers (base, vendor, site, overlay), compiled offline into one
-canonical JSON file, and loaded by the core with `load_profile()` (`core/parse/sites/include/hl7core/parse/sites/profile.hpp`). The core has
+canonical JSON file, and loaded by the core with `load_site()` (`core/parse/sites/include/hl7core/parse/sites/site.hpp`). The core has
 no YAML or JSON dependency; `core/parse/sites/json.cpp` is a strict RFC 8259 reader (duplicate keys, lone surrogates,
 invalid UTF-8, trailing commas and nesting beyond 64 levels are errors).
 
@@ -59,7 +59,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `header` | object | (DES-056) header recipe slots `pv1_3`, `pid_3`, `pid_5`, `pid_18`, each `{field, recipe, outputs}`: `field` a field reference (`PID.3`), `recipe` an existing recipe set, `outputs` 1..3 output names of that set, in slot order. An omitted slot keeps its default (`PV1.3` -> `pv1_3` [hospital, unit, bed]; `PID.3` -> `pid_3` [mrn]; `PID.5` -> `pid_5` [last_name, first_name, middle_initial]; `PID.18` -> `pid_18` [visit]). The session's recipe input reads the slot's `field`, which must stay in its default segment (else `Session` throws `invalid_argument`); the raw columns (`bed_raw`, `patient_id_raw`, `patient_name`) keep PV1-3, PID-3, PID-5 |
 | `rejects` | array | (DES-056) the reject codes that apply, from `utf8`, `parse`, `multiple_msh`, `missing_pid`; default all four. `utf8` and `parse` are mandatory (a list without one is `missing_key` at `/rejects`); only `multiple_msh` and `missing_pid` may be left out. Unknown or repeated code: `bad_value` |
 | `examples` | array | [executable examples](#examples): read by the profile tool only; the runtime loader ignores the key (a compiled profile carries none) |
-| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`) opens and verifies the files |
+| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_site` only format-checks it; the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`) opens and verifies the files |
 
 `tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
 (integer, -1439..1439, for hosts without tzdata). Real UTC offsets are multiples of 15 minutes (`-0500`, `+0530`,
@@ -80,7 +80,7 @@ the fold window at hand (60 for America/New_York, 30 for Australia/Lord_Howe), n
 | `sender_stats_half_life_hours` | integer 1..8760 | 24 | half-life, in the sender's MSH-7 time, of its learned delay and gap (rule 3) |
 
 A site profile must have `tz` (ISS-119): the compiler rejects a root layer that `extends` other layers without its own
-`tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_profile` rejects a compiled
+`tz` (`missing_key` at `/tz`; inheriting the base layer's UTC does not count), and `load_site` rejects a compiled
 profile whose `layers` lists two or more layers and has no `tz`. Base and other extended layers may omit it.
 
 DST (ISS-119, REQ-020). An offset-less local time is read in the profile zone with its DST rules; a timestamp with an
@@ -122,7 +122,7 @@ without an offset) is 23:59:59 plus one second: next-day 00:00:00 with the same 
 normal zone resolution (gap, fold, `TimeResolver`) like any other local time; the reported offset is that of the resulting
 instant. Every other second 60 or 61 stays `bad_time`; short forms without seconds are unaffected.
 
-`TimeParser(const Profile&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
+`TimeParser(const Site&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
 in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `out_of_range`, `no_zone`, ...), never an
 exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
 there is no `tz`. No process-global `TZ` is touched, so profiles with different zones coexist in one process, and one
@@ -232,7 +232,7 @@ quotes is literal.
 
 Applied left to right to the value built so far. The vocabulary is fixed at these four (R7: exactly what the shipped
 profiles use); any other name, including the removed `trim`, `upper`, `lower`, `prefix`, `suffix`, `replace`,
-`zero_pad`, `int_pad` and `take_after`, is `unknown_transform` from both `load_profile` and `hl7core-profile`.
+`zero_pad`, `int_pad` and `take_after`, is `unknown_transform` from both `load_site` and `hl7core-profile`.
 
 | transform | effect |
 |---|---|
@@ -296,7 +296,7 @@ with their tag; the bed-centric builder calls it once per OBR, so one message ma
 ## Kinds
 
 `kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch (message) kind name to the record it fills and its options,
-read by Session (`core/parse/include/hl7core/parse/session.hpp`); `load_profile` does not require it, Session does.
+read by Session (`core/parse/include/hl7core/parse/session.hpp`); `load_site` does not require it, Session does.
 
 ```json
 "kinds": {
@@ -343,7 +343,7 @@ from YAML or from a JSON profile's `examples` key. The runtime loader ignores th
 
 ## Errors and validation
 
-`load_profile` returns a `ProfileError {code, path}` and never throws. The path is JSON-pointer-like
+`load_site` returns a `SiteError {code, path}` and never throws. The path is JSON-pointer-like
 (`/recipes/[0]/rules/2/take/[1]`): fixed words are schema keys, numbers are array indexes and `[i]` is the member index
 of an object member whose name you chose. Neither the code nor the path ever contains text from the profile. One code
 per defect class:
@@ -363,25 +363,25 @@ per defect class:
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
 | `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
 | `recipe_cycle` | `recipe()` calls that recurse |
-| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`), not `load_site()` (see [Coding tables](#coding-tables)) |
 
 ## Running a profile
 
 ```cpp
-LoadResult lr = load_profile(json);               // lr.profile is shared_ptr<const Profile>, immutable
-Resolver r(lr.profile);                           // one per thread; memo of 4096 inputs per recipe set
+LoadResult lr = load_site(json);               // lr.site is shared_ptr<const Site>, immutable
+Resolver r(lr.site);                           // one per thread; memo of 4096 inputs per recipe set
 const Result& res = r.resolve("pv1_3", field_text, msg.separators());
 if (res.ok()) use(res.get("unit"));               // res.code, res.rule_id: codes and ids only
 ```
 
 `resolve` memoizes by input text in a bounded per-set table (FIFO eviction): a hit allocates nothing and returns a
 reference that stays valid until the next `resolve` on that Resolver. Memoized and unmemoized results are identical.
-The `Profile` is immutable and shared by all threads; each thread owns its `Resolver`.
+The `Site` is immutable and shared by all threads; each thread owns its `Resolver`.
 
 ## Authoring in YAML
 
 A profile is authored in YAML with the same structure and key names as the compiled JSON above, plus `extends`. The
-compile tool merges the layers, writes canonical JSON and runs `load_profile` on it, so every validator class above is
+compile tool merges the layers, writes canonical JSON and runs `load_site` on it, so every validator class above is
 enforced. Differences from the compiled form:
 
 - `profile_format` defaults to 1 and `layers` is computed (an authored `layers` is ignored).

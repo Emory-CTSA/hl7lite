@@ -93,7 +93,7 @@ HL7C_API const char* hl7c_schema_json(int64_t* len);
 typedef enum hl7c_enum_group {
   HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
   HL7C_ENUM_SESSION_ERROR = 1, /* session error codes of hl7c_outcome.error (HL7C_SESSION_OK, HL7C_SESSION_UTF8, ...) */
-  HL7C_ENUM_SITE_ERROR = 2,    /* hl7c_site_error.code (ProfileErr) */
+  HL7C_ENUM_SITE_ERROR = 2,    /* hl7c_site_error.code (SiteErr) */
   HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
   HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
                                   6 "text", 7 "fill" (not bindable), 8 "row_ordinal" .. 11 "record_length") */
@@ -199,7 +199,7 @@ typedef struct hl7c_site hl7c_site;
 typedef struct hl7c_session hl7c_session;
 
 typedef struct hl7c_site_error {   /* detail of an HL7C_E_SITE status */
-  int32_t code;        /* ProfileErr value (0 ok) */
+  int32_t code;        /* SiteErr value (0 ok) */
   const char* name;    /* its name, static text ("ok", "missing_key", ...) */
   int64_t offset;      /* json_syntax only: byte offset */
   char path[256];      /* JSON pointer of the offending node ("/kinds"), NUL-terminated, truncated to fit */

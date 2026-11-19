@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from hl7core.session import INT64_MIN, Profile, Session, load_profile, parse_message
+from hl7core.session import INT64_MIN, Site, Session, load_site, parse_message
 
 log = logging.getLogger(__name__)
 
@@ -52,17 +52,17 @@ def _skip(dv: str, what: str):
 
 
 # ---------------------------------------------------------------- profile
-_PROFILE: Profile | None = None
+_PROFILE: Site | None = None
 
 
-def set_profile(src) -> Profile:
-    """The profile every compat call uses (path, JSON text, dict or Profile)."""
+def set_profile(src) -> Site:
+    """The profile every compat call uses (path, JSON text, dict or Site)."""
     global _PROFILE
-    _PROFILE = src if isinstance(src, Profile) else load_profile(src)
+    _PROFILE = src if isinstance(src, Site) else load_site(src)
     return _PROFILE
 
 
-def get_profile() -> Profile:
+def get_profile() -> Site:
     """Set profile, else $HL7CORE_PROFILE, else profiles/sites/emory.profile.json found from cwd upward."""
     global _PROFILE
     if _PROFILE is None:
@@ -133,7 +133,7 @@ class _Rec:
     """One parsed message in hl7lite shape (HL7ORUData / HL7ADTData stand-in)."""
     is_adt = False
 
-    def __init__(self, rec, prof: Profile, rows=None):
+    def __init__(self, rec, prof: Site, rows=None):
         """rec: a MessageRecords (its batches hold this message only), or None with rows = (kind, control_id,
         patient_to_bed rows, [(bed kind, rows)], adt rows) already split from a multi-message take (read_hl7_file)."""
         self._rec, self._prof = rec, prof

@@ -9,7 +9,7 @@ hl7lite (the pure-Python package with `hl7lite/`, `io_utils/`, `emory/`) left `m
   one row per difference with the owner's decision.
 - **Full API and column reference**: `docs/HL7CORE_PY.md` (sections 2 and 3).
 
-Below, `import hl7core as hc`; `prof = hc.load_profile("profiles/sites/emory.profile.json")`. The profile replaces
+Below, `import hl7core as hc`; `prof = hc.load_site("profiles/sites/emory.profile.json")`. The profile replaces
 `emory/bed_location_mappings.json`, `hl7_waveform.channel_to_type` and the hard-coded OBR-4 dispatch.
 
 ## Calls
@@ -46,7 +46,7 @@ hl7lite v0.2.0 row column -> hl7core column. Same name and meaning: `control_id`
 | `start_t`, `end_t` | `obr_start_ns`, `obr_end_ns` |
 | `obx_start_t` | `obx_time_ns` |
 | `deployment` | `processing_id` |
-| `profile` (MSH-21 first character) | `msg_profile` (MSH-21 whole); the profile name is `Outputs.profile` |
+| `profile` (MSH-21 first character) | `msg_profile` (MSH-21 whole); the site name is `Outputs.site` |
 | `hl7_type` (shaped str or list) | `hl7_type` (raw text) |
 | `msg_type` (OBR-4 c2) | `service` (OBR-4 whole) + `service_code` (c1) |
 | `channel_id` | `obx_subid`, `obx_instance_id` |

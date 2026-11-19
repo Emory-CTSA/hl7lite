@@ -18,7 +18,7 @@
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/parsers/text.hpp"
@@ -74,15 +74,15 @@ float list_at(const RecordBatch& b, std::size_t col, std::size_t row, std::size_
   return v;
 }
 
-std::shared_ptr<const Profile> utc_profile() {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
+std::shared_ptr<const Site> utc_profile() {
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
 
 struct Rig {
-  explicit Rig(std::shared_ptr<const Profile> p = utc_profile()) : prof(std::move(p)) {}
-  std::shared_ptr<const Profile> prof;
+  explicit Rig(std::shared_ptr<const Site> p = utc_profile()) : prof(std::move(p)) {}
+  std::shared_ptr<const Site> prof;
   TimeParser tp{*prof};
   EngineContext ctx{tp};
   ParsePlanExtractor ex{ctx};
@@ -375,9 +375,9 @@ TEST_CASE("extract: TS dates in MSH-7, PID-7 and PV1-44 -> dt group (UTC ns, dig
 // frugal: verifies REQ-020
 // frugal: verifies ISS-267
 TEST_CASE("extract: MSH-7 of a sender's messages resolves the DST fold per extractor (own stream begun per store call)") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  Rig r(lr.profile);
+  Rig r(lr.site);
   ParsePlanExtractor::StoreBinding sb;
   ParsePlanExtractor::StoreBinding::Item it{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3};
   it.first_rep = true, it.comp = 1;
@@ -432,9 +432,9 @@ TEST_CASE("extract: money PV1-47 routes to the dec plan (exact); a double or flo
 TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_for), via the same put") {
   const string doc = R"j({"profile_format":1,"name":"t","value_rules":[
     {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]}]})j";
-  LoadResult lr = load_profile(doc);
+  LoadResult lr = load_site(doc);
   REQUIRE(lr.ok());
-  Resolver res(lr.profile, 4);
+  Resolver res(lr.site, 4);
   Rig r;
   r.load(msg("2.6", "OBX|1|NM|BIG||123456789012.25"));
   std::size_t obx = 0;
@@ -455,7 +455,7 @@ TEST_CASE("extract: ParsePlanExtractor routes through profile value_rules (OBR.4
   const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
     {"id":"wave_na","plan":"na_f32","tests":[{"field":"OBR.4","when":{"c2":{"contains":"MDC_OBS_WAVE"}}},{"field":"OBX.2","when":{"c1":"NA"}}]},
     {"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]}]})j";
-  LoadResult lr = load_profile(doc);
+  LoadResult lr = load_site(doc);
   REQUIRE(lr.ok());
   const PlanRoutingTable& rt = PlanRoutingTable::builtin();
   auto obx_of = [](const Message& m) {
@@ -466,8 +466,8 @@ TEST_CASE("extract: ParsePlanExtractor routes through profile value_rules (OBR.4
   };
   const string vital = "OBR|1|||8867-4^HR\rOBX|1|NM|X||123456789012.25", wave = "OBR|1|||69121^MDC_OBS_WAVE_ECG\rOBX|1|NA|W||1^2.5^3",
                wave_nm = "OBR|1|||69121^MDC_OBS_WAVE_ECG\rOBX|1|NM|X||1.5";
-  Rig r(lr.profile);
-  r.ex.set_value_rules(lr.profile);
+  Rig r(lr.site);
+  r.ex.set_value_rules(lr.site);
   REQUIRE(r.ex.has_rules());
   r.load(msg("2.6", vital));
   CHECK(rt.plan_name(r.ex.plan(r.m, obx_of(r.m), 5).id) == "nm_f64");
@@ -2533,9 +2533,9 @@ TEST_CASE("dt path for Session: timestamp-only and timestamp+zone groups, first_
 // frugal: verifies ISS-199
 // frugal: verifies ISS-267
 TEST_CASE("dt fold stream: extractors and decode_time share one stream begun by its owner; cells resolve by the MSH-7 anchor") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   TimeResolver shared{tp};
   ParsePlanExtractor a{EngineContext(tp)}, x{EngineContext(tp)};
   for (ParsePlanExtractor* e : {&a, &x}) e->set_time_stream(&shared), e->set_time_apart(true);
@@ -2583,9 +2583,9 @@ TEST_CASE("dt fold stream: extractors and decode_time share one stream begun by 
 // A repeated dt text (OBX-14 of the rows of one OBR, an OBR-7 equal to MSH-7) is resolved and counted per value: every repeat counts
 // fold_second / gap_shifted / its error, also the one whose parse is MSH-7's (parsed once per message, ISS-267).
 TEST_CASE("dt repeated token: resolved and counted per value (fold by the anchor, gap, bad token)") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   prior_message(x, "202011010159");   // so this MSH-7 01:02 is 01:02 EST: (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
@@ -2627,9 +2627,9 @@ TEST_CASE("dt repeated token: resolved and counted per value (fold by the anchor
 // With an extras column the fold times resolve by the anchor as well, and every non-row extra still
 // lands in row 0, before row 0's own extras, also from a non-row segment after the rows (NTE): rows stored before it are buffered.
 TEST_CASE("dt fold stream with extras: store_rows resolves by the anchor; non-row extras stay in row 0, before its own") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   TimeResolver shared{tp};
   ParsePlanExtractor y{EngineContext(tp)};
   y.set_time_stream(&shared);
@@ -2887,11 +2887,11 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
 // eval/benches/profiles/extract4.profile.json value_rules, ParsePlanExtractor::plan, f32/f64 engines, one sequential double sum).
 namespace {
 std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
-  const LoadResult lr = load_profile(testutil::read_text(string(HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json"));
+  const LoadResult lr = load_site(testutil::read_text(string(HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json"));
   REQUIRE(lr.ok());
-  REQUIRE(!lr.profile->value_rules.empty());
+  REQUIRE(!lr.site->value_rules.empty());
   ParsePlanExtractor ex{EngineContext{}};
-  ex.set_value_rules(lr.profile);
+  ex.set_value_rules(lr.site);
   constexpr std::uint32_t kObx = segment_tag("OBX"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"), kObr = segment_tag("OBR");
   double sum = 0;
   std::uint64_t numeric = 0, touched = 0;
@@ -2964,9 +2964,9 @@ TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_b
 // Every permutation of OBR-7 / OBR-8 / OBX-14 around the rollback gives identical cells: they resolve by the MSH-7 anchor (01:02
 // EST after the sender's 01:59), not by visit order; the message spans the rollback and resolves per time.
 TEST_CASE("dt fold by anchor: any permutation of OBR-7, OBR-8 and OBX-14 gives the same cells") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   ParsePlanExtractor x{EngineContext(tp)};
   x.set_time_apart(true);
   // (A - 55, A + 5] = (01:07 EDT, 01:07 EST]
@@ -3002,9 +3002,9 @@ TEST_CASE("dt fold by anchor: any permutation of OBR-7, OBR-8 and OBX-14 gives t
 // frugal: verifies ISS-267
 // ISS-205: the sender's fold flag belongs to the extractor's stream, not to a batch: a batch per message gives the cells of one batch.
 TEST_CASE("dt fold by anchor: the sender's flag survives a new batch per store call") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   const char* const ts[] = {"202011010030", "202011010150", "202011010158", "202011010102", "202011010130", "202011010210", "202011010120"};
   const auto run = [&](bool batch_each) {
     ParsePlanExtractor x{EngineContext(tp)};
@@ -3039,9 +3039,9 @@ TEST_CASE("dt fold by anchor: the sender's flag survives a new batch per store c
 // An extractor that owns its stream begins the message in begin(m): put() and decode_time() outside a store call use this message's
 // anchor.
 TEST_CASE("dt fold by anchor: put() and decode_time() after begin(m) use that message's anchor (own stream)") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  Rig r(lr.profile);   // load() calls ex.begin(m)
+  Rig r(lr.site);   // load() calls ex.begin(m)
   const auto dec = [&](const char* t) {
     const std::optional<TimeValue> v = r.ex.decode_time(r.m, 0, 7, t, r.rep);
     REQUIRE(v);
@@ -3089,9 +3089,9 @@ std::int64_t store_msh7(ParsePlanExtractor& x, const char* ts, bool begin_first 
 // A caller's begin(m) before a store call (which begins the message itself) changes nothing: the same times and sender state as the
 // store call alone, also for a cold start taken as `second` (a rerun would make that sender sticky).
 TEST_CASE("dt fold by anchor: begin(m) before a store call is the same as the store call alone") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","ambiguous_default":"second"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","ambiguous_default":"second"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   ParsePlanExtractor a{EngineContext(tp)}, b{EngineContext(tp)};
   for (const char* t : {"202011010130", "202011010135", "202011010059", "202011010001", "202011010159", "202011010102", "202011010140"}) {
     INFO(t);
@@ -3109,9 +3109,9 @@ TEST_CASE("dt fold by anchor: begin(m) before a store call is the same as the st
 // is ambiguous (d = 57 <= delay, >= L - G: first), without it a fold step (second).
 TEST_CASE("dt fold by anchor: a store call that throws rolls the sender back (fill, column check, prepare)") {
   const LoadResult lr =
-      load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","sender_stats_half_life_hours":8760}})");
+      load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York","sender_stats_half_life_hours":8760}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   const auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
   const auto bad = [&](ParsePlanExtractor& x, const char* ts, int kind) {
     const string t = fold_msg(ts);
@@ -3195,12 +3195,12 @@ TEST_CASE("core: dt cell path equals the parse + resolve reference across group 
       {"20240102030405", "20240103000001.25-0500"}, {"202401030000+0100", "2024"},   {"20241103011000", "20241103015000"},
       {"20241103010500", "20241103013000"},         {"20240310023000", "2024XX02"}, {"20241301", ""},
       {"\"\"", "20240101"},                         {"20241103011500", "20241103011000-0400"}};
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
   for (const auto& sh : shapes) {
     for (const bool apart : {false, true}) {
       INFO("w=" << sh.w << " apart=" << apart);
-      Rig r(lr.profile);
+      Rig r(lr.site);
       r.ex.set_time_apart(apart);
       SBk sb;
       for (const std::size_t i : {std::size_t{0}, std::size_t{1}}) {
@@ -3698,9 +3698,9 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
     }
     return t;
   };
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  TimeParser tp{*lr.profile};
+  TimeParser tp{*lr.site};
   constexpr int kMessages = 300;
   for (const int g : {1, 100}) {
     INFO("g" << g);
@@ -3908,10 +3908,10 @@ constexpr FoldCase kFold[] = {
      {"202011010158", "202011010159", "202011010100", "202011010101"}, "-0400", "-0500"},   // L 60, K 5, D_eff 55
     {"Australia/Lord_Howe", "20240407033000", "202404070150", "202404070135",
      {"202404070158", "202404070159", "202404070130", "202404070131"}, "+1100", "+1030"}};   // L 30
-std::shared_ptr<const Profile> zone_profile(const char* zone) {
-  const LoadResult lr = load_profile(string(R"({"profile_format":1,"name":"t","tz":{"zone":")") + zone + "\"}}");
+std::shared_ptr<const Site> zone_profile(const char* zone) {
+  const LoadResult lr = load_site(string(R"({"profile_format":1,"name":"t","tz":{"zone":")") + zone + "\"}}");
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
 string fold_text(const FoldCase& c, const char* msh7, const char* app = "APP", const char* ctl = "1") {
   string s = string("MSH|^~\\&|") + app + "|FAC|A|B|" + msh7 + "||ORU^R01|" + ctl + "|P|2.6\rOBR|1|||P^X|||" + c.obr7 + "|" + c.obr8;
@@ -4219,7 +4219,7 @@ TEST_CASE("dt fold counters: a store call that throws adds nothing", "[extract][
 // the store call does not count (the store call's cells are not resolved yet); the store call counts at the message's end; a
 // decode_time() after it counts nothing twice. The same stream through Session counts the same.
 TEST_CASE("dt fold counters: decode_time before or after the store call; the end check runs at the message's end", "[extract][fold][iss269]") {
-  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).profile;
+  const auto prof = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).site;
   REQUIRE(prof);
   const TimeParser tp{*prof};
   const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
@@ -4267,7 +4267,7 @@ TEST_CASE("dt fold counters: decode_time before or after the store call; the end
 // One message stored in two calls on the own stream: the first call's cells settle by rule 4, the second call's open pair triggers the
 // scan; the end check judges the final values once, as Session does for the same stream.
 TEST_CASE("dt fold counters: one message in two store calls: the end check sees the second call's open pair", "[extract][fold][iss269]") {
-  const auto prof = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).profile;
+  const auto prof = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json")).site;
   REQUIRE(prof);
   const TimeParser tp{*prof};
   const string pid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
@@ -4474,7 +4474,7 @@ std::vector<string> site_msgs() {
               "OBR|1||X|182777000^monitoring of patient^SCT\rOBX|1|NM|1^HR^MDC||72\r");   // no PID: dropped_no_pid
   return v;
 }
-string counters_text(const SessionReport& r, const Profile& p) {
+string counters_text(const SessionReport& r, const Site& p) {
   string s;
   for_each_counter(r, p, [&s](const char* g, std::string_view k, std::int64_t v) { s += string(g) + "." + string(k) + "=" + std::to_string(v) + ";"; });
   return s;
@@ -4484,12 +4484,12 @@ string counters_text(const SessionReport& r, const Profile& p) {
 // frugal: verifies ISS-358
 TEST_CASE("site extractor: named outputs resolve (the error carries the index), write only those, and count as a Session",
           "[extract][site][iss358]") {
-  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
+  const LoadResult lr = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
   const auto idx_of = [&](std::vector<string> names) -> std::size_t {
     ParsePlanExtractor x{EngineContext()};
     try {
-      x.open_site(lr.profile, names);
+      x.open_site(lr.site, names);
     } catch (const ParsePlanExtractor::SiteOutputError& e) {
       return e.index;
     }
@@ -4501,7 +4501,7 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
 
   {  // no names: every output in take() order, with its record
     ParsePlanExtractor x{EngineContext()};
-    x.open_site(lr.profile, std::span<const string>());
+    x.open_site(lr.site, std::span<const string>());
     std::vector<string> want = x.site_bed_names();
     for (const SessionFixedOutput& f : SessionOutputs::fixed()) want.emplace_back(f.name);
     const auto& outs = x.site_outputs();
@@ -4523,9 +4523,9 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
   for (const Case& c : cases) {
     INFO(c.names[0]);
     const auto msgs = site_msgs();
-    Session ref(lr.profile, c.opt);
+    Session ref(lr.site, c.opt);
     ParsePlanExtractor x{EngineContext()};
-    x.open_site(lr.profile, c.names);
+    x.open_site(lr.site, c.names);
     std::vector<RecordBatch> mine;
     for (const auto& o : x.site_outputs()) mine.emplace_back(o.record);
     std::vector<RecordBatch*> ptrs;
@@ -4537,7 +4537,7 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
              a.warn == b.warn));
       off += 100;
     }
-    CHECK(counters_text(ref.report(), ref.profile()) == counters_text(x.site_report(), x.site_profile()));
+    CHECK(counters_text(ref.report(), ref.site()) == counters_text(x.site_report(), x.site()));
     const SessionOutputs& ro = ref.outputs();
     for (std::size_t i = 0; i < mine.size(); ++i) {   // each named output equals the Session's batch of that name
       const string& name = x.site_outputs()[i].name;

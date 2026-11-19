@@ -137,7 +137,7 @@ class ParsePlanExtractor {
   unsigned version() const { return ver_; }
   // Opt-in per-thread rule router (REQ-055, DES-041): a Resolver is built from `profile` only when it has value_rules, else the
   // extractor behaves exactly as without a call. Not thread-safe: one extractor per thread, as for the rest of this class.
-  void set_value_rules(std::shared_ptr<const Profile> profile) {
+  void set_value_rules(std::shared_ptr<const Site> profile) {
     rules_.reset();
     if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile));
   }
@@ -326,7 +326,7 @@ class ParsePlanExtractor {
     std::size_t typed = 0;    // plan entries stored in typed columns
     std::size_t extras = 0;   // extras appended
   };
-  // Profile option (ISS-099), OFF by default: which fields are dictionary-encoded by items of the dict_* kinds. The dictionaries persist across
+  // Site option (ISS-099), OFF by default: which fields are dictionary-encoded by items of the dict_* kinds. The dictionaries persist across
   // messages until clear_dictionaries() (one per batch/file); dictionary(k).text(index) recovers the text.
   struct DictOptions {
     bool obx3 = false, obx6 = false, msh3 = false, msh4 = false;
@@ -716,13 +716,13 @@ class ParsePlanExtractor {
   void run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n, BatchReport& rep);
 
   // frugal: ISS-356  the site layer (core/parse/extract_site.cpp): set only on a site extractor (Session's); last member, so the
-  // layout of the members above is unchanged. The deleter is out of line (Site is complete only there), so the inline constructor
-  // needs no complete Site.
-  struct Site;
-  struct SiteDelete {
-    void operator()(Site* s) const noexcept;
+  // layout of the members above is unchanged. The deleter is out of line (SiteLayer is complete only there), so the inline constructor
+  // needs no complete SiteLayer.
+  struct SiteLayer;
+  struct SiteLayerDelete {
+    void operator()(SiteLayer* s) const noexcept;
   };
-  std::unique_ptr<Site, SiteDelete> site_;
+  std::unique_ptr<SiteLayer, SiteLayerDelete> site_;
   // frugal: ISS-358  the named-outputs form's state (core/parse/extract_named.cpp: its own translation unit, so the site layer's
   // code is the one the Session always ran); null unless open_site(profile, names) made this extractor
   struct SiteNamed;
@@ -735,7 +735,7 @@ class ParsePlanExtractor {
  public:
   // frugal: ISS-356, ISS-358  the site facade (extract_site.cpp): Session's calls and the C hl7c_parse_plan_extractor_open /
   // _store_outputs / _reset_stream; open_site makes this a site extractor; the others need one
-  void open_site(std::shared_ptr<const Profile> profile, SessionOptions opt);
+  void open_site(std::shared_ptr<const Site> profile, SessionOptions opt);
   // A site extractor for the named outputs (ISS-358): a bed kind of the profile or one of SessionOutputs::fixed() (adt_event,
   // patient_to_bed, message_unrouted, message_error); empty = every output in take() order. site_outputs() lists them in the
   // caller's order. SiteOutputError (the index of the name) for an unknown or repeated name. What no output names is not made: a bed
@@ -749,7 +749,7 @@ class ParsePlanExtractor {
     std::size_t index;   // of the offending name
     explicit SiteOutputError(std::size_t i) : std::invalid_argument("site: unknown or repeated output name"), index(i) {}
   };
-  void open_site(std::shared_ptr<const Profile> profile, std::span<const std::string> outputs);
+  void open_site(std::shared_ptr<const Site> profile, std::span<const std::string> outputs);
   const std::vector<SiteOutput>& site_outputs() const;   // of the named-outputs form
   // The named-outputs form's store: one batch per site_outputs(), in that order, each of its record; the site writes only into
   // these. std::invalid_argument on a wrong count or record.
@@ -761,7 +761,7 @@ class ParsePlanExtractor {
   const std::vector<const KindSpec*>& site_bed_specs() const;
   const SessionReport& site_report() const;
   void reset_site_report();
-  const Profile& site_profile() const;
+  const Site& site() const;
   void reset_stream();
   void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };

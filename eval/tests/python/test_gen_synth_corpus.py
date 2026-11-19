@@ -26,7 +26,7 @@ def corpus(tmp_path_factory):
 def _route(path):
     with open(path, newline="", encoding="ascii") as f:
         msgs = [m.strip("\r\n") for m in f.read().split("\n\n") if m.strip()]
-    s = hl7core.Session(hl7core.load_profile(str(PROFILE)))
+    s = hl7core.Session(hl7core.load_site(str(PROFILE)))
     return len(msgs), [s.add(m.encode("ascii"), i) for i, m in enumerate(msgs)]
 
 

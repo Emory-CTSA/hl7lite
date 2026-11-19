@@ -20,7 +20,7 @@
 #include <x86intrin.h>
 
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
 namespace {
@@ -218,10 +218,10 @@ int main(int argc, char** argv) {
     CPU_SET(cpu, &set);
     if (sched_setaffinity(0, sizeof set, &set) != 0) std::perror("sched_setaffinity");
   }
-  const hl7core::LoadResult utc = hl7core::load_profile(R"({"profile_format":1,"name":"t"})");
-  const hl7core::LoadResult ny = hl7core::load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const hl7core::LoadResult utc = hl7core::load_site(R"({"profile_format":1,"name":"t"})");
+  const hl7core::LoadResult ny = hl7core::load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   if (!utc.ok() || !ny.ok()) { std::fprintf(stderr, "profile load failed\n"); return 2; }
-  const hl7core::TimeParser tp_utc(*utc.profile), tp_ny(*ny.profile);
+  const hl7core::TimeParser tp_utc(*utc.site), tp_ny(*ny.site);
   const std::vector<Row> all = rows();
   for (const Row& r : all) {
     const hl7core::TimeParser& tp = r.ny ? tp_ny : tp_utc;

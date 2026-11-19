@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -273,9 +273,9 @@ TEST_CASE("engines: caps.simd is the tier the kernel runs in this build", "[engi
 }
 
 TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[engine]") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  const TimeParser tp(*lr.profile);
+  const TimeParser tp(*lr.site);
   const Engines::Set set{test_context(tp)};
   const Separators sp{};
   const string_view field = "12~20240101123045^7.5";
@@ -304,9 +304,9 @@ TEST_CASE("engines: visit and type-erased ops agree with the typed engine", "[en
 
 // frugal: verifies REQ-059 (f32 too_wide / rounded vs reference)
 TEST_CASE("engines: generic conformance over every registered engine", "[engine]") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   REQUIRE(lr.ok());
-  const TimeParser tp(*lr.profile);
+  const TimeParser tp(*lr.site);
   const Engines::Set set{test_context(tp)};
   Engines::for_each_type([&](auto t) {
     using E = typename decltype(t)::type;
@@ -360,9 +360,9 @@ TEST_CASE("engines: u16 / u32 edges (unsigned integer NM overrides)", "[engine]"
 }
 
 TEST_CASE("engines: dt floor-divides to coarser units", "[engine]") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  const TimeParser tp(*lr.profile);
+  const TimeParser tp(*lr.site);
   const DtEngine<1000000000> sec(tp);
   const DtEngine<1000000> ms(tp);
   CHECK(sec.reference("20240101123045.9").value == 1704112245);

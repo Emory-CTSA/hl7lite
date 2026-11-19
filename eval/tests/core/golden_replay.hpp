@@ -14,7 +14,7 @@
 
 #include "hl7core/parse/sites/json.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 
 namespace golden {
@@ -35,7 +35,7 @@ struct Replay {
 // Every case of `text` (a golden file) whose index i has i % stride == phase. A value golden must resolve ok with its
 // outputs EXACTLY equal (compared over the golden's outputs); an error golden must not resolve ok (any code).
 // frugal: REQ-021
-inline Replay replay(std::shared_ptr<const hl7core::Profile> prof, const std::string& text, std::size_t stride = 1,
+inline Replay replay(std::shared_ptr<const hl7core::Site> prof, const std::string& text, std::size_t stride = 1,
                      std::size_t phase = 0) {
   using namespace hl7core;
   Replay out;
@@ -104,7 +104,7 @@ inline std::string obr_message(const std::string& obr4, const std::string& obr21
 
 // vendor.json: the code table of the vendor selected by OBR.21 equals the intended table (and the legacy lookup where
 // the legacy key matched). Returns the number of cases and appends a line per difference.
-inline std::size_t check_vendors(std::shared_ptr<const hl7core::Profile> prof, const std::string& text,
+inline std::size_t check_vendors(std::shared_ptr<const hl7core::Site> prof, const std::string& text,
                                  std::vector<std::string>& fails) {
   using namespace hl7core;
   json::Document doc;

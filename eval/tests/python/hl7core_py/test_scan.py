@@ -85,7 +85,7 @@ def test_scan_per_message_overhead_guard():
     Session.add loop the bench tokenize contestant ran before ISS-157."""
     msgs = _msgs(800)
     buf = "\r".join(msgs)
-    sess = hc.Session(hc.load_profile(EMORY))
+    sess = hc.Session(hc.load_site(EMORY))
 
     def best(f):
         r = []

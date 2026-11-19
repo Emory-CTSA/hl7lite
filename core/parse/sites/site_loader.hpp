@@ -1,4 +1,4 @@
-// Internal to the profile loader (profile.cpp: sections, recipe_compile.cpp: the recipe DSL compiler). Not installed.
+// Internal to the profile loader (site.cpp: sections, recipe_compile.cpp: the recipe DSL compiler). Not installed.
 #pragma once
 
 #include <algorithm>
@@ -9,10 +9,10 @@
 #include <vector>
 
 #include "hl7core/parse/sites/json.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 
-namespace hl7core::profile_impl {
+namespace hl7core::site_impl {
 
 using json::Kind;
 using json::Value;
@@ -90,15 +90,15 @@ struct Fld {
   }
 };
 
-// Walks the parsed JSON once and fills the Profile; the first defect stops it (REQ-019).
+// Walks the parsed JSON once and fills the Site; the first defect stops it (REQ-019).
 // frugal: DES-020
 // frugal: REQ-019
 class Loader {
  public:
-  explicit Loader(Profile& p) : p_(p) {}
+  explicit Loader(Site& p) : p_(p) {}
 
   bool run(Value root);
-  ProfileError take_error() { return std::move(err_); }
+  SiteError take_error() { return std::move(err_); }
 
  private:
   struct Seg {
@@ -132,8 +132,8 @@ class Loader {
 
   // Records the code and the current path only; a path segment is a schema word or an index, never profile text.
   // frugal: REQ-036
-  bool fail(ProfileErr c) {
-    if (err_.code == ProfileErr::ok) {
+  bool fail(SiteErr c) {
+    if (err_.code == SiteErr::ok) {
       err_.code = c;
       err_.path = path_;
     }
@@ -143,7 +143,7 @@ class Loader {
   // ---- generic readers
   bool want(Value v, Kind k, const char* what_unused = nullptr) {
     (void)what_unused;
-    return v.kind() == k ? true : fail(ProfileErr::wrong_type);
+    return v.kind() == k ? true : fail(SiteErr::wrong_type);
   }
   bool check_keys(Value obj, std::initializer_list<std::string_view> allowed) {
     std::size_t i = 0;
@@ -151,7 +151,7 @@ class Loader {
     obj.each_member([&](std::string_view k, Value) {
       if (ok && std::find(allowed.begin(), allowed.end(), k) == allowed.end()) {
         Seg s(*this, i, true);
-        ok = fail(ProfileErr::unknown_key);
+        ok = fail(SiteErr::unknown_key);
       }
       ++i;
     });
@@ -164,7 +164,7 @@ class Loader {
     if (!v) return true;
     Seg s(*this, key);
     if (!want(v, Kind::string)) return false;
-    if (nonempty && v.as_string().empty()) return fail(ProfileErr::bad_value);
+    if (nonempty && v.as_string().empty()) return fail(SiteErr::bad_value);
     out = std::string(v.as_string());
     present = true;
     return true;
@@ -174,7 +174,7 @@ class Loader {
     if (!opt_string(obj, key, out, present, nonempty)) return false;
     if (!present) {
       Seg s(*this, key);
-      return fail(ProfileErr::missing_key);
+      return fail(SiteErr::missing_key);
     }
     return true;
   }
@@ -190,7 +190,7 @@ class Loader {
         return;
       }
       if (nonempty && e.as_string().empty()) {
-        ok = fail(ProfileErr::bad_value);
+        ok = fail(SiteErr::bad_value);
         return;
       }
       out.emplace_back(e.as_string());
@@ -198,7 +198,7 @@ class Loader {
     return ok;
   }
 
-  // ---- section helpers (profile.cpp)
+  // ---- section helpers (site.cpp)
   bool fields(Value obj, std::initializer_list<Fld> fs);
   bool object_with(Value v, std::initializer_list<std::string_view> keys) { return want(v, Kind::object) && check_keys(v, keys); }
   // Calls f(element) per array element (path /i) or f(name, member) per object member (path /[i]); f returns false after
@@ -227,7 +227,7 @@ class Loader {
     for (const T& o : have)
       if (o.id == id) {
         Seg s(*this, "id");
-        return fail(ProfileErr::duplicate_id);
+        return fail(SiteErr::duplicate_id);
       }
     return true;
   }
@@ -274,9 +274,9 @@ class Loader {
   bool rule(Value r, std::uint32_t set, std::size_t k, std::vector<Value>& whens);
   bool field_ref(std::string_view s, FieldRef& out);
 
-  Profile& p_;
+  Site& p_;
   std::string path_;
-  ProfileError err_;
+  SiteError err_;
 };
 
-}  // namespace hl7core::profile_impl
+}  // namespace hl7core::site_impl

@@ -121,7 +121,7 @@ class Session:
         js = profile_json.encode() if isinstance(profile_json, str) else profile_json
         pp = ffi.new("hl7c_site**")
         err = ffi.new("hl7c_site_error*")
-        _check(lib.hl7c_site_load(js, len(js), pp, err), "profile_load")
+        _check(lib.hl7c_site_load(js, len(js), pp, err), "site_load")
         self._p = ffi.gc(pp[0], lib.hl7c_site_free)
         sp = ffi.new("hl7c_session**")
         _check(lib.hl7c_session_create(self._p, ffi.NULL, 0, 0, sp), "Session")

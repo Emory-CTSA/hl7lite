@@ -1,8 +1,8 @@
 // Compiled profile: the immutable, thread-shareable rule data for one institution (REQ-033).
 //
 // A profile is authored in YAML in layers, compiled offline into one canonical JSON file (docs/PROFILES.md specifies
-// it field by field) and loaded here by load_profile() with the strict reader in json.hpp. Loading validates the
-// document completely (REQ-019): every failure is a ProfileError value, a stable code plus a JSON-pointer-like path.
+// it field by field) and loaded here by load_site() with the strict reader in json.hpp. Loading validates the
+// document completely (REQ-019): every failure is a SiteError value, a stable code plus a JSON-pointer-like path.
 // Neither ever carries text from the profile: path segments are fixed schema words or indexes, and an author-chosen
 // name (a table, recipe set, output or rule id) appears as its member index "[i]" (REQ-036).
 //
@@ -29,7 +29,7 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 // One code per validation class (REQ-019) plus the structural failures that precede them.
 // The one list (frugal: ISS-225): enum, count and names derive from it; append only.
 // The last three are coding-table pins (REQ-038), reported by the pin loader load_pinned_coding() in
-// tools/codegen/profile/coding_compile.hpp, never by load_profile(); the run-time reader CodingTable::load is in coding.hpp.
+// tools/codegen/profile/coding_compile.hpp, never by load_site(); the run-time reader CodingTable::load is in coding.hpp.
 #define HL7CORE_PROFILE_ERRORS(X) \
   X(ok) \
   X(json_syntax)         /* not valid JSON (offset is set) */ \
@@ -54,27 +54,27 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   X(coding_missing)           /* a pinned table file cannot be found or opened (or is not a .h7ct file) */ \
   X(coding_hash_mismatch)     /* the file's body hash differs from the pin, or the file is damaged */ \
   X(coding_version_mismatch)  /* the file's table version differs from the pin */
-enum class ProfileErr : std::uint8_t {
+enum class SiteErr : std::uint8_t {
 #define HL7CORE_X(n) n,
   HL7CORE_PROFILE_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
 };
-inline constexpr int kProfileErrCount = 0
+inline constexpr int kSiteErrCount = 0
 #define HL7CORE_X(n) +1
     HL7CORE_PROFILE_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
     ;
 
 // Fixed ASCII name (static storage, never profile text).
-const char* profile_err_name(ProfileErr e);
+const char* site_err_name(SiteErr e);
 
 // frugal: REQ-036
-struct ProfileError {
-  ProfileErr code = ProfileErr::ok;
+struct SiteError {
+  SiteErr code = SiteErr::ok;
   std::string path;         // e.g. "/recipes/[0]/rules/2/take/[1]"; empty at the document root
   std::size_t offset = 0;   // byte offset, only for json_syntax
   const char* json_error = "";  // json_syntax only: the reader's code name (static text)
-  bool ok() const { return code == ProfileErr::ok; }
+  bool ok() const { return code == SiteErr::ok; }
 };
 
 // ---- compiled rule data ------------------------------------------------------------------------------------------
@@ -299,10 +299,10 @@ enum class Reject : std::uint8_t { utf8, parse, multiple_msh, missing_pid };
 inline constexpr std::uint8_t kRejectsAll = 0x0F;
 inline constexpr std::uint8_t kRejectsMandatory = 0x03;  // utf8 | parse
 
-// Immutable once loaded: every method is const, so one Profile is shared by all threads.
+// Immutable once loaded: every method is const, so one Site is shared by all threads.
 // frugal: DES-020
 // frugal: REQ-033
-struct Profile {
+struct Site {
   int format = kProfileFormat;
   std::string name;
   std::vector<std::string> layers;  // informational: the layer names that were merged into this file
@@ -333,19 +333,19 @@ struct Profile {
 };
 
 struct LoadResult {
-  std::shared_ptr<const Profile> profile;  // set on success
-  ProfileError error;                      // set on failure
-  bool ok() const { return profile != nullptr; }
+  std::shared_ptr<const Site> site;  // set on success
+  SiteError error;                      // set on failure
+  bool ok() const { return site != nullptr; }
 };
 
 // Parses and validates compiled profile JSON. Never throws.
 // frugal: DES-020
 // frugal: REQ-019
-LoadResult load_profile(std::string_view json);
+LoadResult load_site(std::string_view json);
 
 // The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_site_load and Session.
 // frugal: ISS-288
-ProfileError check_site_profile(const Profile& p);
+SiteError check_site(const Site& p);
 
 // RE2-compatible subset check used by the loader: no backreferences, no lookahead or lookbehind, no named groups,
 // no inline flags. Does not compile the pattern.

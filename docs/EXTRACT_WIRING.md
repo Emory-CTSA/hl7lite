@@ -3,7 +3,7 @@
 ## Scope
 - `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `ParsePlanExtractor` below. The bench runner's `--router`
   task (`process_plan_routing`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for`
-  (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
+  (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `site.cpp`).
 - Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
 ## Wiring (opt-in; `core/parse/include/hl7core/parse/extract.hpp`, `core/parse/extract.cpp`)

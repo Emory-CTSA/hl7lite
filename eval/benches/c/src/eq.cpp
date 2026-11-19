@@ -12,7 +12,7 @@
 
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/parsers/separators.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/parse/parsers/time.hpp"
@@ -57,7 +57,7 @@ hl7c_status hl7cb_epoch_ns(const char* text, int64_t len, int64_t* ns, int32_t* 
   if (!text && len) return st(HL7C_E_ARG, 1);
   if (!ns) return st(HL7C_E_ARG, 3);
   if (!ok) return st(HL7C_E_ARG, 4);
-  static const hl7core::TimeParser tp{hl7core::Profile{}};
+  static const hl7core::TimeParser tp{hl7core::Site{}};
   const hl7core::TimeValue r = tp.parse(std::string_view(text, static_cast<std::size_t>(len)));
   *ns = r.ok() ? r.utc_ns : 0;
   *ok = r.ok() ? 1 : 0;
@@ -68,12 +68,12 @@ hl7c_status hl7cb_epoch_ns(const char* text, int64_t len, int64_t* ns, int32_t* 
 hl7c_status hl7cb_eq_open(const char* profile_json, int64_t len, hl7cb_eq** out) {
   if (!profile_json) return st(HL7C_E_ARG, 1);
   if (!out) return st(HL7C_E_ARG, 3);
-  const hl7core::LoadResult lr = hl7core::load_profile(std::string_view(profile_json, static_cast<std::size_t>(len)));
+  const hl7core::LoadResult lr = hl7core::load_site(std::string_view(profile_json, static_cast<std::size_t>(len)));
   if (!lr.ok()) return st(HL7C_E_SITE, -1);
   try {
     auto h = std::make_unique<hl7cb_eq>();
     h->ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{});
-    h->ex->set_value_rules(lr.profile);
+    h->ex->set_value_rules(lr.site);
     *out = h.release();
   } catch (const std::bad_alloc&) {
     return st(HL7C_E_NOMEM);

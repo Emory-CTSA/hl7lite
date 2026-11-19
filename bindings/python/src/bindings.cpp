@@ -156,12 +156,12 @@ py::list column_strings(py::object& self, int col, int child, bool text) {
 // frugal: ISS-132
 // frugal: REQ-033
 // ABI 5 profile handle: immutable, shared by every Session (any thread).
-struct Profile {
+struct Site {
   hl7c_site* p = nullptr;
-  Profile() = default;
-  Profile(const Profile&) = delete;
-  Profile& operator=(const Profile&) = delete;
-  ~Profile() { hl7c_site_free(p); }
+  Site() = default;
+  Site(const Site&) = delete;
+  Site& operator=(const Site&) = delete;
+  ~Site() { hl7c_site_free(p); }
 };
 
 // frugal: ISS-132
@@ -360,22 +360,22 @@ PYBIND11_MODULE(_core, m) {
   }, py::arg("columns"));
 
   py::class_<ParsePlanExtractor>(m, "ParsePlanExtractor")
-      .def(py::init([](py::object profile_json) {
+      .def(py::init([](py::object site_json) {
         auto x = std::make_unique<ParsePlanExtractor>();
-        if (profile_json.is_none()) {
+        if (site_json.is_none()) {
           check(hl7c_parse_plan_extractor_create(nullptr, -1, &x->e), "ParsePlanExtractor");
         } else {
-          const std::string js = profile_json.cast<std::string>();
+          const std::string js = site_json.cast<std::string>();
           check(hl7c_parse_plan_extractor_create(js.data(), static_cast<int64_t>(js.size()), &x->e), "ParsePlanExtractor");
         }
         x->debug = debug_logger();
         check(hl7c_parse_plan_extractor_set_debug_log(x->e, debug_sink, &x->debug), "ParsePlanExtractor");   // frugal: ISS-269
         return x;
-      }), py::arg("profile_json") = py::none())
-      // frugal: ISS-358  the site extractor: site = a Profile (or hl7core.Profile), outputs = names or None (every output)
+      }), py::arg("site_json") = py::none())
+      // frugal: ISS-358  the site extractor: site = a Site (or hl7core.Site), outputs = names or None (every output)
       .def_static("open", [](const py::object& site, const py::object& outputs) {
         const py::object raw = py::hasattr(site, "_raw") ? site.attr("_raw") : site;
-        const auto p = raw.cast<std::shared_ptr<Profile>>();
+        const auto p = raw.cast<std::shared_ptr<Site>>();
         std::vector<std::string> names;
         if (!outputs.is_none())
           for (const auto& k : outputs) names.push_back(k.cast<std::string>());
@@ -484,18 +484,18 @@ PYBIND11_MODULE(_core, m) {
       .def("reset_report", [](ParsePlanExtractor& s) { hl7c_parse_plan_extractor_reset_report(s.e); });
 
   // frugal: ISS-132
-  // ABI 5 (bed-centric outputs). profile_load(json) -> (Profile | None, error name, path, offset); the Python layer
-  // (hl7core.session) raises ProfileError from it.
-  py::class_<Profile, std::shared_ptr<Profile>>(m, "Profile")
-      .def_property_readonly("name", [](const Profile& s) { return std::string(hl7c_site_name(s.p)); })
-      .def_property_readonly("zone", [](const Profile& s) { return std::string(hl7c_site_zone(s.p)); })
+  // ABI 5 (bed-centric outputs). site_load(json) -> (Site | None, error name, path, offset); the Python layer
+  // (hl7core.session) raises SiteError from it.
+  py::class_<Site, std::shared_ptr<Site>>(m, "Site")
+      .def_property_readonly("name", [](const Site& s) { return std::string(hl7c_site_name(s.p)); })
+      .def_property_readonly("zone", [](const Site& s) { return std::string(hl7c_site_zone(s.p)); })
       // frugal: ISS-245. Minutes east of UTC for a fixed-offset zone, else None.
-      .def_property_readonly("fixed_offset", [](const Profile& s) -> py::object {
+      .def_property_readonly("fixed_offset", [](const Site& s) -> py::object {
         int32_t m = 0;
         if (!hl7c_site_fixed_offset(s.p, &m)) return py::none();
         return py::int_(m);
       })
-      .def("kinds", [](const Profile& s) {
+      .def("kinds", [](const Site& s) {
         py::list l;
         for (int32_t i = 0; i < hl7c_site_kind_count(s.p); ++i) {
           hl7c_kind_info k;
@@ -506,17 +506,17 @@ PYBIND11_MODULE(_core, m) {
         }
         return l;
       });
-  m.def("profile_load", [](const std::string& js) -> py::tuple {
-    auto p = std::make_shared<Profile>();
+  m.def("site_load", [](const std::string& js) -> py::tuple {
+    auto p = std::make_shared<Site>();
     hl7c_site_error e;
     const hl7c_status st = hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p->p, &e);
     if (st.code == HL7C_E_SITE) return py::make_tuple(py::none(), std::string(e.name), std::string(e.path), e.offset);
-    check(st, "profile_load");
+    check(st, "site_load");
     return py::make_tuple(py::cast(p), std::string("ok"), std::string(), int64_t{0});
   }, py::arg("json"));
   m.def("session_error_names", [] { return names(HL7C_ENUM_SESSION_ERROR); });
   // frugal: ISS-225  the other groups of hl7c_enum_name
-  m.def("profile_error_names", [] { return names(HL7C_ENUM_SITE_ERROR); });
+  m.def("site_error_names", [] { return names(HL7C_ENUM_SITE_ERROR); });
   m.def("type_names", [] { return names(HL7C_ENUM_TYPE); });
   m.def("item_kind_names", [] { return names(HL7C_ENUM_ITEM_KIND); });
   m.def("split_names", [] { return names(HL7C_ENUM_SPLIT); });
@@ -545,7 +545,7 @@ PYBIND11_MODULE(_core, m) {
   // frugal: ISS-132
   // frugal: REQ-033
   py::class_<Session>(m, "Session")
-      .def(py::init([](const std::shared_ptr<Profile>& p, const py::object& kinds, bool patient_to_bed, bool adt) {
+      .def(py::init([](const std::shared_ptr<Site>& p, const py::object& kinds, bool patient_to_bed, bool adt) {
         std::vector<std::string> names;
         if (!kinds.is_none())
           for (const auto& k : kinds) names.push_back(k.cast<std::string>());
@@ -561,7 +561,7 @@ PYBIND11_MODULE(_core, m) {
         x->debug = debug_logger();
         check(hl7c_session_set_debug_log(x->s, debug_sink, &x->debug), "Session");   // frugal: ISS-269
         return x;
-      }), py::arg("profile"), py::arg("kinds") = py::none(), py::arg("patient_to_bed") = true, py::arg("adt") = true)
+      }), py::arg("site"), py::arg("kinds") = py::none(), py::arg("patient_to_bed") = true, py::arg("adt") = true)
       .def("bed_kinds", [](const Session& s) {
         py::list l;
         for (int32_t i = 0; i < hl7c_session_bed_count(s.s); ++i) {

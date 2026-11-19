@@ -14,7 +14,7 @@
 //  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
 //  - message_unrouted (ISS-146, DV-22): one row per message with an OBR (or an OBR-less message) whose dispatch names no
 //    kind (`unknown_kind`); the routed OBRs of the message still give their rows. message_error: one row per rejected
-//    message (utf8, parse, multiple_msh, missing_pid). Both hold the message text, cut to Profile::error_text_max_bytes on
+//    message (utf8, parse, multiple_msh, missing_pid). Both hold the message text, cut to Site::error_text_max_bytes on
 //    a UTF-8 boundary (`truncated`); invalid UTF-8 bytes (a utf8 reject) become U+FFFD. Their MSH-7 is parsed without the
 //    fold stream, so neither table moves it.
 // The H2 kinds are additions to the generated schema (REQ-024 additive-only): the `common` kinds and ABI 4 stay as they were.
@@ -42,7 +42,7 @@
 //
 // Rejected (only a message_error row stored, the time stream unchanged): invalid UTF-8 (`utf8`), no MSH first or a parse
 // failure (`parse`), a second MSH (`multiple_msh`), an ADT message without PID (`missing_pid`). Everything else is counted and
-// the message kept. Not thread-safe: one Session per thread; the Profile is shared.
+// the message kept. Not thread-safe: one Session per thread; the Site is shared.
 #pragma once
 
 #include <algorithm>
@@ -57,7 +57,7 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
@@ -176,7 +176,7 @@ std::int32_t clamp_source_length(std::size_t n, SessionReport& rep, std::size_t 
 // numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted within a group. Sparse: rows only for touched kinds,
 // errors and time only when counted (so the output equals the string-map report it replaces). Kind names come from `prof`.
 template <class F>
-void for_each_counter(const SessionReport& r, const Profile& prof, F&& fn) {
+void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
   const auto v = [](std::uint64_t x) { return static_cast<std::int64_t>(x); };
   std::vector<std::pair<std::string_view, std::int64_t>> t;
   const auto flush = [&](const char* group) {
@@ -241,10 +241,10 @@ class Session {
     std::int64_t patient_to_bed = 0;                    // patient_to_bed rows stored
     std::array<std::int64_t, kWarnCount> warn{};        // by WarnKind
   };
-  // Throws std::invalid_argument when check_site_profile() fails or an option names a kind that is not a bed kind of the
+  // Throws std::invalid_argument when check_site() fails or an option names a kind that is not a bed kind of the
   // profile; std::logic_error when a bed record's column has a source or a derived name this layer does not know (a schema
   // change the site layer must follow).
-  explicit Session(std::shared_ptr<const Profile> profile, SessionOptions opt = {});
+  explicit Session(std::shared_ptr<const Site> profile, SessionOptions opt = {});
   ~Session();
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
@@ -258,7 +258,7 @@ class Session {
   const SessionOutputs& outputs() const;
   const SessionReport& report() const;
   void reset_report();
-  const Profile& profile() const;
+  const Site& site() const;
 
   struct State;  // session.cpp
 

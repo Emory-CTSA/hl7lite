@@ -35,7 +35,7 @@ struct Session {
   hl7c_session* s = nullptr;
   explicit Session(const std::string& js) {
     hl7c_site_error e;
-    check(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, &e), "profile_load");
+    check(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, &e), "site_load");
     check(hl7c_session_create(p, nullptr, 0, 0, &s), "Session");
   }
   Session(const Session&) = delete;

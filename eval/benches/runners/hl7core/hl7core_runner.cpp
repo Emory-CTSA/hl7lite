@@ -210,29 +210,29 @@ long count_rep_comp(sv v) {
 // summed into the sink (not every byte; the Python contestants' sink does the same), so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
 constexpr unsigned kTakeEvery = 512;
 
-std::shared_ptr<const hl7core::Profile> full_profile() {
-    static std::shared_ptr<const hl7core::Profile> p = [] {
+std::shared_ptr<const hl7core::Site> full_site() {
+    static std::shared_ptr<const hl7core::Site> p = [] {
         std::ifstream f(std::string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
         const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        const hl7core::LoadResult lr = hl7core::load_profile(txt);
-        if (!lr.ok()) { std::fprintf(stderr, "cannot load emory profile: %s\n", hl7core::profile_err_name(lr.error.code)); std::exit(1); }
-        return lr.profile;
+        const hl7core::LoadResult lr = hl7core::load_site(txt);
+        if (!lr.ok()) { std::fprintf(stderr, "cannot load emory profile: %s\n", hl7core::site_err_name(lr.error.code)); std::exit(1); }
+        return lr.site;
     }();
     return p;
 }
 
 // frugal: ISS-206, ISS-201  equal-work extract/5: the benchmark profile (eval/benches/profiles/extract4.profile.json) whose value_rules pick the
 // OBX-5 plan: na_f32 for NA in the waveform class, nm_f64 for every other NM/NA. A benchmark file, not a core path.
-std::shared_ptr<const hl7core::Profile> extract_profile() {
-    static std::shared_ptr<const hl7core::Profile> p = [] {
+std::shared_ptr<const hl7core::Site> extract_profile() {
+    static std::shared_ptr<const hl7core::Site> p = [] {
         std::ifstream f(std::string(HL7BENCH_PROFILES_DIR) + "/extract4.profile.json", std::ios::binary);
         const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        const hl7core::LoadResult lr = hl7core::load_profile(txt);
-        if (!lr.ok() || lr.profile->value_rules.empty()) {
-            std::fprintf(stderr, "cannot load bench extract4 profile: %s\n", hl7core::profile_err_name(lr.error.code));
+        const hl7core::LoadResult lr = hl7core::load_site(txt);
+        if (!lr.ok() || lr.site->value_rules.empty()) {
+            std::fprintf(stderr, "cannot load bench extract4 profile: %s\n", hl7core::site_err_name(lr.error.code));
             std::exit(1);
         }
-        return lr.profile;
+        return lr.site;
     }();
     return p;
 }
@@ -577,7 +577,7 @@ struct Hl7coreRunner {
     // frugal: ISS-139
     static bool process_full(State& st, sv rec, Checks&) {
         std::unique_ptr<hl7core::Session>& b = st.sess;   // frugal: ISS-234
-        if (!b) b = std::make_unique<hl7core::Session>(full_profile());
+        if (!b) b = std::make_unique<hl7core::Session>(full_site());
         const auto o = b->add(rec);
         if (o.err != hl7core::SessionErr::ok) return false;
         double acc = double(o.rows);
@@ -673,7 +673,7 @@ struct Hl7coreRunner {
         bool wave = false;
         for (std::size_t i = 0, n = m.segment_count(); i < n; ++i)
             if (m.tag(i) == kObx && m.is_segment(i, kObx)) { wave = m.field(i, 2) == "NA"; break; }
-        if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_profile());
+        if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_site());
         auto& ex = st.bed_ex[wave ? 1 : 0];
         if (!ex) {
             ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{*st.bed_tp});
@@ -936,7 +936,7 @@ int main(int argc, char** argv) {
         for (auto& r : g_sess_rows) tot += r.load();
         const double msgs = double(g_sess_msgs.load());
         std::fprintf(stderr, "session: all-pass msgs=%llu rows=%llu rows/msg=%.3f\n", g_sess_msgs.load(), tot, double(tot) / msgs);
-        const auto& kinds = full_profile()->kinds;
+        const auto& kinds = full_site()->kinds;
         for (std::size_t i = 0; i < kinds.size() && i < kSessKinds; ++i)
             if (g_sess_rows[i]) std::fprintf(stderr, "session kind %s: all-pass rows=%llu rows/msg=%.3f\n", kinds[i].name.c_str(), g_sess_rows[i].load(), double(g_sess_rows[i]) / msgs);
     }

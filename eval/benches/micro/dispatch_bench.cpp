@@ -43,7 +43,7 @@
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/parse/parsers/time.hpp"
@@ -349,19 +349,19 @@ bool is_wave(const Message& m) {
 }
 
 struct Bench {
-  std::shared_ptr<const Profile> prof;
+  std::shared_ptr<const Site> prof;
   std::unique_ptr<TimeParser> tp;
   std::unique_ptr<EngineContext> ctx;
   std::unique_ptr<ParsePlanExtractor> ex;
   std::vector<float> out;
   ParsePlanRef plan_nm = obx5_parse_plan(plan_routing_version_index("2.5.1"), "NM"), plan_na = obx5_parse_plan(plan_routing_version_index("2.5.1"), "NA"), plan_none;
   Bench() {
-    const LoadResult lr = load_profile(R"({"profile_format":1,"name":"bench","tz":{"zone":"UTC"}})");
+    const LoadResult lr = load_site(R"({"profile_format":1,"name":"bench","tz":{"zone":"UTC"}})");
     if (!lr.ok()) {
       std::fprintf(stderr, "profile load failed\n");
       std::exit(1);
     }
-    prof = lr.profile;
+    prof = lr.site;
     tp = std::make_unique<TimeParser>(*prof);
     ctx = std::make_unique<EngineContext>(*tp);
     ex = std::make_unique<ParsePlanExtractor>(*ctx);

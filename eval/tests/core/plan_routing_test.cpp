@@ -5,7 +5,7 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/sha256.hpp"
@@ -14,17 +14,17 @@ using namespace hl7core;
 using std::string;
 
 namespace {
-std::shared_ptr<const Profile> load(const string& value_rules) {
+std::shared_ptr<const Site> load(const string& value_rules) {
   const string doc = R"j({"profile_format":1,"name":"t","value_rules":)j" + value_rules + "}";
-  LoadResult r = load_profile(doc);
-  INFO(profile_err_name(r.error.code) << " " << r.error.path);
+  LoadResult r = load_site(doc);
+  INFO(site_err_name(r.error.code) << " " << r.error.path);
   REQUIRE(r.ok());
-  return r.profile;
+  return r.site;
 }
 
-ProfileErr load_err(const string& value_rules) {
+SiteErr load_err(const string& value_rules) {
   const string doc = R"j({"profile_format":1,"name":"t","value_rules":)j" + value_rules + "}";
-  return load_profile(doc).error.code;
+  return load_site(doc).error.code;
 }
 
 string oru(const string& version, const string& obx2, const string& obx3 = "X", const string& msh9 = "ORU^R01") {
@@ -143,16 +143,16 @@ TEST_CASE("begin_message cache: plans equal the uncached resolver, also when OBR
 // frugal: verifies REQ-055
 TEST_CASE("value_rules load errors: unknown or uninstantiated engine, duplicate id, empty tests") {
   const string t = R"j("tests":[{"field":"MSH.9","when":{"c1":"X"}}])j";
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"i64\"," + t + "}]") == ProfileErr::ok);          // i64 and dec are built (ISS-097, ISS-078)
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"dec\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"date32\"," + t + "}]") == ProfileErr::bad_value);   // not an engine id yet
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"none\"," + t + "}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"zz\"," + t + "}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "},{\"id\":\"a\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::duplicate_id);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\",\"tests\":[]}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"}]") == ProfileErr::missing_key);
-  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\",\"zz\":1," + t + "}]") == ProfileErr::unknown_key);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "}]") == SiteErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"i64\"," + t + "}]") == SiteErr::ok);          // i64 and dec are built (ISS-097, ISS-078)
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"dec\"," + t + "}]") == SiteErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"date32\"," + t + "}]") == SiteErr::bad_value);   // not an engine id yet
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"none\"," + t + "}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"zz\"," + t + "}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"," + t + "},{\"id\":\"a\",\"engine\":\"f64\"," + t + "}]") == SiteErr::duplicate_id);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\",\"tests\":[]}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\"}]") == SiteErr::missing_key);
+  CHECK(load_err("[{\"id\":\"a\",\"engine\":\"f32\",\"zz\":1," + t + "}]") == SiteErr::unknown_key);
 }
 
 // ===== D14/D15 plan tables (REQ-064, DES-044) =========================================================================================
@@ -453,16 +453,16 @@ TEST_CASE("routing loader rejects a damaged or inconsistent file") {
 // frugal: verifies DES-041
 TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream plan; plan_for follows rules, OBX.2, then the version table") {
   const string t = R"j("tests":[{"field":"OBX.3","when":{"c1":"BIG"}}])j";
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"cq_f32\"," + t + "}]") == ProfileErr::ok);
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == ProfileErr::ok);          // i64 is built (ISS-097)
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == ProfileErr::ok);          // cmp is built (ISS-081)
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_dec\"," + t + "}]") == ProfileErr::ok);          // dec is built (ISS-078)
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"date32_whole\"," + t + "}]") == ProfileErr::bad_value);   // date32 is not built
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"none\"," + t + "}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f65\"," + t + "}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\",\"engine\":\"f64\"," + t + "}]") == ProfileErr::bad_value);
-  CHECK(load_err("[{\"id\":\"a\"," + t + "}]") == ProfileErr::missing_key);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\"," + t + "}]") == SiteErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"cq_f32\"," + t + "}]") == SiteErr::ok);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_i64\"," + t + "}]") == SiteErr::ok);          // i64 is built (ISS-097)
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"sn_cmp\"," + t + "}]") == SiteErr::ok);          // cmp is built (ISS-081)
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_dec\"," + t + "}]") == SiteErr::ok);          // dec is built (ISS-078)
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"date32_whole\"," + t + "}]") == SiteErr::bad_value);   // date32 is not built
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"none\"," + t + "}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f65\"," + t + "}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\",\"plan\":\"nm_f64\",\"engine\":\"f64\"," + t + "}]") == SiteErr::bad_value);
+  CHECK(load_err("[{\"id\":\"a\"," + t + "}]") == SiteErr::missing_key);
 
   const auto p = load(R"j([
     {"id":"wide","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]},
@@ -506,14 +506,14 @@ TEST_CASE("every built plan's targets have a schema column, so a value_rule can 
   int built = 0;
   for (unsigned id = 1; id < t.plan_count(); ++id) {
     const ParsePlanRef p = t.plan(id);
-    const ProfileErr e = load_err("[{\"id\":\"a\",\"plan\":\"" + string(t.plan_name(id)) + "\"," + when + "}]");
+    const SiteErr e = load_err("[{\"id\":\"a\",\"plan\":\"" + string(t.plan_name(id)) + "\"," + when + "}]");
     if (p.none()) {   // unbuilt: rejected for its engine
-      CHECK(e == ProfileErr::bad_value);
+      CHECK(e == SiteErr::bad_value);
       continue;
     }
     ++built;
     for (const ParsePlanEntry& pe : p) CHECK(target_columns(generated::kPlanRoutingTargets[pe.target]).n > 0);
-    CHECK(e == ProfileErr::ok);
+    CHECK(e == SiteErr::ok);
   }
   CHECK(built > 10);
 }

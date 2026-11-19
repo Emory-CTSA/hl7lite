@@ -16,7 +16,7 @@
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/framing/framing.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 
@@ -25,7 +25,7 @@
 
 // frugal: REQ-067, ISS-368 (hl7c_parse_plan_extractor since ABI 7)
 struct hl7c_parse_plan_extractor {
-  std::shared_ptr<const hl7core::Profile> prof;
+  std::shared_ptr<const hl7core::Site> prof;
   std::unique_ptr<hl7core::TimeParser> tp;
   hl7core::EngineContext ctx;
   std::unique_ptr<hl7core::ParsePlanExtractor> ex;
@@ -45,13 +45,13 @@ struct hl7c_parse_plan_extractor {
 
 // Immutable once loaded; sessions hold their own reference. frugal: ISS-132, REQ-033, ISS-368 (hl7c_site since ABI 7)
 struct hl7c_site {
-  std::shared_ptr<const hl7core::Profile> p;
+  std::shared_ptr<const hl7core::Site> p;
 };
 
 // One Session per session handle (one thread at a time). frugal: ISS-132, REQ-068
 // frugal: ISS-234  the Session on ParsePlanExtractor (session.hpp) since step 5 A
 struct hl7c_session {
-  explicit hl7c_session(std::shared_ptr<const hl7core::Profile> p, hl7core::SessionOptions o) : rb(std::move(p), std::move(o)) {}
+  explicit hl7c_session(std::shared_ptr<const hl7core::Site> p, hl7core::SessionOptions o) : rb(std::move(p), std::move(o)) {}
   hl7core::Session rb;
   hl7core::Session::Outcome last;            // backs hl7c_outcome's pointers until the next add
   std::vector<hl7core::Session::Outcome> many;  // the same for hl7c_session_add_many
@@ -101,10 +101,10 @@ hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_parse_plan_e
   try {
     const std::string_view js = json ? (len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len)))
                                      : std::string_view(kUtc);
-    const hl7core::LoadResult lr = hl7core::load_profile(js);
+    const hl7core::LoadResult lr = hl7core::load_site(js);
     if (!lr.ok()) return err(HL7C_E_SITE, -1);
     auto e = std::make_unique<hl7c_parse_plan_extractor>();
-    e->prof = lr.profile;
+    e->prof = lr.site;
     e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
     e->ctx = hl7core::EngineContext(*e->tp);
     e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
@@ -196,7 +196,7 @@ static_assert(HL7C_SESSION_MISSING_PID == static_cast<int>(hl7core::SessionErr::
 void build_counters(const hl7c_session* s) {
   auto& c = s->counters;
   c.clear();
-  hl7core::for_each_counter(s->rb.report(), s->rb.profile(), [&c](const char* g, std::string_view k, std::int64_t v) {
+  hl7core::for_each_counter(s->rb.report(), s->rb.site(), [&c](const char* g, std::string_view k, std::int64_t v) {
     c.emplace_back(*g ? std::string(g) + "." + std::string(k) : std::string(k), v);
   });
   s->counters_stale = false;
@@ -237,8 +237,8 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
                  ? hl7core::session_err_name(static_cast<hl7core::SessionErr>(index))
                  : nullptr;
     case HL7C_ENUM_SITE_ERROR:
-      return index < static_cast<uint32_t>(hl7core::kProfileErrCount)
-                 ? hl7core::profile_err_name(static_cast<hl7core::ProfileErr>(index))
+      return index < static_cast<uint32_t>(hl7core::kSiteErrCount)
+                 ? hl7core::site_err_name(static_cast<hl7core::SiteErr>(index))
                  : nullptr;
     case HL7C_ENUM_TYPE:
       return index < static_cast<uint32_t>(hl7core::schema::type_count) ? hl7core::schema::type_names[index] : nullptr;
@@ -438,7 +438,7 @@ hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e
       auto& c = e->counters;
       c.clear();
       if (e->site) {   // frugal: ISS-358  the site's counters, as hl7c_session_counter
-        hl7core::for_each_counter(e->ex->site_report(), e->ex->site_profile(), [&c](const char* g, std::string_view k, std::int64_t v) {
+        hl7core::for_each_counter(e->ex->site_report(), e->ex->site(), [&c](const char* g, std::string_view k, std::int64_t v) {
           c.emplace_back(*g ? std::string(g) + "." + std::string(k) : std::string(k), v);
         });
       } else {
@@ -468,7 +468,7 @@ hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e
 hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_site_error* error) {
   if (error) {
     error->code = 0;
-    error->name = hl7core::profile_err_name(hl7core::ProfileErr::ok);
+    error->name = hl7core::site_err_name(hl7core::SiteErr::ok);
     error->offset = 0;
     error->path[0] = '\0';
   }
@@ -477,12 +477,12 @@ hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_
   if (!json) return err(HL7C_E_ARG, 0);
   try {
     const std::string_view js = len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len));
-    const hl7core::LoadResult lr = hl7core::load_profile(js);
-    hl7core::ProfileError pe = lr.ok() ? hl7core::check_site_profile(*lr.profile) : lr.error;
+    const hl7core::LoadResult lr = hl7core::load_site(js);
+    hl7core::SiteError pe = lr.ok() ? hl7core::check_site(*lr.site) : lr.error;
     if (!pe.ok()) {
       if (error) {
         error->code = static_cast<int32_t>(pe.code);
-        error->name = hl7core::profile_err_name(pe.code);
+        error->name = hl7core::site_err_name(pe.code);
         error->offset = static_cast<int64_t>(pe.offset);
         const std::size_t n = std::min(pe.path.size(), sizeof(error->path) - 1);
         std::memcpy(error->path, pe.path.data(), n);
@@ -490,7 +490,7 @@ hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_
       }
       return err(HL7C_E_SITE, -1);
     }
-    *out = new hl7c_site{lr.profile};
+    *out = new hl7c_site{lr.site};
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {

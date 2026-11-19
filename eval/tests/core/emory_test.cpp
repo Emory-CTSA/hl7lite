@@ -1,4 +1,4 @@
-// The Emory profile through the dependency-free path: the committed compiled JSON, load_profile(), a Resolver. No YAML
+// The Emory profile through the dependency-free path: the committed compiled JSON, load_site(), a Resolver. No YAML
 // anywhere (REQ-021, REQ-018). The goldens were generated from the legacy Python by tools/codegen/gen_profile_goldens.py.
 #include <catch2/catch_test_macros.hpp>
 
@@ -13,7 +13,7 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 
 using namespace hl7core;
@@ -26,12 +26,12 @@ const string kProfiles = HL7CORE_PROFILES_DIR;
 const string kGolden = HL7CORE_GOLDEN_DIR;
 const string kCore = HL7CORE_CORE_DIR;
 
-std::shared_ptr<const Profile> emory() {
+std::shared_ptr<const Site> emory() {
   const string text = golden::slurp(kProfiles + "/sites/emory.profile.json");
   REQUIRE(!text.empty());
-  const LoadResult lr = load_profile(text);
+  const LoadResult lr = load_site(text);
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
 
 }  // namespace
@@ -122,7 +122,7 @@ TEST_CASE("emory: OBR.4 and message type dispatch to a kind", "[emory]") {
 
 // frugal: verifies REQ-033
 // frugal: verifies REQ-021
-TEST_CASE("emory: one shared Profile gives identical results from several threads", "[emory][threads]") {
+TEST_CASE("emory: one shared Site gives identical results from several threads", "[emory][threads]") {
   const auto p = emory();
   const string text = golden::slurp(kGolden + "/location.json");
   constexpr std::size_t kThreads = 4;

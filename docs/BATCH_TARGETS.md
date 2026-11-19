@@ -2,7 +2,7 @@
 
 The engine decodes, the target is what the batch stores. `target_columns(name)` in `core/parse/records/include/hl7core/parse/records/batch.hpp` is the one table
 mapping a plan target (`tools/codegen/data/engine_policy.yaml`) to its column type(s). A built plan whose target has no entry is a load error:
-the Python policy check (`COLUMN_TARGETS` in `tools/codegen/gen_routing_tables.py`) and the C++ `value_rules` loader (`profile.cpp`).
+the Python policy check (`COLUMN_TARGETS` in `tools/codegen/gen_routing_tables.py`) and the C++ `value_rules` loader (`site.cpp`).
 
 ## Column types and appenders
 Schema types: bool, int8/16/32/64, **uint8, uint16, uint32 (new, enum values appended after EXTRAS so existing values stay; uint32 ISS-212)**, float32, float64,

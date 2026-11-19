@@ -9,7 +9,7 @@
 #include <string>
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -73,9 +73,9 @@ TEST_CASE("tod: forms, boundaries and companions") {
 
 // frugal: verifies ISS-079
 TEST_CASE("tod: offset repair follows the profile tolerance like dt") {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC","repair":[{"snap_offset_minutes":4}]}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC","repair":[{"snap_offset_minutes":4}]}})");
   REQUIRE(lr.ok());
-  const TimeParser tp(*lr.profile);
+  const TimeParser tp(*lr.site);
   const Tod tod{EngineContext(tp)};
   CHECK(tp.repair_snap_minutes() == 4);
   CHECK(tod.parse("120000-0359").offset_minutes == -240);  // 4 minutes off the grid snaps

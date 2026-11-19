@@ -1,6 +1,6 @@
-"""Threading contract of the hl7core bed-centric binding (REQ-033, docs/DESIGN.md; ISS-132): one immutable Profile is
+"""Threading contract of the hl7core bed-centric binding (REQ-033, docs/DESIGN.md; ISS-132): one immutable Site is
 shared by every thread, each thread owns its Session. The binding holds the GIL (Q27), so threads serialize; the contract
-pinned here is that per-thread Sessions over one shared Profile give the sequential result."""
+pinned here is that per-thread Sessions over one shared Site give the sequential result."""
 import pathlib
 import re
 import threading
@@ -59,7 +59,7 @@ def test_one_session_per_thread_over_a_shared_profile_matches_sequential(prof):
 
 # frugal: verifies REQ-033
 def test_profile_outlives_and_is_independent_of_sessions():
-    p = hc.load_profile(ROOT / "profiles" / "sites" / "emory.profile.json")
+    p = hc.load_site(ROOT / "profiles" / "sites" / "emory.profile.json")
     sessions = [hc.Session(p) for _ in range(3)]
     del p
     for s in sessions:

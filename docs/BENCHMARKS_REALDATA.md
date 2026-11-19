@@ -85,7 +85,7 @@ hl7lite itself, messages per second and per-message latency (single thread): tok
   baseline's 435 and 218 MB/s show the bars are achievable, tightly on mixed. The item is unchanged; the synthetic corpus
   named in its acceptance still applies.
 - Throughput per thread scales near-linearly across files, so the design keeps the per-thread `Parser` and immutable
-  `Profile` (REQ-033) and parallelism at file or batch level.
+  `Site` (REQ-033) and parallelism at file or batch level.
 
 ## Equivalence and correctness
 

@@ -40,7 +40,7 @@
 #include "hl7core/parse/framing/framing.hpp"
 #include "hl7core/io/mapped_file.hpp"
 #include "hl7core/parse/dispatch/engines/registry.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 #include "../../tests/core/text_helpers.hpp"  // unescape() left the product API (R13)
@@ -792,9 +792,9 @@ Data make_time_data(const TimeRegime& rg, const TimeParser& tp, size_t bytes) {
 }
 
 void bench_time() {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"bench","tz":{"zone":"America/New_York"}})");
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"bench","tz":{"zone":"America/New_York"}})");
   if (!lr.ok()) { std::puts("time: profile load failed"); return; }
-  const TimeParser tp(*lr.profile);
+  const TimeParser tp(*lr.site);
   if (tp.setup_error() != TimeErr::ok) { std::puts("time: zone setup failed"); return; }
   for (const TimeRegime& rg : kTimeRegimes) {
     Data warm, cold;

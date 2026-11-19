@@ -18,7 +18,7 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/parse/sites/json.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/report.hpp"
 #include "hl7core/parse/parsers/time.hpp"
@@ -32,18 +32,18 @@ namespace {
 const string kProfiles = HL7CORE_PROFILES_DIR;
 const string kGolden = HL7CORE_GOLDEN_DIR;
 
-std::shared_ptr<const Profile> emory() {
+std::shared_ptr<const Site> emory() {
   const string text = golden::slurp(kProfiles + "/sites/emory.profile.json");
   REQUIRE(!text.empty());
-  const LoadResult lr = load_profile(text);
+  const LoadResult lr = load_site(text);
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
 
-std::shared_ptr<const Profile> with_tz(const string& tz) {
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"t")" + (tz.empty() ? string() : ",\"tz\":" + tz) + "}");
+std::shared_ptr<const Site> with_tz(const string& tz) {
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"t")" + (tz.empty() ? string() : ",\"tz\":" + tz) + "}");
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
 
 // libstdc++ 13's tzdb returns a wrong offset (for New_York -3:03:58 instead of -4:56:02) for local times before the
@@ -252,7 +252,7 @@ TEST_CASE("time: a fraction of more than 9 digits is rounded half up to 9, carry
 }
 
 // frugal: verifies REQ-033
-TEST_CASE("time: threads share one immutable Profile with a time parser and per-thread resolvers", "[time][threads]") {
+TEST_CASE("time: threads share one immutable Site with a time parser and per-thread resolvers", "[time][threads]") {
   const auto p = emory();
   const TimeParser tp(*p);
   json::Document doc;
@@ -740,48 +740,48 @@ TEST_CASE("time: walk-back tolerance is profile data", "[time][fold]") {
   msh_at(b, "20241103015000", "-0400");
   CHECK(msh_at(b, "20241103010000", "-0400") == Anchor::in_order);  // 50 minutes back is within 60
   for (const char* bad : {R"({"zone":"UTC","ambiguous_walkback_minutes":-1})", R"({"zone":"UTC","ambiguous_walkback_minutes":61})"}) {
-    const LoadResult lr = load_profile(string(R"({"profile_format":1,"name":"t","tz":)") + bad + "}");
-    CHECK(lr.error.code == ProfileErr::bad_value);
+    const LoadResult lr = load_site(string(R"({"profile_format":1,"name":"t","tz":)") + bad + "}");
+    CHECK(lr.error.code == SiteErr::bad_value);
     CHECK(lr.error.path == "/tz/ambiguous_walkback_minutes");
   }
-  const LoadResult s = load_profile(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC","ambiguous_walkback_minutes":"5"}})");
-  CHECK(s.error.code == ProfileErr::wrong_type);
+  const LoadResult s = load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"UTC","ambiguous_walkback_minutes":"5"}})");
+  CHECK(s.error.code == SiteErr::wrong_type);
 }
 
 // frugal: verifies ISS-267
 TEST_CASE("time: fold anchor tz keys load, validate and derive per zone", "[time][fold]") {
-  auto ld = [](const char* tz) { return load_profile(string(R"({"profile_format":1,"name":"t","tz":)") + tz + "}"); };
+  auto ld = [](const char* tz) { return load_site(string(R"({"profile_format":1,"name":"t","tz":)") + tz + "}"); };
   // ranges and types
   for (const char* k : {"max_message_delay_minutes", "fold_anchor_window_minutes"}) {
     const int hi = string(k) == "max_message_delay_minutes" ? 60 : 1440;
     for (int v : {-1, hi + 1}) {
       const LoadResult lr = ld((R"({"zone":"UTC",")" + string(k) + "\":" + std::to_string(v) + "}").c_str());
-      CHECK(lr.error.code == ProfileErr::bad_value);
+      CHECK(lr.error.code == SiteErr::bad_value);
       CHECK(lr.error.path == "/tz/" + string(k));
     }
-    for (int v : {0, hi}) CHECK(ld((R"({"zone":"UTC",")" + string(k) + "\":" + std::to_string(v) + "}").c_str()).error.code == ProfileErr::ok);
-    CHECK(ld((R"({"zone":"UTC",")" + string(k) + R"(":"5"})").c_str()).error.code == ProfileErr::wrong_type);
+    for (int v : {0, hi}) CHECK(ld((R"({"zone":"UTC",")" + string(k) + "\":" + std::to_string(v) + "}").c_str()).error.code == SiteErr::ok);
+    CHECK(ld((R"({"zone":"UTC",")" + string(k) + R"(":"5"})").c_str()).error.code == SiteErr::wrong_type);
   }
-  CHECK(ld(R"({"zone":"UTC","ambiguous_default":"first"})").error.code == ProfileErr::ok);
+  CHECK(ld(R"({"zone":"UTC","ambiguous_default":"first"})").error.code == SiteErr::ok);
   const LoadResult sec = ld(R"({"zone":"UTC","ambiguous_default":"second"})");
-  REQUIRE(sec.error.code == ProfileErr::ok);
-  CHECK(sec.profile->tz.ambiguous_second);
+  REQUIRE(sec.error.code == SiteErr::ok);
+  CHECK(sec.site->tz.ambiguous_second);
   const LoadResult bad = ld(R"({"zone":"UTC","ambiguous_default":"third"})");
-  CHECK(bad.error.code == ProfileErr::bad_value);
+  CHECK(bad.error.code == SiteErr::bad_value);
   CHECK(bad.error.path == "/tz/ambiguous_default");
-  CHECK(ld(R"({"zone":"UTC","ambiguous_default":1})").error.code == ProfileErr::wrong_type);
+  CHECK(ld(R"({"zone":"UTC","ambiguous_default":1})").error.code == SiteErr::wrong_type);
   for (const char* hl : {"0", "8761"}) {
     const LoadResult lr = ld((string(R"({"zone":"UTC","sender_stats_half_life_hours":)") + hl + "}").c_str());
-    CHECK(lr.error.code == ProfileErr::bad_value);
+    CHECK(lr.error.code == SiteErr::bad_value);
     CHECK(lr.error.path == "/tz/sender_stats_half_life_hours");
   }
   for (const char* hl : {"1", "8760"}) {
     const LoadResult lr = ld((string(R"({"zone":"UTC","sender_stats_half_life_hours":)") + hl + "}").c_str());
-    REQUIRE(lr.error.code == ProfileErr::ok);
-    CHECK(TimeParser(*lr.profile).sender_stats_half_life_hours() == std::stoi(hl));
+    REQUIRE(lr.error.code == SiteErr::ok);
+    CHECK(TimeParser(*lr.site).sender_stats_half_life_hours() == std::stoi(hl));
   }
-  CHECK(ld(R"({"zone":"UTC","sender_stats_half_life_hours":"24"})").error.code == ProfileErr::wrong_type);
-  CHECK(TimeParser(*ld(R"({"zone":"UTC"})").profile).sender_stats_half_life_hours() == 24);
+  CHECK(ld(R"({"zone":"UTC","sender_stats_half_life_hours":"24"})").error.code == SiteErr::wrong_type);
+  CHECK(TimeParser(*ld(R"({"zone":"UTC"})").site).sender_stats_half_life_hours() == 24);
   // derived per fold of length L (the window's fold_seconds): New York 60, Lord Howe 30
   const TimeParser ny(*with_tz(R"({"zone":"America/New_York"})"));
   CHECK(ny.parse("20241103013000").fold_seconds == 3600);
@@ -863,13 +863,13 @@ TEST_CASE("time: folds and gaps in the southern hemisphere and a half-hour DST z
 
 // frugal: verifies REQ-020
 TEST_CASE("time: a site profile must name its tz", "[time][profile]") {
-  const LoadResult no = load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"]})");
+  const LoadResult no = load_site(R"({"profile_format":1,"name":"s","layers":["base","s"]})");
   CHECK(!no.ok());
-  CHECK(no.error.code == ProfileErr::missing_key);
+  CHECK(no.error.code == SiteErr::missing_key);
   CHECK(no.error.path == "/tz");
-  CHECK(load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"zone":"America/New_York"}})").ok());
-  CHECK(load_profile(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"fixed_offset_minutes":60}})").ok());
-  CHECK(load_profile(R"({"profile_format":1,"name":"base","layers":["base"]})").ok());  // a base layer on its own may omit it
+  CHECK(load_site(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"zone":"America/New_York"}})").ok());
+  CHECK(load_site(R"({"profile_format":1,"name":"s","layers":["base","s"],"tz":{"fixed_offset_minutes":60}})").ok());
+  CHECK(load_site(R"({"profile_format":1,"name":"base","layers":["base"]})").ok());  // a base layer on its own may omit it
   CHECK(emory()->has_tz);
 }
 

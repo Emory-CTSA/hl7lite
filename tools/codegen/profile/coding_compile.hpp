@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "coding.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 
 namespace hl7core {
 
@@ -56,6 +56,6 @@ struct LoadedCoding {
 // coding_missing, coding_version_mismatch or coding_hash_mismatch and the path "/coding/<index>". The `version` of a pin
 // is the decimal release number of the table. Never throws.
 // frugal: REQ-038
-ProfileError load_pinned_coding(const Profile& profile, std::span<const std::string> dirs, LoadedCoding& out);
+SiteError load_pinned_coding(const Site& profile, std::span<const std::string> dirs, LoadedCoding& out);
 
 }  // namespace hl7core

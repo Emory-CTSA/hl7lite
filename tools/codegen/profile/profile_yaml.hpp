@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 
 namespace hl7core::profile_tool {
@@ -33,10 +33,10 @@ struct ExampleFailure {
   enum class What : std::uint8_t { code, rule, output } what;
   std::size_t index;
 };
-std::vector<ExampleFailure> check_examples(std::shared_ptr<const Profile> profile, const std::vector<Example>& examples);
+std::vector<ExampleFailure> check_examples(std::shared_ptr<const Site> profile, const std::vector<Example>& examples);
 
 struct ToolError {
-  std::string code;    // a class name: unquoted_coercible_scalar, unknown_extends, ... or a ProfileErr / CodingErr name
+  std::string code;    // a class name: unquoted_coercible_scalar, unknown_extends, ... or a SiteErr / CodingErr name
   std::string path;    // JSON-pointer-like, indexes only
   std::string file;    // the authored file the defect is in (empty for the merged document)
   std::string detail;  // optional fixed text (for example the example id)
@@ -51,7 +51,7 @@ struct Options {
 struct Compiled {
   std::string json;                  // canonical JSON of the merged profile
   std::vector<std::string> layers;   // layer names in application order
-  std::shared_ptr<const Profile> profile;  // loaded from `json` (set when validation passed)
+  std::shared_ptr<const Site> profile;  // loaded from `json` (set when validation passed)
   std::string examples_doc;          // a JSON document whose root `examples` key holds the examples (empty: none)
   std::vector<Example> examples;     // parsed from examples_doc once the profile loaded
   std::size_t examples_run = 0;
@@ -59,12 +59,12 @@ struct Compiled {
 
 // Parses and validates the root `examples` array of the JSON document `doc` against `profile` (same error codes and
 // /examples/i/... paths the runtime loader used to give). A duplicate id is checked in O(n). frugal: ISS-286
-ToolError parse_examples(const Profile& profile, std::string_view doc, std::vector<Example>& out);
+ToolError parse_examples(const Site& profile, std::string_view doc, std::vector<Example>& out);
 
 // YAML file -> merged tree -> canonical JSON (no validation beyond the YAML layer). Sets c.json and c.layers.
 ToolError compile_yaml(const std::string& path, const Options& opt, Compiled& c);
 
-// compile_yaml + load_profile + coding pins + examples (parsed always, run when opt.run_examples). On success c.profile is set. `check` is this without writing.
+// compile_yaml + load_site + coding pins + examples (parsed always, run when opt.run_examples). On success c.profile is set. `check` is this without writing.
 ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c);
 
 // A compiled .json or authored .yaml profile, loaded and validated, its examples parsed (and run when opt.run_examples).

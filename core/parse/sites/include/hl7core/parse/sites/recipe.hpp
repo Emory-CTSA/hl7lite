@@ -1,11 +1,11 @@
-// Recipe engine: runs a Profile's rule lists over one field's text (DES-021).
+// Recipe engine: runs a Site's rule lists over one field's text (DES-021).
 //
 // A recipe set is an ordered list of rules {id, when, take, then}; the first rule whose `when` holds fires, its `take`
 // templates produce the named outputs, `then` and the set's `post` list rewrite them, and the result carries the rule
 // id that fired. No match is Code::no_match, never an exception. Input is the field's text plus the message
 // Separators; components are split on Separators::comp into string_views (nothing is copied, escapes are not decoded).
 //
-// A Resolver belongs to one thread (the Profile it reads is immutable and shared). resolve() memoizes by input text in
+// A Resolver belongs to one thread (the Site it reads is immutable and shared). resolve() memoizes by input text in
 // a bounded per-set table: a hit does one hash lookup and returns a reference to the stored Result, allocating nothing.
 // The reference stays valid until the next resolve() on the same Resolver; with memo_entries > 0 it stays valid while its recipe
 // set takes fewer than memo_entries - 1 later misses (least recently used evicted first; a hit counts as a use) and the
@@ -27,7 +27,7 @@
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 
 namespace hl7core {
@@ -48,7 +48,7 @@ const char* code_name(Code c);  // fixed ASCII, static storage
 
 struct Result {
   Code code = Code::no_match;
-  std::string_view rule_id;  // the rule that fired (view into the Profile); empty when none did
+  std::string_view rule_id;  // the rule that fired (view into the Site); empty when none did
   const RecipeSet* set = nullptr;
   std::vector<std::string> outputs;  // by the set's declared output order
   bool ok() const { return code == Code::ok; }
@@ -67,12 +67,12 @@ inline constexpr std::size_t kDefaultMemoEntries = 4096;
 // frugal: REQ-033
 class Resolver {
  public:
-  explicit Resolver(std::shared_ptr<const Profile> profile, std::size_t memo_entries = kDefaultMemoEntries);
+  explicit Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries = kDefaultMemoEntries);
   Resolver(const Resolver&) = delete;
   Resolver& operator=(const Resolver&) = delete;
   ~Resolver();
 
-  const Profile& profile() const { return *prof_; }
+  const Site& site() const { return *prof_; }
   std::uint32_t find(std::string_view recipe_name) const { return prof_->recipe_index(recipe_name); }
 
   // See the file comment for the lifetime of the returned reference.
@@ -131,7 +131,7 @@ class Resolver {
 
   const ValueRule* rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index);
 
-  std::shared_ptr<const Profile> prof_;
+  std::shared_ptr<const Site> prof_;
   std::vector<std::uint32_t> test_base_;      // [value rule]: first slot of its tests in test_cache_
   std::vector<std::uint8_t> test_cache_;      // per message: 0 unknown, 1 holds, 2 fails
   std::size_t ntests_ = 0;

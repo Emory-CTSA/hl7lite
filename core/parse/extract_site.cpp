@@ -152,7 +152,7 @@ std::optional<std::int64_t> ts_at(const Column& c, std::size_t r) {
   return v;
 }
 
-// The header recipe slots, in Profile::header order (DES-056: field, recipe set and outputs come from the profile)
+// The header recipe slots, in Site::header order (DES-056: field, recipe set and outputs come from the profile)
 enum : int { kHdrPv13 = 0, kHdrPid3 = 1, kHdrPid5 = 2, kHdrPid18 = 3 };
 static_assert(kHeaderSlots == 4 && kHeaderOutputs == 3);
 
@@ -221,7 +221,7 @@ struct FixedVals {
 // frugal: ISS-234
 // frugal: REQ-068
 // frugal: ISS-356
-struct ParsePlanExtractor::Site {
+struct ParsePlanExtractor::SiteLayer {
   using Outcome = Session::Outcome;
   // One bed record: its binding (built once from the column sources), the fill meaning of each item, its own extractor (so the
   // prepared binding and the router caches are not rebuilt when the message kinds alternate)
@@ -237,7 +237,7 @@ struct ParsePlanExtractor::Site {
     std::vector<std::pair<std::uint32_t, unsigned>> given;
   };
 
-  std::shared_ptr<const Profile> prof_;
+  std::shared_ptr<const Site> prof_;
   SessionOptions opt_;
   TimeParser tp_;
   // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream); ISS-267: begun once per accepted
@@ -259,7 +259,7 @@ struct ParsePlanExtractor::Site {
   std::array<std::uint32_t, 4> hset_{};
   std::array<std::array<std::uint32_t, 3>, 4> hout_{};   // [slot][i]: output index of header[s].outputs[i] in its set (kNone: none)
   std::array<unsigned, 4> hfield_{};   // frugal: DES-056  [slot]: the field number the slot's recipe reads (its segment is fixed)
-  std::uint8_t rejects_ = kRejectsAll; // frugal: DES-056  Profile::rejects (bit per Reject); utf8 and parse are always on
+  std::uint8_t rejects_ = kRejectsAll; // frugal: DES-056  Site::rejects (bit per Reject); utf8 and parse are always on
   bool reject_on(Reject r) const { return (rejects_ >> static_cast<unsigned>(r)) & 1u; }
   std::vector<FieldRef> disp_refs_;
   bool disp_on_ = false;
@@ -288,8 +288,8 @@ struct ParsePlanExtractor::Site {
   enum : std::size_t { kOutAdt = 0, kOutP2b = 1, kOutUnrouted = 2, kOutError = 3 };   // SessionOutputs::fixed() order
   RecordBatch& fixed_out(std::size_t k) { return *outs_[bed_specs_.size() + k]; }
 
-  Site(std::shared_ptr<const Profile> p, SessionOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
-    if (!check_site_profile(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
+  SiteLayer(std::shared_ptr<const Site> p, SessionOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
+    if (!check_site(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (opt_.no_bed) continue;   // frugal: ISS-358
@@ -1252,15 +1252,15 @@ struct ParsePlanExtractor::Site {
   }
 };
 
-void ParsePlanExtractor::SiteDelete::operator()(Site* s) const noexcept { delete s; }
+void ParsePlanExtractor::SiteLayerDelete::operator()(SiteLayer* s) const noexcept { delete s; }
 
 // frugal: ISS-356  the site facade (Session's calls)
-void ParsePlanExtractor::open_site(std::shared_ptr<const Profile> profile, SessionOptions opt) {
-  site_.reset(new Site(std::move(profile), std::move(opt)));
+void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, SessionOptions opt) {
+  site_.reset(new SiteLayer(std::move(profile), std::move(opt)));
 }
 // frugal: ISS-356  one message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order
 Session::Outcome ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
-  Site& s = *site_;
+  SiteLayer& s = *site_;
   if (outputs.size() != s.bed_specs_.size() + kSessionFixedOutputs) throw std::invalid_argument("site: wrong output batch count");
   s.outs_ = outputs;
   return s.add(msg, source_offset);
@@ -1272,7 +1272,7 @@ void ParsePlanExtractor::reset_site_report() {
   site_->rep_ = {};
   site_->rep_.init_kinds(site_->prof_->kinds.size());
 }
-const Profile& ParsePlanExtractor::site_profile() const { return *site_->prof_; }
+const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
 void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }
 void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
 

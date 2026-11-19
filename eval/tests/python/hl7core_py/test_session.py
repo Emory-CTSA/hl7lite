@@ -22,23 +22,35 @@ def test_abi_version_is_7_legacy_rows_and_records_are_gone():
     assert not hasattr(hc, "KindBatch")  # R22 alias removed (ISS-243)
 
 
+# frugal: verifies ISS-361
+def test_public_names_are_pinned_and_the_old_names_are_gone():
+    assert sorted(hc.__all__) == sorted([
+        "Batch", "ParsePlanExtractor", "new_batch", "record_names", "schema_json", "INT64_MIN", "Error", "Hl7CoreWarning",
+        "KindInfo", "MessageError", "MessageRecords", "Outcome", "Records", "Outputs", "Site", "SiteError", "Report",
+        "Session", "format_time", "load_site", "parse_message"])
+    for old in ("Profile", "ProfileError", "load_profile", "Extractor"):
+        assert not hasattr(hc, old) and not hasattr(hc._core, old)
+    with pytest.raises(ModuleNotFoundError):
+        import hl7core.profile  # noqa: F401
+
+
 # frugal: verifies ISS-132
 def test_load_profile_sources_and_errors(emory_json):
     for src in (EMORY, str(EMORY), emory_json, emory_json.encode(), json.loads(emory_json)):
-        p = hc.load_profile(src)
+        p = hc.load_site(src)
         assert (p.name, p.zone) == ("emory", "America/New_York")
     kinds = {k.name: k for k in p.kinds()}
     assert kinds["adt"] == hc.KindInfo("adt", "adt_event", "adt")
     assert kinds["vitals"].family == "bed" and kinds["vitals"].record == "numeric_sample"
-    with pytest.raises(hc.ProfileError) as e:
-        hc.load_profile({"profile_format": 1, "name": "t"})
+    with pytest.raises(hc.SiteError) as e:
+        hc.load_site({"profile_format": 1, "name": "t"})
     assert (e.value.code, e.value.path) == ("missing_key", "/kinds")
     assert isinstance(e.value, hc.Error) and isinstance(e.value, ValueError)
-    with pytest.raises(hc.ProfileError) as e:
-        hc.load_profile("{")
+    with pytest.raises(hc.SiteError) as e:
+        hc.load_site("{")
     assert e.value.code == "json_syntax"
-    with pytest.raises(hc.ProfileError) as e:
-        hc.load_profile(EMORY.with_name("no_such.json"))
+    with pytest.raises(hc.SiteError) as e:
+        hc.load_site(EMORY.with_name("no_such.json"))
     assert e.value.code == "io"
 
 
@@ -72,7 +84,7 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
     row = v.to_row_dicts()[0]
     assert (row["hospital"], row["bed_unit"], row["bed_id"]) == ("EUH", "EUH 4T NORTH ICU", "T434-01")
     # ISS-144: profile is batch metadata; MSH-3/4 whole; no extras/nsamp/channel_id columns
-    assert out.profile == "emory" and row["msg_profile"] is None and "extras" not in row and "profile" not in row
+    assert out.site == "emory" and row["msg_profile"] is None and "extras" not in row and "profile" not in row
     assert (row["sending_app"], row["sending_facility"], row["processing_id"]) == ("SYNTH", "TESTHOSP", "P")
     assert row["obx_id"] == "147842^MDC_ECG_HEART_RATE^MDC" and row["status"] == "F" and row["obx_seg"] == 4
     assert row["service"] == "182777000^monitoring of patient^SCT" and row["unit"] == "bpm"
@@ -217,13 +229,13 @@ def test_message_unrouted_and_message_error_tables(prof):
 def test_error_text_cap_sets_truncated(emory_json):
     d = json.loads(emory_json)
     d["options"] = {"error_text_max_bytes": 4}
-    s = hc.Session(hc.load_profile(d))
+    s = hc.Session(hc.load_site(d))
     s.add_list(["garbage", "garéxx", "abc"])
     e = s.take().message_error.to_row_dicts()
     assert [(r["text"], r["truncated"], r["source_length"]) for r in e] == [
         ("garb", True, 7), ("gar", True, 7), ("abc", False, 3)]
-    with pytest.raises(hc.ProfileError) as x:
-        hc.load_profile({**d, "options": {"error_text_max_bytes": -1}})
+    with pytest.raises(hc.SiteError) as x:
+        hc.load_site({**d, "options": {"error_text_max_bytes": -1}})
     assert (x.value.code, x.value.path) == ("bad_value", "/options/error_text_max_bytes")
 
 
@@ -399,7 +411,7 @@ def test_format_time(prof):
 def test_format_time_fixed_offset_profile(emory_json, prof):
     d = json.loads(emory_json)
     d["tz"] = {"fixed_offset_minutes": -300}
-    fx = hc.load_profile(d)
+    fx = hc.load_site(d)
     assert (fx.zone, fx.fixed_offset) == ("", -300)
     assert prof.fixed_offset is None
     ns = 946746000000000000  # 2000-01-01T17:00:00Z
@@ -440,7 +452,7 @@ def test_format_time_matches_reference(emory_json, zone, style):
     else:
         d["tz"] = {"zone": zone}
         tz = ZoneInfo(zone)
-    p = hc.load_profile(d)
+    p = hc.load_site(d)
     rng = np.random.default_rng(244)
     parts = [
         rng.integers(-3 * 10**18, 4 * 10**18, 2000),

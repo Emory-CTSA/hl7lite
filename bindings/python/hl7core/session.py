@@ -8,7 +8,7 @@ plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7C
 call with that call's counts, none at take() (ISS-242).
 Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
-Threading (REQ-033, docs/DESIGN.md): a Profile is immutable and shared by any number of threads; a Session (message buffer,
+Threading (REQ-033, docs/DESIGN.md): a Site is immutable and shared by any number of threads; a Session (message buffer,
 resolver, DST fold stream, batches, report) belongs to one thread. Every call holds the GIL (Q27).
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Iterable, NamedTuple
 import numpy as np
 
 from . import _core
-from .profile import (Error, KindInfo, MessageError, Profile, ProfileError, load_profile)  # noqa: F401  (re-exported)
+from .site import (Error, KindInfo, MessageError, Site, SiteError, load_site)  # noqa: F401  (re-exported)
 from .records import INT64_MIN, Records, T, TYPE_NAMES  # noqa: F401  (re-exported)
 
 _TAKE_NAMES = tuple(_core.take_names())  # adt_event, patient_to_bed, message_unrouted, message_error
@@ -91,14 +91,14 @@ class Report(dict):
 class Outputs:
     """The batches of Session.take(): bed (= bed_to_observation, by profile kind name), adt_events, patient_to_bed,
     message_unrouted (a message with an unknown dispatch: code unknown_kind, ISS-146), message_error (a rejected message:
-    utf8, parse, multiple_msh, missing_pid); `profile` = the name of the profile
+    utf8, parse, multiple_msh, missing_pid); `site` = the name of the site
     that parsed them (batch metadata, no longer a per-row column: ISS-144)."""
 
     # frugal: ISS-144
     # frugal: ISS-146
-    def __init__(self, bed: dict, adt_events: Records, patient_to_bed: Records, profile: str | None = None,
+    def __init__(self, bed: dict, adt_events: Records, patient_to_bed: Records, site: str | None = None,
                  message_unrouted: Records | None = None, message_error: Records | None = None):
-        self.profile = profile
+        self.site = site
         self.bed = bed
         self.bed_to_observation = bed  # the same objects, no copy (section 3.8)
         self.adt_events = adt_events
@@ -127,18 +127,18 @@ class Outputs:
 # frugal: REQ-068
 # frugal: REQ-033
 class Session:
-    """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Profile instead."""
+    """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead."""
 
-    def __init__(self, prof: Profile, *, kinds=None, patient_to_bed: bool = True, adt: bool = True):
-        if not isinstance(prof, Profile):
-            raise TypeError("Session: a hl7core Profile expected (load_profile)")
-        self.profile = prof
+    def __init__(self, site: Site, *, kinds=None, patient_to_bed: bool = True, adt: bool = True):
+        if not isinstance(site, Site):
+            raise TypeError("Session: a hl7core Site expected (load_site)")
+        self.site = site
         try:
-            self._s = _core.Session(prof._raw, None if kinds is None else list(kinds), patient_to_bed, adt)
+            self._s = _core.Session(site._raw, None if kinds is None else list(kinds), patient_to_bed, adt)
         except ValueError as e:
             raise Error(str(e)) from None
-        self._records = prof._records()
-        self._adt_kind = next((k.name for k in prof.kinds() if k.family == "adt"), "adt")
+        self._records = site._records()
+        self._adt_kind = next((k.name for k in site.kinds() if k.family == "adt"), "adt")
         self._names = self._infos = None
 
     @property
@@ -204,7 +204,7 @@ class Session:
         bed = {n: Records(r, n, self._records[n], i) for n, r, i in zip(names, raws, inf)}
         adt, p2b, unrouted, error = _TAKE_NAMES  # frugal: ISS-225  the fixed outputs' order from the ABI (hl7c_enum_name TAKE)
         out = Outputs(bed, Records(raws[-4], self._adt_kind, adt, inf[-4]),
-                      Records(raws[-3], p2b, p2b, inf[-3]), self.profile.name,
+                      Records(raws[-3], p2b, p2b, inf[-3]), self.site.name,
                       Records(raws[-2], unrouted, unrouted, inf[-2]),  # frugal: ISS-146
                       Records(raws[-1], error, error, inf[-1]))
         return out
@@ -240,7 +240,7 @@ class MessageRecords:
 
 
 # frugal: ISS-132
-def parse_message(prof: Profile, text, stream: Session | None = None, *, strict: bool = False) -> MessageRecords:
+def parse_message(prof: Site, text, stream: Session | None = None, *, strict: bool = False) -> MessageRecords:
     """One-message convenience on a throwaway Session, or on `stream` (its fold stream; its pending batches are taken)."""
     s = stream if stream is not None else Session(prof)
     o = s.add(text)
@@ -291,12 +291,12 @@ def _format_array(a: np.ndarray, tz, style: str) -> np.ndarray:
 
 
 # frugal: ISS-132
-def format_time(ns, prof: Profile | None = None, style: str = "iso", zone: str = "profile"):
-    """Epoch ns (int or array; INT64_MIN = null -> None) -> strings: style iso | hl7, zone profile | utc."""
-    if style not in ("iso", "hl7") or zone not in ("profile", "utc"):
-        raise ValueError("style: iso | hl7; zone: profile | utc")
+def format_time(ns, prof: Site | None = None, style: str = "iso", zone: str = "site"):
+    """Epoch ns (int or array; INT64_MIN = null -> None) -> strings: style iso | hl7, zone site | utc."""
+    if style not in ("iso", "hl7") or zone not in ("site", "utc"):
+        raise ValueError("style: iso | hl7; zone: site | utc")
     tz = _dt.timezone.utc
-    if zone == "profile" and prof is not None:
+    if zone == "site" and prof is not None:
         if prof.fixed_offset is not None:  # frugal: ISS-245
             tz = _dt.timezone(_dt.timedelta(minutes=prof.fixed_offset))
         elif prof.zone:

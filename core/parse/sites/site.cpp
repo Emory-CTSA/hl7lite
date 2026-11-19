@@ -1,4 +1,4 @@
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,20 +10,20 @@
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/sites/json.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
-#include "profile_loader.hpp"
+#include "site_loader.hpp"
 
 namespace hl7core {
 
 // frugal: REQ-036
-const char* profile_err_name(ProfileErr e) {
+const char* site_err_name(SiteErr e) {
   static constexpr const char* kNames[] = {
 #define HL7CORE_X(n) #n,
       HL7CORE_PROFILE_ERRORS(HL7CORE_X)
 #undef HL7CORE_X
   };
-  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(kProfileErrCount));
+  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(kSiteErrCount));
   const auto i = static_cast<unsigned>(e);
-  return i < static_cast<unsigned>(kProfileErrCount) ? kNames[i] : "unknown";
+  return i < static_cast<unsigned>(kSiteErrCount) ? kNames[i] : "unknown";
 }
 
 const std::vector<std::string>* Table::find(std::string_view key) const {
@@ -32,30 +32,30 @@ const std::vector<std::string>* Table::find(std::string_view key) const {
   return it != rows.end() && it->first == key ? &it->second : nullptr;
 }
 
-std::uint32_t Profile::table_index(std::string_view n) const {
+std::uint32_t Site::table_index(std::string_view n) const {
   for (std::size_t i = 0; i < tables.size(); ++i)
     if (tables[i].name == n) return static_cast<std::uint32_t>(i);
   return kNone;
 }
-std::uint32_t Profile::recipe_index(std::string_view n) const {
+std::uint32_t Site::recipe_index(std::string_view n) const {
   for (std::size_t i = 0; i < recipes.size(); ++i)
     if (recipes[i].name == n) return static_cast<std::uint32_t>(i);
   return kNone;
 }
-const Table* Profile::table(std::string_view n) const {
+const Table* Site::table(std::string_view n) const {
   const auto i = table_index(n);
   return i == kNone ? nullptr : &tables[i];
 }
-const RecipeSet* Profile::recipe(std::string_view n) const {
+const RecipeSet* Site::recipe(std::string_view n) const {
   const auto i = recipe_index(n);
   return i == kNone ? nullptr : &recipes[i];
 }
-const KindSpec* Profile::kind(std::string_view n) const {
+const KindSpec* Site::kind(std::string_view n) const {
   for (const auto& k : kinds)
     if (k.name == n) return &k;
   return nullptr;
 }
-std::uint32_t Profile::max_call_depth() const {
+std::uint32_t Site::max_call_depth() const {
   std::uint32_t d = 0;
   for (const auto& r : recipes) d = std::max(d, r.call_depth);
   return d;
@@ -87,7 +87,7 @@ bool regex_in_subset(std::string_view p) {
   return true;
 }
 
-namespace profile_impl {
+namespace site_impl {
 
 // The key of a `kinds` entry naming its output record: one constant, so a rename touches one line.
 inline constexpr std::string_view kKindRecordKey = "record";   // frugal: ISS-208  R22 (was "output", ABI 5)
@@ -101,14 +101,14 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
     const Value v = obj.find(f.key);
     Seg s(*this, f.key);
     if (!v) {
-      if (f.required) return fail(ProfileErr::missing_key);
+      if (f.required) return fail(SiteErr::missing_key);
       continue;
     }
     switch (f.t) {
       case Fld::T::text:
       case Fld::T::any_text:
         if (!want(v, Kind::string)) return false;
-        if (f.t == Fld::T::text && v.as_string().empty()) return fail(ProfileErr::bad_value);
+        if (f.t == Fld::T::text && v.as_string().empty()) return fail(SiteErr::bad_value);
         static_cast<std::string*>(f.dst)->assign(v.as_string());
         break;
       case Fld::T::flag:
@@ -116,8 +116,8 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
         *static_cast<bool*>(f.dst) = v.as_bool();
         break;
       case Fld::T::whole:
-        if (!v.is_int()) return fail(ProfileErr::wrong_type);
-        if (v.as_int() < f.lo || v.as_int() > f.hi) return fail(ProfileErr::bad_value);
+        if (!v.is_int()) return fail(SiteErr::wrong_type);
+        if (v.as_int() < f.lo || v.as_int() > f.hi) return fail(SiteErr::bad_value);
         *static_cast<std::int64_t*>(f.dst) = v.as_int();
         break;
     }
@@ -153,7 +153,7 @@ bool Loader::tz(Value v) {
   if (has_ad) {
     if (ad != "first" && ad != "second") {
       Seg s(*this, "ambiguous_default");
-      return fail(ProfileErr::bad_value);
+      return fail(SiteErr::bad_value);
     }
     p_.tz.ambiguous_second = ad == "second";
   }
@@ -165,7 +165,7 @@ bool Loader::tz(Value v) {
     p_.tz.fixed = true;
     p_.tz.fixed_offset_minutes = static_cast<int>(fx);
   }
-  if (has_zone == has_fx) return fail(ProfileErr::bad_value);  // exactly one of zone / fixed offset
+  if (has_zone == has_fx) return fail(SiteErr::bad_value);  // exactly one of zone / fixed offset
   const Value rep = v.find("repair");
   if (!rep) return true;
   Seg s(*this, "repair");
@@ -182,7 +182,7 @@ bool Loader::tz(Value v) {
 bool Loader::tables(Value v) {
   if (!want(v, Kind::object)) return false;
   return each_named(v, [&](std::string_view name, Value t) {
-    if (name.empty()) return fail(ProfileErr::bad_value);
+    if (name.empty()) return fail(SiteErr::bad_value);
     if (!want(t, Kind::object)) return false;
     Table tb;
     tb.name = std::string(name);
@@ -207,7 +207,7 @@ bool Loader::recipe_headers(Value v) {
     if (!ok) return;
     Seg s(*this, i++, true);
     if (name.empty()) {
-      ok = fail(ProfileErr::bad_value);
+      ok = fail(SiteErr::bad_value);
       return;
     }
     if (!want(rs, Kind::object) || !check_keys(rs, {"outputs", "max_components", "select", "rules", "post"})) {
@@ -226,16 +226,16 @@ bool Loader::recipe_headers(Value v) {
       const Value comp = sel.find("component");
       const Value pref = sel.find("prefer");
       if (!comp || !pref) {
-        ok = fail(ProfileErr::missing_key);
+        ok = fail(SiteErr::missing_key);
         return;
       }
       Seg s3(*this, "component");
       if (!comp.is_int()) {
-        ok = fail(ProfileErr::wrong_type);
+        ok = fail(SiteErr::wrong_type);
         return;
       }
       if (comp.as_int() < 1 || comp.as_int() > static_cast<std::int64_t>(kMaxComponents)) {
-        ok = fail(ProfileErr::bad_value);
+        ok = fail(SiteErr::bad_value);
         return;
       }
       set.select_component = static_cast<std::uint32_t>(comp.as_int());
@@ -245,18 +245,18 @@ bool Loader::recipe_headers(Value v) {
         return;
       }
       if (set.select_prefer.empty()) {
-        ok = fail(ProfileErr::bad_value);
+        ok = fail(SiteErr::bad_value);
         return;
       }
     }
     if (const Value mc = rs.find("max_components")) {
       Seg s2(*this, "max_components");
       if (!mc.is_int()) {
-        ok = fail(ProfileErr::wrong_type);
+        ok = fail(SiteErr::wrong_type);
         return;
       }
       if (mc.as_int() < 1 || mc.as_int() > static_cast<std::int64_t>(kMaxComponents)) {
-        ok = fail(ProfileErr::bad_value);
+        ok = fail(SiteErr::bad_value);
         return;
       }
       set.max_components = static_cast<std::uint32_t>(mc.as_int());
@@ -264,7 +264,7 @@ bool Loader::recipe_headers(Value v) {
     const Value outs = rs.find("outputs");
     Seg s2(*this, "outputs");
     if (!outs) {
-      ok = fail(ProfileErr::missing_key);
+      ok = fail(SiteErr::missing_key);
       return;
     }
     if (!string_list(outs, set.outputs)) {
@@ -272,22 +272,22 @@ bool Loader::recipe_headers(Value v) {
       return;
     }
     if (set.outputs.empty()) {
-      ok = fail(ProfileErr::bad_value);
+      ok = fail(SiteErr::bad_value);
       return;
     }
     for (std::size_t a = 0; a < set.outputs.size(); ++a) {
       Seg s3(*this, a);
       if (!is_ident(set.outputs[a])) {
-        ok = fail(ProfileErr::bad_value);
+        ok = fail(SiteErr::bad_value);
         return;
       }
       if (reserved_output_name(set.outputs[a])) {
-        ok = fail(ProfileErr::reserved_name);
+        ok = fail(SiteErr::reserved_name);
         return;
       }
       for (std::size_t b = 0; b < a; ++b)
         if (set.outputs[b] == set.outputs[a]) {
-          ok = fail(ProfileErr::duplicate_id);
+          ok = fail(SiteErr::duplicate_id);
           return;
         }
     }
@@ -339,13 +339,13 @@ bool Loader::vendors(Value v) {
       if (!want(m, Kind::object) || !field_at(m, "field", vd.field) || !matchers(m, vd.match, nullptr, false, "field")) return false;
     } else if (!vd.is_default) {
       Seg s2(*this, "match");
-      return fail(ProfileErr::missing_key);
+      return fail(SiteErr::missing_key);
     }
     if (const Value cd = e.find("codes")) {
       Seg s2(*this, "codes");
       if (!want(cd, Kind::object)) return false;
       if (!each_named(cd, [&](std::string_view role, Value code) {
-            if (role.empty()) return fail(ProfileErr::bad_value);
+            if (role.empty()) return fail(SiteErr::bad_value);
             if (!want(code, Kind::string)) return false;
             vd.codes.emplace_back(std::string(role), std::string(code.as_string()));
             return true;
@@ -386,7 +386,7 @@ bool Loader::kinds(Value v) {
   if (!want(v, Kind::object)) return false;
   p_.has_kinds = true;
   return each_named(v, [&](std::string_view name, Value e) {
-    if (name.empty()) return fail(ProfileErr::bad_value);
+    if (name.empty()) return fail(SiteErr::bad_value);
     if (!object_with(e, {kKindRecordKey, "family", "rows", "map", "channel_type", "sample_value_type", "sample_period"})) return false;
     KindSpec k;
     k.name = std::string(name);
@@ -398,7 +398,7 @@ bool Loader::kinds(Value v) {
     else if (k.record == "waveform_segment") k.rows = R::per_sample_obx;
     else if (k.record != "numeric_sample" && k.record != "alarm") {
       Seg s2(*this, kKindRecordKey);
-      return fail(ProfileErr::bad_value);
+      return fail(SiteErr::bad_value);
     }
     std::string t;
     bool present = false;
@@ -408,7 +408,7 @@ bool Loader::kinds(Value v) {
       k.family = t == "bed" ? F::bed : t == "adt" ? F::adt : t == "patient" ? F::patient : static_cast<F>(255);
       if (k.family != want_f) {  // the family follows the output; a different value is a contradiction
         Seg s2(*this, "family");
-        return fail(ProfileErr::bad_value);
+        return fail(SiteErr::bad_value);
       }
     }
     if (!fields(e, {Fld::text("rows", t, false, &present)})) return false;
@@ -417,7 +417,7 @@ bool Loader::kinds(Value v) {
                                                                                                            : static_cast<R>(255);
       if (r != k.rows) {  // one row granularity per output (docs/HL7CORE_PY.md 3.3-3.6)
         Seg s2(*this, "rows");
-        return fail(ProfileErr::bad_value);
+        return fail(SiteErr::bad_value);
       }
     }
     if (const Value m = e.find("map")) {
@@ -429,38 +429,38 @@ bool Loader::kinds(Value v) {
         Seg s3(*this, j);
         if (ms[j] == "header") k.map_header = true;
         else if (ms[j] == "obx_codes" && k.family == F::bed) k.map_obx_codes = true;
-        else return fail(ProfileErr::bad_value);
+        else return fail(SiteErr::bad_value);
       }
     }
     if (const Value ct = e.find("channel_type")) {
       Seg s2(*this, "channel_type");
       std::string tn;
-      if (k.family != F::bed) return fail(ProfileErr::unknown_key);
+      if (k.family != F::bed) return fail(SiteErr::unknown_key);
       if (!object_with(ct, {"table", "default"}) ||
           !fields(ct, {Fld::text("table", tn), Fld::any_text("default", k.channel_type_default, false)}))
         return false;
       k.channel_type_table = p_.table_index(tn);
       if (k.channel_type_table == kNone) {
         Seg s3(*this, "table");
-        return fail(ProfileErr::unknown_table);
+        return fail(SiteErr::unknown_table);
       }
     }
     const bool wave = k.record == "waveform_segment";
     if (e.find("sample_value_type") && !wave) {
       Seg s2(*this, "sample_value_type");
-      return fail(ProfileErr::unknown_key);
+      return fail(SiteErr::unknown_key);
     }
     if (!fields(e, {Fld::text("sample_value_type", k.sample_value_type, false)})) return false;
     if (const Value sp = e.find("sample_period")) {
       Seg s2(*this, "sample_period");
-      if (!wave) return fail(ProfileErr::unknown_key);
+      if (!wave) return fail(SiteErr::unknown_key);
       std::string unit;
       if (!object_with(sp, {"name_contains", "unit"}) ||
           !fields(sp, {Fld::text("name_contains", k.sample_period_contains), Fld::text("unit", unit, false, &present)}))
         return false;
       if (present && unit != "ms") {  // the column is sample_period_ms; other units are not converted
         Seg s3(*this, "unit");
-        return fail(ProfileErr::bad_value);
+        return fail(SiteErr::bad_value);
       }
     }
     p_.kinds.push_back(std::move(k));
@@ -478,7 +478,7 @@ bool Loader::value_rules(Value v) {
     const bool has_plan = static_cast<bool>(e.find("plan"));
     if (has_plan && e.find("engine")) {   // one key or the other
       Seg s2(*this, "plan");
-      return fail(ProfileErr::bad_value);
+      return fail(SiteErr::bad_value);
     }
     if (!fields(e, {Fld::text("id", r.id), has_plan ? Fld::text("plan", plan) : Fld::text("engine", engine)}) ||
         !unique_id(p_.value_rules, r.id))
@@ -488,18 +488,18 @@ bool Loader::value_rules(Value v) {
       // a plan that is unknown, is `none`, or uses an engine that is not built (nm_i64, sn_cmp, ...) is a load error
       const PlanRoutingTable& rt = PlanRoutingTable::builtin();
       const int pid = rt.plan_id(plan);
-      if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) return fail(ProfileErr::bad_value);
+      if (pid <= 0 || rt.plan(static_cast<unsigned>(pid)).none()) return fail(SiteErr::bad_value);
       // a plan whose target has no schema column cannot be stored (REQ-062)
       // frugal: REQ-062
       for (const ParsePlanEntry& pe : rt.plan(static_cast<unsigned>(pid)))
         if (pe.target >= std::size(generated::kPlanRoutingTargets) || target_columns(generated::kPlanRoutingTargets[pe.target]).n == 0)
-          return fail(ProfileErr::bad_value);
+          return fail(SiteErr::bad_value);
       r.plan_id = static_cast<std::uint8_t>(pid);
       r.engine = static_cast<std::uint8_t>(rt.plan(static_cast<unsigned>(pid)).single_engine());
     } else {
       Seg s2(*this, "engine");
       const EngineId id = engine_from_name(engine);   // an engine that is unknown or not instantiated (i64) is a load error
-      if (id == EngineId::none || !engine_instantiated(id)) return fail(ProfileErr::bad_value);
+      if (id == EngineId::none || !engine_instantiated(id)) return fail(SiteErr::bad_value);
       r.engine = static_cast<std::uint8_t>(id);
     }
     if (const Value fl = e.find("fields")) {
@@ -515,7 +515,7 @@ bool Loader::value_rules(Value v) {
     if (r.fields.empty()) r.fields.push_back(FieldRef{segment_tag("OBX"), 5});
     const Value ts = e.find("tests");
     Seg s2(*this, "tests");
-    if (!ts) return fail(ProfileErr::missing_key);
+    if (!ts) return fail(SiteErr::missing_key);
     if (!want(ts, Kind::array)) return false;
     if (!each_item(ts, [&](Value te) {
           ValueTest t;
@@ -530,7 +530,7 @@ bool Loader::value_rules(Value v) {
           return true;
         }))
       return false;
-    if (r.tests.empty()) return fail(ProfileErr::bad_value);
+    if (r.tests.empty()) return fail(SiteErr::bad_value);
     p_.value_rules.push_back(std::move(r));
     return true;
   });
@@ -548,7 +548,7 @@ bool Loader::coding(Value v) {
     for (char ch : c.sha256) hex = hex && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'));
     if (!hex) {
       Seg s2(*this, "sha256");
-      return fail(ProfileErr::bad_value);
+      return fail(SiteErr::bad_value);
     }
     p_.coding.push_back(std::move(c));
     return true;
@@ -570,19 +570,19 @@ bool Loader::header(Value v) {
     const RecipeSet* rs = p_.recipe(slot.recipe);
     {
       Seg sr(*this, "recipe");
-      if (!rs) return fail(ProfileErr::unknown_recipe);
+      if (!rs) return fail(SiteErr::unknown_recipe);
     }
     const Value o = s.find("outputs");
     Seg so(*this, "outputs");
-    if (!o) return fail(ProfileErr::missing_key);
+    if (!o) return fail(SiteErr::missing_key);
     std::vector<std::string> names;
     if (!string_list(o, names)) return false;
-    if (names.empty() || names.size() > kHeaderOutputs) return fail(ProfileErr::bad_value);
+    if (names.empty() || names.size() > kHeaderOutputs) return fail(SiteErr::bad_value);
     for (std::size_t i = 0; i < kHeaderOutputs; ++i) {
       slot.outputs[i] = i < names.size() ? names[i] : std::string();
       if (i < names.size() && rs->output_index(names[i]) == kNone) {
         Seg si(*this, i);
-        return fail(ProfileErr::undefined_output);
+        return fail(SiteErr::undefined_output);
       }
     }
   }
@@ -601,10 +601,10 @@ bool Loader::rejects(Value v) {
     unsigned k = 0;
     while (k < 4 && codes[i] != kNames[k]) ++k;
     Seg s(*this, i);
-    if (k == 4 || (mask >> k & 1u)) return fail(ProfileErr::bad_value);
+    if (k == 4 || (mask >> k & 1u)) return fail(SiteErr::bad_value);
     mask = static_cast<std::uint8_t>(mask | 1u << k);
   }
-  if ((mask & kRejectsMandatory) != kRejectsMandatory) return fail(ProfileErr::missing_key);
+  if ((mask & kRejectsMandatory) != kRejectsMandatory) return fail(SiteErr::missing_key);
   p_.rejects = mask;
   return true;
 }
@@ -623,7 +623,7 @@ bool Loader::cycles() {
         if (color[c] == 1) {
           Seg s(l, "recipes");
           Seg s2(l, i, true);
-          return l.fail(ProfileErr::recipe_cycle);
+          return l.fail(SiteErr::recipe_cycle);
         }
         if (color[c] == 0 && !visit(c)) return false;
         depth = std::max(depth, 1 + l.p_.recipes[c].call_depth);
@@ -646,9 +646,9 @@ bool Loader::run(Value root) {
   {
     Seg s(*this, "profile_format");
     const Value pf = root.find("profile_format");
-    if (!pf) return fail(ProfileErr::missing_key);
-    if (!pf.is_int()) return fail(ProfileErr::wrong_type);
-    if (pf.as_int() != kProfileFormat) return fail(ProfileErr::bad_format);
+    if (!pf) return fail(SiteErr::missing_key);
+    if (!pf.is_int()) return fail(SiteErr::wrong_type);
+    if (pf.as_int() != kProfileFormat) return fail(SiteErr::bad_format);
   }
   if (!req_string(root, "name", p_.name)) return false;
   auto sect = [&](const char* key, bool (Loader::*fn)(Value)) {
@@ -665,7 +665,7 @@ bool Loader::run(Value root) {
     return false;
   if (p_.layers.size() >= 2 && !p_.has_tz) {  // a site profile (layered over base layers) must name its zone (ISS-119) frugal: REQ-020
     Seg s(*this, "tz");
-    return fail(ProfileErr::missing_key);
+    return fail(SiteErr::missing_key);
   }
   if (const Value rc = root.find("recipes")) {
     Seg s(*this, "recipes");
@@ -677,38 +677,38 @@ bool Loader::run(Value root) {
          sect("coding", &Loader::coding) && cycles();
 }
 
-}  // namespace profile_impl
+}  // namespace site_impl
 
-using profile_impl::Loader;
+using site_impl::Loader;
 
 
 // frugal: DES-020
 // frugal: REQ-019
-LoadResult load_profile(std::string_view text) {
+LoadResult load_site(std::string_view text) {
   LoadResult r;
   json::Document doc;
   const json::Error je = doc.parse(text);
   if (!je.ok()) {
-    r.error.code = ProfileErr::json_syntax;
+    r.error.code = SiteErr::json_syntax;
     r.error.offset = je.offset;
     r.error.json_error = json::error_name(je.code);
     return r;
   }
-  auto prof = std::make_shared<Profile>();
+  auto prof = std::make_shared<Site>();
   Loader ld(*prof);
   if (!ld.run(doc.root())) {
     r.error = ld.take_error();
     return r;
   }
-  r.profile = std::move(prof);
+  r.site = std::move(prof);
   return r;
 }
 
 // frugal: ISS-288
-ProfileError check_site_profile(const Profile& p) {
-  ProfileError e;
+SiteError check_site(const Site& p) {
+  SiteError e;
   if (!p.has_kinds) {
-    e.code = ProfileErr::missing_key;
+    e.code = SiteErr::missing_key;
     e.path = "/kinds";
   }
   return e;

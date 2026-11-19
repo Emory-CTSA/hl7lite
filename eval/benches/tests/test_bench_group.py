@@ -174,7 +174,7 @@ def test_full_rows_sweep_labels_and_take_interval(monkeypatch):
             takes.append(1)
 
     hc = types.ModuleType("hl7core")
-    hc.load_profile = lambda p: None
+    hc.load_site = lambda p: None
     hc.Session = lambda prof: types.SimpleNamespace(
         add=lambda m: types.SimpleNamespace(error=None),
         take=lambda: types.SimpleNamespace(bed={"a": Batch()}, adt_events=Batch(), patient_to_bed=Batch()))

@@ -1,6 +1,6 @@
 // HL7 timestamp parser (DES-022): YYYYMMDDHHMMSS[.f{1,9}][+/-ZZZZ] to int64 UTC nanoseconds plus the offset in minutes.
 //
-// A timestamp with an explicit offset is converted with it; one without is local time in the Profile's zone
+// A timestamp with an explicit offset is converted with it; one without is local time in the Site's zone
 // (std::chrono tzdb, no process-global TZ, no getenv), so several zones coexist in one process. Offset repair is
 // profile data. Real UTC offsets are multiples of 15 minutes: an explicit offset on that grid is used as is; one off
 // the grid within tz.repair[].snap_offset_minutes (1..7, default 0) of the nearest grid point snaps to it (-0359 and
@@ -35,7 +35,7 @@
 #include <vector>
 
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 
 namespace hl7core {
 
@@ -85,7 +85,7 @@ class TimeParser {
  public:
   // Never throws. A profile without a tz block reads offset-less times as UTC. An unknown zone leaves setup_error()
   // at no_zone: timestamps with an explicit offset still parse, offset-less ones return no_zone.
-  explicit TimeParser(const Profile& p);
+  explicit TimeParser(const Site& p);
 
   TimeValue parse(std::string_view s) const;  // no allocation, no locks  // frugal: REQ-020
   // The scalar form of parse(): same results, byte-at-a-time digits and a binary search over all spans. The oracle of the differential tests and the

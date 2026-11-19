@@ -5,7 +5,7 @@
 // read: a new release is a new file, never an edit. The file is built for memory-mapped reads: a fixed header, a
 // row index of u32 offsets and a string arena, rows sorted by their key columns, so lookup() is a binary search with
 // no allocation. The header carries the format version, the table's own release number and the SHA-256 of everything
-// after the header; a Profile pins a table by {id, version, sha256, file} and the pin loader (tools/codegen/profile/coding_compile.hpp) rejects any difference.
+// after the header; a Site pins a table by {id, version, sha256, file} and the pin loader (tools/codegen/profile/coding_compile.hpp) rejects any difference.
 // An institution changes or extends a table only through an overlay table that CodingSet consults first; the base
 // file is never opened for writing. docs/PROFILES.md specifies the file layout and the pin workflow.
 //

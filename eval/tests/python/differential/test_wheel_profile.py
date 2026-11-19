@@ -1,5 +1,5 @@
 """The hl7core binding wheel builds, installs in a clean venv and loads the Emory profile (ISS-140, REQ-068).
-The wheel packages no profile (load_profile takes a path), so profiles/sites/emory.profile.json is passed in.
+The wheel packages no profile (load_site takes a path), so profiles/sites/emory.profile.json is passed in.
 Slow: builds the wheel (bindings/python, scikit-build-core). Replaces the deleted hl7lite wheel test (B4)."""
 import json
 import subprocess
@@ -34,7 +34,7 @@ def test_installed_wheel_loads_emory_profile(tmp_path):
     site = next((env / "lib").glob("python*/site-packages"))
     (site / "host.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
     out = run([vpy, "-I", "-c",
-               "import hl7core as hc,sys;p=hc.load_profile(sys.argv[1]);print(hc.__file__);print(p.name)", EMORY],
+               "import hl7core as hc,sys;p=hc.load_site(sys.argv[1]);print(hc.__file__);print(p.name)", EMORY],
               cwd=tmp_path)
     loc, name = out.strip().splitlines()
     assert "site-packages" in loc and name == json.loads(EMORY.read_text())["name"]

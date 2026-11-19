@@ -28,7 +28,7 @@
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/cabi/hl7core_c.h"   // status codes only (HL7C_E_PARSE = what hl7c_parse_plan_extractor_store returns)
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
@@ -85,9 +85,9 @@ void take(string& out, const char* label, const RecordBatch& b) {
 }
 
 string run_session(const std::vector<Fixture>& fx) {
-  const LoadResult lr = load_profile(slurp(kProfile));
+  const LoadResult lr = load_site(slurp(kProfile));
   REQUIRE(lr.ok());
-  Session rb(lr.profile);
+  Session rb(lr.site);
   string out;
   for (std::size_t i = 0; i < fx.size(); ++i) {
     const auto o = rb.add(fx[i].msg, static_cast<std::int64_t>(i));
@@ -108,7 +108,7 @@ string run_session(const std::vector<Fixture>& fx) {
   // the groups come from the one counter enumeration (ISS-222), keys in enumeration order
   std::map<string, std::map<string, std::uint64_t>> g;
   for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) g[name];
-  for_each_counter(r, rb.profile(), [&g](const char* grp, std::string_view k, std::int64_t v) {
+  for_each_counter(r, rb.site(), [&g](const char* grp, std::string_view k, std::int64_t v) {
     if (auto it = g.find(grp); it != g.end()) it->second[string(k)] = static_cast<std::uint64_t>(v);
   });
   for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) group(out, name, g[name]);
@@ -124,12 +124,12 @@ const ColumnDesc kCols[] = {
 
 string run_extract(const std::vector<Fixture>& fx) {
   using K = ParsePlanExtractor::StoreBinding;
-  const LoadResult lr = load_profile(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_parse_plan_extractor_create(NULL)
+  const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_parse_plan_extractor_create(NULL)
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.profile);
+  TimeParser tp(*lr.site);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
-  ex.set_value_rules(lr.profile);
+  ex.set_value_rules(lr.site);
   ex.set_dictionaries({true, false, false, false});
   K sb;
   sb.items = {{.tag = segment_tag("MSH"), .field = 7, .col = 0, .ncols = 3},

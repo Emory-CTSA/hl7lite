@@ -56,7 +56,7 @@ namespace {
 inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d);
 }
 // frugal: REQ-020
-TimeParser::TimeParser(const Profile& p) {
+TimeParser::TimeParser(const Site& p) {
   for (const RepairRule& r : p.tz.repair)
     if (r.snap_offset_minutes > snap_) snap_ = r.snap_offset_minutes;  // several rules: the widest tolerance
   walkback_ = p.tz.ambiguous_walkback_minutes;

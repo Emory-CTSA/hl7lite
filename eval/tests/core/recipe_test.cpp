@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/profile.hpp"
+#include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 
 using namespace hl7core;
@@ -68,14 +68,14 @@ string read_profile_fixture(const char* name) {
   return string(std::istreambuf_iterator<char>(f), {});
 }
 
-std::shared_ptr<const Profile> must_load(const string& doc) {
-  LoadResult r = load_profile(doc);
-  INFO(profile_err_name(r.error.code) << " " << r.error.path << "\n" << doc);
+std::shared_ptr<const Site> must_load(const string& doc) {
+  LoadResult r = load_site(doc);
+  INFO(site_err_name(r.error.code) << " " << r.error.path << "\n" << doc);
   REQUIRE(r.ok());
-  return r.profile;
+  return r.site;
 }
 
-std::shared_ptr<const Profile> site_a() { return must_load(read_profile_fixture("site_a.json")); }
+std::shared_ptr<const Site> site_a() { return must_load(read_profile_fixture("site_a.json")); }
 
 // One recipe set `r` with outputs and rules (and optionally more sets or tables).
 string set_doc(const string& outputs, const string& rules, const string& post = "[]",

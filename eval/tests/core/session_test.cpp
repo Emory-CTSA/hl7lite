@@ -32,17 +32,17 @@ namespace {
 
 string emory_json() { return golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"); }
 
-std::shared_ptr<const Profile> load(const string& json) {
-  const LoadResult lr = load_profile(json);
-  INFO(profile_err_name(lr.error.code) << " " << lr.error.path);
+std::shared_ptr<const Site> load(const string& json) {
+  const LoadResult lr = load_site(json);
+  INFO(site_err_name(lr.error.code) << " " << lr.error.path);
   REQUIRE(lr.ok());
-  return lr.profile;
+  return lr.site;
 }
-std::shared_ptr<const Profile> emory() { return load(emory_json()); }
+std::shared_ptr<const Site> emory() { return load(emory_json()); }
 
 // The compiled form of a site layer over Emory that adds one service type (OBR-4 99999, an IHE-style numeric kind) with
 // one dispatch rule in front and one `kinds` entry: no code change (G2).
-std::shared_ptr<const Profile> emory_plus_neuro() {
+std::shared_ptr<const Site> emory_plus_neuro() {
   string j = emory_json();
   const string d = "\"dispatch\":[";
   const auto dp = j.find(d);
@@ -120,13 +120,13 @@ std::uint64_t terr(const Session& rb, const char* k) {
 }
 // rows stored to a profile kind (by name); the report indexes by profile kind
 std::uint64_t rows_of(const Session& rb, const char* kind) {
-  const auto& ks = rb.profile().kinds;
+  const auto& ks = rb.site().kinds;
   for (std::size_t i = 0; i < ks.size(); ++i)
     if (ks[i].name == kind) return rb.report().rows[i];
   return ~std::uint64_t{0};
 }
 bool rows_touched(const Session& rb, const char* kind) {
-  const auto& ks = rb.profile().kinds;
+  const auto& ks = rb.site().kinds;
   for (std::size_t i = 0; i < ks.size(); ++i)
     if (ks[i].name == kind) return rb.report().rows_touched[i] != 0;
   return false;
@@ -477,7 +477,7 @@ TEST_CASE("bed rows: a kind stored to with 0 rows keeps its key (touched), an un
   CHECK(rows_touched(rb, "vitals"));
   CHECK_FALSE(rows_touched(rb, "alarm"));
   std::map<string, std::int64_t> c;
-  for_each_counter(rb.report(), rb.profile(), [&c](const char* g, std::string_view k, std::int64_t v) {
+  for_each_counter(rb.report(), rb.site(), [&c](const char* g, std::string_view k, std::int64_t v) {
     c[string(g) + "." + string(k)] = v;
   });
   CHECK(c.count("rows.vitals") == 1);
@@ -990,7 +990,7 @@ TEST_CASE("bed rows: no-pid policy per patient source, pid_conflict", "[bed_rows
 }
 
 namespace {
-std::shared_ptr<const Profile> emory_cap(int cap) {
+std::shared_ptr<const Site> emory_cap(int cap) {
   string j = emory_json();
   REQUIRE(j.front() == '{');
   j.insert(1, "\"options\":{\"error_text_max_bytes\":" + std::to_string(cap) + "},");
@@ -1090,12 +1090,12 @@ TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]")
   REQUIRE(none.add("garbage", 0).err == SessionErr::parse);
   CHECK(str(none.outputs().message_error, "text", 0) == "");
   CHECK(b8(none.outputs().message_error, "truncated", 0));
-  const LoadResult good = load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":5}}");
+  const LoadResult good = load_site("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":5}}");
   REQUIRE(good.ok());
-  CHECK(good.profile->error_text_max_bytes == 5);
-  CHECK(load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":-1}}").error.code ==
-        ProfileErr::bad_value);
-  CHECK_FALSE(load_profile("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"other\":1}}").ok());
+  CHECK(good.site->error_text_max_bytes == 5);
+  CHECK(load_site("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"error_text_max_bytes\":-1}}").error.code ==
+        SiteErr::bad_value);
+  CHECK_FALSE(load_site("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"other\":1}}").ok());
 }
 
 // Q36 (owner, 2026-10-29): no PID segment. ADT: rejected and counted, nothing stored. Bed message: rows kept, no
@@ -1344,7 +1344,7 @@ TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first on
 // ISS-142 (W7, F3/F4/F12): PID recipes are total over standard XPN/CX shapes; the repetition is chosen by `select`.
 namespace {
 // Emory with a `select` (CX.5 = MR preferred) added to the pid_3 recipe set: the profile option of F12.
-std::shared_ptr<const Profile> emory_pid3_mr() {
+std::shared_ptr<const Site> emory_pid3_mr() {
   string j = emory_json();
   const string k = "\"pid_3\":{";
   const auto p = j.find(k);
@@ -1357,7 +1357,7 @@ struct PidOut {
   std::optional<string> id, family, given, middle;
   std::uint64_t recipe_errs, shape_errs;
 };
-PidOut pid_of(std::shared_ptr<const Profile> prof, const string& f3, const string& f5) {
+PidOut pid_of(std::shared_ptr<const Site> prof, const string& f3, const string& f5) {
   Session rb(std::move(prof));
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\rPID|1||" + f3 + "||" + f5 + "\r" + kPv1).err == SessionErr::ok);
   const RecordBatch& p = rb.outputs().patient_to_bed;
@@ -2414,9 +2414,9 @@ TEST_CASE("bed rows: MSH-7 time anchors and time edges, fixed expectations", "[b
   m.push_back(from("F5Y", "", "T32") + pid + obr(vit, "202011010158", "") + obx(1, "34", "202011010158"));
   m.push_back(from("F5Y", "", "T33") + pid + obr(vit, "202011010103", "") + obx(1, "35", "202011010103"));
   m.push_back(from("F5E", "", "T34") + pid + obr(vit, "202011010150", "202011010147") + obx(1, "36", "202011010148"));
-  const LoadResult lr = load_profile(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
+  const LoadResult lr = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
   REQUIRE(lr.ok());
-  Session rb(lr.profile);
+  Session rb(lr.site);
   string outcomes;
   for (const auto& x : m) {
     const auto o = rb.add(x);
