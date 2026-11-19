@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown tables from `hl7core_simd_bench --filter=tiny/` output files (S3a: numeric fields under 16 bytes).
 
-usage: tools/tiny_report.py RUN.txt [RUN.txt ...]
+usage: eval/perf/tiny_report.py RUN.txt [RUN.txt ...]
 Each cell is the minimum cycles per field (TSC reference cycles) over the given runs. APIs: cb = for_each_number_f64 (callback), bulk =
 decode_numbers_f64, f32 = decode_floats, i16 / i32 = decode_ints. Also: cycles per token (tokens per field known per setup), and the
 fixed cost per field and cost per token of each API from a least-squares line through the t<n>d1 sweep (n one-digit tokens).

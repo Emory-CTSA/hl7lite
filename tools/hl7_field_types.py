@@ -6,7 +6,7 @@
 Reads the classic HL7 v2.x conformance profile (`Segment` elements holding `Field` children with a `Datatype` attribute, in field order) and the
 NIST/IGAMT style (`Datatype` holds an id that a `Datatype` definition maps to a name). Site segments (Z...) come out the same way. The first profile that
 defines a field wins, so list the site profile first. Prints counts to stderr, never field text. The table feeds `hl7core_runner --field-types FILE`
-(and `tools/e2e_bench.sh --profile XML`), which uses it in place of its built-in table.
+(and `eval/perf/e2e_bench.sh --profile XML`), which uses it in place of its built-in table.
 """
 import re
 import sys

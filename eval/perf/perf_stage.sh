@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # frugal: ISS-150  Instructions per input byte of the C++ hl7core runner's `full` task on one corpus file, pinned to one core.
-# Usage: tools/perf_stage.sh CORPUS_FILE [CORE]   (CORE defaults to the last core; RUNNER=path overrides the runner)
+# Usage: eval/perf/perf_stage.sh CORPUS_FILE [CORE]   (CORE defaults to the last core; RUNNER=path overrides the runner)
 # Hardware-independent comparison between changes: instruction counts, not time. The run is a warm-up pass plus the
 # measured passes (the runner's own rule: >= 3 passes and >= 2 s), with --no-check (frugal: ISS-160) so the untimed
 # prefix pass and per-record lexical checks are not counted; the divisor is (passes + 1) * bytes.
 set -u
 file=${1:-}; [ -f "$file" ] || { echo "usage: $0 CORPUS_FILE [CORE]" >&2; exit 2; }
 core=${2:-$(( $(nproc) - 1 ))}
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 runner=${RUNNER:-$root/build/release/eval/benches/runners/hl7core/hl7core_runner}
 [ -x "$runner" ] || { echo "perf_stage: runner not built: $runner (cmake --build build/release)" >&2; exit 2; }
 command -v taskset >/dev/null || { echo "perf_stage: taskset not found" >&2; exit 2; }

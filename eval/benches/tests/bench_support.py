@@ -1008,7 +1008,7 @@ if __name__ == "__main__":  # derive the conformance expectation table
 # ================================================================ ISS-314 contestants: the shared test set (tokenize + extract only)
 def first_per_language(names):
     """ISS-350, ISS-380: parametrize values of one language's contestants: the first runs in the default bench set, the rest are slow-tagged
-    (they still run under tools/bench_tests.cmd = `pytest -m bench`)."""
+    (they still run under eval/perf/bench_tests.cmd = `pytest -m bench`)."""
     return [n if i == 0 else pytest.param(n, marks=pytest.mark.slow) for i, n in enumerate(names)]
 
 

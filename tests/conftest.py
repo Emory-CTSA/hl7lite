@@ -63,7 +63,7 @@ def pytest_configure(config):
 
 
 # ISS-374: eval/benches/tests/test_bench_* test the benchmark harness and competitor runners, not the product. They carry the `bench` marker
-# and stay out of a default run unless the invocation names the file, or `-m` mentions bench (tools/bench_tests.cmd). The
+# and stay out of a default run unless the invocation names the file, or `-m` mentions bench (eval/perf/bench_tests.cmd). The
 # checks of hl7core itself (its runner and its Python contestant against the oracle) stay in the default run.
 _BENCH_KEEP = {"test_bench_runner_hl7core.py", "test_bench_hl7core_py.py", "test_bench_segment_field_table.py"}
 

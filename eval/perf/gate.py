@@ -1,16 +1,16 @@
 """gate.py keep|reg BASE_RUNNER HEAD_RUNNER [--target ROW ...] [--max N] [--core N]: one speed gate (DES-053).
 
-    .venv/bin/python tools/gate.py keep build/cmp/SHA/build/eval/benches/runners/hl7core/hl7core_runner \\
+    .venv/bin/python eval/perf/gate.py keep build/cmp/SHA/build/eval/benches/runners/hl7core/hl7core_runner \\
         build/release/eval/benches/runners/hl7core/hl7core_runner --target "new g1"
-    .venv/bin/python tools/gate.py reg --base-sha SHA build/release/eval/benches/runners/hl7core/hl7core_runner
+    .venv/bin/python eval/perf/gate.py reg --base-sha SHA build/release/eval/benches/runners/hl7core/hl7core_runner
 
-ISS-376: --base-sha SHA replaces BASE_RUNNER: tools/gate_base.py base_tree builds (once, then reuses) build/cmp/SHA/build.
+ISS-376: --base-sha SHA replaces BASE_RUNNER: eval/perf/gate_base.py base_tree builds (once, then reuses) build/cmp/SHA/build.
 The gate holds build/meas/timing.lock EXCLUSIVE around its timed part (no external flock: it would deadlock); builds take it
 shared through tools/build.sh. Both runners are copied to equal-length temp paths before timing and deleted after.
 
 Procedure (DES-053):
- 0. keep / reg: tools/symhash.sh over both trees' release libraries (core/*.a) and runner objects; identical -> PASS, no timing.
- 1. Screen (keep / reg): one `perf stat` instructions:u + cycles:u run per row and side (tools/pstat.py stat). keep: every
+ 0. keep / reg: eval/perf/symhash.sh over both trees' release libraries (core/*.a) and runner objects; identical -> PASS, no timing.
+ 1. Screen (keep / reg): one `perf stat` instructions:u + cycles:u run per row and side (eval/perf/pstat.py stat). keep: every
     target row's instructions must fall; reg (a correctness item): no row's instructions may rise more than REG_INSTR.
     A screen failure is FAIL without cycle pairs. The screen run is the first A/B pair.
  2. Cycles: A/B pairs interleaved (order alternating), pinned to pin_core, one thread, --budget 0. Per row, from MIN_PAIRS
@@ -28,7 +28,7 @@ base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling write
     base tree in build/meas/layout_band.json. Median head/base ratio within lo..hi + (hi - lo) -> `layout`, exit 0.
 Exit 0 PASS or layout, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row, or too many
 pairs discarded for in-run load). Synthetic data only.
---rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (tools/rowmap.py); none -> PASS.
+--rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (eval/perf/rowmap.py); none -> PASS.
 frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367
 """
 import argparse
@@ -42,8 +42,8 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-for _d in (ROOT / "tools", ROOT / "eval" / "benches"):  # appended: tools/ and eval/benches/ must not shadow other modules
+ROOT = Path(__file__).resolve().parents[2]
+for _d in (ROOT / "eval" / "perf", ROOT / "eval" / "benches"):  # appended: eval/perf/ and eval/benches/ must not shadow other modules
     if str(_d) not in sys.path:
         sys.path.append(str(_d))
 import gate_ab  # noqa: E402  calibrate_prefix, MSG_SEP
@@ -261,7 +261,7 @@ def code_files(tree):
 
 
 def symhash(path):
-    return subprocess.run(["bash", str(ROOT / "tools/symhash.sh"), str(path)], capture_output=True, text=True,
+    return subprocess.run(["bash", str(ROOT / "eval/perf/symhash.sh"), str(path)], capture_output=True, text=True,
                           check=True).stdout
 
 
@@ -317,7 +317,7 @@ def main(argv=None):
     ap.add_argument("--base-sha", help="base commit: its reused tree build/cmp/SHA/build supplies the base runner (ISS-376)")
     ap.add_argument("--target", nargs="*", default=[], help="keep: the rows the change targets (name or corpus/name)")
     ap.add_argument("--max", type=int, help=f"max pairs (default {MAX_PAIRS}); 9 on the hot path")
-    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
+    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (eval/perf/rowmap.py)")
     ap.add_argument("--changed", nargs="*", help="--rows auto: changed files (default: git diff --name-only HEAD)")
     ap.add_argument("--core", help="pinned CPU (default: pstat.pin_core of the allowed CPUs)")
     a = ap.parse_args(argv)

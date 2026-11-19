@@ -1,4 +1,4 @@
-"""rowmap: which gate rows a set of changed source files can reach (ISS-349), shared by tools/gate.py and eval/benches/gate_ab.py.
+"""rowmap: which gate rows a set of changed source files can reach (ISS-349), shared by eval/perf/gate.py and eval/benches/gate_ab.py.
 
 Changed files come from `--changed FILE...` or, by default, `git diff --name-only HEAD` (working tree vs HEAD).
 classify(files) -> (set of classes, reason): classes are "python" (C ABI / Python binding), "session" (Session only) and
@@ -8,14 +8,14 @@ frugal: ISS-349
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 # frugal: ISS-349  first match wins; a path not listed here is "all" (safe default)
 RULES = (
     (("eval/benches/runners/hl7core/",), "all"),   # the timed runner itself
     (("cabi/src/c_api.cpp", "cabi/include/hl7core/cabi/hl7core_c.h", "bindings/python/"), "python"),
     (("core/src/session.cpp", "core/src/extract_site.cpp", "core/src/extract_named.cpp", "core/include/hl7core/session.hpp"), "session"),
-    (("eval/benches/", "tools/", "docs/", "tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
+    (("eval/benches/", "eval/perf/", "tools/", "docs/", "tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
 )
 
 

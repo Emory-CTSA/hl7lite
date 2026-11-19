@@ -8,7 +8,7 @@ runners still hold the old engine, else they are skipped with a note.
 Before each repeat, waits (bounded, printed) until the other allowed CPUs are quiet: their instantaneous busy CPUs over a
 short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 x
 eval/benches/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
-ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); tools/gate.py
+ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); eval/perf/gate.py
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
 in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SYNTH = ROOT / "eval/benches/data/synth"
 BUSY_FRACTION = 0.25  # owner D5/B4: busy host = other CPUs busier than a quarter of the allowed CPUs (in CPUs)
 WINDOW_S = 0.25  # one busy sample: /proc/stat jiffies over this window

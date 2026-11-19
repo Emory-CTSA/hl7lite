@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown tables from `hl7core_simd_bench --filter=floats/` output files (S3b: decimal text to float).
 
-usage: tools/floats_report.py RUN.txt [RUN.txt ...]
+usage: eval/perf/floats_report.py RUN.txt [RUN.txt ...]
 Each cell is the minimum cycles/token (TSC) over the given runs. Uniform setups are listed by digit count (sign excluded), cycles per
 token and per digit; mixed-length setups list the length-given (+k) and the length-from-compare-chain rows with the added length cost.
 Columns are the scalar converters (from_chars, byte loop, SWAR with dot removal) and, from step B1 on, decode_floats rows (prod_*).

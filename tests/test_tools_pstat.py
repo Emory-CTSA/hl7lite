@@ -1,4 +1,4 @@
-"""tools/pstat.py: derived core and load limit, old rows, best-of parsing; nothing runs at import (ISS-301).
+"""eval/perf/pstat.py: derived core and load limit, old rows, best-of parsing; nothing runs at import (ISS-301).
 
 frugal: verifies ISS-301
 """
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("pstat", ROOT / "tools/pstat.py")
+_spec = importlib.util.spec_from_file_location("pstat", ROOT / "eval/perf/pstat.py")
 pstat = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pstat)  # must not run perf or create temp dirs
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""List files for tools/e2e_bench.sh: the same corpus arguments as eval/benches/run_bench.py (and the same expansion code).
+"""List files for eval/perf/e2e_bench.sh: the same corpus arguments as eval/benches/run_bench.py (and the same expansion code).
 
-usage: tools/e2e_lists.py --out DIR [--corpus PATH ...] [--group LABEL PATH ...]... [--glob PATTERN] [--recursive | --no-recursive]
+usage: eval/perf/e2e_lists.py --out DIR [--corpus PATH ...] [--group LABEL PATH ...]... [--glob PATTERN] [--recursive | --no-recursive]
 Writes DIR/<label>.list (one resolved path per line, stream order) for every class and prints the labels, one per line.
 --corpus files under eval/benches/corpus are one class each (named by file); every other --corpus FILE or DIRECTORY forms ONE class `corpus`;
 --group LABEL PATH... makes a class named LABEL (repeatable). Directories are searched recursively for names matching --glob (default *.hl7,
@@ -12,7 +12,7 @@ import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eval" / "benches"))
 import run_bench  # noqa: E402  (build_groups / write_list: one expansion for every bench CLI)
 

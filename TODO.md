@@ -20,7 +20,7 @@
   (487e7f5). Are there similar opportunities elsewhere (number/time kernels, store_rows / store_segment, the site walk,
   extract_site.cpp, RecordSplitter)? Profile to find them: per hot function, perf annotate + objdump for rsp-relative spills inside
   loops and inlined allocation/slow paths, then the same isolate-by-variant method and a durability check (`-O2`, another march, an
-  unrelated edit) before keeping a change; gate each with tools/gate.py.
+  unrelated edit) before keeping a change; gate each with eval/perf/gate.py.
 
 ## Plan outline (owner 2026-11-10; status 2026-11-16; stage table: `frugal plan status`, `.frugal/plans/api-review-stages.md`)
 File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14.md` section 5.3.
@@ -50,10 +50,10 @@ File/DB output is out of scope for A. Order of work: `docs/API_REVIEW_2026-11-14
 - **Speed-gate rules** (owner 2026-11-16, `step5-refactor.md`): median of 9 decides the switch gate; identical disassembly needs no
   timing gate; best of 5 off the hot path, 9 on it; instruction screen first; profile before building; quiet machine while timing;
   ASan once per stage.
-- **Small open items**: conftest hardening (a stale staged build fails, not skips); `tools/test_matrix.sh` leaks its temp log on a
+- **Small open items**: conftest hardening (a stale staged build fails, not skips); `eval/perf/test_matrix.sh` leaks its temp log on a
   failed build (fix not decided); proposed gate command wrapping pstat.py/gate.py (not decided); frugal bugs: 9 (open by choice),
   12 likely fixed in 0.3.3, frugal-capture skill example uses `"ref": "two"` (CLI needs `$name`).
-- **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `tools/test_matrix.sh asan`, slow tests, packaging.
+- **Phase close-out** (AGENTS.md): `frugal usage collect` + phase label, `eval/perf/test_matrix.sh asan`, slow tests, packaging.
 
 ### Plan files by outline node (paths under `.frugal/plans/`)
 | Node | Plan | Items |

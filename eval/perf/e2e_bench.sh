@@ -2,8 +2,8 @@
 # End-to-end before/after of the number and parse work (S6, ISS-033): the hl7core runner on the same corpus, one thread, pinned,
 # for the library as of REF (default 0e77a78: before the SIMD work, double engine) and for the working tree: f64 (--f64, double callback),
 # f32 (the default: decode_numbers(float*) bulk) and the escape flag off (plan D10).
-# usage: tools/e2e_bench.sh [corpus arguments] [--cpu N] [--repeat N] [--before REF] [--out DIR] [--stats-only] [--profile XML]...
-#   corpus arguments are those of eval/benches/run_bench.py (one expansion code, tools/e2e_lists.py):
+# usage: eval/perf/e2e_bench.sh [corpus arguments] [--cpu N] [--repeat N] [--before REF] [--out DIR] [--stats-only] [--profile XML]...
+#   corpus arguments are those of eval/benches/run_bench.py (one expansion code, eval/perf/e2e_lists.py):
 #     --corpus PATH ...            files and/or directories; eval/benches/corpus files are one class each, everything else is ONE class `corpus`
 #     --group LABEL PATH ...       a class named LABEL (repeatable), e.g. --group adt DIR1 --group mixed DIR2
 #     --glob PATTERN               names taken from directories (default *.hl7, case-sensitive; files named explicitly are not filtered)
@@ -13,11 +13,11 @@
 #   --stats-only : only the digit statistics (how many integer digits and significant figures the numbers need): no before tree, no timing
 # Prints markdown tables of numbers only (rates, counts, checksums, class labels); reports and lists stay in DIR (default: a temp directory).
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 py="$PWD/.venv/bin/python"
 cpu=2; repeat=3; ref=0e77a78; out=; stats_only=0
 profiles=()
-lister=()   # corpus arguments, passed through to tools/e2e_lists.py
+lister=()   # corpus arguments, passed through to eval/perf/e2e_lists.py
 while [ $# -gt 0 ]; do
   case $1 in
     --cpu) cpu=$2; shift ;;
@@ -61,17 +61,18 @@ else
   digest_tool build/e2e_before build/e2e_before_src -DNUMBER_DIGEST_LEGACY_LIB=1
 fi
 digest_tool build/e2e_after .
+cmake --build build/e2e_after --target digit_stats >"$out/build_digit_stats.log" 2>&1 || { echo "build of digit_stats failed (log: $out/build_digit_stats.log)" >&2; exit 1; }
 types=()
 if [ ${#profiles[@]} -gt 0 ]; then
   "$py" tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
   types=(--field-types "$out/field_types.tsv")
 fi
-classes=$("$py" tools/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1
+classes=$("$py" eval/perf/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1
 
 pin="taskset -c $cpu setarch $(uname -m) -R"
 for c in $classes; do
   l=$out/lists/$c.list
-  build/e2e_after/$runner --digit-stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
+  build/e2e_after/eval/stats/digit_stats "${types[@]}" --corpus-list "$l" > "$out/reports/${c}_digits.txt"
   [ "$stats_only" = 1 ] && continue
   # checksums of every decoded number (tool core/tests/number_digest.cpp, ISS-197): before (legacy tree, double bits) = f64 (double bits); f32 (float bits) = f64 cast to float
   $pin build/e2e_before/number_digest --corpus-list "$l" > "$out/reports/${c}_checksum_before.txt"
@@ -91,4 +92,4 @@ for c in $classes; do
     done
   done
 done
-if [ "$stats_only" = 1 ]; then "$py" tools/e2e_report.py "$out" --stats-only; else "$py" tools/e2e_report.py "$out"; fi
+if [ "$stats_only" = 1 ]; then "$py" eval/perf/e2e_report.py "$out" --stats-only; else "$py" eval/perf/e2e_report.py "$out"; fi

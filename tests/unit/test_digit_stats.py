@@ -1,10 +1,10 @@
-"""hl7core_runner --digit-stats: exponent syntax, value-type rows and the field-type lookup (frugal: ISS-060)."""
+"""digit_stats: exponent syntax, value-type rows and the field-type lookup (frugal: ISS-060)."""
 import pathlib
 import subprocess
 
 import pytest
 
-RUNNER = pathlib.Path(__file__).resolve().parents[2] / "build/release/eval/benches/runners/hl7core/hl7core_runner"
+TOOL = pathlib.Path(__file__).resolve().parents[2] / "build/release/eval/stats/digit_stats"
 
 MSG = "".join([
     "MSH|^~\\&|A|B|C|D|20240101120000||ADT^A01|1|P|2.5\r",
@@ -18,7 +18,7 @@ MSG = "".join([
 def stats(tmp_path):
     f = tmp_path / "m.hl7"
     f.write_text(MSG)
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     table = {}
     for line in out.splitlines():
         _, cat, name, val = line.split(" ", 3)
@@ -26,7 +26,7 @@ def stats(tmp_path):
     return table
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_exponent_needs_digits_and_value_type_rows(tmp_path):
     t = stats(tmp_path)
     assert t["obx5"]["kind_exponent"] == "2" and t["obx5"]["kind_junk"] == "1" and t["obx5"]["kind_integer"] == "1"
@@ -48,11 +48,11 @@ FIELDS = "".join([
 ])
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_field_kind_counts_and_uint32_fit(tmp_path):
     f = tmp_path / "f.hl7"
     f.write_text(FIELDS)
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     t = {}
     for line in out.splitlines():
         _, cat, name, val = line.split(" ", 3)
@@ -64,30 +64,30 @@ def test_field_kind_counts_and_uint32_fit(tmp_path):
     assert o["records_with_field"] == "1" and o["records_error"] == "1" and o["records_rounded"] == "1"
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_field_types_file_replaces_the_generated_table(tmp_path):
     f = tmp_path / "m.hl7"
     f.write_text(MSG)
     types = tmp_path / "t.tsv"
     types.write_text("PV1\t47\tZZZ\n")
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--field-types", str(types), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--field-types", str(types), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     cats = {l.split(" ")[1] for l in out.splitlines()}
     assert "type_ZZZ" in cats and "type_NM" not in cats and "type_?" in cats
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_empty_field_types_file_is_an_error_and_generated_use_is_reported(tmp_path):
     f = tmp_path / "m.hl7"
     f.write_text(MSG)
     empty = tmp_path / "empty.tsv"
     empty.write_text("not a table\n")
-    r = subprocess.run([str(RUNNER), "--digit-stats", "--field-types", str(empty), "--corpus", str(f)], capture_output=True, text=True)
+    r = subprocess.run([str(TOOL), "--field-types", str(empty), "--corpus", str(f)], capture_output=True, text=True)
     assert r.returncode == 2 and "no usable line" in r.stderr
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     assert "digits read types_from_file_segments 0" in out
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_tokens_per_field_class_and_mixed_field_composition(tmp_path):
     f = tmp_path / "f.hl7"
     f.write_text("".join([
@@ -95,7 +95,7 @@ def test_tokens_per_field_class_and_mixed_field_composition(tmp_path):
         "OBX|1|NA|a||0~0.5~1.25~0~7||\r",     # mixed float field: 3 integers (2 zeros), 2 decimals
         "OBX|2|NA|a||1~2~3||\r",              # int16 field, 3 tokens
     ]))
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     o = {l.split(" ")[2]: l.split(" ")[3] for l in out.splitlines() if l.startswith("digits obx5 ")}
     assert o["tokens_in_float_fields"] == "5" and o["tokens_in_int16_fields"] == "3"
     assert (o["mixed_field_integer_tokens"], o["mixed_field_decimal_tokens"], o["mixed_field_zero_tokens"]) == ("3", "2", "2")
@@ -116,7 +116,7 @@ def run_split(tmp_path, env=None):
     import os
     f = tmp_path / "s.hl7"
     f.write_text(SPLIT)
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True, env={**os.environ, **(env or {})}).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True, env={**os.environ, **(env or {})}).stdout
     t = {}
     for line in out.splitlines():
         _, cat, name, val = line.split(" ", 3)
@@ -124,7 +124,7 @@ def run_split(tmp_path, env=None):
     return out, t
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_msh9_split_counts(tmp_path):
     _, t = run_split(tmp_path)
     m = t["by_msh9"]
@@ -133,7 +133,7 @@ def test_msh9_split_counts(tmp_path):
     assert m["ADT^A01:fields"] == "1" and m["ADT^A01:fields_error"] == "0"
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 def test_site_codes_are_hashed_and_raw_only_on_request(tmp_path):
     import importlib.util
     spec = importlib.util.spec_from_file_location("hash_code", pathlib.Path(__file__).resolve().parents[2] / "tools/hash_code.py")
@@ -155,10 +155,10 @@ def test_hash_code_tool_known_vector():
     assert r.stdout.strip() == "cbf29ce484222325"  # FNV-1a 64 offset basis (empty input)
 
 
-@pytest.mark.skipif(not RUNNER.exists(), reason="hl7core_runner not built")
+@pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
 @pytest.mark.parametrize("version,want", [("2.3", "TS"), ("2.8", "DTM"), ("9.9", "TS"), ("", "TS")])
 def test_generated_types_follow_the_message_version(tmp_path, version, want):  # MSH-7: TS up to 2.7, DTM from 2.8; unknown reads as 2.5.1
     f = tmp_path / "v.hl7"
     f.write_text("MSH|^~\\&|A|B|C|D|20240101120000||ADT^A01|1|P|%s\r" % version)
-    out = subprocess.run([str(RUNNER), "--digit-stats", "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout
     assert "digits type_%s tokens 1" % want in out.splitlines()

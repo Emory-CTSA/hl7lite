@@ -16,7 +16,7 @@ _SPEC.loader.exec_module(guard)
     ([b"/usr/bin/ctest", b"-R", b"clean_install"], False),                  # filter not naming packaging: skip
     ([b"/usr/bin/ctest", b"-R", b"^(core:|packaging_clean_install$)"], True),  # frugal component filter: run
     ([b"ctest", b"--test-dir", b"build", b"-L", b"packaging"], True),       # label: run
-    ([b"/bin/bash", b"tools/packaging_test.sh"], True),                     # not started by ctest: run
+    ([b"/bin/bash", b"eval/perf/packaging_test.sh"], True),                     # not started by ctest: run
 ])
 def test_packaging_runs_only_when_selected(argv, want, monkeypatch):
     monkeypatch.delenv("HL7CORE_PKG_RUN", raising=False)

@@ -121,13 +121,13 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
 
 ## hl7lite rules (owner; outside the frugal-managed block)
 
-- Stage end (owner 2026-11-16, ISS-330): `tools/test_matrix.sh stage` (asan-avx2 only, ASan+UBSan full suite), once per
+- Stage end (owner 2026-11-16, ISS-330): `eval/perf/test_matrix.sh stage` (asan-avx2 only, ASan+UBSan full suite), once per
   stage, not per item.
-- Phase close-out, after `frugal usage collect` and the phase label: `tools/test_matrix.sh` (all seven presets; owner
+- Phase close-out, after `frugal usage collect` and the phase label: `eval/perf/test_matrix.sh` (all seven presets; owner
   2026-11-10/16; a CI job takes this over once a CI service exists, ISS-247) and the slow tests
-  (`frugal test --cmd-file tools/slow_tests.cmd`, i.e. `pytest -m slow`) and the benchmark-harness tests
-  (`frugal test --cmd-file tools/bench_tests.cmd`, i.e. `pytest -m bench`; also before a benchmark run; owner 2026-11-17, ISS-374).
-- Packaging (`frugal test --cmd-file tools/packaging_test.cmd`) runs at release, at phase close-out and when a packaging
+  (`frugal test --cmd-file eval/perf/slow_tests.cmd`, i.e. `pytest -m slow`) and the benchmark-harness tests
+  (`frugal test --cmd-file eval/perf/bench_tests.cmd`, i.e. `pytest -m bench`; also before a benchmark run; owner 2026-11-17, ISS-374).
+- Packaging (`frugal test --cmd-file eval/perf/packaging_test.cmd`) runs at release, at phase close-out and when a packaging
   input changes (`cmake/*`, `bindings/python/{pyproject.toml,CMakeLists.txt}`, `tests/packaging/*`, install rules). It is
   also `ctest --test-dir build -L packaging` (registered in the dev tree, skips itself unless selected); frugal's
   `packaging` component runs it on `cmake/*`, `pyproject.toml` and `tests/packaging/*` edits; run it by hand after

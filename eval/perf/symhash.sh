@@ -2,11 +2,11 @@
 # frugal: ISS-273  per-function code hash of a static or shared library: one line per function symbol, "<hash> <demangled name>".
 # The hash covers `objdump -d -r --no-show-raw-insn` of the symbol with layout noise stripped: instruction addresses, absolute
 # branch targets, renumbered local labels, section offsets of relocations, and jumps into the function's cold part (a target past
-# its last instruction, placed by whatever precedes it). Compare two builds: diff <(tools/symhash.sh a.a) <(tools/symhash.sh b.a).
+# its last instruction, placed by whatever precedes it). Compare two builds: diff <(eval/perf/symhash.sh a.a) <(eval/perf/symhash.sh b.a).
 # Relocations (-r) keep the call/data targets of a static library's objects in the hash. A symbol emitted in several objects
 # (inline, template) prints once per distinct body.
 set -euo pipefail
-lib=${1:?usage: tools/symhash.sh LIBRARY}
+lib=${1:?usage: eval/perf/symhash.sh LIBRARY}
 objdump -d -r -C --no-show-raw-insn "$lib" | python3 -I -c '
 import hashlib, re, sys
 head = re.compile(r"^([0-9a-f]+) <(.*)>:$")

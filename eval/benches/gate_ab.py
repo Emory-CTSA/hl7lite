@@ -16,12 +16,12 @@ the runner above with -DHL7CORE_BUILD_PYTHON=ON.
 The full-take g1 row (take() + touch per message, hundreds of us/msg) runs on a corpus prefix of N messages, N derived at
 runtime from a measured base-side pass rate so one pass takes about PASS_S seconds; g100 and full-rows keep the whole corpus.
 N is printed per corpus (ISS-295).
-Before each repeat waits (bounded, printed) for tools/pstat.py's instantaneous quiet check of the other allowed CPUs; each
+Before each repeat waits (bounded, printed) for eval/perf/pstat.py's instantaneous quiet check of the other allowed CPUs; each
 corpus prints its worst busy share (ISS-323).
---rows auto [--changed FILE ...] (ISS-349): only the rows the changed files reach (tools/rowmap.py); none -> PASS.
+--rows auto [--changed FILE ...] (ISS-349): only the rows the changed files reach (eval/perf/rowmap.py); none -> PASS.
 ISS-376: the timed part holds build/meas/timing.lock EXCLUSIVE (no external flock; builds use tools/build.sh, shared); both
 sides are copied to equal-length temp paths before timing (runner file, or with --python the <tree>/python dir put on
-PYTHONPATH) and deleted after. --base-sha SHA: BASE is the reused tree tools/gate_base.py base_tree builds (the python tree
+PYTHONPATH) and deleted after. --base-sha SHA: BASE is the reused tree eval/perf/gate_base.py base_tree builds (the python tree
 with --python).
 frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376
 """
@@ -37,7 +37,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-sys.path.append(str(ROOT / "tools"))  # appended: tools/ must not shadow other modules
+sys.path.append(str(ROOT / "eval" / "perf"))  # appended: eval/perf/ must not shadow other modules
 import rowmap  # noqa: E402  frugal: ISS-349
 import gate_base  # noqa: E402  frugal: ISS-376
 from pstat import Quiet  # noqa: E402  frugal: ISS-323  derived busy limit, bounded waits
@@ -79,7 +79,7 @@ def count_records(src):
 def calibrate_prefix(src, total, measure, tmp, target_s=PASS_S, write=write_prefix):
     """N for the g1 row: measure(path) -> msgs/s of one base-side pass over the prefix file `path`. Grows the probe
     prefix (x4 from one message) until a pass takes target_s/8, then N = prefix_count(that rate); a prefix of the
-    whole corpus ends the probe. write(src, n, dst) writes the probe (tools/gate.py passes a cycling writer and total =
+    whole corpus ends the probe. write(src, n, dst) writes the probe (eval/perf/gate.py passes a cycling writer and total =
     inf to size past the corpus, ISS-325)."""
     n, probe = 1, Path(tmp) / "probe.hl7"
     while True:
@@ -124,7 +124,7 @@ def main(argv=None):
     ap.add_argument("--repeats", type=int, default=9)
     ap.add_argument("--core", default=str(max(os.sched_getaffinity(0))))  # frugal: ISS-246 (derived, not a literal core)
     ap.add_argument("--python", action="store_true", help="BASE/HEAD are hl7core Python build trees (see above)")
-    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (tools/rowmap.py)")
+    ap.add_argument("--rows", choices=("auto",), help="auto: time only the rows the changed files reach (eval/perf/rowmap.py)")
     ap.add_argument("--changed", nargs="*", help="--rows auto: changed files (default: git diff --name-only HEAD)")
     ap.add_argument("--corpus", nargs="*", default=["mixed", "vitals", "waveform"])
     a = ap.parse_args(argv)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Markdown tables from the reports of tools/e2e_bench.sh (numbers only: class names, rates, counts, checksums).
+"""Markdown tables from the reports of eval/perf/e2e_bench.sh (numbers only: class names, rates, counts, checksums).
 
-usage: tools/e2e_report.py DIR [--stats-only]   (--stats-only: the digit statistics only, ignoring any timing reports left in DIR)
+usage: eval/perf/e2e_report.py DIR [--stats-only]   (--stats-only: the digit statistics only, ignoring any timing reports left in DIR)
 Per task and class: MB/s (median over the repeats of the runner's median pass) of before, after, bulk, noesc and the ratio against before;
 the equivalence checks (segments, obx, values) of every variant against before, and the checksum of the decoded numbers; the number-shape counters
 of the stats build per class (share of tokens by kernel).

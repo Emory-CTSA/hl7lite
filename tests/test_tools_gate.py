@@ -1,4 +1,4 @@
-"""tools/gate.py (DES-053): screen, adaptive A/B pairs, limits, exit codes, symhash short cut, corpus sizing; fake perf output.
+"""eval/perf/gate.py (DES-053): screen, adaptive A/B pairs, limits, exit codes, symhash short cut, corpus sizing; fake perf output.
 
 frugal: verifies DES-053
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("gate", ROOT / "tools/gate.py")
+_spec = importlib.util.spec_from_file_location("gate", ROOT / "eval/perf/gate.py")
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)  # must not run perf or create temp dirs
 pstat = sys.modules["pstat"]
@@ -231,7 +231,7 @@ def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349
     assert _auto(["cabi/src/c_api.cpp"])[0] == set()
     assert _auto(["bindings/python/CMakeLists.txt"])[0] == set()
-    names, why = _auto(["docs/TESTING.md", "tools/gate.py", "eval/benches/x.py", "tests/test_a.py"])
+    names, why = _auto(["docs/TESTING.md", "eval/perf/gate.py", "eval/benches/x.py", "tests/test_a.py"])
     assert names == set() and "non-timed" in why
     assert _auto([])[0] == {r.name for r in gate.make_rows("keep")}   # nothing found -> all, never a silent PASS
     assert _auto(["eval/benches/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}

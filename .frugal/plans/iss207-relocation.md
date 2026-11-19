@@ -129,3 +129,8 @@ eval/tests/support for _testing?
 Owner answers 2026-11-17: Q10 C header spellings mirror the directories ("hl7core/cabi/hl7core_c.h", eval bench C headers likewise);
 the spelling change rides the ABI 7 bump, so step-10 S4 (cabi move) runs before ISS-238 S5. Q11 S4/S5 may edit compat/abi7 build
 glue only (never pinned headers or clients). Q12/Q13 not asked yet (defaults: a gate across S3 times all rows; verify sdist at S1).
+
+## S8 done 2026-11-19 (ISS-346)
+tools/{perf_stage,e2e_bench,test_matrix,symhash,packaging_test}.sh, e2e_lists/e2e_report/{floats,ints,tiny}_report/pstat/gate/gate_base/rowmap.py,
+slow_tests.cmd, bench_tests.cmd, packaging_test.cmd -> eval/perf (Q5). tools/build.sh, hash_code.py, hl7lite_ref.sh, gen_*/hl7_*: not moved (not named by the plan or Q5).
+digit_stats_mode -> eval/stats/digit_stats.cpp, target `digit_stats` (HL7CORE_BUILD_BENCH); CLI is the old --digit-stats without the flag.

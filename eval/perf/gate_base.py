@@ -1,6 +1,6 @@
 """Gate setup helpers (ISS-376): the timing lock, reused base trees, equal-length runner copies.
 
-    tools/gate_base.py build [cmake --build args ...]   # a build under the SHARED timing lock (same as tools/build.sh)
+    eval/perf/gate_base.py build [cmake --build args ...]   # a build under the SHARED timing lock (same as tools/build.sh)
 
  - Timing lock: build/meas/timing.lock (flock). A gate takes it EXCLUSIVE around its timed part (timing_lock()); a build takes
    it SHARED (locked_build(), tools/build.sh), so builds run together but never while a gate times. The gate no longer needs an
@@ -30,7 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / "build/meas/timing.lock"
 RUNNER_REL = Path("eval/benches/runners/hl7core/hl7core_runner")
 RELEASE = ROOT / "build/release"

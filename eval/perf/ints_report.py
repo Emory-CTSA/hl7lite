@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown tables from `hl7core_simd_bench --filter=ints/` output files (T0 scalar string-to-int evaluation).
 
-usage: tools/ints_report.py RUN.txt [RUN.txt ...]
+usage: eval/perf/ints_report.py RUN.txt [RUN.txt ...]
 Each cell is the minimum cycles/token (TSC) over the given runs. Uniform setups are listed by digit count (sign excluded),
 cycles per token and cycles per digit; mixed-length setups are listed per length mode with the added length cost.
 """
