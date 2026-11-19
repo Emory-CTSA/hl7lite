@@ -7,14 +7,14 @@ set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
 # Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
 # its private headers are used from another module, a PRIVATE include dir. Not yet moved: src/ and include/ (S5 parse/parsers, S7).
-add_library(hl7core src/message.cpp src/corpus.cpp src/framing.cpp
+add_library(hl7core src/message.cpp src/corpus.cpp parse/framing/framing.cpp
             src/coding.cpp src/time.cpp src/extract.cpp
             parse/dispatch/router.cpp parse/dispatch/sha256.cpp
             src/extract_site.cpp src/extract_named.cpp src/session.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/profile.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp)
 set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include parse/sites/include parse/dispatch/include
-    parse/dispatch/engines/include)
+    parse/dispatch/engines/include parse/framing/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

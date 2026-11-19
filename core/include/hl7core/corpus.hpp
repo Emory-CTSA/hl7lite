@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "hl7core/framing.hpp"
+#include "hl7core/parse/framing/framing.hpp"
 
 namespace hl7core {
 
