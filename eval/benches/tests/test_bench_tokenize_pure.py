@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 BENCH = Path(__file__).resolve().parent.parent
-FIX = Path(__file__).resolve().parents[3] / "tests" / "fixtures"
+FIX = Path(__file__).resolve().parents[3] / "eval" / "tests" / "python" / "fixtures"
 sys.path.insert(0, str(BENCH))
 import run_bench  # noqa: E402
 import summarize  # noqa: E402
@@ -18,9 +18,9 @@ import summarize  # noqa: E402
 
 def _hc():
     hc = pytest.importorskip("hl7core")
-    hb = run_bench._scan_api()  # ISS-184: hl7core.bench, else the old hl7core.scan* of an install that predates the move
+    hb = run_bench._scan_api()  # ISS-184: hl7core_bench, else the old hl7core.scan* of an install that predates the move
     if not hasattr(getattr(hc, "Session", None), "add_list") or hb is None:
-        pytest.skip("hl7core too old or without hl7core.bench (build bindings/python)")
+        pytest.skip("hl7core too old or without hl7core_bench (build bindings/python)")
     return hb
 
 
@@ -99,12 +99,12 @@ def test_pure_mode_tokenize_counts_equal_lexical_and_calls_only_the_pure_mode(tm
 
 # frugal: verifies ISS-184
 def test_without_bench_module_scan_api_is_none_or_old_package(monkeypatch):
-    """No hl7core.bench (an install without the _bench extension): feature detection says no pure mode, the scan tasks are
+    """No hl7core_bench (an install without the _bench extension): feature detection says no pure mode, the scan tasks are
     unsupported (None) unless the package itself still carries the pre-ISS-184 scan hooks."""
     hc = pytest.importorskip("hl7core")
     if not hasattr(getattr(hc, "Session", None), "add_list"):
         pytest.skip("hl7core too old (build bindings/python)")
-    monkeypatch.setitem(sys.modules, "hl7core.bench", None)  # makes `import hl7core.bench` raise ImportError
+    monkeypatch.setitem(sys.modules, "hl7core_bench", None)  # makes `import hl7core_bench` raise ImportError
     api = run_bench._scan_api()
     assert api is (hc if hasattr(hc, "scan") else None)
     if api is None:
@@ -115,19 +115,19 @@ def test_without_bench_module_scan_api_is_none_or_old_package(monkeypatch):
 
 # frugal: verifies ISS-186
 def test_older_install_fallbacks_without_scan_modes_or_components(monkeypatch):
-    """The bench harness on an OLDER install (ISS-186 feature detection): hl7core.bench present but without SCAN_MODES, or absent
+    """The bench harness on an OLDER install (ISS-186 feature detection): hl7core_bench present but without SCAN_MODES, or absent
     altogether, is not an error: no pure mode, tokenize unsupported (or relabelled), nothing raised at detection time."""
     hc = pytest.importorskip("hl7core")
     if not hasattr(getattr(hc, "Session", None), "add_list"):
         pytest.skip("hl7core too old (build bindings/python)")
     class OldBench:  # a bench module of a build before ISS-180: scan hooks, no SCAN_MODES
         scan = staticmethod(lambda msgs, mode: None)
-    monkeypatch.setitem(sys.modules, "hl7core.bench", OldBench)
+    monkeypatch.setitem(sys.modules, "hl7core_bench", OldBench)
     monkeypatch.setattr(hc, "bench", OldBench, raising=False)
     assert run_bench._scan_api() is OldBench
     assert run_bench._pure_scan_available() is False
     assert run_bench._make_hl7core_py("tokenize") is None  # needs the pure mode: not made, not raised
-    monkeypatch.setitem(sys.modules, "hl7core.bench", None)  # an install without the extension at all
+    monkeypatch.setitem(sys.modules, "hl7core_bench", None)  # an install without the extension at all
     monkeypatch.delattr(hc, "bench", raising=False)
     assert run_bench._pure_scan_available() is False
     assert hc._core.abi_version() == hc.ABI_VERSION  # the core itself is still usable

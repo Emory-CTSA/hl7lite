@@ -24,7 +24,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 BENCH = ROOT / "eval" / "benches"
-FIX = ROOT / "tests" / "fixtures"
+FIX = ROOT / "eval" / "tests" / "python" / "fixtures"
 sys.path.insert(0, str(BENCH))
 import records as R  # noqa: E402
 import records_glue as G  # noqa: E402
@@ -874,7 +874,7 @@ CPP_RUNNER_MISSING = "hl7core_runner not built (cmake --build build/release --ta
 
 
 def group_corpus(tmp_path, n=37):
-    from tests.hl7core_py._msgs import adt, oru
+    from tests.python.hl7core_py._msgs import adt, oru
     msgs = [oru(cid=f"C{i}", obx=("147842^HR^MDC||72~73^74|bpm", "1^X^L||7|x")) if i % 2 else adt(cid=f"A{i}")
             for i in range(n)]
     p = tmp_path / "g.hl7"

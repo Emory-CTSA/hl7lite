@@ -1,5 +1,5 @@
 // HL7 timestamp parser (DES-022): parity with the legacy fix_time + parse_time_python on generated timestamps
-// (tests/fixtures/profile/time.json, time_zones.json from tools/codegen/gen_profile_goldens.py), documented differences,
+// (eval/tests/python/fixtures/profile/time.json, time_zones.json from tools/codegen/gen_profile_goldens.py), documented differences,
 // two zones in one process, repair as profile data, and a multithreaded stress test for the TSan build.
 #include <catch2/catch_test_macros.hpp>
 
@@ -1388,7 +1388,7 @@ TEST_CASE("time: MSH-10 is part of the message identity: another control ID begi
 }
 
 // frugal: verifies ISS-194
-// The table of the retired benchmark epoch routine (tests/fixtures/profile/time_utc_table.json): a UTC TimeParser (no tz block) reads
+// The table of the retired benchmark epoch routine (eval/tests/python/fixtures/profile/time_utc_table.json): a UTC TimeParser (no tz block) reads
 // offset-less text as UTC. `null` entries must not parse; a value outside int64 ns is out_of_range; text with '^' or '~' is one field
 // here (the benchmark cut it at the first one), so it is an error.
 TEST_CASE("time: UTC table of the retired benchmark routine (offset-less = UTC, explicit offsets, short forms)", "[time][iss194]") {

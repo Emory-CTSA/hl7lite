@@ -22,7 +22,7 @@ _ACC = R.ACC
 def _finish(cid, ts7, ver, bed, pid3, obx, ep14=None):
     """frugal: ISS-167  The definition's per-message work shared by every glue: required-field check, epoch/number conversions, checksum.
     ver = raw MSH-12 text (required, non-empty); obx: iterable of raw (obx3, obx4, obx5, obx6, obx11, obx14) texts.
-    frugal: ISS-181  ep14: optional, the epoch ns (int or None) of every row's obx14 text, already decoded (by hl7core.bench.extras_epoch_ns: core TimeParser); then obx14 is not converted here."""
+    frugal: ISS-181  ep14: optional, the epoch ns (int or None) of every row's obx14 text, already decoded (by hl7core_bench.extras_epoch_ns: core TimeParser); then obx14 is not converted here."""
     t = R.check_required(cid, ts7, ver)
     ep, num = R.timestamp_ns, R.number
     rows = []
@@ -202,12 +202,12 @@ def make_hl7core_py():
     cols = [("ex", "extras")]
     col = {3: 0, 4: 1, 5: 2, 6: 3, 11: 4, 14: 5}  # OBX field number -> position in the row tuple
 
-    try:  # frugal: ISS-193  hl7core.bench.extras_epoch_ns (core TimeParser) when this install has the bench extension, else datetime per row
-        from hl7core import bench as hb
+    try:  # frugal: ISS-193  hl7core_bench.extras_epoch_ns (core TimeParser) when this install has the bench extension, else datetime per row
+        import hl7core_bench as hb
         epoch_c = bool(getattr(hb, "HAS_EXTRAS_EPOCH", False))
     except ImportError:
         hb, epoch_c = None, False
-    # frugal: ISS-241  hl7core.bench.segment_field_table present (older installs or no bench extension: the loop below)
+    # frugal: ISS-241  hl7core_bench.segment_field_table present (older installs or no bench extension: the loop below)
     fast = bool(getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False))
 
     def first(tab, k):  # the entry of field column k of segment instance 1, "" if none
@@ -216,7 +216,7 @@ def make_hl7core_py():
 
     def table_read(b):
         """frugal: ISS-181 ISS-241  the same (cid, ts7, ver, enc, bed, pid, rows, set_ids of rows) as the loop of fn, from
-        hl7core.bench.segment_field_table (the (segment, field) selection and the per-OBX row pivot done in C++)."""
+        hl7core_bench.segment_field_table (the (segment, field) selection and the per-OBX row pivot done in C++)."""
         sft = hb.segment_field_table
         msh = sft(b, 0, "MSH", (10, 7, 12, 2))
         ids, _, oc = sft(b, 0, "OBX", (3, 4, 5, 6, 11, 14))

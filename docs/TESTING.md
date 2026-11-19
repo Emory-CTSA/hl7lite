@@ -5,15 +5,16 @@
 ```
 eval/tests/core/            C++ (Catch2) and C ABI tests (eval/tests/core/c); ctest
 eval/tests/support/         test support library hl7core_testing (fixtures, canonical writer)
-bindings/python/tests/      hl7core Python binding
-tests/hl7core_py/           hl7core Session/records/threading; compat.py (test-only hl7lite-shaped API, legacy parity)
-tests/unit/                 spec tools and generated tables
+eval/tests/bindings/python/      hl7core Python binding
+eval/tests/support/python/hl7core_testing/  Python test helpers (file reading, parquet, canonical text); eval/benches/hl7core_bench/ scan hooks; both are staged at build/python next to hl7core and are not in the wheel
+eval/tests/python/hl7core_py/           hl7core Session/records/threading; compat.py (test-only hl7lite-shaped API, legacy parity)
+eval/tests/python/unit/                 spec tools and generated tables
 eval/benches/tests/test_bench_*.py       benchmark harness and one file per contestant (bodies in eval/benches/tests/bench_support.py)
-tests/packaging/            install and wheel checks (selected only)
-tests/test_migration_note.py  docs/MIGRATION.md names exist in hl7core (ISS-010)
-tests/hl7lite/              legacy-parity suite: hl7lite tests run on an hl7lite baseline or on compat.py
-tests/differential/         legacy-parity suite: hl7lite baseline vs hl7core, per divergence row
-tests/fixtures/             synthetic messages, goldens, profiles
+eval/tests/python/packaging/            install and wheel checks (selected only)
+eval/tests/python/test_migration_note.py  docs/MIGRATION.md names exist in hl7core (ISS-010)
+eval/tests/python/hl7lite/              legacy-parity suite: hl7lite tests run on an hl7lite baseline or on compat.py
+eval/tests/python/differential/         legacy-parity suite: hl7lite baseline vs hl7core, per divergence row
+eval/tests/python/fixtures/             synthetic messages, goldens, profiles
 ```
 
 Config: `pyproject.toml` `[tool.pytest.ini_options]` (`testpaths`, default `-m 'not slow'`). The venv:
@@ -23,24 +24,24 @@ binding tests").
 ## Legacy-parity suites (hl7lite)
 
 hl7lite left `main` in ISS-129; these suites keep hl7core comparable to it (users: `docs/MIGRATION.md`).
-- `pytest tests/hl7lite --hl7lite-ref 0.1.0|0.1.5|0.2.0|PATH` (or env `HL7LITE_REF`; default 0.2.0) runs `tests/hl7lite/`
+- `pytest eval/tests/python/hl7lite --hl7lite-ref 0.1.0|0.1.5|0.2.0|PATH` (or env `HL7LITE_REF`; default 0.2.0) runs `eval/tests/python/hl7lite/`
   against that hl7lite baseline (tag `hl7lite-vVERSION`, prepared by `tools/hl7lite_ref.sh VERSION`); `--backend=hl7core`
-  runs the same tests on `tests/hl7core_py/compat.py`.
-- Per-version expectations (known xfail/skip) live in `tests/hl7lite/versions.py`; each hl7core difference names a row
+  runs the same tests on `eval/tests/python/hl7core_py/compat.py`.
+- Per-version expectations (known xfail/skip) live in `eval/tests/python/hl7lite/versions.py`; each hl7core difference names a row
   of `docs/HL7LITE_HL7CORE_DIVERGENCES.md`.
-- `tests/differential/` compares a baseline with hl7core row by row.
+- `eval/tests/python/differential/` compares a baseline with hl7core row by row.
 - The hl7lite-era layout, coverage and gaps (untested legacy modules) were listed here until ISS-010 (`git show 1777eb3:docs/TESTING.md`).
 
 ## Tiers (REQ-042)
 
-Benchmark-harness tests (`eval/benches/tests/test_bench_*.py`) test the harness and the competitor runners, not the product. `tests/conftest.py` marks them `bench` and deselects them unless the invocation names the file (frugal narrow selection that reaches a `bench-*` component does) or `-m` mentions `bench`; a default or `--all` run skips them. The hl7core checks (`test_bench_runner_hl7core.py`, `test_bench_hl7core_py.py`, `test_bench_segment_field_table.py`) stay in the default run. `-m slow` alone does not include slow bench tests; `-m bench` does (ISS-374).
+Benchmark-harness tests (`eval/benches/tests/test_bench_*.py`) test the harness and the competitor runners, not the product. `eval/tests/python/conftest.py` marks them `bench` and deselects them unless the invocation names the file (frugal narrow selection that reaches a `bench-*` component does) or `-m` mentions `bench`; a default or `--all` run skips them. The hl7core checks (`test_bench_runner_hl7core.py`, `test_bench_hl7core_py.py`, `test_bench_segment_field_table.py`) stay in the default run. `-m slow` alone does not include slow bench tests; `-m bench` does (ISS-374).
 
 | Tier | Command | Typical time |
 |---|---|---|
 | Build | `cmake --preset <name> && cmake --build --preset <name>` (compile only) | per preset |
 | Correctness | `ctest --preset <name>`; `pytest` (default addopts `-m 'not slow'`). Bench tests that assert counts or structure only pass `--budget 0` (whole passes, no time budget, ISS-327); corpus-head checks read the first 40 (records: 10) messages of each eval/benches/corpus file from head files written once per test process (ISS-326); no throughput claims | `eval/benches/tests/test_bench_*.py` (800 node ids): about 250 s serial, was about 470 s (2026-11-16, WSL2, host not quiet) |
 | Slow correctness | `pytest -m slow` (overrides the default), or `frugal test --cmd-file eval/perf/slow_tests.cmd`; run at phase close-out (next to `eval/perf/test_matrix.sh asan`) and before a release | 17 tests, about 6 min serial (2026-11-10) |
-| Packaging (selected only) | `ctest --test-dir build -L packaging` (registered as `packaging_clean_install` in the dev preset, `HL7CORE_PKG_TEST=ON`; it exits 77 = skipped unless ctest's command line names `packaging` or `HL7CORE_PKG_RUN=1`, so plain `ctest`, `frugal test` and `eval/perf/test_matrix.sh` (also `-LE packaging`) never run it; frugal's `packaging` component selects it on a packaging-input edit). Standalone: `eval/perf/packaging_test.sh` (`cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging`) (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)` on the static `hl7core::hl7core_c` and on the shared `hl7core::hl7core_c_shared` (libhl7core-c.so.<HL7C_ABI_VERSION>, ISS-312), wheel + sdist (the wheel must ship neither `hl7core/bench` nor `hl7core/testing`, `wheel.exclude`; `_bench` is built only with `HL7CORE_BUILD_BENCH`, ON in the dev and release presets, ISS-313), fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
+| Packaging (selected only) | `ctest --test-dir build -L packaging` (registered as `packaging_clean_install` in the dev preset, `HL7CORE_PKG_TEST=ON`; it exits 77 = skipped unless ctest's command line names `packaging` or `HL7CORE_PKG_RUN=1`, so plain `ctest`, `frugal test` and `eval/perf/test_matrix.sh` (also `-LE packaging`) never run it; frugal's `packaging` component selects it on a packaging-input edit). Standalone: `eval/perf/packaging_test.sh` (`cmake -S . -B build/pkg -DHL7CORE_PKG_TEST=ON -DHL7CORE_BUILD_TESTS=OFF && ctest --test-dir build/pkg -L packaging`) (REQ-069: install into a temp prefix, C consumer via `find_package(hl7core)` on the static `hl7core::hl7core_c` and on the shared `hl7core::hl7core_c_shared` (libhl7core-c.so.<HL7C_ABI_VERSION>, ISS-312), wheel + sdist (the wheel must ship neither `hl7core_bench` nor `hl7core_testing` (packages under `eval/`, ISS-347) nor the `_testing` extension, which only `HL7CORE_BUILD_TESTS` builds, so the sdist needs no `eval/tests/support`; `_bench` is built only with `HL7CORE_BUILD_BENCH`, ON in the dev and release presets, ISS-313), fresh venv under `$TMPDIR`). Needs scikit-build-core and pybind11 installed (`--no-build-isolation`) and a package index for numpy; with no network set `HL7CORE_PKG_OFFLINE=1` (wheel installed `--no-deps`, host numpy via `.pth`) | about 90 s |
 | Benchmark harness | `frugal test --cmd-file eval/perf/bench_tests.cmd` (`pytest -m bench`); phase close-out and before a benchmark run | eval/benches/tests/test_bench_* (ISS-374) |
 | Benchmarks | `python eval/benches/run_bench.py ...`, the ledger and `eval/benches/summarize.py` only; real-data runs are the data owner's | hours |
 
@@ -59,18 +60,18 @@ check, and the `--budget 0` check of every new contestant after the first per la
 
 A change runs the tests of the module it touches (C++ by include graph, Python by name graph), not the whole suite:
 core (`core:` Catch cases, `number_digest`, `no_double_number_api`, `ctest_names_no_spaces`), cabi (`cabi:` cases, `c_abi_*`, `abi_*`, `conformance_c`),
-scan-hooks (`scan:`), profile-tool (`profile:`, `profile_parity_script_*`), schemagen, spec-tools (`tests/unit`), pybind
-(`bindings/python/tests`, `tests/hl7core_py`), hl7lite-legacy (`tests/hl7lite`), differential, bench-harness (the harness-only
+scan-hooks (`scan:`), profile-tool (`profile:`, `profile_parity_script_*`), schemagen, spec-tools (`eval/tests/python/unit`), pybind
+(`eval/tests/bindings/python`, `eval/tests/python/hl7core_py`), hl7lite-legacy (`eval/tests/python/hl7lite`), differential, bench-harness (the harness-only
 `eval/benches/tests/test_bench_*.py`), and one bench file per contestant: `eval/benches/tests/test_bench_{runner_hl7core,hl7core_py,ext_python,ext_java,
 ext_rust,ext_go,ext_cppsplit}.py` (bodies in `eval/benches/tests/bench_support.py`). Catch cases are prefixed per binary (`ctest -R '^cabi:'`).
 Fast per-change coverage of core behaviour without the bench: the `extract/4` case of `eval/tests/core/extract_test.cpp` against the
 pinned `eval/tests/core/extract_oracle.txt`, `python_contestant_matches_oracle[*-hl7core-py]`, `scan:` cases, `test_dv_pin`.
 
 Scenarios that run everything (not a module subset): `tools/codegen/data/engine_{ids,policy}.yaml`, `schema/*.yaml`, `core/generated/records/*`, `tools/pipeline/ddl/*`,
-`hl7core_c.h`, `eval/benches/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `tests/conftest.py`,
+`hl7core_c.h`, `eval/benches/profiles/extract4.profile.json`, every `CMakeLists.txt`, `pyproject.toml`, `conftest.py`, `eval/tests/python/conftest.py`,
 `hl7core_pybuild.py`, `requirements.txt`. Phase close-out: all tests, the slow tests, `eval/perf/test_matrix.sh asan`.
 Packaging (`eval/perf/packaging_test.sh`) runs at release, at phase close-out and, through the `packaging` component, on a packaging-input edit
-(`cmake/*`, `bindings/python/pyproject.toml`, `tests/packaging/*`; `bindings/python/CMakeLists.txt` maps to pybind, so run it by hand there).
+(`cmake/*`, `bindings/python/pyproject.toml`, `eval/tests/python/packaging/*`; `bindings/python/CMakeLists.txt` maps to pybind, so run it by hand there).
 
 ## Benchmark run tiers (REQ-041; contract in `eval/benches/SPEC.md`)
 
@@ -93,7 +94,7 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
   With `ccache` on PATH every tree compiles through it (ISS-331; `-DHL7CORE_CCACHE=OFF` turns it off): base dir = the source root
   and `-ffile-prefix-map`, so a gate base tree (`build/cmp/SHA/src`) reuses the main tree's objects; a compile whose cache dir is
   not writable (a sandboxed agent) runs the compiler directly.
-- Binding: no install needed. With `-DHL7CORE_BUILD_PYTHON=ON` the build stages `<tree>/python/hl7core` (symlinks to `bindings/python/hl7core` plus built `_core`, `_bench`, `_testing`). The root `conftest.py` (`hl7core_pybuild.py`) binds `hl7core` to `$HL7CORE_PY_BUILD/python` (default `build`; the installed editable copy is bypassed), so `cmake --build <tree>` updates C++, C ABI and Python together. If `_core`/`_bench` is missing or older than `core/{include,src,testing}` or `eval/benches/c` or `bindings/python/src`, pytest stops with the `cmake --build` line to run. `HL7CORE_PY_BUILD=installed` opts out. `pytest bindings/python/tests` uses the same hook. One-time: `cmake -S . -B build -DHL7CORE_BUILD_PYTHON=ON`.
+- Binding: no install needed. With `-DHL7CORE_BUILD_PYTHON=ON` the build stages `<tree>/python/hl7core` (symlinks to `bindings/python/hl7core` plus built `_core`, `_bench`, `_testing`). The root `conftest.py` (`hl7core_pybuild.py`) binds `hl7core` to `$HL7CORE_PY_BUILD/python` (default `build`; the installed editable copy is bypassed), so `cmake --build <tree>` updates C++, C ABI and Python together. If `_core`/`_bench` is missing or older than `core/{include,src,testing}` or `eval/benches/c` or `bindings/python/src`, pytest stops with the `cmake --build` line to run. `HL7CORE_PY_BUILD=installed` opts out. `pytest eval/tests/bindings/python` uses the same hook. One-time: `cmake -S . -B build -DHL7CORE_BUILD_PYTHON=ON`.
 - ctest test names are the binary's prefix plus the Catch2 `TEST_CASE` name with `_` for each space (`core:x_-_std::int16_t` for
   `x - std::int16_t`), so `frugal test` can select them (frugal ISS-371) and ctest's cost data parses them; `eval/tests/core/ctest_names.cmake`
   rewrites the discovered names after each build, and the ctest `ctest_names_no_spaces` fails on any registered name with a space.
@@ -126,8 +127,8 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
 - Release and sanitizer builds that should also run the tool tests are configured with `-DHL7CORE_BUILD_PROFILE_TOOL=ON`.
 
 ## hl7spec-derived tables and reports (REQ-055, REQ-056)
-- `tests/unit/test_hl7_structures.py`, `test_hl7_reports.py` and the widths join in `test_loc_stats.py` run on a small synthetic spec (`tests/unit/hl7spec_mini.py`), so edits to the live hl7spec files cannot break them.
-- `tests/unit/test_hl7_spec_live.py` checks the live YAML (lock matches, generated tables and docs current, HAPI cross-check) and is opt-in. After the hl7spec YAML changes, regenerate and then check: `python3 tools/codegen/gen_routing_tables.py && python3 tools/codegen/render_field_tables.py && python3 tools/codegen/hl7_widths.py && python3 tools/codegen/hl7_conversions.py`, then `HL7SPEC_CHECK=1 python3 -m pytest -q tests/unit/test_hl7_spec_live.py`.
+- `eval/tests/python/unit/test_hl7_structures.py`, `test_hl7_reports.py` and the widths join in `test_loc_stats.py` run on a small synthetic spec (`eval/tests/python/unit/hl7spec_mini.py`), so edits to the live hl7spec files cannot break them.
+- `eval/tests/python/unit/test_hl7_spec_live.py` checks the live YAML (lock matches, generated tables and docs current, HAPI cross-check) and is opt-in. After the hl7spec YAML changes, regenerate and then check: `python3 tools/codegen/gen_routing_tables.py && python3 tools/codegen/render_field_tables.py && python3 tools/codegen/hl7_widths.py && python3 tools/codegen/hl7_conversions.py`, then `HL7SPEC_CHECK=1 python3 -m pytest -q eval/tests/python/unit/test_hl7_spec_live.py`.
 
 ## Speed gate row selection (ISS-349)
 - `eval/perf/gate.py` and `eval/benches/gate_ab.py` take `--rows auto [--changed FILE ...]` (default: `git diff --name-only HEAD` plus untracked files; nothing found -> all rows, so pass `--changed` when the base is older than HEAD): the table in `eval/perf/rowmap.py` maps the changed files to the rows they reach (C ABI / `bindings/python` -> `gate_ab.py --python` rows; Session only -> the `new` / `session` rows; anything else in core or unlisted -> all rows; the hl7core runner -> all; only other `eval/benches/`, `tools/`, `docs/`, `tests/` -> none, PASS). The chosen rows and the reason print on one line; without `--rows` nothing changes.

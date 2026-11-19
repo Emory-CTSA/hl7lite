@@ -648,14 +648,14 @@ def _make_hl7apy(task):
 
 
 def _make_hl7core_py_extract():
-    """frugal: ISS-206, ISS-201  extract/4 for hl7core-py: one call per message to hl7core.bench.EqExtract (bindings/python/src/bench.cpp), which
+    """frugal: ISS-206, ISS-201  extract/4 for hl7core-py: one call per message to hl7core_bench.EqExtract (bindings/python/src/bench.cpp), which
     runs the core route of the C++ runner's process_eq (parse, PlanExtractor::plan with eval/benches/profiles/extract4.profile.json per OBX,
     the plan's f32 / f64 decode engine over OBX-5 of OBX-2 NM/NA) and returns (touched, tokens, [float32 / float64 array per decoded
     field, message and token order]). This glue only keeps `touched` and sums the arrays in order from the running total (float32
     widens to double exactly; np.cumsum is strictly sequential, not sum()). Returns (0, 0, tokens): segments/obx are counted lexically
-    outside the timer (_COUNT_FN). None when the installed hl7core.bench has no EqExtract."""
+    outside the timer (_COUNT_FN). None when the installed hl7core_bench has no EqExtract."""
     try:
-        from hl7core import bench as hb
+        import hl7core_bench as hb
     except ImportError:
         return None
     if not getattr(hb, "HAS_EQ_EXTRACT", False):
@@ -683,10 +683,10 @@ _TAKE_EVERY = 512  # hl7core-py: pending batches are taken this often to bound m
 
 
 def _scan_api():
-    """frugal: ISS-184  The module holding scan / scan_one / SCAN_MODES: hl7core.bench (the bench extension, ABI 5 after
+    """frugal: ISS-184  The module holding scan / scan_one / SCAN_MODES: hl7core_bench (the bench extension, ABI 5 after
     ISS-184), else the installed package itself when it predates the move (the old hl7core.scan*); None when neither."""
     try:
-        import hl7core.bench as hb
+        import hl7core_bench as hb
         return hb
     except ImportError:
         pass
@@ -762,7 +762,7 @@ def _make_hl7core_py(task):
     """hl7core Python binding (hl7core.Session, profiles/site/emory.profile.json). tokenize (ISS-180, tokenize/4) = the pure scan
     mode (parse + segment count, no value work; None when the installed build lacks it, see child_run: the row is then the
     non-comparable task tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++). extract-scan (ISS-157) = the C++
-    runner's extract task: messages gathered, every _TAKE_EVERY one hl7core.bench.scan() (C++ parse and walk, no rows; extract also
+    runner's extract task: messages gathered, every _TAKE_EVERY one hl7core_bench.scan() (C++ parse and walk, no rows; extract also
     decodes the NM/NA OBX-5 numbers), counts and errors aggregated per group (_EXTRA_COUNTS, _EXTRA_ERRS); full-rows =
     Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (patient_to_bed included;
     waveform samples as per-row numpy views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one
@@ -779,7 +779,7 @@ def _make_hl7core_py(task):
     pend, sink = [], [0]
 
     def make_scan(mode):  # frugal: ISS-157  the C++ runner's tokenize/extract: parse + walk, no rows
-        # frugal: ISS-166  group 1 (default): one hl7core.bench.scan_one call per message (hb.scan on a 1-element list when the
+        # frugal: ISS-166  group 1 (default): one hl7core_bench.scan_one call per message (hb.scan on a 1-element list when the
         # installed binding predates it); group N > 1: one hb.scan call per N messages (`fn.group`, `fn.batch`, see _work_groups)
         one = getattr(hb, "scan_one", None) or (lambda m, md: hb.scan([m], md))
 
@@ -893,7 +893,7 @@ def _make_hl7core_py(task):
         return make_scan("tokenize")
     if task == "extract-scan":  # frugal: ISS-172  the legacy type-gated float32 engine, NON-COMPARABLE (extract-scan/1)
         return make_scan("extract")
-    if task == "extract":  # frugal: ISS-206  extract/4 through hl7core.bench.EqExtract (the core plan route)
+    if task == "extract":  # frugal: ISS-206  extract/4 through hl7core_bench.EqExtract (the core plan route)
         return _make_hl7core_py_extract()
     if task == "full-take":  # frugal: ISS-183
         return make_full_take()

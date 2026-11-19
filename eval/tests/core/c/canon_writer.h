@@ -1,5 +1,5 @@
 /* Plain-C canonical JSON-lines writer (DES-012) over hl7core_c.h only, header-only for the C test clients.
- * Same rules as hl7core/canonical.hpp and bindings/python/hl7core/canonical.py; the same code as c_abi_test.c's writer,
+ * Same rules as hl7core/canonical.hpp and eval/tests/support/python/hl7core_testing/canonical.py; the same code as c_abi_test.c's writer,
  * factored out for eval/tests/core/c/conformance_client.c (R26). */
 #ifndef HL7CORE_TESTS_CANON_WRITER_H
 #define HL7CORE_TESTS_CANON_WRITER_H

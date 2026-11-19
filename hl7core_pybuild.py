@@ -80,7 +80,7 @@ def select(env=None, root=ROOT):
         raise RuntimeError(msg)
     tree = Path(tree)
     stage = (tree if tree.is_absolute() else root / tree) / "python"
-    if str(stage) in sys.path:   # both conftests (repo root and bindings/python/tests) may call this: bind once
+    if str(stage) in sys.path:   # both conftests (repo root and eval/tests/bindings/python) may call this: bind once
         return stage
     _drop_editable_finders()
     sys.path.insert(0, str(stage))

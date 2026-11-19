@@ -38,7 +38,7 @@ Float64 targets come only from a plan chosen by profile `value_rules` (`nm_f64`)
 ## Digest changes (core/tests/digests.txt; adt_event and alarm unchanged)
 - lab_result 1/42, numeric_sample 1/42: value column float64 -> float32, fixture values drawn from the float32 edge set.
 - waveform_segment 1/42: samples list<float64> -> list<float32>, same reason.
-- Python bindings: the installed extension must be rebuilt (`pip install -e bindings/python`) before `bindings/python/tests` pass.
+- Python bindings: the installed extension must be rebuilt (`pip install -e bindings/python`) before `eval/tests/bindings/python` pass.
 
 ## Money and wide integers: stored form (ISS-098, decision 10; replaces decision 3 for money)
 Decision: **money is stored as `dec`** (int64 mantissa + int8 scale), not double and not int64. Money fields: the NM money overrides in

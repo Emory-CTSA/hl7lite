@@ -25,7 +25,7 @@ namespace hl7core {
 namespace {
 
 // Tgt (the index into generated::kRoutingTargets) and kTargets come from engine_ids.yaml (ISS-227); the order is checked by
-// tests/unit/test_engine_ids.py and the count here.
+// eval/tests/python/unit/test_engine_ids.py and the count here.
 static_assert(kTargetCount == std::size(generated::kRoutingTargets));
 
 struct Slot {

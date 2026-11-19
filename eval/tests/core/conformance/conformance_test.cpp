@@ -1,10 +1,10 @@
 // Three-layer conformance suite (R26, docs/API_REVIEW.md 5.4.3): the C++ reference runner. The same fixtures
-// (tests/fixtures/conformance/*.hl7) go through Session and a PlanExtractor with a fixed binding set; the
-// canonical text (DES-012) must equal tests/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
-// client (eval/tests/core/c/conformance_client.c) and Python (bindings/python/tests/test_conformance.py) write the same text.
+// (eval/tests/python/fixtures/conformance/*.hl7) go through Session and a PlanExtractor with a fixed binding set; the
+// canonical text (DES-012) must equal eval/tests/python/fixtures/conformance/expected/{session,extract}.canon byte for byte. The plain-C
+// client (eval/tests/core/c/conformance_client.c) and Python (eval/tests/bindings/python/test_conformance.py) write the same text.
 // Regenerate (deliberately, e.g. when R25 lands): HL7CORE_CONFORMANCE_UPDATE=1 hl7core_tests "[conformance]"; for a review copy
 // elsewhere (suite untouched): HL7CORE_CONFORMANCE_OUT=<dir> hl7core_tests "[conformance]".
-// Protocol (identical in the three runners; see tests/fixtures/conformance/README.md):
+// Protocol (identical in the three runners; see eval/tests/python/fixtures/conformance/README.md):
 //   fixtures: *.hl7 sorted by file name; message = file bytes with CRLF/LF -> CR, trailing CRs dropped
 //   session.canon: "# add <file> kind=<k> error=<name> rows=<n> cid=<id>" per fixture (source_offset = index), then per taken
 //     batch "# take <label> rows=<n>" + canonical lines, then "# report ..." and one "# <group> k=v ..." line per counter group

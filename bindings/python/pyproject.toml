@@ -16,8 +16,7 @@ test = ["pytest"]
 cmake.source-dir = "../.."
 cmake.build-type = "Release"
 wheel.packages = ["hl7core"]
-# ISS-313: benchmark hooks and test helpers are not part of the installed package
-wheel.exclude = ["hl7core/bench/", "hl7core/testing/"]
+# ISS-313, ISS-347: the benchmark hooks (hl7core_bench) and test helpers (hl7core_testing) live under eval/, not in hl7core
 build-dir = "build/{wheel_tag}"
 editable.mode = "redirect"
 
@@ -28,4 +27,4 @@ HL7CORE_BUILD_SCHEMAGEN = "OFF"
 HL7CORE_INSTALL = "OFF"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["../../eval/tests/bindings/python"]

@@ -1,17 +1,17 @@
-"""hl7core.bench.segment_field_table (ISS-241; formerly Batch.extras_table, ISS-181): bulk selection over the generic Extractor's
+"""hl7core_bench.segment_field_table (ISS-241; formerly Batch.extras_table, ISS-181): bulk selection over the generic Extractor's
 extras column, the benchmark's `records` read-back. The number / timestamp decode is tested in
-bindings/python/tests/test_bench_extras.py (ISS-193)."""
+eval/tests/bindings/python/test_bench_extras.py (ISS-193)."""
 import numpy as np
 import pytest
 
 import hl7core
 
 try:
-    from hl7core import bench as hb
+    import hl7core_bench as hb
 except ImportError:  # an install without the _bench extension
     hb = None
 pytestmark = pytest.mark.skipif(not getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False),
-                                reason="hl7core.bench.segment_field_table (ISS-241) is not built in this install")
+                                reason="hl7core_bench.segment_field_table (ISS-241) is not built in this install")
 
 HEAD = "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\r"
 

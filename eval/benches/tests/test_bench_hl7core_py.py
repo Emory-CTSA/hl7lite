@@ -1,4 +1,4 @@
-"""hl7core-py bench contestant (bindings/python/hl7core, hl7core.bench via eval/benches/records_glue.py and run_bench): equal-work extract and
+"""hl7core-py bench contestant (bindings/python/hl7core, hl7core_bench via eval/benches/records_glue.py and run_bench): equal-work extract and
 records against the oracle / eval/benches/records.py reference, the scan task, group sweeps and the batched row. Thin where a body is shared
 (eval/benches/tests/bench_support.py `check_*`). frugal: verifies ISS-172, verifies ISS-167, verifies ISS-206, verifies ISS-181, verifies ISS-189
 """
@@ -57,12 +57,12 @@ def test_hl7core_py_extract_agrees_with_the_definition():
 
 def test_bench_subprocess_binds_the_staged_build():
     """frugal: verifies REQ-073  a bench CLI subprocess (sys.executable) imports hl7core from the same staged build as the
-    tests, with the bench extension (hl7core.bench); an installed copy without _bench must not win."""
+    tests, with the bench extension (hl7core_bench); an installed copy without _bench must not win."""
     import subprocess
     import sys
     hc = pytest.importorskip("hl7core")
-    pytest.importorskip("hl7core.bench", reason="hl7core.bench (the _bench extension, HL7CORE_BUILD_BENCH) is not built in this install")
-    p = subprocess.run([sys.executable, "-c", "import hl7core, hl7core.bench; print(hl7core.__file__)"],
+    pytest.importorskip("hl7core_bench", reason="hl7core_bench (the _bench extension, HL7CORE_BUILD_BENCH) is not built in this install")
+    p = subprocess.run([sys.executable, "-c", "import hl7core, hl7core_bench; print(hl7core.__file__)"],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0, p.stderr[-300:]
     assert p.stdout.strip() == hc.__file__
@@ -82,7 +82,7 @@ def test_hl7core_py_extract_values_count_and_group():
 
 @pytest.mark.slow  # ~35 s: 300 messages of every corpus class
 def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
-    """frugal: verifies ISS-206  hl7core-py extract/4 (hl7core.bench.EqExtract, the core plan route) equals the oracle (numeric:touched:
+    """frugal: verifies ISS-206  hl7core-py extract/4 (hl7core_bench.EqExtract, the core plan route) equals the oracle (numeric:touched:
     sum_bits, errors 0) on the first 300 messages of every generated corpus class."""
     pytest.importorskip("hl7core")
     files = [S.BENCH / "corpus" / f"{c}.hl7" for c in S.CORPUS]
@@ -90,7 +90,7 @@ def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
         pytest.skip("bench corpus not generated")
     fn = run_bench.MAKERS["hl7core-py"]("extract")
     if fn is None:
-        pytest.skip("hl7core.bench.EqExtract not installed")
+        pytest.skip("hl7core_bench.EqExtract not installed")
     for f in files:
         ck, errs = run_bench.extract_checksum(fn, run_bench.load_records(str(f))[:300])
         assert (ck, errs) == (_want(f, 300), 0), f.name
@@ -118,9 +118,9 @@ def test_hl7core_py_scan_is_a_separate_non_comparable_task():
     """frugal: verifies ISS-172  the legacy type-gated float32 C ABI scan stays as `extract-scan` (own tag): its `numbers` differ from
     the definition's numeric tokens on the edge fixture (it decodes by OBX-2 type, not by the shared rule); the counts still agree."""
     pytest.importorskip("hl7core")
-    hc = run_bench._scan_api()  # ISS-184: hl7core.bench
+    hc = run_bench._scan_api()  # ISS-184: hl7core_bench
     if hc is None:
-        pytest.skip("no scan hooks installed (hl7core.bench missing)")
+        pytest.skip("no scan hooks installed (hl7core_bench missing)")
     assert run_bench.SEMANTICS["extract-scan"] == "extract-scan/1" != run_bench.SEMANTICS["extract"]
     recs = run_bench.load_records(str(EDGE))
     fn = run_bench.MAKERS["hl7core-py"]("extract-scan")
@@ -132,7 +132,7 @@ def test_hl7core_py_scan_is_a_separate_non_comparable_task():
 
 # ---------------------------------------------------------------- records glue
 READBACK_MSGS = [
-    "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\rPID|1||123^^^X||N^M\rPV1|1|I|W^1\rOBR|1|a|b\rOBX|1|NM|x||1^2~3.5|u\rOBX|2|ST|y||abc^1x3~7\r",  # no exponent token: those are the f64 engine's (tested in bindings/python/tests/test_bench_extras.py)
+    "MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\rPID|1||123^^^X||N^M\rPV1|1|I|W^1\rOBR|1|a|b\rOBX|1|NM|x||1^2~3.5|u\rOBX|2|ST|y||abc^1x3~7\r",  # no exponent token: those are the f64 engine's (tested in eval/tests/bindings/python/test_bench_extras.py)
     "MSH|#$\\&|A|B|C|D|20250101120000||ORU#R01|C1|P|2.5\rPID|1||123\rOBX|1|NM|x||1#2$3.5|u\rOBX|2|ST|y||1^2#4$x\r",
     "MSH|-+\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|NM|x||5-2+3.5|u\rOBX|2|NM|x||1.5\r",
     "MSH|^.\\&|A|B|C|D|20250101120000||ORU|C1|P|2.5\rOBX|1|NM|x||5.2^3|u\rOBX|2|NM|x||1.5\r",
@@ -150,9 +150,9 @@ def _all_msgs():
 
 
 def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):
-    """frugal: verifies ISS-181  the records glue with hl7core.bench.segment_field_table (ISS-241; formerly Batch.extras_table) gives the same checksum string and error count as the
+    """frugal: verifies ISS-181  the records glue with hl7core_bench.segment_field_table (ISS-241; formerly Batch.extras_table) gives the same checksum string and error count as the
     ISS-167/179 loop (flag hidden) on every fixture (incl. records_edge) and the number-character-separator messages."""
-    hb = pytest.importorskip("hl7core.bench")
+    hb = pytest.importorskip("hl7core_bench")
     if not getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False):
         pytest.skip("installed hl7core predates ISS-241")
     import records_glue
@@ -173,9 +173,9 @@ def test_hl7core_py_records_accessor_path_equals_the_fallback(monkeypatch):
 
 
 def test_hl7core_py_records_epoch_accessor_is_optional(monkeypatch):
-    """frugal: verifies ISS-193  an install with segment_field_table but without hl7core.bench.extras_epoch_ns (HAS_EXTRAS_EPOCH absent) still
+    """frugal: verifies ISS-193  an install with segment_field_table but without hl7core_bench.extras_epoch_ns (HAS_EXTRAS_EPOCH absent) still
     gives the definition's checksum on records_edge (rejected messages, odd timestamps): timestamp_ns stays the Python datetime."""
-    hb = pytest.importorskip("hl7core.bench")
+    hb = pytest.importorskip("hl7core_bench")
     if not getattr(hb, "HAS_SEGMENT_FIELD_TABLE", False):
         pytest.skip("installed hl7core predates ISS-241")
     import records_glue
@@ -272,8 +272,8 @@ def test_child_run_restores_group(tmp_path):  # frugal: verifies ISS-189
 def test_scan_one_matches_scan_of_one():
     hc = run_bench._scan_api()
     if hc is None or not hasattr(hc, "scan_one"):
-        pytest.skip("installed hl7core has no scan_one (hl7core.bench missing; build bindings/python)")
-    from tests.hl7core_py._msgs import oru
+        pytest.skip("installed hl7core has no scan_one (hl7core_bench missing; build bindings/python)")
+    from tests.python.hl7core_py._msgs import oru
     m = oru(obx=("147842^HR^MDC||72~73^74|bpm",))
     for mode in ("tokenize", "extract"):
         assert tuple(hc.scan([m], mode)) == hc.scan_one(m, mode)

@@ -148,7 +148,7 @@ std::uint64_t fnv1a64(const std::string& t) {
   return h;
 }
 
-// Canonical digests of the extract output for kMsg; bindings/python/tests/test_extract.py holds the same values.
+// Canonical digests of the extract output for kMsg; eval/tests/bindings/python/test_extract.py holds the same values.
 constexpr std::uint64_t kDigestMessage = 0xab3bfaf82ff44dd1ULL, kDigestRows = 0xb8f97c7059887f30ULL;
 
 const char kMsg[] =

@@ -22,7 +22,7 @@ from ABI 7 and ABI 6 on. The entries below are named for ABI 6 as they were writ
 runs `abi7/older_lib_shim.c` (an ABI 6 library, refused; the ABI 7 shape; a non-hl7core module).
 ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 - `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
-  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `tests/fixtures` (identity and enum
+  dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `eval/tests/python/fixtures` (identity and enum
   names, error codes, empty batch, profile load/free, session create/add/add_many/take/counters/resets, batch
   info/data/offsets/validity, split_buffer, extractor bind/store/counter/dictionaries) and asserts the same
   values as the live `c abi` tests. It does not use `hl7core_testing` or `hl7core_bench_c`.
@@ -37,8 +37,8 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
   return value, then the old form (an `hl7c_enum_name` group the library does not know -> NULL).
 - The skip rule had a bug until ABI 6 (ISS-208): the CMake check read the first digits of the `#define HL7C_ABI_VERSION` line, the 7
   of `HL7C`, so every baseline looked current; it now reads the number after the name (core/tests/CMakeLists.txt).
-- Python: `bindings/python/tests/test_abi.py` (older library refused by `abi_version`; eval/benches/testing extensions optional) and
-  `eval/benches/tests/test_bench_tokenize_pure.py` (bench harness on an install without `SCAN_MODES` or `hl7core.bench`).
+- Python: `eval/tests/bindings/python/test_abi.py` (older library refused by `abi_version`; eval/benches/testing extensions optional) and
+  `eval/benches/tests/test_bench_tokenize_pure.py` (bench harness on an install without `SCAN_MODES` or `hl7core_bench`).
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
@@ -60,7 +60,7 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   call on a site extractor and a site call on a plan extractor return `HL7C_E_ARG`, position 0. Python: `Extractor.open(site,
   outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`, `new_batch("<record>")`.
 - Include path (ISS-384): `hl7core_c.h` includes `"hl7core/hl7core_schema.h"`, so a consumer needs only `-I<prefix>/include`
-  (the build tree gets a copy of the generated header at that path); tests/packaging compiles a consumer that way.
+  (the build tree gets a copy of the generated header at that path); eval/tests/python/packaging compiles a consumer that way.
 - Compat: `abi_compat_abi7`, `_surface`, `_detects_break`; `abi_compat_older_library_detection` refuses an ABI 6 stand-in library
   (every call of the old names is gone from an ABI 7 library).
 
@@ -69,7 +69,7 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
 - Removed, legacy rows (R3): `hl7c_rows` and `hl7c_rows_create`, `hl7c_rows_free`, `hl7c_rows_option`, `hl7c_rows_kind_name`,
   `hl7c_rows_error_name`, `hl7c_rows_batch_create`, `hl7c_extract_message`; `HL7C_ROWS_KIND_COUNT`, `HL7C_ROWS_PAT`,
   `HL7C_ROWS_BATCH_COUNT`, `HL7C_ROWS_OPT_*` (6). C++: `LegacyRowBuilder` and `hl7core/legacy_rows.hpp` deleted. Python:
-  `hl7core.Rows` / `_core.Rows` removed; `hl7core.testing.compat` moved to the test tree as `tests/hl7core_py/compat.py` (R19).
+  `hl7core.Rows` / `_core.Rows` removed; `hl7core.testing.compat` moved to the test tree as `eval/tests/python/hl7core_py/compat.py` (R19).
 - Removed, the five legacy records (R18): ids 0..4 `adt_event`, `alarm`, `lab_result`, `numeric_sample`, `waveform_segment` (the
   `common` column group with `extras`; schema/*.yaml deleted). 12 -> 7 records.
 - Renamed records (R18), renumbered from 0 by column group then name: `patient_adt_event` -> `adt_event` (0), `bed_alarm` ->
@@ -208,8 +208,8 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   length (wrapped above 2 GiB). A length above INT32_MAX is now stored as INT32_MAX (clamped) and counted in `numbers.too_wide`
   (`numbers.first_too_wide_*`: that message, position 0). BedRowBuilder source_length (bed, ADT and message_error/unrouted rows) is clamped and counted the same way (`clamp_source_length`).
 - ISS-241 (R11): no C ABI change. `Batch.extras_table` and `hl7core.HAS_EXTRAS_TABLE` left `hl7core._core` / `hl7core` (removed); the
-  same pivot is the benchmark wrapper `hl7core.bench.segment_field_table(batch, col, segment, fields=None, row=-1)`, flag
-  `hl7core.bench.HAS_SEGMENT_FIELD_TABLE`. Supersedes D3 (keep in the binding, renamed).
+  same pivot is the benchmark wrapper `hl7core_bench.segment_field_table(batch, col, segment, fields=None, row=-1)`, flag
+  `hl7core_bench.HAS_SEGMENT_FIELD_TABLE`. Supersedes D3 (keep in the binding, renamed).
 - ISS-240 (R11): no C ABI change. `_core.split_buffer` and `Session.add_buffer` scan the buffer once (was twice).
 - ISS-243 (R12): no C ABI change. Python only: `Records` uses one Arrow path (`copy=True` casts to string/binary), `KindBatch` and
   the other R22 aliases are removed, `Outputs.patient_to_segment` is removed (was always empty); `hl7core` is split into
@@ -228,7 +228,7 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   the Session too): a type with no float target (DTM/TS/DT/DR/TM, CWE/CE, MO, SN, NA/NR/MA in a numeric row, ...) gives `value` null
   with OBX-5 in `value_text`; a `""` token is no value (`""~73` -> 73) and a `""` waveform sample is NaN with no `samples_text`;
   SI is uint16 (out of range: `value` null, raw text kept); `numbers.*` count only numeric types, every token. Each difference is a
-  rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (tests/fixtures/conformance/README.md history).
+  rule in core/tests/session_diff_test.cpp; `session.canon` regenerated (eval/tests/python/fixtures/conformance/README.md history).
 - Renamed before the freeze (5f, ISS-235, owner Q10/B1; exception: ABI 6 unreleased; `abi_surface.txt` regenerated, `compat/abi6`
   re-pinned, same values): `HL7C_BED_OK`, `_UTF8`, `_PARSE`, `_MULTIPLE_MSH`, `_UNKNOWN_KIND`, `_MISSING_PID` -> `HL7C_SESSION_OK`,
   `HL7C_SESSION_UTF8`, `HL7C_SESSION_PARSE`, `HL7C_SESSION_MULTIPLE_MSH`, `HL7C_SESSION_UNKNOWN_KIND`, `HL7C_SESSION_MISSING_PID`;
@@ -250,17 +250,17 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
 - Added, additive items kept in ABI 5 without a bump: `patient_to_bed` and counters (ISS-145), unrouted/error outputs (ISS-146),
   scan calls `hl7c_scan_messages`/`hl7c_scan_buffer` (ISS-157) and the pure tokenize mode `HL7C_SCAN_TOKENIZE_PURE` (ISS-180).
 - Removed, no version bump (ABI 5 not declared stable):
-  - `hl7c_fixture_batch` (ISS-182): test support, now `hl7core_testing` (`hl7core/testing/fixtures_c.h`), Python `hl7core.testing.fixture_batch`.
+  - `hl7c_fixture_batch` (ISS-182): test support, now `hl7core_testing` (`hl7core/testing/fixtures_c.h`), Python `hl7core_testing.fixture_batch`.
   - `hl7c_scan_messages`, `hl7c_scan_buffer`, the `HL7C_SCAN_*` modes and the counts struct (ISS-184): benchmark component
-    `hl7core_bench_c` (`hl7core/bench/scan_c.h`), Python `hl7core.bench`; same names and behavior, only the header and library moved.
+    `hl7core_bench_c` (`hl7core/bench/scan_c.h`), Python `hl7core_bench`; same names and behavior, only the header and library moved.
 
 - ISS-201 (run C step 1): no signature or struct change; `hl7c_extractor_create(profile_json)` now also routes plans by the profile's
   `value_rules` (none: behavior unchanged). Behavior-only, additive; `HL7C_ABI_VERSION` not bumped (owner decision 2026-10-31).
 - ISS-181: no C ABI change. `Batch.extras_table` / `Batch.extras_numbers` / `Batch.extras_epoch_ns` are pybind-only (bulk selection / numeric decode over the existing
   `hl7c_column_*` accessors of an extras column); surface snapshot unchanged, no version bump.
 - ISS-193 / ISS-194: no C ABI change. `Batch.extras_numbers`, `Batch.extras_epoch_ns` and `HAS_EXTRAS_EPOCH` left `hl7core._core` / `hl7core` (removed; the
-  benchmark number rule `decimal_token` and epoch rule `epoch_token` are deleted); the benchmark wrappers are `hl7core.bench.extras_numbers` (core
-  `decode_numbers_f64`) and `hl7core.bench.extras_epoch_ns` (core `TimeParser`), with `HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH` there; `hl7core.HAS_EXTRAS_TABLE` now covers `extras_table` only (both
+  benchmark number rule `decimal_token` and epoch rule `epoch_token` are deleted); the benchmark wrappers are `hl7core_bench.extras_numbers` (core
+  `decode_numbers_f64`) and `hl7core_bench.extras_epoch_ns` (core `TimeParser`), with `HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH` there; `hl7core.HAS_EXTRAS_TABLE` now covers `extras_table` only (both
   removed by ISS-241, ABI 6).
 
 ## ABI 4

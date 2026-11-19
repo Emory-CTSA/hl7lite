@@ -179,7 +179,7 @@ def test_full_rows_sweep_labels_and_take_interval(monkeypatch):
         add=lambda m: types.SimpleNamespace(error=None),
         take=lambda: types.SimpleNamespace(bed={"a": Batch()}, adt_events=Batch(), patient_to_bed=Batch()))
     monkeypatch.setitem(sys.modules, "hl7core", hc)
-    monkeypatch.delitem(sys.modules, "hl7core.bench", raising=False)
+    monkeypatch.delitem(sys.modules, "hl7core_bench", raising=False)
 
     def make(given, g):
         monkeypatch.setattr(run_bench, "_GROUP", [g])

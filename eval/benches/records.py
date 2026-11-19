@@ -13,7 +13,7 @@ The accumulation is meant to be re-implemented unchanged in Go, Rust and Java.
   contestant converts it with its own language's date/time facility (Python datetime, Go time, Java java.time, C++ hl7core
   TimeParser; Rust: see eval/benches/RESULTS_NOTES.md) and takes the UTC epoch in nanoseconds; there is no shared calendar routine.
   Text that facility rejects (empty, junk, out-of-range part) is null. Offset-less / short forms are local per the site profile
-  (REQ-020), tested in eval/tests/core/time_test.cpp and tests/test_hl7core_time_golden.py, never benchmarked.
+  (REQ-020), tested in eval/tests/core/time_test.cpp and eval/tests/python/test_hl7core_time_golden.py, never benchmarked.
 A null OBX-14 contributes nothing to the checksum; a null MSH-7 is a required-field error (the message is rejected).
 MSH-7, MSH-10 and MSH-12 (version id) are the required MSH fields: an empty/absent one rejects the message (MSH-12 is only checked, not summed).
 

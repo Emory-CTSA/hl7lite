@@ -1,6 +1,6 @@
 // End-to-end tests (REQ-070, ISS-095): hand-made HL7 2.3 and 2.6 messages (no PHI) -> parse -> router plan -> extract -> batch
 // columns -> BatchReport counters -> canonical text. Expected values are reasoned from the HL7 spec by hand (see the comments), not
-// copied from program output. The same messages are run from Python in bindings/python/tests/test_e2e.py.
+// copied from program output. The same messages are run from Python in eval/tests/bindings/python/test_e2e.py.
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>

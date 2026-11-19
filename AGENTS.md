@@ -128,9 +128,9 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
   (`frugal test --cmd-file eval/perf/slow_tests.cmd`, i.e. `pytest -m slow`) and the benchmark-harness tests
   (`frugal test --cmd-file eval/perf/bench_tests.cmd`, i.e. `pytest -m bench`; also before a benchmark run; owner 2026-11-17, ISS-374).
 - Packaging (`frugal test --cmd-file eval/perf/packaging_test.cmd`) runs at release, at phase close-out and when a packaging
-  input changes (`cmake/*`, `bindings/python/{pyproject.toml,CMakeLists.txt}`, `tests/packaging/*`, install rules). It is
+  input changes (`cmake/*`, `bindings/python/{pyproject.toml,CMakeLists.txt}`, `eval/tests/python/packaging/*`, install rules). It is
   also `ctest --test-dir build -L packaging` (registered in the dev tree, skips itself unless selected); frugal's
-  `packaging` component runs it on `cmake/*`, `pyproject.toml` and `tests/packaging/*` edits; run it by hand after
+  `packaging` component runs it on `cmake/*`, `pyproject.toml` and `eval/tests/python/packaging/*` edits; run it by hand after
   `bindings/python/CMakeLists.txt` or install-rule edits.
 - One heavy job at a time: never start a `frugal test`, build or measurement while another is still running, including
   one Bash moved to the background (after 3 minutes); wait for its completion notification, never rerun or poll it.

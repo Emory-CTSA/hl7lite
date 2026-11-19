@@ -7,7 +7,7 @@
 // -0401 give -0400, +0544 gives +0545); any other is `bad_offset`, with or without a repair block. A profile may name a fixed offset instead of a zone, and the zone "UTC" never touches
 // tzdb. Errors are values (REQ-036): a failed parse returns a code and utc_ns 0, nothing throws and nothing allocates.
 //
-// Differences from the legacy parse_time_python/fix_time (tests/fixtures/profile/time.json lists each case):
+// Differences from the legacy parse_time_python/fix_time (eval/tests/python/fixtures/profile/time.json lists each case):
 //  - 14 digits is the full form; DT (8 digits) and the short DTM precisions YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM are
 //    accepted with the missing parts at the start of the period (00:00 of the day, January, the 1st) in the profile zone
 //    (an explicit offset still applies; no fraction). Any other digit count below 14 (1..3, 5, 7, 9, 11, 13) is `too_short`.

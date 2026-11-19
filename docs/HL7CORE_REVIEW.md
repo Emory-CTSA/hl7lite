@@ -6,7 +6,7 @@
 Scope: bed kinds `bed_numeric_sample`, `bed_alarm`, `bed_waveform_segment`, `patient_adt_event`, `patient_to_bed` (legacy kinds
 for context). Sources read: schema/*.yaml, profiles/base.yaml (recipes pid_3/pid_5/pid_18/obx_3/obx_6), profiles/vendor/ihe_pcd.yaml,
 profiles/site/emory.yaml (pv1_3), core/src/bed_rows.cpp, core/parse/sites/recipe.cpp (`kind_for`), core/parse/parsers/time.cpp,
-bindings/python/hl7core/session.py, bindings/python/hl7core/testing/compat.py, docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md.
+bindings/python/hl7core/session.py, eval/tests/support/python/hl7core_testing/compat.py, docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md.
 Read-only review: no code changed. Principle applied (owner): extract the minimal set for databasing; a field not parsed to a native
 type is stored as one string, the whole field (or whole segment); no component-level strings in `extras`.
 
@@ -115,7 +115,7 @@ F1 high. Waveform period: `oru()` scans all OBX of the OBR first, keeping only t
 with it (bed_rows.cpp L465-491, L552). Owner rule: a period OBX applies to the waveform OBXes since the previous period (wave, period,
 wave, wave, period). Impact: wrong `sample_period_ms` (time axis) when an OBR has channels at different rates. Fix: keep a pending
 list of sample rows; on a period OBX assign its value to the pending rows; rows after the last period: null + count
-`numbers.no_period` (owner confirm, O-6). Files: core/src/bed_rows.cpp, core/tests/bed_rows_test.cpp, tests/differential/test_baseline_dv.py (DV-18).
+`numbers.no_period` (owner confirm, O-6). Files: core/src/bed_rows.cpp, core/tests/bed_rows_test.cpp, eval/tests/python/differential/test_baseline_dv.py (DV-18).
 
 F2 high. Empty PID-3 (PID present) writes a patient_to_bed row with null `patient_id` (bed_rows.cpp L410-438, L710-713; HL7CORE_PY.md
 3.7 and section 4 "a null patient_id row can win"). DV-12 decision: no pid -> no patient_to_bed update. Impact: a null-patient row
@@ -192,9 +192,9 @@ F18 low. Waveform OBR: OBX that are neither OBX-2 = NA nor the period are skippe
 
 F19 note. EVN-2 is the recorded time; EVN-6 (event occurred) is the clinical time when present. Owner chose EVN-2 (DV-24); no change.
 
-F20 low (docs). The register cites missing test files: tests/differential/test_core_rows.py, test_time_engines.py,
-test_engine_parity_app.py (DV-01, 02, 05, 08, 32) and tests/differential/test_threading.py (DV-27; the file is
-tests/hl7core_py/test_threading.py). HL7CORE_PY.md section 5 lists the same missing files; sections 3.1, 3.3-3.7, 7 (items 11, 14,
+F20 low (docs). The register cites missing test files: eval/tests/python/differential/test_core_rows.py, test_time_engines.py,
+test_engine_parity_app.py (DV-01, 02, 05, 08, 32) and eval/tests/python/differential/test_threading.py (DV-27; the file is
+eval/tests/python/hl7core_py/test_threading.py). HL7CORE_PY.md section 5 lists the same missing files; sections 3.1, 3.3-3.7, 7 (items 11, 14,
 16, 17, 21, 22, 31, 36) are superseded by the register decisions. Fix: W12.
 
 ## (c) Target column spec (proposal)
@@ -245,11 +245,11 @@ source_length int32, text str (whole message; O-9 caps size). Report counters st
 | W6 | waveform period per preceding waves (F1) + period unit from OBX-6 (F10) + skipped-OBX count (F18) | bed_rows.cpp oru(), profiles/vendor/ihe_pcd.yaml, emory.profile.json | bed_rows_test, DV-18 pin + regression test, compat `pd_samp_ms` unchanged |
 | W7 | recipes total (F4): pid_3 any comps + CX.5 rep select (F12); obx_3 >= 3 comps; obx_6 / unit per O-3; pid_5 1..14 comps + L-rep select (F3) | profiles/base.yaml, recipe/profile option for id_type, bed_rows.cpp header() | profile goldens regen (tools/gen_profile_goldens.py), REQ-021 parity check, emory.profile.json, base examples, DV-29 row |
 | W8 | patient_to_bed: patient_name, patient_id_raw, event_code, source_offset, bed_raw; candidates on every row (F17); OBX mrn/visit = OBX-5 c1 | schema/patient_to_bed.yaml, common.yaml patient_common, bed_rows.cpp put_p2b/obx_codes | regen, join.py PATIENT_COLUMNS, compat get_pid_loc_mapping, compat _split_rows can use source_offset |
-| W9 | no-pid policy (F2/F14): skip empty-pid observations, count dropped_no_pid, warn; pid_conflict count (F15) | bed_rows.cpp/.hpp report, session.py Report doc, testing/join.py doc | DV-11/DV-12 pins, test_session, app parity expected diffs (tests/hl7lite/versions.py) |
+| W9 | no-pid policy (F2/F14): skip empty-pid observations, count dropped_no_pid, warn; pid_conflict count (F15) | bed_rows.cpp/.hpp report, session.py Report doc, testing/join.py doc | DV-11/DV-12 pins, test_session, app parity expected diffs (eval/tests/python/hl7lite/versions.py) |
 | W10 | ADT: drop event_code_msh/_evn; prior_bed_raw | schema/patient_adt_event.yaml, bed_rows.cpp add() | regen, DV-24 pin |
 | W11 | time: OBR-8 empty -> OBR-7; fraction > 9 digits rounded to 9 (carry into seconds) | bed_rows.cpp oru(), core/parse/parsers/time.cpp | time tests (Catch2), DV-05/DV-40/DV-41 pins, digests if fixtures change |
 | W12 | message_unrouted / message_error outputs + warnings | new schema kinds, bed_rows.cpp add() reject/unknown paths, c_api, session.py Outputs | new kinds (ABI kind ids append-only: 10, 11), regen, test_session, DV-22/37 |
-| W13 | compat minimal: remove _dedup (DV-17), update_patient_info first-stay (DV-09; keep a pass-through or skip), seg_id (DV-33); verify_message -> warnings.warn + continue (DV-31) | testing/compat.py, tests/hl7lite/versions.py | tests/hl7lite --backend=hl7core expected-diff entries, test_baseline_dv L578-582 (expects raise), test_app_parity |
+| W13 | compat minimal: remove _dedup (DV-17), update_patient_info first-stay (DV-09; keep a pass-through or skip), seg_id (DV-33); verify_message -> warnings.warn + continue (DV-31) | testing/compat.py, eval/tests/python/hl7lite/versions.py | eval/tests/python/hl7lite --backend=hl7core expected-diff entries, test_baseline_dv L578-582 (expects raise), test_app_parity |
 | W14 | docs: HL7CORE_PY.md 3.x/5/7 to the target spec; common.yaml docs; register test paths (F20); register rows -> done | docs/HL7CORE_PY.md, docs/HL7LITE_HL7CORE_DIVERGENCES.md, schema docs | none |
 
 Order: W7 (recipes, no schema change) -> W6, W11 (behaviour, no schema) -> W1-W5, W8, W10 in one schema bump -> W9 -> W12 -> W13 -> W14.
@@ -260,11 +260,11 @@ whole, or parsed (c2 else c1)? O-4 keep nsamp, samples_text, event_tz_offset_min
 do OBX-code observations survive a missing PID? O-6 waves after the last period OBX: null period or the last one? O-7 which ADT
 events emit patient_to_bed? O-8 map HL7 `""` to null everywhere? O-9 raw text size cap in error tables.
 
-## (e) Compat layer (bindings/python/hl7core/testing/compat.py): what it must keep
+## (e) Compat layer (eval/tests/support/python/hl7core_testing/compat.py): what it must keep
 
 | function | used by | status | DV |
 |---|---|---|---|
-| install() + module shims / _Finder skip loader | tests/conftest.py --backend=hl7core | needed | DV-B6-01 |
+| install() + module shims / _Finder skip loader | eval/tests/python/conftest.py --backend=hl7core | needed | DV-B6-01 |
 | set_profile / get_profile | conftest, test_app_parity, test_baseline_dv | needed | - |
 | hl7_data_factory + HL7ORUData/HL7WaveformData/HL7ADTData (_Rec) | test_hl7_parsing, test_golden, test_smoke, test_legacy_app | needed | DV-30, DV-34 |
 | _Rec.to_row_dicts / to_row_json (legacy names, values as float32 repr) | test_hl7_parsing, test_golden, convert_msg_to_json | needed | DV-19, DV-35 |

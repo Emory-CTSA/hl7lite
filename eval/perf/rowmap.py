@@ -15,7 +15,7 @@ RULES = (
     (("eval/benches/runners/hl7core/",), "all"),   # the timed runner itself
     (("cabi/src/c_api.cpp", "cabi/include/hl7core/cabi/hl7core_c.h", "bindings/python/"), "python"),
     (("core/parse/session.cpp", "core/parse/extract_site.cpp", "core/parse/extract_named.cpp", "core/parse/include/hl7core/parse/session.hpp"), "session"),
-    (("eval/benches/", "eval/perf/", "tools/", "docs/", "tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
+    (("eval/benches/", "eval/perf/", "tools/", "docs/", "eval/tests/python/", "eval/tests/bindings/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
 )
 
 

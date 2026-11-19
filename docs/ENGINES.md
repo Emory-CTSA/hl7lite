@@ -90,7 +90,7 @@ from the SN definition) are declared once in `tools/codegen/data/engine_ids.yaml
 `SnSep`/`kSnSepText`; cmp.hpp static_asserts its switches against them) and named through the C ABI by `hl7c_enum_name(HL7C_ENUM_SN_COMPARATOR /
 HL7C_ENUM_SN_SEPARATOR, code)` (code 0 = ""; Python `_core.sn_comparator_names()` / `sn_separator_names()`). The plan is the one SN path: the whole-field `decode_sn` (with `SnValue`, `SnCount`,
 `SnErr`) was removed in step 5d after the SN fixtures (comparator, num1, separator/suffix, num2) passed through `sn_cmp` (ISS-215; extract_test.cpp
-"5d: SN through the sn_cmp plan", tests/fixtures/conformance/14_types_sn.hl7).
+"5d: SN through the sn_cmp plan", eval/tests/python/fixtures/conformance/14_types_sn.hl7).
 
 ## i64 and dec (ISS-097, ISS-078; owner approval 2026-10-27)
 

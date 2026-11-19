@@ -1,7 +1,7 @@
 /* Minimal "old client" of the pinned ABI 6 header (ISS-186, ISS-208). Compiled against eval/tests/core/compat/abi6/hl7core_c.h ONLY
  * (the live include directory is not on its include path; see the __has_include guard) and linked against the CURRENT
  * libhl7core_c. It exercises the flows an ABI 6 client uses and asserts the results the live tests (capi_test.cpp) assert, on
- * the .hl7 files of tests/fixtures; it does not use hl7core_testing or hl7core_bench_c.
+ * the .hl7 files of eval/tests/python/fixtures; it does not use hl7core_testing or hl7core_bench_c.
  *
  * usage: compat_client run PROFILE_JSON FIXTURES_DIR   run the flows (exit 0 = all hold)
  *        compat_client layout                          print sizeof/alignof/offsetof of the pinned structs (snapshot format);
@@ -112,7 +112,7 @@ static int64_t ext_counter(const hl7c_extractor* e, const char* key) {
   }
 }
 
-/* profile + session flows on tests/fixtures (the live "c abi" session tests) */
+/* profile + session flows on eval/tests/python/fixtures (the live "c abi" session tests) */
 static void flow_session(const char* profile, int64_t plen, const char* dir) {
   hl7c_profile_error pe;
   hl7c_profile* p = NULL;

@@ -101,7 +101,7 @@
   (signal types, channel_to_type, sample-period marker) is set by the caller (`hl7c_rows_option`), never in core (REQ-018). C ABI:
   `hl7c_rows_create/free/option/kind_name/error_name/batch_create`, `hl7c_extract_message` (one batch per kind + `HL7C_ROWS_PAT`); Python
   `hl7core.Rows` (deprecated, ISS-135: DeprecationWarning on construction; use `hl7core.Session`). The `hl7_io.read_hl7_file(engine=...)` switch is gone from main.
-  Parity: `tests/differential/test_core_rows.py` (fixtures, corpus slices, full corpus `-m slow`: 46987 messages, 183184 rows equal, 432 R-04 errors on
+  Parity: `eval/tests/python/differential/test_core_rows.py` (fixtures, corpus slices, full corpus `-m slow`: 46987 messages, 183184 rows equal, 432 R-04 errors on
   both sides).
 - Packaging: CMake install/export (`hl7core::hl7core`, `hl7core::hl7core_c`), opt-in clean-install ctest (docs/TESTING.md).
 

@@ -2882,7 +2882,7 @@ TEST_CASE("core: OBX-5 plan memo and direct float decode: mixed OBX-2 types and 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// extract/4 equal-work checksum per tests/fixtures file against a committed table (eval/tests/core/extract_oracle.txt), the fast per-change
+// extract/4 equal-work checksum per eval/tests/python/fixtures file against a committed table (eval/tests/core/extract_oracle.txt), the fast per-change
 // check of the core extract route without the bench: the same walk and plan route as the bench runner's process_eq (benchmark profile
 // eval/benches/profiles/extract4.profile.json value_rules, PlanExtractor::plan, f32/f64 engines, one sequential double sum).
 namespace {
@@ -2938,7 +2938,7 @@ std::string eq_checksum(const std::vector<std::string>& recs, long& errors) {
 }  // namespace
 
 // frugal: verifies REQ-074, ISS-206
-TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_bits of every tests/fixtures file") {
+TEST_CASE("extract/4: the plan route reproduces the pinned numeric:touched:sum_bits of every tests/fixtures file") {   // the name is a ctest id: kept across the move
   std::ifstream tf(HL7CORE_EXTRACT_ORACLE_FILE);
   REQUIRE(tf.good());
   int checked = 0;

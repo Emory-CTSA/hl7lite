@@ -22,7 +22,7 @@ Goals
 - G5 Threading per docs/DESIGN.md: `Profile` shared and immutable; `Session` (message, resolver, time stream, builders,
   batches) per thread. The binding holds the GIL (open question Q27).
 Non-goals
-- Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core.testing`. Seeded synthetic batches (`hl7core.testing.fixture_batch`, extension `hl7core._testing`, built with the tests, not installed; ISS-182) are test support too; `hl7core.fixture_batch` and C `hl7c_fixture_batch` are gone from the library and the ABI.
+- Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core_testing`. Seeded synthetic batches (`hl7core_testing.fixture_batch`, extension `hl7core._testing`, built with the tests, not installed; ISS-182) are test support too; `hl7core.fixture_batch` and C `hl7c_fixture_batch` are gone from the library and the ABI.
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
 - Patient-centric kinds (lab/orders/diagnoses) beyond the reserved slot; consolidating observations into stays/runs; persistence (caller's job).
 - Replacing ABI 4 `Rows` before the new interface is accepted (H6 deprecates it, not removes it).
@@ -53,7 +53,7 @@ out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association
 out.message_unrouted: Batch                    # unknown dispatch, one row per message, whole text (section 3.10, DV-22)
 out.message_error: Batch                       # rejected message (utf8, parse, multiple_msh, missing_pid), whole text
 
-# no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core.testing
+# no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core_testing
 hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="profile" | "utc") -> np.ndarray[str]
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
@@ -61,7 +61,7 @@ rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # Message
 rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to_bed() -> list[dict]
 
 # parse-only pass, no Session and no rows (ISS-157): one C++ loop, counts aggregated over the call.
-# ISS-184: benchmark / diagnostic hooks, NOT in the main module: `import hl7core.bench as hb` (the hl7core._bench extension,
+# ISS-184: benchmark / diagnostic hooks, NOT in the main module: `import hl7core_bench as hb` (the hl7core._bench extension,
 # built with the tests, the bench runner or the Python option; not installed: ImportError without it)
 hb.scan(messages: Sequence[str | bytes], mode="tokenize" | "extract" | "tokenize-pure") -> ScanCounts
 hb.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as add_buffer
@@ -148,18 +148,18 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 
 Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_table` and `HAS_EXTRAS_TABLE`). With a generic
 `Extractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), read the entries back with
-`strings`/`data` of the extras children; the benchmark's pivot is `hl7core.bench.segment_field_table` below.
-- Benchmark-side wrappers (ISS-193; not product API, in the extension `hl7core.bench`, built with the tests/bench runner and never installed; flags
-  `hl7core.bench.HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH`): thin wrappers over core, with no rule or parser of their own.
-  `hl7core.bench.segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of
+`strings`/`data` of the extras children; the benchmark's pivot is `hl7core_bench.segment_field_table` below.
+- Benchmark-side wrappers (ISS-193; not product API, in the extension `hl7core_bench`, built with the tests/bench runner and never installed; flags
+  `hl7core_bench.HAS_EXTRAS_NUMBERS` / `HAS_EXTRAS_EPOCH`): thin wrappers over core, with no rule or parser of their own.
+  `hl7core_bench.segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns list[F] of
   list[R] of str)` (ISS-241, formerly `Batch.extras_table`; flag `HAS_SEGMENT_FIELD_TABLE`): the entries of `segment` pivoted to one row
   per segment instance (`set_id` ascending) and one column per requested field number, `""` where the instance has no non-empty entry
   (extras hold only non-empty fields). `fields=None` takes every field present; with `fields`, only instances that have one of them get
   a row. `row` limits it to one batch row (one message). Example: `ids, _, (obx3, obx5) = hb.segment_field_table(b, 0, "OBX", (3, 5))`.
-  `hl7core.bench.extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)` runs core's
+  `hl7core_bench.extras_numbers(batch, col, segment, field, comp="^", rep="~", row=-1) -> (values float64[P], tokens int)` runs core's
   `decode_numbers_f64` (the f64 engine) over every entry of the field as an OBX-5 text; `values` are the parsed numbers in order, `tokens`
   counts every token including empty ones. Exponent and out-of-range handling is the engine's (off its hot path), not a benchmark rule.
-  `hl7core.bench.extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` runs core's
+  `hl7core_bench.extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` runs core's
   `TimeParser` (no tz block: offset-less text is UTC) over each entry; `status` 1 parsed, 0 error (value 0; includes instants beyond int64
   ns). For a profile-aware (DST, site time zone) decode use `Session`.
 Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per token; picking MSH/PID/PV1 fields of a message.
@@ -308,7 +308,7 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 
 The binding returns `patient_to_bed` and `bed_to_observation` as separate tables and never joins them: no `consolidate`,
 no runs/stays, no patient_bed_map, no `assign_patients` in the public API. The join below is the contract a query
-(pandas `merge_asof`, SQL ASOF/window join, DuckDB) should implement; `hl7core.testing.assign_patients(bed_batch,
+(pandas `merge_asof`, SQL ASOF/window join, DuckDB) should implement; `hl7core_testing.assign_patients(bed_batch,
 patient_to_bed, *, at="obr_start_ns")` is a reference implementation used only by tests and the compat layer (vectorized,
 returns a new batch = `bed_batch` + patient_common columns, null where unmatched; inputs unchanged). Precomputing it in the
 binding can be reconsidered later.
@@ -322,7 +322,7 @@ binding can be reconsidered later.
   within each key block (O((n+m) log m)).
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
 - hl7lite stay logic (`update_patient_info`, history/current, A,B,A first-stay, `own` header-first fill) is not in the
-  binding; it lives in `tests/hl7core_py/compat.py` (section 5) for parity tests only.
+  binding; it lives in `eval/tests/python/hl7core_py/compat.py` (section 5) for parity tests only.
 
 ## 4b. C++ batch API: `parse_batch` and `Quarantine` (public, C++ only; ISS-204, owner decision D4)
 
@@ -338,13 +338,13 @@ so the ABI snapshot (ISS-185) and compat test (ISS-186) do not apply; the C++ AP
 C++ API changes outside ABI coverage (the snapshot and compat tests see only the C headers; ISS-208 will state the policy):
 - ISS-199: `TimeValue` (`hl7core/parse/parsers/time.hpp`) gained `gap_seconds` (nonzero when a gap local time was shifted forward), inserted before `utc_ns`; this changes the C++ layout for out-of-tree C++ callers. Session counts `gap_shifted` from it instead of parsing twice.
 
-## 5. Compat layer for B6 (`tests/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
+## 5. Compat layer for B6 (`eval/tests/python/hl7core_py/compat.py`; `hl7core.testing.compat` until ABI 6, R19)
 
 Users moving from hl7lite: `docs/MIGRATION.md` (call table, column renames). The compat layer below is test-only (legacy
 parity); the wheel ships no `hl7lite` package (ISS-010).
 
-Test files using hl7lite API: tests/differential/{test_baseline_dv,test_app_parity}.py (the earlier names test_core_rows, test_engine_parity_app, test_time_engines never existed),
-tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtrip,test_smoke,test_time_dst}.py.
+Test files using hl7lite API: eval/tests/python/differential/{test_baseline_dv,test_app_parity}.py (the earlier names test_core_rows, test_engine_parity_app, test_time_engines never existed),
+eval/tests/python/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtrip,test_smoke,test_time_dst}.py.
 
 | hl7lite function (module) | built on |
 |---|---|
@@ -359,7 +359,7 @@ tests/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_parquet_roundtr
 | extract_bed_channel_data(msg, dirname, filename, seg_id) (hl7_io) | to_row_dicts(time="ns") + file columns |
 | convert_msg_to_json(msg) (hl7_io) | json.dumps(parse_message(...).to_row_dicts(time="ns")) |
 | get_file_list(dir, ext) (emory.fs_utils) | copied, pure path code |
-| write_hl7data_parquet, hl7_to_parquet_bed, hl7_to_parquet_direct, finalize_parquet, load_direct_parquets, load_bed_parquets, load_bed_parquet, load_bed_parquets2 (io_utils.parquet_io) | `hl7core.testing.parquet`, same layouts (fastparquet/pyarrow), no HL7 logic |
+| write_hl7data_parquet, hl7_to_parquet_bed, hl7_to_parquet_direct, finalize_parquet, load_direct_parquets, load_bed_parquets, load_bed_parquet, load_bed_parquets2 (io_utils.parquet_io) | `hl7core_testing.parquet`, same layouts (fastparquet/pyarrow), no HL7 logic |
 | extract_bed_id (hl7_extractor_common) | not in compat; bed columns (`hospital`, `bed_unit`, `bed_id`) come from recipe `pv1_3` |
 | missing_values (hl7_datatypes) | constants dict (str '', int INT64_MIN, float NaN) |
 | parse_time / c_parse_time / parse_time_ns (hl7_datatypes, parse_time_tz) | not in compat; no such call exists (planned `parse_time` was never built): times are `*_ns` columns, `hc.format_time` formats them |
@@ -384,8 +384,8 @@ H2 (C++, ISS-131), each step lands with its tests:
 6. Catch2 tests for patient_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
 H3 (ISS-132): C ABI 5 (`hl7c_profile_load/free` shared handle, `hl7c_session_create/add/add_buffer/take/report/reset`,
 kinds by name; ABI 4 symbols kept); pybind `Profile`, `Session`, `Batch` name access + numpy views,
-`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `hl7core.testing.assign_patients` (reference join in numpy, rule in section 4; not in the public API); `hl7core.testing`
-(parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `tests/hl7core_py/`.
+`to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `hl7core_testing.assign_patients` (reference join in numpy, rule in section 4; not in the public API); `hl7core_testing`
+(parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `eval/tests/python/hl7core_py/`.
 Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
 -> H4 differential (ISS-133) -> H5 bench (ISS-134) -> H6 retire ABI 4 (ISS-135).
 
@@ -436,8 +436,8 @@ New rulings (binding, 2026-10-29)
 R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
 R2. Two association outputs, no run/stay: `patient_to_bed`, `bed_to_observation` (`patient_to_segment` removed, ISS-243).
     `consolidate`, 'runs' mode and `patient_bed_map` removed.
-R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core.testing only); hl7lite stay logic is in
-    `tests/hl7core_py/compat.py`, test-only.
+R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core_testing only); hl7lite stay logic is in
+    `eval/tests/python/hl7core_py/compat.py`, test-only.
 R4. Compat `values` strings = float32->str round-trip repr only; exact input text lives in extras, for debugging only.
 
 Open questions

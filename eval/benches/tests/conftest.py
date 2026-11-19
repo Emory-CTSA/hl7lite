@@ -1,13 +1,17 @@
-"""A bench file run on its own gets the tests/conftest.py behaviour: the hl7lite baseline binding (REQ-074) and the
-ISS-374 bench marker and deselection. The hooks are tests/conftest.py's own functions; each is idempotent, so a run that
+"""A bench file run on its own gets the eval/tests/python/conftest.py behaviour: the hl7lite baseline binding (REQ-074) and the
+ISS-374 bench marker and deselection. The hooks are eval/tests/python/conftest.py's own functions; each is idempotent, so a run that
 loads both conftests applies them once (pytest_configure) or harmlessly twice (the item hooks)."""
-from tests import conftest as _tc
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # eval/: the package `tests` (eval/tests/python) imports from there
+from tests.python import conftest as _tc  # noqa: E402
 
 
 def pytest_addoption(parser):
     try:
         _tc.pytest_addoption(parser)
-    except ValueError:  # tests/conftest.py registered the options already
+    except ValueError:  # eval/tests/python/conftest.py registered the options already
         pass
 
 

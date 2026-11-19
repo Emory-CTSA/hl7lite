@@ -96,7 +96,7 @@ if(HL7CORE_PKG_TEST)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME packaging_clean_install
-             COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packaging/clean_install_test.py)
+             COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/eval/tests/python/packaging/clean_install_test.py)
     # Exit 77 = skipped: the script runs only when ctest is told to (-L/-R naming packaging, or HL7CORE_PKG_RUN=1), so a
     # plain `ctest` or an unfiltered `frugal test` never pays for it.
     set_tests_properties(packaging_clean_install PROPERTIES LABELS "unit;integration;packaging;slow" TIMEOUT 900 SKIP_RETURN_CODE 77
