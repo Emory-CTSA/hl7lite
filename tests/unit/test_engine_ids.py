@@ -40,8 +40,9 @@ def test_retired_engine_is_rejected_by_the_policy_check(tmp_path):  # frugal: ve
     """Regression (5d): a plan naming an id with no C++ engine passed the generator and failed only at router load. u32 is built again."""
     import copy, pytest, yaml
     assert G.RETIRED == E.retired() and "u32" not in G.RETIRED
-    hpp = (ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/engine.hpp").read_text()
-    assert "U32 = IntEngine<std::uint32_t, EngineId::u32" in hpp and re.search(r"EngineList<[^>]*\bU32\b", hpp)
+    edir = ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines"
+    assert "U32 = IntEngine<std::uint32_t, EngineId::u32" in (edir / "int_engine.hpp").read_text()
+    assert re.search(r"EngineList<[^>]*\bU32\b", (edir / "registry.hpp").read_text())
     raw = yaml.safe_load((ROOT / "tools/data/engine_policy.yaml").read_text())
     assert G.check_policy(copy.deepcopy(raw))["plans"]["nm_u32"]["entries"][0]["engine"] == "u32"
     with pytest.raises(G.PolicyError, match="'u32' is retired"):   # synthetic retired entry

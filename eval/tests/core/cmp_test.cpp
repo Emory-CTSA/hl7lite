@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 
 using namespace hl7core;
 using std::string;

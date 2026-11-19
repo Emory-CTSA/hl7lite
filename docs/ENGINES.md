@@ -1,6 +1,6 @@
 # Value engines
 
-An engine turns the tokens of one HL7 field into a typed array (`core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/engine.hpp`). The router picks an
+An engine turns the tokens of one HL7 field into a typed array (`core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/`: `engine.hpp` is the interface, one `<name>_engine.hpp` per engine, `registry.hpp` the `Engines` list). The router picks an
 engine per field; everything generic (conformance test, batch builders, reports) is instantiated from `Engines`.
 
 | id | value_type | wraps | notes |

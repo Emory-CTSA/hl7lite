@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 
 namespace hl7core {
 

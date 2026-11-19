@@ -19,7 +19,7 @@
 #include <sched.h>
 #include <x86intrin.h>
 
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 
 namespace {

@@ -25,7 +25,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/dispatch/router.hpp"

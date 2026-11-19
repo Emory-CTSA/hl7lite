@@ -39,7 +39,7 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/corpus.hpp"
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/parsers/message.hpp"

@@ -8,7 +8,7 @@
 #include <random>
 #include <string>
 
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 
 using namespace hl7core;

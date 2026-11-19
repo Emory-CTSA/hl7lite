@@ -35,7 +35,7 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/dispatch/engines/code.hpp"
-#include "hl7core/parse/dispatch/engines/engine.hpp"
+#include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/router.hpp"
