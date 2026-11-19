@@ -1,4 +1,4 @@
-"""hl7core profile and errors (split from session.py, ISS-243; docs/HL7CORE_PY.md sections 2-4)."""
+"""hl7core site and errors (split from session.py, ISS-243; docs/HL7CORE_PY.md sections 2-4)."""
 from __future__ import annotations
 
 import json
@@ -15,7 +15,7 @@ class Error(ValueError):
 
 
 class SiteError(Error):
-    """A profile that does not load or validate (incl. one without a `kinds` block). `.code`, `.path`, `.offset`."""
+    """A site that does not load or validate (incl. one without a `kinds` block). `.code`, `.path`, `.offset`."""
 
     def __init__(self, code: str, path: str = "", offset: int = 0, detail: str = ""):
         self.code, self.path, self.offset = code, path, offset
@@ -32,7 +32,7 @@ class MessageError(Error):
 
 
 class KindInfo(NamedTuple):
-    """A message kind of the profile (`kinds.<name>`): the record it fills and its family."""
+    """A message kind of the site (`kinds.<name>`): the record it fills and its family."""
     name: str
     record: str  # numeric_sample, alarm, waveform_segment, adt_event, lab_result (YAML `record:`)
     family: str  # bed | adt | patient
@@ -41,7 +41,7 @@ class KindInfo(NamedTuple):
 
 # frugal: ISS-132
 class Site:
-    """Immutable, shareable profile (hl7core.load_site)."""
+    """Immutable, shareable site (hl7core.load_site)."""
 
     def __init__(self, raw, json_text: str):
         self._raw = raw
@@ -57,14 +57,14 @@ class Site:
 
     @property
     def fixed_offset(self) -> int | None:
-        """Minutes east of UTC when the profile zone is a fixed offset, else None (frugal: ISS-245)."""
+        """Minutes east of UTC when the site zone is a fixed offset, else None (frugal: ISS-245)."""
         return self._raw.fixed_offset
 
     def kinds(self) -> list[KindInfo]:
         return [KindInfo(n, o, f) for n, o, f, _ in self._raw.kinds()]
 
     def _records(self) -> dict[str, str]:
-        """profile kind name -> record name, for the kinds that have batches."""
+        """site kind name -> record name, for the kinds that have batches."""
         return {n: _RECORD_NAMES[k] for n, _, _, k in self._raw.kinds() if k >= 0}
 
     def __repr__(self):

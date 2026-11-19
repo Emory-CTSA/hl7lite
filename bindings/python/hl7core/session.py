@@ -1,7 +1,7 @@
 """hl7core bed-centric binding (ABI 6; ISS-132, REQ-068; docs/HL7CORE_PY.md sections 2-4).
 
-Message in -> typed columnar batches (Records) per profile message kind (numpy views over hl7core record batches), row dicts
-only on request. Message kinds come from the profile `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
+Message in -> typed columnar batches (Records) per site message kind (numpy views over hl7core record batches), row dicts
+only on request. Message kinds come from the site `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
 the record it fills (`kinds.<k>.record`); no site literal here. Two
 association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds);
 plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per add/add_many/add_list/add_buffer
@@ -89,7 +89,7 @@ class Report(dict):
 
 
 class Outputs:
-    """The batches of Session.take(): bed (= bed_to_observation, by profile kind name), adt_events, patient_to_bed,
+    """The batches of Session.take(): bed (= bed_to_observation, by site kind name), adt_events, patient_to_bed,
     message_unrouted (a message with an unknown dispatch: code unknown_kind, ISS-146), message_error (a rejected message:
     utf8, parse, multiple_msh, missing_pid); `site` = the name of the site
     that parsed them (batch metadata, no longer a per-row column: ISS-144)."""
@@ -229,7 +229,7 @@ class MessageRecords:
         self.kind, self.error, self.batches = outcome.kind, outcome.error, batches
 
     def to_row_dicts(self, time: str = "ns") -> list[dict]:
-        """Bed rows (profile kind order), then adt_event rows; each dict has `kind` (the profile kind name) first."""
+        """Bed rows (site kind order), then adt_event rows; each dict has `kind` (the site kind name) first."""
         rows = []
         for b in list(self.batches.bed.values()) + [self.batches.adt_events]:
             rows += [{"kind": b.kind, **r} for r in b.to_row_dicts(time)]

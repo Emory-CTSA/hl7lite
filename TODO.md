@@ -1,12 +1,12 @@
 # TODO
 
 ## Site tables
-- **Bed name mapping.** A site table maps the PV1.3 location (point of care^room^bed^facility) and device-feed bed/monitor names to one canonical bed id. It loads at run time with the site profile. It is site data passed by path, never stored in the repo; tests use synthetic names.
+- **Bed name mapping.** A site table maps the PV1.3 location (point of care^room^bed^facility) and device-feed bed/monitor names to one canonical bed id. It loads at run time with the site. It is site data passed by path, never stored in the repo; tests use synthetic names.
 - **CAPSULE code semantic mapping.** A site table maps OBX.3 codes in the `CAPSULE` coding system (for example `1930^^CAPSULE`) to their meaning: quantity, unit, value kind, or "identifier, do not decode". It feeds `value_rules` (engine per code) and flags codes whose OBX.5 carries PHI, so extraction and statistics skip them. Related: the pinned coding tables (REQ-038) and the planned `code` engine.
 
 * revise and update documentation.  include API documentation and  examples, overall workflow, specific optimization approach documentation.
 * reorganize and consolidate code for benchmark and tests into appropriate directories.  tools should also be split.  Goal is to have a clear grouping of minimal core package, core binding packages, testing package, and benchmarking, and tools packages including io, for deployment.
-* reorg repo so that schema handling, profile loading, routing, and value generators (parsers) are placed in logically organized directories, IF they can be considered as modules.
+* reorg repo so that schema handling, site loading, parse_plan_routing, and value generators (parsers) are placed in logically organized directories, IF they can be considered as modules.
 * clean up and simplify code.  should engine.hpp and engine.cpp be split into multiple engines?
 * build the API documentation.
 * tree, render and validate operations for hl7core (owner 2026-11-18; the competitor benchmark has them, hl7core does not): add
@@ -20,7 +20,7 @@
   the stack because an inlined cold helper (`grow`) could allocate; moving it out of line (noinline, never `cold`), marking its call
   `[[unlikely]]`, carrying one fewer value between blocks and filling seg_term after the scan cut parse instructions 3-13%
   (487e7f5). Are there similar opportunities elsewhere (number/time kernels, store_rows / store_segment, the site walk,
-  extract_site.cpp, RecordSplitter)? Profile to find them: per hot function, perf annotate + objdump for rsp-relative spills inside
+  extract_site.cpp, RecordSplitter)? Use profiling to find them: per hot function, perf annotate + objdump for rsp-relative spills inside
   loops and inlined allocation/slow paths, then the same isolate-by-variant method and a durability check (`-O2`, another march, an
   unrelated edit) before keeping a change; gate each with eval/perf/gate.py.
 

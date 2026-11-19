@@ -11,14 +11,14 @@ Part 3. Legacy columns and divergences D1-D8: `.frugal/plans/iss107-design.md`. 
 Goals
 - G1 Same shape of interface as hl7lite (message in -> typed records -> `to_row_dicts`; a file-level `read_hl7_file`
   for tests) but columnar first: numpy views over hl7core `RecordBatch`, row dicts only on request.
-- G2 No hl7lite limitations: message kinds come from the profile (`dispatch` + `kinds`), so any ORU service type
+- G2 No hl7lite limitations: message kinds come from the site (`dispatch` + `kinds`), so any ORU service type
   (not only OBR-4 `182777000`/`196616`/`69121`) and ADT are handled with no code change; no site literal in the binding.
 - G3 Two association outputs, never merged inside the binding, with no notion of run or stay: (1) `patient_to_bed`
   (time-stamped patient/bed observations); (2) `bed_to_observation` (bed-centric rows: vitals/numeric, alarm, waveform and
-  profile-defined kinds; bed identity, no patient columns). ADT yields
+  site-defined kinds; bed identity, no patient columns). ADT yields
   `adt_event` rows and `patient_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
-- G4 Times: profile zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
-  `tz` required for site profiles); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
+- G4 Times: site zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
+  `tz` required for sites); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
 - G5 Threading per docs/DESIGN.md: `Site` shared and immutable; `Session` (message, resolver, time stream, builders,
   batches) per thread. The binding holds the GIL (open question Q27).
 Non-goals
@@ -46,7 +46,7 @@ s.reset_stream()                               # new DST fold stream (a new file
 out = s.take()                                 # Outputs; the Session starts new batches (the DST fold stream continues)
 s.report() -> Report; s.reset_report()
 
-out.bed: dict[str, Batch]                      # by profile kind name: "vitals", "alarm", "waveform", site kinds
+out.bed: dict[str, Batch]                      # by site kind name: "vitals", "alarm", "waveform", site kinds
 out.adt_events: Batch                          # adt_event
 out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
@@ -161,7 +161,7 @@ Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_
   counts every token including empty ones. Exponent and out-of-range handling is the engine's (off its hot path), not a benchmark rule.
   `hl7core_bench.extras_epoch_ns(batch, col, segment, field, row=-1) -> (set_ids int32[N], epoch_ns int64[N], status uint8[N])` runs core's
   `TimeParser` (no tz block: offset-less text is UTC) over each entry; `status` 1 parsed, 0 error (value 0; includes instants beyond int64
-  ns). For a profile-aware (DST, site time zone) decode use `Session`.
+  ns). For a site-aware (DST, site time zone) decode use `Session`.
 Use: waveform/vitals OBX-5 sample streams into numpy without a Python object per token; picking MSH/PID/PV1 fields of a message.
 
 Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`) are the primary interface. `to_arrow()`
@@ -210,7 +210,7 @@ kinds:                                       # new top-level key: message kind n
 ```
 - `requires` (optional): a second predicate on another field (restores hl7lite's MSH-9 ORU guard, Q20).
 - `kinds.<k>.record` (`output` until ABI 6, R22) names a record; `rows`, `map` (`header`: PID/PV1 at MSH-7; `obx_codes`: vendor OBX patient
-  codes at OBR-7), `channel_type` (a profile table), `sample_*` replace `LegacyOptions` and `hl7_waveform.channel_to_type`.
+  codes at OBR-7), `channel_type` (a site table), `sample_*` replace `LegacyOptions` and `hl7_waveform.channel_to_type`.
   A site adds a service type with one `dispatch` rule (+ a `kinds` entry if it needs new options); no code change.
 - Where the codes move: the three OBR-4 codes are IHE PCD-01 / IEEE 11073 / SNOMED standard codes, not Emory literals:
   rules + `kinds` go to a new layer `profiles/vendors/ihe_pcd.yaml` that `profiles/sites/emory.yaml` extends (its own
@@ -227,7 +227,7 @@ Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0,
 `patient_adt_event` -> `adt_event`, `bed_alarm` -> `alarm`, `bed_numeric_sample` -> `numeric_sample`, `bed_waveform_segment` ->
 `waveform_segment`; the five legacy records of those names (ids 0..4 until ABI 5, with `lab_result`) are gone. A profile kind
 names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
-"Kind" is the profile's message kind; the Python batch class is `Records`.
+"Kind" is the site's message kind; the Python batch class is `Records`.
 
 Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
@@ -269,7 +269,7 @@ kept, DV-11). A null time is kept and counted `patient_to_bed.null_time`.
 after patient_to_bed): one row per message; `control_id str?` MSH-10, `msg_time_ns ts?` MSH-7 (parsed without the fold
 stream), `hl7_type str?` MSH-9 W (null when the message did not parse); `code str` (`unknown_kind`, or the reject code `utf8`,
 `parse`, `multiple_msh`, `missing_pid`); `source_offset int64`, `source_length int32` (the whole message); `text str` the
-message, cut on a UTF-8 boundary to the profile option `options.error_text_max_bytes` (default 1048576; invalid UTF-8 bytes
+message, cut on a UTF-8 boundary to the site option `options.error_text_max_bytes` (default 1048576; invalid UTF-8 bytes
 become U+FFFD); `truncated bool`. message_unrouted: a message whose MSH-9 or any OBR-4 dispatches to no kind; its routed
 OBRs still give their rows. message_error: the rejected messages (nothing else stored for them).
 3.8 `bed_to_observation` (association 2): the bed-centric rows themselves (numeric_sample, alarm, waveform_segment, site
@@ -290,9 +290,9 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: patient_to_bed given_name, family_name | G3 |
 | middle_initial (always '') | moved: patient_to_bed middle_initial (PID-5 read) | G3, Q29 |
 | src | src | |
-| msg_type (OBR-4 c2) | service (OBR-4 W) + service_code (c1); compat rebuilds msg_type = service c2 | DV-02; kind is the profile's |
+| msg_type (OBR-4 c2) | service (OBR-4 W) + service_code (c1); compat rebuilds msg_type = service c2 | DV-02; kind is the site's |
 | start_t, end_t | obr_start_ns, obr_end_ns | |
-| channel, channel_id, channel_type | channel, channel_type in every ORU kind; obx_id/obx_subid/obx_instance_id (OBX-3/4/21 W); compat rebuilds channel_id = obx_subid `:` obx_instance_id | DV-16; channel_type from a profile table |
+| channel, channel_id, channel_type | channel, channel_type in every ORU kind; obx_id/obx_subid/obx_instance_id (OBX-3/4/21 W); compat rebuilds channel_id = obx_subid `:` obx_instance_id | DV-16; channel_type from a site table |
 | obx_start_t | obx_time_ns | |
 | values (list of raw tokens) | numeric: value (+ value_text); alarm: value_text; waveform: samples (+ samples_text) | typed (D7, Q17, DV-19) |
 | values_nested | dropped | legacy re-shaping flag |

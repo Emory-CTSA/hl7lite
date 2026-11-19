@@ -2,20 +2,20 @@
 
 ## Scope
 - `parse()`, the tokenizer and the index never decode numbers; extraction is the opt-in `ParsePlanExtractor` below. The bench runner's `--router`
-  task (`process_plan_routing`) sums only (no batch, no extras); router off is the pre-router code path. Other router users: `Resolver::plan_for`
-  (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `site.cpp`).
+  task (`process_plan_routing`) sums only (no batch, no extras); router off is the pre-router code path. Other parse_plan_routing users: `Resolver::plan_for`
+  (value_rules, then OBX.2, then table), `digit_stats_mode`, the site loader (a target without a column is a load error, `site.cpp`).
 - Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
 ## Wiring (opt-in; `core/parse/include/hl7core/parse/extract.hpp`, `core/parse/extract.cpp`)
 - `ParsePlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
   message's); `plan(msg, seg, field)` = OBX.5 by OBX.2 (`obx5(type)`) else `engine_parse_plan`; both cached per version in small direct-mapped
-  tables so the perfect-hash modulos run once per distinct type/segment. A `Resolver::plan_for` plan (value_rules) goes to `put` unchanged.
-- `put(plan, field, msg, batch, col, ncols, record, pos, report)`: slices by the plan (`slice_field`, message separators, escape
+  tables so the perfect-hash modulos run once per distinct type/segment. A `Resolver::plan_for` parse_plan (value_rules) goes to `put` unchanged.
+- `put(plan, field, msg, batch, col, ncols, record, pos, report)`: slices by the parse_plan (`slice_field`, message separators, escape
   fallback), decodes each entry with its own engine (`engine_ops`; dt/tod keep precision and zone), appends with the typed appenders
   (`append_f32/f64/i16/i32/u16/dt/tod/cmp`, `list_push_f32`), and feeds `BatchReport::add_values` (rounded, too_wide + first position, bad).
 - `slice_field` dispatches by `ParsePlanRef` shape (`parse_plan_shape`: C1 / stream-only / mixed / A, plus `maxc`, set at table build; ISS-085, DES-038);
   an empty field yields no record. Measurements: docs/SIMD_BASELINE.md "P7 slicer dispatch".
-- Value rules: a rule names a whole plan (`nm_f64`, `cq_f32`, ...); the caller passes `Resolver::plan_for(...)` to `put`.
+- Value rules: a rule names a whole parse_plan (`nm_f64`, `cq_f32`, ...); the caller passes `Resolver::plan_for(...)` to `put`.
 
 ## Behavior when the plan has no place to go (P6c, user rule: everything is stored; undecoded as text, decoded in its typed form)
 - A binding is `ncols` consecutive batch columns; plan entries take column groups in order, each group must match `target_columns()` types.
@@ -29,7 +29,7 @@
   repetition of CQ.2 is (1, 1, -1); CQ.2's first subcomponent in the first repetition is (0, 1, 0).
 - What goes to text: an entry whose target group is missing or mismatched, or whose target has no decoder here (`date32`, `b64`: target names only, no engine; `code`/`tristate`
   when the field has no dictionary); a token the engine rejects (`bad` is still counted, `undecoded` is not); further repetitions of a scalar
-  target; parts of a planned field the plan names no entry for (CQ units, SN separator, TS.2, ...); every field with no plan (ST/TX/FT/CWE,
+  target; parts of a planned field the plan names no entry for (CQ units, SN separator, TS.2, ...); every field with no parse_plan (ST/TX/FT/CWE,
   names, ids, Z-segments, segments outside the kinds), whole. Escapes are stored raw (not unescaped). Empty fields store nothing.
 - `BatchReport::undecoded` counts the values appended to extras (decoded-in-full and rejected tokens excluded).
 - `store_message`: walks every segment and non-empty field once (MSH-1 and MSH-2 included). The first non-empty occurrence of a bound field
@@ -59,7 +59,7 @@
   int64 (`nm_i64`) through a value rule is exact. NM(20) quantities keep `nm_f64` (double). No column is added to any kind.
 - SN (`sn_cmp`): a cmp group (u8, f32, u8, f32) takes SN.1/2/3/4 (SN.3 a separator code, ISS-232); with only a float32 column, SN.2 fills
   it, the comparator, SN.3 and SN.4 are text.
-- CQ -> CQ.1 as float32 (units are text). TS -> TS.1 (`ts_c1`) into the dt group (UTC ns, digits given, zone applied; no zone = profile zone).
+- CQ -> CQ.1 as float32 (units are text). TS -> TS.1 (`ts_c1`) into the dt group (UTC ns, digits given, zone applied; no zone = site zone).
 - Scalar groups must be nullable (missing/bad -> null).
 - The runner's `process_plan_routing` keeps summing only (no batch, no extras).
 - `too_wide`: stored as the nearest float, counted, `BatchReport::error` set with record index and field offset (REQ-066).
@@ -72,7 +72,7 @@
   index, nullable string raw): index 1 = token not in the table, raw kept in the string column; a table of 255+ codes needs a uint16 index
   column (a uint8 one makes the field text). Tri-state = one nullable uint8 (0 N, 1 Y, 2 unknown); a token outside {N, Y} is 2 and its exact
   text is also an extra. One engine (hash) per generated table is cached in the extractor.
-- `StoreBinding::Item::kind` (default 0 = plan binding): `partition_key` (MSH-9: 4 columns = code group for MSH-9.1 (0076) + code group for
+- `StoreBinding::Item::kind` (default 0 = parse_plan binding): `partition_key` (MSH-9: 4 columns = code group for MSH-9.1 (0076) + code group for
   MSH-9.2 (0003); 9.3.. are text extras; a repeated MSH-9 leaves the group null and the field whole in extras); `dict_obx3/obx6/msh3/msh4`
   (one nullable uint16 column = per-extractor TextDictionary index of the whole field text; 0 absent/null, 1 full -> text, 2+ position).
 - Dictionaries are a profile option **OFF by default** (`set_dictionaries({obx3, obx6, msh3, msh4})`); off, the field is whole text in extras and
@@ -89,7 +89,7 @@
   batches (one per output, each of its record; rejects and the outcome as `hl7c_session_add`), `_output_count`, `_output_name`,
   `_reset_stream`; `_counter` / `_reset_report` / `_set_debug_log` / `_free` are shared. An output left out is not emitted: a bed kind, `adt_event` or
   `patient_to_bed` named by no output is not derived (its rows and the rows of the messages that need it are not made), while a reject
-  or unrouted row with no output is dropped but counted. A plan-mode call on a site extractor, and the reverse, return `HL7C_E_ARG`.
+  or unrouted row with no output is dropped but counted. A parse_plan-mode call on a site extractor, and the reverse, return `HL7C_E_ARG`.
   Python: `ParsePlanExtractor.open(site, outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`,
   `new_batch("<record>")` for an output batch; `report()` has the `Session.report` shape. docs/ABI_CHANGES.md.
 - Removed from main (ISS-129; history and baselines via tags): `hl7lite.hl7_core_path` (`HL7LITE_ENGINE`, `extract_obx_numbers`, `CoreRows`).

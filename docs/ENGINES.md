@@ -1,6 +1,6 @@
 # Value engines
 
-An engine turns the tokens of one HL7 field into a typed array (`core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/`: `engine.hpp` is the interface, one `<name>_engine.hpp` per engine, `registry.hpp` the `Engines` list). The router picks an
+An engine turns the tokens of one HL7 field into a typed array (`core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/`: `engine.hpp` is the interface, one `<name>_engine.hpp` per engine, `registry.hpp` the `Engines` list). The parse_plan_routing picks an
 engine per field; everything generic (conformance test, batch builders, reports) is instantiated from `Engines`.
 
 | id | value_type | wraps | notes |
@@ -14,7 +14,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 | `cmp` | `uint8_t` `CmpOp` | `cmp_op` | SN.1 comparator; whole SN fields through the `sn_cmp` plan; see "P5 engines" |
 | `i64` | `int64_t` | `i64_parse` (`dec.hpp`) | decimal integers that fit int64; a value beyond the range is `bad`; see "i64 and dec" |
 | `dec` | `DecValue{int64_t mantissa; int8_t scale}` (16 bytes) | `dec_parse` (`dec.hpp`) | exact scaled decimal; more than 18 significant digits is `too_wide`; see "i64 and dec" |
-| `date32`, `b64` | | none | target names only (docs/BATCH_TARGETS.md); no engine and no id; plans naming them are `unbuilt` |
+| `date32`, `b64` | | none | target names only (docs/BATCH_TARGETS.md); no engine and no id; parse_plans naming them are `unbuilt` |
 
 ## Interface (the `Engine` concept)
 
@@ -35,7 +35,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
    pool in `eval/tests/core/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of
    2..64 tokens, with one corrupted token at every position, as random soup, at six capacities, in exact-size buffers
    (run the `asan` preset) with a canary past `cap`. Counts, values (bitwise) and, for `dt`, first bad position and `TimeErr` must equal the oracle's.
-5. Add the data types it serves to `tools/codegen/data/engine_policy.yaml` (plans; `tools/codegen/gen_routing_tables.py` compiles it) and its benchmark rows
+5. Add the data types it serves to `tools/codegen/data/engine_policy.yaml` (parse_plans; `tools/codegen/gen_routing_tables.py` compiles it) and its benchmark rows
    `engine/<name>/<regime>`; check that the adapter inlines (benchmark rows unchanged within noise).
 6. Register the requirement/design items first (`frugal-capture`), then put `frugal: REQ-nnn` on the type.
 
@@ -44,7 +44,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 - `Engines::visit(set, id, f)`: `f(const E&)` per engine, inlined (a compare chain over a handful of ids). Hot code uses this.
 - `engine_ops(id)`: table of function pointers (`decode`, `reference`) taking `Set::erased(id)`; for generic callers.
 - `engine_name(id)` / `engine_from_name(s)`; `engine_instantiated(id)` is false only for `none` (a rule naming such
-  an engine is a profile load error).
+  an engine is a site load error).
 
 ## P5 engines (ISS-079, ISS-080, ISS-081)
 
@@ -55,8 +55,8 @@ rows (`eval/benches/micro/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` 
 
 **tod** (`time.hpp`, `Tod` in `engine.hpp`). TM -> `int64_t` nanoseconds since midnight (0 .. 86399999900000) of the wall clock as written. Forms:
 `HH`, `HHMM`, `HHMMSS`, `HHMMSS.S` to `HHMMSS.SSSS`, each with an optional `+/-ZZZZ`. There is no date, so nothing is converted to UTC and the
-profile zone is not applied. Companions (the dt convention): `digits` given (u8: 2, 4, 6, or 6 + fraction digits = 7..10) and the zone offset in
-minutes (`int16_t`, `kNoZone` = -32768 when not given), repaired like dt (15-minute grid, snap tolerance of the profile's `TimeParser`, 0 without a
+site zone is not applied. Companions (the dt convention): `digits` given (u8: 2, 4, 6, or 6 + fraction digits = 7..10) and the zone offset in
+minutes (`int16_t`, `kNoZone` = -32768 when not given), repaired like dt (15-minute grid, snap tolerance of the site's `TimeParser`, 0 without a
 profile). Errors reuse `TimeErr`: `bad_char` (grammar, a fraction on anything but HHMMSS, more than 4 fraction digits, more than 6 digits),
 `too_short` (0, 1, 3, 5 digits), `bad_time` (hour > 23, minute > 59, second > 59; 24:00 is bad), `bad_offset`. `Tod::decode` stores the nanoseconds
 (`ValueCount`: parsed, bad, first bad position, `err_class`); `Tod::decode_full` / `decode_tods` also fill `digits[]` and `offset[]` (null columns are skipped)
@@ -70,8 +70,8 @@ Width: `u8` when the dictionary has at most 254 codes (`code_width() == 1`), els
 for a u8 column (a code whose index does not fit is `bad`). **Tri-state** (0136, 0532): the dictionary is forced to `[N, Y]`, so the same index reads
 2 = false, 3 = true, 1 = anything else (unknown; for 0532 `NA`, `UNK`, `ASKU` ... included), 0 = absent (`Tri`, `tri_of`). The raw text of an unknown
 value belongs in a side column (P6). The dictionary comes from `EngineContext::code` or the constructor: `code_table(version, table)` and
-`code_table_for_field(version, segment_tag, field)` (the routing plan carries no table number, so `gen_code_tables.py` emits the field -> table map for
-the fields the policy sends to a `code` plan). An index is stable within (version, table) only. Lookup: open-addressing hash of the first 8 bytes and
+`code_table_for_field(version, segment_tag, field)` (the parse_plan carries no table number, so `gen_code_tables.py` emits the field -> table map for
+the fields the policy sends to a `code` parse_plan). An index is stable within (version, table) only. Lookup: open-addressing hash of the first 8 bytes and
 the length (a scan up to 4 codes); the oracle is the linear scan.
 Generated `generated/code_tables.hpp` (per version, identical dictionaries stored once). **Spec defects**: a "code" with whitespace, a comma,
 semicolon, parenthesis or quote, over 30 characters, empty, or a bare prose word (`The`, `of-range`, `reporting.`; prose parsed into table 0125 in 2.6,
@@ -112,13 +112,13 @@ and carries money (`nm_dec`/`mo_dec`/`cp_dec`; docs/BATCH_TARGETS.md, docs/EXTRA
 
 ## `dt` precisions
 
-DTM/TS.1 (14 digits, optional `.f{1,9}`, optional `+/-HHMM`), DT (8 digits = 00:00 of the day in the profile zone) and
+DTM/TS.1 (14 digits, optional `.f{1,9}`, optional `+/-HHMM`), DT (8 digits = 00:00 of the day in the site zone) and
 YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM (missing parts are the start of the period; no fraction). Other digit counts are
 `too_short`. TM (time of day) has no epoch and is not a `dt` input (use `tod`); a 4- or 6-digit TM read by `dt` is YYYY / YYYYMM.
 
 ## f32 versus f64 (ISS-201, REQ-053; owner 2026-10-31)
 - The static router answer is float32 (`nm_f32`, `na_f32`); waveform OBX-5 with OBX-2 = NA is always float32 and a column holds one data type, so there is no dynamic f32-to-f64 fallback. The majority of waveform values are float32.
-- `f64` is used where the plan names a float64 target: `ParsePlanExtractor` with a profile whose `value_rules` select `nm_f64` (`set_value_rules`, `hl7c_parse_plan_extractor_create(profile_json)`, Python `ParsePlanExtractor(site_json)`). Rules are consulted only when the profile has any (one branch in `ParsePlanExtractor::plan`); `obx5(ty)` has no message and ignores them.
+- `f64` is used where the parse_plan names a float64 target: `ParsePlanExtractor` with a profile whose `value_rules` select `nm_f64` (`set_value_rules`, `hl7c_parse_plan_extractor_create(profile_json)`, Python `ParsePlanExtractor(site_json)`). Rules are consulted only when the site has any (one branch in `ParsePlanExtractor::plan`); `obx5(ty)` has no message and ignores them.
 - A float32 token beyond the range rules (int32, 8 decimal digits, float range) is `too_wide`: stored as the nearest float (+-inf beyond range), counted, and `BatchReport::error` is set with the record index and field byte offset; never widened. Mantissa above 2^24 is `rounded`, not an error.
 - Exponent forms (`1e3`): `bad` for f32; accepted by f64 through parse_double (off the hot path). The engines disagree on them by design.
 

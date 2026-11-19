@@ -33,7 +33,7 @@ message with a too_wide value and the byte offset of its field. parse() decodes 
 adds the engine's `ValueCount` with `add_values`. Parsing never stops; no input text is held. `Err::value_too_wide` does not exist in code
 (only in the old plan text): the flag replaces it. The position is the field start; `ValueCount` carries no token position.
 A float32 target never widens: a too-wide token is stored as the nearest float (+-inf beyond range), counted and reported as above (REQ-053).
-Float64 targets come only from a plan chosen by profile `value_rules` (`nm_f64`); float32 exponent forms are `bad`, float64 accepts them (docs/ENGINES.md).
+Float64 targets come only from a parse_plan chosen by site `value_rules` (`nm_f64`); float32 exponent forms are `bad`, float64 accepts them (docs/ENGINES.md).
 
 ## Digest changes (core/tests/digests.txt; adt_event and alarm unchanged)
 - lab_result 1/42, numeric_sample 1/42: value column float64 -> float32, fixture values drawn from the float32 edge set.

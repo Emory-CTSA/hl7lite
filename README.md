@@ -9,7 +9,7 @@ git filter-repo --path hl7lite/ --path emory/ --path io_utils/ --path LICENSE --
 # hl7core
 
 C++ HL7 v2 parser with a C ABI and a Python package, `hl7core`: messages in, typed columnar records out; vendor and site
-rules are profile data. Architecture: `docs/ARCHITECTURE.md`; Python API: `docs/HL7CORE_PY.md`; tests: `docs/TESTING.md`.
+rules are site data. Architecture: `docs/ARCHITECTURE.md`; Python API: `docs/HL7CORE_PY.md`; tests: `docs/TESTING.md`.
 
 # Building
 

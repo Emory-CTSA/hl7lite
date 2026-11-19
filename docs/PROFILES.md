@@ -103,7 +103,7 @@ order the cells are read in, and a message across the rollback resolves each tim
 4. a content time takes the occurrence in (A - D_eff, A + K_eff] of the anchor A (one candidate for the defaults); a
    time equal to MSH-7's wall time takes MSH-7's occurrence;
 5. (no usable anchor; ISS-268) content evidence: the start/end roles of OBR-7, OBR-8 and OBX-14 and the sender's content flag
-   (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/codegen/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
+   (docs/DESIGN.md, DES-049). Roles are parse_plan data (`tools/codegen/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
 6. otherwise `ambiguous_default` (counted `fold_second` when it is the second, and `fold_unresolved`; ISS-269).
 Session and a `ParsePlanExtractor` with its own stream begin each accepted message once (a reject or a
 throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's
@@ -324,13 +324,13 @@ that has no `kinds` key at all.
 
 ## Value rules
 
-`value_rules` choose the value engine (`f32`, `f64`, `i16`, `i32`, `dt`; ENGINES.md) for fields of a message, overriding the router's
+`value_rules` choose the value engine (`f32`, `f64`, `i16`, `i32`, `dt`; ENGINES.md) for fields of a message, overriding the parse_plan_routing's
 level-1 answer (OBX.2 for OBX.5, else the generated table by HL7 version): `{"id", "engine": "f64", "fields": ["OBX.5"],
 "tests": [{"field": "MSH.9", "when": predicate}, {"field": "OBX.3", "when": predicate}]}`. `fields` defaults to OBX.5; every test
 must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), any other reads the first
-segment with that tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the plan of the first rule that holds, else
-the level-1 plan; `plan_for(...).single_engine()` is its engine when the plan is a single stream. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
-reviewed approval of that use. No rules means no evaluation; `parse()` never calls the router.
+segment with that tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the parse_plan of the first rule that holds, else
+the level-1 parse_plan; `plan_for(...).single_engine()` is its engine when the parse_plan is a single stream. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
+reviewed approval of that use. No rules means no evaluation; `parse()` never calls the parse_plan_routing.
 
 ## Examples
 

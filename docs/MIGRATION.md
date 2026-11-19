@@ -9,8 +9,25 @@ hl7lite (the pure-Python package with `hl7lite/`, `io_utils/`, `emory/`) left `m
   one row per difference with the owner's decision.
 - **Full API and column reference**: `docs/HL7CORE_PY.md` (sections 2 and 3).
 
-Below, `import hl7core as hc`; `prof = hc.load_site("profiles/sites/emory.profile.json")`. The profile replaces
+Below, `import hl7core as hc`; `prof = hc.load_site("profiles/sites/emory.profile.json")`. The site replaces
 `emory/bed_location_mappings.json`, `hl7_waveform.channel_to_type` and the hard-coded OBR-4 dispatch.
+
+## Renames inside hl7core (ISS-361, ISS-362; no alias)
+
+For code written against an earlier hl7core Python API (`docs/GLOSSARY.md`):
+
+| old | new |
+|---|---|
+| `Profile` | `Site` |
+| `ProfileError` | `SiteError` |
+| `load_profile` | `load_site` |
+| `hl7core.profile` (module) | `hl7core.site` |
+| `Session.profile`, `Outputs.profile` | `Session.site`, `Outputs.site` |
+| `Session(prof=...)` keyword | `Session(site=...)` |
+| `Extractor` | `ParsePlanExtractor` |
+| `ParsePlanExtractor(profile_json=...)` keyword | `ParsePlanExtractor(site_json=...)` |
+| `hc.format_time(..., zone="profile")` | `zone="site"` |
+| `_core.profile_load`, `_core.profile_error_names` | `_core.site_load`, `_core.site_error_names` |
 
 ## Calls
 

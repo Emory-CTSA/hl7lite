@@ -29,7 +29,7 @@ def _objects(items: list) -> np.ndarray:
 # frugal: ISS-132
 # frugal: REQ-068
 class Records:
-    """One batch of records (docs/HL7CORE_PY.md section 2, Batch): `.kind` = the profile message kind that filled it,
+    """One batch of records (docs/HL7CORE_PY.md section 2, Batch): `.kind` = the site message kind that filled it,
     `.record` = its record layout (numeric_sample, ...). `.raw` is the underlying hl7core.Batch (ABI view)."""
 
     def __init__(self, raw, kind: str, record: str, _info=None):
