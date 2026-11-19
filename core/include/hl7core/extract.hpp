@@ -34,8 +34,8 @@
 #include <vector>
 
 #include "hl7core/parse/records/batch.hpp"
-#include "hl7core/code.hpp"
-#include "hl7core/engine.hpp"
+#include "hl7core/parse/dispatch/engines/code.hpp"
+#include "hl7core/parse/dispatch/engines/engine.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/router.hpp"

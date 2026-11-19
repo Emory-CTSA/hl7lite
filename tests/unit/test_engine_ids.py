@@ -40,7 +40,7 @@ def test_retired_engine_is_rejected_by_the_policy_check(tmp_path):  # frugal: ve
     """Regression (5d): a plan naming an id with no C++ engine passed the generator and failed only at router load. u32 is built again."""
     import copy, pytest, yaml
     assert G.RETIRED == E.retired() and "u32" not in G.RETIRED
-    hpp = (ROOT / "core/include/hl7core/engine.hpp").read_text()
+    hpp = (ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/engine.hpp").read_text()
     assert "U32 = IntEngine<std::uint32_t, EngineId::u32" in hpp and re.search(r"EngineList<[^>]*\bU32\b", hpp)
     raw = yaml.safe_load((ROOT / "tools/data/engine_policy.yaml").read_text())
     assert G.check_policy(copy.deepcopy(raw))["plans"]["nm_u32"]["entries"][0]["engine"] == "u32"
@@ -62,12 +62,12 @@ def test_sn_code_tables_generated():  # frugal: verifies ISS-232
     assert [t for _, t in cts["sn_separator"]["values"]] == ["", "-", "+", "/", ".", ":"]
     hpp = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp").read_text()
     assert 'kSnSepText[kSnSepCount] = {"", "-", "+", "/", ".", ":"}' in hpp and "enum class CmpOp" in hpp
-    assert "enum class CmpOp" not in (ROOT / "core/include/hl7core/cmp.hpp").read_text()   # no second list
+    assert "enum class CmpOp" not in (ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/cmp.hpp").read_text()   # no second list
     capi = (ROOT / "cabi/include/hl7core/cabi/hl7core_c.h").read_text()
     assert all(c["group"] in capi for c in cts.values())
 
 
 def test_field_generator_and_cpp_agree():  # frugal: verifies REQ-060
     assert G.ENGINES == E.engines()
-    hpp = (ROOT / "core/include/hl7core/engine.hpp").read_text()
+    hpp = (ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/engine.hpp").read_text()
     assert not re.search(r"enum class EngineId", hpp) and "generated/hl7/engine_ids.hpp" in hpp   # no second list in the registry

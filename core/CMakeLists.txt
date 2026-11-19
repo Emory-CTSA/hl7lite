@@ -13,7 +13,8 @@ add_library(hl7core src/message.cpp src/corpus.cpp src/framing.cpp
             src/extract_site.cpp src/extract_named.cpp src/session.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/profile.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp)
-set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include parse/sites/include parse/dispatch/include)
+set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include parse/sites/include parse/dispatch/include
+    parse/dispatch/engines/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

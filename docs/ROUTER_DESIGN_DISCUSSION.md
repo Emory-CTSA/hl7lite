@@ -205,7 +205,7 @@ extracts them. Gate: a benchmark of `engine_plan` per field class (text, SI, TS,
 
 ## 7. Engines
 
-Present (with adapters in `core/include/hl7core/engine.hpp`): `i16`, `i32` (signed; `decode_ints` also has unsigned 16/32 forms), `f32`,
+Present (with adapters in `core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines/engine.hpp`): `i16`, `i32` (signed; `decode_ints` also has unsigned 16/32 forms), `f32`,
 `f64`, `dt` (int64 UTC epoch ns; DT and short DTM precisions accepted). `i64` is declared, not instantiated, until the owner approves.
 `u16`/`u32` are variants of the integer engine. The owner has asked that completeness and function parity of i16, i32, u16, u32, float,
 double and dt (kernel coverage, counters, sinks, optimizations) come first.

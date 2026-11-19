@@ -36,8 +36,8 @@
 #include "hl7core/message.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
-#include "hl7core/code.hpp"
-#include "hl7core/cmp.hpp"
+#include "hl7core/parse/dispatch/engines/code.hpp"
+#include "hl7core/parse/dispatch/engines/cmp.hpp"
 #include "hl7core/dec.hpp"
 
 namespace hl7core {

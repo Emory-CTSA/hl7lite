@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/engine.hpp"
+#include "hl7core/parse/dispatch/engines/engine.hpp"
 #include "hl7core/text.hpp"
 
 using namespace hl7core;

@@ -38,7 +38,7 @@
 #endif
 
 #include "hl7core/corpus.hpp"
-#include "hl7core/engine.hpp"
+#include "hl7core/parse/dispatch/engines/engine.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
