@@ -1,5 +1,5 @@
 // HL7 timestamp parser (DES-022): parity with the legacy fix_time + parse_time_python on generated timestamps
-// (tests/fixtures/profile/time.json, time_zones.json from tools/gen_profile_goldens.py), documented differences,
+// (tests/fixtures/profile/time.json, time_zones.json from tools/codegen/gen_profile_goldens.py), documented differences,
 // two zones in one process, repair as profile data, and a multithreaded stress test for the TSan build.
 #include <catch2/catch_test_macros.hpp>
 

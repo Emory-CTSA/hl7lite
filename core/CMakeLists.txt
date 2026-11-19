@@ -1,14 +1,14 @@
 # hl7core: C++20 library with no third-party dependencies, plus its plain-C ABI.
 # Include roots of the generated headers (step-10 S5): the spelling mirrors the directory, hl7core/generated/{records,hl7}/NAME.
 # core/generated/records holds the schemagen output (hl7core_schema.h, records.hpp, schema.json, DDL); core/generated/hl7 the
-# generator output of tools/gen_*.py and the field-engine tables.
+# generator output of tools/codegen/gen_*.py and the field-engine tables.
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/core/generated/records/include)
 set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
 # Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
-# its private headers are used from another module, a PRIVATE include dir. Not yet moved: coding and corpus in src/ and include/ (S7).
-add_library(hl7core src/corpus.cpp parse/framing/framing.cpp
-            src/coding.cpp parse/parsers/message.cpp parse/parsers/time.cpp
+# its private headers are used from another module, a PRIVATE include dir.
+add_library(hl7core parse/framing/framing.cpp
+            parse/parsers/message.cpp parse/parsers/time.cpp
             parse/dispatch/router.cpp parse/dispatch/sha256.cpp
             parse/extract.cpp parse/extract_put.cpp parse/extract_decode.cpp parse/extract_prepare.cpp
             parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
@@ -18,7 +18,6 @@ set(HL7CORE_MODULE_INCLUDE_DIRS parse/include parse/records/include parse/sites/
     parse/dispatch/engines/include parse/framing/include parse/parsers/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     "$<BUILD_INTERFACE:${HL7CORE_MODULE_INCLUDE_DIRS}>"
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_HL7_DIR}>
@@ -51,18 +50,22 @@ endif()
 if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # Python alone needs no bench_c: _bench is built only with HL7CORE_BUILD_BENCH (ISS-313)
     add_subdirectory(${PROJECT_SOURCE_DIR}/eval/benches/c ${CMAKE_CURRENT_BINARY_DIR}/bench_c)   # ISS-184: scan hooks live outside hl7core_c
 endif()
+# step-10 S7: tools/ sources, build outputs stay under build/core/tools/...
 if(HL7CORE_BUILD_SCHEMAGEN)
-    add_subdirectory(tools/schemagen)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tools/codegen/schemagen ${CMAKE_CURRENT_BINARY_DIR}/tools/schemagen)
+endif()
+if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH OR HL7CORE_BUILD_MICROBENCH)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tools/io ${CMAKE_CURRENT_BINARY_DIR}/tools/io)   # MappedFile (Q3): tests, benches, the coding reader
 endif()
 if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS)
-    add_subdirectory(tools/profile)   # ISS-207: the coding compiler lib builds for tests; the yaml tool only with HL7CORE_BUILD_PROFILE_TOOL
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tools/codegen/profile ${CMAKE_CURRENT_BINARY_DIR}/tools/profile)   # ISS-207: the coding compiler and reader lib builds for tests; the yaml tool only with HL7CORE_BUILD_PROFILE_TOOL
 endif()
 if(HL7CORE_BUILD_MICROBENCH)
     # ISS-379: simd_bench.cpp compiles for 150-200 s and is rebuilt on any kernel-header edit; it leaves the default build and is
     # built on demand (`--target hl7core_simd_bench`, or by the ctest fixture core:simd_bench_build below).
     set(HL7CORE_MICROBENCH_DIR ${PROJECT_SOURCE_DIR}/eval/benches/micro)   # step-10 S2: sources moved out of core/bench; targets stay here
     add_executable(hl7core_simd_bench EXCLUDE_FROM_ALL ${HL7CORE_MICROBENCH_DIR}/simd_bench.cpp)
-    target_link_libraries(hl7core_simd_bench PRIVATE hl7core)
+    target_link_libraries(hl7core_simd_bench PRIVATE hl7core hl7core_io)
     add_executable(hl7core_floats_bench ${HL7CORE_MICROBENCH_DIR}/floats_bench.cpp)
     target_link_libraries(hl7core_floats_bench PRIVATE hl7core)
     add_executable(hl7core_ints_bench ${HL7CORE_MICROBENCH_DIR}/ints_bench.cpp)
@@ -108,8 +111,6 @@ if(HL7CORE_INSTALL)
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    install(DIRECTORY include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-            FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
     install(DIRECTORY ${PROJECT_SOURCE_DIR}/cabi/include/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             FILES_MATCHING PATTERN "*.h")   # include/hl7core/cabi/hl7core_c.h (step-10 S4)
     # Generated headers: include/hl7core/generated/records/ (hl7core_schema.h, records.hpp) and generated/hl7/ (the tables).

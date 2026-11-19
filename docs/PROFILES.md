@@ -59,7 +59,7 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 | `header` | object | (DES-056) header recipe slots `pv1_3`, `pid_3`, `pid_5`, `pid_18`, each `{field, recipe, outputs}`: `field` a field reference (`PID.3`), `recipe` an existing recipe set, `outputs` 1..3 output names of that set, in slot order. An omitted slot keeps its default (`PV1.3` -> `pv1_3` [hospital, unit, bed]; `PID.3` -> `pid_3` [mrn]; `PID.5` -> `pid_5` [last_name, first_name, middle_initial]; `PID.18` -> `pid_18` [visit]). The session's recipe input reads the slot's `field`, which must stay in its default segment (else `Session` throws `invalid_argument`); the raw columns (`bed_raw`, `patient_id_raw`, `patient_name`) keep PV1-3, PID-3, PID-5 |
 | `rejects` | array | (DES-056) the reject codes that apply, from `utf8`, `parse`, `multiple_msh`, `missing_pid`; default all four. `utf8` and `parse` are mandatory (a list without one is `missing_key` at `/rejects`); only `multiple_msh` and `missing_pid` may be left out. Unknown or repeated code: `bad_value` |
 | `examples` | array | [executable examples](#examples): read by the profile tool only; the runtime loader ignores the key (a compiled profile carries none) |
-| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_pinned_coding()` (`core/tools/profile/coding_compile.hpp`) opens and verifies the files |
+| `coding` | array | pinned [coding tables](#coding-tables) (REQ-038): `{id, version, sha256, file?}` (`sha256` is 64 lowercase hex). `load_profile` only format-checks it; the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`) opens and verifies the files |
 
 `tz`: exactly one of `zone` (an IANA name, resolved at run time by the time parser) or `fixed_offset_minutes`
 (integer, -1439..1439, for hosts without tzdata). Real UTC offsets are multiples of 15 minutes (`-0500`, `+0530`,
@@ -103,7 +103,7 @@ order the cells are read in, and a message across the rollback resolves each tim
 4. a content time takes the occurrence in (A - D_eff, A + K_eff] of the anchor A (one candidate for the defaults); a
    time equal to MSH-7's wall time takes MSH-7's occurrence;
 5. (no usable anchor; ISS-268) content evidence: the start/end roles of OBR-7, OBR-8 and OBX-14 and the sender's content flag
-   (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
+   (docs/DESIGN.md, DES-049). Roles are field-plan data (`tools/codegen/data/engine_policy.yaml`), not profile keys; no new `tz` keys;
 6. otherwise `ambiguous_default` (counted `fold_second` when it is the second, and `fold_unresolved`; ISS-269).
 Session and a `PlanExtractor` with its own stream begin each accepted message once (a reject or a
 throwing call leaves the senders as they were); an extractor sharing a stream (`set_time_stream`) relies on the stream's
@@ -337,7 +337,7 @@ reviewed approval of that use. No rules means no evaluation; `parse()` never cal
 `examples` are executable tests carried with the profile: `{"id"?, "set", "in", "code"?, "rule"?, "out"?}` where `in`
 is the input text, `code` the expected result code (default `ok`), `rule` the expected rule id, and `out` expected
 output values. The profile tool owns them (ISS-286): `parse_examples` validates them (the errors below, with
-`/examples/i/...` paths) and `check_examples(profile, examples)` (`core/tools/profile/profile_yaml.hpp`) runs them and
+`/examples/i/...` paths) and `check_examples(profile, examples)` (`tools/codegen/profile/profile_yaml.hpp`) runs them and
 lists the ones that differ. `compile` runs them and writes none into the compiled JSON; `check` and `examples` read them
 from YAML or from a JSON profile's `examples` key. The runtime loader ignores the key and nothing at run time uses it.
 
@@ -363,7 +363,7 @@ per defect class:
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
 | `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
 | `recipe_cycle` | `recipe()` calls that recurse |
-| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`core/tools/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`), not `load_profile()` (see [Coding tables](#coding-tables)) |
 
 ## Running a profile
 
@@ -500,7 +500,7 @@ arena of strings stored as u32 length plus bytes. Offsets are relative to the ar
 the file is mapped read-only; every offset is bounds checked. Compiling the same source and version always gives the
 same bytes.
 
-**Reading (`hl7core/coding.hpp`, no dependencies).** `CodingTable::open(path, expect)` maps the file, checks magic,
+**Reading (`tools/codegen/profile/coding.hpp`, no dependencies; not part of libhl7core).** `CodingTable::open(path, expect)` maps the file, checks magic,
 format and layout against the file size and, when given a pin (`CodingExpect`), the table version and the body hash
 (recomputed once). `lookup({k1, k2})` is a binary search returning `optional<CodingRow>` of string views (no heap
 allocation); a key of the wrong length is not found. `CodingSet` chains a base with overlay tables, newest first: an overlay
@@ -539,7 +539,7 @@ profiles/site/emory.profile.json`). It reproduces the legacy Python on synthetic
 | `profiles/vendor/ihe_pcd.yaml` | the IHE PCD-01 OBR.4 / MSH.9 `dispatch` (standard codes 182777000, 196616, 69121, each with the MSH.9 `ORU` `requires`), the `kinds` `adt`, `vitals`, `alarm`, `waveform`, and an empty `channel_to_type` table the site fills |
 | `profiles/base.yaml` | the neutral field shapes `pid_3`, `pid_5`, `pid_18`, `obx_3`, `obx_6`; a missing value is the empty string |
 | `profiles/vendor/*.yaml` | the per-vendor patient-info OBX code tables (`default`, `ge_carescape`, `ge_unity`, `philips_iic`), selected by `OBR.21` |
-| `tools/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `tests/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/site/emory_examples.yaml` |
+| `tools/codegen/gen_profile_goldens.py` | runs the real legacy functions over synthetic inputs and writes `tests/fixtures/profile/{location,wildcard,pid,obx,vendor}.json` and `profiles/site/emory_examples.yaml` |
 
 `pv1_3` outputs are `hospital`, `unit`, `bed` (the legacy tuple) and `adt`, a scratch flag (the legacy `likely_adt`).
 PV1.3 shapes by component count: 11 Epic (last component `DEPID`), 9 neuron (first component starting `100`, or holding

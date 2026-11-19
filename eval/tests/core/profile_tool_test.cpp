@@ -12,7 +12,7 @@
 
 #include "golden_replay.hpp"
 #include "coding_compile.hpp"
-#include "hl7core/coding.hpp"
+#include "coding.hpp"
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/sites/json.hpp"
 #include "hl7core/parse/sites/profile.hpp"

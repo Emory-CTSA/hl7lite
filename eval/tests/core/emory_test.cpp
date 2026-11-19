@@ -1,5 +1,5 @@
 // The Emory profile through the dependency-free path: the committed compiled JSON, load_profile(), a Resolver. No YAML
-// anywhere (REQ-021, REQ-018). The goldens were generated from the legacy Python by tools/gen_profile_goldens.py.
+// anywhere (REQ-021, REQ-018). The goldens were generated from the legacy Python by tools/codegen/gen_profile_goldens.py.
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>

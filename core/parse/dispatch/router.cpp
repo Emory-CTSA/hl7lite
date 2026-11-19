@@ -1,4 +1,4 @@
-// H7FE2 routing table: loader, runtime builder and the built-in view (REQ-064, DES-044). Layout: tools/gen_field_engines.py.
+// H7FE2 routing table: loader, runtime builder and the built-in view (REQ-064, DES-044). Layout: tools/codegen/gen_routing_tables.py.
 #include "hl7core/parse/dispatch/router.hpp"
 
 #include <algorithm>

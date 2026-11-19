@@ -1,4 +1,4 @@
-"""Code dictionaries (ISS-080): tools/gen_code_tables.py on the synthetic spec of hl7spec_mini.py (hermetic), the recorded warning baseline, and the
+"""Code dictionaries (ISS-080): tools/codegen/gen_code_tables.py on the synthetic spec of hl7spec_mini.py (hermetic), the recorded warning baseline, and the
 committed header. The live-spec checks are opt-in (HL7SPEC_CHECK=1) like the other live tests."""
 import os, re, sys
 from pathlib import Path
@@ -7,10 +7,10 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_code_tables as C  # noqa: E402
-import gen_field_engines as G  # noqa: E402
+import gen_routing_tables as G  # noqa: E402
 import hl7spec_mini  # noqa: E402
 
 

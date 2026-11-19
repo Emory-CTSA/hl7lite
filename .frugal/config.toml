@@ -13,7 +13,7 @@ pytest = "slow"    # the pytest marker (eval/perf/slow_tests.cmd runs `pytest -m
 agent_status_branches = ["batch/*"]  # owner 2026-11-16 (frugal ISS-368): agents may set implemented on batch/* branches
 
 [select]
-include_dirs = ["core/include/hl7core", "core/generated/records/include", "core/generated/hl7/include"]  # eval/benches/glue/CMakeLists.txt HL7_INC (glue has no compile command)
+include_dirs = ["tools/io/include", "tools/codegen/profile", "core/generated/records/include", "core/generated/hl7/include"]  # eval/benches/glue/CMakeLists.txt HL7_INC (glue has no compile command)
 # owner 2026-11-16 (fast dev loop): narrower policy selection (frugal ISS-363, ISS-346)
 component_scope = "changed"
 dependents = "changed"

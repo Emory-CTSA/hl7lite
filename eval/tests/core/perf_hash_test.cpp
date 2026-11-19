@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "golden_replay.hpp"
-#include "hl7core/corpus.hpp"
+#include "hl7core/parse/framing/framing.hpp"
 #include "hl7core/parse/session.hpp"
 
 using namespace hl7core;

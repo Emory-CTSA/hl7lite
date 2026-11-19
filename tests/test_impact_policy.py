@@ -13,11 +13,11 @@ CFG = json.loads((ROOT / ".frugal" / "impact.json").read_text())
 LOOKUPS = select.build_lookups(CFG, ROOT)
 
 SCENARIOS = [
-    "tools/data/engine_ids.yaml", "tools/data/engine_policy.yaml", "schema/numeric_sample.yaml", "core/generated/records/include/hl7core/generated/records/records.hpp",
+    "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml", "schema/numeric_sample.yaml", "core/generated/records/include/hl7core/generated/records/records.hpp",
     "eval/benches/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "tests/conftest.py",
     "hl7core_pybuild.py", "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
-    "eval/tests/core/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "core/tools/profile/CMakeLists.txt",
+    "eval/tests/core/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "tools/codegen/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["tests/fixtures/adt.hl7", "tests/fixtures/conformance/01_vitals_nm.hl7", "tests/fixtures/profile/time.json",
@@ -46,7 +46,7 @@ def test_shared_data_with_several_consumer_components_runs_everything(path):
     ("eval/tests/core/fixtures/perf/adt.hl7", "core"),              # perf_hash_test only
     ("profiles/base.yaml", "profile"),                         # profile_tool_test only
     ("core/CMakeLists.txt", "core"),
-    ("core/tools/schemagen/CMakeLists.txt", "schemagen"), ("eval/benches/runners/hl7core/CMakeLists.txt", "bench-hl7core"),
+    ("tools/codegen/schemagen/CMakeLists.txt", "schemagen"), ("eval/benches/runners/hl7core/CMakeLists.txt", "bench-hl7core"),
     ("bindings/python/CMakeLists.txt", "pybind"),
 ])
 def test_data_and_cmake_with_one_consumer_component_select_that_component(path, comp):

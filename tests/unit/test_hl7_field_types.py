@@ -1,9 +1,9 @@
-"""tools/hl7_field_types.py: conformance profile XML to the field-type table (frugal: ISS-060)."""
+"""tools/codegen/hl7_field_types.py: conformance profile XML to the field-type table (frugal: ISS-060)."""
 import pathlib
 import subprocess
 import sys
 
-TOOL = pathlib.Path(__file__).resolve().parents[2] / "tools" / "hl7_field_types.py"
+TOOL = pathlib.Path(__file__).resolve().parents[2] / "tools" / "codegen" / "hl7_field_types.py"
 
 CLASSIC = """<HL7v2xConformanceProfile><HL7v2xStaticDef>
  <Segment Name="PID"><Field Name="Set ID" Datatype="SI"/><Field Name="Id" Datatype="CX"/></Segment>

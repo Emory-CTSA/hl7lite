@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "coding_compile.hpp"
-#include "hl7core/coding.hpp"
+#include "coding.hpp"
 #include "hl7core/parse/dispatch/sha256.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 

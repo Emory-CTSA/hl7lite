@@ -7,7 +7,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TOOL = ROOT / "build/release/eval/stats/digit_stats"
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hl7_widths as W  # noqa: E402
 import hl7spec_mini  # noqa: E402
@@ -89,7 +89,7 @@ def test_widths_stats_join(tmp_path):  # frugal: verifies REQ-063
         "digits loc_OBX-5@NM tokens 3", "digits loc_OBX-5@NM longest_token 4", "digits loc_OBX-5@NM int_tokens 3",
         "digits loc_ZZZ-1 tokens 1", ""]))
     out = tmp_path / "o.md"
-    subprocess.run([sys.executable, str(ROOT / "tools/hl7_widths.py"), "--spec", str(sdir), "--out", str(tmp_path / "w.md"), "--stats", str(stats), "--stats-out", str(out)], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/codegen/hl7_widths.py"), "--spec", str(sdir), "--out", str(tmp_path / "w.md"), "--stats", str(stats), "--stats-out", str(out)], check=True, capture_output=True)
     rows = {r.split("|")[1].strip(): [c.strip() for c in r.split("|")[2:-1]] for r in out.read_text().splitlines() if r.startswith("| ") and not r.startswith("| location")}
     pv = rows["PV1-47"]
     assert pv[2] == "12" and pv[3] == "field len" and "decimal" in pv[9] and pv[1] == "20"   # observed 20 > spec 12
@@ -128,7 +128,7 @@ def test_widths_join_lists_time_locations_separately(tmp_path):  # frugal: verif
     s.write_text("digits loc_MSH-7-1 tokens 4\ndigits loc_MSH-7-1 longest_token 23\ndigits loc_MSH-7-1 time_digits_4 1\ndigits loc_MSH-7-1 time_digits_14 3\n"
                  "digits loc_MSH-7-1 time_offset_tokens 3\ndigits loc_PV1-47 tokens 2\ndigits loc_PV1-47 longest_token 6\n")
     out = tmp_path / "w.md"
-    subprocess.run([sys.executable, str(ROOT / "tools/hl7_widths.py"), "--stats", str(s), "--stats-out", str(out), "--out", str(tmp_path / "x.md")], check=True, capture_output=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/codegen/hl7_widths.py"), "--stats", str(s), "--stats-out", str(out), "--out", str(tmp_path / "x.md")], check=True, capture_output=True)
     text = out.read_text()
     assert "## Date/time locations" in text and "| MSH-7-1 |" in text.split("## Date/time locations")[1] and "| MSH-7-1 |" not in text.split("## Date/time locations")[0]
 

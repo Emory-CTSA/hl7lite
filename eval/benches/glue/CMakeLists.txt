@@ -14,7 +14,7 @@ get_filename_component(HL7CORE_C_BUILD ${HL7CORE_C_BUILD} ABSOLUTE BASE_DIR ${RE
 # hl7core_c.h includes "hl7core/generated/records/hl7core_schema.h" (ISS-384): the include root of the generated records headers
 set(HL7_INC ${REPO}/cabi/include ${REPO}/core/generated/records/include)
 # every include root of the core modules (core/CMakeLists.txt lists them per module; this build sits outside that tree)
-file(GLOB HL7_CORE_INC ${REPO}/core/include ${REPO}/core/generated/*/include ${REPO}/core/parse/include ${REPO}/core/parse/*/include
+file(GLOB HL7_CORE_INC ${REPO}/core/generated/*/include ${REPO}/core/parse/include ${REPO}/core/parse/*/include
      ${REPO}/core/parse/*/*/include)
 
 # One self-contained shared library exporting only hl7c_*, built as core/CMakeLists.txt builds hl7core_c_shared (ISS-312): c_api.cpp

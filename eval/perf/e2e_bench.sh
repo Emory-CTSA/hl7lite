@@ -9,7 +9,7 @@
 #     --glob PATTERN               names taken from directories (default *.hl7, case-sensitive; files named explicitly are not filtered)
 #     --recursive | --no-recursive directories are searched recursively by default; dot files and directories are skipped
 #   no corpus argument: the synthetic set eval/benches/corpus/{adt,vitals,alarm,lab,waveform,mixed}.hl7 (python eval/benches/gen_corpus.py makes it)
-#   --profile XML : HL7 conformance profile (repeatable, site profile first): its field data types label the digit statistics (tools/hl7_field_types.py); without it the generated HL7 structure tables
+#   --profile XML : HL7 conformance profile (repeatable, site profile first): its field data types label the digit statistics (tools/codegen/hl7_field_types.py); without it the generated HL7 structure tables
 #   --stats-only : only the digit statistics (how many integer digits and significant figures the numbers need): no before tree, no timing
 # Prints markdown tables of numbers only (rates, counts, checksums, class labels); reports and lists stay in DIR (default: a temp directory).
 set -e
@@ -65,7 +65,7 @@ digest_tool build/e2e_after .
 cmake --build build/e2e_after --target digit_stats >"$out/build_digit_stats.log" 2>&1 || { echo "build of digit_stats failed (log: $out/build_digit_stats.log)" >&2; exit 1; }
 types=()
 if [ ${#profiles[@]} -gt 0 ]; then
-  "$py" tools/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
+  "$py" tools/codegen/hl7_field_types.py "${profiles[@]}" > "$out/field_types.tsv" || exit 1
   types=(--field-types "$out/field_types.tsv")
 fi
 classes=$("$py" eval/perf/e2e_lists.py --out "$out/lists" "${lister[@]}") || exit 1

@@ -161,7 +161,7 @@ double run(const Row& r, int reps) {
   }
 }
 
-// Row-id prefixes as literals: the parity matrix (tools/data/engine_parity.yaml) names them as bench evidence.
+// Row-id prefixes as literals: the parity matrix (tools/codegen/data/engine_parity.yaml) names them as bench evidence.
 const char* const kTinyPrefix[4] = {"tiny/i16/", "tiny/u16/", "tiny/i32/", "tiny/u32/"};
 const char* const kShortPrefix[4] = {"short4/i16/", "short4/u16/", "short4/i32/", "short4/u32/"};
 const char* const kMidPrefix[4] = {"mid/i16/", "mid/u16/", "mid/i32/", "mid/u32/"};

@@ -1,7 +1,7 @@
 """Checks against the LIVE hl7spec YAML (REQ-055, REQ-056): the generated tables and reports are current, the lock matches, the spec agrees with the
 HAPI-derived YAML. Opt-in, because the hl7spec files are still being fixed and every edit changes the answers; run after you regenerate:
 
-    python3 tools/gen_field_engines.py && python3 tools/render_field_tables.py && python3 tools/hl7_widths.py && python3 tools/hl7_conversions.py
+    python3 tools/codegen/gen_routing_tables.py && python3 tools/codegen/render_field_tables.py && python3 tools/codegen/hl7_widths.py && python3 tools/codegen/hl7_conversions.py
     HL7SPEC_CHECK=1 python3 -m pytest -q tests/unit/test_hl7_spec_live.py
 
 The generator, the reports and the router tests do not depend on this file: they use the synthetic spec of hl7spec_mini.py."""
@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
-import gen_field_engines as G  # noqa: E402
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
+import gen_routing_tables as G  # noqa: E402
 
 SDIR = G.find_spec()
 LOCK = ROOT / "schema" / "hl7_spec.lock"
@@ -87,5 +87,5 @@ def test_money_is_never_float32_live():  # frugal: verifies REQ-056
 @pytest.mark.parametrize("tool,doc,extra", [("render_field_tables.py", "FIELD_ENGINES.md", []), ("hl7_widths.py", "WIDTHS.md", []), ("hl7_conversions.py", "CONVERSIONS.md", [])])
 def test_generated_doc_is_current(tmp_path, tool, doc, extra):  # frugal: verifies REQ-055
     out = tmp_path / doc
-    subprocess.run([sys.executable, str(ROOT / "tools" / tool), "--spec", str(SDIR), "--out", str(out), *extra], check=True, cwd=ROOT, capture_output=True)
-    assert out.read_text() == (ROOT / "docs" / doc).read_text(), f"docs/{doc} is stale: rerun tools/{tool}"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "codegen" / tool), "--spec", str(SDIR), "--out", str(out), *extra], check=True, cwd=ROOT, capture_output=True)
+    assert out.read_text() == (ROOT / "docs" / doc).read_text(), f"docs/{doc} is stale: rerun tools/codegen/{tool}"

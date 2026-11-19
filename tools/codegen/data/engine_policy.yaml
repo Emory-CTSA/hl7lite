@@ -1,0 +1,175 @@
+# Engine policy (D14, D15, D19, D20; decisions of 2026-10-27). Read by tools/codegen/gen_routing_tables.py, which turns it plus the hl7spec YAML
+# into the per-version routing tables (core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp, profiles/field_engines/field_engines.v2.h7fe).
+# Lives here and not in schema/ (schemagen reads schema/*.yaml). Plan ids and target indexes are positions: append-only, like engine_ids.yaml.
+#
+# A plan is a list of entries {comp, sub, engine, target}: comp 0 = stream every token of the field; comp c / sub s = that component /
+# subcomponent (0 = the component text). `dt` (optional) lists the data types the component must have in a version for the entry to
+# apply (the generator drops an entry the version's datatypes.yaml does not support and names the reduced plan <plan>.<kept entries in hex>).
+format: 1
+
+# Built since 2026-10-27 (P5): tod, code, cmp, dec, i64. Engines that are not instantiated yet. Plans using one are accepted and marked unbuilt: the C++ router returns none for them.
+# Names in engine_ids.yaml keep their id; names not in it (date32, b64) are written as engine 255 (unbuilt).
+unbuilt_engines: [date32, b64]
+
+# Stored form of a value (D20). Append-only; the schema column type follows it.
+targets: [none, int16, int32, int64, uint16, float, double, dt, tod, code, tristate, cmp, float_list, date32, b64, dec, sn_sep, uint32]
+
+plans:
+  none: {entries: []}
+  # numbers
+  nm_f32:  {entries: [{comp: 0, sub: 0, engine: f32, target: float}]}
+  # Static rule (ISS-201): float32 is the default (nm_f32; na_f32 for waveform OBX-2 = NA); a column holds one type, no f32->f64 fallback.
+  # nm_f64 is chosen only by profile value_rules. f32 counts exponent forms bad; f64 accepts them (parse_double).
+  nm_f64:  {entries: [{comp: 0, sub: 0, engine: f64, target: double}]}
+  nm_i16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i16, target: int16}]}
+  nm_i32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: i32, target: int32}]}
+  nm_i64:  {entries: [{comp: 0, sub: 0, engine: i64, target: int64}]}      # for value_rules; i64 built (ISS-097)
+  nm_dec:  {entries: [{comp: 0, sub: 0, engine: dec, target: dec}]}        # dec built (ISS-078); money (PV1/FT1/IN1/... NM fields, MO, CP) uses it (ISS-098)
+  na_f32:  {entries: [{comp: 0, sub: 0, engine: f32, target: float_list}]} # NA/MA/NR: arrays, waveforms stay float32 (decision 7)
+  si_u16:  {entries: [{comp: 0, sub: 0, engine: u16, target: uint16}]}
+  # dates and times
+  dt_whole:   {entries: [{comp: 0, sub: 0, engine: dt, target: dt}]}       # DTM, DT, TS when primitive (<= 2.4)
+  ts_c1:      {entries: [{comp: 1, sub: 0, engine: dt, target: dt, dt: [DTM, ""]}]}   # TS composite: TS.1 ("" : the 2.6 spec YAML gives TS.1 no type)
+  dr_dates:   {entries: [{comp: 1, sub: 0, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 2, sub: 0, engine: dt, target: dt, dt: [TS, DTM]}]}
+  tod_whole:  {entries: [{comp: 0, sub: 0, engine: tod, target: tod}]}     # TM (tod engine, built)
+  date32_whole: {entries: [{comp: 0, sub: 0, engine: date32, target: date32}]}   # selectable by rules only; DT stays dt (R12)
+  b64_whole:  {entries: [{comp: 0, sub: 0, engine: b64, target: b64}]}     # ED/RP, only if seen
+  # coded values (closed HL7 tables)
+  code_hl7:   {entries: [{comp: 0, sub: 0, engine: code, target: code}]}
+  code_c1:    {entries: [{comp: 1, sub: 0, engine: code, target: code}]}   # CE/CWE/CNE.1
+  tristate:   {entries: [{comp: 0, sub: 0, engine: code, target: tristate}]}   # tables 0136, 0532
+  # composites
+  # SN.1 comparator, SN.2, SN.3 separator/suffix (sn_sep, ISS-232), SN.4: the cmp group's four columns
+  sn_cmp:     {entries: [{comp: 1, sub: 0, engine: cmp, target: cmp}, {comp: 2, sub: 0, engine: f32, target: float}, {comp: 3, sub: 0, engine: cmp, target: sn_sep}, {comp: 4, sub: 0, engine: f32, target: float}]}
+  cq_f32:     {entries: [{comp: 1, sub: 0, engine: f32, target: float}]}   # CQ.1; the units text stays text
+  mo_f64:     {entries: [{comp: 1, sub: 0, engine: f64, target: double}]}  # MO.1 amount (decision 3)
+  mo_dec:     {entries: [{comp: 1, sub: 0, engine: dec, target: dec}]}     # MO.1 amount, exact (ISS-098)
+  cp_dec:     {entries: [{comp: 1, sub: 1, engine: dec, target: dec, dt: [MO]}, {comp: 3, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}   # CP.1.1 amount exact; CP.3/4 range values
+  cp_f64:     {entries: [{comp: 1, sub: 1, engine: f64, target: double, dt: [MO]}, {comp: 3, sub: 0, engine: f32, target: float}, {comp: 4, sub: 0, engine: f32, target: float}]}   # CP.1.1 amount; CP.3/4 range values
+  xcn_dates:  {entries: [{comp: 17, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 17, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 19, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 20, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
+  xpn_dates:  {entries: [{comp: 10, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 10, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 12, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 13, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
+  xad_dates:  {entries: [{comp: 12, sub: 1, engine: dt, target: dt, dt: [DR]}, {comp: 12, sub: 2, engine: dt, target: dt, dt: [DR]}, {comp: 13, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}, {comp: 14, sub: 1, engine: dt, target: dt, dt: [TS, DTM]}]}
+  # frugal: ISS-212  integer NM overrides are unsigned (owner 2026-11-08; appended, plan ids are positions): a negative or out-of-range
+  # value is bad (null, raw text kept); nm_i16 / nm_i32 stay for profile value_rules
+  nm_u16:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: u16, target: uint16}]}
+  nm_u32:  {narrowing: true, entries: [{comp: 0, sub: 0, engine: u32, target: uint32}]}
+
+# Type-to-plan table (D15): used for fields of that type and for OBX.5 through OBX.2 (the OBX.2 type-name hash). A type absent here is text.
+# `primitive` names the plan used in versions where the type is a primitive (TS is a plain 26-character string through 2.4).
+# Withdrawn types are none in a version that withdraws them (TS from 2.7). Width of the default NM is float32 (ruling 1, 7).
+types:
+  NM: nm_f32
+  NA: na_f32
+  MA: na_f32
+  NR: na_f32
+  SI: si_u16
+  DT: dt_whole
+  DTM: dt_whole
+  TS: {plan: ts_c1, primitive: dt_whole}
+  TM: tod_whole
+  DR: dr_dates
+  SN: sn_cmp
+  CQ: cq_f32
+  MO: mo_dec
+  CP: cp_dec
+  XCN: xcn_dates
+  XPN: xpn_dates
+  XAD: xad_dates
+
+# Closed HL7 tables (kind hl7 in tables.yaml) -> code index plans (pending engine code). 0136/0532 are tri-state (Y/N/unknown).
+tables:
+  closed_kind: hl7
+  tristate_tables: ['0136', '0532']
+  tristate_plan: tristate
+  coded_types: {ID: code_hl7, IS: code_hl7, CE: code_c1, CWE: code_c1, CNE: code_c1}
+
+# Start/end time roles (ISS-268, DES-049 rule 5), the same for every version; data only, engines do not read them. A role field must be a dt
+# field in every version that has it; an end needs a start in its segment. Written to the H7FE2 role block.
+time_roles:
+  - {seg: OBR, field: 7, role: start}
+  - {seg: OBR, field: 8, role: end}
+  - {seg: OBX, field: 14, role: start}
+
+# Field overrides (R4): (segment, fields[, versions][, dt guard]) -> plan. First the fields a type cannot decide. `dt` limits an override to
+# versions where the field has that type; `versions` (labels such as v22) limits it by version; both optional. A narrowing plan (nm_i16,
+# nm_i32, nm_u16, nm_u32) needs an `approved` entry. Decision 2 (spec length <= 4 integer-only -> uint16, 5-9 -> uint32); the owner (Tony Pan)
+# approved every entry below on 2026-10-27 (signed), no longer conditional on digit stats, and made them unsigned on 2026-11-08 (ISS-212).
+overrides:
+  # identifiers typed NM: never numbers
+  - {seg: MSH, fields: [12], versions: [v22], plan: none, reason: "version id typed NM in 2.1/2.2: an identifier"}
+  - {seg: OBX, fields: [4], plan: none, reason: "observation sub-ID: an identifier (NM in 2.1/2.2, ST later)"}
+  - {seg: PV1, fields: [19], versions: [v22], plan: none, reason: "visit number typed NM in 2.2: an identifier"}
+  - {seg: CNS, fields: [1, 2], plan: none, reason: "notification reference numbers (NM 20): identifiers"}
+  - {seg: ECD, fields: [1], plan: none, reason: "reference command number (NM 20): identifier"}
+  - {seg: ISD, fields: [1], plan: none, reason: "reference interaction number (NM 20): identifier"}
+  - {seg: NDS, fields: [1], plan: none, reason: "notification reference number (NM 20): identifier"}
+  # money typed NM -> dec (int64 mantissa + int8 scale, exact; ISS-098, decision 10 replaces decision 3 for money)
+  - {seg: PV1, fields: [26, 32, 33, 46, 47, 48, 49], dt: [NM], plan: nm_dec, reason: "money in NM fields: 570,343 values beyond float32 in the data"}
+  - {seg: GP2, fields: [14], dt: [NM], plan: nm_dec, reason: "pay rate: money"}
+  - {seg: CM0, fields: [7], dt: [NM], plan: nm_dec, reason: "total accrual to date: money"}
+  - {seg: FT1, fields: [11, 12, 22], versions: [v22], dt: [NM], plan: nm_dec, reason: "money, NM in 2.2 and CP later"}
+  - {seg: IN1, fields: [37, 38, 40, 41], versions: [v22], dt: [NM], plan: nm_dec, reason: "money, NM in 2.2 and CP later"}
+  - {seg: DG1, fields: [13], versions: [v22], dt: [NM], plan: nm_dec, reason: "outlier cost: money, NM in 2.2 and CP later"}
+  # NM of length 20: durations, offsets, quantities, strengths (decimals expected, magnitude unbounded) -> double
+  - {seg: AIG, fields: [9, 11], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}
+  - {seg: AIL, fields: [7, 9], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}
+  - {seg: AIP, fields: [7, 9], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}
+  - {seg: AIS, fields: [5, 7], dt: [NM], plan: nm_f64, reason: "NM(20) start offset / duration"}
+  - {seg: ARQ, fields: [9], dt: [NM], plan: nm_f64, reason: "NM(20) appointment duration"}
+  - {seg: SCH, fields: [9], dt: [NM], plan: nm_f64, reason: "NM(20) appointment duration"}
+  - {seg: OM1, fields: [23, 24], dt: [NM], plan: nm_f64, reason: "NM(20) turn-around / processing time"}
+  - {seg: OM2, fields: [10], dt: [NM], plan: nm_f64, reason: "NM(20) minimum meaningful increment"}
+  - {seg: OM4, fields: [4], dt: [NM], plan: nm_f64, reason: "NM(20) container volume"}
+  - {seg: INV, fields: [7, 8, 9, 10], dt: [NM], plan: nm_f64, reason: "NM(20) quantities"}
+  - {seg: RXA, fields: [6, 13], dt: [NM], plan: nm_f64, reason: "NM(20) administered amount / strength"}
+  - {seg: RXC, fields: [3, 5], dt: [NM], plan: nm_f64, reason: "NM(20) component amount / strength"}
+  - {seg: RXD, fields: [4, 8, 16, 22], dt: [NM], plan: nm_f64, reason: "NM(20) dispense amounts / strength / package size"}
+  - {seg: RXE, fields: [3, 4, 10, 16, 17, 25, 28, 39], dt: [NM], plan: nm_f64, reason: "NM(20) give / dispense amounts and strength"}
+  - {seg: RXG, fields: [5, 6, 17], dt: [NM], plan: nm_f64, reason: "NM(20) give amounts / strength"}
+  - {seg: RXO, fields: [2, 3, 11, 18, 28], dt: [NM], plan: nm_f64, reason: "NM(20) requested amounts / strength / interval"}
+  - {seg: SAC, fields: [16, 17, 18, 19, 21, 22, 23, 32, 34, 36, 38], dt: [NM], plan: nm_f64, reason: "NM(20) specimen container measures and indexes"}
+  # small integers (decision 2; unsigned, owner 2026-11-08, ISS-212): integer by definition (counter, sequence, count, days, minutes);
+  # spec length <= 4 -> uint16 (nm_u16), 5-9 digits -> uint32 (nm_u32). Negative or too large: bad, null, raw text kept
+  # frugal: ISS-212
+  - {seg: OM1, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM2, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM3, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM4, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM5, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM6, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: OM7, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sequence number (NM 4)"}
+  - {seg: RXA, fields: [1, 2], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counters (NM 4)"}
+  - {seg: RXD, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counter (NM 4)"}
+  - {seg: RXG, fields: [1, 2], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sub-ID counters (NM 4)"}
+  - {seg: AUT, fields: [8, 9], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of treatments (NM 2)"}
+  - {seg: OBR, fields: [37], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of sample containers (NM 4)"}
+  - {seg: SPM, fields: [26], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of specimen containers (NM 4)"}
+  - {seg: PSH, fields: [13, 14], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "report counts (NM 2)"}
+  - {seg: PV2, fields: [10, 11, 20], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days of stay / number of plans (NM 3, 1)"}
+  - {seg: RDF, fields: [1], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of columns per row (NM 3)"}
+  - {seg: UB2, fields: [17], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "special visit count (NM 3)"}
+  - {seg: UB1, fields: [6, 8, 9, 11], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days (NM 2-3)"}
+  - {seg: GT1, fields: [15, 28], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "priority / household size (NM 2-3)"}
+  - {seg: PES, fields: [6], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "sender sequence number (NM 2)"}
+  - {seg: PID, fields: [25], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "birth order (NM 2)"}
+  - {seg: DG1, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "outlier days (NM 3)"}
+  - {seg: DRG, fields: [6], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "outlier days (NM 3)"}
+  - {seg: IN1, fields: [33, 34, 39], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "days (NM 4)"}
+  - {seg: PR1, fields: [7, 10], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "minutes (NM 4)"}
+  - {seg: RXE, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of refills (NM 3)"}
+  - {seg: RXO, fields: [13], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "number of refills (NM 3)"}
+  - {seg: ABS, fields: [12], dt: [NM], plan: nm_u16, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "gestation period in weeks (NM 3)"}
+  # 5-9 digits, integer by definition -> uint32
+  - {seg: ARQ, fields: [3], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "occurrence number (NM 5)"}
+  - {seg: SCH, fields: [3], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "occurrence number (NM 5)"}
+  - {seg: SPM, fields: [13], dt: [NM], plan: nm_u32, approved: "owner approved 2026-11-08 (Tony Pan), unsigned", reason: "grouped specimen count (NM 6)"}
+
+# Not converted, with the reason (D19.6). The generator checks that nothing excluded is mapped in `types` or planned in the named components.
+exclusions:
+  - {types: [ST, TX, FT, GTS, varies], reason: "free text stays text; OBX.5 is typed only by OBX.2"}
+  - {types: [CX, EI, EIP, HD, PL, PT, XTN, XON, CN, PPN, PRL], reason: "identifiers that look numeric, locations and PHI: CX.1, XTN 5-8, XON 3-4, EI; PL waits for the bed table"}
+  - {types: [CE, CWE, CNE], reason: "text; only a closed table makes the code index (tables.coded_types)"}
+  - {parts: [{type: XPN, components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 14, 15]}], reason: "names are PHI; only the date components are parsed"}
+  - {parts: [{type: XAD, components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23]}], reason: "addresses are PHI; only the date components are parsed"}
+  - {parts: [{type: XCN, components: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 21, 22, 23, 24]}], reason: "names and identifiers are PHI; only the date components are parsed"}
+  - {parts: [{type: CWE, components: [2, 3, 4, 5, 6, 7, 8, 9]}, {type: CNE, components: [2, 3, 4, 5, 6, 7, 8, 9]}], reason: "text parts other than the code; DTM components of 2.7+ are not parsed"}

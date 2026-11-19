@@ -1,8 +1,8 @@
 # Batch targets (P6a; REQ-054, REQ-062, REQ-066, DES-043)
 
 The engine decodes, the target is what the batch stores. `target_columns(name)` in `core/parse/records/include/hl7core/parse/records/batch.hpp` is the one table
-mapping a plan target (`tools/data/engine_policy.yaml`) to its column type(s). A built plan whose target has no entry is a load error:
-the Python policy check (`COLUMN_TARGETS` in `tools/gen_field_engines.py`) and the C++ `value_rules` loader (`profile.cpp`).
+mapping a plan target (`tools/codegen/data/engine_policy.yaml`) to its column type(s). A built plan whose target has no entry is a load error:
+the Python policy check (`COLUMN_TARGETS` in `tools/codegen/gen_routing_tables.py`) and the C++ `value_rules` loader (`profile.cpp`).
 
 ## Column types and appenders
 Schema types: bool, int8/16/32/64, **uint8, uint16, uint32 (new, enum values appended after EXTRAS so existing values stay; uint32 ISS-212)**, float32, float64,
@@ -42,7 +42,7 @@ Float64 targets come only from a plan chosen by profile `value_rules` (`nm_f64`)
 
 ## Money and wide integers: stored form (ISS-098, decision 10; replaces decision 3 for money)
 Decision: **money is stored as `dec`** (int64 mantissa + int8 scale), not double and not int64. Money fields: the NM money overrides in
-`tools/data/engine_policy.yaml` (PV1-26/32/33/46..49, GP2-14, CM0-7, v2.2 FT1/IN1/DG1) -> plan `nm_dec`; MO -> `mo_dec`; CP.1.1 -> `cp_dec`
+`tools/codegen/data/engine_policy.yaml` (PV1-26/32/33/46..49, GP2-14, CM0-7, v2.2 FT1/IN1/DG1) -> plan `nm_dec`; MO -> `mo_dec`; CP.1.1 -> `cp_dec`
 (CP.3/4 stay float32). Wide integers (identifiers of 19+ digits are not stored; counts/offsets beyond int32) use `nm_i64` -> `int64` by a
 `value_rules` plan, exact.
 Reasons:

@@ -42,7 +42,7 @@ constexpr std::size_t fixed_width(hl7c_type t) {
 constexpr bool is_varlen(hl7c_type t) { return t == HL7C_T_STRING || t == HL7C_T_BYTES; }
 
 // TargetColumns (the stored form of a plan target, DES-043, REQ-062) and the target table kTargets come from
-// tools/data/engine_ids.yaml (generated/engine_ids.hpp, ISS-227). n == 0: no column (none, date32, b64, unknown names).
+// tools/codegen/data/engine_ids.yaml (generated/engine_ids.hpp, ISS-227). n == 0: no column (none, date32, b64, unknown names).
 // frugal: REQ-062, ISS-227
 constexpr TargetColumns target_columns(std::string_view t) {
   for (const TargetDef& d : kTargets)

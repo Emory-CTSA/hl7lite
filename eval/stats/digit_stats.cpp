@@ -11,7 +11,8 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/corpus.hpp"
+#include "hl7core/parse/framing/framing.hpp"
+#include "hl7core/io/mapped_file.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/generated/hl7/field_types.hpp"
@@ -59,7 +60,7 @@ std::vector<std::string> corpus_files(int argc, char** argv) {
 //   obx5         tokens of OBX.5 in OBX segments of type NM or NA (what the benchmark decodes); obx5_len_1 / _2_15 / _16_255 / _256plus: the same by OBX.5 length in bytes
 //   engine_<name> 1 in a type_ / obx5_type_ category: the engine that parses it
 //   obx5_type_<T> OBX.5 by its value type (OBX.2: NM, NA, ST, CWE, ...; `none` = empty, `other` = not a 2-3 letter code)
-//   type_<T>     every field except OBX.5 that the router sends to an engine (engine.hpp; fields with engine none are tokenized text and not tallied), by its HL7 data type from the lookup table field_type() (`?` = field not listed); --field-types FILE replaces the generated table (tools/hl7_field_types.py: from conformance profile XML)
+//   type_<T>     every field except OBX.5 that the router sends to an engine (engine.hpp; fields with engine none are tokenized text and not tallied), by its HL7 data type from the lookup table field_type() (`?` = field not listed); --field-types FILE replaces the generated table (tools/codegen/hl7_field_types.py: from conformance profile XML)
 //   other        tokens of every other routed (parsed) field of every segment, with other_<SEG> per segment ID (fixed 3-character codes; anything else is `other_x`)
 //   read         what was read: files, records, parse failures, segments, OBX by type code (fixed 2-3 letter codes; anything else `other`)
 // Tokens are the pieces between repetition, component and sub-component separators. Per category: kinds integer (no dot), decimal (one dot), exponent, junk (not a number, for
@@ -357,7 +358,7 @@ struct LocStat {
 // Data type of a field outside OBX.5 (OBX.5 takes OBX.2): from --field-types FILE when given, else the generated structure tables; `?` = not listed.
 std::map<std::string, std::vector<std::string>> g_field_types;  // --field-types FILE: replaces the table below
 
-// Loads `SEG<TAB>N<TAB>TYPE` lines (tools/hl7_field_types.py makes them from conformance profile XML). False when the file cannot be read.
+// Loads `SEG<TAB>N<TAB>TYPE` lines (tools/codegen/hl7_field_types.py makes them from conformance profile XML). False when the file cannot be read.
 bool load_field_types(const char* path) {
     std::ifstream in(path);
     if (!in) return false;
@@ -380,7 +381,7 @@ const char* field_type(std::string_view seg, std::size_t n, unsigned vi) {
         if (f == g_field_types.end() || n >= f->second.size() || f->second[n].empty()) return "?";
         return f->second[n].c_str();
     }
-    // the generated HAPI structure tables (tools/gen_field_engines.py), for the HL7 version of the message (MSH-12; 2.5.1 when absent)
+    // the generated HAPI structure tables (tools/codegen/gen_routing_tables.py), for the HL7 version of the message (MSH-12; 2.5.1 when absent)
     std::uint32_t tag = 0;
     for (std::size_t k = 0; k < seg.size() && k < 4; ++k) tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(seg[k])) << (8 * k);
     const auto* b = hl7core::generated::kFieldTypes;

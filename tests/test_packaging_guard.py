@@ -30,7 +30,7 @@ def test_sdist_tree_keeps_nested_bench_headers(tmp_path):
     assert (tmp_path / "eval/benches/c/include/hl7core/eval/benches/c/scan_c.h").is_file()
     assert (tmp_path / "eval/benches/c/src/scan.cpp").is_file()
     assert not (tmp_path / "eval/benches/micro").exists() and not (tmp_path / "eval/tests/core").exists()
-    assert not (tmp_path / "core/tools").exists()
+    assert not (tmp_path / "tools").exists()
 
 
 def test_packaging_env_forces_a_run(monkeypatch):

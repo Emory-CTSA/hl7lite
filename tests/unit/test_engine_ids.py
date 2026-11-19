@@ -3,9 +3,9 @@ import re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 import gen_engine_ids as E  # noqa: E402
-import gen_field_engines as G  # noqa: E402
+import gen_routing_tables as G  # noqa: E402
 
 PINNED = ["none", "i16", "i32", "i64", "f32", "f64", "dt", "dec", "u16", "u32", "tod", "code", "cmp"]   # ids stored in the committed .h7fe file: append-only; "u32" (9) built again 2026-11-08 (ISS-212)
 
@@ -21,7 +21,7 @@ def test_ids_are_append_only():  # frugal: verifies REQ-060
 def test_targets_match_policy_and_routing_tables():  # frugal: verifies ISS-227
     import yaml
     names = [t["name"] for t in E.targets()]
-    assert names == yaml.safe_load((ROOT / "tools/data/engine_policy.yaml").read_text())["targets"]
+    assert names == yaml.safe_load((ROOT / "tools/codegen/data/engine_policy.yaml").read_text())["targets"]
     routing = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
     m = re.search(r"kRoutingTargets\[\] = \{([^}]*)\}", routing)
     assert [s.strip().strip('"') for s in m.group(1).split(",")] == names   # replaces the static_assert in extract.cpp
@@ -43,11 +43,11 @@ def test_retired_engine_is_rejected_by_the_policy_check(tmp_path):  # frugal: ve
     edir = ROOT / "core/parse/dispatch/engines/include/hl7core/parse/dispatch/engines"
     assert "U32 = IntEngine<std::uint32_t, EngineId::u32" in (edir / "int_engine.hpp").read_text()
     assert re.search(r"EngineList<[^>]*\bU32\b", (edir / "registry.hpp").read_text())
-    raw = yaml.safe_load((ROOT / "tools/data/engine_policy.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "tools/codegen/data/engine_policy.yaml").read_text())
     assert G.check_policy(copy.deepcopy(raw))["plans"]["nm_u32"]["entries"][0]["engine"] == "u32"
     with pytest.raises(G.PolicyError, match="'u32' is retired"):   # synthetic retired entry
         G.check_policy(copy.deepcopy(raw), retired=["u32"])
-    ids = yaml.safe_load((ROOT / "tools/data/engine_ids.yaml").read_text())
+    ids = yaml.safe_load((ROOT / "tools/codegen/data/engine_ids.yaml").read_text())
     f = tmp_path / "ids.yaml"
     f.write_text(yaml.safe_dump({**ids, "retired": ["u32"]}))
     assert E.retired(f) == ["u32"]   # the retired set is read from engine_ids.yaml

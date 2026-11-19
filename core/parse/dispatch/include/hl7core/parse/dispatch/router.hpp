@@ -1,5 +1,5 @@
 // Engine router, levels 1 and 2 (D11, REQ-055): which value engine decodes a field, from OBX.2 for OBX.5 (level 1) and from the
-// HL7 version, segment and field number (level 2, generated tables, tools/gen_field_engines.py). Level 0 (profile value_rules) is
+// HL7 version, segment and field number (level 2, generated tables, tools/codegen/gen_routing_tables.py). Level 0 (profile value_rules) is
 // Resolver::plan_for in recipe.hpp. Opt-in extraction layer: parse(), the tokenizer and the index never call it.
 #pragma once
 
@@ -21,7 +21,7 @@ namespace hl7core {
 // A plan is a short list of PlanEntry {comp, sub, engine, target}: comp 0 = the engine streams the whole field; comp c / sub s =
 // component c / subcomponent s (sub 0 = the component text with its subcomponents). A field entry of the table is one plan id.
 // Plans that use an engine that is not built (dec, i64, tod, code, cmp, date32, b64) resolve to the empty plan. File layout and the
-// perfect hash: tools/gen_field_engines.py. Level 2 (and level 1 through OBX.2) of the router; slicing a field is slicer.hpp.
+// perfect hash: tools/codegen/gen_routing_tables.py. Level 2 (and level 1 through OBX.2) of the router; slicing a field is slicer.hpp.
 
 struct PlanEntry {
   std::uint8_t comp = 0, sub = 0, engine = 0, target = 0;   // engine: EngineId value, 255 = not in engine_ids.yaml; target: index into kRoutingTargets
@@ -99,7 +99,7 @@ inline std::uint32_t routing_key(std::string_view s) {
   return k;
 }
 
-// Writes the H7FE2 bytes of `spec` (same bytes as tools/gen_field_engines.py for the same content). Errors: bad_layout (a width
+// Writes the H7FE2 bytes of `spec` (same bytes as tools/codegen/gen_routing_tables.py for the same content). Errors: bad_layout (a width
 // does not fit, a key is zero or repeated, a plan id is out of range, a name is too long).
 RoutingErr build_routing(const RoutingSpec& spec, std::vector<std::uint8_t>& out);
 

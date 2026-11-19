@@ -53,7 +53,7 @@ loader and YAML tool, `Resolver::engine_for`, `core/tests/router_test.cpp`. Thes
 > missing lengths are no longer a gap. The HAPI extractor and `schema/hl7_structures/` stay in the repo; a test pins the fields where the
 > two sources give different engines. The numbers below are the HAPI measurements, kept as the record of how the design was reached.
 
-`tools/gen_hl7_structures.py` parses the `this.add(TYPE.class, required, reps, length, ..., "name")` lines of a hapi-hl7v2 checkout
+`tools/codegen/gen_hl7_structures.py` parses the `this.add(TYPE.class, required, reps, length, ..., "name")` lines of a hapi-hl7v2 checkout
 (`v2.6.0-2`) into `schema/hl7_structures/vNN.yaml`: v2.1, 2.2, 2.3, 2.3.1, 2.4, 2.5, 2.5.1, 2.6, 2.7, 2.8, 2.8.1. HAPI has no source for
 2.7.1 or 2.8.2 (the module is empty in git; 2.8.2 does not exist there). Composite component types come from `getTyped(i, T.class)`.
 
@@ -138,7 +138,7 @@ miss-probe only for segments with no parsed field (they are absent from the hash
 
 ### 5.5 Plans per type, not per field (recommended)
 Which composites have parsed parts is policy, not derivable from each version's component lists (CWE/CNE gain DTM components in 2.7;
-XTN/XON have identifier-like NM). So the generator reads a small hand-written policy file (for example `tools/data/engine_policy.yaml`) and
+XTN/XON have identifier-like NM). So the generator reads a small hand-written policy file (for example `tools/codegen/data/engine_policy.yaml`) and
 builds a **type-to-plan table** of about 25 entries per version:
 
 ```cpp
@@ -150,7 +150,7 @@ struct Plan { uint8_t n; PlanEntry e[kMax]; };    // kMax set by the generator (
 Examples: NM `{0,0,f32}`; CQ `{1,0,f32}`; TS `{1,0,dt}`; SN `{1,0,cmp}`,`{2,0,f32}`,`{4,0,f32}`; CP `{1,1,f64}`,`{3,0,f32}`,`{4,0,f32}`
 (component 1 is an MO, whose amount is subcomponent 1 and is money: **double**, not float32 and not `dec`, decision 3 of 2026-10-27); XCN (nested dates) `{17,1,dt}`,`{17,2,dt}`,`{19,1,dt}`,`{20,1,dt}`.
 The entry also carries the stored target (D20), so the generated struct is `{comp, sub, engine, target}` (4 bytes). Plans whose engine is not built (`dec`, `i64`, `tod`, `code`, `cmp`, `date32`, `b64`) are
-accepted by the generator and flagged unbuilt; the router returns none for them. The policy is `tools/data/engine_policy.yaml`, the tables are listed in `docs/FIELD_PLANS.md`.
+accepted by the generator and flagged unbuilt; the router returns none for them. The policy is `tools/codegen/data/engine_policy.yaml`, the tables are listed in `docs/FIELD_PLANS.md`.
 Policy is written in terms of types (`XCN: {17: DR, 19: TS, 20: TS}`, `DR: {1: TS, 2: TS}`, `TS: {1: DTM}`); the generator flattens it and asserts
 depth <= component + subcomponent. Each entry has its own engine; there is **no** rule that subcomponents of a component share an engine
 (that was a simplification for a packed bitmask and is withdrawn).

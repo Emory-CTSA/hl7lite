@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "hl7core/corpus.hpp"
+#include "hl7core/parse/framing/framing.hpp"
 
 namespace testutil {
 

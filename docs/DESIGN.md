@@ -65,7 +65,7 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   throwing `Session::add`. Defaults put a fold step within about K of the rollback (01:59 EDT -> 01:00:30
   EST); the owner's 01:50 -> 01:00 is a late message.
   Rule 5 as built (ISS-268; plan `.frugal/plans/fold-content-impl.md`). Roles: the field plan marks the time fields that carry
-  message content: OBR-7 start, OBR-8 end, OBX-14 start (data: `tools/data/engine_policy.yaml`; H7FE2 role block through the
+  message content: OBR-7 start, OBR-8 end, OBX-14 start (data: `tools/codegen/data/engine_policy.yaml`; H7FE2 role block through the
   reserved header fields u16@14 count, u32@44 offset; an older file reads as no roles, so rule 5 never applies). Only the
   resolver reads them (`RoutingTable::builtin()`), never an engine or a profile key. `TimeResolver::resolve_cell` (rule 4, rule 5,
   rule 6) is what `PlanExtractor::dt_token` and Session's `dtime` call. The first fold cell rule 4 cannot settle triggers one scan
@@ -113,7 +113,7 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
 ## Router, plan extractor and extras (hl7core)
 
 Detail lives in the linked docs; this is the map.
-- Router (REQ-055, REQ-064): per-version tables generated from `tools/data/engine_policy.yaml` map (segment, field) and OBX.2 type to a plan (a list of engine-decoded components); `slice_field` dispatches by `PlanRef` shape (ISS-085). See docs/ROUTER_DESIGN_DISCUSSION.md, docs/FIELD_PLANS.md.
+- Router (REQ-055, REQ-064): per-version tables generated from `tools/codegen/data/engine_policy.yaml` map (segment, field) and OBX.2 type to a plan (a list of engine-decoded components); `slice_field` dispatches by `PlanRef` shape (ISS-085). See docs/ROUTER_DESIGN_DISCUSSION.md, docs/FIELD_PLANS.md.
 - Engines: i16, i32, u16, f32, f64, dt, tod, code, cmp, i64, dec. `date32` and `b64` are target names with no engine. See docs/ENGINES.md. Money is stored as `dec` (ISS-098; docs/BATCH_TARGETS.md).
 - Plan extractor (REQ-055, REQ-066): `PlanExtractor` decodes into typed batch columns and stores everything else as text. Extras convention: one `{segment, set_id, field, repetition, component, subcomponent, raw}` child per undecoded value, 0-based repetition/component/subcomponent, -1 = the whole. See docs/EXTRACT_WIRING.md.
 - Store sequence (ISS-310, CON-010): `PlanExtractor::store_record` checks the binding against the batch (an extras column; every column covered by exactly one item or the extras column; row-metadata column types; no `record_length` item above INT32_MAX bytes), resolves text items (ISS-229), then parses, begins, stores and counts; it returns an error kind and position. `hl7c_parse_plan_extractor_store` checks its arguments, forwards, and maps the kind to `HL7C_E_BINDING`/`HL7C_E_RANGE`/`HL7C_E_PARSE`.

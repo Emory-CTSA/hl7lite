@@ -24,7 +24,7 @@ inline constexpr TierSet kBoundaryTiers =
 #endif
 inline constexpr SimdTier kBoundaryTier = pick(kMaxTier, kBoundaryTiers);
 
-// find_boundary on tier R, one of kBoundaryTiers (defined in corpus.cpp for each).
+// find_boundary on tier R, one of kBoundaryTiers (defined in framing.cpp for each).
 template <SimdTier R>
 std::size_t find_boundary_tier(const char* base, std::size_t n, std::size_t scan);
 

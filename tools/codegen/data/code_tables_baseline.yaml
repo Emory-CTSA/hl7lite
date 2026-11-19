@@ -1,0 +1,8 @@
+# Suspicious or repeated codes dropped by tools/codegen/gen_code_tables.py in the live hl7spec YAML (counts by kind).
+# The live test fails when a count grows; lower it when the spec is repaired.
+by_kind:
+  long: 1
+  prose: 154
+  punct: 18
+  space: 142
+warnings: 315

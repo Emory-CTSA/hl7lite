@@ -10,8 +10,8 @@ import hl7core_pybuild as pb  # noqa: E402
 
 
 def _tree(tmp_path, with_mods=True, src_newer=False):
-    (tmp_path / "core/src").mkdir(parents=True)
-    src = tmp_path / "core/src/a.cpp"
+    (tmp_path / "core/parse").mkdir(parents=True)
+    src = tmp_path / "core/parse/a.cpp"
     src.write_text("x")
     stage = tmp_path / "bt/python/hl7core"
     stage.mkdir(parents=True)
@@ -35,7 +35,7 @@ def test_missing(tmp_path):  # frugal: verifies REQ-073
 
 def test_stale(tmp_path):  # frugal: verifies REQ-073
     msg = pb.check("bt", _tree(tmp_path, src_newer=True))
-    assert "older than core/src/a.cpp" in msg and "cmake --build bt" in msg and "\n" not in msg
+    assert "older than core/parse/a.cpp" in msg and "cmake --build bt" in msg and "\n" not in msg
 
 
 def test_installed_optout():  # frugal: verifies REQ-073
@@ -58,7 +58,7 @@ def test_direct_path_run_uses_the_staged_build():  # frugal: verifies REQ-073
 
 def _two_module_tree(tmp_path, core_t, bench_t, touch):
     """Own sources per module: touch maps a source path to its mtime; others are old."""
-    paths = ["core/src/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "eval/benches/c/src/scan.cpp",
+    paths = ["core/parse/a.cpp", "bindings/python/src/bindings.cpp", "bindings/python/src/bench.cpp", "eval/benches/c/src/scan.cpp",
              "bindings/python/src/testing.cpp"]
     for rel in paths:
         f = tmp_path / rel
@@ -110,7 +110,7 @@ def test_bench_source_newer_than_bench_is_stale(tmp_path):  # frugal: verifies R
 
 
 def test_shared_source_flags_the_older_module(tmp_path):  # frugal: verifies REQ-073
-    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/src/a.cpp": 2000})
+    root = _two_module_tree(tmp_path, core_t=3000, bench_t=1000, touch={"core/parse/a.cpp": 2000})
     assert "_bench" in pb.check("bt", root)
 
 

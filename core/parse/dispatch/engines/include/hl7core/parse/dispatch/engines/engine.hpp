@@ -42,7 +42,7 @@
 
 namespace hl7core {
 
-// EngineId, kEngineIdCount and kEngineNames are generated from tools/data/engine_ids.yaml (REQ-060).
+// EngineId, kEngineIdCount and kEngineNames are generated from tools/codegen/data/engine_ids.yaml (REQ-060).
 enum class ValueKind : std::uint8_t { none = 0, i16, i32, i64, f32, f64, epoch_ns, u16, u32, tod_ns, code_idx, cmp_op, dec };
 
 

@@ -49,7 +49,7 @@
 #endif
 
 #include "hl7core/parse/records/batch.hpp"
-#include "hl7core/corpus.hpp"
+#include "hl7core/parse/framing/framing.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/parse/parsers/text.hpp"

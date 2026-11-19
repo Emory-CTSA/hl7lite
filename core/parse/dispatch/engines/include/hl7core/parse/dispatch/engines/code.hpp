@@ -1,4 +1,4 @@
-// Closed HL7 code tables for the `code` engine (ISS-080): the dictionaries generated per version by tools/gen_code_tables.py
+// Closed HL7 code tables for the `code` engine (ISS-080): the dictionaries generated per version by tools/codegen/gen_code_tables.py
 // (generated/code_tables.hpp) and the view the engine is built from.
 //
 // A dictionary is an ordered list of codes. The engine stores a code index: 0 = absent (no token), 1 = not in the table, 2 + position = the

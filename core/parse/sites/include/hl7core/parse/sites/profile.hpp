@@ -29,7 +29,7 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 // One code per validation class (REQ-019) plus the structural failures that precede them.
 // The one list (frugal: ISS-225): enum, count and names derive from it; append only.
 // The last three are coding-table pins (REQ-038), reported by the pin loader load_pinned_coding() in
-// core/tools/profile/coding_compile.hpp, never by load_profile(); the run-time reader CodingTable::load is in coding.hpp.
+// tools/codegen/profile/coding_compile.hpp, never by load_profile(); the run-time reader CodingTable::load is in coding.hpp.
 #define HL7CORE_PROFILE_ERRORS(X) \
   X(ok) \
   X(json_syntax)         /* not valid JSON (offset is set) */ \
@@ -263,7 +263,7 @@ struct TzSpec {
   int sender_stats_half_life_hours = 24;  // 1..8760: half-life of a sender's learned delay and gap (DES-049 rule 3)
 };
 
-// A pinned coding table (REQ-038): the pin loader load_pinned_coding() (core/tools/profile/coding_compile.hpp) opens `file` and
+// A pinned coding table (REQ-038): the pin loader load_pinned_coding() (tools/codegen/profile/coding_compile.hpp) opens `file` and
 // checks version and hash; the run-time reader is CodingTable::load(ptr, size, expect) in coding.hpp.
 struct CodingRef {
   std::string id, version, sha256, file;

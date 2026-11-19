@@ -26,12 +26,12 @@ def repo(tmp_path):
 def _gen_args(tmp, sdir, lock):
     o = tmp / "out"
     o.mkdir(exist_ok=True)
-    return [sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(lock),
+    return [sys.executable, str(ROOT / "tools/codegen/gen_routing_tables.py"), "--spec", str(sdir), "--lock", str(lock),
             "--types-header", str(o / "ft.hpp"), "--table", str(o / "v1.h7fe"), "--routing-header", str(o / "rt.hpp"), "--routing-table", str(o / "v2.h7fe")]
 
 
 def _render_args(tmp, sdir, lock):
-    return [sys.executable, str(ROOT / "tools/render_field_tables.py"), "--spec", str(sdir), "--lock", str(lock), "--out", str(tmp / "FE.md"),
+    return [sys.executable, str(ROOT / "tools/codegen/render_field_tables.py"), "--spec", str(sdir), "--lock", str(lock), "--out", str(tmp / "FE.md"),
             "--plans-out", str(tmp / "FP.md")]
 
 

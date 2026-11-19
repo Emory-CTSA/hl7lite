@@ -8,12 +8,12 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gen_field_engines as G  # noqa: E402
+import gen_routing_tables as G  # noqa: E402
 import hl7spec_mini  # noqa: E402
 
-POLICY_TEXT = (ROOT / "tools/data/engine_policy.yaml").read_text()
+POLICY_TEXT = (ROOT / "tools/codegen/data/engine_policy.yaml").read_text()
 M32 = 0xFFFFFFFF
 
 
@@ -36,7 +36,7 @@ def raw():
     return copy.deepcopy(yaml.safe_load(POLICY_TEXT))
 
 
-# ---- an independent reader of the bytes (written from the layout comment in gen_field_engines.py, sharing no code with it) ----------------------
+# ---- an independent reader of the bytes (written from the layout comment in gen_routing_tables.py, sharing no code with it) ----------------------
 def mix(x):
     x = (x * 0x9E3779B1) & M32
     x ^= x >> 15
@@ -264,7 +264,7 @@ def test_build_is_deterministic(sdir, pol, built, tmp_path):  # frugal: verifies
     for i in range(2):
         o = tmp_path / str(i)
         o.mkdir()
-        subprocess.run([sys.executable, str(ROOT / "tools/gen_field_engines.py"), "--spec", str(sdir), "--lock", str(o / "l"), "--types-header", str(o / "b.hpp"),
+        subprocess.run([sys.executable, str(ROOT / "tools/codegen/gen_routing_tables.py"), "--spec", str(sdir), "--lock", str(o / "l"), "--types-header", str(o / "b.hpp"),
                         "--table", str(o / "t1"), "--routing-header", str(o / "r.hpp"), "--routing-table", str(o / "t2"), "--allow-lock-mismatch"], check=True, cwd=ROOT, capture_output=True)
         outs.append({f.name: f.read_bytes() for f in o.iterdir()})
     assert outs[0] == outs[1] and outs[0]["t2"] == built["file"]
@@ -276,7 +276,7 @@ def test_committed_files_match_each_other_and_the_policy():  # frugal: verifies 
     hdr = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/routing_tables.hpp").read_text()
     blob = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", re.search(r"kRoutingFile\[\d+\] = \{(.*?)\};", hdr, re.S)[1]))
     assert blob == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes()
-    assert f"policy sha256 {hashlib.sha256(POLICY_TEXT.encode()).hexdigest()}" in hdr, "engine_policy.yaml changed: rerun tools/gen_field_engines.py"
+    assert f"policy sha256 {hashlib.sha256(POLICY_TEXT.encode()).hexdigest()}" in hdr, "engine_policy.yaml changed: rerun tools/codegen/gen_routing_tables.py"
     r = Reader(blob)
     assert [n for n, *_ in r.plans] == re.search(r"kRoutingPlanNames\[\] = \{(.*?)\};", hdr)[1].replace('"', "").split(", ")
 
@@ -421,7 +421,7 @@ live = pytest.mark.skipif(os.environ.get("HL7SPEC_CHECK") != "1" or LIVE is None
 def test_live_tables_are_current_and_cover_the_listed_cases():  # frugal: verifies REQ-064
     pol = G.load_policy()
     t = G.build_tables(LIVE, pol)
-    assert t["file"] == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes(), "hl7spec YAML or policy changed: rerun tools/gen_field_engines.py"
+    assert t["file"] == (ROOT / "core/generated/hl7/field_engines.v2.h7fe").read_bytes(), "hl7spec YAML or policy changed: rerun tools/codegen/gen_routing_tables.py"
     r = Reader(t["file"])
     assert t["dropped_over_96"] == 0 and len(t["plans"]) < 64
     for v in ("v23", "v24", "v25", "v251", "v26", "v28", "v291"):

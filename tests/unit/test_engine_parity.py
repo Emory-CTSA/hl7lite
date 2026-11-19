@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tools" / "codegen"))
 import gen_engine_parity as G  # noqa: E402
 
-SPEC = G.load(ROOT / "tools/data/engine_parity.yaml")
+SPEC = G.load(ROOT / "tools/codegen/data/engine_parity.yaml")
 CORE = "\n".join(p.read_text(errors="replace") for p in (ROOT / "core").rglob("*") if p.suffix in (".hpp", ".cpp", ".h"))
 TESTS = "\n".join(p.read_text(errors="replace") for p in (ROOT / "eval/tests/core").glob("*.cpp"))
 BENCH = "\n".join((ROOT / "eval/benches/micro" / f).read_text() for f in ("simd_bench.cpp", "floats_bench.cpp", "ints_bench.cpp", "doubles_bench.cpp", "time_bench.cpp", "engines_bench.cpp"))
@@ -18,7 +18,7 @@ CELLS = [(r["id"], c) for r in SPEC["rows"] for c in SPEC["columns"]]
 
 # frugal: verifies REQ-058
 def test_doc_is_current():
-    assert (ROOT / "docs/ENGINE_PARITY.md").read_text() == G.render(SPEC), "run tools/gen_engine_parity.py"
+    assert (ROOT / "docs/ENGINE_PARITY.md").read_text() == G.render(SPEC), "run tools/codegen/gen_engine_parity.py"
 
 
 # frugal: verifies REQ-058

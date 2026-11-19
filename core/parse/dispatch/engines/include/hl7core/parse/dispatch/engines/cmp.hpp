@@ -4,7 +4,7 @@
 // owner decision 2026-11-08). That plan is the one SN path: the whole-field decode_sn was removed in step 5d once the SN fixtures passed
 // through `sn_cmp` (ISS-215, owner decision 2026-11-07).
 //
-// CmpOp / SnSep and their texts (kCmpOpText, kSnSepText) are generated from tools/data/engine_ids.yaml `code_tables` (engine_ids.hpp) and
+// CmpOp / SnSep and their texts (kCmpOpText, kSnSepText) are generated from tools/codegen/data/engine_ids.yaml `code_tables` (engine_ids.hpp) and
 // named through the C ABI by hl7c_enum_name(HL7C_ENUM_SN_COMPARATOR / HL7C_ENUM_SN_SEPARATOR, code). Not HL7 numbered tables.
 //
 // Tokens are case-sensitive ASCII. Errors are values; no allocation, nothing throws.

@@ -29,13 +29,13 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 1. Write the type in `engine.hpp` (header-only, thin: call the existing decoder, map its counters to `ValueCount`, no logic
    of its own beyond that). Stateless engines ignore the context; others keep a pointer to what they need (see `DtEngine`).
-2. Append the name to `tools/data/engine_ids.yaml` (append-only; ids are stored in table files), run `tools/gen_engine_ids.py` (it writes `generated/engine_ids.hpp`: `EngineId`, `kEngineNames`, `kEngineIdCount`), and add the `ValueKind`.
+2. Append the name to `tools/codegen/data/engine_ids.yaml` (append-only; ids are stored in table files), run `tools/codegen/gen_engine_ids.py` (it writes `generated/engine_ids.hpp`: `EngineId`, `kEngineNames`, `kEngineIdCount`), and add the `ValueKind`.
 3. Append the type to `Engines` (the only list). `static_assert(Engine<E>)` and the distinct-id check run at compile time.
 4. Run `engines: generic conformance over every registered engine` (ctest). It needs no edit: it takes every token of the
    pool in `eval/tests/core/engine_test.cpp` (add shapes your type cares about), alone, wrapped in separators, as uniform arrays of
    2..64 tokens, with one corrupted token at every position, as random soup, at six capacities, in exact-size buffers
    (run the `asan` preset) with a canary past `cap`. Counts, values (bitwise) and, for `dt`, first bad position and `TimeErr` must equal the oracle's.
-5. Add the data types it serves to `tools/data/engine_policy.yaml` (plans; `tools/gen_field_engines.py` compiles it) and its benchmark rows
+5. Add the data types it serves to `tools/codegen/data/engine_policy.yaml` (plans; `tools/codegen/gen_routing_tables.py` compiles it) and its benchmark rows
    `engine/<name>/<regime>`; check that the adapter inlines (benchmark rows unchanged within noise).
 6. Register the requirement/design items first (`frugal-capture`), then put `frugal: REQ-nnn` on the type.
 
@@ -48,7 +48,7 @@ engine per field; everything generic (conformance test, batch builders, reports)
 
 ## P5 engines (ISS-079, ISS-080, ISS-081)
 
-Ids are append-only (`tod` 10, `code` 11, `cmp` 12). Their plans in `tools/data/engine_policy.yaml` are built
+Ids are append-only (`tod` 10, `code` 11, `cmp` 12). Their plans in `tools/codegen/data/engine_policy.yaml` are built
 (`tod_whole`, `code_hl7`, `code_c1`, `tristate`, `sn_cmp`); `unbuilt_engines` is down to `date32`, `b64` (`dec`, `i64`: see below). Scalar oracles and benchmark
 rows (`eval/benches/micro/engines_bench.cpp`, `engine/<variant>/<shape>`: `ref` = oracle loop, `eng` = the engine, `full`/`sn` = companions) are in
 `docs/ENGINE_PARITY.md`; tests are `eval/tests/core/{tod,code,cmp}_test.cpp` plus the generic conformance (`engine_test.cpp`), which now also runs `Code8`.
@@ -63,7 +63,7 @@ profile). Errors reuse `TimeErr`: `bad_char` (grammar, a fraction on anything bu
 and a `TodCount` (errors by class, accepted by digit count 2/4/6, fractions, offsets). The oracle is `parse_tod_reference`; `parse_tod` reads HHMMSS
 (with or without fraction/offset) through a 4-byte and a 2-byte SWAR load and falls back to the oracle for every other or invalid token.
 
-**code** (`code.hpp`, `CodeEngine<T>` in `engine.hpp`, `tools/gen_code_tables.py`). Closed HL7 tables (`kind: hl7` in `tables.yaml`) -> dictionary
+**code** (`code.hpp`, `CodeEngine<T>` in `engine.hpp`, `tools/codegen/gen_code_tables.py`). Closed HL7 tables (`kind: hl7` in `tables.yaml`) -> dictionary
 index: **0 = absent** (no token; the column default), **1 = not in the table**, **2 + position** of the code in the spec's order for that version. Every
 non-empty token is stored (output aligned with the tokens) and counted in `parsed`; unknown ones are index 1 and also counted in `ValueCount::unknown`.
 Width: `u8` when the dictionary has at most 254 codes (`code_width() == 1`), else `u16`; `Code16` is the registered engine, `Code8` the same template
@@ -76,7 +76,7 @@ the length (a scan up to 4 codes); the oracle is the linear scan.
 Generated `generated/code_tables.hpp` (per version, identical dictionaries stored once). **Spec defects**: a "code" with whitespace, a comma,
 semicolon, parenthesis or quote, over 30 characters, empty, or a bare prose word (`The`, `of-range`, `reporting.`; prose parsed into table 0125 in 2.6,
 descriptions as codes in 0209, wrapped text) is dropped from the dictionary and listed in the generator's warnings (`--warnings`); a repeated code keeps its
-first position. The generator never fails on them; `tools/data/code_tables_baseline.yaml` records the counts (the opt-in live test fails when one
+first position. The generator never fails on them; `tools/codegen/data/code_tables_baseline.yaml` records the counts (the opt-in live test fails when one
 grows; the header repeats the total). In the pinned spec only 14 of the 279 tables of 2.3 carry `kind: hl7`, so 2.3 gets few dictionaries (OBX.2/table
 0125 has none there: reported to hl7spec).
 
@@ -86,7 +86,7 @@ and SN.3 to the target `sn_sep` (engine `cmp`, `sn_sep()` in cmp.hpp; ISS-232, o
 comparator, float32 SN.2, uint8 separator, float32 SN.4. SN.3 (HL7 type ST) codes: 1 `-`, 2 `+`, 3 `/`, 4 `.`, 5 `:`; an empty SN.3 is null; any
 other text is null, counted `bad`, and kept as text (extras at its position, or the raw-text sibling) like other undecodable parts. With no cmp
 group a lone uint8 column takes SN.3 (`sn_sep` alone). Both code tables (SN.1 comparator, SN.3 separator; not HL7 numbered tables, the values come
-from the SN definition) are declared once in `tools/data/engine_ids.yaml` `code_tables`, generated into `engine_ids.hpp` (`CmpOp`/`kCmpOpText`,
+from the SN definition) are declared once in `tools/codegen/data/engine_ids.yaml` `code_tables`, generated into `engine_ids.hpp` (`CmpOp`/`kCmpOpText`,
 `SnSep`/`kSnSepText`; cmp.hpp static_asserts its switches against them) and named through the C ABI by `hl7c_enum_name(HL7C_ENUM_SN_COMPARATOR /
 HL7C_ENUM_SN_SEPARATOR, code)` (code 0 = ""; Python `_core.sn_comparator_names()` / `sn_separator_names()`). The plan is the one SN path: the whole-field `decode_sn` (with `SnValue`, `SnCount`,
 `SnErr`) was removed in step 5d after the SN fixtures (comparator, num1, separator/suffix, num2) passed through `sn_cmp` (ISS-215; extract_test.cpp

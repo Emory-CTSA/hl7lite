@@ -45,7 +45,7 @@ add_test(NAME no_double_number_api
 # Shape counters (REQ-049): their own binary, because HL7CORE_NUMBER_STATS changes text.hpp's inline code.
 # number_digest (ISS-197): test/profiling tool, FNV-1a over decoded number bits; not in the library or C ABI.
 add_executable(number_digest number_digest.cpp)
-target_link_libraries(number_digest PRIVATE hl7core)
+target_link_libraries(number_digest PRIVATE hl7core hl7core_io)
 add_test(NAME number_digest
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:number_digest> -DFIXTURE=${PROJECT_SOURCE_DIR}/tests/fixtures/vitals.hl7
             -P ${CMAKE_CURRENT_SOURCE_DIR}/number_digest.cmake)
@@ -178,7 +178,8 @@ if(HL7CORE_BUILD_SCHEMAGEN)
         cmake_parse_arguments(A "" "MODE;VARIANT;RC;TEXT;SCHEMA_DIR" "" ${ARGN})
         set(args -DSCHEMAGEN=$<TARGET_FILE:schemagen> -DMODE=${A_MODE} -DEXPECT_RC=${A_RC}
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/sg_${name}
-                 -DCOMMITTED=${HL7CORE_GENERATED_DIR}/hl7core/generated/records)
+                 -DCOMMITTED=${HL7CORE_GENERATED_DIR}/hl7core/generated/records
+                 -DCOMMITTED_DDL=${PROJECT_SOURCE_DIR}/tools/pipeline/ddl)
         if(A_VARIANT)
             list(APPEND args -DVARIANT=${SG}/${A_VARIANT})
         endif()

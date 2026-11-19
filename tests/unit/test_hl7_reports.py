@@ -16,7 +16,7 @@ def sdir(tmp_path_factory):
 
 
 def run(tool, sdir, out, *extra):
-    subprocess.run([sys.executable, str(ROOT / "tools" / tool), "--spec", str(sdir), "--out", str(out), *extra], check=True, cwd=ROOT, capture_output=True)
+    subprocess.run([sys.executable, str(ROOT / "tools" / "codegen" / tool), "--spec", str(sdir), "--out", str(out), *extra], check=True, cwd=ROOT, capture_output=True)
     return out.read_text()
 
 
