@@ -14,6 +14,8 @@
   - validate: probably useful; the YAML specification (schema/*.yaml, the hl7 spec) may drive it.
   - tree: unsure what an hl7core tree would be or who would use it.
   - render: useful for round-tripping (lossless L1 round-trip, REQ-014); likely needs a real use case first.
+* next edit of cabi/include/hl7core/cabi/hl7core_c.h (owner 2026-11-19): its comment "(corpus.hpp RecordSplitter)" should name
+  hl7core/parse/framing/framing.hpp (corpus.hpp became tools/io mapped_file.hpp in step-10 S7). Comment only; pinned abi7 copy stays.
 * register-pressure audit of the other hot loops (owner 2026-11-18). ISS-382 found that parse_impl's block loop kept its values on
   the stack because an inlined cold helper (`grow`) could allocate; moving it out of line (noinline, never `cold`), marking its call
   `[[unlikely]]`, carrying one fewer value between blocks and filling seg_term after the scan cut parse instructions 3-13%

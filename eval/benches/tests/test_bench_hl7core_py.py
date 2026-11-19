@@ -316,14 +316,26 @@ def test_hl7core_py_full_rows_group_labels(tmp_path):
 def test_glue_contestant_full_take_smoke(tmp_path, name):
     pytest.importorskip("hl7core")
     pytest.importorskip("numpy")
-    if not (run_bench.ROOT / "build" / "glue" / "libhl7core_c.so").exists():
-        pytest.skip("build/glue not built")
     _, lst = S.group_corpus(tmp_path, 20)
-    try:
-        rows = {g: S.group_child(tmp_path, lst, name, "full-take", g) for g in (1, 8)}
-    except SystemExit:
-        pytest.skip("glue does not load")
+    rows = S.glue_rows(tmp_path, lst, name)
     for g, r in rows.items():
         assert r["group"] == g and r["messages"] == 20 and r["errors"] == 0
         assert r["semantics"] == "full-take/1" and r["layer"] == "app" and r["version"].startswith(name)
     assert name not in run_bench.DEFAULT_PY and (name, "full-take") in run_bench.GROUPABLE
+
+
+def test_glue_built_but_not_loading_fails_not_skips(tmp_path, monkeypatch):
+    # regression: a stale build/glue (pre-ABI-7 libhl7core_c.so) was reported as a skip, hiding the broken build
+    (tmp_path / "build" / "glue").mkdir(parents=True)
+    (tmp_path / "build" / "glue" / "libhl7core_c.so").write_bytes(b"")
+    monkeypatch.setattr(run_bench, "ROOT", tmp_path)
+
+    def no_load(*a, **k):
+        raise SystemExit("hl7c_abi_version 6, expected 7")
+
+    monkeypatch.setattr(run_bench, "child_run", no_load)
+    with pytest.raises(pytest.fail.Exception, match="does not load"):
+        S.glue_rows(tmp_path, tmp_path / "list.txt", "glue-x")
+    (tmp_path / "build" / "glue" / "libhl7core_c.so").unlink()
+    with pytest.raises(pytest.skip.Exception, match="not built"):
+        S.glue_rows(tmp_path, tmp_path / "list.txt", "glue-x")

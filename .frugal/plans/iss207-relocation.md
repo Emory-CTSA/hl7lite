@@ -142,3 +142,4 @@ hl7core_testing only with HL7CORE_BUILD_TESTS (was TESTS or PYTHON; the only con
 simd_bench.cpp relative include to text_helpers.hpp fixed. ctest -N names identical (573); libhl7core.a symhash identical; frugal items still link old core/tests paths (broken, not edited).
 
 Owner 2026-11-19 (S5 headers): no forwarding headers at the old C++ spellings; every #include is updated in the same commit.
+Owner 2026-11-19: S10 also moves tools/profile_parity.py to eval/parity/ (an evaluation tool, not codegen).

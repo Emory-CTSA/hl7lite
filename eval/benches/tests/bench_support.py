@@ -892,6 +892,17 @@ def group_child(tmp_path, lst, contestant, task, g):
     return json.loads(out.read_text())["row"]
 
 
+def glue_rows(tmp_path, lst, name, groups=(1, 8)):
+    """full-take rows of a glue contestant per group. Skips only when build/glue is not built; a built glue that does not
+    load (e.g. a stale libhl7core_c.so from an older ABI) fails instead of skipping."""
+    if not (run_bench.ROOT / "build" / "glue" / "libhl7core_c.so").exists():
+        pytest.skip("build/glue not built")
+    try:
+        return {g: group_child(tmp_path, lst, name, "full-take", g) for g in groups}
+    except SystemExit as e:
+        pytest.fail(f"build/glue is built but {name} does not load (rebuild build/glue): {e}")
+
+
 def runner_cmd(name, task, lst, out, budget="0"):
     spec = run_bench.load_manifest()[name]
     cmd = shlex.split(spec["cmd"].format(task=task, corpus_list=lst, out=out, threads=1, budget="@"))
