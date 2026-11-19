@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/extract.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/extract.hpp"
+#include "hl7core/parse/session.hpp"
 
 namespace hl7core {
 

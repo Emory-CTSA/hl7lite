@@ -1,6 +1,6 @@
 #include "hl7core/time.hpp"
 
-#include "hl7core/report.hpp"
+#include "hl7core/parse/report.hpp"
 #include "hl7core/parse/dispatch/router.hpp"
 
 #include <cstdio>

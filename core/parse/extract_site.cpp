@@ -1,7 +1,7 @@
 // The site layer of PlanExtractor (ISS-238, ISS-356, REQ-068; step 5e, ISS-234): rejects, dispatch memo, OBR grouping, waveform
 // walk, recipe memos, patient_to_bed, ADT and message rows. The bed-kind rows are stored by PlanExtractor::store_rows through one
-// StoreBinding per bed record. Session (session.cpp; semantics: core/include/hl7core/session.hpp) is a facade over it.
-#include "hl7core/extract.hpp"
+// StoreBinding per bed record. Session (session.cpp; semantics: core/parse/include/hl7core/parse/session.hpp) is a facade over it.
+#include "hl7core/parse/extract.hpp"
 
 #include <algorithm>
 #include <array>

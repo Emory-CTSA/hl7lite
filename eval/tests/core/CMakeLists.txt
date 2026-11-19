@@ -38,7 +38,7 @@ hl7core_catch_tests(hl7core_cabi_tests "cabi:")   # frugal: implements ISS-248
 # ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
 add_test(NAME no_double_number_api
     COMMAND ${CMAKE_COMMAND} -DCXX=${CMAKE_CXX_COMPILER} -DSTD=c++20
-            "-DINCLUDES=${PROJECT_SOURCE_DIR}/core/include;${HL7CORE_GENERATED_DIR};${HL7CORE_GENERATED_HL7_DIR}"
+            "-DINCLUDES=$<TARGET_PROPERTY:hl7core,INTERFACE_INCLUDE_DIRECTORIES>"
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_double_number_api
             -P ${CMAKE_CURRENT_SOURCE_DIR}/no_double_number_api.cmake)
 

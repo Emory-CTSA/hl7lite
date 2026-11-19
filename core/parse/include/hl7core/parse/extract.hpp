@@ -39,7 +39,7 @@
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/router.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/session.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/time.hpp"
 
@@ -715,7 +715,7 @@ class PlanExtractor {
   // frugal: ISS-304  a non-null text cell at run row `at` (n rows): the leaf of text_cell_run and the row program
   void run_text(const Message& m, RunCol& rc, std::size_t at, std::string_view txt, std::size_t n, BatchReport& rep);
 
-  // frugal: ISS-356  the site layer (core/src/extract_site.cpp): set only on a site extractor (Session's); last member, so the
+  // frugal: ISS-356  the site layer (core/parse/extract_site.cpp): set only on a site extractor (Session's); last member, so the
   // layout of the members above is unchanged. The deleter is out of line (Site is complete only there), so the inline constructor
   // needs no complete Site.
   struct Site;
@@ -723,7 +723,7 @@ class PlanExtractor {
     void operator()(Site* s) const noexcept;
   };
   std::unique_ptr<Site, SiteDelete> site_;
-  // frugal: ISS-358  the named-outputs form's state (core/src/extract_named.cpp: its own translation unit, so the site layer's
+  // frugal: ISS-358  the named-outputs form's state (core/parse/extract_named.cpp: its own translation unit, so the site layer's
   // code is the one the Session always ran); null unless open_site(profile, names) made this extractor
   struct SiteNamed;
   struct SiteNamedDelete {

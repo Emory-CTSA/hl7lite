@@ -296,7 +296,7 @@ with their tag; the bed-centric builder calls it once per OBR, so one message ma
 ## Kinds
 
 `kinds` (REQ-068, docs/HL7CORE_PY.md section 2) maps a dispatch (message) kind name to the record it fills and its options,
-read by Session (`core/include/hl7core/session.hpp`); `load_profile` does not require it, Session does.
+read by Session (`core/parse/include/hl7core/parse/session.hpp`); `load_profile` does not require it, Session does.
 
 ```json
 "kinds": {

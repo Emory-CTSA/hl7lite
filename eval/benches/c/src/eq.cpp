@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/extract.hpp"
+#include "hl7core/parse/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/separators.hpp"

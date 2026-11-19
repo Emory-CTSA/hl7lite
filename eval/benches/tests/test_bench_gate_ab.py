@@ -71,9 +71,9 @@ def test_auto_cfg_maps_classes_to_rows():  # frugal: verifies ISS-349
 
     def cfg(files, python=False):
         return [n for n, _ in gate_ab.auto_cfg(gate_ab.PY_CFG if python else gate_ab.CFG, python, rowmap.classify(files)[0])]
-    assert cfg(["core/src/extract.cpp"]) == [n for n, _ in gate_ab.CFG]
+    assert cfg(["core/parse/extract.cpp"]) == [n for n, _ in gate_ab.CFG]
     assert cfg(["core/src/unknown.cpp"]) == [n for n, _ in gate_ab.CFG]
-    assert cfg(["core/src/session.cpp"]) == ["session g1", "session g100"]
+    assert cfg(["core/parse/session.cpp"]) == ["session g1", "session g100"]
     assert cfg(["cabi/src/c_api.cpp"]) == [] and cfg(["docs/A.md", "eval/perf/gate.py"]) == []
     assert cfg(["cabi/src/c_api.cpp"], True) == [n for n, _ in gate_ab.PY_CFG]
     assert cfg(["docs/A.md"], True) == []

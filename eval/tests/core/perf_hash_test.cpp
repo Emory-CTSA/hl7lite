@@ -15,7 +15,7 @@
 
 #include "golden_replay.hpp"
 #include "hl7core/corpus.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/session.hpp"
 
 using namespace hl7core;
 using std::string;

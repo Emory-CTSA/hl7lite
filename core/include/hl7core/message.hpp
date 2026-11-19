@@ -16,7 +16,7 @@
 #include <memory>
 #include <span>
 
-#include "hl7core/report.hpp"
+#include "hl7core/parse/report.hpp"
 #include <string>
 #include <string_view>
 #include <type_traits>

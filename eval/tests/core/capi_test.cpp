@@ -12,7 +12,7 @@
 #include "hl7core/testing/fixtures_c.h"
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
-#include "hl7core/extract.hpp"
+#include "hl7core/parse/extract.hpp"
 #include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/generated/records/records.hpp"

@@ -6,7 +6,7 @@
   (value_rules, then OBX.2, then table), `digit_stats_mode`, the profile loader (a target without a column is a load error, `profile.cpp`).
 - Python: the `hl7lite.hl7_core_path` router was removed from main (Group C, ISS-129); use `hl7core.Session`. See "C ABI and Python" below.
 
-## Wiring (opt-in; `core/include/hl7core/extract.hpp`, `core/src/extract.cpp`)
+## Wiring (opt-in; `core/parse/include/hl7core/parse/extract.hpp`, `core/parse/extract.cpp`)
 - `PlanExtractor(EngineContext)`: `begin(msg)` selects the version table once per message (MSH-12 text compared with the previous
   message's); `plan(msg, seg, field)` = OBX.5 by OBX.2 (`obx5(type)`) else `engine_plan`; both cached per version in small direct-mapped
   tables so the perfect-hash modulos run once per distinct type/segment. A `Resolver::plan_for` plan (value_rules) goes to `put` unchanged.

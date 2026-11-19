@@ -20,7 +20,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/session.hpp"
 #include "hl7core/text.hpp"
 #include "hl7core/time.hpp"
 #include "time_ref.hpp"

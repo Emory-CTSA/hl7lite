@@ -12,7 +12,7 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/dispatch/engines/cmp.hpp"
-#include "hl7core/extract.hpp"
+#include "hl7core/parse/extract.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
 #include "hl7core/parse/sites/recipe.hpp"

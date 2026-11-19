@@ -15,7 +15,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "hl7core/report.hpp"
+#include "hl7core/parse/report.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/kernels/simd.hpp"
 #include "hl7core/kernels/number_stats.hpp"

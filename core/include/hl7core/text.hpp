@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <string_view>
 
-#include "hl7core/report.hpp"
+#include "hl7core/parse/report.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/kernels/simd.hpp"
 #include "hl7core/kernels/split.hpp"

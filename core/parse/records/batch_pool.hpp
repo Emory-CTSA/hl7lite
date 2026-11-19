@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "hl7core/parse/records/batch.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/session.hpp"
 
 namespace hl7core {
 

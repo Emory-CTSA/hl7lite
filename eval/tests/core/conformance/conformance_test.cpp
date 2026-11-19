@@ -25,11 +25,11 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/dispatch/engines/engine.hpp"
-#include "hl7core/extract.hpp"
+#include "hl7core/parse/extract.hpp"
 #include "hl7core/cabi/hl7core_c.h"   // status codes only (HL7C_E_PARSE = what hl7c_parse_plan_extractor_store returns)
 #include "hl7core/message.hpp"
 #include "hl7core/parse/sites/profile.hpp"
-#include "hl7core/session.hpp"
+#include "hl7core/parse/session.hpp"
 #include "hl7core/time.hpp"
 
 using namespace hl7core;
