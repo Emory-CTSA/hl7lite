@@ -48,7 +48,7 @@
 #define HAVE_TSC 0
 #endif
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/corpus.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/slicer.hpp"

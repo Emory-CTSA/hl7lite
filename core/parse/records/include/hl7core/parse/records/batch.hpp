@@ -191,7 +191,7 @@ using Scan = SimdTier;  // as in message.hpp
 bool valid_utf8_as(Scan k, std::string_view s);
 }  // namespace detail
 
-class BatchPool;  // frugal: ISS-237  core/src/batch_pool.hpp
+class BatchPool;  // frugal: ISS-237  core/parse/records/batch_pool.hpp
 
 // frugal: DES-013
 // frugal: REQ-022

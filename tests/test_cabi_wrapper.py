@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 CAPI = ROOT / "cabi" / "src" / "c_api.cpp"
-PUBLIC = (ROOT / "core" / "include", ROOT / "cabi" / "include")   # public include roots (step-10 S4: cabi has its own)
+PUBLIC = tuple(p for p in sorted((ROOT / "core").rglob("include")) if p.is_dir()) + (ROOT / "cabi" / "include",)   # public include roots: every core module's include dir (step-10 S5) and cabi's own
 C_HEADER = ROOT / "cabi" / "include" / "hl7core" / "cabi" / "hl7core_c.h"
 
 # Non-export functions c_api.cpp may define (names as the lint sees them), each with its reason. Adding one is a review decision.

@@ -1,6 +1,6 @@
 # Batch targets (P6a; REQ-054, REQ-062, REQ-066, DES-043)
 
-The engine decodes, the target is what the batch stores. `target_columns(name)` in `core/include/hl7core/batch.hpp` is the one table
+The engine decodes, the target is what the batch stores. `target_columns(name)` in `core/parse/records/include/hl7core/parse/records/batch.hpp` is the one table
 mapping a plan target (`tools/data/engine_policy.yaml`) to its column type(s). A built plan whose target has no entry is a load error:
 the Python policy check (`COLUMN_TARGETS` in `tools/gen_field_engines.py`) and the C++ `value_rules` loader (`profile.cpp`).
 

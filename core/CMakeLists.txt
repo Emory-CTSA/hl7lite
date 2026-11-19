@@ -5,14 +5,21 @@
 set(HL7CORE_GENERATED_DIR ${PROJECT_SOURCE_DIR}/core/generated/records/include)
 set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
-add_library(hl7core src/batch.cpp src/batch_runs.cpp src/batch_pool.cpp src/message.cpp src/corpus.cpp src/framing.cpp
+# Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
+# its private headers are used from another module, a PRIVATE include dir. Not yet moved: src/ and include/ (S5 parse/parsers, S7).
+add_library(hl7core src/message.cpp src/corpus.cpp src/framing.cpp
             src/json.cpp src/profile.cpp src/recipe_compile.cpp src/recipe.cpp src/coding.cpp src/sha256.cpp src/time.cpp src/router.cpp src/extract.cpp
-            src/extract_site.cpp src/extract_named.cpp src/session.cpp)
+            src/extract_site.cpp src/extract_named.cpp src/session.cpp
+            parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp)
+set(HL7CORE_MODULE_INCLUDE_DIRS parse/records/include)
+list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    "$<BUILD_INTERFACE:${HL7CORE_MODULE_INCLUDE_DIRS}>"
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_DIR}>
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_HL7_DIR}>
-    $<INSTALL_INTERFACE:include>)
+    $<INSTALL_INTERFACE:include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/parse/records)   # batch_pool.hpp (also used by session.cpp)
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
 if(HL7CORE_FORCE_SCALAR)
@@ -103,6 +110,9 @@ if(HL7CORE_INSTALL)
     # Generated headers: include/hl7core/generated/records/ (hl7core_schema.h, records.hpp) and generated/hl7/ (the tables).
     install(DIRECTORY ${HL7CORE_GENERATED_DIR}/hl7core ${HL7CORE_GENERATED_HL7_DIR}/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
+    foreach(_inc IN LISTS HL7CORE_MODULE_INCLUDE_DIRS)   # each module's include/hl7core/<module path>/ merges into include/hl7core
+        install(DIRECTORY ${_inc}/hl7core DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
+    endforeach()
     install(EXPORT hl7core-targets NAMESPACE hl7core:: FILE hl7core-targets.cmake
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hl7core)
     configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/hl7core-config.cmake.in

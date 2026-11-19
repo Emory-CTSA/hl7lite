@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SHARED_SOURCES = ("core/include", "core/src", "core/generated", "cabi/include", "cabi/src","bindings/python/src/batch_handle.hpp")
+SHARED_SOURCES = ("core/include", "core/src", "core/generated", "core/parse", "cabi/include", "cabi/src","bindings/python/src/batch_handle.hpp")
 SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc"}
 MODULES = ("_core",)
 # Optional modules, checked only when staged: _bench with HL7CORE_BUILD_BENCH (ISS-313), _testing with the tests.

@@ -5,7 +5,7 @@
 #include <deque>
 #include <string>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/cabi/hl7core_c.h"
 
 // frugal: DES-013

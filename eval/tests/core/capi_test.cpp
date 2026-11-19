@@ -8,7 +8,7 @@
 
 #include <vector>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/testing/fixtures_c.h"
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"

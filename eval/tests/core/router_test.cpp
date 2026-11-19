@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/message.hpp"
 #include "hl7core/profile.hpp"

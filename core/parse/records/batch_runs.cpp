@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstring>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 
 namespace hl7core {
 namespace {

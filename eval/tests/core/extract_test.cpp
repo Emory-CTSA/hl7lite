@@ -14,7 +14,7 @@
 #include <tuple>
 #include <vector>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/extract.hpp"
 #include "hl7core/message.hpp"

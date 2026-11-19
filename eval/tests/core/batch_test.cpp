@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "hl7core/batch.hpp"
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/message.hpp"
 
