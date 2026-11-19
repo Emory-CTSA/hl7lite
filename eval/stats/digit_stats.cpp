@@ -454,7 +454,7 @@ int main(int argc, char** argv) {
                     if (v.empty() || (msh && n <= 2)) return;  // MSH-1 and MSH-2 are the separators
                     // only fields the router sends to an engine plan are parsed; the rest are tokenized text and are not tallied.
                     // A location is one plan entry: SEG-n (whole field), SEG-n-c (component) or SEG-n-c-s (subcomponent); OBX.5 is one location per OBX.2 type.
-                    const hl7core::ParsePlanRef plan = is_obx && n == 5 ? hl7core::obx5_parse_plan(ver, obx5_type) : hl7core::engine_parse_plan(ver, msg.tag(i), static_cast<unsigned>(n));
+                    const hl7core::ParsePlanRef plan = is_obx && n == 5 ? hl7core::obx5_parse_plan(ver, obx5_type) : hl7core::PlanRoutingTable::builtin().engine_parse_plan(ver, msg.tag(i), static_cast<unsigned>(n));
                     if (plan.none()) return;
                     const hl7core::EngineId eng = plan.e[0].engine < hl7core::kEngineIdCount ? static_cast<hl7core::EngineId>(plan.e[0].engine) : hl7core::EngineId::none;
                     {

@@ -154,6 +154,7 @@ class PlanRoutingTable {
   }
   std::uint8_t field_plan_id(unsigned v, std::uint32_t tag, unsigned field) const { return entry_plan_id(seg_entry(v, tag), field); }
   // frugal: DES-041
+  // frugal: DES-041
   ParsePlanRef engine_parse_plan(unsigned v, std::uint32_t tag, unsigned field) const { return plan(field_plan_id(v, tag, field)); }
   // Type name (OBX.2 or a data type) -> plan id / plan through the version's packed type hash (R11).
   std::uint8_t type_plan_id(unsigned v, std::string_view type) const {
@@ -210,8 +211,6 @@ class PlanRoutingTable {
 
 // The built-in tables. An unknown version, tag, field or type gives the empty plan.
 inline unsigned plan_routing_version_index(std::string_view msh12) { return PlanRoutingTable::builtin().version_index(msh12); }
-// frugal: DES-041
-inline ParsePlanRef engine_parse_plan(unsigned version, std::uint32_t tag, unsigned field) { return PlanRoutingTable::builtin().engine_parse_plan(version, tag, field); }
 // OBX.5 by the OBX.2 type name (R11); the empty plan for a type with no plan (ST, CWE, ...) and for plans with an unbuilt engine.
 // frugal: DES-041
 inline ParsePlanRef obx5_parse_plan(unsigned version, std::string_view obx2) { return PlanRoutingTable::builtin().type_plan(version, obx2); }
