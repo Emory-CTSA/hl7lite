@@ -13,7 +13,7 @@ retired: []
 # number in the runtime tables). sym: the C++ enumerator t_<sym> (Tgt); engine: a name of `engines`; columns: the consecutive
 # batch columns a value occupies (hl7c_type names, none = no column: a plan using it is a load error); elem: the element type
 # when the first column is a list, else the first column's type. The float_list comp-0 rule and the code index u8/u16 rule
-# stay in core/parse/extract.cpp (supported, group_ok).
+# stay in core/parse/extract_internal.hpp (supported, group_ok).
 # optional (ISS-234): positions of `columns` a binding may leave out; the group then takes the columns it has, in order (dt: a record
 # with only a timestamp_ns column, or timestamp_ns + int16 zone, stores the instant without precision / zone). Never the first column.
 targets:

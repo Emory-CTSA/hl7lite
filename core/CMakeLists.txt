@@ -10,7 +10,8 @@ set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 add_library(hl7core src/corpus.cpp parse/framing/framing.cpp
             src/coding.cpp parse/parsers/message.cpp parse/parsers/time.cpp
             parse/dispatch/router.cpp parse/dispatch/sha256.cpp
-            parse/extract.cpp parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
+            parse/extract.cpp parse/extract_put.cpp parse/extract_decode.cpp parse/extract_prepare.cpp
+            parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/profile.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp)
 set(HL7CORE_MODULE_INCLUDE_DIRS parse/include parse/records/include parse/sites/include parse/dispatch/include

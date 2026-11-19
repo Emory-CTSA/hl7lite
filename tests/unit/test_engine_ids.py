@@ -27,7 +27,7 @@ def test_targets_match_policy_and_routing_tables():  # frugal: verifies ISS-227
     assert [s.strip().strip('"') for s in m.group(1).split(",")] == names   # replaces the static_assert in extract.cpp
     hpp = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/engine_ids.hpp").read_text()
     assert f"kTargetCount = {len(names)}" in hpp and "enum Tgt" in hpp
-    ext = (ROOT / "core/parse/extract.cpp").read_text()
+    ext = "".join(p.read_text() for p in sorted((ROOT / "core/parse").glob("extract*.[ch]pp")))   # ISS-290: extract.cpp is split
     assert "enum Tgt" not in ext   # no second list
 
 
