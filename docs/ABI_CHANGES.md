@@ -42,7 +42,7 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 7 (current; `HL7C_ABI_VERSION` 7; ISS-358, ISS-368, ISS-369, ISS-384; docs/EXTRACT_WIRING.md)
+## ABI 7 (current, frozen at the end of ISS-238 S6 (ISS-370); `HL7C_ABI_VERSION` 7; ISS-358, ISS-368, ISS-369, ISS-384; docs/EXTRACT_WIRING.md)
 43 -> 48 functions (the C ABI breaks once, here: names and the site extractor). Snapshot `core/tests/abi_surface.txt` regenerated with
 `--allow-breaking`; compat baseline `core/tests/compat/abi7/` pinned (`compat/abi6/` stays as written and is skipped at ABI 7);
 SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-361, ISS-362).

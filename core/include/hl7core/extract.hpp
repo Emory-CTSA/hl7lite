@@ -723,7 +723,7 @@ class PlanExtractor {
     void operator()(Site* s) const noexcept;
   };
   std::unique_ptr<Site, SiteDelete> site_;
-  // frugal: ISS-358  the named-outputs form's state (core/src/session.cpp: the Session's own translation unit, so the site layer's
+  // frugal: ISS-358  the named-outputs form's state (core/src/extract_named.cpp: its own translation unit, so the site layer's
   // code is the one the Session always ran); null unless open_site(profile, names) made this extractor
   struct SiteNamed;
   struct SiteNamedDelete {

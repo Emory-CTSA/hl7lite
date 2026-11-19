@@ -64,8 +64,8 @@ abi_surface + live abi_compat; reg gate `.venv/bin/python tools/gate.py reg BASE
   Owner 2026-11-18 (S5 review): output selection lives in core, not C: `core/src/extract_site.cpp`, `core/include/hl7core/session.hpp`
   (a no-beds option if needed), `core/tests/extract_test.cpp`; the C calls forward. Also `eval/benches/glue/CMakeLists.txt`
   (HL7_INC for the ISS-384 include) and `tests/test_cabi_wrapper.py` (allowlist wording). The named-output form lives in
-  `core/src/session.cpp` (code added to extract_site.cpp shifted GCC's inlining there: +0.2-0.45% Session instructions); S6 moves
-  it into its own translation unit.
+  `core/src/session.cpp` (code added to extract_site.cpp shifted GCC's inlining there: +0.2-0.45% Session instructions); S6 moved
+  it into its own translation unit, `core/src/extract_named.cpp`.
   Gates: abi_compat_abi7 (+surface, detects_break), older-library detection (ABI 6 stand-in refused), version match, c_abi
   parity, packaging (SOVERSION 7), reg.
 - S6 Session as a facade over S5: `core/include/hl7core/session.hpp`; delete S1 files. reg + `bench/gate_ab.py --python` +
