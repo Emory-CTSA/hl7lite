@@ -263,6 +263,8 @@ struct ParsePlanExtractor::SiteLayer {
   bool reject_on(Reject r) const { return (rejects_ >> static_cast<unsigned>(r)) & 1u; }
   std::vector<FieldRef> disp_refs_;
   bool disp_on_ = false;
+  std::vector<std::size_t> disp_first_;   // frugal: ISS-395  [ref]: first segment index of the ref's tag in the message in hand (ns: none)
+  bool disp_first_ok_ = false;            // disp_first_ is valid for the message in hand
   detail::TextMemo<Disp> disp_{kDefaultMemoEntries};
   std::string disp_key_;
   std::vector<Obr> obrs_;
@@ -535,23 +537,21 @@ struct ParsePlanExtractor::SiteLayer {
     const std::uint32_t own = seg < ns ? m.tag(seg) : 0;
     std::string& key = disp_key_;
     key.clear();
-    for (const FieldRef& fr : disp_refs_) {
-      std::size_t at = ns;
-      if (own && fr.tag == own) {
-        at = seg;
-      } else if (fr.tag != 0) {
+    if (!disp_first_ok_) {   // frugal: ISS-395  each ref tag's first segment index, resolved once per message (lazily, on the first dispatch)
+      disp_first_.assign(disp_refs_.size(), ns);
+      for (std::size_t r = 0; r < disp_refs_.size(); ++r) {
+        const std::uint32_t t = disp_refs_[r].tag;
         for (std::size_t i = 0; i < ns; ++i)
-          if (tags_[i] == fr.tag) {
-            at = i;
-            break;
-          }
-      } else {
-        for (std::size_t i = 0; i < ns; ++i)
-          if (m.is_segment(i, fr.tag)) {
-            at = i;
+          if (t != 0 ? tags_[i] == t : m.is_segment(i, t)) {
+            disp_first_[r] = i;
             break;
           }
       }
+      disp_first_ok_ = true;
+    }
+    for (std::size_t r = 0; r < disp_refs_.size(); ++r) {
+      const FieldRef& fr = disp_refs_[r];
+      const std::size_t at = own && fr.tag == own ? seg : disp_first_[r];
       if (at == ns) {
         key.push_back('\0');
         continue;
@@ -1126,6 +1126,7 @@ struct ParsePlanExtractor::SiteLayer {
     const std::size_t nseg = m.segment_count();
     if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
     tags_[0] = kMsh;
+    disp_first_ok_ = false;
     for (std::size_t i = 1; i < nseg; ++i) {
       const std::uint32_t t = tags_[i] = m.exact_tag(i);
       if (t == kMsh) {

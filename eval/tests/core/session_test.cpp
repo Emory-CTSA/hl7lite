@@ -17,6 +17,13 @@
 #include <thread>
 #include <vector>
 
+#if defined(__linux__)
+#include <linux/perf_event.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
@@ -2629,3 +2636,58 @@ TEST_CASE("site: a repeated MSH-10 counts errors.shape once", "[bed_rows][iss357
   CHECK(err(rb, SessionErr::shape) == 1);   // an unrouted message reads no header
   CHECK(str(rb.outputs().message_unrouted, "control_id", 0) == "U");
 }
+
+// ISS-395: a dispatch ref tag the message lacks (PV1) is looked up once per message, not once per OBR: the user-mode instructions of
+// add() grow linearly with the OBR count (no PV1: before, one scan of all segments per OBR, quadratic).
+#if defined(__linux__)
+namespace {
+long perf_instr_open() {
+  perf_event_attr a{};
+  a.type = PERF_TYPE_HARDWARE;
+  a.size = sizeof a;
+  a.config = PERF_COUNT_HW_INSTRUCTIONS;
+  a.disabled = 1;
+  a.exclude_kernel = 1;
+  a.exclude_hv = 1;
+  return syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+}
+std::uint64_t instr_of_add(Session& s, const string& msg) {
+  const int fd = static_cast<int>(perf_instr_open());
+  if (fd < 0) return 0;
+  ioctl(fd, PERF_EVENT_IOC_RESET, 0);
+  ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+  s.add(msg);
+  ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
+  std::uint64_t n = 0;
+  if (read(fd, &n, sizeof n) != static_cast<ssize_t>(sizeof n)) n = 0;
+  close(fd);
+  return n;
+}
+}  // namespace
+
+// frugal: verifies ISS-395
+TEST_CASE("site: dispatch cost per OBR does not grow with the segment count when a ref segment is absent", "[bed_rows][iss395]") {
+  string j = emory_json();
+  const string d = "\"dispatch\":[";
+  const auto dp = j.find(d);
+  REQUIRE(dp != string::npos);
+  j.insert(dp + d.size(), R"({"field":"OBR.4","id":"neuro","kind":"neuro","requires":{"field":"PV1.2","when":{"c1":"X"}},)"
+                          R"("when":{"c1":"99999"}},)");
+  const string k = "\"kinds\":{";
+  const auto kp = j.find(k);
+  REQUIRE(kp != string::npos);
+  j.insert(kp + k.size(), R"("neuro":{"map":"header","record":"numeric_sample"},)");
+  const auto site = load(j);
+  auto msg = [](int n) {
+    string m = msh("ORU^R01", "2.6");
+    for (int i = 0; i < n; ++i) m += obr4("99999", i % 60);
+    return m;
+  };
+  Session s(site);
+  s.add(msg(4));   // warm: the dispatch memo, the buffers
+  const std::uint64_t c1 = instr_of_add(s, msg(400)), c2 = instr_of_add(s, msg(800)), c3 = instr_of_add(s, msg(1600));
+  if (c1 == 0 || c2 == 0 || c3 == 0) SKIP("perf_event_open unavailable");
+  INFO(c1 << " " << c2 << " " << c3);
+  CHECK(c3 - c2 < 3 * (c2 - c1));   // linear: about 2x; quadratic: about 4x
+}
+#endif
