@@ -2006,3 +2006,24 @@ TEST_CASE("time: fold debug line: exact format, message index and field, no time
   CHECK(with[4] == kZero);
   CHECK(with[5] == F5{0, 0, 0, 1, 0});
 }
+
+// frugal: verifies ISS-399
+TEST_CASE("time: fold debug line prints a segment name only when it is exactly [A-Z0-9]{3}, else '?'", "[time][fold][iss399]") {
+  const TimeParser lh(*with_tz(R"({"zone":"Australia/Lord_Howe"})"));
+  const struct { const char* name; const char* shown; } cases[] = {
+      {"OBX", "OBX"}, {"Z9Q", "Z9Q"}, {"o%s", "?"}, {"%n%", "?"}, {"OBXX", "?"}, {"ZA", "?"}};
+  for (const auto& c : cases) {
+    std::vector<string> lines;
+    const auto sink = [](void* user, const char* line) { static_cast<std::vector<string>*>(user)->emplace_back(line); };
+    const Hl7 z(hl7("", "Z", {seg(c.name, {{1, "1"}, {14, "202404070158"}})}));
+    TimeResolver l(lh);
+    l.set_debug_log(sink, &lines);
+    l.begin_message(z.m);
+    cell(l, z, 1, 14);
+    std::array<std::uint64_t, kTimeCounterCount> t{};
+    l.take_counts(t.data(), 1);
+    INFO(c.name);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == string("hl7core: fold_unresolved message 1 ") + c.shown + "[1]-14 (rule 6)");
+  }
+}

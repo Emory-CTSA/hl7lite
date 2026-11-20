@@ -957,8 +957,12 @@ void TimeResolver::send_line(int counter, std::size_t index, std::size_t seg, st
     const std::string_view sn = msg_ptr_->segment_name(seg);
     std::size_t occ = 0;
     for (std::size_t i = 0; i <= seg; ++i) occ += msg_ptr_->segment_name(i) == sn;
-    std::snprintf(buf, sizeof buf, "hl7core: %s message %zu %.*s[%zu]-%u (rule %s)", name, index,
-                  static_cast<int>(std::min<std::size_t>(sn.size(), 16)), sn.data(), occ, static_cast<unsigned>(field), rule);
+    // frugal: ISS-399  the name is message text: print it only when it is exactly [A-Z0-9]{3}, else '?'
+    char nm[4] = {'?', 0, 0, 0};
+    const auto ok_ch = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); };
+    if (sn.size() == 3 && ok_ch(sn[0]) && ok_ch(sn[1]) && ok_ch(sn[2])) std::memcpy(nm, sn.data(), 3);
+    std::snprintf(buf, sizeof buf, "hl7core: %s message %zu %s[%zu]-%u (rule %s)", name, index, nm, occ,
+                  static_cast<unsigned>(field), rule);
   } else {
     std::snprintf(buf, sizeof buf, "hl7core: %s message %zu content (rule %s)", name, index, rule);
   }
