@@ -240,8 +240,10 @@ int PlanRoutingTable::plan_id(std::string_view name) const {
   return -1;
 }
 
+// frugal: ISS-411  a default-constructed table (b_ null) has an empty spec
 PlanRoutingSpec PlanRoutingTable::spec() const {
   PlanRoutingSpec s;
+  if (b_ == nullptr) return s;
   // the pool offset of a run orders the segments the way the generator first used them, so build_plan_routing(spec()) reproduces the bytes
   for (unsigned i = 0; i < plans_.size(); ++i) {
     ParsePlanSpec ps;

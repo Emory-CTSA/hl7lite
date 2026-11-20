@@ -34,6 +34,14 @@ string oru(const string& version, const string& obx2, const string& obx3 = "X", 
 }  // namespace
 
 // frugal: verifies REQ-055
+// frugal: verifies ISS-411
+TEST_CASE("router: a default-constructed table has an empty spec") {
+  const PlanRoutingSpec s = PlanRoutingTable().spec();
+  CHECK(s.plans.empty());
+  CHECK(s.versions.empty());
+  CHECK(s.roles.empty());
+}
+
 TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as 2.5.1") {
   const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const auto at = [&](const char* v) { return std::string_view(generated::kPlanRoutingVersions[t.version_index(v)]); };
