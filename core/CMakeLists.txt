@@ -61,6 +61,8 @@ if(HL7CORE_BUILD_SCHEMAGEN)
 endif()
 if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH OR HL7CORE_BUILD_MICROBENCH)
     add_subdirectory(${PROJECT_SOURCE_DIR}/tools/io ${CMAKE_CURRENT_BINARY_DIR}/tools/io)   # MappedFile (Q3): tests, benches, the coding reader
+else()   # the bench glue's core tree (build/a-glue) builds hl7core_split on request: --target hl7core hl7core_split
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tools/io ${CMAKE_CURRENT_BINARY_DIR}/tools/io EXCLUDE_FROM_ALL)
 endif()
 if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS)
     add_subdirectory(${PROJECT_SOURCE_DIR}/tools/codegen/profile ${CMAKE_CURRENT_BINARY_DIR}/tools/profile)   # ISS-207: the coding compiler and reader lib builds for tests; the yaml tool only with HL7CORE_BUILD_PROFILE_TOOL

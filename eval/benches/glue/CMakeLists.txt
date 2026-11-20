@@ -1,6 +1,7 @@
 # ISS-219 (R23): glue prototypes over the C ABI. Not product code; see eval/benches/glue/README in .frugal/plans/night/iss-219.md.
 #   cmake -S eval/benches/glue -B build/glue -G Ninja -DCMAKE_BUILD_TYPE=Release \
 #         -DHL7CORE_C_BUILD=build/a-glue -Dnanobind_DIR=$(python -m nanobind --cmake_dir)
+#   after `cmake --build build/a-glue --target hl7core hl7core_split` (hl7core_split is not built by default there)
 # Produces build/glue/libhl7core_c.so (one shared C ABI library: cabi/src/c_api.cpp compiled here + the PIC static libhl7core.a),
 # build/glue/_core_nb*.so (nanobind module, links the .so) and build/glue/c_ref (pure-C reference loop).
 cmake_minimum_required(VERSION 3.25)   # $<LINK_LIBRARY:WHOLE_ARCHIVE> (3.24); the root build's minimum
