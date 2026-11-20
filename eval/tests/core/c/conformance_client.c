@@ -91,7 +91,7 @@ static void abi_extras(const hl7c_batch* message_error) {
   for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_PARSE_ERROR; ++g) {  /* ISS-242: through the last group */
     uint32_t n = 0, names = 0, nulls = 0;
     const char* nm;
-    if (g == 5 || g == 12) {  /* ABI 8: 5 retired (was SPLIT, ISS-409); 12 unassigned */
+    if (g == 5) {  /* ABI 8: 5 retired (was SPLIT, ISS-409) */
       if (hl7c_enum_name((hl7c_enum_group)g, 0) != NULL) { fputs("conformance_client: hl7c_enum_name: retired group not NULL\n", stderr); exit(1); }
       continue;
     }
@@ -104,7 +104,7 @@ static void abi_extras(const hl7c_batch* message_error) {
     if (names < 1 || n >= 64 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
         (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT) ||
         (g == HL7C_ENUM_TAKE && n != (uint32_t)HL7C_SESSION_TAKE_FIXED) ||
-        (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SITE_ERROR && n != 20) || (g == HL7C_ENUM_PARSE_ERROR && n != 6) ||
+        (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SITE_ERROR && n != 20) || (g == HL7C_ENUM_PARSE_ERROR && n != 6) || (g == HL7C_ENUM_VALIDATE && n != 15) ||
         (g == HL7C_ENUM_SN_COMPARATOR && n != 7) || (g == HL7C_ENUM_SN_SEPARATOR && n != 6) ||
         (g == HL7C_ENUM_WARN && n != (uint32_t)HL7C_WARN_COUNT) || (g == HL7C_ENUM_FAMILY && n != 3) ||
         (g == HL7C_ENUM_TIME && (n != 10 || nulls != 2 || hl7c_enum_name(HL7C_ENUM_TIME, 7) || hl7c_enum_name(HL7C_ENUM_TIME, 8) ||

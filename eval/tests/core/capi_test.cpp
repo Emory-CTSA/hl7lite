@@ -21,7 +21,9 @@
 #include "hl7core/generated/records/records.hpp"
 #include "hl7core/io/split.hpp"
 #include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/validate.hpp"
 #include "test_util.hpp"
+#include <array>
 
 namespace {
 // Auto-mode message spans of a buffer through hl7core::split_buffer (tools/io); returns their count. frugal: ISS-409
@@ -728,7 +730,7 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
       {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 16}, {HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
-      {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}, {HL7C_ENUM_PARSE_ERROR, 6}};
+      {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}, {HL7C_ENUM_VALIDATE, 15}, {HL7C_ENUM_PARSE_ERROR, 6}};
   // ABI 8: group 5 (was SPLIT, ISS-409) is retired; the coding_* names left SITE_ERROR (ISS-403)
   CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(5), 0) == nullptr);
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 19)) == "recipe_cycle");
@@ -769,7 +771,7 @@ TEST_CASE("c abi 6: SN code tables: comparator and separator texts by code, 0 is
     CHECK(hl7c_enum_name(w.g, static_cast<uint32_t>(w.want.size())) == nullptr);
     CHECK(hl7c_enum_name(w.g, UINT32_MAX) == nullptr);
   }
-  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(12), 0) == nullptr);   // the next group does not exist
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(14), 0) == nullptr);   // the next group does not exist (ABI 8: 12, 13 taken)
 }
 
 // frugal: verifies ISS-223
@@ -1665,4 +1667,84 @@ TEST_CASE("c abi 8: hl7c_message_get equals the C++ Message and field_part on ev
       }
   CHECK(compared > 1000);
   hl7c_message_free(m);
+}
+
+// frugal: verifies REQ-076, DES-058
+TEST_CASE("c abi 8: hl7c_validate_message equals the C++ Validator: counts, bounded issues, truncation, argument checks", "[capi][validate]") {
+  const std::string s = std::string(R"(MSH|^~\&|APP|FAC|APP2|FAC2|20240101120000||ADT^A01|MSG1|P|2.5.1)") +
+                        "\rPV1|1|\rOBX|1|NM|3^N||a||||||F\rOBX|2|NM|3^N||b||||||F\rOBX|3|NM|3^N||c||||||F\rOBX|4|NM|3^N||d||||||F";
+  hl7core::Message cm;
+  REQUIRE(hl7core::parse(s, cm).ok());
+  std::array<hl7core::ValidationIssue, 8> ref{};
+  hl7core::ValidationReport rr;
+  rr.issues = ref;
+  hl7core::Validator().validate(cm, rr);
+  REQUIRE(rr.total() == 5);
+
+  hl7c_validator* v = nullptr;
+  hl7c_message* m = nullptr;
+  CHECK(hl7c_validate_create(nullptr).code == HL7C_E_ARG);
+  REQUIRE(hl7c_validate_create(&v).code == HL7C_OK);
+  REQUIRE(hl7c_message_create(&m).code == HL7C_OK);
+  uint64_t counts[32] = {};
+  hl7c_validate_issue issues[8] = {};
+  int64_t kept = -1;
+  hl7c_status st = hl7c_validate_message(v, m, counts, 0, nullptr, 0, &kept);   // never parsed
+  CHECK((st.code == HL7C_E_ARG && st.position == 1));
+  REQUIRE(hl7c_message_parse(m, s.data(), static_cast<int64_t>(s.size()), 0).code == HL7C_OK);
+  // every issue, counts with extra slots
+  const int32_t nc = static_cast<int32_t>(hl7core::kValidationCodeCount) + 3;
+  REQUIRE(hl7c_validate_message(v, m, counts, nc, issues, 8, &kept).code == HL7C_OK);
+  CHECK(kept == 5);
+  for (int32_t c = 0; c < nc; ++c)
+    CHECK(counts[c] == (static_cast<std::size_t>(c) < hl7core::kValidationCodeCount ? rr.counts[static_cast<std::size_t>(c)] : 0));
+  for (int i = 0; i < 5; ++i) {
+    CHECK(issues[i].segment == ref[static_cast<std::size_t>(i)].segment);
+    CHECK(issues[i].offset == ref[static_cast<std::size_t>(i)].offset);
+    CHECK(issues[i].field == ref[static_cast<std::size_t>(i)].field);
+    CHECK(issues[i].code == ref[static_cast<std::size_t>(i)].code);
+  }
+  // bounded: two issues kept, counts unchanged (truncated: sum of counts > kept)
+  std::fill(std::begin(counts), std::end(counts), 0);
+  REQUIRE(hl7c_validate_message(v, m, counts, nc, issues, 2, &kept).code == HL7C_OK);
+  CHECK(kept == 2);
+  uint64_t sum = 0;
+  for (int32_t c = 0; c < nc; ++c) sum += counts[c];
+  CHECK(sum == 5);
+  // counts only; fewer count slots than codes; kept NULL
+  REQUIRE(hl7c_validate_message(v, m, nullptr, 0, nullptr, 0, nullptr).code == HL7C_OK);
+  REQUIRE(hl7c_validate_message(v, m, counts, 1, nullptr, 0, &kept).code == HL7C_OK);
+  CHECK(kept == 0);
+  // argument checks
+  st = hl7c_validate_message(nullptr, m, nullptr, 0, nullptr, 0, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 0));
+  st = hl7c_validate_message(v, nullptr, nullptr, 0, nullptr, 0, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 1));
+  st = hl7c_validate_message(v, m, nullptr, 2, nullptr, 0, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 2));
+  st = hl7c_validate_message(v, m, counts, -1, nullptr, 0, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 3));
+  st = hl7c_validate_message(v, m, nullptr, 0, nullptr, 3, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 4));
+  st = hl7c_validate_message(v, m, nullptr, 0, issues, -1, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 4));
+  // a failed parse empties the handle: validate refuses it
+  REQUIRE(hl7c_message_parse(m, "PID|1", 5, 0).code == HL7C_E_PARSE);
+  st = hl7c_validate_message(v, m, counts, nc, issues, 8, &kept);
+  CHECK((st.code == HL7C_E_ARG && st.position == 1));
+  // severity and names
+  for (int32_t c = 0; c < static_cast<int32_t>(hl7core::kValidationCodeCount); ++c) {
+    CHECK(hl7c_validate_severity(c) == static_cast<int32_t>(hl7core::validation_severity(static_cast<std::uint8_t>(c))));
+    CHECK(std::string(hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(c))) ==
+          hl7core::validation_code_name(static_cast<std::uint8_t>(c)));
+  }
+  CHECK(hl7c_validate_severity(1) == HL7C_VALIDATE_WARNING);   // version_substituted
+  CHECK(hl7c_validate_severity(0) == HL7C_VALIDATE_ERROR);
+  CHECK(hl7c_validate_severity(-1) == -1);
+  CHECK(hl7c_validate_severity(static_cast<int32_t>(hl7core::kValidationCodeCount)) == -1);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_VALIDATE, 14)) == "bad_cq");
+  CHECK(hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(hl7core::kValidationCodeCount)) == nullptr);
+  hl7c_message_free(m);
+  hl7c_validate_free(v);
+  hl7c_validate_free(nullptr);
 }

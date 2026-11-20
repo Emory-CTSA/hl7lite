@@ -57,7 +57,8 @@ extern "C" {
    7: hl7c_profile* -> hl7c_site*, hl7c_extractor_* -> hl7c_parse_plan_extractor_*, the site (multi-output) extractor
    (hl7c_parse_plan_extractor_open, _store_outputs; ISS-358, ISS-368);
    8: hl7c_split_buffer, HL7C_SPLIT_* and HL7C_ENUM_SPLIT removed (ISS-409); HL7C_NO_EXTRAS (ISS-405); the message handle
-   hl7c_message_* (REQ-077, ISS-432); coding_* site error names removed (ISS-403) (docs/ABI_CHANGES.md) */
+   hl7c_message_* (REQ-077, ISS-432); hl7c_validate_* (REQ-076, DES-058); coding_* site error names removed (ISS-403)
+   (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
   HL7C_OK = 0,
@@ -123,6 +124,7 @@ typedef enum hl7c_enum_group {
   HL7C_ENUM_WARN = 10,         /* the per-message warning counts of hl7c_outcome.warn (HL7C_WARN_COUNT of them): 0 "dropped_no_pid",
                                   1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects) */
   HL7C_ENUM_FAMILY = 11,       /* hl7c_kind_info.family: 0 "bed", 1 "adt", 2 "patient" */
+  HL7C_ENUM_VALIDATE = 12,     /* hl7c_validate_issue.code names (ABI 8): 0 "unknown_version" .. 14 "bad_cq" */
   HL7C_ENUM_PARSE_ERROR = 13   /* hl7c_message_error codes (ABI 8): 0 "ok", "empty", "not_msh", "msh_too_short", "bad_separators",
                                   "too_large" */
 } hl7c_enum_group;
@@ -370,6 +372,29 @@ HL7C_API int32_t hl7c_message_field_count(const hl7c_message* m, int64_t seg);  
  * text: no unescaping. */
 HL7C_API hl7c_status hl7c_message_get(const hl7c_message* m, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub,
                                       hl7c_span* out);
+
+/* ---- Validation (ABI 8; REQ-076, DES-058) ----
+ * A validator holds the built-in field-rule table; immutable, shared by any number of threads. It checks a parsed message
+ * (hl7c_message_*): the parse stays outside the validation call. */
+typedef struct hl7c_validator hl7c_validator;
+typedef struct hl7c_validate_issue {   /* = hl7core::ValidationIssue (12 bytes) */
+  uint32_t segment;   /* segment index */
+  uint32_t offset;    /* byte offset into hl7c_message_body */
+  uint16_t field;     /* HL7 field number (0: the segment) */
+  uint8_t code;       /* HL7C_ENUM_VALIDATE */
+  uint8_t reserved;
+} hl7c_validate_issue;
+#define HL7C_VALIDATE_ERROR 0
+#define HL7C_VALIDATE_WARNING 1
+HL7C_API hl7c_status hl7c_validate_create(hl7c_validator** out);   /* HL7C_E_INTERNAL on a CPU without the build's ISA (ISS-406) */
+HL7C_API void hl7c_validate_free(hl7c_validator* v);                /* NULL is a no-op */
+HL7C_API int32_t hl7c_validate_severity(int32_t code);              /* HL7C_VALIDATE_ERROR / _WARNING, -1 unknown */
+/* counts[0..ncounts): issues per code (extra slots 0; codes >= ncounts not reported; counts NULL with ncounts 0 ok, else NULL:
+ * HL7C_E_ARG position 2; ncounts < 0: HL7C_E_ARG position 3). Up to cap issues in message order into issues (NULL with cap 0 =
+ * counts only; cap < 0 or NULL with cap > 0: HL7C_E_ARG position 4); *kept = issues written (kept may be NULL); truncated when
+ * the sum of counts > *kept. m NULL or not successfully parsed: HL7C_E_ARG position 1. Never allocates. */
+HL7C_API hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_message* m, uint64_t* counts, int32_t ncounts,
+                                           hl7c_validate_issue* issues, int64_t cap, int64_t* kept);
 
 /* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
  * eval/benches/c/include/hl7core/eval/benches/c/scan_c.h); they are not part of this ABI. */

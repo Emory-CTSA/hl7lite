@@ -20,6 +20,9 @@
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/parsers/text.hpp"
+#include "hl7core/parse/validate.hpp"
+
+#include <cstddef>
 
 // frugal: DES-013
 #include "batch_internal.hpp"
@@ -67,6 +70,23 @@ struct hl7c_message {
   hl7core::Message m;
   hl7core::Err last = hl7core::Err::ok;
 };
+
+// The validator over the built-in field-rule table; immutable. frugal: REQ-076, DES-058
+struct hl7c_validator {
+  hl7core::Validator v;
+};
+// The caller's issue array is the core's ValidationIssue array (same layout): validate writes into it with no copy.
+static_assert(sizeof(hl7c_validate_issue) == sizeof(hl7core::ValidationIssue) &&
+              alignof(hl7c_validate_issue) == alignof(hl7core::ValidationIssue) &&
+              offsetof(hl7c_validate_issue, segment) == offsetof(hl7core::ValidationIssue, segment) &&
+              offsetof(hl7c_validate_issue, offset) == offsetof(hl7core::ValidationIssue, offset) &&
+              offsetof(hl7c_validate_issue, field) == offsetof(hl7core::ValidationIssue, field) &&
+              offsetof(hl7c_validate_issue, code) == offsetof(hl7core::ValidationIssue, code) &&
+              offsetof(hl7c_validate_issue, reserved) == offsetof(hl7core::ValidationIssue, reserved) &&
+              std::is_trivially_copyable_v<hl7core::ValidationIssue> && std::is_standard_layout_v<hl7core::ValidationIssue> &&
+              std::is_standard_layout_v<hl7c_validate_issue>);
+static_assert(HL7C_VALIDATE_ERROR == static_cast<int>(hl7core::ValidationSeverity::error) &&
+              HL7C_VALIDATE_WARNING == static_cast<int>(hl7core::ValidationSeverity::warning));
 
 namespace {
 
@@ -302,6 +322,9 @@ const char* hl7c_enum_name(hl7c_enum_group group_in, uint32_t index) {
     // frugal: REQ-077, ISS-432  the parse Err codes (group 5 is retired: default, NULL)
     case HL7C_ENUM_PARSE_ERROR:
       return index <= static_cast<uint32_t>(hl7core::Err::too_large) ? hl7core::status_name(static_cast<hl7core::Err>(index)) : nullptr;
+    // frugal: REQ-076  the validation codes
+    case HL7C_ENUM_VALIDATE:
+      return index < hl7core::kValidationCodeCount ? hl7core::validation_code_name(static_cast<std::uint8_t>(index)) : nullptr;
     default: return nullptr;
   }
   });
@@ -946,6 +969,48 @@ hl7c_status hl7c_message_get(const hl7c_message* m, int64_t seg, int32_t field, 
                                                            static_cast<std::size_t>(rep), static_cast<std::size_t>(comp),
                                                            static_cast<std::size_t>(sub));
   *out = hl7c_span{v.data(), static_cast<int64_t>(v.size()), 1};
+  return ok();
+  });
+}
+
+// ---- Validation (ABI 8): the core Validator over a parsed hl7c_message ----
+
+// frugal: REQ-076, DES-058
+hl7c_status hl7c_validate_create(hl7c_validator** out) {
+  return guard([&]() -> hl7c_status {
+  if (!out) return err(HL7C_E_ARG, 0);
+  *out = nullptr;
+  if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
+  *out = new hl7c_validator();
+  return ok();
+  });
+}
+
+void hl7c_validate_free(hl7c_validator* v) { guard([&]() -> void { delete v; }); }
+
+// frugal: REQ-076, DES-058
+int32_t hl7c_validate_severity(int32_t code) {
+  return guard([&]() -> int32_t {
+  if (code < 0 || static_cast<std::size_t>(code) >= hl7core::kValidationCodeCount) return -1;
+  return static_cast<int32_t>(hl7core::validation_severity(static_cast<std::uint8_t>(code)));
+  });
+}
+
+// frugal: REQ-076, DES-058
+hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_message* m, uint64_t* counts, int32_t ncounts,
+                                  hl7c_validate_issue* issues, int64_t cap, int64_t* kept) {
+  return guard([&]() -> hl7c_status {
+  if (!v) return err(HL7C_E_ARG, 0);
+  if (!m || m->m.segment_count() == 0) return err(HL7C_E_ARG, 1);
+  if (!counts && ncounts > 0) return err(HL7C_E_ARG, 2);
+  if (ncounts < 0) return err(HL7C_E_ARG, 3);
+  if (cap < 0 || (!issues && cap > 0)) return err(HL7C_E_ARG, 4);
+  hl7core::ValidationReport r;
+  r.issues = std::span<hl7core::ValidationIssue>(reinterpret_cast<hl7core::ValidationIssue*>(issues), static_cast<std::size_t>(cap));
+  v->v.validate(m->m, r);
+  for (int32_t i = 0; i < ncounts; ++i)
+    counts[i] = static_cast<std::size_t>(i) < hl7core::kValidationCodeCount ? r.counts[static_cast<std::size_t>(i)] : 0;
+  if (kept) *kept = static_cast<int64_t>(r.kept);
   return ok();
   });
 }

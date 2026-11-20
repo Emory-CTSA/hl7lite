@@ -42,7 +42,7 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 8 (current; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432; plan `.frugal/plans/abi8-nanobind.md`)
+## ABI 8 (current; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
 The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows
 the header; `compat/abi7/` stays as written and is skipped from ABI 8 on.
 - Removed (ISS-409): `hl7c_split_buffer`, `HL7C_SPLIT_AUTO/BLANK/MLLP/MSH`, `HL7C_ENUM_SPLIT`, and the frozen private copy
@@ -64,6 +64,12 @@ the header; `compat/abi7/` stays as written and is skipped from ABI 8 on.
   `_get(m, seg, field, rep, comp, sub, &span)`: raw text spans into the caller's buffer by 1-based HL7 positions, 0 = whole at that
   level, absent = NULL pointer, present-empty = non-NULL with len 0; MSH-1/MSH-2 never split. The logic is core
   `hl7core::field_part` / `nth_split` (`parsers/text.hpp`, `kernels/split.hpp`).
+- Added, validation (REQ-076, DES-058; additive within ABI 8): `hl7c_validate_create`, `_free`, `_severity(code)`
+  (`HL7C_VALIDATE_ERROR` / `_WARNING`, -1 unknown) and `hl7c_validate_message(v, m, counts, ncounts, issues, cap, &kept)` on a
+  parsed `hl7c_message` (the parse stays outside the call): counts per code, up to `cap` issues in message order
+  (`hl7c_validate_issue` = core `ValidationIssue`, 12 bytes, offsets into `hl7c_message_body`), truncated when the counts sum
+  exceeds `kept`; never allocates. `HL7C_ENUM_VALIDATE = 12` names the codes (0 "unknown_version" .. 14 "bad_cq"). A
+  corrupted built-in field-rule table aborts in the core (`FieldRuleTable::builtin`), so `_create` fails only on the ISA check.
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 
