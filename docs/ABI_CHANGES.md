@@ -63,6 +63,12 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   (the build tree gets a copy of the generated header at that path); eval/tests/python/packaging compiles a consumer that way.
 - Compat: `abi_compat_abi7`, `_surface`, `_detects_break`; `abi_compat_older_library_detection` refuses an ABI 6 stand-in library
   (every call of the old names is gone from an ABI 7 library).
+- C++ headers only, the C ABI unchanged (ISS-392, owner 2026-11-19: a changelog note, not part of an ABI bump): the installed
+  `hl7core/parse/sites/site.hpp` and `recipe.hpp` no longer include `<regex>`. `Matcher::re` and `Step::re` (`std::regex`) became
+  `rx` (an index into the new `Site::regexes`, compiled patterns of the library's own matcher, an opaque `rx::Prog`), and `Step`
+  gained `fmt` (the parsed replacement); `Resolver`'s private frame lost its `std::cmatch`. `regex_in_subset()` keeps its signature
+  and now applies the full grammar of docs/PROFILES.md (Regular expressions). Code that used those members, or relied on these
+  headers to pull in `<regex>` (or `<map>`, `<locale>` through it), must change; see docs/MIGRATION.md.
 
 ## ABI 6 (frozen at 5f; `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
 53 -> 41 functions. Snapshot `core/tests/abi_surface.txt` re-pinned; compat baseline `core/tests/compat/abi6/` added.

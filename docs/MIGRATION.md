@@ -29,6 +29,20 @@ For code written against an earlier hl7core Python API (`docs/GLOSSARY.md`):
 | `hc.format_time(..., zone="profile")` | `zone="site"` |
 | `_core.profile_load`, `_core.profile_error_names` | `_core.site_load`, `_core.site_error_names` |
 
+## Profile regexes (ISS-392; C++ headers only, the C ABI and Python are unchanged)
+
+Profile regexes run on the library's own linear-time matcher instead of `std::regex`; results are the same on every pattern
+it accepts. A profile can now fail to load with `bad_regex` where it loaded before, if a pattern uses a form outside the
+grammar (docs/PROFILES.md, Regular expressions): e.g. `\0`, `[[:alpha:]]`, a bare `]` or `}`, `a**`, counts over 1000, or
+`*`/`+`/`{n,}` on a body that can match empty (`(a*)*`). None of the shipped profiles does.
+
+C++ code that includes `hl7core/parse/sites/site.hpp` or `recipe.hpp`:
+
+| old | new |
+|---|---|
+| `Matcher::re`, `Step::re` (`std::regex`) | `Matcher::rx`, `Step::rx`: index into `Site::regexes` (opaque compiled patterns); match through `Resolver` |
+| `<regex>` (and `<map>`, `<locale>`) included through these headers | include them yourself |
+
 ## Calls
 
 | hl7lite call (module) | hl7core call | note |

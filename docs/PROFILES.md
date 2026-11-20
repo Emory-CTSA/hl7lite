@@ -29,8 +29,8 @@ Contents: [Conventions](#conventions), [Top level](#top-level), [Tables](#tables
 - Every value a rule produces is a string. A missing value is the empty string (the legacy `missing_values[str]`).
 - Names you choose (tables, recipe sets, outputs, rule ids) are plain text. Output names must match
   `[A-Za-z_][A-Za-z0-9_]*` and must not be one of `components text all any not test of` or `c<number>`.
-- Regular expressions are ECMAScript, run with `std::regex`, and limited to an RE2-compatible subset (see
-  [Errors](#errors-and-validation)). They search (unanchored): write `^` and `$` to anchor. `\d` is ASCII.
+- Regular expressions are an RE2-compatible subset of ECMAScript (see [Regular expressions](#regular-expressions)), run by
+  the library's own linear-time matcher. They search (unanchored): write `^` and `$` to anchor. `\d` is ASCII.
 
 ## Top level
 
@@ -205,6 +205,54 @@ A **string test** is a plain string (equality) or an object whose keys all have 
 Regex captures: a successful positive `regex` test (not under `not`) saves its groups for `%n` in the rule's templates.
 The last regex that matched provides them.
 
+### Regular expressions
+
+The matcher (ISS-392) runs in time linear in the text (program size x text length), with bounded memory, never recurses
+and never throws. On every pattern it accepts, its results (match, groups, `regex_rewrite` output) equal libstdc++
+`std::regex` with ECMAScript syntax in the "C" locale, which earlier versions used.
+
+Grammar (bytes; the pattern is ASCII except literal bytes outside a class):
+
+```
+regex  := alt
+alt    := concat ('|' concat)*            empty branches allowed: (|a), a|
+concat := piece*
+piece  := atom quant? | assert            an assertion takes no quantifier
+quant  := ('*' | '+' | '?' | '{n}' | '{n,}' | '{n,m}') '?'?     a trailing '?' makes it lazy
+atom   := '(' alt ')' | '(?:' alt ')' | '.' | class | escape | literal
+assert := '^' | '$' | '\b' | '\B'
+escape := '\' (d D w W s S | t n r f v | x HH with HH <= 7F | any ASCII punctuation)
+class  := '[' '^'? item+ ']'              '-' is literal only first or last
+item   := byte | byte '-' byte (lo <= hi) | '\' (d D w W s S)
+byte   := an ASCII byte other than '\' and ']', or '\' (t n r f v | b = 0x08 | x HH | punctuation)
+literal:= any byte other than ^ $ \ . * + ? ( ) [ ] { } |
+```
+
+Meaning: `^` matches only at the start of the text and `$` only at its end (no multiline). `.` is any byte but `\n` and
+`\r`. `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]`, `\s` is `[ \t\n\v\f\r]`; bytes 0x80 and above belong to no class.
+`icase` folds ASCII letters only. Alternatives and repeats are tried in ECMAScript order (leftmost, then the first
+alternative, greedy or lazy as written).
+
+Counts (language rule, RE2's limit): `n` and `m` are at most 1000, and so is the product of nested counts
+(`(?:a{10}){100}` is accepted, `(?:a{100}){11}` is not).
+
+Rejected with `bad_regex`:
+
+| form | example |
+|---|---|
+| backreferences | `\1` ... `\9`, `\k<n>` |
+| lookaround, named groups, inline flags: any `(?` other than `(?:` | `(?=a)`, `(?<n>a)`, `(?i)a` |
+| unbalanced `(`, `)`, `[`; a bare `{`, `}` or `]`; a `\` at the end | `(a`, `a)`, `a{`, `}`, `a\` |
+| escapes outside the list above | `\0`, `\cA`, `A`, `\p{L}`, `\q`, `\x80` |
+| POSIX bracket forms, empty classes, non-ASCII in a class | `[[:alpha:]]`, `[]`, `[^]`, `[é]` |
+| a class escape in a range, a reverse range, a `-` neither first, last nor a range | `[\d-z]`, `[z-a]`, `[a-b-c]` |
+| nothing to repeat, a repeated quantifier, a quantified assertion | `*a`, `a**`, `a{2}{3}`, `^*`, `\b?` |
+| counts over the limit | `a{1001}`, `(?:a{100}){11}` |
+| `*`, `+` or `{n,}` on a body that can match empty | `(a*)*`, `(?:a\|)+`, `(?:x?)*` |
+
+The last row is where libstdc++ results depend on its backtracking order (it lets such a body run twice at one position,
+which changes the match and its groups); the matcher rejects the shape instead of copying that rule.
+
 ## Templates
 
 A template is a string: a head, then optional transforms separated by `|`.
@@ -237,7 +285,7 @@ profiles use); any other name, including the removed `trim`, `upper`, `lower`, `
 | transform | effect |
 |---|---|
 | `take_before('s')` | keep the text before the first `s` (non-empty); unchanged when absent |
-| `regex_rewrite('re', 'repl')` | `std::regex_replace` on every match; `repl` uses `$1`, `$&` (ECMAScript format) |
+| `regex_rewrite('re', 'repl')` | replace every match (case-sensitive; after an empty match the search goes on at the next byte, as `std::regex_replace`); in `repl`, `$&` and `$0` are the match, `$n` or `$nn` (two digits taken when present) a group (empty when absent or unmatched), `` $` `` and `$'` the text before and after the match, `$$` a `$`; any other `$` stays; `repl` ends at a NUL byte |
 | `table_lookup('table', 'default', col)` | the value as a key: column `col` (default 0) of its row; otherwise the default (a quoted head, default empty) |
 | `recipe('set', 'output', 'default')` | run another recipe set with the value as its input and take its output; with a default, a failure of that set gives the default; without one, the failure fails the calling rule (`rule_failed`) |
 
@@ -357,7 +405,7 @@ per defect class:
 | `unknown_table`, `unknown_recipe`, `unknown_transform` | a reference to something that does not exist (`unknown_transform`: a step name outside the [fixed vocabulary](#transforms)) |
 | `duplicate_id` | the same rule, vendor, dispatch or example id twice, or an output declared twice |
 | `shadowed_rule` | a rule whose `when` equals an earlier rule's |
-| `bad_regex` | not valid ECMAScript, or outside the subset: no backreferences (`\1`, `\k`), no lookahead or lookbehind, no named groups, no inline flags; only `(?:...)` is allowed after `(?` |
+| `bad_regex` | outside the regex grammar or its limits ([Regular expressions](#regular-expressions)): e.g. backreferences, lookaround, named groups, inline flags, counts over 1000, a repeat of a body that can match empty |
 | `undefined_output` | a reference to an output that is not declared, or not yet produced (`take` reading a later output, `when` of a rule reading any output) |
 | `component_range` | `$n` beyond the component count the rule's `when` declares (or `max_components`) |
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
@@ -589,7 +637,7 @@ interpreter importing `hl7lite` is found: set `-DHL7CORE_PARITY_PYTHON=/path/to/
 Everything below is outside the parity claim: either a deliberate fix or something the declarative form cannot reproduce.
 The goldens avoid these inputs or record them as errors.
 
-- **Regular expressions.** Profiles use ECMAScript through `std::regex`: `$` matches only at the end of the text (Python's
+- **Regular expressions.** Profiles use an ECMAScript subset ([Regular expressions](#regular-expressions)): `$` matches only at the end of the text (Python's
   also matches before a trailing newline) and `\d`, `[A-Z]`, `isalpha`, `isdigit` and `lower()` are ASCII only (Python's are
   Unicode aware). Location strings do not contain newlines or non-ASCII letters; the goldens are ASCII.
 - **CV and ICU beds shorter than 4 characters.** For a hospital-suffix location (`ICU^^CV1^Emory ... Hospital`, and the
