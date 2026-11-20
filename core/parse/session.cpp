@@ -87,8 +87,8 @@ struct Session::State {
 Session::Session(std::shared_ptr<const Site> profile, SessionOptions opt)
     : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
 Session::~Session() = default;
-Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) {
-  const Outcome o = s_->ex.store_outputs(msg, source_offset, s_->ptrs_);
+const Session::Outcome& Session::add(std::string_view msg, std::int64_t source_offset) {   // frugal: ISS-415
+  const Outcome& o = s_->ex.store_outputs(msg, source_offset, s_->ptrs_);
   s_->note_length(msg.size());
   return o;
 }

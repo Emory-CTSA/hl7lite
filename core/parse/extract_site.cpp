@@ -223,6 +223,7 @@ struct FixedVals {
 // frugal: ISS-356
 struct ParsePlanExtractor::SiteLayer {
   using Outcome = Session::Outcome;
+  Outcome out_;   // frugal: ISS-415  the one Outcome add() fills and returns by reference (string capacity kept across messages)
   // One bed record: its binding (built once from the column sources), the fill meaning of each item, its own extractor (so the
   // prepared binding and the router caches are not rebuilt when the message kinds alternate)
   struct Bind {
@@ -1083,12 +1084,14 @@ struct ParsePlanExtractor::SiteLayer {
 
   // frugal: ISS-267  a message that leaves add() by an exception (after begin_message) rolls the fold stream back: anchor, sender,
   // statistics as before the call
-  Outcome add(std::string_view msg, std::int64_t source_offset) {
+  // frugal: ISS-415  the returned reference is out_: valid until the next add()
+  Outcome& add(std::string_view msg, std::int64_t source_offset) {
     const TimeResolver::Mark mk = tres_.mark();
     const WarnSnap snap = WarnSnap::of(rep_);  // frugal: ISS-242
-    Outcome o;
+    Outcome& o = out_;
+    o.kind.clear(), o.control_id.clear(), o.err = SessionErr::ok, o.rows = 0, o.patient_to_bed = 0, o.warn = {};
     try {
-      o = add_impl(msg, source_offset);
+      add_impl(msg, source_offset);
     } catch (...) {
       tres_.rollback(mk);
       throw;
@@ -1098,20 +1101,20 @@ struct ParsePlanExtractor::SiteLayer {
     return o;
   }
   // frugal: ISS-397  a message over SessionOptions::max_message_bytes: a counted reject before any parse (a cold path, kept out of add_impl)
-  [[gnu::noinline]] Outcome reject_too_large(std::string_view msg, std::int64_t source_offset) {
-    Outcome o;
+  [[gnu::noinline]] Outcome& reject_too_large(std::string_view msg, std::int64_t source_offset) {
+    Outcome& o = out_;
     o.err = SessionErr::too_large;
     count(o.err);
     put_message(fixed_out(kOutError), msg, source_offset, o.err, false);
     return o;
   }
-  Outcome add_impl(std::string_view msg, std::int64_t source_offset) {
-    Outcome o;
+  Outcome& add_impl(std::string_view msg, std::int64_t source_offset) {
+    Outcome& o = out_;
     ++rep_.messages;
     set_length(msg.size());   // frugal: ISS-284
     // frugal: ISS-234  a rejected message does not advance the fold stream: every reject below comes before begin_message (ISS-267)
     // and header(), the first time decode (nothing to restore)
-    auto reject = [&](SessionErr e) {
+    auto reject = [&](SessionErr e) -> Outcome& {
       o.err = e;
       count(e);
       put_message(fixed_out(kOutError), msg, source_offset, e, e != SessionErr::utf8 && e != SessionErr::parse);
@@ -1268,7 +1271,7 @@ void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, SessionO
   site_.reset(new SiteLayer(std::move(profile), std::move(opt)));
 }
 // frugal: ISS-356  one message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order
-Session::Outcome ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
+const Session::Outcome& ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
   SiteLayer& s = *site_;
   if (outputs.size() != s.bed_specs_.size() + kSessionFixedOutputs) throw std::invalid_argument("site: wrong output batch count");
   s.outs_ = outputs;

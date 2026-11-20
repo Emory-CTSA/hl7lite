@@ -252,7 +252,9 @@ class Session {
   Session& operator=(const Session&) = delete;
 
   // source_offset: the message's byte offset in its source (stored in source_offset; source_length = msg.size()).
-  Outcome add(std::string_view msg, std::int64_t source_offset = 0);
+  // The returned Outcome is the session's one: the reference is valid until the next add() (or the Session's destruction); copy it
+  // to keep it. frugal: ISS-415
+  const Outcome& add(std::string_view msg, std::int64_t source_offset = 0);
   void reset_stream();     // a new fold-resolution stream (a new file); the session starts with none. frugal: REQ-020
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
   void set_debug_log(void (*fn)(void* user, const char* line), void* user);

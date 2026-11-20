@@ -706,10 +706,10 @@ hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, cons
   try {
     if (out) s->many.resize(n);
     for (; i < n; ++i) {
-      auto o = s->rb.add(std::string_view(msgs[i] ? msgs[i] : "", lens[i]),
-                         offsets ? offsets[i] : static_cast<std::int64_t>(i));
+      const auto& o = s->rb.add(std::string_view(msgs[i] ? msgs[i] : "", lens[i]),   // frugal: ISS-415  valid until the next add: copied below
+                                offsets ? offsets[i] : static_cast<std::int64_t>(i));
       if (out) {
-        s->many[i] = std::move(o);
+        s->many[i] = o;
         fill_outcome(s->many[i], out + i);
       }
     }

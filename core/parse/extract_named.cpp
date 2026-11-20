@@ -86,7 +86,7 @@ void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, std::spa
 
 const std::vector<ParsePlanExtractor::SiteOutput>& ParsePlanExtractor::site_outputs() const { return named_->req; }
 
-Session::Outcome ParsePlanExtractor::store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
+const Session::Outcome& ParsePlanExtractor::store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
   SiteNamed& s = *named_;
   if (outputs.size() != s.req.size()) throw std::invalid_argument("site: wrong output batch count");
   for (std::size_t i = 0; i < outputs.size(); ++i)

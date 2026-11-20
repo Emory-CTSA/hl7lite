@@ -754,10 +754,11 @@ class ParsePlanExtractor {
   const std::vector<SiteOutput>& site_outputs() const;   // of the named-outputs form
   // The named-outputs form's store: one batch per site_outputs(), in that order, each of its record; the site writes only into
   // these. std::invalid_argument on a wrong count or record.
-  Session::Outcome store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  // The returned Outcome is the site's own: valid until the next store_named_outputs/store_outputs on this extractor. frugal: ISS-415
+  const Session::Outcome& store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
   // The Session form (open_site with options): one message into the caller's batches (O5): site_bed_specs() order, then
   // SessionOutputs::fixed() order, all of them. std::invalid_argument on a wrong count.
-  Session::Outcome store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  const Session::Outcome& store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
   const std::vector<std::string>& site_bed_names() const;
   const std::vector<const KindSpec*>& site_bed_specs() const;
   const SessionReport& site_report() const;

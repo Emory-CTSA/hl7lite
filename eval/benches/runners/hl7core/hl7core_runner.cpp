@@ -593,7 +593,7 @@ struct Hl7coreRunner {
     static bool process_full(State& st, sv rec, Checks&) {
         std::unique_ptr<hl7core::Session>& b = st.sess;   // frugal: ISS-234
         if (!b) b = std::make_unique<hl7core::Session>(full_site());
-        const auto o = b->add(rec);
+        const auto& o = b->add(rec);   // frugal: ISS-415
         if (o.err != hl7core::SessionErr::ok) return false;
         double acc = double(o.rows);
         if (++st.bed_pending >= g_take_every) {  // frugal: ISS-183
