@@ -143,6 +143,13 @@ Detail lives in the linked docs; this is the map.
 - `number_walk` separator test (`c == rep || c == comp`) is untouched; ISS-085 measured the slicer dispatch only.
 - Python extractor kinds/columns are not producible from hl7core yet (REQ-068).
 
+### Translation-unit splits kept for GCC inlining (ISS-423)
+
+Adding code to a hot translation unit changes GCC's inlining there. These splits were measured; do not merge the files back without an instruction screen and a gate.
+- `core/parse/extract.cpp`, `extract_put.cpp`, `extract_decode.cpp`, `extract_prepare.cpp`, `extract_internal.hpp` (ISS-290, bb97f6a): the plan's separate text and meta units cost up to +0.2% instructions, so they stay in the store unit. The file-local helpers sit in `extract_internal.hpp` (anonymous namespace). Result: pstat 0.999-1.0002; gate vs e27e7b0 2 PASS, 6 layout, 1 neutral (median 0.995).
+- `core/parse/extract_named.cpp` vs `extract_site.cpp` (ISS-238 S5/S6, 02d3398, 967d408): the named-output form written into session.cpp / extract_site.cpp (about 90 lines) moved GCC inlining, +0.2-0.45% instructions (+0.45% at S5). It lives in `extract_named.cpp`; with that split the gate vs 0e47f95 reads instructions 1.0000 on all rows.
+- `core/parse/records/batch_runs.cpp`, `batch_pool.cpp`: the run code is kept out of `batch.cpp` because moving it changed GCC's inlining of the shared appenders (`append_bytes_trusted` and others); the file headers say so. No number is recorded in a commit message.
+
 ## v0.2.0 (legacy)
 
 The hl7lite design (str.split tokenizer, `HierarchicalMessage` segment storage, `Signal` OBX extraction, waveform/WFDB
