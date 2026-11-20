@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -832,6 +833,29 @@ TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters
     hl7c_batch_free(b);
     hl7c_parse_plan_extractor_free(e);
   }
+}
+
+// frugal: verifies ISS-398
+// A debug sink is caller code the core calls: one that throws is the test seam for an exception inside an entry. The status is
+// HL7C_E_INTERNAL (a non-bad_alloc throw), the handle stays valid, and a later call works.
+TEST_CASE("c abi: an exception inside an entry becomes HL7C_E_INTERNAL, the handle stays valid", "[capi][bed][iss398]") {
+  const auto sink = [](void*, const char*) { throw std::runtime_error("injected"); };
+  const auto msg = [](const char* ctl, const char* msh7) {
+    return std::string("MSH|^~\\&|SYNTH|TESTHOSP|RECV|TESTHOSP|") + msh7 + "||ORU^R01|" + ctl +
+           "|P|2.3\rPID|1|MRN0000001|MRN0000001||TESTPATIENT^SYNTHETIC||19000101|M\rPV1|1|I|UNIT-A-BED1\rOBR|1||OBS1|182777000^"
+           "monitoring of patient^SCT|||202011010030||||UNIT-A-BED1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||N|||F|||202011010030\r";
+  };
+  const std::string m1 = msg("F1", "202011010150");   // first MSH-7 in the fold window: one debug line
+  hl7c_site* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  REQUIRE(hl7c_session_set_debug_log(s, sink, nullptr).code == HL7C_OK);
+  CHECK(hl7c_session_add(s, m1.data(), static_cast<int64_t>(m1.size()), 0, nullptr).code == HL7C_E_INTERNAL);
+  REQUIRE(hl7c_session_set_debug_log(s, nullptr, nullptr).code == HL7C_OK);
+  const std::string m2 = msg("F2", "202011010155");
+  CHECK(hl7c_session_add(s, m2.data(), static_cast<int64_t>(m2.size()), 0, nullptr).code == HL7C_OK);
+  hl7c_session_free(s);
+  hl7c_site_free(p);
 }
 
 TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed counters", "[capi][bed]") {

@@ -10,6 +10,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "hl7core/parse/records/batch.hpp"
@@ -215,20 +216,42 @@ void fill_outcome(const hl7core::Session::Outcome& o, hl7c_outcome* out) {
   for (int i = 0; i < HL7C_WARN_COUNT; ++i) out->warn[i] = o.warn[static_cast<std::size_t>(i)];
 }
 
+// frugal: ISS-398  no C++ exception crosses the C ABI: std::bad_alloc -> HL7C_E_NOMEM, anything else -> HL7C_E_INTERNAL; a void or
+// value entry swallows it (state stays valid, the value is zero / NULL). Every hl7c_* entry runs its body through guard().
+template <class R>
+R guard_fail(int32_t code) {
+  if constexpr (std::is_same_v<R, hl7c_status>) return err(code, -1);
+  else return R();
+}
+template <class F>
+auto guard(F&& f) noexcept -> std::invoke_result_t<F> {
+  using R = std::invoke_result_t<F>;
+  try {
+    return f();
+  } catch (const std::bad_alloc&) {
+    return guard_fail<R>(HL7C_E_NOMEM);
+  } catch (...) {
+    return guard_fail<R>(HL7C_E_INTERNAL);
+  }
+}
+
 }  // namespace
 
 extern "C" {
 
 // frugal: REQ-027
-int32_t hl7c_abi_version(void) { return HL7C_ABI_VERSION; }
+int32_t hl7c_abi_version(void) { return guard([&]() -> int32_t { return HL7C_ABI_VERSION; }); }
 
 const char* hl7c_schema_json(int64_t* len) {
+  return guard([&]() -> const char* {
   if (len) *len = static_cast<int64_t>(sizeof hl7core::schema::schema_json - 1);
   return hl7core::schema::schema_json;
+  });
 }
 
 // frugal: ISS-208, ISS-225
 const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
+  return guard([&]() -> const char* {
   switch (group) {
     case HL7C_ENUM_RECORD:
       return index < static_cast<uint32_t>(HL7C_RECORD_COUNT) ? hl7core::schema::kinds[index].name : nullptr;
@@ -262,15 +285,17 @@ const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
       return index < std::size(kFamilyNames) ? kFamilyNames[index] : nullptr;
     default: return nullptr;
   }
+  });
 }
 
-hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return create(kind, out); }
-void hl7c_batch_free(hl7c_batch* b) { delete b; }
+hl7c_status hl7c_batch_create(int32_t kind, hl7c_batch** out) { return guard([&]() -> hl7c_status { return create(kind, out); }); }
+void hl7c_batch_free(hl7c_batch* b) { guard([&]() -> void { delete b; }); }
 
-int64_t hl7c_batch_row_count(const hl7c_batch* b) { return b ? b->b.rows() : 0; }
-int32_t hl7c_batch_column_count(const hl7c_batch* b) { return b ? static_cast<int32_t>(b->b.column_count()) : 0; }
+int64_t hl7c_batch_row_count(const hl7c_batch* b) { return guard([&]() -> int64_t { return b ? b->b.rows() : 0; }); }
+int32_t hl7c_batch_column_count(const hl7c_batch* b) { return guard([&]() -> int32_t { return b ? static_cast<int32_t>(b->b.column_count()) : 0; }); }
 
 hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
   const Column* c;
   if (auto s = resolve(b, col, child, c); s.code) return s;
@@ -282,9 +307,11 @@ hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl
   out->child_count = static_cast<int32_t>(c->children.size());
   out->elem_width = static_cast<int32_t>(hl7core::fixed_width(c->desc.type));
   return ok();
+  });
 }
 
 hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 2);
   const Column* c;
   if (auto s = resolve(b, col, -1, c); s.code) return s;
@@ -292,9 +319,11 @@ hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* ou
   // frugal: ISS-273  logical lengths: a column with an open run keeps buffers sized to their capacity
   *out = {has ? c->validity.data() : nullptr, has ? (c->length + 7) / 8 : 0, 1};
   return ok();
+  });
 }
 
 hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
   const Column* c;
   if (auto s = resolve(b, col, child, c); s.code) return s;
@@ -303,19 +332,23 @@ hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl
   else if (hl7core::is_varlen(t)) *out = {c->data.data(), c->offsets[static_cast<std::size_t>(c->length)], 1};   // frugal: ISS-273
   else *out = {c->data.data(), c->length, static_cast<int32_t>(hl7core::fixed_width(t))};
   return ok();
+  });
 }
 
 hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
   const Column* c;
   if (auto s = resolve(b, col, child, c); s.code) return s;
   // frugal: ISS-273  length + 1 offsets (none for a fixed-width column)
   *out = {c->offsets.data(), c->offsets.empty() ? 0 : c->length + 1, 8};
   return ok();
+  });
 }
 
 // frugal: REQ-067
 hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, hl7c_batch** out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 2);
   *out = nullptr;
   if (!cols || n <= 0) return err(HL7C_E_ARG, 0);
@@ -341,15 +374,19 @@ hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, h
     return err(HL7C_E_INTERNAL, -1);
   }
   return ok();
+  });
 }
 
 // frugal: REQ-067
 hl7c_status hl7c_parse_plan_extractor_create(const char* site_json, int64_t len, hl7c_parse_plan_extractor** out) {
+  return guard([&]() -> hl7c_status {
   return make_extractor(site_json, len, out);
+  });
 }
-void hl7c_parse_plan_extractor_free(hl7c_parse_plan_extractor* e) { delete e; }
+void hl7c_parse_plan_extractor_free(hl7c_parse_plan_extractor* e) { guard([&]() -> void { delete e; }); }
 
 hl7c_status hl7c_parse_plan_extractor_bind(hl7c_parse_plan_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols) {
+  return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);   // frugal: ISS-358  a plan call on a site extractor
   std::uint32_t tag;
   if (!pack_tag(segment, tag)) return err(HL7C_E_ARG, 1);
@@ -361,11 +398,13 @@ hl7c_status hl7c_parse_plan_extractor_bind(hl7c_parse_plan_extractor* e, const c
     return err(HL7C_E_NOMEM, -1);
   }
   return ok();
+  });
 }
 
 // frugal: REQ-067
 // frugal: ISS-283  8..11 row metadata (ncols 1); 6 text and 7 fill are not bindable
 hl7c_status hl7c_parse_plan_extractor_bind_kind(hl7c_parse_plan_extractor* e, int32_t kind, int32_t col, int32_t ncols) {
+  return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_RECORD_LENGTH ||
       (kind > HL7C_ITEM_PARTITION_KEY && kind < HL7C_ITEM_ROW_ORDINAL))
@@ -378,21 +417,27 @@ hl7c_status hl7c_parse_plan_extractor_bind_kind(hl7c_parse_plan_extractor* e, in
     return err(HL7C_E_NOMEM, -1);
   }
   return ok();
+  });
 }
 
 // frugal: REQ-067
 hl7c_status hl7c_parse_plan_extractor_set_dictionaries(hl7c_parse_plan_extractor* e, int32_t flags) {
+  return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (flags < 0 || flags > 15) return err(HL7C_E_RANGE, flags);
   e->ex->set_dictionaries({(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0});
   return ok();
+  });
 }
 
 void hl7c_parse_plan_extractor_clear_dictionaries(hl7c_parse_plan_extractor* e) {
+  guard([&]() -> void {
   if (e && !e->site) e->ex->clear_dictionaries();
+  });
 }
 
 hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len) {
+  return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (kind < HL7C_ITEM_DICT_OBX3 || kind > HL7C_ITEM_DICT_MSH4) return err(HL7C_E_RANGE, kind);
   if (!text || !len) return err(HL7C_E_ARG, 3);
@@ -400,40 +445,50 @@ hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor*
   *text = t.data();
   *len = static_cast<int64_t>(t.size());
   return ok();
+  });
 }
 
 hl7c_status hl7c_parse_plan_extractor_set_extras(hl7c_parse_plan_extractor* e, int32_t col) {
+  return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
   if (col < 0) return err(HL7C_E_RANGE, col);
   e->sb.extras_col = static_cast<std::size_t>(col);
   return ok();
+  });
 }
 
 // frugal: ISS-283
 hl7c_status hl7c_parse_plan_extractor_store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
                                  int64_t source_offset) {
+  return guard([&]() -> hl7c_status {
   return store(e, b, msg, len, row_segment, source_offset);
+  });
 }
 
 void hl7c_parse_plan_extractor_reset_report(hl7c_parse_plan_extractor* e) {
+  guard([&]() -> void {
   if (!e) return;
   if (e->site) e->ex->reset_site_report();   // frugal: ISS-358
   e->rep = hl7core::BatchReport{};
   e->counts = {};
   e->counters_stale = true;
+  });
 }
 
 // frugal: ISS-269  the extractor's own fold stream debug sink (ParsePlanExtractor::set_debug_log); NULL fn: off
 hl7c_status hl7c_parse_plan_extractor_set_debug_log(hl7c_parse_plan_extractor* e, void (*fn)(void* user, const char* line), void* user) {
+  return guard([&]() -> hl7c_status {
   if (!e) return err(HL7C_E_ARG, 0);
   if (e->site) e->ex->site_debug_log(fn, user);   // frugal: ISS-358
   else e->ex->set_debug_log(fn, user);
   return ok();
+  });
 }
 
 // frugal: ISS-224  the extractor counters by name, the shape of hl7c_session_counter: records, rows, typed, extras, then the
 // BatchReport visitor (undecoded, escaped_names, dict_full, numbers.*, bad_utf8, time.*: ISS-269)
 hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e, int32_t i, const char** name, int64_t* value) {
+  return guard([&]() -> hl7c_status {
   if (!e) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);
   if (!value) return err(HL7C_E_ARG, 3);
@@ -464,12 +519,14 @@ hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e
   *name = c.first.c_str();
   *value = c.second;
   return ok();
+  });
 }
 
 // ---- ABI 5: bed-centric sessions ----
 
 // frugal: ISS-132
 hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_site_error* error) {
+  return guard([&]() -> hl7c_status {
   if (error) {
     error->code = 0;
     error->name = hl7core::site_err_name(hl7core::SiteErr::ok);
@@ -501,20 +558,24 @@ hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_
     return err(HL7C_E_INTERNAL, -1);
   }
   return ok();
+  });
 }
-void hl7c_site_free(hl7c_site* p) { delete p; }
-const char* hl7c_site_name(const hl7c_site* p) { return p ? p->p->name.c_str() : ""; }
-const char* hl7c_site_zone(const hl7c_site* p) { return p && !p->p->tz.fixed ? p->p->tz.zone.c_str() : ""; }
+void hl7c_site_free(hl7c_site* p) { guard([&]() -> void { delete p; }); }
+const char* hl7c_site_name(const hl7c_site* p) { return guard([&]() -> const char* { return p ? p->p->name.c_str() : ""; }); }
+const char* hl7c_site_zone(const hl7c_site* p) { return guard([&]() -> const char* { return p && !p->p->tz.fixed ? p->p->tz.zone.c_str() : ""; }); }
 // frugal: ISS-245
 int32_t hl7c_site_fixed_offset(const hl7c_site* p, int32_t* minutes) {
+  return guard([&]() -> int32_t {
   if (!minutes) return 0;
   const bool fx = p && p->p->tz.fixed;
   *minutes = fx ? static_cast<int32_t>(p->p->tz.fixed_offset_minutes) : 0;
   return fx ? 1 : 0;
+  });
 }
-int32_t hl7c_site_kind_count(const hl7c_site* p) { return p ? static_cast<int32_t>(p->p->kinds.size()) : 0; }
+int32_t hl7c_site_kind_count(const hl7c_site* p) { return guard([&]() -> int32_t { return p ? static_cast<int32_t>(p->p->kinds.size()) : 0; }); }
 
 hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_info* out) {
+  return guard([&]() -> hl7c_status {
   if (!p) return err(HL7C_E_ARG, 0);
   if (!out) return err(HL7C_E_ARG, 2);
   if (i < 0 || static_cast<std::size_t>(i) >= p->p->kinds.size()) return err(HL7C_E_RANGE, i);
@@ -526,11 +587,13 @@ hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_info* out) {
                                                              : HL7C_FAMILY_PATIENT;
   out->record_id = k.family == hl7core::KindSpec::Family::patient ? -1 : hl7core::record_id_for_name(k.record);
   return ok();
+  });
 }
 
 // frugal: ISS-132
 hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
                                 hl7c_session** out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 4);
   *out = nullptr;
   if (!p) return err(HL7C_E_ARG, 0);
@@ -552,39 +615,41 @@ hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, in
     return err(HL7C_E_INTERNAL, -1);
   }
   return ok();
+  });
 }
-void hl7c_session_free(hl7c_session* s) { delete s; }
+void hl7c_session_free(hl7c_session* s) { guard([&]() -> void { delete s; }); }
 int32_t hl7c_session_bed_count(const hl7c_session* s) {
+  return guard([&]() -> int32_t {
   return s ? static_cast<int32_t>(s->rb.outputs().bed_kinds.size()) : 0;
+  });
 }
 hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);
   *name = nullptr;
   if (i < 0 || i >= hl7c_session_bed_count(s)) return err(HL7C_E_RANGE, i);
   *name = s->rb.outputs().bed_kinds[static_cast<std::size_t>(i)].c_str();
   return ok();
+  });
 }
 
 // frugal: ISS-132
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!msg || len < 0) return err(HL7C_E_ARG, 1);
   s->counters_stale = true;
-  try {
-    s->last = s->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), source_offset);
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
-  } catch (...) {
-    return err(HL7C_E_INTERNAL, -1);
-  }
+  s->last = s->rb.add(std::string_view(msg, static_cast<std::size_t>(len)), source_offset);   // frugal: ISS-398  guard() maps a throw
   if (out) fill_outcome(s->last, out);
   return ok();
+  });
 }
 
 // Batch add (the glue bench: one call for n messages from cffi). frugal: ISS-208
 hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens, const int64_t* offsets,
                                   size_t n, hl7c_outcome* out) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   if (n > 0 && (!msgs || !lens)) return err(HL7C_E_ARG, 1);
   for (size_t i = 0; i < n; ++i)
@@ -607,11 +672,13 @@ hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, cons
     return err(HL7C_E_INTERNAL, static_cast<std::int64_t>(i));
   }
   return ok();
+  });
 }
 
 // frugal: ISS-132
 hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths, int64_t cap,
                               int64_t* n) {
+  return guard([&]() -> hl7c_status {
   if (!buf && len != 0) return err(HL7C_E_ARG, 0);
   if (len < 0) return err(HL7C_E_ARG, 1);
   if (cap < 0 || (cap > 0 && (!offsets || !lengths))) return err(HL7C_E_ARG, 3);
@@ -629,14 +696,18 @@ hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64
     return err(HL7C_E_NOMEM, -1);
   }
   return ok();
+  });
 }
 
 void hl7c_session_reset_stream(hl7c_session* s) {
+  guard([&]() -> void {
   if (s) s->rb.reset_stream();
+  });
 }
 
 // frugal: ISS-132
 hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!out) return err(HL7C_E_ARG, 1);
   const int32_t nb = hl7c_session_bed_count(s);
@@ -657,10 +728,12 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   }
   for (int32_t i = 0; i < n; ++i) out[i] = hold[static_cast<std::size_t>(i)].release();
   return ok();
+  });
 }
 
 // frugal: ISS-208
 hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);
   if (!value) return err(HL7C_E_ARG, 3);
@@ -674,25 +747,31 @@ hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** 
   *name = c.first.c_str();
   *value = c.second;
   return ok();
+  });
 }
 
 void hl7c_session_reset_report(hl7c_session* s) {
+  guard([&]() -> void {
   if (!s) return;
   s->rb.reset_report();
   s->counters_stale = true;
+  });
 }
 
 // frugal: ISS-269  the session's fold stream debug sink (Session::set_debug_log); NULL fn: off
 hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user) {
+  return guard([&]() -> hl7c_status {
   if (!s) return err(HL7C_E_ARG, 0);
   s->rb.set_debug_log(fn, user);
   return ok();
+  });
 }
 
 // ---- ABI 7: the site (multi-output) extractor over ParsePlanExtractor::open_site / store_outputs (ISS-358) ----
 
 // frugal: ISS-358
 hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* const* outputs, int32_t n, hl7c_parse_plan_extractor** out) {
+  return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
   *out = nullptr;
   if (!site) return err(HL7C_E_ARG, 0);
@@ -716,24 +795,30 @@ hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* co
     return err(HL7C_E_INTERNAL, -1);
   }
   return ok();
+  });
 }
 
 int32_t hl7c_parse_plan_extractor_output_count(const hl7c_parse_plan_extractor* e) {
+  return guard([&]() -> int32_t {
   return e && e->site ? static_cast<int32_t>(e->ex->site_outputs().size()) : 0;
+  });
 }
 
 hl7c_status hl7c_parse_plan_extractor_output_name(const hl7c_parse_plan_extractor* e, int32_t i, const char** name) {
+  return guard([&]() -> hl7c_status {
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   if (!name) return err(HL7C_E_ARG, 2);
   *name = nullptr;
   if (i < 0 || static_cast<std::size_t>(i) >= e->ex->site_outputs().size()) return err(HL7C_E_RANGE, i);
   *name = e->ex->site_outputs()[static_cast<std::size_t>(i)].name.c_str();
   return ok();
+  });
 }
 
 // frugal: ISS-358  one message into the caller's batches (O5): batches[i] is output i; a reject is in *out, not the status
 hl7c_status hl7c_parse_plan_extractor_store_outputs(hl7c_parse_plan_extractor* e, const char* msg, int64_t len, int64_t source_offset,
                                                     hl7c_batch* const* batches, hl7c_outcome* out) {
+  return guard([&]() -> hl7c_status {
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   if (!msg || len < 0) return err(HL7C_E_ARG, 1);
   const std::size_t n = e->ex->site_outputs().size();
@@ -757,12 +842,15 @@ hl7c_status hl7c_parse_plan_extractor_store_outputs(hl7c_parse_plan_extractor* e
   }
   if (out) fill_outcome(e->last, out);
   return ok();
+  });
 }
 
 hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extractor* e) {
+  return guard([&]() -> hl7c_status {
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   e->ex->reset_stream();
   return ok();
+  });
 }
 
 }  // extern "C"

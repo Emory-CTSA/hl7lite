@@ -24,6 +24,8 @@ HELPER_ALLOWLIST = {
     "build_counters": "copies core counters into the handle's name/value list",
     "fill_outcome": "copies the core Outcome into hl7c_outcome",
     "hl7c_session": "constructor of the session handle struct (forwards to core Session)",
+    "guard": "ISS-398: runs an entry body, maps std::bad_alloc / any exception to a status or a zero value",
+    "guard_fail": "ISS-398: the error value guard returns for a status, void or value entry",
 }
 
 FORBIDDEN_CALLS = re.compile(
@@ -129,6 +131,33 @@ def _classify(header, funcs, problems):
     return "init"
 
 
+def _matching(code, i, open_c, close_c):
+    """Index just after the bracket that closes the one at code[i]."""
+    depth = 0
+    while i < len(code):
+        depth += (code[i] == open_c) - (code[i] == close_c)
+        i += 1
+        if depth == 0:
+            return i
+    return len(code)
+
+
+def _uses_guard(code, name):
+    """True when every definition of `name` in code has a body containing a guard( call."""
+    found = False
+    for m in re.finditer(rf"\b{name}\s*\(", code):
+        after = _matching(code, m.end() - 1, "(", ")")
+        j = after
+        while j < len(code) and code[j].isspace():
+            j += 1
+        if j >= len(code) or code[j] != "{":
+            continue  # a call or a declaration
+        found = True
+        if not re.search(r"\bguard\s*\(", code[j:_matching(code, j, "{", "}")]):
+            return False
+    return found
+
+
 def includes(code):
     return re.findall(r'^\s*#\s*include\s*([<"][^>"]+[>"])', code, flags=re.M)
 
@@ -148,6 +177,9 @@ def check(text, exports, allowlist=HELPER_ALLOWLIST, public=None, check_stale=Tr
     for f in funcs:
         if f.startswith("hl7c_") and f not in exports and f not in allowlist:
             bad.append(f"hl7c_ function not declared in hl7core_c.h: {f}")
+    for f in funcs:   # ISS-398: no exception crosses the C ABI
+        if f in exports and not _uses_guard(code, f):
+            bad.append(f"export does not run its body through guard(): {f}")
     if check_stale:
         bad += [f"stale allowlist entry: {a}" for a in allowlist if a not in funcs]
     for m in FORBIDDEN_CALLS.finditer(code):
@@ -189,13 +221,14 @@ struct hl7c_session { explicit hl7c_session(int p) : rb(p) {} int rb; };
 namespace {
 static const char k[] = R"(x == 'a' memchr(1))";
 int ok() { return 0; }
+template <class F> auto guard(F f) { return f(); }
 }
 extern "C" {
-int hl7c_a(int x) { return x == 1 ? ok() : 2; }
+int hl7c_a(int x) { return guard([&]() -> int { return x == 1 ? ok() : 2; }); }
 }
 '''
 SELF_EXPORTS = {"hl7c_a"}
-SELF_ALLOW = {"ok": "r", "hl7c_session": "r"}
+SELF_ALLOW = {"ok": "r", "hl7c_session": "r", "guard": "r"}
 
 
 def _self(text, **kw):
@@ -226,6 +259,7 @@ def test_self_good_passes():
     ("lambda at scope", lambda t: t.replace("int ok()", "auto f = [](int a) { return a; };\nint ok()")),
     ("method in struct", lambda t: t.replace("int rb; }", "int rb; int m() const { return rb; } }")),
     ("function in extra namespace", lambda t: t + "\nnamespace n { int g() { return 0; } }\n"),
+    ("export without guard", lambda t: t.replace("return guard([&]() -> int { return x == 1 ? ok() : 2; });", "return x == 1 ? ok() : 2;")),  # frugal: verifies ISS-398
 ])
 def test_self_bypass_fails(name, patch):
     assert _self(patch(GOOD)), name
