@@ -56,6 +56,9 @@ each gated on a quiet machine; (7) docs (S2 warning in HL7CORE_PY.md, D5 ABI 8 c
 - ISS-388, ISS-300: revisit now.
 - phase-d: merge to main after the close-out record (main is an ancestor: fast-forward).
 - bench/: phi files moved by the owner; the rest removed 2026-11-19.
+- Batched answers (owner 2026-11-19): S6(c) zeroing kept even above the 0.2% limit on g1 rows (cost reported); S7 test-only
+  fault-injection hook under HL7CORE_BUILD_TESTS; S5 seed only the lookup memos if any output depends on the hash; three agents
+  (sec-a, sec-b, docs-c) at once; S1 next; I8 after S1; agents commit on branches, the lead cherry-picks after tests/gates.
 - S1 matcher design (owner 2026-11-19): a lazily built DFA for match-only patterns, a Pike VM for rewrites (captures for $n). Plans
   for S1 (ISS-392), framing move (ISS-409), D2 untangle (ISS-402) and validate (REQ-076) by planner agents, owner reviews each.
 - ISS-388: runner flag to skip the lexical check in gate.py/pstat runs (benchmark runs keep it); note in DES-053 that earlier gate history isn't comparable.
