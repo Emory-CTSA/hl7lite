@@ -69,6 +69,15 @@ SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-3
   gained `fmt` (the parsed replacement); `Resolver`'s private frame lost its `std::cmatch`. `regex_in_subset()` keeps its signature
   and now applies the full grammar of docs/PROFILES.md (Regular expressions). Code that used those members, or relied on these
   headers to pull in `<regex>` (or `<map>`, `<locale>` through it), must change; see docs/MIGRATION.md.
+- Deprecated, removed in ABI 8 (ISS-409, owner 2026-11-19; the surface is unchanged, the declaration gains
+  `HL7C_DEPRECATED("...")`, a function-like macro before `HL7C_API`: `[[deprecated]]` in C++, `__attribute__((deprecated))` in
+  GNU C, `__declspec(deprecated)` in MSVC): `hl7c_split_buffer` and the `HL7C_SPLIT_*` defines (`HL7C_ENUM_SPLIT`, Python
+  `_core.split_buffer`, `_core.split_names`, `Session.add_buffer` follow at ABI 8). Buffer splitting and MLLP framing left libhl7core:
+  they are test, tool and benchmark support in `tools/io` (`hl7core_split`; C++ `hl7core::split_buffer`, C `hl7io_split_buffer`
+  in `hl7core/io/split.h`, not installed, not exported). `hl7c_split_buffer` keeps its ABI 7 results through a frozen private copy,
+  `cabi/src/split_abi7.cpp` (CON-010 exception until ABI 8). The tools/io splitter differs in MLLP (a frame also ends at the next
+  0x0B; `ignored_bytes` and `unterminated_frames` counters) and in auto mode (MLLP only when the first non-whitespace byte is 0x0B).
+  Python tests use `hl7core_testing.split_buffer` / `add_buffer`.
 
 ## ABI 6 (frozen at 5f; `HL7C_ABI_VERSION` 6; ISS-208, docs/API_REVIEW.md 5.2 R3, R9, R18, R19, R22)
 53 -> 41 functions. Snapshot `core/tests/abi_surface.txt` re-pinned; compat baseline `core/tests/compat/abi6/` added.

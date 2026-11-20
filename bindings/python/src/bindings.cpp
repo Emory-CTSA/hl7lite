@@ -200,6 +200,12 @@ int32_t split_mode(const std::string& s) {
 
 // Message spans of a buffer: one hl7c_split_buffer call with room for len/256+1 spans, a second (exact) call only when
 // the buffer has more. frugal: ISS-240
+// frugal: ISS-409  hl7c_split_buffer is deprecated (ABI 7, removed in ABI 8): _core.split_buffer and Session.add_buffer stay on it until
+// then, the one intended in-tree caller besides the ABI tests; hl7core_testing has the replacements.
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 void split_spans(std::string_view v, int32_t mode, std::vector<int64_t>& off, std::vector<int64_t>& len, const char* what) {
   const int64_t size = static_cast<int64_t>(v.size());
   const int64_t cap = size / 256 + 1;
@@ -215,6 +221,9 @@ void split_spans(std::string_view v, int32_t mode, std::vector<int64_t>& off, st
   off.resize(static_cast<size_t>(n));
   len.resize(static_cast<size_t>(n));
 }
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
 // goes to d[group][key], a name without a group to d[name]. frugal: ISS-208

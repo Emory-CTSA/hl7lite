@@ -973,6 +973,9 @@ TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
 }
 
 // frugal: verifies ISS-132
+// frugal: verifies ISS-409  the frozen ABI 7 hl7c_split_buffer: the one intended caller of the deprecated function in the live tests
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][bed]") {
   auto spans = [](const std::string& buf, int32_t mode) {
     int64_t n = 0;
@@ -997,6 +1000,7 @@ TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][b
   CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
   CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
 }
+#pragma GCC diagnostic pop
 
 // frugal: verifies ISS-283
 TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_store equal the C++ ParsePlanExtractor with the same RowMeta", "[capi]") {

@@ -38,6 +38,17 @@ extern "C" {
 #define HL7C_API __attribute__((visibility("default")))
 #endif
 
+/* HL7C_DEPRECATED(msg) goes before HL7C_API: a deprecated function stays in the ABI until the next bump (ISS-409). */
+#if defined(__cplusplus) && __cplusplus >= 201402L
+#define HL7C_DEPRECATED(msg) [[deprecated(msg)]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define HL7C_DEPRECATED(msg) __attribute__((deprecated(msg)))
+#elif defined(_MSC_VER)
+#define HL7C_DEPRECATED(msg) __declspec(deprecated(msg))
+#else
+#define HL7C_DEPRECATED(msg)
+#endif
+
 #define HL7C_ABI_VERSION 7   /* frugal: ISS-208, ISS-369 */
 /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
    4: legacy rows (hl7c_rows_*, hl7c_extract_message); 5: bed-centric sessions (hl7c_profile_*, hl7c_session_*,
@@ -272,12 +283,15 @@ HL7C_API hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t 
 HL7C_API hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,
                                            const int64_t* offsets, size_t n, hl7c_outcome* out);
 
+/* HL7C_SPLIT_* and hl7c_split_buffer: deprecated, removed in ABI 8 (ISS-409). Splitting left libhl7core: it is test and tool
+ * support (hl7core/io/split.h, hl7io_split_buffer, in the source tree under tools/io); this ABI 7 copy keeps its results. */
 #define HL7C_SPLIT_AUTO 0   /* MLLP when the buffer holds a 0x0B start block, else MSH */
-#define HL7C_SPLIT_BLANK 1  /* records between runs of two or more line terminators (corpus.hpp RecordSplitter) */
+#define HL7C_SPLIT_BLANK 1  /* records between runs of two or more line terminators (RecordSplitter) */
 #define HL7C_SPLIT_MLLP 2   /* frames 0x0B ... 0x1C [0x0D]; bytes outside frames are ignored */
 #define HL7C_SPLIT_MSH 3    /* a new message at every "MSH" that starts the buffer or a line; CR/LF trimmed at both ends */
 /* Message spans of a whole-file buffer: up to cap (offset, length) pairs into offsets/lengths (either may be NULL with
- * cap 0 to count); *n = the number of messages (may exceed cap). Empty pieces are dropped. */
+ * cap 0 to count); *n = the number of messages (may exceed cap). Empty pieces are dropped. Deprecated, removed in ABI 8. */
+HL7C_DEPRECATED("hl7c_split_buffer is removed in ABI 8: buffer splitting is test and tool support (hl7core/io/split.h)")
 HL7C_API hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths,
                                        int64_t cap, int64_t* n);
 /* Starts a new DST fold-resolution stream (a new file); a session starts with none. */
