@@ -11,7 +11,7 @@
 //
 // Methods: A one forward pass over delimiter bit masks (16 bytes per step under SSE2), early exit once the last wanted component
 // is done (a scan for the next `~` only); B component-1 prefix fast path (plans whose slices are all component 1); scalar state machine
-// (the reference; used when the message has an escape sequence, and without SSE2). All three give the same records.
+// (the reference oracle for the tests). All three give the same records, escape characters included.
 #pragma once
 
 #include <bit>
@@ -258,12 +258,12 @@ void slice_b(std::string_view f, ParsePlanRef plan, const Separators& s, Sink&& 
 
 }  // namespace detail
 
-// Slices `field` by `plan` into `sink`. `has_escape` is Message::has_escape(): a message with an escape sequence takes the scalar
-// machine. The separators must be distinct (parse() guarantees it).
+// Slices `field` by `plan` into `sink`. `has_escape` (Message::has_escape()) is unused: the methods cut at the separators only, and an
+// escape sequence never hides one, so every message takes the same dispatch (frugal: ISS-412). The separators must be distinct (parse()
+// guarantees it).
 // frugal: DES-041
 template <class Sink>
-void slice_field(std::string_view field, ParsePlanRef plan, const Separators& seps, bool has_escape, Sink&& sink) {
-  if (has_escape) return detail::slice_scalar(field, plan, seps, sink);
+void slice_field(std::string_view field, ParsePlanRef plan, const Separators& seps, bool /*has_escape*/, Sink&& sink) {
   if (field.empty()) return;   // an empty field yields no record, as in the scalar machine
   if (plan.shape == kShapeC1) return detail::slice_b_body(field, plan, sink, seps);   // classified at plan build: no entry pass
   if (plan.shape == kShapeA) return detail::slice_a_body(field, plan, seps, sink, plan.maxc);

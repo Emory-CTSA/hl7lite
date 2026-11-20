@@ -8,6 +8,8 @@
 
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
+#include "hl7core/parse/parsers/message.hpp"
+#include "test_util.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -166,6 +168,32 @@ TEST_CASE("slicer: named cases (empty components, missing delimiters, repetition
                               "\\F\\^\\S\\&x\\T\\", "\\.br\\", "1^2^3^4^5^6^7^8^9^10^11^12^13^14^15^16^17^18^19^20^21^22",
                               "0123456789abcdef^0123456789abcde~0123456789abcdefg^h"})
     for (const auto& p : ps) check(f, p);
+}
+
+// frugal: verifies ISS-412
+TEST_CASE("slicer: every field of messages with escape sequences, all methods agree with the scalar machine") {
+  vector<vector<ParsePlanEntry>> ps = plans();
+  const PlanRoutingTable& t = PlanRoutingTable::builtin();
+  for (unsigned id = 1; id < t.plan_count(); ++id)
+    if (!t.plan(id).none()) ps.emplace_back(t.plan(id).begin(), t.plan(id).end());
+  vector<string> pool = testutil::samples();
+  for (const char* f : testutil::kFixtureFiles)
+    for (string& r : testutil::fixture_records(f)) pool.push_back(std::move(r));
+  pool.push_back("MSH|^~\\&|A|B|C|D|20200101||ORU^R01|1|P|2.5\rPID|1||12\\F\\3^^^X&Y~4\\S\\5||Doe\\T\\Co^J&\\E\\^Q~Ro^S\rOBX|1|NM|a^b\\.br\\^c||1.5|u\r");
+  pool.push_back("MSH|^~\\&\rPID|\\|\\\\|^\\^~\\~&\\&\r");
+  std::size_t with_escape = 0, fields = 0;
+  for (const string& text : pool) {
+    Message m;
+    if (!parse(text, m).ok() || !m.has_escape()) continue;
+    ++with_escape;
+    for (std::size_t i = 0; i < m.segment_count(); ++i)
+      m.for_each_field(i, [&](std::size_t, string_view fv) {
+        ++fields;
+        for (const auto& p : ps) check(fv, p, m.separators());
+      });
+  }
+  CHECK(with_escape > 0);
+  CHECK(fields > 50);
 }
 
 // frugal: verifies DES-041
