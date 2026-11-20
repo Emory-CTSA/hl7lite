@@ -1,0 +1,11 @@
+[
+ {"ref": "$cm", "type": "issue", "title": "Reword site-sense 'profile' in C++ comments (core/, cabi/, bindings/python/src)", "tags": ["task"],
+  "body": "Stage-11 leftover. Keep 'profile' for the file/format (profile_format, *.profile.json, hl7core-profile), MSH-21 and the HL7 conformance XML. Comment-only; symhash identical. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19).",
+  "links": {"part_of": ["ISS-200"]}},
+ {"ref": "$fe", "type": "issue", "title": "render_field_tables.py: parse_plan / parse_plan_routing wording; regenerate FIELD_ENGINES.md and FIELD_PLANS.md", "tags": ["task"],
+  "body": "Stage-11 leftover; may need the pinned hl7spec clone (as ISS-363 did). Plan: .frugal/plans/review-2026-11-19-code.md.",
+  "links": {"part_of": ["ISS-200"]}},
+ {"ref": "$io", "type": "issue", "title": "I/O review follow-ups: Parquet docstring, round-trip test (lists, nulls, CRLF), R20 tools/pipeline doc line", "tags": ["task"],
+  "body": "docs/reviews/2026-11-19-io-review.md. Owner: minimal test/bench code, not a production reader/writer; no new format, no C/C++ examples. Plan: .frugal/plans/review-2026-11-19-code.md.",
+  "links": {"part_of": ["ISS-391"]}}
+]

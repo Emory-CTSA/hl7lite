@@ -49,6 +49,18 @@ One item per finding, under one umbrella task. Order after stage 11: (1) securit
 (4) framing move (D9, I13, hl7c_split_buffer deprecation); (5) design D2 (last: it moves code the others edit), D3, D4, D7, D8, D10; (6) speed I2, I5, I6, O1,
 each gated on a quiet machine; (7) docs (S2 warning in HL7CORE_PY.md, D5 ABI 8 candidate, TU note). Then the I/O follow-ups, validate, ISS-390.
 
+## Owner decisions 2026-11-19 (after the walkthrough)
+- ABI 8: one bump bundling D5 (no-extras store), hl7c_split_buffer removal (D9), hl7c_validate_* (REQ-076) and ISS-390's needs; timed with ISS-390, planned once validate's C++ API exists.
+- hl7c_split_buffer in ABI 7: mark `[[deprecated]]` in the header (binary unchanged; abi_surface/abi_compat must stay green).
+- Stage 12 / spec lock: wait for the hl7 spec update; profiles/hl7/hl7_spec.lock stays.
+- ISS-388, ISS-300: revisit now.
+- phase-d: merge to main after the close-out record (main is an ancestor: fast-forward).
+- bench/: phi files moved by the owner; the rest removed 2026-11-19.
+- ISS-388: runner flag to skip the lexical check in gate.py/pstat runs (benchmark runs keep it); note in DES-053 that earlier gate history isn't comparable.
+- ISS-300: keep deferred; planner designs the "open only the rows the call needs" contract change (ISS-273) for owner review, scheduled after I2/I5/I6/O1.
+- Stage-11 leftovers: reword site-sense "profile" in C++ comments (comment-only, symhash identical); fix render_field_tables.py wording and regenerate FIELD_ENGINES.md/FIELD_PLANS.md; ISS-100/ISS-105 titles name the benchmark's --router mode.
+- I/O review follow-ups (owner: minimal test/bench code, not a production reader/writer): Parquet docstring drops the extras claim; round-trip test covers list columns, nulls and CRLF; docs/API_REVIEW.md R20 says tools/pipeline holds only DDL.
+
 ## Stage-11 leftovers (ISS-364 report)
 - C++ comments in core/, cabi/, bindings/python/src still say "profile" in the site sense.
 - docs/FIELD_ENGINES.md, docs/FIELD_PLANS.md are generated (tools/codegen/render_field_tables.py): emitter wording + regenerate.
