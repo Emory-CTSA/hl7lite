@@ -1,0 +1,467 @@
+[
+ {
+  "ref": "$rv",
+  "type": "issue",
+  "title": "Code review 2026-11-19 (Fable) fixes: owner-decided findings",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md. Order: security, S1 matcher, correctness, framing move, design (D2 last), speed (each gated), docs.",
+  "links": {
+   "part_of": [
+    "OBJ-001"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s1",
+  "type": "issue",
+  "title": "S1: Regex: linear-time matcher for the DES-021 subset replaces std::regex on message text (also D1: <regex> out of site.hpp)",
+  "tags": [
+   "task"
+  ],
+  "body": "No stopgap (owner). Regression test: 1 MiB field through `.*` under ASan. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s2doc",
+  "type": "issue",
+  "title": "Document the Batch view / later store hazard in docs/HL7CORE_PY.md until ISS-390",
+  "tags": [
+   "task"
+  ],
+  "body": "Review S2: fix deferred to ISS-390. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s3",
+  "type": "issue",
+  "title": "S3: Validate elem_type in hl7c_batch_create_columns and guard make_column against nested LIST",
+  "tags": [
+   "task"
+  ],
+  "body": "HL7C_E_RANGE at the column; tests in capi_test and Python new_batch. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s4",
+  "type": "issue",
+  "title": "S4: Dispatch: per-message first-index cache for dispatch ref tags",
+  "tags": [
+   "task"
+  ],
+  "body": "Test: many OBRs, no PV1 grows linearly; instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s5",
+  "type": "issue",
+  "title": "S5: OBX-3 memo: per-process hash seed and in-message entry cap",
+  "tags": [
+   "task"
+  ],
+  "body": "Verify no output order/ID depends on text_hash first; canon tests unchanged. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s6",
+  "type": "issue",
+  "title": "S6: Memory: opt-in max_message_bytes, shrink after outliers (derived threshold), zero BatchPool spares on give",
+  "tags": [
+   "task"
+  ],
+  "body": "Tests per part; gate.py for the memset cost. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s7",
+  "type": "issue",
+  "title": "S7: C ABI: one inline guard() for every hl7c_* entry; cabi lint checks it",
+  "tags": [
+   "task"
+  ],
+  "body": "c_ref instruction count 1.000; injected-throw test. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s8",
+  "type": "issue",
+  "title": "S8: Fold debug line prints the segment name only when it is [A-Z0-9]{3}",
+  "tags": [
+   "task"
+  ],
+  "body": "Test: malformed name never in debug output. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s9",
+  "type": "issue",
+  "title": "S9: Tools: MappedFile EINTR retry, no-truncation contract; .h7ct read not mapped, always hash + key-order verified",
+  "tags": [
+   "task"
+  ],
+  "body": "Tests: damaged/unsorted .h7ct rejected. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_s10",
+  "type": "issue",
+  "title": "S10: extract_site: fx_.text backed by a reused member string",
+  "tags": [
+   "task"
+  ],
+  "body": "Instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d2",
+  "type": "issue",
+  "title": "D2: Untangle header cycles: site-types header for Outcome/SessionOptions/SessionOutputs, BatchReport out of message.hpp, TimeParser takes the zone; include-layer test",
+  "tags": [
+   "task"
+  ],
+  "body": "Last in the design batch. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d3",
+  "type": "issue",
+  "title": "D3: Coding-table pins are tool-time only: document; drop unused runtime coding_* errors from the core loader",
+  "tags": [
+   "task"
+  ],
+  "body": "Keep C enum names (ABI 7). Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d4",
+  "type": "issue",
+  "title": "D4: Per-batch epoch for open-run validity",
+  "tags": [
+   "task"
+  ],
+  "body": "Test: move-assign case reopens runs. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d5",
+  "type": "issue",
+  "title": "D5: Record ABI 8 candidate: binding without extras through the C store call",
+  "tags": [
+   "task"
+  ],
+  "body": "docs/ABI_CHANGES.md. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d6",
+  "type": "issue",
+  "title": "D6: Runtime ISA check (level from compile flags) at Python init and C handle creation, clear error instead of SIGILL",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d7",
+  "type": "issue",
+  "title": "D7: Session::bed_kinds() without trimming; hl7c_session_bed_count uses it",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d8",
+  "type": "issue",
+  "title": "D8: Builtin routing-table load failure fails loudly; trailer documented as a checksum",
+  "tags": [
+   "task"
+  ],
+  "body": "Test: corrupted builtin bytes. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d9",
+  "type": "issue",
+  "title": "D9: Move buffer splitting and MLLP out of libhl7core into test/bench support (C/C++ split function kept there); deprecate hl7c_split_buffer for ABI 8; Python add_buffer/split_buffer to hl7core_testing; resync + counters in the moved helper",
+  "tags": [
+   "task"
+  ],
+  "body": "Reverses R17/ISS-309 for splitting. parse() keeps its single-frame MLLP/BOM tolerance. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_d10",
+  "type": "issue",
+  "title": "D10: Core literals spec/profile-driven: units, version fallback, code tables from spec/profile; memo size and error cap as options with derived defaults",
+  "tags": [
+   "task"
+  ],
+  "body": "One commit per literal. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i1",
+  "type": "issue",
+  "title": "I1: PlanRoutingTable::spec() returns empty for a null table",
+  "tags": [
+   "task"
+  ],
+  "body": "Test on a default table. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i2",
+  "type": "issue",
+  "title": "I2: slice_field: drop the has_escape whole-message fallback if slicer parity holds (O2)",
+  "tags": [
+   "task"
+  ],
+  "body": "Parity + instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i3",
+  "type": "issue",
+  "title": "I3: Remove Site::trusted_ and its dead branches",
+  "tags": [
+   "task"
+  ],
+  "body": "Instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i4",
+  "type": "issue",
+  "title": "I4: OpenRowsGuard on the lean store path",
+  "tags": [
+   "task"
+  ],
+  "body": "Test: mid-row throw leaves the batch usable. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i5",
+  "type": "issue",
+  "title": "I5: Reuse one Session::Outcome per site (O3)",
+  "tags": [
+   "task"
+  ],
+  "body": "Instruction screen + allocation count. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i6",
+  "type": "issue",
+  "title": "I6: Versioned binding in the C store path; cache the check per (version, batch) (O4)",
+  "tags": [
+   "task"
+  ],
+  "body": "c_ref instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i8",
+  "type": "issue",
+  "title": "I8: One tag packer, one UTF-8 validator, one hash mix/entry size; drop unused n_ and stale comment",
+  "tags": [
+   "task"
+  ],
+  "body": "symhash / instruction screen. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i9",
+  "type": "issue",
+  "title": "I9: Routing tables limited to 255 plans",
+  "tags": [
+   "task"
+  ],
+  "body": "Boundary test. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i10",
+  "type": "issue",
+  "title": "I10: hl7c_session_take allocates handles before taking",
+  "tags": [
+   "task"
+  ],
+  "body": "Injected allocation failure keeps rows. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i11",
+  "type": "issue",
+  "title": "I11: ASCII-only lower-case for unit matching",
+  "tags": [
+   "task"
+  ],
+  "body": "Test under a non-C locale. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_i13",
+  "type": "issue",
+  "title": "I13: Moved split helper: memchr line ends, spans written to the caller, one Python call",
+  "tags": [
+   "task"
+  ],
+  "body": "After D9. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ],
+   "depends_on": [
+    "$r_d9"
+   ]
+  }
+ },
+ {
+  "ref": "$r_o1",
+  "type": "issue",
+  "title": "O1: Try: skip the valid_utf8 pass for ASCII-only messages via a non-ASCII flag from parse()'s scan; keep only if gated",
+  "tags": [
+   "task"
+  ],
+  "body": "ISS-382 method. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ },
+ {
+  "ref": "$r_tu",
+  "type": "issue",
+  "title": "docs/DESIGN.md: list .cpp splits kept for GCC inlining with their measurements",
+  "tags": [
+   "task"
+  ],
+  "body": "Doc only. Plan: .frugal/plans/review-2026-11-19-code.md (owner decisions 2026-11-19); review: docs/reviews/2026-11-19-code-review.md.",
+  "links": {
+   "part_of": [
+    "$rv"
+   ]
+  }
+ }
+]
