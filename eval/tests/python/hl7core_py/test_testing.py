@@ -122,3 +122,64 @@ def test_assign_patients_on_session_outputs(prof):
     ids = dict(zip(r["control_id"].tolist(), r["patient_id"].tolist()))
     assert ids == {"V1": "P1", "V2": "P2", "V3": None}
     assert r["family_name"].tolist()[:2] == ["DOE", "DOE"]
+
+
+# frugal: verifies ISS-409
+def test_split_buffer_spans_and_stats_per_mode():
+    """hl7core_testing.split_buffer (hl7io_split_buffer): the records of eval/tests/core/corpus_test.cpp, with the mllp stats."""
+    a, b = b"MSH|^~\\&|A\rPID|1\r", b"MSH|^~\\&|B\rOBX|1\r"
+    two = [a[:-1], b[:-1]]
+    mllp = b"\x0b" + a + b"\x1c\r" + b"junk\x0b" + b + b"\x1c\r"
+    no_end = b"\x0b" + a + b"\x0b" + b + b"\x1c\r"
+    cases = [  # mode, buffer, records, ignored_bytes, unterminated_frames
+        ("msh", a + b, two, 0, 0),
+        ("auto", a + b"\n\n  \n" + b, two, 0, 0),
+        ("blank", a + b"\n\n" + b + b"\n\n", two, 0, 0),
+        ("blank", a + b, [(a + b)[:-1]], 0, 0),
+        ("mllp", mllp, two, 4, 0),  # "junk" is outside every frame
+        ("auto", mllp, two, 4, 0),
+        ("mllp", no_end, two, 0, 1),  # the next start block ends the first frame
+        ("mllp", b"\x0b" + a + b, [(a + b)[:-1]], 0, 1),  # one frame to the end of the buffer
+        ("auto", a + b + b"\x0b", [a[:-1], b + b"\x0b"], 0, 0),  # a stray 0x0B after the first byte does not select mllp
+        ("msh", b"MSH|x \r\n\r\n", [b"MSH|x "], 0, 0),  # space before the last terminator stays
+        ("auto", b"", [], 0, 0),
+    ]
+    for mode, buf, want, ignored, unterminated in cases:
+        off, ln, stats = ht.split_buffer(buf, mode)
+        assert off.dtype == ln.dtype == np.int64
+        assert [buf[o:o + n] for o, n in zip(off, ln)] == want, (mode, buf)
+        assert stats == {"ignored_bytes": ignored, "unterminated_frames": unterminated}, (mode, buf)
+    assert ht.split_buffer(a.decode(), "msh")[0].tolist() == [0]  # str is split as UTF-8
+    with pytest.raises(ValueError, match="split: auto | blank | mllp | msh"):
+        ht.split_buffer(a, "nope")
+    with pytest.raises(TypeError):
+        ht.split_buffer(12, "msh")
+
+
+# frugal: verifies ISS-409
+@pytest.mark.parametrize("framing,split", [("msh", "msh"), ("blank", "blank"), ("mllp", "mllp"), ("msh", "auto"), ("mllp", "auto")])
+def test_split_buffer_count_then_fill_and_add_buffer_equal_session(prof, framing, split):
+    """More spans than the first call's room (len/256 + 1): the spans equal those of each chunk split alone, and
+    hl7core_testing.add_buffer gives the rows of the deprecated Session.add_buffer (same offsets and rows)."""
+    tiny = [f"MSH|^~\\&|T|F|R|F|20240102||ZZZ^Z01|T{i}|P|2.3".encode() for i in range(400)]
+    msgs = [fixture_bytes("vitals.hl7").strip(), oru().encode(), *tiny[:200], adt().encode(), *tiny[200:]]
+    chunks = {"msh": [m + b"\r" for m in msgs], "blank": [m + b"\n\n" for m in msgs],
+              "mllp": [b"\x0b" + m + b"\x1c\r" for m in msgs]}[framing]
+    data = b"".join(chunks)
+    want_off, want_len, base = [], [], 0
+    for c in chunks:
+        o, n, _ = ht.split_buffer(c, split)
+        want_off += [base + x for x in o.tolist()]
+        want_len += n.tolist()
+        base += len(c)
+    off, ln, _ = ht.split_buffer(data, split)
+    assert len(off) == len(chunks) > len(data) // 256 + 1
+    assert off.tolist() == want_off and ln.tolist() == want_len
+    s, ref = hc.Session(prof), hc.Session(prof)
+    assert ht.add_buffer(s, data, split=split).messages == len(chunks)
+    assert ref.add_buffer(data, split=split).messages == len(chunks)
+    got, exp = s.take(), ref.take()
+    assert set(got.bed) == set(exp.bed) and got.adt_events.rows == exp.adt_events.rows
+    for k in exp.bed:
+        assert got.bed[k].rows == exp.bed[k].rows
+        assert got.bed[k].column("source_offset").tolist() == exp.bed[k].column("source_offset").tolist()

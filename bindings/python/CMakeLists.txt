@@ -14,7 +14,7 @@ install(TARGETS _core DESTINATION hl7core)
 # ISS-182: fixture_batch lives in hl7core._testing (wrapped by hl7core_testing), built only with the tests; not installed.
 if(HL7CORE_BUILD_TESTS)
     pybind11_add_module(_testing src/testing.cpp)
-    target_link_libraries(_testing PRIVATE hl7core_testing hl7core_c)
+    target_link_libraries(_testing PRIVATE hl7core_testing hl7core_c hl7core_split)   # ISS-409: split_buffer on hl7io_split_buffer
     target_include_directories(_testing PRIVATE src)
 endif()
 # ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (wrapped by hl7core_bench; bench component hl7core_bench_c); not installed. Built and staged

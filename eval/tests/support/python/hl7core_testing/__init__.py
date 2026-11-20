@@ -3,7 +3,7 @@ splitting, convert_msg_to_json, parquet writers, the reference patient-to-bed jo
 of hl7core or the wheel (ISS-347); they exist for tests, the differential harness and benches only.
 """
 from .canonical import canonical_text, fnv1a64
-from .files import convert_msg_to_json, read_hl7_file, split_messages
+from .files import add_buffer, convert_msg_to_json, read_hl7_file, split_buffer, split_messages
 from .join import PATIENT_COLUMNS, assign_patients
 from .parquet import read_parquet, write_batch_parquet, write_outputs_parquet
 
@@ -14,5 +14,5 @@ try:
 except ImportError:
     fixture_batch = None
 
-__all__ = ["canonical_text", "fnv1a64","convert_msg_to_json", "read_hl7_file", "split_messages", "PATIENT_COLUMNS", "assign_patients", "read_parquet",
+__all__ = ["canonical_text", "fnv1a64", "add_buffer", "convert_msg_to_json", "read_hl7_file", "split_buffer", "split_messages", "PATIENT_COLUMNS", "assign_patients", "read_parquet",
            "write_batch_parquet", "write_outputs_parquet", "fixture_batch"]

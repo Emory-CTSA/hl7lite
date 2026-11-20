@@ -273,3 +273,14 @@ def test_self_stale_allowlist_entry_fails():
 def test_self_real_include_checked_against_public_dir():
     assert _self(GOOD, public=PUBLIC) == []
     assert _self(GOOD.replace('"hl7core/cabi/hl7core_c.h"','"hl7core/absent.h"'), public=PUBLIC)
+
+
+# frugal: verifies ISS-409
+def test_core_holds_no_buffer_splitting():
+    """Record splitting and message framing are test/tool/benchmark support (tools/io, hl7core_split), not libhl7core: no
+    RecordSplitter, split_buffer or find_boundary under core/. (cabi/src/split_abi7.cpp is the frozen ABI 7 copy until ABI 8.)"""
+    pat = re.compile(r"\b(RecordSplitter|split_buffer|find_boundary\w*)\b")
+    bad = [f"{p.relative_to(ROOT)}:{i}" for p in sorted((ROOT / "core").rglob("*"))
+           if p.suffix in (".cpp", ".hpp", ".h", ".cc", ".txt") and p.is_file()
+           for i, line in enumerate(p.read_text(errors="replace").splitlines(), 1) if pat.search(line)]
+    assert not bad, "buffer splitting belongs in tools/io (ISS-409):\n  " + "\n  ".join(bad)
