@@ -1,0 +1,5 @@
+[
+ {"ref": "$op", "type": "issue", "title": "Speed gate: operation rows (parse, get, validate x corpora incl. hl7-2-large) in pstat/gate.py and rowmap", "tags": ["task"],
+  "body": "Owner 2026-11-20. gate.py / pstat.py time only extraction rows (Session full-take g100/g1, bed g100 on mixed/vitals/waveform), so a change that only affects the operation paths (hl7core_runner --task parse/get/validate, e.g. an hl7-2-large get fix) has no gate; agents use one-off perf stat A/B instead. Add operation rows to pstat and gate.py (instruction screen + cycles like the extraction rows), map the files that reach them in eval/perf/rowmap.py (--rows auto), and test the mapping in test_tools_gate.py / test_tools_pstat.py. Phase F.",
+  "links": {"part_of": ["DES-053"]}}
+]
