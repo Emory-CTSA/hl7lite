@@ -43,6 +43,16 @@ struct Session::State {
   // when it is destroyed, not kept as the pool's spare; it moves the average by at most that cap (at least one row). Under kMinRows rows
   // nothing is marked (a table that small costs less to keep than to regrow; a sporadic output would be marked on every row).
   // Rows stand for size here: a few rows of long lists (waveform samples) are not detected.
+  // The running average is the derived part (it follows the stream: no literal tuned to a machine or a corpus). The other three are
+  // policy (owner 2026-11-19: named and documented, values unchanged), not derived from any hardware figure:
+  //   kOutlier: how far above its average a take or a message must be to count as an outlier. 8 is far outside the spread of a steady
+  //     stream (a take of a few messages more or less), yet near enough that one oversized take is freed before it repeats; a
+  //     smaller multiple would free ordinary bursts, a larger one would keep a spare several times too big.
+  //   kWindow: how many takes or messages the average spans (the weight 1/kWindow of each new value). 16 follows a changing stream
+  //     within tens of takes and absorbs one outlier (which is capped at kOutlier x the average) without a jump; a smaller window
+  //     chases single takes, a larger one keeps a stale size for too long.
+  //   kMinRows: the floor under which nothing is marked. 64 rows is a table that costs less to keep than to regrow. Not scaled to
+  //     the row width: a sporadic output with few rows would otherwise be marked on every take.
   static constexpr std::int64_t kOutlier = 8, kWindow = 16, kScale = 256, kMinRows = 64;
   std::vector<std::int64_t> rows_avg_;
   // frugal: ISS-397  a message over kOutlier x the running average length (an average over about kWindow messages) frees the parse index
