@@ -230,8 +230,10 @@ def best_spread(xs):
 
 
 def command(core, runner, args, corpus, st, out):
+    # frugal: ISS-388  --no-check: the runner's untimed prefix pass and lexical counts are not part of a gate/screen count
+    # (benchmark runs, run_bench.py, keep them)
     return ["taskset", "-c", str(core), "perf", "stat", "-r", "1", "-x,", "-e", "instructions:u,cycles:u", "-o", str(st),
-            str(runner), *args, "--threads", "1", "--corpus", str(corpus), "--budget", "0", "--out", str(out)]
+            str(runner), *args, "--threads", "1", "--corpus", str(corpus), "--budget", "0", "--no-check", "--out", str(out)]
 
 
 def stat(core, runner, args, corpus, tmp):

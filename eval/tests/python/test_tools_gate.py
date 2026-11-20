@@ -197,6 +197,17 @@ def test_corpus_sized_by_measured_rate_cycles_past_the_end(tmp_path):
     assert rows[0].path != src and len(gate._records(str(rows[0].path))) == 4000
 
 
+# frugal: verifies ISS-388
+def test_sizing_run_skips_the_runner_checks(tmp_path, monkeypatch):
+    seen = {}
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"msgs_per_s": 5.0}]))
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    assert gate._rate("runner", "3", ["--task", "full-take"], "c.hl7", tmp_path / "o.json") == 5.0
+    assert "--no-check" in seen["cmd"]
+
+
 # frugal: verifies ISS-324
 def test_measure_reads_fake_perf_output(tmp_path, monkeypatch):
     """pstat.stat as gate.py calls it: perf -x, output and the runner's JSON -> per-message instructions and cycles."""

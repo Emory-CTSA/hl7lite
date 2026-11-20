@@ -295,7 +295,7 @@ def write_cycled(src, n, dst):
 def _rate(runner, core, args, corpus, out):
     """frugal: ISS-377  One plain pinned run (one thread, --budget 0) -> msgs/s."""
     subprocess.run(["taskset", "-c", core, runner, *args, "--threads", "1", "--corpus", str(corpus),
-                    "--budget", "0", "--out", str(out)], capture_output=True, check=True)
+                    "--budget", "0", "--no-check", "--out", str(out)], capture_output=True, check=True)   # frugal: ISS-388
     return json.loads(out.read_text())[0]["msgs_per_s"]
 
 

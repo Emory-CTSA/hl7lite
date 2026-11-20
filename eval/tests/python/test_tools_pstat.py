@@ -135,6 +135,7 @@ def test_command_one_run_pinned_single_thread():
     cmd = pstat.command(6, "r", ["--task", "full-take"], "c.hl7", "s", "o.json")
     assert cmd[:3] == ["taskset", "-c", "6"] and cmd[cmd.index("-r") + 1] == "1"
     assert cmd[cmd.index("--threads") + 1] == "1" and cmd[cmd.index("--budget") + 1] == "0"
+    assert "--no-check" in cmd   # frugal: verifies ISS-388  gate/screen runs skip the runner's untimed checks
 
 
 # frugal: verifies ISS-301
