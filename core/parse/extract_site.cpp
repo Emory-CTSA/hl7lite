@@ -247,7 +247,6 @@ struct ParsePlanExtractor::SiteLayer {
   BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
   Resolver res_;
   Message msg_;
-  bool trusted_ = false;
   std::array<Bind, schema::kRecordCount> bind_;
   BatchReport xrep_;  // the extractor's counts of one store call, merged into rep_
   std::vector<Obx3> obx3_;
@@ -747,7 +746,7 @@ struct ParsePlanExtractor::SiteLayer {
     fx_.source = static_cast<std::uint8_t>(src);
     fx_.pid_pid = h.mrn;
     fx_.pid_obx = cand.mrn.value_or(std::string_view());
-    store_fixed(fixed_out(kOutP2b), msg_, h, seq, h.offset, trusted_, true);
+    store_fixed(fixed_out(kOutP2b), msg_, h, seq, h.offset, true, true);
     ++rep_.patient_to_bed.obs;
     if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
     if (!t.ns) ++rep_.patient_to_bed.null_time;
@@ -776,7 +775,7 @@ struct ParsePlanExtractor::SiteLayer {
     fx_.code = session_err_name(code);
     fx_.truncated = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), err_text_);
     fx_.text = err_text_;
-    store_fixed(b, parsed ? msg_ : empty_, hnone_, 0, source_offset, parsed && trusted_, false);   // a reject: MSH may repeat
+    store_fixed(b, parsed ? msg_ : empty_, hnone_, 0, source_offset, parsed, false);   // a reject: MSH may repeat
   }
 
   // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the first numeric
@@ -903,7 +902,7 @@ struct ParsePlanExtractor::SiteLayer {
     meta.ordinal = seq;
     meta.offset = h.offset;
     meta.length = len32_;   // frugal: ISS-284  clamped by set_length
-    ex.set_trusted_text(trusted_);
+    ex.set_trusted_text(true);   // frugal: ISS-413
     refs_.clear();
     bool pat_row = false;   // patient_to_bed's OBR-7 is the first stored row's obr_start
     // frugal: ISS-234  the rows so far in one store_rows call (its OBR-7 / OBR-8 / OBX-14 through the dt engine, in segment order)
@@ -1002,8 +1001,7 @@ struct ParsePlanExtractor::SiteLayer {
   }
   void slice(RecordBatch& b, std::size_t c, std::string_view v) const {   // a slice of the message (an OBX code value, event_code)
     if (nul(v).empty() && b.column(c).desc.nullable) b.append_null(c);
-    else if (trusted_) b.append_bytes_trusted(c, v);
-    else b.append_bytes(c, v);
+    else b.append_bytes_trusted(c, v);   // frugal: ISS-413
   }
   void pat_text(RecordBatch& b, std::size_t c, std::string_view v) {
     if (fx_.pat_slice) slice(b, c, v);
@@ -1125,8 +1123,6 @@ struct ParsePlanExtractor::SiteLayer {
     const Message& m = msg_;
     {
       const Separators& s = m.separators();
-      trusted_ = ((static_cast<unsigned char>(s.field) | static_cast<unsigned char>(s.comp) | static_cast<unsigned char>(s.rep) |
-                   static_cast<unsigned char>(s.esc) | static_cast<unsigned char>(s.sub)) & 0x80) == 0;
       const bool sep = s.comp != obx3_comp_;
       if (sep || obx3_.size() >= kDefaultMemoEntries) obx3_clear();
       if (sep) disp_.clear();
@@ -1221,7 +1217,7 @@ struct ParsePlanExtractor::SiteLayer {
         if (h.pv1 != kNoCol)   // errors.shape and the recipe of PV1-6 (prior_bed_raw is its text item)
           if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), m.field(h.pv1, 6))); !p6.empty())
             if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) fx_.prior = o;
-        store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, trusted_, true);
+        store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, true, true);
         o.rows = 1;
         add_rows(*mspec, 1);
       }
