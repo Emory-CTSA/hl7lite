@@ -48,6 +48,24 @@ def test_parquet_writers_round_trip(prof, tmp_path):
     assert len(ht.write_outputs_parquet(out, tmp_path / "all", empty=True)) == len(out.bed) + 4
 
 
+# frugal: verifies ISS-430
+@pytest.mark.parametrize("name", ["corpus_lf.hl7", "corpus_crlf.hl7"])
+def test_parquet_round_trip_matches_to_arrow(prof, tmp_path, name):
+    pa = pytest.importorskip("pyarrow")
+    out, _ = ht.read_hl7_file(FIXTURES / name, prof)
+    paths = ht.write_outputs_parquet(out, tmp_path, stem="corpus")
+    lists = 0
+    for pname, p in paths.items():
+        b = out.bed[pname[4:]] if pname.startswith("bed.") else getattr(out, pname)
+        want, got = b.to_arrow(), ht.read_parquet(p)
+        assert got.column_names == want.column_names
+        for c in want.column_names:
+            assert got.column(c).null_count == want.column(c).null_count, (pname, c)
+            assert got.column(c).equals(want.column(c)), (pname, c)
+            lists += pa.types.is_large_list(want.schema.field(c).type)
+    assert lists >= 1  # the waveform `samples` column
+
+
 # frugal: verifies ISS-146
 def test_parquet_writes_message_tables(prof, tmp_path):
     pytest.importorskip("pyarrow")

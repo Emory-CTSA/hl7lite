@@ -1,5 +1,5 @@
 """Parquet writers for tests (pyarrow; ISS-132). Typed layout of the hl7core batches: timestamp[ns, UTC] for timestamps,
-nullable columns as arrow nulls, list<float32> samples, extras as list<struct>. Not the hl7lite parquet layouts (those
+nullable columns as arrow nulls, list<float32> samples. Not the hl7lite parquet layouts (those
 belong to the test-only compat layer, eval/tests/python/hl7core_py/compat.py, B6)."""
 from __future__ import annotations
 
