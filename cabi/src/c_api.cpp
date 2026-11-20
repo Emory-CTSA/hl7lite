@@ -266,7 +266,10 @@ const char* hl7c_schema_json(int64_t* len) {
 }
 
 // frugal: ISS-208, ISS-225
-const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index) {
+const char* hl7c_enum_name(hl7c_enum_group group_in, uint32_t index) {
+  // A C caller may pass any int: read it as an integer, never as the enum type (UBSan: load of an invalid enum value).
+  int group;
+  std::memcpy(&group, &group_in, sizeof group);
   return guard([&]() -> const char* {
   switch (group) {
     case HL7C_ENUM_RECORD:
