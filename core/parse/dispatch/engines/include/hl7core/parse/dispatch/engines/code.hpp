@@ -83,6 +83,17 @@ inline CodeTableView code_table_for_field(unsigned version, std::uint32_t segmen
   return {};
 }
 
+// frugal: ISS-410
+// The dictionary of component `comp` (1-based) of segment field `field`: the generated component map (kCodeComponents, e.g. MSH-9.1 -> 0076, MSH-9.2 -> 0003).
+// Empty when the component has no closed table in `version`.
+inline CodeTableView code_table_for_component(unsigned version, std::uint32_t segment_tag, unsigned field, unsigned comp) {
+  using namespace generated;
+  if (version >= kCodeVersionCount) return {};
+  for (const CodeComponentRec& r : kCodeComponents)
+    if (r.tag == segment_tag && r.field == field && r.comp == comp && (r.versions >> version & 1u)) return code_table(version, r.table);
+  return {};
+}
+
 // The index of a version label (as in kCodeVersions, e.g. "v251"); kCodeVersionCount when unknown.
 inline unsigned code_version_index(std::string_view label) {
   for (unsigned i = 0; i < generated::kCodeVersionCount; ++i)

@@ -160,6 +160,23 @@ TEST_CASE("code: generated dictionaries, golden facts for 2.3, 2.5.1 and 2.6") {
   }
 }
 
+// frugal: verifies ISS-410
+TEST_CASE("code: the component map gives MSH-9.1 table 0076 and MSH-9.2 table 0003 where those tables are closed") {
+  const std::uint32_t msh = segment_tag("MSH");
+  for (unsigned ver = 0; ver < generated::kCodeVersionCount; ++ver) {
+    CHECK(code_table_for_component(ver, msh, 9, 1).table == code_table(ver, 76).table);
+    CHECK(code_table_for_component(ver, msh, 9, 2).table == code_table(ver, 3).table);
+    CHECK(code_table_for_component(ver, msh, 9, 3).empty());   // 0354 is not a code component of the store
+  }
+  CHECK(code_table_for_component(code_version_index("v251"), msh, 9, 1).table == 76);
+  CHECK(code_table_for_component(code_version_index("v251"), msh, 9, 2).table == 3);
+  CHECK(code_table_for_component(code_version_index("v22"), msh, 9, 1).empty());
+  CHECK(code_table_for_component(code_version_index("v231"), msh, 9, 1).table == 76);
+  CHECK(code_table_for_component(code_version_index("v231"), msh, 9, 2).empty());
+  CHECK(code_table_for_component(999, msh, 9, 1).empty());
+  CHECK(code_table_for_component(code_version_index("v251"), segment_tag("PID"), 9, 1).empty());
+}
+
 // frugal: verifies ISS-080
 TEST_CASE("code: the hash lookup equals the linear scan on every generated dictionary") {
   // each code of each dictionary of two versions finds its own position; tokens made from them (case, truncation, extension) are unknown unless a code

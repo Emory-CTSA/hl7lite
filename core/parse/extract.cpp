@@ -249,10 +249,9 @@ bool ParsePlanExtractor::store_special(const Message& m, const StoreBinding::Ite
       break;
     }
   }
-  const unsigned tables[2] = {76, 3};
   CodeTableView tv[2];
   for (unsigned c = 0; c < 2; ++c) {
-    tv[c] = code_table(ver_, tables[c]);
+    tv[c] = code_table_for_component(ver_, segment_tag("MSH"), 9, c + 1);   // frugal: ISS-410  MSH-9.1 -> 0076, MSH-9.2 -> 0003
     // an index column too narrow for this table: leave the field to extras (nothing stored typed)
     if (!tv[c].empty() && b.column(it.col + 2 * c).desc.type == HL7C_T_UINT8 && code_width(tv[c]) != 1) return false;
   }

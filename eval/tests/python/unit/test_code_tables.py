@@ -96,6 +96,19 @@ def test_committed_header_matches_baseline_and_routing_versions():  # frugal: ve
     assert re.search(r"kCodeVersions\[\] = \{([^}]*)\}", h).group(1) == re.search(r"kPlanRoutingVersions\[\] = \{([^}]*)\}", rv).group(1)   # same order
 
 
+def test_committed_component_map_maps_msh9_per_version():  # frugal: verifies ISS-410
+    h = (ROOT / "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hpp").read_text()
+    vers = re.search(r"kCodeVersions\[\] = \{([^}]*)\}", h).group(1).replace('"', "").replace(" ", "").split(",")
+    assert len(vers) == 14
+    rows = re.findall(r"\{0x([0-9a-f]{8}), (\d+), (\d+), (\d+), 0x([0-9a-f]+)\},", h[h.index("kCodeComponents["):])
+    got = {(int(f), int(c)): (int(t), int(m, 16)) for tag, f, c, t, m in rows if int(tag, 16) == G.tag("MSH")}
+    # MSH-9.1 is table 0076 and MSH-9.2 table 0003 in every version where that table is closed in the spec (0076: 2.3.1 on, 0003: 2.4 on)
+    for comp, table, first in ((1, 76, "v231"), (2, 3, "v24")):
+        t, mask = got[(9, comp)]
+        assert t == table
+        assert [bool(mask >> i & 1) for i in range(len(vers))] == [i >= vers.index(first) for i in range(len(vers))]
+
+
 # ---- opt-in: the live hl7spec YAML ----------------------------------------------------------------------------------------------------------------
 live = pytest.mark.skipif(not os.environ.get("HL7SPEC_CHECK") or not G.find_spec(), reason="live hl7spec check: set HL7SPEC_CHECK=1 (and have the YAML)")
 
@@ -112,3 +125,5 @@ def test_live_warnings_do_not_exceed_the_baseline():  # frugal: verifies ISS-080
     assert "NM" in codes26 and "ST" in codes26 and "The" not in codes26 and not tri
     assert codes(t, "v26", 136) == (["N", "Y"], 1) and codes(t, "v26", 532) == (["N", "Y"], 1)
     assert codes(t, "v23", 332) == (["I", "A"], 0)
+    cf = dict(t["components"])   # frugal: verifies ISS-410
+    assert cf[(G.tag("MSH"), 9, 1, 76)] == 0x3ffc and cf[(G.tag("MSH"), 9, 2, 3)] == 0x3ff8

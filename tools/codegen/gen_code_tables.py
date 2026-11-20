@@ -15,7 +15,8 @@ count against it, the header repeats it).
 Header (all numbers little tables, no per-version copies): kCodeStrings (unique code texts), kCodeRefs (concatenated lists of string indexes),
 kCodeLists {first, count} (unique dictionaries), kCodeTableRows {table, list, flags} sorted by table per version, kCodeVersionSlices {first, count}
 per version (same order as kPlanRoutingVersions), kCodeFields {tag, field, table, versions}: the (segment, field) -> table map for the fields the
-engine policy routes to a `code` plan (the plan entry carries no table number).
+engine policy routes to a `code` plan (the plan entry carries no table number); kCodeComponents {tag, field, comp, table, versions}: the same for
+single components (COMPONENT_FIELDS: MSH-9.1, MSH-9.2), from the data type's component tables (ISS-410).
 """
 import argparse
 import re
@@ -33,6 +34,12 @@ HEADER = ROOT / "core/generated/hl7/include/hl7core/generated/hl7/code_tables.hp
 MAX_CODE_LEN = 30
 _BAD_CHARS = re.compile(r"[\s,;()\"']")
 _PROSE = re.compile(r"^(?:[A-Z][a-z]+|[a-z][a-z-]{2,})\.?$")
+# frugal: ISS-410
+# Components of a field the store engine reads by code index (the partition_key item reads MSH-9.1, MSH-9.2): (segment, field) -> components.
+# The table of a component is the spec's component table of the field's data type; the spec's CM (v22-v24) has no components, so CM_FALLBACK names
+# them (HL7 v2.2-2.4 define MSH-9 as CM: message type 0076, trigger event 0003).
+COMPONENT_FIELDS = {("MSH", 9): (1, 2)}
+CM_FALLBACK = {("MSH", 9): {1: "0076", 2: "0003"}}
 
 
 def classify(code):
@@ -76,7 +83,7 @@ def build(sdir, pol):
     tb = pol["tables"]
     closed, tri = tb["closed_kind"], set(tb["tristate_tables"])
     strings, str_at, refs, lists, list_at = [], {}, [], [], {}
-    rows_by_ver, warnings, fields = [], [], {}
+    rows_by_ver, warnings, fields, comp_fields = [], [], {}, {}
 
     def sid(s):
         if s not in str_at:
@@ -100,12 +107,20 @@ def build(sdir, pol):
             rows.append((int(tid), list_at[key], int(str(tid).zfill(4) in tri)))
         rows_by_ver.append(rows)
         have = {r[0] for r in rows}
-        for seg, n, _, table, plan in b.fields(v):
+        dts = G.datatypes(sdir, v)
+        for seg, n, dt, table, plan in b.fields(v):
             if table and plan != "none" and any(e["engine"] == "code" for e in b.plans[plan]["entries"]) and int(str(table)) in have:
                 k = (G.tag(seg), n, int(str(table)))
                 fields[k] = fields.get(k, 0) | (1 << bit)
+            if (seg, n) in COMPONENT_FIELDS:   # frugal: ISS-410
+                comps = {int(c["seq"]): c.get("table") for c in (dts.get(dt) or {}).get("components") or [] if str(c["seq"]).isdigit()}
+                for c in COMPONENT_FIELDS[(seg, n)]:
+                    tn = comps.get(c) if comps else CM_FALLBACK.get((seg, n), {}).get(c)
+                    if tn and int(str(tn)) in have:
+                        k = (G.tag(seg), n, c, int(str(tn)))
+                        comp_fields[k] = comp_fields.get(k, 0) | (1 << bit)
     return {"versions": b.versions, "strings": strings, "refs": refs, "lists": lists, "rows": rows_by_ver, "fields": sorted(fields.items()),
-            "warnings": warnings}
+            "components": sorted(comp_fields.items()), "warnings": warnings}
 
 
 def summarize(warnings):
@@ -133,7 +148,8 @@ def header(t):
          "struct CodeListRec { std::uint32_t first; std::uint16_t count; };",
          "struct CodeTableRec { std::uint16_t table, list; std::uint8_t flags; };   // flags bit 0: tri-state table (index 2 = N = false, 3 = Y = true)",
          "struct CodeVersionSlice { std::uint32_t first, count; };",
-         "struct CodeFieldRec { std::uint32_t tag; std::uint16_t field, table; std::uint32_t versions; };", "",
+         "struct CodeFieldRec { std::uint32_t tag; std::uint16_t field, table; std::uint32_t versions; };",
+         "struct CodeComponentRec { std::uint32_t tag; std::uint16_t field, comp, table; std::uint32_t versions; };", "",
          "inline constexpr const char* kCodeVersions[] = {" + ", ".join(cstr(v) for v in t["versions"]) + "};",
          f"inline constexpr std::size_t kCodeVersionCount = {len(t['versions'])};",
          f"inline constexpr std::size_t kCodeWarningCount = {len(t['warnings'])};", "",
@@ -149,6 +165,8 @@ def header(t):
     o += ["    " + ", ".join(f"{{{a}, {n}}}" for a, n in vs) + ","]
     o += ["};", f"inline constexpr CodeFieldRec kCodeFields[{len(t['fields'])}] = {{"]
     o += [f"    {{0x{tg:08x}, {n}, {tb}, 0x{m:x}}}," for (tg, n, tb), m in t["fields"]]
+    o += ["};", f"inline constexpr CodeComponentRec kCodeComponents[{len(t['components'])}] = {{   // frugal: ISS-410"]
+    o += [f"    {{0x{tg:08x}, {n}, {c}, {tb}, 0x{m:x}}}," for (tg, n, c, tb), m in t["components"]]
     o += ["};", "", "}  // namespace hl7core::generated", ""]
     return "\n".join(o)
 

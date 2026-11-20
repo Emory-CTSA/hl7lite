@@ -11,6 +11,7 @@ struct CodeListRec { std::uint32_t first; std::uint16_t count; };
 struct CodeTableRec { std::uint16_t table, list; std::uint8_t flags; };   // flags bit 0: tri-state table (index 2 = N = false, 3 = Y = true)
 struct CodeVersionSlice { std::uint32_t first, count; };
 struct CodeFieldRec { std::uint32_t tag; std::uint16_t field, table; std::uint32_t versions; };
+struct CodeComponentRec { std::uint32_t tag; std::uint16_t field, comp, table; std::uint32_t versions; };
 
 inline constexpr const char* kCodeVersions[] = {"v22", "v23", "v231", "v24", "v25", "v251", "v26", "v27", "v271", "v28", "v281", "v282", "v29", "v291"};
 inline constexpr std::size_t kCodeVersionCount = 14;
@@ -1869,6 +1870,10 @@ inline constexpr CodeFieldRec kCodeFields[618] = {
     {0x00585442, 12, 511, 0x3ff0},
     {0x00585442, 21, 206, 0x3000},
     {0x005a5453, 4, 811, 0x1000},
+};
+inline constexpr CodeComponentRec kCodeComponents[2] = {   // frugal: ISS-410
+    {0x0048534d, 9, 1, 76, 0x3ffc},
+    {0x0048534d, 9, 2, 3, 0x3ff8},
 };
 
 }  // namespace hl7core::generated

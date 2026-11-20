@@ -962,6 +962,27 @@ TEST_CASE("store: MSH-9 partition key fills two code groups (0076, 0003); later 
   CHECK(w[0].raw == "ADT^A01~ORU^R01");
 }
 
+// frugal: verifies ISS-410
+TEST_CASE("store: MSH-9 partition key on 2.3.1 reads 0076 (closed there) and leaves 0003 (not closed there) unknown") {
+  constexpr ColumnDesc cols[] = {kCode[0], kCode[1], kCode16[0], kCode16[1], kExtras};
+  string text = msg99("AL", "Y", "ADT^A01");
+  text.replace(text.find("|2.6|"), 5, "|2.3.1|");
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  ParsePlanExtractor::StoreBinding sb;
+  sb.items = {{.tag = 0, .field = 0, .col = 0, .ncols = 4, .kind = ParsePlanExtractor::StoreBinding::partition_key}};
+  sb.extras_col = 4;
+  r.load(text);
+  r.ex.store_message(r.m, b, sb, r.rep);
+  b.end_row();
+  const CodeTableView t76 = code_table(code_version_index("v231"), 76);
+  REQUIRE(!t76.empty());
+  CHECK(cell<std::uint8_t>(b, 0, 0) == code_index_reference(t76, "ADT"));
+  CHECK(scell(b, 1, 0) == "");
+  CHECK(cell<std::uint16_t>(b, 2, 0) == kCodeUnknown);
+  CHECK(scell(b, 3, 0) == "A01");
+}
+
 // frugal: verifies REQ-055
 // frugal: verifies ISS-099
 TEST_CASE("store: dictionaries (MSH-3/4, OBX-3/6) are off by default (text in extras); on, one index per distinct text and the text is recoverable") {
