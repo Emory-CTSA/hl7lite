@@ -270,6 +270,23 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   CHECK(hl7c_parse_plan_extractor_create("{", -1, &bad).code == HL7C_E_SITE);
 }
 
+// frugal: verifies ISS-394
+TEST_CASE("c abi: a LIST column's element must be fixed-width, string or bytes (RANGE at the column index)", "[capi]") {
+  hl7c_batch* b = nullptr;
+  const hl7c_column_spec nested[] = {{"a", HL7C_T_INT32, HL7C_T_INT32, 0}, {"l", HL7C_T_LIST, HL7C_T_LIST, 0}};
+  auto r = hl7c_batch_create_columns(nested, 2, &b);
+  CHECK(r.code == HL7C_E_RANGE);
+  CHECK(r.position == 1);
+  CHECK(b == nullptr);
+  const hl7c_column_spec ex[] = {{"l", HL7C_T_LIST, HL7C_T_EXTRAS, 0}};
+  CHECK(hl7c_batch_create_columns(ex, 1, &b).code == HL7C_E_RANGE);
+  const hl7c_column_spec big[] = {{"l", HL7C_T_LIST, 99, 0}};
+  CHECK(hl7c_batch_create_columns(big, 1, &b).code == HL7C_E_RANGE);
+  const hl7c_column_spec good[] = {{"l", HL7C_T_LIST, HL7C_T_STRING, 0}};
+  REQUIRE(hl7c_batch_create_columns(good, 1, &b).code == HL7C_OK);
+  hl7c_batch_free(b);
+}
+
 // frugal: verifies ISS-212
 TEST_CASE("c abi: HL7C_T_UINT32 columns; integer NM overrides land in uint16 / uint32, negative or too large -> null + bad", "[capi]") {
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, HL7C_T_UINT32)) == "uint32");

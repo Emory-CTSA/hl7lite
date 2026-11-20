@@ -31,6 +31,9 @@ Column make_column(const ColumnDesc& d, ReserveHint h) {
   const auto rows = static_cast<std::size_t>(h.rows);
   if (d.nullable && rows) col.validity.reserve(rows / 8 + 1);
   if (d.type == HL7C_T_LIST) {
+    // frugal: ISS-394  a list element is a fixed-width, string or bytes type: no nested LIST, no EXTRAS, no unknown type
+    if (d.elem < HL7C_T_BOOL || d.elem > HL7C_T_UINT32 || d.elem == HL7C_T_LIST || d.elem == HL7C_T_EXTRAS)
+      throw std::invalid_argument("invalid list element type");
     col.offsets = {0};
     col.offsets.reserve(rows + 1);
     ColumnDesc item = kItemTemplate;

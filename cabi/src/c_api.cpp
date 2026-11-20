@@ -325,6 +325,10 @@ hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, h
     for (int32_t i = 0; i < n; ++i) {
       if (!cols[i].name) return err(HL7C_E_ARG, i);
       if (cols[i].type < 0 || cols[i].type > HL7C_T_UINT32) return err(HL7C_E_RANGE, i);   // frugal: ISS-212  the last hl7c_type
+      if (cols[i].type == HL7C_T_LIST) {   // frugal: ISS-394  same element rule as make_column
+        const int32_t el = cols[i].elem_type;
+        if (el < 0 || el > HL7C_T_UINT32 || el == HL7C_T_LIST || el == HL7C_T_EXTRAS) return err(HL7C_E_RANGE, i);
+      }
       b->names.emplace_back(cols[i].name);
       d.push_back({b->names.back().c_str(), static_cast<hl7c_type>(cols[i].type),
                    static_cast<hl7c_type>(cols[i].type == HL7C_T_LIST ? cols[i].elem_type : cols[i].type), cols[i].nullable != 0});

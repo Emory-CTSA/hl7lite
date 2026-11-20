@@ -84,6 +84,13 @@ def test_errors_are_values():
     assert e.report()["records"] == 0
 
 
+# frugal: verifies ISS-394
+@pytest.mark.parametrize("elem", ["list", "extras"])
+def test_new_batch_rejects_nested_list_elem(elem):
+    with pytest.raises(ValueError):
+        hl7core.new_batch([("x", "list", False, elem)])
+
+
 # frugal: verifies REQ-067
 # frugal: verifies ISS-108
 def test_item_kinds_and_dictionaries():
