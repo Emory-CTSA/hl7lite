@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/text.hpp"
 #include "test_util.hpp"
 #include "text_helpers.hpp"
 
@@ -646,4 +647,66 @@ TEST_CASE("message: release_index frees the index capacity and the message parse
   REQUIRE(parse(small, m).ok());
   CHECK(m.segment_count() == 2);
   CHECK(m.index_bytes() < grown);
+}
+
+// frugal: verifies REQ-077, ISS-432
+TEST_CASE("nth_split: 1-based pieces, 0 whole, absent null vs empty non-null", "[message][req077]") {
+  const string_view s = "a^^c";
+  CHECK(nth_split(s, '^', 0).data() == s.data());
+  CHECK(nth_split(s, '^', 1) == "a");
+  const string_view e = nth_split(s, '^', 2);
+  CHECK(e.empty());
+  CHECK(e.data() != nullptr);
+  CHECK(nth_split(s, '^', 3) == "c");
+  CHECK(nth_split(s, '^', 4).data() == nullptr);
+  CHECK(nth_split(string_view{}, '^', 1).data() == nullptr);
+  const string_view empty = s.substr(0, 0);
+  CHECK(nth_split(empty, '^', 1).data() != nullptr);
+  CHECK(nth_split(empty, '^', 2).data() == nullptr);
+}
+
+// frugal: verifies REQ-077, ISS-432
+TEST_CASE("field_part: levels, the 0 = whole rule, MSH-1/2 unsplit, absent vs empty, with and without the escape scan",
+          "[message][req077]") {
+  const string buf = "MSH|^~\\&|SND||RCV\rPID|1||X1^^^H~Y2&s2^c2||\rOBX|1|NM\r";
+  for (const bool esc : {true, false}) {
+    Message m;
+    REQUIRE(parse(buf, m, ParseOptions{esc}).ok());
+    const auto absent = [&](std::size_t sg, std::size_t f, std::size_t r, std::size_t c, std::size_t sb) {
+      return field_part(m, sg, f, r, c, sb).data() == nullptr;
+    };
+    const auto present_empty = [&](std::size_t sg, std::size_t f, std::size_t r, std::size_t c, std::size_t sb) {
+      const string_view v = field_part(m, sg, f, r, c, sb);
+      return v.data() != nullptr && v.empty();
+    };
+    CHECK(field_part(m, 1, 0, 0, 0, 0) == "PID|1||X1^^^H~Y2&s2^c2||");
+    CHECK(absent(1, 0, 1, 0, 0));
+    CHECK(field_part(m, 0, 1, 0, 0, 0) == "|");
+    CHECK(field_part(m, 0, 2, 1, 1, 1) == "^~\\&");
+    CHECK(absent(0, 2, 2, 0, 0));
+    CHECK(absent(0, 1, 0, 2, 0));
+    CHECK(field_part(m, 0, 3, 1, 1, 1) == "SND");
+    CHECK(present_empty(0, 4, 0, 0, 0));
+    CHECK(present_empty(0, 4, 1, 1, 1));
+    CHECK(absent(0, 4, 2, 0, 0));
+    CHECK(absent(0, 6, 0, 0, 0));
+    CHECK(field_part(m, 1, 3, 0, 0, 0) == "X1^^^H~Y2&s2^c2");
+    CHECK(field_part(m, 1, 3, 1, 0, 0) == "X1^^^H");
+    CHECK(field_part(m, 1, 3, 1, 4, 0) == "H");
+    CHECK(present_empty(1, 3, 1, 2, 0));
+    CHECK(absent(1, 3, 1, 5, 0));
+    CHECK(field_part(m, 1, 3, 2, 1, 0) == "Y2&s2");
+    CHECK(field_part(m, 1, 3, 2, 1, 2) == "s2");
+    CHECK(absent(1, 3, 2, 1, 3));
+    CHECK(field_part(m, 1, 3, 2, 2, 1) == "c2");
+    CHECK(absent(1, 3, 3, 0, 0));
+    CHECK(field_part(m, 1, 3, 0, 2, 0) == "");  // comp split of the whole field: "X1", "", "", "H~Y2&s2", "c2"
+    CHECK(field_part(m, 1, 3, 0, 4, 0) == "H~Y2&s2");
+    CHECK(present_empty(1, 5, 0, 0, 0));
+    CHECK(absent(1, 6, 0, 0, 0));
+    CHECK(field_part(m, 2, 2, 1, 1, 1) == "NM");
+    CHECK(absent(2, 2, 2, 0, 0));
+    CHECK(absent(3, 1, 0, 0, 0));
+    CHECK(absent(3, 0, 0, 0, 0));
+  }
 }

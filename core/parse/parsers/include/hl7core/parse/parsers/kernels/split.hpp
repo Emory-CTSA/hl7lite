@@ -131,6 +131,21 @@ inline void for_each_split(std::string_view sv, char sep, F&& f) {
   detail::split_memchr(sv, sep, f);
 }
 
+// The n-th piece (1-based) of sv split on sep; n = 0 gives sv whole. Absent (sv absent, or fewer than n pieces): a view whose
+// data() is nullptr; a present empty piece keeps a non-null data(). One memchr per piece up to the n-th.
+// frugal: REQ-077, ISS-432
+inline std::string_view nth_split(std::string_view sv, char sep, std::size_t n) {
+  if (n == 0 || sv.data() == nullptr) return sv;
+  const char* p = sv.data();
+  const char* const end = p + sv.size();
+  for (;; --n) {
+    const char* q = static_cast<const char*>(std::memchr(p, sep, static_cast<std::size_t>(end - p)));
+    if (n == 1) return std::string_view(p, static_cast<std::size_t>((q ? q : end) - p));
+    if (!q) return {};
+    p = q + 1;
+  }
+}
+
 // frugal: DES-016
 template <class F> inline void for_each_repetition(std::string_view sv, char rep, F&& f) { for_each_split(sv, rep, f); }
 template <class F> inline void for_each_repetition(std::string_view sv, const Separators& s, F&& f) { for_each_split(sv, s.rep, f); }
