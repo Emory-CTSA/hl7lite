@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -190,7 +191,7 @@ TEST_CASE("coding table open rejects bad files, wrong hash and wrong version", "
   ex.sha256 = wrong;
   CHECK(b.open(p.c_str(), ex) == CodingErr::hash_mismatch);
 
-  // a flipped body byte is caught by the pinned open and by verify(), not by the cheap open without a pin
+  // a flipped body byte is caught by the pinned open and by the open without a pin (ISS-400)
   string bytes = read_file(p);
   bytes[bytes.size() - 1] ^= 1;
   const string q = t.path("bad.h7ct");
@@ -198,8 +199,8 @@ TEST_CASE("coding table open rejects bad files, wrong hash and wrong version", "
   ex.sha256 = good;
   CHECK(b.open(q.c_str(), ex) == CodingErr::hash_mismatch);
   CodingTable c;
-  REQUIRE(c.open(q.c_str()) == CodingErr::ok);
-  CHECK(c.verify() == CodingErr::hash_mismatch);
+  CHECK(c.open(q.c_str()) == CodingErr::hash_mismatch);
+  CHECK_FALSE(c.is_open());
 
   CHECK(b.open(t.path("nope.h7ct").c_str()) == CodingErr::missing);
   write_file(t.path("junk"), "this is not a table, only text of some length ........................");
@@ -214,6 +215,27 @@ TEST_CASE("coding table open rejects bad files, wrong hash and wrong version", "
   trunc.resize(trunc.size() - 5);
   write_file(t.path("trunc"), trunc);
   CHECK(b.open(t.path("trunc").c_str()) == CodingErr::corrupt);
+}
+
+// frugal: verifies ISS-400
+TEST_CASE("coding table open rejects rows out of key order even with a valid body hash", "[coding]") {
+  TmpDir t;
+  const string p = build(t, "two.h7ct", "k*,v\nA,1\nB,2\n");
+  CodingTable ok;
+  REQUIRE(ok.open(p.c_str()) == CodingErr::ok);
+  string bytes = read_file(p);
+  const std::size_t index = 128 + 8;  // header, then the name table (2 columns, padded to 8): 2 rows x 2 cells x u32
+  for (std::size_t i = 0; i < 8; ++i) std::swap(bytes[index + i], bytes[index + 8 + i]);
+  Sha256 h;
+  h.update(bytes.data() + 128, bytes.size() - 128);
+  std::uint8_t d[32];
+  h.final(d);
+  std::memcpy(bytes.data() + 40, d, 32);  // the hash now matches the swapped body
+  const string q = t.path("unsorted.h7ct");
+  write_file(q, bytes);
+  CodingTable bad;
+  CHECK(bad.open(q.c_str()) == CodingErr::corrupt);
+  CHECK_FALSE(bad.is_open());
 }
 
 // frugal: verifies REQ-038

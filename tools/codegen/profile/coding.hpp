@@ -20,7 +20,6 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/io/mapped_file.hpp"
 
 namespace hl7core {
 
@@ -95,8 +94,8 @@ class CodingTable {
   std::string_view cell(std::size_t r, std::size_t c) const;
   const unsigned char* body() const { return data_ + kCodingHeaderSize; }
 
-  MappedFile file_;                    // only when opened by path
-  const unsigned char* data_ = nullptr;  // the file bytes: file_'s mapping or the caller's buffer
+  std::vector<unsigned char> file_;    // only when opened by path: read into memory, never mapped (ISS-400)
+  const unsigned char* data_ = nullptr;  // the file bytes: file_'s copy or the caller's buffer
   bool open_ = false;
   std::uint32_t version_ = 0;
   std::uint32_t ncols_ = 0, nkeys_ = 0;

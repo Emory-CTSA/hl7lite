@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <utility>
 
 namespace hl7core {
@@ -48,6 +49,7 @@ bool MappedFile::open(const char* path) {
     char buf[1 << 16];
     for (;;) {
       const ssize_t r = ::read(fd, buf, sizeof buf);
+      if (r < 0 && errno == EINTR) continue;   // frugal: ISS-400
       if (r < 0) { ok = false; break; }
       if (r == 0) break;
       fallback_.append(buf, static_cast<std::size_t>(r));

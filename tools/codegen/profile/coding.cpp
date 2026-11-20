@@ -1,6 +1,10 @@
 // frugal: ISS-207 (R8: compiler and pin loader moved to tools/codegen/profile/coding_compile.*; SHA-256 to sha256.cpp)
 #include "coding.hpp"
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <cstring>
 #include <utility>
 
@@ -81,15 +85,27 @@ CodingErr CodingTable::verify() const {
 }
 
 // frugal: REQ-038
+// frugal: ISS-400  read into memory (a mapping would change under a concurrent truncation: SIGBUS); load() then verifies the copy
 CodingErr CodingTable::open(const char* path, const CodingExpect& expect) {
   open_ = false;
-  MappedFile f;
-  if (!f.open(path)) return CodingErr::missing;
-  const std::string_view v = f.view();
-  const CodingErr e = load(reinterpret_cast<const std::uint8_t*>(v.data()), v.size(), expect);
+  std::vector<unsigned char> f;
+  const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return CodingErr::missing;
+  bool ok = true;
+  unsigned char buf[1 << 16];
+  for (;;) {
+    const ssize_t r = ::read(fd, buf, sizeof buf);
+    if (r < 0 && errno == EINTR) continue;
+    if (r < 0) { ok = false; break; }
+    if (r == 0) break;
+    f.insert(f.end(), buf, buf + r);
+  }
+  ::close(fd);
+  if (!ok) return CodingErr::missing;
+  const CodingErr e = load(f.data(), f.size(), expect);
   if (e != CodingErr::ok) return e;
   file_ = std::move(f);
-  data_ = reinterpret_cast<const unsigned char*>(file_.view().data());
+  data_ = file_.data();
   return CodingErr::ok;
 }
 
@@ -107,15 +123,16 @@ CodingErr CodingTable::load(const std::uint8_t* h, std::size_t size, const Codin
   const std::uint64_t index = align8(nrows * ncols * 4);  // nrows < 2^32 and ncols <= 4096: no overflow
   if (names + index > body_size) return CodingErr::corrupt;
   if (expect.check_version && version != expect.version) return CodingErr::version_mismatch;
-  if (!expect.sha256.empty()) {
-    if (expect.sha256 != sha256_digest_hex(h + 40)) return CodingErr::hash_mismatch;
+  // frugal: ISS-400  the body hash is always verified; a pin is checked on top
+  if (!expect.sha256.empty() && expect.sha256 != sha256_digest_hex(h + 40)) return CodingErr::hash_mismatch;
+  {
     Sha256 s;
     s.update(h + kCodingHeaderSize, body_size);
     std::uint8_t d[32];
     s.final(d);
     if (std::memcmp(d, h + 40, 32) != 0) return CodingErr::hash_mismatch;
   }
-  file_.close();
+  file_.clear();
   data_ = h;
   version_ = version;
   ncols_ = ncols;
@@ -126,6 +143,15 @@ CodingErr CodingTable::load(const std::uint8_t* h, std::size_t size, const Codin
   index_off_ = names;
   arena_off_ = names + index;
   arena_size_ = body_size - arena_off_;
+  // frugal: ISS-400  lookup_n binary-searches the key columns: the rows must be in key order (a hashed file can still be unsorted)
+  for (std::uint64_t r = 1; r < nrows; ++r) {
+    int cmp = 0;
+    for (std::size_t c = 0; c < nkeys_ && cmp == 0; ++c) cmp = cell(r - 1, c).compare(cell(r, c));
+    if (cmp > 0) {
+      data_ = nullptr;
+      return CodingErr::corrupt;
+    }
+  }
   open_ = true;
   return CodingErr::ok;
 }
