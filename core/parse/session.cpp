@@ -38,7 +38,35 @@ struct Session::State {
     for (RecordBatch& b : out_.bed) ptrs_.push_back(&b);
     for (const SessionFixedOutput& f : SessionOutputs::fixed()) ptrs_.push_back(&(out_.*f.batch));
   }
+  // frugal: ISS-397  per output, kScale x the running average of the rows per take (an average over about kWindow takes; the scale keeps
+  // small averages exact in integers): a batch with more than kOutlier x the average rows is marked oversized, so its columns are freed
+  // when it is destroyed, not kept as the pool's spare; it moves the average by at most that cap (at least one row). Under kMinRows rows
+  // nothing is marked (a table that small costs less to keep than to regrow; a sporadic output would be marked on every row).
+  // Rows stand for size here: a few rows of long lists (waveform samples) are not detected.
+  static constexpr std::int64_t kOutlier = 8, kWindow = 16, kScale = 256, kMinRows = 64;
+  std::vector<std::int64_t> rows_avg_;
+  // frugal: ISS-397  a message over kOutlier x the running average length (an average over about kWindow messages) frees the parse index
+  // it grew; the next parse allocates a typical one. It moves the average by at most that cap.
+  std::size_t avg_len_ = 0;
+  void note_length(std::size_t len) {
+    if (avg_len_ && len > static_cast<std::size_t>(kOutlier) * avg_len_) [[unlikely]] {
+      ex.release_parse_index();
+      len = static_cast<std::size_t>(kOutlier) * avg_len_;
+    }
+    avg_len_ = avg_len_ ? avg_len_ - avg_len_ / kWindow + len / kWindow : len;
+  }
   SessionOutputs take() {
+    rows_avg_.resize(ptrs_.size(), 0);
+    for (std::size_t i = 0; i < ptrs_.size(); ++i) {
+      RecordBatch* b = ptrs_[i];
+      std::int64_t r = b->rows(), &a = rows_avg_[i];
+      if (r == 0) continue;   // the average is over the takes that have rows
+      if (a && r > kMinRows && r * kScale > kOutlier * a) {
+        b->mark_oversized();
+        r = std::max<std::int64_t>(1, kOutlier * a / kScale);
+      }
+      a = a ? a + r * kScale / kWindow - a / kWindow : r * kScale;
+    }
     for (RecordBatch* b : ptrs_) b->trim_runs();   // frugal: ISS-273  the batches leave with exact buffers (ISS-357: fixed ones too)
     SessionOutputs r = take_outputs(out_, pool_, ex.site_bed_names(), ex.site_bed_specs());   // frugal: ISS-237
     point();
@@ -50,7 +78,9 @@ Session::Session(std::shared_ptr<const Site> profile, SessionOptions opt)
     : s_(std::make_unique<State>(std::move(profile), std::move(opt))) {}
 Session::~Session() = default;
 Session::Outcome Session::add(std::string_view msg, std::int64_t source_offset) {
-  return s_->ex.store_outputs(msg, source_offset, s_->ptrs_);
+  const Outcome o = s_->ex.store_outputs(msg, source_offset, s_->ptrs_);
+  s_->note_length(msg.size());
+  return o;
 }
 void Session::reset_stream() { s_->ex.reset_stream(); }
 // frugal: ISS-269

@@ -24,7 +24,7 @@ class BatchPool {
   // A batch of record `kind` for slot s, linked to pool p: the slot's spare with no rows, else a new batch reserved like *like
   // (when given).
   static RecordBatch make(const std::shared_ptr<BatchPool>& p, std::uint32_t s, int kind, const RecordBatch* like);
-  void give(std::uint32_t s, std::vector<Column>&& cols) noexcept;
+  void give(std::uint32_t s, std::vector<Column>&& cols, bool oversized) noexcept;   // oversized (ISS-397): freed, not kept
   void close() noexcept;
 
  private:

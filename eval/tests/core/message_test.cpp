@@ -628,3 +628,22 @@ TEST_CASE("core: FieldCursor::field matches Message::field") {
     }
   }
 }
+
+// ISS-397 (b): release_index frees the index buffers; the Message parses again afterwards (clear() alone keeps the capacity).
+// frugal: verifies ISS-397
+TEST_CASE("message: release_index frees the index capacity and the message parses again", "[message][iss397]") {
+  std::string big = "MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\r";
+  for (int i = 0; i < 2000; ++i) big += "OBX|" + std::to_string(i + 1) + "|ST|X^N^MDC||v\r";
+  Message m;
+  REQUIRE(parse(big, m).ok());
+  const std::size_t grown = m.index_bytes();
+  CHECK(grown > 0);
+  m.clear();
+  CHECK(m.index_bytes() == grown);
+  m.release_index();
+  CHECK(m.index_bytes() == 0);
+  const std::string small = "MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\rPID|1\r";
+  REQUIRE(parse(small, m).ok());
+  CHECK(m.segment_count() == 2);
+  CHECK(m.index_bytes() < grown);
+}

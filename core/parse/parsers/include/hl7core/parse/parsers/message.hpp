@@ -271,6 +271,13 @@ class Message {
 
   void clear();
 
+  // frugal: ISS-397  clear() and free the index buffers (their capacity is otherwise kept for the next parse); index_bytes() is that capacity
+  void release_index();
+  std::size_t index_bytes() const {
+    return (seg_begin_.capacity() + seg_end_.capacity() + seg_term_.capacity() + first_.capacity() + field_begin_.capacity() +
+            seg_rep_.capacity()) * sizeof(std::uint32_t);
+  }
+
   // Incremented by every parse and clear(): lets a cache keyed on a Message detect a re-parse at the same address (Resolver::begin_message).
   // frugal: REQ-055
   std::uint64_t generation() const { return generation_; }

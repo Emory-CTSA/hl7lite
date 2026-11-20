@@ -28,6 +28,7 @@
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/session.hpp"
+#include "../../../core/parse/records/batch_pool.hpp"   // internal header (the pool's behavior is tested here)
 #include "hl7core/parse/parsers/text.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 #include "time_ref.hpp"
@@ -2711,6 +2712,55 @@ TEST_CASE("site: a message with more distinct OBX-3 texts than the memo cap keep
   const auto big = run(junk);
   CHECK(static_cast<int>(big.first) == static_cast<int>(base.first));
   CHECK(big.second == static_cast<std::size_t>(junk) + base.second);
+}
+
+// ISS-397 (b): an outlier message frees the parse index; the messages after it decode as before.
+// frugal: verifies ISS-397
+TEST_CASE("session: messages after an outlier message decode as before", "[bed_rows][iss397]") {
+  const string small = msh("ORU^R01", "2.6") + obr4("196616", 5) + alarm_obx(1);
+  string big = msh("ORU^R01", "2.6") + obr4("196616", 5);
+  for (int i = 0; i < 400; ++i) big += alarm_obx(i);
+  Session s(emory());
+  for (int i = 0; i < 20; ++i) REQUIRE(s.add(small).err == SessionErr::ok);
+  REQUIRE(s.add(big).err == SessionErr::ok);
+  for (int i = 0; i < 3; ++i) REQUIRE(s.add(small).err == SessionErr::ok);
+  const RecordBatch* b = bed_of(s.outputs(), "alarm");
+  REQUIRE(b != nullptr);
+  CHECK(b->rows() == 20 + 400 + 3);
+}
+
+namespace {
+std::size_t col_capacity(const RecordBatch& b) {
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < b.column_count(); ++i) n += b.column(i).data.capacity() + b.column(i).offsets.capacity();
+  return n;
+}
+}  // namespace
+
+// ISS-397 (b): a batch table far over the slot's running typical capacity is freed, not kept as the spare.
+// frugal: verifies ISS-397
+TEST_CASE("batch pool: an outlier table is not kept as the spare", "[bed_rows][iss397]") {
+  auto pool = std::make_shared<BatchPool>(1);
+  auto grow = [](RecordBatch& b, std::size_t n) { const_cast<Column&>(b.column(0)).data.resize(n); };
+  std::size_t small_cap = 0;
+  {
+    RecordBatch s = BatchPool::make(pool, 0, 0, nullptr);
+    grow(s, 100);
+    small_cap = col_capacity(s);
+  }
+  for (const bool marked : {true, false}) {
+    {
+      RecordBatch held = BatchPool::make(pool, 0, 0, nullptr);   // takes the spare
+      RecordBatch big = BatchPool::make(pool, 0, 0, nullptr);    // a miss
+      grow(big, 1 << 20);
+      REQUIRE(col_capacity(big) > 100 * small_cap);
+      grow(held, 100);
+      if (marked) big.mark_oversized();
+    }   // big is given first, then held
+    const RecordBatch next = BatchPool::make(pool, 0, 0, nullptr);
+    // unmarked: the larger table is the spare; marked: freed, the spare is the small table
+    CHECK((col_capacity(next) > 100 * small_cap) == !marked);
+  }
 }
 
 // ISS-397 (a): opt-in max_message_bytes rejects a longer message as a counted too_large error (a message_error row); default no limit.

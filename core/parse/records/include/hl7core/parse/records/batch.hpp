@@ -206,7 +206,8 @@ class RecordBatch {
   // columns go back there for a later take() to reuse. A move carries the link; a copy is a plain, unlinked batch.
   RecordBatch(const RecordBatch& o) : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_) {}
   RecordBatch(RecordBatch&& o) noexcept
-      : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), home_(std::move(o.home_)), slot_(o.slot_) {}
+      : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), home_(std::move(o.home_)), slot_(o.slot_),
+        oversized_(o.oversized_) {}
   RecordBatch& operator=(const RecordBatch& o) {
     if (this != &o) *this = RecordBatch(o);
     return *this;
@@ -216,6 +217,8 @@ class RecordBatch {
     if (home_) release();
   }
 
+  // frugal: ISS-397  the builder marks a batch far over its slot's typical size: its columns are freed, not kept as the pool's spare
+  void mark_oversized() noexcept { oversized_ = true; }
   int kind() const { return kind_; }  // -1 for a custom table
   std::int64_t rows() const { return rows_; }
   std::size_t column_count() const { return cols_.size(); }
@@ -349,6 +352,7 @@ class RecordBatch {
   std::uint64_t run_token_ = 0;   // frugal: ISS-273  0: exact buffers
   std::shared_ptr<BatchPool> home_;   // frugal: ISS-237  the pool the columns go back to (null: freed)
   std::uint32_t slot_ = 0;
+  bool oversized_ = false;
 };
 
 }  // namespace hl7core

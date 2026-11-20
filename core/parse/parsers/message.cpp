@@ -36,6 +36,16 @@ void Message::clear() {
   seg_rep_.clear();
 }
 
+void Message::release_index() {
+  clear();
+  seg_begin_ = {};
+  seg_end_ = {};
+  seg_term_ = {};
+  first_ = {};
+  field_begin_ = {};
+  seg_rep_ = {};
+}
+
 // frugal: ISS-163  per-segment repetition flags of a message whose scan found the repetition separator outside MSH-2
 // (ek: end of MSH-2 in segment 0); a search per segment, paid only by such messages
 void Message::fill_rep(std::size_t ek) {

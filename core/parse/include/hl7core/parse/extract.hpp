@@ -763,6 +763,7 @@ class ParsePlanExtractor {
   void reset_site_report();
   const Site& site() const;
   void reset_stream();
+  void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)
   void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };
 

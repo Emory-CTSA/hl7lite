@@ -54,7 +54,8 @@ void reset(Column& c) noexcept {
 }  // namespace
 
 void RecordBatch::release() noexcept {
-  home_->give(slot_, std::move(cols_));
+  home_->give(slot_, std::move(cols_), oversized_);
+  oversized_ = false;
   home_.reset();
 }
 
@@ -67,6 +68,7 @@ RecordBatch& RecordBatch::operator=(RecordBatch&& o) noexcept {
     run_token_ = o.run_token_;
     home_ = std::move(o.home_);
     slot_ = o.slot_;
+    oversized_ = o.oversized_;
   }
   return *this;
 }
@@ -89,11 +91,11 @@ RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s
   return b;
 }
 
-void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols) noexcept {
+void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized) noexcept {
   std::vector<Column> drop;   // freed after the lock
   {
     std::lock_guard<std::mutex> g(mu_);
-    if (closed_) {   // close() emptied spare_: a batch freed after its builder must not index it
+    if (closed_ || oversized) {   // close() emptied spare_: a batch freed after its builder must not index it; oversized (ISS-397): not kept
       drop = std::move(cols);
       return;
     }

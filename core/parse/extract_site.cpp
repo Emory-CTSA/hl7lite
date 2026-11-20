@@ -1287,6 +1287,7 @@ void ParsePlanExtractor::reset_site_report() {
 }
 const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
 void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }
+void ParsePlanExtractor::release_parse_index() { site_->msg_.release_index(); }   // frugal: ISS-397
 void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
 
 }  // namespace hl7core
