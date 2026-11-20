@@ -258,6 +258,9 @@ class Session {
   void set_debug_log(void (*fn)(void* user, const char* line), void* user);
   SessionOutputs take();       // the batches so far; the session starts new ones
   const SessionOutputs& outputs() const;
+  // The bed kind names (outputs().bed_kinds) without closing the open runs, so a call between adds does not make the next add
+  // reopen them (outputs() trims). Fixed for the life of the session. frugal: ISS-407
+  const std::vector<std::string>& bed_kinds() const;
   const SessionReport& report() const;
   void reset_report();
   const Site& site() const;

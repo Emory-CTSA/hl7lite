@@ -636,7 +636,7 @@ hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, in
 void hl7c_session_free(hl7c_session* s) { guard([&]() -> void { delete s; }); }
 int32_t hl7c_session_bed_count(const hl7c_session* s) {
   return guard([&]() -> int32_t {
-  return s ? static_cast<int32_t>(s->rb.outputs().bed_kinds.size()) : 0;
+  return s ? static_cast<int32_t>(s->rb.bed_kinds().size()) : 0;   // frugal: ISS-407  outputs() would close the open runs
   });
 }
 hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name) {
@@ -645,7 +645,7 @@ hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char**
   if (!name) return err(HL7C_E_ARG, 2);
   *name = nullptr;
   if (i < 0 || i >= hl7c_session_bed_count(s)) return err(HL7C_E_RANGE, i);
-  *name = s->rb.outputs().bed_kinds[static_cast<std::size_t>(i)].c_str();
+  *name = s->rb.bed_kinds()[static_cast<std::size_t>(i)].c_str();   // frugal: ISS-407
   return ok();
   });
 }

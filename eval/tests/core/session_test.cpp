@@ -174,6 +174,23 @@ TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the gener
     for (std::size_t c = 0; c < b.column_count(); ++c) CHECK(string(b.column(c).desc.name).find("patient") == string::npos);
 }
 
+// frugal: verifies ISS-407
+TEST_CASE("bed rows: bed_kinds() between adds leaves the open runs open; outputs() closes them", "[bed_rows]") {
+  Session rb(emory());
+  const SessionOutputs& o = rb.outputs();   // the reference stays valid; reading run_token through it does not trim
+  const RecordBatch& v = *bed_of(o, "vitals");
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC|1|72|264864^bpm^MDC\r";
+  REQUIRE(rb.add(m, 0).err == SessionErr::ok);   // the first call into an empty batch stores in append mode
+  REQUIRE(rb.add(m, 1).err == SessionErr::ok);
+  REQUIRE(v.run_token() != 0);   // the second leaves its text runs open
+  CHECK(rb.bed_kinds() == o.bed_kinds);
+  CHECK(v.run_token() != 0);     // no reopen forced on the next add
+  REQUIRE(rb.add(m, 2).err == SessionErr::ok);
+  CHECK(v.run_token() != 0);
+  rb.outputs();
+  CHECK(v.run_token() == 0);     // control: outputs() trims
+}
+
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
 TEST_CASE("bed rows: vitals of 2.3 and 2.6 messages, one row per OBX", "[bed_rows]") {

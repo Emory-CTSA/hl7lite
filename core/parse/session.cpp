@@ -92,6 +92,8 @@ const SessionOutputs& Session::outputs() const {
   for (RecordBatch* b : s_->ptrs_) b->trim_runs();   // frugal: ISS-357  the fixed outputs are stored in runs too
   return s_->out_;
 }
+// frugal: ISS-407
+const std::vector<std::string>& Session::bed_kinds() const { return s_->out_.bed_kinds; }
 const SessionReport& Session::report() const { return s_->ex.site_report(); }
 void Session::reset_report() { s_->ex.reset_site_report(); }
 const Site& Session::site() const { return s_->ex.site(); }
