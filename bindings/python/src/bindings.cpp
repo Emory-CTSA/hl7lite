@@ -265,6 +265,64 @@ std::vector<std::string> str_list(nb::handle seq) {
   return out;
 }
 
+[[noreturn]] void raise_message_error(int32_t code) {
+  const char* n = hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, static_cast<uint32_t>(code));
+  const std::string name = n ? n : "unknown";
+  nb::object cls;
+  try {
+    nb::object c = nb::module_::import_("hl7core._core").attr("MessageError");   // set by hl7core/__init__.py
+    cls = c;
+  } catch (nb::python_error&) {
+    cls = nb::borrow(reinterpret_cast<PyObject*>(PyExc_ValueError));   // before the package set it
+  }
+  nb::object exc = cls(name);
+  PyErr_SetObject(reinterpret_cast<PyObject*>(Py_TYPE(exc.ptr())), exc.ptr());
+  throw nb::python_error();
+}
+
+// frugal: ISS-433
+// A parsed message handle over the caller's buffer. `in` keeps the Py_buffer (bytearray: no resize) and `src` the source object until
+// the next parse or dealloc; spans are byte offsets into the input (the UTF-8 bytes for str).
+struct Message {
+  hl7c_message* m = nullptr;
+  std::unique_ptr<PyInput> in;
+  nb::object src;
+
+  Message() { check(hl7c_message_create(&m), "Message"); }
+  ~Message() { hl7c_message_free(m); }
+  Message(const Message&) = delete;
+  Message& operator=(const Message&) = delete;
+
+  void parse(nb::handle data, bool escape_scan) {
+    auto next = std::make_unique<PyInput>(data);   // on a throw the old input stays held
+    const hl7c_status st = hl7c_message_parse(m, next->data(), next->size(), escape_scan ? 0 : HL7C_MESSAGE_NO_ESCAPE_SCAN);
+    in = std::move(next);
+    src = nb::borrow(data);
+    if (st.code == HL7C_E_PARSE) raise_message_error(hl7c_message_error(m));
+    check(st, "parse");
+  }
+  // offset of `p` in the input
+  int64_t off(const void* p) const { return static_cast<const char*>(p) - in->data(); }
+};
+
+// frugal: ISS-433
+struct Validator {
+  hl7c_validator* v = nullptr;
+  Validator() { check(hl7c_validate_create(&v), "Validator"); }
+  ~Validator() { hl7c_validate_free(v); }
+  Validator(const Validator&) = delete;
+  Validator& operator=(const Validator&) = delete;
+};
+
+// frugal: REQ-076
+struct ValidationReport {
+  std::vector<uint64_t> counts;                 // per HL7C_ENUM_VALIDATE code
+  std::vector<hl7c_validate_issue> issues;      // first max_issues, message order
+  int64_t base = 0;                             // offset of the message body in the input
+  int64_t errors = 0, warnings = 0;
+  bool truncated = false;
+};
+
 }  // namespace
 
 // frugal: ISS-390  the nanobind module (was pybind11): S2 export counting, I7 zero-copy input, abi3
@@ -447,8 +505,10 @@ NB_MODULE(_core, m) {
         }
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, nb::arg("kind"), nb::arg("index"))
-      .def("set_extras", [](ParsePlanExtractor& s, int col) { check(hl7c_parse_plan_extractor_set_extras(s.e, col), "set_extras"); },
-           nb::arg("col"))
+      // frugal: ISS-405  None = HL7C_NO_EXTRAS: no extras column (every batch column must be covered by an item)
+      .def("set_extras", [](ParsePlanExtractor& s, nb::handle col) {
+        check(hl7c_parse_plan_extractor_set_extras(s.e, col.is_none() ? HL7C_NO_EXTRAS : nb::cast<int>(col)), "set_extras");
+      }, nb::arg("col").none())
       // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
       .def("store_message", [](ParsePlanExtractor& s, Batch& b, nb::handle text, int64_t source_offset) {
         check_no_exports(b);
@@ -642,4 +702,96 @@ NB_MODULE(_core, m) {
       // frugal: ISS-145: patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
       .def("report", [](const Session& s) { return report(s.s); })
       .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });
+
+  // frugal: ISS-433  REQ-077: message-level parse and get over hl7c_message_*; positions are HL7's (1-based, 0 = whole at that level)
+  nb::class_<Message>(m, "Message")
+      .def("__init__", [](Message* self, nb::handle data, bool escape_scan) {
+        new (self) Message();
+        try {
+          self->parse(data, escape_scan);
+        } catch (...) {
+          self->~Message();
+          throw;
+        }
+      }, nb::arg("data"), nb::kw_only(), nb::arg("escape_scan") = true)
+      .def("parse", [](Message& s, nb::handle data, bool escape_scan) { s.parse(data, escape_scan); },
+           nb::arg("data"), nb::kw_only(), nb::arg("escape_scan") = true)
+      .def("__len__", [](const Message& s) { return hl7c_message_segment_count(s.m); })
+      .def("segment_name", [](const Message& s, int64_t i) {
+        hl7c_span sp{};
+        check(hl7c_message_segment_name(s.m, i, &sp), "segment_name");
+        if (!sp.ptr) throw nb::index_error("segment index out of range");
+        return std::string(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len));
+      }, nb::arg("i"))
+      .def("segment_names", [](const Message& s) {
+        nb::list l;
+        const int64_t n = hl7c_message_segment_count(s.m);
+        for (int64_t i = 0; i < n; ++i) {
+          hl7c_span sp{};
+          check(hl7c_message_segment_name(s.m, i, &sp), "segment_names");
+          l.append(nb::str(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len)));
+        }
+        return l;
+      })
+      .def("find_segment", [](const Message& s, const std::string& name, int64_t start) {
+        int64_t idx = -1;
+        check(hl7c_message_find_segment(s.m, name.c_str(), start, &idx), "find_segment");
+        return idx;
+      }, nb::arg("name"), nb::arg("start") = 0)
+      .def("field_count", [](const Message& s, int64_t i) { return hl7c_message_field_count(s.m, i); }, nb::arg("segment"))
+      .def("get", [](const Message& s, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub) -> nb::object {
+        hl7c_span sp{};
+        check(hl7c_message_get(s.m, seg, field, rep, comp, sub, &sp), "get");
+        if (!sp.ptr) return nb::none();
+        return nb::bytes(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len));
+      }, nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0, nb::arg("subcomponent") = 0)
+      .def("span", [](const Message& s, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub) -> nb::object {
+        hl7c_span sp{};
+        check(hl7c_message_get(s.m, seg, field, rep, comp, sub, &sp), "span");
+        if (!sp.ptr) return nb::none();
+        const int64_t a = s.off(sp.ptr);
+        return nb::make_tuple(a, a + sp.len);
+      }, nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0, nb::arg("subcomponent") = 0);
+
+  // frugal: REQ-076  DES-058: the built-in field rules over a parsed Message
+  nb::class_<ValidationReport>(m, "ValidationReport")
+      .def_prop_ro("errors", [](const ValidationReport& r) { return r.errors; })
+      .def_prop_ro("warnings", [](const ValidationReport& r) { return r.warnings; })
+      .def_prop_ro("truncated", [](const ValidationReport& r) { return r.truncated; })
+      .def_prop_ro("counts", [](const ValidationReport& r) {   // code name -> issues, nonzero only
+        nb::dict d;
+        for (size_t c = 0; c < r.counts.size(); ++c)
+          if (r.counts[c]) d[hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(c))] = r.counts[c];
+        return d;
+      })
+      .def_prop_ro("issues", [](const ValidationReport& r) {   // (segment, field, code_name, offset into the message data)
+        nb::list l;
+        for (const hl7c_validate_issue& i : r.issues)
+          l.append(nb::make_tuple(i.segment, i.field, hl7c_enum_name(HL7C_ENUM_VALIDATE, i.code), r.base + static_cast<int64_t>(i.offset)));
+        return l;
+      });
+
+  nb::class_<Validator>(m, "Validator")
+      .def(nb::init<>())
+      .def("validate", [](const Validator& v, const Message& msg, int64_t max_issues) {
+        if (max_issues < 0) throw nb::value_error("max_issues must be >= 0");
+        ValidationReport r;
+        int32_t nc = 0;
+        while (hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(nc))) ++nc;
+        r.counts.assign(static_cast<size_t>(nc), 0);
+        r.issues.resize(static_cast<size_t>(max_issues));
+        int64_t kept = 0;
+        check(hl7c_validate_message(v.v, msg.m, r.counts.data(), nc, r.issues.data(), max_issues, &kept), "validate");
+        r.issues.resize(static_cast<size_t>(kept));
+        uint64_t total = 0;
+        for (int32_t c = 0; c < nc; ++c) {
+          total += r.counts[static_cast<size_t>(c)];
+          (hl7c_validate_severity(c) == HL7C_VALIDATE_ERROR ? r.errors : r.warnings) += static_cast<int64_t>(r.counts[static_cast<size_t>(c)]);
+        }
+        r.truncated = total > static_cast<uint64_t>(kept);
+        hl7c_span body{};
+        check(hl7c_message_body(msg.m, &body), "validate");
+        r.base = body.ptr ? msg.off(body.ptr) : 0;
+        return r;
+      }, nb::arg("message"), nb::arg("max_issues") = 0);
 }

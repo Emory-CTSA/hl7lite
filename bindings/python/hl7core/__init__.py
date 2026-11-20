@@ -1,9 +1,11 @@
 from . import _core
-from ._core import Batch, ParsePlanExtractor, new_batch, record_names, schema_json
+from ._core import Batch, Message, ParsePlanExtractor, ValidationReport, Validator, new_batch, record_names, schema_json
 from .session import (INT64_MIN, Error, Hl7CoreWarning, KindInfo, MessageError, MessageRecords, Outcome,
                       Outputs, Site, SiteError, Records, Report, Session, format_time, load_site, parse_message)
 
-__all__ = ["Batch", "ParsePlanExtractor", "new_batch", "record_names", "schema_json",
+_core.MessageError = MessageError  # frugal: ISS-433  Message(...) raises it(code) for a rejected message
+
+__all__ = ["Batch", "Message", "ParsePlanExtractor", "ValidationReport", "Validator", "new_batch", "record_names", "schema_json",
            "INT64_MIN", "Error", "Hl7CoreWarning", "KindInfo", "MessageError", "MessageRecords",
            "Outcome", "Records",
            "Outputs", "Site", "SiteError", "Report", "Session", "format_time", "load_site",

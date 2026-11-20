@@ -23,7 +23,8 @@ class SiteError(Error):
 
 
 class MessageError(Error):
-    """Raised only by parse_message(..., strict=True) for a rejected message. `.code`, `.control_id`."""
+    """Raised by parse_message(..., strict=True) for a rejected message, and by Message(...) / Message.parse for an unparsable one
+    (`.code` then a parse error name: empty, not_msh, msh_too_short, bad_separators, too_large). `.code`, `.control_id`."""
 
     def __init__(self, code: str, control_id: str = ""):
         self.code, self.control_id = code, control_id

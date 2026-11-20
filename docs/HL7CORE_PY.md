@@ -179,6 +179,23 @@ Message input (ISS-390): wherever a message or buffer is taken (`Session.add` / 
 `str` (its UTF-8), `bytes`, or any C-contiguous buffer (`memoryview`, `bytearray`, `mmap`), all without a copy; a buffer stays exported
 for the call only.
 
+Message (ISS-433, REQ-077): `hc.Message(data, *, escape_scan=True)` parses one message (input as above; BOM / one MLLP frame stripped) and
+holds `data` (a buffer stays exported, so a `bytearray` cannot be resized) until `parse(data, *, escape_scan=True)` re-parses on the same
+handle or it is freed. `len(m)` segments; `segment_name(i)` (IndexError when out of range), `segment_names()`; `find_segment(name, start=0)`
+(-1: none); `field_count(i)` (0 out of range); `get(segment, field, repetition=0, component=0, subcomponent=0)` the raw text as `bytes`
+(a copy, no unescaping), `None` when absent, `b""` when present and empty; `span(...)` the same position as `(start, end)` byte offsets
+into `data` (its UTF-8 bytes for a `str`). Positions are HL7's, 1-based, 0 = the whole at that level (field 0 = the segment); a segment
+out of range is absent; a negative position is `ValueError`. An unparsable message raises `hc.MessageError(code)`, `code` one of
+`empty`, `not_msh`, `msh_too_short`, `bad_separators`, `too_large`. `escape_scan=False` skips the escape and repetition scans.
+
+Validator (REQ-076, DES-058): `hc.Validator().validate(message, max_issues=0) -> hc.ValidationReport` checks a parsed `Message` against
+the built-in field rules. `report.errors`, `report.warnings` (issue counts by severity), `report.counts` (`{code name: n}`, nonzero
+only; `unknown_version` .. `bad_cq`), `report.issues` (the first `max_issues` as `(segment, field, code_name, offset)`, message order,
+`offset` into the `Message` data) and `report.truncated` (more issues than `max_issues`). One `Validator` is immutable.
+
+`ParsePlanExtractor.set_extras(None)` (ISS-405): no extras column; every batch column must then be covered by an item (else
+`ValueError`), and undecoded parts are counted, not stored. Never calling `set_extras` is an error at the first store.
+
 Build (ISS-390): the modules are nanobind (`NB_STATIC`, `NOMINSIZE`); on CPython >= 3.12 one abi3 wheel (`cp312-abi3`,
 `hl7core/_core.abi3.so`); older Pythons get version-specific builds. `-DHL7CORE_PY_STABLE_ABI=OFF` builds version-specific modules on
 any Python. The GIL is never released.
@@ -193,7 +210,7 @@ issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of th
 `no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
 `take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
 Errors: `hc.Error(ValueError)`; `hc.SiteError(Error)` with `.code` / `.path` (load and validation, incl. a
-profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` only from `parse_message(..., strict=True)`;
+profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` from `parse_message(..., strict=True)` and from `Message` (parse error name);
 ABI mismatch is `ImportError` at import (REQ-069).
 
 Fold debug (ISS-269): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly

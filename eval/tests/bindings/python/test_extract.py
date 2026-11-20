@@ -52,6 +52,27 @@ def test_string_column_bind_is_a_whole_field_text_item():
     assert e.report()["typed"] == 1
 
 
+# frugal: verifies ISS-405
+def test_set_extras_none_means_no_extras_column():
+    cols = [("value", "float32", True), ("t", "timestamp_ns", True), ("p", "uint8", True), ("z", "int16", True)]   # no extras column
+    e = hl7core.ParsePlanExtractor()
+    e.bind("OBX", 5, 0)
+    e.bind("MSH", 7, 1, 3)
+    e.set_extras(None)
+    b = hl7core.new_batch(cols)
+    e.store_message(b, MSG)
+    assert b.rows == 1
+    e2 = hl7core.ParsePlanExtractor()   # never calling set_extras stays an error
+    e2.bind("OBX", 5, 0)
+    with pytest.raises(ValueError):
+        e2.store_message(hl7core.new_batch(cols), MSG)
+    e3 = hl7core.ParsePlanExtractor()   # a column no item covers
+    e3.bind("OBX", 5, 0)
+    e3.set_extras(None)
+    with pytest.raises(ValueError):
+        e3.store_message(hl7core.new_batch(cols), MSG)
+
+
 # frugal: verifies REQ-067
 def test_typed_columns_and_extras():
     b, _ = _run("rows")
