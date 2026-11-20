@@ -564,7 +564,7 @@ opened for writing.
 3. Pin it in the profile (quote the version and the hash):
    `coding: [{id: hl7_value_coding, version: "1", sha256: "...", file: ../core/generated/hl7/hl7_value_coding.v1.h7ct}]`. A second entry
    with the same `id` is an overlay chained over the first.
-4. `hl7core-profile check` (or `load_pinned_coding(profile, dirs, out)` at run time) opens each pin that has a `file`, found in the first
+4. `hl7core-profile check` (or `load_pinned_coding(profile, dirs, out)` in a tool) opens each pin that has a `file`, found in the first
    of `dirs` that holds it, and fails with `coding_missing` (no file, or not a table), `coding_version_mismatch` (the pin's
    decimal release number differs) or `coding_hash_mismatch` (hash differs, or the file is damaged), path `/coding/N`. A pin
    without a `file` is a placeholder: stored, not checked, not loaded.
@@ -572,6 +572,12 @@ opened for writing.
 
 A new release means a new file name (for example `.v2.h7ct`), a new pin, and the old file stays untouched for anyone
 still pinned to it.
+
+**Pins are checked at tool time only.** `hl7core-profile check` verifies each pin when you compile or check a profile.
+The run time (`load_site`, `hl7c_site_load`, a `Session`) parses the `coding` section and stores the pins, but never opens
+a `.h7ct` file: a Session runs without error when a pinned file is missing or differs, so run `hl7core-profile check`
+before you ship a profile. The three `coding_*` errors are reported by the tool, never by `load_site`; their names stay in
+the error list because the tool uses them and `hl7c_site_error.code` (ABI 7) carries the list's values (ISS-403).
 
 ## The Emory profile
 
