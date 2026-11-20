@@ -22,7 +22,7 @@ endif()
 # frugal: ISS-313
 if(HL7CORE_BUILD_BENCH)
     pybind11_add_module(_bench src/bench.cpp)
-    target_link_libraries(_bench PRIVATE hl7core_bench_c)
+    target_link_libraries(_bench PRIVATE hl7core_bench_c hl7core_split)   # ISS-409: HL7IO_SPLIT_* for scan_buffer
     target_include_directories(_bench PRIVATE src)
 endif()
 

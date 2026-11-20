@@ -60,5 +60,5 @@ def scan(messages, mode: str = "tokenize") -> ScanCounts:
 
 # frugal: ISS-184
 def scan_buffer(buf, mode: str = "tokenize", *, split: str = "auto") -> ScanCounts:
-    """scan() over a whole-file buffer (str or bytes) split in C++ like Session.add_buffer (auto | blank | mllp | msh)."""
+    """scan() over a whole-file buffer (str or bytes) split in C++ like hl7core_testing.split_buffer (auto | blank | mllp | msh)."""
     return ScanCounts(*_bench.scan_buffer(buf, mode, split))

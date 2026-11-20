@@ -47,7 +47,7 @@ C++ code that includes `hl7core/parse/sites/site.hpp` or `recipe.hpp`:
 
 | hl7lite call (module) | hl7core call | note |
 |---|---|---|
-| `read_hl7_file(file, history_fn, current_fn)` (hl7_io) | `hc.Session` (one per file and thread), `hc.Session.add_buffer` with the file text, then `hc.Session.take` | returns `Outputs`: bed kinds, `adt_events`, `patient_to_bed`, `message_error`, `message_unrouted`; no history/current parquet, no stays |
+| `read_hl7_file(file, history_fn, current_fn)` (hl7_io) | `hc.Session` (one per file and thread), `hc.Session.add_list` with the file's messages (split by your file reader), then `hc.Session.take` | returns `Outputs`: bed kinds, `adt_events`, `patient_to_bed`, `message_error`, `message_unrouted`; no history/current parquet, no stays |
 | `hl7_data_factory(HierarchicalMessage(...), stream)` (hl7_ds) | `hc.parse_message` (prof, text, stream) | a rejected or unknown message is a value (`hc.MessageRecords` `.error`, `.kind`), not `ValueError`; `strict=True` raises `hc.MessageError` |
 | `.to_row_dicts(time_as_epoch)` | `hc.MessageRecords.to_row_dicts` (`time="ns"`, `"datetime64"` or `"iso"`) | bed rows carry no patient columns (see Columns) |
 | `.to_row_json`, `convert_msg_to_json(msg)` (hl7_io) | `json.dumps(hc.parse_message(prof, msg).to_row_dicts(time="ns"))` | |

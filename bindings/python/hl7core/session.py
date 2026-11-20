@@ -4,7 +4,7 @@ Message in -> typed columnar batches (Records) per site message kind (numpy view
 only on request. Message kinds come from the site `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
 the record it fills (`kinds.<k>.record`); no site literal here. Two
 association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds);
-plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per add/add_many/add_list/add_buffer
+plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per add/add_many/add_list
 call with that call's counts, none at take() (ISS-242).
 Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
@@ -29,7 +29,7 @@ _ERR_NAMES = list(_core.session_error_names())
 
 # frugal: ISS-145
 class Hl7CoreWarning(UserWarning):
-    """Session.add() / add_many() / add_list() / add_buffer() data warnings: one per call, the counts of that call (ISS-242)."""
+    """Session.add() / add_many() / add_list() data warnings: one per call, the counts of that call (ISS-242)."""
 
 
 # frugal: ISS-242  the per-message warning counts' names, in the order of Outcome.warnings (hl7c_enum_name WARN)
@@ -180,13 +180,6 @@ class Session:
         k, e, r, p, c, w = self._s.add_list(messages, source_offsets, base)  # frugal: ISS-242
         _warn("add_list", w.sum(axis=0))
         return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c, w)
-
-    def add_buffer(self, buf, *, split: str = "auto") -> Report:
-        """Whole-file text (str or bytes) split in C++: auto | blank | mllp | msh. source_offset = byte offset. Warns
-        (Hl7CoreWarning) once with the problem counts of the call."""
-        _, w = self._s.add_buffer(buf, split)  # frugal: ISS-242
-        _warn("add_buffer", w)
-        return self.report()
 
     def reset_stream(self):
         """A new DST fold-resolution stream (a new file); a Session starts with none."""

@@ -193,38 +193,6 @@ std::string_view msg_view(const py::handle& o) {
   throw py::type_error("message: str or bytes expected");
 }
 
-int32_t split_mode(const std::string& s) {
-  if (const int32_t v = enum_index(HL7C_ENUM_SPLIT, s); v >= 0) return v;  // frugal: ISS-225
-  throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
-}
-
-// Message spans of a buffer: one hl7c_split_buffer call with room for len/256+1 spans, a second (exact) call only when
-// the buffer has more. frugal: ISS-240
-// frugal: ISS-409  hl7c_split_buffer is deprecated (ABI 7, removed in ABI 8): _core.split_buffer and Session.add_buffer stay on it until
-// then, the one intended in-tree caller besides the ABI tests; hl7core_testing has the replacements.
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-void split_spans(std::string_view v, int32_t mode, std::vector<int64_t>& off, std::vector<int64_t>& len, const char* what) {
-  const int64_t size = static_cast<int64_t>(v.size());
-  const int64_t cap = size / 256 + 1;
-  int64_t n = 0;
-  off.resize(static_cast<size_t>(cap));
-  len.resize(static_cast<size_t>(cap));
-  check(hl7c_split_buffer(v.data(), size, mode, off.data(), len.data(), cap, &n), what);
-  if (n > cap) {
-    off.resize(static_cast<size_t>(n));
-    len.resize(static_cast<size_t>(n));
-    check(hl7c_split_buffer(v.data(), size, mode, off.data(), len.data(), n, &n), what);
-  }
-  off.resize(static_cast<size_t>(n));
-  len.resize(static_cast<size_t>(n));
-}
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
 // goes to d[group][key], a name without a group to d[name]. frugal: ISS-208
 // frugal: ISS-358  counter(i, &name, &value) is hl7c_session_counter or, of a site extractor, hl7c_parse_plan_extractor_counter
@@ -535,7 +503,6 @@ PYBIND11_MODULE(_core, m) {
   m.def("site_error_names", [] { return names(HL7C_ENUM_SITE_ERROR); });
   m.def("type_names", [] { return names(HL7C_ENUM_TYPE); });
   m.def("item_kind_names", [] { return names(HL7C_ENUM_ITEM_KIND); });
-  m.def("split_names", [] { return names(HL7C_ENUM_SPLIT); });
   m.def("take_names", [] { return names(HL7C_ENUM_TAKE); });
   m.def("warn_names", [] { return names(HL7C_ENUM_WARN); });  // frugal: ISS-242
   // frugal: ISS-232  SN code tables: the text by code (0 = "")
@@ -551,12 +518,6 @@ PYBIND11_MODULE(_core, m) {
     }
     return l;
   });
-  m.def("split_buffer", [](const py::object& buf, const std::string& split) {  // frugal: ISS-240
-    std::vector<int64_t> off, len;
-    split_spans(msg_view(buf), split_mode(split), off, len, "split_buffer");
-    return py::make_tuple(py::array_t<int64_t>(static_cast<py::ssize_t>(off.size()), off.data()),
-                          py::array_t<int64_t>(static_cast<py::ssize_t>(len.size()), len.data()));
-  }, py::arg("buffer"), py::arg("split") = "auto");
 
   // frugal: ISS-132
   // frugal: REQ-033
@@ -634,28 +595,6 @@ PYBIND11_MODULE(_core, m) {
         }
         return py::make_tuple(kinds, errors, rows, p2b, cids, warn);
       }, py::arg("messages"), py::arg("source_offsets") = py::none(), py::arg("base") = 0)
-      // split once, then one hl7c_session_add_many with the byte offsets (hl7c_session_add_buffer is gone at ABI 6, R17) -> (n, summed warn counts)
-      .def("add_buffer", [](Session& s, const py::object& buf, const std::string& split) {  // frugal: ISS-240
-        const std::string_view v = msg_view(buf);
-        std::vector<int64_t> off, len;
-        split_spans(v, split_mode(split), off, len, "add_buffer");
-        const size_t n = off.size();
-        std::vector<const char*> ptrs(n);
-        std::vector<size_t> lens(n);
-        for (size_t i = 0; i < n; ++i) {
-          ptrs[i] = v.data() + off[i];
-          lens[i] = static_cast<size_t>(len[i]);
-        }
-        std::vector<hl7c_outcome> oc(n);  // frugal: ISS-242  the summed warn counts
-        check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), off.data(), n, oc.data()), "add_buffer");
-        py::tuple w(HL7C_WARN_COUNT);
-        for (int j = 0; j < HL7C_WARN_COUNT; ++j) {
-          int64_t sum = 0;
-          for (const hl7c_outcome& o : oc) sum += o.warn[j];
-          w[static_cast<size_t>(j)] = sum;
-        }
-        return py::make_tuple(static_cast<int64_t>(n), w);
-      }, py::arg("buffer"), py::arg("split") = "auto")
       .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {

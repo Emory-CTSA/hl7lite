@@ -14,7 +14,8 @@ def test_enum_name_groups_are_exposed():
     c = hl7core._core
     assert c.take_names() == ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
     assert c.item_kind_names()[0] == "none" and "partition_key" in c.item_kind_names()
-    assert c.split_names() == ["auto", "blank", "mllp", "msh"]
+    assert not any(hasattr(c, n) for n in ("split_names", "split_buffer"))  # ISS-409: hl7core_testing.split_buffer
+    assert not hasattr(c.Session, "add_buffer") and not hasattr(hl7core.Session, "add_buffer")
     assert c.warn_names() == ["dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"]  # frugal: ISS-242
     assert c.type_names()[:2] == ["bool", "int8"] and "extras" in c.type_names()
     assert c.site_error_names()[0] == "ok" and "json_syntax" in c.site_error_names()
@@ -69,28 +70,3 @@ def test_optional_components_are_absent_not_required():
             else:
                 sys.modules[k] = v
 
-
-# frugal: verifies ISS-309
-def test_split_buffer_spans_match_core_per_mode():
-    """_core.split_buffer (hl7c_split_buffer -> hl7core::split_buffer) gives the core records, as eval/tests/core/corpus_test.cpp pins."""
-    a, b = b"MSH|^~\\&|A\rPID|1\r", b"MSH|^~\\&|B\rOBX|1\r"
-    two = [a[:-1], b[:-1]]
-    mllp = b"\x0b" + a + b"\x1c\r" + b"junk\x0b" + b + b"\x1c\r"
-    cases = [
-        ("msh", a + b, two),
-        ("auto", a + b"\n\n  \n" + b, two),
-        ("blank", a + b"\n\n" + b + b"\n\n", two),
-        ("blank", a + b, [(a + b)[:-1]]),
-        ("mllp", mllp, two),
-        ("auto", mllp, two),
-        ("msh", b"MSH|x \r\n\r\n", [b"MSH|x "]),  # space before the last terminator stays
-        ("auto", b"", []),
-    ]
-    for mode, buf, want in cases:
-        off, ln = hl7core._core.split_buffer(buf, mode)
-        assert [buf[o:o + n] for o, n in zip(off, ln)] == want, mode
-    many = b"".join(a for _ in range(1000))  # more spans than the first capacity guess (len/256 + 1)
-    off, ln = hl7core._core.split_buffer(many, "msh")
-    assert len(off) == 1000 and len(ln) == 1000
-    with pytest.raises(ValueError, match="split: auto | blank | mllp | msh"):
-        hl7core._core.split_buffer(a, "nope")

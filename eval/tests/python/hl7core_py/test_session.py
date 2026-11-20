@@ -194,8 +194,6 @@ def test_one_warning_per_call_with_the_calls_counts_none_at_take(prof, recwarn):
     assert warned() == ["hl7core add: dropped_no_pid=1"]  # per message, not since the last warning
     s.add_many(msgs)
     assert warned() == ["hl7core add_many: dropped_no_pid=1, unknown=1, errors=1"]
-    s.add_buffer("\r\n\r\n".join(msgs).replace("garbage", "XYZ|nope"), split="blank")
-    assert len(warned()) <= 1  # add_buffer warns at most once (the split decides which messages exist)
     s.take()
     assert warned() == []
 
@@ -309,64 +307,9 @@ def test_session_options_filter_kinds_and_outputs(prof):
 
 
 # frugal: verifies ISS-132
-def test_add_buffer_splits_and_records_offsets(prof):
-    data = fixture_bytes("corpus_lf.hl7")
-    s = hc.Session(prof)
-    r = s.add_buffer(data)
-    assert r.messages == 5
-    out = s.take()
-    offs = sorted({o for b in out.bed.values() for o in b.column("source_offset").tolist()} |
-                  set(out.adt_events.column("source_offset").tolist()))
-    assert offs[0] == 0 and all(data[o:o + 3] == b"MSH" for o in offs)
-    s2 = hc.Session(prof)
-    mllp = b"".join(b"\x0b" + m + b"\x1c\r" for m in (fixture_bytes("vitals.hl7"), fixture_bytes("adt.hl7")))
-    assert s2.add_buffer(mllp, split="mllp").messages == 2
-    with pytest.raises(ValueError):
-        s2.add_buffer(mllp, split="nope")
-    # add_many and str input
+def test_add_many_str_input(prof):
     s3 = hc.Session(prof)
     assert s3.add_many([oru(), adt()]).messages == 2
-
-
-def _framed_buffers():
-    """split mode -> list of framed messages (each one chunk of the buffer); many tiny ones, so the spans outnumber
-    len/256 + 1 (the first split call's room)."""
-    tiny = [f"MSH|^~\\&|T|F|R|F|20240102||ZZZ^Z01|T{i}|P|2.3".encode() for i in range(400)]
-    msgs = [fixture_bytes("vitals.hl7").strip(), oru().encode(), *tiny[:200], adt().encode(), *tiny[200:], b"garbage"]
-    return {"msh": [m + b"\r" for m in msgs[:-1]],
-            "blank": [m + b"\n\n" for m in msgs],
-            "mllp": [b"\x0b" + m + b"\x1c\r" for m in msgs]}
-
-
-# frugal: verifies ISS-240
-@pytest.mark.parametrize("framing,split", [("msh", "msh"), ("blank", "blank"), ("mllp", "mllp"),
-                                           ("msh", "auto"), ("mllp", "auto")])  # auto = mllp | msh, never blank
-def test_split_once_equals_count_then_fill(prof, framing, split):
-    """More spans than the first call's room: split_buffer spans and add_buffer offsets and rows equal the
-    count-then-fill result (each chunk split alone, which fits the first call, at its base offset; one add per span)."""
-    from hl7core import _core
-    chunks = _framed_buffers()[framing]
-    data = b"".join(chunks)
-    want_off, want_len, base = [], [], 0
-    for c in chunks:
-        o, n = _core.split_buffer(c, split)
-        want_off += [base + x for x in o.tolist()]
-        want_len += n.tolist()
-        base += len(c)
-    off, ln = _core.split_buffer(data, split)
-    assert len(off) == len(chunks) > len(data) // 256 + 1
-    assert off.dtype == ln.dtype == np.int64
-    assert off.tolist() == want_off and ln.tolist() == want_len
-    s = hc.Session(prof)
-    assert s.add_buffer(data, split=split).messages == len(chunks)
-    ref = hc.Session(prof)
-    for o, n in zip(want_off, want_len):
-        ref.add(data[o:o + n], source_offset=o)
-    got, exp = s.take(), ref.take()
-    assert _all_rows(got) == _all_rows(exp) and len(_all_rows(got)["vitals"]) > 0
-    for t in ("message_unrouted", "message_error"):
-        assert getattr(got, t).to_row_dicts() == getattr(exp, t).to_row_dicts()
-    assert len(got.message_unrouted.to_row_dicts()) == 400
 
 
 # frugal: verifies ISS-132

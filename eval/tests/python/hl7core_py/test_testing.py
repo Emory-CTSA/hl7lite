@@ -160,7 +160,7 @@ def test_split_buffer_spans_and_stats_per_mode():
 @pytest.mark.parametrize("framing,split", [("msh", "msh"), ("blank", "blank"), ("mllp", "mllp"), ("msh", "auto"), ("mllp", "auto")])
 def test_split_buffer_count_then_fill_and_add_buffer_equal_session(prof, framing, split):
     """More spans than the first call's room (len/256 + 1): the spans equal those of each chunk split alone, and
-    hl7core_testing.add_buffer gives the rows of the deprecated Session.add_buffer (same offsets and rows)."""
+    hl7core_testing.add_buffer gives the rows of Session.add_list over the known messages at the same offsets."""
     tiny = [f"MSH|^~\\&|T|F|R|F|20240102||ZZZ^Z01|T{i}|P|2.3".encode() for i in range(400)]
     msgs = [fixture_bytes("vitals.hl7").strip(), oru().encode(), *tiny[:200], adt().encode(), *tiny[200:]]
     chunks = {"msh": [m + b"\r" for m in msgs], "blank": [m + b"\n\n" for m in msgs],
@@ -177,9 +177,28 @@ def test_split_buffer_count_then_fill_and_add_buffer_equal_session(prof, framing
     assert off.tolist() == want_off and ln.tolist() == want_len
     s, ref = hc.Session(prof), hc.Session(prof)
     assert ht.add_buffer(s, data, split=split).messages == len(chunks)
-    assert ref.add_buffer(data, split=split).messages == len(chunks)
+    ref.add_list(msgs, want_off)
+    assert ref.report().messages == len(chunks)
     got, exp = s.take(), ref.take()
     assert set(got.bed) == set(exp.bed) and got.adt_events.rows == exp.adt_events.rows
+    assert got.message_unrouted.rows == exp.message_unrouted.rows == 400
     for k in exp.bed:
         assert got.bed[k].rows == exp.bed[k].rows
         assert got.bed[k].column("source_offset").tolist() == exp.bed[k].column("source_offset").tolist()
+
+
+# frugal: verifies ISS-132, ISS-409
+def test_add_buffer_splits_and_records_offsets(prof):
+    """hl7core_testing.add_buffer (was Session.add_buffer until ABI 8): source_offset = the message's byte offset."""
+    data = fixture_bytes("corpus_lf.hl7")
+    s = hc.Session(prof)
+    assert ht.add_buffer(s, data).messages == 5
+    out = s.take()
+    offs = sorted({o for b in out.bed.values() for o in b.column("source_offset").tolist()} |
+                  set(out.adt_events.column("source_offset").tolist()))
+    assert offs[0] == 0 and all(data[o:o + 3] == b"MSH" for o in offs)
+    s2 = hc.Session(prof)
+    mllp = b"".join(b"\x0b" + m + b"\x1c\r" for m in (fixture_bytes("vitals.hl7"), fixture_bytes("adt.hl7")))
+    assert ht.add_buffer(s2, mllp, split="mllp").messages == 2
+    with pytest.raises(ValueError):
+        ht.add_buffer(s2, mllp, split="nope")

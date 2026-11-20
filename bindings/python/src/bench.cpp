@@ -15,6 +15,7 @@
 #include "extras_view.hpp"
 #include "hl7core/eval/benches/c/eq_c.h"
 #include "hl7core/eval/benches/c/scan_c.h"
+#include "hl7core/io/split.h"   // HL7IO_SPLIT_* (C header only)
 
 namespace py = pybind11;
 
@@ -44,10 +45,10 @@ std::string_view msg_view(const py::handle& o) {
 }
 
 int32_t split_mode(const std::string& s) {
-  if (s == "auto") return HL7C_SPLIT_AUTO;
-  if (s == "blank") return HL7C_SPLIT_BLANK;
-  if (s == "mllp") return HL7C_SPLIT_MLLP;
-  if (s == "msh") return HL7C_SPLIT_MSH;
+  if (s == "auto") return HL7IO_SPLIT_AUTO;   // frugal: ISS-409  the tools/io values (= hl7c_scan_buffer's split)
+  if (s == "blank") return HL7IO_SPLIT_BLANK;
+  if (s == "mllp") return HL7IO_SPLIT_MLLP;
+  if (s == "msh") return HL7IO_SPLIT_MSH;
   throw std::invalid_argument("split: auto | blank | mllp | msh, not " + s);
 }
 

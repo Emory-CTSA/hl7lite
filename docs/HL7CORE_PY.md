@@ -41,7 +41,7 @@ prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)
 s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
 s.add(message: str | bytes) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
 s.add_many(messages: Iterable[str | bytes]) -> Report
-s.add_buffer(buf: bytes | str, *, split="auto") -> Report   # whole-file text; split in C++: blank line | MLLP | MSH
+s.add_list(messages, source_offsets=None, *, base=0) -> Outcomes   # one C++ loop; whole-file text: hl7core_testing.add_buffer(s, buf, split=...) (ISS-409: Session.add_buffer removed at ABI 8)
 s.reset_stream()                               # new DST fold stream (a new file); a Session starts with none; the fold state outlives take() (only reset_stream() ends it)
 out = s.take()                                 # Outputs; the Session starts new batches (the DST fold stream continues)
 s.report() -> Report; s.reset_report()
@@ -64,7 +64,7 @@ rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to
 # ISS-184: benchmark / diagnostic hooks, NOT in the main module: `import hl7core_bench as hb` (the hl7core._bench extension,
 # built with the tests, the bench runner or the Python option; not installed: ImportError without it)
 hb.scan(messages: Sequence[str | bytes], mode="tokenize" | "extract" | "tokenize-pure") -> ScanCounts
-hb.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as add_buffer
+hb.scan_buffer(buf: bytes | str, mode="tokenize", *, split="auto") -> ScanCounts   # split as hl7core_testing.split_buffer (auto | blank | mllp | msh)
 hb.scan_one(message: str | bytes, mode="tokenize") -> tuple   # ISS-166: one message, the per-message entry point
 # scan_one returns the ScanCounts fields as a plain tuple (messages, errors, segments, obx, values, numbers, sink): same C
 # call as scan([m], mode) without the sequence/vector setup and the NamedTuple (hb.ScanCounts._make(t) if wanted).
@@ -177,7 +177,7 @@ Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `
 `too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
-Per-message problems are values (Outcome/Report), never exceptions. `add()` (that message), and `add_many()`, `add_list()`, `add_buffer()` (once per call)
+Per-message problems are values (Outcome/Report), never exceptions. `add()` (that message), and `add_many()`, `add_list()` (once per call)
 issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of that call: `dropped_no_pid`, `pid_conflict`,
 `no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
 `take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
@@ -355,7 +355,7 @@ eval/tests/python/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_par
 | TimeStream (hl7_time) | a Session used only for its time stream |
 | .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own patient_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in the `value_text` / `samples_text` columns, debugging only); datetime64 or ns |
 | .get_pid_loc_mapping() | patient_to_bed rows of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
-| read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | Session.add_buffer, compat stay logic (prior=parquet), compat own-header fill, seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
+| read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | hl7core_testing.add_buffer, compat stay logic (prior=parquet), compat own-header fill, seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
 | read_hl7_file_for_segment(file, fields, verify_message) (hl7_io) | new testing helper `message_fields(text, [(seg, field)])` over C++ `Message` field access |
 | update_patient_info(history, current, patient_ids) (hl7_io) | compat-only reimplementation of hl7lite's stay logic (history/current, A,B,A first-stay) over patient_to_bed rows -> (history, bed_to_pat dict, next); test-only parity |
 | extract_bed_channel_data(msg, dirname, filename, seg_id) (hl7_io) | to_row_dicts(time="ns") + file columns |
