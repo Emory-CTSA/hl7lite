@@ -1,0 +1,14 @@
+[
+ {"ref": "$req", "type": "req", "title": "C ABI and Python expose message-level parse and get (ABI 8)",
+  "body": "Owner 2026-11-19: hl7core-py gets operation parity with hl7core for parse and get. ABI 8 adds a message handle that views the caller's buffer (hl7c_message_parse / _free), segment access (count, tag, find_segment) and field/repetition/component access; Python wraps them as thin wrappers (CON-011) in the nanobind rewrite (ISS-390). Grouped with validate (REQ-076), which joins the same ABI 8 bundle.\n\nAcceptance: Python parse + get return the same spans as C++ Message on the conformance fixtures; the benchmark has hl7core-py parse and get rows on the shipped API (not _bench); ABI 8 surface pinned.",
+  "needs": ["impl", "test"], "links": {"part_of": ["CAP-001"]}},
+ {"ref": "$c", "type": "issue", "title": "ABI 8: hl7c_message_* parse/get calls (handle over the caller's buffer)", "tags": ["task"],
+  "body": "Design and implement with the ABI 8 bundle (D5, split removal, hl7c_validate_*). Lifetime: the handle views the caller's buffer; documented. Plan via a planner first.",
+  "links": {"part_of": ["$req"], "depends_on": ["ISS-425"]}},
+ {"ref": "$p", "type": "issue", "title": "Python: hl7core message parse/get thin wrappers (with ISS-390)", "tags": ["task"],
+  "body": "nanobind wrappers over hl7c_message_*; zero-copy spans with owner lifetimes (ISS-390 rules).",
+  "links": {"part_of": ["$req"], "depends_on": ["$c", "ISS-390"]}},
+ {"ref": "$b", "type": "issue", "title": "Bench: hl7core-py parse and get rows on the shipped API", "tags": ["task"],
+  "body": "Replace the _bench-based parse row; add get (eval/benches run_bench.py PY_TASKS, SPEC.md).",
+  "links": {"part_of": ["$req"], "depends_on": ["$p"]}}
+]
