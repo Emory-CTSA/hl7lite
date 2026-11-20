@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
+#include "hl7core/parse/parsers/message.hpp"   // pack_segment_tag
 
 namespace hl7core {
 
@@ -91,12 +92,21 @@ struct PlanRoutingSpec {
   std::vector<TimeRole> roles;   // ISS-268
 };
 
+namespace detail {
+// frugal: ISS-417  the H7FE2 hash mix and entry sizes: one definition for the builder (plan_routing.cpp) and the lookup below.
+constexpr std::size_t kRoutingSegEnt = 20, kRoutingTypeEnt = 5;
+inline std::uint32_t routing_mix(std::uint32_t x) {
+  x *= 0x9E3779B1u;
+  x ^= x >> 15;
+  x *= 0x85EBCA77u;
+  return x ^ (x >> 13);
+}
+}  // namespace detail
+
 // Packs up to four ASCII characters like segment_tag(); 0 for an empty or longer name.
+// frugal: ISS-417
 inline std::uint32_t plan_routing_key(std::string_view s) {
-  if (s.empty() || s.size() > 4) return 0;
-  std::uint32_t k = 0;
-  for (std::size_t i = 0; i < s.size(); ++i) k |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
-  return k;
+  return s.empty() || s.size() > 4 ? 0 : pack_segment_tag(s);
 }
 
 // Writes the H7FE2 bytes of `spec` (same bytes as tools/codegen/gen_routing_tables.py for the same content). Errors: bad_layout (a width
@@ -175,7 +185,7 @@ class PlanRoutingTable {
   PlanRoutingSpec spec() const;   // the decoded content, for a site table that extends this one (build_plan_routing)
 
  private:
-  static constexpr std::size_t kSegEnt = 20, kTypeEnt = 5;
+  static constexpr std::size_t kSegEnt = detail::kRoutingSegEnt, kTypeEnt = detail::kRoutingTypeEnt;
   struct Ver {
     std::string name;
     std::uint32_t seg_off = 0, typ_off = 0;
@@ -186,12 +196,7 @@ class PlanRoutingTable {
     ParsePlanRef ref;
     bool unbuilt = false, narrowing = false;
   };
-  static std::uint32_t mix(std::uint32_t x) {
-    x *= 0x9E3779B1u;
-    x ^= x >> 15;
-    x *= 0x85EBCA77u;
-    return x ^ (x >> 13);
-  }
+  static std::uint32_t mix(std::uint32_t x) { return detail::routing_mix(x); }
   const std::uint8_t* probe(std::uint32_t off, std::uint32_t m, std::uint32_t nb, std::size_t esz, std::uint32_t key) const {
     if (m == 0) return nullptr;
     std::uint16_t d;
@@ -204,7 +209,6 @@ class PlanRoutingTable {
 
   std::vector<std::uint8_t> own_;
   const std::uint8_t* b_ = nullptr;
-  std::size_t n_ = 0;
   const std::uint8_t* pool_ = nullptr;
   std::vector<Ver> vers_;
   std::vector<Plan> plans_;

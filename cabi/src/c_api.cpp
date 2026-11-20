@@ -139,8 +139,7 @@ bool pack_tag(const char* s, std::uint32_t& tag) {
   if (!s) return false;
   const std::size_t n = std::strlen(s);
   if (n < 1 || n > 4) return false;
-  tag = 0;
-  for (std::size_t i = 0; i < n; ++i) tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
+  tag = hl7core::pack_segment_tag(std::string_view(s, n));   // frugal: ISS-417
   return true;
 }
 

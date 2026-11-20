@@ -5,6 +5,8 @@
 #include <limits>
 #include <utility>
 
+#include "hl7core/parse/records/batch.hpp"
+
 namespace hl7core::json {
 
 const char* error_name(Err e) {
@@ -28,27 +30,6 @@ const char* error_name(Err e) {
 }
 
 namespace {
-
-// Length of the valid UTF-8 sequence starting at p (0 when invalid): no overlongs, no surrogates, at most U+10FFFF.
-int utf8_len(const unsigned char* p, const unsigned char* e) {
-  const unsigned c = p[0];
-  auto cont = [&](int i) { return p + i < e && (p[i] & 0xC0) == 0x80; };
-  if (c < 0xC2) return 0;
-  if (c < 0xE0) return cont(1) ? 2 : 0;
-  if (c < 0xF0) {
-    if (!cont(1) || !cont(2)) return 0;
-    if (c == 0xE0 && p[1] < 0xA0) return 0;
-    if (c == 0xED && p[1] >= 0xA0) return 0;
-    return 3;
-  }
-  if (c < 0xF5) {
-    if (!cont(1) || !cont(2) || !cont(3)) return 0;
-    if (c == 0xF0 && p[1] < 0x90) return 0;
-    if (c == 0xF4 && p[1] >= 0x90) return 0;
-    return 4;
-  }
-  return 0;
-}
 
 void append_utf8(std::string& s, std::uint32_t cp) {
   if (cp < 0x80) {
@@ -206,7 +187,8 @@ class Parser {
       }
       if (c < 0x20) return fail(Err::control_char, p_);
       if (c >= 0x80) {
-        const int n = utf8_len(reinterpret_cast<const unsigned char*>(p_), reinterpret_cast<const unsigned char*>(e_));
+        std::uint32_t cp;   // frugal: ISS-417  the batch decoder is the one UTF-8 rule
+        const int n = utf8_decode(reinterpret_cast<const std::uint8_t*>(p_), reinterpret_cast<const std::uint8_t*>(e_), cp);
         if (!n) return fail(Err::bad_utf8, p_);
         pool.append(p_, static_cast<std::size_t>(n));
         p_ += n;

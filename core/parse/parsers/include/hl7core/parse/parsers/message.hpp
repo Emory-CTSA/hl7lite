@@ -333,13 +333,18 @@ class Message {
 };
 
 // Packs up to four ASCII characters the way Message::tag() does: segment_tag("OBX").
+// The one tag packer (little-endian byte order); `s` holds at most four characters (the caller checks).
 // frugal: DES-017
+// frugal: ISS-417
+constexpr std::uint32_t pack_segment_tag(std::string_view s) {
+  std::uint32_t t = 0;
+  for (std::size_t i = 0; i < s.size(); ++i) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
+  return t;
+}
 template <std::size_t N>
 constexpr std::uint32_t segment_tag(const char (&s)[N]) {
   static_assert(N <= 5, "a tag holds at most four characters");
-  std::uint32_t t = 0;
-  for (std::size_t i = 0; i + 1 < N; ++i) t |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);
-  return t;
+  return pack_segment_tag(std::string_view(s, N - 1));
 }
 
 namespace detail {

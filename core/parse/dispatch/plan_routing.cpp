@@ -17,7 +17,7 @@ static_assert(std::endian::native == std::endian::little, "H7FE2 is read in plac
 namespace {
 
 constexpr std::size_t kRoleRec = 8;   // frugal: ISS-268
-constexpr std::size_t kHdr = 48, kPlanRec = 20, kPlanEntry = 4, kVerRec = 32, kSegEnt = 20, kTypeEnt = 5;
+constexpr std::size_t kHdr = 48, kPlanRec = 20, kPlanEntry = 4, kVerRec = 32, kSegEnt = detail::kRoutingSegEnt, kTypeEnt = detail::kRoutingTypeEnt;
 constexpr char kMagic[8] = {'H', '7', 'F', 'E', '2', 0, 0, 0};
 // frugal: ISS-418  plan ids are 0..254: id 255 means "made from a profile engine key" (a 256th plan would collide with it)
 constexpr unsigned kMaxPlans = 255;
@@ -34,14 +34,9 @@ void wr(std::vector<std::uint8_t>& o, T v) {
   o.insert(o.end(), p, p + sizeof v);
 }
 
-std::uint32_t mix32(std::uint32_t x) {
-  x *= 0x9E3779B1u;
-  x ^= x >> 15;
-  x *= 0x85EBCA77u;
-  return x ^ (x >> 13);
-}
-std::uint32_t bucket_of(std::uint32_t k, std::uint32_t nb) { return mix32(k ^ 0x5BD1E995u) % nb; }
-std::uint32_t slot_of(std::uint32_t k, std::uint32_t d, std::uint32_t m) { return mix32(k + d * 0x9E3779B1u) % m; }
+using detail::routing_mix;   // frugal: ISS-417  the one hash mix (plan_routing.hpp)
+std::uint32_t bucket_of(std::uint32_t k, std::uint32_t nb) { return routing_mix(k ^ 0x5BD1E995u) % nb; }
+std::uint32_t slot_of(std::uint32_t k, std::uint32_t d, std::uint32_t m) { return routing_mix(k + d * 0x9E3779B1u) % m; }
 
 struct Phf {
   std::uint32_t m = 0, nb = 0;
@@ -152,7 +147,6 @@ PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanR
   } else {
     t.b_ = p;
   }
-  t.n_ = bytes.size();
   t.pool_ = t.b_ + pool_off;
 
   t.entries_.resize(nent);
@@ -207,7 +201,6 @@ PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanR
     if (rd<std::uint32_t>(r) == 0 || r[4] < 1 || r[4] > kPlanRoutingMaxField || (r[5] != 1 && r[5] != 2) || rd<std::uint16_t>(r + 6) != 0) return PlanRoutingErr::bad_layout;
     t.roles_[i] = TimeRole{rd<std::uint32_t>(r), r[4], static_cast<TimeRoleKind>(r[5])};
   }
-  // the table is final: re-point the refs at the (possibly moved) entry vector, then move it in
   out = std::move(t);
   return PlanRoutingErr::ok;
 }

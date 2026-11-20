@@ -24,12 +24,11 @@ bool Loader::regex(std::string_view pat, bool icase, std::uint32_t& id) {
 bool Loader::field_ref(std::string_view s, FieldRef& out) {
   const auto dot = s.find('.');
   if (dot == std::string_view::npos || dot == 0 || dot > 4) return fail(SiteErr::bad_value);
-  std::uint32_t tag = 0;
   for (std::size_t i = 0; i < dot; ++i) {
     const char c = s[i];
     if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return fail(SiteErr::bad_value);
-    tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(c)) << (8 * i);
   }
+  const std::uint32_t tag = pack_segment_tag(s.substr(0, dot));   // frugal: ISS-417
   std::uint32_t f;
   if (!parse_uint(s.substr(dot + 1), f) || f == 0 || f > 9999) return fail(SiteErr::bad_value);
   out.tag = tag;

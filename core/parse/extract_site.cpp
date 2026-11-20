@@ -119,7 +119,7 @@ Source parse_source(std::string_view s) {
   Source o;
   const std::size_t dash = s.find('-');
   if (dash == std::string_view::npos || dash < 3 || dash > 4) throw std::logic_error("session: bad column source");
-  for (std::size_t i = 0; i < dash; ++i) o.tag |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])) << (8 * i);  // segment_tag()
+  o.tag = pack_segment_tag(s.substr(0, dash));   // frugal: ISS-417
   std::size_t i = dash + 1;
   const auto num = [&] {
     unsigned v = 0;

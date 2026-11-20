@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/sites/json.hpp"
 
 using namespace hl7core::json;
@@ -138,6 +139,39 @@ TEST_CASE("json invalid corpus is rejected with the code and byte offset") {
     CHECK(e.offset == b.offset);
     CHECK(!d.root());
   }
+}
+
+// frugal: verifies ISS-417
+// A JSON string accepts a non-ASCII sequence exactly when valid_utf8 does: every 2- and 3-byte sequence, and every 4-byte
+// sequence over the boundary bytes (overlongs, surrogates, U+10FFFF and above, bad continuations, truncation).
+TEST_CASE("json string UTF-8 acceptance equals valid_utf8") {
+  const auto agree = [](const string& seq) {
+    const string text = "\"" + seq + "\"";
+    Document d;
+    const bool json_ok = d.parse(text).code == Err::ok;
+    // a quote, backslash or control byte is JSON syntax, not text: those sequences are outside the comparison
+    bool plain = true;
+    for (const char ch : seq) plain = plain && ch != '"' && ch != '\\' && static_cast<unsigned char>(ch) >= 0x20;
+    if (!plain) return true;
+    const bool batch_ok = hl7core::valid_utf8(seq);
+    if (json_ok != batch_ok) FAIL_CHECK("disagree on " << seq.size() << " bytes, first " << int(static_cast<unsigned char>(seq[0])));
+    return json_ok == batch_ok;
+  };
+  bool all = true;
+  for (unsigned a = 0x80; a < 0x100 && all; ++a) {
+    all = agree(string(1, static_cast<char>(a)));
+    for (unsigned b = 0; b < 0x100 && all; ++b) {
+      all = agree(string{static_cast<char>(a), static_cast<char>(b)});
+      for (unsigned c = 0; c < 0x100 && all; ++c) all = agree(string{static_cast<char>(a), static_cast<char>(b), static_cast<char>(c)});
+    }
+  }
+  const unsigned edge[] = {0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0};
+  for (unsigned a = 0xF0; a < 0x100 && all; ++a)
+    for (unsigned b : edge)
+      for (unsigned c : edge)
+        for (unsigned d : edge)
+          all = all && agree(string{static_cast<char>(a), static_cast<char>(b), static_cast<char>(c), static_cast<char>(d)});
+  CHECK(all);
 }
 
 // frugal: verifies DES-020
