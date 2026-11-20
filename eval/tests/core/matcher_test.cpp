@@ -272,6 +272,37 @@ TEST_CASE("matcher mutated patterns never crash and accepted ones equal std::reg
 }
 
 // frugal: verifies DES-021
+TEST_CASE("matcher DFA scans once per byte and falls back to the Pike VM past its cache bound", "[matcher][iss392]") {
+  std::mt19937_64 rng(0xDFA0392ULL);
+  string text;
+  for (int i = 0; i < 4096; ++i) text += "ab"[rng() % 2];
+  // a cached DFA reads each byte once: a repeated search costs exactly the text length in steps
+  {
+    const auto p = rx::compile("\\d{2}$", false);
+    rx::Scratch s;
+    const string in = text + "12";
+    CHECK(rx::search(s, 0, *p, in));
+    const std::uint64_t before = s.steps;
+    CHECK(rx::search(s, 0, *p, in));
+    CHECK(s.steps - before == in.size());
+  }
+  // (a|b)*a(a|b){12} needs about 2^13 DFA states, far above the bound (the program size): the search runs on the Pike VM,
+  // which costs more than one step per byte, and gives the same answer
+  for (const char* tail : {"a" "bbbbbbbbbbbb", "b" "bbbbbbbbbbbb"}) {
+    const auto p = rx::compile("(a|b)*a(a|b){12}$", false);
+    rx::Scratch s;
+    const string in = text + tail;
+    std::vector<std::pair<int, int>> caps;
+    const bool pike = rx::captures(s, *p, in, caps);
+    CHECK(rx::search(s, 0, *p, in) == pike);
+    const std::uint64_t before = s.steps;
+    CHECK(rx::search(s, 0, *p, in) == pike);
+    CHECK(s.steps - before > 2 * in.size());
+    CHECK(s.dfas[0].flags.size() <= p->size());
+  }
+}
+
+// frugal: verifies DES-021
 TEST_CASE("matcher rewrite walks empty matches like regex_iterator", "[matcher][iss392]") {
   // after an empty first match libstdc++ retries at the same place without match_prev_avail: ^ and \b see a fresh start there
   Diff d;

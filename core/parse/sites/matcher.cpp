@@ -647,6 +647,111 @@ bool pike(Scratch& s, const Run& r, bool continuous, bool not_null) {
   return matched;
 }
 
+// ---- lazy DFA (match-only search) -----------------------------------------------------------------------------------
+
+constexpr std::uint8_t kMatch = 1, kDead = 2, kEndKnown = 4, kEndMatch = 8;
+
+void new_gen(Scratch& s) {
+  if (++s.gen == 0) {
+    std::fill(s.mark.begin(), s.mark.end(), 0u);
+    s.gen = 1;
+  }
+}
+
+// Adds pc0's epsilon closure to s.work: byte and match pcs, and $ pcs unless `eol` ($ holds: followed). `bol`: ^ holds.
+void dfa_close(Scratch& s, const Prog& p, std::uint32_t pc0, bool bol, bool eol) {
+  auto& st = s.dstack;
+  st.clear();
+  st.push_back(pc0);
+  while (!st.empty()) {
+    const std::uint32_t pc = st.back();
+    st.pop_back();
+    if (s.mark[pc] == s.gen) continue;
+    s.mark[pc] = s.gen;
+    ++s.steps;
+    const Inst& in = p.inst[pc];
+    switch (in.op) {
+      case Op::byte:
+      case Op::match: s.work.push_back(pc); break;
+      case Op::eol:
+        if (eol) st.push_back(in.out);
+        else s.work.push_back(pc);
+        break;
+      case Op::bol:
+        if (bol) st.push_back(in.out);
+        break;
+      case Op::split:
+        st.push_back(in.arg);
+        st.push_back(in.out);
+        break;
+      default: st.push_back(in.out); break;  // nop, save (\b \B never reach the DFA)
+    }
+  }
+}
+
+// The state for the pc set in s.work, added when new; -1 when the cache holds Prog::size() states already.
+std::int32_t intern(Scratch& s, Dfa& d, const Prog& p) {
+  auto& w = s.work;
+  std::sort(w.begin(), w.end());
+  std::uint64_t h = 1469598103934665603ULL;
+  for (const std::uint32_t pc : w) h = (h ^ pc) * 1099511628211ULL;
+  const auto [lo, hi] = d.index.equal_range(h);
+  for (auto it = lo; it != hi; ++it) {
+    const auto st = static_cast<std::size_t>(it->second);
+    if (std::equal(w.begin(), w.end(), d.pcs.begin() + d.off[st], d.pcs.begin() + d.off[st + 1])) return it->second;
+  }
+  if (d.flags.size() >= p.size()) return -1;
+  const auto id = static_cast<std::int32_t>(d.flags.size());
+  std::uint8_t f = w.empty() ? kDead : 0;
+  for (const std::uint32_t pc : w)
+    if (p.inst[pc].op == Op::match) f |= kMatch;
+  d.pcs.insert(d.pcs.end(), w.begin(), w.end());
+  d.off.push_back(static_cast<std::uint32_t>(d.pcs.size()));
+  d.flags.push_back(f);
+  d.next.resize(d.next.size() + p.class_byte.size(), -1);
+  d.index.emplace(h, id);
+  return id;
+}
+
+void dfa_init(Scratch& s, Dfa& d, const Prog& p) {
+  d.off.assign(1, 0);
+  new_gen(s);
+  s.work.clear();
+  dfa_close(s, p, p.start, false, false);
+  d.restart = s.work;
+  new_gen(s);
+  s.work.clear();
+  dfa_close(s, p, p.start, true, false);
+  intern(s, d, p);  // state 0: the start at the first position (the cache bound is at least the 3 fixed instructions)
+  d.ready = true;
+}
+
+// The state after reading a byte of class c in state st; -1 when the cache is full.
+std::int32_t dfa_step(Scratch& s, Dfa& d, const Prog& p, std::int32_t st, std::uint32_t c) {
+  new_gen(s);
+  s.work.clear();
+  const unsigned char b = p.class_byte[c];
+  const auto u = static_cast<std::size_t>(st);
+  for (std::uint32_t k = d.off[u]; k < d.off[u + 1]; ++k) {
+    const Inst& in = p.inst[d.pcs[k]];
+    if (in.op == Op::byte && p.sets[in.arg][b]) dfa_close(s, p, in.out, false, false);
+  }
+  for (const std::uint32_t pc : d.restart) dfa_close(s, p, pc, false, false);  // a match may start at the next position
+  return intern(s, d, p);
+}
+
+// Does state st accept at the end of the text? ($ holds there; ^ too when the text is empty.)
+bool dfa_end(Scratch& s, const Dfa& d, const Prog& p, std::int32_t st, bool bol) {
+  new_gen(s);
+  s.work.clear();
+  const auto u = static_cast<std::size_t>(st);
+  for (std::uint32_t k = d.off[u]; k < d.off[u + 1]; ++k)
+    if (p.inst[d.pcs[k]].op == Op::eol) dfa_close(s, p, p.inst[d.pcs[k]].out, bol, true);
+  for (const std::uint32_t pc : s.work)
+    if (p.inst[pc].op == Op::match) return true;
+  return false;
+}
+
 void append_group(std::string& out, std::string_view t, const std::vector<std::size_t>& c, std::uint32_t g) {
   if (c[2 * g] != kUnset && c[2 * g + 1] != kUnset) out.append(t.substr(c[2 * g], c[2 * g + 1] - c[2 * g]));
 }
@@ -655,7 +760,7 @@ void append_group(std::string& out, std::string_view t, const std::vector<std::s
 
 // ---- public ------------------------------------------------------------------------------------------------------------
 
-Scratch::Scratch(std::span<const std::shared_ptr<const Prog>> progs) {
+Scratch::Scratch(std::span<const std::shared_ptr<const Prog>> progs) : dfas(progs.size()) {
   for (const auto& p : progs)
     if (p) reserve(*p);
 }
@@ -675,6 +780,10 @@ void Scratch::reserve(const Prog& p) {
   cap.assign(ncap, kUnset);
   best.assign(ncap, kUnset);
   stack.reserve(2 * static_cast<std::size_t>(m) + 1);
+  mark.assign(m, 0);
+  gen = 0;
+  dstack.reserve(2 * static_cast<std::size_t>(m) + 1);
+  work.reserve(m);
 }
 
 std::shared_ptr<const Prog> compile(std::string_view pattern, bool icase) {
@@ -688,12 +797,66 @@ std::shared_ptr<const Prog> compile(std::string_view pattern, bool icase) {
   for (const Node& n : ps.nodes)
     if (n.k == N::wb || n.k == N::nwb) p->word_boundary = true;
   Compiler(ps.nodes, *p).run();
+  // byte classes: refine one partition of the 256 bytes by every set
+  std::array<std::uint32_t, 256> cls{};
+  std::uint32_t k = 1;
+  std::vector<std::int32_t> remap;
+  for (const Set& set : p->sets) {
+    remap.assign(2 * static_cast<std::size_t>(k), -1);
+    std::uint32_t nk = 0;
+    for (int b = 0; b < 256; ++b) {
+      std::int32_t& r = remap[2 * cls[static_cast<std::size_t>(b)] + (set[static_cast<std::size_t>(b)] ? 1 : 0)];
+      if (r < 0) r = static_cast<std::int32_t>(nk++);
+      cls[static_cast<std::size_t>(b)] = static_cast<std::uint32_t>(r);
+    }
+    k = nk;
+  }
+  p->class_byte.assign(k, 0);
+  std::vector<bool> seen(k, false);
+  for (int b = 0; b < 256; ++b) {
+    const std::uint32_t c = cls[static_cast<std::size_t>(b)];
+    p->byte_class[static_cast<std::size_t>(b)] = static_cast<std::uint8_t>(c);
+    if (!seen[c]) {
+      seen[c] = true;
+      p->class_byte[c] = static_cast<std::uint8_t>(b);
+    }
+  }
   return p;
 }
 
+// The lazy DFA, unless the Prog has \b or \B; a search that needs a state beyond the cache bound runs on the Pike VM.
 bool search(Scratch& s, std::uint32_t id, const Prog& p, std::string_view text) {
-  (void)id;
-  return pike(s, Run{p, text, 0, false}, false, false);
+  if (p.word_boundary) return pike(s, Run{p, text, 0, false}, false, false);
+  s.reserve(p);
+  if (id >= s.dfas.size()) s.dfas.resize(static_cast<std::size_t>(id) + 1);
+  Dfa& d = s.dfas[id];
+  if (!d.ready) dfa_init(s, d, p);
+  const std::size_t n = text.size(), nc = p.class_byte.size();
+  std::int32_t st = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::uint8_t f = d.flags[static_cast<std::size_t>(st)];
+    if (f & (kMatch | kDead)) {
+      s.steps += i;
+      return f & kMatch;
+    }
+    const std::uint32_t c = p.byte_class[static_cast<unsigned char>(text[i])];
+    std::int32_t nx = d.next[static_cast<std::size_t>(st) * nc + c];
+    if (nx < 0) {
+      nx = dfa_step(s, d, p, st, c);
+      if (nx < 0) {  // cache full: the whole search on the Pike VM (still linear)
+        s.steps += i;
+        return pike(s, Run{p, text, 0, false}, false, false);
+      }
+      d.next[static_cast<std::size_t>(st) * nc + c] = nx;
+    }
+    st = nx;
+  }
+  s.steps += n;
+  std::uint8_t& f = d.flags[static_cast<std::size_t>(st)];
+  if (f & (kMatch | kDead)) return f & kMatch;
+  if (n == 0) return dfa_end(s, d, p, st, true);
+  if (!(f & kEndKnown)) f |= kEndKnown | (dfa_end(s, d, p, st, false) ? kEndMatch : 0);
+  return f & kEndMatch;
 }
 
 bool captures(Scratch& s, const Prog& p, std::string_view text, std::vector<std::pair<int, int>>& out) {

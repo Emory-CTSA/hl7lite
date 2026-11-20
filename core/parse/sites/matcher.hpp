@@ -18,6 +18,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -38,7 +39,10 @@ struct Prog {
   std::uint32_t start = 0;
   std::vector<Inst> inst;
   std::vector<std::bitset<256>> sets;
-  bool word_boundary = false;  // contains \b or \B
+  bool word_boundary = false;  // contains \b or \B: searched on the Pike VM only
+  // DFA alphabet: bytes that no set tells apart share a class (count derived from the pattern)
+  std::array<std::uint8_t, 256> byte_class{};
+  std::vector<std::uint8_t> class_byte;  // a representative byte per class
   std::uint32_t size() const { return static_cast<std::uint32_t>(inst.size()); }
   std::uint32_t groups() const { return ngroups; }
 };
@@ -54,6 +58,18 @@ struct Format {
   std::vector<Piece> pieces;
 };
 
+// The lazily built DFA of one Prog (match-only search). A state is a set of NFA pcs (byte, match and $ instructions after the
+// epsilon closure); at most Prog::size() states are kept, then a search that needs a new state runs on the Pike VM instead.
+struct Dfa {
+  std::vector<std::uint32_t> pcs;       // state s: pcs[off[s] .. off[s + 1])
+  std::vector<std::uint32_t> off;
+  std::vector<std::uint8_t> flags;      // kMatch, kDead, kEndKnown, kEndMatch
+  std::vector<std::int32_t> next;       // [state * classes + class]; -1: not built yet
+  std::vector<std::uint32_t> restart;   // closure of the start at a position after the first (unanchored search)
+  std::unordered_multimap<std::uint64_t, std::int32_t> index;  // hash of a pc set -> state
+  bool ready = false;
+};
+
 // Per-thread working state. Sized for the largest Prog at construction; grows on first use with a larger one.
 struct Scratch {
   explicit Scratch(std::span<const std::shared_ptr<const Prog>> progs = {});
@@ -61,8 +77,13 @@ struct Scratch {
   Scratch(const Scratch&) = delete;
   Scratch& operator=(const Scratch&) = delete;
 
-  // Work done so far: NFA states visited and threads stepped. Read by tests to show linear time (ISS-392); never reset.
+  // Work done so far: NFA states visited, threads stepped and DFA bytes scanned. Read by tests to show linear time (ISS-392);
+  // never reset.
   std::uint64_t steps = 0;
+
+  std::vector<Dfa> dfas;  // [regex id]
+  std::vector<std::uint32_t> mark, dstack, work;
+  std::uint32_t gen = 0;
 
   struct List {
     std::vector<std::uint32_t> dense, sparse;
