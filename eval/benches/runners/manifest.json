@@ -18,9 +18,9 @@
    "version": "hl7core C++20, Release -O3 -march=x86-64-v3",
    "build": "cmake --preset release && cmake --build build/release --target hl7core_runner",
    "cmd": "build/release/eval/benches/runners/hl7core/hl7core_runner --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget} --eq",
-   "tasks": ["parse", "tokenize", "get", "extract", "records", "full", "full-take"],
+   "tasks": ["parse", "tokenize", "get", "validate", "extract", "records", "full", "full-take"],
    "supports_group": true,
-   "task_notes": {"extract": "extract/5 (ISS-206, ISS-201): OBX-2 NM/NA gate, OBX-5 plan by the value_rules of eval/benches/profiles/extract4.profile.json (na_f32 waveform NA via the f32 engine, nm_f64 otherwise via the f64 engine)", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
+   "task_notes": {"validate": "Validator::validate, counts-only report (ISS-426): field rules from the HAPI structures (unknown segment, required, length warning, repetitions, components, NM/SI/DT/DTM/TS/ID/IS/SN/CQ); no segment order or cardinality, no coded values; NON-COMPARABLE", "extract": "extract/5 (ISS-206, ISS-201): OBX-2 NM/NA gate, OBX-5 plan by the value_rules of eval/benches/profiles/extract4.profile.json (na_f32 waveform NA via the f32 engine, nm_f64 otherwise via the f64 engine)", "records": "Message walk + core TimeParser, equal work with the other contestants (ISS-168)", "full": "columnar: comparable with hl7core-py full, not with hl7lite full-rows (ISS-156)", "full-take": "NON-COMPARABLE take-cost sweep: the full task with a take every --group N messages (ISS-183)"},
    "tier": "measured"
   },
   {

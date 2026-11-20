@@ -90,8 +90,31 @@ template <class R> struct has_get<R, std::void_t<decltype(R::kHasGet)>> : std::b
 template <class R, class = void> struct args_checked : std::false_type {};
 template <class R> struct args_checked<R, std::void_t<decltype(R::kArgsChecked)>> : std::bool_constant<R::kArgsChecked> {};
 
-// `--op-checksum TASK [--limit N] FILE...`: per file `NAME BASENAME CHECKSUM errors` (parse `segments:obx:values`, get `found:raw_len`), untimed.
-template <class R>
+template <class R, class = void> struct parsed_of { using type = char; };
+template <class R> struct parsed_of<R, std::void_t<typename R::Parsed>> { using type = typename R::Parsed; };
+template <class R> using ParsedT = typename parsed_of<R>::type;
+// frugal: ISS-426  optional `validate`: R::kHasValidate, R::Parsed / prep as for `get`, static void validate(const Parsed&, OpSum&) (a = errors,
+// b = warnings) and static void validate_warm() (builds what the timed call needs, before the clock). The timed operation is chosen at compile
+// time: run<R>() instantiates run_op<R, GetOp<R>> or run_op<R, ValidateOp<R>> from the task name, so no operation branch is inside the timer and
+// the `get` instantiation is the code it was before the hook.
+template <class R, class = void> struct has_validate : std::false_type {};
+template <class R> struct has_validate<R, std::void_t<decltype(R::kHasValidate)>> : std::bool_constant<R::kHasValidate> {};
+template <class R> struct GetOp {
+    static constexpr const char* kName = "get";
+    static constexpr bool kAvail = has_get<R>::value;
+    static void call(const ParsedT<R>& p, OpSum& o) { R::get(p, o); }
+    static void warm() {}
+};
+template <class R> struct ValidateOp {
+    static constexpr const char* kName = "validate";
+    static constexpr bool kAvail = has_validate<R>::value;
+    static void call(const ParsedT<R>& p, OpSum& o) { R::validate(p, o); }
+    static void warm() { R::validate_warm(); }
+};
+
+// `--op-checksum TASK [--limit N] FILE...`: per file `NAME BASENAME CHECKSUM errors` (parse `segments:obx:values`, get `found:raw_len`,
+// validate `errors:warnings`), untimed.
+template <class R, class Op>
 int op_checksum(int argc, char** argv) {
     std::string task;
     long limit = -1;
@@ -105,7 +128,7 @@ int op_checksum(int argc, char** argv) {
         else if (!a.empty() && a[0] != '-') files.push_back(std::string(a));
     }
     if (task == "tokenize") task = "parse";
-    if (task != "parse" && !(task == "get" && has_get<R>::value)) { std::fprintf(stderr, "--op-checksum: task not run by this runner\n"); return 2; }
+    if (task != "parse" && !(task == Op::kName && Op::kAvail)) { std::fprintf(stderr, "--op-checksum: task not run by this runner\n"); return 2; }
     for (const auto& fn : files) {
         typename R::File f;
         if (!f.open(fn.c_str())) { std::fprintf(stderr, "cannot open file\n"); return 1; }
@@ -121,11 +144,11 @@ int op_checksum(int argc, char** argv) {
             if (task == "parse") {
                 ok = R::process(st, r, false, c);
                 if constexpr (has_untimed<R>::value) { if (ok) R::untimed_counts(r, c); }
-            } else if constexpr (has_get<R>::value) {
+            } else if constexpr (Op::kAvail) {
                 typename R::Parsed p;
                 ok = R::prep(st, r, p);
-                if (ok && reuse_ck) { OpSum scratch; R::get(p, scratch); }
-                if (ok) R::get(p, os);
+                if (ok && reuse_ck) { OpSum scratch; Op::call(p, scratch); }
+                if (ok) Op::call(p, os);
             }
             if (!ok) ++errs;
         }
@@ -136,9 +159,6 @@ int op_checksum(int argc, char** argv) {
     return 0;
 }
 
-template <class R, class = void> struct parsed_of { using type = char; };
-template <class R> struct parsed_of<R, std::void_t<typename R::Parsed>> { using type = typename R::Parsed; };
-template <class R> using ParsedT = typename parsed_of<R>::type;
 // frugal: ISS-372  one file kept by --reuse-parsed: the mapped file (the parses view into it), its records and the untimed parse results
 template <class R>
 struct KeptFile {
@@ -173,8 +193,8 @@ inline void lexical_checks(sv r, Checks& c) {
     }
 }
 
-template <class R>
-int run(int argc, char** argv) {
+template <class R, class Op>
+int run_op(int argc, char** argv) {
     using State = typename R::State;
     using File = typename R::File;
     std::string task, out;
@@ -198,7 +218,7 @@ int run(int argc, char** argv) {
         else if (a == "--group" && i + 1 < argc) grp = (size_t)std::max(1, atoi(argv[++i]));
         else if (a == "--corpus-list" && i + 1 < argc) list_path = argv[++i];
         else if (a == "--corpus") { while (i + 1 < argc && argv[i + 1][0] != '-') files.push_back(argv[++i]); }
-        else if (a == "--op-checksum") return op_checksum<R>(argc, argv);   // frugal: ISS-332
+        else if (a == "--op-checksum") return op_checksum<R, Op>(argc, argv);   // frugal: ISS-332
         else if (!args_checked<R>::value) {   // an unknown flag (a typo, a removed one) is an error, never a silent default run
             std::fprintf(stderr, "unknown argument '%s'\n", argv[i]);
             return 2;
@@ -212,11 +232,11 @@ int run(int argc, char** argv) {
             if (!l.empty()) files.push_back(l);
         }
     }
-    const bool get_task = task == "get" && has_get<R>::value;   // frugal: ISS-332
-    if ((task != "tokenize" && task != "parse" && task != "extract" && !get_task && !((task == "full" || task == "full-take") && has_full<R>::value) &&
+    const bool op_task = task == Op::kName && Op::kAvail;   // frugal: ISS-332, ISS-426
+    if ((task != "tokenize" && task != "parse" && task != "extract" && !op_task && !((task == "full" || task == "full-take") && has_full<R>::value) &&
          !(task == "records" && has_records<R>::value)) ||
         out.empty() || files.empty()) {
-        std::fprintf(stderr, "usage: --task parse|tokenize|extract|get[|records|full|full-take] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
+        std::fprintf(stderr, "usage: --task parse|tokenize|extract|get[|validate|records|full|full-take] --corpus FILE... | --corpus-list LISTFILE --out report.json [--threads N] [--no-check]\n");
         return 2;
     }
     bool extract = task == "extract";
@@ -243,12 +263,12 @@ int run(int argc, char** argv) {
             for (sv r : recs) {
                 if (left == 0) break;
                 bool ok;
-                if constexpr (has_get<R>::value) {
-                    if (get_task) {   // frugal: ISS-332  untimed parse + get; lexical counts of an accepted record
+                if constexpr (Op::kAvail) {
+                    if (op_task) {   // frugal: ISS-332  untimed parse + get; lexical counts of an accepted record
                         typename R::Parsed gp;
                         OpSum os;
                         ok = R::prep(st, r, gp);
-                        if (ok) { R::get(gp, os); lexical_checks(r, pre); }
+                        if (ok) { Op::call(gp, os); lexical_checks(r, pre); }
                         --left; pbytes += r.size(); if (pbytes >= 1048576) left = 0;
                         continue;
                     }
@@ -276,7 +296,7 @@ int run(int argc, char** argv) {
     clk::time_point deadline;  // per-pass wall deadline (pass start + budget); set before each pass starts
     auto expired = [&] { return any_done.load(std::memory_order_relaxed) && clk::now() > deadline; };
     // frugal: ISS-372  per file (shared by the workers: heap memory): built by the first worker that needs it (untimed), then read only
-    const bool reuse = reuse_parsed && get_task;
+    const bool reuse = reuse_parsed && op_task;
     std::vector<std::unique_ptr<KeptFile<R>>> kcache(files.size());
     std::vector<std::once_flag> kflag(files.size());
     auto get_kept = [&](size_t fi, State& st) -> KeptFile<R>* {
@@ -284,7 +304,7 @@ int run(int argc, char** argv) {
             auto k = std::make_unique<KeptFile<R>>();
             if (!k->f.open(files[fi].c_str())) { std::fprintf(stderr, "cannot open corpus file\n"); std::exit(1); }
             k->f.records(k->recs);
-            if constexpr (has_get<R>::value) {
+            if constexpr (Op::kAvail) {
                 k->parsed.resize(k->recs.size());
                 k->ok.assign(k->recs.size(), 1);
                 for (size_t i = 0; i < k->recs.size(); ++i) k->ok[i] = R::prep(st, k->recs[i], k->parsed[i]);
@@ -327,24 +347,24 @@ int run(int argc, char** argv) {
                     std::array<size_t, 16> bad_ri{};   // first failing records of the group (positions need not be exact order)
                     size_t nbad = 0;
                     gok.assign(ge - gi, 1);
-                    if constexpr (has_get<R>::value) {   // frugal: ISS-332  the call's records parsed before the clock starts
-                        if (get_task) {
+                    if constexpr (Op::kAvail) {   // frugal: ISS-332  the call's records parsed before the clock starts
+                        if (op_task) {
                             if (parsed.size() < ge - gi) parsed.resize(ge - gi);
                             for (size_t ri = gi; ri < ge; ++ri)
                                 if (!(kept ? (bool)kept->ok[ri] : R::prep(st, recs[ri], parsed[ri - gi]))) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
                         }
                     }
                     auto g0 = clk::now();
-                    if constexpr (has_get<R>::value) {
-                        if (get_task) for (size_t ri = gi; ri < ge; ++ri) { if (gok[ri - gi]) R::get(kept ? kept->parsed[ri] : parsed[ri - gi], os); }
+                    if constexpr (Op::kAvail) {
+                        if (op_task) for (size_t ri = gi; ri < ge; ++ri) { if (gok[ri - gi]) Op::call(kept ? kept->parsed[ri] : parsed[ri - gi], os); }
                     }
-                    for (size_t ri = gi; !get_task && ri < ge; ++ri) {
+                    for (size_t ri = gi; !op_task && ri < ge; ++ri) {
                         if (!R::process(st, recs[ri], extract, c)) { gok[ri - gi] = 0; ++p.errors; if (nbad < bad_ri.size()) bad_ri[nbad++] = ri; }
                     }
                     auto g1 = clk::now();
-                    if (get_task && checks) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) lexical_checks(recs[ri], c);
+                    if (op_task && checks) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) lexical_checks(recs[ri], c);
                     if constexpr (has_untimed<R>::value) {  // frugal: ISS-173  the group's equivalence counts, after the timer
-                        if (checks && !get_task) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) R::untimed_counts(recs[ri], c);
+                        if (checks && !op_task) for (size_t ri = gi; ri < ge; ++ri) if (gok[ri - gi]) R::untimed_counts(recs[ri], c);
                     }
                     for (size_t ri = gi; ri < ge; ++ri) { p.bytes += recs[ri].size(); ++p.msgs; }
                     for (size_t k = 0; k < nbad && p.pos.size() < kMaxPos; ++k)
@@ -359,8 +379,8 @@ int run(int argc, char** argv) {
                     if (cut_flag || expired()) { cut_flag = true; break; }
                     p.bytes += r.size(); ++p.msgs;
                     bool ok = true;
-                    if constexpr (has_get<R>::value) {   // frugal: ISS-332  untimed parse, then the timed reads
-                        if (get_task) {
+                    if constexpr (Op::kAvail) {   // frugal: ISS-332  untimed parse, then the timed reads
+                        if (op_task) {
                             if (parsed.empty()) parsed.resize(1);
                             ok = kept ? (bool)kept->ok[ri] : R::prep(st, r, parsed[0]);
                             if (!ok) {
@@ -371,11 +391,11 @@ int run(int argc, char** argv) {
                         }
                     }
                     auto t0 = clk::now();
-                    if constexpr (has_get<R>::value) { if (get_task) R::get(kept ? kept->parsed[ri] : parsed[0], os); }
-                    if (!get_task) ok = R::process(st, r, extract, c);
+                    if constexpr (Op::kAvail) { if (op_task) Op::call(kept ? kept->parsed[ri] : parsed[0], os); }
+                    if (!op_task) ok = R::process(st, r, extract, c);
                     auto t1 = clk::now();
-                    if (get_task && checks) lexical_checks(r, c);
-                    if constexpr (has_untimed<R>::value) { if (ok && checks && !get_task) R::untimed_counts(r, c); }
+                    if (op_task && checks) lexical_checks(r, c);
+                    if constexpr (has_untimed<R>::value) { if (ok && checks && !op_task) R::untimed_counts(r, c); }
                     double d = std::chrono::duration<double>(t1 - t0).count();
                     dur += d;
                     if (!ok) {
@@ -394,6 +414,7 @@ int run(int argc, char** argv) {
             cv_done.notify_one();
         }
     };
+    if (op_task) Op::warm();   // frugal: ISS-426  what the timed operation needs is built before the clock
     std::vector<std::thread> pool;
     for (int w = 0; w < nW; ++w) pool.emplace_back(worker, w);
     auto run_pass = [&](bool keep_lat) {
@@ -493,6 +514,20 @@ int run(int argc, char** argv) {
     std::ofstream o(out);
     o << "[\n" << rows << "\n]\n";
     return 0;
+}
+
+// frugal: ISS-426  the operation task (--task or --op-checksum, the last one given) picks the instantiation once, before any timing.
+template <class R>
+int run(int argc, char** argv) {
+    std::string_view op;
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--task" || a == "--op-checksum") op = argv[i + 1];
+    }
+    if constexpr (has_validate<R>::value) {
+        if (op == "validate") return run_op<R, ValidateOp<R>>(argc, argv);
+    }
+    return run_op<R, GetOp<R>>(argc, argv);
 }
 
 }  // namespace hl7bench

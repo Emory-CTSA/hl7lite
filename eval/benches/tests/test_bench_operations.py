@@ -602,6 +602,26 @@ def test_native_reuse_second_run_checksum_is_the_oracle(name):
             assert _relation(name, task, f, got[p.name], want), (name, task, f, got[p.name], want)
 
 
+# errors:warnings of hl7core's Validator::validate on the committed fixtures (REQ-076); a rule change moves them on purpose.
+HL7CORE_VALIDATE = {"adt": "1:0", "alarm": "1:1", "lab": "1:1", "vitals": "1:1", "waveform": "4:1", "repeats": "6:0", "corpus_lf": "8:4",
+                    "corpus_crlf": "8:4", "records_edge": "21:0", "extract_edge": "25:3", "extract4_edge": "22:2"}
+
+
+def test_hl7core_validate_checksum_is_pinned():
+    """frugal: verifies ISS-426  `--op-checksum validate` (and with --reuse) gives the pinned errors:warnings per fixture; no record is rejected."""
+    cmd = S._manifest_prefix("hl7core")
+    if cmd is None:
+        pytest.skip("hl7core runner not built")
+    files = [S._fix(f) for f in OPS_FIX]
+    got = S.op_checksums("hl7core", cmd, "validate", files)
+    if not got:
+        pytest.skip("hl7core runner predates --op-checksum (rebuild it)")
+    again = S.op_checksums("hl7core", cmd, "validate", ["--reuse", *files])
+    for f, p in zip(OPS_FIX, files):
+        assert got[p.name] == (HL7CORE_VALIDATE[f], 0), (f, got[p.name])
+        assert again[p.name] == got[p.name], (f, again[p.name])
+
+
 @pytest.mark.parametrize("threads", [1, 2])
 @pytest.mark.parametrize("name", REUSE_EXT)
 def test_native_reuse_rows_equal_the_re_parse_rows_with_a_rejected_record(name, threads, tmp_path):

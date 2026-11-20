@@ -27,6 +27,7 @@
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
+#include "hl7core/parse/validate.hpp"
 #endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
@@ -279,6 +280,7 @@ struct Hl7coreRunner {
     static constexpr bool kHasRecords = true;   // frugal: ISS-168
     static constexpr bool kArgsChecked = true;  // frugal: ISS-235  main() rejects unknown arguments (unknown_arg)
     static constexpr bool kHasGet = true;       // frugal: ISS-332  get: Message::field by segment index (partial: no path strings)
+    static constexpr bool kHasValidate = !HL7CORE_RUNNER_LEGACY_LIB;   // frugal: ISS-426
     static const char* name() { return "hl7core"; }
     static std::string version() {
         return "hl7core g++-" + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__) + " " + HL7CORE_RUNNER_FLAGS +
@@ -572,6 +574,19 @@ struct Hl7coreRunner {
         const sv v[6] = {m.field(first_seg(m, "MSH"), 10), comp1(m.field(first_seg(m, "PID"), 3), s), comp1(m.field(first_seg(m, "PID"), 5), s),
                          m.field(first_seg(m, "PV1"), 3), comp1(m.field(first_seg(m, "OBR"), 4), s), m.field(p.last_obx, 5)};
         for (sv x : v) if (!x.empty()) { ++o.a; o.b += x.size(); }
+    }
+    // frugal: ISS-426  validate: the parse is untimed (prep); the timed call is Validator::validate on it (field rules from the HAPI structures;
+    // SPEC.md "Operation tasks"), counts only (no issue list): a += errors, b += warnings. The Validator is built by validate_warm() before the clock.
+    static const hl7core::Validator& validator() {
+        static const hl7core::Validator v;
+        return v;
+    }
+    static void validate_warm() { (void)validator(); }
+    static void validate(const Parsed& p, hl7bench::OpSum& o) {
+        hl7core::ValidationReport r;
+        validator().validate(p.msg, r);
+        o.a += r.errors();
+        o.b += r.warnings();
     }
     static void untimed_counts(sv rec, Checks& c) { if (g_full || g_records || g_tokenize || g_bed) lexical_counts(rec, c); }  // frugal: ISS-173
     // frugal: ISS-139
@@ -914,7 +929,7 @@ int main(int argc, char** argv) {
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "records") g_records = true;
         if (a == "--task" && i + 1 < argc && (std::string_view(argv[i + 1]) == "tokenize" || std::string_view(argv[i + 1]) == "parse")) g_tokenize = true;   // frugal: ISS-173; ISS-332 parse = tokenize
-        if (a == "--op-checksum") { g_tokenize = true; return hl7bench::op_checksum<Hl7coreRunner>(argc, argv); }   // frugal: ISS-332 (parse counts: untimed_counts)
+        if (a == "--op-checksum") { g_tokenize = true; return hl7bench::run<Hl7coreRunner>(argc, argv); }   // frugal: ISS-332 (parse counts: untimed_counts); ISS-426 run() picks get or validate
         if (a == "--records-checksum") return records_checksum_mode(argc, argv);
         if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }

@@ -184,7 +184,7 @@ alias of `parse` for one release (orchestrator and runners), new rows carry `tas
 - **Render**: `exact` = records whose output, with trailing `\r`/`\n` removed, equals the record with every segment terminator
   (`\r\n`, `\n`) written as `\r`; `bytes` = sum of those output lengths. Libraries that drop trailing empty fields or components (HAPI,
   NHapi) differ from the oracle on such input (row note `render_drops_trailing_empty`).
-- **Validate**: NON-COMPARABLE: each library checks its own rules (hl7-2 `validate()`, hl7v2 `profile` feature, hl7apy `Validator.validate`
+- **Validate**: NON-COMPARABLE: each library checks its own rules (hl7core `Validator::validate` with a counts-only report, hl7-2 `validate()`, hl7v2 `profile` feature, hl7apy `Validator.validate`
   on a message parsed at `validation_level=2` (TOLERANT in hl7apy 1.3.5, `hl7apy/consts.py:75-77`; owner keeps TOLERANT),
   HAPI/NHapi DefaultValidation, HL7-V2/HL7.Dotnetcore `ParseMessage` validation). `errors:warnings` = diagnostics summed over the
   records (a library without severities counts every diagnostic as an error). `summarize.py` prints validate per contestant only.
@@ -432,7 +432,7 @@ Glossary (hl7-2's own definitions, `benches/parse.rs:1-14, 47-125`):
 
 | contestant | parse | get | tree | validate | render | other |
 |---|---|---|---|---|---|---|
-| hl7core (C++) | ✓ zero-copy offset index, strips BOM/MLLP framing (`core/parse/parsers/include/hl7core/parse/parsers/message.hpp:1-7,129`) | partial: segment index + field number (`message.hpp:198`), component helpers; no path strings (run: first segment of a name via `Message::find_segment` (`:167`), `Message::has_rep` (`:190`), `Message::field`, the splitters for `.1`) | ✗ flat index; typed rows and columnar batches instead (`batch.hpp`) | partial: profile rules and reject classes, closed code tables (`code.hpp`); no dictionary/structure check | ✗ | escape decode, f32/f64 number engines, TimeParser, ParsePlanExtractor, bed rows, coding tables, C ABI |
+| hl7core (C++) | ✓ zero-copy offset index, strips BOM/MLLP framing (`core/parse/parsers/include/hl7core/parse/parsers/message.hpp:1-7,129`) | partial: segment index + field number (`message.hpp:198`), component helpers; no path strings (run: first segment of a name via `Message::find_segment` (`:167`), `Message::has_rep` (`:190`), `Message::field`, the splitters for `.1`) | ✗ flat index; typed rows and columnar batches instead (`batch.hpp`) | partial: `Validator::validate` field rules from the HAPI structures (unknown segment, required, length warning, repetitions, components, NM/SI/DT/DTM/TS/ID/IS/SN/CQ); no segment order or cardinality, no coded values | ✗ | escape decode, f32/f64 number engines, TimeParser, ParsePlanExtractor, bed rows, coding tables, C ABI |
 | hl7core-py | ✓ (core) | partial (core, via Session / EqExtract); not run (no message-level get) | ✗ (columnar numpy views, row dicts) | partial (core profile); not run (no validate call) | ✗ | as C++, plus numpy hand-off |
 | hl7lite 0.1.0 / 0.1.5 / 0.2.0 | ✓ nested lists (`sp/hl7lite/hl7_tokenizer.py:115`) | partial: `get_with_default` by index (`:145`); not run (converts types) | ✓ HierarchicalMessage + typed ORU/ADT/vitals/waveform classes (`hl7_ds.py:28,573`) | partial: domain checks | ✗ (JSON only, `hl7_io.py:379`) | Cython time parse, OBX value typing, waveform signals, pandas |
 | cpp-split-baseline | ✓ split only | ✗ | ✗ | ✗ | ✗ | none (baseline) |
