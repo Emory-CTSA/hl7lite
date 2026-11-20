@@ -62,16 +62,26 @@ class RecordSplitter {
 // Framing mode of split_buffer; the values are the HL7IO_SPLIT_* constants (split.cpp checks).
 // frugal: ISS-309
 enum class SplitMode : std::int32_t {
-  automatic = 0,  // mllp when the buffer holds a 0x0B start block, else msh
+  automatic = 0,  // mllp when the first non-whitespace byte is 0x0B, else msh
   blank = 1,      // RecordSplitter
-  mllp = 2,       // frames 0x0B ... 0x1C [0x0D]; bytes outside frames are ignored
+  mllp = 2,       // frames 0x0B ... 0x1C [0x0D], also ended by the next 0x0B or the end of the buffer; bytes outside frames are ignored
   msh = 3,        // a new message at every "MSH" that starts the buffer or a line; CR/LF trimmed at both ends
 };
 
+// What an mllp split passed over (all 0 in the other modes).
+// frugal: ISS-409
+struct SplitStats {
+  std::int64_t ignored_bytes = 0;        // bytes outside frames, CR and LF excluded
+  std::int64_t unterminated_frames = 0;  // frames that did not end at 0x1C (next 0x0B or end of buffer)
+};
+
 // Message spans (offset, length) of a whole buffer, appended to spans. Leading whitespace and trailing blank lines are trimmed
-// (mllp, msh; spaces before the last terminator stay), blank pieces dropped. false: unknown mode (spans untouched).
+// (mllp, msh; spaces before the last terminator stay), blank pieces dropped. stats (may be null) is overwritten.
+// false: unknown mode (spans untouched).
 // frugal: ISS-309
 // frugal: ISS-132
-bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<std::int64_t, std::int64_t>>& spans);
+// frugal: ISS-409
+bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<std::int64_t, std::int64_t>>& spans,
+                  SplitStats* stats = nullptr);
 
 }  // namespace hl7core

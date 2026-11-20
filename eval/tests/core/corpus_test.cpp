@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "hl7core/io/split.hpp"
+#include "hl7core/io/split.h"
 #include "hl7core/io/mapped_file.hpp"
 
 using namespace hl7core;
@@ -332,4 +333,75 @@ TEST_CASE("framing split_buffer per mode (auto, blank, mllp, msh, trimming, unkn
   std::vector<std::pair<std::int64_t, std::int64_t>> sp;
   CHECK_FALSE(split_buffer("MSH|x", static_cast<SplitMode>(99), sp));
   CHECK(sp.empty());
+}
+
+// frugal: verifies ISS-409
+TEST_CASE("framing mllp: a frame ends at 0x1C, the next 0x0B or the end; stats count unterminated frames and ignored bytes") {
+  using Spans = std::vector<std::pair<std::int64_t, std::int64_t>>;
+  auto run = [](const string& buf, SplitMode mode, SplitStats* st) {
+    Spans sp;
+    REQUIRE(split_buffer(buf, mode, sp, st));
+    Recs out;
+    for (const auto& [o, l] : sp) out.push_back(buf.substr(static_cast<std::size_t>(o), static_cast<std::size_t>(l)));
+    return out;
+  };
+  const string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";
+  const Recs two{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"};
+  SplitStats st{7, 7};
+  // a missing end block: the next start block ends the frame, so no message swallows the next one
+  CHECK(run("\x0b" + a + "\x0b" + b + "\x1c\r", SplitMode::mllp, &st) == two);
+  CHECK((st.unterminated_frames == 1 && st.ignored_bytes == 0));
+  // one frame to the end of the buffer
+  CHECK(run("\x0b" + a + b, SplitMode::mllp, &st).size() == 1);
+  CHECK((st.unterminated_frames == 1 && st.ignored_bytes == 0));
+  // well-formed frames: nothing unterminated; CR after 0x1C, CR and LF between frames are not ignored bytes
+  CHECK(run("\x0b" + a + "\x1c\r\r\n\n\x0b" + b + "\x1c", SplitMode::mllp, &st) == two);
+  CHECK((st.unterminated_frames == 0 && st.ignored_bytes == 0));
+  // out-of-frame bytes: "junk" before the first frame, "xx" between frames (their LF is not counted), "z" after the last
+  CHECK(run("junk\x0b" + a + "\x1c\rxx\n\x0b" + b + "\x1c\rz", SplitMode::mllp, &st) == two);
+  CHECK((st.unterminated_frames == 0 && st.ignored_bytes == 4 + 2 + 1));
+  // the other modes report nothing; stats may be null; stats are overwritten, not added to
+  st = {7, 7};
+  CHECK(run(a + b, SplitMode::msh, &st) == two);
+  CHECK((st.unterminated_frames == 0 && st.ignored_bytes == 0));
+  CHECK(run("\x0b" + a + "\x1c", SplitMode::mllp, nullptr).size() == 1);
+  // auto: mllp only when the first non-whitespace byte is 0x0B; a later stray 0x0B does not select it
+  CHECK(run("  \n\x0b" + a + "\x1c", SplitMode::automatic, &st).size() == 1);
+  CHECK(run(a + b + "\x0b", SplitMode::automatic, &st).size() == 2);
+  CHECK((st.unterminated_frames == 0 && st.ignored_bytes == 0));
+}
+
+// frugal: verifies ISS-409
+TEST_CASE("framing hl7io_split_buffer: count then fill, cap below the count, stats, argument and mode errors") {
+  const string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";
+  const string buf = "\x0b" + a + "\x0b" + b + "\x1c\r";
+  std::int64_t n = -1;
+  hl7io_split_stats st{7, 7};
+  REQUIRE(hl7io_split_buffer(buf.data(), static_cast<std::int64_t>(buf.size()), HL7IO_SPLIT_MLLP, nullptr, nullptr, 0, &n, &st) == 0);
+  CHECK(n == 2);
+  CHECK((st.unterminated_frames == 1 && st.ignored_bytes == 0));
+  std::int64_t off[2] = {-1, -1}, len[2] = {-1, -1};
+  REQUIRE(hl7io_split_buffer(buf.data(), static_cast<std::int64_t>(buf.size()), HL7IO_SPLIT_MLLP, off, len, 2, &n, nullptr) == 0);
+  CHECK(n == 2);
+  CHECK(buf.substr(static_cast<std::size_t>(off[0]), static_cast<std::size_t>(len[0])) == "MSH|^~\\&|A\rPID|1");
+  CHECK(buf.substr(static_cast<std::size_t>(off[1]), static_cast<std::size_t>(len[1])) == "MSH|^~\\&|B\rOBX|1");
+  // cap 1 < n: only the first span is written, n still counts all
+  off[0] = off[1] = len[0] = len[1] = -1;
+  REQUIRE(hl7io_split_buffer(buf.data(), static_cast<std::int64_t>(buf.size()), HL7IO_SPLIT_AUTO, off, len, 1, &n, nullptr) == 0);
+  CHECK((n == 2 && off[0] >= 0 && len[0] > 0 && off[1] == -1 && len[1] == -1));
+  // the C API equals the C++ API
+  std::vector<std::pair<std::int64_t, std::int64_t>> sp;
+  REQUIRE(split_buffer(buf, SplitMode::mllp, sp));
+  REQUIRE(sp.size() == 2);
+  CHECK((sp[0].first == off[0] && sp[0].second == len[0]));
+  // argument errors (1) and unknown modes (2)
+  CHECK(hl7io_split_buffer(nullptr, 1, HL7IO_SPLIT_MSH, nullptr, nullptr, 0, &n, nullptr) == 1);
+  CHECK(hl7io_split_buffer(buf.data(), -1, HL7IO_SPLIT_MSH, nullptr, nullptr, 0, &n, nullptr) == 1);
+  CHECK(hl7io_split_buffer(buf.data(), 1, HL7IO_SPLIT_MSH, nullptr, nullptr, -1, &n, nullptr) == 1);
+  CHECK(hl7io_split_buffer(buf.data(), 1, HL7IO_SPLIT_MSH, nullptr, len, 1, &n, nullptr) == 1);
+  CHECK(hl7io_split_buffer(buf.data(), 1, HL7IO_SPLIT_MSH, off, len, 1, nullptr, nullptr) == 1);
+  CHECK(hl7io_split_buffer(buf.data(), 1, 4, off, len, 1, &n, nullptr) == 2);
+  CHECK(hl7io_split_buffer(buf.data(), 1, -1, off, len, 1, &n, nullptr) == 2);
+  CHECK(hl7io_split_buffer(nullptr, 0, HL7IO_SPLIT_AUTO, nullptr, nullptr, 0, &n, nullptr) == 0);   // empty buffer
+  CHECK(n == 0);
 }

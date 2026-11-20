@@ -1,4 +1,5 @@
 #include "hl7core/io/split.hpp"
+#include "hl7core/io/split.h"
 
 #include <bit>
 #include <cstdint>
@@ -138,9 +139,17 @@ bool RecordSplitter::next(std::string_view& rec) {
 }
 
 
+static_assert(static_cast<int>(SplitMode::automatic) == HL7IO_SPLIT_AUTO && static_cast<int>(SplitMode::blank) == HL7IO_SPLIT_BLANK &&
+              static_cast<int>(SplitMode::mllp) == HL7IO_SPLIT_MLLP && static_cast<int>(SplitMode::msh) == HL7IO_SPLIT_MSH);
+
+namespace {
+// The one scan of split_buffer and hl7io_split_buffer: emit(offset, length) once per message span, in order (the vector API appends,
+// the C API writes below its capacity and counts above it). stats is not null. false: unknown mode.
 // frugal: ISS-309
 // frugal: ISS-132
-bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<std::int64_t, std::int64_t>>& spans) {
+// frugal: ISS-409
+template <class Emit>
+bool scan_buffer(std::string_view buf, SplitMode mode, SplitStats& stats, Emit&& emit) {
   // leading whitespace and trailing blank lines trimmed (spaces before the last terminator stay); blank pieces dropped
   auto push = [&](std::size_t b, std::size_t e) {
     while (b < e && (buf[b] == '\r' || buf[b] == '\n' || buf[b] == ' ' || buf[b] == '\t')) ++b;
@@ -151,24 +160,47 @@ bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<st
     }
     std::size_t k = b;
     while (k < e && (buf[k] == ' ' || buf[k] == '\t')) ++k;
-    if (k < e) spans.emplace_back(static_cast<std::int64_t>(b), static_cast<std::int64_t>(e - b));
+    if (k < e) emit(static_cast<std::int64_t>(b), static_cast<std::int64_t>(e - b));
   };
-  if (mode == SplitMode::automatic) mode = buf.find('\x0b') != std::string_view::npos ? SplitMode::mllp : SplitMode::msh;
+  if (mode == SplitMode::automatic) {
+    // mllp only when the first non-whitespace byte is the start block (a stray 0x0B later in a text file does not select it)
+    std::size_t f = 0;
+    while (f < buf.size() && (buf[f] == '\r' || buf[f] == '\n' || buf[f] == ' ' || buf[f] == '\t')) ++f;
+    mode = f < buf.size() && buf[f] == '\x0b' ? SplitMode::mllp : SplitMode::msh;
+  }
   switch (mode) {
     case SplitMode::blank: {
       RecordSplitter sp(buf);
       std::string_view r;
-      while (sp.next(r)) spans.emplace_back(r.data() - buf.data(), static_cast<std::int64_t>(r.size()));
+      while (sp.next(r)) emit(static_cast<std::int64_t>(r.data() - buf.data()), static_cast<std::int64_t>(r.size()));
       return true;
     }
     case SplitMode::mllp: {
-      std::size_t p = 0;
-      while ((p = buf.find('\x0b', p)) != std::string_view::npos) {
+      // D9: a frame starts at 0x0B and ends at the first 0x1C (one 0x0D after it is part of the frame end), the next 0x0B or the end of
+      // the buffer; the last two are unterminated frames. Out-of-frame bytes except CR and LF are counted in ignored_bytes.
+      const std::size_t n = buf.size();
+      auto skip_to_start = [&](std::size_t from) {   // the next 0x0B at or after from (n: none); counts the bytes passed over
+        std::size_t q = from;
+        while (q < n && buf[q] != '\x0b') {
+          if (buf[q] != '\r' && buf[q] != '\n') ++stats.ignored_bytes;
+          ++q;
+        }
+        return q;
+      };
+      std::size_t p = skip_to_start(0);
+      while (p < n) {
         const std::size_t b = p + 1;
-        std::size_t e = buf.find('\x1c', b);
-        if (e == std::string_view::npos) e = buf.size();
+        std::size_t e = b;
+        while (e < n && buf[e] != '\x1c' && buf[e] != '\x0b') ++e;
         push(b, e);
-        p = e;
+        if (e < n && buf[e] == '\x1c') {
+          std::size_t next = e + 1;
+          if (next < n && buf[next] == '\r') ++next;
+          p = skip_to_start(next);
+        } else {
+          ++stats.unterminated_frames;   // ended at the next 0x0B (p = e: the next frame) or at the end of the buffer
+          p = e;
+        }
       }
       return true;
     }
@@ -186,5 +218,40 @@ bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<st
     default: return false;
   }
 }
+}  // namespace
+
+// frugal: ISS-309
+// frugal: ISS-132
+// frugal: ISS-409
+bool split_buffer(std::string_view buf, SplitMode mode, std::vector<std::pair<std::int64_t, std::int64_t>>& spans, SplitStats* stats) {
+  SplitStats local;
+  SplitStats& st = stats ? *stats : local;
+  st = SplitStats{};
+  return scan_buffer(buf, mode, st, [&](std::int64_t off, std::int64_t len) { spans.emplace_back(off, len); });
+}
 
 }  // namespace hl7core
+
+// frugal: ISS-409
+extern "C" int32_t hl7io_split_buffer(const char* buf, int64_t len, int32_t mode, int64_t* offsets, int64_t* lengths, int64_t cap,
+                                     int64_t* n, hl7io_split_stats* stats) {
+  if ((!buf && len != 0) || len < 0 || cap < 0 || (cap > 0 && (!offsets || !lengths)) || !n) return 1;
+  if (mode < HL7IO_SPLIT_AUTO || mode > HL7IO_SPLIT_MSH) return 2;
+  hl7core::SplitStats st;
+  std::int64_t count = 0;
+  // frugal: ISS-421  spans go straight into the caller's arrays below cap and are only counted above it
+  hl7core::scan_buffer(std::string_view(buf ? buf : "", static_cast<std::size_t>(len)), static_cast<hl7core::SplitMode>(mode), st,
+                       [&](std::int64_t off, std::int64_t ln) {
+                         if (count < cap) {
+                           offsets[count] = off;
+                           lengths[count] = ln;
+                         }
+                         ++count;
+                       });
+  *n = count;
+  if (stats) {
+    stats->ignored_bytes = st.ignored_bytes;
+    stats->unterminated_frames = st.unterminated_frames;
+  }
+  return 0;
+}
