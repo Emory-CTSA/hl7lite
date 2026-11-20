@@ -5,7 +5,7 @@ set(DIGESTS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/digests.txt)
 find_package(Threads REQUIRED)
 add_executable(hl7core_tests batch_test.cpp canonical_test.cpp
                message_test.cpp text_test.cpp corpus_test.cpp fuzz_test.cpp
-               json_test.cpp site_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp decode_ints_test.cpp decode_floats_test.cpp tiny_fields_test.cpp engine_test.cpp tod_test.cpp code_test.cpp cmp_test.cpp dec_test.cpp plan_routing_test.cpp slicer_test.cpp extract_test.cpp e2e_test.cpp deprecated_api_test.cpp
+               json_test.cpp site_test.cpp recipe_test.cpp coding_test.cpp emory_test.cpp time_test.cpp simd_parity_test.cpp decode_ints_test.cpp decode_floats_test.cpp tiny_fields_test.cpp engine_test.cpp tod_test.cpp code_test.cpp cmp_test.cpp dec_test.cpp plan_routing_test.cpp validate_test.cpp slicer_test.cpp extract_test.cpp e2e_test.cpp deprecated_api_test.cpp
                session_test.cpp perf_hash_test.cpp kernel_tier_test.cpp matcher_test.cpp)
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_split hl7core_c hl7core_testing hl7core_coding_compile Catch2::Catch2WithMain Threads::Threads)
 target_include_directories(hl7core_tests PRIVATE ${PROJECT_SOURCE_DIR}/core/parse/sites)   # matcher.hpp (ISS-392)
