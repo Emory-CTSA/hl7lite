@@ -143,9 +143,12 @@ foreach(tag IN LISTS _compat_dirs)
     set_target_properties(compat_client_${tag} PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF LINKER_LANGUAGE CXX)
     add_test(NAME abi_compat_${tag}
         COMMAND compat_client_${tag} run ${PROJECT_SOURCE_DIR}/profiles/sites/emory.profile.json ${PROJECT_SOURCE_DIR}/eval/tests/fixtures)
-    # the pinned schema header: beside hl7core_c.h up to ABI 6, at hl7core/hl7core_schema.h from ABI 7 (ISS-384)
+    # the pinned schema header: beside hl7core_c.h up to ABI 6, at hl7core/hl7core_schema.h in ABI 7 (ISS-384), at
+    # hl7core/generated/records/hl7core_schema.h from ABI 8 (the path the live header includes)
     set(pin_schema ${dir}/hl7core_schema.h)
-    if(EXISTS ${dir}/hl7core/hl7core_schema.h)
+    if(EXISTS ${dir}/hl7core/generated/records/hl7core_schema.h)
+        set(pin_schema ${dir}/hl7core/generated/records/hl7core_schema.h)
+    elseif(EXISTS ${dir}/hl7core/hl7core_schema.h)
         set(pin_schema ${dir}/hl7core/hl7core_schema.h)
     endif()
     add_test(NAME abi_compat_${tag}_surface

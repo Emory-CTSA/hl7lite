@@ -16,10 +16,10 @@ anything other than `hl7c_*`; `abi_surface_detects_foreign_export` proves that c
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
-Baseline: `eval/tests/core/compat/abi7/` holds the frozen `hl7core_c.h` / `hl7core/hl7core_schema.h` of ABI 7 and its own old client and
-stand-ins (README there); `compat/abi6/` and `compat/abi5/` (headers, client, stand-ins as written for those ABIs) are skipped
-from ABI 7 and ABI 6 on. The entries below are named for ABI 6 as they were written; at ABI 7 read `abi7`, and the detection test
-runs `abi7/older_lib_shim.c` (an ABI 6 library, refused; the ABI 7 shape; a non-hl7core module).
+Baseline: `eval/tests/core/compat/abi8/` holds the frozen `hl7core_c.h` / `hl7core/generated/records/hl7core_schema.h` of ABI 8 and
+its own old client and stand-ins (README there); `compat/abi7/`, `compat/abi6/` and `compat/abi5/` (headers, client, stand-ins as
+written for those ABIs) are skipped from ABI 8, 7 and 6 on. The entries below are named for ABI 6 as they were written; at ABI 8
+read `abi8`, and the detection test runs `abi8/older_lib_shim.c` (an ABI 7 library, refused; the ABI 8 shape; a non-hl7core module).
 ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 - `abi_compat_abi6`: `compat_client` (C11, include path = the pinned dir only; a `__has_include` guard fails the build if the live
   dir is visible; linked `LINK_ONLY` to the current `hl7core_c`) runs the old-client flows on `eval/tests/fixtures` (identity and enum
@@ -44,7 +44,9 @@ may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails,
 
 ## ABI 8 (current; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
 The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows
-the header; `compat/abi7/` stays as written and is skipped from ABI 8 on.
+the header; compat baseline `eval/tests/core/compat/abi8/` pinned after validation (ctest `abi_compat_abi8`, `_surface`,
+`_detects_break`, `abi_compat_older_library_detection` refusing an ABI 7 stand-in); `compat/abi7/` stays as written and is
+skipped from ABI 8 on.
 - Removed (ISS-409): `hl7c_split_buffer`, `HL7C_SPLIT_AUTO/BLANK/MLLP/MSH`, `HL7C_ENUM_SPLIT`, and the frozen private copy
   `cabi/src/split_abi7.cpp` (the CON-010 exception ends). Buffer splitting is `hl7io_split_buffer` (`hl7core/io/split.h`, tools/io,
   not installed); the benchmark glue (`eval/benches/glue`) links `libhl7core_split.a` and exports `hl7io_*` beside `hl7c_*`.

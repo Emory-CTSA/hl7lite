@@ -12,3 +12,5 @@ Each baseline directory holds its own old client and stand-ins, so an earlier AB
   `hl7c_extractor_*` call), the ABI 7 shape, a non-hl7core module.
 
 Pinning and skipping follow `../abi6/README.md`: CMake registers the `compat/abi*/` whose `HL7C_ABI_VERSION` equals the live one.
+
+Skipped from ABI 8 on (baseline `../abi8/`).

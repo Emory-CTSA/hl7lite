@@ -1,0 +1,406 @@
+/* hl7core plain-C ABI (DES-013, REQ-027). Struct-of-arrays access to record batches.
+ *
+ * Ownership: a batch owns all of its memory until hl7c_batch_free; every pointer in an hl7c_span stays
+ * valid until then and nothing is transferred to the caller. Data is host byte order.
+ * Errors (one style, ABI 6): every call that can fail returns an hl7c_status {code, position}; code is an hl7c_result,
+ * position the offending argument ordinal, record, column, child or message index (or -1); it is never text taken from
+ * input. hl7c_session_add / hl7c_session_add_many report a message's own problems (rejects, counted errors) in its
+ * hl7c_outcome, not in the status. The calls that return a value directly cannot fail: version, schema text, free,
+ * reset, and the plain getters below (a NULL handle gives 0 or "").
+ * Column addressing: `col` is a top-level column; `child` is -1 for the column itself, else the index of
+ * one of its child columns (list<T>: child 0 is the item column; extras: children 0..6 are
+ * segment, set_id, field, repetition, component, subcomponent, raw).
+ * Buffers per column (ptr NULL and len 0 where a buffer does not apply):
+ *   validity: LSB-first bitmap, bit set = present; only for nullable top-level columns
+ *   data:     fixed scalar -> len values of elem_size bytes; string/bytes -> arena, len bytes
+ *   offsets:  string/bytes/list/extras -> len = values+1 int64 (byte offsets into the arena, or item
+ *             indexes into the child column)
+ */
+#ifndef HL7CORE_C_H
+#define HL7CORE_C_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "hl7core/generated/records/hl7core_schema.h"   /* frugal: ISS-384 resolves with only -I<prefix>/include */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32) && defined(HL7C_BUILDING_SHARED) /* building libhl7core-c (DLL) */
+#define HL7C_API __declspec(dllexport)
+#elif defined(_WIN32) && defined(HL7C_SHARED) /* consumer of the DLL (set by hl7core::hl7core_c_shared) */
+#define HL7C_API __declspec(dllimport)
+#elif defined(_WIN32) /* static hl7core_c */
+#define HL7C_API
+#else
+#define HL7C_API __attribute__((visibility("default")))
+#endif
+
+/* HL7C_DEPRECATED(msg) goes before HL7C_API: a deprecated function stays in the ABI until the next bump (ISS-409). */
+#if defined(__cplusplus) && __cplusplus >= 201402L
+#define HL7C_DEPRECATED(msg) [[deprecated(msg)]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define HL7C_DEPRECATED(msg) __attribute__((deprecated(msg)))
+#elif defined(_MSC_VER)
+#define HL7C_DEPRECATED(msg) __declspec(deprecated(msg))
+#else
+#define HL7C_DEPRECATED(msg)
+#endif
+
+#define HL7C_ABI_VERSION 8   /* frugal: ISS-208, ISS-369 */
+/* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
+   4: legacy rows (hl7c_rows_*, hl7c_extract_message); 5: bed-centric sessions (hl7c_profile_*, hl7c_session_*,
+   hl7c_split_buffer; ISS-132); 6: legacy rows and the five legacy records removed, records renamed (hl7c_record),
+   one name enumeration (hl7c_enum_name), one counter enumeration, hl7c_session_add_many, one take() form;
+   7: hl7c_profile* -> hl7c_site*, hl7c_extractor_* -> hl7c_parse_plan_extractor_*, the site (multi-output) extractor
+   (hl7c_parse_plan_extractor_open, _store_outputs; ISS-358, ISS-368);
+   8: hl7c_split_buffer, HL7C_SPLIT_* and HL7C_ENUM_SPLIT removed (ISS-409); HL7C_NO_EXTRAS (ISS-405); the message handle
+   hl7c_message_* (REQ-077, ISS-432); hl7c_validate_* (REQ-076, DES-058); coding_* site error names removed (ISS-403)
+   (docs/ABI_CHANGES.md) */
+
+typedef enum hl7c_result {
+  HL7C_OK = 0,
+  HL7C_E_ARG = 1,      /* null pointer; position = argument ordinal */
+  HL7C_E_RANGE = 2,    /* record, column, child or index out of range; position = that index */
+  HL7C_E_NOMEM = 3,
+  HL7C_E_INTERNAL = 4,
+  HL7C_E_SITE = 5,     /* site JSON rejected; position = -1 */
+  HL7C_E_PARSE = 6,    /* message rejected by parse(); position = byte offset */
+  HL7C_E_BINDING = 7   /* extractor bindings do not cover the batch columns; position = the column */
+} hl7c_result;
+
+typedef struct hl7c_status {
+  int32_t code;        /* hl7c_result */
+  int64_t position;
+} hl7c_status;
+
+typedef struct hl7c_batch hl7c_batch;
+
+typedef struct hl7c_span {
+  const void* ptr;
+  int64_t len;
+  int32_t elem_size;
+} hl7c_span;
+
+typedef struct hl7c_column_desc {
+  const char* name;     /* valid for the life of the library */
+  int32_t type;         /* hl7c_type */
+  int32_t elem_type;    /* element type for HL7C_T_LIST, else equal to type */
+  int32_t nullable;
+  int32_t is_list;      /* HL7C_T_LIST or HL7C_T_EXTRAS */
+  int32_t child_count;
+  int32_t elem_width;   /* bytes per value for fixed scalars, else 0 */
+} hl7c_column_desc;
+
+/* frugal: REQ-027 */
+HL7C_API int32_t hl7c_abi_version(void);
+/* The schema.json text (not necessarily NUL-terminated beyond *len; it is NUL-terminated in practice). */
+HL7C_API const char* hl7c_schema_json(int64_t* len);
+
+/* Names of the ABI's enumerations (static text, valid for the life of the library): index 0.. until NULL. NULL for an
+ * unknown group or an index out of range. A plain value-return getter, like hl7c_site_name: value-return getters
+ * are exempt from the one-status-style rule (every fallible call that can fail for another reason returns hl7c_status).
+ * Every group is contiguous from 0 and non-empty except HL7C_ENUM_TIME, which has retired slots (see there): for it a
+ * NULL below the group's last name is a gap, not the end. Groups 2..7 are ABI 6 additive (ISS-225), 8..9 too (ISS-232), 10..11 (ISS-242).
+ * Group 5 is retired at ABI 8 (was HL7C_ENUM_SPLIT; ISS-409): every index gives NULL. */
+typedef enum hl7c_enum_group {
+  HL7C_ENUM_RECORD = 0,        /* hl7c_record: record names (HL7C_RECORD_COUNT of them) */
+  HL7C_ENUM_SESSION_ERROR = 1, /* session error codes of hl7c_outcome.error (HL7C_SESSION_OK, HL7C_SESSION_UTF8, ...) */
+  HL7C_ENUM_SITE_ERROR = 2,    /* hl7c_site_error.code (SiteErr) */
+  HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
+  HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
+                                  6 "text", 7 "fill" (not bindable), 8 "row_ordinal" .. 11 "record_length") */
+  HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
+                                  message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
+  HL7C_ENUM_TIME = 7,          /* time error codes (TimeErr, the dt err_class and session time.* names), values 0..9;
+                                  slots 7 and 8 are retired (ISS-119) and return NULL while 9 "no_zone" is a name: the one
+                                  group with a gap. 0 is "ok" (never counted). */
+  HL7C_ENUM_SN_COMPARATOR = 8, /* SN.1 comparator codes of an SN column group (not an HL7 numbered table): the text by code,
+                                  0 "" (none), 1 "<", 2 "<=", 3 "=", 4 ">=", 5 ">", 6 "<>" */
+  HL7C_ENUM_SN_SEPARATOR = 9,  /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
+                                  3 "/", 4 ".", 5 ":" */
+  HL7C_ENUM_WARN = 10,         /* the per-message warning counts of hl7c_outcome.warn (HL7C_WARN_COUNT of them): 0 "dropped_no_pid",
+                                  1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects) */
+  HL7C_ENUM_FAMILY = 11,       /* hl7c_kind_info.family: 0 "bed", 1 "adt", 2 "patient" */
+  HL7C_ENUM_VALIDATE = 12,     /* hl7c_validate_issue.code names (ABI 8): 0 "unknown_version" .. 14 "bad_cq" */
+  HL7C_ENUM_PARSE_ERROR = 13   /* hl7c_message_error codes (ABI 8): 0 "ok", "empty", "not_msh", "msh_too_short", "bad_separators",
+                                  "too_large" */
+} hl7c_enum_group;
+HL7C_API const char* hl7c_enum_name(hl7c_enum_group group, uint32_t index);
+
+HL7C_API hl7c_status hl7c_batch_create(int32_t record, hl7c_batch** out); /* empty batch of an hl7c_record */
+HL7C_API void hl7c_batch_free(hl7c_batch* b); /* NULL is a no-op */
+
+HL7C_API int64_t hl7c_batch_row_count(const hl7c_batch* b);
+HL7C_API int32_t hl7c_batch_column_count(const hl7c_batch* b);
+HL7C_API hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out);
+HL7C_API hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out);
+HL7C_API hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
+HL7C_API hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out);
+
+/* ---- Plan extractor (REQ-067, DES-041; docs/EXTRACT_WIRING.md) ----
+ * A custom batch is a column table (hl7c_column_spec); the last-bound extras column has type HL7C_T_EXTRAS.
+ * An extractor owns its site (time zone), a message buffer and a cumulative report. Bind (segment, field)
+ * to `ncols` consecutive columns of the batch, bind the extras column, then store messages. Every column of
+ * the batch must be covered by exactly one binding or be the extras column (checked at store time:
+ * HL7C_E_BINDING, position = the first uncovered column). hl7c_parse_plan_extractor_store appends the row(s) and ends them. */
+typedef struct hl7c_parse_plan_extractor hl7c_parse_plan_extractor;
+
+typedef struct hl7c_column_spec {
+  const char* name;     /* copied */
+  int32_t type;         /* hl7c_type */
+  int32_t elem_type;    /* element type for HL7C_T_LIST, else equal to type */
+  int32_t nullable;
+} hl7c_column_spec;
+
+HL7C_API hl7c_status hl7c_batch_create_columns(const hl7c_column_spec* cols, int32_t n, hl7c_batch** out);
+
+/* site_json NULL: UTC. len < 0: NUL-terminated. HL7C_E_SITE when the site JSON is rejected. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_create(const char* site_json, int64_t len, hl7c_parse_plan_extractor** out);
+HL7C_API void hl7c_parse_plan_extractor_free(hl7c_parse_plan_extractor* e); /* NULL is a no-op */
+/* segment: 1..4 ASCII characters (e.g. "OBX"); field: 1-based HL7 field number; plan entries take column groups in order. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_bind(hl7c_parse_plan_extractor* e, const char* segment, int32_t field, int32_t col, int32_t ncols);
+/* Item kinds (ISS-108, = ParsePlanExtractor::StoreBinding::Kind). PARTITION_KEY: ncols 4 = code groups for MSH-9.1 (0076), MSH-9.2 (0003);
+ * DICT_*: ncols 1, a nullable uint16 column = dictionary index of the whole field text (0 absent, 1 full -> text, 2+ position). */
+#define HL7C_ITEM_DICT_OBX3 1
+#define HL7C_ITEM_DICT_OBX6 2
+#define HL7C_ITEM_DICT_MSH3 3
+#define HL7C_ITEM_DICT_MSH4 4
+#define HL7C_ITEM_PARTITION_KEY 5
+/* Row metadata (ABI 6 additive; frugal: ISS-283): ncols 1, written for every row of a store call. ROW_ORDINAL (int32): 0.. per call;
+ * ROW_SEGMENT (int32): the row's segment index, -1 for a row with no segment; RECORD_OFFSET (int64): the call's source_offset;
+ * RECORD_LENGTH (int32): the call's len. Another column type: HL7C_E_BINDING at the column. 6 "text" and 7 "fill" are named by
+ * HL7C_ENUM_ITEM_KIND but not bindable (HL7C_E_RANGE, position = kind). */
+#define HL7C_ITEM_ROW_ORDINAL 8
+#define HL7C_ITEM_ROW_SEGMENT 9
+#define HL7C_ITEM_RECORD_OFFSET 10
+#define HL7C_ITEM_RECORD_LENGTH 11
+HL7C_API hl7c_status hl7c_parse_plan_extractor_bind_kind(hl7c_parse_plan_extractor* e, int32_t kind, int32_t col, int32_t ncols);
+/* Dictionary options, OFF by default: bit 0 OBX-3, 1 OBX-6, 2 MSH-3, 3 MSH-4. Dictionaries persist across messages until cleared. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_set_dictionaries(hl7c_parse_plan_extractor* e, int32_t flags);
+HL7C_API void hl7c_parse_plan_extractor_clear_dictionaries(hl7c_parse_plan_extractor* e);
+/* Text of dictionary entry `index` of a HL7C_ITEM_DICT_* kind; *text valid until the next store or clear; out of range -> *len 0. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len);
+/* D5 (ISS-405, ABI 8): set_extras(e, HL7C_NO_EXTRAS): the binding has no extras column; every batch column must be covered by an
+ * item (else HL7C_E_BINDING, position = the column); undecoded parts and unbound fields are counted, not stored (value counts per
+ * ISS-278). Any other negative col: HL7C_E_RANGE. set_extras never called: store -> HL7C_E_BINDING, position -1. */
+#define HL7C_NO_EXTRAS (-1)
+HL7C_API hl7c_status hl7c_parse_plan_extractor_set_extras(hl7c_parse_plan_extractor* e, int32_t col);
+/* One row per message (row_segment NULL) or one row per occurrence of row_segment (e.g. "OBX"; a message without it gives one row),
+ * with the record's byte offset in its source, written to HL7C_ITEM_RECORD_OFFSET. len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
+ * position 3. ABI 6 additive. frugal: ISS-283 */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
+                                          int64_t source_offset);
+/* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)
+ * as "key" or "group.key" = value, in this order: records, rows, typed, extras, undecoded, escaped_names, dict_full (text-dictionary
+ * overflows), then numbers.{bad,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (first_too_wide_index: batch row of the first
+ * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none), then (ISS-271,
+ * additive) bad_utf8 (string cells with invalid UTF-8 under untrusted text, stored null or empty), first_bad_utf8_index and
+ * first_bad_utf8_pos (as the first_too_wide pair, -1 none), then (ISS-269, additive) time.<name> for every nonzero time counter
+ * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name.
+ * *name is valid until the next store, reset_report or counter call
+ * that rebuilds the list. Added in ABI 6 (additive). */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e, int32_t i, const char** name, int64_t* value);
+HL7C_API void hl7c_parse_plan_extractor_reset_report(hl7c_parse_plan_extractor* e);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly of the extractor's own time
+ * stream, during the store call that counts it; line (NUL-terminated, valid only during the call) names the counter, the message
+ * (batch row) and the field, never a time value (docs/DESIGN.md). fn NULL: off (the default). NULL e: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_set_debug_log(hl7c_parse_plan_extractor* e, void (*fn)(void* user, const char* line), void* user);
+
+/* ---- Bed-centric sessions (ABI 5, renamed at ABI 6; ISS-132, REQ-068; hl7core/parse/session.hpp, docs/HL7CORE_PY.md) ----
+ * A site handle is immutable and may be shared by any number of sessions and threads; a session holds its own reference,
+ * so the site may be freed first. A session (message buffer, recipe resolver, DST fold stream, batches, report) is used
+ * by one thread at a time. Message kinds come from the site `dispatch` + `kinds` blocks, by name; no site literal here.
+ * Outputs of hl7c_session_take: the bed kinds (records numeric_sample, alarm, waveform_segment; the association
+ * bed_to_observation), then adt_event, patient_to_bed, message_unrouted and message_error. Nothing is merged or joined.
+ * Timestamps are int64 UTC epoch ns; a null value has its validity bit clear (its data slot is 0, not a sentinel). */
+typedef struct hl7c_site hl7c_site;
+typedef struct hl7c_session hl7c_session;
+
+typedef struct hl7c_site_error {   /* detail of an HL7C_E_SITE status */
+  int32_t code;        /* SiteErr value (0 ok) */
+  const char* name;    /* its name, static text ("ok", "missing_key", ...) */
+  int64_t offset;      /* json_syntax only: byte offset */
+  char path[256];      /* JSON pointer of the offending node ("/kinds"), NUL-terminated, truncated to fit */
+} hl7c_site_error;
+
+#define HL7C_FAMILY_BED 0
+#define HL7C_FAMILY_ADT 1
+#define HL7C_FAMILY_PATIENT 2   /* reserved: counted delayed_kind, no rows */
+
+typedef struct hl7c_kind_info {   /* a message kind of the profile (`kinds.<k>`) */
+  const char* name;     /* profile kind name; valid for the life of the profile handle */
+  const char* record;   /* `kinds.<k>.record` (numeric_sample, alarm, waveform_segment, adt_event, lab_result) */
+  int32_t family;       /* HL7C_FAMILY_* */
+  int32_t record_id;    /* the hl7c_record of its batches, or -1 (patient family) */
+} hl7c_kind_info;
+
+/* Loads and validates a site JSON (len < 0: NUL-terminated); a site without a `kinds` block is rejected
+ * (missing_key at /kinds). HL7C_E_SITE with *error filled (error may be NULL).
+ * A CPU that lacks the instruction set this build was compiled for (ISS-406) makes this call, hl7c_session_create and the
+ * parse-plan extractor create / open return HL7C_E_INTERNAL; hl7c_site_load then also fills error->name = "isa" and
+ * error->path with the text ("needs x86-64-v3 (AVX2)"). */
+HL7C_API hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_site_error* error);
+HL7C_API void hl7c_site_free(hl7c_site* p); /* NULL is a no-op */
+HL7C_API const char* hl7c_site_name(const hl7c_site* p);  /* "" for NULL */
+HL7C_API const char* hl7c_site_zone(const hl7c_site* p);  /* IANA zone, "" for none or a fixed offset */
+/* frugal: ISS-245. Returns 1 and sets *minutes (-1439..1439, east of UTC positive) when the profile's zone is a fixed offset;
+ * 0 for a named zone, no zone, or NULL p / minutes (*minutes is set to 0 when non-NULL). Complements hl7c_site_zone. */
+HL7C_API int32_t hl7c_site_fixed_offset(const hl7c_site* p, int32_t* minutes);
+HL7C_API int32_t hl7c_site_kind_count(const hl7c_site* p);
+HL7C_API hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_info* out);
+
+#define HL7C_SESSION_NO_PATIENT_TO_BED 1  /* flags: no patient_to_bed observations */
+#define HL7C_SESSION_NO_ADT 2             /* flags: no adt_event rows */
+/* kinds: nkinds bed kind names to emit (NULL / 0: every bed kind of the profile); HL7C_E_RANGE, position = the index of a
+ * name that is not a bed kind of the profile. */
+HL7C_API hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
+                                         hl7c_session** out);
+HL7C_API void hl7c_session_free(hl7c_session* s); /* NULL is a no-op */
+HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds emitted, profile order; 0 for NULL */
+/* *name = profile kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */
+HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name);
+
+/* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3 and 11 rejects (nothing stored,
+ * the fold stream unchanged), the rest counted only. */
+#define HL7C_SESSION_OK 0
+#define HL7C_SESSION_UTF8 1
+#define HL7C_SESSION_PARSE 2
+#define HL7C_SESSION_MULTIPLE_MSH 3
+#define HL7C_SESSION_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
+#define HL7C_SESSION_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
+
+#define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
+
+typedef struct hl7c_outcome {
+  const char* kind;        /* the message's kind name (not NUL-terminated); valid until the next add on the session */
+  int64_t kind_len;
+  const char* control_id;  /* MSH-10, same lifetime */
+  int64_t control_id_len;
+  int32_t error;           /* HL7C_SESSION_OK or a reject code */
+  int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
+  int64_t patient_to_bed;  /* patient_to_bed observations stored */
+  int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
+} hl7c_outcome;
+
+/* source_offset: the message's byte offset in its source (column source_offset). out may be NULL. */
+HL7C_API hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
+/* n messages msgs[i] of lens[i] bytes in order, message i with source_offset offsets[i] (as hl7c_session_add; offsets NULL:
+ * message i gets source_offset i); out: NULL or n outcomes (their pointers valid until the next add). A failure
+ * (HL7C_E_NOMEM / HL7C_E_INTERNAL) has position = the message index; earlier messages stay added. */
+HL7C_API hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,
+                                           const int64_t* offsets, size_t n, hl7c_outcome* out);
+
+/* hl7c_split_buffer and HL7C_SPLIT_* were removed at ABI 8 (ISS-409): buffer splitting is test and tool support
+ * (hl7core/io/split.h, hl7io_split_buffer, in the source tree under tools/io). */
+/* Starts a new DST fold-resolution stream (a new file); a session starts with none. */
+HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
+/* Moves the batches out: n must be bed_count + HL7C_SESSION_TAKE_FIXED, else HL7C_E_RANGE. out[i] for i < bed_count = the
+ * batch of bed kind i, then adt_event, patient_to_bed, message_unrouted, message_error. Each is a new batch the caller
+ * frees; the session starts new, empty ones. A freed batch's buffers go back to its session for a later take to reuse
+ * (ISS-237); batches may be freed on any thread, before or after the session. */
+#define HL7C_SESSION_TAKE_FIXED 4
+HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
+
+/* Cumulative counters until hl7c_session_reset_report (docs/HL7CORE_PY.md section 2, Report), one enumeration: counter i
+ * (0.. until HL7C_E_RANGE, position = i) as "group.key" = value. Groups in this order, keys sorted within a group:
+ *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
+ *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
+ *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
+ *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
+ *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
+ *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
+ *   different); bad_utf8 (no group, last: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive).
+ *   *name is valid until the next add, take or reset_report. */
+HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
+HL7C_API void hl7c_session_reset_report(hl7c_session* s);
+/* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that
+ * counts it (the message's successful end); line as hl7c_parse_plan_extractor_set_debug_log, the message named by its ordinal since
+ * hl7c_session_reset_report. fn NULL: off (the default). NULL s: HL7C_E_ARG position 0. */
+HL7C_API hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, const char* line), void* user);
+
+/* ---- Site (multi-output) extractor (ABI 7; ISS-358, docs/EXTRACT_WIRING.md) ----
+ * The extractor of a site handle: one message goes into the caller's batches, one per output, with the rows the site layer
+ * derives (what hl7c_session_add does into a session's own batches). The same handle type as the plan extractor;
+ * hl7c_parse_plan_extractor_free, _counter (the keys of hl7c_session_counter), _reset_report and _set_debug_log serve both. A
+ * plan-mode call (bind,bind_kind, set_dictionaries, dictionary_text, set_extras, store) on a site extractor and a site
+ * call (output_*, store_outputs, reset_stream) on a plan extractor return HL7C_E_ARG, position 0.
+ * outputs: n names of the outputs to emit, any order, none twice: the site's bed kinds and adt_event, patient_to_bed,
+ * message_unrouted, message_error (the HL7C_ENUM_TAKE names). NULL / 0: every output in hl7c_session_take order. An unknown
+ * or repeated name: HL7C_E_RANGE, position = its index. An output left out is not emitted (a bed kind, adt_event and
+ * patient_to_bed rows are not derived; rejects and unrouted rows are counted but their rows are dropped). */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* const* outputs, int32_t n,
+                                                    hl7c_parse_plan_extractor** out);
+HL7C_API int32_t hl7c_parse_plan_extractor_output_count(const hl7c_parse_plan_extractor* e);   /* 0 for NULL or a plan extractor */
+/* *name = output i (valid for the life of e); HL7C_E_RANGE, position = i. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_output_name(const hl7c_parse_plan_extractor* e, int32_t i, const char** name);
+/* One message appended to batches[i] for output i (output_count batches, each of the output's record and none twice, else
+ * HL7C_E_ARG position 4; the caller owns them and reads them with the hl7c_column_* calls). source_offset, rejects and *out as
+ * hl7c_session_add (a reject is in out->error, not in the status; out may be NULL). */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_store_outputs(hl7c_parse_plan_extractor* e, const char* msg, int64_t len,
+                                                             int64_t source_offset, hl7c_batch* const* batches, hl7c_outcome* out);
+/* A new DST fold-resolution stream, as hl7c_session_reset_stream. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extractor* e);
+
+/* ---- Message (ABI 8; REQ-077, ISS-432) ----
+ * A parsed index over the CALLER'S buffer: keep buf alive and unchanged until the next parse on this handle or its free; every
+ * hl7c_span returned points into buf (elem_size 1). Absent (segment/field/part out of range): ptr NULL, len 0; present but
+ * empty: ptr non-NULL, len 0. One thread parses at a time; const calls may run concurrently while no parse runs. A handle
+ * reuses its index capacity across parses (no allocation in steady state). Argument positions are 0-based ordinals. */
+typedef struct hl7c_message hl7c_message;
+#define HL7C_MESSAGE_NO_ESCAPE_SCAN 1   /* parse flag: skip the escape and repetition scans (has_rep then true everywhere) */
+HL7C_API hl7c_status hl7c_message_create(hl7c_message** out);   /* HL7C_E_INTERNAL on a CPU without the build's ISA (ISS-406) */
+HL7C_API void hl7c_message_free(hl7c_message* m);                /* NULL is a no-op */
+/* BOM / single MLLP frame stripped as parse(); HL7C_E_PARSE, position = byte offset (code: hl7c_message_error); unknown flag
+ * bits: HL7C_E_ARG position 3; NULL buf: HL7C_E_ARG position 1; len < 0: HL7C_E_ARG position 2. A failed parse leaves the handle
+ * empty (count 0). */
+HL7C_API hl7c_status hl7c_message_parse(hl7c_message* m, const char* buf, int64_t len, int32_t flags);
+HL7C_API int32_t hl7c_message_error(const hl7c_message* m);          /* Err of the last parse (0 ok; HL7C_ENUM_PARSE_ERROR); 0 for NULL */
+HL7C_API int64_t hl7c_message_segment_count(const hl7c_message* m);  /* 0 for NULL / failed / never parsed */
+HL7C_API hl7c_status hl7c_message_body(const hl7c_message* m, hl7c_span* out);   /* buf after BOM/MLLP removal; absent when empty */
+/* seg out of range (incl. negative): absent, HL7C_OK. */
+HL7C_API hl7c_status hl7c_message_segment_name(const hl7c_message* m, int64_t seg, hl7c_span* out);
+/* name: 1..4 bytes, NUL-terminated (else HL7C_E_ARG position 1); from < 0: HL7C_E_RANGE, position = from; *index = -1 when none. */
+HL7C_API hl7c_status hl7c_message_find_segment(const hl7c_message* m, const char* name, int64_t from, int64_t* index);
+HL7C_API int32_t hl7c_message_field_count(const hl7c_message* m, int64_t seg);   /* HL7 numbering (MSH counts MSH-1); 0 out of range */
+/* 1-based HL7 positions; 0 = whole at that level: field 0 = the whole segment (absent when rep, comp or sub is nonzero), rep 0 =
+ * the whole field (all repetitions), comp 0 = the whole repetition, sub 0 = the whole component; a 0 level is not split, so the
+ * next level splits the unsplit text. MSH-1 and MSH-2 are never split (rep/comp/sub <= 1: the field, > 1: absent). seg out of
+ * range (incl. -1 from find_segment): absent, HL7C_OK. Negative field/rep/comp/sub: HL7C_E_RANGE, position = the value. Raw
+ * text: no unescaping. */
+HL7C_API hl7c_status hl7c_message_get(const hl7c_message* m, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub,
+                                      hl7c_span* out);
+
+/* ---- Validation (ABI 8; REQ-076, DES-058) ----
+ * A validator holds the built-in field-rule table; immutable, shared by any number of threads. It checks a parsed message
+ * (hl7c_message_*): the parse stays outside the validation call. */
+typedef struct hl7c_validator hl7c_validator;
+typedef struct hl7c_validate_issue {   /* = hl7core::ValidationIssue (12 bytes) */
+  uint32_t segment;   /* segment index */
+  uint32_t offset;    /* byte offset into hl7c_message_body */
+  uint16_t field;     /* HL7 field number (0: the segment) */
+  uint8_t code;       /* HL7C_ENUM_VALIDATE */
+  uint8_t reserved;
+} hl7c_validate_issue;
+#define HL7C_VALIDATE_ERROR 0
+#define HL7C_VALIDATE_WARNING 1
+HL7C_API hl7c_status hl7c_validate_create(hl7c_validator** out);   /* HL7C_E_INTERNAL on a CPU without the build's ISA (ISS-406) */
+HL7C_API void hl7c_validate_free(hl7c_validator* v);                /* NULL is a no-op */
+HL7C_API int32_t hl7c_validate_severity(int32_t code);              /* HL7C_VALIDATE_ERROR / _WARNING, -1 unknown */
+/* counts[0..ncounts): issues per code (extra slots 0; codes >= ncounts not reported; counts NULL with ncounts 0 ok, else NULL:
+ * HL7C_E_ARG position 2; ncounts < 0: HL7C_E_ARG position 3). Up to cap issues in message order into issues (NULL with cap 0 =
+ * counts only; cap < 0 or NULL with cap > 0: HL7C_E_ARG position 4); *kept = issues written (kept may be NULL); truncated when
+ * the sum of counts > *kept. m NULL or not successfully parsed: HL7C_E_ARG position 1. Never allocates. */
+HL7C_API hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_message* m, uint64_t* counts, int32_t ncounts,
+                                           hl7c_validate_issue* issues, int64_t cap, int64_t* kept);
+
+/* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
+ * eval/benches/c/include/hl7core/eval/benches/c/scan_c.h); they are not part of this ABI. */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
