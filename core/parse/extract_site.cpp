@@ -274,6 +274,7 @@ struct ParsePlanExtractor::SiteLayer {
   RecordBatch* curb_ = nullptr;
   const Header* curh_ = nullptr;
   FixedVals fx_;          // frugal: ISS-357  the adt_event / patient_to_bed / message_* row in hand (store_fixed)
+  std::string err_text_;  // frugal: ISS-401  backs fx_.text of a reject row (reused; the row is stored before the next put_message)
   std::array<std::string_view, schema::kMaxColumns> given_{};   // frugal: ISS-357  store_fixed's field texts
   const Header hnone_{};  // curh_ of a message_* row (no header)
   const Message empty_{}; // frugal: ISS-357  the message of a message_error row whose text did not parse: every text item null
@@ -770,9 +771,8 @@ struct ParsePlanExtractor::SiteLayer {
       }
     }
     fx_.code = session_err_name(code);
-    std::string text;
-    fx_.truncated = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), text);
-    fx_.text = text;
+    fx_.truncated = error_text(msg, static_cast<std::size_t>(prof_->error_text_max_bytes), err_text_);
+    fx_.text = err_text_;
     store_fixed(b, parsed ? msg_ : empty_, hnone_, 0, source_offset, parsed && trusted_, false);   // a reject: MSH may repeat
   }
 
