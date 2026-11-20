@@ -23,6 +23,7 @@ namespace hl7core::detail {
 // frugal: ISS-410
 inline constexpr std::size_t kBoundaryBlock = 32;
 
+// frugal: REQ-016
 inline void lf_cr_masks(const char* p, std::uint64_t& ml, std::uint64_t& mc) {
   const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
   ml = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\n'))));
