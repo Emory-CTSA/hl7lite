@@ -70,3 +70,4 @@ each gated on a quiet machine; (7) docs (S2 warning in HL7CORE_PY.md, D5 ABI 8 c
 - C++ comments in core/, cabi/, bindings/python/src still say "profile" in the site sense.
 - docs/FIELD_ENGINES.md, docs/FIELD_PLANS.md are generated (tools/codegen/render_field_tables.py): emitter wording + regenerate.
 - ISS-100, ISS-105 titles say "parse_plan_routing on/off" where the bench mode is `--router`.
+- Batch-B/S1 follow-ups (owner 2026-11-19): S1 rewrite quadratic case -> prune dead (state, position) pairs within one replace_all (bitmap program x field bits), step-ratio regression test; S6(b) cost accepted (vitals g100 +0.22%, g1 +0.36%); S6(b) kOutlier=8, kWindow=16, kMinRows=64 become named, documented policy constants (the running average is the derived part); S5 deviation accepted (past the cap a new OBX-3 text gets an entry but no lookup slot; memo clears at message start).
