@@ -377,7 +377,7 @@ ParsePlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t
   if (const ValueRule* r = rule_for(m, seg, field, &at))
     return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
   const PlanRoutingTable& rt = PlanRoutingTable::builtin();
-  const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view());
+  const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view(), prof_->default_version_index());   // frugal: ISS-410
   const std::uint32_t tag = m.tag(seg);
   if (tag == segment_tag("OBX") && field == 5) return rt.type_plan(v, m.field(seg, 2));
   return rt.engine_parse_plan(v, tag, field);

@@ -33,6 +33,12 @@ const std::vector<std::string>* Table::find(std::string_view key) const {
   return it != rows.end() && it->first == key ? &it->second : nullptr;
 }
 
+// frugal: ISS-410
+unsigned Site::default_version_index() const {
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
+  return default_version.empty() ? rt.latest_version() : rt.version_index(default_version);
+}
+
 std::uint32_t Site::table_index(std::string_view n) const {
   for (std::size_t i = 0; i < tables.size(); ++i)
     if (tables[i].name == n) return static_cast<std::uint32_t>(i);
@@ -107,9 +113,18 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
 
 // frugal: ISS-146
 bool Loader::options(Value v) {
-  return object_with(v, {"error_text_max_bytes"}) &&
-         fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff)});
+  bool has_ver = false;
+  if (!object_with(v, {"error_text_max_bytes", "default_version"}) ||
+      !fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff),
+                  Fld::text("default_version", p_.default_version, false, &has_ver)}))
+    return false;
+  if (has_ver && PlanRoutingTable::builtin().version_find(p_.default_version) < 0) {   // frugal: ISS-410
+    Seg s(*this, "default_version");
+    return fail(SiteErr::bad_value);
+  }
+  return true;
 }
+
 
 // frugal: ISS-267
 bool Loader::tz(Value v) {

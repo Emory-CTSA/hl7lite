@@ -322,6 +322,10 @@ struct Site {
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
   // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.
   std::int64_t error_text_max_bytes = 1048576;  // frugal: ISS-146
+  // options.default_version (ISS-410): the HL7 version ("2.5.1") whose tables an empty or unknown MSH-12 uses; empty: the latest
+  // generated version. Checked at load against the generated version tables.
+  std::string default_version;
+  unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
   std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject
   bool rejects_on(Reject r) const { return (rejects >> static_cast<unsigned>(r)) & 1u; }

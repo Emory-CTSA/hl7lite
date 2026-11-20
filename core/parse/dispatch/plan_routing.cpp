@@ -220,7 +220,8 @@ const PlanRoutingTable& PlanRoutingTable::builtin() {
   return t;
 }
 
-unsigned PlanRoutingTable::version_index(std::string_view msh12) const {
+// frugal: ISS-410  the table of the MSH-12 text, or -1 when none has that name
+int PlanRoutingTable::version_find(std::string_view msh12) const {
   char want[8] = {'v'};
   std::size_t n = 1;
   for (const char c : msh12) {
@@ -229,12 +230,15 @@ unsigned PlanRoutingTable::version_index(std::string_view msh12) const {
     want[n++] = c;
   }
   const std::string_view w(want, n);
-  unsigned fallback = vers_.empty() ? 0 : static_cast<unsigned>(vers_.size() - 1);
-  for (unsigned i = 0; i < vers_.size(); ++i) {
-    if (w == vers_[i].name) return i;
-    if (vers_[i].name == "v251") fallback = i;
-  }
-  return fallback;
+  for (unsigned i = 0; i < vers_.size(); ++i)
+    if (w == vers_[i].name) return static_cast<int>(i);
+  return -1;
+}
+
+// frugal: ISS-410
+unsigned PlanRoutingTable::version_index(std::string_view msh12, unsigned fallback) const {
+  const int i = version_find(msh12);
+  return i >= 0 ? static_cast<unsigned>(i) : fallback;
 }
 
 int PlanRoutingTable::plan_id(std::string_view name) const {

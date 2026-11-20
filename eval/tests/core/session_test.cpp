@@ -1044,7 +1044,10 @@ namespace {
 std::shared_ptr<const Site> emory_cap(int cap) {
   string j = emory_json();
   REQUIRE(j.front() == '{');
-  j.insert(1, "\"options\":{\"error_text_max_bytes\":" + std::to_string(cap) + "},");
+  const string key = "\"error_text_max_bytes\":" + std::to_string(cap);
+  const std::size_t at = j.find("\"options\":{");   // frugal: ISS-410  the profile's options block holds default_version
+  if (at != string::npos) j.insert(at + 11, key + ",");
+  else j.insert(1, "\"options\":{" + key + "},");
   return load(j);
 }
 bool b8(const RecordBatch& b, const char* name, std::size_t row) { return b.column(col(b, name)).data[row] != 0; }

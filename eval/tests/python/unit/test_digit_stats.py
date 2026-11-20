@@ -156,8 +156,8 @@ def test_hash_code_tool_known_vector():
 
 
 @pytest.mark.skipif(not TOOL.exists(), reason="digit_stats not built")
-@pytest.mark.parametrize("version,want", [("2.3", "TS"), ("2.8", "DTM"), ("9.9", "TS"), ("", "TS")])
-def test_generated_types_follow_the_message_version(tmp_path, version, want):  # MSH-7: TS up to 2.7, DTM from 2.8; unknown reads as 2.5.1
+@pytest.mark.parametrize("version,want", [("2.3", "TS"), ("2.8", "DTM"), ("9.9", "DTM"), ("", "DTM")])
+def test_generated_types_follow_the_message_version(tmp_path, version, want):  # MSH-7: TS up to 2.7, DTM from 2.8; unknown reads as the latest generated version (no site: ISS-410 L5)
     f = tmp_path / "v.hl7"
     f.write_text("MSH|^~\\&|A|B|C|D|20240101120000||ADT^A01|1|P|%s\r" % version)
     out = subprocess.run([str(TOOL), "--corpus", str(f)], check=True, capture_output=True, text=True).stdout

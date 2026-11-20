@@ -122,7 +122,7 @@ class ParsePlanExtractor {
     // last_n_ > 8: nothing cached. A text of up to 8 bytes is compared as one packed word (two overlapping loads).
     const std::uint64_t key = v.size() <= 8 ? pack8(v.data(), v.size()) : 0;
     if (v.size() != last_n_ || key != last_key_) {
-      const unsigned nv = rt_->version_index(v);
+      const unsigned nv = rt_->version_index(v, default_ver_);
       if (!have_ver_ || nv != ver_) clear_caches();
       ver_ = nv;
       have_ver_ = true;
@@ -135,10 +135,17 @@ class ParsePlanExtractor {
     }
   }
   unsigned version() const { return ver_; }
+  // frugal: ISS-410  the table for an empty or unknown MSH-12 (Site::default_version_index; default: the latest generated version)
+  void set_default_version(unsigned v) {
+    default_ver_ = v;
+    last_n_ = 255;
+    have_ver_ = false;
+  }
   // Opt-in per-thread rule router (REQ-055, DES-041): a Resolver is built from `profile` only when it has value_rules, else the
   // extractor behaves exactly as without a call. Not thread-safe: one extractor per thread, as for the rest of this class.
   void set_value_rules(std::shared_ptr<const Site> profile) {
     rules_.reset();
+    if (profile) set_default_version(profile->default_version_index());   // frugal: ISS-410
     if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile));
   }
   bool has_rules() const { return rules_ != nullptr; }
@@ -618,6 +625,7 @@ class ParsePlanExtractor {
     for (SegSlot& s : segs_) s = SegSlot{};
   }
   const PlanRoutingTable* rt_;
+  unsigned default_ver_ = PlanRoutingTable::builtin().latest_version();   // frugal: ISS-410
   Routed types_[kSlots];
   SegSlot segs_[kSlots];
   ParsePlanRef scratch_;

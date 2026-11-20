@@ -303,6 +303,7 @@ struct ParsePlanExtractor::SiteLayer {
     hx_ = std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
     hx_->set_time_stream(&tres_);
     hx_->set_time_apart(true);
+    hx_->set_default_version(prof_->default_version_index());   // frugal: ISS-410
     for (const std::string& n : opt_.kinds) {
       const KindSpec* k = prof_->kind(n);
       if (!k || k->family != KindSpec::Family::bed) throw std::invalid_argument("session: an option names no bed kind");
@@ -442,6 +443,7 @@ struct ParsePlanExtractor::SiteLayer {
     bd.ex =std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
     bd.ex->set_time_stream(&tres_);   // frugal: ISS-234  one fold stream; time.* apart from numbers.*
     bd.ex->set_time_apart(true);
+    bd.ex->set_default_version(prof_->default_version_index());   // frugal: ISS-410
   }
 
   void count(SessionErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }

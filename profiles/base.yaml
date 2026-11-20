@@ -5,6 +5,9 @@ name: base
 # Times without an offset are read in UTC unless a site layer names its zone.
 tz: {zone: UTC}
 
+# Messages with an empty or unknown MSH-12 are read with the HL7 2.5.1 tables (without this key: the latest generated version).
+options: {default_version: "2.5.1"}
+
 # Coding tables are pinned by id, version (the table's release number) and SHA-256 of its body (REQ-038). The file is
 # immutable: a new release is a new file plus a new pin here. `hl7core-profile table verify FILE` prints the values.
 # The HL7 value-coding table ships empty; institutions add or override codes only through an overlay table.

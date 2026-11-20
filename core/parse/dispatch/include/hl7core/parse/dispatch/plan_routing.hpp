@@ -133,8 +133,13 @@ class PlanRoutingTable {
 
   bool empty() const { return vers_.empty(); }
   unsigned version_count() const { return static_cast<unsigned>(vers_.size()); }
-  // Table for an MSH-12 text ("2.5.1", "2.5" -> v25, "2.5.1^x" -> v251); empty or unknown gives v251 (the last one if the table has none).
-  unsigned version_index(std::string_view msh12) const;
+  // Table for an MSH-12 text ("2.5.1", "2.5" -> v25, "2.5.1^x" -> v251); -1 when the table set has none of that name.
+  int version_find(std::string_view msh12) const;   // frugal: ISS-410
+  // The latest generated version (the last table; 0 when empty): the fallback when a profile names none (options.default_version).
+  unsigned latest_version() const { return vers_.empty() ? 0 : static_cast<unsigned>(vers_.size() - 1); }   // frugal: ISS-410
+  // version_find, else `fallback` (an empty or unknown MSH-12).
+  unsigned version_index(std::string_view msh12, unsigned fallback) const;   // frugal: ISS-410
+  unsigned version_index(std::string_view msh12) const { return version_index(msh12, latest_version()); }
 
   unsigned plan_count() const { return static_cast<unsigned>(plans_.size()); }
   std::string_view plan_name(unsigned id) const { return id < plans_.size() ? std::string_view(plans_[id].name) : std::string_view(); }

@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include "hl7core/parse/dispatch/plan_routing.hpp"
+#include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/sites/site.hpp"
 
 using namespace hl7core;
@@ -468,4 +470,41 @@ TEST_CASE("header and rejects defects name the failing key", "[profile][des056]"
     CHECK(r.error.code == c.code);
     CHECK(r.error.path == c.path);
   }
+}
+
+// ISS-410 (L5): options.default_version names the table of an empty or unknown MSH-12; absent: the latest generated version.
+// frugal: verifies ISS-410
+TEST_CASE("site: options.default_version", "[site][iss410]") {
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
+  const unsigned latest = rt.latest_version();
+  const unsigned v251 = static_cast<unsigned>(rt.version_find("2.5.1"));
+  REQUIRE(rt.version_find("2.5.1") >= 0);
+  REQUIRE(v251 != latest);
+  CHECK(rt.version_find("9.9") == -1);
+  CHECK(rt.version_index("", 3) == 3);
+  CHECK(rt.version_index("") == latest);
+  const LoadResult none = load_site(top(""));
+  REQUIRE(none.ok());
+  CHECK(none.site->default_version_index() == latest);
+  const LoadResult set = load_site(top(R"(,"options":{"default_version":"2.5.1"})"));
+  REQUIRE(set.ok());
+  CHECK(set.site->default_version_index() == v251);
+  const LoadResult bad = load_site(top(R"(,"options":{"default_version":"9.9"})"));
+  REQUIRE_FALSE(bad.ok());
+  CHECK(bad.error.code == SiteErr::bad_value);
+  CHECK(bad.error.path == "/options/default_version");
+  CHECK(load_site(top(R"(,"options":{"default_version":5})")).error.code == SiteErr::wrong_type);
+  // the extractor takes the profile's version for an empty or unknown MSH-12, and the named one otherwise
+  ParsePlanExtractor ex{EngineContext()};
+  Message m, k;
+  REQUIRE(parse("MSH|^~\\&|a|b|c|d|20240101||ADT^A01|1|P|\rPID|1\r", m).ok());
+  REQUIRE(parse("MSH|^~\\&|a|b|c|d|20240101||ADT^A01|1|P|2.3\rPID|1\r", k).ok());
+  ex.set_value_rules(set.site);
+  ex.begin(m);
+  CHECK(ex.version() == v251);
+  ex.begin(k);
+  CHECK(ex.version() == static_cast<unsigned>(rt.version_find("2.3")));
+  ex.set_value_rules(none.site);
+  ex.begin(m);
+  CHECK(ex.version() == latest);
 }

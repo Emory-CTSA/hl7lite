@@ -42,7 +42,7 @@ TEST_CASE("router: a default-constructed table has an empty spec") {
   CHECK(s.roles.empty());
 }
 
-TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as 2.5.1") {
+TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1, 2.6); unknown reads as the latest version (ISS-410)") {
   const PlanRoutingTable& t = PlanRoutingTable::builtin();
   const auto at = [&](const char* v) { return std::string_view(generated::kPlanRoutingVersions[t.version_index(v)]); };
   CHECK(at("2.3") == "v23");
@@ -51,9 +51,11 @@ TEST_CASE("router: a declared version resolves to its own table (2.3, 2.5, 2.5.1
   CHECK(at("2.5.1^x") == "v251");
   CHECK(at("2.6") == "v26");
   CHECK(at("2.3.1") == "v231");
-  CHECK(at("") == "v251");
-  CHECK(at("9.9") == "v251");
-  CHECK(at("2.1") == "v251");   // dropped version
+  const std::string_view latest = generated::kPlanRoutingVersions[t.latest_version()];   // frugal: verifies ISS-410
+  CHECK(at("") == latest);
+  CHECK(at("9.9") == latest);
+  CHECK(at("2.1") == latest);   // dropped version
+  CHECK(std::string_view(generated::kPlanRoutingVersions[t.version_index("", static_cast<unsigned>(t.version_find("2.5.1")))]) == "v251");
   CHECK(plan_routing_version_index("2.5") == t.version_index("2.5"));
 }
 
@@ -316,8 +318,8 @@ TEST_CASE("routing: golden plans, unbuilt engines resolve to none, OBX.2 through
   REQUIRE(cp.n == 3);
   CHECK((cp.e[0].comp == 1 && cp.e[0].sub == 1 && cp.e[0].engine == static_cast<std::uint8_t>(EngineId::f64)));
   CHECK(t.plan_id("nope") == -1);
-  CHECK(t.version_index("") == t.version_index("2.5.1"));
-  CHECK(t.version_index("9.9") == t.version_index("2.5.1"));
+  CHECK(t.version_index("") == t.latest_version());   // frugal: verifies ISS-410
+  CHECK(t.version_index("9.9") == t.latest_version());
   CHECK(t.version_index("2.5.1^x") == t.version_index("2.5.1"));
   CHECK(t.version_index("2.3.1") != t.version_index("2.3"));
   CHECK(plan_routing_version_index("2.8.2") == t.version_index("2.8.2"));
