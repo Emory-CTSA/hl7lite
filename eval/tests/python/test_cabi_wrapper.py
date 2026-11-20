@@ -24,6 +24,7 @@ HELPER_ALLOWLIST = {
     "build_counters": "copies core counters into the handle's name/value list",
     "fill_outcome": "copies the core Outcome into hl7c_outcome",
     "hl7c_session": "constructor of the session handle struct (forwards to core Session)",
+    "isa_status": "ISS-406: HL7C_E_INTERNAL plus text when the CPU lacks the build's ISA (core isa_error)",
     "guard": "ISS-398: runs an entry body, maps std::bad_alloc / any exception to a status or a zero value",
     "guard_fail": "ISS-398: the error value guard returns for a status, void or value entry",
 }

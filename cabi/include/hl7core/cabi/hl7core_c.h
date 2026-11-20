@@ -217,7 +217,10 @@ typedef struct hl7c_kind_info {   /* a message kind of the profile (`kinds.<k>`)
 } hl7c_kind_info;
 
 /* Loads and validates a site JSON (len < 0: NUL-terminated); a site without a `kinds` block is rejected
- * (missing_key at /kinds). HL7C_E_SITE with *error filled (error may be NULL). */
+ * (missing_key at /kinds). HL7C_E_SITE with *error filled (error may be NULL).
+ * A CPU that lacks the instruction set this build was compiled for (ISS-406) makes this call, hl7c_session_create and the
+ * parse-plan extractor create / open return HL7C_E_INTERNAL; hl7c_site_load then also fills error->name = "isa" and
+ * error->path with the text ("needs x86-64-v3 (AVX2)"). */
 HL7C_API hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_site_error* error);
 HL7C_API void hl7c_site_free(hl7c_site* p); /* NULL is a no-op */
 HL7C_API const char* hl7c_site_name(const hl7c_site* p);  /* "" for NULL */

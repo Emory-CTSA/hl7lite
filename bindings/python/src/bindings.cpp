@@ -280,6 +280,13 @@ py::list names(hl7c_enum_group group) {
 PYBIND11_MODULE(_core, m) {
   m.doc() = "hl7core record core (read-only views over the C ABI)";
   if (hl7c_abi_version() != HL7C_ABI_VERSION) throw std::runtime_error("hl7core C ABI version mismatch");
+  {  // frugal: ISS-406  hl7c_site_load checks the CPU first: a probe with unparsable JSON turns an unsupported CPU into ImportError, not SIGILL
+    hl7c_site_error probe{};
+    hl7c_site* s = nullptr;
+    const hl7c_status st = hl7c_site_load("{", 1, &s, &probe);
+    if (st.code == HL7C_E_INTERNAL && probe.path[0]) throw py::import_error(std::string("hl7core ") + probe.path);
+    hl7c_site_free(s);
+  }
 
   m.attr("ABI_VERSION") = HL7C_ABI_VERSION;  // frugal: REQ-069
   m.def("abi_version", [] { return hl7c_abi_version(); });

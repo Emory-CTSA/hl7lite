@@ -16,6 +16,7 @@
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/framing/framing.hpp"
+#include "hl7core/parse/parsers/kernels/isa_check.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/session.hpp"
@@ -68,6 +69,20 @@ using hl7core::Column;
 hl7c_status ok() { return {HL7C_OK, -1}; }
 hl7c_status err(int32_t code, std::int64_t pos) { return {code, pos}; }
 
+// frugal: ISS-406  HL7C_OK, or HL7C_E_INTERNAL when this CPU lacks the ISA the build needs; the text goes to *error when given
+hl7c_status isa_status(hl7c_site_error* error) {
+  const char* m = hl7core::isa_error();
+  if (!m) return ok();
+  if (error) {
+    error->code = 0;
+    error->name = "isa";
+    error->offset = 0;
+    std::strncpy(error->path, m, sizeof error->path - 1);
+    error->path[sizeof error->path - 1] = '\0';
+  }
+  return err(HL7C_E_INTERNAL, -1);
+}
+
 hl7c_status create(int32_t kind, hl7c_batch** out) {
   if (!out) return err(HL7C_E_ARG, 1);
   *out = nullptr;
@@ -98,6 +113,7 @@ hl7c_status resolve(const hl7c_batch* b, int32_t col, int32_t child, const Colum
 hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_parse_plan_extractor** out) {
   if (!out) return err(HL7C_E_ARG, 2);
   *out = nullptr;
+  if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
   static const char kUtc[] = R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})";
   try {
     const std::string_view js = json ? (len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len)))
@@ -536,6 +552,7 @@ hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_
   if (!out) return err(HL7C_E_ARG, 2);
   *out = nullptr;
   if (!json) return err(HL7C_E_ARG, 0);
+  if (auto s = isa_status(error); s.code) return s;   // frugal: ISS-406
   try {
     const std::string_view js = len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len));
     const hl7core::LoadResult lr = hl7core::load_site(js);
@@ -597,6 +614,7 @@ hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, in
   if (!out) return err(HL7C_E_ARG, 4);
   *out = nullptr;
   if (!p) return err(HL7C_E_ARG, 0);
+  if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
   if (nkinds < 0 || (nkinds > 0 && !kinds)) return err(HL7C_E_ARG, 1);
   try {
     hl7core::SessionOptions o;
@@ -775,6 +793,7 @@ hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* co
   if (!out) return err(HL7C_E_ARG, 3);
   *out = nullptr;
   if (!site) return err(HL7C_E_ARG, 0);
+  if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
   if (n < 0 || (n > 0 && !outputs)) return err(HL7C_E_ARG, 1);
   try {
     std::vector<std::string> names;

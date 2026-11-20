@@ -14,6 +14,7 @@
 #include "golden_replay.hpp"
 #include "hl7core/canonical.hpp"
 #include "hl7core/parse/extract.hpp"
+#include "hl7core/parse/parsers/kernels/isa_check.hpp"
 #include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/generated/records/records.hpp"
@@ -833,6 +834,22 @@ TEST_CASE("c abi 6: fold debug sink on session and extractor; extractor counters
     hl7c_batch_free(b);
     hl7c_parse_plan_extractor_free(e);
   }
+}
+
+// frugal: verifies ISS-406
+TEST_CASE("isa check: the required level is forced, no old CPU needed; this CPU runs this build", "[capi][iss406]") {
+  using hl7core::IsaLevel;
+  const auto none = [](IsaLevel) { return false; };
+  const auto all = [](IsaLevel) { return true; };
+  CHECK(std::string(hl7core::isa_error(IsaLevel::v3, none)) == "needs x86-64-v3 (AVX2)");
+  CHECK(std::string(hl7core::isa_error(IsaLevel::v2, none)) == "needs x86-64-v2 (SSE4.2)");
+  CHECK(hl7core::isa_error(IsaLevel::baseline, none) == nullptr);
+  CHECK(hl7core::isa_error(IsaLevel::v3, all) == nullptr);
+  CHECK(hl7core::isa_error() == nullptr);   // the CPU running the tests runs the build's own level
+  hl7c_site* p = nullptr;
+  hl7c_site_error e{};
+  CHECK(hl7c_site_load("{", 1, &p, &e).code == HL7C_E_SITE);   // not the ISA error
+  CHECK(std::string(e.name) != "isa");
 }
 
 // frugal: verifies ISS-398
