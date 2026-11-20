@@ -20,10 +20,10 @@ def split_buffer(buf, split: str = "auto"):
 def add_buffer(session: Session, buf, *, split: str = "auto") -> Report:
     """Split buf (str as UTF-8, or bytes) and add the messages to session in one add_list; source_offset = byte offset.
     Warns (Hl7CoreWarning) once with the problem counts of the call. -> session.report()."""
-    data = buf.encode("utf-8") if isinstance(buf, str) else bytes(buf)
+    data = memoryview(buf.encode("utf-8") if isinstance(buf, str) else buf).cast("B")
     off, ln, _ = split_buffer(data, split)
     off = off.tolist()
-    session.add_list([data[o:o + n] for o, n in zip(off, ln.tolist())], off)
+    session.add_list([data[o:o + n] for o, n in zip(off, ln.tolist())], off)   # zero-copy slices (ISS-390)
     return session.report()
 
 

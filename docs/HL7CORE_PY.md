@@ -39,7 +39,7 @@ prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)
 # prof.recipe: no such call exists (planned, never built); recipe results are columns (bed_id, patient_id, ...)
 
 s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
-s.add(message: str | bytes) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
+s.add(message: str | bytes | buffer) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
 s.add_many(messages: Iterable[str | bytes]) -> Report
 s.add_list(messages, source_offsets=None, *, base=0) -> Outcomes   # one C++ loop; whole-file text: hl7core_testing.add_buffer(s, buf, split=...) (ISS-409: Session.add_buffer removed at ABI 8)
 s.reset_stream()                               # new DST fold stream (a new file); a Session starts with none; the fold state outlives take() (only reset_stream() ends it)
@@ -170,7 +170,18 @@ built by a copy) and the arrays keep the batch alive, so they stay valid after t
 the same values cast to string/binary (lists stay large_list), with its own copy of every buffer (owner Q3). `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
 (bed kinds, `adt_events`, `patient_to_bed`, `message_unrouted`, `message_error`).
 
-Warning (ISS-393, open until ISS-390): do not hold a Batch's `data()` / `validity()` / `offsets()` / `to_arrow()` views across a later `ParsePlanExtractor.store_*` call into the same batch; the column buffer can move and the view then dangles. Batches from `Session.take()` are not affected. The fix comes with ISS-390.
+View lifetime (ISS-390, fixes ISS-393): every `data()` / `validity()` / `offsets()` array (and a `to_arrow()` table built on them) keeps
+its Batch alive and counts as a live view (`Batch.exports`). `ParsePlanExtractor.store_message` / `store_rows` / `store_outputs` into a
+batch with live views raise `BufferError` (the `bytearray` rule): drop the views, or store into a new batch. Copies (`strings()`,
+`.copy()`, `to_arrow(copy=True)` once built) do not count.
+
+Message input (ISS-390): wherever a message or buffer is taken (`Session.add` / `add_list`, `store_*`, `hl7core_bench`, `hl7core_testing`):
+`str` (its UTF-8), `bytes`, or any C-contiguous buffer (`memoryview`, `bytearray`, `mmap`), all without a copy; a buffer stays exported
+for the call only.
+
+Build (ISS-390): the modules are nanobind (`NB_STATIC`, `NOMINSIZE`); on CPython >= 3.12 one abi3 wheel (`cp312-abi3`,
+`hl7core/_core.abi3.so`); older Pythons get version-specific builds. `-DHL7CORE_PY_STABLE_ABI=OFF` builds version-specific modules on
+any Python. The GIL is never released.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), ...), `time[err]` (`bad_time`, `bad_offset`,

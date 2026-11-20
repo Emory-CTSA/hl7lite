@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
-KEYS = ("Python3_EXECUTABLE", "_Python3_EXECUTABLE", "CMAKE_MAKE_PROGRAM", "CMAKE_PREFIX_PATH", "pybind11_DIR")
+KEYS = ("Python3_EXECUTABLE", "_Python3_EXECUTABLE", "CMAKE_MAKE_PROGRAM", "CMAKE_PREFIX_PATH", "nanobind_DIR", "Python_EXECUTABLE")
 
 
 # frugal: verifies ISS-293

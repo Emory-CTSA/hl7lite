@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+requires = ["scikit-build-core>=0.10", "nanobind>=3.0,<4"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -16,6 +16,7 @@ test = ["pytest"]
 cmake.source-dir = "../.."
 cmake.build-type = "Release"
 wheel.packages = ["hl7core"]
+wheel.py-api = "cp312"   # ISS-390: one abi3 wheel for CPython >= 3.12 (older: version-specific wheels)
 # ISS-313, ISS-347: the benchmark hooks (hl7core_bench) and test helpers (hl7core_testing) live under eval/, not in hl7core
 build-dir = "build/{wheel_tag}"
 editable.mode = "redirect"

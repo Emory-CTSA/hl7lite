@@ -87,6 +87,55 @@ def check_wheel_contents(wheel: Path):
         sys.exit(f"FAIL: wheel ships {bad[:3]}")
     if not any(n.startswith("hl7core/_core.") for n in names):
         sys.exit("FAIL: wheel has no hl7core/_core extension")
+    check_abi3(wheel, names)
+
+
+def abi3_expected() -> bool:
+    """The wheel is abi3 (cp312-abi3, hl7core/_core.abi3.so) on CPython >= 3.12 (ISS-390)."""
+    return sys.implementation.name == "cpython" and sys.version_info >= (3, 12)
+
+
+# frugal: verifies ISS-390
+def check_abi3(wheel: Path, names):
+    """abi3: the cp312-abi3 tag, and the wheel holds only hl7core/ (with _core.abi3.so) and its dist-info."""
+    if not abi3_expected():
+        return
+    if "-cp312-abi3-" not in wheel.name:
+        sys.exit(f"FAIL: wheel tag is not cp312-abi3: {wheel.name}")
+    other = [n for n in names if not n.startswith("hl7core/") and ".dist-info/" not in n]
+    if other or "hl7core/_core.abi3.so" not in names:
+        sys.exit(f"FAIL: abi3 wheel content: {other[:3] or 'no hl7core/_core.abi3.so'}")
+    print(f"    {wheel.name}")
+
+
+def extra_pythons():
+    """Interpreters for the second-interpreter import: env HL7CORE_PKG_EXTRA_PYTHONS (os.pathsep-separated), else python3.N on
+    PATH (N >= 12, not the current version)."""
+    env = os.environ.get("HL7CORE_PKG_EXTRA_PYTHONS")
+    if env:
+        return [p for p in env.split(os.pathsep) if p]
+    found = (shutil.which(f"python3.{n}") for n in range(12, 30) if n != sys.version_info[1])
+    return [p for p in found if p][:1]
+
+
+# frugal: verifies ISS-390
+def check_second_interpreter(wheel: Path, work: Path):
+    """The abi3 _core loads in another CPython >= 3.12 straight from the unpacked wheel (no package import: hl7core/__init__ needs
+    numpy) and its C calls work."""
+    if not abi3_expected():
+        return
+    pys = extra_pythons()
+    if not pys:
+        print("    SKIP second interpreter: none found (set HL7CORE_PKG_EXTRA_PYTHONS)")
+        return
+    unpacked = work / "unpacked"
+    zipfile.ZipFile(wheel).extractall(unpacked)
+    so = unpacked / "hl7core/_core.abi3.so"
+    code = ("import importlib.util as u, sys; s = u.spec_from_file_location('hl7core._core', sys.argv[1]); m = u.module_from_spec(s); "
+            "s.loader.exec_module(m); assert m.abi_version() == m.ABI_VERSION; assert len(m.record_names()) > 0; "
+            "print(sys.version.split()[0], 'abi', m.abi_version())")
+    for py in pys:
+        print("    second interpreter: " + run([py, "-I", "-c", code, so], cwd=work).strip())
 
 
 def requested(argv=None) -> bool:
@@ -168,6 +217,7 @@ def main():
                    "print('hl7core', hl7core.__version__, 'abi', hl7core.ABI_VERSION, 'records', len(hl7core.record_names()))"],
                   cwd=work)
         print("    " + out.strip())
+        check_second_interpreter(wheel, work)
 
         step("sdist rebuilds to a wheel")
         run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w2",

@@ -1,29 +1,44 @@
-# Python binding (DES-014): pybind11 module hl7core._core over the plain-C ABI.
-find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
-if(NOT pybind11_DIR)
-    execute_process(COMMAND ${Python3_EXECUTABLE} -m pybind11 --cmakedir
-                    OUTPUT_VARIABLE _pb11_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
-    list(APPEND CMAKE_PREFIX_PATH ${_pb11_dir})
+# Python binding (DES-014): nanobind module hl7core._core over the plain-C ABI (ISS-390).
+# frugal: ISS-390  abi3 (one cp312-abi3 wheel for CPython >= 3.12) unless HL7CORE_PY_STABLE_ABI=OFF; older Pythons build version-specific.
+if(Python3_EXECUTABLE AND NOT Python_EXECUTABLE)
+    set(Python_EXECUTABLE ${Python3_EXECUTABLE})
 endif()
-find_package(pybind11 CONFIG REQUIRED)
+set(_py_components Interpreter Development.Module)
+if(HL7CORE_PY_STABLE_ABI)
+    list(APPEND _py_components Development.SABIModule)
+endif()
+find_package(Python 3.9 REQUIRED COMPONENTS ${_py_components})
+if(NOT nanobind_DIR)
+    execute_process(COMMAND ${Python_EXECUTABLE} -m nanobind --cmake_dir
+                    OUTPUT_VARIABLE _nb_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    list(APPEND CMAKE_PREFIX_PATH ${_nb_dir})
+endif()
+find_package(nanobind CONFIG REQUIRED)
 
-pybind11_add_module(_core src/bindings.cpp)
+# One definition for _core, _testing and _bench: nanobind shares the Batch type only between modules of identical flags.
+function(hl7core_nb_module name src)
+    set(_abi)
+    if(HL7CORE_PY_STABLE_ABI)
+        set(_abi STABLE_ABI)
+    endif()
+    nanobind_add_module(${name} NB_STATIC NOMINSIZE ${_abi} ${src})
+    target_include_directories(${name} PRIVATE src)
+endfunction()
+
+hl7core_nb_module(_core src/bindings.cpp)
 target_link_libraries(_core PRIVATE hl7core_c)
-target_include_directories(_core PRIVATE src)
 install(TARGETS _core DESTINATION hl7core)
 # ISS-182: fixture_batch lives in hl7core._testing (wrapped by hl7core_testing), built only with the tests; not installed.
 if(HL7CORE_BUILD_TESTS)
-    pybind11_add_module(_testing src/testing.cpp)
+    hl7core_nb_module(_testing src/testing.cpp)
     target_link_libraries(_testing PRIVATE hl7core_testing hl7core_c hl7core_split)   # ISS-409: split_buffer on hl7io_split_buffer
-    target_include_directories(_testing PRIVATE src)
 endif()
 # ISS-184: scan / scan_one / scan_buffer live in hl7core._bench (wrapped by hl7core_bench; bench component hl7core_bench_c); not installed. Built and staged
 # only with HL7CORE_BUILD_BENCH (ON in the dev and release presets; ISS-313), so a wheel build never compiles it.
 # frugal: ISS-313
 if(HL7CORE_BUILD_BENCH)
-    pybind11_add_module(_bench src/bench.cpp)
+    hl7core_nb_module(_bench src/bench.cpp)
     target_link_libraries(_bench PRIVATE hl7core_bench_c hl7core_split)   # ISS-409: HL7IO_SPLIT_* for scan_buffer
-    target_include_directories(_bench PRIVATE src)
 endif()
 
 # Stage an importable package <build>/python/hl7core: symlinks to the package sources (edits are live) plus the built
@@ -53,4 +68,19 @@ if(HL7CORE_BUILD_TESTS)
 endif()
 foreach(_t IN LISTS _stage_targets)
     set_target_properties(${_t} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HL7CORE_PY_STAGE})
+endforeach()
+# ISS-390: a staged module of the other suffix (.cpython-3xx-*.so vs .abi3.so) from an earlier configure would win the import
+# (the version-specific suffix is tried first): remove it, so the stage holds only what this configuration builds.
+if(HL7CORE_PY_STABLE_ABI AND Python_VERSION VERSION_GREATER_EQUAL 3.12)
+    set(_keep_suffix ".abi3${CMAKE_SHARED_MODULE_SUFFIX}")
+else()
+    set(_keep_suffix ".${Python_SOABI}${CMAKE_SHARED_MODULE_SUFFIX}")
+endif()
+foreach(_t IN ITEMS _core _bench _testing)
+    file(GLOB _old ${HL7CORE_PY_STAGE}/${_t}.*${CMAKE_SHARED_MODULE_SUFFIX})
+    foreach(_f IN LISTS _old)
+        if(NOT _f STREQUAL "${HL7CORE_PY_STAGE}/${_t}${_keep_suffix}")
+            file(REMOVE ${_f})
+        endif()
+    endforeach()
 endforeach()
