@@ -711,7 +711,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-225
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 15}, {HL7C_ENUM_SITE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 16}, {HL7C_ENUM_SITE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
       {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}};
   for (const auto& w : want) {

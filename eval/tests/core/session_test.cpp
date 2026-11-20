@@ -2712,3 +2712,20 @@ TEST_CASE("site: a message with more distinct OBX-3 texts than the memo cap keep
   CHECK(static_cast<int>(big.first) == static_cast<int>(base.first));
   CHECK(big.second == static_cast<std::size_t>(junk) + base.second);
 }
+
+// ISS-397 (a): opt-in max_message_bytes rejects a longer message as a counted too_large error (a message_error row); default no limit.
+// frugal: verifies ISS-397
+TEST_CASE("session: max_message_bytes rejects an over-size message as too_large", "[bed_rows][iss397]") {
+  const string m = msh("ORU^R01", "2.6") + obr4("196616", 5) + alarm_obx(1);
+  SessionOptions o;
+  o.max_message_bytes = m.size();
+  Session s(emory(), o);
+  CHECK(s.add(m).err == SessionErr::ok);   // at the limit
+  const auto r = s.add(m + "OBX|9|ST|X^N^MDC||v\r");
+  CHECK(r.err == SessionErr::too_large);
+  CHECK(err(s, SessionErr::too_large) == 1);
+  CHECK(s.outputs().message_error.rows() == 1);
+  CHECK(string(session_err_name(SessionErr::too_large)) == "too_large");
+  Session free_(emory());   // default: no limit
+  CHECK(free_.add(m + string(100000, ' ')).err != SessionErr::too_large);
+}

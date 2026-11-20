@@ -263,8 +263,7 @@ struct ParsePlanExtractor::SiteLayer {
   bool reject_on(Reject r) const { return (rejects_ >> static_cast<unsigned>(r)) & 1u; }
   std::vector<FieldRef> disp_refs_;
   bool disp_on_ = false;
-  std::vector<std::size_t> disp_first_;   // frugal: ISS-395  [ref]: first segment index of the ref's tag in the message in hand (ns: none)
-  bool disp_first_ok_ = false;            // disp_first_ is valid for the message in hand
+  std::vector<std::size_t> disp_first_;   // frugal: ISS-395  [ref]: first segment index of the ref's tag in the message in hand (ns: none; kUnresolved)
   detail::TextMemo<Disp> disp_{kDefaultMemoEntries};
   std::string disp_key_;
   std::vector<Obr> obrs_;
@@ -339,6 +338,7 @@ struct ParsePlanExtractor::SiteLayer {
         disp_on_ = disp_on_ && text_only(d.req_when);
       }
     }
+    disp_first_.assign(disp_refs_.size(), kUnresolved);
     sfill_ = [this](std::size_t item, std::size_t seg) { fill(item, seg); };
   }
 
@@ -525,6 +525,14 @@ struct ParsePlanExtractor::SiteLayer {
     return true;
   }
 
+  static constexpr std::size_t kUnresolved = ~std::size_t{0};
+  // the first segment of the message with tag t (t == 0: is_segment's own rule), ns if none
+  [[gnu::noinline]] std::size_t first_segment(std::uint32_t t, std::size_t ns) const {
+    for (std::size_t i = 0; i < ns; ++i)
+      if (t != 0 ? tags_[i] == t : msg_.is_segment(i, t)) return i;
+    return ns;
+  }
+
   Disp dispatch(std::size_t seg) {
     const Message& m = msg_;
     Disp d;
@@ -537,21 +545,13 @@ struct ParsePlanExtractor::SiteLayer {
     const std::uint32_t own = seg < ns ? m.tag(seg) : 0;
     std::string& key = disp_key_;
     key.clear();
-    if (!disp_first_ok_) {   // frugal: ISS-395  each ref tag's first segment index, resolved once per message (lazily, on the first dispatch)
-      disp_first_.assign(disp_refs_.size(), ns);
-      for (std::size_t r = 0; r < disp_refs_.size(); ++r) {
-        const std::uint32_t t = disp_refs_[r].tag;
-        for (std::size_t i = 0; i < ns; ++i)
-          if (t != 0 ? tags_[i] == t : m.is_segment(i, t)) {
-            disp_first_[r] = i;
-            break;
-          }
-      }
-      disp_first_ok_ = true;
-    }
     for (std::size_t r = 0; r < disp_refs_.size(); ++r) {
       const FieldRef& fr = disp_refs_[r];
-      const std::size_t at = own && fr.tag == own ? seg : disp_first_[r];
+      std::size_t at = seg;
+      if (!(own && fr.tag == own)) {   // frugal: ISS-395  the ref tag's first segment index, resolved once per message (on first use)
+        at = disp_first_[r];
+        if (at == kUnresolved) at = disp_first_[r] = first_segment(fr.tag, ns);
+      }
       if (at == ns) {
         key.push_back('\0');
         continue;
@@ -1099,6 +1099,14 @@ struct ParsePlanExtractor::SiteLayer {
     snap.diff(rep_, o.err, o.warn, o.patient_to_bed);  // frugal: ISS-242 ISS-294
     return o;
   }
+  // frugal: ISS-397  a message over SessionOptions::max_message_bytes: a counted reject before any parse (a cold path, kept out of add_impl)
+  [[gnu::noinline]] Outcome reject_too_large(std::string_view msg, std::int64_t source_offset) {
+    Outcome o;
+    o.err = SessionErr::too_large;
+    count(o.err);
+    put_message(fixed_out(kOutError), msg, source_offset, o.err, false);
+    return o;
+  }
   Outcome add_impl(std::string_view msg, std::int64_t source_offset) {
     Outcome o;
     ++rep_.messages;
@@ -1111,6 +1119,7 @@ struct ParsePlanExtractor::SiteLayer {
       put_message(fixed_out(kOutError), msg, source_offset, e, e != SessionErr::utf8 && e != SessionErr::parse);
       return o;
     };
+    if (opt_.max_message_bytes && msg.size() > opt_.max_message_bytes) [[unlikely]] return reject_too_large(msg, source_offset);   // frugal: ISS-397
     if (!valid_utf8(msg)) return reject(SessionErr::utf8);
     if (!parse(msg, msg_).ok() || msg_.segment_count() == 0 || !msg_.is_segment(0, kMsh)) return reject(SessionErr::parse);
     const Message& m = msg_;
@@ -1129,7 +1138,7 @@ struct ParsePlanExtractor::SiteLayer {
     const std::size_t nseg = m.segment_count();
     if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
     tags_[0] = kMsh;
-    disp_first_ok_ = false;
+    std::fill(disp_first_.begin(), disp_first_.end(), kUnresolved);
     for (std::size_t i = 1; i < nseg; ++i) {
       const std::uint32_t t = tags_[i] = m.exact_tag(i);
       if (t == kMsh) {
