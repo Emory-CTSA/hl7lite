@@ -2,6 +2,8 @@
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -17,6 +19,8 @@ namespace {
 constexpr std::size_t kRoleRec = 8;   // frugal: ISS-268
 constexpr std::size_t kHdr = 48, kPlanRec = 20, kPlanEntry = 4, kVerRec = 32, kSegEnt = 20, kTypeEnt = 5;
 constexpr char kMagic[8] = {'H', '7', 'F', 'E', '2', 0, 0, 0};
+// frugal: ISS-418  plan ids are 0..254: id 255 means "made from a profile engine key" (a 256th plan would collide with it)
+constexpr unsigned kMaxPlans = 255;
 
 template <class T>
 T rd(const std::uint8_t* p) {
@@ -135,7 +139,7 @@ PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanR
   const unsigned nrole = rd<std::uint16_t>(p + 14);
   const std::uint64_t roles_off = rd<std::uint32_t>(p + 44);
   const auto fits = [&](std::uint64_t off, std::uint64_t len) { return off >= kHdr && off + len <= body; };
-  if (body_len != body || nplan < 1 || nplan > 256 || !fits(plans_off, std::uint64_t{kPlanRec} * nplan) || !fits(ents_off, std::uint64_t{kPlanEntry} * nent) ||
+  if (body_len != body || nplan < 1 || nplan > kMaxPlans || !fits(plans_off, std::uint64_t{kPlanRec} * nplan) || !fits(ents_off, std::uint64_t{kPlanEntry} * nent) ||
       !fits(pool_off, pool_len) || !fits(vers_off, std::uint64_t{kVerRec} * nver) || blocks_off > body)
     return PlanRoutingErr::bad_layout;
   // role block (older files: both fields 0): after the blocks, inside the body
@@ -211,7 +215,13 @@ PlanRoutingErr PlanRoutingTable::load(std::span<const std::uint8_t> bytes, PlanR
 const PlanRoutingTable& PlanRoutingTable::builtin() {
   static const PlanRoutingTable t = [] {
     PlanRoutingTable r;
-    if (load({generated::kPlanRoutingFile, generated::kPlanRoutingFileSize}, r, false) != PlanRoutingErr::ok) r = PlanRoutingTable();
+    // frugal: ISS-408  the built-in bytes are compiled in: a load failure is a corrupted binary or a stale generation, never a state to
+    // run in. Abort (not throw): an exception would be caught by the C ABI / bindings or by callers' catch (...) and could be read as
+    // "no routing"; an empty table would silently route every field to the none plan and store nothing.
+    if (const PlanRoutingErr e = load({generated::kPlanRoutingFile, generated::kPlanRoutingFileSize}, r, false); e != PlanRoutingErr::ok) {
+      std::fprintf(stderr, "hl7core: built-in H7FE2 routing table failed to load (%s); the binary is corrupted or built from stale generated files\n", plan_routing_err_name(e));
+      std::abort();
+    }
     return r;
   }();
   return t;
@@ -291,7 +301,7 @@ PlanRoutingSpec PlanRoutingTable::spec() const {
 PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::uint8_t>& out) {
   const auto bad = PlanRoutingErr::bad_layout;
   const std::size_t nplan = spec.plans.size();
-  if (nplan < 1 || nplan > 256 || !spec.plans[0].entries.empty() || spec.versions.size() > 0xFFFF) return bad;
+  if (nplan < 1 || nplan > kMaxPlans || !spec.plans[0].entries.empty() || spec.versions.size() > 0xFFFF) return bad;
   std::vector<std::uint8_t> pool;
   std::map<std::string, std::uint32_t> pool_at;   // std::string keys: byte-wise compare without the vector three-way-compare warning in GCC 13
   std::vector<std::vector<std::uint8_t>> blocks;

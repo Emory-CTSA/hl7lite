@@ -141,7 +141,8 @@ def table_bytes(versions, rows):
 #   blocks  deduplicated: SegEnt[m] (20 B: u32 tag, u16 fs, u8 hi_base, u8 0, u64 lo, u32 hi) then u16 disp[nb];
 #           TypeEnt[m] (5 B: u32 packed type name, u8 plan id) then u16 disp[nb]
 #   roles   after the blocks (frugal: ISS-268): header u16@14 = count, u32@44 = offset (both 0: no roles); 8 B each: u32 tag, u8 field, u8 role (1 start, 2 end), u16 0
-#   trailer SHA-256 of everything before it
+#   trailer SHA-256 of everything before it: an integrity checksum (truncation, corruption), not authentication (ISS-408)
+#   at most 255 plans (ids 0..254): plan id 255 means "made from a profile engine key" (ISS-418)
 # Field n (1-based) is parsed when bit n-1 is set: lo holds fields 1..64, hi fields 65..96 (more are none); rank = popcount of the lower bits of
 # lo, or hi_base + popcount of the lower bits of hi. Lookup of a tag (also a type name): b = mix(key ^ 0x5BD1E995) % nb; d = disp[b];
 # slot = mix((key + d * 0x9E3779B1) & 0xFFFFFFFF) % m; the entry is present when its key equals the probed key.
@@ -212,7 +213,7 @@ def check_policy(raw, engines=None, retired=None):  # frugal: REQ-064, ISS-212
                 bad(f"plan {name}: target {e['target']!r} has no schema column (add one in batch.hpp target_columns first)")
     if list(plans)[:1] != ["none"] or plans["none"]["entries"]:
         bad("plans: the first plan is none, with no entries")
-    fit(len(plans) - 1, 8, "plan count")
+    fit(len(plans), 8, "plan count")   # frugal: ISS-418  255 at most, none included (id 255 is reserved)
     known = lambda n, where: n in plans or bad(f"{where}: unknown plan {n!r}")
     types = {}
     for t, v in (raw.get("types") or {}).items():
@@ -449,7 +450,7 @@ def build_tables(sdir, pol):  # frugal: REQ-064
                 raise PolicyError(f"time_roles: {seg}-{n} ({role}) has no dt plan entry in {v} (plan {name})")
         per_ver.append((v, segs, types))
     ids = {n: i for i, n in enumerate(b.plans)}   # reduced plans were added while resolving
-    fit(len(ids) - 1, 8, "plan count with reduced plans")
+    fit(len(ids), 8, "plan count with reduced plans")   # frugal: ISS-418  255 at most (id 255 is reserved)
     blocks, block_at, vers = [], {}, []
 
     def add_block(data):

@@ -215,7 +215,7 @@ def rd_masks(rd, v):
 
 def test_widths_and_sizes(pol, built, rd):  # frugal: verifies DES-044
     assert G.SEGENT == 20 and G.TYPEENT == 5 and G.PLANREC == 20 and G.PENTRY == 4 and G.VERREC == 32 and G.HDR == 48
-    assert len(rd.plans) == len(built["plans"]) <= 256 and rd.pool_len <= 1 << 16 and len(built["file"]) < 1 << 32
+    assert len(rd.plans) == len(built["plans"]) <= 255 and rd.pool_len <= 1 << 16 and len(built["file"]) < 1 << 32
     for v, (so, sm, nb, to, tm, tnb) in rd.vers.items():
         assert 20 * sm + 2 * nb <= G.MAX_VERSION_TABLE and nb <= sm and tm >= 1
     assert all(len(n) <= 16 for n, *_ in rd.plans) and [n for n, *_ in rd.plans[:1]] == ["none"]
@@ -224,6 +224,16 @@ def test_widths_and_sizes(pol, built, rd):  # frugal: verifies DES-044
     with pytest.raises(G.WidthError):
         G.fit(-1, 16, "offset")
     assert G.fit(65535, 16, "fs") == 65535
+
+
+def test_plan_count_boundary_is_255():  # frugal: verifies ISS-418
+    # plan id 255 means "made from a profile engine key": 255 plans (none included) pass, a 256th is a width error
+    r = raw()
+    r["plans"].update({f"q{i}": {"entries": []} for i in range(255 - len(r["plans"]))})
+    assert len(G.check_policy(r)["plans"]) == 255
+    r["plans"]["q_last"] = {"entries": []}
+    with pytest.raises(G.WidthError):
+        G.check_policy(r)
 
 
 def test_too_many_plans_is_a_width_error():  # frugal: verifies DES-044

@@ -457,6 +457,47 @@ TEST_CASE("routing loader rejects a damaged or inconsistent file") {
   CHECK(build_plan_routing(s5, out) == PlanRoutingErr::bad_layout);
 }
 
+// frugal: verifies ISS-418
+TEST_CASE("routing tables hold at most 255 plans: a 256th is refused by the builder and the loader") {
+  PlanRoutingSpec s = PlanRoutingTable::builtin().spec();
+  REQUIRE(s.plans.size() <= 255);
+  while (s.plans.size() < 255) s.plans.push_back({"x" + std::to_string(s.plans.size()), {}, false, false});
+  std::vector<std::uint8_t> out;
+  REQUIRE(build_plan_routing(s, out) == PlanRoutingErr::ok);
+  PlanRoutingTable t;
+  CHECK(PlanRoutingTable::load(out, t) == PlanRoutingErr::ok);
+  CHECK(t.plan_count() == 255);
+  // the same bytes with a header count of 256 (hash fixed up): bad_layout
+  auto bad = out;
+  bad[10] = 0;
+  bad[11] = 1;
+  Sha256 h;
+  h.update(bad.data(), bad.size() - 32);
+  h.final(bad.data() + bad.size() - 32);
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_layout);
+  s.plans.push_back({"x_256th", {}, false, false});
+  CHECK(build_plan_routing(s, out) == PlanRoutingErr::bad_layout);
+}
+
+// frugal: verifies ISS-408
+TEST_CASE("routing loader: corrupted built-in bytes are refused, never loaded as an empty table") {
+  std::vector<std::uint8_t> bad(generated::kPlanRoutingFile, generated::kPlanRoutingFile + generated::kPlanRoutingFileSize);
+  PlanRoutingTable t;
+  REQUIRE(PlanRoutingTable::load(bad, t) == PlanRoutingErr::ok);
+  bad[bad.size() / 2] ^= 0x01;
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_hash);
+  bad[bad.size() / 2] ^= 0x01;
+  bad.back() ^= 0x01;   // the trailer itself
+  CHECK(PlanRoutingTable::load(bad, t) == PlanRoutingErr::bad_hash);
+  // the checksum is not authentication: a re-hashed edit loads (a structural check is all that stands behind it)
+  bad.back() ^= 0x01;
+  bad[60] ^= 0x01;
+  Sha256 h;
+  h.update(bad.data(), bad.size() - 32);
+  h.final(bad.data() + bad.size() - 32);
+  CHECK(PlanRoutingTable::load(bad, t) != PlanRoutingErr::bad_hash);
+}
+
 // frugal: verifies REQ-055
 // frugal: verifies DES-041
 TEST_CASE("value_rules name a whole plan; the engine key stays a single-stream plan; plan_for follows rules, OBX.2, then the version table") {

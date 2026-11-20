@@ -106,7 +106,10 @@ PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::
 // frugal: DES-044
 // frugal: REQ-064
 // Immutable view of an H7FE2 table. load() checks everything a lookup relies on (magic, SHA-256 trailer, every offset, every plan
-// id, every pool run), so a table that loads cannot make a lookup read outside it. Thread-safe once built.
+// id, every pool run), so a table that loads cannot make a lookup read outside it. The SHA-256 trailer is an integrity checksum
+// (it catches truncation and corruption), not authentication: anyone who can alter a file can recompute it (ISS-408). A table
+// holds at most 255 plans (ids 0..254; 255 means "made from a profile engine key", ISS-418). builtin() aborts with a message if the
+// compiled-in bytes fail to load. Thread-safe once built.
 class PlanRoutingTable {
  public:
   PlanRoutingTable() = default;
