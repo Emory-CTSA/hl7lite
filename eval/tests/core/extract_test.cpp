@@ -3603,6 +3603,41 @@ TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding w
   }
 }
 
+// frugal: verifies ISS-404
+// The runs an extractor holds open on a batch are valid only for that batch's epoch: a batch move-assigned from another batch the same
+// extractor wrote (same row count, the extractor's run token copied along) reopens its runs instead of writing through the old buffers.
+TEST_CASE("text runs: a batch move-assigned from another batch of the same extractor reopens its runs", "[iss404]") {
+  constexpr ColumnDesc cols[] = {{"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, {"extras", HL7C_T_EXTRAS, HL7C_T_EXTRAS, true}};
+  SBk sx;
+  sx.items = {{.tag = kObx, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text}};
+  sx.extras_col = 1;
+  sx.store_unbound = false;
+  SBk sn = sx;
+  sn.extras_col = SBk::kNoExtras;
+  const string msg = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||1\rOBX|1|NM|A||1\rOBX|2|NM|B||2\rOBX|3|NM|C||3\r";
+  Message m;
+  REQUIRE(parse(msg, m).ok());
+  using RR = ParsePlanExtractor::RowRef;
+  const std::vector<RR> rows = {{2, 1}, {3, 1}, {4, 1}};
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  ParsePlanExtractor e{EngineContext(tp)}, er{EngineContext(tp)};
+  BatchReport rep, rrep;
+  RecordBatch a{std::span<const ColumnDesc>(cols, 1)}, b{std::span<const ColumnDesc>(cols, 1)}, ref{std::span<const ColumnDesc>(cols)};
+  for (int i = 0; i < 2; ++i) e.store_rows(m, b, sn, rows, rep, 0);   // runs open on b
+  for (int i = 0; i < 2; ++i) e.store_rows(m, a, sn, rows, rep, 0);   // then on a (the extractor's last batch): same rows as b
+  REQUIRE(a.rows() == b.rows());
+  const std::uint64_t before = a.epoch();
+  a = std::move(b);
+  CHECK(a.epoch() != before);
+  e.store_rows(m, a, sn, rows, rep, 0);
+  for (int i = 0; i < 3; ++i) er.store_rows(m, ref, sx, rows, rrep, 0);
+  REQUIRE(a.rows() == ref.rows());
+  CHECK(same_cells(a.column(0), ref.column(0)));
+  a.trim_runs();
+  check_closed(a);
+}
+
 // frugal: verifies ISS-274
 // Fixed-width run items (a timestamp at message / parent scope, an OBR-8 that copies OBR-7 when empty, a three-column timestamp group and
 // a float32 per row): the same binding with and without an extras column holds the same cells after every call, a throwing call

@@ -321,6 +321,11 @@ class RecordBatch {
   // token is set; debug builds assert exact buffers in the appenders). discard_runs (a failed call) and trim_runs cut back and clear the token.
   std::uint64_t run_token() const { return run_token_; }
   void set_run_token(std::uint64_t t) { run_token_ = t; }
+  // frugal: ISS-404  the epoch of this batch's open runs: 0 (none) in a new, copied or moved batch and after every trim, discard and
+  // assignment; stamp_epoch() gives a process-unique nonzero one when a writer opens runs. A writer compares (batch address, epoch)
+  // to the pair it stamped: a batch whose columns were replaced or cut back (even one with the same address and row count) reopens.
+  std::uint64_t epoch() const { return epoch_; }
+  std::uint64_t stamp_epoch() noexcept;   // batch_pool.cpp
   RunCol open_run(std::size_t c);                 // a string/bytes column of a closed batch, its buffers exact
   void grow_run(RunCol& r, std::size_t rows);     // room for `rows` rows from r.base (validity, offsets; data grows in put_bytes)
   static void close_rows(RunCol& r, std::size_t n) {
@@ -331,10 +336,10 @@ class RecordBatch {
     r.col->length += static_cast<std::int64_t>(n);
   }
   void trim_runs() noexcept {   // exact buffers again (a closed batch: no row open)
-    if (run_token_) discard_open_rows(), run_token_ = 0;
+    if (run_token_) discard_open_rows(), run_token_ = 0, epoch_ = 0;   // frugal: ISS-404
   }
   // discard_open_rows for a writer that may have runs open (a failed call): the open rows cut back, the token cleared
-  void discard_runs() noexcept { discard_open_rows(), run_token_ = 0; }
+  void discard_runs() noexcept { discard_open_rows(), run_token_ = 0, epoch_ = 0; }   // frugal: ISS-404
 
  private:
   friend class BatchPool;
@@ -350,6 +355,7 @@ class RecordBatch {
   std::int64_t rows_ = 0;
   int kind_ = -1;
   std::uint64_t run_token_ = 0;   // frugal: ISS-273  0: exact buffers
+  std::uint64_t epoch_ = 0;   // frugal: ISS-404  see epoch(); no constructor lists it
   std::shared_ptr<BatchPool> home_;   // frugal: ISS-237  the pool the columns go back to (null: freed)
   std::uint32_t slot_ = 0;
   bool oversized_ = false;

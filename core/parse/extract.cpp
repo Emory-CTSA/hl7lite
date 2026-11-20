@@ -769,6 +769,7 @@ void ParsePlanExtractor::open_runs(RecordBatch& b) {
   }
   b.set_run_token(run_token());
   run_b_ = &b;
+  run_epoch_ = b.stamp_epoch();   // frugal: ISS-404  after the trim above
   rows_seen_ = static_cast<std::size_t>(b.rows());
 }
 
@@ -874,7 +875,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       if (run_shape_ != shape_key_) prepare_runs(b, sb);
       if (!rc_.empty()) set_view(b.rows() != 0);
       if (runs_view_ && !rc_.empty()) {
-        if (b.run_token() != run_token() || &b != run_b_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);
+        if (&b != run_b_ || b.epoch() != run_epoch_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);   // frugal: ISS-404
         run_k0_ = static_cast<std::size_t>(b.rows()) - run_base_;
         if (run_k0_ + nrows > run_cap_) grow_runs(b, run_k0_ + nrows);
         scope_k_[StoreBinding::message] = run_k0_;

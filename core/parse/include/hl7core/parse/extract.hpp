@@ -674,7 +674,7 @@ class ParsePlanExtractor {
   // whose string column no other item binds is a run item (irun_ = 1 + its rc_ index, decided once per prepare and column table by
   // prepare_runs): its cells are written at the run's row k (scope_k_) by text_cell_run, a null or "" writes nothing, and the
   // per-row / settle loops (by_scope_) skip it (rscope_ holds the run items for the done_ resets). The runs stay open across calls on
-  // one batch (RecordBatch::run_token) and reopen when the batch, its rows or the token changed.
+  // one batch (RecordBatch::run_token marks them open) and reopen when the batch, its epoch (RecordBatch::epoch) or its rows changed.
   std::vector<std::uint32_t> irun_;           // per item
   std::vector<RunCol> rc_;                    // per run column; RunCol::index = the column
   std::vector<std::uint32_t> rscope_[3];      // run items per effective scope
@@ -682,6 +682,7 @@ class ParsePlanExtractor {
   std::size_t run_k0_ = 0;                    // the run row of this call's first row
   std::uint32_t run_shape_ = 0;               // shape_key_ that irun_ / rc_ were computed for (0: none)
   const RecordBatch* run_b_ = nullptr;        // the batch the runs are open on
+  std::uint64_t run_epoch_ = 0;               // frugal: ISS-404  its RecordBatch::epoch() when they were opened (0: never; epochs start at 1)
   std::size_t run_base_ = 0, run_cap_ = 0, rows_seen_ = 0;   // rows() at open; rows every run column holds from it; rows() after the last call
   // The append view of the same binding (no run item: irun_ all 0, by_scope_ every item, rscope_ empty), swapped in for a call into a
   // batch with no rows yet: one call cannot amortize opening runs (a one-message batch stays in append mode, as before runs).

@@ -2,6 +2,7 @@
 // inlining stays as it is (see batch_runs.cpp).
 #include "batch_pool.hpp"
 
+#include <atomic>
 #include <cstring>
 #include <utility>
 
@@ -67,6 +68,12 @@ void reset(Column& c) noexcept {
 
 }  // namespace
 
+// frugal: ISS-404
+std::uint64_t RecordBatch::stamp_epoch() noexcept {
+  static std::atomic<std::uint64_t> n{0};
+  return epoch_ = n.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 void RecordBatch::release() noexcept {
   home_->give(slot_, std::move(cols_), oversized_);
   oversized_ = false;
@@ -83,6 +90,7 @@ RecordBatch& RecordBatch::operator=(RecordBatch&& o) noexcept {
     home_ = std::move(o.home_);
     slot_ = o.slot_;
     oversized_ = o.oversized_;
+    epoch_ = 0;   // frugal: ISS-404  the columns are another batch's: no run a writer opened here is valid
   }
   return *this;
 }
