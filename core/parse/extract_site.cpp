@@ -816,7 +816,7 @@ struct ParsePlanExtractor::SiteLayer {
     const std::string_view f6 = first_rep(cur.rep, cur.field(6));
     std::string u(comp(f6, 1, sp.comp));
     if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
-    for (char& ch : u) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (char& ch : u) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);   // frugal: ISS-420  ASCII only, locale-free
     double ms = -1;
     if (u.empty() || u == "ms" || u == "msec") ms = v;
     else if (u == "s" || u == "sec") ms = static_cast<double>(v) * 1000.0;

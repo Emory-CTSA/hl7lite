@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -695,6 +696,31 @@ TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown
   CHECK(err(rb, SessionErr::period_unit) == 1);
   CHECK(err(rb, SessionErr::no_period) == 0);
   CHECK(i64(w, "obr_end_ns", 0) != i64(w, "obr_start_ns", 0));
+}
+
+// frugal: verifies ISS-420
+TEST_CASE("bed rows: the period unit is lower-cased ASCII-only, whatever the C locale", "[bed_rows][iss420]") {
+  // a Latin-1 locale lower-cases byte 0xC2, which would break the UTF-8 micro sign; none installed: the C locale still runs
+  const char* prev = std::setlocale(LC_CTYPE, nullptr);
+  const std::string saved = prev ? prev : "C";
+  for (const char* name : {"de_DE.ISO-8859-1", "de_DE.iso88591", "en_US.ISO-8859-1", "fr_FR.ISO-8859-1"}) {
+    if (std::setlocale(LC_CTYPE, name)) break;
+  }
+  Session rb(emory());
+  const string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+                   "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
+                   "OBX|1|NA|1^W1^MDC|1|1\r"
+                   "OBX|2|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||500|\xC2\xB5S\r"
+                   "OBX|3|NA|2^W2^MDC|1|2\r"
+                   "OBX|4|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||250|HZ\r";
+  const bool ok = rb.add(m).err == SessionErr::ok;
+  std::setlocale(LC_CTYPE, saved.c_str());
+  REQUIRE(ok);
+  const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
+  REQUIRE(w.rows() == 2);
+  CHECK(f32(w, "sample_period_ms", 0) == 0.5f);
+  CHECK(f32(w, "sample_period_ms", 1) == 4.0f);
+  CHECK(err(rb, SessionErr::period_unit) == 0);
 }
 
 // frugal: verifies ISS-144
