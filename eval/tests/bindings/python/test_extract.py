@@ -64,6 +64,22 @@ def test_typed_columns_and_extras():
     assert b"hello\\F\\world" in raw   # escapes stored raw
 
 
+# frugal: verifies ISS-390
+def test_to_arrow_maps_extras_column_to_list_of_struct():
+    pa = pytest.importorskip("pyarrow")
+    from hl7core.records import Records
+    b, _ = _run("rows")
+    for copy in (False, True):
+        tbl = Records(b, "x", "x").to_arrow(copy=copy)
+        t = tbl.schema.field("ex").type
+        assert pa.types.is_large_list(t) and pa.types.is_struct(t.value_type)
+        off = b.offsets(4)
+        assert [len(v) for v in tbl["ex"].to_pylist()] == np.diff(off).tolist()
+        assert tbl["value"].to_pylist()[0] == 72.5
+    kids = [f.name for f in t.value_type]
+    assert kids == [b.column_info(4, k)["name"] for k in range(b.column_info(4)["child_count"])]
+
+
 # frugal: verifies REQ-067
 def test_errors_are_values():
     e = hl7core.ParsePlanExtractor()

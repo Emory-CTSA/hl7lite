@@ -157,7 +157,7 @@ class Records:
     # frugal: ISS-243
     def to_arrow(self, copy: bool = False):
         """pyarrow.Table, zero-copy over the batch's validity/offset/data buffers (large_string/large_binary/large_list
-        types; bool is bit-packed, a small copy). The arrays keep the batch alive, so they survive the next take().
+        types; bool is bit-packed, a small copy; an extras column is a large_list of struct, one field per child). The arrays keep the batch alive, so they survive the next take().
         copy=True: a cast to string/binary (lists stay large_list) with its own copy of every buffer; same values."""
         import pyarrow as pa
         n, arrays, names = self.rows, [], []
@@ -174,6 +174,26 @@ class Records:
                 off, v = self.list_column(d["name"])
                 child = pa.Array.from_buffers(pa.from_numpy_dtype(v.dtype), len(v), [None, pa.py_buffer(v)])
                 a = pa.Array.from_buffers(pa.large_list(child.type), n, [vb, pa.py_buffer(off)], children=[child])
+            elif t == T.extras:
+                # frugal: ISS-390  extras = large_list<struct<children>>: the ABI gives offsets(c) (rows + 1) and one
+                # child column per field (column_info(c, k), data/offsets(c, k)), all `total` entries long
+                off, total = raw.offsets(c), int(raw.offsets(c)[-1])
+                kids = []
+                for k in range(d["child_count"]):
+                    kd = raw.column_info(c, k)
+                    kt = kd["type"]
+                    if kt in (T.string, T.bytes):
+                        kids.append(pa.Array.from_buffers(pa.large_string() if kt == T.string else pa.large_binary(), total,
+                                                          [None, pa.py_buffer(raw.offsets(c, k)), pa.py_buffer(raw.data(c, k))]))
+                    elif kt == T.bool:
+                        x = np.packbits(raw.data(c, k).astype(bool), bitorder="little")
+                        kids.append(pa.Array.from_buffers(pa.bool_(), total, [None, pa.py_buffer(x)]))
+                    else:
+                        x = raw.data(c, k)
+                        kids.append(pa.Array.from_buffers(pa.from_numpy_dtype(x.dtype), total, [None, pa.py_buffer(x)]))
+                st = pa.struct([pa.field(raw.column_info(c, k)["name"], kids[k].type, False) for k in range(len(kids))])
+                s = pa.Array.from_buffers(st, total, [None], children=kids)
+                a = pa.Array.from_buffers(pa.large_list(pa.field("item", st, False)), n, [vb, pa.py_buffer(off)], children=[s])
             elif t == T.bool:
                 x = np.packbits(raw.data(c).astype(bool), bitorder="little")
                 a = pa.Array.from_buffers(pa.bool_(), n, [vb, pa.py_buffer(x)])
