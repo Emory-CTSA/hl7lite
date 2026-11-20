@@ -28,6 +28,12 @@ inline constexpr SimdTier kBoundaryTier = pick(kMaxTier, kBoundaryTiers);
 template <SimdTier R>
 std::size_t find_boundary_tier(const char* base, std::size_t n, std::size_t scan);
 
+#if defined(HL7CORE_HAVE_AVX2)
+// The avx2 tier with a forced kJump (instances for 1, 8 and 64 only): for the parity test of the calibrated constant (ISS-410).
+template <unsigned Jump>
+std::size_t find_boundary_avx2_jump(const char* base, std::size_t n, std::size_t scan);
+#endif
+
 // The first LF at k >= scan that is followed by LF or CR LF (the start of a terminator chain of at least two terminators),
 // or n. T: the tier (default: the highest find_boundary has in this build).
 template <SimdTier T = kBoundaryTier>

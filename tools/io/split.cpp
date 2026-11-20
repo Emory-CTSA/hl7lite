@@ -1,52 +1,24 @@
 #include "hl7core/io/split.hpp"
 #include "hl7core/io/split.h"
 
-#include <bit>
 #include <cstdint>
 
-#include "hl7core/parse/parsers/kernels/simd.hpp"  // HL7CORE_HAVE_AVX2
-#if defined(HL7CORE_HAVE_AVX2)
-#include <immintrin.h>
-#endif
+#include "hl7core/io/split_scan.hpp"  // HL7CORE_HAVE_AVX2, the avx2 boundary search
 
 #include <cstring>
 
 namespace hl7core {
 
+// kJump: LF-free blocks in a row before the AVX2 boundary search hands the rest of a segment to memchr. Measured at configure time on the build
+// host (tools/calibrate) and compiled in as HL7CORE_KJUMP; HL7CORE_CALIBRATE=OFF uses the default 8. Any value >= 1 gives the same boundaries.
+// frugal: ISS-410
+#ifndef HL7CORE_KJUMP
+#define HL7CORE_KJUMP 8
+#endif
 #ifdef HL7CORE_HAVE_AVX2
 namespace {
-// Boundary search on masks (S5-R, the avx2 tier of find_boundary): the first LF at k >= scan that is followed by LF or CR LF (the start of a terminator chain of at least two
-// terminators), or n. LF and CR bits of two adjacent 32-byte blocks give m2 = ml & (ml >> 1 | (mc >> 1 & ml >> 2)) for the first block, so a boundary needs
-// no per-LF call and no per-LF mispredict. kJump LF-free blocks in a row (a long segment, e.g. a waveform) hand the rest to memchr, which runs at 32 bytes a
-// cycle; the fast loop has no call inside, so its state stays in registers (a call there doubled the time on short segments).
-// frugal: DES-032
-constexpr std::size_t kW = 32;
-constexpr unsigned kJump = 8;
-inline void lf_cr_masks(const char* p, std::uint64_t& ml, std::uint64_t& mc) {
-  const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
-  ml = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\n'))));
-  mc = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8('\r'))));
-}
-// Position of a boundary LF; n + 1 asks for a memchr jump (i = the next block); n when the blocks ran out (i = where the scalar tail starts).
-inline std::size_t scan_blocks(const char* base, std::size_t n, std::size_t& i) {
-  std::uint64_t l0, c0, l1, c1;
-  lf_cr_masks(base + i, l0, c0);
-  lf_cr_masks(base + i + kW, l1, c1);
-  unsigned zeros = 0;
-  for (;;) {
-    const std::uint64_t ml = l0 | (l1 << kW), mc = c0 | (c1 << kW);
-    const std::uint64_t m2 = ml & ((ml >> 1) | ((mc >> 1) & (ml >> 2))) & ((std::uint64_t{1} << kW) - 1);
-    if (m2) return i + static_cast<std::size_t>(std::countr_zero(m2));
-    zeros = (zeros + 1) & (0u - static_cast<unsigned>(l0 == 0));  // branch-free: the LF density of real segments is data dependent
-    i += kW;
-    if (i + 2 * kW > n) return n;
-    // one combined test: written as `zeros >= kJump && !l1`, GCC evaluated !l1 first (a branch on the LF density of the block, mispredicted) and the time doubled
-    if (static_cast<unsigned>(zeros >= kJump) & static_cast<unsigned>(l1 == 0)) return n + 1;
-    l0 = l1;
-    c0 = c1;
-    lf_cr_masks(base + i + kW, l1, c1);
-  }
-}
+constexpr unsigned kJump = HL7CORE_KJUMP;
+static_assert(kJump >= 1, "HL7CORE_KJUMP must be at least 1");
 }  // namespace
 #endif
 
@@ -70,21 +42,7 @@ inline std::size_t boundary_search(const char* base, std::size_t n, std::size_t 
   } else {
 #ifdef HL7CORE_HAVE_AVX2
     static_assert(R == SimdTier::avx2);
-    std::size_t i = scan;
-    while (i + 2 * kW <= n) {
-      const std::size_t r = scan_blocks(base, n, i);
-      if (r < n) return r;
-      if (r == n) break;
-      const void* q = std::memchr(base + i + kW, '\n', n - i - kW);
-      if (!q) return n;
-      i = static_cast<std::size_t>(static_cast<const char*>(q) - base);
-    }
-    for (; i < n; ++i) {
-      if (base[i] != '\n') continue;
-      if (i + 1 < n && base[i + 1] == '\n') return i;
-      if (i + 2 < n && base[i + 1] == '\r' && base[i + 2] == '\n') return i;
-    }
-    return n;
+    return detail::boundary_search_avx2<kJump>(base, n, scan);
 #endif
   }
 }
@@ -98,6 +56,16 @@ std::size_t find_boundary_tier(const char* base, std::size_t n, std::size_t scan
 template std::size_t find_boundary_tier<SimdTier::scalar>(const char*, std::size_t, std::size_t);
 #ifdef HL7CORE_HAVE_AVX2
 template std::size_t find_boundary_tier<SimdTier::avx2>(const char*, std::size_t, std::size_t);
+#endif
+#ifdef HL7CORE_HAVE_AVX2
+// Test instances: the avx2 search with a forced Jump (parity of the calibrated constant, eval/tests/core/corpus_test.cpp).
+template <unsigned Jump>
+std::size_t find_boundary_avx2_jump(const char* base, std::size_t n, std::size_t scan) {
+  return boundary_search_avx2<Jump>(base, n, scan);
+}
+template std::size_t find_boundary_avx2_jump<1>(const char*, std::size_t, std::size_t);
+template std::size_t find_boundary_avx2_jump<8>(const char*, std::size_t, std::size_t);
+template std::size_t find_boundary_avx2_jump<64>(const char*, std::size_t, std::size_t);
 #endif
 }  // namespace detail
 

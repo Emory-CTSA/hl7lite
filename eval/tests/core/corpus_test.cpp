@@ -165,6 +165,30 @@ TEST_CASE("corpus split agrees with the regex reference on seeded random termina
   }
 }
 
+#if defined(HL7CORE_HAVE_AVX2)
+// frugal: verifies ISS-410
+TEST_CASE("corpus find_boundary: forced kJump 1, 8 and 64 give the scalar result") {
+  std::mt19937_64 rng(410);
+  const char* tok[] = {"\r", "\n", "\r\n", "A", "B", "  ", "\r\r", "MSH|x"};
+  constexpr int kStreams = 300;  // named iteration count, not hardware tuned
+  for (int i = 0; i < kStreams; ++i) {
+    string d;
+    const int n = static_cast<int>(rng() % 160);
+    for (int k = 0; k < n; ++k) d += rng() % 40 ? tok[rng() % 8] : string(rng() % 900, 'x');  // long LF-free runs reach the memchr jump at every kJump
+    const auto buf = std::make_unique<char[]>(d.size() ? d.size() : 1);
+    if (!d.empty()) std::memcpy(buf.get(), d.data(), d.size());
+    INFO("stream size " << d.size());
+    for (std::size_t from = 0; from <= d.size(); from += 1 + (from > 64 ? 6 : 0)) {
+      const std::size_t want = detail::find_boundary<SimdTier::scalar>(buf.get(), d.size(), from);
+      INFO("from " << from);
+      REQUIRE(detail::find_boundary_avx2_jump<1>(buf.get(), d.size(), from) == want);
+      REQUIRE(detail::find_boundary_avx2_jump<8>(buf.get(), d.size(), from) == want);
+      REQUIRE(detail::find_boundary_avx2_jump<64>(buf.get(), d.size(), from) == want);
+    }
+  }
+}
+#endif
+
 // frugal: verifies ISS-216
 TEST_CASE("corpus find_boundary tiers equal scalar on every buffer misalignment 0..31") {
   std::mt19937_64 rng(4242);

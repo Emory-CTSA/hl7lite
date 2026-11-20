@@ -177,6 +177,33 @@ TEST_CASE("code: the component map gives MSH-9.1 table 0076 and MSH-9.2 table 00
   CHECK(code_table_for_component(code_version_index("v251"), segment_tag("PID"), 9, 1).empty());
 }
 
+// frugal: verifies ISS-410
+TEST_CASE("code: kLinearMax 0, 4 and 64 give the same index for every token") {
+  for (const char* label : {"v23", "v251"}) {
+    const unsigned ver = code_version_index(label);
+    const auto s = generated::kCodeVersionSlices[ver];
+    for (std::size_t r = s.first; r < s.first + s.count; ++r) {
+      const CodeTableView v = code_table(ver, generated::kCodeTableRows[r].table);
+      const CodeEngine<std::uint16_t, ValueKind::code_idx, 0> e0(v);
+      const CodeEngine<std::uint16_t, ValueKind::code_idx, 4> e4(v);
+      const CodeEngine<std::uint16_t, ValueKind::code_idx, 64> e64(v);
+      auto same = [&](const string& t) {
+        const std::size_t want = code_index_reference(v, t);
+        REQUIRE(e0.index(t) == want);
+        REQUIRE(e4.index(t) == want);
+        REQUIRE(e64.index(t) == want);
+      };
+      for (std::size_t i = 0; i < v.count; ++i) {
+        const string c(v.code(i));
+        for (const string& t : {c, c + "x", c.substr(0, c.size() - 1), "x" + c}) {
+          if (!t.empty()) same(t);
+        }
+      }
+      same("");
+    }
+  }
+}
+
 // frugal: verifies ISS-080
 TEST_CASE("code: the hash lookup equals the linear scan on every generated dictionary") {
   // each code of each dictionary of two versions finds its own position; tokens made from them (case, truncation, extension) are unknown unless a code

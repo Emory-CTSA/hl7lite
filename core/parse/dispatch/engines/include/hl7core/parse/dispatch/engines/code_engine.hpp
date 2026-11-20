@@ -3,6 +3,13 @@
 
 #include "hl7core/parse/dispatch/engines/engine.hpp"
 
+// Dictionary size up to which a scan beats the hash. Measured at configure time on the build host (tools/calibrate) and compiled in as a
+// PUBLIC definition of hl7core; HL7CORE_CALIBRATE=OFF uses the default 4. The result is the same for any value (docs/DESIGN.md).
+// frugal: ISS-410
+#ifndef HL7CORE_LINEAR_MAX
+#define HL7CORE_LINEAR_MAX 4
+#endif
+
 namespace hl7core {
 
 // code: closed HL7 table value -> dictionary index (code.hpp): 0 absent (no token), 1 not in the table, 2 + position of the code. Every non-empty
@@ -12,7 +19,7 @@ namespace hl7core {
 // `bad`. The dictionary comes from EngineContext::code or the constructor and must outlive the engine. Lookup: an open-addressing hash of the
 // first 8 bytes and the length, built once at construction; reference() is the linear scan (code_index_reference), the oracle of decode().
 // frugal: ISS-080
-template <class T, ValueKind Kind>
+template <class T, ValueKind Kind, std::size_t LinearMax = HL7CORE_LINEAR_MAX>  // LinearMax: forced only by tests
 class CodeEngine {
  public:
   using value_type = T;
@@ -99,7 +106,7 @@ class CodeEngine {
   }
   // slot value of the code equal to `t` (position + 1), 0 when none
   std::size_t find_in(std::string_view t) const {
-    if (table_.count <= kLinearMax) {  // a handful of codes (Y/N): a scan beats the hash
+    if (table_.count <= LinearMax) {  // a handful of codes (Y/N): a scan beats the hash
       for (std::size_t i = 0; i < table_.count; ++i)
         if (table_.code(i) == t) return i + 1;
       return 0;
@@ -110,7 +117,6 @@ class CodeEngine {
       if (table_.code(slots_[h] - 1u) == t) return slots_[h];
     return 0;
   }
-  static constexpr std::size_t kLinearMax = 4;  // measured crossover (engines_bench code/*): at 2 codes the scan wins, at 25 the hash wins by 2x
   CodeTableView table_;
   std::vector<std::uint16_t> slots_;
 };

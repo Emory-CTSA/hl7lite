@@ -30,6 +30,11 @@ if(HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core PUBLIC HL7CORE_FORCE_SCALAR=1)
 endif()
 
+# ISS-410: kLinearMax (CodeEngine) and kJump (tools/io/split.cpp, below) are measured on the build host at configure time; see cmake/Calibrate.cmake
+include(${PROJECT_SOURCE_DIR}/cmake/Calibrate.cmake)
+hl7core_calibrate()
+target_compile_definitions(hl7core PUBLIC HL7CORE_LINEAR_MAX=${HL7CORE_LINEAR_MAX_VALUE})
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/cabi ${CMAKE_CURRENT_BINARY_DIR}/cabi)   # step-10 S4: hl7core_c, hl7core_c_shared
 
 # Catch2 cases as ctest entries, one per TEST_CASE, named PREFIX + the TEST_CASE name with '_' for ' ' (frugal selects by name,

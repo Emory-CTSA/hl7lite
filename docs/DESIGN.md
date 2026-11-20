@@ -150,6 +150,10 @@ Adding code to a hot translation unit changes GCC's inlining there. These splits
 - `core/parse/extract_named.cpp` vs `extract_site.cpp` (ISS-238 S5/S6, 02d3398, 967d408): the named-output form written into session.cpp / extract_site.cpp (about 90 lines) moved GCC inlining, +0.2-0.45% instructions (+0.45% at S5). It lives in `extract_named.cpp`; with that split the gate vs 0e47f95 reads instructions 1.0000 on all rows.
 - `core/parse/records/batch_runs.cpp`, `batch_pool.cpp`: the run code is kept out of `batch.cpp` because moving it changed GCC's inlining of the shared appenders (`append_bytes_trusted` and others); the file headers say so. No number is recorded in a commit message.
 
+### Build-time calibrated constants (ISS-410)
+
+Two crossovers are measured on the build host at configure time and compiled in: `kJump` (`tools/io/split.cpp`, `split_scan.hpp`: LF-free 32-byte blocks in a row before the AVX2 boundary search hands the rest of a segment to memchr; default 8) and `kLinearMax` (`CodeEngine`: dictionary size up to which a scan beats the hash; default 4). `tools/calibrate/calibrate.cpp` times both sides on synthetic data with the product code (no corpus, a few seconds, hard limit 20 s) and `cmake/Calibrate.cmake` runs it with `try_run`; the result is cached in the build tree. The values are tied to the build host: a build on another CPU measures again, and a binary moved to another CPU keeps the first host's values (speed only; results are identical for any value, tested by `corpus find_boundary: forced kJump ...` and `code: kLinearMax 0, 4 and 64 ...`). `-DHL7CORE_KJUMP=n` / `-DHL7CORE_LINEAR_MAX=n` set a value by hand and win over the measurement; `-DHL7CORE_CALIBRATE=OFF` uses the defaults (reproducible builds, the packaging test). A cross build or a failed run uses the defaults and prints a CMake message. The Python wheel build (scikit-build) defaults to `HL7CORE_CALIBRATE=OFF`: a wheel runs on other machines than the one that built it.
+
 ## v0.2.0 (legacy)
 
 The hl7lite design (str.split tokenizer, `HierarchicalMessage` segment storage, `Signal` OBX extraction, waveform/WFDB
