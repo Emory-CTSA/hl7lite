@@ -305,8 +305,29 @@ TEST_CASE("matcher DFA scans once per byte and falls back to the Pike VM past it
   }
 }
 
+// frugal: verifies ISS-392
+TEST_CASE("matcher replace_all steps grow linearly with the text", "[matcher][iss392]") {
+  // 4x the text must cost about 4x the steps: dead (state, position) pairs are skipped by later searches
+  const auto steps = [](const char* pattern, const string& unit, std::size_t bytes) {
+    const auto p = rx::compile(pattern, false);
+    REQUIRE(p);
+    string in;
+    while (in.size() < bytes) in += unit;
+    rx::Scratch s;
+    string out;
+    rx::replace_all(s, 0, *p, rx::parse_format("x"), in, out);
+    return static_cast<double>(s.steps);
+  };
+  struct Case { const char* pattern; const char* unit; };
+  for (const Case& c : {Case{"a*b|a", "a"}, Case{"(a|ab)*c|a", "a"}, Case{"\\ba*b|a", "a"}, Case{"a*$|a", "ab"}, Case{"[a-z]*\\d|[a-z]", "ab"}}) {
+    INFO(c.pattern);
+    const double small = steps(c.pattern, c.unit, 256 << 10), big = steps(c.pattern, c.unit, 1 << 20);
+    CHECK(big / small <= 4.5);
+  }
+}
+
 // frugal: verifies DES-021
-TEST_CASE("matcher rewrite walks empty matches like regex_iterator", "[matcher][iss392]") {
+TEST_CASE("matcher rewrite walks empty matches like regex_iterator","[matcher][iss392]") {
   // after an empty first match libstdc++ retries at the same place without match_prev_avail: ^ and \b see a fresh start there
   Diff d;
   const std::vector<string> inputs = {"", "a", "ab", "a b", "ba", "aab", "b-a", "abc"};

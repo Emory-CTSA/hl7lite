@@ -553,6 +553,12 @@ struct Run {
   std::string_view t;
   std::size_t begin;  // where this search starts
   bool prev_avail;    // libstdc++ match_prev_avail: the byte before `begin` is visible to ^ and \b
+  // frugal: ISS-392
+  // Dead-state bits of replace_all (row pos, dw words per row); null: no pruning. A search leaves the bits of positions after its
+  // match end (or after begin when it fails): no thread there reached a match, and ^ / \b read the same bytes in every later
+  // search at those positions, so a later search skips them. Rows begin..end are cleared (their states may be alive).
+  std::uint64_t* dead = nullptr;
+  std::size_t dw = 0;
 };
 
 bool holds(Op op, const Run& r, std::size_t pos) {
@@ -581,6 +587,13 @@ void add(Scratch& s, Scratch::List& l, const Run& r, std::uint32_t pc0, std::siz
       continue;
     }
     const std::uint32_t pc = e.pc;
+    if (r.dead) {  // frugal: ISS-392
+      std::uint64_t& w = r.dead[pos * r.dw + (pc >> 6)];
+      const std::uint64_t bit = std::uint64_t{1} << (pc & 63);
+      if (w & bit) continue;
+      w |= bit;
+      if (pos > s.dead_hi) s.dead_hi = pos;
+    }
     const std::uint32_t d = l.sparse[pc];
     if (d < l.n && l.dense[d] == pc) continue;
     l.sparse[pc] = l.n;
@@ -643,6 +656,10 @@ bool pike(Scratch& s, const Run& r, bool continuous, bool not_null) {
       }
     }
     std::swap(cl, nl);
+  }
+  if (r.dead) {  // frugal: ISS-392
+    const std::size_t end = matched ? s.best[1] : r.begin;
+    std::fill(r.dead + r.begin * r.dw, r.dead + (end + 1) * r.dw, std::uint64_t{0});
   }
   return matched;
 }
@@ -922,8 +939,18 @@ void replace_all(Scratch& s, std::uint32_t id, const Prog& p, const Format& f, s
     out.assign(in);
     return;
   }
+  // frugal: ISS-392
+  // Dead-state bits cost (n + 1) * program size bits; a field past the cap runs without pruning.
+  constexpr std::size_t kMaxDeadWords = std::size_t{1} << 23;  // 64 MiB
+  const std::size_t dw = (p.size() + 63) / 64;
+  const bool prune = (in.size() + 1) * dw <= kMaxDeadWords;
+  if (prune) {
+    if (s.dead.size() < (in.size() + 1) * dw) s.dead.resize((in.size() + 1) * dw, 0);
+    s.dead_hi = 0;
+  }
+  std::uint64_t* const dead = prune ? s.dead.data() : nullptr;
   bool prev_avail = false;
-  bool found = pike(s, Run{p, in, 0, false}, false, false);
+  bool found = pike(s, Run{p, in, 0, false, dead, dw}, false, false);
   std::size_t prefix_first = 0, last = 0;
   while (found) {
     const std::size_t ms = s.best[0], me = s.best[1];
@@ -943,12 +970,13 @@ void replace_all(Scratch& s, std::uint32_t id, const Prog& p, const Format& f, s
     std::size_t start = me;
     if (ms == me) {
       if (me == in.size()) break;
-      if (pike(s, Run{p, in, start, prev_avail}, true, true)) continue;
+      if (pike(s, Run{p, in, start, prev_avail, dead, dw}, true, true)) continue;
       ++start;
     }
     prev_avail = true;
-    found = pike(s, Run{p, in, start, true}, false, false);
+    found = pike(s, Run{p, in, start, true, dead, dw}, false, false);
   }
+  if (prune) std::fill(s.dead.begin(), s.dead.begin() + static_cast<std::ptrdiff_t>((s.dead_hi + 1) * dw), std::uint64_t{0});
   out.append(in.substr(last));
 }
 

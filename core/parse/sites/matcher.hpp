@@ -98,6 +98,9 @@ struct Scratch {
   List a, b;
   std::vector<std::size_t> cap, best;
   std::vector<Entry> stack;
+  // replace_all pruning (ISS-392): bit (pos, pc) set = that NFA state at that position cannot reach a match; all zero between calls.
+  std::vector<std::uint64_t> dead;
+  std::size_t dead_hi = 0;  // highest row a bit was set in
   std::uint32_t m = 0, ncap = 0;  // sizes the buffers hold
   void reserve(const Prog& p);
 };
