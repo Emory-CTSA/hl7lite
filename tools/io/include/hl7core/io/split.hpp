@@ -1,5 +1,5 @@
-// Message framing: canonical record splitting of a corpus file (eval/benches/SPEC.md "Record splitting") and the whole-buffer
-// framing modes of hl7c_split_buffer.
+// Message framing for tests, tools and benchmarks (not part of libhl7core, ISS-409): canonical record splitting of a corpus file
+// (eval/benches/SPEC.md "Record splitting") and the whole-buffer framing modes of split_buffer. Library hl7core_split (tools/io).
 #pragma once
 
 #include <cstddef>
@@ -59,7 +59,7 @@ class RecordSplitter {
   SeparatorCounts counts_;
 };
 
-// Framing mode of split_buffer; the values are the HL7C_SPLIT_* constants (c_api.cpp checks).
+// Framing mode of split_buffer; the values are the HL7IO_SPLIT_* constants (split.cpp checks).
 // frugal: ISS-309
 enum class SplitMode : std::int32_t {
   automatic = 0,  // mllp when the buffer holds a 0x0B start block, else msh

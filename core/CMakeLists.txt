@@ -7,8 +7,7 @@ set(HL7CORE_GENERATED_HL7_DIR ${PROJECT_SOURCE_DIR}/core/generated/hl7/include)
 
 # Modules (step-10 S5): sources by module path; each module has a PUBLIC include root (headers spelled hl7core/<module path>/X) and, where
 # its private headers are used from another module, a PRIVATE include dir.
-add_library(hl7core parse/framing/framing.cpp
-            parse/parsers/message.cpp parse/parsers/time.cpp
+add_library(hl7core parse/parsers/message.cpp parse/parsers/time.cpp
             parse/dispatch/plan_routing.cpp parse/dispatch/sha256.cpp
             parse/extract.cpp parse/extract_put.cpp parse/extract_decode.cpp parse/extract_prepare.cpp
             parse/extract_site.cpp parse/extract_named.cpp parse/session.cpp
@@ -16,7 +15,7 @@ add_library(hl7core parse/framing/framing.cpp
             parse/sites/json.cpp parse/sites/site.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp
             parse/sites/matcher.cpp)
 set(HL7CORE_MODULE_INCLUDE_DIRS parse/include parse/records/include parse/sites/include parse/dispatch/include
-    parse/dispatch/engines/include parse/framing/include parse/parsers/include)
+    parse/dispatch/engines/include parse/parsers/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 target_include_directories(hl7core PUBLIC
     "$<BUILD_INTERFACE:${HL7CORE_MODULE_INCLUDE_DIRS}>"
@@ -66,7 +65,7 @@ if(HL7CORE_BUILD_MICROBENCH)
     # built on demand (`--target hl7core_simd_bench`, or by the ctest fixture core:simd_bench_build below).
     set(HL7CORE_MICROBENCH_DIR ${PROJECT_SOURCE_DIR}/eval/benches/micro)   # step-10 S2: sources moved out of core/bench; targets stay here
     add_executable(hl7core_simd_bench EXCLUDE_FROM_ALL ${HL7CORE_MICROBENCH_DIR}/simd_bench.cpp)
-    target_link_libraries(hl7core_simd_bench PRIVATE hl7core hl7core_io)
+    target_link_libraries(hl7core_simd_bench PRIVATE hl7core hl7core_io hl7core_split)
     add_executable(hl7core_floats_bench ${HL7CORE_MICROBENCH_DIR}/floats_bench.cpp)
     target_link_libraries(hl7core_floats_bench PRIVATE hl7core)
     add_executable(hl7core_ints_bench ${HL7CORE_MICROBENCH_DIR}/ints_bench.cpp)
@@ -80,9 +79,9 @@ if(HL7CORE_BUILD_MICROBENCH)
     add_executable(hl7core_plan_routing_bench ${HL7CORE_MICROBENCH_DIR}/plan_routing_bench.cpp)
     target_link_libraries(hl7core_plan_routing_bench PRIVATE hl7core)
     add_executable(hl7core_dispatch_bench ${HL7CORE_MICROBENCH_DIR}/dispatch_bench.cpp)   # ISS-217
-    target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core)
+    target_link_libraries(hl7core_dispatch_bench PRIVATE hl7core hl7core_split)
     add_executable(hl7core_kernel_bench ${HL7CORE_MICROBENCH_DIR}/kernel_bench.cpp)  # ISS-220: kernel x tier x input record; HL7CORE_MARCH: provenance
-    target_link_libraries(hl7core_kernel_bench PRIVATE hl7core)
+    target_link_libraries(hl7core_kernel_bench PRIVATE hl7core hl7core_split)
     target_compile_definitions(hl7core_kernel_bench PRIVATE "HL7CORE_MARCH=\"${HL7CORE_MARCH}\"")
     if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only
         add_test(NAME core:simd_bench_build

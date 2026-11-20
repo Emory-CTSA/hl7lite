@@ -15,7 +15,6 @@
 
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/extract.hpp"
-#include "hl7core/parse/framing/framing.hpp"
 #include "hl7core/parse/parsers/kernels/isa_check.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/site.hpp"
@@ -190,10 +189,6 @@ static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 
 constexpr const char* kSplitNames[] = {"auto", "blank", "mllp", "msh"};
 static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP == 2 && HL7C_SPLIT_MSH == 3 &&
               std::size(kSplitNames) == HL7C_SPLIT_MSH + 1);
-// frugal: ISS-309
-using hl7core::SplitMode;
-static_assert(HL7C_SPLIT_AUTO == static_cast<int>(SplitMode::automatic) && HL7C_SPLIT_BLANK == static_cast<int>(SplitMode::blank) &&
-              HL7C_SPLIT_MLLP == static_cast<int>(SplitMode::mllp) && HL7C_SPLIT_MSH == static_cast<int>(SplitMode::msh));
 // frugal: ISS-242  HL7C_ENUM_FAMILY: hl7c_kind_info.family
 constexpr const char* kFamilyNames[] = {"bed", "adt", "patient"};
 static_assert(HL7C_FAMILY_BED == 0 && HL7C_FAMILY_ADT == 1 && HL7C_FAMILY_PATIENT == 2 && std::size(kFamilyNames) == HL7C_FAMILY_PATIENT + 1);
@@ -691,30 +686,6 @@ hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, cons
     return err(HL7C_E_NOMEM, static_cast<std::int64_t>(i));
   } catch (...) {
     return err(HL7C_E_INTERNAL, static_cast<std::int64_t>(i));
-  }
-  return ok();
-  });
-}
-
-// frugal: ISS-132
-hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths, int64_t cap,
-                              int64_t* n) {
-  return guard([&]() -> hl7c_status {
-  if (!buf && len != 0) return err(HL7C_E_ARG, 0);
-  if (len < 0) return err(HL7C_E_ARG, 1);
-  if (cap < 0 || (cap > 0 && (!offsets || !lengths))) return err(HL7C_E_ARG, 3);
-  if (!n) return err(HL7C_E_ARG, 6);
-  try {
-    std::vector<std::pair<std::int64_t, std::int64_t>> sp;
-    if (!hl7core::split_buffer(std::string_view(buf ? buf : "", static_cast<std::size_t>(len)), static_cast<hl7core::SplitMode>(split), sp))
-      return err(HL7C_E_RANGE, split);
-    for (std::size_t i = 0; i < sp.size() && static_cast<std::int64_t>(i) < cap; ++i) {
-      offsets[i] = sp[i].first;
-      lengths[i] = sp[i].second;
-    }
-    *n = static_cast<int64_t>(sp.size());
-  } catch (const std::bad_alloc&) {
-    return err(HL7C_E_NOMEM, -1);
   }
   return ok();
   });

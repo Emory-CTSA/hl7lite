@@ -1,5 +1,5 @@
 /* Benchmark / diagnostic scan hooks (ISS-184; formerly hl7core_c.h, ISS-157, ISS-166, ISS-180). Parse only, no rows, no
- * session; counts are aggregated over the call. Built on the public C++ parse API and hl7c_split_buffer: not part of the
+ * session; counts are aggregated over the call. Built on the public C++ parse API and hl7core::split_buffer (tools/io): not part of the
  * hl7core C ABI and not installed. Link hl7core_bench_c. Return codes are hl7c_status of hl7core_c.h.
  * Each message is parsed into one reused Message and walked; a message that does not parse is counted in errors and in
  * nothing else. */
@@ -28,7 +28,7 @@ typedef struct hl7c_scan_counts {
 
 /* n messages msgs[i] of lens[i] bytes; *out is overwritten. */
 hl7c_status hl7c_scan_messages(const char* const* msgs, const int64_t* lens, int64_t n, int32_t mode, hl7c_scan_counts* out);
-/* A whole-file buffer split as hl7c_split_buffer (HL7C_SPLIT_*), then scanned as hl7c_scan_messages. */
+/* A whole-file buffer split as hl7core::split_buffer (split = HL7C_SPLIT_* = HL7IO_SPLIT_* values), then scanned as hl7c_scan_messages. */
 hl7c_status hl7c_scan_buffer(const char* buf, int64_t len, int32_t split, int32_t mode, hl7c_scan_counts* out);
 
 #ifdef __cplusplus

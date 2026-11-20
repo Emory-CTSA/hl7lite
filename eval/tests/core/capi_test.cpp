@@ -19,6 +19,22 @@
 #include "hl7core/cabi/hl7core_c.h"
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/generated/records/records.hpp"
+#include "hl7core/io/split.hpp"
+
+namespace {
+// Auto-mode message spans of a buffer through hl7core::split_buffer (tools/io); returns their count. frugal: ISS-409
+int64_t core_split(const std::string& buf, std::vector<int64_t>& off, std::vector<int64_t>& len) {
+  std::vector<std::pair<int64_t, int64_t>> sp;
+  REQUIRE(hl7core::split_buffer(buf, hl7core::SplitMode::automatic, sp));
+  off.clear();
+  len.clear();
+  for (const auto& s : sp) {
+    off.push_back(s.first);
+    len.push_back(s.second);
+  }
+  return static_cast<int64_t>(sp.size());
+}
+}  // namespace
 
 // frugal: verifies REQ-027
 // frugal: verifies DES-013
@@ -578,13 +594,9 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   REQUIRE(hl7c_session_bed_count(s) == 3);
   const std::string corpus = fixture_text("corpus_lf.hl7");
-  int64_t nmsg = 0;
-  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, nullptr, nullptr, 0, &nmsg).code ==
-          HL7C_OK);
+  std::vector<int64_t> off, len;
+  const int64_t nmsg = core_split(corpus, off, len);   // frugal: ISS-409
   REQUIRE(nmsg == 5);
-  std::vector<int64_t> off(5), len(5);
-  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 5, &nmsg).code ==
-          HL7C_OK);
   std::vector<const char*> msgs;
   std::vector<size_t> lens;
   for (std::size_t i = 0; i < 5; ++i) {
@@ -1214,10 +1226,8 @@ TEST_CASE("c abi: freed batches are reused; kept batches stay equal; free after 
   REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
   const std::string corpus = fixture_text("corpus_lf.hl7");
   hl7c_outcome o;
-  std::vector<int64_t> off(5), len(5);
-  int64_t nmsg = 0;
-  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 5, &nmsg).code ==
-          HL7C_OK);
+  std::vector<int64_t> off, len;
+  const int64_t nmsg = core_split(corpus, off, len);
   REQUIRE(nmsg == 5);
   auto add_all = [&] {
     for (std::size_t i = 0; i < 5; ++i)
@@ -1263,10 +1273,8 @@ namespace {
 // the messages of the equality tests: the corpus, an unparsable one, an unknown kind, an ORU without PID
 std::vector<std::pair<std::string, int64_t>> site_messages() {
   const std::string corpus = fixture_text("corpus_lf.hl7");
-  std::vector<int64_t> off(8), len(8);
-  int64_t n = 0;
-  REQUIRE(hl7c_split_buffer(corpus.data(), static_cast<int64_t>(corpus.size()), HL7C_SPLIT_AUTO, off.data(), len.data(), 8, &n).code ==
-          HL7C_OK);
+  std::vector<int64_t> off, len;
+  const int64_t n = std::min<int64_t>(core_split(corpus, off, len), 8);
   std::vector<std::pair<std::string, int64_t>> out;
   for (int64_t i = 0; i < n; ++i) out.emplace_back(corpus.substr(static_cast<std::size_t>(off[static_cast<std::size_t>(i)]),
                                                                  static_cast<std::size_t>(len[static_cast<std::size_t>(i)])), off[static_cast<std::size_t>(i)]);

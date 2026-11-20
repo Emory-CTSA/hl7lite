@@ -37,7 +37,7 @@
 #define HAVE_TSC 0
 #endif
 
-#include "hl7core/parse/framing/framing.hpp"
+#include "hl7core/io/split.hpp"
 #include "hl7core/io/mapped_file.hpp"
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/sites/site.hpp"

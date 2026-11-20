@@ -6,8 +6,10 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "hl7core/io/split.hpp"
 #include "hl7core/eval/benches/c/scan_c.h"
 
 namespace {
@@ -62,10 +64,14 @@ std::int64_t lexical_segments(const std::string& r) {
 // pure == the lexical oracle (accepted messages) and == HL7C_SCAN_TOKENIZE's segments/errors, with nothing else counted;
 // the old modes unchanged. Per message, by list and by buffer.
 void check_pure_scan(const std::string& text) {
-  int64_t n = 0;
-  REQUIRE(hl7c_split_buffer(text.data(), static_cast<int64_t>(text.size()), HL7C_SPLIT_MSH, nullptr, nullptr, 0, &n).code == HL7C_OK);
-  std::vector<int64_t> off(static_cast<std::size_t>(n)), len(static_cast<std::size_t>(n));
-  REQUIRE(hl7c_split_buffer(text.data(), static_cast<int64_t>(text.size()), HL7C_SPLIT_MSH, off.data(), len.data(), n, &n).code == HL7C_OK);
+  std::vector<std::pair<int64_t, int64_t>> spans;
+  REQUIRE(hl7core::split_buffer(text, hl7core::SplitMode::msh, spans));   // frugal: ISS-409
+  const int64_t n = static_cast<int64_t>(spans.size());
+  std::vector<int64_t> off, len;
+  for (const auto& sp : spans) {
+    off.push_back(sp.first);
+    len.push_back(sp.second);
+  }
   std::vector<const char*> ptr;
   for (int64_t i = 0; i < n; ++i) ptr.push_back(text.data() + off[static_cast<std::size_t>(i)]);
   std::int64_t want_seg = 0, want_err = 0;

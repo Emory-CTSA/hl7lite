@@ -26,7 +26,7 @@ load_cache(${HL7CORE_C_BUILD} READ_WITH_PREFIX CORE_ HL7CORE_MARCH HL7CORE_FORCE
 if(NOT CORE_HL7CORE_MARCH)
     set(CORE_HL7CORE_MARCH "x86-64-v3")  # the root CMakeLists.txt default (ISS-291)
 endif()
-add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp)
+add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp ${REPO}/cabi/src/split_abi7.cpp)   # ISS-409: frozen hl7c_split_buffer
 target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${HL7_CORE_INC} ${REPO}/cabi/src)
 target_compile_options(hl7core_c_shared PRIVATE -march=${CORE_HL7CORE_MARCH})
 if(CORE_HL7CORE_FORCE_SCALAR)

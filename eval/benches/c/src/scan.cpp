@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <new>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "hl7core/io/split.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 
@@ -130,15 +132,11 @@ hl7c_status hl7c_scan_buffer(const char* buf, int64_t len, int32_t split, int32_
   if (mode != HL7C_SCAN_TOKENIZE && mode != HL7C_SCAN_EXTRACT && mode != HL7C_SCAN_TOKENIZE_PURE) return err(HL7C_E_RANGE, mode);  // frugal: ISS-180
   if (!out) return err(HL7C_E_ARG, 4);
   try {
-    int64_t n = 0;
-    hl7c_status st = hl7c_split_buffer(buf, len, split, nullptr, nullptr, 0, &n);
-    if (st.code != HL7C_OK) return st;
-    std::vector<int64_t> off(static_cast<std::size_t>(n)), ln(static_cast<std::size_t>(n));
-    st = hl7c_split_buffer(buf, len, split, off.data(), ln.data(), n, &n);
-    if (st.code != HL7C_OK) return st;
     const std::string_view all(buf ? buf : "", static_cast<std::size_t>(len));
+    std::vector<std::pair<std::int64_t, std::int64_t>> spans;   // frugal: ISS-409  hl7core::split_buffer (tools/io), one call
+    if (!hl7core::split_buffer(all, static_cast<hl7core::SplitMode>(split), spans)) return err(HL7C_E_RANGE, split);
     Scanner sc;
-    for (int64_t i = 0; i < n; ++i) sc.add(all.substr(static_cast<std::size_t>(off[static_cast<std::size_t>(i)]), static_cast<std::size_t>(ln[static_cast<std::size_t>(i)])), mode == HL7C_SCAN_EXTRACT, mode == HL7C_SCAN_TOKENIZE_PURE);
+    for (const auto& sp : spans) sc.add(all.substr(static_cast<std::size_t>(sp.first), static_cast<std::size_t>(sp.second)), mode == HL7C_SCAN_EXTRACT, mode == HL7C_SCAN_TOKENIZE_PURE);
     *out = sc.c;
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);

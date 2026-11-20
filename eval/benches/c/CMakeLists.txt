@@ -2,7 +2,7 @@
 # hl7core or hl7core_c and not installed; built only for the bench runner, the tests or the Python binding.
 add_library(hl7core_bench_c STATIC src/scan.cpp src/eq.cpp)
 target_include_directories(hl7core_bench_c PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(hl7core_bench_c PUBLIC hl7core hl7core_c)
+target_link_libraries(hl7core_bench_c PUBLIC hl7core hl7core_c hl7core_split)
 set_target_properties(hl7core_bench_c PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(HL7CORE_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED)

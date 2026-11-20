@@ -1,4 +1,4 @@
-// A read-only file mapping. Record splitting (RecordSplitter, SeparatorCounts) lives in framing.hpp.
+// A read-only file mapping. Record splitting (RecordSplitter, SeparatorCounts) lives in split.hpp.
 #pragma once
 
 #include <cstddef>

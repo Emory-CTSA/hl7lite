@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-#include "hl7core/parse/framing/framing.hpp"
+#include "hl7core/io/split.hpp"
 #include "hl7core/io/mapped_file.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/parsers/text.hpp"
