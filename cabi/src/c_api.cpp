@@ -733,12 +733,14 @@ hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   std::vector<std::unique_ptr<hl7c_batch>> hold;
   s->counters_stale = true;
   try {
+    // frugal: ISS-419  every handle is allocated before the session gives its batches up, so an allocation failure loses no rows;
+    // after take() only noexcept moves remain
     hold.reserve(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{hl7core::RecordBatch(std::span<const hl7core::ColumnDesc>{}), {}}));
     hl7core::SessionOutputs o = s->rb.take();
-    for (int32_t i = 0; i < nb; ++i)
-      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.bed[static_cast<std::size_t>(i)]), {}}));
-    for (const hl7core::SessionFixedOutput& f : hl7core::SessionOutputs::fixed())  // frugal: ISS-225
-      hold.push_back(std::unique_ptr<hl7c_batch>(new hl7c_batch{std::move(o.*(f.batch)), {}}));
+    std::size_t k = 0;
+    for (int32_t i = 0; i < nb; ++i) hold[k++]->b = std::move(o.bed[static_cast<std::size_t>(i)]);
+    for (const hl7core::SessionFixedOutput& f : hl7core::SessionOutputs::fixed()) hold[k++]->b = std::move(o.*(f.batch));  // frugal: ISS-225
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
