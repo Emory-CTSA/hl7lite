@@ -2,6 +2,7 @@
 // inlining stays as it is (see batch_runs.cpp).
 #include "batch_pool.hpp"
 
+#include <cstring>
 #include <utility>
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -32,6 +33,19 @@ void poison(std::vector<Column>& cols, bool on) noexcept {
   for (Column& c : cols) {
     poison_buf(c.validity, on), poison_buf(c.data, on), poison_buf(c.offsets, on);
     poison(c.children, on);
+  }
+}
+
+// frugal: ISS-397  PHI hygiene: the used value bytes of a returned table are zeroed (a kept spare and a freed one alike). Bytes past size() were
+// zeroed on an earlier return or never written, except those a discard_open_rows() cut off.
+template <class V>
+void zero_buf(V& v) noexcept {
+  if (!v.empty()) std::memset(v.data(), 0, v.size() * sizeof(typename V::value_type));
+}
+void zero(std::vector<Column>& cols) noexcept {
+  for (Column& c : cols) {
+    zero_buf(c.data);   // the value bytes; validity bits and offsets (lengths) hold no value
+    zero(c.children);
   }
 }
 
@@ -93,6 +107,7 @@ RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s
 
 void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized) noexcept {
   std::vector<Column> drop;   // freed after the lock
+  zero(cols);
   {
     std::lock_guard<std::mutex> g(mu_);
     if (closed_ || oversized) {   // close() emptied spare_: a batch freed after its builder must not index it; oversized (ISS-397): not kept

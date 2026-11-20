@@ -2763,6 +2763,23 @@ TEST_CASE("batch pool: an outlier table is not kept as the spare", "[bed_rows][i
   }
 }
 
+// ISS-397 (c): the bytes of a table returned to the pool are zeroed (the reused spare holds no value of the earlier batch).
+// frugal: verifies ISS-397
+TEST_CASE("batch pool: a returned table is zeroed", "[bed_rows][iss397]") {
+  auto pool = std::make_shared<BatchPool>(1);
+  {
+    RecordBatch b = BatchPool::make(pool, 0, 0, nullptr);
+    Column& c = const_cast<Column&>(b.column(0));
+    c.data.assign(64, 0xAB);
+  }
+  RecordBatch next = BatchPool::make(pool, 0, 0, nullptr);   // the spare (rows reset, buffers kept)
+  Column& c = const_cast<Column&>(next.column(0));
+  REQUIRE(c.data.capacity() >= 64);
+  bool zero = true;
+  for (std::size_t i = 0; i < 64; ++i) zero = zero && c.data.data()[i] == 0;
+  CHECK(zero);
+}
+
 // ISS-397 (a): opt-in max_message_bytes rejects a longer message as a counted too_large error (a message_error row); default no limit.
 // frugal: verifies ISS-397
 TEST_CASE("session: max_message_bytes rejects an over-size message as too_large", "[bed_rows][iss397]") {
