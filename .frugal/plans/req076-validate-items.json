@@ -1,0 +1,16 @@
+[
+ {
+  "ref": "$h",
+  "type": "issue",
+  "title": "profiles/hl7/hl7_structures/HASHES is stale after step-10 S7 (header comments changed); refresh and pin",
+  "tags": [
+   "bug"
+  ],
+  "body": "Validate planner finding F1 (2026-11-19): all 11 sha256 lines differ from the YAML files after 51cc827 rewrote each header comment; content otherwise unchanged. Nothing reads HASHES today; the validate generator (ISS-424) would refuse. Fix in the ISS-424 commit: recompute; regression test test_field_rules.py::test_hashes_pin_the_yaml. Plan: .frugal/plans/req076-validate.md.",
+  "links": {
+   "part_of": [
+    "REQ-076"
+   ]
+  }
+ }
+]

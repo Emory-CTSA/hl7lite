@@ -56,6 +56,8 @@ each gated on a quiet machine; (7) docs (S2 warning in HL7CORE_PY.md, D5 ABI 8 c
 - ISS-388, ISS-300: revisit now.
 - phase-d: merge to main after the close-out record (main is an ancestor: fast-forward).
 - bench/: phi files moved by the owner; the rest removed 2026-11-19.
+- S1 matcher design (owner 2026-11-19): a lazily built DFA for match-only patterns, a Pike VM for rewrites (captures for $n). Plans
+  for S1 (ISS-392), framing move (ISS-409), D2 untangle (ISS-402) and validate (REQ-076) by planner agents, owner reviews each.
 - ISS-388: runner flag to skip the lexical check in gate.py/pstat runs (benchmark runs keep it); note in DES-053 that earlier gate history isn't comparable.
 - ISS-300: keep deferred; planner designs the "open only the rows the call needs" contract change (ISS-273) for owner review, scheduled after I2/I5/I6/O1.
 - Stage-11 leftovers: reword site-sense "profile" in C++ comments (comment-only, symhash identical); fix render_field_tables.py wording and regenerate FIELD_ENGINES.md/FIELD_PLANS.md; ISS-100/ISS-105 titles name the benchmark's --router mode.
