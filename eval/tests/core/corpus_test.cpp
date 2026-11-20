@@ -371,6 +371,62 @@ TEST_CASE("framing mllp: a frame ends at 0x1C, the next 0x0B or the end; stats c
   CHECK((st.unterminated_frames == 0 && st.ignored_bytes == 0));
 }
 
+// The msh scan before the memchr form (ISS-421): every byte tested for "MSH" after a CR or LF; kept as the reference.
+namespace {
+std::vector<std::pair<std::int64_t, std::int64_t>> msh_per_byte(string_view buf) {
+  std::vector<std::pair<std::int64_t, std::int64_t>> spans;
+  auto push = [&](std::size_t b, std::size_t e) {
+    while (b < e && (buf[b] == '\r' || buf[b] == '\n' || buf[b] == ' ' || buf[b] == '\t')) ++b;
+    for (std::size_t k = e; k > b; --k) {
+      const char c = buf[k - 1];
+      if (c == '\r' || c == '\n') e = k - 1;
+      else if (c != ' ' && c != '\t') break;
+    }
+    std::size_t k = b;
+    while (k < e && (buf[k] == ' ' || buf[k] == '\t')) ++k;
+    if (k < e) spans.emplace_back(static_cast<std::int64_t>(b), static_cast<std::int64_t>(e - b));
+  };
+  std::size_t start = 0;
+  for (std::size_t i = 0; i + 3 <= buf.size(); ++i) {
+    if ((i == 0 || buf[i - 1] == '\r' || buf[i - 1] == '\n') && buf.compare(i, 3, "MSH") == 0) {
+      push(start, i);
+      start = i;
+    }
+  }
+  push(start, buf.size());
+  return spans;
+}
+}  // namespace
+
+// frugal: verifies ISS-421
+TEST_CASE("framing msh mode equals the per-byte scan on random CR/LF/MSH soups and edge buffers") {
+  auto same = [](string_view text) {
+    const auto buf = std::make_unique<char[]>(text.size() ? text.size() : 1);   // exact-size buffer: reads past the end are caught by ASan
+    std::memcpy(buf.get(), text.data(), text.size());
+    const string_view v(buf.get(), text.size());
+    std::vector<std::pair<std::int64_t, std::int64_t>> got;
+    REQUIRE(split_buffer(v, SplitMode::msh, got));
+    REQUIRE(got == msh_per_byte(v));
+  };
+  std::mt19937_64 g(0x1413);
+  const char alpha[] = {'\r', '\n', 'M', 'S', 'H', 'a', ' ', '\t'};
+  for (unsigned round = 0; round < 60000; ++round) {
+    const std::size_t n = round % 4 ? g() % 40 : g() % 600;
+    const unsigned mode = round % 3;  // 0: all bytes, 1: CR/LF/"MSH" heavy, 2: CR only or LF only
+    string t;
+    for (std::size_t i = 0; i < n; ++i) {
+      const unsigned x = static_cast<unsigned>(g() % 8);
+      if (mode == 1 && g() % 3 == 0) t += "MSH";
+      else if (mode == 2) t += x < 2 ? (round % 2 ? '\r' : '\n') : alpha[2 + x % 6];
+      else t += alpha[x];
+    }
+    same(t);
+  }
+  for (const char* t : {"", "M", "MS", "MSH", "\rMSH", "\nMSH", "\r\nMSH", "MSH\rMSH", "MSH\r", "MSH\r\n", "x\rMSH", "x\rMS", "\r\r\rMSH|1\n\nMSH|2",
+                        "MSH|1\rMSH|2\nMSH|3\r\nMSH|4", "  MSH|1\r\n \tMSH|2 \r\n\r\n"})
+    same(t);
+}
+
 // frugal: verifies ISS-409
 TEST_CASE("framing hl7io_split_buffer: count then fill, cap below the count, stats, argument and mode errors") {
   const string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";

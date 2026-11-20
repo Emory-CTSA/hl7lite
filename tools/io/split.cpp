@@ -205,14 +205,28 @@ bool scan_buffer(std::string_view buf, SplitMode mode, SplitStats& stats, Emit&&
       return true;
     }
     case SplitMode::msh: {
-      std::size_t start = 0;
-      for (std::size_t i = 0; i + 3 <= buf.size(); ++i) {
-        if ((i == 0 || buf[i - 1] == '\r' || buf[i - 1] == '\n') && buf.compare(i, 3, "MSH") == 0) {
+      // I13: find the line ends with memchr (one cursor for the next CR, one for the next LF) and test "MSH" only right after one; an
+      // MSH at offset 0 starts the first span anyway (start is 0). frugal: ISS-421
+      const char* const base = buf.data();
+      const std::size_t n = buf.size();
+      auto next_of = [&](char c, std::size_t from) -> std::size_t {
+        if (from >= n) return n;
+        const void* q = std::memchr(base + from, c, n - from);
+        return q ? static_cast<std::size_t>(static_cast<const char*>(q) - base) : n;
+      };
+      std::size_t start = 0, cr = next_of('\r', 0), lf = next_of('\n', 0);
+      for (;;) {
+        const std::size_t p = cr < lf ? cr : lf;
+        if (p >= n || p + 4 > n) break;  // no line end left, or no room for "MSH" after it
+        const std::size_t i = p + 1;
+        if (base[i] == 'M' && base[i + 1] == 'S' && base[i + 2] == 'H') {
           push(start, i);
           start = i;
         }
+        if (cr == p) cr = next_of('\r', i);
+        if (lf == p) lf = next_of('\n', i);
       }
-      push(start, buf.size());
+      push(start, n);
       return true;
     }
     default: return false;
