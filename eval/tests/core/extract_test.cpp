@@ -3372,6 +3372,36 @@ TEST_CASE("store_rows / store_message: a throw mid-write leaves every column at 
   }
 }
 
+// frugal: verifies ISS-414
+TEST_CASE("store_lean: a throw mid-row leaves every column at rows(); the next store works") {
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"pid5", HL7C_T_STRING, HL7C_T_STRING, true}};
+  SBk bad;   // lean: a text item, then row_segment into a string column: append_i32 throws after column 0 was written
+  bad.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+               {.col = 1, .ncols = 1, .kind = SBk::row_segment}};
+  SBk good;
+  good.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+                {.tag = kPid, .field = 5, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message}};
+  bad.extras_col = good.extras_col = SBk::kNoExtras;   // the lean path
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123||Doe\r";
+  const auto prof = utc_profile();
+  TimeParser tp{*prof};
+  ParsePlanExtractor ex{EngineContext(tp)};
+  RecordBatch b{std::span<const ColumnDesc>(cols)};
+  Message m;
+  BatchReport rep;
+  REQUIRE(parse(text, m).ok());
+  (void)ex.store_message(m, b, good, rep);
+  b.end_row();
+  REQUIRE(b.rows() == 1);
+  CHECK_THROWS(ex.store_message(m, b, bad, rep));
+  CHECK(b.rows() == 1);
+  check_closed(b);
+  (void)ex.store_message(m, b, good, rep);
+  b.end_row();
+  REQUIRE(b.rows() == 2);
+  check_closed(b);
+}
+
 // frugal: verifies ISS-271
 TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or empty), the rest of the message stores") {
   const string bad = "\xff\xfe";

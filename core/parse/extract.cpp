@@ -100,6 +100,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_lean(const Message& m,
                                                      std::size_t record, const RowMeta& meta, const std::string_view* given) {
   record_ = record;
   StoreResult r;
+  OpenRowsGuard guard{b};   // frugal: ISS-414  a throw mid-row (a column write, bad_alloc) cuts every column back to rows()
   const std::size_t n = lean_.size();
   // a text item's cell from its field text f (non-empty): store_text's rule without extras (a kNoExtras text item: the first
   // repetition / component part; "" and `""` null in a nullable column, kept in a non-nullable one; invalid UTF-8 null + bad_utf8)
@@ -147,6 +148,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_lean(const Message& m,
       default: b.append_int(it.col, meta.offset); break;   // record_offset
     }
   }
+  guard.done = true;
   return r;
 }
 
