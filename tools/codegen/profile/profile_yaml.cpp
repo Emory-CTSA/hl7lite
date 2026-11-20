@@ -713,6 +713,14 @@ ToolError from_profile_error(const SiteError& pe) {
   return e;
 }
 
+// frugal: ISS-403  the pin loader's code and path, as before (the coding_* names are tool codes)
+ToolError from_pin_error(const PinError& pe) {
+  ToolError e;
+  e.code = pe.code;
+  e.path = pe.path;
+  return e;
+}
+
 }  // namespace
 
 // ---- public API -------------------------------------------------------------------------------------------------------
@@ -778,7 +786,7 @@ ToolError check_yaml(const std::string& path, const Options& opt, Compiled& c) {
   c.profile = lr.site;
   const std::vector<std::string> dirs = default_dirs(path, opt);
   LoadedCoding lc;
-  if (SiteError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+  if (PinError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_pin_error(pe);
   return finish_examples(c, c.examples_doc, opt);
 }
 
@@ -803,7 +811,7 @@ ToolError load_any(const std::string& path, const Options& opt, Compiled& c) {
     LoadedCoding lc;
     std::vector<std::string> dirs = opt.search_dirs;
     if (dirs.empty()) dirs = {d.empty() ? "." : d.string(), (d / "..").string()};
-    if (SiteError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_profile_error(pe);
+    if (PinError pe = load_pinned_coding(*c.profile, dirs, lc); !pe.ok()) return from_pin_error(pe);
     c.examples_doc = c.json;  // frugal: ISS-286  a compiled JSON may still carry `examples` (older files)
     ToolError e = finish_examples(c, c.examples_doc, opt);
     if (!e.ok()) e.file = path;

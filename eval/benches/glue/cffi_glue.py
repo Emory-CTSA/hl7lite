@@ -46,8 +46,8 @@ typedef struct hl7c_outcome {
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
 hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,
                                   const int64_t* offsets, size_t n, hl7c_outcome* out);
-hl7c_status hl7c_split_buffer(const char* buf, int64_t len, int32_t split, int64_t* offsets, int64_t* lengths,
-                              int64_t cap, int64_t* n);
+int32_t hl7io_split_buffer(const char* buf, int64_t len, int32_t mode, int64_t* offsets, int64_t* lengths, int64_t cap,
+                           int64_t* n, void* stats);
 hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n);
 hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 """
@@ -72,12 +72,15 @@ def _check(st, what: str) -> None:
 
 
 def split_blank(buf: bytes, limit: int) -> list[bytes]:
-    """Messages between blank-line runs (HL7C_SPLIT_BLANK), first `limit`; glue-neutral corpus loader."""
+    """Messages between blank-line runs (HL7IO_SPLIT_BLANK = 1, hl7core/io/split.h; ISS-409: the glue library exports
+    hl7io_split_buffer beside hl7c_*), first `limit`; glue-neutral corpus loader."""
     n = ffi.new("int64_t*")
-    _check(lib.hl7c_split_buffer(buf, len(buf), 1, ffi.NULL, ffi.NULL, 0, n), "split")
+    if lib.hl7io_split_buffer(buf, len(buf), 1, ffi.NULL, ffi.NULL, 0, n, ffi.NULL):
+        raise ValueError("split: bad argument")
     off = ffi.new("int64_t[]", n[0])
     ln = ffi.new("int64_t[]", n[0])
-    _check(lib.hl7c_split_buffer(buf, len(buf), 1, off, ln, n[0], n), "split")
+    if lib.hl7io_split_buffer(buf, len(buf), 1, off, ln, n[0], n, ffi.NULL):
+        raise ValueError("split: bad argument")
     return [buf[off[i] : off[i] + ln[i]] for i in range(min(limit, n[0]))]
 
 

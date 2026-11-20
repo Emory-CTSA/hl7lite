@@ -153,17 +153,17 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_lean(const Message& m,
 }
 
 namespace {
-// frugal: ISS-310, ISS-283  every column covered by exactly one item or the extras column; row metadata int64 for record_offset, else int32
+// frugal: ISS-310, ISS-283, ISS-405  every column covered by exactly one item or the extras column (if any); row metadata int64 for record_offset, else int32
 // seen: scratch, resized to the column count and cleared here
 ParsePlanExtractor::StoreStatus check_binding(const ParsePlanExtractor::StoreBinding& sb, const RecordBatch& b, std::size_t len,
                                          std::vector<unsigned char>& seen) {
   using SB = ParsePlanExtractor::StoreBinding;
   using SE = ParsePlanExtractor::StoreError;
   const std::size_t n = b.column_count();
-  if (sb.extras_col == SB::kNoExtras) return {SE::binding, -1};
   seen.assign(n, 0);
   auto mark = [&](std::size_t c) { if (c >= n || seen[c]) return false; seen[c] = 1; return true; };
-  if (!mark(sb.extras_col) || b.column(sb.extras_col).desc.type != HL7C_T_EXTRAS)
+  // kNoExtras: no extras column (every column covered by an item; undecoded parts counted, not stored)
+  if (sb.extras_col != SB::kNoExtras && (!mark(sb.extras_col) || b.column(sb.extras_col).desc.type != HL7C_T_EXTRAS))
     return {SE::binding, static_cast<std::int64_t>(sb.extras_col)};
   bool has_length = false;
   for (const auto& it : sb.items) {

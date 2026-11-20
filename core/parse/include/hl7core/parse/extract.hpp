@@ -383,8 +383,8 @@ class ParsePlanExtractor {
                          std::size_t record = 0, const ScopeFill& sfill = {}, const RowMeta& meta = {});
 
   // frugal: ISS-310  The store sequence of one record (the C ABI's hl7c_parse_plan_extractor_store): check the binding against the batch, resolve
-  // text items, parse `text` into `m`, begin(), store, count. The binding check: an extras column (extras_col != kNoExtras, type
-  // extras), every column of `b` covered by exactly one item or the extras column (no gap, no overlap, none out of range), each
+  // text items, parse `text` into `m`, begin(), store, count. The binding check: the extras column of type extras, or none (extras_col
+  // kNoExtras, ISS-405: undecoded parts counted, not stored), every column of `b` covered by exactly one item or the extras column (no gap, no overlap, none out of range), each
   // row-metadata item on an int32 column (int64 for record_offset), and no record_length item when text is longer than INT32_MAX.
   // Text-item resolution (ISS-229): a plan or text item with ncols == 1 on a nullable string column becomes a text item for this
   // batch, every other one a plan item (sb.items is rewritten in place). row_tag kNoRowTag: one row (store_message, the row ended
@@ -393,7 +393,7 @@ class ParsePlanExtractor {
   enum class StoreError : std::uint8_t { none = 0, binding, length_range, parse };
   struct StoreStatus {
     StoreError error = StoreError::none;
-    std::int64_t pos = -1;   // binding: the column index (-1: no extras column); parse: the byte offset; else -1
+    std::int64_t pos = -1;   // binding: the column index; parse: the byte offset; else -1
   };
   struct StoreCounts {
     std::int64_t records = 0, rows = 0, typed = 0, extras = 0;

@@ -51,11 +51,20 @@ struct LoadedCoding {
   }
 };
 
+// The pin loader's error: a tool code, not a SiteErr (the coding_* names left the site error list at ABI 8). code is static text:
+// "ok", "coding_missing", "coding_hash_mismatch", "coding_version_mismatch" or "bad_value"; path "/coding/<index>".
+// frugal: ISS-403
+struct PinError {
+  const char* code = "ok";
+  std::string path;
+  bool ok() const { return std::string_view(code) == "ok"; }
+};
+
 // Opens every `coding` entry of the profile that names a `file` (a pin without one is a placeholder and is skipped),
 // resolving the file against the first directory in `dirs` that has it (absolute paths as they are). Fails with
-// coding_missing, coding_version_mismatch or coding_hash_mismatch and the path "/coding/<index>". The `version` of a pin
-// is the decimal release number of the table. Never throws.
+// coding_missing, coding_version_mismatch or coding_hash_mismatch (bad_value: an overlay whose columns differ from its base)
+// and the path "/coding/<index>". The `version` of a pin is the decimal release number of the table. Never throws.
 // frugal: REQ-038
-SiteError load_pinned_coding(const Site& profile, std::span<const std::string> dirs, LoadedCoding& out);
+PinError load_pinned_coding(const Site& profile, std::span<const std::string> dirs, LoadedCoding& out);
 
 }  // namespace hl7core

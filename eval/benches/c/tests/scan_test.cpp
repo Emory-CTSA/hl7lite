@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "hl7core/io/split.h"
 #include "hl7core/io/split.hpp"
 #include "hl7core/eval/benches/c/scan_c.h"
 
@@ -38,7 +39,7 @@ TEST_CASE("c abi 5: scan counts tokenize / extract, errors, buffer = list", "[sc
   CHECK(e.sink <= 219 + 3 + hdr + 6);  // the segment names, if the field walk includes them
   const std::string buf = a + "\r" + b;
   hl7c_scan_counts fb{};
-  REQUIRE(hl7c_scan_buffer(buf.data(), static_cast<int64_t>(buf.size()), HL7C_SPLIT_MSH, HL7C_SCAN_EXTRACT, &fb).code == HL7C_OK);
+  REQUIRE(hl7c_scan_buffer(buf.data(), static_cast<int64_t>(buf.size()), HL7IO_SPLIT_MSH, HL7C_SCAN_EXTRACT, &fb).code == HL7C_OK);
   CHECK((fb.messages == 2 && fb.errors == 0 && fb.segments == e.segments && fb.values == e.values && fb.sink == e.sink));
   REQUIRE(hl7c_scan_messages(nullptr, nullptr, 0, HL7C_SCAN_TOKENIZE, &z).code == HL7C_OK);
   CHECK((z.messages == 0 && z.segments == 0));
@@ -91,8 +92,8 @@ void check_pure_scan(const std::string& text) {
   }
   hl7c_scan_counts pl{}, pb{}, tk{};
   REQUIRE(hl7c_scan_messages(ptr.data(), len.data(), n, HL7C_SCAN_TOKENIZE_PURE, &pl).code == HL7C_OK);
-  REQUIRE(hl7c_scan_buffer(text.data(), static_cast<int64_t>(text.size()), HL7C_SPLIT_MSH, HL7C_SCAN_TOKENIZE_PURE, &pb).code == HL7C_OK);
-  REQUIRE(hl7c_scan_buffer(text.data(), static_cast<int64_t>(text.size()), HL7C_SPLIT_MSH, HL7C_SCAN_TOKENIZE, &tk).code == HL7C_OK);
+  REQUIRE(hl7c_scan_buffer(text.data(), static_cast<int64_t>(text.size()), HL7IO_SPLIT_MSH, HL7C_SCAN_TOKENIZE_PURE, &pb).code == HL7C_OK);
+  REQUIRE(hl7c_scan_buffer(text.data(), static_cast<int64_t>(text.size()), HL7IO_SPLIT_MSH, HL7C_SCAN_TOKENIZE, &tk).code == HL7C_OK);
   CHECK((pl.messages == n && pl.errors == want_err && pl.segments == want_seg));
   CHECK((pb.messages == pl.messages && pb.errors == pl.errors && pb.segments == pl.segments && pb.obx == 0 && pb.values == 0));
   CHECK((tk.segments == want_seg && tk.errors == want_err));  // the old mode: same segments, and it still counts values

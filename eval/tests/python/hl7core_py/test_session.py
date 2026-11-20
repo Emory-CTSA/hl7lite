@@ -12,9 +12,9 @@ from ._msgs import EMORY, adt, fixture_bytes, oru
 # frugal: verifies ISS-132
 # frugal: verifies REQ-069
 # frugal: verifies ISS-208
-def test_abi_version_is_7_legacy_rows_and_records_are_gone():
-    assert hc.ABI_VERSION == 7
-    assert hc._core.abi_version() == 7
+def test_abi_version_is_8_legacy_rows_and_records_are_gone():
+    assert hc.ABI_VERSION == 8
+    assert hc._core.abi_version() == 8
     assert not hasattr(hc, "Rows") and not hasattr(hc._core, "Rows")  # R3: removed with LegacyRowBuilder
     assert not hasattr(hc, "kind_names") and not hasattr(hc._core, "kind_names")  # R22: record_names
     assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "patient_to_bed",

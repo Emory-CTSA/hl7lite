@@ -411,7 +411,7 @@ per defect class:
 | `bad_capture` | `%n` with no regex group n in the rule's `when` |
 | `bad_template`, `bad_predicate` | syntax errors in a template or predicate |
 | `recipe_cycle` | `recipe()` calls that recurse |
-| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: reported by the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`), not `load_site()` (see [Coding tables](#coding-tables)) |
+| `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` | a pinned coding table: profile tool codes (its `PinError`), reported by the pin loader `load_pinned_coding()` (`tools/codegen/profile/coding_compile.hpp`), not `load_site()`; not site error codes since ABI 8 (ISS-403; see [Coding tables](#coding-tables)) |
 
 ## Running a profile
 

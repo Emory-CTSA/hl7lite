@@ -4440,6 +4440,7 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
 }
 
 // frugal: verifies ISS-310
+// frugal: verifies ISS-405
 TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type, record_length range) and text-item resolution") {
   using SB = ParsePlanExtractor::StoreBinding;
   using SE = ParsePlanExtractor::StoreError;
@@ -4488,12 +4489,17 @@ TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type
     sb.items[3].col = 7;
     CHECK(run(sb, cols, text, n).pos == 7);
   }
+  // kNoExtras (ISS-405): every column must be an item's; the batch without an extras column stores
   SECTION("no extras column, or one of another type") {
     SB sb = binding();
     sb.extras_col = SB::kNoExtras;
     auto s = run(sb, cols, text, n);
     CHECK(s.error == SE::binding);
-    CHECK(s.pos == -1);
+    CHECK(s.pos == 4);   // the extras-typed column is then a gap
+    const ColumnDesc no_extras[] = {kF32[0], kI32, kI64, kI32};
+    s = run(sb, no_extras, text, n);
+    CHECK(s.error == SE::none);
+    CHECK(n.rows == 1);
     sb = binding();
     sb.extras_col = 3;
     s = run(sb, cols, text, n);

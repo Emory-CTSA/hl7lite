@@ -1,4 +1,4 @@
-/* ISS-219 (R23): pure-C reference for glue_bench.py. Same messages (hl7c_split_buffer BLANK, first N), same per-message
+/* ISS-219 (R23): pure-C reference for glue_bench.py. Same messages (hl7io_split_buffer BLANK, first N), same per-message
  * work as the glues: "single" = hl7c_session_add with an outcome; "group" = one hl7c_session_add_many call with outcomes
  * (ABI 6; the outcome carries the per-message patient_to_bed count add_list reads); "take" = hl7c_session_take of all
  * batches (free untimed). Fresh session per repeat.
@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "hl7core/cabi/hl7core_c.h"
+#include "hl7core/io/split.h"   /* ISS-409: hl7io_split_buffer (tools/io), exported by the glue library beside hl7c_* */
 
 static char* slurp(const char* path, long* n) {
   FILE* f = fopen(path, "rb");
@@ -31,6 +32,10 @@ static void die(const char* what, hl7c_status s) {
   if (s.code) { fprintf(stderr, "c_ref: %s: code %d position %lld\n", what, s.code, (long long)s.position); exit(2); }
 }
 
+static void split_or_die(int32_t rc) {
+  if (rc) { fprintf(stderr, "c_ref: split: code %d\n", (int)rc); exit(2); }
+}
+
 /* mode 0: one add per message; mode 1: one add_many for all n (source_offset = index in both) */
 static void add_all(hl7c_session* s, int mode, const char* const* msgs, const size_t* lens, int64_t n, hl7c_outcome* oc) {
   if (mode == 1) {
@@ -48,10 +53,10 @@ int main(int argc, char** argv) {
   if (!prof || !buf) { fprintf(stderr, "c_ref: cannot read inputs\n"); return 2; }
   int64_t want = atoll(argv[3]), total = 0;
   const int reps = atoi(argv[4]);
-  die("split", hl7c_split_buffer(buf, blen, HL7C_SPLIT_BLANK, NULL, NULL, 0, &total));
-  int64_t* off = malloc(sizeof(int64_t) * (size_t)total);
-  int64_t* len = malloc(sizeof(int64_t) * (size_t)total);
-  die("split", hl7c_split_buffer(buf, blen, HL7C_SPLIT_BLANK, off, len, total, &total));
+  split_or_die(hl7io_split_buffer(buf, blen, HL7IO_SPLIT_BLANK, NULL, NULL, 0, &total, NULL));
+  int64_t* off = malloc(sizeof(int64_t) * (size_t)(total ? total : 1));
+  int64_t* len = malloc(sizeof(int64_t) * (size_t)(total ? total : 1));
+  split_or_die(hl7io_split_buffer(buf, blen, HL7IO_SPLIT_BLANK, off, len, total, &total, NULL));
   const int64_t n = want < total ? want : total;
   const char** msgs = malloc(sizeof(char*) * (size_t)(n ? n : 1));
   const char** tiny_msgs = malloc(sizeof(char*) * (size_t)(n ? n : 1));

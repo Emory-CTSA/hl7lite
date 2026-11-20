@@ -42,7 +42,32 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 7 (current, frozen at the end of ISS-238 S6 (ISS-370); `HL7C_ABI_VERSION` 7; ISS-358, ISS-368, ISS-369, ISS-384; docs/EXTRACT_WIRING.md)
+## ABI 8 (current; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432; plan `.frugal/plans/abi8-nanobind.md`)
+The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows
+the header; `compat/abi7/` stays as written and is skipped from ABI 8 on.
+- Removed (ISS-409): `hl7c_split_buffer`, `HL7C_SPLIT_AUTO/BLANK/MLLP/MSH`, `HL7C_ENUM_SPLIT`, and the frozen private copy
+  `cabi/src/split_abi7.cpp` (the CON-010 exception ends). Buffer splitting is `hl7io_split_buffer` (`hl7core/io/split.h`, tools/io,
+  not installed); the benchmark glue (`eval/benches/glue`) links `libhl7core_split.a` and exports `hl7io_*` beside `hl7c_*`.
+- Enum group 5 is retired, not reused: `hl7c_enum_name(5, i)` returns NULL. `HL7C_DEPRECATED` stays for later deprecations.
+- Added, `HL7C_ENUM_PARSE_ERROR = 13`: the codes of `hl7c_message_error` (0 "ok", "empty", "not_msh", "msh_too_short",
+  "bad_separators", "too_large").
+- Site error names (ISS-403): `coding_missing`, `coding_hash_mismatch`, `coding_version_mismatch` left `HL7C_ENUM_SITE_ERROR`
+  (23 -> 20 names; no other value moves). They were never returned by `hl7c_site_load`; the profile tool reports them as its own
+  codes (`PinError`, `tools/codegen/profile/coding_compile.hpp`), with unchanged output text.
+- D5, no extras column (ISS-405): `hl7c_parse_plan_extractor_set_extras(e, HL7C_NO_EXTRAS)` (-1). Every batch column must then be
+  an item's (else `HL7C_E_BINDING`, position = the column); undecoded parts and unbound fields are counted, not stored. Another
+  negative column: `HL7C_E_RANGE`. `set_extras` never called: store returns `HL7C_E_BINDING`, position -1, as before. Core:
+  `ParsePlanExtractor::store_record` accepts `StoreBinding::kNoExtras`.
+- Added, the message handle (REQ-077, ISS-432): `hl7c_message_create`, `_free`, `_parse(m, buf, len, flags)` (re-parse reuses the
+  index; `HL7C_MESSAGE_NO_ESCAPE_SCAN`; `HL7C_E_PARSE`, position = byte offset, code by `_error`), `_error`, `_segment_count`,
+  `_body`, `_segment_name`, `_find_segment(m, name, from, &index)` (-1 none), `_field_count`, and
+  `_get(m, seg, field, rep, comp, sub, &span)`: raw text spans into the caller's buffer by 1-based HL7 positions, 0 = whole at that
+  level, absent = NULL pointer, present-empty = non-NULL with len 0; MSH-1/MSH-2 never split. The logic is core
+  `hl7core::field_part` / `nth_split` (`parsers/text.hpp`, `kernels/split.hpp`).
+- Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
+  `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
+
+## ABI 7 (frozen; `HL7C_ABI_VERSION` 7; ISS-358, ISS-368, ISS-369, ISS-384; docs/EXTRACT_WIRING.md)
 43 -> 48 functions (the C ABI breaks once, here: names and the site extractor). Snapshot `core/tests/abi_surface.txt` regenerated with
 `--allow-breaking`; compat baseline `core/tests/compat/abi7/` pinned (`compat/abi6/` stays as written and is skipped at ABI 7);
 SOVERSION 7 follows the header. C++ and Python names are not renamed here (ISS-361, ISS-362).

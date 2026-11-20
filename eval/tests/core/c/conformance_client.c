@@ -88,9 +88,13 @@ static void abi_extras(const hl7c_batch* message_error) {
   /* hl7c_enum_name: names for 0.. until NULL; NULL for (uint32_t)-1 and for an unknown group */
   /* ISS-225: every group up to the last is contiguous from 0 and non-empty; HL7C_ENUM_TIME alone has a gap
    * (retired slots 7 and 8 -> NULL, 9 "no_zone") */
-  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_FAMILY; ++g) {  /* ISS-242: through the last group */
+  for (int g = HL7C_ENUM_RECORD; g <= HL7C_ENUM_PARSE_ERROR; ++g) {  /* ISS-242: through the last group */
     uint32_t n = 0, names = 0, nulls = 0;
     const char* nm;
+    if (g == 5 || g == 12) {  /* ABI 8: 5 retired (was SPLIT, ISS-409); 12 unassigned */
+      if (hl7c_enum_name((hl7c_enum_group)g, 0) != NULL) { fputs("conformance_client: hl7c_enum_name: retired group not NULL\n", stderr); exit(1); }
+      continue;
+    }
     for (; n < 64; ++n) {
       nm = hl7c_enum_name((hl7c_enum_group)g, n);
       if (!nm) { if (g == HL7C_ENUM_TIME && n < 10) { ++nulls; continue; } break; }
@@ -100,7 +104,7 @@ static void abi_extras(const hl7c_batch* message_error) {
     if (names < 1 || n >= 64 || hl7c_enum_name((hl7c_enum_group)g, UINT32_MAX) != NULL ||
         (g == HL7C_ENUM_RECORD && n != (uint32_t)HL7C_RECORD_COUNT) ||
         (g == HL7C_ENUM_TAKE && n != (uint32_t)HL7C_SESSION_TAKE_FIXED) ||
-        (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SPLIT && n != 4) ||
+        (g == HL7C_ENUM_ITEM_KIND && n != 12) || (g == HL7C_ENUM_SITE_ERROR && n != 20) || (g == HL7C_ENUM_PARSE_ERROR && n != 6) ||
         (g == HL7C_ENUM_SN_COMPARATOR && n != 7) || (g == HL7C_ENUM_SN_SEPARATOR && n != 6) ||
         (g == HL7C_ENUM_WARN && n != (uint32_t)HL7C_WARN_COUNT) || (g == HL7C_ENUM_FAMILY && n != 3) ||
         (g == HL7C_ENUM_TIME && (n != 10 || nulls != 2 || hl7c_enum_name(HL7C_ENUM_TIME, 7) || hl7c_enum_name(HL7C_ENUM_TIME, 8) ||

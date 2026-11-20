@@ -31,6 +31,7 @@ struct hl7c_parse_plan_extractor {
   hl7core::EngineContext ctx;
   std::unique_ptr<hl7core::ParsePlanExtractor> ex;
   hl7core::ParsePlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_parse_plan_extractor_set_extras
+  bool extras_set = false;                         // frugal: ISS-405  set_extras called (a column or HL7C_NO_EXTRAS); store needs it
   hl7core::Message msg;
   hl7core::BatchReport rep;
   hl7core::ParsePlanExtractor::StoreCounts counts;
@@ -59,6 +60,12 @@ struct hl7c_session {
   // hl7c_session_counter: "group.key" = value, rebuilt after a change (add, take, reset_report). frugal: ISS-208
   mutable std::vector<std::pair<std::string, std::int64_t>> counters;
   mutable bool counters_stale = true;
+};
+
+// A parsed message over the caller's buffer and the code of its last parse. frugal: REQ-077, ISS-432
+struct hl7c_message {
+  hl7core::Message m;
+  hl7core::Err last = hl7core::Err::ok;
 };
 
 namespace {
@@ -152,6 +159,7 @@ hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, 
   if (!msg || len < 0) return err(HL7C_E_ARG, 2);
   std::uint32_t row_tag = hl7core::ParsePlanExtractor::kNoRowTag;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
+  if (!e->extras_set) return err(HL7C_E_BINDING, -1);   // frugal: ISS-405  set_extras never called
   hl7core::RowMeta meta;
   meta.offset = source_offset;
   e->counters_stale = true;
@@ -174,7 +182,7 @@ hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, 
 }
 
 
-// frugal: ISS-225  names of HL7C_ENUM_ITEM_KIND (0 none, then HL7C_ITEM_*) and HL7C_ENUM_SPLIT (HL7C_SPLIT_*), by value
+// frugal: ISS-225  names of HL7C_ENUM_ITEM_KIND (0 none, then HL7C_ITEM_*), by value
 // frugal: ISS-283  6 text and 7 fill are named, not bindable; 8..11 the row-metadata kinds
 constexpr const char* kItemKindNames[] = {"none",      "dict_obx3",   "dict_obx6",   "dict_msh3",     "dict_msh4",    "partition_key",
                                           "text",      "fill",        "row_ordinal", "row_segment",   "record_offset", "record_length"};
@@ -185,9 +193,6 @@ static_assert(HL7C_ITEM_DICT_OBX3 == ItemKind::dict_obx3 && HL7C_ITEM_DICT_OBX6 
               HL7C_ITEM_ROW_ORDINAL == ItemKind::row_ordinal && HL7C_ITEM_ROW_SEGMENT == ItemKind::row_segment &&
               HL7C_ITEM_RECORD_OFFSET == ItemKind::record_offset && HL7C_ITEM_RECORD_LENGTH == ItemKind::record_length &&
               std::size(kItemKindNames) == HL7C_ITEM_RECORD_LENGTH + 1);
-constexpr const char* kSplitNames[] = {"auto", "blank", "mllp", "msh"};
-static_assert(HL7C_SPLIT_AUTO == 0 && HL7C_SPLIT_BLANK == 1 && HL7C_SPLIT_MLLP == 2 && HL7C_SPLIT_MSH == 3 &&
-              std::size(kSplitNames) == HL7C_SPLIT_MSH + 1);
 // frugal: ISS-242  HL7C_ENUM_FAMILY: hl7c_kind_info.family
 constexpr const char* kFamilyNames[] = {"bed", "adt", "patient"};
 static_assert(HL7C_FAMILY_BED == 0 && HL7C_FAMILY_ADT == 1 && HL7C_FAMILY_PATIENT == 2 && std::size(kFamilyNames) == HL7C_FAMILY_PATIENT + 1);
@@ -280,8 +285,6 @@ const char* hl7c_enum_name(hl7c_enum_group group_in, uint32_t index) {
       return index < static_cast<uint32_t>(hl7core::schema::type_count) ? hl7core::schema::type_names[index] : nullptr;
     case HL7C_ENUM_ITEM_KIND:
       return index < std::size(kItemKindNames) ? kItemKindNames[index] : nullptr;
-    case HL7C_ENUM_SPLIT:
-      return index < std::size(kSplitNames) ? kSplitNames[index] : nullptr;
     case HL7C_ENUM_TAKE:
       return index < hl7core::kSessionFixedOutputs ? hl7core::SessionOutputs::fixed()[index].name : nullptr;
     case HL7C_ENUM_TIME:  // retired slots 7 and 8 -> NULL
@@ -296,6 +299,9 @@ const char* hl7c_enum_name(hl7c_enum_group group_in, uint32_t index) {
       return index < static_cast<uint32_t>(hl7core::kWarnCount) ? hl7core::kWarnNames[index] : nullptr;
     case HL7C_ENUM_FAMILY:
       return index < std::size(kFamilyNames) ? kFamilyNames[index] : nullptr;
+    // frugal: REQ-077, ISS-432  the parse Err codes (group 5 is retired: default, NULL)
+    case HL7C_ENUM_PARSE_ERROR:
+      return index <= static_cast<uint32_t>(hl7core::Err::too_large) ? hl7core::status_name(static_cast<hl7core::Err>(index)) : nullptr;
     default: return nullptr;
   }
   });
@@ -461,11 +467,14 @@ hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor*
   });
 }
 
+// frugal: ISS-405
 hl7c_status hl7c_parse_plan_extractor_set_extras(hl7c_parse_plan_extractor* e, int32_t col) {
   return guard([&]() -> hl7c_status {
   if (!e || e->site) return err(HL7C_E_ARG, 0);
-  if (col < 0) return err(HL7C_E_RANGE, col);
-  e->sb.extras_col = static_cast<std::size_t>(col);
+  if (col < 0 && col != HL7C_NO_EXTRAS) return err(HL7C_E_RANGE, col);
+  // frugal: ISS-405  HL7C_NO_EXTRAS: the core's kNoExtras (no extras column)
+  e->sb.extras_col = col == HL7C_NO_EXTRAS ? hl7core::ParsePlanExtractor::StoreBinding::kNoExtras : static_cast<std::size_t>(col);
+  e->extras_set = true;
   return ok();
   });
 }
@@ -843,6 +852,100 @@ hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extractor* e)
   return guard([&]() -> hl7c_status {
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   e->ex->reset_stream();
+  return ok();
+  });
+}
+
+// ---- Message (ABI 8): the core Message and field_part over the caller's buffer ----
+
+// frugal: REQ-077, ISS-432
+hl7c_status hl7c_message_create(hl7c_message** out) {
+  return guard([&]() -> hl7c_status {
+  if (!out) return err(HL7C_E_ARG, 0);
+  *out = nullptr;
+  if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
+  *out = new hl7c_message();
+  return ok();
+  });
+}
+
+void hl7c_message_free(hl7c_message* m) { guard([&]() -> void { delete m; }); }
+
+// frugal: REQ-077, ISS-432
+hl7c_status hl7c_message_parse(hl7c_message* m, const char* buf, int64_t len, int32_t flags) {
+  return guard([&]() -> hl7c_status {
+  if (!m) return err(HL7C_E_ARG, 0);
+  if (!buf) return err(HL7C_E_ARG, 1);
+  if (len < 0) return err(HL7C_E_ARG, 2);
+  if (flags & ~HL7C_MESSAGE_NO_ESCAPE_SCAN) return err(HL7C_E_ARG, 3);
+  const hl7core::Status s = hl7core::parse(std::string_view(buf, static_cast<std::size_t>(len)), m->m,
+                                           hl7core::ParseOptions{(flags & HL7C_MESSAGE_NO_ESCAPE_SCAN) == 0});
+  m->last = s.code;
+  return s.ok() ? ok() : err(HL7C_E_PARSE, static_cast<int64_t>(s.pos));
+  });
+}
+
+int32_t hl7c_message_error(const hl7c_message* m) {
+  return guard([&]() -> int32_t { return m ? static_cast<int32_t>(m->last) : 0; });
+}
+
+int64_t hl7c_message_segment_count(const hl7c_message* m) {
+  return guard([&]() -> int64_t { return m ? static_cast<int64_t>(m->m.segment_count()) : 0; });
+}
+
+hl7c_status hl7c_message_body(const hl7c_message* m, hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
+  if (!m) return err(HL7C_E_ARG, 0);
+  if (!out) return err(HL7C_E_ARG, 1);
+  const std::string_view v = m->m.segment_count() ? m->m.body() : std::string_view{};
+  *out = hl7c_span{v.data(), static_cast<int64_t>(v.size()), 1};
+  return ok();
+  });
+}
+
+hl7c_status hl7c_message_segment_name(const hl7c_message* m, int64_t seg, hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
+  if (!m) return err(HL7C_E_ARG, 0);
+  if (!out) return err(HL7C_E_ARG, 2);
+  const std::string_view v = seg < 0 ? std::string_view{} : m->m.segment_name(static_cast<std::size_t>(seg));
+  *out = hl7c_span{v.data(), static_cast<int64_t>(v.size()), 1};
+  return ok();
+  });
+}
+
+// frugal: REQ-077, ISS-432
+hl7c_status hl7c_message_find_segment(const hl7c_message* m, const char* name, int64_t from, int64_t* index) {
+  return guard([&]() -> hl7c_status {
+  if (!m) return err(HL7C_E_ARG, 0);
+  std::uint32_t tag = 0;
+  if (!pack_tag(name, tag)) return err(HL7C_E_ARG, 1);
+  if (from < 0) return err(HL7C_E_RANGE, from);
+  if (!index) return err(HL7C_E_ARG, 3);
+  const std::size_t i = m->m.find_segment(tag, static_cast<std::size_t>(from));
+  *index = i == SIZE_MAX ? -1 : static_cast<int64_t>(i);
+  return ok();
+  });
+}
+
+int32_t hl7c_message_field_count(const hl7c_message* m, int64_t seg) {
+  return guard([&]() -> int32_t {
+  return m && seg >= 0 ? static_cast<int32_t>(m->m.field_count(static_cast<std::size_t>(seg))) : 0;
+  });
+}
+
+// frugal: REQ-077, ISS-432
+hl7c_status hl7c_message_get(const hl7c_message* m, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub,
+                             hl7c_span* out) {
+  return guard([&]() -> hl7c_status {
+  if (!m) return err(HL7C_E_ARG, 0);
+  if (!out) return err(HL7C_E_ARG, 6);
+  for (const int32_t v : {field, rep, comp, sub})
+    if (v < 0) return err(HL7C_E_RANGE, v);
+  const std::string_view v = seg < 0 ? std::string_view{}
+                                     : hl7core::field_part(m->m, static_cast<std::size_t>(seg), static_cast<std::size_t>(field),
+                                                           static_cast<std::size_t>(rep), static_cast<std::size_t>(comp),
+                                                           static_cast<std::size_t>(sub));
+  *out = hl7c_span{v.data(), static_cast<int64_t>(v.size()), 1};
   return ok();
   });
 }

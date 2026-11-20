@@ -28,7 +28,7 @@ typedef struct hl7c_scan_counts {
 
 /* n messages msgs[i] of lens[i] bytes; *out is overwritten. */
 hl7c_status hl7c_scan_messages(const char* const* msgs, const int64_t* lens, int64_t n, int32_t mode, hl7c_scan_counts* out);
-/* A whole-file buffer split as hl7core::split_buffer (split = HL7C_SPLIT_* = HL7IO_SPLIT_* values), then scanned as hl7c_scan_messages. */
+/* A whole-file buffer split as hl7core::split_buffer (split = the HL7IO_SPLIT_* values of hl7core/io/split.h), then scanned as hl7c_scan_messages. */
 hl7c_status hl7c_scan_buffer(const char* buf, int64_t len, int32_t split, int32_t mode, hl7c_scan_counts* out);
 
 #ifdef __cplusplus

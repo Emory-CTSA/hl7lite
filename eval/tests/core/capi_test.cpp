@@ -20,6 +20,8 @@
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/generated/records/records.hpp"
 #include "hl7core/io/split.hpp"
+#include "hl7core/parse/parsers/text.hpp"
+#include "test_util.hpp"
 
 namespace {
 // Auto-mode message spans of a buffer through hl7core::split_buffer (tools/io); returns their count. frugal: ISS-409
@@ -721,11 +723,17 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-146
 // frugal: verifies ISS-145
 // frugal: verifies ISS-225
+// frugal: verifies ISS-409, ISS-403
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 16}, {HL7C_ENUM_SITE_ERROR, 23}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
-      {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_SPLIT, 4}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
-      {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}};
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 16}, {HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
+      {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}, {HL7C_ENUM_PARSE_ERROR, 6}};
+  // ABI 8: group 5 (was SPLIT, ISS-409) is retired; the coding_* names left SITE_ERROR (ISS-403)
+  CHECK(hl7c_enum_name(static_cast<hl7c_enum_group>(5), 0) == nullptr);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 19)) == "recipe_cycle");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, 0)) == "ok");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, 5)) == "too_large");
   for (const auto& w : want) {
     INFO("group " << w.g);
     for (uint32_t i = 0; i < w.n; ++i) {
@@ -972,36 +980,6 @@ TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {
   hl7c_site_free(p);
 }
 
-// frugal: verifies ISS-132
-// frugal: verifies ISS-409  the frozen ABI 7 hl7c_split_buffer: the one intended caller of the deprecated function in the live tests
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-TEST_CASE("c abi 5: split_buffer modes (MSH, blank line, MLLP, auto)", "[capi][bed]") {
-  auto spans = [](const std::string& buf, int32_t mode) {
-    int64_t n = 0;
-    REQUIRE(hl7c_split_buffer(buf.data(), static_cast<int64_t>(buf.size()), mode, nullptr, nullptr, 0, &n).code == HL7C_OK);
-    std::vector<int64_t> off(static_cast<std::size_t>(n)), len(static_cast<std::size_t>(n));
-    REQUIRE(hl7c_split_buffer(buf.data(), static_cast<int64_t>(buf.size()), mode, off.data(), len.data(), n, &n).code == HL7C_OK);
-    std::vector<std::string> out;
-    for (std::size_t i = 0; i < off.size(); ++i) out.push_back(buf.substr(static_cast<std::size_t>(off[i]), static_cast<std::size_t>(len[i])));
-    return out;
-  };
-  const std::string a = "MSH|^~\\&|A\rPID|1\r", b = "MSH|^~\\&|B\rOBX|1\r";
-  CHECK(spans(a + b, HL7C_SPLIT_MSH) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
-  CHECK(spans(a + "\n\n  \n" + b, HL7C_SPLIT_AUTO) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
-  CHECK(spans(a + "\n\n" + b + "\n\n", HL7C_SPLIT_BLANK) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
-  CHECK(spans(a + b, HL7C_SPLIT_BLANK).size() == 1);  // no blank line: one record
-  const std::string mllp = "\x0b" + a + "\x1c\r" + "junk\x0b" + b + "\x1c\r";
-  CHECK(spans(mllp, HL7C_SPLIT_MLLP) == std::vector<std::string>{"MSH|^~\\&|A\rPID|1", "MSH|^~\\&|B\rOBX|1"});
-  CHECK(spans(mllp, HL7C_SPLIT_AUTO).size() == 2);
-  CHECK(spans("", HL7C_SPLIT_AUTO).empty());
-  CHECK(spans("\r\n \n", HL7C_SPLIT_MSH).empty());
-  int64_t n = 0;
-  CHECK(hl7c_split_buffer(a.data(), 1, 99, nullptr, nullptr, 0, &n).code == HL7C_E_RANGE);
-  CHECK(hl7c_split_buffer(a.data(), 1, 0, nullptr, nullptr, 1, &n).code == HL7C_E_ARG);
-}
-#pragma GCC diagnostic pop
-
 // frugal: verifies ISS-283
 TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_store equal the C++ ParsePlanExtractor with the same RowMeta", "[capi]") {
   using namespace hl7core;
@@ -1131,6 +1109,37 @@ TEST_CASE("c abi extractor: store forwards the core bind check (no extras column
   CHECK(hl7c_parse_plan_extractor_set_extras(e, 1).code == HL7C_OK);
   CHECK(hl7c_parse_plan_extractor_store(e, cb, kMsg, static_cast<int64_t>(sizeof kMsg - 1), nullptr, 0).code == HL7C_OK);
   CHECK(hl7c_batch_row_count(cb) == 1);
+  hl7c_batch_free(cb);
+  hl7c_parse_plan_extractor_free(e);
+}
+
+// frugal: verifies ISS-405
+TEST_CASE("c abi extractor: HL7C_NO_EXTRAS stores into a batch without an extras column; a gap is HL7C_E_BINDING at the column", "[capi]") {
+  const hl7c_column_spec cols[] = {{"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"pid", HL7C_T_STRING, HL7C_T_STRING, 1}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create_columns(cols, 2, &cb).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  const int64_t n = static_cast<int64_t>(sizeof kMsg - 1);
+  hl7c_status st = hl7c_parse_plan_extractor_store(e, cb, kMsg, n, nullptr, 0);   // set_extras never called
+  CHECK(st.code == HL7C_E_BINDING);
+  CHECK(st.position == -1);
+  st = hl7c_parse_plan_extractor_set_extras(e, -2);
+  CHECK(st.code == HL7C_E_RANGE);
+  CHECK(st.position == -2);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, HL7C_NO_EXTRAS).code == HL7C_OK);
+  st = hl7c_parse_plan_extractor_store(e, cb, kMsg, n, nullptr, 0);   // column 1 is no item's
+  CHECK(st.code == HL7C_E_BINDING);
+  CHECK(st.position == 1);
+  CHECK(hl7c_batch_row_count(cb) == 0);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "PID", 3, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_store(e, cb, kMsg, n, "OBX", 0).code == HL7C_OK);
+  CHECK(hl7c_batch_row_count(cb) == 3);
+  hl7c_span d{};
+  REQUIRE(hl7c_column_data(cb, 0, -1, &d).code == HL7C_OK);
+  CHECK(static_cast<const float*>(d.ptr)[0] == 72.5f);
+  CHECK(extractor_counters(e)["extras"] == 0);
   hl7c_batch_free(cb);
   hl7c_parse_plan_extractor_free(e);
 }
@@ -1525,4 +1534,135 @@ TEST_CASE("c abi 7: site extractor errors and the two modes refuse each other's 
   CHECK(hl7c_parse_plan_extractor_create("{", -1, &pe).code == HL7C_E_SITE);
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 0)) == "ok");
   hl7c_site_free(p);
+}
+
+// frugal: verifies REQ-077, ISS-432
+TEST_CASE("c abi 8: message handle lifecycle, argument checks, parse errors and reuse", "[capi][message]") {
+  CHECK(hl7c_message_create(nullptr).code == HL7C_E_ARG);
+  hl7c_message_free(nullptr);
+  CHECK(hl7c_message_segment_count(nullptr) == 0);
+  CHECK(hl7c_message_error(nullptr) == 0);
+  hl7c_message* m = nullptr;
+  REQUIRE(hl7c_message_create(&m).code == HL7C_OK);
+  REQUIRE(m != nullptr);
+  CHECK(hl7c_message_segment_count(m) == 0);   // never parsed
+  hl7c_span sp{};
+  REQUIRE(hl7c_message_body(m, &sp).code == HL7C_OK);
+  CHECK(sp.ptr == nullptr);
+  const std::string text = "\xEF\xBB\xBFMSH|^~\\&|A|B\rPID|1||X1^^^H~Y2\rOBX|1|NM|X||72.5\r";
+  const int64_t n = static_cast<int64_t>(text.size());
+  hl7c_status st = hl7c_message_parse(nullptr, text.data(), n, 0);
+  CHECK((st.code == HL7C_E_ARG && st.position == 0));
+  st = hl7c_message_parse(m, nullptr, n, 0);
+  CHECK((st.code == HL7C_E_ARG && st.position == 1));
+  st = hl7c_message_parse(m, text.data(), -1, 0);
+  CHECK((st.code == HL7C_E_ARG && st.position == 2));
+  st = hl7c_message_parse(m, text.data(), n, 2);
+  CHECK((st.code == HL7C_E_ARG && st.position == 3));
+  REQUIRE(hl7c_message_parse(m, text.data(), n, 0).code == HL7C_OK);
+  CHECK(hl7c_message_error(m) == 0);
+  CHECK(hl7c_message_segment_count(m) == 3);
+  REQUIRE(hl7c_message_body(m, &sp).code == HL7C_OK);
+  CHECK(sp.ptr == text.data() + 3);   // the BOM stripped
+  CHECK(sp.len == n - 3);
+  CHECK(sp.elem_size == 1);
+  REQUIRE(hl7c_message_segment_name(m, 1, &sp).code == HL7C_OK);
+  CHECK(std::string(static_cast<const char*>(sp.ptr), static_cast<std::size_t>(sp.len)) == "PID");
+  REQUIRE(hl7c_message_segment_name(m, 3, &sp).code == HL7C_OK);
+  CHECK(sp.ptr == nullptr);
+  REQUIRE(hl7c_message_segment_name(m, -1, &sp).code == HL7C_OK);
+  CHECK(sp.ptr == nullptr);
+  CHECK(hl7c_message_field_count(m, 0) == 4);
+  CHECK(hl7c_message_field_count(m, 1) == 3);
+  CHECK(hl7c_message_field_count(m, 9) == 0);
+  CHECK(hl7c_message_field_count(m, -1) == 0);
+  // get: values, absent vs empty, argument checks
+  auto get = [&](int64_t sg, int32_t f, int32_t r, int32_t c, int32_t s) {
+    hl7c_span g{};
+    REQUIRE(hl7c_message_get(m, sg, f, r, c, s, &g).code == HL7C_OK);
+    return g;
+  };
+  auto str = [](const hl7c_span& g) { return std::string(static_cast<const char*>(g.ptr), static_cast<std::size_t>(g.len)); };
+  CHECK(str(get(1, 3, 2, 1, 0)) == "Y2");
+  CHECK(str(get(1, 3, 1, 4, 0)) == "H");
+  CHECK(str(get(0, 1, 0, 0, 0)) == "|");
+  CHECK(str(get(0, 2, 0, 0, 0)) == "^~\\&");
+  CHECK(get(0, 2, 2, 0, 0).ptr == nullptr);
+  CHECK(str(get(2, 0, 0, 0, 0)) == "OBX|1|NM|X||72.5");
+  const hl7c_span empty = get(2, 4, 0, 0, 0);
+  CHECK((empty.ptr != nullptr && empty.len == 0));
+  CHECK(get(2, 6, 0, 0, 0).ptr == nullptr);
+  CHECK(get(-1, 1, 0, 0, 0).ptr == nullptr);
+  CHECK(get(7, 1, 0, 0, 0).ptr == nullptr);
+  st = hl7c_message_get(m, 0, 1, -3, 0, 0, &sp);
+  CHECK((st.code == HL7C_E_RANGE && st.position == -3));
+  CHECK(hl7c_message_get(m, 0, 1, 0, 0, 0, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_message_get(nullptr, 0, 1, 0, 0, 0, &sp).code == HL7C_E_ARG);
+  // find_segment
+  int64_t idx = 0;
+  REQUIRE(hl7c_message_find_segment(m, "OBX", 0, &idx).code == HL7C_OK);
+  CHECK(idx == 2);
+  REQUIRE(hl7c_message_find_segment(m, "PID", 2, &idx).code == HL7C_OK);
+  CHECK(idx == -1);
+  REQUIRE(hl7c_message_find_segment(m, "MSH", 0, &idx).code == HL7C_OK);
+  CHECK(idx == 0);
+  REQUIRE(hl7c_message_find_segment(m, "OB", 0, &idx).code == HL7C_OK);
+  CHECK(idx == -1);
+  CHECK(hl7c_message_find_segment(m, "", 0, &idx).code == HL7C_E_ARG);
+  CHECK(hl7c_message_find_segment(m, "TOOLONG", 0, &idx).code == HL7C_E_ARG);
+  CHECK(hl7c_message_find_segment(m, nullptr, 0, &idx).code == HL7C_E_ARG);
+  st = hl7c_message_find_segment(m, "OBX", -1, &idx);
+  CHECK((st.code == HL7C_E_RANGE && st.position == -1));
+  CHECK(hl7c_message_find_segment(m, "OBX", 0, nullptr).code == HL7C_E_ARG);
+  // a failed parse: HL7C_E_PARSE at the byte offset, the code by name, the handle empty
+  const std::string bad = "PID|1\r";
+  st = hl7c_message_parse(m, bad.data(), static_cast<int64_t>(bad.size()), 0);
+  CHECK(st.code == HL7C_E_PARSE);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, static_cast<uint32_t>(hl7c_message_error(m)))) == "not_msh");
+  CHECK(hl7c_message_segment_count(m) == 0);
+  CHECK(get(0, 0, 0, 0, 0).ptr == nullptr);
+  st = hl7c_message_parse(m, bad.data(), 0, 0);
+  CHECK(st.code == HL7C_E_PARSE);
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, static_cast<uint32_t>(hl7c_message_error(m)))) == "empty");
+  // reuse after a failure, with the no-escape-scan flag (has_rep true everywhere: same parts)
+  REQUIRE(hl7c_message_parse(m, text.data(), n, HL7C_MESSAGE_NO_ESCAPE_SCAN).code == HL7C_OK);
+  CHECK(hl7c_message_error(m) == 0);
+  CHECK(str(get(1, 3, 2, 1, 0)) == "Y2");
+  CHECK(get(2, 5, 2, 0, 0).ptr == nullptr);
+  hl7c_message_free(m);
+}
+
+// frugal: verifies REQ-077, ISS-432
+TEST_CASE("c abi 8: hl7c_message_get equals the C++ Message and field_part on every position of the fixtures", "[capi][message]") {
+  hl7c_message* m = nullptr;
+  REQUIRE(hl7c_message_create(&m).code == HL7C_OK);
+  std::size_t compared = 0;
+  for (const char* name : testutil::kFixtureFiles)
+    for (const std::string& rec : testutil::fixture_records(name))
+      for (const bool esc : {true, false}) {
+        hl7core::Message cm;
+        const bool good = hl7core::parse(rec, cm, hl7core::ParseOptions{esc}).ok();
+        const hl7c_status st = hl7c_message_parse(m, rec.data(), static_cast<int64_t>(rec.size()), esc ? 0 : HL7C_MESSAGE_NO_ESCAPE_SCAN);
+        REQUIRE((st.code == HL7C_OK) == good);
+        if (!good) continue;
+        REQUIRE(hl7c_message_segment_count(m) == static_cast<int64_t>(cm.segment_count()));
+        for (std::size_t s = 0; s < cm.segment_count(); ++s) {
+          REQUIRE(hl7c_message_field_count(m, static_cast<int64_t>(s)) == static_cast<int32_t>(cm.field_count(s)));
+          const int32_t nf = static_cast<int32_t>(cm.field_count(s)) + 1;
+          for (int32_t f = 0; f <= nf; ++f)
+            for (int32_t r = 0; r <= 3; ++r)
+              for (int32_t c = 0; c <= 4; ++c)
+                for (int32_t u = 0; u <= 2; ++u) {
+                  hl7c_span g{};
+                  REQUIRE(hl7c_message_get(m, static_cast<int64_t>(s), f, r, c, u, &g).code == HL7C_OK);
+                  const std::string_view want = hl7core::field_part(cm, s, static_cast<std::size_t>(f), static_cast<std::size_t>(r),
+                                                                    static_cast<std::size_t>(c), static_cast<std::size_t>(u));
+                  REQUIRE(g.ptr == static_cast<const void*>(want.data()));
+                  REQUIRE(g.len == static_cast<int64_t>(want.size()));
+                  ++compared;
+                }
+        }
+      }
+  CHECK(compared > 1000);
+  hl7c_message_free(m);
 }

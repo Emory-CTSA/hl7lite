@@ -3,7 +3,7 @@
 #         -DHL7CORE_C_BUILD=build/a-glue -Dnanobind_DIR=$(python -m nanobind --cmake_dir)
 # Produces build/glue/libhl7core_c.so (one shared C ABI library: cabi/src/c_api.cpp compiled here + the PIC static libhl7core.a),
 # build/glue/_core_nb*.so (nanobind module, links the .so) and build/glue/c_ref (pure-C reference loop).
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)   # $<LINK_LIBRARY:WHOLE_ARCHIVE> (3.24); the root build's minimum
 project(hl7core_glue LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,25 +26,29 @@ load_cache(${HL7CORE_C_BUILD} READ_WITH_PREFIX CORE_ HL7CORE_MARCH HL7CORE_FORCE
 if(NOT CORE_HL7CORE_MARCH)
     set(CORE_HL7CORE_MARCH "x86-64-v3")  # the root CMakeLists.txt default (ISS-291)
 endif()
-add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp ${REPO}/cabi/src/split_abi7.cpp)   # ISS-409: frozen hl7c_split_buffer
-target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} PRIVATE ${HL7_CORE_INC} ${REPO}/cabi/src)
+# ISS-409 (ABI 8): the corpus loaders split with hl7io_split_buffer (tools/io, libhl7core_split.a of HL7CORE_C_BUILD), exported beside hl7c_*.
+add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp)
+target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} ${REPO}/tools/io/include PRIVATE ${HL7_CORE_INC} ${REPO}/cabi/src)
 target_compile_options(hl7core_c_shared PRIVATE -march=${CORE_HL7CORE_MARCH})
 if(CORE_HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core_c_shared PRIVATE HL7CORE_FORCE_SCALAR=1)
 endif()
 set_target_properties(hl7core_c_shared PROPERTIES OUTPUT_NAME hl7core_c CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-target_link_libraries(hl7core_c_shared PRIVATE
+add_library(glue_hl7core_split STATIC IMPORTED)   # whole archive: nothing in c_api.cpp references hl7io_split_buffer
+set_target_properties(glue_hl7core_split PROPERTIES IMPORTED_LOCATION
+    ${HL7CORE_C_BUILD}/core/tools/io/${CMAKE_STATIC_LIBRARY_PREFIX}hl7core_split${CMAKE_STATIC_LIBRARY_SUFFIX})
+target_link_libraries(hl7core_c_shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,glue_hl7core_split>"
     ${HL7CORE_C_BUILD}/core/${CMAKE_STATIC_LIBRARY_PREFIX}hl7core${CMAKE_STATIC_LIBRARY_SUFFIX})
 if(WIN32)
     target_compile_definitions(hl7core_c_shared PRIVATE HL7C_BUILDING_SHARED INTERFACE HL7C_SHARED)
 elseif(APPLE)
     set(_hl7c_exports ${CMAKE_CURRENT_BINARY_DIR}/hl7core_c.exports)
-    file(WRITE ${_hl7c_exports} "_hl7c_*\n")
+    file(WRITE ${_hl7c_exports} "_hl7c_*\n_hl7io_*\n")
     target_link_options(hl7core_c_shared PRIVATE "LINKER:-exported_symbols_list,${_hl7c_exports}")
     set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_exports})
 else()
     set(_hl7c_map ${CMAKE_CURRENT_BINARY_DIR}/hl7core_c.map)
-    file(WRITE ${_hl7c_map} "{ global: hl7c_*; local: *; };\n")
+    file(WRITE ${_hl7c_map} "{ global: hl7c_*; hl7io_*; local: *; };\n")
     target_link_options(hl7core_c_shared PRIVATE "LINKER:--version-script=${_hl7c_map}")
     set_property(TARGET hl7core_c_shared APPEND PROPERTY LINK_DEPENDS ${_hl7c_map})
 endif()

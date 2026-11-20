@@ -32,8 +32,8 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
 // One code per validation class (REQ-019) plus the structural failures that precede them.
 // The one list (frugal: ISS-225): enum, count and names derive from it; append only.
-// The last three are coding-table pins (REQ-038), reported by the pin loader load_pinned_coding() in
-// tools/codegen/profile/coding_compile.hpp, never by load_site(). Kept (ABI 7 carries the list's values; the tool and its tests use them), ISS-403.
+// frugal: ISS-403  the coding-table pin codes (coding_missing, coding_hash_mismatch, coding_version_mismatch) left the list at ABI 8:
+// the pin loader load_pinned_coding() (tools/codegen/profile/coding_compile.hpp) reports them in its own PinError.
 #define HL7CORE_PROFILE_ERRORS(X) \
   X(ok) \
   X(json_syntax)         /* not valid JSON (offset is set) */ \
@@ -54,10 +54,7 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   X(bad_capture)         /* %n with no regex group n in the rule's `when` */ \
   X(bad_template)        /* template syntax error, or a transform with wrong arguments */ \
   X(bad_predicate)       /* a `when` clause that is not well formed */ \
-  X(recipe_cycle)        /* recipe() calls that recurse */ \
-  X(coding_missing)           /* a pinned table file cannot be found or opened (or is not a .h7ct file) */ \
-  X(coding_hash_mismatch)     /* the file's body hash differs from the pin, or the file is damaged */ \
-  X(coding_version_mismatch)  /* the file's table version differs from the pin */
+  X(recipe_cycle)        /* recipe() calls that recurse */
 enum class SiteErr : std::uint8_t {
 #define HL7CORE_X(n) n,
   HL7CORE_PROFILE_ERRORS(HL7CORE_X)
