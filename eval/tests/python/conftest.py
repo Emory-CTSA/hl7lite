@@ -28,6 +28,21 @@ def _covers_repo_tests(config):
     return any(Path(a).resolve().is_relative_to(r) or r.is_relative_to(Path(a).resolve()) for a in args for r in roots)
 
 
+def _shared_refs_dir(git_dir, common_dir):
+    """In a linked worktree (git dir != common dir) the main checkout's build/refs, if it exists; else None."""
+    git_dir, common_dir = Path(git_dir).resolve(), Path(common_dir).resolve()
+    refs = common_dir.parent / "build" / "refs"
+    return refs if git_dir != common_dir and refs.is_dir() else None
+
+
+def _default_refs_dir():
+    r = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], cwd=_ROOT, capture_output=True, text=True)
+    out = r.stdout.splitlines()
+    if r.returncode or len(out) != 2:
+        return None
+    return _shared_refs_dir(_ROOT / out[0], _ROOT / out[1])
+
+
 def pytest_configure(config):
     if hasattr(config, "_hl7lite_version"):
         return  # eval/benches/tests/conftest.py re-exports this hook: a run that loads both binds once
@@ -44,7 +59,9 @@ def pytest_configure(config):
             return
         ref = "0.2.0"
     if ref in _REFS:
-        r = subprocess.run([str(_ROOT / "tools" / "hl7lite_ref.sh"), ref], cwd=_ROOT, capture_output=True, text=True)
+        if "HL7LITE_REF_DIR" not in os.environ and (shared := _default_refs_dir()):
+            os.environ["HL7LITE_REF_DIR"] = str(shared)  # linked worktree (commit-gate hook): reuse the main checkout's refs
+        r =subprocess.run([str(_ROOT / "tools" / "hl7lite_ref.sh"), ref], cwd=_ROOT, capture_output=True, text=True)
         if r.returncode:
             raise pytest.UsageError(f"hl7lite ref {ref} unavailable: {r.stderr.strip()[-300:]}")
         path = r.stdout.strip().splitlines()[-1]
