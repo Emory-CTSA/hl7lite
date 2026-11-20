@@ -324,11 +324,25 @@ TEST_CASE("profile loader rejects invalid UTF-8 in any string, keys included", "
 
 // frugal: verifies REQ-019
 TEST_CASE("profile regex subset rejects backreferences lookaround named groups and flags") {
-  for (const char* ok : {"^[A-Z]\\d{3}(-01)?$", "(?:a|b)+", "[\\1]", "\\d\\w\\s\\b", "a{1,2}?", "^$", "\\\\1"})
+  for (const char* ok : {"^[A-Z]\\d{3}(-01)?$", "(?:a|b)+", "\\d\\w\\s\\b", "a{1,2}?", "^$", "\\\\1"})
     CHECK(regex_in_subset(ok));
   for (const char* bad : {"(a)\\1", "(a)\\k<n>", "(?=x)", "(?!x)", "(?<=x)", "(?<!x)", "(?<n>x)", "(?P<n>x)", "(?i)x",
-                          "a\\"})
+                          "a\\", "[\\1]"})
     CHECK(!regex_in_subset(bad));
+}
+
+// frugal: verifies REQ-019
+TEST_CASE("profile loader rejects the regex forms outside the explicit grammar with bad_regex at their path", "[iss392]") {
+  // matcher_test.cpp checks the grammar itself; here each class of new reject reaches the loader's error path
+  for (const string re : {"\\\\0", "\\\\cA", "\\\\u0041", "\\\\q", "[[:alpha:]]", "[]", "[^]", "a{", "}", "]", "a**", "^*",
+                          "[z-a]", "[\\\\d-z]", "a{1001}", "(?:a{100}){11}", "(a*)*", "(?:a|)+", "[\\\\x80]"}) {
+    INFO(re);
+    const LoadResult r = load_site(rules_doc(R"({"id":"a","when":{"c1":{"regex":")" + re + R"("}},"take":{"o":"x"}})"));
+    CHECK(r.error.code == SiteErr::bad_regex);
+    CHECK(r.error.path == "/recipes/[0]/rules/0/when/c1/regex");
+  }
+  const LoadResult rw = load_site(rules_doc(take("$1 | regex_rewrite('(?:x?)*', 'y')")));
+  CHECK(rw.error.code == SiteErr::bad_regex);
 }
 
 // frugal: verifies REQ-036

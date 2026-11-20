@@ -3,6 +3,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <regex>
 #include <string>
@@ -317,6 +320,22 @@ TEST_CASE("matcher rewrite walks empty matches like regex_iterator", "[matcher][
   string out;
   rx::replace_all(s, 0, *rx::compile("\\Bc?|^b", false), rx::parse_format("X"), "ab", out);
   CHECK(out == "aXX");
+}
+
+// frugal: verifies ISS-392
+TEST_CASE("no installed core header includes <regex>", "[matcher][iss392]") {
+  // review D1: the installed C++ headers (every core/**/include tree) must not pull std::regex into client code
+  int headers = 0;
+  for (const auto& e : std::filesystem::recursive_directory_iterator(HL7CORE_CORE_DIR)) {
+    const string path = e.path().generic_string();
+    if (!e.is_regular_file() || path.find("/include/") == string::npos) continue;
+    std::ifstream f(e.path(), std::ios::binary);
+    const string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    ++headers;
+    INFO(path);
+    CHECK(text.find("#include <regex>") == string::npos);
+  }
+  CHECK(headers > 0);
 }
 
 // frugal: verifies DES-021

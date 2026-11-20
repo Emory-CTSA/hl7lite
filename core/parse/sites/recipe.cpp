@@ -1,10 +1,10 @@
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
+#include "matcher.hpp"
 #include "text_memo.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <iterator>
 
 namespace hl7core {
 
@@ -68,6 +68,7 @@ Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
   if (cap_) memos_.assign(prof_->recipes.size(), detail::TextMemo<Result>(cap_));
+  rx_ = std::make_unique<rx::Scratch>(prof_->regexes);  // sized for the largest pattern: a memo miss does not allocate to match
   unknown_.code = Code::unknown_recipe;
 }
 
@@ -100,21 +101,12 @@ bool Resolver::match(const Matcher& m, std::string_view s, Frame& f, bool store)
         if (m.icase ? ci_equals(s, e) : s == e) return true;
       return false;
     case Op::in_table: return prof_->tables[m.table].find(s) != nullptr;
-    case Op::regex: {
-      const char* b = s.data() ? s.data() : "";
-      try {
-        if (!std::regex_search(b, b + s.size(), f.work, m.re)) return false;
-      } catch (const std::regex_error&) {  // matcher gave up (complexity or stack): treated as no match, never thrown
-        return false;
-      }
+    case Op::regex: {  // frugal: ISS-392  DFA first; the Pike VM fills the groups only on a hit
+      const rx::Prog& p = *prof_->regexes[m.rx];
+      if (!rx::search(*rx_, m.rx, p, s)) return false;
       if (store) {
         f.cap_subj.assign(s);
-        f.cap.clear();
-        for (std::size_t g = 0; g < f.work.size(); ++g) {
-          const auto& sub = f.work[g];
-          if (sub.matched) f.cap.emplace_back(static_cast<int>(sub.first - b), static_cast<int>(sub.length()));
-          else f.cap.emplace_back(-1, 0);
-        }
+        rx::captures(*rx_, p, s, f.cap);
         f.has_cap = true;
       }
       return true;
@@ -187,13 +179,8 @@ bool Resolver::render(const Template& t, Frame& f, std::size_t depth, std::strin
         if (p != std::string::npos) dst.erase(p);
         break;
       }
-      case Op::regex_rewrite:
-        f.tmp.clear();
-        try {
-          std::regex_replace(std::back_inserter(f.tmp), dst.begin(), dst.end(), s.re, s.text);
-        } catch (const std::regex_error&) {
-          return false;
-        }
+      case Op::regex_rewrite:  // frugal: ISS-392
+        rx::replace_all(*rx_, s.rx, *prof_->regexes[s.rx], *s.fmt, dst, f.tmp);
         dst.swap(f.tmp);
         break;
       case Op::table_lookup: {

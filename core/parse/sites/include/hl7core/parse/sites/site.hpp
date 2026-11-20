@@ -14,7 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,7 +21,12 @@
 
 namespace hl7core {
 
-inline constexpr int kProfileFormat = 1;          // the `profile_format` value this build reads
+namespace rx {  // the profile regex matcher (private: core/parse/sites/matcher.hpp)
+struct Prog;
+struct Format;
+}  // namespace rx
+
+inline constexpr int kProfileFormat = 1;         // the `profile_format` value this build reads
 inline constexpr std::size_t kMaxComponents = 64;  // widest field the recipe engine splits (and `components` may name)
 inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
@@ -86,7 +90,7 @@ struct Matcher {
   bool icase = false;
   std::string text;                // equals / starts_with / ends_with / contains operand, or regex source
   std::vector<std::string> list;   // one_of operands
-  std::regex re;                   // regex
+  std::uint32_t rx = kNone;        // regex: index in Site::regexes
   std::uint32_t table = kNone;     // in_table
 };
 
@@ -108,7 +112,8 @@ struct Step {
   std::uint32_t n = 0;              // table_lookup column
   std::uint32_t ref = kNone;        // table_lookup: table; recipe: recipe set
   std::uint32_t out = kNone;        // recipe: output index in the called set
-  std::regex re;                    // regex_rewrite
+  std::uint32_t rx = kNone;         // regex_rewrite: index in Site::regexes
+  std::shared_ptr<const rx::Format> fmt;  // regex_rewrite: the replacement, parsed
 };
 
 // A template: head parts concatenated, then transforms applied left to right.
@@ -316,6 +321,7 @@ struct Site {
   std::vector<KindSpec> kinds;      // in document order (canonical JSON: sorted by name)
   std::vector<ValueRule> value_rules;
   std::vector<CodingRef> coding;
+  std::vector<std::shared_ptr<const rx::Prog>> regexes;  // compiled patterns, one per distinct (text, icase); frugal: ISS-392
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
   // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.
   std::int64_t error_text_max_bytes = 1048576;  // frugal: ISS-146
@@ -347,8 +353,8 @@ LoadResult load_site(std::string_view json);
 // frugal: ISS-288
 SiteError check_site(const Site& p);
 
-// RE2-compatible subset check used by the loader: no backreferences, no lookahead or lookbehind, no named groups,
-// no inline flags. Does not compile the pattern.
+// Is the pattern in the profile regex subset (docs/PROFILES.md: grammar, rejects, count limit)? The loader's own check: true
+// exactly when the matcher compiles it.
 bool regex_in_subset(std::string_view pattern);
 
 }  // namespace hl7core

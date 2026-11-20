@@ -36,6 +36,9 @@ namespace detail {
 template <class V>
 class TextMemo;
 }
+namespace rx {
+struct Scratch;
+}
 
 enum class Code : std::uint8_t {
   ok,
@@ -117,7 +120,6 @@ class Resolver {
     std::string cap_subj;                // copy of the text the last successful regex predicate matched
     std::vector<std::pair<int, int>> cap;  // (offset, length) per group in cap_subj; offset -1 = unmatched
     bool has_cap = false;
-    std::cmatch work;
   };
 
   Code exec(std::uint32_t set, std::string_view text, std::size_t depth);
@@ -140,6 +142,7 @@ class Resolver {
   std::vector<ParsePlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
+  std::unique_ptr<rx::Scratch> rx_;              // regex matcher state for this thread (frugal: ISS-392)
   std::size_t cap_;
   char comp_sep_ = '^';
   std::uint64_t hits_ = 0, misses_ = 0;

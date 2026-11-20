@@ -10,6 +10,7 @@
 #include "hl7core/generated/hl7/routing_tables.hpp"
 #include "hl7core/parse/sites/json.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
+#include "matcher.hpp"
 #include "site_loader.hpp"
 
 namespace hl7core {
@@ -63,29 +64,7 @@ std::uint32_t Site::max_call_depth() const {
 
 // frugal: REQ-019
 // frugal: DES-021
-bool regex_in_subset(std::string_view p) {
-  bool in_class = false;
-  for (std::size_t i = 0; i < p.size(); ++i) {
-    const char c = p[i];
-    if (c == '\\') {
-      if (i + 1 >= p.size()) return false;
-      const char d = p[i + 1];
-      if (!in_class && ((d >= '1' && d <= '9') || d == 'k')) return false;  // backreference
-      ++i;
-      continue;
-    }
-    if (in_class) {
-      if (c == ']') in_class = false;
-      continue;
-    }
-    if (c == '[') {
-      in_class = true;
-    } else if (c == '(' && i + 1 < p.size() && p[i + 1] == '?') {
-      if (i + 2 >= p.size() || p[i + 2] != ':') return false;  // lookaround, named group, inline flags
-    }
-  }
-  return true;
-}
+bool regex_in_subset(std::string_view p) { return rx::compile(p, false) != nullptr; }
 
 namespace site_impl {
 

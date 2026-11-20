@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -261,7 +260,8 @@ class Loader {
   bool cycles();
 
   // ---- recipe pieces
-  bool regex(std::string_view pat, bool icase, std::regex& re);
+  // Compiles the pattern once per distinct (text, icase) into p_.regexes; id is its index. bad_regex outside the subset.
+  bool regex(std::string_view pat, bool icase, std::uint32_t& id);
   bool matchers(Value spec, std::vector<Matcher>& out, CondInfo* info, bool neg, std::string_view skip_key);
   bool cond(Value w, const Ctx& c, Cond& out, CondInfo& info, bool neg);
   bool term_of(Value spec, const Ctx& c, Term& t, CondInfo& info, bool neg);

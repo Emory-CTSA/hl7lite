@@ -19,6 +19,7 @@
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
+#include "matcher.hpp"
 
 using namespace hl7core;
 using std::string;
@@ -611,4 +612,62 @@ TEST_CASE("recipe timing report prints per-resolve cost when HL7CORE_TIMING is s
     return dt / (static_cast<double>(reps) * static_cast<double>(inputs.size()));
   };
   std::printf("resolve hit  %8.1f ns\nresolve miss %8.1f ns\n", per_call(cached, 2000), per_call(cold, 20));
+}
+
+// ---- adversarial regexes (review 2026-11-19 S1) ---------------------------------------------------------------------
+
+namespace {
+constexpr std::size_t kBigField = std::size_t{1} << 20;  // 1 MiB field
+constexpr std::size_t kSmallField = kBigField / 4;
+// Linear work grows 4x from kSmallField to kBigField (quadratic: 16x); the margin covers the fixed cost of building states.
+constexpr double kLinearRatioMax = 4.5;
+}  // namespace
+
+// frugal: verifies ISS-392
+TEST_CASE("recipe regexes run in linear time on a 1 MiB field without deep recursion", "[iss392]") {
+  const string big(kBigField, 'a');
+  const auto results = [&](const string& when, const string& tmpl, const string& in) {
+    const auto p = must_load(set_doc(R"(["o"])", R"j({"id":"a","when":)j" + when + R"j(,"take":{"o":")j" + tmpl + R"j("}})j"));
+    Resolver r(p, 0);
+    return run(r, "r", in);
+  };
+  CHECK(results(R"j({"text":{"regex":".*"}})j", "%0", big) == big);         // store: groups through the Pike VM
+  CHECK(results("{}", "$0 | regex_rewrite('.*', 'x')", big) == "xx");      // the whole text, then the empty match at its end
+  CHECK(results(R"j({"text":{"regex":"(a+)+$"}})j", "%1", big) == big);
+  CHECK(results(R"j({"text":{"regex":"(a|a)*b"}})j", "%0", big) == "!no_match");
+  // (a*)*c: a repeat of a body that can match empty is outside the subset (libstdc++ gives other groups there)
+  CHECK(load_site(set_doc(R"(["o"])", R"j({"id":"a","when":{"text":{"regex":"(a*)*c"}},"take":{"o":"x"}})j")).error.code ==
+        SiteErr::bad_regex);
+
+  // the work counter of the matcher state: 4x the text is about 4x the work
+  rx::Format x = rx::parse_format("x");
+  for (const char* pat : {".*", "(a+)+$", "(a|a)*b", "a*b|a", "^(a|aa)+$"}) {
+    const auto prog = rx::compile(pat, false);
+    REQUIRE(prog);
+    const auto work = [&](std::size_t n, int op) {
+      const string in(n, 'a');
+      rx::Scratch s;
+      std::vector<std::pair<int, int>> caps;
+      string out;
+      if (op == 0) rx::search(s, 0, *prog, in);
+      else if (op == 1) rx::captures(s, *prog, in, caps);
+      else rx::replace_all(s, 0, *prog, x, in, out);
+      return static_cast<double>(s.steps);
+    };
+    for (int op : {0, 1}) {
+      INFO(pat << " op " << op);
+      const double small = work(kSmallField, op), large = work(kBigField, op);
+      CHECK(small > 0);
+      CHECK(large / small <= kLinearRatioMax);
+    }
+  }
+  for (const char* pat : {".*", "(a+)+$", "(a|a)*b", "a+"}) {  // a whole-text rewrite is linear too
+    const auto prog = rx::compile(pat, false);
+    rx::Scratch s1, s2;
+    string out;
+    rx::replace_all(s1, 0, *prog, x, string(kSmallField, 'a'), out);
+    rx::replace_all(s2, 0, *prog, x, big, out);
+    INFO(pat);
+    CHECK(static_cast<double>(s2.steps) / static_cast<double>(s1.steps) <= kLinearRatioMax);
+  }
 }

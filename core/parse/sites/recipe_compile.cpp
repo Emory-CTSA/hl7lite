@@ -2,19 +2,22 @@
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/generated/hl7/routing_tables.hpp"
+#include "matcher.hpp"
 #include "site_loader.hpp"
 
 namespace hl7core::site_impl {
 
-bool Loader::regex(std::string_view pat, bool icase, std::regex& re) {
-  if (!regex_in_subset(pat)) return fail(SiteErr::bad_regex);
-  try {
-    auto flags = std::regex::ECMAScript;
-    if (icase) flags |= std::regex::icase;
-    re.assign(pat.data(), pat.size(), flags);
-  } catch (const std::regex_error&) {
-    return fail(SiteErr::bad_regex);
-  }
+// frugal: ISS-392
+bool Loader::regex(std::string_view pat, bool icase, std::uint32_t& id) {
+  for (std::size_t i = 0; i < p_.regexes.size(); ++i)
+    if (p_.regexes[i]->icase == icase && p_.regexes[i]->source == pat) {
+      id = static_cast<std::uint32_t>(i);
+      return true;
+    }
+  auto prog = rx::compile(pat, icase);
+  if (!prog) return fail(SiteErr::bad_regex);
+  id = static_cast<std::uint32_t>(p_.regexes.size());
+  p_.regexes.push_back(std::move(prog));
   return true;
 }
 
@@ -82,11 +85,11 @@ bool Loader::matchers(Value spec, std::vector<Matcher>& out, CondInfo* info, boo
       }
       m.op = Matcher::Op::regex;
       m.text = std::string(v.as_string());
-      if (!regex(m.text, icase, m.re)) {
+      if (!regex(m.text, icase, m.rx)) {
         ok = false;
         return;
       }
-      if (info && !neg) info->groups = static_cast<int>(m.re.mark_count());  // the last positive regex provides %n
+      if (info && !neg) info->groups = static_cast<int>(p_.regexes[m.rx]->groups());  // the last positive regex provides %n
     } else if (k == "one_of") {
       m.op = Matcher::Op::one_of;
       if (!string_list(v, m.list, false)) {
@@ -436,8 +439,9 @@ bool Loader::step(std::string_view seg, const Ctx& c, Step& s) {
   if (name == "regex_rewrite") {
     s.op = Op::regex_rewrite;
     if (!arity(2, 2)) return false;
-    if (!regex(args[0].text, false, s.re)) return false;
+    if (!regex(args[0].text, false, s.rx)) return false;
     s.text = args[1].text;
+    s.fmt = std::make_shared<const rx::Format>(rx::parse_format(s.text));
     return true;
   }
   if (name == "take_before") {
