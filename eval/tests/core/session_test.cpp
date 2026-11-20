@@ -1123,7 +1123,8 @@ TEST_CASE("bed rows: unknown dispatch is kept in message_unrouted", "[bed_rows][
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
 TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]") {
-  CHECK(emory()->error_text_max_bytes == 1048576);
+  CHECK(emory()->error_text_max_bytes == kDefaultErrorTextMaxBytes);   // frugal: verifies ISS-410
+  CHECK(kDefaultErrorTextMaxBytes == 1048576);
   Session rb(emory_cap(6));
   REQUIRE(rb.add("garbag\xC3\xA9", 0).err == SessionErr::parse);     // 8 bytes: cut to 6
   REQUIRE(rb.add("garba\xC3\xA9xyz", 0).err == SessionErr::parse);   // a cut inside U+00E9 backs off to 5

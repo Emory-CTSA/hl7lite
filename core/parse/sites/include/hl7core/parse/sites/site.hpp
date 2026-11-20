@@ -302,6 +302,12 @@ inline constexpr std::uint8_t kRejectsAll = 0x0F;
 inline constexpr std::uint8_t kRejectsMandatory = 0x03;  // utf8 | parse
 
 // Immutable once loaded: every method is const, so one Site is shared by all threads.
+// frugal: ISS-410  Policy constant (not derived from hardware or from the HL7 spec): the default `options.error_text_max_bytes`.
+// It bounds the memory of one message_error / message_unrouted row, so that a corrupt multi-megabyte input does not copy its whole
+// text into every report; 1 MiB holds any HL7 message seen in practice (the typical one is a few KiB) and a site that needs more or
+// less sets the option.
+inline constexpr std::int64_t kDefaultErrorTextMaxBytes = std::int64_t{1} << 20;
+
 // frugal: DES-020
 // frugal: REQ-033
 struct Site {
@@ -321,7 +327,7 @@ struct Site {
   std::vector<std::shared_ptr<const rx::Prog>> regexes;  // compiled patterns, one per distinct (text, icase); frugal: ISS-392
   // `options` (optional block). error_text_max_bytes: message_error / message_unrouted `text` cap in bytes; a longer
   // message is cut (on a UTF-8 boundary) and flagged `truncated` (ISS-146, O-9). 0: no text.
-  std::int64_t error_text_max_bytes = 1048576;  // frugal: ISS-146
+  std::int64_t error_text_max_bytes = kDefaultErrorTextMaxBytes;  // frugal: ISS-146
   // options.default_version (ISS-410): the HL7 version ("2.5.1") whose tables an empty or unknown MSH-12 uses; empty: the latest
   // generated version. Checked at load against the generated version tables.
   std::string default_version;
