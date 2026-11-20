@@ -595,6 +595,9 @@ struct ParsePlanExtractor::SiteLayer {
     }
     const std::uint32_t idx = static_cast<std::uint32_t>(obx3_.size());
     obx3_.push_back(std::move(e));
+    // frugal: ISS-396  at the entry cap a new text gets an entry (rows of this message hold indices: no clear) but no lookup slot, so
+    // the table and its probe chains stay bounded within one message (the next message start clears)
+    if (idx >= kDefaultMemoEntries) return idx;
     if (2 * obx3_.size() > obx3_slot_.size()) {
       obx3_slot_.assign(2 * obx3_slot_.size(), 0u);
       mask = obx3_slot_.size() - 1;

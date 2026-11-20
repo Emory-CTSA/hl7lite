@@ -2691,3 +2691,24 @@ TEST_CASE("site: dispatch cost per OBR does not grow with the segment count when
   CHECK(c3 - c2 < 3 * (c2 - c1));   // linear: about 2x; quadratic: about 4x
 }
 #endif
+
+// ISS-396: more distinct OBX-3 texts in one message than the memo cap still decode every OBX (entries past the cap get no lookup slot).
+// frugal: verifies ISS-396
+TEST_CASE("site: a message with more distinct OBX-3 texts than the memo cap keeps its rows", "[bed_rows][iss396]") {
+  auto run = [](int junk) {
+    string m = msh("ORU^R01", "2.6") + obr4("196616", 5);
+    for (int i = 0; i < junk; ++i) m += "OBX|" + std::to_string(i + 1) + "|ST|X" + std::to_string(i) + "^N^MDC||v\r";
+    m += alarm_obx(7) + alarm_obx(8);
+    Session s(emory());
+    const auto r = s.add(m);
+    const RecordBatch* b = bed_of(s.outputs(), "alarm");
+    return std::make_pair(r.err, b ? b->rows() : std::size_t{0});
+  };
+  const auto base = run(0);
+  REQUIRE(base.first == SessionErr::ok);
+  REQUIRE(base.second == 2);
+  const int junk = static_cast<int>(kDefaultMemoEntries) + 300;   // an alarm OBR makes one row per OBX
+  const auto big = run(junk);
+  CHECK(static_cast<int>(big.first) == static_cast<int>(base.first));
+  CHECK(big.second == static_cast<std::size_t>(junk) + base.second);
+}

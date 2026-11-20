@@ -6,16 +6,25 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace hl7core::detail {
 
-// Multiply-xorshift hash of the whole text (every byte counts).
+// frugal: ISS-396  a per-process random seed (drawn once at startup): message-chosen keys cannot be crafted to collide. Only the memos'
+// lookup slots depend on the hash (entries keep insertion order), so no output, id or golden varies with the seed.
+inline std::uint64_t make_text_seed() {
+  std::random_device rd;
+  return (static_cast<std::uint64_t>(rd()) << 32) | rd();
+}
+inline const std::uint64_t kTextSeed = make_text_seed();
+
+// Multiply-xorshift hash of the whole text (every byte counts), seeded per process.
 inline std::uint64_t text_hash(std::string_view s) {
   constexpr std::uint64_t kM = 0x9E3779B97F4A7C15ull;
-  std::uint64_t h = 0x243F6A8885A308D3ull ^ (s.size() * kM);
+  std::uint64_t h = (0x243F6A8885A308D3ull ^ kTextSeed) ^ (s.size() * kM);
   std::size_t i = 0;
   for (; i + 8 <= s.size(); i += 8) {
     std::uint64_t w;
