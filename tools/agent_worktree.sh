@@ -3,6 +3,7 @@
 # reused) whose build/ compiles mostly from the main checkout's ccache: same options as the main build/ (its CMakeCache.txt,
 # calibration included) and HL7CORE_CCACHE_DIR = <main>/.ccache. ccache keys ignore the source and build paths (CMakeLists.txt
 # ISS-331), so unchanged files hit. The worktree always builds its own sources into its own build/.
+# No arguments: the linked worktree the cwd is in (name = its directory under .claude/worktrees); refused elsewhere.
 # -j = nproc / (agent worktrees with a running ninja, this one included), at least 1.
 set -eu
 
@@ -38,10 +39,24 @@ running_builds() {
     done | sort -u | wc -l
 }
 
+# worktree_name MAIN TOPLEVEL: the directory name under MAIN/.claude/worktrees/ that TOPLEVEL is; fails if TOPLEVEL is not one.
+worktree_name() {
+    local rest=${2#"$1/.claude/worktrees/"}
+    [ "$rest" != "$2" ] && [ -n "$rest" ] && [ "${rest#*/}" = "$rest" ] || return 1
+    echo "$rest"
+}
+
 main() {
-    [ $# -eq 2 ] || { echo "usage: $0 NAME BASE" >&2; exit 2; }
-    local name=$1 base=$2 main wt link jobs
+    [ $# -eq 0 ] || [ $# -eq 2 ] || { echo "usage: $0 [NAME BASE]  (no arguments: the linked worktree under <main>/.claude/worktrees/ you are in)" >&2; exit 2; }
+    local name base main wt link jobs
     main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+    if [ $# -eq 0 ]; then
+        name=$(worktree_name "$main" "$(git rev-parse --show-toplevel)") ||
+            { echo "agent_worktree: no arguments needs a worktree under $main/.claude/worktrees/ as the current directory" >&2; exit 2; }
+        base=
+    else
+        name=$1 base=$2
+    fi
     wt=$main/.claude/worktrees/$name
     [ -f "$main/build/CMakeCache.txt" ] || { echo "no $main/build/CMakeCache.txt: configure the main build first" >&2; exit 1; }
     [ -d "$wt" ] || git -C "$main" worktree add -q -b "$name" "$wt" "$base"
@@ -53,6 +68,8 @@ main() {
     jobs=$(build_jobs "$(nproc)" "$(running_builds "$main/.claude/worktrees")")
     echo "agent_worktree: $wt, build -j$jobs"
     "$main/tools/build.sh" "$wt/build" -j "$jobs"  # the main checkout's timing lock (ISS-376), the worktree's tree
+    # frugal's index (about 2 s here; a worktree has none, so `frugal test --changed` would select the full suite)
+    (cd "$wt" && .venv/bin/frugal index 2>&1 | tail -2)
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

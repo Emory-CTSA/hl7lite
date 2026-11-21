@@ -18,6 +18,13 @@ def test_build_jobs_shares_cores_with_running_builds():
     assert _call("build_jobs", "2", "5") == ["1"]  # at least 1
 
 
+def test_worktree_name_is_the_directory_under_worktrees():
+    assert _call("worktree_name", "/m", "/m/.claude/worktrees/agent-1") == ["agent-1"]
+    for top in ("/m", "/m/.claude/worktrees", "/m/.claude/worktrees/a/b", "/x/.claude/worktrees/a"):
+        out = subprocess.run(["bash", "-c", f'. "{SCRIPT}" && worktree_name /m {top}'], capture_output=True, text=True)
+        assert out.returncode != 0 and out.stdout == "", top
+
+
 def test_dev_options_copies_options_and_calibration(tmp_path):
     cache = tmp_path / "CMakeCache.txt"
     cache.write_text(

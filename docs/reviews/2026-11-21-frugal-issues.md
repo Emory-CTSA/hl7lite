@@ -102,5 +102,11 @@ Observed with 3 parallel agents in manually created git worktrees (`git worktree
   report files, the lead keeping to coordination (owner, 2026-11-21), as an opt-in policy (`[agents] delegate = true`), since
   small projects may not want it.
 
+### 16. A new worktree has no index, so every selection is full
+- Seen: in a fresh agent worktree `frugal test --changed` reports "no usable index" and selects `full` (the `.frugal` index
+  files are untracked, so `git worktree add` does not carry them). Every agent test run tonight was probably a full run.
+- Project workaround: the worktree setup script builds the index. Wish: frugal seeds a worktree's index from the main
+  checkout's (same content hashes) and refreshes it incrementally, or reads the main checkout's index for unchanged files.
+
 ## Open from earlier
 - frugal issue 3 of the earlier review is still untested here.
