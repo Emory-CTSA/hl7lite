@@ -698,6 +698,59 @@ TEST_CASE("bed rows: the period is converted to ms by its OBX-6 unit, an unknown
   CHECK(i64(w, "obr_end_ns", 0) != i64(w, "obr_start_ns", 0));
 }
 
+// ISS-410 (L4): the period unit table: UCUM defaults keep every old spelling; a profile adds units; the kind's unit is the empty OBX-6's.
+// frugal: verifies ISS-410
+TEST_CASE("period units: the default table, a profile unit, the kind's unit for an empty OBX-6", "[bed_rows][iss410]") {
+  const auto periods = [&](const std::shared_ptr<const Site>& site, const std::vector<string>& obx6, std::size_t& bad) {
+    Session rb(site);
+    string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
+               "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r";
+    int n = 0;
+    for (const string& u : obx6) m += "OBX|" + std::to_string(++n) + "|NA|1^W1^MDC|1|1\rOBX|" + std::to_string(++n) + "|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||500|" + u + "\r";
+    REQUIRE(rb.add(m).err == SessionErr::ok);
+    bad = static_cast<std::size_t>(err(rb, SessionErr::period_unit));
+    const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
+    std::vector<float> out;
+    for (std::size_t r = 0; r < static_cast<std::size_t>(w.rows()); ++r) out.push_back(f32(w, "sample_period_ms", r).value_or(-1.0f));
+    return out;
+  };
+  std::size_t bad = 0;
+  const auto site = emory();
+  // every default spelling, as before: ms, msec, s, sec, us, micro-s, Hz, /s, empty (ms); a unit not in the table, ns, is an error
+  const auto d = periods(site, {"ms", "msec", "s", "sec", "us", "\xC2\xB5s", "hz", "/s", "", "ns"}, bad);
+  REQUIRE(d.size() == 10);
+  const float want[] = {500.0f, 500.0f, 500000.0f, 500000.0f, 0.5f, 0.5f, 2.0f, 2.0f, 500.0f, -1.0f};
+  for (std::size_t i = 0; i < 10; ++i) CHECK(d[i] == want[i]);
+  CHECK(bad == 1);
+  CHECK(site->period_units.size() == default_period_units().size());
+  // a profile unit: a period (min) and a frequency (khz); the defaults stay
+  const string j = emory_json();
+  const std::size_t at = j.find("\"options\":{");
+  REQUIRE(at != string::npos);
+  const auto custom = load(string(j).insert(at + 11, "\"period_units\":{\"MIN\":60000,\"khz\":{\"frequency\":1000000},\"ns\":0.000001},"));
+  const auto c = periods(custom, {"min", "kHz", "ns", "ms"}, bad);
+  REQUIRE(c.size() == 4);
+  CHECK(c[0] == 30000000.0f);
+  CHECK(c[1] == 2000.0f);
+  CHECK(c[2] == 0.0005f);
+  CHECK(c[3] == 500.0f);
+  CHECK(bad == 0);
+  // the kind's unit applies to an empty OBX-6; it must name a table unit
+  string k = j;
+  const std::size_t u = k.find("\"unit\":\"ms\"");
+  REQUIRE(u != string::npos);
+  k.replace(u, 11, "\"unit\":\"s\"");
+  CHECK(periods(load(k), {"", "ms"}, bad) == std::vector<float>{500000.0f, 500.0f});
+  k.replace(u, 10, "\"unit\":\"zz\"");
+  const LoadResult nz = load_site(k);
+  CHECK(nz.error.code == SiteErr::bad_value);
+  // a bad factor is rejected at load
+  for (const char* bad_unit : {"\"x\":0", "\"x\":-1", "\"x\":\"s\"", "\"x\":{\"frequency\":0}", "\"x\":{\"other\":1}", "\"\":1"}) {
+    INFO(bad_unit);
+    CHECK_FALSE(load_site(string(j).insert(at + 11, string("\"period_units\":{") + bad_unit + "},")).ok());
+  }
+}
+
 // frugal: verifies ISS-420
 TEST_CASE("bed rows: the period unit is lower-cased ASCII-only, whatever the C locale", "[bed_rows][iss420]") {
   // a Latin-1 locale lower-cases byte 0xC2, which would break the UTF-8 micro sign; none installed: the C locale still runs

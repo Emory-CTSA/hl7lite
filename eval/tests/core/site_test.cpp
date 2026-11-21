@@ -255,7 +255,7 @@ TEST_CASE("profile validator classifies template transform and predicate defects
       {top(R"(,"kinds":{"a":{"record":"adt_event","map":["obx_codes"]}})"), SiteErr::bad_value},
       {top(R"(,"kinds":{"v":{"record":"numeric_sample","channel_type":{"table":"none"}}})"), SiteErr::unknown_table},
       {top(R"(,"kinds":{"v":{"record":"numeric_sample","sample_value_type":"NA"}})"), SiteErr::unknown_key},
-      {top(R"(,"kinds":{"w":{"record":"waveform_segment","sample_period":{"name_contains":"P","unit":"s"}}})"),
+      {top(R"(,"kinds":{"w":{"record":"waveform_segment","sample_period":{"name_contains":"P","unit":"furlong"}}})"),   // frugal: verifies ISS-410  a unit outside the table (was: not ms)
        SiteErr::bad_value},
       {top(R"(,"kinds":{"w":{"record":"waveform_segment","sample_period":{}}})"), SiteErr::missing_key},
       {top(R"(,"tables":{"c":{}},"kinds":{"w":{"record":"waveform_segment","rows":"per_sample_obx","map":"header",)"

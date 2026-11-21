@@ -791,7 +791,7 @@ struct ParsePlanExtractor::SiteLayer {
 
   // frugal: ISS-234  the waveform period OBX value through the router: OBX-5 component 1 (first repetition) decoded by the first numeric
   // engine of the OBX-2 plan (ISS-353: NM, SI, IS, ...); a plan with none, or a token that does not parse, is counted bad. Counted into numbers.*.
-  std::optional<float> period_value(ParsePlanExtractor& ex, std::size_t seg, const ObxRow& cur) {
+  std::optional<float> period_value(ParsePlanExtractor& ex, std::size_t seg, const ObxRow& cur, const KindSpec& kind) {   // frugal: ISS-410
     const Message& m = msg_;
     const Separators& sp = m.separators();
     const std::string_view t = comp(first_rep(cur.rep, cur.field(5)), 1, sp.comp);
@@ -823,16 +823,19 @@ struct ParsePlanExtractor::SiteLayer {
     rep_.numbers.parsed += 1;
     rep_.numbers.rounded += c.rounded;
     if (c.too_wide) ++rep_.numbers.too_wide, note_too_wide(cur.field(5));
-    // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the profile's unit (ms)
+    // unit: OBX-6 component 1, else 2 (coded form ^ms^UCUM); empty: the kind's sample_period.unit (default ms)
     const std::string_view f6 = first_rep(cur.rep, cur.field(6));
     std::string u(comp(f6, 1, sp.comp));
     if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
     for (char& ch : u) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);   // frugal: ISS-420  ASCII only, locale-free
+    // frugal: ISS-410  the unit table (Site::period_units: UCUM defaults plus the profile's); an empty OBX-6 takes the kind's unit
+    if (u.empty()) u = kind.sample_period_unit;
     double ms = -1;
-    if (u.empty() || u == "ms" || u == "msec") ms = v;
-    else if (u == "s" || u == "sec") ms = static_cast<double>(v) * 1000.0;
-    else if (u == "us" || u == "\xC2\xB5s") ms = static_cast<double>(v) / 1000.0;
-    else if (u == "hz" || u == "/s") ms = v > 0 ? 1000.0 / static_cast<double>(v) : -1;
+    if (const auto it = prof_->period_units.find(u); it != prof_->period_units.end()) {
+      const PeriodUnit& pu = it->second;
+      if (!pu.frequency) ms = static_cast<double>(v) * pu.mul / pu.div;
+      else if (v > 0) ms = pu.mul / static_cast<double>(v);
+    }
     if (ms > 0 && std::isfinite(ms)) return static_cast<float>(ms);
     count(SessionErr::period_unit);
     return std::nullopt;
@@ -868,7 +871,7 @@ struct ParsePlanExtractor::SiteLayer {
                                                                                : (cur.e3 = obx3(f3));
       const Obx3* r3 = i3 == kObx3None ? nullptr : &obx3_[i3];
       if (r3 && r3->ok && r3->name.find(k.sample_period_contains) != std::string_view::npos) {
-        const std::optional<float> pv = period_value(ex, j, cur);
+        const std::optional<float> pv = period_value(ex, j, cur, k);
         for (std::size_t i = pending; i < rows.size(); ++i) rows[i].period = pv;
         pending = rows.size();
         continue;

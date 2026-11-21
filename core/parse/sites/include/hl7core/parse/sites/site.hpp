@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -227,6 +228,7 @@ struct KindSpec {
   std::string channel_type_default;          // `channel_type.default`, used when the table has no row
   std::string sample_value_type;             // waveform: OBX-2 of the sample OBX (empty: every OBX but the period one)
   std::string sample_period_contains;        // waveform: OBX-3 name substring of the period OBX (empty: none)
+  std::string sample_period_unit = "ms";     // frugal: ISS-410  waveform: the unit of a period OBX whose OBX-6 is empty (a Site::period_units name)
 };
 
 // value_rules (D11, REQ-055): the engine that decodes `fields` (default OBX.5) of a message when every test holds; first rule wins.
@@ -302,6 +304,17 @@ inline constexpr std::uint8_t kRejectsAll = 0x0F;
 inline constexpr std::uint8_t kRejectsMandatory = 0x03;  // utf8 | parse
 
 // Immutable once loaded: every method is const, so one Site is shared by all threads.
+// frugal: ISS-410  A waveform period unit (OBX-6 text, ASCII-lowercased): the period in ms is v * mul / div (a time unit), or
+// mul / v for v > 0 (a frequency unit); anything else is not a period.
+struct PeriodUnit {
+  double mul = 1;
+  double div = 1;
+  bool frequency = false;
+};
+// The UCUM defaults: the second with the prefixes milli and micro (m, u, and the micro sign), the legacy spellings msec and sec,
+// the frequency unit Hz and its UCUM form /s. A profile adds or replaces entries (`options.period_units`).
+std::map<std::string, PeriodUnit, std::less<>> default_period_units();
+
 // frugal: ISS-410  Policy constant (not derived from hardware or from the HL7 spec): the default `options.error_text_max_bytes`.
 // It bounds the memory of one message_error / message_unrouted row, so that a corrupt multi-megabyte input does not copy its whole
 // text into every report; 1 MiB holds any HL7 message seen in practice (the typical one is a few KiB) and a site that needs more or
@@ -333,6 +346,9 @@ struct Site {
   std::string default_version;
   // options.memo_entries (ISS-410): entries per memo (recipe sets, OBX-3, dispatch); 0 (absent): derived_memo_entries (recipe.hpp).
   std::int64_t memo_entries = 0;
+  // options.period_units (ISS-410): unit name (ASCII-lowercase) -> conversion of a waveform period OBX value to ms; the UCUM defaults
+  // plus the profile's entries.
+  std::map<std::string, PeriodUnit, std::less<>> period_units = default_period_units();
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
   std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject

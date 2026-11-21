@@ -1,6 +1,7 @@
 #include "hl7core/parse/sites/site.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <initializer_list>
 #include <string>
@@ -31,6 +32,30 @@ const std::vector<std::string>* Table::find(std::string_view key) const {
   auto it = std::lower_bound(rows.begin(), rows.end(), key,
                              [](const auto& r, std::string_view k) { return std::string_view(r.first) < k; });
   return it != rows.end() && it->first == key ? &it->second : nullptr;
+}
+
+// frugal: ISS-410  UCUM: the unit `s` (second) with the prefixes m (10^-3) and u or the micro sign (10^-6). The ms of one unit is
+// 10^(3 + exponent): the factor is kept as mul / div so that the conversion is v * mul / div, as the unit spellings always were.
+std::map<std::string, PeriodUnit, std::less<>> default_period_units() {
+  struct Prefix {
+    const char* name;
+    int exp10;
+  };
+  static constexpr Prefix kPrefixes[] = {{"m", -3}, {"u", -6}, {"\xC2\xB5", -6}, {"", 0}};
+  std::map<std::string, PeriodUnit, std::less<>> t;
+  for (const Prefix& p : kPrefixes) {
+    PeriodUnit u;
+    for (int e = 3 + p.exp10; e > 0; --e) u.mul *= 10;
+    for (int e = 3 + p.exp10; e < 0; ++e) u.div *= 10;
+    t[std::string(p.name) + "s"] = u;
+  }
+  t["msec"] = t["ms"];
+  t["sec"] = t["s"];
+  PeriodUnit hz;   // 1 Hz is one cycle a second: 1000 ms / v
+  hz.mul = 1000;
+  hz.frequency = true;
+  t["hz"] = t["/s"] = hz;
+  return t;
 }
 
 // frugal: ISS-410
@@ -114,7 +139,7 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
 // frugal: ISS-146
 bool Loader::options(Value v) {
   bool has_ver = false;
-  if (!object_with(v, {"error_text_max_bytes", "default_version", "memo_entries"}) ||
+  if (!object_with(v, {"error_text_max_bytes", "default_version", "memo_entries", "period_units"}) ||
       !fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff),
                   Fld::text("default_version", p_.default_version, false, &has_ver),
                   Fld::whole("memo_entries", p_.memo_entries, 2, 0x7fffffff)}))   // frugal: ISS-410
@@ -122,6 +147,32 @@ bool Loader::options(Value v) {
   if (has_ver && PlanRoutingTable::builtin().version_find(p_.default_version) < 0) {   // frugal: ISS-410
     Seg s(*this, "default_version");
     return fail(SiteErr::bad_value);
+  }
+  // frugal: ISS-410  period_units: name -> ms per unit (a number > 0), or {"frequency": n} (ms = n / v, n > 0)
+  if (const Value pu = v.find("period_units")) {
+    Seg s(*this, "period_units");
+    if (!want(pu, Kind::object)) return false;
+    return each_named(pu, [&](std::string_view name, Value e) {
+      std::string key(name);
+      for (char& c : key) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+      if (key.empty()) return fail(SiteErr::bad_value);
+      PeriodUnit u;
+      if (e.is_number()) {
+        u.mul = e.as_double();
+      } else if (want(e, Kind::object)) {
+        if (!object_with(e, {"frequency"})) return false;
+        const Value f = e.find("frequency");
+        Seg s2(*this, "frequency");
+        if (!f.is_number()) return fail(SiteErr::wrong_type);
+        u.mul = f.as_double();
+        u.frequency = true;
+      } else {
+        return false;
+      }
+      if (!(u.mul > 0) || !std::isfinite(u.mul)) return fail(SiteErr::bad_value);
+      p_.period_units[key] = u;
+      return true;
+    });
   }
   return true;
 }
@@ -453,9 +504,11 @@ bool Loader::kinds(Value v) {
       if (!object_with(sp, {"name_contains", "unit"}) ||
           !fields(sp, {Fld::text("name_contains", k.sample_period_contains), Fld::text("unit", unit, false, &present)}))
         return false;
-      if (present && unit != "ms") {  // the column is sample_period_ms; other units are not converted
+      if (present) {  // frugal: ISS-410  the unit of an empty OBX-6: a name of the unit table (options.period_units)
+        for (char& c : unit) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
         Seg s3(*this, "unit");
-        return fail(SiteErr::bad_value);
+        if (p_.period_units.find(unit) == p_.period_units.end()) return fail(SiteErr::bad_value);
+        k.sample_period_unit = unit;
       }
     }
     p_.kinds.push_back(std::move(k));
