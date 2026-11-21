@@ -20,6 +20,8 @@ Paste into every agent prompt; fill the `<...>` fields. Repeat the rules; an age
 
 ## Report (terse)
 One line per item: files, what changed, test result, new impact.json lines, anything unexpected.
+Also write the same report to `<WT>/build/agent-report.md` (overwrite it on every update): the lead reads that file when a
+hand-back is refused or cut off (one hand-back per result; a sleep can interrupt the agent).
 
 ## Command rules (mandatory)
 - No `git commit`, merge, push, stash, checkout, reset, restore, clean. Never wrap git in a subprocess to bypass a hook; if a hook blocks, stop and report.

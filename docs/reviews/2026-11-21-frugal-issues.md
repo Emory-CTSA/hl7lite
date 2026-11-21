@@ -33,7 +33,10 @@ expected behaviour. "Unverified" marks a cause inferred from config, not reprodu
 ### 5. The commit gate needs one green full run
 - Seen: when a commit's paths select the full suite, a failing run followed by a green rerun of only the failing file does not
   satisfy the gate; a second full run is needed. Three times in one night (about 2-4 min each).
-- Wish: accept the latest result of every selected test on an unchanged tree.
+- Seen too: a green full run stops counting once HEAD moves. After committing change A, change B (other files, same green
+  tree) needed a new full run, twice in one night.
+- Wish: accept the latest result of every selected test on an unchanged tree, keyed by the content of the files the
+  selection reads, not by HEAD.
 
 ### 6. The commit hook judges the whole command line
 - Seen: `frugal test --all ...; git commit ...` in one call is refused before the test runs (the gate checks the commit first).
@@ -51,7 +54,8 @@ expected behaviour. "Unverified" marks a cause inferred from config, not reprodu
 ### 9. No pre-step or test ordering
 - The most frequent repeat failures are cheap checks that fail only after a full run (impact-policy classification of new files,
   ABI snapshot, generated files). The project added `eval/perf/precheck.cmd` (about 1 s).
-- Wish: a configured set of tests that runs first and stops the run on failure.
+- Wish: a configured pre-step that runs first and stops the run on failure, e.g. `[tests] precheck = "eval/perf/precheck.cmd"`
+  (or a list of test ids), run by `frugal test` and by the commit gate before the selection.
 
 ### 10. cmd-file runs report no counts
 - Seen: `frugal test --cmd-file eval/perf/bench_tests.cmd` -> `test: PASS exit 0 in 536.8s [raw; ...]` with no passed/skipped
@@ -60,6 +64,43 @@ expected behaviour. "Unverified" marks a cause inferred from config, not reprodu
 
 ### 11. Selection source "raw" is undocumented
 - 30 runs since 2026-11-18 are recorded as `full:raw`; neither the help nor the run record says what "raw" means.
+
+## Agent workflow (frugal installs the Claude Code settings, hooks, agents and instruction block, so it can govern this)
+
+Observed with 3 parallel agents in manually created git worktrees (`git worktree add` + a project script):
+- An agent's Bash cwd resets to the main checkout after every call. Relative paths and heredoc edits then land in the main
+  checkout: twice in one night an agent edited core files of the main checkout while another agent was testing there.
+- Agents restarted after a machine sleep started duplicate builds in one build dir (4 concurrent ninja; load 41 on 8 cores).
+- A refused second hand-back (one report per result), a sleep, or an owner resuming the agent lost or repeated reports.
+
+### 12. Agent worktree isolation as an installed default
+- Claude Code can start an agent in its own worktree with its cwd pinned there (Agent `isolation: "worktree"`), which removes
+  the cwd-reset cause; its base ref is the setting `worktree.baseRef` (`fresh` = origin/default branch, `head` = current HEAD).
+- Proposed: `frugal install` writes `"worktree": {"baseRef": "head"}` into `.claude/settings.json` (a phase branch is the base,
+  not origin/main), and the frugal instruction block tells the lead to start code agents with worktree isolation.
+- A per-project setup step for a fresh agent worktree (links to data/venv, configure with the main build's options, shared
+  ccache) belongs to the project; frugal could call a configured hook, e.g. `[agents] setup = "tools/agent_worktree.sh"`.
+
+### 13. Write guard for agents (PreToolUse)
+- Proposed: the installed PreToolUse hook denies Edit/Write/NotebookEdit (and Bash write patterns it already screens) whose
+  target is outside the hook input's `cwd` worktree when that cwd is a linked worktree under `.claude/worktrees/`. With
+  isolation (12) the cwd is reliable; without it the guard cannot know the agent's worktree.
+
+### 14. Agent report file enforced at SubagentStop
+- Proposed: a policy `[agents] report = "build/agent-report.md"`; the installed SubagentStop hook (frugal already installs one)
+  blocks the stop until the agent's worktree has that file newer than its last edit. The lead then reads the file, so a refused
+  or interrupted hand-back loses nothing.
+
+### 15. Agent rules as an installed, versioned template
+- The rules the lead repeats in every agent prompt (worktree, absolute paths, derived `-j`, one heavy job at a time,
+  classify new files, precheck then `frugal test --changed`, stage don't commit, report format, command rules) now live in the
+  project's `docs/AGENT_PROMPT.md`. Most are frugal rules, not project rules.
+- Proposed: frugal ships the generic template (installed with `--items instructions` or rendered by a command such as
+  `frugal agent prompt --task FILE`), with project fields from `.frugal/config.toml` (`[agents]`: setup command, build-jobs
+  fraction, report path, precheck cmd-file, max agents); the project keeps only its specifics.
+- Also proposed: a rule in the frugal instruction block that major code tasks run through agents in separate worktrees with
+  report files, the lead keeping to coordination (owner, 2026-11-21), as an opt-in policy (`[agents] delegate = true`), since
+  small projects may not want it.
 
 ## Open from earlier
 - frugal issue 3 of the earlier review is still untested here.
