@@ -2,6 +2,7 @@
 // kind, a service type outside the IHE layer through a site layer, ADT events and patient_to_bed observations, the
 // number and time rules (the differential against the legacy rows went with LegacyRowBuilder at ABI 6, R3).
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <array>

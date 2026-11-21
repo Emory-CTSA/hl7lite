@@ -1,5 +1,6 @@
 // Tests of the benchmark number / time / equal-work hooks (ISS-289).
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <cstdint>
 #include <fstream>

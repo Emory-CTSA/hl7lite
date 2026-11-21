@@ -1,6 +1,7 @@
 // The profile regex matcher (core/parse/sites/matcher.hpp) against libstdc++ std::regex, the engine it replaces (ISS-392).
 // std::regex appears only here, as the oracle.
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <cstdint>
 #include <filesystem>

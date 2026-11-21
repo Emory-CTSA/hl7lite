@@ -2,6 +2,7 @@
 #pragma once
 
 #include <fstream>
+#include "hl7core/testing/source_root.hpp"
 #include <iterator>
 #include <string>
 #include <vector>

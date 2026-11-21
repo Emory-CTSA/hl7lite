@@ -1,5 +1,6 @@
 // Tests of the benchmark scan hooks (ISS-184).
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <cstdint>

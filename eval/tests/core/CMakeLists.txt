@@ -9,17 +9,6 @@ add_executable(hl7core_tests batch_test.cpp canonical_test.cpp
                session_test.cpp perf_hash_test.cpp kernel_tier_test.cpp matcher_test.cpp)
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_split hl7core_c hl7core_testing hl7core_coding_compile Catch2::Catch2WithMain Threads::Threads)
 target_include_directories(hl7core_tests PRIVATE ${PROJECT_SOURCE_DIR}/core/parse/sites)   # matcher.hpp (ISS-392)
-target_compile_definitions(hl7core_tests PRIVATE HL7CORE_DIGESTS_FILE="${DIGESTS_FILE}"
-                           HL7CORE_PERF_HASHES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/perf_hashes.txt"
-                           HL7CORE_PERF_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/perf"
-                           HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/eval/tests/fixtures"
-                           HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
-                           HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
-                           HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/eval/tests/fixtures/profile"
-                           HL7CORE_BENCH_PROFILES_DIR="${PROJECT_SOURCE_DIR}/eval/benches/profiles"
-                           HL7CORE_EXTRACT_ORACLE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/extract_oracle.txt"
-                           HL7CORE_CORE_DIR="${PROJECT_SOURCE_DIR}/core"
-                           HL7CORE_SYNTH_DIR="${PROJECT_SOURCE_DIR}/eval/benches/data/synth")
 set_source_files_properties(simd_parity_test.cpp PROPERTIES COMPILE_DEFINITIONS HL7CORE_TEST_MARCH="${HL7CORE_MARCH}")
 include(Catch)
 # One ctest entry per TEST_CASE (hl7core_catch_tests, core/CMakeLists.txt: prefix + name, '_' for ' '); frugal: implements ISS-248
@@ -32,8 +21,6 @@ add_test(NAME ctest_names_no_spaces
 # C ABI and conformance cases: their own binary so the cabi module's tests select by prefix (ISS-248)
 add_executable(hl7core_cabi_tests capi_test.cpp conformance/conformance_test.cpp)
 target_link_libraries(hl7core_cabi_tests PRIVATE hl7core hl7core_split hl7core_c hl7core_testing Catch2::Catch2WithMain Threads::Threads)
-target_compile_definitions(hl7core_cabi_tests PRIVATE HL7CORE_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/eval/tests/fixtures"
-                           HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
 hl7core_catch_tests(hl7core_cabi_tests "cabi:")   # frugal: implements ISS-248
 
 # ISS-074 / ISS-198 / DES-034: the float, double (_f64 engine) and forwarding number API names must all compile warning-free.
@@ -80,11 +67,7 @@ add_test(NAME conformance_c
 # Intended change: cmake --build <dir> --target abi_surface_update (additive / version bump), then docs/ABI_CHANGES.md.
 set(ABI_SNAPSHOT ${CMAKE_CURRENT_SOURCE_DIR}/abi_surface.txt)
 add_executable(abi_surface_test abi_surface_test.cpp)
-target_link_libraries(abi_surface_test PRIVATE hl7core_c)
-target_compile_definitions(abi_surface_test PRIVATE
-    HL7C_ABI_HEADER="${PROJECT_SOURCE_DIR}/cabi/include/hl7core/cabi/hl7core_c.h"
-    HL7C_ABI_SCHEMA_HEADER="${HL7CORE_GENERATED_DIR}/hl7core/generated/records/hl7core_schema.h"
-    HL7C_ABI_SNAPSHOT="${ABI_SNAPSHOT}")
+target_link_libraries(abi_surface_test PRIVATE hl7core_c hl7core_testing)
 find_program(HL7C_NM nm)
 if(NOT HL7C_NM)
     set(HL7C_NM nm)
@@ -218,11 +201,7 @@ endif()
 # hl7core-profile library and CLI tests: only with the tool (they need yaml-cpp through it)
 if(HL7CORE_BUILD_PROFILE_TOOL)
     add_executable(hl7core_profile_tests profile_tool_test.cpp)
-    target_link_libraries(hl7core_profile_tests PRIVATE hl7core_profile_yaml Catch2::Catch2WithMain)
-    target_compile_definitions(hl7core_profile_tests PRIVATE
-                               HL7CORE_PROFILE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/profile"
-                               HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
-                               HL7CORE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/eval/tests/fixtures/profile")
+    target_link_libraries(hl7core_profile_tests PRIVATE hl7core_profile_yaml hl7core_testing Catch2::Catch2WithMain)
     hl7core_catch_tests(hl7core_profile_tests "profile:")   # frugal: implements ISS-248
 
     # eval/parity/profile_parity.py on a synthetic list (REQ-021): skipped unless an interpreter that imports hl7lite is found.

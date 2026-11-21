@@ -3,6 +3,7 @@
 // rejects; every column buffer (validity, offsets, data, list children) of every output kind is hashed (FNV-1a 64)
 // and compared with eval/tests/core/perf_hashes.txt. Regenerate: HL7CORE_UPDATE_HASHES=1 ./hl7core_tests "[perf_hash]".
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <cstdint>
 #include <cstdlib>

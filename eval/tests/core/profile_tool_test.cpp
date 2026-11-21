@@ -1,5 +1,6 @@
 // hl7core-profile library and CLI: YAML authoring, layer merge, coding tables, examples (REQ-018, 019, 038, 039).
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <unistd.h>
 

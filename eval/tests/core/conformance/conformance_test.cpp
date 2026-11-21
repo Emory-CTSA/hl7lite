@@ -11,6 +11,7 @@
 //   extract.canon: per fixture "# store <file> code=<status> rows=<n>" + canonical lines of a fresh batch (store_rows OBX),
 //     then "# report ..." and "# dict_obx3 <i>=<text> ..."
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <cstdlib>

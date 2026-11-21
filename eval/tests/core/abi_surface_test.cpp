@@ -16,6 +16,7 @@
 //                                             header (and LIB's exports) unchanged; new items are fine (additive), removed or
 //                                             changed items are BREAKING. --selftest: altered live surfaces must be reported.
 #include <cstddef>
+#include "hl7core/testing/source_root.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,9 +31,6 @@
 
 #include "hl7core/cabi/hl7core_c.h"
 
-#ifndef HL7C_ABI_HEADER
-#error "HL7C_ABI_HEADER, HL7C_ABI_SCHEMA_HEADER, HL7C_ABI_SNAPSHOT must be defined"
-#endif
 
 namespace {
 

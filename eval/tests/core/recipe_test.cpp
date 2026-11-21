@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <atomic>

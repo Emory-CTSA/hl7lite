@@ -2,6 +2,7 @@
 // (eval/tests/fixtures/profile/time.json, time_zones.json from tools/codegen/gen_profile_goldens.py), documented differences,
 // two zones in one process, repair as profile data, and a multithreaded stress test for the TSan build.
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,7 @@
 // End-to-end tests of the extract layer (P6b): small hand-made HL7 2.3 and 2.6 messages (no PHI) -> router plan -> engines -> typed
 // appenders -> batch columns, with the counters in BatchReport. The tests build their own column tables; the shipped kinds gain no column.
 #include <catch2/catch_test_macros.hpp>
+#include "hl7core/testing/source_root.hpp"
 
 #include <algorithm>
 #include <array>
