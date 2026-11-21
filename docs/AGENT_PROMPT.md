@@ -6,10 +6,15 @@ Paste into every agent prompt; fill the `<...>` fields. Repeat the rules; an age
 <goal, acceptance criterion in one line, files in scope (backticked paths), items/IDs>
 
 ## Worktree (one per code agent; a read-only agent needs none)
-- Create from the main checkout, sandbox disabled (writes .git/worktrees): `git worktree add -b <NAME> .claude/worktrees/<NAME> <BASE>`
-- Symlink `.venv`, `eval/benches/data`, `eval/benches/corpus` from the main checkout into it.
-- The shell cwd resets to the main checkout between calls: use absolute `-S <WT> -B <WT>/build` and absolute paths. Never build in or touch the main checkout's `build/`.
-- `cmake --build <WT>/build -j <J>`: J = nproc / number of building agents (derive it, no literal).
+- The lead starts code agents with worktree isolation (Agent `isolation: "worktree"`; `.claude/settings.local.json` sets
+  `worktree.baseRef = "head"`, so the worktree branches from the current phase branch). The agent's cwd is its worktree.
+- First step in the worktree: `tools/agent_worktree.sh <NAME> HEAD` from the main checkout's copy (it reuses the existing
+  worktree: links `.venv`, `eval/benches/data`, `eval/benches/corpus`, configures `build/` with the main build's options and
+  the shared ccache, builds with a derived `-j`).
+- Without isolation (fallback): `git worktree add -b <NAME> .claude/worktrees/<NAME> <BASE>` (sandbox disabled), then the
+  script; the shell cwd then resets to the main checkout between calls, so every path must be absolute.
+- Never build in or touch the main checkout's `build/`. Rebuild with `cmake --build <WT>/build -j <J>`: J = nproc / number of
+  building agents (derive it, no literal).
 - `git add <paths>` runs with the sandbox disabled. Stage; never commit. The lead commits.
 
 ## Jobs
