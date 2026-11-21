@@ -874,11 +874,11 @@ struct ParsePlanExtractor::SiteLayer {
 
   // The row OBX of one OBR into rows_: every OBX of a per_obx kind; waveform: the sample OBX, the period OBX
   // applying to the samples since the previous period OBX (ISS-143), skipped_obx / no_period counted.
-  void walk(const Obr& ob, ObxPat* pat, ParsePlanExtractor& ex) {
+  // vend (non-null with pat): the message's vendor, whose OBX patient codes fill pat.
+  void walk(const Obr& ob, ObxPat* pat, const Vendor* vend, ParsePlanExtractor& ex) {
     const Message& m = msg_;
     const KindSpec& k = *ob.spec;
     const bool wave = k.rows == KindSpec::Rows::per_sample_obx;
-    const Vendor* const vend = pat && obx3_set_ != kNone ? res_.vendor_for(m) : nullptr;
     std::vector<ObxRow>& rows = rows_;
     std::size_t pending = rows.size();
     for (std::size_t j = ob.at + 1; j < ob.end; ++j) {
@@ -930,12 +930,19 @@ struct ParsePlanExtractor::SiteLayer {
     std::vector<ObxRow>& rows = rows_;
     rows.clear();
     obr_rows_.clear();
+    const std::size_t nobr = static_cast<std::size_t>(last - first);
+    // frugal: ISS-444  every OBR is scanned for the vendor patient codes; the row's OBR-7 is that of the OBR whose OBX gave the
+    // first code (pat_oi; nobr: none in this group)
+    std::size_t pat_oi = nobr;
+    const Vendor* const vend = pat && obx3_set_ != kNone ? res_.vendor_for(m) : nullptr;
     for (const Obr* ob = first; ob != last; ++ob) {
       obr_rows_.push_back(rows.size());
-      walk(*ob, ob == first ? pat : nullptr, ex);
+      const bool had = pat && pat->found;
+      walk(*ob, vend ? pat : nullptr, vend, ex);
+      if (pat && !had && pat->found) pat_oi = static_cast<std::size_t>(ob - first);
     }
     obr_rows_.push_back(rows.size());
-    const std::size_t nobr = static_cast<std::size_t>(last - first), total = rows.size();
+    const std::size_t total = rows.size();
     auto channel_type = [&](std::string_view name) {
       const std::vector<std::string>* row = ct->find(name);
       return row && !row->empty() ? std::string_view((*row)[0]) : std::string_view(k.channel_type_default);
@@ -949,7 +956,8 @@ struct ParsePlanExtractor::SiteLayer {
     meta.length = len32_;   // frugal: ISS-284  clamped by set_length
     ex.set_trusted_text(true);   // frugal: ISS-413
     refs_.clear();
-    bool pat_row = false;   // patient_to_bed's OBR-7 is the first stored row's obr_start
+    bool pat_row = false;   // patient_to_bed's OBR-7 is the obr_start of pat_oi's first stored row
+    std::size_t pat_ref = 0;   // frugal: ISS-444  that row's index in refs_
     // frugal: ISS-234  the rows so far in one store_rows call (its OBR-7 / OBR-8 / OBX-14 through the dt engine, in segment order)
     const auto flush = [&] {
       if (refs_.empty()) return;
@@ -964,7 +972,7 @@ struct ParsePlanExtractor::SiteLayer {
       merge_time(xrep_);
       refs_.clear();
       if (pat_row) {
-        pat->obr_time.ns = bd.obr7 != kNoCol ? ts_at(b.column(bd.obr7), r0) : std::nullopt;
+        pat->obr_time.ns = bd.obr7 != kNoCol ? ts_at(b.column(bd.obr7), r0 + pat_ref) : std::nullopt;
         pat_row = false;
       }
     };
@@ -979,12 +987,12 @@ struct ParsePlanExtractor::SiteLayer {
         flush();
         const Tm st = dtime(obr, 7);
         if (end8) (void)dtime(obr, 8);
-        if (pat && oi == 0) pat->obr_time = st;
+        if (oi == pat_oi) pat->obr_time = st;
         continue;
       }
       shape(robr, m.field(obr, 7));
       if (end8) shape(robr, o8);
-      if (pat && oi == 0) pat_row = true;
+      if (oi == pat_oi) pat_row = true, pat_ref = refs_.size();
       for (std::size_t r = obr_rows_[oi]; r < obr_rows_[oi + 1]; ++r) {
         ObxRow& x = rows[r];
         (void)first_rep(x.rep, x.field(2));  // errors.shape of value_type (OBX-2[1])
@@ -1278,14 +1286,13 @@ struct ParsePlanExtractor::SiteLayer {
 
     if (extra) count(SessionErr::duplicate_segment, extra);   // frugal: ISS-439
     ObxPat pat;
-    bool header_obs = false, codes = false;
+    bool header_obs = false;
     int seq = 0;
     for (std::size_t g = 0; g < obrs.size();) {
       std::size_t e = g + 1;
       while (e < obrs.size() && obrs[e].bed == obrs[g].bed) ++e;
       const KindSpec& spec = *obrs[g].spec;
-      const bool scan = spec.map_obx_codes && !codes;
-      codes = codes || scan;
+      const bool scan = spec.map_obx_codes;   // frugal: ISS-444  every obx_codes group (the first value per role wins)
       header_obs = header_obs || spec.map_header;
       const std::size_t n = group(obrs.data() + g, obrs.data() + e, h, seq, scan ? &pat : nullptr);
       o.rows += n;

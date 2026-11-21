@@ -1310,6 +1310,37 @@ TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observatio
   CHECK(bed_of(rb.outputs(), "vitals")->rows() == 4);  // code OBX are rows too
 }
 
+// frugal: verifies ISS-444
+TEST_CASE("bed rows: vendor codes under every OBR, first value per role, OBR-7 of the OBR of the first code", "[bed_rows][iss444]") {
+  Session rb(emory());
+  const string t1 = "20240102030000-0500";   // kT - 245 s; vitals_obr() is kT
+  const string hr = "OBX|1|NM|1^HR^MDC||72\r";
+  const string alarm = "OBR|2||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALM\r";
+  // codes only under OBR 2 (same group: OBR 1's row is stored first)
+  const string same = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + hr + vitals_obr() +
+                      "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\r";
+  // codes only under OBR 3, a later vitals group after an alarm OBR
+  const string later = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + hr + alarm + vitals_obr() +
+                       "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\r";
+  // first name under OBR 1, mrn and another first name under OBR 2: the first value per role wins, OBR 1's time
+  const string split = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + "OBX|1|ST|67933^FIRST^MDC||ANN\r" +
+                       vitals_obr() + "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||BOB\r";
+  for (const string* m : {&same, &later, &split}) REQUIRE(rb.add(*m).err == SessionErr::ok);
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 6);   // per message: PID (source 1), OBX (source 2)
+  for (std::size_t r = 1; r < 6; r += 2) {
+    INFO("row " << r);
+    CHECK(u8(p, "source", r) == 2);
+    CHECK(str(p, "patient_id", r) == "OBXMRN");
+  }
+  CHECK(str(p, "given_name", 1) == "ANN");
+  CHECK(i64(p, "time_ns", 1) == kT);
+  CHECK(str(p, "given_name", 3) == std::nullopt);
+  CHECK(i64(p, "time_ns", 3) == kT);
+  CHECK(str(p, "given_name", 5) == "ANN");
+  CHECK(i64(p, "time_ns", 5) == kT - 245LL * 1000000000LL);
+}
+
 // ISS-119: one fold stream per builder; ISS-136: 23:59:60; ISS-267: MSH-7 anchors per sender, begun after the last reject.
 // frugal: verifies REQ-020
 // frugal: verifies ISS-267

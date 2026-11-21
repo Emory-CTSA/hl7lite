@@ -362,7 +362,7 @@ read by Session (`core/parse/include/hl7core/parse/session.hpp`); `load_site` do
 | `record` | (`output` until ABI 6, R22: an `output` key is now `unknown_key`) required: `numeric_sample`, `alarm`, `waveform_segment` (family `bed`), `adt_event` (family `adt`), `lab_result` (family `patient`: reserved, counted `delayed_kind`, no rows); anything else is `bad_value` |
 | `family` | optional; must equal the output's family (`bed`, `adt`, `patient`), else `bad_value` |
 | `rows` | optional; must equal the output's granularity: `per_obx` (numeric_sample, alarm, lab_result), `per_sample_obx` (waveform_segment), `per_message` (adt_event) |
-| `map` | `header` (a patient_to_bed observation from PID/PV1 at MSH-7) and/or `obx_codes` (bed kinds only: one from the vendor OBX patient codes at OBR-7); a string or a list |
+| `map` | `header` (a patient_to_bed observation from PID/PV1 at MSH-7) and/or `obx_codes` (bed kinds only: one from the vendor OBX patient codes at OBR-7; ISS-444: the OBX under every OBR of every `obx_codes` kind in the message, the first value per role in segment order, at the OBR-7 of the OBR whose OBX gave the first code); a string or a list |
 | `channel_type` | bed kinds: `{"table": T, "default": D}`: channel name (OBX-3 `obx_3` name) -> the first value of T's row, else D; an unknown T is `unknown_table` |
 | `sample_value_type` | waveform_segment only: the OBX-2 of the sample OBX (empty: every OBX but the period one) |
 | `sample_period` | waveform_segment only: `{"name_contains": S, "unit": "ms"}` marks the period OBX by OBX-3 name; `unit` (ISS-410; was: must be `ms`) names the unit of a period OBX whose OBX-6 is empty, one of the `options.period_units` names (case-insensitive; default `ms`), else `bad_value` at `.../unit` |
