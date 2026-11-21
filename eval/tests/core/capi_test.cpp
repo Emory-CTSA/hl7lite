@@ -1257,6 +1257,67 @@ TEST_CASE("c abi extractor: a plan binding on a nullable string column is a whol
   hl7c_parse_plan_extractor_free(e);
 }
 
+namespace {
+// MSH OBR(t1) OBX OBX OBR(t2) OBX: two OBR groups, synthetic
+const std::string kTwoObr = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0|||20240103000000\r"
+                            "OBX|1|NM|X||1\rOBX|2|NM|X||2\rOBR|2|||P1|||20240104000000\rOBX|1|NM|X||3\r";
+std::string str_cell(const hl7c_batch* b, int32_t col, int64_t row) {
+  hl7c_span d{}, off{};
+  REQUIRE(hl7c_column_data(b, col, -1, &d).code == HL7C_OK);
+  REQUIRE(hl7c_column_offsets(b, col, -1, &off).code == HL7C_OK);
+  const auto* o = static_cast<const int64_t*>(off.ptr);
+  return std::string(static_cast<const char*>(d.ptr) + o[row], static_cast<size_t>(o[row + 1] - o[row]));
+}
+}  // namespace
+
+// frugal: verifies ISS-440
+TEST_CASE("c abi extractor: row segment OBX takes a bound OBR field from each row's own OBR, not the first OBR", "[capi]") {
+  const hl7c_column_spec cols[] = {{"obr7", HL7C_T_STRING, HL7C_T_STRING, 1}, {"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBR", 7, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_batch* b = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 3, &b).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, b, kTwoObr.data(), static_cast<int64_t>(kTwoObr.size()), "OBX", 0).code == HL7C_OK);
+  REQUIRE(hl7c_batch_row_count(b) == 3);
+  CHECK(str_cell(b, 0, 0) == "20240103000000");
+  CHECK(str_cell(b, 0, 1) == "20240103000000");
+  CHECK(str_cell(b, 0, 2) == "20240104000000");
+  CHECK(extractor_counters(e).at("typed") == 2 + 3);   // OBR-7 once per OBR, OBX-5 per row
+  hl7c_batch_free(b);
+  hl7c_parse_plan_extractor_free(e);
+}
+
+// frugal: verifies ISS-441
+TEST_CASE("c abi extractor: HL7C_NO_EXTRAS counts what an extras column would take whole (repeats of a used binding, unbound fields)", "[capi]") {
+  const hl7c_column_spec cols[] = {{"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
+  const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||1\rOBX|2|NM|X||2\rOBX|3|NM|X||3\r";
+  const int64_t n = static_cast<int64_t>(t.size());
+  std::int64_t undecoded[2] = {};
+  for (const int mode : {0, 1}) {   // 0: an extras column (the reference), 1: HL7C_NO_EXTRAS
+    hl7c_parse_plan_extractor* e = nullptr;
+    REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+    CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+    const hl7c_column_spec xcols[] = {cols[0], {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+    CHECK(hl7c_parse_plan_extractor_set_extras(e, mode ? HL7C_NO_EXTRAS : 1).code == HL7C_OK);
+    hl7c_batch* b = nullptr;
+    REQUIRE(hl7c_batch_create_columns(mode ? cols : xcols, mode ? 1 : 2, &b).code == HL7C_OK);
+    REQUIRE(hl7c_parse_plan_extractor_store(e, b, t.data(), n, nullptr, 0).code == HL7C_OK);   // one row: OBX-5 of OBX 2, 3 not stored
+    REQUIRE(hl7c_parse_plan_extractor_store(e, b, t.data(), n, "OBX", 0).code == HL7C_OK);    // a row per OBX
+    const std::map<std::string, int64_t> c = extractor_counters(e);
+    undecoded[mode] = c.at("undecoded");
+    if (mode) CHECK(c.at("extras") == 0);
+    hl7c_batch_free(b);
+    hl7c_parse_plan_extractor_free(e);
+  }
+  CHECK(undecoded[1] == undecoded[0]);
+  // store_message: MSH 3..12 (9 non-empty, MSH-1/2 included: 11), OBX-1..3 x3 (9), OBX-5 of OBX 2 and 3 (2); rows: 11 + 9
+  CHECK(undecoded[1] == (11 + 9 + 2) + (11 + 9));
+}
+
 // frugal: verifies ISS-233
 // frugal: verifies ISS-211
 TEST_CASE("c abi extractor: NA 1^2^x^-4^5 into a list<float32> keeps 5 positions, NaN at index 2; \"\" is null, counted empty", "[capi]") {

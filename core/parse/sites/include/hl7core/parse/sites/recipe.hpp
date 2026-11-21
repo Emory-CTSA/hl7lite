@@ -104,6 +104,8 @@ class Resolver {
   // The plan (D15) for `field` of segment `seg`: the first value_rule that names the field and whose tests hold (its `plan`, or its
   // `engine` as a single-stream plan), else the type plan of OBX.2 for OBX.5, else the built-in table of the message's version
   // (MSH-12). Empty plan = leave the field as text. The reference stays valid for the Resolver's and the table's lifetime.
+  // A test on a field of `seg`'s own tag reads `seg`; frugal: ISS-443 one on its parent tag (parent_segment_tag: OBR for an OBX) reads
+  // the nearest preceding segment of that tag (none: the test fails); any other the first segment of its tag.
   // frugal: DES-041
   // frugal: REQ-055
   ParsePlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
@@ -147,6 +149,13 @@ class Resolver {
   std::size_t ntests_ = 0;
   const Message* cache_msg_ = nullptr;
   std::uint64_t cache_gen_ = 0;   // Message::generation() at begin_message: a re-parse of the same object drops the cache
+  // frugal: ISS-443  tests on the queried segment's parent (parent_segment_tag): their memo per parent, and the parent scan's state
+  static constexpr std::size_t kNoParent = static_cast<std::size_t>(-1);
+  std::size_t parent_of(const Message& m, std::size_t seg, std::uint32_t ptag);
+  std::vector<std::uint8_t> ptest_cache_;     // like test_cache_, for the parent ptest_par_
+  std::size_t ptest_par_ = kNoParent;
+  std::size_t par_q_ = 0, par_at_ = kNoParent;   // segments [0, par_q_) scanned; the last ptag segment among them
+  std::uint32_t par_tag_ = 0;
   std::vector<ParsePlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call

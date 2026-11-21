@@ -38,9 +38,11 @@
   one value per row: a message with several OBX needs a row per OBX (see `store_rows`), or the later ones go whole to extras.
 - `store_rows(msg, batch, binding, row_tag, report, record, fill)`: per-segment row mode, one row per occurrence of `row_tag` (e.g. OBX); the
   function ends each row (`end_row`), `fill(row, segment_index)` is called just before it for the caller's other columns. Items bound to
-  `row_tag` are filled from that row's segment (typed value; its undecoded parts go to that row's extras). Items of other segments are
-  message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are stored once, in the
-  first row. No `row_tag` segment: one row. Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
+  `row_tag` are filled from that row's segment (typed value; its undecoded parts go to that row's extras). Items of the row's parent
+  segment (ISS-440, HL7 grouping: OBR for OBX rows; C ABI and Python store with a row segment alike) are parent-level: each row takes
+  them from its nearest preceding OBR (decoded once per OBR, repeated for its rows; a row before any OBR gets null). Items of other
+  segments are message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are
+  stored once, in the first row. No `row_tag` segment: one row (its parent: the first OBR). Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
   Segments after an OBX (NTE, ...) are not attached to that OBX's row; they sit in row 0.
 - Row metadata (ISS-275; C ABI and Python ISS-283): items of kind row_ordinal, row_segment, record_offset, record_length (ncols 1) get
   the `RowMeta` of the store call on every row, in store_message and store_rows alike: row_ordinal = `RowMeta::ordinal` + the row's index

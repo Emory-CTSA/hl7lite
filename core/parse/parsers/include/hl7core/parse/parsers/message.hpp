@@ -378,6 +378,8 @@ constexpr std::uint32_t segment_tag(const char (&s)[N]) {
   static_assert(N <= 5, "a tag holds at most four characters");
   return pack_segment_tag(std::string_view(s, N - 1));
 }
+// frugal: ISS-440  The parent tag of a row segment tag by HL7 grouping (an OBX belongs to its nearest preceding OBR), 0 = none.
+constexpr std::uint32_t parent_segment_tag(std::uint32_t row_tag) { return row_tag == segment_tag("OBX") ? segment_tag("OBR") : 0; }
 
 namespace detail {
 // Read-only view of the raw index arrays, for tests that compare two scan paths.

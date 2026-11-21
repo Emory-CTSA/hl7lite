@@ -76,6 +76,7 @@ Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries
     ntests_ += r.tests.size();
   }
   test_cache_.assign(ntests_, 0);
+  ptest_cache_.assign(ntests_, 0);   // frugal: ISS-443
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
   if (cap_) memos_.assign(prof_->recipes.size(), detail::TextMemo<Result>(cap_));
@@ -334,6 +335,8 @@ std::string_view Resolver::kind_for(const Message& m, std::size_t seg) {
 // frugal: REQ-055
 const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index) {
   const std::uint32_t tag = m.tag(seg);
+  const std::uint32_t ptag = parent_segment_tag(tag);   // frugal: ISS-443  a test on it reads the segment's own parent (OBX -> OBR)
+  const bool cached = cache_msg_ == &m && cache_gen_ == m.generation();
   Frame& f = frames_[0];
   for (const ValueRule& r : prof_->value_rules) {
     bool named = false;
@@ -344,17 +347,25 @@ const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint
     for (const ValueTest& t : r.tests) {
       std::size_t at = m.segment_count();
       std::uint8_t* memo = nullptr;   // tests on another segment depend only on the message: once per message (begin_message)
+      const std::size_t slot = test_base_[ri] + static_cast<std::size_t>(&t - r.tests.data());
+      const bool parent = ptag && t.field.tag == ptag;
       if (t.field.tag == tag) {
         at = seg;
-      } else if (cache_msg_ == &m && cache_gen_ == m.generation()) {
-        memo = &test_cache_[test_base_[ri] + static_cast<std::size_t>(&t - r.tests.data())];
-        if (*memo) {
-          all = *memo == 1;
-          if (!all) break;
-          continue;
+      } else if (parent) {   // frugal: ISS-443  once per parent: the memo holds the tests of one parent at a time
+        at = parent_of(m, seg, ptag);
+        if (cached) {
+          if (ptest_par_ != at) std::fill(ptest_cache_.begin(), ptest_cache_.end(), std::uint8_t{0}), ptest_par_ = at;
+          memo = &ptest_cache_[slot];
         }
+      } else if (cached) {
+        memo = &test_cache_[slot];
       }
-      if (t.field.tag != tag) {
+      if (memo && *memo) {
+        all = *memo == 1;
+        if (!all) break;
+        continue;
+      }
+      if (t.field.tag != tag && !parent) {
         for (std::size_t i = 0; i < m.segment_count(); ++i)
           if (m.is_segment(i, t.field.tag)) {
             at = i;
@@ -383,6 +394,21 @@ void Resolver::begin_message(const Message& m) {
   if (ntests_) std::fill(test_cache_.begin(), test_cache_.end(), std::uint8_t{0});
   cache_msg_ = &m;
   cache_gen_ = m.generation();
+  ptest_par_ = kNoParent, par_q_ = 0, par_at_ = kNoParent, par_tag_ = 0;   // frugal: ISS-443
+}
+
+// frugal: ISS-443
+// The nearest segment of tag ptag before seg (m.segment_count(): none). For the begun message, ascending queries scan each segment once.
+std::size_t Resolver::parent_of(const Message& m, std::size_t seg, std::uint32_t ptag) {
+  if (cache_msg_ != &m || cache_gen_ != m.generation()) {
+    for (std::size_t i = seg; i-- > 0;)
+      if (m.tag(i) == ptag) return i;
+    return m.segment_count();
+  }
+  if (seg < par_q_ || par_tag_ != ptag) par_q_ = 0, par_at_ = kNoParent, par_tag_ = ptag;
+  for (; par_q_ < seg; ++par_q_)
+    if (m.tag(par_q_) == ptag) par_at_ = par_q_;
+  return par_at_ == kNoParent ? m.segment_count() : par_at_;
 }
 
 // frugal: DES-041

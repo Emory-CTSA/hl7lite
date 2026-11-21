@@ -73,6 +73,43 @@ def test_set_extras_none_means_no_extras_column():
         e3.store_message(hl7core.new_batch(cols), MSG)
 
 
+# MSH OBR(t1) OBX OBX OBR(t2) OBX: synthetic
+TWO_OBR = (
+    "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0|||20240103000000\r"
+    "OBX|1|NM|X||1\rOBX|2|NM|X||2\rOBR|2|||P1|||20240104000000\rOBX|1|NM|X||3\r"
+)
+
+
+# frugal: verifies ISS-440
+def test_store_rows_obr_field_comes_from_each_rows_own_obr():
+    e = hl7core.ParsePlanExtractor()
+    e.bind("OBR", 7, 0)
+    e.bind("OBX", 5, 1)
+    e.set_extras(2)
+    b = hl7core.new_batch([("obr7", "string", True), ("v", "float32", True), ("ex", "extras")])
+    e.store_rows(b, TWO_OBR.encode(), "OBX")
+    off, raw = b.offsets(0), b.data(0).tobytes()
+    assert [raw[off[i]:off[i + 1]] for i in range(3)] == [b"20240103000000", b"20240103000000", b"20240104000000"]
+    assert b.data(1).view("float32").tolist() == [1.0, 2.0, 3.0]
+
+
+# frugal: verifies ISS-441
+@pytest.mark.parametrize("rows", [False, True])
+def test_no_extras_counts_what_an_extras_column_would_take(rows):
+    def undecoded(extras):
+        e = hl7core.ParsePlanExtractor()
+        e.bind("OBX", 5, 0)
+        e.set_extras(1 if extras else None)
+        b = hl7core.new_batch([("v", "float32", True)] + ([("ex", "extras")] if extras else []))
+        if rows:
+            e.store_rows(b, TWO_OBR.encode(), "OBX")
+        else:
+            e.store_message(b, TWO_OBR)   # OBX-5 of OBX 2 and 3: not stored, counted
+        return e.report()["undecoded"]
+
+    assert undecoded(False) == undecoded(True) > 0
+
+
 # frugal: verifies REQ-067
 def test_typed_columns_and_extras():
     b, _ = _run("rows")

@@ -288,7 +288,7 @@ class ParsePlanExtractor {
       bool first_rep = false;
       std::uint8_t comp = 0;
       // ISS-230, store_rows only (store_message has one row, so every scope is the same). row (default): decoded per row; an item whose
-      // tag is not the row tag is message level (today's behaviour). message: the first occurrence in the message is decoded ONCE and its
+      // tag is not the row tag is message level (ISS-440: parent level for the row tag's parent tag in store_rows(row_tag)). message: the first occurrence in the message is decoded ONCE and its
       // cell repeated down every row. parent: the item's segment is the parent (OBR) of the row; decoded once per parent and repeated
       // for the rows of that parent (rows with no parent get null). Kind items (dict_*, partition_key) keep their kind's scope.
       std::uint8_t scope = 0;
@@ -323,6 +323,8 @@ class ParsePlanExtractor {
     std::size_t extras_col = 0;
     // frugal: ISS-229  true (default): every field no item binds goes whole to extras (nothing dropped). false: such fields are skipped (a
     // caller that reads only its bound fields, e.g. Session). Undecoded parts of a BOUND field still go to extras either way.
+    // frugal: ISS-441  With kNoExtras and true, every field an extras column would take whole (unbound, a repeat of a used binding, a
+    // field outside its item's scope, a bound field with no plan) is counted in BatchReport::undecoded; false skips them uncounted.
     bool store_unbound = true;
     // frugal: ISS-234  0 (default): each store call compares the binding with the one the extractor prepared, item by item. Nonzero:
     // the owner's promise that this binding object, at this version, is the one the extractor last prepared (bump it after any change
@@ -368,6 +370,10 @@ class ParsePlanExtractor {
   // binding) are stored once, in the FIRST row (not repeated). With no row_tag segment the message gives one row. THIS FUNCTION ENDS EACH
   // ROW (end_row); the caller's other columns are filled by a ScopeFill. The counters in `rep` count each value once (the repeated message-level
   // values are not counted again). Nothing is dropped. store_message() stays the one-row-per-message default (caller ends the row).
+  // frugal: ISS-440  Parent scope by HL7 grouping: when row_tag has a parent tag (parent_segment_tag: OBX -> OBR), each row's parent is
+  // the nearest preceding segment of that tag, and a default-scope item of the parent tag is PARENT scope (decoded per parent, repeated
+  // for that parent's rows; a row before any parent gets null). With no row segment the one row's parent is the first parent segment.
+  // Rows get parents only when sb has an item of the parent tag or of parent scope.
   static constexpr std::size_t kNoSegment = static_cast<std::size_t>(-1);
   // frugal: ISS-230  ScopeFill: called once per scope instance and `fill` item (item = index into sb.items; segment = the row segment for
   // row scope, the parent segment for parent scope, kNoSegment for message scope or a row with no parent). It appends exactly ONE value
@@ -427,9 +433,13 @@ class ParsePlanExtractor {
   // mask: bit s set = items of effective scope s (StoreBinding::Scope, esc_) may be filled by this call. ti: find_tag(m.tag(i)).
   std::size_t store_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep, std::size_t record,
                             unsigned mask, bool extras, const TagIdx* ti);
+  void count_unbound(const Message& m, std::size_t i, const TagIdx* ti, BatchReport& rep);   // frugal: ISS-441
   // frugal: ISS-277  msg: store_message (no row list, every item message scope, the row left open)
+  // frugal: ISS-440  parent_tag (store_rows(row_tag) only): default-scope items of this tag are parent scope; with no row the first
+  // segment of the tag is the one row's parent
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
-                              BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false);
+                              BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false,
+                              std::uint32_t parent_tag = 0);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
   // frugal: ISS-357  the lean store_message: a kNoExtras binding of text items (when = always) and row metadata only (Session's
   // adt_event / patient_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
@@ -581,12 +591,12 @@ class ParsePlanExtractor {
                                             std::size_t record);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
-  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg);
+  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg, std::uint32_t parent_tag);
   std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (every item, whole, and the extras column)
   std::size_t prep_x_ = 0;
   const StoreBinding* prep_sb_ = nullptr;  // frugal: ISS-234  the binding object last seen and its version (StoreBinding::version)
   std::uint64_t prep_ver_ = 0;
-  std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows
+  std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows, 3 store_rows(row_tag) with a parent tag (ISS-440)
   std::uint32_t prep_row_tag_ = 0;
   int tshape_kind_ = -1;                   // frugal: ISS-234  TItem::shape holds the shapes of this generated record kind (-1: none)
   std::size_t tshape_prep_ = 0;            // ... for the prepare of this prepares_ count
@@ -609,6 +619,11 @@ class ParsePlanExtractor {
   std::vector<std::uint32_t> by_scope_[3];   // store_rows: item indexes per effective scope (row, message, parent)
   bool last_exact_ = false; // put(): the last call stored a value with no bad, rounded, too wide or undecoded part
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
+  // frugal: ISS-440  store_rows(row_tag): the binding (address, version) whose parent-item answer par_any_ is for parent tag par_tag_
+  const StoreBinding* par_sb_ = nullptr;
+  std::uint64_t par_ver_ = 0;
+  std::uint32_t par_tag_ = 0;
+  bool par_any_ = false;
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
   std::vector<unsigned char> esc_;       // per item: effective scope
   const StoreBinding* chk_sb_ = nullptr;   // frugal: ISS-416  store_record: the binding object, version and batch last checked OK
@@ -682,6 +697,8 @@ class ParsePlanExtractor {
   bool trusted_text_ = false;
   std::size_t record_ = 0;   // frugal: ISS-271  the caller's record ordinal of the store call in hand (first_bad_utf8)
   bool no_extras_ = false;   // frugal: ISS-234  the store call in hand has a kNoExtras binding
+  // frugal: ISS-441  ... and keeps unbound fields (store_unbound): every field an extras column would take whole is counted in undecoded
+  bool count_whole_ = false;
   unsigned ver_ = 0;
   bool have_ver_ = false;
   unsigned char last_n_ = 255;

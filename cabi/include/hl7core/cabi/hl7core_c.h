@@ -184,13 +184,15 @@ HL7C_API void hl7c_parse_plan_extractor_clear_dictionaries(hl7c_parse_plan_extra
 /* Text of dictionary entry `index` of a HL7C_ITEM_DICT_* kind; *text valid until the next store or clear; out of range -> *len 0. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_dictionary_text(hl7c_parse_plan_extractor* e, int32_t kind, uint32_t index, const char** text, int64_t* len);
 /* D5 (ISS-405, ABI 8): set_extras(e, HL7C_NO_EXTRAS): the binding has no extras column; every batch column must be covered by an
- * item (else HL7C_E_BINDING, position = the column); undecoded parts and unbound fields are counted, not stored (value counts per
- * ISS-278). Any other negative col: HL7C_E_RANGE. set_extras never called: store -> HL7C_E_BINDING, position -1. */
+ * item (else HL7C_E_BINDING, position = the column); undecoded parts, unbound fields and further occurrences of a used binding
+ * (ISS-441) are counted in `undecoded`, not stored (value counts per ISS-278). Any other negative col: HL7C_E_RANGE. set_extras never called: store -> HL7C_E_BINDING, position -1. */
 #define HL7C_NO_EXTRAS (-1)
 HL7C_API hl7c_status hl7c_parse_plan_extractor_set_extras(hl7c_parse_plan_extractor* e, int32_t col);
 /* One row per message (row_segment NULL) or one row per occurrence of row_segment (e.g. "OBX"; a message without it gives one row),
  * with the record's byte offset in its source, written to HL7C_ITEM_RECORD_OFFSET. len > INT32_MAX with HL7C_ITEM_RECORD_LENGTH bound: HL7C_E_RANGE,
- * position 3. ABI 6 additive. frugal: ISS-283 */
+ * position 3. ABI 6 additive. frugal: ISS-283
+ * Row segment "OBX" (ISS-440): a field bound on OBR is taken per row from the row's nearest preceding OBR (null before any OBR; with no
+ * OBX the first OBR); fields of other segments are message level (the first occurrence, repeated on every row). */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, int64_t len, const char* row_segment,
                                           int64_t source_offset);
 /* The cumulative counters by name, one enumeration like hl7c_session_counter: counter i (0.. until HL7C_E_RANGE, position = i)

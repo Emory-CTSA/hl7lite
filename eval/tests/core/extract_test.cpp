@@ -494,6 +494,33 @@ TEST_CASE("extract: ParsePlanExtractor routes through profile value_rules (OBR.4
   CHECK(rt.plan_name(q.ex.plan(q.m, obx_of(q.m), 5).id) == "na_f32");
 }
 
+// frugal: verifies ISS-443
+TEST_CASE("value_rules: a test on OBR reads the OBX's own (nearest preceding) OBR, not the first OBR; per parent memo") {
+  const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"b64","plan":"nm_f64","tests":[{"field":"OBR.4","when":{"c1":"B"}}]}]})j";
+  LoadResult lr = load_site(doc);
+  REQUIRE(lr.ok());
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
+  // segments: MSH OBX(no parent) OBR(A) OBX OBX OBR(B) OBX OBR(A) OBX
+  const string body = "OBX|1|NM|Z||0\rOBR|1|||A\rOBX|1|NM|X||1\rOBX|2|NM|X||2\rOBR|2|||B\rOBX|1|NM|Y||3\rOBR|3|||A\rOBX|1|NM|W||4";
+  // by segment index - 1; the first OBX has no OBR before it: the OBR test fails, the router answer
+  const char* const want[] = {"nm_f32", "", "nm_f32", "nm_f32", "", "nm_f64", "", "nm_f32"};
+  Rig r(lr.site);
+  r.ex.set_value_rules(lr.site);
+  r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r" + body + "\r");
+  REQUIRE(r.m.segment_count() == 9);
+  for (const bool down : {false, true})   // ascending (the begun message's scan) and descending queries agree
+    for (std::size_t k = 0; k < 8; ++k) {
+      const std::size_t s = down ? 8 - k : k + 1;
+      if (!r.m.is_segment(s, kObx)) continue;
+      INFO(s);
+      CHECK(rt.plan_name(r.ex.plan(r.m, s, 5).id) == want[s - 1]);
+    }
+  Resolver res(lr.site, 4);   // no begin_message: nothing cached, the same answers
+  for (std::size_t s = 1; s < 9; ++s)
+    if (r.m.is_segment(s, kObx)) CHECK(rt.plan_name(res.plan_for(r.m, s, 5).id) == want[s - 1]);
+}
+
 // ---- P6c: store everything (undecoded values go to the extras column as raw text; decoded ones are not duplicated) ----
 
 namespace {
@@ -1924,6 +1951,39 @@ TEST_CASE("store_rows scopes: default scope keeps today's behaviour (message-lev
   REQUIRE(b.rows() == 3);
   CHECK(str_at(b, 3, 2) == "123~456");
   CHECK(cell<float>(b, 8, 2) == 3.0f);
+}
+
+// frugal: verifies ISS-440
+TEST_CASE("store_rows(row_tag OBX): default-scope OBR items take the row's own OBR (parent scope), as an explicit parent row list") {
+  const SBk def = scoped_binding(SBk::message, SBk::row), par = scoped_binding(SBk::message, SBk::parent);
+  const Oru o = oru({2, 1});   // MSH PID OBR(t1) OBX OBX OBR(t2) OBX
+  const Scoped list = scoped_store(o, par);
+  Rig r;
+  r.load(o.text);
+  Scoped s;
+  r.ex.store_rows(r.m, s.b, def, kObx, s.rep);
+  REQUIRE(s.b.rows() == 3);
+  const char* want[] = {"PANEL0", "PANEL0", "PANEL1"};
+  for (std::size_t row = 0; row < 3; ++row) {
+    CHECK(str_at(s.b, 7, row) == want[row]);
+    CHECK(cell<std::int64_t>(s.b, 4, row) == cell<std::int64_t>(list.b, 4, row));
+    CHECK(extras_of(s.b, 15, row).size() == extras_of(list.b, 15, row).size());
+  }
+  CHECK(cell<std::int64_t>(s.b, 4, 1) != cell<std::int64_t>(s.b, 4, 2));   // OBR-7 of the second OBR, not the first one repeated
+  CHECK(at(extras_of(s.b, 15, 0), "OBR", 2, 7).empty());                    // ... and not in row 0's extras
+  // no OBX: the one row takes the first OBR; no OBR: null
+  Rig q;
+  q.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0^X|||20240103000000\rOBR|2|||P1^X\r");
+  RecordBatch b{std::span<const ColumnDesc>(kScoped)};
+  BatchReport rep;
+  q.ex.store_rows(q.m, b, def, kObx, rep);
+  q.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||1\r");
+  q.ex.store_rows(q.m, b, def, kObx, rep);
+  REQUIRE(b.rows() == 2);
+  CHECK(str_at(b, 7, 0) == "P0");
+  CHECK(valid(b, 4, 0));
+  CHECK_FALSE(valid(b, 7, 1));
+  CHECK_FALSE(valid(b, 4, 1));
 }
 
 // frugal: verifies ISS-230

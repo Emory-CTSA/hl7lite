@@ -380,8 +380,9 @@ Example, field `a^b~c^d`: source `SEG-N.2` = `b`; `get(seg, N, 0, 2)` = `b~c`; `
 `value_rules` choose the value engine (`f32`, `f64`, `i16`, `i32`, `dt`; ENGINES.md) for fields of a message, overriding the parse_plan_routing's
 level-1 answer (OBX.2 for OBX.5, else the generated table by HL7 version): `{"id", "engine": "f64", "fields": ["OBX.5"],
 "tests": [{"field": "MSH.9", "when": predicate}, {"field": "OBX.3", "when": predicate}]}`. `fields` defaults to OBX.5; every test
-must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), any other reads the first
-segment with that tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the parse_plan of the first rule that holds, else
+must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), a test on the segment's
+parent (OBR for an OBX, ISS-443) reads the nearest OBR before it (none: the test fails), any other reads the first segment with that
+tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the parse_plan of the first rule that holds, else
 the level-1 parse_plan; `plan_for(...).single_engine()` is its engine when the parse_plan is a single stream. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
 reviewed approval of that use. No rules means no evaluation; `parse()` never calls the parse_plan_routing.
 
