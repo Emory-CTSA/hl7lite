@@ -707,7 +707,10 @@ TEST_CASE("period units: the default table, a profile unit, the kind's unit for 
     string m = msh("ORU^R01", "2.3") + kPid + kPv1 +
                "OBR|1||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r";
     int n = 0;
-    for (const string& u : obx6) m += "OBX|" + std::to_string(++n) + "|NA|1^W1^MDC|1|1\rOBX|" + std::to_string(++n) + "|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||500|" + u + "\r";
+    for (const string& u : obx6) {
+      m += "OBX|" + std::to_string(++n) + "|NA|1^W1^MDC|1|1\r";
+      m += "OBX|" + std::to_string(++n) + "|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||500|" + u + "\r";
+    }
     REQUIRE(rb.add(m).err == SessionErr::ok);
     bad = static_cast<std::size_t>(err(rb, SessionErr::period_unit));
     const RecordBatch& w = *bed_of(rb.outputs(), "waveform");
