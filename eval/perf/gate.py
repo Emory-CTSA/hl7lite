@@ -29,7 +29,9 @@ base-side pass takes about PASS_S (gate_ab.calibrate_prefix with a cycling write
 Exit 0 PASS or layout, 1 FAIL, 2 inconclusive (a row unclear at --max) or noisy (a quiet wait timed out on a row, or too many
 pairs discarded for in-run load). Synthetic data only.
 --rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (eval/perf/rowmap.py); none -> PASS.
-frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367
+ISS-435: operation rows (parse, get, validate: runner tasks; store: the C ABI store loop, runner --c-store) on pstat.OP_CORPORA
+(hl7-2-large, mixed); --rows auto maps files to them (rowmap.CLASS_ROWS). A runner without --c-store skips the store row.
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367, ISS-435
 """
 import argparse
 import json
@@ -39,6 +41,7 @@ import statistics as st
 import subprocess
 import sys
 import tempfile
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -74,15 +77,20 @@ class Row:
         self.decision, self.reason, self.quiet = None, "", None
 
 
-def make_rows(mode, targets=(), eng=None, log=print):
+def make_rows(mode, targets=(), eng=None, log=print, store=True):
     """Rows of a mode with their limits and per-side engine flags (eng = pstat.engines of base and head; default: a
     post-5A pair, new engine the default); targets are row names ("new g1": every corpus) or keys ("vitals/new g1").
-    Old-engine rows only when both runners hold the old engine."""
+    Old-engine rows only when both runners hold the old engine. frugal: ISS-435  Operation rows (pstat.OPS) run on
+    pstat.OP_CORPORA; store=False (a runner without --c-store) drops the C ABI store row."""
     eng = eng or ({"new": [], "old": ["--old-session"]},) * 2
     old = all(e["old"] is not None for e in eng)
     if not old:
         log("old rows skipped: a runner has no old engine (BedRowBuilder)", flush=True)
-    rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in CORPORA for n, a in pstat.rows(False, old)]
+    if not store:
+        log("store row skipped: a runner has no --c-store", flush=True)
+    corpora = [*CORPORA, *(c for c in pstat.OP_CORPORA if c not in CORPORA)]
+    rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in corpora for n, a in pstat.rows(False, old, store)
+            if c in pstat.row_corpora(n, CORPORA)]
     names = {r.name for r in rows} | {r.key for r in rows}
     bad = [t for t in targets if t not in names]
     if bad:
@@ -94,13 +102,13 @@ def make_rows(mode, targets=(), eng=None, log=print):
 
 
 def auto_rows(rows, mode, classes):
-    """frugal: ISS-349  The rows a change of `classes` (rowmap.classify) can reach: "all" -> every row; Session only -> the
-    new-engine rows; python only or nothing -> none (gate_ab --python)."""
+    """frugal: ISS-349, ISS-435  The rows a change of `classes` (rowmap.classify) can reach: "all" -> every row; otherwise the
+    union of rowmap.CLASS_ROWS of each class (pstat.kind of the row: new / old / bed / parse / get / validate / store);
+    python only or nothing -> none (gate_ab --python)."""
     if "all" in classes:
         return list(rows)
-    if "session" in classes:
-        return [r for r in rows if pstat.engine(r.name) == "new"]
-    return []
+    kinds = set().union(*(rowmap.CLASS_ROWS.get(c, ()) for c in classes))
+    return [r for r in rows if pstat.kind(r.name) in kinds]
 
 
 def screen_ok(mode, row, instr_ratio):
@@ -257,7 +265,8 @@ def tree_of(runner):
 
 
 def code_files(tree):
-    return sorted(tree.glob("core/*.a")) + sorted((tree / "eval/benches/runners/hl7core").rglob("*.o"))
+    # frugal: ISS-435  core/cabi/libhl7core_c.a too: the runner's --c-store row links the C ABI
+    return sorted(tree.glob("core/*.a")) + sorted(tree.glob("core/cabi/*.a")) + sorted((tree / "eval/benches/runners/hl7core").rglob("*.o"))
 
 
 def symhash(path):
@@ -292,11 +301,15 @@ def write_cycled(src, n, dst):
     return n
 
 
-def _rate(runner, core, args, corpus, out):
-    """frugal: ISS-377  One plain pinned run (one thread, --budget 0) -> msgs/s."""
+def _rate(runner, core, args, corpus, out, clock=time.monotonic):
+    """frugal: ISS-377  One plain pinned run (one thread, --budget 0) -> msgs/s. frugal: ISS-435  A reuse row (get, validate:
+    the parse is untimed but in every count) -> messages per second of the whole run, so the sized corpus keeps the run, not the
+    timed operation alone, at PASS_S (get on hl7-2-large times about 1/1000 of its run)."""
+    t0 = clock()
     subprocess.run(["taskset", "-c", core, runner, *args, "--threads", "1", "--corpus", str(corpus),
                     "--budget", "0", "--no-check", "--out", str(out)], capture_output=True, check=True)   # frugal: ISS-388
-    return json.loads(out.read_text())[0]["msgs_per_s"]
+    rep = json.loads(out.read_text())[0]
+    return rep["messages"] / (clock() - t0) if pstat.reuses(args) else rep["msgs_per_s"]
 
 
 def size_rows(rows, rate, tmp, log=print):
@@ -331,7 +344,7 @@ def main(argv=None):
         tree = gate_base.base_tree(a.base_sha)
         a.runners = [str(tree / gate_base.RUNNER_REL), *a.runners]
     base, head = (str(Path(p).resolve()) for p in a.runners)
-    rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)))
+    rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)), store=all(pstat.has_flag(r) for r in (base, head)))
     if a.rows:
         classes, why = rowmap.classify(rowmap.changed_files(a.changed))
         rows = auto_rows(rows, a.mode, classes)
@@ -349,9 +362,16 @@ def main(argv=None):
           f"..{max_pairs}", flush=True)
     with tempfile.TemporaryDirectory() as td, gate_base.equal_length_copies(base, head) as runners:
         tmp = Path(td)
+        for r in rows:   # frugal: ISS-435  a generated corpus (hl7-2-large): one message, size_rows cycles it
+            if r.corpus in pstat.REPRO:
+                r.path = pstat.corpus_file(r.corpus, tmp)
         out = tmp / "rate.json"
         with gate_base.timing_lock():   # ISS-376: no build runs while timing
             size_rows(rows, lambda r, p: _rate(str(runners[0]), core, [*r.args, *r.side_args[0]], p, out), tmp)
+            for r in rows:   # frugal: ISS-435  reuse rows: passes so the operation is pstat.OP_SHARE of the run (base side, both sides run it)
+                if pstat.reuses(r.args):
+                    r.args = pstat.with_passes(r.args, pstat.op_passes(core, str(runners[0]), [*r.args, *r.side_args[0]], r.path, tmp))
+                    print(f"{r.key}: {r.args[-1]} passes", flush=True)
 
             def measure(s, r):
                 return pstat.stat(core, str(runners[s]), [*r.args, *r.side_args[s]], r.path, tmp)

@@ -28,6 +28,7 @@
 #include "hl7core/parse/dispatch/plan_routing.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/parse/validate.hpp"
+#include "hl7core/cabi/hl7core_c.h"   // frugal: ISS-435  --c-store
 #endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
@@ -78,7 +79,40 @@ bool g_records = false;        // --task records: the equal-work records task (I
 bool g_eq = false;             // --eq: the equal-work extract task (ISS-169, eval/benches/SPEC.md "extract"): shared number rule, every PID/PV1/OBR field read
 bool g_store_unbound = true;   // frugal: ISS-229  --store-unbound=1|0: extract-bed StoreBinding::store_unbound
 bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract task builds the bed-kind columns with ParsePlanExtractor::store_rows (not the equal-work extract)
+bool g_cstore = false;        // frugal: ISS-435  --c-store: the extract task stores each message through the C ABI (hl7c_parse_plan_extractor_store), binding once per worker
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
+#if !HL7CORE_RUNNER_LEGACY_LIB
+// frugal: ISS-435  --c-store worker state: one C extractor bound once (OBX-5 float, MSH-7 time, extras: the capi_test binding), one batch replaced every
+// g_take_every messages. The loop gates the per-store-call cost (the binding check, ISS-416 / I6).
+struct CStore {
+    hl7c_parse_plan_extractor* e = nullptr;
+    hl7c_batch* b = nullptr;
+    unsigned n = 0;
+    static constexpr hl7c_column_spec kCols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
+                                                 {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
+                                                 {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+    static constexpr int32_t kN = int32_t(sizeof kCols / sizeof kCols[0]);
+    CStore() {
+        const bool ok = hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK && hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK &&
+                        hl7c_parse_plan_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK && hl7c_parse_plan_extractor_set_extras(e, kN - 1).code == HL7C_OK &&
+                        hl7c_batch_create_columns(kCols, kN, &b).code == HL7C_OK;
+        if (!ok) { std::fprintf(stderr, "--c-store: binding failed\n"); std::exit(1); }
+    }
+    CStore(const CStore&) = delete;
+    CStore& operator=(const CStore&) = delete;
+    ~CStore() { hl7c_batch_free(b); hl7c_parse_plan_extractor_free(e); }
+    bool store(sv rec) {
+        if (hl7c_parse_plan_extractor_store(e, b, rec.data(), static_cast<std::int64_t>(rec.size()), nullptr, 0).code != HL7C_OK) return false;
+        if (++n >= g_take_every) {   // a new batch, as a take hands one out
+            n = 0;
+            hl7c_batch_free(b);
+            b = nullptr;
+            hl7c_batch_create_columns(kCols, kN, &b);
+        }
+        return true;
+    }
+};
+#endif
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's SessionReport when it ends
 constexpr std::size_t kSessKinds = 16;
 std::atomic<unsigned long long> g_sess_msgs{0}, g_sess_rows[kSessKinds];
@@ -305,6 +339,7 @@ struct Hl7coreRunner {
         std::unique_ptr<hl7core::RecordBatch> bed_num, bed_wave;
         hl7core::BatchReport bed_rep;
         unsigned bed_n = 0;
+        std::unique_ptr<CStore> cstore;   // frugal: ISS-435  --c-store
         std::unique_ptr<hl7core::ParsePlanExtractor> ex;   // --router and --eq (with the extract4 value_rules): version selected once per message, then plan lookups
 #endif
         State() = default;
@@ -358,6 +393,10 @@ struct Hl7coreRunner {
         if (g_eq && extract) return process_eq(st, rec, c);
 #if !HL7CORE_RUNNER_LEGACY_LIB
         if (g_bed && extract) return process_bed(st, rec);   // frugal: ISS-218
+        if (g_cstore && extract) {   // frugal: ISS-435  the C ABI store loop: no parse here, the call parses
+            if (!st.cstore) st.cstore = std::make_unique<CStore>();
+            return st.cstore->store(rec);
+        }
 #endif
 #if HL7CORE_RUNNER_LEGACY_LIB
         if (!hl7core::parse(rec, st.msg).ok()) return false;
@@ -871,7 +910,7 @@ int extract_checksum_mode(int argc, char** argv) {
 const char* unknown_arg(int argc, char** argv) {
     static constexpr std::string_view kFlag0[] = {"--number-stats", "--no-escape-flag", "--f64", "--f64-bulk", "--router", "--eq",
                                                   "--store-unbound=0", "--store-unbound=1", "--extract-bed", "--no-check", "--records-checksum",
-                                                  "--extract-checksum", "--reuse-parsed", "--reuse"};  // frugal: ISS-372
+                                                  "--extract-checksum", "--reuse-parsed", "--reuse", "--c-store"};  // frugal: ISS-372, ISS-435
     // frugal: ISS-332  --op-checksum takes a value (the task), then bare FILE arguments
     static constexpr std::string_view kFlag1[] = {"--task", "--out", "--threads", "--budget", "--min-passes", "--group", "--corpus-list", "--limit", "--op-checksum"};
     const auto in = [](std::string_view a, const auto& set) { return std::find(std::begin(set), std::end(set), a) != std::end(set); };
@@ -910,7 +949,7 @@ int main(int argc, char** argv) {
     if (const char* bad = unknown_arg(argc, argv)) {   // frugal: ISS-235
         std::fprintf(stderr, "hl7core_runner: unknown argument '%s'; usage: --task parse|tokenize|get|extract|records|full|full-take --corpus FILE... | "
                              "--corpus-list LIST --out report.json [--threads N] [--budget S] [--group N] [--no-check] [--eq] [--router] [--f64|--f64-bulk] "
-                             "[--extract-bed] [--store-unbound=0|1] [--no-escape-flag] [--number-stats]; or --records-checksum|--extract-checksum|--op-checksum TASK\n", bad);
+                             "[--extract-bed] [--c-store] [--store-unbound=0|1] [--no-escape-flag] [--number-stats]; or --records-checksum|--extract-checksum|--op-checksum TASK\n", bad);
         return 2;
     }
     for (int i = 1; i < argc; ++i) {
@@ -924,6 +963,7 @@ int main(int argc, char** argv) {
         if (a == "--store-unbound=0") g_store_unbound = false;   // frugal: ISS-229
         if (a == "--store-unbound=1") g_store_unbound = true;
         if (a == "--extract-bed") g_bed = true;   // frugal: ISS-218
+        if (a == "--c-store") g_cstore = true;   // frugal: ISS-435
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full") g_full = true;
         if (a == "--task" && i + 1 < argc && std::string_view(argv[i + 1]) == "full-take") { g_full = true; take_task = true; }   // frugal: ISS-183  the full task, take interval = --group
         if (a == "--group" && i + 1 < argc) take_group = unsigned(std::max(1, std::atoi(argv[i + 1])));
@@ -933,7 +973,7 @@ int main(int argc, char** argv) {
         if (a == "--records-checksum") return records_checksum_mode(argc, argv);
         if (a == "--extract-checksum") return extract_checksum_mode(argc, argv);
     }
-    if (take_task || g_bed) g_take_every = take_group;   // frugal: ISS-183, ISS-218  (--extract-bed: --group = the take interval, as full-take)
+    if (take_task || g_bed || g_cstore) g_take_every = take_group;   // frugal: ISS-183, ISS-218, ISS-435  (--extract-bed, --c-store: --group = the take interval, as full-take)
 #if HL7CORE_RUNNER_LEGACY_LIB
     g_mode = NumMode::f64;
 #endif

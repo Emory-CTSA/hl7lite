@@ -115,6 +115,25 @@ def test_rows_have_old_engine_and_nog1_drops_g1():
     assert not [n for n, _ in pstat.rows(False, old=False) if n.startswith("old")]
 
 
+def test_operation_rows_follow_the_extraction_rows_and_store_is_optional():  # frugal: verifies ISS-435
+    names = [n for n, _ in pstat.rows(False)]
+    assert names[-4:] == ["parse", "get", "validate", "store"] and names[:len(pstat.CFG)] == [n for n, _ in pstat.CFG]
+    assert [n for n, _ in pstat.rows(True)][-4:] == ["parse", "get", "validate", "store"]   # nog1 drops only the g1 rows
+    assert "store" not in [n for n, _ in pstat.rows(False, store=False)]
+    assert [pstat.kind(n) for n in ("new g1", "old g100", "bed g100", "get", "store")] == ["new", "old", "bed", "get", "store"]
+    assert all(pstat.engine(n) is None for n, _ in pstat.OPS)   # no engine flags on an operation row
+    for n, a in pstat.OPS:
+        assert pstat.side_args(n, a, {"new": [], "old": ["--old-session"]}) == a
+
+
+def test_row_corpora_and_runner_flag_read_from_the_binary(tmp_path):  # frugal: verifies ISS-435
+    assert pstat.row_corpora("get", ("a", "b")) == pstat.OP_CORPORA == ("hl7-2-large", "mixed")
+    assert pstat.row_corpora("bed g100", ["a", "b"]) == ("a", "b")
+    (tmp_path / "r").write_bytes(b"\x7fELF--extract-bed--c-store")
+    (tmp_path / "o").write_bytes(b"\x7fELF--extract-bed")
+    assert pstat.has_flag(tmp_path / "r") and not pstat.has_flag(tmp_path / "o")
+
+
 def test_engines_read_from_the_runner_binary(tmp_path):
     """The runner ignores unknown flags, so the engine flags come from the binary (step 5 A flip, step 5 B removal)."""
     cases = {b"BedRowBuilder --old-session --new-session": {"new": [], "old": ["--old-session"]},

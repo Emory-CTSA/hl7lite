@@ -12,9 +12,12 @@ ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
 in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
-frugal: ISS-301, ISS-323, ISS-367, ISS-378
+ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
+--reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
+frugal: ISS-301, ISS-323, ISS-367, ISS-378, ISS-435
 """
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -25,6 +28,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNTH = ROOT / "eval/benches/data/synth"
+if str(ROOT / "eval/benches") not in sys.path:  # appended: must not shadow other modules
+    sys.path.append(str(ROOT / "eval/benches"))
+import gen_repro_corpus  # noqa: E402  frugal: ISS-435  the hl7-2-large message
+REPRO = {"hl7-2-large": gen_repro_corpus.hl7_2_large}
 BUSY_FRACTION = 0.25  # owner D5/B4: busy host = other CPUs busier than a quarter of the allowed CPUs (in CPUs)
 WINDOW_S = 0.25  # one busy sample: /proc/stat jiffies over this window
 MAX_WAIT_S = 120.0  # a busy host past this is measured anyway and the row is flagged noisy
@@ -33,6 +40,20 @@ CFG = [("new g100", ["--task", "full-take", "--group", "100"]),  # engine flags:
        ("old g100", ["--task", "full-take", "--group", "100"]),
        ("old g1", ["--task", "full-take", "--group", "1"]),
        ("bed g100", ["--task", "extract", "--extract-bed", "--group", "100", "--store-unbound=0"])]
+# frugal: ISS-435  Operation rows: one hl7core_runner task each, group 100 like the extraction rows (one clock pair per 100 messages,
+# so the clock calls stay out of the count). perf stat counts the whole process: the untimed parse of get / validate and the file read
+# are in every count (get on hl7-2-large times about 1/1000 of its run; on mixed about 1/8), so a change to the operation hides in it.
+# --reuse-parsed parses once per row (a plain get re-parses before each pass), so extra passes run over that one parse: reuse rows
+# get `--min-passes N` with N derived per row and corpus by op_passes() so the operation is OP_SHARE of the run (a pair then measures
+# the operation, not the parse). The instructions per message of such a row are N passes' worth; A/B ratios are unaffected.
+OP_SHARE = 0.75  # policy: the share of a reuse row's run time that is the timed operation
+OPS = [("parse", ["--task", "parse", "--group", "100"]),
+       ("get", ["--task", "get", "--reuse-parsed", "--group", "100"]),
+       ("validate", ["--task", "validate", "--reuse-parsed", "--group", "100"]),
+       # the C ABI store loop (hl7c_parse_plan_extractor_store per message, bound once; ISS-416 / I6): runner --c-store, --group = batch swap interval
+       ("store", ["--task", "extract", "--c-store", "--group", "100"])]
+OP_CORPORA = ("hl7-2-large", "mixed")  # frugal: ISS-435  hl7-2-large: the hl7-2 benchmark ORU (200 OBR/OBX/NTE; eval/benches/gen_repro_corpus.py), synthetic
+STORE_FLAG = b"--c-store"  # a runner built before ISS-435 has no store row
 
 
 def parse_cpu_list(text):
@@ -187,8 +208,58 @@ class Quiet:
                 f"{f' {self.discarded} discarded' if self.discarded else ''}")
 
 
-def rows(nog1, old=True):
-    return [c for c in CFG if not (nog1 and c[0].endswith(" g1")) and (old or engine(c[0]) != "old")]
+def rows(nog1, old=True, store=True):
+    """The extraction rows (CFG), then the operation rows (OPS; frugal: ISS-435); store=False drops the C ABI store row."""
+    return [c for c in CFG + OPS if not (nog1 and c[0].endswith(" g1")) and (old or engine(c[0]) != "old")
+            and (store or kind(c[0]) != "store")]
+
+
+def kind(name):
+    """frugal: ISS-435  'new' / 'old' / 'bed' (extraction rows) or 'parse' / 'get' / 'validate' / 'store' (operation rows)."""
+    return name.split()[0]
+
+
+def row_corpora(name, extraction):
+    """frugal: ISS-435  The corpora of a row: the operation rows run on OP_CORPORA, the extraction rows on `extraction`."""
+    return OP_CORPORA if name in dict(OPS) else tuple(extraction)
+
+
+def reuses(args):
+    """frugal: ISS-435  True for a row that keeps its parse (--reuse-parsed): its pass count is derived (op_passes)."""
+    return "--reuse-parsed" in args
+
+
+def with_passes(args, n):
+    return [*args, "--min-passes", str(n)]
+
+
+def op_passes(core, runner, args, corpus, tmp, clock=time.monotonic, run=subprocess.run):
+    """frugal: ISS-435  Passes N so the timed operation of a reuse row is OP_SHARE of the run: one plain pinned run gives the
+    operation's time per pass (the runner's report) and the rest of the run (process, file read, the parse); N = OP_SHARE /
+    (1 - OP_SHARE) x rest / pass, at least 1."""
+    out = Path(tmp) / "passes.json"
+    t0 = clock()
+    run(["taskset", "-c", str(core), str(runner), *args, "--threads", "1", "--corpus", str(corpus), "--budget", "0", "--no-check",
+         "--out", str(out)], capture_output=True, check=True)
+    wall = clock() - t0
+    sec = json.loads(out.read_text())[0]["seconds"]
+    return max(1, math.ceil(OP_SHARE / (1 - OP_SHARE) * max(0.0, wall - sec) / sec)) if sec > 0 else 1
+
+
+def has_flag(runner, flag=STORE_FLAG):
+    """frugal: ISS-435  True when the runner binary knows `flag` (read from the binary, as engines() does)."""
+    return flag in Path(runner).read_bytes()
+
+
+def corpus_file(name, tmp, nbytes=0):
+    """frugal: ISS-435  The corpus file of a row corpus: eval/benches/data/synth/<name>.hl7, or (hl7-2-large) the generator's message
+    repeated to at least nbytes (one message when 0) in tmp. Synthetic data only."""
+    if name not in REPRO:
+        return SYNTH / f"{name}.hl7"
+    msg = REPRO[name]()
+    p = Path(tmp) / f"{name}.hl7"
+    p.write_bytes(("\n\n".join([msg] * max(1, -(-nbytes // len(msg)))) + "\n\n").encode("latin-1"))
+    return p
 
 
 def engine(name):
@@ -254,7 +325,10 @@ def main(argv=None):
     old = all(e["old"] is not None for e in eng)
     if not old:
         print("old rows skipped: a runner has no old engine (BedRowBuilder)", flush=True)
-    cfg = rows(len(argv) > 3 and argv[3] == "nog1", old)
+    store = all(has_flag(r) for r in (a, b))   # frugal: ISS-435
+    if not store:
+        print("store row skipped: a runner has no --c-store", flush=True)
+    cfg = rows(len(argv) > 3 and argv[3] == "nog1", old, store)
     cpus = os.sched_getaffinity(0)
     core = pin_core(cpus)
     q = Quiet(cpus, core)
@@ -266,8 +340,14 @@ def main(argv=None):
         vitals20 = tmp / "vitals20.hl7"
         vitals20.write_bytes((SYNTH / "vitals.hl7").read_bytes() * 20)
         corp = {"vitals20": vitals20, "mixed": SYNTH / "mixed.hl7", "waveform": SYNTH / "waveform.hl7"}
+        # frugal: ISS-435  hl7-2-large repeated to the size of mixed (the same bytes per row, from the same synthetic source)
+        corp["hl7-2-large"] = corpus_file("hl7-2-large", tmp, corp["mixed"].stat().st_size)
         for c, path in corp.items():
             for name, args in cfg:
+                if c not in row_corpora(name, ("vitals20", "mixed", "waveform")):
+                    continue
+                if reuses(args):   # frugal: ISS-435  passes derived on side A, both sides run the same count
+                    args = with_passes(args, op_passes(core, a, side_args(name, args, eng[0]), path, tmp))
                 res = ([], [])  # A, B (by side, so A == B also works)
                 q.reset()
                 for i in range(n):

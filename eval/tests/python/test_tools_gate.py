@@ -208,6 +208,26 @@ def test_sizing_run_skips_the_runner_checks(tmp_path, monkeypatch):
     assert "--no-check" in seen["cmd"]
 
 
+def test_reuse_row_rate_is_per_whole_run_and_passes_make_the_operation_dominate(tmp_path, monkeypatch):  # frugal: verifies ISS-435
+    ticks = iter([0.0, 2.0, 0.0, 2.0])   # the clock: a run of 2 s
+    def fake_run(cmd, **kw):
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"messages": 100, "msgs_per_s": 5000.0, "seconds": 0.5}]))
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    clock = lambda: next(ticks)
+    assert gate._rate("runner", "3", ["--task", "get", "--reuse-parsed"], "c.hl7", tmp_path / "o.json", clock) == 50.0   # 100 msgs / 2 s run
+    assert gate._rate("runner", "3", ["--task", "parse"], "c.hl7", tmp_path / "o.json", lambda: 0.0) == 5000.0   # other rows: the timed rate
+    # run 2 s, operation 0.5 s per pass: rest 1.5 s; N = 0.75 / 0.25 x 1.5 / 0.5 = 9 passes -> operation 4.5 s of 6.0 s = OP_SHARE
+    assert pstat.op_passes("3", "runner", ["--task", "get", "--reuse-parsed"], "c.hl7", tmp_path, clock=clock, run=fake_run) == 9
+    assert pstat.with_passes(["--task", "get"], 9) == ["--task", "get", "--min-passes", "9"]
+
+
+def test_op_passes_is_one_when_the_operation_already_dominates(tmp_path):  # frugal: verifies ISS-435
+    def fake_run(cmd, **kw):
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"seconds": 0.9}]))
+    ticks = iter([0.0, 1.0])
+    assert pstat.op_passes("3", "runner", ["--task", "validate"], "c.hl7", tmp_path, clock=lambda: next(ticks), run=fake_run) == 1
+
+
 # frugal: verifies ISS-324
 def test_measure_reads_fake_perf_output(tmp_path, monkeypatch):
     """pstat.stat as gate.py calls it: perf -x, output and the runner's JSON -> per-message instructions and cycles."""
@@ -228,9 +248,10 @@ def _auto(files, mode="keep"):
 
 def test_auto_rows_kernel_and_unknown_reach_all():  # frugal: verifies ISS-349
     every = {r.name for r in gate.make_rows("keep")}
-    for f in ("core/parse/parsers/include/hl7core/parse/parsers/kernels/x.hpp", "core/parse/extract.cpp", "CMakeLists.txt", "new/unknown.bin"):
+    for f in ("core/parse/parsers/include/hl7core/parse/parsers/kernels/x.hpp", "core/parse/parsers/message.cpp", "CMakeLists.txt",
+              "new/unknown.bin"):
         assert _auto([f])[0] == every
-    assert _auto(["core/parse/session.cpp", "core/parse/extract.cpp"])[0] == every
+    assert _auto(["core/parse/session.cpp", "core/parse/parsers/message.cpp"])[0] == every
 
 
 def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
@@ -240,12 +261,81 @@ def test_auto_rows_session_only_reaches_new_rows():  # frugal: verifies ISS-349
 
 
 def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-349
-    assert _auto(["cabi/src/c_api.cpp"])[0] == set()
     assert _auto(["bindings/python/CMakeLists.txt"])[0] == set()
     names, why = _auto(["docs/TESTING.md", "eval/perf/gate.py", "eval/benches/x.py", "eval/tests/python/test_a.py"])
     assert names == set() and "non-timed" in why
     assert _auto([])[0] == {r.name for r in gate.make_rows("keep")}   # nothing found -> all, never a silent PASS
     assert _auto(["eval/benches/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}
+
+
+# ---------------------------------------------------------------- operation and store rows (ISS-435)
+def _kinds(files):
+    return {pstat.kind(n) for n in _auto(files)[0]}
+
+
+def test_operation_rows_defined_on_their_corpora():  # frugal: verifies ISS-435
+    rows = gate.make_rows("keep")
+    by = {}
+    for r in rows:
+        by.setdefault(r.name, set()).add(r.corpus)
+    for name in ("parse", "get", "validate", "store"):
+        assert by[name] == set(pstat.OP_CORPORA) and "hl7-2-large" in by[name]
+    assert by["new g1"] == set(gate.CORPORA) and by["bed g100"] == set(gate.CORPORA)   # extraction rows unchanged
+    flags = dict(pstat.OPS)
+    assert flags["parse"][:2] == ["--task", "parse"]
+    assert flags["get"][:2] == ["--task", "get"] and pstat.reuses(flags["get"]) and "--min-passes" not in flags["get"]   # passes derived per row
+    assert pstat.reuses(flags["validate"]) and not pstat.reuses(flags["parse"]) and not pstat.reuses(flags["store"])
+    assert flags["validate"][:2] == ["--task", "validate"] and "--reuse-parsed" in flags["validate"]
+    assert flags["store"][:3] == ["--task", "extract", "--c-store"]
+    assert all(a[a.index("--group") + 1] == "100" for a in flags.values())
+    assert {r.key for r in gate.make_rows("keep", ["get"]) if r.target} == {"hl7-2-large/get", "mixed/get"}
+
+
+def test_store_row_dropped_for_a_runner_without_c_store():  # frugal: verifies ISS-435
+    notes = []
+    rows = gate.make_rows("reg", store=False, log=lambda *a, **k: notes.append(a[0]))
+    assert not [r for r in rows if r.name == "store"] and [r for r in rows if r.name == "validate"]
+    assert notes == ["store row skipped: a runner has no --c-store"]
+
+
+def test_hl7_2_large_corpus_is_generated_synthetic_data(tmp_path):  # frugal: verifies ISS-435
+    p = pstat.corpus_file("hl7-2-large", tmp_path)
+    recs = gate._records(str(p))
+    assert len(recs) == 1 and recs[0].startswith("MSH|") and recs[0].count("OBX|") == 200
+    big = pstat.corpus_file("hl7-2-large", tmp_path, 10 * len(recs[0]))
+    assert big.read_bytes().count(b"MSH|") == 10
+    assert pstat.corpus_file("mixed", tmp_path) == gate.SYNTH / "mixed.hl7"
+
+
+def test_auto_rows_validate_files_reach_only_validate_rows():  # frugal: verifies ISS-435
+    for f in ("core/parse/validate.cpp", "core/parse/include/hl7core/parse/validate.hpp", "core/parse/dispatch/field_rules.cpp",
+              "core/generated/hl7/include/hl7core/generated/hl7/field_rules.hpp"):
+        assert _kinds([f]) == {"validate"}, f
+
+
+def test_auto_rows_c_api_reaches_only_the_store_row():  # frugal: verifies ISS-435
+    assert _kinds(["cabi/src/c_api.cpp"]) == {"store"} and _kinds(["cabi/include/hl7core/cabi/hl7core_c.h"]) == {"store"}
+
+
+def test_auto_rows_extract_reaches_session_bed_and_store_not_operations():  # frugal: verifies ISS-435
+    for f in ("core/parse/extract.cpp", "core/parse/include/hl7core/parse/extract.hpp", "core/parse/extract_put.cpp"):
+        assert _kinds([f]) == {"new", "bed", "store"}, f
+    assert _kinds(["core/parse/extract.cpp", "core/parse/validate.cpp"]) == {"new", "bed", "store", "validate"}
+
+
+def test_auto_rows_message_parse_and_kernels_reach_parse_and_get_rows():  # frugal: verifies ISS-435
+    every = {r.name for r in gate.make_rows("keep")}
+    for f in ("core/parse/parsers/message.cpp", "core/parse/parsers/include/hl7core/parse/parsers/message.hpp",
+              "core/parse/parsers/include/hl7core/parse/parsers/kernels/swar.hpp"):
+        names = _auto([f])[0]
+        assert names == every and {"parse", "get"} <= names, f
+
+
+def test_code_files_include_the_c_abi_archive(tmp_path):  # frugal: verifies ISS-435
+    for rel in ("core/libhl7core.a", "core/cabi/libhl7core_c.a"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"!<arch>\n")
+    assert [p.name for p in gate.code_files(tmp_path)] == ["libhl7core.a", "libhl7core_c.a"]
 
 
 def test_auto_rows_reason_names_files():  # frugal: verifies ISS-349

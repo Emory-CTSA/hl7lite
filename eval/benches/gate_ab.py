@@ -98,6 +98,10 @@ def auto_cfg(cfg, python, classes):
         return list(cfg) if classes else []
     if "all" in classes:
         return list(cfg)
+    # frugal: ISS-435  "extract" (the plan extractor, formerly "all") reaches the Session and extract-bed rows: every row here;
+    # "store" and "validate" have no row here
+    if "extract" in classes:
+        return list(cfg)
     return [c for c in cfg if c[0].startswith("session")] if "session" in classes else []
 
 

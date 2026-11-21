@@ -6,7 +6,7 @@ else()
     set(HL7CORE_RUNNER_FLAGS "${CMAKE_BUILD_TYPE}")
 endif()
 add_executable(hl7core_runner hl7core_runner.cpp)
-target_link_libraries(hl7core_runner PRIVATE hl7core hl7core_io hl7core_split Threads::Threads)
+target_link_libraries(hl7core_runner PRIVATE hl7core hl7core_c hl7core_io hl7core_split Threads::Threads)   # ISS-435: hl7core_c for --c-store
 target_compile_definitions(hl7core_runner PRIVATE HL7CORE_RUNNER_FLAGS="${HL7CORE_RUNNER_FLAGS}"
                            HL7CORE_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles"
                            HL7BENCH_PROFILES_DIR="${PROJECT_SOURCE_DIR}/eval/benches/profiles")

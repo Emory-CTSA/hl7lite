@@ -75,6 +75,7 @@ def test_auto_cfg_maps_classes_to_rows():  # frugal: verifies ISS-349
     assert cfg(["core/src/unknown.cpp"]) == [n for n, _ in gate_ab.CFG]
     assert cfg(["core/parse/session.cpp"]) == ["session g1", "session g100"]
     assert cfg(["cabi/src/c_api.cpp"]) == [] and cfg(["docs/A.md", "eval/perf/gate.py"]) == []
+    assert cfg(["core/parse/validate.cpp"]) == []   # frugal: verifies ISS-435  validate and store rows live in eval/perf/gate.py only
     assert cfg(["cabi/src/c_api.cpp"], True) == [n for n, _ in gate_ab.PY_CFG]
     assert cfg(["docs/A.md"], True) == []
 
