@@ -9,6 +9,7 @@ import pytest
 import bench_support as S
 from bench_support import EDGE, FIXTURES, LIMIT, oracle, run_bench, _fix, _want
 
+pytestmark = pytest.mark.usefixtures("bench_trees")  # rebuild build/release and build/glue when configured (stale-binary guard)
 CORE = ["hl7core-py"]
 
 

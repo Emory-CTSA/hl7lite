@@ -4,8 +4,20 @@ loads both conftests applies them once (pytest_configure) or harmlessly twice (t
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # eval/: the package `tests` (eval/tests/python) imports from there
 from tests.python import conftest as _tc  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def bench_trees():
+    """Rebuild build/release (hl7core_runner) and build/glue (+ its core tree build/a-glue) once per session; used by the
+    hl7core runner and glue test modules via `pytestmark`. Unconfigured trees are left to those tests' own skips."""
+    import bench_trees as _bt
+    msg = _bt.rebuild_bench_trees(Path(__file__).resolve().parents[3])
+    if msg:
+        pytest.fail(msg, pytrace=False)
 
 
 def pytest_addoption(parser):

@@ -15,9 +15,9 @@ LOOKUPS = select.build_lookups(CFG, ROOT)
 SCENARIOS = [
     "tools/codegen/data/engine_ids.yaml", "tools/codegen/data/engine_policy.yaml", "profiles/records/numeric_sample.yaml", "core/generated/records/include/hl7core/generated/records/records.hpp",
     "eval/benches/profiles/extract4.profile.json", "CMakeLists.txt", "pyproject.toml", "conftest.py", "eval/tests/python/conftest.py",
-    "hl7core_pybuild.py", "requirements.txt",
+    "requirements.txt",
     # one component each is too narrow until frugal ISS-288 (multi-component mapping): other consumers exist
-    "eval/tests/core/CMakeLists.txt", "eval/tests/support/CMakeLists.txt", "eval/benches/c/CMakeLists.txt", "tools/codegen/profile/CMakeLists.txt",
+    "eval/tests/support/CMakeLists.txt", "tools/codegen/profile/CMakeLists.txt",
 ]
 # Multi-component data (one path -> one component in the policy today, so they keep `all`; see the plan notes).
 SHARED_DATA = ["eval/tests/fixtures/adt.hl7", "eval/tests/fixtures/conformance/01_vitals_nm.hl7", "eval/tests/fixtures/profile/time.json",
@@ -48,6 +48,8 @@ def test_shared_data_with_several_consumer_components_runs_everything(path):
     ("core/CMakeLists.txt", "core"),
     ("tools/codegen/schemagen/CMakeLists.txt", "schemagen"), ("eval/benches/runners/hl7core/CMakeLists.txt", "bench-hl7core"),
     ("bindings/python/CMakeLists.txt", "pybind"),
+    ("eval/tests/core/CMakeLists.txt", "core"), ("cabi/CMakeLists.txt", "cabi"),   # per-component build files feed their component only (dev-loop speed)
+    ("eval/benches/c/CMakeLists.txt", "scan"), ("hl7core_pybuild.py", "pybind"),
 ])
 def test_data_and_cmake_with_one_consumer_component_select_that_component(path, comp):
     assert select.classify(path, CFG["class_rules"]) == "select"

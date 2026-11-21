@@ -4,6 +4,9 @@
 # owner 2026-11-18 (frugal REQ-321): frugal test/verify and the commit gate hold the timing lock shared; eval/perf/gate.py,
 # eval/benches/gate_ab.py and timed runs hold it exclusive, so no test run or rebuild overlaps a speed gate or benchmark.
 lock = "build/meas/timing.lock"
+# owner 2026-11-21: dev runs skip ctest label slow and pytest -m slow; they run at stage end/close-out via
+# eval/perf/slow_ctest.cmd and eval/perf/slow_tests.cmd.
+slow_default = "exclude"
 
 [tests.slow]
 ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `frugal test --slow exclude` leaves them out

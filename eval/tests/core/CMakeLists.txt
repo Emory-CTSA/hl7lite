@@ -251,6 +251,12 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
     endforeach()
 endif()
 
+# The glue's core tree (everything optional OFF) builds hl7core_split; a scratch tree under the build tree, incremental on rerun.
+add_test(NAME glue_core_tree_builds_split
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBLD=${PROJECT_BINARY_DIR}/glue-core-tree
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/glue_core_tree_test.cmake)
+set_tests_properties(glue_core_tree_builds_split PROPERTIES LABELS "slow;integration" TIMEOUT 900)
+
 # frugal's ctest suites select by label (`ctest -L ^unit$`, `-L ^integration$`). Every test registered here is in the unit
 # suite, because the policy's component_ctest patterns (.frugal/impact.json) narrow through the unit filter. The tests that
 # run the built library or a tool end to end (C ABI over fixtures, digest runs, ABI surface/compat, schemagen, profile

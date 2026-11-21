@@ -11,6 +11,7 @@ import pytest
 import bench_support as S
 from bench_support import canon, forms_dir  # noqa: F401  fixtures
 
+pytestmark = pytest.mark.usefixtures("bench_trees")  # rebuild build/release and build/glue when configured (stale-binary guard)
 CPP = ["cpp"]
 
 

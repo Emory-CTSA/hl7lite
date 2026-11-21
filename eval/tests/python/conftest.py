@@ -80,7 +80,7 @@ def pytest_configure(config):
 
 
 # ISS-374: eval/benches/tests/test_bench_* test the benchmark harness and competitor runners, not the product. They carry the `bench` marker
-# and stay out of a default run unless the invocation names the file, or `-m` mentions bench (eval/perf/bench_tests.cmd). The
+# and run only when `-m` mentions bench (eval/perf/bench_tests.cmd), even if the invocation names the file. The
 # checks of hl7core itself (its runner and its Python contestant against the oracle) stay in the default run.
 _BENCH_KEEP = {"test_bench_runner_hl7core.py", "test_bench_hl7core_py.py", "test_bench_segment_field_table.py"}
 
@@ -93,13 +93,12 @@ def _is_bench(path):
 # frugal: ISS-374
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
-    named = {Path(a.split("::")[0]).resolve() for a in config.args}
     by_mark = "bench" in (config.getoption("markexpr", "") or "")
     drop = []
     for item in items:
         if _is_bench(item.path):
             item.add_marker(pytest.mark.bench)
-            if not by_mark and Path(item.path).resolve() not in named:
+            if not by_mark:
                 drop.append(item)
     if drop:
         config.hook.pytest_deselected(items=drop)

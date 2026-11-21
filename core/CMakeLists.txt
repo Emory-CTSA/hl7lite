@@ -93,10 +93,13 @@ if(HL7CORE_BUILD_MICROBENCH)
     if(HL7CORE_BUILD_TESTS)   # smoke: the time rows' premise (too-short input is rejected) still holds; dev preset only
         add_test(NAME core:simd_bench_build
                  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target hl7core_simd_bench)
-        set_tests_properties(core:simd_bench_build PROPERTIES FIXTURES_SETUP simd_bench_built)
+        # Labels: `slow` is the frugal ctest slow tag ([tests.slow] ctest; `frugal test --slow exclude` -> ctest -LE slow), so the
+        # 114-132 s rebuild stays out of dev runs; `microbench` selects them: `ctest -L microbench`, or frugal's path_ctest rule
+        # on eval/benches/micro/simd_bench.cpp (run with --slow include).
+        set_tests_properties(core:simd_bench_build PROPERTIES FIXTURES_SETUP simd_bench_built LABELS "slow;microbench")
         add_test(NAME core:simd_bench_time_smoke
                  COMMAND hl7core_simd_bench --filter=time/ --reps=1 --warm-mb=1 --no-cold)
-        set_tests_properties(core:simd_bench_time_smoke PROPERTIES FIXTURES_REQUIRED simd_bench_built)
+        set_tests_properties(core:simd_bench_time_smoke PROPERTIES FIXTURES_REQUIRED simd_bench_built LABELS "slow;microbench")
         # ISS-220: every tier equals the scalar tier on the kernel_bench inputs (dev preset only, owner 2026-11-17 Q5)
         add_test(NAME core:kernel_bench_check COMMAND hl7core_kernel_bench --check)
     endif()

@@ -37,8 +37,8 @@ def _collect(tmp_path, *args):
 
 
 # frugal: verifies ISS-374
-def test_bench_files_deselected_by_default_selected_when_named(tmp_path):
+def test_bench_files_deselected_unless_marker_mentions_bench(tmp_path):
     default = _collect(tmp_path, "tests")
     assert "test_bench_foo" not in default and "test_plain" in default and "test_bench_runner_hl7core" in default
-    assert "test_bench_foo" in _collect(tmp_path, "tests/test_bench_foo.py", "tests/test_plain.py")
+    assert "test_bench_foo" not in _collect(tmp_path, "tests/test_bench_foo.py", "tests/test_plain.py")
     assert "test_bench_foo" in _collect(tmp_path, "tests", "-m", "bench")
