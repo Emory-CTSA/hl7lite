@@ -25,7 +25,8 @@ One line per item: files, what changed, test result, new impact.json lines, anyt
 - No `git commit`, merge, push, stash, checkout, reset, restore, clean. Never wrap git in a subprocess to bypass a hook; if a hook blocks, stop and report.
 - No `rm`, `rm -rf`, `rmdir`.
 - Never read or write `phi_*` files; never print patient data.
-- No `sed -i`, `echo >`: use Edit/Write. Read/Grep/Glob, not `cat`/`find`.
+- No `sed -i`, `echo >`, python or shell heredoc edits: use Edit/Write with absolute worktree paths only (relative paths in
+  Bash land in the main checkout after a cwd reset; this happened twice on 2026-11-21). Read/Grep/Glob, not `cat`/`find`.
 - Run `.venv/bin/frugal` from the worktree root: no `cd DIR &&` chains, no env-var prefixes, no `$(...)`, one command per call.
 - No `pgrep -f`, `pkill -f`, sleep loops; use `frugal wait` or a completion notification.
 - Short output (`| tail -N`). No bare `pytest`, no xdist, no `-n`; use `frugal test`.
