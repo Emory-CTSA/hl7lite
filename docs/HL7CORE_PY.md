@@ -191,7 +191,9 @@ out of range is absent; a negative position is `ValueError`. An unparsable messa
 Validator (REQ-076, DES-058): `hc.Validator().validate(message, max_issues=0) -> hc.ValidationReport` checks a parsed `Message` against
 the built-in field rules. `report.errors`, `report.warnings` (issue counts by severity), `report.counts` (`{code name: n}`, nonzero
 only; `unknown_version` .. `bad_cq`), `report.issues` (the first `max_issues` as `(segment, field, code_name, offset)`, message order,
-`offset` into the `Message` data) and `report.truncated` (more issues than `max_issues`). One `Validator` is immutable.
+`offset` into the `Message` data) and `report.truncated` (more issues than `max_issues`). `max_issues` is capped at 2^20 (the issue list is allocated up front, a fixed memory budget of
+about 16-24 MiB): a larger value is clamped and warns once (`hc.Hl7CoreWarning`, naming the requested and the capped value); counts stay
+exact. One `Validator` is immutable.
 
 `ParsePlanExtractor.set_extras(None)` (ISS-405): no extras column; every batch column must then be covered by an item (else
 `ValueError`), and undecoded parts are counted, not stored. Never calling `set_extras` is an error at the first store.

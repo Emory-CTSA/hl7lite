@@ -58,3 +58,16 @@ def test_failed_parse_is_refused():
         hl7core.Validator().validate(m)
     with pytest.raises(TypeError):
         hl7core.Validator().validate(RAW)
+
+
+# frugal: verifies REQ-076
+def test_max_issues_cap_warns_and_still_validates():
+    import warnings
+    v = hl7core.Validator()
+    m = hl7core.Message(RAW)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")   # at the cap: no warning
+        assert v.validate(m, 1 << 20).issues == ISSUES
+    with pytest.warns(hl7core.Hl7CoreWarning, match=rf"{(1 << 20) + 1}.*{1 << 20}"):
+        r = v.validate(m, (1 << 20) + 1)
+    assert r.issues == ISSUES and not r.truncated

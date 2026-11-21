@@ -305,6 +305,12 @@ struct Message {
   int64_t off(const void* p) const { return static_cast<const char*>(p) - in->data(); }
 };
 
+// Policy cap of Validator.validate(max_issues): the issue list is allocated up front, so an unbounded request is an unbounded
+// allocation. 2^20 issues is a fixed memory budget (about 16-24 MiB of hl7c_validate_issue), far above the issue count of any
+// real message (an issue needs a field, so a message holds at most one per few bytes, and the C ABI's uint32 offsets limit a
+// message to 4 GiB anyway); a larger request is clamped and warned (Hl7CoreWarning), not refused.
+constexpr int64_t kValidatorMaxIssuesCap = int64_t{1} << 20;
+
 // frugal: ISS-433
 struct Validator {
   hl7c_validator* v = nullptr;
@@ -775,6 +781,12 @@ NB_MODULE(_core, m) {
       .def(nb::init<>())
       .def("validate", [](const Validator& v, const Message& msg, int64_t max_issues) {
         if (max_issues < 0) throw nb::value_error("max_issues must be >= 0");
+        if (max_issues > kValidatorMaxIssuesCap) {
+          std::string txt = "Validator.validate: max_issues=" + std::to_string(max_issues) + " exceeds the cap; using " + std::to_string(kValidatorMaxIssuesCap);
+          nb::object cls = nb::module_::import_("hl7core.session").attr("Hl7CoreWarning");
+          if (PyErr_WarnEx(cls.ptr(), txt.c_str(), 1) < 0) throw nb::python_error();   // 1: the caller's frame; -1: warnings are errors
+          max_issues = kValidatorMaxIssuesCap;
+        }
         ValidationReport r;
         int32_t nc = 0;
         while (hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(nc))) ++nc;
