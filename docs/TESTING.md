@@ -93,7 +93,13 @@ Slow contestants (python-hl7, hl7apy, HAPI) run a capped prefix (2 MB synthetic,
   `HL7CORE_DEBUG_OPT=0`) is the plain `-O0` tree for stepping in a debugger.
   With `ccache` on PATH every tree compiles through it (ISS-331; `-DHL7CORE_CCACHE=OFF` turns it off): base dir = the source root
   and `-ffile-prefix-map`, so a gate base tree (`build/cmp/SHA/src`) reuses the main tree's objects; a compile whose cache dir is
-  not writable (a sandboxed agent) runs the compiler directly.
+  not writable (a sandboxed agent) runs the compiler directly. Cache size (`cmake/CcacheSize.cmake`, at configure): non-hidden
+  configure presets x this tree's object bytes / the cache's compression ratio x 8 source revisions, written to
+  `.ccache/ccache.conf` (git-ignored) with `ccache --max-size`; it only grows, and a tree not built yet leaves it alone.
+- Agent worktree: `tools/agent_worktree.sh NAME BASE` creates `.claude/worktrees/NAME` (branch NAME from BASE), links `.venv`,
+  `eval/benches/data` and `eval/benches/corpus`, configures its `build/` with the main `build/` options (calibration included) and
+  the main `.ccache`, and builds its own sources with `-j` = nproc / (agent worktrees building, this one included).
+  Unchanged files hit the cache except objects with an absolute source path in their command line (the test path defines).
 - Binding: no install needed. With `-DHL7CORE_BUILD_PYTHON=ON` the build stages `<tree>/python/hl7core` (symlinks to `bindings/python/hl7core` plus built `_core`, `_bench`, `_testing`). The root `conftest.py` (`hl7core_pybuild.py`) binds `hl7core` to `$HL7CORE_PY_BUILD/python` (default `build`; the installed editable copy is bypassed), so `cmake --build <tree>` updates C++, C ABI and Python together. If `_core`/`_bench` is missing or older than `core/{include,src,testing}` or `eval/benches/c` or `bindings/python/src`, pytest stops with the `cmake --build` line to run. `HL7CORE_PY_BUILD=installed` opts out. `pytest eval/tests/bindings/python` uses the same hook. One-time: `cmake -S . -B build -DHL7CORE_BUILD_PYTHON=ON`.
 - ctest test names are the binary's prefix plus the Catch2 `TEST_CASE` name with `_` for each space (`core:x_-_std::int16_t` for
   `x - std::int16_t`), so `frugal test` can select them (frugal ISS-371) and ctest's cost data parses them; `eval/tests/core/ctest_names.cmake`

@@ -45,6 +45,8 @@ if(HL7CORE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
             ${HL7CORE_CCACHE})
     endforeach()
     add_compile_options(-ffile-prefix-map=${PROJECT_SOURCE_DIR}/= -ffile-prefix-map=${PROJECT_BINARY_DIR}/=)
+    include(cmake/CcacheSize.cmake)  # max_size derived from the presets and this tree's objects
+    hl7core_ccache_size(${HL7CORE_CCACHE} ${_ccache_dir})
 endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
 if(HL7CORE_WERROR)

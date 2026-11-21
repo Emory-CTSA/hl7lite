@@ -68,7 +68,7 @@ opencode.json
 .gitmodules
 
 # hl7bench: generated corpus and third-party checkouts
-eval/benches/corpus/
+eval/benches/corpus
 eval/benches/corpus_repro/
 eval/benches/corpus_sample/
 eval/benches/third_party/
@@ -92,6 +92,8 @@ _skbuild/
 __pycache__/
 
 eval/benches/data/synth/
+# agent worktrees link these to the main checkout (tools/agent_worktree.sh); no trailing slash, so the link matches too
+/eval/benches/data
 tmp/
 .frugal/sessions/
 .claude/worktrees/
