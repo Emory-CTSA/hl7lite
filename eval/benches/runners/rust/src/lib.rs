@@ -98,11 +98,11 @@ pub trait Parsed {
 /// The library's parse for the operation tasks (None = parse error).
 pub type PrepFn = for<'a> fn(&'a str) -> Option<Box<dyn Parsed + 'a>>;
 
-/// frugal: ISS-332  tree of a library whose tree is its parse result (owner 2026-11-17): parse + visit in one call, timed together;
+/// frugal: ISS-437  tree/4 (owner 2026-11-21), every library: parse + visit in one call, timed together;
 /// false = the parse failed (one error, timed as a parse row's).
 pub type TreeFn = fn(&str, &mut OpSum) -> bool;
 
-/// The raw record of a `tree_raw` library: nothing is parsed before the clock.
+/// The raw record of the tree task: nothing is parsed before the clock.
 struct RawTree<'a>(&'a str, TreeFn);
 
 impl Parsed for RawTree<'_> {
@@ -111,7 +111,7 @@ impl Parsed for RawTree<'_> {
     }
 }
 
-/// The untimed preparation of one record for `op`: the library's parse, or for the tree of a `tree_raw` library the raw text.
+/// The untimed preparation of one record for `op`: the library's parse, or for the tree the raw text.
 pub fn prepare<'a>(lib: &Lib, op: Op, r: &'a str) -> Option<Box<dyn Parsed + 'a>> {
     match (op, lib.tree_raw) {
         (Op::Tree, Some(t)) => Some(Box::new(RawTree(r, t))),
@@ -151,7 +151,7 @@ pub struct Lib {
     pub records: bool,
     /// frugal: ISS-332  the parse of the operation tasks and the operations it supports (manifest `tasks`; others: unsupported_op)
     pub prep: Option<PrepFn>,
-    /// the tree is the parse result: Some = the tree task times parse + visit (TreeFn), not the visit of an untimed parse
+    /// frugal: ISS-437  the tree task (tree/4): parse + visit timed (TreeFn); Some for every library that has Op::Tree
     pub tree_raw: Option<TreeFn>,
     pub ops: &'static [Op],
 }
@@ -373,7 +373,7 @@ pub fn run(lib: &Lib, args: Vec<String>) {
         std::process::exit(2);
     }
     let extract = task == "extract";
-    let reuse = reuse_parsed && op.is_some(); // frugal: ISS-372
+    let reuse = reuse_parsed && op.is_some() && op != Some(Op::Tree); // frugal: ISS-372, ISS-437  nothing is parsed outside the tree timer
     let cache: Vec<Mutex<Option<Kept>>> = (0..files.len()).map(|_| Mutex::new(None)).collect();
     let records = task == "records"; // frugal: ISS-168
     let os = format!("Linux {}", fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim());

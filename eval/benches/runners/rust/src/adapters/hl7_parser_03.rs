@@ -53,7 +53,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
 }
 
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = query (raw_value); tree =
-// the parsed borrowed tree (tree_in_parse, partial: positions, no names; parse + visit timed, tree_raw): the visit of every subcomponent; render = the library's
+// the parsed borrowed tree (tree/4, partial: positions, no names; parse + visit timed, tree_raw): the visit of every subcomponent; render = the library's
 // MessageBuilder from the parsed message, then its Display. No validate.
 use crate::{Op, OpSum, Parsed};
 

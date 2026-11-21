@@ -129,6 +129,20 @@ func prepBugs(rec []byte) (p opParsed) {
 	return bugsParsed{m, m.TotalSegment("OBX")}
 }
 
+// treeRawBugs (frugal: ISS-437, tree/4): NewMessage (the parse, with the []byte->string copy) + the visit of its lazy tree, timed together; false = parse error.
+func treeRawBugs(rec []byte, s *opSum) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	m, err := builder.NewMessage(builder.MessageOptions{Text: string(rec)})
+	if err != nil {
+		return false
+	}
+	return bugsParsed{m, 0}.op(opTree, s)
+}
+
 // bugsRaw: the raw length of a Get result (0 for the library's EmptyNode, whose Raw panics).
 func bugsRaw(n builder.HL7Node) int {
 	if _, e := n.(*builder.EmptyNode); e || n == nil {

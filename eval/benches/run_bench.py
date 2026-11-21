@@ -38,6 +38,7 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
 # Owner rule 2026-11-17 (bf3ec28, SPEC.md "Timer footprint"): parse/2, get/2, tree/2, render/2, tokenize/5 and extract/5 replace
 # parse/1, get/1, tree/1, render/1, tokenize/4 and extract/4 (cpp-split-baseline no longer counts `values` in the parse/tokenize/extract
 # timer; get/tree/render keep re-escaping and text out of the timer; tree of a tree_in_parse library = parse + visit); validate/1 kept.
+# frugal: ISS-437  tree/4 (owner 2026-11-21): tree times the library's parse of the raw record + the visit for every contestant; replaces tree/3.
 # frugal: ISS-372  parse reuse (SPEC.md "Parse reuse", owner 2026-11-17): get/3, tree/3, render/3, validate/2 replace get/2, tree/2, render/2, validate/1
 # (the timed operation runs on a cold parsed message of an earlier pass).
 SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "extract-np/3", "records": "records/1",
@@ -50,7 +51,7 @@ SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "ex
              "tokenize-scan": "tokenize-scan/1",
              # frugal: ISS-332  hl7-2's five operations (DES-054, SPEC.md "Operation tasks"); parse/N = the work of the tokenize tag
              # in TOKENIZE_AS_PARSE (`tokenize` stays an alias for one release: summarize.py reads its rows as parse by that map)
-             "parse": "parse/2", "get": "get/3", "tree": "tree/3", "validate": "validate/2", "render": "render/3"}
+             "parse": "parse/2", "get": "get/3", "tree": "tree/4", "validate": "validate/2", "render": "render/3"}
 # frugal: ISS-332  the parse tag of each tokenize tag that is the same work (tokenize/4 = parse/1, tokenize/5 = parse/2)
 TOKENIZE_AS_PARSE = {"tokenize/4": "parse/1", "tokenize/5": "parse/2"}
 # frugal: ISS-177  what a task's number measures; the single source of truth for rows (stamp, skipped_row) and summarize.py.
@@ -61,7 +62,8 @@ LAYER = {"tokenize": "lib", "tokenize-scan": "lib", "extract": "lib+accessors", 
          "parse": "lib", "get": "lib", "tree": "lib", "validate": "lib", "render": "lib"}  # frugal: ISS-332
 # frugal: ISS-332  the operation tasks; get/tree/validate/render parse untimed, then time the operation (SPEC.md "Operation tasks")
 OP_TASKS = ("parse", "get", "tree", "validate", "render")
-PREPARSED = ("get", "tree", "validate", "render")
+PREPARSED = ("get", "tree", "validate", "render")  # the operation task set (lexical counts untimed); tree parses inside the timer (tree/4), so only REUSABLE ones keep a parse
+REUSABLE = ("get", "validate", "render")  # frugal: ISS-437  parse reuse (SPEC.md "Parse reuse"): tree times parse + visit, nothing parsed outside the timer
 TASK_ALIAS = {"tokenize": "parse"}  # owner Q1: one release, then removed
 # frugal: ISS-332  operations each Python contestant runs (the manifest `tasks` of the external runners); others: unsupported_op
 PY_TASKS = {**{n: ("parse", "tree") for n in ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")},
@@ -218,7 +220,7 @@ def _op(prep, op, check=None):
 
 
 def _raw(m):
-    """prep of a tree whose library builds it in its parse call (owner 2026-11-17): the record itself; the timed op parses + visits."""
+    """frugal: ISS-437  prep of a tree (tree/4): the record itself; the timed op parses + visits."""
     return m
 
 
@@ -411,9 +413,6 @@ def _make_hl7lite(task):
         d.to_row_dicts()
         return _NO_COUNTS  # frugal: ISS-150  counted outside the timer (_COUNT_FN)
 
-    def lite_prep(m):
-        return tokenize_hl7_message(m)
-
     def lite_leaves(x):
         if x.__class__ is str:
             yield x
@@ -421,15 +420,15 @@ def _make_hl7lite(task):
             for y in x:
                 yield from lite_leaves(y)
 
-    def lite_tree(pm):  # frugal: ISS-332  HierarchicalMessage build + visit of every leaf of its segments (MSH-2 skipped)
-        h = HierarchicalMessage(*pm)
+    def lite_tree(m):  # frugal: ISS-437  tree/4: tokenize (the parse) + HierarchicalMessage build + visit of every leaf of its segments (MSH-2 skipped), all timed
+        h = HierarchicalMessage(*tokenize_hl7_message(m))
         for name, segs in h.all.items():
             for sg in segs:
                 _leaf_sink(lite_leaves(sg[2:] if name == "MSH" else sg[1:]))
 
     ops = {"tree": lite_tree}  # get: unsupported_op (get_with_default converts types; a raw read would be our own walk, owner rule)
     if task in ops:
-        return _op(lite_prep, ops[task])
+        return _op(_raw, ops[task])
     # frugal: ISS-156  `full` keeps its row-dict semantic; `full-rows` is the same call under the name comparable with hl7core-py
     return {"tokenize": tok, "parse": tok, "extract": extract, "extract-np": extract_np, "full": full, "full-rows": full}.get(task)
 
@@ -510,7 +509,7 @@ def _make_python_hl7(task):
             for y in x:
                 yield from ph_leaves(y)
 
-    def ph_tree(m):  # the parse yields the nested containers (tree_in_parse): parse + visit timed together, MSH-1/MSH-2 skipped
+    def ph_tree(m):  # frugal: ISS-437  the parse yields the nested containers: parse + visit timed together, MSH-1/MSH-2 skipped
         for sg in hl7.parse(m):
             _leaf_sink(ph_leaves(sg[3:] if str(sg[0]) == "MSH" else sg[1:]))
 
@@ -521,7 +520,7 @@ def _make_python_hl7(task):
 
     ops = {"get": ph_get, "tree": ph_tree, "render": ph_render}
     if task in ops:
-        return _op(_raw if task == "tree" else hl7.parse, ops[task])
+        return _op(hl7.parse if task != "tree" else _raw, ops[task])
     return {"tokenize": tok, "parse": tok, "extract": extract}.get(task)
 
 
@@ -613,7 +612,7 @@ def _make_hl7apy(task):
             n += ap_count(k)
         return n
 
-    def ap_tree(m):  # parse_message yields the element tree (tree_in_parse): parse + visit timed together, MSH-1/MSH-2 skipped
+    def ap_tree(m):  # parse_message yields the element tree (frugal: ISS-437 tree/4): parse + visit timed together, MSH-1/MSH-2 skipped
         n = 0
         for sg in parse(m).children:
             msh = sg.name == "MSH"
@@ -1232,7 +1231,7 @@ def _child_run(a):
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
     global _FN, _COUNT_FN, _FLUSH_FN
-    _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in PREPARSED  # frugal: ISS-372
+    _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in REUSABLE  # frugal: ISS-372
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
     _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
     if a.task == "records":  # frugal: ISS-167  equal-work records: glue in eval/benches/records_glue.py (None = cannot meet it)
@@ -1916,10 +1915,10 @@ def _mem_available():
 # frugal: ISS-372
 def reuse_parsed_for(name, meta, task, nthreads, stream_bytes, avail=None):
     """Parse reuse for one row (SPEC.md "Parse reuse"): the contestant is eligible (`reuse_parsed`), the task parses untimed
-    (PREPARSED), its `amp` was measured and stream_bytes x copies x amp <= MemAvailable / 2; copies = workers for the contestants
+    (REUSABLE), its `amp` was measured and stream_bytes x copies x amp <= MemAvailable / 2; copies = workers for the contestants
     whose workers are separate heaps (Python, Node), else 1."""
     amp = meta.get("amp")
-    if not meta.get("reuse_parsed") or task not in PREPARSED or not amp:
+    if not meta.get("reuse_parsed") or task not in REUSABLE or not amp:
         return False
     copies = max(1, nthreads) if (name in PY_CONTESTANTS or name.startswith("node-")) else 1
     return stream_bytes * copies * amp <= (_mem_available() if avail is None else avail) / 2
@@ -1960,7 +1959,7 @@ def run_one(a, manifest, name, task, c, th, tmp):
         else:
             new += run_external(a, name, manifest[name], task, c, th, tmp, *extra, reuse=reuse)
         for r in new:
-            if task in PREPARSED and not r.get("skipped"):
+            if task in REUSABLE and not r.get("skipped"):
                 r["reuse_parsed"] = reuse  # frugal: ISS-372
             if r.get("skipped") and (g or task in BATCH_TASKS):
                 r.setdefault("group", g or 1)  # frugal: ISS-189  a skipped batched row must not share the per-message ledger key

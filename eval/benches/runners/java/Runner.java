@@ -335,6 +335,14 @@ public class Runner {
         return new ca.uhn.hl7v2.validation.DefaultValidator<>(ValidationContextFactory.defaultValidation());
     }
 
+    /** The tree visit of a parsed message: every leaf below the fields (MSH-1, MSH-2: the separators). */
+    static void visitTree(Message m, OpSum s) throws Exception {
+        for (String n : m.getNames()) for (Structure st : m.getAll(n)) {
+            Segment g = (Segment) st;
+            for (int i = g.getName().equals("MSH") ? 3 : 1; i <= g.numFields(); i++) for (Type t : g.getField(i)) leaves(t, s);
+        }
+    }
+
     /** One timed operation on a prepared message; an exception is the record's error. */
     static void op(int op, Prepared x, PipeParser p, ca.uhn.hl7v2.validation.DefaultValidator<Boolean> v, OpSum s) throws Exception {
         switch (op) {
@@ -347,10 +355,7 @@ public class Runner {
                 }
                 break;
             case TREE:
-                for (String n : x.m.getNames()) for (Structure st : x.m.getAll(n)) {
-                    Segment g = (Segment) st;
-                    for (int i = g.getName().equals("MSH") ? 3 : 1; i <= g.numFields(); i++) for (Type t : g.getField(i)) leaves(t, s);  // MSH-1, MSH-2: the separators
-                }
+                visitTree(x.m, s);
                 break;
             case VALIDATE: {
                 Diag d = new Diag();
@@ -622,7 +627,7 @@ public class Runner {
         final java.util.concurrent.atomic.AtomicBoolean anyDone = new java.util.concurrent.atomic.AtomicBoolean();
         final java.util.function.BooleanSupplier expired = () -> limited[0] && anyDone.get() && System.nanoTime() - dl[0] > 0;
         final double budgetF = budget;
-        final boolean reuse = reuseParsed && op >= 0;
+        final boolean reuse = reuseParsed && op >= 0 && op != TREE;  // frugal: ISS-437  tree/4: nothing is parsed outside the tree timer
         final FileCache[] fcs = new FileCache[fl.size()];
         final Object[] fcLock = new Object[fl.size()];
         for (int k = 0; k < fcLock.length; k++) fcLock[k] = new Object();
@@ -672,11 +677,16 @@ public class Runner {
                             if (cutFlag.get() || expired.getAsBoolean()) { cutFlag.set(true); break; }
                             final int g1 = Math.min(recs.length, g0 + G);  // frugal: ISS-189 one clock pair per call of G records; the file's last call takes the remainder
                             // frugal: ISS-332  operation tasks: HAPI parses the call's records before the clock starts
-                            if (op >= 0) for (int k = g0; k < g1; k++) { if (kept != null) { prepd[k - g0] = kept[k]; continue; } try { prepd[k - g0] = prep(parsers[ww], recs[k]); } catch (Exception e) { prepd[k - g0] = null; } }
+                            if (op >= 0 && op != TREE) for (int k = g0; k < g1; k++) { if (kept != null) { prepd[k - g0] = kept[k]; continue; } try { prepd[k - g0] = prep(parsers[ww], recs[k]); } catch (Exception e) { prepd[k - g0] = null; } }
                             long t0 = System.nanoTime();
                             for (int k = g0; k < g1; k++) {
                                 boolean accepted = true;
                                 try {
+                                    if (op == TREE) {  // frugal: ISS-437  tree/4: HAPI's parse of the record + the visit, timed together (a rejected record throws: one error)
+                                        visitTree(parsers[ww].parse(recs[k]), osum);
+                                        oks[k - g0] = true;
+                                        continue;
+                                    }
                                     if (op >= 0) {  // frugal: ISS-332  the operation on the prepared message (null: HAPI rejected the record)
                                         if (prepd[k - g0] == null) accepted = false;
                                         else op(op, prepd[k - g0], parsers[ww], validators.get(ww), osum);

@@ -62,7 +62,7 @@ def _peak_of(args, name, spec, task, group, tmp):
 def measure(name, spec, classes, nbytes, tmp):
     """-> (amp or None, note). Max over the operations the contestant runs and the classes."""
     meta = run_bench.contestant_meta(name, {name: spec} if spec else None)
-    tasks = [t for t in run_bench.PREPARSED
+    tasks = [t for t in run_bench.REUSABLE
              if (t in run_bench.PY_TASKS.get(name, ()) if name in run_bench.PY_CONTESTANTS else t in (spec or {}).get("tasks", []))]
     if not meta.get("reuse_parsed") or not tasks:
         return None, "not eligible for reuse"

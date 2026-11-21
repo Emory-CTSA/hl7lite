@@ -2,7 +2,7 @@ package main
 
 // frugal: ISS-332  the operation tasks of eval/benches/SPEC.md "Operation tasks" (DES-054), same shape as the Rust runner (lib.rs Op/OpSum/Parsed):
 // the library parses the call's records untimed (prepFn), then one clock pair around the operation on all of them. parse = tokenize.
-// esequiel378/hl7: tree only. ParseGeneric's GenericMessage is the tree (tree_in_parse: parse + visit timed, treeRaw); it stops at components, so the
+// esequiel378/hl7: tree only. ParseGeneric's GenericMessage is the tree (tree/4: parse + visit timed, treeRaw); it stops at components, so the
 // visit splits a component on the subcomponent separator (tree_component_leaves). No path get (struct-tag / schema mapping only), no
 // validation, and Marshal serializes hl7-tagged structs only (not a GenericMessage): get, validate, render unsupported.
 
@@ -55,8 +55,7 @@ type opParsed interface {
 }
 
 // prepFn is the library's parse for the operation tasks (nil = parse error); libOps the operations it runs (manifest `tasks`).
-// treeRaw (owner 2026-11-17): a library whose tree is its parse result times parse + visit in one call (false = parse error);
-// nil = the tree is the visit of the untimed prepFn parse (go-bugs5382's lazy node tree).
+// treeRaw (frugal: ISS-437, tree/4, owner 2026-11-21): every library's tree times parse + visit in one call (false = parse error).
 var (
 	prepFn  = prepEseq
 	libOps  = map[int]bool{opTree: true}
@@ -68,7 +67,7 @@ type rawTree []byte
 
 func (r rawTree) op(k int, s *opSum) bool { return k == opTree && treeRaw(r, s) }
 
-// prepare is the untimed preparation of one record for operation k: the library's parse, or the raw text for a treeRaw tree.
+// prepare is the untimed preparation of one record for operation k: the library's parse, or, for the tree, the raw text.
 func prepare(r []byte, k int) opParsed {
 	if k == opTree && treeRaw != nil {
 		return rawTree(r)

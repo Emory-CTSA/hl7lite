@@ -436,7 +436,19 @@ namespace Hl7Bench
             }
         }
 
-        static IParsed Prepare(Lib lib, Op op, string r) => op == Op.Validate && lib.ValidateRaw != null ? lib.ValidateRaw(r) : lib.Prep(r);
+        // frugal: ISS-437  tree/4 (owner 2026-11-21): the raw record; the timed Run is the library's parse (Prep) + the visit. A record the parse rejects is an error.
+        sealed class RawTree : IParsed
+        {
+            readonly string r; readonly Func<string, IParsed> prep;
+            public RawTree(string r, Func<string, IParsed> prep) { this.r = r; this.prep = prep; }
+            public void Run(Op op, OpSum s)
+            {
+                if (op != Op.Tree) throw new NotSupportedException();
+                (prep(r) ?? throw new InvalidOperationException("parse error")).Run(Op.Tree, s);
+            }
+        }
+
+        static IParsed Prepare(Lib lib, Op op, string r) => op == Op.Validate && lib.ValidateRaw != null ? lib.ValidateRaw(r) : op == Op.Tree ? new RawTree(r, lib.Prep) : lib.Prep(r);
 
         static IParsed PrepV2(string rec)
         {
@@ -777,7 +789,7 @@ namespace Hl7Bench
             }
             bool extract = task == "extract";
             // frugal: ISS-372  per file: raw bytes, record offsets, parse results (null = rejected), filled by the first worker that needs the file (untimed)
-            bool reuse = reuseParsed && op.HasValue;
+            bool reuse = reuseParsed && op.HasValue && op != Op.Tree; // frugal: ISS-437  tree/4: nothing is parsed outside the tree timer
             var fcache = new (byte[] raw, List<(int o, int l)> recs, IParsed[] parsed)?[files.Count];
             var fcacheLock = Enumerable.Range(0, files.Count).Select(_ => new object()).ToArray();
             (byte[] raw, List<(int o, int l)> recs, IParsed[] parsed) CachedFile(int fi)

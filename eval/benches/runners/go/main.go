@@ -40,7 +40,7 @@ func selectLib(args []string) ([]string, bool) {
 		case "go-esequiel378-hl7":
 		case "go-bugs5382-hl7":
 			contestant, ckTag, libVersion, processFn, hasRecords = "go-bugs5382-hl7", "go-bugs5382-hl7", bugsVersion, processBugs, false
-			prepFn, libOps, treeRaw = prepBugs, map[int]bool{opGet: true, opTree: true, opRender: true}, nil // frugal: ISS-332
+			prepFn, libOps, treeRaw = prepBugs, map[int]bool{opGet: true, opTree: true, opRender: true}, treeRawBugs // frugal: ISS-332, ISS-437
 		default:
 			return nil, false
 		}
@@ -405,7 +405,7 @@ func main() {
 			if grp < 1 {
 				grp = 1
 			}
-		case "--reuse-parsed": // frugal: ISS-372  accepted, nothing to keep: go-esequiel378's tree is its parse (tree_in_parse) and go-bugs5382 is not given the flag (its lazy node split would time a warm cache)
+		case "--reuse-parsed": // frugal: ISS-372  accepted, nothing to keep: the tree task parses inside the timer (tree/4, ISS-437) and go-bugs5382 is not given the flag (its lazy node split would time a warm cache)
 		case "--min-passes":
 			i++
 			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 {

@@ -275,18 +275,26 @@ def test_hl7apy_timed_operation_does_not_re_escape(task):
     assert hits == []
 
 
-@pytest.mark.parametrize("name", ["python-hl7", "hl7apy"])
-def test_tree_in_parse_tree_times_the_parse(name):
-    """Owner 2026-11-17: a library whose parse call builds its tree times parse + visit; its prep hands over the raw record (no
-    untimed parse), while get keeps the untimed parse."""
+@pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7lite"])
+def test_tree_times_the_parse(name):
+    """frugal: verifies ISS-437  tree/4 (owner 2026-11-21): every contestant's tree times parse + visit; its prep hands over the raw record
+    (no untimed parse), while get keeps the untimed parse."""
     if name not in S._inproc():
         pytest.skip(f"{name} not installed")
-    tree, get = run_bench.MAKERS[name]("tree"), run_bench.MAKERS[name]("get")
-    assert tree.prep is run_bench._raw and get.prep is not run_bench._raw
+    tree = S._fn(name, "tree")
+    assert tree.prep is run_bench._raw and run_bench.SEMANTICS["tree"] == "tree/4"
+    if "get" in run_bench.PY_TASKS[name]:
+        assert run_bench.MAKERS[name]("get").prep is not run_bench._raw
     m = run_bench.load_records(str(S._fix("adt")))[0]
     assert tree.prep(m) is m
     with pytest.raises(Exception):  # the parse runs inside the timed call: a broken record raises there (one timed error)
         tree("not an HL7 message")
+
+
+def test_tree_has_no_parse_reuse():
+    """frugal: verifies ISS-437  nothing is parsed outside the tree timer: no contestant is eligible for `--reuse-parsed` on tree."""
+    assert "tree" not in run_bench.REUSABLE and {"get", "validate", "render"} == set(run_bench.REUSABLE)
+    assert not run_bench.reuse_parsed_for("python-hl7", {"reuse_parsed": True, "amp": 1.0}, "tree", 1, 1, avail=10**12)
 
 
 def test_python_op_contestants_have_prep():
@@ -333,9 +341,9 @@ def test_old_and_new_operation_tags_stay_apart(tmp_path):
     led.write_text("".join(json.dumps(r) + "\n" for r in rows))
     kept, other = summarize.split_semantics(summarize.load_ledger_rows(led))
     assert sorted((r["contestant"], r["task"], r["semantics"], r["msgs_per_s"]) for r in kept) == [
-        ("a", "tree", "tree/3", 200.0), ("d", "parse", "parse/2", 20.0)]
+        ("a", "tree", "tree/4", 200.0), ("d", "parse", "parse/2", 20.0)]
     assert sorted((r["contestant"], r["semantics"], why) for r, why in other) == [
-        ("b", "tree/1", "superseded: tree/1, current is tree/3"), ("c", "parse/1", "superseded: parse/1, current is parse/2")]
+        ("b", "tree/1", "superseded: tree/1, current is tree/4"), ("c", "parse/1", "superseded: parse/1, current is parse/2")]
     assert [run_bench.stale_tag(r) for r in rows] == [True, True, False, True, False]
     assert not run_bench.stale_tag({"task": "tree"}) and not run_bench.stale_tag({"task": "tree", "semantics": "tree/1", "skipped": True})
 
@@ -526,15 +534,17 @@ def test_python_op_rate_excludes_the_untimed_prep():
 @pytest.mark.parametrize("threads", [1, 2])
 def test_reuse_rows_equal_the_re_parse_rows_with_a_rejected_record(tmp_path, threads):
     """frugal: verifies ISS-372  with and without reuse: equal messages, errors, checks and error positions (a rejected record in the stream)."""
-    if "hl7lite" not in S._inproc():
-        pytest.skip("hl7lite not installed")
-    files = [S._fix("records_edge"), S._fix("adt")]
+    if "python-hl7" not in S._inproc():
+        pytest.skip("python-hl7 not installed")
+    bad = tmp_path / "bad.hl7"
+    bad.write_bytes(b"not an HL7 message\n\n")  # python-hl7 rejects it: one error
+    files = [bad, S._fix("adt")]
     lst = run_bench.write_list("g", files, tmp_path)
     a = argparse.Namespace(budget=0, min_passes=2)
-    for task in ("tree",):
+    for task in ("get",):  # frugal: ISS-437  tree has no reuse
         got = {}
         for reuse in (False, True):
-            d, skip = run_bench.run_child(a, "hl7lite", task, ("g", lst, files), threads, tmp_path, None, reuse=reuse)
+            d, skip = run_bench.run_child(a, "python-hl7", task, ("g", lst, files), threads, tmp_path, None, reuse=reuse)
             assert skip is None, skip
             got[reuse] = d["row"]
         assert got[False]["errors"] > 0  # the rejected record is in the stream
@@ -563,11 +573,11 @@ def test_orchestrator_reuse_eligibility_and_memory_rule():
 
 def test_run_one_passes_reuse_by_the_memory_rule(tmp_path, monkeypatch):
     """frugal: verifies ISS-372  run_one hands --reuse-parsed to the child only when the rule holds; the row records reuse_parsed."""
-    if "hl7lite" not in S._inproc():
-        pytest.skip("hl7lite not installed")
+    if "python-hl7" not in S._inproc():
+        pytest.skip("python-hl7 not installed")
     f = S._fix("records_edge")
     lst = run_bench.write_list("g", [f], tmp_path)
-    monkeypatch.setitem(run_bench.PY_META["hl7lite"], "amp", 3.0)
+    monkeypatch.setitem(run_bench.PY_META["python-hl7"], "amp", 3.0)
     seen = []
     real = run_bench.run_child
 
@@ -578,7 +588,7 @@ def test_run_one_passes_reuse_by_the_memory_rule(tmp_path, monkeypatch):
     a = argparse.Namespace(budget=0, min_passes=1, call_modes=None, group_size=None, cap_bytes=None)
     for avail, want in ((10**12, True), (0, False)):
         monkeypatch.setattr(run_bench, "_mem_available", lambda avail=avail: avail)
-        rows = run_bench.run_one(a, {}, "hl7lite", "tree", ("g", lst, [f]), 1, tmp_path)
+        rows = run_bench.run_one(a, {}, "python-hl7", "get", ("g", lst, [f]), 1, tmp_path)
         assert seen[-1] is want and all(r.get("reuse_parsed") is want for r in rows if not r.get("skipped")), (avail, rows)
 
 

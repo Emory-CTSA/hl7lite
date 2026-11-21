@@ -112,7 +112,7 @@ pub fn process_hl7_2(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractS
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332, DES-054)
 // hl7-2: its own get (decoded text: its length), tree() + visit of every leaf node (timed: its decoded text length; the checksum
 // re-escapes each leaf with er7's escape, untimed: OpSum::keep), validate(),
-// to_er7(). er7: query_path_raw (raw text), the parsed tree is the tree (tree_in_parse: parse + visit timed, tree_raw_er7), to_er7(). The last OBX's
+// to_er7(). er7: query_path_raw (raw text), the parsed tree is the tree (tree/4, ISS-437: parse + visit timed, tree_raw_er7), to_er7(). The last OBX's
 // occurrence n is counted at parse time (untimed); the paths are the library's path strings.
 use crate::{Op, OpSum, Parsed};
 
@@ -136,7 +136,6 @@ struct Hl72 {
 
 impl Parsed for Hl72 {
     fn op(&self, op: Op, s: &mut OpSum) -> bool {
-        let sp = self.m.separators();
         match op {
             Op::Get => {
                 for p in &self.paths {
@@ -146,12 +145,7 @@ impl Parsed for Hl72 {
                     }
                 }
             }
-            Op::Tree => {
-                let t = self.m.tree();
-                for n in t.descendants().filter(|n| n.is_leaf() && !msh_separator(n.path())) {
-                    s.leaf(if s.keep { er7::escape::escape(n.text(), sp).len() } else { n.text().len() });
-                }
-            }
+            Op::Tree => hl72_visit(&self.m, s),
             Op::Validate => {
                 for d in self.m.validate() {
                     if d.severity == hl7_2::Severity::Error { s.a += 1 } else { s.b += 1 }
@@ -161,6 +155,19 @@ impl Parsed for Hl72 {
         }
         true
     }
+}
+
+fn hl72_visit(m: &hl7_2::Message, s: &mut OpSum) {
+    let sp = m.separators();
+    let t = m.tree();
+    for n in t.descendants().filter(|n| n.is_leaf() && !msh_separator(n.path())) {
+        s.leaf(if s.keep { er7::escape::escape(n.text(), sp).len() } else { n.text().len() });
+    }
+}
+
+/// frugal: ISS-437  hl7-2 tree/4: parse + tree() + visit, timed together; false = the parse failed.
+pub fn tree_raw_hl7_2(rec: &str, s: &mut OpSum) -> bool {
+    hl7_2::parse(rec).map(|m| hl72_visit(&m, s)).is_ok()
 }
 
 pub fn prep_hl7_2(rec: &str) -> Option<Box<dyn Parsed + '_>> {
@@ -205,7 +212,7 @@ fn er7_visit(m: &Message, s: &mut OpSum) {
     }
 }
 
-/// er7 tree: the parse is the tree (owner 2026-11-17): parse + visit, timed together.
+/// frugal: ISS-437  er7 tree/4: parse + visit, timed together.
 pub fn tree_raw_er7(rec: &str, s: &mut OpSum) -> bool {
     er7::parse(rec).map(|m| er7_visit(&m, s)).is_ok()
 }

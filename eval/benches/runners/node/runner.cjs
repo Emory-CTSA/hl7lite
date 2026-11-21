@@ -229,7 +229,7 @@ function adapters(name) {
 // ---- operation tasks (frugal: ISS-332, DES-054; eval/benches/SPEC.md "Operation tasks", shape of the Rust runner) ----------------------------
 // operations(name) -> { ops: Set of task names, prep(rec) -> the library's parse (null = parse error, untimed), op(parsed, task, s) -> false =
 // the operation failed }. s = { a, b, keep, last }: get (found, raw length), tree (leaves, leaf length), render (-, length).
-//  - hl7: tree = the parseString result itself (tree_in_parse: parse + visit timed, see operations()), MSH entries 1/2 are the separators; render = serializeJSON.
+//  - hl7: tree = the parseString result itself (tree/4: parse + visit timed, see operations()), MSH entries 1/2 are the separators; render = serializeJSON.
 //    No get (no accessor API), no validation.
 //  - hl7-parser: tree = parse().raw (segments grouped by name; each [field][repeat][component][subcomponent] strings). No get (`get` is an empty
 //    stub), no validation, no message serializer (collapse() joins one segment or field, and the grouping loses the segment order).
@@ -238,7 +238,7 @@ function adapters(name) {
 //    the first element of a name in the whole message: no occurrence for the last OBX, no component of a field without '^'), no validation,
 //    no render (getRawHl7Message is a TODO stub).
 function subLeaves(v, s) { for (const x of v.split('&')) if (x.length) { s.a++; s.b += L(x); } }
-// tree (owner 2026-11-17): each of the three libraries' tree IS its parse result, so the tree task times parse + visit in one call:
+// tree/4 (frugal: ISS-437, owner 2026-11-21): the tree task times the library's parse + visit in one call (each library's tree is its parse result):
 // prepFor('tree') hands the raw record to the timed op, which parses it (prep) and visits; other tasks parse untimed (prep).
 function operations(name) {
   const o = libOperations(name), { prep, op } = o;
@@ -505,7 +505,7 @@ async function main() {
   const ctl = new Int32Array(ctlSab), dl = new Float64Array(dlSab);
   const workers = [];
   for (let i = 0; i < nW; i++) {
-    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab, task, reuse: reuseParsed && opr !== null } });
+    const w = new Worker(__filename, { workerData: { lib, files, extract, grp, ctlSab, dlSab, task, reuse: reuseParsed && opr !== null && task !== 'tree' } });
     w.on('error', (e) => die(`worker failed: ${e && e.message}`));
     workers.push(w);
   }

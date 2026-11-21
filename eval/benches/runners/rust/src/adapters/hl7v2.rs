@@ -102,7 +102,7 @@ macro_rules! tree_walk {
                 true
             }
 
-            /// frugal: ISS-332  tree: the owned model is the tree (tree_in_parse): the visit of every atom (timed: its decoded
+            /// frugal: ISS-332  tree: the owned model is the tree (tree/4): the visit of every atom (timed: its decoded
             /// length; `keep`, the untimed checksum: the raw length rebuilt with the library's escape, as extract); MSH-1/MSH-2 are
             /// not atoms of its MSH (fields[0] = MSH-3... see fld).
             pub fn tree(m: &Message, s: &mut OpSum) {

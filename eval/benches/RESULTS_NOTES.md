@@ -195,7 +195,7 @@ footprint"): the timer holds the library's function for the operation (with its 
 work as possible; re-escaping and text rendering for the checksum run after the clock. Where the library's parse call builds
 its tree (`tree_in_parse`: rust-er7, rust-hl7-parser 0.2/0.3, rust-rusthl7, rust-hl7v2, rust-hl7v2-parser, node-hl7, node-hl7-parser,
 node-health-level-seven-parser, go-esequiel378-hl7, python-hl7, hl7apy) the tree row times parse + visit together; HL7-V2 /
-HL7.Dotnetcore validate times `ParseMessage(false)` (eval/benches/SPEC.md "Parse inside the timer"). Timed results: one quiet run per size class,
+HL7.Dotnetcore validate times `ParseMessage(false)` (eval/benches/SPEC.md "Parse inside the timer"). ISS-437 (owner 2026-11-21): tree rows before `tree/4` are superseded; `tree/4` times parse + visit for every contestant. Timed results: one quiet run per size class,
 `eval/benches/results/operations_class_t1.md` (2026-11-17; its "Rerun list" names the rows this rule changed). The checksums are untimed
 (`--op-checksum`, `run_bench.op_checksum`) and are compared with the lexical oracle by `eval/benches/tests/test_bench_operations.py`.
 Tags: this rule bumped `parse/1`, `get/1`, `tree/1`, `render/1`, `tokenize/4` and `extract/4` to `parse/2`, `get/2`, `tree/2`, `render/2`,

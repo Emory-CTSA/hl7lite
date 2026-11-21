@@ -57,7 +57,7 @@ pub fn libs() -> Vec<Lib> {
         Lib { name: "rust-hl7-parser-0.3", tag: "rust-hl7-parser-0.3", version: ver("hl7-parser 0.3.0"), process: hl7_parser_03::process, records: false,
               prep: Some(hl7_parser_03::prep), tree_raw: Some(hl7_parser_03::tree_raw), ops: &[Op::Get, Op::Tree, Op::Render] },
         Lib { name: "rust-hl7-2", tag: "rust-hl7-2", version: ver("hl7-2 0.3.2 (generic, er7 0.2.2)"), process: er7_tree::process_hl7_2, records: false,
-              prep: Some(er7_tree::prep_hl7_2), tree_raw: None, ops: &[Op::Get, Op::Tree, Op::Validate, Op::Render] },
+              prep: Some(er7_tree::prep_hl7_2), tree_raw: Some(er7_tree::tree_raw_hl7_2), ops: &[Op::Get, Op::Tree, Op::Validate, Op::Render] },
         Lib { name: "rust-er7", tag: "rust-er7", version: ver("er7 0.2.2"), process: er7_tree::process_er7, records: false,
               prep: Some(er7_tree::prep_er7), tree_raw: Some(er7_tree::tree_raw_er7), ops: &[Op::Get, Op::Tree, Op::Render] },
         Lib { name: "rust-rusthl7", tag: "rust-rusthl7", version: ver("rust-hl7 0.5.0"), process: rust_hl7::process, records: false,

@@ -64,7 +64,7 @@ pub fn process(rec: &str, extract: bool, c: &mut Checks, ex: &mut ExtractSum) ->
 
 // ---------------------------------------------------------------- operation tasks (frugal: ISS-332): get = Message::query for the
 // first-segment paths (it panics on a missing segment: caught, one error) and Segment::query("F5") of the last OBX (its query has no
-// segment occurrence; the last OBX's index is found at parse, untimed, as the other runners' n); tree = the parsed borrowed slices (tree_in_parse, partial): the visit of every subcomponent slice.
+// segment occurrence; the last OBX's index is found at parse, untimed, as the other runners' n); tree = the parsed borrowed slices (tree/4, partial): the visit of every subcomponent slice.
 // render: unsupported (as_str returns the source; no writer).
 use crate::{Op, OpSum, Parsed};
 
