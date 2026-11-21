@@ -66,6 +66,18 @@ C++ code that includes `hl7core/parse/sites/site.hpp` or `recipe.hpp`:
 Many messages per call: `hc.Session.add_many`, `hc.Session.add_list`; counts: `hc.Session.report`. Per-message problems
 are values (`hc.Outcome`, `hc.Report`) and at most one `hc.Hl7CoreWarning` per call, never exceptions.
 
+## ABI 8 (Python)
+
+Python changes at ABI 8 (`docs/HL7CORE_PY.md` section 2). C users: the C changes are in `docs/ABI_CHANGES.md` "## ABI 8".
+
+| before ABI 8 | ABI 8 | note |
+|---|---|---|
+| `Session.add_buffer`, `_core.split_buffer`, `_core.split_names` | `hl7core_testing.split_buffer`, `hl7core_testing.add_buffer` | buffer splitting left the library; C: `hl7io_split_buffer` (`hl7core/io/split.h`, not installed) |
+| `ParsePlanExtractor.set_extras(col)` (int only) | `set_extras(None)` | no extras column (`HL7C_NO_EXTRAS`); every batch column must be covered by an item (else `ValueError`); undecoded parts are counted, not stored |
+| none | `hc.Message(data, *, escape_scan=True)` | one parsed message: `len`, `segment_name`, `segment_names`, `find_segment`, `field_count`, `get`, `span`, `parse` (re-parse on the same handle) |
+| none | `hc.MessageError(code)` | raised by `Message` on an unparsable message; `code`: `empty`, `not_msh`, `msh_too_short`, `bad_separators`, `too_large` |
+| none | `hc.Validator().validate(message, max_issues=0)` -> `hc.ValidationReport` | `errors`, `warnings`, `truncated`, `counts` (`{code name: n}`), `issues` as `(segment, field, code_name, offset)`; `max_issues` reserves that many slots |
+
 ## Columns
 
 hl7lite v0.2.0 row column -> hl7core column. Same name and meaning: `control_id`, `hospital`, `bed_unit`, `bed_id`, `src`,

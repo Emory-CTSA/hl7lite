@@ -139,6 +139,13 @@ HL7C_API hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_m
 | ISS-409 Python | `_core.split_buffer`, `_core.split_names` and `Session.add_buffer` are removed (B0). `hl7core_testing.split_buffer/add_buffer` already exist. |
 | Misc | GIL never released (Q27; the lint regex also matches nanobind's names). `nb::set_leak_warnings(false)` in all three modules (terse console). The ISA probe at import becomes ImportError, as today. |
 
+Amendments (decided 2026-11-20):
+- `Message.segment_name(i)` returns `str` and raises `IndexError` out of range; `segment_names()` returns `list[str]`.
+- `ValidationReport.counts` holds nonzero codes only.
+- Issue offsets index into the caller's data.
+- A negative field/rep/comp/sub raises `ValueError`.
+- A non-buffer argument raises `TypeError` and leaves the handle unchanged.
+
 Data flow: Python object → `py_input` (pointer, len, optional Py_buffer) → `hl7c_*` → `hl7c_span` / status → nanobind (bytes, ndarray with capsule owner, tuple). Validation happens at the C boundary (status codes); the binding maps them to ValueError, IndexError, BufferError or MessageError.
 
 ## 3. Commit sequence (lanes with disjoint files; at most 3 agents with tonight's validate agent; one worktree each; lead merges and commits)
@@ -151,8 +158,8 @@ Data flow: Python object → `py_input` (pointer, len, optional Py_buffer) → `
 | B1 nanobind port + S2 + I7 + abi3 (ISS-390); works at ABI 7 or 8 | B | B0 | `bindings/python/src/bindings.cpp`, `bindings/python/src/testing.cpp`, `bindings/python/src/bench.cpp`, `bindings/python/src/batch_handle.hpp`, `bindings/python/src/extras_view.hpp`, `bindings/python/src/py_input.hpp` (new), `bindings/python/CMakeLists.txt`, `bindings/python/pyproject.toml`, `CMakeLists.txt`, `requirements.txt`, `eval/tests/support/python/hl7core_testing/files.py`, `eval/tests/bindings/python/test_views.py` (new), `eval/tests/python/unit/test_python_env.py` (`nanobind_DIR` key), `eval/tests/python/packaging/clean_install_test.py`, `docs/HL7CORE_PY.md` |
 | A3 hl7c_validate_* (additive) | A | A2, ISS-425 merged | `cabi/include/hl7core/cabi/hl7core_c.h`, `cabi/src/c_api.cpp`, `eval/tests/core/capi_test.cpp`, `eval/tests/core/abi_surface.txt`, `eval/tests/python/test_cabi_wrapper.py`, `docs/ABI_CHANGES.md` |
 | A4 pin compat/abi8 | A | A3 | `eval/tests/core/compat/abi8/README.md`, `.../abi8/hl7core_c.h`, `.../abi8/hl7core/generated/records/hl7core_schema.h`, `.../abi8/compat_client.c`, `.../abi8/detect_client.c`, `.../abi8/older_lib_shim.c`, `.../abi8/stand_ins.cmake`, `eval/tests/core/compat/abi7/README.md`, `eval/tests/core/CMakeLists.txt`, `docs/ABI_CHANGES.md` |
-| B2 Message + set_extras(None) (ISS-433, ISS-405) | B | A2, B1 | `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/__init__.py`, `bindings/python/hl7core/site.py` (MessageError doc), `eval/tests/bindings/python/test_message.py` (new), `eval/tests/bindings/python/test_extract.py`, `docs/HL7CORE_PY.md` |
-| B3 Validator (REQ-076 Python) | B | A3, B2 | `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/__init__.py`, `eval/tests/bindings/python/test_validate.py` (new), `docs/HL7CORE_PY.md` |
+| B2 Message + set_extras(None) (ISS-433, ISS-405) — done | B | A2, B1 | `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/__init__.py`, `bindings/python/hl7core/site.py` (MessageError doc), `eval/tests/bindings/python/test_message.py` (new), `eval/tests/bindings/python/test_extract.py`, `docs/HL7CORE_PY.md` |
+| B3 Validator (REQ-076 Python) — done | B | A3, B2 | `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/__init__.py`, `eval/tests/bindings/python/test_validate.py` (new), `docs/HL7CORE_PY.md` |
 | C1 hl7core-py parse + get rows (ISS-434) | C | B2, ISS-426 merged | `eval/benches/run_bench.py` (PY_TASKS `"hl7core-py": ("parse", "get")`; parse = reused `Message.parse` with segments sinked and counts untimed as today; remove `("hl7core-py","parse")` and `("hl7core-py","tokenize")` from GROUPABLE; get = prep `Message(raw)` + last-OBX index, timed `find_segment` + 6 `get` as the C++ runner), `eval/benches/SPEC.md` (hl7core-py row: parse ✓, get partial index-based; `parse/2` and `get/3` semantics unchanged), `eval/benches/tests/test_bench_operations.py`, `eval/benches/tests/test_bench_hl7core_py.py`, `eval/benches/tests/test_bench_tokenize_pure.py`, `eval/benches/glue/glue_bench.py` (label "_core (nanobind)"), `eval/benches/RESULTS_NOTES.md` |
 | C2 hl7core-py validate row | C | B3, C1 | `eval/benches/run_bench.py`, `eval/benches/SPEC.md`, `eval/benches/tests/test_bench_operations.py` |
 | L1 registration + docs | lead | each merge / end | `.frugal/impact.json` (new tests, compat/abi8, py_input.hpp; after B1 and A4), `docs/MIGRATION.md` (end); item edits: CON-010 (drop exception), ISS-390 text (F1) |
