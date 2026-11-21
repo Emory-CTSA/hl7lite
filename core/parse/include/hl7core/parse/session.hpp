@@ -1,5 +1,5 @@
 // Session: the bed-centric rows on ParsePlanExtractor (ISS-131 / H2, REQ-068, ISS-234, ISS-235; docs/HL7CORE_PY.md sections 2, 3, 7).
-// Per message it emits, by the profile's `dispatch` (per OBR, Resolver::kind_for(m, seg)) and `kinds` (KindSpec), with no site
+// Per message it emits, by the site's `dispatch` (per OBR, Resolver::kind_for(m, seg)) and `kinds` (KindSpec), with no site
 // literal in code:
 //  - bed rows per bed kind (record numeric_sample, alarm, waveform_segment: the generated records of the same names):
 //    bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per sample OBX (waveform, period from
@@ -114,11 +114,11 @@ enum class P2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
 
 // frugal: REQ-068
 struct SessionOptions {
-  std::vector<std::string> kinds;  // bed kind names to emit; empty: every bed kind of the profile
+  std::vector<std::string> kinds;  // bed kind names to emit; empty: every bed kind of the site
   bool patient_to_bed = true;
   bool adt = true;
   bool no_bed = false;             // frugal: ISS-358  emit no bed kind (kinds must be empty): only fixed outputs are named
-  std::size_t memo_entries = 0;    // frugal: ISS-410  entries per memo (recipe sets, OBX-3, dispatch); 0: the site's options.memo_entries, else derived from the profile (derived_memo_entries); else at least 2
+  std::size_t memo_entries = 0;    // frugal: ISS-410  entries per memo (recipe sets, OBX-3, dispatch); 0: the site's options.memo_entries, else derived from the site (derived_memo_entries); else at least 2
   std::uint64_t max_message_bytes = 0;  // frugal: ISS-397  a longer message is rejected as errors.too_large (message_error row); 0: no limit
 };
 
@@ -130,7 +130,7 @@ static_assert(static_cast<int>(TimeCounter::gap_shifted) == kTimeErrSlots, "repo
 // (names only in for_each_counter). frugal: REQ-068, ISS-222
 struct SessionReport {
   std::uint64_t messages = 0;                          // add() calls
-  std::vector<std::uint64_t> rows;                     // rows stored, by profile kind index (bed kinds and the ADT kind); sized by init_kinds
+  std::vector<std::uint64_t> rows;                     // rows stored, by site kind index (bed kinds and the ADT kind); sized by init_kinds
   std::vector<std::uint8_t> rows_touched;              // 1: the kind was stored to, even with 0 rows (the sparse rule of the enumeration)
   std::array<std::uint64_t, kSessionErrCount> errors{};  // by SessionErr (rejects and counted problems)
   std::array<std::uint64_t, kTimeCounterCount> time{};  // by TimeCounter index (TimeErr value or gap_shifted / fold_second)
@@ -207,7 +207,7 @@ void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
   fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321  appended last: earlier counter indexes unchanged
 }
 
-// The batches of take(): bed kinds in profile `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
+// The batches of take(): bed kinds in site `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
 // frugal: REQ-068
 struct SessionOutputs;
 // frugal: ISS-225  one fixed (non-bed-kind) output of take(): its name and member
@@ -220,7 +220,7 @@ struct SessionOutputs {
   // The fixed outputs in take() order, after the bed kinds: adt_event, patient_to_bed, message_unrouted, message_error
   // (names = HL7C_ENUM_TAKE; count = HL7C_SESSION_TAKE_FIXED).
   static const std::array<SessionFixedOutput, kSessionFixedOutputs>& fixed();
-  std::vector<std::string> bed_kinds;  // profile kind names
+  std::vector<std::string> bed_kinds;  // site kind names
   std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (its generated record)
   RecordBatch adt_events{static_cast<int>(HL7C_RECORD_ADT_EVENT)};
   RecordBatch patient_to_bed{static_cast<int>(HL7C_RECORD_PATIENT_TO_BED)};
@@ -245,7 +245,7 @@ class Session {
     std::array<std::int64_t, kWarnCount> warn{};        // by WarnKind
   };
   // Throws std::invalid_argument when check_site() fails or an option names a kind that is not a bed kind of the
-  // profile; std::logic_error when a bed record's column has a source or a derived name this layer does not know (a schema
+  // site; std::logic_error when a bed record's column has a source or a derived name this layer does not know (a schema
   // change the site layer must follow).
   explicit Session(std::shared_ptr<const Site> profile, SessionOptions opt = {});
   ~Session();

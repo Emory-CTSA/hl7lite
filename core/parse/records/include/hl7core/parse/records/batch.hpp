@@ -230,7 +230,7 @@ class RecordBatch {
   void append_f64(std::size_t c, double v);               // float64 only; a float32 column throws (a narrowing is a bug, REQ-054)
   void append_bytes(std::size_t c, std::string_view v);   // string (UTF-8 validated), bytes
   // append_bytes without the UTF-8 check (ISS-151), for text already known valid: a delimiter-bounded slice of a message
-  // that passed valid_utf8 with ASCII separators, or profile text (the JSON reader rejects invalid UTF-8 at load).
+  // that passed valid_utf8 with ASCII separators, or site text (the JSON reader rejects invalid UTF-8 at load).
   // Never for transformed text (recipe outputs: a regex capture can split a sequence). Debug builds assert validity.
   // frugal: ISS-151
   void append_bytes_trusted(std::size_t c, std::string_view v);

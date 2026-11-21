@@ -711,7 +711,7 @@ bool Loader::run(Value root) {
   }
   if (!sect("tz", &Loader::tz) || !sect("options", &Loader::options) || !sect("tables", &Loader::tables) || !sect("recipes", &Loader::recipe_headers))
     return false;
-  if (p_.layers.size() >= 2 && !p_.has_tz) {  // a site profile (layered over base layers) must name its zone (ISS-119) frugal: REQ-020
+  if (p_.layers.size() >= 2 && !p_.has_tz) {  // a site (layered over base layers) must name its zone (ISS-119) frugal: REQ-020
     Seg s(*this, "tz");
     return fail(SiteErr::missing_key);
   }

@@ -291,7 +291,7 @@ TimeValue TimeParser::parse(std::string_view s) const {
   return parse_impl<3>(s);
 }
 
-// frugal: ISS-160  YYYYMMDDHHMMSS[.f{1,9}][+-ZZZZ] (no offset: fixed-offset or UTC profiles only) with an on-grid offset and
+// frugal: ISS-160  YYYYMMDDHHMMSS[.f{1,9}][+-ZZZZ] (no offset: fixed-offset or UTC sites only) with an on-grid offset and
 // a valid non-leap-second date/time in range: straight-line digits and validation, the same value as parse_impl. Anything
 // else (errors included) returns false so parse_impl produces the result.
 bool TimeParser::parse_fixed(std::string_view s, TimeValue& out) const {

@@ -1,4 +1,4 @@
-// Internal to the profile loader (site.cpp: sections, recipe_compile.cpp: the recipe DSL compiler). Not installed.
+// Internal to the site loader (site.cpp: sections, recipe_compile.cpp: the recipe DSL compiler). Not installed.
 #pragma once
 
 #include <algorithm>
@@ -129,7 +129,7 @@ class Loader {
     Seg& operator=(const Seg&) = delete;
   };
 
-  // Records the code and the current path only; a path segment is a schema word or an index, never profile text.
+  // Records the code and the current path only; a path segment is a schema word or an index, never site text.
   // frugal: REQ-036
   bool fail(SiteErr c) {
     if (err_.code == SiteErr::ok) {

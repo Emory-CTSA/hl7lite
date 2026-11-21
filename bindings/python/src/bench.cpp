@@ -156,7 +156,7 @@ nb::tuple extras_epoch_ns(nb::handle self, int col, const std::string& segment, 
 
 // frugal: ISS-206, ISS-289
 // EqExtract(profile_json).run(message) -> (touched, tokens, [values ndarray per decoded OBX-5, in message order])
-// Over hl7cb_eq_*: the route of the C++ runner's process_eq (core parse, the profile's value_rules plan per OBX-5 of an OBX whose OBX-2
+// Over hl7cb_eq_*: the route of the C++ runner's process_eq (core parse, the site's value_rules plan per OBX-5 of an OBX whose OBX-2
 // is NM or NA, the plan's engine: f32 -> float32 array, f64 -> float64 array). touched = bytes of every PID/PV1/OBR field; tokens = 1 +
 // count of '~' and '^' bytes per non-empty OBX-5. No rule, type decision or number parser lives here. A message that does not parse
 // raises ValueError.

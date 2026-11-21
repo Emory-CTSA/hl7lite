@@ -230,8 +230,8 @@ typedef struct hl7c_site_error {   /* detail of an HL7C_E_SITE status */
 #define HL7C_FAMILY_ADT 1
 #define HL7C_FAMILY_PATIENT 2   /* reserved: counted delayed_kind, no rows */
 
-typedef struct hl7c_kind_info {   /* a message kind of the profile (`kinds.<k>`) */
-  const char* name;     /* profile kind name; valid for the life of the profile handle */
+typedef struct hl7c_kind_info {   /* a message kind of the site (`kinds.<k>`) */
+  const char* name;     /* site kind name; valid for the life of the site handle */
   const char* record;   /* `kinds.<k>.record` (numeric_sample, alarm, waveform_segment, adt_event, lab_result) */
   int32_t family;       /* HL7C_FAMILY_* */
   int32_t record_id;    /* the hl7c_record of its batches, or -1 (patient family) */
@@ -246,7 +246,7 @@ HL7C_API hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** o
 HL7C_API void hl7c_site_free(hl7c_site* p); /* NULL is a no-op */
 HL7C_API const char* hl7c_site_name(const hl7c_site* p);  /* "" for NULL */
 HL7C_API const char* hl7c_site_zone(const hl7c_site* p);  /* IANA zone, "" for none or a fixed offset */
-/* frugal: ISS-245. Returns 1 and sets *minutes (-1439..1439, east of UTC positive) when the profile's zone is a fixed offset;
+/* frugal: ISS-245. Returns 1 and sets *minutes (-1439..1439, east of UTC positive) when the site's zone is a fixed offset;
  * 0 for a named zone, no zone, or NULL p / minutes (*minutes is set to 0 when non-NULL). Complements hl7c_site_zone. */
 HL7C_API int32_t hl7c_site_fixed_offset(const hl7c_site* p, int32_t* minutes);
 HL7C_API int32_t hl7c_site_kind_count(const hl7c_site* p);
@@ -254,13 +254,13 @@ HL7C_API hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_inf
 
 #define HL7C_SESSION_NO_PATIENT_TO_BED 1  /* flags: no patient_to_bed observations */
 #define HL7C_SESSION_NO_ADT 2             /* flags: no adt_event rows */
-/* kinds: nkinds bed kind names to emit (NULL / 0: every bed kind of the profile); HL7C_E_RANGE, position = the index of a
- * name that is not a bed kind of the profile. */
+/* kinds: nkinds bed kind names to emit (NULL / 0: every bed kind of the site); HL7C_E_RANGE, position = the index of a
+ * name that is not a bed kind of the site. */
 HL7C_API hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
                                          hl7c_session** out);
 HL7C_API void hl7c_session_free(hl7c_session* s); /* NULL is a no-op */
-HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds emitted, profile order; 0 for NULL */
-/* *name = profile kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */
+HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds emitted, site order; 0 for NULL */
+/* *name = site kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */
 HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name);
 
 /* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3 and 11 rejects (nothing stored,
@@ -309,7 +309,7 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   messages (no group: add calls); numbers.{bad,empty,first_too_wide_index,first_too_wide_pos,rounded,too_wide} (float32
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
- *   none: ISS-223, ABI 6 additive); rows.<profile kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
+ *   none: ISS-223, ABI 6 additive); rows.<site kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
  *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
  *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
  *   different); bad_utf8 (no group, last: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive).

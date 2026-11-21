@@ -1,9 +1,9 @@
-// Compiled profile: the immutable, thread-shareable rule data for one institution (REQ-033).
+// Compiled site: the immutable, thread-shareable rule data for one institution (REQ-033).
 //
 // A profile is authored in YAML in layers, compiled offline into one canonical JSON file (docs/PROFILES.md specifies
 // it field by field) and loaded here by load_site() with the strict reader in json.hpp. Loading validates the
 // document completely (REQ-019): every failure is a SiteError value, a stable code plus a JSON-pointer-like path.
-// Neither ever carries text from the profile: path segments are fixed schema words or indexes, and an author-chosen
+// Neither ever carries text from the site: path segments are fixed schema words or indexes, and an author-chosen
 // name (a table, recipe set, output or rule id) appears as its member index "[i]" (REQ-036).
 //
 // The structs below are the compiled form that the recipe engine (recipe.hpp) executes; they are plain data and
@@ -22,7 +22,7 @@
 
 namespace hl7core {
 
-namespace rx {  // the profile regex matcher (private: core/parse/sites/matcher.hpp)
+namespace rx {  // the site regex matcher (private: core/parse/sites/matcher.hpp)
 struct Prog;
 struct Format;
 }  // namespace rx
@@ -67,7 +67,7 @@ inline constexpr int kSiteErrCount = 0
 #undef HL7CORE_X
     ;
 
-// Fixed ASCII name (static storage, never profile text).
+// Fixed ASCII name (static storage, never site text).
 const char* site_err_name(SiteErr e);
 
 // frugal: REQ-036
@@ -213,7 +213,7 @@ struct DispatchRule {  // kind_for: first rule whose condition (and `requires`, 
 };
 
 // `kinds` (docs/PROFILES.md, docs/HL7CORE_PY.md section 2): the output layout of a dispatched kind and its options, read by the
-// bed-centric row builder (session.hpp). The fixed vocabulary is checked at load; table references must name a profile table.
+// bed-centric row builder (session.hpp). The fixed vocabulary is checked at load; table references must name a site table.
 // frugal: REQ-068
 struct KindSpec {
   enum class Family : std::uint8_t { bed, adt, patient };
@@ -312,7 +312,7 @@ struct PeriodUnit {
   bool frequency = false;
 };
 // The UCUM defaults: the second with the prefixes milli and micro (m, u, and the micro sign), the legacy spellings msec and sec,
-// the frequency unit Hz and its UCUM form /s. A profile adds or replaces entries (`options.period_units`).
+// the frequency unit Hz and its UCUM form /s. A site adds or replaces entries (`options.period_units`).
 std::map<std::string, PeriodUnit, std::less<>> default_period_units();
 
 // frugal: ISS-410  Policy constant (not derived from hardware or from the HL7 spec): the default `options.error_text_max_bytes`.
@@ -347,7 +347,7 @@ struct Site {
   // options.memo_entries (ISS-410): entries per memo (recipe sets, OBX-3, dispatch); 0 (absent): derived_memo_entries (recipe.hpp).
   std::int64_t memo_entries = 0;
   // options.period_units (ISS-410): unit name (ASCII-lowercase) -> conversion of a waveform period OBX value to ms; the UCUM defaults
-  // plus the profile's entries.
+  // plus the site's entries.
   std::map<std::string, PeriodUnit, std::less<>> period_units = default_period_units();
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
@@ -374,11 +374,11 @@ struct LoadResult {
 // frugal: REQ-019
 LoadResult load_site(std::string_view json);
 
-// The site layer's profile check: ok, or missing_key at /kinds. Used by hl7c_site_load and Session.
+// The site layer's site check: ok, or missing_key at /kinds. Used by hl7c_site_load and Session.
 // frugal: ISS-288
 SiteError check_site(const Site& p);
 
-// Is the pattern in the profile regex subset (docs/PROFILES.md: grammar, rejects, count limit)? The loader's own check: true
+// Is the pattern in the site regex subset (docs/PROFILES.md: grammar, rejects, count limit)? The loader's own check: true
 // exactly when the matcher compiles it.
 bool regex_in_subset(std::string_view pattern);
 

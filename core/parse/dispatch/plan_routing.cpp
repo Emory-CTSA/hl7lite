@@ -19,7 +19,7 @@ namespace {
 constexpr std::size_t kRoleRec = 8;   // frugal: ISS-268
 constexpr std::size_t kHdr = 48, kPlanRec = 20, kPlanEntry = 4, kVerRec = 32, kSegEnt = detail::kRoutingSegEnt, kTypeEnt = detail::kRoutingTypeEnt;
 constexpr char kMagic[8] = {'H', '7', 'F', 'E', '2', 0, 0, 0};
-// frugal: ISS-418  plan ids are 0..254: id 255 means "made from a profile engine key" (a 256th plan would collide with it)
+// frugal: ISS-418  plan ids are 0..254: id 255 means "made from a site engine key" (a 256th plan would collide with it)
 constexpr unsigned kMaxPlans = 255;
 
 template <class T>

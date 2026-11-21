@@ -181,7 +181,7 @@ nb::list column_strings(const Batch& self, int col, int child, bool text) {
 
 // frugal: ISS-132
 // frugal: REQ-033
-// ABI 5 profile handle: immutable, shared by every Session (any thread); a C session keeps its own reference.
+// ABI 5 site handle: immutable, shared by every Session (any thread); a C session keeps its own reference.
 struct Site {
   hl7c_site* p = nullptr;
   Site() = default;

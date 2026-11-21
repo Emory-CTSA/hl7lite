@@ -81,7 +81,7 @@ struct RowMeta {
 
 class ParsePlanExtractor {
  public:
-  // The time parser (profile zone) outlives the extractor.
+  // The time parser (site zone) outlives the extractor.
   explicit ParsePlanExtractor(const EngineContext& ctx) : rt_(&PlanRoutingTable::builtin()), ctx_(ctx), set_(ctx_) {}
   ParsePlanExtractor(const ParsePlanExtractor&) = delete;
   ParsePlanExtractor& operator=(const ParsePlanExtractor&) = delete;
@@ -170,7 +170,7 @@ class ParsePlanExtractor {
   // segment tag -> segment entry (one probe per segment kind, then a popcount per field).
   // frugal: ISS-084
   // The reference stays valid until the next begin() that changes the version.
-  // With profile value_rules (set_value_rules) the answer is Resolver::plan_for (first matching rule, else the same router answer
+  // With site value_rules (set_value_rules) the answer is Resolver::plan_for (first matching rule, else the same router answer
   // uncached); without rules this costs one predictable branch. obx5(ty) has no message and never consults rules: a loop that uses
   // it must test has_rules() and call plan() instead.
   const ParsePlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
@@ -634,7 +634,7 @@ class ParsePlanExtractor {
   Routed types_[kSlots];
   SegSlot segs_[kSlots];
   ParsePlanRef scratch_;
-  std::unique_ptr<Resolver> rules_;   // set only when the profile has value_rules
+  std::unique_ptr<Resolver> rules_;   // set only when the site has value_rules
   ParsePlanRef ruled_;                     // plan() result of the rule path
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
@@ -750,7 +750,7 @@ class ParsePlanExtractor {
   // frugal: ISS-356, ISS-358  the site facade (extract_site.cpp): Session's calls and the C hl7c_parse_plan_extractor_open /
   // _store_outputs / _reset_stream; open_site makes this a site extractor; the others need one
   void open_site(std::shared_ptr<const Site> profile, SessionOptions opt);
-  // A site extractor for the named outputs (ISS-358): a bed kind of the profile or one of SessionOutputs::fixed() (adt_event,
+  // A site extractor for the named outputs (ISS-358): a bed kind of the site or one of SessionOutputs::fixed() (adt_event,
   // patient_to_bed, message_unrouted, message_error); empty = every output in take() order. site_outputs() lists them in the
   // caller's order. SiteOutputError (the index of the name) for an unknown or repeated name. What no output names is not made: a bed
   // kind, adt_event and patient_to_bed are not derived (so no row of them and none that needs them), message_unrouted / message_error

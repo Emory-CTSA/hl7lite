@@ -12,7 +12,7 @@
 //                                           the scalar oracle for ONE token (no separators inside): the verdict and value
 //                                           every optimized path is compared to by the conformance test
 //
-// Engines are objects built from an EngineContext (the dt engine holds the profile's TimeParser, the others are
+// Engines are objects built from an EngineContext (the dt engine holds the site's TimeParser, the others are
 // stateless). EngineList<...> is the only place engines are listed; it yields visit() (inlined dispatch on an id),
 // ops() (type-erased table for generic callers) and the id <-> name strings. See docs/ENGINES.md.
 // This header is the interface and what every engine shares; each engine is its own <name>_engine.hpp and registry.hpp lists them all.

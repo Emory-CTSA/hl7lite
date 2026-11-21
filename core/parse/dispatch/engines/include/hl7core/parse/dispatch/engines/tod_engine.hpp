@@ -6,7 +6,7 @@
 namespace hl7core {
 
 // tod: HL7 TM -> int64 nanoseconds since midnight (wall clock as written, see time.hpp parse_tod). decode() stores the nanoseconds; the companions
-// (digits given, zone offset) and the TodCount tallies come from decode_tods / decode_full. The offset repair tolerance is the profile's
+// (digits given, zone offset) and the TodCount tallies come from decode_tods / decode_full. The offset repair tolerance is the site's
 // (EngineContext::time), 0 without one. reference() is parse_tod_reference, the scalar oracle of the SWAR parse_tod that decode() uses.
 // frugal: ISS-079
 class Tod {

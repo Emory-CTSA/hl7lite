@@ -2,14 +2,14 @@
 //
 // A timestamp with an explicit offset is converted with it; one without is local time in the Site's zone
 // (std::chrono tzdb, no process-global TZ, no getenv), so several zones coexist in one process. Offset repair is
-// profile data. Real UTC offsets are multiples of 15 minutes: an explicit offset on that grid is used as is; one off
+// site data. Real UTC offsets are multiples of 15 minutes: an explicit offset on that grid is used as is; one off
 // the grid within tz.repair[].snap_offset_minutes (1..7, default 0) of the nearest grid point snaps to it (-0359 and
-// -0401 give -0400, +0544 gives +0545); any other is `bad_offset`, with or without a repair block. A profile may name a fixed offset instead of a zone, and the zone "UTC" never touches
+// -0401 give -0400, +0544 gives +0545); any other is `bad_offset`, with or without a repair block. A site may name a fixed offset instead of a zone, and the zone "UTC" never touches
 // tzdb. Errors are values (REQ-036): a failed parse returns a code and utc_ns 0, nothing throws and nothing allocates.
 //
 // Differences from the legacy parse_time_python/fix_time (eval/tests/fixtures/profile/time.json lists each case):
 //  - 14 digits is the full form; DT (8 digits) and the short DTM precisions YYYY, YYYYMM, YYYYMMDDHH, YYYYMMDDHHMM are
-//    accepted with the missing parts at the start of the period (00:00 of the day, January, the 1st) in the profile zone
+//    accepted with the missing parts at the start of the period (00:00 of the day, January, the 1st) in the site zone
 //    (an explicit offset still applies; no fraction). Any other digit count below 14 (1..3, 5, 7, 9, 11, 13) is `too_short`.
 //    TM (time of day) has no epoch and stays unsupported (`too_short`);
 //  - repair snaps any offset within tolerance of a 15-minute multiple, legacy repaired only -0359/-0401/-0459/-0501;
@@ -52,7 +52,7 @@ enum class TimeRoleKind : std::uint8_t;  // frugal: ISS-269  defined in plan_rou
   X(bad_time, 4)      /* hour > 23, minute > 59 or second > 59 */ \
   X(bad_offset, 5)    /* offset hour > 23, minute > 59, or off the 15-minute grid beyond the repair tolerance */ \
   X(out_of_range, 6)  /* the instant does not fit int64 nanoseconds */ \
-  X(no_zone, 9)       /* the profile names a zone this system's tzdb does not know (or has no tzdb) */
+  X(no_zone, 9)       /* the site names a zone this system's tzdb does not know (or has no tzdb) */
 enum class TimeErr : std::uint8_t {
 #define HL7CORE_X(n, v) n = v,
   HL7CORE_TIME_ERRORS(HL7CORE_X)
@@ -83,7 +83,7 @@ struct TimeValue {
 // frugal: DES-022
 class TimeParser {
  public:
-  // Never throws. A profile without a tz block reads offset-less times as UTC. An unknown zone leaves setup_error()
+  // Never throws. A site without a tz block reads offset-less times as UTC. An unknown zone leaves setup_error()
   // at no_zone: timestamps with an explicit offset still parse, offset-less ones return no_zone.
   explicit TimeParser(const Site& p);
 
@@ -94,7 +94,7 @@ class TimeParser {
   TimeErr setup_error() const { return setup_; }
   int repair_snap_minutes() const { return snap_; }  // the offset repair tolerance (0..7), also used by parse_tod
   int walkback_minutes() const { return walkback_; }  // tz.ambiguous_walkback_minutes (TimeResolver)
-  // frugal: ISS-267  fold anchor keys: the profile values (-1 = absent), and the effective values for one fold of
+  // frugal: ISS-267  fold anchor keys: the site values (-1 = absent), and the effective values for one fold of
   // fold_minutes (L, a window's fold_seconds / 60): K_eff = min(K, L), D_eff = min(D, L - K_eff) (D absent: L - K_eff),
   // W = W if set, else max(D_eff, K_eff). TimeResolver calls fold_keys per fold.
   int max_message_delay_minutes() const { return delay_; }
@@ -443,7 +443,7 @@ inline std::size_t decode_times_brief(const TimeParser& tp, std::string_view fie
 
 // ---- tod: HL7 TM (time of day) ------------------------------------------------------------------------------------------------------
 // HH, HHMM, HHMMSS, HHMMSS.f{1,4}, each with an optional +/-ZZZZ. The value is the wall-clock time as written in nanoseconds since midnight
-// (0 .. 86399999900000); there is no date, so nothing is converted to UTC and the profile zone is not applied. Companions, in the dt style:
+// (0 .. 86399999900000); there is no date, so nothing is converted to UTC and the site zone is not applied. Companions, in the dt style:
 // `digits` = digits given (2, 4, 6, or 6 + fraction digits = 7..10) and `offset_minutes` = the zone as given after the same repair as dt
 // (15-minute grid, snap tolerance of the TimeParser), kNoZone when the token has none. Errors reuse TimeErr: bad_char (anything but the
 // grammar, a fraction on anything but HHMMSS, more than 4 fraction digits, more than 6 digits), too_short (0, 1, 3 or 5 digits), bad_time
@@ -620,7 +620,7 @@ inline std::size_t decode_tods_impl(int snap, std::string_view field, const Sepa
 
 // Whole-field decode (the dt convention): tokens split on seps.rep / seps.comp, empty ones skipped, each parsed by parse_tod; stores up to
 // `cap` values in each non-null column, `result` receives the counts of the whole field (parsed also past the capacity); returns the
-// number stored. `snap` = TimeParser::repair_snap_minutes() (0 without a profile). Reads only inside the field.
+// number stored. `snap` = TimeParser::repair_snap_minutes() (0 without a site). Reads only inside the field.
 inline std::size_t decode_tods(int snap, std::string_view field, const Separators& seps, const TodOut& out, std::size_t cap, TodCount& result) {
   return detail::decode_tods_impl<true>(snap, field, seps, out, cap, result);
 }

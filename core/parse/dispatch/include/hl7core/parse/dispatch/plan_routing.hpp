@@ -1,5 +1,5 @@
 // Engine router, levels 1 and 2 (D11, REQ-055): which value engine decodes a field, from OBX.2 for OBX.5 (level 1) and from the
-// HL7 version, segment and field number (level 2, generated tables, tools/codegen/gen_routing_tables.py). Level 0 (profile value_rules) is
+// HL7 version, segment and field number (level 2, generated tables, tools/codegen/gen_routing_tables.py). Level 0 (site value_rules) is
 // Resolver::plan_for in recipe.hpp. Opt-in extraction layer: parse(), the tokenizer and the index never call it.
 #pragma once
 
@@ -32,7 +32,7 @@ inline constexpr std::uint8_t kUnbuiltEngine = 255;
 inline constexpr unsigned kPlanRoutingMaxField = 96;
 
 // A resolved plan: empty (n == 0) for the none plan and for every plan with an unbuilt engine. `id` is the table's plan id (255: a
-// plan made from a profile `engine` key, see ValueRule).
+// plan made from a site `engine` key, see ValueRule).
 // `shape` is the slicer's dispatch (parse_plan_shape): 0 = not classified (slice_field classifies per call).
 enum : std::uint8_t { kShapeUnknown = 0, kShapeC1 = 1, kShapeStream = 2, kShapeMixed = 3, kShapeA = 4 };   // A: no whole-field entry; maxc in ParsePlanRef
 inline std::uint8_t parse_plan_shape(const ParsePlanEntry* e, unsigned n) {
@@ -118,7 +118,7 @@ PlanRoutingErr build_plan_routing(const PlanRoutingSpec& spec, std::vector<std::
 // Immutable view of an H7FE2 table. load() checks everything a lookup relies on (magic, SHA-256 trailer, every offset, every plan
 // id, every pool run), so a table that loads cannot make a lookup read outside it. The SHA-256 trailer is an integrity checksum
 // (it catches truncation and corruption), not authentication: anyone who can alter a file can recompute it (ISS-408). A table
-// holds at most 255 plans (ids 0..254; 255 means "made from a profile engine key", ISS-418). builtin() aborts with a message if the
+// holds at most 255 plans (ids 0..254; 255 means "made from a site engine key", ISS-418). builtin() aborts with a message if the
 // compiled-in bytes fail to load. Thread-safe once built.
 class PlanRoutingTable {
  public:
@@ -135,7 +135,7 @@ class PlanRoutingTable {
   unsigned version_count() const { return static_cast<unsigned>(vers_.size()); }
   // Table for an MSH-12 text ("2.5.1", "2.5" -> v25, "2.5.1^x" -> v251); -1 when the table set has none of that name.
   int version_find(std::string_view msh12) const;   // frugal: ISS-410
-  // The latest generated version (the last table; 0 when empty): the fallback when a profile names none (options.default_version).
+  // The latest generated version (the last table; 0 when empty): the fallback when a site names none (options.default_version).
   unsigned latest_version() const { return vers_.empty() ? 0 : static_cast<unsigned>(vers_.size() - 1); }   // frugal: ISS-410
   // version_find, else `fallback` (an empty or unknown MSH-12).
   unsigned version_index(std::string_view msh12, unsigned fallback) const;   // frugal: ISS-410
