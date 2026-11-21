@@ -3,6 +3,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -314,7 +315,11 @@ constexpr int64_t kValidatorMaxIssuesCap = int64_t{1} << 20;
 // frugal: ISS-433
 struct Validator {
   hl7c_validator* v = nullptr;
-  Validator() { check(hl7c_validate_create(&v), "Validator"); }
+  int32_t nc = 0;   // frugal: ISS-456  number of code names, counted once
+  Validator() {
+    check(hl7c_validate_create(&v), "Validator");
+    while (hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(nc))) ++nc;
+  }
   ~Validator() { hl7c_validate_free(v); }
   Validator(const Validator&) = delete;
   Validator& operator=(const Validator&) = delete;
@@ -788,12 +793,22 @@ NB_MODULE(_core, m) {
           max_issues = kValidatorMaxIssuesCap;
         }
         ValidationReport r;
-        int32_t nc = 0;
-        while (hl7c_enum_name(HL7C_ENUM_VALIDATE, static_cast<uint32_t>(nc))) ++nc;
-        r.counts.assign(static_cast<size_t>(nc), 0);
-        r.issues.resize(static_cast<size_t>(max_issues));
+        const int32_t nc = v.nc;
+        hl7c_span body{};
+        check(hl7c_message_body(msg.m, &body), "validate");
+        // frugal: ISS-456  size the array to min(max_issues, body bytes / 2 + 1), not to max_issues. The bound is not proven (one
+        // field can hold several codes), so a full array that still undercounts is rerun at max_issues: results stay identical.
+        int64_t room = std::min<int64_t>(max_issues, body.len / 2 + 1);
         int64_t kept = 0;
-        check(hl7c_validate_message(v.v, msg.m, r.counts.data(), nc, r.issues.data(), max_issues, &kept), "validate");
+        for (;;) {
+          r.counts.assign(static_cast<size_t>(nc), 0);
+          r.issues.resize(static_cast<size_t>(room));
+          check(hl7c_validate_message(v.v, msg.m, r.counts.data(), nc, r.issues.data(), room, &kept), "validate");
+          uint64_t sum = 0;
+          for (const auto n : r.counts) sum += n;
+          if (room >= max_issues || kept < room || sum <= static_cast<uint64_t>(kept)) break;
+          room = max_issues;
+        }
         r.issues.resize(static_cast<size_t>(kept));
         uint64_t total = 0;
         for (int32_t c = 0; c < nc; ++c) {
@@ -801,8 +816,6 @@ NB_MODULE(_core, m) {
           (hl7c_validate_severity(c) == HL7C_VALIDATE_ERROR ? r.errors : r.warnings) += static_cast<int64_t>(r.counts[static_cast<size_t>(c)]);
         }
         r.truncated = total > static_cast<uint64_t>(kept);
-        hl7c_span body{};
-        check(hl7c_message_body(msg.m, &body), "validate");
         r.base = body.ptr ? msg.off(body.ptr) : 0;
         return r;
       }, nb::arg("message"), nb::arg("max_issues") = 0);

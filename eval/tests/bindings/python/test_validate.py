@@ -60,6 +60,22 @@ def test_failed_parse_is_refused():
         hl7core.Validator().validate(RAW)
 
 
+# frugal: verifies ISS-456
+def test_huge_max_issues_on_a_small_message_reports_correctly():
+    v = hl7core.Validator()
+    m = hl7core.Message(RAW)
+    for big in (1 << 20, 1 << 19):
+        r = v.validate(m, big)
+        assert r.issues == ISSUES and not r.truncated and r.counts == {"required_missing": 1, "bad_nm": 4}
+    # a bare QRD segment (4 bytes) has 8 required_missing issues: more than body bytes / 2 + 1, so this takes the rerun at max_issues
+    body = b"MSH|^~\\&|A|B|C|D|20240101120000||ADT^A01|1|P|2.5.1\r" + b"QRD\r" * 50
+    assert len(body) // 2 + 1 < 8 * 50
+    r = v.validate(hl7core.Message(body), 1 << 20)
+    total = sum(r.counts.values())
+    assert total > len(body) // 2 + 1 and len(r.issues) == total and not r.truncated
+    assert r.issues == v.validate(hl7core.Message(body), total).issues   # same as a run sized to the exact count
+
+
 # frugal: verifies REQ-076
 def test_max_issues_cap_warns_and_still_validates():
     import warnings

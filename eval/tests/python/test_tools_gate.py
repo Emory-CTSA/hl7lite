@@ -269,6 +269,11 @@ def test_auto_rows_python_and_non_timed_reach_none():  # frugal: verifies ISS-34
     assert _auto(["eval/benches/runners/hl7core/hl7core_runner.cpp"])[0] == {r.name for r in gate.make_rows("keep")}
 
 
+def test_auto_rows_core_tests_are_not_timed_code():  # frugal: verifies ISS-454
+    names, why = _auto(["eval/tests/core/extract_test.cpp"])
+    assert names == set() and "non-timed" in why
+
+
 # ---------------------------------------------------------------- operation and store rows (ISS-435)
 def _kinds(files):
     return {pstat.kind(n) for n in _auto(files)[0]}

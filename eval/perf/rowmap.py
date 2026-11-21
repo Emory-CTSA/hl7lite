@@ -26,7 +26,8 @@ RULES = (
     # frugal: ISS-435  validate and its field rules: the validate rows only
     (("core/parse/validate.cpp", "core/parse/include/hl7core/parse/validate.hpp", "core/parse/dispatch/field_rules.cpp",
       "core/parse/dispatch/include/hl7core/parse/dispatch/field_rules.hpp", "core/generated/hl7/include/hl7core/generated/hl7/field_rules.hpp"), "validate"),
-    (("eval/benches/", "eval/perf/", "tools/", "docs/", "eval/tests/python/", "eval/tests/fixtures/", "eval/tests/bindings/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
+    # frugal: ISS-454  eval/tests/ as a whole (core C++ tests, support, python, fixtures, bindings): tests are not timed code
+    (("eval/benches/", "eval/perf/", "tools/", "docs/", "eval/tests/", ".frugal/", ".claude/", ".opencode/", "README.md", "AGENTS.md"), None),
 )
 
 

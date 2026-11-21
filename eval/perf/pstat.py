@@ -314,7 +314,10 @@ def stat(core, runner, args, corpus, tmp):
     st, js = tmp / "s", tmp / "r.json"
     subprocess.run(command(core, runner, args, corpus, st, js), capture_output=True, check=True)
     v = parse_perf(st.read_text())
-    rep = json.loads(js.read_text())[0]
+    for ev in ("instructions", "cycles"):   # frugal: ISS-455  `<not counted>`/`<not supported>` lines are skipped by parse_perf
+        if ev not in v:
+            sys.exit(f"pstat: perf did not count {ev} (<not counted> or <not supported>; no PMU access?)")
+    rep =json.loads(js.read_text())[0]
     n = rep["messages"] * (rep["passes"] + 1)
     return v["instructions"] / n, v["cycles"] / n
 

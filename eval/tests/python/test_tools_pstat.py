@@ -159,6 +159,17 @@ def test_stat_counts_per_message_per_pass_warm_up_included(tmp_path, monkeypatch
     assert pstat.stat(3, "runner", ["--task", "get"], "c.hl7", tmp_path) == (40.0, 20.0)
 
 
+# frugal: verifies ISS-455
+def test_stat_uncounted_event_exits_with_one_line(tmp_path, monkeypatch):
+    def fake_run(cmd, **kw):
+        Path(cmd[cmd.index("-o") + 1]).write_text("<not counted>,,instructions:u,0,0.00,,\n800,,cycles:u,1,100.00,,\n")
+        Path(cmd[cmd.index("--out") + 1]).write_text('[{"messages": 10, "passes": 3}]')
+    monkeypatch.setattr(pstat.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit) as e:
+        pstat.stat(3, "runner", ["--task", "get"], "c.hl7", tmp_path)
+    assert str(e.value.code).startswith("pstat: perf did not count instructions") and "\n" not in e.value.code
+
+
 def test_command_one_run_pinned_single_thread():
     cmd = pstat.command(6, "r", ["--task", "full-take"], "c.hl7", "s", "o.json")
     assert cmd[:3] == ["taskset", "-c", "6"] and cmd[cmd.index("-r") + 1] == "1"
