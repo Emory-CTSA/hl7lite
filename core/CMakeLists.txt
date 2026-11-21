@@ -49,7 +49,7 @@ function(hl7core_catch_tests target prefix)
         VERBATIM)
 endfunction()
 
-if(HL7CORE_BUILD_TESTS)   # every consumer (tests, Python _testing) is tests-only, so a wheel/sdist tree needs no eval/tests
+if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # hl7core_testing is tests-only (a wheel/sdist tree needs no eval/tests); the bench runner links hl7core_source_root
     add_subdirectory(${PROJECT_SOURCE_DIR}/eval/tests/support ${CMAKE_CURRENT_BINARY_DIR}/testing)   # ISS-182: fixtures live outside the library (step-10 S1)
 endif()
 if(HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH)   # Python alone needs no bench_c: _bench is built only with HL7CORE_BUILD_BENCH (ISS-313)

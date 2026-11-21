@@ -29,6 +29,7 @@
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/parse/validate.hpp"
 #include "hl7core/cabi/hl7core_c.h"   // frugal: ISS-435  --c-store
+#include "hl7core/testing/source_root.hpp"   // profile dirs from source_root() (no absolute path in this unit's compile command)
 #endif
 
 #if defined(HL7CORE_HAVE_AVX2) || defined(HL7CORE_HAVE_SSE2)
@@ -247,7 +248,7 @@ constexpr unsigned kTakeEvery = 512;
 
 std::shared_ptr<const hl7core::Site> full_site() {
     static std::shared_ptr<const hl7core::Site> p = [] {
-        std::ifstream f(std::string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
+        std::ifstream f((HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
         const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         const hl7core::LoadResult lr = hl7core::load_site(txt);
         if (!lr.ok()) { std::fprintf(stderr, "cannot load emory profile: %s\n", hl7core::site_err_name(lr.error.code)); std::exit(1); }
@@ -260,7 +261,7 @@ std::shared_ptr<const hl7core::Site> full_site() {
 // OBX-5 plan: na_f32 for NA in the waveform class, nm_f64 for every other NM/NA. A benchmark file, not a core path.
 std::shared_ptr<const hl7core::Site> extract_profile() {
     static std::shared_ptr<const hl7core::Site> p = [] {
-        std::ifstream f(std::string(HL7BENCH_PROFILES_DIR) + "/extract4.profile.json", std::ios::binary);
+        std::ifstream f((HL7CORE_BENCH_PROFILES_DIR) + "/extract4.profile.json", std::ios::binary);
         const std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         const hl7core::LoadResult lr = hl7core::load_site(txt);
         if (!lr.ok() || lr.site->value_rules.empty()) {
