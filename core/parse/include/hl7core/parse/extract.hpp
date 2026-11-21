@@ -328,6 +328,9 @@ class ParsePlanExtractor {
     // in place; never give another binding object the same address and version): the call then reuses the prepared index without
     // comparing (debug builds still compare and assert).
     std::uint64_t version = 0;
+    // frugal: ISS-416  the owner's identity of the batch passed to store_record (nonzero, never reused for another batch). With a nonzero
+    // version, a call with the same binding object, version and batch_id as the last successful one skips the binding check.
+    std::uint64_t batch_id = 0;
   };
   struct StoreResult {
     std::size_t typed = 0;    // plan entries stored in typed columns
@@ -589,6 +592,8 @@ class ParsePlanExtractor {
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
   std::vector<unsigned char> esc_;       // per item: effective scope
+  const StoreBinding* chk_sb_ = nullptr;   // frugal: ISS-416  store_record: the binding object, version and batch last checked OK
+  std::uint64_t chk_ver_ = 0, chk_batch_ = 0;
   std::vector<unsigned char> bind_seen_; // frugal: ISS-310  store_record's binding check: columns covered (member: no per-call allocation)
   std::vector<Group> groups_;
   std::size_t decodes_ = 0;

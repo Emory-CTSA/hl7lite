@@ -194,10 +194,19 @@ void resolve_text_items(ParsePlanExtractor::StoreBinding& sb, const RecordBatch&
 // frugal: ISS-310
 ParsePlanExtractor::StoreStatus ParsePlanExtractor::store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag,
                                                        BatchReport& rep, StoreCounts& counts, const RowMeta& meta) {
-  if (const StoreStatus s = check_binding(sb, b, text.size(), bind_seen_); s.error != StoreError::none) return s;
-  resolve_text_items(sb, b);
+  // frugal: ISS-416  same binding object, version and batch as the last successful call: nothing to check (a text above INT32_MAX takes the
+  // full check: its length range depends on the message)
+  const bool keyed = sb.version != 0 && sb.batch_id != 0;
+  const bool same = keyed && &sb == chk_sb_ && sb.version == chk_ver_ && sb.batch_id == chk_batch_ &&
+                    text.size() <= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  if (!same) {
+    chk_sb_ = nullptr;   // every failure path leaves the cache clear
+    if (const StoreStatus s = check_binding(sb, b, text.size(), bind_seen_); s.error != StoreError::none) return s;
+    resolve_text_items(sb, b);
+    if (keyed) chk_sb_ = &sb, chk_ver_ = sb.version, chk_batch_ = sb.batch_id;
+  }
   const Status ps = hl7core::parse(text, m);
-  if (!ps.ok()) return {StoreError::parse, static_cast<std::int64_t>(ps.pos)};
+  if (!ps.ok()) return chk_sb_ = nullptr, StoreStatus{StoreError::parse, static_cast<std::int64_t>(ps.pos)};
   begin(m);
   RowMeta rm = meta;
   rm.length = static_cast<std::int32_t>(text.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) ? 0 : text.size());   // unbound above INT32_MAX

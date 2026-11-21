@@ -35,6 +35,7 @@ struct hl7c_parse_plan_extractor {
   std::unique_ptr<hl7core::ParsePlanExtractor> ex;
   hl7core::ParsePlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_parse_plan_extractor_set_extras
   bool extras_set = false;                         // frugal: ISS-405  set_extras called (a column or HL7C_NO_EXTRAS); store needs it
+  std::uint64_t bound_batch = 0;                   // frugal: ISS-416  id of the batch sb.version was last checked for (hl7c_batch::id)
   hl7core::Message msg;
   hl7core::BatchReport rep;
   hl7core::ParsePlanExtractor::StoreCounts counts;
@@ -180,6 +181,11 @@ hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, 
   std::uint32_t row_tag = hl7core::ParsePlanExtractor::kNoRowTag;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
   if (!e->extras_set) return err(HL7C_E_BINDING, -1);   // frugal: ISS-405  set_extras never called
+  // frugal: ISS-416  the store resolves item kinds per batch in place: a new batch is a new binding version (sb.version != 0: prepared
+  // skips the item compare; every bind call bumps it)
+  // store_record skips the binding check for an unchanged (binding, version, sb.batch_id)
+  if (b->id != e->bound_batch) ++e->sb.version, e->bound_batch = b->id;
+  e->sb.batch_id = b->id;
   hl7core::RowMeta meta;
   meta.offset = source_offset;
   e->counters_stale = true;
@@ -436,6 +442,7 @@ hl7c_status hl7c_parse_plan_extractor_bind(hl7c_parse_plan_extractor* e, const c
   if (col < 0 || ncols < 1) return err(HL7C_E_RANGE, col);
   try {
     e->sb.items.push_back({tag, static_cast<unsigned>(field), static_cast<std::size_t>(col), static_cast<std::size_t>(ncols)});
+    ++e->sb.version;   // frugal: ISS-416
   } catch (...) {
     return err(HL7C_E_NOMEM, -1);
   }
@@ -455,6 +462,7 @@ hl7c_status hl7c_parse_plan_extractor_bind_kind(hl7c_parse_plan_extractor* e, in
   if (ncols != (kind == HL7C_ITEM_PARTITION_KEY ? 4 : 1)) return err(HL7C_E_RANGE, ncols);
   try {
     e->sb.items.push_back({0, 0, static_cast<std::size_t>(col), static_cast<std::size_t>(ncols), static_cast<std::uint8_t>(kind)});
+    ++e->sb.version;   // frugal: ISS-416
   } catch (...) {
     return err(HL7C_E_NOMEM, -1);
   }
@@ -498,6 +506,7 @@ hl7c_status hl7c_parse_plan_extractor_set_extras(hl7c_parse_plan_extractor* e, i
   // frugal: ISS-405  HL7C_NO_EXTRAS: the core's kNoExtras (no extras column)
   e->sb.extras_col = col == HL7C_NO_EXTRAS ? hl7core::ParsePlanExtractor::StoreBinding::kNoExtras : static_cast<std::size_t>(col);
   e->extras_set = true;
+  ++e->sb.version;   // frugal: ISS-416
   return ok();
   });
 }

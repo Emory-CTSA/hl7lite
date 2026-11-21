@@ -293,6 +293,46 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   CHECK(hl7c_parse_plan_extractor_create("{", -1, &bad).code == HL7C_E_SITE);
 }
 
+// frugal: verifies ISS-416
+TEST_CASE("c abi extractor: the versioned binding is re-checked per batch and after every bind change", "[capi]") {
+  const hl7c_column_spec three[] = {{"a", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"b", HL7C_T_UINT32, HL7C_T_UINT32, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "PID", 25, 0, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "SPM", 13, 1, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
+  const std::string t = "MSH|^~\\&|A|B|C|D|20240102030405||OUL^R22|1|P|2.6\rPID" + std::string(25, '|') + "7\rSPM" + std::string(13, '|') + "9\r";
+  const auto put = [&](hl7c_batch* b) { return hl7c_parse_plan_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), nullptr, 0).code; };
+  hl7c_batch *b3 = nullptr, *b2 = nullptr;
+  REQUIRE(hl7c_batch_create_columns(three, 3, &b3).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create_columns(three, 2, &b2).code == HL7C_OK);
+  CHECK(put(b3) == HL7C_OK);
+  CHECK(put(b3) == HL7C_OK);   // same (version, batch): cached
+  CHECK(put(b2) == HL7C_E_BINDING);   // another batch: re-checked (extras column 2 out of range)
+  CHECK(put(b3) == HL7C_OK);   // back to the first batch
+  // set_extras changes the binding between messages
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, HL7C_NO_EXTRAS).code == HL7C_OK);
+  CHECK(put(b3) == HL7C_E_BINDING);   // column 2 now uncovered
+  CHECK(put(b2) == HL7C_OK);
+  CHECK(put(b2) == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
+  CHECK(put(b2) == HL7C_E_BINDING);
+  CHECK(put(b3) == HL7C_OK);
+  // a freed batch's replacement (maybe at the same address) with another shape is re-checked
+  hl7c_batch_free(b3);
+  REQUIRE(hl7c_batch_create_columns(three, 2, &b3).code == HL7C_OK);
+  CHECK(put(b3) == HL7C_E_BINDING);
+  // bind adds an item: the same batch no longer fits (column 2 is covered twice)
+  hl7c_batch_free(b3);
+  REQUIRE(hl7c_batch_create_columns(three, 3, &b3).code == HL7C_OK);
+  CHECK(put(b3) == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "PID", 3, 2, 1).code == HL7C_OK);   // col 2 is also the extras column
+  CHECK(put(b3) == HL7C_E_BINDING);
+  hl7c_batch_free(b3);
+  hl7c_batch_free(b2);
+  hl7c_parse_plan_extractor_free(e);
+}
+
 // frugal: verifies ISS-394
 TEST_CASE("c abi: a LIST column's element must be fixed-width, string or bytes (RANGE at the column index)", "[capi]") {
   hl7c_batch* b = nullptr;

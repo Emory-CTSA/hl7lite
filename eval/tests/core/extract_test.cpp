@@ -4439,6 +4439,40 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   CHECK(lines.empty());
 }
 
+// frugal: verifies ISS-416
+TEST_CASE("store_record: a versioned binding is checked once per (version, batch_id); a bind or batch change is re-checked") {
+  using SB = ParsePlanExtractor::StoreBinding;
+  using SE = ParsePlanExtractor::StoreError;
+  const string text = msg("2.6", "OBX|1|NM|X^Y||12.5");
+  const ColumnDesc cols[] = {kF32[0], kExtras};
+  const ColumnDesc wide[] = {kF32[0], kF32[0], kExtras};
+  SB sb;
+  sb.items = {{kObx, 5, 0, 1}};
+  sb.extras_col = 1;
+  sb.version = 1;
+  sb.batch_id = 1;
+  Rig r;
+  RecordBatch b{cols}, w{wide};
+  ParsePlanExtractor::StoreCounts n;
+  const auto put = [&](RecordBatch& x) { return r.ex.store_record(text, r.m, x, sb, ParsePlanExtractor::kNoRowTag, r.rep, n).error; };
+  CHECK(put(b) == SE::none);
+  CHECK(put(b) == SE::none);   // cached
+  // another batch (new id) with a column no item covers: re-checked
+  sb.batch_id = 2;
+  CHECK(put(w) == SE::binding);
+  CHECK(put(w) == SE::binding);   // a failure leaves nothing cached
+  sb.batch_id = 1;
+  CHECK(put(b) == SE::none);
+  // a bind change with a version bump on the cached batch: re-checked (column 1 is covered twice)
+  sb.items.push_back({kObx, 5, 1, 1});
+  ++sb.version;
+  CHECK(put(b) == SE::binding);
+  sb.items.pop_back();
+  ++sb.version;
+  CHECK(put(b) == SE::none);
+  CHECK(b.rows() == 4);
+}
+
 // frugal: verifies ISS-310
 // frugal: verifies ISS-405
 TEST_CASE("store_record: the bind check (gap, overlap, extras, row-metadata type, record_length range) and text-item resolution") {
