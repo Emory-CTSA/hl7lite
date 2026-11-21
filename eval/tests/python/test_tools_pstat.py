@@ -150,6 +150,15 @@ def test_parse_perf_and_best_spread():
     assert pstat.best_spread([5.0, 3.0, 4.0]) == (3.0, 2.0)
 
 
+# frugal: verifies ISS-438
+def test_stat_counts_per_message_per_pass_warm_up_included(tmp_path, monkeypatch):
+    def fake_run(cmd, **kw):
+        Path(cmd[cmd.index("-o") + 1]).write_text("1600,,instructions:u,1,100.00,,\n800,,cycles:u,1,100.00,,\n")
+        Path(cmd[cmd.index("--out") + 1]).write_text('[{"messages": 10, "passes": 3}]')   # --min-passes 3: 3 measured + 1 warm-up
+    monkeypatch.setattr(pstat.subprocess, "run", fake_run)
+    assert pstat.stat(3, "runner", ["--task", "get"], "c.hl7", tmp_path) == (40.0, 20.0)
+
+
 def test_command_one_run_pinned_single_thread():
     cmd = pstat.command(6, "r", ["--task", "full-take"], "c.hl7", "s", "o.json")
     assert cmd[:3] == ["taskset", "-c", "6"] and cmd[cmd.index("-r") + 1] == "1"

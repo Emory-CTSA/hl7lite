@@ -233,9 +233,10 @@ def test_measure_reads_fake_perf_output(tmp_path, monkeypatch):
     """pstat.stat as gate.py calls it: perf -x, output and the runner's JSON -> per-message instructions and cycles."""
     def fake_run(cmd, **kw):
         Path(cmd[cmd.index("-o") + 1]).write_text("# started\n\n4000,,instructions:u,1,100.00,,\n3000,,cycles:u,1,100.00,,\n")
-        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"messages": 10}]))
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([{"messages": 10, "passes": 1}]))
     monkeypatch.setattr(pstat.subprocess, "run", fake_run)
-    assert pstat.stat(3, "runner", ["--task", "full-take"], "c.hl7", tmp_path) == (400.0, 300.0)
+    # frugal: verifies ISS-438  per message per pass: 10 messages x (1 measured + 1 warm-up pass)
+    assert pstat.stat(3, "runner", ["--task", "full-take"], "c.hl7", tmp_path) == (200.0, 150.0)
 
 
 # ---------------------------------------------------------------- --rows auto (ISS-349)

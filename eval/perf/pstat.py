@@ -1,4 +1,4 @@
-"""pstat.py A_RUNNER B_RUNNER [repeats] [nog1]: perf stat (instructions:u, cycles:u) per message, two hl7core_runner builds.
+"""pstat.py A_RUNNER B_RUNNER [repeats] [nog1]: perf stat (instructions:u, cycles:u) per message per pass, two hl7core_runner builds.
 
 Each row runs `perf stat -r 1` repeats times per side, A and B interleaved run by run (order alternating), pinned to the highest
 CPU this process may run on, one thread, --budget 0; prints the best (min) and spread (max - min) per side and B/A of the bests.
@@ -12,9 +12,10 @@ ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
 in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
+ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
-frugal: ISS-301, ISS-323, ISS-367, ISS-378, ISS-435
+frugal: ISS-301, ISS-323, ISS-367, ISS-378, ISS-435, ISS-438
 """
 import json
 import math
@@ -45,7 +46,7 @@ CFG = [("new g100", ["--task", "full-take", "--group", "100"]),  # engine flags:
 # are in every count (get on hl7-2-large times about 1/1000 of its run; on mixed about 1/8), so a change to the operation hides in it.
 # --reuse-parsed parses once per row (a plain get re-parses before each pass), so extra passes run over that one parse: reuse rows
 # get `--min-passes N` with N derived per row and corpus by op_passes() so the operation is OP_SHARE of the run (a pair then measures
-# the operation, not the parse). The instructions per message of such a row are N passes' worth; A/B ratios are unaffected.
+# the operation, not the parse). Counts are per message per pass (stat: the warm-up pass included, ISS-438); A/B ratios are unaffected.
 OP_SHARE = 0.75  # policy: the share of a reuse row's run time that is the timed operation
 OPS = [("parse", ["--task", "parse", "--group", "100"]),
        ("get", ["--task", "get", "--reuse-parsed", "--group", "100"]),
@@ -308,10 +309,13 @@ def command(core, runner, args, corpus, st, out):
 
 
 def stat(core, runner, args, corpus, tmp):
+    """(instructions, cycles) per message per pass. frugal: ISS-438  The runner reports `messages` per pass and `passes` measured
+    passes after one warm-up pass (eval/benches/runners/cpp/harness.hpp), so the count is over messages x (passes + 1)."""
     st, js = tmp / "s", tmp / "r.json"
     subprocess.run(command(core, runner, args, corpus, st, js), capture_output=True, check=True)
     v = parse_perf(st.read_text())
-    n = json.loads(js.read_text())[0]["messages"]
+    rep = json.loads(js.read_text())[0]
+    n = rep["messages"] * (rep["passes"] + 1)
     return v["instructions"] / n, v["cycles"] / n
 
 
