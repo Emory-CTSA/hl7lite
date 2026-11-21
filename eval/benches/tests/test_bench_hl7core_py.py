@@ -98,20 +98,29 @@ def test_hl7core_py_matches_oracle_on_first_300_corpus_heads():
 
 @pytest.mark.parametrize("task", ["parse", "tokenize"])
 def test_hl7core_py_parse_task_has_a_maker(monkeypatch, task):
-    """`parse` (the renamed tokenize, ISS-332) is the pure scan for hl7core-py too: the maker returned None for `parse` and the rows
-    were unsupported_op (operations_class_t1.md). A fake binding: no build needed."""
+    """`parse` (the renamed tokenize, ISS-332) is `Message.parse` on one reused handle for hl7core-py (ISS-434): the timed call re-parses the
+    record into the same Message and reports no counts (they are lexical, untimed). A fake binding: no build needed."""
     import types
-    calls = []
+    calls, made = [], []
+
+    class FakeMessage:
+        def __init__(self, data):
+            made.append(self)
+
+        def parse(self, data):
+            calls.append(data)
+
+        def __len__(self):
+            return 3
     hc = types.ModuleType("hl7core")
-    hc.load_site = lambda p: None
-    hc.Session = lambda prof: None
-    hb = types.SimpleNamespace(SCAN_MODES=("tokenize-pure",), scan_one=lambda m, md: (calls.append(md), (1, 0, 3, 0, 0, 0, 0))[1])
+    hc.Message = FakeMessage
     monkeypatch.setitem(__import__("sys").modules, "hl7core", hc)
-    monkeypatch.setattr(run_bench, "_scan_api", lambda: hb)
     fn = run_bench._make_hl7core_py(task)
     assert callable(fn)
-    fn("MSH|^~\\&|A\rPID|1")
-    assert calls == ["tokenize-pure"]
+    a, b = fn.prep("MSH|^~\\&|A\rPID|1"), fn.prep("MSH|x")  # latin-1 bytes, encoded outside the timer
+    assert a == b"MSH|^~\\&|A\rPID|1"
+    assert fn(a) == run_bench._NO_COUNTS and fn(b) == run_bench._NO_COUNTS
+    assert calls == [a, b] and len(made) == 1  # one handle, reused
 
 
 def test_hl7core_py_scan_is_a_separate_non_comparable_task():
@@ -251,7 +260,7 @@ def test_hl7core_py_obx_row_counting(tmp_path):
 def test_hl7core_py_counts_agree_across_group_sizes(tmp_path):
     pytest.importorskip("hl7core")
     _, lst = S.group_corpus(tmp_path)
-    for task in ("tokenize", "extract-scan"):  # frugal: verifies ISS-172  the grouped engine is the scan task
+    for task in ("extract-scan",):  # frugal: verifies ISS-172  the grouped engine is the scan task (tokenize is per message since ISS-434)
         seen = {}
         for g in (None, 1, 8, 512):
             r = S.group_child(tmp_path, lst, "hl7core-py", task, g)

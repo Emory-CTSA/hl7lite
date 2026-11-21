@@ -1,4 +1,4 @@
-"""ISS-219 (R23): Python glue overhead over the C ABI: pybind11 (_core today), nanobind (_core_nb), cffi ABI mode.
+"""ISS-219 (R23): Python glue overhead over the C ABI: _core (nanobind), nanobind (_core_nb), cffi ABI mode.
 
 Build first (see .frugal/plans/night/iss-219.md), then:  taskset -c 2 .venv/bin/python eval/benches/glue/glue_bench.py
 Per glue and corpus: add per message (group 1), add_list in groups of 100, then take() building numpy views of every
@@ -35,7 +35,7 @@ def _ext_path(mod) -> str:
 
 
 class PybindAdapter:
-    name = "pybind11"
+    name = "_core (nanobind)"
 
     def __init__(self, js: str):
         from hl7core import _core
@@ -204,7 +204,7 @@ def main() -> int:
         ref_take_ms = ref["take_us"] * n / 1e3
         print(f"\n{os.path.basename(corpus)}: {n} messages; C ref: add {ref['single_us']:.3f} us/msg, "
               f"add+report {ref['group_us']:.3f} us/msg, take {ref_take_ms:.4f} ms")
-        print(f"{'glue':<9} {'g1 us':>8} {'g1 ovh':>7} {'g100 us':>8} {'g100 ovh':>8} {'take ms':>8} {'take ovh':>8}")
+        print(f"{'glue':<17} {'g1 us':>8} {'g1 ovh':>7} {'g100 us':>8} {'g100 ovh':>8} {'take ms':>8} {'take ovh':>8}")
         tiny = [b"X"] * n
         tiny_chunks = [(k, tiny[k : k + 100]) for k in range(0, n, 100)]
         inf = float("inf")
@@ -220,15 +220,15 @@ def main() -> int:
         for cls in GLUES:
             b = best[cls.name]
             g1, g100, tk = b["g1"] * 1e6 / n, b["g100"] * 1e6 / n, b["take"] * 1e3
-            print(f"{cls.name:<9} {g1:8.3f} {g1 - ref['single_us']:7.3f} {g100:8.3f} {g100 - ref['group_us']:8.3f} "
+            print(f"{cls.name:<17} {g1:8.3f} {g1 - ref['single_us']:7.3f} {g100:8.3f} {g100 - ref['group_us']:8.3f} "
                   f"{tk:8.4f} {tk - ref_take_ms:8.4f}")
         print(f"isolated call cost (1-byte reject message; C ref add {ref['tiny_single_us']:.3f}, "
               f"add+report {ref['tiny_group_us']:.3f} us/msg):")
-        print(f"{'glue':<9} {'g1 us':>8} {'g1 ovh':>7} {'g100 us':>8} {'g100 ovh':>8}")
+        print(f"{'glue':<17} {'g1 us':>8} {'g1 ovh':>7} {'g100 us':>8} {'g100 ovh':>8}")
         for cls in GLUES:
             b = best[cls.name]
             t1, t100 = b["t1"] * 1e6 / n, b["t100"] * 1e6 / n
-            print(f"{cls.name:<9} {t1:8.3f} {t1 - ref['tiny_single_us']:7.3f} {t100:8.3f} "
+            print(f"{cls.name:<17} {t1:8.3f} {t1 - ref['tiny_single_us']:7.3f} {t100:8.3f} "
                   f"{t100 - ref['tiny_group_us']:8.3f}")
         digests = {cls.name: digest(cls, js, msgs, chunks) for cls in GLUES}
         same = len(set(digests.values())) == 1
@@ -242,14 +242,14 @@ def main() -> int:
 
     clib = os.path.join(BUILD, "libhl7core_c.so")
     rows = [
-        ("pybind11", load_ext_stmt("_core", _ext_path(_core)), [_ext_path(_core)], "core linked in"),
+        ("_core (nanobind)", load_ext_stmt("_core", _ext_path(_core)), [_ext_path(_core)], "core linked in"),
         ("nanobind", load_ext_stmt("_core_nb", _ext_path(_core_nb)), [_ext_path(_core_nb), clib], "+ libhl7core_c.so"),
         ("cffi", "import cffi_glue", [os.path.join(HERE, "cffi_glue.py"), clib], "+ libhl7core_c.so"),
     ]
     for name, stmt, files, note in rows:
         t = import_time(stmt, [HERE, BUILD], 5)
         sizes = [os.path.getsize(p) for p in files]
-        print(f"{name:<9} import {t * 1e3:6.2f} ms  glue {sizes[0] / 1024:7.1f} KiB  total {sum(sizes) / 1024:7.1f} KiB "
+        print(f"{name:<17} import {t * 1e3:6.2f} ms  glue {sizes[0] / 1024:7.1f} KiB  total {sum(sizes) / 1024:7.1f} KiB "
               f"({note})")
     print(f"\nPARITY {'same' if parity_ok else 'different'}")
     return 0 if parity_ok else 1

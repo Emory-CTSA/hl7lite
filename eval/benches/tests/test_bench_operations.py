@@ -128,11 +128,15 @@ def test_native_op_checksums_match_the_oracle_on_corpus_heads(name):
             assert _relation(name, task, f.stem, got[f.name], S.op_want(f, task) if task != "validate" else ""), (name, task, f.name, got[f.name])
 
 
-@pytest.mark.parametrize("name", ["python-hl7", "hl7apy"])
+@pytest.mark.parametrize("name", ["python-hl7", "hl7apy", "hl7core-py"])
 def test_python_op_checksums_match_the_oracle_on_fixtures(name):
     if name not in S._inproc():
         pytest.skip(f"{name} not installed")
+    if name == "hl7core-py" and not hasattr(__import__("hl7core"), "Message"):
+        pytest.skip("hl7core without Message (build bindings/python)")
     for task in run_bench.PY_TASKS[name]:
+        if (name, task) == ("hl7core-py", "parse"):
+            continue  # its timed call reports no counts (lexical, untimed): no op checksum of its own
         for f in OPS_FIX:
             recs = run_bench.load_records(str(S._fix(f)))
             got = run_bench.op_checksum(task, run_bench.MAKERS[name](task), recs)
@@ -620,6 +624,32 @@ def test_hl7core_validate_checksum_is_pinned():
     for f, p in zip(OPS_FIX, files):
         assert got[p.name] == (HL7CORE_VALIDATE[f], 0), (f, got[p.name])
         assert again[p.name] == got[p.name], (f, again[p.name])
+
+
+@pytest.mark.parametrize("task", ["get", "validate"])
+def test_hl7core_py_op_checksums_equal_the_cpp_runner(task):
+    """frugal: verifies ISS-434, verifies ISS-426  hl7core-py get / validate (Message.find_segment + get, Validator.validate) give the C++ runner's
+    `--op-checksum` (checksum and errors) on the fixtures and the corpus heads; get also equals the oracle; a rejected record is one error."""
+    if "hl7core-py" not in S._inproc() or not hasattr(__import__("hl7core"), "Message"):
+        pytest.skip("hl7core with Message not installed (build bindings/python)")
+    cmd = S._manifest_prefix("hl7core")
+    if cmd is None:
+        pytest.skip("hl7core runner not built")
+    fn = run_bench.MAKERS["hl7core-py"](task)
+    assert run_bench.op_checksum(task, fn, ["garbage"]) == ("0:0", 1)
+    fixtures = [S._fix(f) for f in OPS_FIX]
+    for files in (fixtures, S.corpus_heads()):
+        want = S.op_checksums("hl7core", cmd, task, files)
+        if not want:
+            pytest.skip("hl7core runner predates --op-checksum (rebuild it)")
+        for p in files:
+            recs = run_bench.load_records(str(p))
+            got = run_bench.op_checksum(task, fn, recs)
+            assert got == want[p.name], (task, p.name, got, want[p.name])
+            if task == "get":
+                assert got[0] == S.op_oracle(recs, "get"), (p.name, got)
+            elif files is fixtures:
+                assert got == (HL7CORE_VALIDATE[p.stem], 0), (p.name, got)
 
 
 @pytest.mark.parametrize("threads", [1, 2])

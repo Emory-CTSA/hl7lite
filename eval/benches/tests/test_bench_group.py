@@ -17,7 +17,7 @@ def test_default_group_is_per_message_and_only_full_is_grouped():
     for c in ("hl7core-py", "hl7core"):
         for t in ("tokenize", "extract-scan" if c == "hl7core-py" else "extract"):  # frugal: verifies ISS-172  hl7core-py extract is equal work, per message
             assert run_bench.stamp({"task": t}, c)["group"] == 1
-            assert (c, t) in run_bench.GROUPABLE
+            assert ((c, t) in run_bench.GROUPABLE) == ((c, t) != ("hl7core-py", "tokenize"))  # ISS-434  hl7core-py tokenize = one Message.parse per message
         assert run_bench.stamp({"task": "extract"}, c)["group"] == 1
         assert run_bench.stamp({"task": "full"}, c)["group"] == 512
     assert ("hl7core-py", "extract") not in run_bench.GROUPABLE

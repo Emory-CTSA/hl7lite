@@ -222,8 +222,12 @@ Per contestant:
   1.3.5 (`hl7apy/consts.py:75-77`; owner keeps TOLERANT): it raises its first error only, so `errors` = failing messages.
 - hl7lite 0.1.0/0.1.5/0.2.0: tree = HierarchicalMessage build + visit; get unsupported (`get_with_default` converts types; a raw read
   of the lossy nested lists would be our own logic); render none.
-- hl7core-py: parse (the pure scan, `tokenize-pure`; the maker took only `tokenize` before 2026-11-17, so its parse rows in
-  operations_class_t1.md are n/a) and extract; no message-level get, tree, render or validate call in the binding.
+- hl7core-py (ISS-434, ISS-426; the nanobind binding `hl7core.Message` / `hl7core.Validator`, REQ-077): parse = `Message.parse` on one reused handle (replaces
+  the `tokenize-pure` scan; per message, no `--group-size`; its segments/OBX stay lexical after the timer, rows measured with the scan mode are superseded by rerun);
+  get (partial, index-based as the C++ runner) = untimed `Message(raw)` + last-OBX index, timed `find_segment` + 6 `get`; validate (partial, core field rules,
+  NON-COMPARABLE) = untimed `Message(raw)`, timed `Validator.validate` + `report.errors` / `report.warnings`; extract = `EqExtract`. The record bytes are
+  handed over as latin-1 `bytes` in the untimed prep of get/validate (as the C++ runner's raw bytes; a `str` would be UTF-8 and change lengths); `parse` too (its prep encodes; the timed call is
+  `Message.parse(bytes)`). No tree or render call in the binding.
 - rust-hl7-2: all five (`get`, `tree()`, `validate()`, `to_er7`); MSH-1/MSH-2 nodes skipped in the visit; the timed visit sums each
   leaf's decoded text length, the er7 `escape` of each leaf runs in the checksum only (2026-11-17).
 - rust-er7: get = `query_path_raw`; tree = its owned tree (tree_in_parse: parse + visit timed, owner 2026-11-17); render = `to_er7`; no validation in the library.

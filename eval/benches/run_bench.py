@@ -45,9 +45,8 @@ SEMANTICS = {"tokenize": "tokenize/5", "extract": "extract/5", "extract-np": "ex
              "extract-bed": "extract-bed/1",  # frugal: ISS-296  C++ runner extract-bed rows (store_unbound in the row), never run here
              "full-take": "full-take/1",  # frugal: ISS-183  add per message + take every `group` messages (the take-cost sweep): NON-COMPARABLE
              "extract-scan": "extract-scan/1",  # frugal: ISS-172  hl7core-py f32 C ABI scan: NON-COMPARABLE with extract/3
-             # frugal: ISS-180  tokenize/4: no contestant counts values in the timer (hl7core-py now uses the pure scan mode);
-             # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE, also the fallback
-             # task of `tokenize` when the installed hl7core has no "tokenize-pure" mode (ABI 5 before ISS-180)
+             # frugal: ISS-180  tokenize/4: no contestant counts values in the timer (hl7core-py: Message.parse since ISS-434);
+             # tokenize-scan/1 = hl7core-py HL7C_SCAN_TOKENIZE (counts OBX-5 values in C++): NON-COMPARABLE
              "tokenize-scan": "tokenize-scan/1",
              # frugal: ISS-332  hl7-2's five operations (DES-054, SPEC.md "Operation tasks"); parse/N = the work of the tokenize tag
              # in TOKENIZE_AS_PARSE (`tokenize` stays an alias for one release: summarize.py reads its rows as parse by that map)
@@ -66,14 +65,16 @@ PREPARSED = ("get", "tree", "validate", "render")
 TASK_ALIAS = {"tokenize": "parse"}  # owner Q1: one release, then removed
 # frugal: ISS-332  operations each Python contestant runs (the manifest `tasks` of the external runners); others: unsupported_op
 PY_TASKS = {**{n: ("parse", "tree") for n in ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")},
-            "python-hl7": ("parse", "get", "tree", "render"), "hl7apy": OP_TASKS, "hl7core-py": ("parse",)}
+            "python-hl7": ("parse", "get", "tree", "render"), "hl7apy": OP_TASKS,
+            "hl7core-py": ("parse", "get", "validate")}  # frugal: ISS-434, ISS-426  the Message / Validator API (REQ-077, REQ-076)
 GLUE_CONTESTANTS = ("hl7core-cffi", "hl7core-nb")  # frugal: ISS-296  C ABI glue (eval/benches/glue), full-take only, run only when named
 GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512,
            ("hl7core-py", "full-rows"): 512}  # frugal: ISS-296  full-rows without --group-size: take every _TAKE_EVERY messages
 # frugal: ISS-166  tokenize/extract of hl7core-py and C++ hl7core are per message (group 1) by default; --group-size N [N ...]
 # sets the messages per call (the sweep). Only these pairs group; every other contestant/task ignores the option.
 # frugal: ISS-172  hl7core-py `extract` is equal work per message (extract/3, no sweep); its scan engine is `extract-scan`
-GROUPABLE = frozenset({("hl7core-py", "tokenize"), ("hl7core-py", "parse"), ("hl7core", "parse"), ("hl7core-py", "tokenize-scan"), ("hl7core-py", "extract-scan"), ("hl7core", "tokenize"), ("hl7core", "extract"),
+GROUPABLE = frozenset({("hl7core", "parse"),  # frugal: ISS-434  hl7core-py parse/tokenize = one Message.parse per message: not grouped
+                       ("hl7core-py", "tokenize-scan"), ("hl7core-py", "extract-scan"), ("hl7core", "tokenize"), ("hl7core", "extract"),
                        ("hl7core-py", "full-take"), ("hl7core", "full-take"),  # frugal: ISS-183
                        ("hl7core-py", "full-rows"),  # frugal: ISS-296  take interval = group size
                        *((g, "full-take") for g in GLUE_CONTESTANTS)})
@@ -697,13 +698,6 @@ def _scan_api():
     return hc if hasattr(hc, "scan") else None
 
 
-def _pure_scan_available():
-    """frugal: ISS-180  True when the installed hl7core accepts scan mode "tokenize-pure" (segments only, no value work; not
-    detectable by abi_version: the scan module lists its modes in SCAN_MODES, absent on older builds)."""
-    hb = _scan_api()
-    return hb is not None and "tokenize-pure" in getattr(hb, "SCAN_MODES", ())
-
-
 def _full_take_fn(add, take_touch):  # frugal: ISS-296
     """full-take/1 for any Session-like contestant: one timed call = `add(m)` per message of the chunk (truthy = rejected, counted),
     then one take() whose every column view is touched (`take_touch()`). Called per message when the group is 1."""
@@ -755,13 +749,53 @@ def _make_glue(task):  # frugal: ISS-296
     return _full_take_fn(add, take_touch)
 
 
+_WARM_MSG = "MSH|^~\\&|A|B|C|D|20250101120000||ADT^A01|1|P|2.5"  # the reused Message's first content (parse replaces it)
+
+
+def _make_hl7core_py_message(hc, task):
+    """frugal: ISS-434, ISS-426  hl7core-py parse/tokenize, get and validate over `hl7core.Message` / `hl7core.Validator` (REQ-077, REQ-076), as the
+    C++ runner's tasks. parse: one reused Message, `Message.parse(latin-1 bytes of the record)` (encoded in the untimed prep) and its segment count into a sink (segments/OBX are lexical after the
+    timer: _COUNT_FN). get/validate: the parse is `prep` (untimed; latin-1 bytes, the raw bytes the C++ runner reads, so lengths agree; a rejected record
+    raises MessageError = one error); get times find_segment of MSH/PID/PV1/OBR + 6 `Message.get` (the last OBX's index counted in prep);
+    validate times `Validator.validate` with the counts-only report (errors, warnings)."""
+    if task in ("tokenize", "parse"):
+        msg, sink = hc.Message(_WARM_MSG), [0]
+
+        def parse(m):
+            msg.parse(m)
+            sink[0] += len(msg)
+            return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
+        parse.prep = lambda raw: raw.encode("latin-1")  # untimed (_work): the timed call is Message.parse(bytes) only; a rejected record raises in the timed call
+        return parse
+
+    def prep(raw):
+        msg = hc.Message(raw.encode("latin-1"))
+        last, i = -1, msg.find_segment("OBX")
+        while i >= 0:
+            last, i = i, msg.find_segment("OBX", i + 1)
+        return msg, last
+
+    if task == "get":
+        def get(x):
+            msg, last = x
+            f, g = msg.find_segment, msg.get
+            _get_sink((g(f("MSH"), 10), g(f("PID"), 3, 1, 1), g(f("PID"), 5, 1, 1), g(f("PV1"), 3), g(f("OBR"), 4, 1, 1), g(last, 5)))
+        return _op(prep, get)
+    validator = hc.Validator()
+
+    def validate(x):
+        r = validator.validate(x[0])
+        _OPS[0] += r.errors
+        _OPS[1] += r.warnings
+    return _op(prep, validate)
+
+
 _GLUE_NAME = [None]  # the glue contestant of this child (set by _child_run)
 
 
 def _make_hl7core_py(task):
-    """hl7core Python binding (hl7core.Session, profiles/sites/emory.profile.json). tokenize (ISS-180, tokenize/4) = the pure scan
-    mode (parse + segment count, no value work; None when the installed build lacks it, see child_run: the row is then the
-    non-comparable task tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++). extract-scan (ISS-157) = the C++
+    """hl7core Python binding (hl7core.Session, profiles/sites/emory.profile.json). parse/tokenize, get and validate (ISS-434, ISS-426) are
+    _make_hl7core_py_message (Message / Validator). tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++. extract-scan (ISS-157) = the C++
     runner's extract task: messages gathered, every _TAKE_EVERY one hl7core_bench.scan() (C++ parse and walk, no rows; extract also
     decodes the NM/NA OBX-5 numbers), counts and errors aggregated per group (_EXTRA_COUNTS, _EXTRA_ERRS); full-rows =
     Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (patient_to_bed included;
@@ -771,6 +805,8 @@ def _make_hl7core_py(task):
     (full-rows) or is counted as an error (grouped tasks). full's segments/obx are lexical on the raw text (SPEC.md)."""
     import numpy as np
     import hl7core as hc
+    if task in ("tokenize", "parse", "get", "validate"):  # frugal: ISS-434, ISS-426  the Message / Validator API: no Session
+        return _make_hl7core_py_message(hc, task)
     prof = hc.load_site(ROOT / "profiles" / "sites" / "emory.profile.json")
     sess = hc.Session(prof)
     hb = _scan_api()  # frugal: ISS-184  None: no scan hooks installed (the scan tasks are then unsupported)
@@ -867,26 +903,6 @@ def _make_hl7core_py(task):
             full_rows.group, full_rows.batch = _GROUP[0], batch
         return full_rows
 
-    def make_scan_pure():  # frugal: ISS-180  tokenize/4: parse only; segments/obx are counted lexically after the timer
-        one = getattr(hb, "scan_one", None) or (lambda m, md: hb.scan([m], md))
-
-        def fn(m):
-            c = one(m, "tokenize-pure")  # (messages, errors, segments, 0, 0, 0, 0)
-            if c[1]:
-                raise ValueError("rejected")
-            sink[0] += c[2]  # as the C++ runner's g_sink: the parse result is consumed, nothing else is read
-            return _NO_COUNTS  # counted outside the timer (_COUNT_FN)
-
-        def batch(chunk):  # -> errors of the group
-            c = hb.scan(chunk, "tokenize-pure")
-            sink[0] += c.segments
-            return c.errors
-
-        fn.group, fn.batch = _GROUP[0], batch
-        return fn
-
-    if task in ("tokenize", "parse"):  # frugal: ISS-180  None (unsupported) on a build without the pure mode: child_run relabels to tokenize-scan
-        return make_scan_pure() if _pure_scan_available() else None
     if task in ("tokenize-scan", "extract-scan") and hb is None:
         return None
     if task == "tokenize-scan":  # frugal: ISS-180  HL7C_SCAN_TOKENIZE counts OBX-5 values in C++: NON-COMPARABLE (tokenize-scan/1)
@@ -1219,8 +1235,6 @@ def _child_run(a):
     _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in PREPARSED  # frugal: ISS-372
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
     _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
-    if a.contestant == "hl7core-py" and a.task in ("tokenize", "parse") and not _pure_scan_available():
-        a.task = "tokenize-scan"  # frugal: ISS-180  installed hl7core predates the pure mode: the old value-counting scan, labelled non-comparable
     if a.task == "records":  # frugal: ISS-167  equal-work records: glue in eval/benches/records_glue.py (None = cannot meet it)
         records_glue = _records_glue()
         if a.contestant in BASELINES:
