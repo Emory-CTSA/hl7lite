@@ -83,29 +83,42 @@ bool g_bed = false;           // frugal: ISS-218  --extract-bed: the extract tas
 bool g_cstore = false;        // frugal: ISS-435  --c-store: the extract task stores each message through the C ABI (hl7c_parse_plan_extractor_store), binding once per worker
 std::atomic<unsigned long long> g_bed_rows{0}, g_bed_msgs{0}, g_bed_typed{0}, g_bed_extras{0};   // frugal: ISS-218  all passes, all threads
 #if !HL7CORE_RUNNER_LEGACY_LIB
-// frugal: ISS-435  --c-store worker state: one C extractor bound once (OBX-5 float, MSH-7 time, extras: the capi_test binding), one batch replaced every
-// g_take_every messages. The loop gates the per-store-call cost (the binding check, ISS-416 / I6).
+// frugal: ISS-435  --c-store worker state: one C extractor bound once, row segment OBX (one row per OBX, as real use captures every OBX): OBX-5 float,
+// MSH-7 time (3 columns), OBX-3 dictionary index (HL7C_ITEM_DICT_OBX3), extras for what is unbound; one batch replaced every g_take_every messages.
+// The loop gates the per-store-call cost (the binding check, ISS-416 / I6). Rows and messages are summed when a batch is replaced or the worker ends.
+std::atomic<unsigned long long> g_cstore_rows{0}, g_cstore_msgs{0};
 struct CStore {
     hl7c_parse_plan_extractor* e = nullptr;
     hl7c_batch* b = nullptr;
     unsigned n = 0;
     static constexpr hl7c_column_spec kCols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, 1},
                                                  {"p", HL7C_T_UINT8, HL7C_T_UINT8, 1}, {"z", HL7C_T_INT16, HL7C_T_INT16, 1},
-                                                 {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+                                                 {"obx3", HL7C_T_UINT16, HL7C_T_UINT16, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
     static constexpr int32_t kN = int32_t(sizeof kCols / sizeof kCols[0]);
     CStore() {
         const bool ok = hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK && hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK &&
-                        hl7c_parse_plan_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK && hl7c_parse_plan_extractor_set_extras(e, kN - 1).code == HL7C_OK &&
+                        hl7c_parse_plan_extractor_bind(e, "MSH", 7, 1, 3).code == HL7C_OK &&
+                        hl7c_parse_plan_extractor_bind_kind(e, HL7C_ITEM_DICT_OBX3, 4, 1).code == HL7C_OK &&
+                        hl7c_parse_plan_extractor_set_dictionaries(e, 1).code == HL7C_OK && hl7c_parse_plan_extractor_set_extras(e, kN - 1).code == HL7C_OK &&
                         hl7c_batch_create_columns(kCols, kN, &b).code == HL7C_OK;
         if (!ok) { std::fprintf(stderr, "--c-store: binding failed\n"); std::exit(1); }
     }
     CStore(const CStore&) = delete;
     CStore& operator=(const CStore&) = delete;
-    ~CStore() { hl7c_batch_free(b); hl7c_parse_plan_extractor_free(e); }
+    ~CStore() {
+        flush();
+        hl7c_batch_free(b);
+        hl7c_parse_plan_extractor_free(e);
+    }
+    void flush() {   // the batch's rows and the messages stored into it
+        g_cstore_rows.fetch_add(static_cast<unsigned long long>(hl7c_batch_row_count(b)), std::memory_order_relaxed);
+        g_cstore_msgs.fetch_add(n, std::memory_order_relaxed);
+        n = 0;
+    }
     bool store(sv rec) {
-        if (hl7c_parse_plan_extractor_store(e, b, rec.data(), static_cast<std::int64_t>(rec.size()), nullptr, 0).code != HL7C_OK) return false;
+        if (hl7c_parse_plan_extractor_store(e, b, rec.data(), static_cast<std::int64_t>(rec.size()), "OBX", 0).code != HL7C_OK) return false;
         if (++n >= g_take_every) {   // a new batch, as a take hands one out
-            n = 0;
+            flush();
             hl7c_batch_free(b);
             b = nullptr;
             hl7c_batch_create_columns(kCols, kN, &b);
@@ -982,6 +995,9 @@ int main(int argc, char** argv) {
     if (g_bed)   // frugal: ISS-218  over all passes (warm-up included): rows per message is the comparable figure
         std::fprintf(stderr, "extract-bed: store_unbound=%d all-pass msgs=%llu rows=%llu rows/msg=%.3f typed=%llu extras=%llu\n", g_store_unbound ? 1 : 0, g_bed_msgs.load(), g_bed_rows.load(),
                      g_bed_msgs ? double(g_bed_rows) / double(g_bed_msgs) : 0.0, g_bed_typed.load(), g_bed_extras.load());
+    if (g_cstore)   // frugal: ISS-435  all passes, all threads: rows per message is the comparable figure
+        std::fprintf(stderr, "c-store: all-pass msgs=%llu rows=%llu rows/msg=%.3f\n", g_cstore_msgs.load(), g_cstore_rows.load(),
+                     g_cstore_msgs ? double(g_cstore_rows) / double(g_cstore_msgs) : 0.0);
     if (g_bed)   // frugal: ISS-228  by batch shape, the rows of one message go to one shape
         std::fprintf(stderr, "extract-bed shape: all-pass float rows=%llu list rows=%llu\n", g_bed_rows_shape[0].load(), g_bed_rows_shape[1].load());
 #if !HL7CORE_RUNNER_LEGACY_LIB

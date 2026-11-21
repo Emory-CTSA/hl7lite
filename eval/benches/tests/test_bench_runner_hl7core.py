@@ -153,6 +153,23 @@ def test_cpp_bed_msh9_trigger_event_typed_on_v25(tmp_path):  # frugal: verifies 
 
 
 @pytest.mark.skipif(not S.CPP_RUNNER.exists(), reason=S.CPP_RUNNER_MISSING)
+def test_cpp_c_store_makes_one_row_per_obx(tmp_path):  # frugal: verifies ISS-435
+    """--c-store stores with row segment OBX: every OBX is a row (not one row per message), across batch swaps (--group 1)."""
+    head = "MSH|^~\\&|APP|FAC|RCV|FAC|20200101120000||ORU^R01|X%d|P|2.5\r"
+    obx = "OBX|%d|NM|8867-4^HR^LN||60|bpm||||||20200101120000\r"
+    msgs = [head % 1 + obx % 1, head % 2 + "".join(obx % i for i in (1, 2, 3))]
+    f = tmp_path / "c.hl7"
+    f.write_bytes("\n\n".join(msgs).encode() + b"\n\n")
+    p = subprocess.run([str(S.CPP_RUNNER), "--task", "extract", "--c-store", "--corpus", str(f), "--threads", "1", "--budget", "0", "--group", "1",
+                        "--out", str(tmp_path / "r.json")], capture_output=True, text=True, timeout=120)
+    m = re.search(r"^c-store: all-pass msgs=(\d+) rows=(\d+) rows/msg=([\d.]+)$", p.stderr, re.M)
+    assert m, p.stderr
+    passes = int(m[1]) // len(msgs)
+    assert passes >= 1 and int(m[1]) == passes * len(msgs)
+    assert int(m[2]) == passes * 4   # 1 + 3 OBX segments per pass
+
+
+@pytest.mark.skipif(not S.CPP_RUNNER.exists(), reason=S.CPP_RUNNER_MISSING)
 @pytest.mark.parametrize("bad", [["--old-session"], ["--new-session"], ["--no-such-flag"], ["--f32"], ["stray.hl7"], ["--out"]])
 def test_cpp_runner_rejects_unknown_arguments(tmp_path, bad):  # frugal: verifies ISS-235
     """An unknown, removed or valueless argument exits 2 with one stderr line, before any run (no report written)."""
