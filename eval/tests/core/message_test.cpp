@@ -553,6 +553,58 @@ TEST_CASE("find_segment: first match, from, absent name in a 600-segment message
   CHECK(e.find_segment(segment_tag("MSH")) == SIZE_MAX);
 }
 
+// frugal: verifies ISS-436
+TEST_CASE("find_segment: every from, first/last/absent/repeated names, after copy, clear and re-parse, every scan kernel") {
+  string big = "MSH|^~\\&|A\rPID|1";
+  for (int i = 0; i < 300; ++i) big += "\rOBR|" + std::to_string(i) + "\rOBX|1\rNTE|x";
+  big += "\rZLAST|1\rOB\rOBX";  // a name over 4 bytes, a short name, a last segment without a field separator
+  const string small = "MSH|^~\\&|B\r\rPV1|1\n\nOBX|2";
+  const char* const names[] = {"MSH", "PID", "OBR", "OBX", "NTE", "PV1", "OB", "ZLAS", "EVN"};
+  const auto ref = [](const Message& m, const char* n, std::size_t from) {  // the segment_name scan find_segment replaces
+    for (std::size_t i = from; i < m.segment_count(); ++i)
+      if (m.segment_name(i) == n) return i;
+    return std::size_t(SIZE_MAX);
+  };
+  const auto agree = [&](const Message& m) {
+    for (const char* n : names) {
+      const std::uint32_t t = pack_segment_tag(n);
+      for (std::size_t from = 0; from <= m.segment_count() + 1; ++from) {
+        INFO(n << " from " << from);
+        CHECK(m.find_segment(t, from) == ref(m, n, from));
+      }
+    }
+  };
+  for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+    if (!detail::scan_available(k)) continue;
+    Message m;
+    REQUIRE(detail::parse_as(k, big, m).ok());
+    agree(m);
+    CHECK(m.find_segment(segment_tag("OBX")) == 3);
+    CHECK(m.find_segment(segment_tag("OBX"), m.segment_count() - 1) == m.segment_count() - 1);
+    CHECK(m.find_segment(segment_tag("ZLAS")) == SIZE_MAX);
+    const Message c = m;  // a copy keeps the lookup
+    agree(c);
+    REQUIRE(detail::parse_as(k, small, m).ok());  // a shorter re-parse into the same storage
+    agree(m);
+    CHECK(m.find_segment(segment_tag("PV1")) == 1);
+    CHECK(m.find_segment(segment_tag("OBR")) == SIZE_MAX);
+    m.clear();
+    CHECK(m.find_segment(segment_tag("MSH")) == SIZE_MAX);
+    agree(c);
+    // segment starts at every offset of a vector block and in the last four bytes of the body (heads read past the end are zero),
+    // with few segments (body scan) and with many (head array)
+    for (const int reps : {1, 40})
+      for (std::size_t pad = 0; pad < 80; ++pad)
+        for (const char* tail : {"\rPV1", "\rPV1|", "\rOB", "\rO", "\rPV1\rOB", "\rOBX|1\rPV1"}) {
+          INFO("reps " << reps << " pad " << pad << " tail " << tail);
+          string text = "MSH|^~\\&|" + string(pad, 'x');
+          for (int r = 0; r < reps; ++r) text += "\rOBX|2\rNTE";
+          REQUIRE(detail::parse_as(k, text + tail, m).ok());
+          agree(m);
+        }
+  }
+}
+
 // frugal: verifies ISS-382
 TEST_CASE("find_segment agrees with a scan using segment_name on fixtures, in every scan kernel") {
   const char* const names[] = {"MSH", "PID", "PV1", "OBX", "OBR", "NTE", "EVN", "ZZZ"};

@@ -162,23 +162,52 @@ class Message {
     return tag_len(t) == nl ? t : 0;
   }
   // Index of the first segment at or after `from` whose exact_tag() equals `tag` (segment_tag("PV1")), or SIZE_MAX if
-  // none; tag 0 never matches. A linear scan: the first bytes of each segment filter, is_segment() confirms.
+  // none; tag 0 never matches. A linear scan over the segments' first four bytes: from one compact array kept by the parse for a
+  // message over one cache line of them (an absent name then reads 4 bytes per segment, not the body), else from the body; is_segment()
+  // confirms.
   // frugal: ISS-382
   std::size_t find_segment(std::uint32_t tag, std::size_t from = 0) const {
     if (tag == 0) return SIZE_MAX;
     const std::uint32_t nl = tag_len(tag);
     const std::uint32_t mask = nl >= 4 ? ~0u : (1u << (8 * nl)) - 1u;
-    const std::uint32_t* const sb = seg_begin_.data();
-    const char* const b = body_.data();
-    const std::size_t bn = body_.size();
-    for (std::size_t i = from, n = seg_begin_.size(); i < n; ++i) {
-      const std::size_t p = sb[i];
-      if (p + 4 <= bn) {  // the first four bytes filter
-        std::uint32_t w;
-        std::memcpy(&w, b + p, 4);
-        if ((w & mask) != tag) continue;
+    // frugal: ISS-436  the compact head array filters 16 segments per step (GCC/Clang vector extension: AVX2 or SSE2 compares,
+    // whichever -march gives), is_segment() confirms a candidate
+    const std::size_t n = seg_begin_.size();
+    std::size_t i = from;
+    if (i >= n) return SIZE_MAX;
+    if (seg_head_.size() != n) {  // a small message: no head array, the first four body bytes filter
+      const std::uint32_t* const sb = seg_begin_.data();
+      const char* const b = body_.data();
+      const std::size_t bn = body_.size();
+      for (; i < n; ++i) {
+        const std::size_t p = sb[i];
+        if (p + 4 <= bn) {
+          std::uint32_t w;
+          std::memcpy(&w, b + p, 4);
+          if ((w & mask) != tag) continue;
+        }
+        if (is_segment(i, tag)) return i;
       }
-      if (is_segment(i, tag)) return i;
+      return SIZE_MAX;
+    }
+    const std::uint32_t* const h = seg_head_.data();
+    typedef std::uint32_t V8 __attribute__((vector_size(32)));
+    const V8 vm = {mask, mask, mask, mask, mask, mask, mask, mask}, vt = {tag, tag, tag, tag, tag, tag, tag, tag};
+    for (; n - i >= 16; i += 16) {
+      V8 a, b;
+      std::memcpy(&a, h + i, sizeof a);
+      std::memcpy(&b, h + i + 8, sizeof b);
+      const auto e = ((a & vm) == vt) | ((b & vm) == vt);
+      std::uint64_t q[4];
+      static_assert(sizeof e == sizeof q);
+      std::memcpy(q, &e, sizeof q);
+      if (((q[0] | q[1]) | (q[2] | q[3])) == 0) continue;
+      for (std::size_t c = i; c < i + 16; ++c) {
+        if ((h[c] & mask) == tag && is_segment(c, tag)) return c;
+      }
+    }
+    for (; i < n; ++i) {
+      if ((h[i] & mask) == tag && is_segment(i, tag)) return i;
     }
     return SIZE_MAX;
   }
@@ -274,7 +303,7 @@ class Message {
   // frugal: ISS-397  clear() and free the index buffers (their capacity is otherwise kept for the next parse); index_bytes() is that capacity
   void release_index();
   std::size_t index_bytes() const {
-    return (seg_begin_.capacity() + seg_end_.capacity() + seg_term_.capacity() + first_.capacity() + field_begin_.capacity() +
+    return (seg_begin_.capacity() + seg_end_.capacity() + seg_term_.capacity() + seg_head_.capacity() + first_.capacity() + field_begin_.capacity() +
             seg_rep_.capacity()) * sizeof(std::uint32_t);
   }
 
@@ -330,6 +359,10 @@ class Message {
   bool rep_any_ = false, rep_all_ = false;
   detail::IndexBuf seg_rep_;
   void fill_rep(std::size_t ek);
+  // frugal: ISS-436  the first four bytes of each segment (zero past the body end), so find_segment filters without touching the body;
+  // filled by fill_heads() only for a message over one cache line of heads, else empty
+  detail::IndexBuf seg_head_;
+  void fill_heads();
 };
 
 // Packs up to four ASCII characters the way Message::tag() does: segment_tag("OBX").

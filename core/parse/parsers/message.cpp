@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <new>
 
 #if defined(HL7CORE_HAVE_SSE2) || defined(HL7CORE_HAVE_AVX2)
 #include <immintrin.h>
@@ -29,6 +30,7 @@ void Message::clear() {
   seg_begin_.clear();
   seg_end_.clear();
   seg_term_.clear();
+  seg_head_.clear();
   first_.clear();
   field_begin_.clear();
   has_escape_ = false;
@@ -41,6 +43,7 @@ void Message::release_index() {
   seg_begin_ = {};
   seg_end_ = {};
   seg_term_ = {};
+  seg_head_ = {};
   first_ = {};
   field_begin_ = {};
   seg_rep_ = {};
@@ -125,6 +128,41 @@ struct Avx2Scan {
 // uninitialised, reused storage: capacity is checked once per vector block (a block adds at most kW tokens and kW/2
 // segment entries). Vector blocks never read past the buffer; the tail is scalar. seg_term_ is filled in a short pass
 // after the scan (the rest is still written in one pass).
+// The first four bytes at p packed little-endian, zero past the end n (seg_head_; the bytes are not masked to the name).
+// frugal: ISS-436
+static inline std::uint32_t head4(const char* base, std::size_t p, std::size_t n) {
+  std::uint32_t w = 0;
+  if (p + 4 <= n) [[likely]] {
+    std::memcpy(&w, base + p, 4);
+    return w;
+  }
+  for (std::size_t j = 0; p + j < n; ++j) w |= static_cast<std::uint32_t>(static_cast<unsigned char>(base[p + j])) << (8 * j);
+  return w;
+}
+
+// Up to one cache line of heads the body scan of find_segment costs about what filling them would.
+#ifdef __cpp_lib_hardware_interference_size
+constexpr std::size_t kHeadMin = std::hardware_constructive_interference_size / sizeof(std::uint32_t);
+#else
+constexpr std::size_t kHeadMin = 64 / sizeof(std::uint32_t);
+#endif
+
+// frugal: ISS-436  seg_head_ after the scan, one tight pass over seg_begin_ (an AVX2 gather costs more cycles than it saves instructions), for a message with more
+// segments than kHeadMin; a smaller message keeps seg_head_ empty and find_segment reads the body.
+void Message::fill_heads() {
+  const std::size_t ns = seg_begin_.size(), n = body_.size();
+  const std::uint32_t* const sb = seg_begin_.data();
+  const char* const base = body_.data();
+  seg_head_.reserve(ns, 0);
+  std::uint32_t* const sh = seg_head_.data();
+  std::size_t hc = ns;  // segments [0, hc) start at least four bytes before the end: a plain load each
+  while (hc > 0 && sb[hc - 1] + 4 > n) --hc;
+  std::size_t j = 0;
+  for (; j < hc; ++j) std::memcpy(sh + j, base + sb[j], 4);
+  for (; j < ns; ++j) sh[j] = head4(base, sb[j], n);
+  seg_head_.set_size(ns);
+}
+
 // frugal: DES-019
 template <class V, bool Esc>
 Status Message::parse_impl(std::string_view in, Message& m) {
@@ -198,6 +236,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     m.rep_all_ = !Esc;  // frugal: ISS-163
     m.rep_any_ = Esc && body.find(s.rep, ek) != std::string_view::npos;
     if (m.rep_any_) m.fill_rep(ek);
+    if (m.seg_begin_.size() > kHeadMin) m.fill_heads();  // frugal: ISS-436
     return {};
   } else {
     constexpr std::size_t kSegSlack = V::kW / 2 + 3;  // entries one block (or the tail) may add, plus fi[nseg]
@@ -322,6 +361,7 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     m.rep_all_ = !Esc;  // frugal: ISS-163
     m.rep_any_ = Esc && (rep_first != 0 || V::acc_any(racc));
     if (m.rep_any_) m.fill_rep(ek);
+    if (nseg > kHeadMin) [[unlikely]] m.fill_heads();  // frugal: ISS-436
     return {};
   }
 }
