@@ -41,7 +41,9 @@ namespace hl7core {
   X(no_period, 0) /* counted (ABI 5 additive, ISS-143): a waveform sample OBX after the last period OBX of its OBR (null sample_period_ms) */ \
   X(period_unit, 0) /* counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null) */ \
   X(skipped_obx, 0) /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */ \
-  X(too_large, 1) /* reject (ISS-397): a message over SessionOptions::max_message_bytes (opt-in), before any parse */
+  X(too_large, 1) /* reject (ISS-397): a message over SessionOptions::max_message_bytes (opt-in), before any parse */ \
+  X(duplicate_segment, 0) /* counted (ISS-439): a repeated MSH, PID, PV1 or EVN whose values are not extracted (an A17's second PID/PV1 pair is), per segment */ \
+  X(mrg_ignored, 0) /* counted (ISS-439): an MRG segment of an ADT message (A34/A40 merges are not applied), per segment */
 // frugal: ISS-225
 enum class SessionErr : int {
 #define HL7CORE_X(n, rej) n,

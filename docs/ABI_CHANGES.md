@@ -80,6 +80,9 @@ skipped from ABI 8 on.
   (`hl7c_validate_issue` = core `ValidationIssue`, 12 bytes, offsets into `hl7c_message_body`), truncated when the counts sum
   exceeds `kept`; never allocates. `HL7C_ENUM_VALIDATE = 12` names the codes (0 "unknown_version" .. 14 "bad_cq"). A
   corrupted built-in field-rule table aborts in the core (`FieldRuleTable::builtin`), so `_create` fails only on the ISA check.
+- Added, session error codes (ISS-439; additive within ABI 8, appended: no earlier code moves): 17 `duplicate_segment`, 18
+  `mrg_ignored` (`hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, i)`, counters `errors.<name>`). Behavior: an ADT^A17 gives an adt_event
+  and a patient_to_bed row (seq 0, 1) per PID/PV1 pair.
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 

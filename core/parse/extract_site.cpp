@@ -29,7 +29,8 @@ using F = schema::Field;
 using SB = ParsePlanExtractor::StoreBinding;
 constexpr std::size_t kNoCol = schema::kNoCol;
 constexpr std::uint32_t kMsh = segment_tag("MSH"), kPid = segment_tag("PID"), kPv1 = segment_tag("PV1"),
-                        kEvn = segment_tag("EVN"), kObr = segment_tag("OBR"), kObx = segment_tag("OBX");
+                        kEvn = segment_tag("EVN"), kObr = segment_tag("OBR"), kObx = segment_tag("OBX"),
+                        kMrg = segment_tag("MRG");
 
 // HL7 explicit null `""` (O-8): no value.
 std::string_view nul(std::string_view v) { return v == "\"\"" ? std::string_view() : v; }
@@ -668,6 +669,12 @@ struct ParsePlanExtractor::SiteLayer {
     h.hl7_type = m.field(0, 9);
     h.control_id = first_rep(r0, m.field(0, 10));  // errors.shape (the control_id text item stores the same repetition)
     h.processing_id = comp(first_rep(r0, m.field(0, 11)), 1, cs);  // errors.shape (processing_id is the MSH-11.1 text item)
+    header_pair(h);
+  }
+  // frugal: ISS-439  the PID / PV1 values of h (h.pid, h.pv1): the message's first pair, or an A17's second pair
+  void header_pair(Header& h) {
+    const Message& m = msg_;
+    const char cs = m.separators().comp;
     if (h.pv1 != kNoCol) {
       const bool rv = m.has_rep(h.pv1);
       h.bed_raw = m.field(h.pv1, 3);
@@ -762,6 +769,29 @@ struct ParsePlanExtractor::SiteLayer {
     ++rep_.patient_to_bed.obs;
     if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
     if (!t.ns) ++rep_.patient_to_bed.null_time;
+  }
+
+  // frugal: ISS-439  the adt_event row (ordinal 0) and patient_to_bed observation (seq `pair`) of one PID/PV1 pair (header h)
+  void adt_rows(const Header& h, const Tm& et, const KindSpec* mspec, int pair) {
+    const Message& m = msg_;
+    if (opt_.adt) {   // frugal: ISS-357  through the adt_event binding (store_fixed)
+      fx_ = {};
+      fx_.event_code = h.event_code;
+      fx_.event = et;
+      fx_.patient_id = h.mrn;
+      fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
+      fx_.visit18 = h.visit18;
+      if (h.pv1 != kNoCol)   // errors.shape and the recipe of PV1-6 (prior_bed_raw is its text item)
+        if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), m.field(h.pv1, 6))); !p6.empty())
+          if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) fx_.prior = o;
+      store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, true, true);
+      ++out_.rows;
+      add_rows(*mspec, 1);
+    }
+    if (opt_.patient_to_bed && mspec->map_header) {
+      if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, pair);
+      else ++rep_.patient_to_bed.dropped_no_pid;
+    }
   }
 
   // One message_unrouted / message_error row. frugal: ISS-351  MSH-7 through the dt engine (decode_time), as an accepted row's msg_time:
@@ -1147,6 +1177,8 @@ struct ParsePlanExtractor::SiteLayer {
     }
     Header h;
     std::size_t first_obr = kNoCol;
+    std::size_t pid2 = kNoCol, pv12 = kNoCol;   // frugal: ISS-439  the second PID / PV1 (an A17's second pair)
+    std::uint64_t extra = 0;                    // frugal: ISS-439  MSH, PID, PV1, EVN after the first of its tag
     bool obx_early = false;
     const std::size_t nseg = m.segment_count();
     if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
@@ -1157,15 +1189,16 @@ struct ParsePlanExtractor::SiteLayer {
       if (t == kMsh) {
         if (reject_on(Reject::multiple_msh)) return reject(SessionErr::multiple_msh);   // frugal: DES-056
         h.dup = true;
+        ++extra;
       } else if (t == kPid) {
         if (h.pid == kNoCol) h.pid = i;
-        else h.dup = true;
+        else h.dup = true, ++extra, pid2 = pid2 == kNoCol ? i : pid2;
       } else if (t == kPv1) {
         if (h.pv1 == kNoCol) h.pv1 = i;
-        else h.dup = true;
+        else h.dup = true, ++extra, pv12 = pv12 == kNoCol ? i : pv12;
       } else if (t == kEvn) {
         if (h.evn == kNoCol) h.evn = i;
-        else h.dup = true;
+        else h.dup = true, ++extra;
       } else if (t == kObr) {
         if (first_obr == kNoCol) first_obr = i;
       } else if (t == kObx && first_obr == kNoCol) {
@@ -1216,7 +1249,6 @@ struct ParsePlanExtractor::SiteLayer {
     header(h);
     h.offset = source_offset;
 
-    const ObxPat none;
     if (adt) {
       const char cs = m.separators().comp;
       const Tm et = h.evn != kNoCol ? dtime(h.evn, 2) : Tm{};
@@ -1224,27 +1256,27 @@ struct ParsePlanExtractor::SiteLayer {
       const std::string_view evn =
           h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
       h.event_code = !msh.empty() ? msh : evn;
-      if (opt_.adt) {   // frugal: ISS-357  through the adt_event binding (store_fixed)
-        fx_ = {};
-        fx_.event_code = h.event_code;
-        fx_.event = et;
-        fx_.patient_id = h.mrn;
-        fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
-        fx_.visit18 = h.visit18;
-        if (h.pv1 != kNoCol)   // errors.shape and the recipe of PV1-6 (prior_bed_raw is its text item)
-          if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), m.field(h.pv1, 6))); !p6.empty())
-            if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) fx_.prior = o;
-        store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, true, true);
-        o.rows = 1;
-        add_rows(*mspec, 1);
-      }
-      if (opt_.patient_to_bed && mspec->map_header) {
-        if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, none, h.msh_time, 0);
-        else ++rep_.patient_to_bed.dropped_no_pid;
+      // frugal: ISS-439  A17 (swap): one adt_event / patient_to_bed row per PID/PV1 pair, in message order; each row's text items
+      // from its own pair (supply). Any other repeated MSH/PID/PV1/EVN is ignored and counted (duplicate_segment), MRG too.
+      const bool swap = pid2 != kNoCol && h.event_code == "A17";
+      if (extra) count(SessionErr::duplicate_segment, extra - (swap ? 1 + (pv12 != kNoCol) : 0));
+      std::uint64_t mrg = 0;
+      for (std::size_t i = 1; i < nseg; ++i) mrg += tags_[i] == kMrg;
+      if (mrg) count(SessionErr::mrg_ignored, mrg);
+      if (swap) h.dup = false;
+      adt_rows(h, et, mspec, 0);
+      if (swap) {
+        Header h2;
+        h2.pid = pid2, h2.pv1 = pv12, h2.evn = h.evn, h2.offset = h.offset, h2.msh_time = h.msh_time;
+        h2.hl7_type = h.hl7_type, h2.control_id = h.control_id, h2.processing_id = h.processing_id, h2.event_code = h.event_code;
+        if (pv12 == kNoCol) count(SessionErr::missing_segment);
+        header_pair(h2);
+        adt_rows(h2, et, mspec, 1);
       }
       return o;
     }
 
+    if (extra) count(SessionErr::duplicate_segment, extra);   // frugal: ISS-439
     ObxPat pat;
     bool header_obs = false, codes = false;
     int seq = 0;

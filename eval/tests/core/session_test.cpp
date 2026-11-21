@@ -958,6 +958,47 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   CHECK(no_p2b.outputs().patient_to_bed.rows() == 0);
 }
 
+// frugal: verifies ISS-439
+TEST_CASE("bed rows: A17 swap gives a row per PID/PV1 pair; repeated segments and MRG are counted", "[bed_rows][iss439]") {
+  Session rb(emory());
+  const string pid2 = "PID|1||MRN8^^^^MR||ROE^JOHN^R^^^^L||19700101|M||||||||||V88\r";
+  const string pv12 = "PV1|1|I|EUH-4TN-T435||||||||||||||||VPV2\r";
+  const auto o = rb.add(msh("ADT^A17", "2.6", "20240102030405-0500", "S1") + "EVN|A17|20240102030000-0500\r" + kPid + kPv1 + pid2 + pv12);
+  REQUIRE(o.err == SessionErr::ok);
+  CHECK(o.rows == 2);
+  CHECK(o.patient_to_bed == 2);
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(e.rows() == 2);
+  CHECK(str(e, "patient_id", 0) == "MRN7");
+  CHECK(str(e, "bed_id", 0) == "T434-01");
+  CHECK(str(e, "patient_id", 1) == "MRN8");
+  CHECK(str(e, "bed_id", 1) == "T435-01");
+  CHECK(str(e, "visit_id_pv119", 1) == "VPV2");
+  CHECK(str(e, "event_code", 1) == "A17");
+  const RecordBatch& p = rb.outputs().patient_to_bed;
+  REQUIRE(p.rows() == 2);
+  CHECK(str(p, "patient_id", 0) == "MRN7");
+  CHECK(str(p, "bed_raw", 0) == "EUH-4TN-T434");
+  CHECK(str(p, "patient_id", 1) == "MRN8");
+  CHECK(str(p, "patient_name", 1) == "ROE^JOHN^R^^^^L");
+  CHECK(str(p, "bed_id", 1) == "T435-01");
+  CHECK(str(p, "bed_raw", 1) == "EUH-4TN-T435");
+  CHECK(i32(p, "seq", 1) == 1);
+  CHECK(err(rb, SessionErr::duplicate_segment) == 0);
+  CHECK(rows_of(rb, "adt") == 2);
+  // not an A17: the second PID and PV1 are ignored and counted
+  REQUIRE(rb.add(msh("ADT^A01", "2.6") + kPid + kPv1 + pid2 + pv12).err == SessionErr::ok);
+  CHECK(e.rows() == 3);
+  CHECK(str(e, "patient_id", 2) == "MRN7");
+  CHECK(err(rb, SessionErr::duplicate_segment) == 2);
+  // A34 / A40 merges: MRG is not applied, counted
+  REQUIRE(rb.add(msh("ADT^A40", "2.6") + kPid + "MRG|OLD9^^^^MR\r" + kPv1).err == SessionErr::ok);
+  REQUIRE(rb.add(msh("ADT^A34", "2.6") + kPid + "MRG|OLD8^^^^MR\r").err == SessionErr::ok);
+  CHECK(err(rb, SessionErr::mrg_ignored) == 2);
+  CHECK(string(session_err_name(SessionErr::duplicate_segment)) == "duplicate_segment");
+  CHECK(string(session_err_name(SessionErr::mrg_ignored)) == "mrg_ignored");
+}
+
 // Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-144

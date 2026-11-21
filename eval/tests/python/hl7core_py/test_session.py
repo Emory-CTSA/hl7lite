@@ -255,6 +255,21 @@ def test_missing_pid_adt_rejected_bed_message_adds_no_observation(prof):
     assert s.report().patient_to_bed["dropped_no_pid"] == 1  # ISS-145 (F14)
 
 
+# frugal: verifies ISS-439
+def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
+    s = hc.Session(prof)
+    second = adt("A17", mrn="MRN8", bed="EUH-4TN-T435").split("\r")[2:]   # its PID and PV1
+    o = s.add("\r".join([adt("A17"), *second]))
+    assert o.error is None and o.rows == 2
+    out = s.take()
+    assert [r["patient_id"] for r in out.adt_events.to_row_dicts()] == ["MRN7", "MRN8"]
+    assert [r["bed_id"] for r in out.patient_to_bed.to_row_dicts()] == ["T434-01", "T435-01"]
+    s.add("\r".join([adt("A01"), *second]))   # not an A17: PID and PV1 repeated, ignored
+    s.add(adt("A40") + "\rMRG|OLD9")
+    e = s.report().errors
+    assert (e["duplicate_segment"], e["mrg_ignored"]) == (2, 1)
+
+
 # frugal: verifies ISS-132
 def test_rejects_are_values_not_exceptions(prof):
     s = hc.Session(prof)
