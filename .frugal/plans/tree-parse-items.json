@@ -1,0 +1,5 @@
+[
+ {"ref": "$tree", "type": "issue", "title": "Benchmark tree/4: parse inside the timer for every contestant", "tags": ["task"],
+  "body": "Owner 2026-11-21: tree should include parse so the comparison is fair; get, validate and render stay as they are (parse outside the timer). Today tree/3 times parse+visit only for tree_in_parse libraries (eval/benches/SPEC.md 'Parse inside the timer' (a)) and visit-only for the rest (hl7core, hl7core-py, rust-hl7-2, go-bugs5382, HAPI/NHapi, HL7-V2/HL7.Dotnetcore, hl7lite). New semantics tree/4: every runner times the library's parse of the raw record plus the visit; a record the parse rejects is a timed error as in parse; --reuse-parsed no longer applies to tree. Scope: SPEC.md, run_bench.py/PY_TASKS prep, the native runners (C++, Rust, Go, Node, Java, .NET) and their checksum tests; rerun tree rows on a quiet machine (old rows superseded by the tag bump).",
+  "links": {"part_of": ["DES-054"]}}
+]
