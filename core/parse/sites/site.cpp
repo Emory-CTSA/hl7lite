@@ -114,9 +114,10 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
 // frugal: ISS-146
 bool Loader::options(Value v) {
   bool has_ver = false;
-  if (!object_with(v, {"error_text_max_bytes", "default_version"}) ||
+  if (!object_with(v, {"error_text_max_bytes", "default_version", "memo_entries"}) ||
       !fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff),
-                  Fld::text("default_version", p_.default_version, false, &has_ver)}))
+                  Fld::text("default_version", p_.default_version, false, &has_ver),
+                  Fld::whole("memo_entries", p_.memo_entries, 2, 0x7fffffff)}))   // frugal: ISS-410
     return false;
   if (has_ver && PlanRoutingTable::builtin().version_find(p_.default_version) < 0) {   // frugal: ISS-410
     Seg s(*this, "default_version");

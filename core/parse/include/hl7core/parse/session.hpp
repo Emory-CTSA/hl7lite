@@ -118,6 +118,7 @@ struct SessionOptions {
   bool patient_to_bed = true;
   bool adt = true;
   bool no_bed = false;             // frugal: ISS-358  emit no bed kind (kinds must be empty): only fixed outputs are named
+  std::size_t memo_entries = 0;    // frugal: ISS-410  entries per memo (recipe sets, OBX-3, dispatch); 0: the site's options.memo_entries, else derived from the profile (derived_memo_entries); else at least 2
   std::uint64_t max_message_bytes = 0;  // frugal: ISS-397  a longer message is rejected as errors.too_large (message_error row); 0: no limit
 };
 

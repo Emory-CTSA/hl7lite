@@ -44,8 +44,19 @@ bool ci_contains(std::string_view s, std::string_view p) {
 
 }  // namespace
 
+// frugal: ISS-410
+std::size_t derived_memo_entries(const Site& p) {
+  std::size_t n = p.vendors.size() + p.dispatch.size() + p.value_rules.size();
+  for (const Table& t : p.tables) n += t.rows.size();
+  return std::max(n, kMinMemoEntries);
+}
+
+// frugal: ISS-410  memo_entries: kMemoDerived (the default): the profile's `options.memo_entries`, else derived_memo_entries
 Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries)
-    : prof_(std::move(profile)), cap_(memo_entries) {
+    : prof_(std::move(profile)),
+      cap_(memo_entries != kMemoDerived ? memo_entries
+           : prof_->memo_entries         ? static_cast<std::size_t>(prof_->memo_entries)
+                                         : derived_memo_entries(*prof_)) {
   for (const ValueRule& r : prof_->value_rules) {
     ParsePlanEntry e;
     e.engine = r.engine;

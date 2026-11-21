@@ -1738,7 +1738,7 @@ string ch(std::size_t i) { return std::to_string(100000 + i) + "^CH" + std::to_s
 // frugal: verifies ISS-234
 TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the next message, values unchanged", "[bed_rows][iss162]") {
   Session rb(emory());
-  const std::size_t n = kDefaultMemoEntries + 10;  // the table grows (and rehashes) while the OBR's rows hold entry indexes
+  const std::size_t n = derived_memo_entries(*emory()) + 10;  // the table grows (and rehashes) while the OBR's rows hold entry indexes
   string big = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|" + kHr + "||1|bpm\r";
   for (std::size_t i = 0; i < n; ++i) big += "OBX|1|NM|" + ch(i) + "||2|bpm\r";
   big += "OBX|1|NM|" + kHr + "||3|bpm\r";
@@ -1763,6 +1763,40 @@ TEST_CASE("bed rows: OBX-3 table past the cap in one OBR, cleared at the next me
   }
   CHECK(err(rb, SessionErr::recipe) == 0);
   CHECK(err(rb, SessionErr::shape) == 0);
+}
+
+// ISS-410 (L1): the memo size (Session option, site option, derived from the profile, at least 2) changes speed only, never rows.
+// frugal: verifies ISS-410
+TEST_CASE("memo_entries: the rows are the same for any memo size; the site option and the derived size", "[bed_rows][iss410]") {
+  const std::size_t n = 12;
+  string big = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr();
+  for (std::size_t i = 0; i < n; ++i) big += "OBX|1|NM|" + ch(i % 5) + "||" + std::to_string(i) + "|bpm\rOBX|1|NM|" + kHr + "||7|bpm\r";
+  const auto run = [&](const std::shared_ptr<const Site>& site, std::size_t memo) {
+    SessionOptions o;
+    o.memo_entries = memo;
+    Session rb(site, o);
+    for (int i = 0; i < 3; ++i) REQUIRE(rb.add(big).err == SessionErr::ok);
+    const RecordBatch& v = *bed_of(rb.outputs(), "vitals");
+    string d = std::to_string(v.rows());
+    for (std::size_t r = 0; r < static_cast<std::size_t>(v.rows()); ++r) d += "|" + str(v, "channel", r).value_or("-") + ":" + std::to_string(f32(v, "value", r).value_or(-1.0f));
+    return d;
+  };
+  const auto site = emory();
+  const string base = run(site, 0);
+  CHECK(run(site, 1) == base);   // 1 is raised to 2
+  CHECK(run(site, 2) == base);
+  CHECK(run(site, 3) == base);
+  const string j = emory_json();
+  const std::size_t at = j.find("\"options\":{");
+  REQUIRE(at != string::npos);
+  const auto small = load(string(j).insert(at + 11, "\"memo_entries\":2,"));
+  CHECK(small->memo_entries == 2);
+  CHECK(run(small, 0) == base);
+  CHECK(run(small, 3) == base);
+  CHECK(site->memo_entries == 0);
+  CHECK(derived_memo_entries(*site) >= kMinMemoEntries);
+  CHECK(derived_memo_entries(Site{}) == kMinMemoEntries);
+  CHECK(load_site("{\"profile_format\":1,\"name\":\"x\",\"options\":{\"memo_entries\":1}}").error.code == SiteErr::bad_value);
 }
 
 // frugal: verifies ISS-162
@@ -2755,7 +2789,7 @@ TEST_CASE("site: a message with more distinct OBX-3 texts than the memo cap keep
   const auto base = run(0);
   REQUIRE(base.first == SessionErr::ok);
   REQUIRE(base.second == 2);
-  const int junk = static_cast<int>(kDefaultMemoEntries) + 300;   // an alarm OBR makes one row per OBX
+  const int junk = static_cast<int>(derived_memo_entries(*emory())) + 300;   // an alarm OBR makes one row per OBX
   const auto big = run(junk);
   CHECK(static_cast<int>(big.first) == static_cast<int>(base.first));
   CHECK(big.second == static_cast<std::size_t>(junk) + base.second);

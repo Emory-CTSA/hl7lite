@@ -331,6 +331,8 @@ struct Site {
   // options.default_version (ISS-410): the HL7 version ("2.5.1") whose tables an empty or unknown MSH-12 uses; empty: the latest
   // generated version. Checked at load against the generated version tables.
   std::string default_version;
+  // options.memo_entries (ISS-410): entries per memo (recipe sets, OBX-3, dispatch); 0 (absent): derived_memo_entries (recipe.hpp).
+  std::int64_t memo_entries = 0;
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
   std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject

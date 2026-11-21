@@ -264,7 +264,8 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<FieldRef> disp_refs_;
   bool disp_on_ = false;
   std::vector<std::size_t> disp_first_;   // frugal: ISS-395  [ref]: first segment index of the ref's tag in the message in hand (ns: none; kUnresolved)
-  detail::TextMemo<Disp> disp_{kDefaultMemoEntries};
+  std::size_t memo_n_;   // frugal: ISS-410  entries per memo: Session option, else site option, else derived (recipe.hpp)
+  detail::TextMemo<Disp> disp_;
   std::string disp_key_;
   std::vector<Obr> obrs_;
   std::vector<std::size_t> obr_rows_;
@@ -290,7 +291,14 @@ struct ParsePlanExtractor::SiteLayer {
   enum : std::size_t { kOutAdt = 0, kOutP2b = 1, kOutUnrouted = 2, kOutError = 3 };   // SessionOutputs::fixed() order
   RecordBatch& fixed_out(std::size_t k) { return *outs_[bed_specs_.size() + k]; }
 
-  SiteLayer(std::shared_ptr<const Site> p, SessionOptions o) : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_) {
+  // frugal: ISS-410
+  static std::size_t memo_entries_of(const Site& p, const SessionOptions& o) {
+    if (o.memo_entries) return std::max(o.memo_entries, kMinMemoEntries);
+    return p.memo_entries ? static_cast<std::size_t>(p.memo_entries) : derived_memo_entries(p);
+  }
+  SiteLayer(std::shared_ptr<const Site> p, SessionOptions o)
+      : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_, memo_entries_of(*prof_, opt_)),
+        memo_n_(memo_entries_of(*prof_, opt_)), disp_(memo_n_) {
     if (!check_site(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
@@ -514,7 +522,7 @@ struct ParsePlanExtractor::SiteLayer {
   }
 
   // frugal: ISS-264  header recipe slot s through the Resolver's memo: outputs in the slot's `outputs` order (empty: none). The views stay valid for
-  // the message: per slot at most two texts a message (PV1-3, PV1-6), the memo keeps the last kDefaultMemoEntries - 1 of a set.
+  // the message: per slot at most two texts a message (PV1-3, PV1-6), the memo keeps the last memo_n_ - 1 of a set.
   bool hrecipe(int s, std::string_view text, std::array<std::string_view, 3>& out) {
     const std::uint32_t id = hset_[s];
     if (id == kNone) return false;
@@ -599,7 +607,7 @@ struct ParsePlanExtractor::SiteLayer {
     obx3_.push_back(std::move(e));
     // frugal: ISS-396  at the entry cap a new text gets an entry (rows of this message hold indices: no clear) but no lookup slot, so
     // the table and its probe chains stay bounded within one message (the next message start clears)
-    if (idx >= kDefaultMemoEntries) return idx;
+    if (idx >= memo_n_) return idx;
     if (2 * obx3_.size() > obx3_slot_.size()) {
       obx3_slot_.assign(2 * obx3_slot_.size(), 0u);
       mask = obx3_slot_.size() - 1;
@@ -1129,7 +1137,7 @@ struct ParsePlanExtractor::SiteLayer {
     {
       const Separators& s = m.separators();
       const bool sep = s.comp != obx3_comp_;
-      if (sep || obx3_.size() >= kDefaultMemoEntries) obx3_clear();
+      if (sep || obx3_.size() >= memo_n_) obx3_clear();
       if (sep) disp_.clear();
       obx3_comp_ = s.comp;
     }

@@ -63,14 +63,19 @@ struct Result {
   }
 };
 
-// Memo capacity is entries per recipe set; it is workload-sized (distinct input strings), not a hardware constant.
-inline constexpr std::size_t kDefaultMemoEntries = 4096;
+// frugal: ISS-410  Memo capacity is entries per recipe set (also the OBX-3 and dispatch memos of a Session); it is workload-sized
+// (distinct input strings), not a hardware constant. Derived from the profile: the keys it can resolve are the rows of its lookup
+// tables plus its vendor, dispatch and value rules (at least kMinMemoEntries: the eviction contract above needs 2). A site sets
+// `options.memo_entries`, a Session `SessionOptions::memo_entries`, to override it (Session, then site, then derived).
+inline constexpr std::size_t kMinMemoEntries = 2;
+inline constexpr std::size_t kMemoDerived = ~std::size_t{0};   // Resolver's memo_entries argument: derive from the profile
+std::size_t derived_memo_entries(const Site& profile);
 
 // frugal: DES-021
 // frugal: REQ-033
 class Resolver {
  public:
-  explicit Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries = kDefaultMemoEntries);
+  explicit Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries = kMemoDerived);   // frugal: ISS-410  0: no memo
   Resolver(const Resolver&) = delete;
   Resolver& operator=(const Resolver&) = delete;
   ~Resolver();
