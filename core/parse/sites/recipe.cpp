@@ -51,7 +51,7 @@ std::size_t derived_memo_entries(const Site& p) {
   return std::max(n, kMinMemoEntries);
 }
 
-// frugal: ISS-410  memo_entries: kMemoDerived (the default): the profile's `options.memo_entries`, else derived_memo_entries
+// frugal: ISS-410  memo_entries: kMemoDerived (the default): the site's `options.memo_entries`, else derived_memo_entries
 Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries)
     : prof_(std::move(profile)),
       cap_(memo_entries != kMemoDerived ? memo_entries
@@ -84,6 +84,10 @@ Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries
 }
 
 Resolver::~Resolver() = default;
+
+// frugal: ISS-392
+void Resolver::set_rewrite_budget(std::size_t bytes) { rx_->dead_budget = bytes; }
+void Resolver::release_rewrite_memory() { rx_->release_dead(); }
 
 void Resolver::split(Frame& f, std::string_view text, char sep) {
   f.text = text;

@@ -152,7 +152,7 @@ std::optional<std::int64_t> ts_at(const Column& c, std::size_t r) {
   return v;
 }
 
-// The header recipe slots, in Site::header order (DES-056: field, recipe set and outputs come from the profile)
+// The header recipe slots, in Site::header order (DES-056: field, recipe set and outputs come from the site)
 enum : int { kHdrPv13 = 0, kHdrPid3 = 1, kHdrPid5 = 2, kHdrPid18 = 3 };
 static_assert(kHeaderSlots == 4 && kHeaderOutputs == 3);
 
@@ -179,7 +179,7 @@ struct ObxRow {
   Message::FieldCursor fc;
   std::string_view field(std::size_t n) const { return fc.field(n); }
   std::uint32_t chan = kObx3None;  // channel: the OBX-3 cache entry (an index: the cache vector may grow before the row is filled)
-  std::string_view ct;             // channel_type (profile text)
+  std::string_view ct;             // channel_type (site text)
   bool has_ct = false;
 };
 struct Disp {
@@ -300,6 +300,7 @@ struct ParsePlanExtractor::SiteLayer {
       : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_, memo_entries_of(*prof_, opt_)),
         memo_n_(memo_entries_of(*prof_, opt_)), disp_(memo_n_) {
     if (!check_site(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
+    res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (opt_.no_bed) continue;   // frugal: ISS-358
@@ -324,7 +325,7 @@ struct ParsePlanExtractor::SiteLayer {
     // frugal: ISS-357  the site-written records: one binding and child extractor each
     for (const int rec : {HL7C_RECORD_ADT_EVENT, HL7C_RECORD_PATIENT_TO_BED, HL7C_RECORD_MESSAGE_UNROUTED, HL7C_RECORD_MESSAGE_ERROR}) make_bind(rec, true);
     obx3_set_ = res_.find("obx_3");
-    for (int s = 0; s < 4; ++s) {   // frugal: DES-056  the profile's `header` slots
+    for (int s = 0; s < 4; ++s) {   // frugal: DES-056  the site's `header` slots
       const HeaderSlot& hs = prof_->header[static_cast<std::size_t>(s)];
       if (hs.field.tag != (s == kHdrPv13 ? kPv1 : kPid)) throw std::invalid_argument("session: a header slot reads another segment");
       hfield_[s] = hs.field.field;
@@ -697,7 +698,7 @@ struct ParsePlanExtractor::SiteLayer {
       if (hrecipe(kHdrPid18, nul(first_rep(rp, m.field(h.pid, hfield_[kHdrPid18]))), o)) h.visit18 = nul(o[0]);
     }
   }
-  // frugal: DES-056  the input text of header slot s in segment seg: `raw` (field def, already read) unless the profile moved the slot
+  // frugal: DES-056  the input text of header slot s in segment seg: `raw` (field def, already read) unless the site moved the slot
   std::string_view hin(std::size_t seg, int s, unsigned def, std::string_view raw) const {
     return hfield_[s] == def ? raw : msg_.field(seg, hfield_[s]);
   }
@@ -828,7 +829,7 @@ struct ParsePlanExtractor::SiteLayer {
     std::string u(comp(f6, 1, sp.comp));
     if (u.empty()) u = std::string(comp(f6, 2, sp.comp));
     for (char& ch : u) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);   // frugal: ISS-420  ASCII only, locale-free
-    // frugal: ISS-410  the unit table (Site::period_units: UCUM defaults plus the profile's); an empty OBX-6 takes the kind's unit
+    // frugal: ISS-410  the unit table (Site::period_units: UCUM defaults plus the site's); an empty OBX-6 takes the kind's unit
     if (u.empty()) u = kind.sample_period_unit;
     double ms = -1;
     if (const auto it = prof_->period_units.find(u); it != prof_->period_units.end()) {
@@ -1004,7 +1005,7 @@ struct ParsePlanExtractor::SiteLayer {
     if (v) b.append_int_repeat(c, *v, n);
     else b.append_null_repeat(c, n);
   }
-  // frugal: ISS-357  the cells of a FixedVals row (one row: fill_rows() is 1). derived: site text (a recipe output, profile text):
+  // frugal: ISS-357  the cells of a FixedVals row (one row: fill_rows() is 1). derived: site text (a recipe output, site text):
   // frugal: ISS-322  invalid UTF-8 is null, not thrown
   // frugal: ISS-321  and counted bad_utf8; "" and `""` are null in a nullable column, kept in a non-nullable one (ISS-144, O-8)
   void derived(RecordBatch& b, std::size_t c, std::string_view v) {
@@ -1039,7 +1040,7 @@ struct ParsePlanExtractor::SiteLayer {
       }
       case Fill::channel_type: {
         const ObxRow& x = rows_[at_[seg]];
-        if (x.has_ct) text(b, c, x.ct, true);  // profile text: UTF-8 checked at load
+        if (x.has_ct) text(b, c, x.ct, true);  // site text: UTF-8 checked at load
         else b.append_null(c);
         return;
       }
@@ -1299,7 +1300,10 @@ void ParsePlanExtractor::reset_site_report() {
 }
 const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
 void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }
-void ParsePlanExtractor::release_parse_index() { site_->msg_.release_index(); }   // frugal: ISS-397
+void ParsePlanExtractor::release_parse_index() {   // frugal: ISS-397
+  site_->msg_.release_index();
+  site_->res_.release_rewrite_memory();   // frugal: ISS-392
+}
 void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
 
 }  // namespace hl7core

@@ -45,7 +45,7 @@ enum class Code : std::uint8_t {
   no_match,        // no rule's `when` held
   rule_failed,     // an explicit `fail` rule fired, or a strict recipe() call inside a template found no rule
   input_too_wide,  // more than kMaxComponents components
-  unknown_recipe,  // resolve() with an id the profile does not have
+  unknown_recipe,  // resolve() with an id the site does not have
 };
 const char* code_name(Code c);  // fixed ASCII, static storage
 
@@ -64,11 +64,11 @@ struct Result {
 };
 
 // frugal: ISS-410  Memo capacity is entries per recipe set (also the OBX-3 and dispatch memos of a Session); it is workload-sized
-// (distinct input strings), not a hardware constant. Derived from the profile: the keys it can resolve are the rows of its lookup
+// (distinct input strings), not a hardware constant. Derived from the site: the keys it can resolve are the rows of its lookup
 // tables plus its vendor, dispatch and value rules (at least kMinMemoEntries: the eviction contract above needs 2). A site sets
 // `options.memo_entries`, a Session `SessionOptions::memo_entries`, to override it (Session, then site, then derived).
 inline constexpr std::size_t kMinMemoEntries = 2;
-inline constexpr std::size_t kMemoDerived = ~std::size_t{0};   // Resolver's memo_entries argument: derive from the profile
+inline constexpr std::size_t kMemoDerived = ~std::size_t{0};   // Resolver's memo_entries argument: derive from the site
 std::size_t derived_memo_entries(const Site& profile);
 
 // frugal: DES-021
@@ -81,6 +81,9 @@ class Resolver {
   ~Resolver();
 
   const Site& site() const { return *prof_; }
+  // frugal: ISS-392  regex rewrite memory: budget in bytes (0: policy default; Session passes max_message_bytes) and release after an outlier
+  void set_rewrite_budget(std::size_t bytes);
+  void release_rewrite_memory();
   std::uint32_t find(std::string_view recipe_name) const { return prof_->recipe_index(recipe_name); }
 
   // See the file comment for the lifetime of the returned reference.

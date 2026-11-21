@@ -940,10 +940,10 @@ void replace_all(Scratch& s, std::uint32_t id, const Prog& p, const Format& f, s
     return;
   }
   // frugal: ISS-392
-  // Dead-state bits cost (n + 1) * program size bits; a field past the cap runs without pruning.
-  constexpr std::size_t kMaxDeadWords = std::size_t{1} << 23;  // 64 MiB
+  // Dead-state bits cost (n + 1) * program size bits; a field past the budget runs without pruning.
+  const std::size_t max_words = (s.dead_budget ? s.dead_budget : kDeadBudgetPolicy) / sizeof(std::uint64_t);
   const std::size_t dw = (p.size() + 63) / 64;
-  const bool prune = (in.size() + 1) * dw <= kMaxDeadWords;
+  const bool prune = (in.size() + 1) * dw <= max_words;
   if (prune) {
     if (s.dead.size() < (in.size() + 1) * dw) s.dead.resize((in.size() + 1) * dw, 0);
     s.dead_hi = 0;

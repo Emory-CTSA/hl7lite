@@ -1,4 +1,4 @@
-// Linear-time regex matcher for the profile regex subset (DES-021, ISS-392). Private to the profile loader and the recipe engine;
+// Linear-time regex matcher for the site regex subset (DES-021, ISS-392). Private to the site loader and the recipe engine;
 // not installed.
 //
 // compile() parses a pattern of the subset (docs/PROFILES.md: grammar, rejects, count limit) iteratively into a Thompson NFA
@@ -71,6 +71,9 @@ struct Dfa {
 };
 
 // Per-thread working state. Sized for the largest Prog at construction; grows on first use with a larger one.
+// frugal: ISS-392  policy default of Scratch::dead_budget when no limit is set: the pruning bits of one field stay within 64 MiB.
+inline constexpr std::size_t kDeadBudgetPolicy = std::size_t{64} << 20;
+
 struct Scratch {
   explicit Scratch(std::span<const std::shared_ptr<const Prog>> progs = {});
   ~Scratch();
@@ -101,6 +104,15 @@ struct Scratch {
   // replace_all pruning (ISS-392): bit (pos, pc) set = that NFA state at that position cannot reach a match; all zero between calls.
   std::vector<std::uint64_t> dead;
   std::size_t dead_hi = 0;  // highest row a bit was set in
+  // frugal: ISS-392  the most bytes the dead bits may take; a field needing more runs without pruning. 0: kDeadBudgetPolicy (no
+  // Session limit). A Session with max_message_bytes sets it to that: a field is no longer than a message, so the bits stay within one
+  // message's worth of memory (a 1x factor, the owner's decision of 2026-11-20, not a tuned value).
+  std::size_t dead_budget = 0;
+  // frugal: ISS-392  free the dead bits (the Session calls it after an outlier message, as it frees the parse index)
+  void release_dead() {
+    std::vector<std::uint64_t>().swap(dead);   // `dead = {}` would keep the capacity
+    dead_hi = 0;
+  }
   std::uint32_t m = 0, ncap = 0;  // sizes the buffers hold
   void reserve(const Prog& p);
 };

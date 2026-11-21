@@ -327,6 +327,35 @@ TEST_CASE("matcher replace_all steps grow linearly with the text", "[matcher][is
   }
 }
 
+// frugal: verifies ISS-392
+TEST_CASE("matcher replace_all: the dead-bit budget caps the pruning memory and release frees it", "[matcher][iss392]") {
+  const auto p = rx::compile("a*b|a", false);
+  REQUIRE(p);
+  const std::size_t dw = (p->size() + 63) / 64;
+  const string in(4096, 'a');
+  const rx::Format f = rx::parse_format("x");
+  string with, without, out;
+  rx::Scratch s;
+  rx::replace_all(s, 0, *p, f, in, with);
+  CHECK(s.dead.size() >= (in.size() + 1) * dw);   // within the policy default: pruned
+  // the same input over a budget one word short: no pruning memory is grown, the result is the same
+  rx::Scratch capped;
+  capped.dead_budget = ((in.size() + 1) * dw - 1) * sizeof(std::uint64_t);
+  rx::replace_all(capped, 0, *p, f, in, without);
+  CHECK(capped.dead.empty());
+  CHECK(without == with);
+  // at exactly the budget the input is pruned again
+  capped.dead_budget = (in.size() + 1) * dw * sizeof(std::uint64_t);
+  rx::replace_all(capped, 0, *p, f, in, out);
+  CHECK(capped.dead.size() >= (in.size() + 1) * dw);
+  CHECK(out == with);
+  // release (the Session's outlier rule) drops the capacity
+  s.release_dead();
+  CHECK(s.dead.capacity() == 0);
+  rx::replace_all(s, 0, *p, f, in, out);   // and a later call regrows it
+  CHECK(out == with);
+}
+
 // frugal: verifies DES-021
 TEST_CASE("matcher rewrite walks empty matches like regex_iterator","[matcher][iss392]") {
   // after an empty first match libstdc++ retries at the same place without match_prev_avail: ^ and \b see a fresh start there
