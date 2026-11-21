@@ -121,6 +121,9 @@ item authoring) is listed by `frugal --help` and `frugal <command> --help`.
 
 ## hl7lite rules (owner; outside the frugal-managed block)
 
+- Before `frugal test --changed` and before reporting done: `frugal test --cmd-file eval/perf/precheck.cmd` (about 1 s:
+  impact-policy classification, generated engine tables/docs, ABI snapshot; needs a built `build/`); fix its failure first.
+  Agent prompts start from `docs/AGENT_PROMPT.md` (owner 2026-11-21).
 - Stage end (owner 2026-11-16, ISS-330): `eval/perf/test_matrix.sh stage` (asan-avx2 only, ASan+UBSan full suite), once per
   stage, not per item. Also the slow ctests (`frugal test --cmd-file eval/perf/slow_ctest.cmd`, i.e. `ctest -L slow`: SIMD
   micro-benchmark build/smoke, glue core tree, packaging), which dev runs skip (owner 2026-11-21, `slow_default = "exclude"`).
