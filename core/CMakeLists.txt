@@ -61,7 +61,8 @@ if(HL7CORE_BUILD_SCHEMAGEN)
 endif()
 if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS OR HL7CORE_BUILD_BENCH OR HL7CORE_BUILD_MICROBENCH)
     add_subdirectory(${PROJECT_SOURCE_DIR}/tools/io ${CMAKE_CURRENT_BINARY_DIR}/tools/io)   # MappedFile (Q3): tests, benches, the coding reader
-else()   # the bench glue's core tree (build/a-glue) builds hl7core_split on request: --target hl7core hl7core_split
+elseif(EXISTS ${PROJECT_SOURCE_DIR}/tools/io)   # the bench glue's core tree (build/a-glue) builds hl7core_split on request
+    # (--target hl7core hl7core_split); a source package without tools/ (packaging clean install) skips it
     add_subdirectory(${PROJECT_SOURCE_DIR}/tools/io ${CMAKE_CURRENT_BINARY_DIR}/tools/io EXCLUDE_FROM_ALL)
 endif()
 if(HL7CORE_BUILD_PROFILE_TOOL OR HL7CORE_BUILD_TESTS)
