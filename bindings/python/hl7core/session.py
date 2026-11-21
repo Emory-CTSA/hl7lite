@@ -138,7 +138,6 @@ class Session:
         except ValueError as e:
             raise Error(str(e)) from None
         self._records = site._records()
-        self._adt_kind = next((k.name for k in site.kinds() if k.family == "adt"), "adt")
         self._names = self._infos = None
 
     @property
@@ -196,7 +195,8 @@ class Session:
         names, inf = self._names, self._infos
         bed = {n: Records(r, n, self._records[n], i) for n, r, i in zip(names, raws, inf)}
         adt, p2b, unrouted, error = _TAKE_NAMES  # frugal: ISS-225  the fixed outputs' order from the ABI (hl7c_enum_name TAKE)
-        out = Outputs(bed, Records(raws[-4], self._adt_kind, adt, inf[-4]),
+        # frugal: ISS-445  adt_event rows carry their site kind in the `kind` column; the batch is labelled by its record
+        out = Outputs(bed, Records(raws[-4], adt, adt, inf[-4]),
                       Records(raws[-3], p2b, p2b, inf[-3]), self.site.name,
                       Records(raws[-2], unrouted, unrouted, inf[-2]),  # frugal: ISS-146
                       Records(raws[-1], error, error, inf[-1]))
@@ -225,7 +225,7 @@ class MessageRecords:
         """Bed rows (site kind order), then adt_event rows; each dict has `kind` (the site kind name) first."""
         rows = []
         for b in list(self.batches.bed.values()) + [self.batches.adt_events]:
-            rows += [{"kind": b.kind, **r} for r in b.to_row_dicts(time)]
+            rows += [{"kind": b.kind, **r} for r in b.to_row_dicts(time)]  # an adt_event row's own `kind` column wins (ISS-445)
         return rows
 
     def patient_to_bed(self, time: str = "ns") -> list[dict]:

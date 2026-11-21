@@ -28,6 +28,7 @@ CREATE TABLE adt_event (
   prior_bed_unit text,
   prior_bed_id text,
   prior_bed_raw text,
+  kind text,
   PRIMARY KEY (control_id, seq)
 );
 

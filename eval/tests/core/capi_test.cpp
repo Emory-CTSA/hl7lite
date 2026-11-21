@@ -987,6 +987,45 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   hl7c_site_free(p);
 }
 
+// frugal: verifies ISS-445
+TEST_CASE("c abi: adt_event rows carry their site kind in the appended kind column", "[capi][bed][iss445]") {
+  std::string js = emory_profile_json();   // a second adt-family kind: adt_upd (ADT^A08)
+  const std::string d = "\"dispatch\":[", k = "\"kinds\":{";
+  REQUIRE(js.find(d) != std::string::npos);
+  js.insert(js.find(d) + d.size(), R"({"field":"MSH.9","id":"adt_upd","kind":"adt_upd","when":{"c1":"ADT","c2":"A08"}},)");
+  REQUIRE(js.find(k) != std::string::npos);
+  js.insert(js.find(k) + k.size(), R"("adt_upd":{"map":"header","record":"adt_event"},)");
+  hl7c_site* p = nullptr;
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, nullptr).code == HL7C_OK);
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const std::string tail = "|P|2.6\rPID|1||MRN7\rPV1|1|I|EUH-4TN-T434\r";
+  for (const char* t : {"ADT^A01|C1", "ADT^A08|C2"}) {
+    const std::string m = std::string("MSH|^~\\&|A|F|R|R|20240102030405-0500||") + t + tail;
+    REQUIRE(hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), 0, nullptr).code == HL7C_OK);
+  }
+  Taken t;
+  take_all(s, t);
+  const hl7c_batch* adt = t.b[static_cast<std::size_t>(hl7c_session_bed_count(s))];
+  REQUIRE(hl7c_batch_row_count(adt) == 2);
+  const int32_t nc = hl7c_batch_column_count(adt);
+  hl7c_column_desc cd;
+  REQUIRE(hl7c_column_info(adt, nc - 1, -1, &cd).code == HL7C_OK);   // appended: the last column
+  CHECK(std::string(cd.name) == "kind");
+  CHECK(cd.type == HL7C_T_STRING);
+  CHECK(cd.nullable == 0);
+  hl7c_span dt, of;
+  REQUIRE(hl7c_column_data(adt, nc - 1, -1, &dt).code == HL7C_OK);
+  REQUIRE(hl7c_column_offsets(adt, nc - 1, -1, &of).code == HL7C_OK);
+  REQUIRE(of.len == 3);
+  const auto* o = static_cast<const int64_t*>(of.ptr);
+  const char* c = static_cast<const char*>(dt.ptr);
+  CHECK(std::string(c + o[0], c + o[1]) == "adt");
+  CHECK(std::string(c + o[1], c + o[2]) == "adt_upd");
+  hl7c_session_free(s);
+  hl7c_site_free(p);
+}
+
 // add_many honours caller offsets (as hl7c_session_add); NULL offsets -> message index
 // frugal: verifies ISS-208
 TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {

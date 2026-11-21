@@ -66,6 +66,20 @@ std::shared_ptr<const Site> emory_plus_neuro() {
   return load(j);
 }
 
+// ISS-445: Emory with a second adt-family kind, adt_upd (ADT^A08), dispatched in front of `adt`.
+string emory_two_adt_json() {
+  string j = emory_json();
+  const string d = "\"dispatch\":[";
+  const auto dp = j.find(d);
+  REQUIRE(dp != string::npos);
+  j.insert(dp + d.size(), R"({"field":"MSH.9","id":"adt_upd","kind":"adt_upd","when":{"c1":"ADT","c2":"A08"}},)");
+  const string k = "\"kinds\":{";
+  const auto kp = j.find(k);
+  REQUIRE(kp != string::npos);
+  j.insert(kp + k.size(), R"("adt_upd":{"map":"header","record":"adt_event"},)");
+  return j;
+}
+
 std::size_t col(const RecordBatch& b, const char* name) {
   const auto& kd = schema::kinds[b.kind()];
   for (std::size_t c = 0; c < kd.column_count; ++c)
@@ -917,6 +931,7 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   CHECK(str(e, "prior_bed_raw", 0) == std::nullopt);
   CHECK(str(e, "event_code", 2) == "A03");
   CHECK(str(e, "event_code", 3) == "A08");  // no MSH-9 component 2: EVN-1
+  for (std::size_t r = 0; r < 4; ++r) CHECK(str(e, "kind", r) == "adt");   // frugal: verifies ISS-445  one adt kind: every row
   CHECK(i64(e, "event_time_ns", 3) == kT + 3LL * 3600 * 1000000000LL - 245LL * 1000000000LL);  // local EST
   CHECK(str(e, "patient_id", 0) == "MRN7");
   CHECK(str(e, "visit_id", 0) == "V77");
@@ -956,6 +971,21 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   no_p2b.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
   CHECK(no_p2b.outputs().adt_events.rows() == 1);
   CHECK(no_p2b.outputs().patient_to_bed.rows() == 0);
+}
+
+// frugal: verifies ISS-445
+TEST_CASE("bed rows: a site with two adt kinds labels each adt_event row with its own kind", "[bed_rows][iss445]") {
+  Session rb(load(emory_two_adt_json()));
+  const string evn = "EVN||20240102030000-0500\r";
+  CHECK(rb.add(msh("ADT^A01", "2.6", "20240102030405-0500", "A1") + evn + kPid + kPv1).kind == "adt");
+  CHECK(rb.add(msh("ADT^A08", "2.6", "20240102040405-0500", "A8") + evn + kPid + kPv1).kind == "adt_upd");
+  CHECK(rb.add(msh("ADT^A03", "2.6", "20240102050405-0500", "A3") + evn + kPid + kPv1).kind == "adt");
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(e.rows() == 3);
+  CHECK(str(e, "kind", 0) == "adt");
+  CHECK(str(e, "kind", 1) == "adt_upd");
+  CHECK(str(e, "kind", 2) == "adt");
+  CHECK(col(e, "kind") == schema::kinds[HL7C_RECORD_ADT_EVENT].column_count - 1);   // appended: no earlier column moves
 }
 
 // frugal: verifies ISS-439

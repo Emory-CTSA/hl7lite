@@ -83,6 +83,10 @@ skipped from ABI 8 on.
 - Added, session error codes (ISS-439; additive within ABI 8, appended: no earlier code moves): 17 `duplicate_segment`, 18
   `mrg_ignored` (`hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, i)`, counters `errors.<name>`). Behavior: an ADT^A17 gives an adt_event
   and a patient_to_bed row (seq 0, 1) per PID/PV1 pair.
+- Added, adt_event column (ISS-445; additive within ABI 8, appended: no earlier column moves; `abi_surface.txt` unchanged, the
+  columns are described at run time by `hl7c_column_info`): `kind` (string, non-null), the site message kind of the row, so a
+  site with several adt-family kinds labels each row with its own. Record `adt_event` record_version 2 -> 3; DDL regenerated.
+  Python: `Outputs.adt_events.kind` is the record name `adt_event` (was the site's first adt kind), rows carry `kind`.
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 

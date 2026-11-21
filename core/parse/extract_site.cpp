@@ -142,7 +142,8 @@ enum class Fill : std::uint8_t {
   msg_time, msg_tz, hospital, bed_unit, bed_id,  // message
   // frugal: ISS-357  the derived cells of adt_event, patient_to_bed and message_* rows (FixedVals; one row per store call)
   event_code, event_time, event_tz, patient_id, visit_id, visit18, given, family, middle, prior_hospital, prior_unit, prior_bed,
-  time, source, pid_pid, pid_obx, code, text, truncated, err_time
+  time, source, pid_pid, pid_obx, code, text, truncated, err_time,
+  kind   // frugal: ISS-445  adt_event: the site message kind of the row
 };
 
 // The timestamp_ns cell at row r of column c (nullopt: null)
@@ -210,7 +211,7 @@ struct ObxPat {
 struct FixedVals {
   Tm event, time;
   std::optional<std::int64_t> err_time;
-  std::string_view event_code, patient_id, visit_id, visit18, given, family, middle, pid_pid, pid_obx, code, text;
+  std::string_view event_code, patient_id, visit_id, visit18, given, family, middle, pid_pid, pid_obx, code, text, kind;
   std::array<std::string_view, 3> prior;
   bool pat_slice = false;   // patient_id .. middle are message slices (the OBX codes), not derived text
   std::uint8_t source = 0;
@@ -431,6 +432,7 @@ struct ParsePlanExtractor::SiteLayer {
           case f_text: w = Fill::text; break;
           case f_truncated: w = Fill::truncated; break;
           case f_msg_time_ns: w = Fill::err_time; break;   // message_*: no source (the decode is rolled back, put_message)
+          case f_kind: w = Fill::kind; break;   // frugal: ISS-445
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
         it.scope = w <= Fill::period ? SB::row : SB::message;
@@ -778,6 +780,7 @@ struct ParsePlanExtractor::SiteLayer {
       fx_ = {};
       fx_.event_code = h.event_code;
       fx_.event = et;
+      fx_.kind = mspec->name;   // frugal: ISS-445  per row: a site with several adt kinds labels each row with its own
       fx_.patient_id = h.mrn;
       fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
       fx_.visit18 = h.visit18;
@@ -1130,6 +1133,7 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::text: return derived(b, c, fx_.text);
       case Fill::truncated: return b.append_int(c, fx_.truncated ? 1 : 0);
       case Fill::err_time: return int1(b, c, fx_.err_time);
+      case Fill::kind: return derived(b, c, fx_.kind);   // frugal: ISS-445  the site kind name
       default: return b.append_null(c);
     }
   }

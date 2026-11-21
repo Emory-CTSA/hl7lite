@@ -11,7 +11,7 @@
     {"name":"raw","type":"bytes","nullable":false,"doc":"","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"","hdf5":"vlen(H5T_STD_U8LE)"}}
   ],
   "kinds": [
-    {"name": "adt_event", "record_version": 2, "columns": [
+    {"name": "adt_event", "record_version": 3, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -37,7 +37,8 @@
       {"name":"prior_hospital","type":"string","nullable":true,"doc":"PV1-6 hospital (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"prior_bed_unit","type":"string","nullable":true,"doc":"PV1-6 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"prior_bed_id","type":"string","nullable":true,"doc":"PV1-6 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"prior_bed_raw","type":"string","nullable":true,"doc":"PV1-6 W","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
+      {"name":"prior_bed_raw","type":"string","nullable":true,"doc":"PV1-6 W","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"kind","type":"string","nullable":false,"doc":"the site message kind (dispatch) of the row, e.g. adt (ISS-445; appended in ABI 8)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
     {"name": "alarm", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},

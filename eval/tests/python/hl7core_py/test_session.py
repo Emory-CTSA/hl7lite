@@ -270,6 +270,26 @@ def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
     assert (e["duplicate_segment"], e["mrg_ignored"]) == (2, 1)
 
 
+# frugal: verifies ISS-445
+def test_adt_event_rows_carry_their_own_kind(emory_json, prof):
+    d = json.loads(emory_json)   # a second adt-family kind: adt_upd (ADT^A08)
+    d["dispatch"].insert(0, {"id": "adt_upd", "field": "MSH.9", "when": {"c1": "ADT", "c2": "A08"}, "kind": "adt_upd"})
+    d["kinds"]["adt_upd"] = {"record": "adt_event", "map": "header"}
+    s = hc.Session(hc.load_site(d))
+    assert [s.add(adt(ev, cid=ev)).kind for ev in ("A01", "A08", "A03")] == ["adt", "adt_upd", "adt"]
+    out = s.take()
+    assert out.adt_events.kind == "adt_event"
+    assert out.adt_events.strings("kind").tolist() == ["adt", "adt_upd", "adt"]
+    assert [r["kind"] for r in out.adt_events.to_row_dicts()] == ["adt", "adt_upd", "adt"]
+    rec = hc.parse_message(hc.load_site(d), adt("A08"))
+    assert [r["kind"] for r in rec.to_row_dicts()] == ["adt_upd"]
+    one = hc.Session(prof)   # one adt kind: every row is `adt`
+    one.add(adt("A01")), one.add(adt("A08"))
+    assert one.take().adt_events.strings("kind").tolist() == ["adt", "adt"]
+    pytest.importorskip("pyarrow")
+    assert out.to_arrow()["adt_events"].column("kind").to_pylist() == ["adt", "adt_upd", "adt"]
+
+
 # frugal: verifies ISS-132
 def test_rejects_are_values_not_exceptions(prof):
     s = hc.Session(prof)

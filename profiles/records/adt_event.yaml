@@ -1,7 +1,7 @@
 schema_version: 1
 kind: adt_event
 common: bed_common
-record_version: 2
+record_version: 3
 fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)
   - {name: event_code, type: string, doc: "MSH-9 component 2, else EVN-1 (DV-24)"}
   - {name: event_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "EVN-2 event time, UTC"}
@@ -14,3 +14,4 @@ fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)
   - {name: prior_bed_unit, type: string, nullable: true, doc: "PV1-6 unit (recipe pv1_3)"}
   - {name: prior_bed_id, type: string, nullable: true, doc: "PV1-6 bed (recipe pv1_3)"}
   - {name: prior_bed_raw, type: string, nullable: true, source: PV1-6, doc: "PV1-6 W"}
+  - {name: kind, type: string, doc: "the site message kind (dispatch) of the row, e.g. adt (ISS-445; appended in ABI 8)"}

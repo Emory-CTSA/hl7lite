@@ -47,7 +47,7 @@ out = s.take()                                 # Outputs; the Session starts new
 s.report() -> Report; s.reset_report()
 
 out.bed: dict[str, Batch]                      # by site kind name: "vitals", "alarm", "waveform", site kinds
-out.adt_events: Batch                          # adt_event
+out.adt_events: Batch                          # adt_event (.kind "adt_event"; each row's site kind in its `kind` column, ISS-445)
 out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
 out.message_unrouted: Batch                    # unknown dispatch, one row per message, whole text (section 3.10, DV-22)
@@ -288,7 +288,9 @@ period OBX; samples after the last one: null, `errors.no_period`; unknown unit: 
 ISS-143); `samples list<float32>` (non-numeric -> NaN); `samples_text str?` OBX-5 W when a token is non-numeric or inexact.
 3.6 `adt_event`: bed_common + `event_code str` (MSH-9 c2, else EVN-1; Q22, DV-24); `event_time_ns ts?` EVN-2;
 `event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys); `prior_hospital`, `prior_bed_unit`,
-`prior_bed_id str?` PV1-6 via `pv1_3` (Q23); `prior_bed_raw str?` PV1-6 W.
+`prior_bed_id str?` PV1-6 via `pv1_3` (Q23); `prior_bed_raw str?` PV1-6 W; `kind str` the site message kind of the row (record_version
+3, ISS-445: a site with several adt-family kinds labels each row with its own; `Outputs.adt_events.kind` is the record name
+`adt_event`, and `MessageRecords.to_row_dicts` takes `kind` from this column).
 3.7 `patient_to_bed` (association 1; one row per observation, nothing merged, no run/stay/start/end): patient_common + `hospital`,
 `bed_unit`, `bed_id str?` (the bed keys); `bed_raw str?` PV1-3 W; `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
 null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient code);
