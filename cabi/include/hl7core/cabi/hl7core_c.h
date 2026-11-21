@@ -369,7 +369,8 @@ HL7C_API int32_t hl7c_message_field_count(const hl7c_message* m, int64_t seg);  
  * the whole field (all repetitions), comp 0 = the whole repetition, sub 0 = the whole component; a 0 level is not split, so the
  * next level splits the unsplit text. MSH-1 and MSH-2 are never split (rep/comp/sub <= 1: the field, > 1: absent). seg out of
  * range (incl. -1 from find_segment): absent, HL7C_OK. Negative field/rep/comp/sub: HL7C_E_RANGE, position = the value. Raw
- * text: no unescaping. */
+ * text: no unescaping. With rep 0 the components cross repetitions: on `a^b~c^d`, comp 2 = `b~c` (rep 1, comp 2 = `b`); a profile
+ * or binding source `SEG-N.2` means component 2 of the first repetition (`b`). */
 HL7C_API hl7c_status hl7c_message_get(const hl7c_message* m, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub,
                                       hl7c_span* out);
 

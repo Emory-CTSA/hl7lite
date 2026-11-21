@@ -185,7 +185,9 @@ handle or it is freed. `len(m)` segments; `segment_name(i)` (IndexError when out
 (-1: none); `field_count(i)` (0 out of range); `get(segment, field, repetition=0, component=0, subcomponent=0)` the raw text as `bytes`
 (a copy, no unescaping), `None` when absent, `b""` when present and empty; `span(...)` the same position as `(start, end)` byte offsets
 into `data` (its UTF-8 bytes for a `str`). Positions are HL7's, 1-based, 0 = the whole at that level (field 0 = the segment); a segment
-out of range is absent; a negative position is `ValueError`. An unparsable message raises `hc.MessageError(code)`, `code` one of
+out of range is absent; a negative position is `ValueError`. `repetition=0` is not split, so a component then crosses repetitions:
+on field `a^b~c^d`, `get(seg, N, 0, 2)` = `b~c` and `get(seg, N, 1, 2)` = `b`, while a profile or binding source `SEG-N.2`
+(`docs/PROFILES.md`, Kinds) means component 2 of the first repetition = `b`. An unparsable message raises `hc.MessageError(code)`, `code` one of
 `empty`, `not_msh`, `msh_too_short`, `bad_separators`, `too_large`. `escape_scan=False` skips the escape and repetition scans.
 
 Validator (REQ-076, DES-058): `hc.Validator().validate(message, max_issues=0) -> hc.ValidationReport` checks a parsed `Message` against

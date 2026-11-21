@@ -370,6 +370,11 @@ read by Session (`core/parse/include/hl7core/parse/session.hpp`); `load_site` do
 A dispatched kind with no `kinds` entry (such as `unknown`) is counted `unknown_kind` by the builder, which rejects a profile
 that has no `kinds` key at all.
 
+Record column sources (`profiles/records/common.yaml`, `source:`) differ from `Message.get`: `SEG-N` is the whole field (all
+repetitions), `SEG-N[1]` the first repetition, and `SEG-N.C` component C of the FIRST repetition. `Message.get(seg, f,
+repetition=0, component=C)` (and `hl7c_message_get`) does not split repetitions when `repetition` is 0, so components cross them.
+Example, field `a^b~c^d`: source `SEG-N.2` = `b`; `get(seg, N, 0, 2)` = `b~c`; `get(seg, N, 1, 2)` = `b`.
+
 ## Value rules
 
 `value_rules` choose the value engine (`f32`, `f64`, `i16`, `i32`, `dt`; ENGINES.md) for fields of a message, overriding the parse_plan_routing's
