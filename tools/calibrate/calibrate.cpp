@@ -2,7 +2,9 @@
 //   KJUMP       LF-free 32-byte blocks in a row after which the AVX2 boundary search hands the rest of a segment to memchr (tools/io/split.cpp)
 //   LINEAR_MAX  largest code dictionary for which a linear scan beats the hash lookup (CodeEngine)
 // Both run the product code (split_scan.hpp, code_engine.hpp) on synthetic data (no corpus). Each constant changes speed only, never
-// results. Output: two lines "KJUMP=n" and "LINEAR_MAX=n"; exit 1 when the run takes longer than kBudgetSeconds. Not installed.
+// results. Each measurement repeats hl7core_calibrate::kRuns times and the output is the median pick of the runs (pick.hpp), so repeated
+// configures on one host agree. Output: two lines "KJUMP=n" and "LINEAR_MAX=n"; exit 1 when one run takes longer than kBudgetSeconds.
+// Not installed. frugal: ISS-410
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,13 +16,14 @@
 #include <vector>
 
 #include "hl7core/io/split_scan.hpp"
+#include "pick.hpp"
 #include "hl7core/parse/dispatch/engines/code_engine.hpp"
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr double kBudgetSeconds = 20.0;  // a hang or a loaded host fails the calibration (the build falls back to the defaults)
-const Clock::time_point g_start = Clock::now();
+constexpr double kBudgetSeconds = 20.0;  // per run; a hang or a loaded host fails the calibration (the build falls back to the defaults)
+Clock::time_point g_start = Clock::now();  // restarted for each run
 volatile std::uint64_t g_sink = 0;
 bool g_verbose = false;
 
@@ -168,8 +171,14 @@ unsigned calibrate_linear_max() {
 
 int main(int argc, char**) {
   g_verbose = argc > 1;
-  const unsigned jump = calibrate_jump();
-  const unsigned linear = calibrate_linear_max();
+  std::vector<unsigned> jumps, linears;
+  for (int run = 0; run < hl7core_calibrate::kRuns; ++run) {
+    g_start = Clock::now();
+    jumps.push_back(calibrate_jump());
+    linears.push_back(calibrate_linear_max());
+  }
+  const unsigned jump = hl7core_calibrate::median_pick(jumps);
+  const unsigned linear = hl7core_calibrate::median_pick(linears);
   std::printf("KJUMP=%u\nLINEAR_MAX=%u\n", jump, linear);
   return 0;
 }

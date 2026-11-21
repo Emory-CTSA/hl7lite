@@ -31,7 +31,20 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = ROOT / "build/meas/timing.lock"
+
+
+def main_checkout(root=ROOT):
+    """The main checkout of a repo (the parent of the git common dir), also from a linked worktree; root itself when git cannot say."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=30)
+        if out.returncode == 0 and out.stdout.strip():
+            return (Path(root) / out.stdout.strip()).resolve().parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path(root)
+
+
+LOCK = main_checkout() / "build/meas/timing.lock"  # frugal: ISS-376  one lock for the main checkout and its linked worktrees
 RUNNER_REL = Path("eval/benches/runners/hl7core/hl7core_runner")
 RELEASE = ROOT / "build/release"
 

@@ -1,7 +1,7 @@
 # Build-time calibrated constants (ISS-410, docs/DESIGN.md "Build-time calibrated constants"):
 #   HL7CORE_KJUMP       kJump of the AVX2 boundary search (tools/io/split.cpp); default 8
 #   HL7CORE_LINEAR_MAX  kLinearMax of CodeEngine (linear scan up to this many codes, then the hash); default 4
-# With HL7CORE_CALIBRATE=ON tools/calibrate/calibrate.cpp runs once at configure time on the build host (synthetic data, a few seconds; the
+# With HL7CORE_CALIBRATE=ON tools/calibrate/calibrate.cpp runs once at configure time on the build host (synthetic data; it repeats each measurement 5 times and takes the median pick, so trees on one host agree; a few tens of seconds; the
 # result is cached in the build tree, so a reconfigure does not repeat it) and the measured values are compiled in: the values are tied to the
 # build host. HL7CORE_KJUMP / HL7CORE_LINEAR_MAX set a value by hand (they win over the measurement); HL7CORE_CALIBRATE=OFF uses the defaults.
 # A cross build, a failed run and a Python wheel build (scikit-build: the wheel runs on other machines) use the defaults. Results are
