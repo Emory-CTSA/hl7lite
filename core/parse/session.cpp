@@ -138,36 +138,6 @@ const SessionReport& Session::report() const { return s_->ex.site_report(); }
 void Session::reset_report() { s_->ex.reset_site_report(); }
 const Site& Session::site() const { return s_->ex.site(); }
 
-
-// frugal: ISS-225
-const char* session_err_name(SessionErr e) {
-  static constexpr const char* kNames[] = {
-#define HL7CORE_X(n, r) #n,
-      HL7CORE_SESSION_ERRORS(HL7CORE_X)
-#undef HL7CORE_X
-  };
-  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(kSessionErrCount));
-  const auto i = static_cast<unsigned>(e);
-  return i < static_cast<unsigned>(kSessionErrCount) ? kNames[i] : "?";
-}
-
-int record_id_for_name(std::string_view record) {
-  if (record == "numeric_sample") return HL7C_RECORD_NUMERIC_SAMPLE;
-  if (record == "alarm") return HL7C_RECORD_ALARM;
-  if (record == "waveform_segment") return HL7C_RECORD_WAVEFORM_SEGMENT;
-  if (record == "adt_event") return HL7C_RECORD_ADT_EVENT;
-  return -1;
-}
-
-// frugal: ISS-225
-const std::array<SessionFixedOutput, kSessionFixedOutputs>& SessionOutputs::fixed() {
-  static const std::array<SessionFixedOutput, kSessionFixedOutputs> t{{{"adt_event", &SessionOutputs::adt_events},
-                                                                        {"patient_to_bed", &SessionOutputs::patient_to_bed},
-                                                                        {"message_unrouted", &SessionOutputs::message_unrouted},
-                                                                        {"message_error", &SessionOutputs::message_error}}};
-  return t;
-}
-
 // frugal: ISS-284
 std::int32_t clamp_source_length(std::size_t n, SessionReport& rep, std::size_t msg_index) {
   constexpr std::size_t kMax = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());

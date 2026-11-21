@@ -176,6 +176,7 @@
   "core/parse/sites/recipe_compile.cpp": "core",
   "core/parse/dispatch/plan_routing.cpp": "core",
   "core/parse/session.cpp": "core",
+  "core/parse/session_cold.cpp": "core",
   "core/parse/dispatch/sha256.cpp": "core",
   "core/parse/parsers/time.cpp": "core",
   "eval/tests/support/include/hl7core/canonical.hpp": "core",

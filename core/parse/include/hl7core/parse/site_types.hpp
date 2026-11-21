@@ -1,7 +1,7 @@
 // The types the site-written rows share between the extractor (extract.hpp, extract_site.cpp) and Session (session.hpp): SessionErr
 // and its list, WarnKind, P2bSource, SessionOptions, SessionReport, WarnSnap, SessionFixedOutput, SessionOutputs and SessionOutcome
-// (Session::Outcome is an alias). Declarations and inline code only: the definitions of session_err_name, clamp_source_length,
-// SessionOutputs::fixed and record_id_for_name stay in session.cpp. Layer: extract (it sits below session, so the extractor never
+// (Session::Outcome is an alias). Declarations and inline code only: the definitions of session_err_name,
+// SessionOutputs::fixed and record_id_for_name are in session_cold.cpp, clamp_source_length (per message) stays in session.cpp. Layer: extract (it sits below session, so the extractor never
 // includes session.hpp). Moved out of session.hpp unchanged, except Outcome -> SessionOutcome at namespace scope.
 // frugal: ISS-402
 #pragma once
