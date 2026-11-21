@@ -4688,3 +4688,136 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
     CHECK_THROWS_AS(x.store_named_outputs(msgs[0], 0, wrong), std::invalid_argument);
   }
 }
+
+// ---- ISS-438: the extras write path keeps every byte ----
+namespace {
+
+// A synthetic ORU of n OBR / OBX / NTE groups (the shape of the hl7-2-large benchmark message): many extras per message.
+string large_oru(int n) {
+  string t = "MSH|^~\\&|LAB|FAC|APP|FAC|20240102030405||ORU^R01^ORU_R01|C1|P|2.6\rPID|1||ID1^^^FAC^MR||DOE^J||19800203|F\r";
+  for (int i = 1; i <= n; ++i) {
+    const string k = std::to_string(i);
+    t += "OBR|" + k + "|P" + k + "|F" + k + "|CODE" + k + "^Test " + k + "^L|||20240102030405|||||||||||||||20240102030500||LAB|F\r";
+    t += "OBX|" + k + "|NM|C" + k + "^Name^L|1|" + std::to_string(i * 7 % 500) + "." + std::to_string(i % 10) + "|mg/dL^mg/dL|1-9|N|||F|||20240102030405\r";
+    t += "NTE|" + k + "|L|comment " + k + "~second " + k + "\r";
+  }
+  return t;
+}
+
+// The extras column rebuilt entry by entry through list_push_extra (the appender) equals the stored column byte for byte.
+void same_as_appender(const RecordBatch& b, std::size_t col) {
+  const ColumnDesc d[] = {kExtras};
+  RecordBatch ref{std::span<const ColumnDesc>(d)};
+  for (std::size_t row = 0; row < static_cast<std::size_t>(b.rows()); ++row) {
+    for (const Ex& e : extras_of(b, col, row)) ref.list_push_extra(0, e.seg, e.set, e.field, e.rep, e.comp, e.sub, e.raw);
+    ref.end_list(0);
+    ref.end_row();
+  }
+  const Column &x = b.column(col), &y = ref.column(0);
+  CHECK(x.length == y.length);
+  CHECK(x.offsets == y.offsets);
+  REQUIRE(x.children.size() == y.children.size());
+  for (std::size_t k = 0; k < x.children.size(); ++k) {
+    INFO("child " << k);
+    CHECK(x.children[k].length == y.children[k].length);
+    CHECK(x.children[k].data == y.children[k].data);
+    CHECK(x.children[k].offsets == y.children[k].offsets);
+    CHECK(x.children[k].validity == y.children[k].validity);
+  }
+}
+
+// Every record through store_message (one row each) and store_rows (OBX rows), untrusted and trusted text, each mode into one batch
+// (the buffers grow across records); the bench --c-store binding (OBX-5 float, MSH-7 dt, extras). The digest of all four canonical batches.
+std::uint64_t extras_digest(const std::vector<string>& recs) {
+  constexpr ColumnDesc cols[] = {kF32[0], kDt[0], kDt[1], kDt[2], kExtras};
+  ParsePlanExtractor::StoreBinding sb;
+  sb.items = {{kObx, 5, 0, 1}, {segment_tag("MSH"), 7, 1, 3}};
+  sb.extras_col = 4;
+  string canon;
+  for (const bool trusted : {false, true})
+    for (const bool rows : {false, true}) {
+      Rig r;
+      r.ex.set_trusted_text(trusted);
+      RecordBatch b{std::span<const ColumnDesc>(cols)};
+      for (const string& t : recs) {
+        if (!parse(t, r.m).ok()) continue;
+        r.ex.begin(r.m);
+        if (rows) {
+          r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+        } else {
+          r.ex.store_message(r.m, b, sb, r.rep);
+          b.end_row();
+        }
+      }
+      same_as_appender(b, 4);
+      write_canonical(b, canon);
+    }
+  return fnv1a64(canon);
+}
+
+// The same stores without an extras column (kNoExtras: the field program).
+std::uint64_t noextras_digest(const std::vector<string>& recs) {
+  constexpr ColumnDesc cols[] = {kF32[0], kDt[0], kDt[1], kDt[2]};
+  ParsePlanExtractor::StoreBinding sb;
+  sb.items = {{kObx, 5, 0, 1}, {segment_tag("MSH"), 7, 1, 3}};
+  sb.extras_col = ParsePlanExtractor::StoreBinding::kNoExtras;
+  string canon;
+  for (const bool rows : {false, true}) {
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    for (const string& t : recs) {
+      if (!parse(t, r.m).ok()) continue;
+      r.ex.begin(r.m);
+      if (rows) {
+        r.ex.store_rows(r.m, b, sb, kObx, r.rep);
+      } else {
+        r.ex.store_message(r.m, b, sb, r.rep);
+        b.end_row();
+      }
+    }
+    write_canonical(b, canon);
+  }
+  return fnv1a64(canon);
+}
+
+}  // namespace
+
+// frugal: verifies ISS-438
+TEST_CASE("store: extras of the fixtures equal the appender path and the digests before the inline extras writer") {
+  struct Gold {
+    const char* name;
+    std::uint64_t digest;
+  };
+  // fnv1a64 of the canonical batches, recorded at 944f12d (before ISS-438): the store output must not change
+  constexpr Gold kGold[] = {{"adt.hl7", 0x418ca36e7ae87dfdull},      {"alarm.hl7", 0xb2c2bd1ccd6cf75dull},
+                            {"corpus_crlf.hl7", 0xf9604eb2b8e1d1d5ull}, {"corpus_lf.hl7", 0xf9604eb2b8e1d1d5ull},
+                            {"lab.hl7", 0x2d443df22194897dull},      {"repeats.hl7", 0xbe9db75f4a9dc429ull},
+                            {"vitals.hl7", 0xc7f926839dc8ab2dull},   {"waveform.hl7", 0x5fd27eb3fc79a95dull},
+                            {"large", 0x11fedff6a1e223edull}};
+  for (const Gold& g : kGold) {
+    INFO(g.name);
+    const std::vector<string> recs = string(g.name) == "large" ? std::vector<string>{large_oru(200), large_oru(3), large_oru(200)}
+                                                                : testutil::fixture_records(g.name);
+    CHECK(extras_digest(recs) == g.digest);
+  }
+}
+
+// frugal: verifies ISS-438
+TEST_CASE("store: no extras column, the fixtures' cells equal the digests before the inline extras writer") {
+  struct Gold {
+    const char* name;
+    std::uint64_t digest;
+  };
+  // fnv1a64 of the canonical batches, recorded at 944f12d (before ISS-438)
+  constexpr Gold kGold[] = {{"adt.hl7", 0x330dce518a442279ull},      {"alarm.hl7", 0x330dce518a442279ull},
+                            {"corpus_crlf.hl7", 0x28b72ea244510736ull}, {"corpus_lf.hl7", 0x28b72ea244510736ull},
+                            {"lab.hl7", 0x3d1192e9d49ad0aaull},      {"repeats.hl7", 0x746b6fb0ca6218daull},
+                            {"vitals.hl7", 0xc61b7ba18859e565ull},   {"waveform.hl7", 0x330dce518a442279ull},
+                            {"large", 0x86932ce599062c18ull}};
+  for (const Gold& g : kGold) {
+    INFO(g.name);
+    const std::vector<string> recs = string(g.name) == "large" ? std::vector<string>{large_oru(200), large_oru(3), large_oru(200)}
+                                                                : testutil::fixture_records(g.name);
+    CHECK(noextras_digest(recs) == g.digest);
+  }
+}

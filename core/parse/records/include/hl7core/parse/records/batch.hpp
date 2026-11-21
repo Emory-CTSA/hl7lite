@@ -156,6 +156,45 @@ struct RunCol {
   void grow(std::size_t need);  // data sized for need more bytes (doubling the run's bytes)
 };
 
+// frugal: ISS-438  an extras column open for entries (RecordBatch::extras_open .. close): the 7 child buffers sized up front (to their
+// capacity), each entry written with plain stores through raw pointers, one room check per entry (grow() when short). Between open and
+// close the children's buffers are larger than their contents and their lengths are stale until sync(): nothing else may append to the
+// column, and end_list(c) needs a sync() first. close() trims the buffers back to the entries written (exact buffers again).
+struct ExtrasRun {
+  Column* col = nullptr;            // null: not open
+  std::size_t index = 0;            // the column's index (error messages)
+  std::size_t base = 0;             // the children's length at open
+  std::size_t n = 0, ncap = 0;      // entries written / room since open
+  Column* ch = nullptr;            // col->children.data()
+  std::uint8_t* d[5]{};             // set_id, field, repetition, component, subcomponent: int32 slot of entry 0
+  std::int64_t* off[2]{};           // segment / raw: the end offset slot of entry 0
+  std::uint8_t* bytes[2]{};         // segment / raw data
+  std::size_t pos[2]{}, cap[2]{};   // segment / raw: data bytes used / sized
+
+  void push(std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep, std::int32_t comp, std::int32_t sub,
+            std::string_view raw) {
+    if (n == ncap || seg.size() > cap[0] - pos[0] || raw.size() > cap[1] - pos[1]) [[unlikely]] grow(seg.size(), raw.size());
+    const std::int32_t v[5] = {set_id, field, rep, comp, sub};
+    for (int k = 0; k < 5; ++k) std::memcpy(d[k] + n * 4, &v[k], 4);
+    put(0, seg);
+    put(1, raw);
+    ++n;
+  }
+  void sync() noexcept {   // the children's lengths: base + n
+    for (int k = 0; k < 7; ++k) ch[k].length = static_cast<std::int64_t>(base + n);
+  }
+  void close() noexcept;   // sync, trim the buffers, not open
+  void grow(std::size_t seg, std::size_t raw);   // room for one more entry of these sizes (doubling)
+
+ private:
+  void put(int k, std::string_view v) {
+    if (!v.empty()) std::memcpy(bytes[k] + pos[k], v.data(), v.size());
+    pos[k] += v.size();
+    off[k][n] = static_cast<std::int64_t>(pos[k]);
+  }
+};
+[[noreturn]] void extras_bad_utf8(std::size_t c);   // frugal: ISS-438  the error list_push_extra throws for an invalid segment name
+
 // Capacity hints; callers derive them from their input. Zero means no reservation.
 struct ReserveHint {
   std::int64_t rows = 0;       // expected rows
@@ -275,6 +314,8 @@ class RecordBatch {
   void list_push_extra_trusted(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                                std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
                                std::string_view raw);
+  // frugal: ISS-438  extras column c open for ExtrasRun::push (std::out_of_range / std::logic_error as list_push_extra on a bad c)
+  ExtrasRun extras_open(std::size_t c);
   void end_list(std::size_t c);
   void end_row();  // every column must have received exactly one value
 

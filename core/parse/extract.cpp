@@ -348,6 +348,29 @@ void ParsePlanExtractor::set_ids(const Message& m) {
   }
 }
 
+// frugal: ISS-438
+// Segment i of a tag with no items, in a store with extras whose unbound fields are kept, outside a buffered row: every non-empty field
+// whole straight into the extras writer (as store_segment's field loop pushes them), name, set id and column hoisted, counted once. The
+// writer opens here as push_extra would open it (kXOpenAt entries of this call). false = nothing done: a name that needs escaping, or
+// the writer not open for b (store_segment does it). Out of line, called before store_segment: store_segment's code stays as it was.
+[[gnu::noinline]] bool ParsePlanExtractor::unbound_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb,
+                                                          BatchReport& rep) {
+  const std::string_view name = m.segment_name(i);
+  if (!trusted_text_ && !valid_utf8(name)) return false;   // store_segment escapes it
+  if (!xw_.col && xw_on_ && xw_seen_ + m.fields(i).t + 1 >= kXOpenAt) xw_ = b.extras_open(sb.extras_col), xw_b_ = &b;
+  if (!xw_.col || xw_b_ != &b || xw_.index != sb.extras_col) return false;
+  const std::int32_t set_id = sets_[i];
+  ExtrasRun w = xw_;   // a local copy: its fields stay in registers across the byte copies
+  const std::size_t n0 = w.n;
+  m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+    if (!f.empty()) w.push(name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);
+  });
+  xw_ = w;
+  pushed_ += w.n - n0;
+  rep.undecoded += w.n - n0;
+  return true;
+}
+
 // frugal: ISS-231
 // Only items whose effective scope bit is set in `mask` may take a field (ISS-230; esc_ holds each item's scope). With !extras a field
 // that no eligible binding takes is skipped (its text is stored elsewhere) and put() runs without ExtraCtx.
@@ -492,7 +515,14 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
     m.for_each_field(i, [&](std::size_t n, std::string_view f) {
       if (f.empty()) return;
       if (ti && (ti->wide || (n < 64 && ((ti->bits >> n) & 1)))) one(n, f);
-      else if (all) whole(n, f);   // an unbound field
+      else if (!all) return;
+      else if (xw_.col && !xbuffer_ && xw_b_ == &b && xw_.index == sb.extras_col) {   // frugal: ISS-438  an unbound field: the writer
+        xw_.push(name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);
+        ++pushed_;
+        ++rep.undecoded;
+      } else {
+        whole(n, f);   // an unbound field
+      }
     });
   } else {   // only the bound fields, in field order (an unbound one would be skipped anyway)
     for (std::uint64_t bits = ti->bits; bits; bits &= bits - 1) {
@@ -907,8 +937,12 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       e.xnames_.clear();
       e.scope_n_[0] = e.scope_n_[1] = e.scope_n_[2] = e.fill_rows_ = 1;
       e.prc_ = nullptr;   // frugal: ISS-274
+      if (e.xw_.col) e.xw_.close();   // frugal: ISS-438  before OpenRowsGuard: exact buffers for its cut-back
+      e.xw_on_ = false;
+      e.xw_b_ = nullptr;
     }
   } reset{*this};
+  xw_on_ = ex, xw_seen_ = 0;   // frugal: ISS-438
   scope_n_[StoreBinding::message] = nrows;   // frugal: ISS-234  a message cell covers every row (written once, with the count)
   if (!meta_.empty()) write_meta(b, sb, rows, nrows, meta);   // frugal: ISS-275
 
@@ -954,12 +988,8 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
     const auto replay = [&] {
       xrow_.push_back(xbuf_.size());
       for (std::size_t q = 0; q < nbuf; ++q) {
-        for (std::size_t e = xrow_[q]; e < xrow_[q + 1]; ++e) {
-          const XEntry& x = xbuf_[e];
-          if (x.trusted) b.list_push_extra_trusted(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
-          else b.list_push_extra(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
-        }
-        b.end_list(sb.extras_col);
+        replay_extras(b, xrow_[q], xrow_[q + 1]);   // frugal: ISS-438
+        end_extras(b, sb.extras_col);
       }
       nbuf = 0;
       xbuf_.clear();
@@ -1009,7 +1039,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
         }
       }
       if constexpr (EX)
-        if (!buf) b.end_list(sb.extras_col);
+        if (!buf) end_extras(b, sb.extras_col);   // frugal: ISS-438
     };
 
     std::size_t gi = 0, j = 0;
@@ -1035,6 +1065,8 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       // items, a segment of a tag with no item, ... is not visited), unless unbound fields or escaped names are kept (visit_all)
       const unsigned mask = par ? 6u : 2u;
       const TagIdx* ti = find_tag(m.tag(i));
+      if constexpr (EX)   // frugal: ISS-438  a segment with nothing bound: its fields straight into the extras writer
+        if (!ti && !par && sb.store_unbound && !xbuffer_ && unbound_segment(m, i, b, sb, rep)) continue;
       if (visit_all || (ti && (ti->scopes & mask))) r.typed += store_segment(m, i, b, sb, rep, record, mask, EX, ti);
       if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
     }

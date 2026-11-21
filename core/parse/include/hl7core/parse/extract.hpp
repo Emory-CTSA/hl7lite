@@ -455,6 +455,24 @@ class ParsePlanExtractor {
   // before the last non-row segment; its entries are replayed in row order once row 0 holds every non-row extra)
   void push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
                   std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted);
+  // frugal: ISS-438  one entry into the open row's list through the extras writer xw_ (store_rows_impl with extras opens it at its
+  // kXOpenAt-th entry, syncs it before each end_list and closes it at the end of the call)
+  void write_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
+                        std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted);
+  void replay_extras(RecordBatch& b, std::size_t lo, std::size_t hi);   // frugal: ISS-438  buffered entries [lo, hi) (xbuf_)
+  bool unbound_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep);   // frugal: ISS-438
+  // frugal: ISS-438  opening and closing the writer (about 300 instructions) pays off over about as many entries again: a call with fewer
+  // entries (a bed row's) writes them through the batch's appender
+  static constexpr std::uint32_t kXOpenAt = 8;
+  // frugal: ISS-438  the extras list of the open row closed (b.end_list(col)), the writer's entries counted in first
+  void end_extras(RecordBatch& b, std::size_t col) {
+    if (xw_.col) xw_.sync();
+    b.end_list(col);
+  }
+  ExtrasRun xw_;                      // frugal: ISS-438  the open extras writer (col null: none)
+  RecordBatch* xw_b_ = nullptr;       // its batch
+  bool xw_on_ = false;                // inside a store_rows_impl call with extras: write_extra may open xw_
+  std::uint32_t xw_seen_ = 0;         // entries of this call through write_extra_slow while xw_ was closed
   struct XEntry {
     std::string_view seg, raw;
     std::size_t col;

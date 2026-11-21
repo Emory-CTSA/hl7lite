@@ -685,15 +685,46 @@ const Code16& ParsePlanExtractor::code_engine(const CodeTableView& v) {
   return codes_.back()->eng;
 }
 
-// frugal: ISS-234
+// frugal: ISS-438  through the writer: open it when it is closed (the caller decided: a store call with extras, kXOpenAt entries), then
+// the entry (a segment name that fails its UTF-8 check throws as list_push_extra does); another batch or column: the batch's appender
+void ParsePlanExtractor::write_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field,
+                                     std::int32_t rep0, std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted) {
+  if (!xw_.col) xw_ = b.extras_open(col), xw_b_ = &b;
+  if (xw_b_ == &b && xw_.index == col) [[likely]] {
+    if (!trusted && !valid_utf8(seg)) extras_bad_utf8(col);
+    return xw_.push(seg, set_id, field, rep0, comp0, sub0, raw);
+  }
+  if (trusted) b.list_push_extra_trusted(col, seg, set_id, field, rep0, comp0, sub0, raw);
+  else b.list_push_extra(col, seg, set_id, field, rep0, comp0, sub0, raw);
+}
+
+// frugal: ISS-234, ISS-438  the row buffer, the batch's appender (outside a store call with extras, or its first kXOpenAt - 1 entries:
+// as before), else the writer
 void ParsePlanExtractor::push_extra(RecordBatch& b, std::size_t col, std::string_view seg, std::int32_t set_id, std::int32_t field, std::int32_t rep0,
-                               std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted) {
-  if (xbuffer_) {
-    xbuf_.push_back({seg, raw, col, set_id, field, rep0, comp0, sub0, trusted});
-  } else if (trusted) {
-    b.list_push_extra_trusted(col, seg, set_id, field, rep0, comp0, sub0, raw);
-  } else {
-    b.list_push_extra(col, seg, set_id, field, rep0, comp0, sub0, raw);
+                                    std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted) {
+  if (xbuffer_) return xbuf_.push_back({seg, raw, col, set_id, field, rep0, comp0, sub0, trusted});
+  if (!xw_.col && (!xw_on_ || ++xw_seen_ < kXOpenAt)) {
+    if (trusted) return b.list_push_extra_trusted(col, seg, set_id, field, rep0, comp0, sub0, raw);
+    return b.list_push_extra(col, seg, set_id, field, rep0, comp0, sub0, raw);
+  }
+  write_extra(b, col, seg, set_id, field, rep0, comp0, sub0, raw, trusted);
+}
+
+// frugal: ISS-438  buffered entries [lo, hi) into the open row's list (store_rows_impl's replay): the batch's appender while the writer
+// stays closed (as before), else write_extra
+void ParsePlanExtractor::replay_extras(RecordBatch& b, std::size_t lo, std::size_t hi) {
+  if (!xw_.col && !(xw_on_ && xw_seen_ + (hi - lo) >= kXOpenAt)) {
+    xw_seen_ += static_cast<std::uint32_t>(hi - lo);
+    for (std::size_t e = lo; e < hi; ++e) {
+      const XEntry& x = xbuf_[e];
+      if (x.trusted) b.list_push_extra_trusted(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
+      else b.list_push_extra(x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
+    }
+    return;
+  }
+  for (std::size_t e = lo; e < hi; ++e) {
+    const XEntry& x = xbuf_[e];
+    write_extra(b, x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw, x.trusted);
   }
 }
 
