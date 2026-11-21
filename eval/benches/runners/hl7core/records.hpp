@@ -19,7 +19,7 @@ namespace recbench {
 // The timestamp of an explicit-offset text by core's TimeParser (a profile without a tz block: UTC for offset-less text, which the
 // benchmark data never has); the epoch ns modulo 2^64 (what the checksum sums); false = null.
 inline const hl7core::TimeParser& time_parser() {
-    static const hl7core::TimeParser tp{hl7core::Site{}};
+    static const hl7core::TimeParser tp{hl7core::TzSpec{}};
     return tp;
 }
 inline bool epoch_wrap(std::string_view t, std::uint64_t& v) {

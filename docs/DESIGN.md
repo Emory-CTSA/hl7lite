@@ -81,7 +81,7 @@ Memory bar: at least 3x lower RSS, achieved about 6x on waveform (25 vs 149 MB).
   after the mark in either order (a scan-created sender entry is erased; it has no MSH-7 history, so a later valid MSH-7 learns no
   gap). The saved `Message` must outlive the message's cells (`rollback`/`reset` forget it).
   Fold anomaly counters as built (ISS-269; plan `.frugal/plans/fold-anomaly-counters.md`; `frugal: ISS-269`). Five `TimeCounter`s
-  (`report.hpp`, after `fold_second`; `time.<name>` in every report), always on: `fold_out_of_order` and `fold_ambiguous` (unit:
+  (`parsers/report.hpp`, after `fold_second`; `time.<name>` in every report), always on: `fold_out_of_order` and `fold_ambiguous` (unit:
   message, once per fold window it met; rule 3 b, d and the sticky S < P - K, rule 5c), `fold_delay_not_learned` (message: outside
   the windows, a step back of at least L, which the sender's delay does not learn), `fold_end_before_start` (start/end pair: the final
   end is before the final start, strictly, and at least one of the two is a fold value), `fold_unresolved` (value: a content value

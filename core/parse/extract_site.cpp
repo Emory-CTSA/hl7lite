@@ -222,7 +222,7 @@ struct FixedVals {
 // frugal: REQ-068
 // frugal: ISS-356
 struct ParsePlanExtractor::SiteLayer {
-  using Outcome = Session::Outcome;
+  using Outcome = SessionOutcome;
   Outcome out_;   // frugal: ISS-415  the one Outcome add() fills and returns by reference (string capacity kept across messages)
   // One bed record: its binding (built once from the column sources), the fill meaning of each item, its own extractor (so the
   // prepared binding and the router caches are not rebuilt when the message kinds alternate)
@@ -243,7 +243,7 @@ struct ParsePlanExtractor::SiteLayer {
   TimeParser tp_;
   // frugal: ISS-234  one fold stream shared by every extractor of this session (set_time_stream); ISS-267: begun once per accepted
   // message (MSH-7 anchor, per sender), its cells resolve against that anchor in any order; a reject comes before begin_message
-  TimeResolver tres_{tp_};
+  TimeResolver tres_{tp_, PlanRoutingTable::builtin().time_roles()};
   std::unique_ptr<ParsePlanExtractor> hx_;   // the site-written times (decode_time): MSH-7, EVN-2, the OBR times of an OBR with no row
   BatchReport hrep_;                    // decode_time's counters (time only), merged into rep_ per call
   Resolver res_;
@@ -297,7 +297,7 @@ struct ParsePlanExtractor::SiteLayer {
     return p.memo_entries ? static_cast<std::size_t>(p.memo_entries) : derived_memo_entries(p);
   }
   SiteLayer(std::shared_ptr<const Site> p, SessionOptions o)
-      : prof_(std::move(p)), opt_(std::move(o)), tp_(*prof_), res_(prof_, memo_entries_of(*prof_, opt_)),
+      : prof_(std::move(p)), opt_(std::move(o)), tp_(prof_->tz), res_(prof_, memo_entries_of(*prof_, opt_)),
         memo_n_(memo_entries_of(*prof_, opt_)), disp_(memo_n_) {
     if (!check_site(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
     res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
@@ -1285,7 +1285,7 @@ void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, SessionO
   site_.reset(new SiteLayer(std::move(profile), std::move(opt)));
 }
 // frugal: ISS-356  one message into the caller's batches (O5): site_bed_specs() order, then SessionOutputs::fixed() order
-const Session::Outcome& ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
+const SessionOutcome& ParsePlanExtractor::store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs) {
   SiteLayer& s = *site_;
   if (outputs.size() != s.bed_specs_.size() + kSessionFixedOutputs) throw std::invalid_argument("site: wrong output batch count");
   s.outs_ = outputs;

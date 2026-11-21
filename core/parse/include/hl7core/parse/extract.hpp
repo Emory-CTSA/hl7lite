@@ -39,7 +39,8 @@
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/dispatch/plan_routing.hpp"
-#include "hl7core/parse/session.hpp"
+#include "hl7core/parse/batch_report.hpp"
+#include "hl7core/parse/site_types.hpp"
 #include "hl7core/parse/dispatch/slicer.hpp"
 #include "hl7core/parse/parsers/time.hpp"
 
@@ -639,7 +640,7 @@ class ParsePlanExtractor {
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
   // frugal: REQ-020
-  std::optional<TimeResolver> own_tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time) : std::nullopt;
+  std::optional<TimeResolver> own_tres_ = ctx_.time ? std::optional<TimeResolver>(std::in_place, *ctx_.time, rt_->time_roles()) : std::nullopt;
   TimeResolver* tres_ = own_tres_ ? &*own_tres_ : nullptr;   // frugal: ISS-234  own_tres_ or the caller's (set_time_stream)
   bool time_apart_ = false;
   // frugal: ISS-269  own stream: the fold anomalies are counted at the end of a successful store call (the message's end); a
@@ -768,10 +769,10 @@ class ParsePlanExtractor {
   // The named-outputs form's store: one batch per site_outputs(), in that order, each of its record; the site writes only into
   // these. std::invalid_argument on a wrong count or record.
   // The returned Outcome is the site's own: valid until the next store_named_outputs/store_outputs on this extractor. frugal: ISS-415
-  const Session::Outcome& store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  const SessionOutcome& store_named_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
   // The Session form (open_site with options): one message into the caller's batches (O5): site_bed_specs() order, then
   // SessionOutputs::fixed() order, all of them. std::invalid_argument on a wrong count.
-  const Session::Outcome& store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  const SessionOutcome& store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
   const std::vector<std::string>& site_bed_names() const;
   const std::vector<const KindSpec*>& site_bed_specs() const;
   const SessionReport& site_report() const;

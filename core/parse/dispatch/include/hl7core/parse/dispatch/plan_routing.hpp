@@ -15,6 +15,7 @@
 
 #include "hl7core/parse/dispatch/engines/registry.hpp"
 #include "hl7core/parse/parsers/message.hpp"   // pack_segment_tag
+#include "hl7core/parse/parsers/time.hpp"      // TimeRole
 
 namespace hl7core {
 
@@ -60,13 +61,7 @@ struct ParsePlanRef {
 };
 
 // frugal: ISS-268
-// A start/end time role of a segment field (DES-049 rule 5): data of the H7FE2 role block; the engines do not read it.
-enum class TimeRoleKind : std::uint8_t { start = 1, end = 2 };
-struct TimeRole {
-  std::uint32_t tag = 0;   // plan_routing_key packing of the segment name
-  std::uint8_t field = 0;  // 1..kPlanRoutingMaxField
-  TimeRoleKind role = TimeRoleKind::start;
-};
+// TimeRoleKind and TimeRole (the H7FE2 role block): parsers/time.hpp (ISS-402).
 
 enum class PlanRoutingErr : std::uint8_t { ok, truncated, bad_magic, bad_hash, bad_layout };
 const char* plan_routing_err_name(PlanRoutingErr e);   // fixed ASCII

@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "hl7core/parse/records/batch.hpp"
-#include "hl7core/parse/session.hpp"
 
 namespace hl7core {
 
@@ -32,13 +31,5 @@ class BatchPool {
   std::vector<std::vector<Column>> spare_;
   bool closed_ = false;
 };
-
-// take() of a builder: the outputs so far leave; out gets new batches from the pool (bed kinds `specs` named `names`, then the
-// fixed outputs), each reserved like the one leaving when its slot has no spare. A builder's constructor fills out_ with
-// refill(out_, ..., nullptr).
-SessionOutputs take_outputs(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
-                        std::span<const KindSpec* const> specs);
-void refill(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
-            std::span<const KindSpec* const> specs, const SessionOutputs* like);
 
 }  // namespace hl7core

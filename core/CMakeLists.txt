@@ -23,7 +23,7 @@ target_include_directories(hl7core PUBLIC
     $<BUILD_INTERFACE:${HL7CORE_GENERATED_HL7_DIR}>
     $<INSTALL_INTERFACE:include>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/parse/records   # batch_pool.hpp (also used by session.cpp)
-            ${CMAKE_CURRENT_SOURCE_DIR}/parse)          # text_memo.hpp (also used by recipe.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/parse/sites)    # text_memo.hpp (also used by extract_site.cpp)
 target_compile_features(hl7core PUBLIC cxx_std_20)
 option(HL7CORE_FORCE_SCALAR "Disable the SIMD delimiter scan (scalar loop only); the scalar reference stays testable" OFF)
 if(HL7CORE_FORCE_SCALAR)

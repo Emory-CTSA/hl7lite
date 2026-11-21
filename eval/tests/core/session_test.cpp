@@ -1277,7 +1277,7 @@ TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observatio
 TEST_CASE("bed rows: DST fold stream, gap, leap second, rejects keep the stream", "[bed_rows][fold]") {
   const auto prof = emory();
   Session rb(prof);
-  const TimeParser tp(*prof);
+  const TimeParser tp(prof->tz);
   auto at = [&](const char* s) { return tp.parse(s).utc_ns; };
   std::size_t row = 0;
   auto msh_at = [&](const string& ts) {
@@ -1335,7 +1335,7 @@ TEST_CASE("bed rows: DST fold state survives take() across the rollback window",
   const std::vector<std::int64_t> one = run(false), many = run(true);
   REQUIRE(one.size() == ts.size());
   CHECK(many == one);
-  const TimeParser tp(*prof);
+  const TimeParser tp(prof->tz);
   CHECK(one[3] == tp.parse("20241103010200-0500").utc_ns);  // 01:02 after 01:58: the second occurrence, across takes
   CHECK(one[4] == tp.parse("20241103013000-0500").utc_ns);
   CHECK(one[6] == tp.parse("20241103012000-0500").utc_ns);  // ISS-267: an anchor outside the window keeps the sender sticky
@@ -1348,7 +1348,7 @@ TEST_CASE("bed rows: DST fold state survives take() across the rollback window",
 // frugal: verifies ISS-234
 TEST_CASE("bed rows: fold times by the MSH-7 anchor per sender; cell order and rejects do not matter", "[bed_rows][fold]") {
   const auto prof = emory();
-  const TimeParser tp(*prof);
+  const TimeParser tp(prof->tz);
   const auto oru = [](const string& app, const string& t7msh, const string& obr7, const string& obr8, const std::vector<string>& obx14) {
     string m = "MSH|^~\\&|" + app + "|FAC|R|R|" + t7msh + "||ORU^R01|C1|P|2.6\r" + kPid + kPv1 + "OBR|1||X|182777000^monitoring of patient^SCT|||" +
                obr7 + "|" + obr8 + string(13, '|') + "DEV_1\r";
@@ -1725,7 +1725,7 @@ TEST_CASE("bed rows: take() reserves the next batches at the previous high-water
 TEST_CASE("bed rows: time counters equal the reference time path on DST streams (ISS-160)", "[bed_rows][fold][iss160]") {
   const auto prof = emory();
   Session rb(prof);
-  const TimeParser tp(*prof);
+  const TimeParser tp(prof->tz);
   time_ref::RefAnchor ref(tp);
   std::map<string, std::uint64_t> want;
   std::vector<std::optional<std::int64_t>> want_ns;
@@ -2255,7 +2255,7 @@ TEST_CASE("bed rows: rule 5: a fold message without a usable anchor resolves fro
     REQUIRE(z != string::npos);
     j.replace(z, 18, string("\"") + c.zone + "\"");
     const auto prof = load(j);
-    const TimeParser tp(*prof);
+    const TimeParser tp(prof->tz);
     const auto at = [&](const char* local, const char* off) { return tp.parse(string(local) + off).utc_ns; };
     for (const char* msh7 : {c.far, ""}) {
       INFO(c.zone << " MSH-7 [" << msh7 << "]");

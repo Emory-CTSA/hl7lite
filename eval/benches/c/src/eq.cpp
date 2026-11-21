@@ -57,7 +57,7 @@ hl7c_status hl7cb_epoch_ns(const char* text, int64_t len, int64_t* ns, int32_t* 
   if (!text && len) return st(HL7C_E_ARG, 1);
   if (!ns) return st(HL7C_E_ARG, 3);
   if (!ok) return st(HL7C_E_ARG, 4);
-  static const hl7core::TimeParser tp{hl7core::Site{}};
+  static const hl7core::TimeParser tp{hl7core::TzSpec{}};
   const hl7core::TimeValue r = tp.parse(std::string_view(text, static_cast<std::size_t>(len)));
   *ns = r.ok() ? r.utc_ns : 0;
   *ok = r.ok() ? 1 : 0;

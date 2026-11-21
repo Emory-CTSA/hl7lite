@@ -34,7 +34,7 @@ std::uint64_t ValidationReport::warnings() const {
   return n;
 }
 
-Validator::Validator(const FieldRuleTable& table) : t_(&table), tp_(Site{}) {}
+Validator::Validator(const FieldRuleTable& table) : t_(&table), tp_(TzSpec{}) {}
 
 namespace {
 using sv = std::string_view;

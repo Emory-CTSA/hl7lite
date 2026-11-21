@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
   const hl7core::LoadResult utc = hl7core::load_site(R"({"profile_format":1,"name":"t"})");
   const hl7core::LoadResult ny = hl7core::load_site(R"({"profile_format":1,"name":"t","tz":{"zone":"America/New_York"}})");
   if (!utc.ok() || !ny.ok()) { std::fprintf(stderr, "profile load failed\n"); return 2; }
-  const hl7core::TimeParser tp_utc(*utc.site), tp_ny(*ny.site);
+  const hl7core::TimeParser tp_utc(utc.site->tz), tp_ny(ny.site->tz);
   const std::vector<Row> all = rows();
   for (const Row& r : all) {
     const hl7core::TimeParser& tp = r.ny ? tp_ny : tp_utc;

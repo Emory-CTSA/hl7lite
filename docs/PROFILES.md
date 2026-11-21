@@ -122,7 +122,7 @@ without an offset) is 23:59:59 plus one second: next-day 00:00:00 with the same 
 normal zone resolution (gap, fold, `TimeResolver`) like any other local time; the reported offset is that of the resulting
 instant. Every other second 60 or 61 stays `bad_time`; short forms without seconds are unaffected.
 
-`TimeParser(const Site&)` parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
+`TimeParser(const TzSpec&)` (`Site::tz`) parses `YYYYMMDDHHMMSS[.f{1,9}][+/-HHMM]` (also DT `YYYYMMDD` and the short `YYYY`, `YYYYMM`, `YYYYMMDDHH`, `YYYYMMDDHHMM`, missing parts at the start of the period) to int64 UTC nanoseconds plus the applied offset
 in minutes; errors are a `TimeErr` value (`too_short`, `bad_offset`, `out_of_range`, `no_zone`, ...), never an
 exception. A timestamp with an offset uses it (after `repair`); an offset-less one is read in the profile's zone, UTC when
 there is no `tz`. No process-global `TZ` is touched, so profiles with different zones coexist in one process, and one

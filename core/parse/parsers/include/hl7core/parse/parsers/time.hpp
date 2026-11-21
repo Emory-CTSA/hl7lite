@@ -29,17 +29,28 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 #include "hl7core/parse/parsers/message.hpp"
-#include "hl7core/parse/sites/site.hpp"
+#include "hl7core/parse/parsers/report.hpp"
+#include "hl7core/parse/parsers/time_zone.hpp"
 
 namespace hl7core {
 
-enum class TimeRoleKind : std::uint8_t;  // frugal: ISS-269  defined in plan_routing.hpp (which includes this header)
+// frugal: ISS-268
+// frugal: ISS-269
+// A start/end time role of a segment field (DES-049 rule 5): data of the H7FE2 role block (PlanRoutingTable::time_roles()); the
+// engines do not read it. The TimeResolver takes the role span from its owner (frugal: ISS-402).
+enum class TimeRoleKind : std::uint8_t { start = 1, end = 2 };
+struct TimeRole {
+  std::uint32_t tag = 0;   // plan_routing_key packing of the segment name
+  std::uint8_t field = 0;  // 1..kPlanRoutingMaxField
+  TimeRoleKind role = TimeRoleKind::start;
+};
 
 // The one list (frugal: ISS-225): X(name, value). 7, 8 retired (ISS-119: gap and fold local times resolve; they were
 // nonexistent_local, ambiguous_local). The numbers stay reserved: TimeCount::err and the dt err_class of the C ABI index
@@ -85,7 +96,8 @@ class TimeParser {
  public:
   // Never throws. A site without a tz block reads offset-less times as UTC. An unknown zone leaves setup_error()
   // at no_zone: timestamps with an explicit offset still parse, offset-less ones return no_zone.
-  explicit TimeParser(const Site& p);
+  // `tz` is Site::tz; a default TzSpec (no zone, not fixed) reads offset-less times as UTC. frugal: ISS-402
+  explicit TimeParser(const TzSpec& tz);
 
   TimeValue parse(std::string_view s) const;  // no allocation, no locks  // frugal: REQ-020
   // The scalar form of parse(): same results, byte-at-a-time digits and a binary search over all spans. The oracle of the differential tests and the
@@ -157,7 +169,7 @@ class TimeParser {
 //    rule 4: the one candidate in (A - D, A + K]; a value equal to MSH-7's wall time takes MSH-7's occurrence;
 //    rule 6: otherwise ambiguous_default (first unless tz.ambiguous_default is second).
 //  - resolve_cell(), per content cell (ISS-268), adds rule 5 between 4 and 6: the first fold cell rule 4 cannot settle scans the
-//    message begin_message(const Message&) saved (its start/end role fields, PlanRoutingTable::builtin().time_roles(), component 1
+//    message begin_message(const Message&) saved (its start/end role fields, the resolver's roles, component 1
 //    of the first repetition, segment order) and decides every role cell once (message-local start/end and step-back
 //    evidence, else the sender's content flag); each cell finds its pick by its offset in Message::body(). A token outside
 //    the body (escaped) or not at a role field's offset (no role, a later repetition) takes rule 6. The sender's content
@@ -204,7 +216,8 @@ class TimeResolver {
     std::int64_t delay_ns = -1, gap_ns = -1;
   };
 
-  explicit TimeResolver(const TimeParser& tp) : tp_(&tp) {}
+  // `roles`: the rule 5 role table (PlanRoutingTable::time_roles()); the span's table must outlive the resolver. frugal: ISS-402
+  TimeResolver(const TimeParser& tp, std::span<const TimeRole> roles) : tp_(&tp), roles_(roles) {}
   // tp.parse(s), or the MSH-7 parse begin_message() kept when s is that text (MSH-7 is parsed once per message)
   TimeValue parse_text(std::string_view s) const {
     if (s.size() == msh7_n_ && std::memcmp(s.data(), msh7_text_, s.size()) == 0) return msh7_;
@@ -332,6 +345,7 @@ class TimeResolver {
   std::uint64_t check_ends();  // frugal: ISS-269  end-before-start pairs of the saved message (final values)
   void send_line(int counter, std::size_t index, std::size_t seg, std::uint32_t field, const char* rule) const;
   const TimeParser* tp_;
+  std::span<const TimeRole> roles_;
   Msg msg_;
   TimeValue msh7_;
   std::size_t msh7_n_ = static_cast<std::size_t>(-1);

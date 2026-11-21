@@ -4,6 +4,14 @@ Stability is not yet declared (owner decision 2026-10-30; ABI 6 does not declare
 without a version bump. Once declared, any removal or layout change needs a bump, and additive items are recorded here (see
 ISS-185 surface snapshot, ISS-186 compatibility test).
 
+## C++ header layers (ISS-402; the C ABI and `abi_surface.txt` are unchanged)
+C++ source changes only: `report.hpp` moved to `hl7core/parse/parsers/report.hpp`; `Quarantine`/`kNoOffset`/`BatchReport` to
+`hl7core/parse/batch_report.hpp` and `parse_batch` to `hl7core/parse/parse_batch.hpp` (out of `parsers/message.hpp`);
+`Session`'s shared types (`SessionOptions`, `SessionReport`, `SessionOutputs`, `Outcome` as `SessionOutcome`, ...) to
+`hl7core/parse/site_types.hpp` (`Session::Outcome` is an alias); `TzSpec`/`RepairRule` to `parsers/time_zone.hpp`;
+`TimeParser(const TzSpec&)` replaces `TimeParser(const Site&)` (pass `site.tz`); `TimeResolver(tp, roles)` takes the role
+span (`PlanRoutingTable::builtin().time_roles()`); `TimeRole`/`TimeRoleKind` moved to `parsers/time.hpp`.
+
 ## Surface lock (ISS-185)
 `eval/tests/core/abi_surface.txt` records the surface of `hl7core_c.h` (and the `hl7c_type`/`hl7c_record` enums of `hl7core_schema.h`):
 function signatures, struct fields/sizes/offsets, enumerators, `#define` values, `HL7C_ABI_VERSION`; ctest `abi_surface` also

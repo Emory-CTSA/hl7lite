@@ -127,7 +127,7 @@ string run_extract(const std::vector<Fixture>& fx) {
   using K = ParsePlanExtractor::StoreBinding;
   const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");   // = hl7c_parse_plan_extractor_create(NULL)
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.site);
+  TimeParser tp(lr.site->tz);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   ex.set_value_rules(lr.site);

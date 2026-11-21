@@ -213,7 +213,7 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
   // the C++ reference
   const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.site);
+  TimeParser tp(lr.site->tz);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   ParsePlanExtractor::StoreBinding sb;
@@ -428,7 +428,7 @@ TEST_CASE("c abi extractor: partition key and dictionary kinds equal the C++ Par
 
   const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.site);
+  TimeParser tp(lr.site->tz);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   K sb;
@@ -1051,7 +1051,7 @@ TEST_CASE("c abi extractor: row-metadata kinds via hl7c_parse_plan_extractor_sto
 
   const LoadResult lr = load_site(R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})");
   REQUIRE(lr.ok());
-  TimeParser tp(*lr.site);
+  TimeParser tp(lr.site->tz);
   EngineContext ctx(tp);
   ParsePlanExtractor ex(ctx);
   SB sb;

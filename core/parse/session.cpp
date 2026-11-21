@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,6 +18,35 @@
 #include "hl7core/parse/extract.hpp"
 
 namespace hl7core {
+
+namespace {
+// frugal: ISS-237, ISS-402  (moved from records/batch_pool.cpp: the pool is a records type, SessionOutputs is not)
+// take() of a builder: the outputs so far leave; out gets new batches from the pool (bed kinds `specs` named `names`, then the
+// fixed outputs), each reserved like the one leaving when its slot has no spare. A builder's constructor fills out_ with
+// refill(out_, ..., nullptr).
+void refill(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
+            std::span<const KindSpec* const> specs, const SessionOutputs* like) {
+  const auto n = static_cast<std::uint32_t>(specs.size());
+  out.bed_kinds = names;
+  out.bed.clear();
+  out.bed.reserve(n);
+  for (std::uint32_t i = 0; i < n; ++i)
+    out.bed.push_back(BatchPool::make(pool, i, record_id_for_name(specs[i]->record),
+                                      like && i < like->bed.size() ? &like->bed[i] : nullptr));
+  const auto& f = SessionOutputs::fixed();
+  for (std::uint32_t j = 0; j < f.size(); ++j) {
+    RecordBatch& b = out.*(f[j].batch);   // its kind: set at construction, kept by a move
+    b = BatchPool::make(pool, n + j, b.kind(), like ? &(like->*(f[j].batch)) : nullptr);
+  }
+}
+
+SessionOutputs take_outputs(SessionOutputs& out, const std::shared_ptr<BatchPool>& pool, const std::vector<std::string>& names,
+                            std::span<const KindSpec* const> specs) {
+  SessionOutputs o = std::move(out);
+  refill(out, pool, names, specs, &o);
+  return o;
+}
+}  // namespace
 
 // frugal: ISS-356  Session's state: the site extractor (core/parse/extract_site.cpp) it forwards to, and the output batches it owns
 // and passes to every store_outputs call (O5)

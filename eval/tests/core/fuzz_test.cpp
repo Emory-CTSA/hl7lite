@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "hl7core/parse/parse_batch.hpp"
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 #include "test_util.hpp"

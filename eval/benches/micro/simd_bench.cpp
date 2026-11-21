@@ -794,7 +794,7 @@ Data make_time_data(const TimeRegime& rg, const TimeParser& tp, size_t bytes) {
 void bench_time() {
   const LoadResult lr = load_site(R"({"profile_format":1,"name":"bench","tz":{"zone":"America/New_York"}})");
   if (!lr.ok()) { std::puts("time: profile load failed"); return; }
-  const TimeParser tp(*lr.site);
+  const TimeParser tp(lr.site->tz);
   if (tp.setup_error() != TimeErr::ok) { std::puts("time: zone setup failed"); return; }
   for (const TimeRegime& rg : kTimeRegimes) {
     Data warm, cold;

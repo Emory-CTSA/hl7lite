@@ -362,7 +362,7 @@ struct Bench {
       std::exit(1);
     }
     prof = lr.site;
-    tp = std::make_unique<TimeParser>(*prof);
+    tp = std::make_unique<TimeParser>(prof->tz);
     ctx = std::make_unique<EngineContext>(*tp);
     ex = std::make_unique<ParsePlanExtractor>(*ctx);
   }

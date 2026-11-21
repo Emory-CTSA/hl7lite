@@ -688,7 +688,7 @@ struct Hl7coreRunner {
         bool wave = false;
         for (std::size_t i = 0, n = m.segment_count(); i < n; ++i)
             if (m.tag(i) == kObx && m.is_segment(i, kObx)) { wave = m.field(i, 2) == "NA"; break; }
-        if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(*full_site());
+        if (!st.bed_tp) st.bed_tp = std::make_unique<hl7core::TimeParser>(full_site()->tz);
         auto& ex = st.bed_ex[wave ? 1 : 0];
         if (!ex) {
             ex = std::make_unique<hl7core::ParsePlanExtractor>(hl7core::EngineContext{*st.bed_tp});

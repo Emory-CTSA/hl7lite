@@ -149,7 +149,7 @@ hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_parse_plan_e
     if (!lr.ok()) return err(HL7C_E_SITE, -1);
     auto e = std::make_unique<hl7c_parse_plan_extractor>();
     e->prof = lr.site;
-    e->tp = std::make_unique<hl7core::TimeParser>(*e->prof);
+    e->tp = std::make_unique<hl7core::TimeParser>(e->prof->tz);
     e->ctx = hl7core::EngineContext(*e->tp);
     e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
     e->sb.extras_col = hl7core::ParsePlanExtractor::StoreBinding::kNoExtras;

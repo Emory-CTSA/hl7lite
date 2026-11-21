@@ -1,7 +1,6 @@
 #include "hl7core/parse/parsers/time.hpp"
 
-#include "hl7core/parse/report.hpp"
-#include "hl7core/parse/dispatch/plan_routing.hpp"
+#include "hl7core/parse/parsers/report.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -56,23 +55,23 @@ namespace {
 inline std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d);
 }
 // frugal: REQ-020
-TimeParser::TimeParser(const Site& p) {
-  for (const RepairRule& r : p.tz.repair)
+TimeParser::TimeParser(const TzSpec& tz) {
+  for (const RepairRule& r : tz.repair)
     if (r.snap_offset_minutes > snap_) snap_ = r.snap_offset_minutes;  // several rules: the widest tolerance
-  walkback_ = p.tz.ambiguous_walkback_minutes;
-  delay_ = p.tz.max_message_delay_minutes;
-  anchor_window_ = p.tz.fold_anchor_window_minutes;
-  ambiguous_second_ = p.tz.ambiguous_second;
-  half_life_h_ = p.tz.sender_stats_half_life_hours;
-  if (!p.has_tz || (!p.tz.fixed && (p.tz.zone.empty() || p.tz.zone == "UTC" || p.tz.zone == "Etc/UTC"))) return;  // UTC
-  if (p.tz.fixed) {
-    fixed_min_ = p.tz.fixed_offset_minutes;
+  walkback_ = tz.ambiguous_walkback_minutes;
+  delay_ = tz.max_message_delay_minutes;
+  anchor_window_ = tz.fold_anchor_window_minutes;
+  ambiguous_second_ = tz.ambiguous_second;
+  half_life_h_ = tz.sender_stats_half_life_hours;
+  if (!tz.fixed && (tz.zone.empty() || tz.zone == "UTC" || tz.zone == "Etc/UTC")) return;  // UTC
+  if (tz.fixed) {
+    fixed_min_ = tz.fixed_offset_minutes;
     return;
   }
   constexpr std::int64_t kInf = std::int64_t{1} << 60;
   constexpr std::int64_t kStart = -6700000000, kStop = 9223372036;  // ~1757 .. 2262
   try {
-    const std::chrono::time_zone* zone = std::chrono::locate_zone(p.tz.zone);
+    const std::chrono::time_zone* zone = std::chrono::locate_zone(tz.zone);
     std::int64_t t = kStart;
     while (true) {
       const std::chrono::sys_info info = zone->get_info(std::chrono::sys_seconds{std::chrono::seconds{t}});
@@ -449,13 +448,13 @@ TimeResolver::Rule TimeResolver::resolve_cell(TimeValue& v, std::string_view tok
   return Rule::unresolved;
 }
 
-// frugal: ISS-269  the saved message's role cells (PlanRoutingTable::builtin().time_roles(), component 1 of the first repetition,
+// frugal: ISS-269  the saved message's role cells (roles_, component 1 of the first repetition,
 // segment order) into cells_; an end is paired with its segment's first start. Shared by scan() and check_ends().
 void TimeResolver::collect_roles() {
   const Message& m = *msg_ptr_;
   std::vector<Cell>& cells = cells_;
   cells.clear();
-  const std::span<const TimeRole> roles = PlanRoutingTable::builtin().time_roles();
+  const std::span<const TimeRole> roles = roles_;
   const Separators& sep = m.separators();
   const std::string_view body = m.body();
   for (std::size_t i = 0; i < m.segment_count() && !roles.empty(); ++i) {
