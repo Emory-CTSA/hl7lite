@@ -208,7 +208,11 @@ exact. One `Validator` is immutable.
 
 Build (ISS-390): the modules are nanobind (`NB_STATIC`, `NOMINSIZE`); on CPython >= 3.12 one abi3 wheel (`cp312-abi3`,
 `hl7core/_core.abi3.so`); older Pythons get version-specific builds. `-DHL7CORE_PY_STABLE_ABI=OFF` builds version-specific modules on
-any Python. The GIL is never released.
+any Python. Release (ISS-486): per-version wheels for CPython 3.12, 3.13 and 3.14 (`cpXY-cpXY`; abi3 is 4-7% slower on takes) plus
+one `cp312-abi3` wheel as the fallback for newer Pythons; pip prefers the exact-version wheel. The per-version run is
+`cibuildwheel` with `[tool.cibuildwheel]` of `bindings/python/pyproject.toml` (`wheel.py-api=""`, `HL7CORE_PY_STABLE_ABI=OFF`); the abi3
+wheel is the pyproject default, built once on CPython 3.12 (`pip wheel bindings/python`). The packaging test builds both tags on the
+running Python (only 3.12 was verified here). The GIL is never released.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), `duplicate_segment` (a repeated MSH, PID, PV1 or EVN whose values are not

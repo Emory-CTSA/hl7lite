@@ -70,6 +70,18 @@ def write_prefix(src, n, dst):
     return len(recs)
 
 
+def row_rate(row, log=print):
+    """frugal: ISS-487  msgs/s of one bench row: msgs_per_s, else messages / seconds (old builds, e.g. f1e5bcf, may lack the
+    first); neither -> None after one line (the caller drops the sample)."""
+    r = row.get("msgs_per_s")
+    if r:
+        return r
+    if row.get("messages") and row.get("seconds"):
+        return row["messages"] / row["seconds"]
+    log(f"no msgs_per_s or messages/seconds in the bench row (skipped={row.get('skipped')}, {row.get('skip_reason')}); sample dropped")
+    return None
+
+
 def count_records(src):
     with open(src, "r", newline="", encoding="latin-1") as f:
         return sum(1 for r in MSG_SEP.split(f.read()) if r.strip("\r\n"))
@@ -163,7 +175,7 @@ def main(argv=None):
             def measure(path):
                 subprocess.run(command(a, bins["base"], PY_CFG[0][1], path, out), env=run_env(a, bins["base"]),
                                capture_output=True, check=True)
-                return json.loads(out.read_text())[0]["msgs_per_s"]
+                return row_rate(json.loads(out.read_text())[0]) or 1.0
             total = count_records(corpus)
             n1 = calibrate_prefix(corpus, total, measure, tmp.name)
             g1 = Path(tmp.name) / f"{c}_g1.hl7"
@@ -177,7 +189,12 @@ def main(argv=None):
                     src = g1 if (a.python and n == PY_CFG[0][0]) else corpus
                     subprocess.run(command(a, bins[b], args, src, out), env=run_env(a, bins[b]),
                                    capture_output=True, check=True)
-                    res[(n, b)].append(json.loads(out.read_text())[0]["msgs_per_s"])
+                    r = row_rate(json.loads(out.read_text())[0])
+                    if r is not None:
+                        res[(n, b)].append(r)
+        if any(not v for v in res.values()):  # frugal: ISS-487  a side without any rate: no table for this corpus
+            print(f"{c}: a row has no usable rate on one side; corpus skipped", flush=True)
+            continue
         best = {k: max(v) for k, v in res.items()}
         cols = "" if a.python else " base/Session | head/Session |"
         print(f"\n### {c}: best of {a.repeats} (median), msgs/s, busy {q.share()}\n\n| row | base | head | head/base |{cols}\n"

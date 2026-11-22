@@ -27,5 +27,12 @@ HL7CORE_BUILD_TESTS = "OFF"
 HL7CORE_BUILD_SCHEMAGEN = "OFF"
 HL7CORE_INSTALL = "OFF"
 
+# ISS-486 release: per-version wheels (cp312, cp313, cp314; abi3 is 4-7% slower on takes) plus the abi3 wheel above as the
+# fallback for newer Pythons. This table is the per-version run (`cibuildwheel`); the abi3 wheel is the pyproject
+# default (`pip wheel bindings/python` on CPython 3.12, no config settings). pip prefers the exact cpXY-cpXY wheel over cp312-abi3.
+[tool.cibuildwheel]
+build = "cp312-* cp313-* cp314-*"
+config-settings = { "wheel.py-api" = "", "cmake.define.HL7CORE_PY_STABLE_ABI" = "OFF" }
+
 [tool.pytest.ini_options]
 testpaths = ["../../eval/tests/bindings/python"]

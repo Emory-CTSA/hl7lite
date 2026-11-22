@@ -108,6 +108,29 @@ def check_abi3(wheel: Path, names):
     print(f"    {wheel.name}")
 
 
+def per_version_settings():
+    """The -C config settings of the per-version wheel run: [tool.cibuildwheel].config-settings of pyproject.toml (ISS-486)."""
+    import tomllib
+    cfg = tomllib.loads((ROOT / "bindings/python/pyproject.toml").read_text())
+    return [f"-C{k}={v}" for k, v in cfg["tool"]["cibuildwheel"]["config-settings"].items()]
+
+
+# frugal: verifies ISS-486
+def check_per_version(work: Path):
+    """The release's per-version config builds cpXY-cpXY (hl7core/_core.cpython-XY*.so, no abi3), next to the abi3 wheel."""
+    if not abi3_expected():
+        return
+    out = work / "wheels_pv"
+    run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", out,
+         f"-Cbuild-dir={work / 'wp'}", *per_version_settings(), ROOT / "bindings/python"])
+    wheel = next(out.glob("hl7core-*.whl"))
+    tag = f"cp3{sys.version_info[1]}-cp3{sys.version_info[1]}"
+    names = zipfile.ZipFile(wheel).namelist()
+    if f"-{tag}-" not in wheel.name or any("abi3" in n for n in names) or not any(n.startswith("hl7core/_core.cpython-") for n in names):
+        sys.exit(f"FAIL: per-version wheel: {wheel.name}")
+    print(f"    {wheel.name}")
+
+
 def extra_pythons():
     """Interpreters for the second-interpreter import: env HL7CORE_PKG_EXTRA_PYTHONS (os.pathsep-separated), else python3.N on
     PATH (N >= 12, not the current version)."""
@@ -191,6 +214,7 @@ def main():
              f"-Cbuild-dir={work / 'wb'}", ROOT / "bindings/python"])
         wheel = next(wheels.glob("hl7core-*.whl"))
         check_wheel_contents(wheel)
+        check_per_version(work)
         tree = work / "sdist_tree"
         stage_sdist_tree(tree)
         r = run([sys.executable, "-c",

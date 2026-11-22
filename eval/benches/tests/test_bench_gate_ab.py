@@ -80,6 +80,14 @@ def test_auto_cfg_maps_classes_to_rows():  # frugal: verifies ISS-349
     assert cfg(["docs/A.md"], True) == []
 
 
+def test_row_rate_old_format():  # frugal: verifies ISS-487  old (f1e5bcf-style) rows lack msgs_per_s
+    assert gate_ab.row_rate({"msgs_per_s": 500.0, "messages": 1, "seconds": 1}) == 500.0
+    assert gate_ab.row_rate({"messages": 1000, "seconds": 2.0, "task": "full-take"}) == 500.0
+    logged = []
+    assert gate_ab.row_rate({"skipped": True, "skip_reason": "failed"}, log=logged.append) is None
+    assert len(logged) == 1
+
+
 def test_gate_ab_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
     import pytest
     with pytest.raises(SystemExit):
