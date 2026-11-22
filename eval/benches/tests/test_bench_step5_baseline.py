@@ -41,20 +41,20 @@ def fake(tmp_path, monkeypatch):
 
 def test_cells_cover_the_matrix_and_g100_is_cpp_only():
     cells = S.plan_cells()
-    assert len(cells) == 5 + 10 + 16
+    assert len(cells) == 5 + 10 + 12
     assert {c.group for c in cells if c.contestant != "hl7core"} == set(S.run_bench.GROUP_SWEEP)
     assert {c.group for c in cells if c.contestant == "hl7core"} == {*S.run_bench.GROUP_SWEEP, 100}
     assert {(c.contestant, c.task) for c in cells} == {
-        ("hl7core", "full-take"), ("hl7core", "extract-bed"), ("hl7core-cffi", "full-take"), ("hl7core-nb", "full-take"),
-        ("hl7core-py", "full-take"), ("hl7core-py", "full-rows")}
+        ("hl7core", "full-take"), ("hl7core", "extract-bed"), ("hl7core-cffi", "full-take"),
+        ("hl7core-py", "full-take"), ("hl7core-py", "full-rows")}  # ISS-471: no hl7core-nb
     assert {c.store_unbound for c in cells if c.task == "extract-bed"} == {0, 1}
 
 
 def test_py_command_is_pinned_single_thread_single_pass(tmp_path):
-    cmd = S.py_command(5, "hl7core-nb", "full-take", 8, "mixed", tmp_path / "c.hl7", tmp_path / "o.json")
+    cmd = S.py_command(5, "hl7core-cffi", "full-take", 8, "mixed", tmp_path / "c.hl7", tmp_path / "o.json")
     assert cmd[:3] == ["taskset", "-c", "5"] and cmd[3] == sys.executable
     for flag, v in (("--threads", "1"), ("--budget", "0"), ("--min-passes", "1"), ("--group-size", "8"),
-                    ("--contestants", "hl7core-nb")):
+                    ("--contestants", "hl7core-cffi")):
         assert cmd[cmd.index(flag) + 1] == v
     assert "--no-ledger" in cmd
 

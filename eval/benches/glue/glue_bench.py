@@ -1,4 +1,5 @@
-"""ISS-219 (R23): Python glue overhead over the C ABI: _core (nanobind), nanobind (_core_nb), cffi ABI mode.
+"""ISS-219 (R23): Python glue overhead over the C ABI: _core (nanobind), cffi ABI mode (ISS-471: the _core_nb prototype is gone,
+_core is the nanobind module over the C ABI).
 
 Build first (see .frugal/plans/night/iss-219.md), then:  taskset -c 2 .venv/bin/python eval/benches/glue/glue_bench.py
 Per glue and corpus: add per message (group 1), add_list in groups of 100, then take() building numpy views of every
@@ -68,19 +69,6 @@ class PybindAdapter:
         return self.s.report()
 
 
-class NanobindAdapter:
-    name = "nanobind"
-
-    def __init__(self, js: str):
-        import _core_nb
-
-        self.s = _core_nb.Session(js)
-        self.add = self.s.add
-        self.add_list = self.s.add_list
-        self.take = self.s.take
-        self.report = self.s.report
-
-
 class CffiAdapter:
     name = "cffi"
 
@@ -92,7 +80,7 @@ class CffiAdapter:
         self.report = self.s.report
 
 
-GLUES = [PybindAdapter, NanobindAdapter, CffiAdapter]
+GLUES = [PybindAdapter, CffiAdapter]
 
 # ---- measurement ---------------------------------------------------------------------------------------------------
 
@@ -238,12 +226,9 @@ def main() -> int:
     print("\nimport (fresh interpreter, numpy preloaded, min of 5) and size:")
     from hl7core import _core
 
-    import _core_nb
-
     clib = os.path.join(BUILD, "libhl7core_c.so")
     rows = [
         ("_core (nanobind)", load_ext_stmt("_core", _ext_path(_core)), [_ext_path(_core)], "core linked in"),
-        ("nanobind", load_ext_stmt("_core_nb", _ext_path(_core_nb)), [_ext_path(_core_nb), clib], "+ libhl7core_c.so"),
         ("cffi", "import cffi_glue", [os.path.join(HERE, "cffi_glue.py"), clib], "+ libhl7core_c.so"),
     ]
     for name, stmt, files, note in rows:

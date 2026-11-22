@@ -299,7 +299,7 @@ std::vector<std::string> str_list(nb::handle seq) {
   } catch (nb::python_error&) {
     cls = nb::borrow(reinterpret_cast<PyObject*>(PyExc_ValueError));   // before the package set it
   }
-  nb::object exc = cls(name);
+  nb::object exc = cls(name, "", code);   // frugal: ISS-472  .name, .control_id, .code (the HL7C int)
   PyErr_SetObject(reinterpret_cast<PyObject*>(Py_TYPE(exc.ptr())), exc.ptr());
   throw nb::python_error();
 }
@@ -318,12 +318,16 @@ struct Message {
   Message& operator=(const Message&) = delete;
 
   void parse(nb::handle data, bool escape_scan) {
-    auto next = std::make_unique<PyInput>(data);   // on a throw the old input stays held
+    auto next = std::make_unique<PyInput>(data);   // a non-buffer argument throws here: the handle and its input stay as they were
     const hl7c_status st = hl7c_message_parse(m, next->data(), next->size(), escape_scan ? 0 : HL7C_MESSAGE_NO_ESCAPE_SCAN);
+    if (st.code != HL7C_OK) {   // frugal: ISS-473  a failed parse leaves the C handle empty: hold neither the old nor the new input
+      in.reset();
+      src = nb::none();
+      if (st.code == HL7C_E_PARSE) raise_message_error(hl7c_message_error(m));
+      check(st, "parse");
+    }
     in = std::move(next);
     src = nb::borrow(data);
-    if (st.code == HL7C_E_PARSE) raise_message_error(hl7c_message_error(m));
-    check(st, "parse");
   }
   // offset of `p` in the input
   int64_t off(const void* p) const { return static_cast<const char*>(p) - in->data(); }

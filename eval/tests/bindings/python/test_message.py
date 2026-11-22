@@ -128,7 +128,7 @@ def test_reuse_via_parse_and_message_error_codes():
     for bad, code in ((b"", "empty"), (b"PID|1|2\r", "not_msh"), (b"MSH", "msh_too_short")):
         with pytest.raises(hl7core.MessageError) as ei:
             m.parse(bad)
-        assert ei.value.code == code
+        assert ei.value.name == code and code in str(ei.value)
         assert isinstance(ei.value, ValueError)
         assert len(m) == 0 and m.get(0, 1) is None   # a failed parse leaves the handle empty
     with pytest.raises(hl7core.MessageError):
@@ -160,3 +160,29 @@ def test_bytearray_resize_blocked_while_the_message_holds_it():
     m2 = hl7core.Message(ba)
     del m2
     ba.extend(b"y")   # dealloc releases it too
+
+
+# frugal: verifies ISS-472
+def test_message_error_code_is_the_hl7c_int():
+    # HL7C_ENUM_PARSE_ERROR order (hl7core_c.h): 0 ok, 1 empty, 2 not_msh, 3 msh_too_short
+    for bad, name, code in ((b"", "empty", 1), (b"PID|1|2\r", "not_msh", 2), (b"MSH", "msh_too_short", 3)):
+        with pytest.raises(hl7core.MessageError) as ei:
+            hl7core.Message(bad)
+        assert (ei.value.name, ei.value.code, ei.value.control_id) == (name, code, "")
+        assert type(ei.value.code) is int
+
+
+# frugal: verifies ISS-473
+def test_failed_parse_holds_neither_buffer():
+    old, new = bytearray(FIX[0][1]), bytearray(b"PID|1|2\r")
+    m = hl7core.Message(old)
+    with pytest.raises(BufferError):
+        old.extend(b"x")
+    with pytest.raises(hl7core.MessageError):
+        m.parse(new)
+    old.extend(b"x")   # the old input is released ...
+    new.extend(b"x")   # ... and the rejected one is not held
+    assert len(m) == 0 and m.segment_names() == [] and m.find_segment("MSH") == -1
+    assert m.get(0, 0) is None and m.span(0, 0) is None
+    m.parse(bytes(FIX[0][1]))   # the handle stays usable
+    assert len(m) == len(FIX[0][1].split(b"\r"))

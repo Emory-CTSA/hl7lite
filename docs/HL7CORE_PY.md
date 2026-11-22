@@ -192,8 +192,9 @@ handle or it is freed. `len(m)` segments; `segment_name(i)` (IndexError when out
 into `data` (its UTF-8 bytes for a `str`). Positions are HL7's, 1-based, 0 = the whole at that level (field 0 = the segment); a segment
 out of range is absent; a negative position is `ValueError`. `repetition=0` is not split, so a component then crosses repetitions:
 on field `a^b~c^d`, `get(seg, N, 0, 2)` = `b~c` and `get(seg, N, 1, 2)` = `b`, while a profile or binding source `SEG-N.2`
-(`docs/PROFILES.md`, Kinds) means component 2 of the first repetition = `b`. An unparsable message raises `hc.MessageError(code)`, `code` one of
-`empty`, `not_msh`, `msh_too_short`, `bad_separators`, `too_large`. `escape_scan=False` skips the escape and repetition scans.
+(`docs/PROFILES.md`, Kinds) means component 2 of the first repetition = `b`. An unparsable message raises `hc.MessageError`: `.name` one of
+`empty`, `not_msh`, `msh_too_short`, `bad_separators`, `too_large`, `.code` its int (`hl7c_message_error`, ISS-472). A failed `parse` leaves
+the Message empty, holding neither the old nor the new `data` (as `hl7c_message_parse`, ISS-473). `escape_scan=False` skips the escape and repetition scans.
 
 Validator (REQ-076, DES-058): `hc.Validator().validate(message, max_issues=0) -> hc.ValidationReport` checks a parsed `Message` against
 the built-in field rules. `report.errors`, `report.warnings` (issue counts by severity), `report.counts` (`{code name: n}`, nonzero
@@ -221,7 +222,8 @@ issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of th
 `no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
 `take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
 Errors: `hc.Error(ValueError)`; `hc.SiteError(Error)` with `.code` / `.path` (load and validation, incl. a
-profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` from `parse_message(..., strict=True)` and from `Message` (parse error name);
+profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` from `parse_message(..., strict=True)` and from `Message`, with `.name` (the error name), `.code` (its HL7C int: the session error
+code, resp. the parse error code) and `.control_id`;
 ABI mismatch is `ImportError` at import (REQ-069).
 
 Fold debug (ISS-269): `logging.getLogger("hl7core")` at `DEBUG` gets one line per counted fold anomaly

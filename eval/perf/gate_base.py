@@ -142,7 +142,8 @@ def equal_length_copies(a, b, parent=None, python=False):
             d = Path(tempfile.mkdtemp(prefix=f"gate-{tag}-", dir=par))   # fixed-length random suffix
             dirs.append(d)
             if python:
-                shutil.copytree(Path(src), d / "python", symlinks=False)
+                # frugal: ISS-482  a stale staged link (a module or file since removed) is skipped, not an error
+                shutil.copytree(Path(src), d / "python", symlinks=False, ignore_dangling_symlinks=True)
                 out.append(d / "python")
             else:
                 shutil.copy2(src, d / "runner")

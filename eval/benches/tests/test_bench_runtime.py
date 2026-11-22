@@ -754,3 +754,22 @@ def test_runner_wall_cap_factor_matches_orchestrator(rel):
     src = (BENCH / "runners" / rel).read_text()
     found = re.findall(r"2\.0\)\s*\*\s*(\d+)(?:\.0)?", src)
     assert found and set(found) == {str(run_bench.WALL_CAP_FACTOR)}, (rel, found)
+
+
+# frugal: verifies ISS-484
+def test_hl7core_py_found_in_the_runner_build_tree_without_pythonpath(tmp_path):
+    tree = tmp_path / "rel"
+    (tree / "python" / "hl7core").mkdir(parents=True)
+    man = {"hl7core": {"cmd": f"{tree}/eval/benches/runners/hl7core/hl7core_runner --task {{task}}"}}
+    assert run_bench.hl7core_py_dir(man) == tree / "python"
+    assert run_bench.hl7core_py_dir({"hl7core": {"cmd": f"{tmp_path}/none/eval/benches/runners/hl7core/hl7core_runner"}}) is None
+    assert run_bench.hl7core_py_dir({}) is None
+    env, path = {"PYTHONPATH": "/x"}, []
+    d = run_bench.add_hl7core_py_path(find_spec=lambda n: None, manifest=man, environ=env, path=path)
+    assert d == tree / "python" and path == [str(d)] and env["PYTHONPATH"] == os.pathsep.join(["/x", str(d)])  # an explicit path wins
+    env, path = {}, []
+    assert run_bench.add_hl7core_py_path(find_spec=lambda n: object(), manifest=man, environ=env, path=path) is None  # importable: untouched
+    assert env == {} and path == []
+    # the repo's own manifest points at build/release: its python dir, when staged
+    real = run_bench.hl7core_py_dir()
+    assert real is None or real == run_bench.ROOT / "build" / "release" / "python"

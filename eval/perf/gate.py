@@ -77,19 +77,22 @@ class Row:
         self.decision, self.reason, self.quiet = None, "", None
 
 
-def make_rows(mode, targets=(), eng=None, log=print, store=True):
+def make_rows(mode, targets=(), eng=None, log=print, store=True, skip=()):
     """Rows of a mode with their limits and per-side engine flags (eng = pstat.engines of base and head; default: a
     post-5A pair, new engine the default); targets are row names ("new g1": every corpus) or keys ("vitals/new g1").
     Old-engine rows only when both runners hold the old engine. frugal: ISS-435  Operation rows (pstat.OPS) run on
-    pstat.OP_CORPORA; store=False (a runner without --c-store) drops the C ABI store row."""
+    pstat.OP_CORPORA; store=False (a runner without --c-store) drops the C ABI store row. frugal: ISS-483  skip: runner tasks
+    a runner lacks (pstat.missing_tasks); their rows are dropped with one line each."""
     eng = eng or ({"new": [], "old": ["--old-session"]},) * 2
     old = all(e["old"] is not None for e in eng)
     if not old:
         log("old rows skipped: a runner has no old engine (BedRowBuilder)", flush=True)
     if not store:
         log("store row skipped: a runner has no --c-store", flush=True)
+    for t in skip:
+        log(f"{t} rows skipped: a runner has no --task {t}", flush=True)
     corpora = [*CORPORA, *(c for c in pstat.OP_CORPORA if c not in CORPORA)]
-    rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in corpora for n, a in pstat.rows(False, old, store)
+    rows = [Row(c, n, a, tuple(pstat.side_args(n, [], e) for e in eng)) for c in corpora for n, a in pstat.rows(False, old, store, skip)
             if c in pstat.row_corpora(n, CORPORA)]
     names = {r.name for r in rows} | {r.key for r in rows}
     bad = [t for t in targets if t not in names]
@@ -344,7 +347,11 @@ def main(argv=None):
         tree = gate_base.base_tree(a.base_sha)
         a.runners = [str(tree / gate_base.RUNNER_REL), *a.runners]
     base, head = (str(Path(p).resolve()) for p in a.runners)
-    rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)), store=all(pstat.has_flag(r) for r in (base, head)))
+    if identical(base, head):   # before make_rows: its task probe (ISS-483) runs both runners
+        print("PASS: identical code (symhash of libraries and runner objects); nothing timed")
+        return 0
+    rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)), store=all(pstat.has_flag(r) for r in (base, head)),
+                     skip=pstat.missing_tasks((base, head)))   # frugal: ISS-483
     if a.rows:
         classes, why = rowmap.classify(rowmap.changed_files(a.changed))
         rows = auto_rows(rows, a.mode, classes)
@@ -352,9 +359,6 @@ def main(argv=None):
         if not rows:
             print("PASS: no row reaches the change; nothing timed")
             return 0
-    if identical(base, head):
-        print("PASS: identical code (symhash of libraries and runner objects); nothing timed")
-        return 0
     cpus = os.sched_getaffinity(0)
     core = a.core or str(pstat.pin_core(cpus))
     max_pairs = a.max or MAX_PAIRS

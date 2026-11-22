@@ -45,6 +45,13 @@ endif()
 # extensions, so pytest (root conftest.py, env HL7CORE_PY_BUILD) tests exactly what `cmake --build` just produced.
 set(HL7CORE_PY_STAGE ${CMAKE_BINARY_DIR}/python/hl7core)
 file(MAKE_DIRECTORY ${HL7CORE_PY_STAGE})
+# frugal: ISS-482  a link to a package entry since removed or renamed dangles (it broke gate_ab --python's copy): prune those
+file(GLOB _staged LIST_DIRECTORIES true ${HL7CORE_PY_STAGE}/* ${CMAKE_BINARY_DIR}/python/*)
+foreach(_s IN LISTS _staged)
+    if(IS_SYMLINK ${_s} AND NOT EXISTS ${_s})
+        file(REMOVE ${_s})
+    endif()
+endforeach()
 file(GLOB _pkg_entries CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/hl7core ${CMAKE_CURRENT_SOURCE_DIR}/hl7core/*)
 foreach(_e IN LISTS _pkg_entries)
     if(NOT _e STREQUAL "__pycache__")

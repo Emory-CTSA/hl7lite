@@ -209,10 +209,36 @@ class Quiet:
                 f"{f' {self.discarded} discarded' if self.discarded else ''}")
 
 
-def rows(nog1, old=True, store=True):
-    """The extraction rows (CFG), then the operation rows (OPS; frugal: ISS-435); store=False drops the C ABI store row."""
+def rows(nog1, old=True, store=True, skip=()):
+    """The extraction rows (CFG), then the operation rows (OPS; frugal: ISS-435); store=False drops the C ABI store row; skip: the
+    runner tasks (missing_tasks) whose rows are dropped (frugal: ISS-483)."""
     return [c for c in CFG + OPS if not (nog1 and c[0].endswith(" g1")) and (old or engine(c[0]) != "old")
-            and (store or kind(c[0]) != "store")]
+            and (store or kind(c[0]) != "store") and task_of(c[1]) not in skip]
+
+
+def task_of(args):
+    """frugal: ISS-483  The --task value of a row's args."""
+    return args[args.index("--task") + 1] if "--task" in args else None
+
+
+PROBE_MSG = b"MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|1|P|2.5\rPID|1||X\r"  # synthetic: one message for has_task
+
+
+def has_task(runner, task, run=subprocess.run):
+    """frugal: ISS-483  True when the runner runs `--task task`: one run over one synthetic message exits 0 (a runner built before
+    the task prints its usage and exits 2)."""
+    with tempfile.TemporaryDirectory() as td:
+        corpus = Path(td) / "one.hl7"
+        corpus.write_bytes(PROBE_MSG)
+        r = run([str(runner), "--task", task, "--threads", "1", "--corpus", str(corpus), "--budget", "0", "--no-check",
+                 "--out", str(Path(td) / "r.json")], capture_output=True)
+    return r.returncode == 0
+
+
+def missing_tasks(runners, run=subprocess.run):
+    """frugal: ISS-483  The operation-row tasks (OPS; the store row has its own flag check, has_flag) that some runner lacks."""
+    tasks = sorted({task_of(a) for n, a in OPS if kind(n) != "store"})
+    return [t for t in tasks if not all(has_task(r, t, run) for r in runners)]
 
 
 def kind(name):
@@ -326,6 +352,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if shutil.which("perf") is None:  # frugal: ISS-301  fail up front, not with exit 127 mid-run
         sys.exit("pstat: perf not found on PATH")
+    if len(argv) < 2 or argv[0].startswith("-"):   # --help or too few arguments: the usage line, not an IndexError
+        sys.exit("usage: " + __doc__.splitlines()[0].split(": ", 1)[0])
     a, b = argv[0], argv[1]
     n = int(argv[2]) if len(argv) > 2 else 9
     eng = (engines(a), engines(b))
@@ -335,7 +363,10 @@ def main(argv=None):
     store = all(has_flag(r) for r in (a, b))   # frugal: ISS-435
     if not store:
         print("store row skipped: a runner has no --c-store", flush=True)
-    cfg = rows(len(argv) > 3 and argv[3] == "nog1", old, store)
+    skip = missing_tasks((a, b))   # frugal: ISS-483
+    for t in skip:
+        print(f"{t} rows skipped: a runner has no --task {t}", flush=True)
+    cfg = rows(len(argv) > 3 and argv[3] == "nog1", old, store, skip)
     cpus = os.sched_getaffinity(0)
     core = pin_core(cpus)
     q = Quiet(cpus, core)

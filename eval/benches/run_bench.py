@@ -69,7 +69,9 @@ TASK_ALIAS = {"tokenize": "parse"}  # owner Q1: one release, then removed
 PY_TASKS = {**{n: ("parse", "tree") for n in ("hl7lite", "hl7lite-0.1.5", "hl7lite-0.2.0")},
             "python-hl7": ("parse", "get", "tree", "render"), "hl7apy": OP_TASKS,
             "hl7core-py": ("parse", "get", "validate")}  # frugal: ISS-434, ISS-426  the Message / Validator API (REQ-077, REQ-076)
-GLUE_CONTESTANTS = ("hl7core-cffi", "hl7core-nb")  # frugal: ISS-296  C ABI glue (eval/benches/glue), full-take only, run only when named
+# frugal: ISS-296  C ABI glue (eval/benches/glue), full-take only, run only when named; ISS-471: hl7core-nb (the _core_nb prototype)
+# removed, hl7core-py is nanobind over the C ABI
+GLUE_CONTESTANTS = ("hl7core-cffi",)
 GROUPED = {("hl7core-py", "full"): 512, ("hl7core", "full"): 512,
            ("hl7core-py", "full-rows"): 512}  # frugal: ISS-296  full-rows without --group-size: take every _TAKE_EVERY messages
 # frugal: ISS-166  tokenize/extract of hl7core-py and C++ hl7core are per message (group 1) by default; --group-size N [N ...]
@@ -718,7 +720,7 @@ def _full_take_fn(add, take_touch):  # frugal: ISS-296
 
 
 def _make_glue(task):  # frugal: ISS-296
-    """hl7core-cffi / hl7core-nb: the C ABI glue of eval/benches/glue (build/glue) driven as the Python Session: full-take only. Any
+    """hl7core-cffi: the C ABI glue of eval/benches/glue (build/glue) driven as the Python Session: full-take only. Any
     failure to load the glue raises (child_run: a skipped import_failed row). Every returned view is touched: size and last byte."""
     if task != "full-take":
         return None
@@ -726,10 +728,7 @@ def _make_glue(task):  # frugal: ISS-296
     for d in (ROOT / "eval" / "benches" / "glue", ROOT / "build" / "glue"):
         if str(d) not in sys.path:
             sys.path.insert(0, str(d))
-    if _GLUE_NAME[0] == "hl7core-cffi":
-        import cffi_glue as g
-    else:
-        import _core_nb as g
+    import cffi_glue as g
     sess = g.Session((ROOT / "profiles" / "sites" / "emory.profile.json").read_text(encoding="utf-8"))
     sink = [0]
 
@@ -1769,6 +1768,33 @@ PY_IMPORTS = {**{n: ("numpy", "lz4") for n in BASELINES},
               "python-hl7": ("hl7",), "hl7apy": ("hl7apy",), "hl7core-py": ("numpy", "hl7core")}
 
 
+def hl7core_py_dir(manifest=None):
+    """frugal: ISS-484  The python dir staged by the C++ hl7core contestant's build tree (its manifest `cmd`, e.g. build/release):
+    <tree>/python, or None when that tree has no staged hl7core package."""
+    cmd = (manifest if manifest is not None else load_manifest()).get("hl7core", {}).get("cmd", "")
+    exe = Path(cmd.split(" ", 1)[0])  # <tree>/eval/benches/runners/hl7core/hl7core_runner
+    if len(exe.parts) < 6:
+        return None
+    d = ROOT / exe.parents[4] / "python"
+    return d if (d / "hl7core").is_dir() else None
+
+
+def add_hl7core_py_path(find_spec=None, manifest=None, environ=None, path=None):
+    """frugal: ISS-484  When hl7core does not import here (.venv without PYTHONPATH), append the build tree's python dir
+    (hl7core_py_dir) to sys.path and PYTHONPATH (the children inherit it); an installed or explicitly set hl7core wins.
+    -> the dir added, or None."""
+    import importlib.util
+    environ, path = (os.environ if environ is None else environ), (sys.path if path is None else path)
+    if (find_spec or importlib.util.find_spec)("hl7core") is not None:
+        return None
+    d = hl7core_py_dir(manifest)
+    if d is None:
+        return None
+    path.append(str(d))
+    environ["PYTHONPATH"] = os.pathsep.join(p for p in (environ.get("PYTHONPATH"), str(d)) if p)
+    return d
+
+
 def preflight(names, import_module=None):
     """-> [(contestant, 'ErrorClass module')] for requested Python contestants that cannot be imported here (a wrong
     Python environment is the usual cause). Module names only, never message text."""
@@ -2149,6 +2175,8 @@ def orchestrate(a, targets=None, old=()):
     names = a.contestants or [*DEFAULT_PY, *manifest]
     if targets is not None:
         names = [n for n in names if any(t[0] == n for t in targets)]
+    if "hl7core-py" in names:
+        add_hl7core_py_path()   # frugal: ISS-484
     bad = preflight(names)
     if bad:
         sys.exit("error: cannot import for " + ", ".join(f"{n} ({d})" for n, d in bad)

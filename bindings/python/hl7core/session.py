@@ -244,7 +244,7 @@ def parse_message(prof: Site, text, stream: Session | None = None, *, strict: bo
     o = s.add(text)
     rec = MessageRecords(o, s.take())
     if strict and o.error:
-        raise MessageError(o.error, o.control_id)
+        raise MessageError(o.error, o.control_id, _ERR_NAMES.index(o.error))  # frugal: ISS-472  .code = the session error code
     return rec
 
 

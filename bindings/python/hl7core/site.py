@@ -24,11 +24,13 @@ class SiteError(Error):
 
 class MessageError(Error):
     """Raised by parse_message(..., strict=True) for a rejected message, and by Message(...) / Message.parse for an unparsable one
-    (`.code` then a parse error name: empty, not_msh, msh_too_short, bad_separators, too_large). `.code`, `.control_id`."""
+    (`.name` then a parse error name: empty, not_msh, msh_too_short, bad_separators, too_large). `.name` (the code name), `.code`
+    (its HL7C int: hl7c_message_error for Message, the session error code for parse_message; -1 when not given), `.control_id`."""
 
-    def __init__(self, code: str, control_id: str = ""):
-        self.code, self.control_id = code, control_id
-        super().__init__(f"message rejected: {code}" + (f" (control_id {control_id})" if control_id else ""))
+    # frugal: ISS-472
+    def __init__(self, name: str, control_id: str = "", code: int = -1):
+        self.name, self.code, self.control_id = name, int(code), control_id
+        super().__init__(f"message rejected: {name}" + (f" (control_id {control_id})" if control_id else ""))
 
 
 

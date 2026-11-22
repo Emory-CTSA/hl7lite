@@ -424,7 +424,8 @@ def test_parse_message_and_to_row_dicts(prof):
     assert hc.parse_message(prof, "garbage").error == "parse"
     with pytest.raises(hc.MessageError) as e:
         hc.parse_message(prof, "garbage", strict=True)
-    assert e.value.code == "parse"
+    assert e.value.name == "parse"
+    assert e.value.code == hc._core.session_error_names().index("parse")  # ISS-472: the session error code
     stream = hc.Session(prof)
     assert hc.parse_message(prof, adt(), stream=stream).kind == "adt"
 

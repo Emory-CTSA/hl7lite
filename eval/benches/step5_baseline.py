@@ -1,11 +1,11 @@
-"""Pre-refactor throughput baseline (ISS-296, ISS-228): C++ runner, C ABI glue (cffi, nanobind) and hl7core-py rows at groups
+"""Pre-refactor throughput baseline (ISS-296, ISS-228): C++ runner, C ABI glue (cffi) and hl7core-py rows at groups
 1/8/64/512 (the C++ rows also 100), one pinned core, one thread, one pass per process, best and median of N, plus dispatch_bench.
 
     .venv/bin/python eval/benches/step5_baseline.py [--repeats 5] [--core N] [--note TEXT] [--ledger PATH]
         [--g1-messages CORPUS=N ...] [--reps 11] [--corpus eval/benches/data/synth/mixed.hl7 ...]
 
 Release build (cmake --build build/release -j) and the glue (cmake --build build/glue). Cells: C++ full-take and extract-bed
-(store_unbound 0 and 1); hl7core-cffi and hl7core-nb full-take; hl7core-py full-take and full-rows. Every row of every repeat is
+(store_unbound 0 and 1); hl7core-cffi full-take; hl7core-py full-take and full-rows. Every row of every repeat is
 appended to --ledger (default eval/benches/results/ledger.jsonl; a phi_* name is refused) with --note as corpus_note. The g1 rows of the
 Python and C ABI cells run on a corpus prefix of N messages (gate_ab.calibrate_prefix on hl7core-py full-take, once per corpus,
 printed as g1-messages); replay it after the refactor with --g1-messages CORPUS=N (CORPUS = the file stem). --core defaults to
@@ -41,7 +41,7 @@ def plan_cells():
     cpp_groups = (*run_bench.GROUP_SWEEP, CPP_EXTRA_GROUP)
     cells = [Cell("hl7core", "full-take", None, g) for g in cpp_groups]
     cells += [Cell("hl7core", "extract-bed", u, g) for u in (0, 1) for g in cpp_groups]
-    cells += [Cell(c, t, None, g) for c, t in (("hl7core-cffi", "full-take"), ("hl7core-nb", "full-take"),
+    cells += [Cell(c, t, None, g) for c, t in (("hl7core-cffi", "full-take"),   # ISS-471: hl7core-nb removed
                                                ("hl7core-py", "full-take"), ("hl7core-py", "full-rows"))
               for g in run_bench.GROUP_SWEEP]
     return cells

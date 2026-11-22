@@ -304,6 +304,26 @@ def test_store_row_dropped_for_a_runner_without_c_store():  # frugal: verifies I
     assert notes == ["store row skipped: a runner has no --c-store"]
 
 
+def _stub_runner(path, lacks):
+    """A runner stub: exits 2 (usage) for `--task <lacks>`, else 0 (synthetic, no corpus read)."""
+    path.write_text(f'#!/bin/sh\nfor a; do [ "$a" = "{lacks}" ] && exit 2; done\nexit 0\n')
+    path.chmod(0o755)
+    return path
+
+
+def test_rows_of_a_task_the_base_runner_lacks_are_skipped(tmp_path):  # frugal: verifies ISS-483
+    old, new = _stub_runner(tmp_path / "old", "validate"), _stub_runner(tmp_path / "new", "no-such-task")
+    assert pstat.has_task(new, "validate") and not pstat.has_task(old, "validate") and pstat.has_task(old, "get")
+    skip = pstat.missing_tasks((old, new))
+    assert skip == ["validate"]
+    notes = []
+    rows = gate.make_rows("reg", skip=skip, log=lambda *a, **k: notes.append(a[0]))
+    assert not [r for r in rows if r.name == "validate"] and [r for r in rows if r.name == "get"]
+    assert notes == ["validate rows skipped: a runner has no --task validate"]
+    assert not [n for n, _ in pstat.rows(True, skip=skip) if n == "validate"]
+    assert pstat.missing_tasks((new, new)) == []
+
+
 def test_hl7_2_large_corpus_is_generated_synthetic_data(tmp_path):  # frugal: verifies ISS-435
     p = pstat.corpus_file("hl7-2-large", tmp_path)
     recs = gate._records(str(p))
@@ -452,6 +472,20 @@ def test_equal_length_copies_python_trees(tmp_path):  # frugal: verifies ISS-376
         assert (cb / "hl7core/__init__.py").read_text() == "yy"
         d = ca.parent
     assert not d.exists()
+
+
+def test_equal_length_copies_python_skips_dangling_links(tmp_path):  # frugal: verifies ISS-482
+    for n in ("x", "yy"):
+        pkg = tmp_path / n / "python/hl7core"
+        pkg.mkdir(parents=True)
+        (tmp_path / n / "src.py").write_text(n)
+        (pkg / "__init__.py").symlink_to(tmp_path / n / "src.py")      # a live staged link: copied as its target's content
+        (pkg / "profile.py").symlink_to(tmp_path / n / "gone.py")      # a stale one (source removed): skipped
+        (pkg / "bench").symlink_to(tmp_path / n / "gone_dir", target_is_directory=True)
+    with gb.equal_length_copies(tmp_path / "x/python", tmp_path / "yy/python", parent=tmp_path / "m", python=True) as (ca, cb):
+        for c, n in ((ca, "x"), (cb, "yy")):
+            assert (c / "hl7core/__init__.py").read_text() == n and not (c / "hl7core/__init__.py").is_symlink()
+            assert not os.path.lexists(c / "hl7core/profile.py") and not os.path.lexists(c / "hl7core/bench")
 
 
 def test_reg_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
