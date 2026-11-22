@@ -1,0 +1,34 @@
+# Known differences between the HAPI and hl7apy structures (ISS-480). id = fnmatch on "<ver> <structure or event> <kind>";
+# kinds: only-hapi, only-hl7apy, content (segments or nesting differ), group-names (same shape, other group names),
+# event-target-only-hapi (HAPI event map target missing in hl7apy). `except` = fnmatch on the structure name that is NOT covered.
+# Anything not listed fails test_hl7_messages.py::test_cross_check_hapi_vs_hl7apy. Each reason is one line.
+known:
+  # ---- ADT (what the ADT plan uses; every difference is explained here) ----
+  - id: "v* ADT_AXX only-hapi"
+    reason: "ADT_AXX is HAPI's placeholder structure for unmapped ADT events; hl7apy has none"
+  - id: "v23 ADT_A* only-hapi"
+    reason: "HAPI 2.3 has one structure per trigger event (ADT_A34, ADT_A40, ...); hl7apy only the canonical ones (ADT_A30, ADT_A39, ...)"
+  - id: "v231 ADT_A* only-hapi"
+    reason: "HAPI 2.3.1 has a structure per trigger event besides its event map; hl7apy only the canonical ones"
+  - id: "v231 ADT_A* group-names"
+    reason: "HAPI 2.3.1 names a group by joining its segment names (PIDPD1MRG), hl7apy by role (PATIENT, PROCEDURE, INSURANCE); same shape"
+  - id: "v21 ADT_A03 content"
+    reason: "hl7apy 2.1 ADT_A03 has no PV1, HAPI has it; 2.1 is outside the supported range (2.3 to 2.8)"
+  - id: "v2[78]* ADT_A60 content"
+    reason: "hl7apy 2.7+ wraps ADT_A60's PV1 [ARV] in a VISIT group, HAPI keeps PV1 flat; unresolved, ADT_A60 is not used by the ADT plan"
+  # ---- non-ADT (not used by the ADT work; the generic causes below, to be compared with the spec YAML at stage 12) ----
+  - id: "v* * only-hapi"
+    except: "ADT_*"
+    reason: "non-ADT: HAPI 2.3/2.3.1 per-event classes and a few QRY/DSR/QCK leftovers that hl7apy lacks"
+  - id: "v* * only-hl7apy"
+    except: "ADT_*"
+    reason: "non-ADT: hl7apy lists SIU_S13..S27 and a few more structures that HAPI reaches only through its event map"
+  - id: "v* * content"
+    except: "ADT_*"
+    reason: "non-ADT: HAPI wildcards (Hxx, Zxx) vs hl7apy ANYHL7SEGMENT, CHOICE groups, PRT, different group nesting"
+  - id: "v* * group-names"
+    except: "ADT_*"
+    reason: "non-ADT: same shape, the group names differ between the libraries (HAPI 2.3/2.3.1 join segment names)"
+  - id: "v* * event-target-only-hapi"
+    except: "ADT_*"
+    reason: "non-ADT: the structure an HAPI event maps to is absent in hl7apy"
