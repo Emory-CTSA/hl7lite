@@ -260,6 +260,11 @@ HL7C_API hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_inf
  * name that is not a bed kind of the site. */
 HL7C_API hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
                                          hl7c_session** out);
+/* frugal: ISS-450. As hl7c_session_create, with a message size limit: a message longer than max_message_bytes is rejected
+ * as errors.too_large (one message_error row) before any parse. 0: the site's options.max_message_bytes (absent: no limit).
+ * Argument positions as hl7c_session_create; out is position 5. (Additive within ABI 8.) */
+HL7C_API hl7c_status hl7c_session_create_limited(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
+                                                 uint64_t max_message_bytes, hl7c_session** out);
 HL7C_API void hl7c_session_free(hl7c_session* s); /* NULL is a no-op */
 HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds emitted, site order; 0 for NULL */
 /* *name = site kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */

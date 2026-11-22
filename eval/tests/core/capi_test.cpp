@@ -1026,6 +1026,41 @@ TEST_CASE("c abi: adt_event rows carry their site kind in the appended kind colu
   hl7c_site_free(p);
 }
 
+// frugal: verifies ISS-450
+TEST_CASE("c abi: hl7c_session_create_limited rejects a longer message as too_large; 0 takes the site's option", "[capi][bed][iss450]") {
+  const std::string m = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ADT^A01|C1|P|2.6\rPID|1||MRN7\rPV1|1|I|EUH-4TN-T434\r";
+  const std::string big = m + "ZZZ|1\r";
+  auto run = [&](hl7c_session* s) {
+    hl7c_outcome o;
+    REQUIRE(hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), 0, &o).code == HL7C_OK);
+    CHECK(o.error == 0);   // at the limit
+    REQUIRE(hl7c_session_add(s, big.data(), static_cast<int64_t>(big.size()), 0, &o).code == HL7C_OK);
+    CHECK(bed_error_name(o.error) == "too_large");
+    CHECK(counter(s, "errors.too_large") == 1);
+    Taken t;
+    take_all(s, t);
+    CHECK(hl7c_batch_row_count(t.b[static_cast<std::size_t>(hl7c_session_bed_count(s) + 3)]) == 1);   // message_error
+    hl7c_session_free(s);
+  };
+  hl7c_site* p = load_emory();
+  hl7c_session* s = nullptr;
+  CHECK(hl7c_session_create_limited(p, nullptr, 0, 0, m.size(), nullptr).position == 5);
+  REQUIRE(hl7c_session_create_limited(p, nullptr, 0, 0, m.size(), &s).code == HL7C_OK);
+  run(s);
+  hl7c_site_free(p);
+  std::string js = emory_profile_json();   // the site's options.max_message_bytes, taken by max_message_bytes 0
+  const std::string key = "\"max_message_bytes\":" + std::to_string(m.size());
+  const std::size_t at = js.find("\"options\":{");
+  if (at != std::string::npos) js.insert(at + 11, key + ",");
+  else js.insert(1, "\"options\":{" + key + "},");
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &p, nullptr).code == HL7C_OK);
+  REQUIRE(hl7c_session_create_limited(p, nullptr, 0, 0, 0, &s).code == HL7C_OK);
+  run(s);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  run(s);
+  hl7c_site_free(p);
+}
+
 // add_many honours caller offsets (as hl7c_session_add); NULL offsets -> message index
 // frugal: verifies ISS-208
 TEST_CASE("c abi 6: session add_many source offsets", "[capi][bed]") {

@@ -302,6 +302,8 @@ struct ParsePlanExtractor::SiteLayer {
       : prof_(std::move(p)), opt_(std::move(o)), tp_(prof_->tz), res_(prof_, memo_entries_of(*prof_, opt_)),
         memo_n_(memo_entries_of(*prof_, opt_)), disp_(memo_n_) {
     if (!check_site(*prof_).ok()) throw std::invalid_argument("session: the profile has no kinds block");
+    // frugal: ISS-450  the effective limit: the session's own, else the site's options.max_message_bytes, else none
+    if (!opt_.max_message_bytes) opt_.max_message_bytes = static_cast<std::uint64_t>(prof_->max_message_bytes);
     res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
@@ -1189,7 +1191,7 @@ struct ParsePlanExtractor::SiteLayer {
     }
     Header h;
     std::size_t first_obr = kNoCol;
-    std::size_t pid2 = kNoCol, pv12 = kNoCol;   // frugal: ISS-439  the second PID / PV1 (an A17's second pair)
+    std::size_t pid2 = kNoCol, pv12 = kNoCol;   // frugal: ISS-439  the second PID / its PV1 (an A17's second pair; ISS-453)
     std::uint64_t extra = 0;                    // frugal: ISS-439  MSH, PID, PV1, EVN after the first of its tag
     bool obx_early = false;
     const std::size_t nseg = m.segment_count();
@@ -1207,7 +1209,7 @@ struct ParsePlanExtractor::SiteLayer {
         else h.dup = true, ++extra, pid2 = pid2 == kNoCol ? i : pid2;
       } else if (t == kPv1) {
         if (h.pv1 == kNoCol) h.pv1 = i;
-        else h.dup = true, ++extra, pv12 = pv12 == kNoCol ? i : pv12;
+        else h.dup = true, ++extra;
       } else if (t == kEvn) {
         if (h.evn == kNoCol) h.evn = i;
         else h.dup = true, ++extra;
@@ -1257,21 +1259,38 @@ struct ParsePlanExtractor::SiteLayer {
     tres_.begin_message(m);   // frugal: ISS-267  after the last reject: every accepted message advances its sender
     if (!want_adt && obrs.empty()) return o;
     if (obx_early) count(SessionErr::obx_before_obr);
+    std::string_view event_code;
+    bool swap = false;
+    std::uint64_t paired = 0;   // PV1s an A17's pairs use
+    if (adt) {
+      const char cs = m.separators().comp;
+      const std::string_view msh = nul(comp(first_rep(m.has_rep(0), m.field(0, 9)), 2, cs));
+      const std::string_view evn =
+          h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
+      event_code = !msh.empty() ? msh : evn;
+      swap = pid2 != kNoCol && event_code == "A17";
+      // frugal: ISS-453  a PV1 belongs to a pair only after that pair's PID and before the next PID; else the pair has no bed
+      if (swap) {
+        h.pv1 = kNoCol;
+        for (std::size_t i = h.pid + 1; i < nseg; ++i) {
+          if (tags_[i] == kPid && i > pid2) break;
+          if (tags_[i] != kPv1) continue;
+          std::size_t& p = i < pid2 ? h.pv1 : pv12;
+          if (p == kNoCol) p = i, ++paired;
+        }
+      }
+    }
     if (h.pv1 == kNoCol) count(SessionErr::missing_segment);
     header(h);
     h.offset = source_offset;
 
     if (adt) {
-      const char cs = m.separators().comp;
       const Tm et = h.evn != kNoCol ? dtime(h.evn, 2) : Tm{};
-      const std::string_view msh = nul(comp(first_rep(m.has_rep(0), h.hl7_type), 2, cs));
-      const std::string_view evn =
-          h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
-      h.event_code = !msh.empty() ? msh : evn;
+      h.event_code = event_code;
       // frugal: ISS-439  A17 (swap): one adt_event / patient_to_bed row per PID/PV1 pair, in message order; each row's text items
       // from its own pair (supply). Any other repeated MSH/PID/PV1/EVN is ignored and counted (duplicate_segment), MRG too.
-      const bool swap = pid2 != kNoCol && h.event_code == "A17";
-      if (extra) count(SessionErr::duplicate_segment, extra - (swap ? 1 + (pv12 != kNoCol) : 0));
+      // An extra PV1 is a duplicate unless a pair uses it (ISS-453).
+      if (extra) count(SessionErr::duplicate_segment, extra - (swap ? 1 + (paired ? paired - 1 : 0) : 0));
       std::uint64_t mrg = 0;
       for (std::size_t i = 1; i < nseg; ++i) mrg += tags_[i] == kMrg;
       if (mrg) count(SessionErr::mrg_ignored, mrg);

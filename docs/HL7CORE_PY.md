@@ -39,6 +39,8 @@ prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)
 # prof.recipe: no such call exists (planned, never built); recipe results are columns (bed_id, patient_id, ...)
 
 s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
+s = hc.Session(prof, max_message_bytes=N)      # ISS-450: a longer message -> errors.too_large + one message_error row, before any
+                                               # parse; N a positive int; None (default): the site's options.max_message_bytes (absent: no limit)
 s.add(message: str | bytes | buffer) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
 s.add_many(messages: Iterable[str | bytes]) -> Report
 s.add_list(messages, source_offsets=None, *, base=0) -> Outcomes   # one C++ loop; whole-file text: hl7core_testing.add_buffer(s, buf, split=...) (ISS-409: Session.add_buffer removed at ABI 8)

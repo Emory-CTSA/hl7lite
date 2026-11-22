@@ -619,15 +619,15 @@ NB_MODULE(_core, m) {
   // frugal: ISS-132
   // frugal: REQ-033
   nb::class_<Session>(m, "Session")
-      .def("__init__", [](Session* x, const Site& p, nb::handle kinds, bool patient_to_bed, bool adt) {
+      .def("__init__", [](Session* x, const Site& p, nb::handle kinds, bool patient_to_bed, bool adt, uint64_t max_message_bytes) {
         const std::vector<std::string> nms = str_list(kinds);
         std::vector<const char*> ptrs;
         for (const auto& n : nms) ptrs.push_back(n.c_str());
         const int32_t flags = (patient_to_bed ? 0 : HL7C_SESSION_NO_PATIENT_TO_BED) | (adt ? 0 : HL7C_SESSION_NO_ADT);
         new (x) Session();
         try {
-          const hl7c_status st = hl7c_session_create(p.p, ptrs.empty() ? nullptr : ptrs.data(), static_cast<int32_t>(ptrs.size()),
-                                                     flags, &x->s);
+          const hl7c_status st = hl7c_session_create_limited(p.p, ptrs.empty() ? nullptr : ptrs.data(),   // frugal: ISS-450
+                                                             static_cast<int32_t>(ptrs.size()), flags, max_message_bytes, &x->s);
           if (st.code == HL7C_E_RANGE)
             throw std::invalid_argument("kinds: not a bed kind of the profile: " + nms.at(static_cast<std::size_t>(st.position)));
           check(st, "Session");
@@ -637,7 +637,8 @@ NB_MODULE(_core, m) {
           x->~Session();   // nanobind does not run the destructor of a failed __init__
           throw;
         }
-      }, nb::arg("site"), nb::arg("kinds") = nb::none(), nb::arg("patient_to_bed") = true, nb::arg("adt") = true)
+      }, nb::arg("site"), nb::arg("kinds") = nb::none(), nb::arg("patient_to_bed") = true, nb::arg("adt") = true,
+         nb::arg("max_message_bytes") = 0)
       .def("bed_kinds", [](const Session& s) {
         nb::list l;
         for (int32_t i = 0; i < hl7c_session_bed_count(s.s); ++i) {

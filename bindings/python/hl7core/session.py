@@ -129,12 +129,17 @@ class Outputs:
 class Session:
     """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead."""
 
-    def __init__(self, site: Site, *, kinds=None, patient_to_bed: bool = True, adt: bool = True):
+    # frugal: ISS-450  max_message_bytes: a longer message is errors.too_large; None: the site's options.max_message_bytes
+    def __init__(self, site: Site, *, kinds=None, patient_to_bed: bool = True, adt: bool = True,
+                 max_message_bytes: int | None = None):
         if not isinstance(site, Site):
             raise TypeError("Session: a hl7core Site expected (load_site)")
+        if max_message_bytes is not None and (type(max_message_bytes) is not int or max_message_bytes < 1):
+            raise ValueError("Session: max_message_bytes must be a positive integer or None")
         self.site = site
         try:
-            self._s = _core.Session(site._raw, None if kinds is None else list(kinds), patient_to_bed, adt)
+            self._s = _core.Session(site._raw, None if kinds is None else list(kinds), patient_to_bed, adt,
+                                    max_message_bytes or 0)
         except ValueError as e:
             raise Error(str(e)) from None
         self._records = site._records()

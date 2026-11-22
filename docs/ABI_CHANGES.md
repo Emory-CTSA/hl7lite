@@ -87,6 +87,10 @@ skipped from ABI 8 on.
   columns are described at run time by `hl7c_column_info`): `kind` (string, non-null), the site message kind of the row, so a
   site with several adt-family kinds labels each row with its own. Record `adt_event` record_version 2 -> 3; DDL regenerated.
   Python: `Outputs.adt_events.kind` is the record name `adt_event` (was the site's first adt kind), rows carry `kind`.
+- Added, session message size limit (ISS-450; additive within ABI 8; `abi_surface.txt` gains one line):
+  `hl7c_session_create_limited(p, kinds, nkinds, flags, max_message_bytes, &out)`, as `hl7c_session_create` (now a wrapper with
+  0) plus `SessionOptions::max_message_bytes`: a longer message is `errors.too_large` with one message_error row; 0: the site's
+  `options.max_message_bytes` (new, PROFILES.md), absent: no limit. Python: `Session(..., max_message_bytes=N)`.
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 

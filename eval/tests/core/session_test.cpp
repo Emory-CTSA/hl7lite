@@ -1029,6 +1029,23 @@ TEST_CASE("bed rows: A17 swap gives a row per PID/PV1 pair; repeated segments an
   CHECK(string(session_err_name(SessionErr::mrg_ignored)) == "mrg_ignored");
 }
 
+// frugal: verifies ISS-453
+TEST_CASE("bed rows: an A17 PV1 belongs to the pair whose PID precedes it", "[bed_rows][iss439][iss453]") {
+  Session rb(emory());
+  const string pid2 = "PID|1||MRN8^^^^MR||ROE^JOHN^R^^^^L||19700101|M||||||||||V88\r";
+  // MSH EVN PID PID PV1: the first pair has no PV1 (null bed, missing_segment); the second pair gets the bed
+  const auto o = rb.add(msh("ADT^A17", "2.6", "20240102030405-0500", "S2") + "EVN|A17|20240102030000-0500\r" + kPid + pid2 + kPv1);
+  REQUIRE(o.err == SessionErr::ok);
+  const RecordBatch& e = rb.outputs().adt_events;
+  REQUIRE(e.rows() == 2);
+  CHECK(str(e, "patient_id", 0) == "MRN7");
+  CHECK_FALSE(str(e, "bed_id", 0));
+  CHECK(str(e, "patient_id", 1) == "MRN8");
+  CHECK(str(e, "bed_id", 1) == "T434-01");
+  CHECK(err(rb, SessionErr::missing_segment) == 1);
+  CHECK(err(rb, SessionErr::duplicate_segment) == 0);
+}
+
 // Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-144
@@ -3035,4 +3052,35 @@ TEST_CASE("session: max_message_bytes rejects an over-size message as too_large"
   CHECK(string(session_err_name(SessionErr::too_large)) == "too_large");
   Session free_(emory());   // default: no limit
   CHECK(free_.add(m + string(100000, ' ')).err != SessionErr::too_large);
+}
+
+// ISS-450: the site's options.max_message_bytes sets the limit; the Session's own overrides it; the loader wants a positive integer.
+// frugal: verifies ISS-450
+TEST_CASE("session: site options.max_message_bytes, overridden by the session's", "[bed_rows][iss450]") {
+  const string m = msh("ORU^R01", "2.6") + obr4("196616", 5) + alarm_obx(1);
+  const string big = m + "OBX|9|ST|X^N^MDC||v\r";
+  auto with = [](const string& v) {
+    string j = emory_json();
+    const string key = "\"max_message_bytes\":" + v;
+    const std::size_t at = j.find("\"options\":{");
+    if (at != string::npos) j.insert(at + 11, key + ",");
+    else j.insert(1, "\"options\":{" + key + "},");
+    return j;
+  };
+  const auto site = load(with(std::to_string(m.size())));
+  CHECK(site->max_message_bytes == static_cast<std::int64_t>(m.size()));
+  Session s(site);
+  CHECK(s.add(m).err == SessionErr::ok);   // at the limit
+  CHECK(s.add(big).err == SessionErr::too_large);
+  CHECK(err(s, SessionErr::too_large) == 1);
+  CHECK(s.outputs().message_error.rows() == 1);
+  SessionOptions o;   // the session's own limit wins over the site's
+  o.max_message_bytes = big.size();
+  Session wide(site, o);
+  CHECK(wide.add(big).err == SessionErr::ok);
+  o.max_message_bytes = m.size() - 1;
+  Session narrow(site, o);
+  CHECK(narrow.add(m).err == SessionErr::too_large);
+  for (const char* bad : {"0", "-1"}) CHECK(load_site(with(bad)).error.code == SiteErr::bad_value);
+  CHECK(load_site(with("\"1k\"")).error.code == SiteErr::wrong_type);
 }

@@ -650,6 +650,14 @@ hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, in
                                 hl7c_session** out) {
   return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 4);
+  return hl7c_session_create_limited(p, kinds, nkinds, flags, 0, out);
+  });
+}
+// frugal: ISS-450  max_message_bytes 0: the site's options.max_message_bytes (SiteLayer)
+hl7c_status hl7c_session_create_limited(const hl7c_site* p, const char* const* kinds, int32_t nkinds, int32_t flags,
+                                        uint64_t max_message_bytes, hl7c_session** out) {
+  return guard([&]() -> hl7c_status {
+  if (!out) return err(HL7C_E_ARG, 5);
   *out = nullptr;
   if (!p) return err(HL7C_E_ARG, 0);
   if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
@@ -664,6 +672,7 @@ hl7c_status hl7c_session_create(const hl7c_site* p, const char* const* kinds, in
     }
     o.patient_to_bed = (flags & HL7C_SESSION_NO_PATIENT_TO_BED) == 0;
     o.adt = (flags & HL7C_SESSION_NO_ADT) == 0;
+    o.max_message_bytes = max_message_bytes;
     *out = new hl7c_session(p->p, std::move(o));
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);

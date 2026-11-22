@@ -270,6 +270,47 @@ def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
     assert (e["duplicate_segment"], e["mrg_ignored"]) == (2, 1)
 
 
+# frugal: verifies ISS-453
+def test_adt_a17_pv1_pairs_with_the_pid_before_it(prof):
+    s = hc.Session(prof)
+    msh, evn, pid, pv1 = adt("A17").split("\r")
+    pid2 = adt("A17", mrn="MRN8").split("\r")[2]
+    assert s.add("\r".join([msh, evn, pid, pid2, pv1])).error is None   # the first pair has no PV1
+    out = s.take()
+    assert [(r["patient_id"], r["bed_id"]) for r in out.adt_events.to_row_dicts()] == [("MRN7", None), ("MRN8", "T434-01")]
+    e = s.report().errors
+    assert (e["missing_segment"], e.get("duplicate_segment", 0)) == (1, 0)
+
+
+# frugal: verifies ISS-450
+def test_max_message_bytes_from_the_site_and_the_session_keyword(emory_json, prof):
+    m = adt("A01")
+    big = m + "\rZZZ|1"
+
+    def check(s, limit_hit):
+        assert s.add(m).error is None   # at the limit
+        assert s.add(big).error == ("too_large" if limit_hit else None)
+        out = s.take()
+        assert out.message_error.rows == int(limit_hit)
+        assert s.report().errors.get("too_large", 0) == int(limit_hit)
+
+    check(hc.Session(prof, max_message_bytes=len(m)), True)
+    check(hc.Session(prof), False)   # neither set: no limit
+    d = json.loads(emory_json)
+    d.setdefault("options", {})["max_message_bytes"] = len(m)
+    site = hc.load_site(d)
+    check(hc.Session(site), True)
+    check(hc.Session(site, max_message_bytes=len(big)), False)   # the session's own limit wins
+    for bad in (0, -1, 1.5, True):
+        with pytest.raises(ValueError):
+            hc.Session(prof, max_message_bytes=bad)
+    for bad, code in ((0, "bad_value"), ("1k", "wrong_type")):
+        d["options"]["max_message_bytes"] = bad
+        with pytest.raises(hc.SiteError) as e:
+            hc.load_site(d)
+        assert (e.value.code, e.value.path) == (code, "/options/max_message_bytes")
+
+
 # frugal: verifies ISS-445
 def test_adt_event_rows_carry_their_own_kind(emory_json, prof):
     d = json.loads(emory_json)   # a second adt-family kind: adt_upd (ADT^A08)

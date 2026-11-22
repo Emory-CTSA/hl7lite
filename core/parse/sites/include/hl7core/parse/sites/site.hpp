@@ -336,6 +336,9 @@ struct Site {
   // options.period_units (ISS-410): unit name (ASCII-lowercase) -> conversion of a waveform period OBX value to ms; the UCUM defaults
   // plus the site's entries.
   std::map<std::string, PeriodUnit, std::less<>> period_units = default_period_units();
+  // options.max_message_bytes (ISS-450): a longer message is rejected as errors.too_large (SessionOptions::max_message_bytes, which
+  // overrides it when set); 0 (absent): no limit. frugal: ISS-450
+  std::int64_t max_message_bytes = 0;
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
   std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject
