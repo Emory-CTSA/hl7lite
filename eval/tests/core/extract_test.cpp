@@ -4055,7 +4055,8 @@ TEST_CASE("fixed-width runs: dt and f32 plan items, repeats and empty_from copie
 // frugal: verifies ISS-304
 // The row program (DES-050) against the field program and the item scan: one Session-shaped binding stored three ways, the row program
 // (kNoExtras, runs), the same binding plus a row text item into an int32 column (no run item: the field program) and the same binding
-// with an extras column (the item scan), a new batch every `g` messages (g1: append view, g100: runs). Synthetic corpus: OBX-2 mix,
+// with an extras column (the item scan), a new batch every `g` messages (g1: a new batch, append view, or a reused one, runs; g100:
+// runs). Synthetic corpus: OBX-2 mix,
 // "" and empty values, components, repetitions, escapes, invalid UTF-8 (untrusted), OBX-14 around the New York fall-back fold.
 // Same cells everywhere; the two kNoExtras sides have the same counters, decodes and (trimmed) buffers byte for byte.
 TEST_CASE("row program: the same cells, counters and buffers as the field program and the item scan, g1 and g100") {
@@ -4142,10 +4143,6 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
       }
     };
     for (int i = 0; i < kMessages; ++i) {
-      if (i % g == 0) {
-        if (i) compare();
-        bn.emplace(cn), bf.emplace(cf), bx.emplace(cx);
-      }
       const string t = message(i);
       INFO("message " << i);
       Message m;
@@ -4156,6 +4153,14 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
       for (std::size_t s = 0; s < m.segment_count(); ++s) {
         if (m.tag(s) == kObrT) parent = s;
         else if (m.tag(s) == kObx) rows.push_back({s, parent});
+      }
+      // frugal: verifies ISS-300  g1: two of three batches are reused ones (room for this call's rows, as the pool's): runs open on
+      // the empty batch and the row program runs; the third is new (no room: append view)
+      const bool reuse = g == 1 && i % 3 != 0;
+      if (i % g == 0) {
+        if (i) compare();
+        const ReserveHint h = reuse ? ReserveHint{static_cast<std::int64_t>(rows.size()) + 1, 8, 0} : ReserveHint{};
+        bn.emplace(cn, h), bf.emplace(cf, h), bx.emplace(cx, h);
       }
       const auto store = [&](ParsePlanExtractor& e, RecordBatch& b, const SBk& sb, BatchReport& r) {
         e.set_trusted_text(trusted);
@@ -4168,10 +4173,10 @@ TEST_CASE("row program: the same cells, counters and buffers as the field progra
       used = used || en.row_program_used();
       CHECK_FALSE(ef.row_program_used());
       CHECK_FALSE(ex.row_program_used());
-      if (g == 1) CHECK_FALSE(en.row_program_used());   // a call into an empty batch: append view, no runs
+      if (g == 1 && !rows.empty()) CHECK(en.row_program_used() == reuse);   // an empty batch: runs when it has room, else append view
     }
     compare();
-    CHECK(used == (g > 1));
+    CHECK(used);
     for (std::size_t c = 0; c < kBound; ++c) {
       INFO(kCols[c].name << " " << valid_cells[c]);
       CHECK(valid_cells[c] > 0);
@@ -5268,4 +5273,96 @@ TEST_CASE("store: no extras column, the fixtures' cells equal the digests before
                                                                 : testutil::fixture_records(g.name);
     CHECK(noextras_digest(recs) == g.digest);
   }
+}
+
+// frugal: verifies ISS-300
+// A g1 stream after a large call: each one-message batch reuses the large batch's buffers (reserve_like, as the pool does), so the
+// store opens runs on the empty batch, sized to this call's rows: after the call every run column holds exactly its rows (validity,
+// fixed slots, offsets), no buffer was reallocated, and the cells and trimmed buffers equal append mode. A batch without room for
+// the call's rows stays in append mode.
+TEST_CASE("open runs sized to the call: a g1 stream after a large call opens, zeroes and trims only each call's rows", "[extract][iss300]") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR");
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"obr4", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, {"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true},
+                                 {"row_fill", HL7C_T_INT32, HL7C_T_INT32, true}};
+  const std::span<const ColumnDesc> cs(cols);
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObrT, .field = 4, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 5, .col = 3, .ncols = 1},
+              {.col = 4, .ncols = 1, .kind = SBk::fill}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  // message i: obxs OBX rows in two groups
+  const auto message = [](int i, int obxs) {
+    string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|" + std::to_string(i) + "|P|2.6\rPID|1||P" + std::to_string(i) +
+               "||Doe^J\rOBR|1|||P^X";
+    for (int k = 0; k < obxs; ++k) {
+      if (k == obxs / 2) t += "\rOBR|2|||\"\"";
+      t += "\rOBX|" + std::to_string(k + 1) + "|NM|" + (k % 3 ? "C" + std::to_string(k) : "\"\"") + "||" + (k % 4 ? std::to_string(k) + ".5" : "");
+    }
+    return t;
+  };
+  const auto prof = utc_profile();
+  TimeParser tp{prof->tz};
+  using RR = ParsePlanExtractor::RowRef;
+  const auto store = [&](ParsePlanExtractor& e, RecordBatch& b, const string& t, BatchReport& rep) {
+    Message m;
+    REQUIRE(parse(t, m).ok());
+    std::vector<RR> rows;
+    std::size_t parent = ParsePlanExtractor::kNoSegment;
+    for (std::size_t s = 0; s < m.segment_count(); ++s) {
+      if (m.tag(s) == kObrT) parent = s;
+      else if (m.tag(s) == kObx) rows.push_back({s, parent});
+    }
+    e.store_rows(m, b, sb, rows, rep, 0, ParsePlanExtractor::ScopeFill([&b](std::size_t, std::size_t seg) {
+      b.append_i32(4, static_cast<std::int32_t>(seg));
+    }));
+    return rows.size();
+  };
+  ParsePlanExtractor er{EngineContext(tp)}, ea{EngineContext(tp)};
+  BatchReport rr, ra;
+  RecordBatch big{cs};   // the stream's large call: its buffers are the high-water mark
+  store(er, big, message(0, 200), rr);
+  store(er, big, message(0, 200), rr);   // a second call: runs open (the first went to the append view)
+  big.trim_runs();
+  for (int i = 1; i < 12; ++i) {
+    INFO("message " << i);
+    const string t = message(i, 1 + i % 4);
+    RecordBatch a{cs}, r{cs};
+    r.reserve_like(big);
+    std::size_t vcap[std::size(cols)], dcap[std::size(cols)], ocap[std::size(cols)];
+    for (std::size_t c = 0; c < std::size(cols); ++c)
+      vcap[c] = r.column(c).validity.capacity(), dcap[c] = r.column(c).data.capacity(), ocap[c] = r.column(c).offsets.capacity();
+    const std::size_t n = store(er, r, t, rr);
+    store(ea, a, t, ra);
+    CHECK(a.run_token() == 0);   // a new batch without room: append mode
+    CHECK(r.run_token() != 0);   // with room: runs open from the first call, left open
+    CHECK(er.row_program_used());
+    REQUIRE(r.rows() == static_cast<std::int64_t>(n));
+    for (std::size_t c = 0; c < 4; ++c) {   // the run columns (row_fill is appended)
+      INFO(cols[c].name);
+      const Column& col = r.column(c);
+      CHECK(col.validity.size() == (n + 7) / 8);   // this call's rows, not the high-water capacity
+      if (is_varlen(col.desc.type)) CHECK(col.offsets.size() == n + 1);
+      else CHECK(col.data.size() == n * fixed_width(col.desc.type));
+    }
+    for (std::size_t c = 0; c < std::size(cols); ++c) CHECK(same_cells(a.column(c), r.column(c)));
+    r.trim_runs();
+    check_closed(r);
+    for (std::size_t c = 0; c < std::size(cols); ++c) {
+      INFO(cols[c].name);
+      CHECK(a.column(c).validity == r.column(c).validity);
+      CHECK(a.column(c).offsets == r.column(c).offsets);
+      CHECK(a.column(c).data == r.column(c).data);
+      CHECK(r.column(c).validity.capacity() == vcap[c]);   // reused, never reallocated
+      CHECK(r.column(c).data.capacity() == dcap[c]);
+      CHECK(r.column(c).offsets.capacity() == ocap[c]);
+    }
+  }
+  RecordBatch s{cs, ReserveHint{2, 8, 0}};   // room for 2 rows, the call has 4: append mode
+  store(er, s, message(3, 4), rr);
+  CHECK(s.run_token() == 0);
+  CHECK_FALSE(er.row_program_used());
 }

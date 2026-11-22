@@ -87,6 +87,7 @@ RecordBatch& RecordBatch::operator=(RecordBatch&& o) noexcept {
     rows_ = o.rows_;
     kind_ = o.kind_;
     run_token_ = o.run_token_;
+    run_cols_ = std::move(o.run_cols_);   // frugal: ISS-300
     home_ = std::move(o.home_);
     slot_ = o.slot_;
     oversized_ = o.oversized_;

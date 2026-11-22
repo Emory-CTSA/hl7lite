@@ -764,7 +764,8 @@ class ParsePlanExtractor {
   static constexpr std::size_t kParked = 4;
   std::array<ParkedRuns, kParked> parked_{};
   // The append view of the same binding (no run item: irun_ all 0, by_scope_ every item, rscope_ empty), swapped in for a call into a
-  // batch with no rows yet: one call cannot amortize opening runs (a one-message batch stays in append mode, as before runs).
+  // batch with no rows yet whose run columns lack room for the call's rows: one call cannot amortize growing runs (frugal: ISS-300: a
+  // batch with room, e.g. a pool-reused one, opens runs sized to this call's rows from its first call).
   std::vector<std::uint32_t> alt_irun_;
   std::vector<std::uint32_t> alt_scope_[3], alt_rscope_[3];
   bool runs_view_ = true;
@@ -776,7 +777,8 @@ class ParsePlanExtractor {
   }
   std::uint64_t run_token() const { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(this)); }
   void prepare_runs(const RecordBatch& b, const StoreBinding& sb);
-  void open_runs(RecordBatch& b);
+  void open_runs(RecordBatch& b, std::size_t rows);
+  bool runs_fit(const RecordBatch& b, std::size_t nrows) const;   // frugal: ISS-300  b's run columns have room for nrows more rows (the first stands for all)
   void grow_runs(RecordBatch& b, std::size_t rows);
   // frugal: ISS-274  fixed-width run items: a plan item (op_plan, or the plan item of an op_sib) whose columns are all nullable float32
   // or a timestamp group (timestamp_ns, optional u8 precision, optional i16 zone), no other item binds them, and whose empty_from

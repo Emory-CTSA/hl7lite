@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <bit>
 #include <catch2/catch_test_macros.hpp>
 #include <span>
@@ -771,7 +772,7 @@ TEST_CASE("text runs: open_run and close_rows across calls equal append mode; th
       RecordBatch a{std::span<const ColumnDesc>(kRunCols), h}, r{std::span<const ColumnDesc>(kRunCols), h};
       std::size_t g = 0;
       for (; g < pre; ++g) append_row(a, g), a.end_row(), append_row(r, g), r.end_row();
-      RunCol rc[2] = {r.open_run(0), r.open_run(1)};
+      RunCol rc[2] = {r.open_run(0, calls[0]), r.open_run(1, calls[0])};   // the first call's rows; run_rows grows
       r.set_run_token(7);
       const auto base = static_cast<std::size_t>(r.rows());
       for (const std::size_t n : calls) {
@@ -806,7 +807,7 @@ TEST_CASE("text runs: a call that throws is cut back by discard_open_rows (token
       RunCol rc[2];
       std::size_t base = 0;
       const auto open = [&] {
-        rc[0] = r.open_run(0), rc[1] = r.open_run(1);
+        rc[0] = r.open_run(0, 0), rc[1] = r.open_run(1, 0);   // no rows yet: each call grows
         r.set_run_token(3);
         base = static_cast<std::size_t>(r.rows());
       };
@@ -845,4 +846,183 @@ TEST_CASE("text runs: a call that throws is cut back by discard_open_rows (token
         CHECK(same_col(a.column(c), r.column(c)));
       }
     }
+}
+
+namespace {
+// frugal: ISS-300  run columns of every kind ParsePlanExtractor opens (nullable / non-nullable string, nullable float32 and
+// timestamp) and one appended column (never a run column)
+constexpr ColumnDesc kSized[] = {{"ns", HL7C_T_STRING, HL7C_T_STRING, true}, {"s", HL7C_T_STRING, HL7C_T_STRING, false},
+                                 {"f", HL7C_T_FLOAT32, HL7C_T_FLOAT32, true}, {"t", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"i", HL7C_T_INT32, HL7C_T_INT32, true}};
+constexpr std::size_t kSizedRuns = 4;
+bool sized_null(std::size_t c, std::size_t g) { return (g + c) % 3 == 0; }
+std::string sized_text(std::size_t g) { return "value " + std::to_string(g * 31); }
+void sized_append(RecordBatch& a, std::size_t g) {
+  if (!sized_null(0, g)) a.append_bytes(0, sized_text(g)); else a.append_null(0);
+  a.append_bytes(1, sized_null(1, g) ? std::string() : sized_text(g));
+  if (!sized_null(2, g)) a.append_f32(2, static_cast<float>(g) + 0.5f); else a.append_null(2);
+  if (!sized_null(3, g)) a.append_int(3, static_cast<std::int64_t>(g) * 1000); else a.append_null(3);
+}
+void sized_i32(RecordBatch& b, std::size_t g) {
+  if (sized_null(4, g)) b.append_null(4); else b.append_i32(4, static_cast<std::int32_t>(g));
+}
+// rows [g, g + n) at run rows [k0, k0 + n) of r, column 4 appended
+void sized_put(RecordBatch& r, RunCol (&rc)[kSizedRuns], std::size_t k0, std::size_t g, std::size_t n) {
+  for (std::size_t j = 0; j < n; ++j) {
+    if (!sized_null(0, g + j)) rc[0].put_bytes(k0 + j, sized_text(g + j));
+    if (!sized_null(1, g + j)) rc[1].put_bytes(k0 + j, sized_text(g + j));
+    if (!sized_null(2, g + j)) rc[2].put(k0 + j, static_cast<float>(g + j) + 0.5f);
+    if (!sized_null(3, g + j)) rc[3].put(k0 + j, static_cast<std::int64_t>(g + j) * 1000);
+    sized_i32(r, g + j);
+  }
+}
+void sized_rows(RecordBatch& a, std::size_t g, std::size_t n) {
+  for (std::size_t j = 0; j < n; ++j) sized_append(a, g + j), sized_i32(a, g + j);
+  a.end_rows(n);
+}
+// run_capacity from the buffers: offsets (string) or fixed data, and validity for a nullable column
+std::size_t want_run_capacity(const Column& c) {
+  const auto len = static_cast<std::size_t>(c.length);
+  const std::size_t n = is_varlen(c.desc.type) ? c.offsets.capacity() - 1 - len : c.data.capacity() / fixed_width(c.desc.type) - len;
+  return c.desc.nullable ? std::min(n, c.validity.capacity() * 8 - len) : n;
+}
+// a run column sized to exactly `end` rows: validity, fixed-width slots, offsets (string data is not sized by rows)
+void sized_to(const Column& c, std::size_t end) {
+  if (c.desc.nullable) CHECK(c.validity.size() == (end + 7) / 8);
+  if (is_varlen(c.desc.type)) CHECK(c.offsets.size() == end + 1);
+  else CHECK(c.data.size() == end * fixed_width(c.desc.type));
+}
+}  // namespace
+
+// frugal: verifies ISS-300
+TEST_CASE("open runs sized to the call: a high-water batch opens, zeroes and trims only this call's rows", "[batch][iss300]") {
+  const std::span<const ColumnDesc> cols(kSized);
+  RecordBatch big{cols};   // the stream's high-water batch: one large call
+  const std::size_t kBig = 300;
+  sized_rows(big, 0, kBig);
+  for (const std::size_t pre : {0u, 5u, 8u})
+    for (const std::size_t n : {1u, 3u, 9u}) {
+      INFO("pre " << pre << " n " << n);
+      RecordBatch a{cols}, r{cols};
+      r.reserve_like(big);   // a reused batch (the pool's buffers)
+      sized_rows(a, 0, pre), sized_rows(r, 0, pre);
+      std::size_t g = pre;
+      std::size_t vcap[std::size(kSized)], dcap[std::size(kSized)], ocap[std::size(kSized)];
+      for (std::size_t c = 0; c < std::size(kSized); ++c) {
+        INFO("column " << c);
+        CHECK(r.run_fits(c, want_run_capacity(r.column(c))));
+        CHECK_FALSE(r.run_fits(c, want_run_capacity(r.column(c)) + 8));
+        CHECK(r.run_fits(c, kBig - pre));
+        vcap[c] = r.column(c).validity.capacity(), dcap[c] = r.column(c).data.capacity(), ocap[c] = r.column(c).offsets.capacity();
+      }
+      RunCol rc[kSizedRuns];
+      for (std::size_t c = 0; c < kSizedRuns; ++c) r.open_run(rc[c], c, n);
+      r.set_run_token(5);
+      for (std::size_t c = 0; c < kSizedRuns; ++c) {
+        INFO("column " << c);
+        const Column& col = r.column(c);
+        CHECK(rc[c].rows == n);
+        sized_to(col, pre + n);   // not the capacity: nothing past this call's rows was resized or zeroed
+        if (col.desc.nullable)
+          for (std::size_t k = pre; k < (pre + n + 7) / 8 * 8; ++k) CHECK(((col.validity[k / 8] >> (k % 8)) & 1) == 0);
+        if (!is_varlen(col.desc.type))
+          for (std::size_t i = pre * fixed_width(col.desc.type); i < col.data.size(); ++i) CHECK(col.data[i] == 0);
+      }
+      // a second call of 2n rows: the capacity holds them, so the run grows to the capacity (zeroed once for the batch's later
+      // calls), still no allocation
+      sized_put(r, rc, 0, g, n);
+      for (RunCol& x : rc) RecordBatch::close_rows(x, n);
+      r.end_rows(n), sized_rows(a, g, n);
+      g += n;
+      for (RunCol& x : rc) r.grow_run(x, 3 * n);
+      for (std::size_t c = 0; c < kSizedRuns; ++c) {
+        INFO("column " << c);
+        const Column& col = r.column(c);
+        CHECK(rc[c].rows >= 3 * n);
+        CHECK(rc[c].rows == want_run_capacity(col) + static_cast<std::size_t>(col.length) - pre);   // every buffer at its capacity: the least of them
+        if (col.desc.nullable)
+          for (std::size_t k = pre + n; k < col.validity.size() * 8; ++k) CHECK(((col.validity[k / 8] >> (k % 8)) & 1) == 0);
+      }
+      sized_put(r, rc, n, g, 2 * n);
+      for (RunCol& x : rc) RecordBatch::close_rows(x, 2 * n);
+      r.end_rows(2 * n), sized_rows(a, g, 2 * n);
+      r.trim_runs();
+      CHECK(r.run_token() == 0);
+      for (std::size_t c = 0; c < std::size(kSized); ++c) {
+        INFO("column " << c);
+        CHECK(same_col(a.column(c), r.column(c)));   // exact append-mode buffers again
+        CHECK(r.column(c).validity.capacity() == vcap[c]);   // the high-water buffers were reused, not reallocated
+        CHECK(r.column(c).data.capacity() == dcap[c]);
+        CHECK(r.column(c).offsets.capacity() == ocap[c]);
+      }
+    }
+}
+
+// frugal: verifies ISS-300
+TEST_CASE("open runs sized to the call: a batch without capacity grows on open; a failed call is cut back", "[batch][iss300]") {
+  const std::span<const ColumnDesc> cols(kSized);
+  for (const std::size_t n : {0u, 1u, 17u}) {
+    INFO("n " << n);
+    RecordBatch a{cols}, r{cols};
+    for (std::size_t c = 0; c < std::size(kSized); ++c) CHECK(r.run_fits(c, want_run_capacity(r.column(c))));
+    CHECK_FALSE(r.run_fits(0, 9));   // a new batch: no room
+    RunCol rc[kSizedRuns];
+    for (std::size_t c = 0; c < kSizedRuns; ++c) {
+      r.open_run(rc[c], c, n);   // no capacity: open_run allocates exactly n rows
+      sized_to(r.column(c), n);
+      CHECK(rc[c].rows == n);
+    }
+    r.set_run_token(9);
+    sized_put(r, rc, 0, 0, n);   // a call that throws before end_rows: discard_runs cuts every column back (column 4 too)
+    r.discard_runs();
+    CHECK(r.run_token() == 0);
+    for (std::size_t c = 0; c < std::size(kSized); ++c) CHECK(same_col(a.column(c), r.column(c)));
+    for (std::size_t c = 0; c < kSizedRuns; ++c) r.open_run(rc[c], c, n);
+    r.set_run_token(9);
+    sized_put(r, rc, 0, 0, n);
+    for (RunCol& x : rc) RecordBatch::close_rows(x, n);
+    r.end_rows(n), sized_rows(a, 0, n);
+    for (std::size_t c = 0; c < kSizedRuns; ++c) sized_to(r.column(c), n);
+    r.trim_runs();
+    for (std::size_t c = 0; c < std::size(kSized); ++c) CHECK(same_col(a.column(c), r.column(c)));
+  }
+}
+
+// frugal: verifies ISS-300
+// The run-column list travels with the token: a copy, a move and a move-assign of a batch with open runs each trim back to the
+// append-mode buffers; a reopen under the same token (ISS-468) does not list a column twice.
+TEST_CASE("open runs sized to the call: copy, move and assign carry the run columns; trim visits only them", "[batch][iss300]") {
+  const std::span<const ColumnDesc> cols(kSized);
+  RecordBatch a{cols}, r{cols, ReserveHint{64, 8, 0}};
+  RunCol rc[kSizedRuns];
+  for (std::size_t c = 0; c < kSizedRuns; ++c) r.open_run(rc[c], c, 2);
+  r.set_run_token(4);
+  sized_put(r, rc, 0, 0, 2);
+  for (RunCol& x : rc) RecordBatch::close_rows(x, 2);
+  r.end_rows(2), sized_rows(a, 0, 2);
+  for (std::size_t c = 0; c < kSizedRuns; ++c) r.open_run(rc[c], c, 3);   // the same writer reopens (token still set)
+  sized_put(r, rc, 0, 2, 3);
+  for (RunCol& x : rc) RecordBatch::close_rows(x, 3);
+  r.end_rows(3), sized_rows(a, 2, 3);
+  CHECK(r.column(0).offsets.size() == 6);   // the 2 + 3 rows asked for, not the 64-row reservation
+  CHECK(r.column(0).data.size() > static_cast<std::size_t>(r.column(0).offsets.back()));   // string data open to its capacity
+  const auto exact = [&](const RecordBatch& x) {
+    CHECK(x.run_token() == 0);
+    for (std::size_t c = 0; c < std::size(kSized); ++c) {
+      INFO("column " << c);
+      CHECK(same_col(a.column(c), x.column(c)));
+    }
+  };
+  RecordBatch cp{r};
+  cp.trim_runs();
+  exact(cp);
+  RecordBatch as{cols};
+  as = RecordBatch{r};
+  as.trim_runs();
+  exact(as);
+  RecordBatch mv{std::move(r)};
+  mv.trim_runs();
+  exact(mv);
+  mv.trim_runs();   // a second trim: nothing listed, nothing open
+  exact(mv);
 }

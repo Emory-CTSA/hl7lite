@@ -243,9 +243,11 @@ class RecordBatch {
   explicit RecordBatch(int kind, ReserveHint hint = {});
   // frugal: ISS-237  a batch from a builder's take() is linked to the builder's pool: when it is destroyed (or assigned over) its
   // columns go back there for a later take() to reuse. A move carries the link; a copy is a plain, unlinked batch.
-  RecordBatch(const RecordBatch& o) : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_) {}
+  // frugal: ISS-300  the run-column list goes with the token
+  RecordBatch(const RecordBatch& o) : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), run_cols_(o.run_cols_) {}
   RecordBatch(RecordBatch&& o) noexcept
-      : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), home_(std::move(o.home_)), slot_(o.slot_),
+      : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), run_cols_(std::move(o.run_cols_)),
+        home_(std::move(o.home_)), slot_(o.slot_),
         oversized_(o.oversized_) {}
   RecordBatch& operator=(const RecordBatch& o) {
     if (this != &o) *this = RecordBatch(o);
@@ -354,12 +356,18 @@ class RecordBatch {
     for (std::size_t i = 0; i < cols_.size() && i < o.cols_.size(); ++i) reserve_like(cols_[i], o.cols_[i]);
   }
   // frugal: ISS-273  open text runs across store calls (ParsePlanExtractor, kNoExtras store_rows). A writer that owns some string columns
-  // opens a run per column with open_run (sized to the buffers' existing capacity: no allocation; rows written at k from the
-  // column's length at open, RunCol::put_bytes / put_bytes_n, a null writes nothing), sets its nonzero token, and before each
-  // end_rows(n) advances every run column with close_rows. Between calls the batch is closed (length == rows() for all columns) but
-  // a run column's buffers stay sized to their capacity: readers use logical lengths (offsets[length], length + 1 offsets,
+  // opens a run per column with open_run (rows written at k from the column's length at open, RunCol::put_bytes / put_bytes_n, a
+  // null writes nothing), sets its nonzero token, and before each end_rows(n) advances every run column with close_rows.
+  // frugal: ISS-300  open_run and grow_run size a run to the rows asked for, not to the buffers' capacity: validity, fixed-width slots
+  // and offsets hold exactly base + rows rows (only the newly exposed validity bytes and slots are zeroed; a reused batch's high-water
+  // capacity is neither walked nor zeroed); string data is sized to its capacity (unwritten bytes, not zeroed). The writer asks for
+  // the rows of the call in hand and grows (at least doubling) when a later call needs more; run_capacity tells whether a call fits
+  // without allocating. The batch lists its run columns (each open_run adds one entry while no token is set): trim_runs cuts back
+  // only those, so a trim costs O(run columns), not O(columns). Between calls the batch is closed (length == rows() for all columns)
+  // but a run column's buffers may hold more than its length: readers use logical lengths (offsets[length], length + 1 offsets,
   // (length + 7) / 8 validity bytes), and any other writer must trim_runs() first (no appender may touch a run column while the
-  // token is set; debug builds assert exact buffers in the appenders). discard_runs (a failed call) and trim_runs cut back and clear the token.
+  // token is set; debug builds assert exact buffers in the appenders). discard_runs (a failed call: every column, an open row's
+  // appended cells too) and trim_runs cut back to exact buffers (shrinks only) and clear the token and the list.
   std::uint64_t run_token() const { return run_token_; }
   void set_run_token(std::uint64_t t) { run_token_ = t; }
   // frugal: ISS-404  the epoch of this batch's open runs: 0 (none) in a new, copied or moved batch and after every trim, discard and
@@ -367,8 +375,24 @@ class RecordBatch {
   // to the pair it stamped: a batch whose columns were replaced or cut back (even one with the same address and row count) reopens.
   std::uint64_t epoch() const { return epoch_; }
   std::uint64_t stamp_epoch() noexcept;   // batch_pool.cpp
-  RunCol open_run(std::size_t c);                 // a string/bytes column of a closed batch, its buffers exact
-  void grow_run(RunCol& r, std::size_t rows);     // room for `rows` rows from r.base (validity, offsets; data grows in put_bytes)
+  // frugal: ISS-300  r (re)written in place: room for `rows` rows in column c of a closed batch (its buffers exact, or runs of the
+  // same writer still open: then a larger existing size is kept)
+  void open_run(RunCol& r, std::size_t c, std::size_t rows);
+  std::size_t open_runs(std::span<RunCol> rc, std::size_t rows);   // open_run(rc[i], rc[i].index, rows) for each: -> the least room
+  RunCol open_run(std::size_t c, std::size_t rows) {
+    RunCol r;
+    open_run(r, c, rows);
+    return r;
+  }
+  void grow_run(RunCol& r, std::size_t rows);     // exactly `rows` rows from r.base, if more (validity, slots, offsets; data grows in put_bytes)
+  // frugal: ISS-300  column c's buffers have capacity for `rows` more rows (offsets / fixed data, and validity): open_run(c, rows)
+  // does not allocate
+  bool run_fits(std::size_t c, std::size_t rows) const {
+    const Column& col = cols_[c];
+    const std::size_t end = static_cast<std::size_t>(col.length) + rows;
+    if (col.desc.nullable && col.validity.capacity() < (end + 7) / 8) return false;
+    return is_varlen(col.desc.type) ? col.offsets.capacity() >= end + 1 : col.data.capacity() >= end * fixed_width(col.desc.type);
+  }
   static void close_rows(RunCol& r, std::size_t n) {
     if (r.off) {   // frugal: ISS-274  a fixed-width run column has no offsets
       const std::size_t end = static_cast<std::size_t>(r.col->length) - r.base + n;
@@ -377,10 +401,10 @@ class RecordBatch {
     r.col->length += static_cast<std::int64_t>(n);
   }
   void trim_runs() noexcept {   // exact buffers again (a closed batch: no row open)
-    if (run_token_) discard_open_rows(), run_token_ = 0, epoch_ = 0;   // frugal: ISS-404
+    if (run_token_) trim_run_cols(), run_token_ = 0, epoch_ = 0;   // frugal: ISS-404
   }
   // discard_open_rows for a writer that may have runs open (a failed call): the open rows cut back, the token cleared
-  void discard_runs() noexcept { discard_open_rows(), run_token_ = 0, epoch_ = 0; }   // frugal: ISS-404
+  void discard_runs() noexcept { discard_open_rows(), run_cols_.clear(), run_token_ = 0, epoch_ = 0; }   // frugal: ISS-404
   // frugal: ISS-465  cuts the batch back to its first n rows (n at most rows(); a failed message's closed rows), then as discard_runs.
   // Only shrinks, so it does not allocate.
   void truncate_rows(std::int64_t n) noexcept {
@@ -392,6 +416,8 @@ class RecordBatch {
   friend class BatchPool;
   RecordBatch(std::vector<Column>&& cols, int kind) noexcept : cols_(std::move(cols)), kind_(kind) {}  // a pool spare, reset
   void release() noexcept;   // columns back to home_ (batch_pool.cpp)
+  void trim_run_cols() noexcept;   // frugal: ISS-300  the listed run columns cut back to rows(), the list cleared
+  void open_check(std::size_t c) const;   // frugal: ISS-300  open_run's debug checks
   static void reserve_like(Column& c, const Column& o) {
     c.validity.reserve(o.validity.size());
     c.data.reserve(o.data.size());
@@ -402,6 +428,7 @@ class RecordBatch {
   std::int64_t rows_ = 0;
   int kind_ = -1;
   std::uint64_t run_token_ = 0;   // frugal: ISS-273  0: exact buffers
+  std::vector<std::uint32_t> run_cols_;   // frugal: ISS-300  the columns open_run opened since the last trim / discard
   std::uint64_t epoch_ = 0;   // frugal: ISS-404  see epoch(); no constructor lists it
   std::shared_ptr<BatchPool> home_;   // frugal: ISS-237  the pool the columns go back to (null: freed)
   std::uint32_t slot_ = 0;

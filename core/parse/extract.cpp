@@ -895,7 +895,8 @@ bool ParsePlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std
 }
 
 // frugal: ISS-273  every run column opened on b (a trim first when runs are open on it: ours or another writer's)
-void ParsePlanExtractor::open_runs(RecordBatch& b) {
+// frugal: ISS-300  for `rows` rows (this call's): nothing past them is zeroed or walked, however large the reused buffers
+void ParsePlanExtractor::open_runs(RecordBatch& b, std::size_t rows) {
   // frugal: ISS-468  the runs left open on the previous batch are parked; b's own parked runs, still as we left them, are kept
   bool keep = false;
   for (ParkedRuns& p : parked_)
@@ -918,15 +919,17 @@ void ParsePlanExtractor::open_runs(RecordBatch& b) {
   }
   if (!keep) b.trim_runs();
   run_base_ = b.rows();
-  run_cap_ = static_cast<std::size_t>(-1);
-  for (RunCol& r : rc_) {
-    r = b.open_run(r.index);
-    run_cap_ = std::min(run_cap_, r.rows);
-  }
+  run_cap_ = b.open_runs(rc_, rows);   // frugal: ISS-300  in place, sized to this call's rows (a kept run keeps its larger size)
   b.set_run_token(run_token());
   run_b_ = &b;
   run_epoch_ = b.stamp_epoch();   // frugal: ISS-404  after the trim above
   rows_seen_ = static_cast<std::size_t>(b.rows());
+}
+
+// frugal: ISS-300  the first run column stands for all: a reused batch's buffers come from one earlier batch (BatchPool, reserve_like),
+// whose run columns all held its rows. Only a cost choice: a column without room still opens correctly (open_run allocates).
+bool ParsePlanExtractor::runs_fit(const RecordBatch& b, std::size_t nrows) const {
+  return b.run_fits(rc_.front().index, nrows);
 }
 
 // frugal: ISS-273  room for `rows` rows from run_base_ in every run column (at least doubling: amortized as push_back growth)
@@ -1045,14 +1048,15 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
   } else {
     text_shapes(b, sb);   // frugal: ISS-234
     // frugal: ISS-273  the runs: (re)opened when the batch, its rows or its token changed since our last call; this call's rows fit.
-    // A call into a batch with no rows yet stores in append mode (set_view): nothing to open, grow or trim for a one-call batch.
+    // A call into a batch with no rows yet stores in append mode (set_view) unless its run columns already have room for this call's
+    // rows (frugal: ISS-300: a reused batch; the runs open sized to this call's rows, so a high-water capacity costs nothing).
     // frugal: ISS-277  store_message has no run items (prepare_rows leaves rc_ empty and run_shape_ 0)
     if (!msg) {
       if (run_shape_ != shape_key_) prepare_runs(b, sb);
       // frugal: ISS-441  counting (count_whole_) takes the append view: the item scan, which counts, has no run cells
-      if (!rc_.empty()) set_view(b.rows() != 0 && !count_whole_);
+      if (!rc_.empty()) set_view((b.rows() != 0 || runs_fit(b, nrows)) && !count_whole_);
       if (runs_view_ && !rc_.empty()) {
-        if (&b != run_b_ || b.epoch() != run_epoch_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b);   // frugal: ISS-404
+        if (&b != run_b_ || b.epoch() != run_epoch_ || static_cast<std::size_t>(b.rows()) != rows_seen_) open_runs(b, nrows);   // frugal: ISS-404
         run_k0_ = static_cast<std::size_t>(b.rows()) - run_base_;
         if (run_k0_ + nrows > run_cap_) grow_runs(b, run_k0_ + nrows);
         scope_k_[StoreBinding::message] = run_k0_;
