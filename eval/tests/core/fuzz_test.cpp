@@ -532,7 +532,7 @@ TEST_CASE("one Message reused across large, small and large parses carries no st
         REQUIRE(reused.field_count(i) == fresh.field_count(i));
       }
     }
-    Message copy = reused;  // copies stay valid and independent of the source
+    Message copy = std::move(reused);  // a moved-to Message stays valid and independent of the (reusable) source
     REQUIRE(detail::parse_as(k, small, reused).ok());
     REQUIRE(copy.segment_count() == 3000);
     Message moved = std::move(copy);

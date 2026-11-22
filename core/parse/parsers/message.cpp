@@ -1,5 +1,6 @@
 #include "hl7core/parse/parsers/message.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <limits>
@@ -156,7 +157,7 @@ void Message::fill_heads() {
   seg_head_.reserve(ns, 0);
   std::uint32_t* const sh = seg_head_.data();
   std::size_t hc = ns;  // segments [0, hc) start at least four bytes before the end: a plain load each
-  while (hc > 0 && sb[hc - 1] + 4 > n) --hc;
+  while (hc > 0 && std::size_t{sb[hc - 1]} + 4 > n) --hc;  // frugal: ISS-452  size_t sum: no uint32 wrap
   std::size_t j = 0;
   for (; j < hc; ++j) std::memcpy(sh + j, base + sb[j], 4);
   for (; j < ns; ++j) sh[j] = head4(base, sb[j], n);
@@ -255,12 +256,19 @@ Status Message::parse_impl(std::string_view in, Message& m) {
     const auto reserve_all = [](Message& mm, std::size_t fneed, std::size_t nf, std::size_t sneed,
                                 std::size_t keep) __attribute__((noinline)) {
       mm.field_begin_.reserve(fneed, nf);
-      mm.seg_begin_.reserve(sneed, keep);
-      mm.seg_end_.reserve(sneed, keep);
-      mm.seg_term_.reserve(sneed, keep);
-      mm.first_.reserve(sneed, keep);
+      // frugal: ISS-448  the four index arrays can have different capacities (geometric growth from other parses, push_back in
+      // the scalar path): reserve them all to the largest, and report the smallest as the scan's capacity
+      std::size_t scap_all = std::min({mm.seg_begin_.capacity(), mm.seg_end_.capacity(), mm.seg_term_.capacity(), mm.first_.capacity()});
+      if (scap_all < sneed) {  // common case (all four already fit) skips the reserves
+        const std::size_t target = std::max({sneed, mm.seg_begin_.capacity(), mm.seg_end_.capacity(), mm.seg_term_.capacity(), mm.first_.capacity()});
+        mm.seg_begin_.reserve(target, keep);
+        mm.seg_end_.reserve(target, keep);
+        mm.seg_term_.reserve(target, keep);
+        mm.first_.reserve(target, keep);
+        scap_all = target;  // reserve gives at least target to each; all four now >= target, scan stays within target
+      }
       return Bufs{mm.seg_begin_.data(), mm.seg_end_.data(), mm.first_.data(),
-                  mm.field_begin_.data(), mm.seg_begin_.capacity(), mm.field_begin_.capacity()};
+                  mm.field_begin_.data(), scap_all, mm.field_begin_.capacity()};
     };
     // Makes room for `fneed` tokens and `sneed` segment entries, keeping what is written so far.
     const auto grow = [&](std::size_t fneed, std::size_t sneed) {

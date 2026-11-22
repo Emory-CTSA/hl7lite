@@ -583,7 +583,7 @@ TEST_CASE("find_segment: every from, first/last/absent/repeated names, after cop
     CHECK(m.find_segment(segment_tag("OBX")) == 3);
     CHECK(m.find_segment(segment_tag("OBX"), m.segment_count() - 1) == m.segment_count() - 1);
     CHECK(m.find_segment(segment_tag("ZLAS")) == SIZE_MAX);
-    const Message c = m;  // a copy keeps the lookup
+    Message c = std::move(m);  // a move keeps the lookup (Message is not copyable, ISS-448)
     agree(c);
     REQUIRE(detail::parse_as(k, small, m).ok());  // a shorter re-parse into the same storage
     agree(m);
@@ -761,5 +761,39 @@ TEST_CASE("field_part: levels, the 0 = whole rule, MSH-1/2 unsplit, absent vs em
     CHECK(absent(2, 2, 2, 0, 0));
     CHECK(absent(3, 1, 0, 0, 0));
     CHECK(absent(3, 0, 0, 0, 0));
+  }
+}
+
+// frugal: verifies ISS-448
+TEST_CASE("message: one Message reused across sizes whose index capacities differ equals a fresh Message; no copy", "[message][iss448]") {
+  static_assert(!std::is_copy_constructible_v<Message> && !std::is_copy_assignable_v<Message>);
+  static_assert(std::is_nothrow_move_constructible_v<Message> && std::is_nothrow_move_assignable_v<Message>);
+  const auto make = [](std::size_t nseg) {
+    std::string s = "MSH|^~\\&|A|B\r";
+    for (std::size_t i = 1; i < nseg; ++i) s += std::string(i % 3 ? "OBX|1|NM|c||" : "PV1|1|") + std::to_string(i % 97) + "\r";
+    return s;
+  };
+  // sizes sweep n/32 + 2*kSegSlack across the capacity left by earlier parses: up, down, then strided
+  std::vector<std::size_t> sizes;
+  for (std::size_t n = 1; n <= 400; ++n) sizes.push_back(n);
+  for (std::size_t n = 400; n >= 1; --n) sizes.push_back(n);
+  for (std::size_t n = 1, v = 7; n <= 300; ++n, v = (v * 37 + 11) % 1500) sizes.push_back(v + 1);
+  for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+    if (!detail::scan_available(k)) continue;
+    Message reused;
+    for (const std::size_t nseg : sizes) {
+      const std::string s = make(nseg);
+      Message fresh;
+      REQUIRE(detail::parse_as(k, s, reused).ok());
+      REQUIRE(detail::parse_as(k, s, fresh).ok());
+      REQUIRE(reused.segment_count() == nseg);
+      REQUIRE(reused.segment_count() == fresh.segment_count());
+      for (std::size_t i = 0; i < nseg; ++i) {
+        REQUIRE(reused.segment(i) == fresh.segment(i));
+        REQUIRE(reused.field_count(i) == fresh.field_count(i));
+        REQUIRE(reused.tag(i) == fresh.tag(i));
+      }
+      REQUIRE(reused.find_segment(segment_tag("PV1")) == fresh.find_segment(segment_tag("PV1")));
+    }
   }
 }

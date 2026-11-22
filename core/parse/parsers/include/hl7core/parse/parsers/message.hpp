@@ -297,6 +297,13 @@ class Message {
   // frugal: DES-025
   bool has_escape() const { return has_escape_; }
 
+  // frugal: ISS-448  no copy (a copy gave the index arrays unequal capacities); move only
+  Message() = default;
+  Message(const Message&) = delete;
+  Message& operator=(const Message&) = delete;
+  Message(Message&&) = default;
+  Message& operator=(Message&&) = default;
+
   void clear();
 
   // frugal: ISS-397  clear() and free the index buffers (their capacity is otherwise kept for the next parse); index_bytes() is that capacity
