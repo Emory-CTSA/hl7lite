@@ -34,13 +34,20 @@ using std::string;
 // ---- heap allocation counter (this test binary only) -----------------------------------------------------------------
 thread_local std::uint64_t g_allocs = 0;
 std::uint64_t test_alloc_count() { return g_allocs; }  // used by coding_test.cpp
+// frugal: ISS-465  allocation failure injection (session_test.cpp): n >= 0 lets n more throwing allocations through, then fails one
+// with bad_alloc and disarms (-1); left() >= 0 after a call: it made fewer than n + 1 allocations
+thread_local std::int64_t g_fail_in = -1;
+void test_fail_alloc_after(std::int64_t n) { g_fail_in = n; }
+std::int64_t test_fail_alloc_left() { return g_fail_in; }
 void* operator new(std::size_t n) {
   ++g_allocs;
+  if (g_fail_in >= 0 && g_fail_in-- == 0) throw std::bad_alloc();
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
 }
 void* operator new[](std::size_t n) {
   ++g_allocs;
+  if (g_fail_in >= 0 && g_fail_in-- == 0) throw std::bad_alloc();
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
 }

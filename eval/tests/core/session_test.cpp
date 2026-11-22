@@ -3104,3 +3104,58 @@ TEST_CASE("session: site options.max_message_bytes, overridden by the session's"
   for (const char* bad : {"0", "-1"}) CHECK(load_site(with(bad)).error.code == SiteErr::bad_value);
   CHECK(load_site(with("\"1k\"")).error.code == SiteErr::wrong_type);
 }
+
+void test_fail_alloc_after(std::int64_t n);   // recipe_test.cpp: allocation failure injection
+std::int64_t test_fail_alloc_left();
+
+// frugal: verifies ISS-465
+TEST_CASE("bed rows: a message that throws leaves no row and no count of it; the next message stores normally", "[bed_rows][iss465]") {
+  // an unrouted OBR (a message_unrouted row) and three bed groups: a failure in a later group comes after earlier rows closed;
+  // the alarm OBR-7 is a bad time (a time counter)
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + "OBR|1||X|55555^unknown^L\rOBX|1|NM|1^HR^MDC||1\r" + vitals_obr() +
+                   "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm\r" +
+                   "OBR|2||X|196616^MDC_EVT_ALARM^MDC|||2024XX02\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALM\r" +
+                   "OBR|3||X|69121^MDC_OBS_WAVE_CTS^MDC|||20240102030405-0500|20240102030406-0500\r"
+                   "OBX|1|NM|0^MDC_ATTR_TIME_PD_SAMP^MDC||4|ms\rOBX|2|NA|131330^MDC_ECG_ELEC_POTL_II^MDC|1|1^2^3^4^5^6^7^8|mV\r";
+  const auto counters = [](const Session& rb) {
+    std::map<string, std::int64_t> c;
+    for_each_counter(rb.report(), rb.site(), [&c](const char* g, std::string_view k, std::int64_t v) { c[string(g) + "." + string(k)] = v; });
+    return c;
+  };
+  const auto site = emory();
+  Session ref(site);
+  REQUIRE(ref.add(m, 0).err == SessionErr::ok);
+  REQUIRE(ref.add(m, 1).err == SessionErr::ok);
+  const string want = canon_of(ref.outputs());
+  const auto want_counts = counters(ref);
+  REQUIRE(ref.outputs().message_unrouted.rows() == 2);
+  std::uint64_t terrs = 0;
+  for (const std::uint64_t t : ref.report().time) terrs += t;
+  REQUIRE(terrs > 0);
+  std::size_t thrown = 0;
+  for (std::int64_t k = 0;; ++k) {   // fail the k-th allocation of the second message, every k it reaches
+    Session rb(site);
+    REQUIRE(rb.add(m, 0).err == SessionErr::ok);
+    const string before = canon_of(rb.outputs());
+    const auto before_counts = counters(rb);
+    bool threw = false;
+    test_fail_alloc_after(k);
+    try {
+      rb.add(m, 1);
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    const std::int64_t left = test_fail_alloc_left();
+    test_fail_alloc_after(-1);
+    if (left >= 0) break;   // the message made fewer than k + 1 allocations
+    if (!threw) continue;   // the failure was absorbed inside the message
+    ++thrown;
+    INFO("failed allocation " << k);
+    CHECK(canon_of(rb.outputs()) == before);
+    CHECK(counters(rb) == before_counts);
+    REQUIRE(rb.add(m, 1).err == SessionErr::ok);
+    CHECK(canon_of(rb.outputs()) == want);
+    CHECK(counters(rb) == want_counts);
+  }
+  CHECK(thrown > 0);
+}

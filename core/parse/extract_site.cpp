@@ -289,6 +289,41 @@ struct ParsePlanExtractor::SiteLayer {
   // frugal: ISS-356  the caller's batches of the call in hand (O5), in take() order: bed kinds (bed_specs_ order), then the
   // SessionOutputs::fixed() outputs. The site writes only into these.
   std::span<RecordBatch* const> outs_;
+  // frugal: ISS-465  the marks of the message in hand, taken at its start (sizes and counters, no batch copy): a message that leaves
+  // add() by an exception cuts every output it wrote back to its row count before the first write (bmarks_, logged by group and
+  // store_fixed) and restores the counters: rows and time undone from log_ (logged by add_rows and merge_time: a few entries per
+  // message, time only when counted), the others copied back from rmark_
+  template <class T>
+  struct Log {   // an append log reused across messages: clear keeps the storage; a push is one store while it fits
+    std::vector<T> v;
+    std::size_t n = 0;
+    void clear() { n = 0; }
+    void push_back(const T& x) {
+      if (n < v.size()) [[likely]] v[n++] = x;
+      else grow(x);
+    }
+    [[gnu::noinline]] void grow(const T& x) { v.push_back(x), n = v.size(); }   // a throw leaves the log as it was
+  };
+  struct BatchMark {
+    RecordBatch* b;
+    std::int64_t rows;
+  };
+  Log<BatchMark> bmarks_;
+  void note_rows(RecordBatch& b) { bmarks_.push_back({&b, b.rows()}); }   // before a store into b
+  struct Undo {
+    std::uint64_t* cell;     // a counter of rep_ and what was added to it
+    std::uint64_t n;
+    std::uint8_t* touched;   // rows: its rows_touched entry and the value before; else null
+    std::uint8_t was;
+  };
+  Log<Undo> log_;
+  struct RepMark {
+    std::uint64_t messages = 0, bad_utf8 = 0;
+    std::array<std::uint64_t, kSessionErrCount> errors{};
+    NumberCounts numbers;
+    FirstTooWide first_too_wide;
+    SessionReport::P2b patient_to_bed;
+  } rmark_;
   std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
   std::vector<const KindSpec*> bed_specs_;
@@ -315,7 +350,7 @@ struct ParsePlanExtractor::SiteLayer {
       bed_specs_.push_back(&k);
     }
     rep_.init_kinds(prof_->kinds.size());
-    hx_ = std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
+    hx_ =std::make_unique<ParsePlanExtractor>(EngineContext(tp_));
     hx_->set_time_stream(&tres_);
     hx_->set_time_apart(true);
     hx_->set_default_version(prof_->default_version_index());   // frugal: ISS-410
@@ -464,7 +499,12 @@ struct ParsePlanExtractor::SiteLayer {
   }
 
   void count(SessionErr e, std::uint64_t n = 1) { rep_.errors[static_cast<std::size_t>(e)] += n; }
-  void add_rows(const KindSpec& spec, std::uint64_t n) { rep_.add_rows(static_cast<std::size_t>(&spec - prof_->kinds.data()), n); }
+  // frugal: ISS-465  logs what it adds (log_) before adding it: a throwing push changes nothing
+  void add_rows(const KindSpec& spec, std::uint64_t n) {
+    const std::size_t k = static_cast<std::size_t>(&spec - prof_->kinds.data());
+    log_.push_back({&rep_.rows[k], n, &rep_.rows_touched[k], rep_.rows_touched[k]});
+    rep_.add_rows(k, n);
+  }
 
   std::string_view first_rep(std::string_view f) {
     const std::size_t k = f.find(msg_.separators().rep);
@@ -506,7 +546,17 @@ struct ParsePlanExtractor::SiteLayer {
 
   // frugal: ISS-234  the extractor's time counters (TimeErr names, gap_shifted, fold_second) into time.*
   void merge_time(BatchReport& r) {
-    for (int i = 0; i < kTimeCounterCount; ++i) rep_.time[static_cast<std::size_t>(i)] += r.time[i], r.time[i] = 0;
+    std::uint64_t any = 0;   // frugal: ISS-465  mostly all zero: nothing to add or log
+    for (int i = 0; i < kTimeCounterCount; ++i) any |= r.time[i];
+    if (any) [[unlikely]] merge_time_log(r);
+  }
+  // frugal: ISS-465  each slot added is logged first (a throwing push leaves it and the later slots in r, not added)
+  [[gnu::noinline]] void merge_time_log(BatchReport& r) {
+    for (int i = 0; i < kTimeCounterCount; ++i)
+      if (r.time[i]) {
+        log_.push_back({&rep_.time[static_cast<std::size_t>(i)], r.time[i], nullptr, 0});
+        rep_.time[static_cast<std::size_t>(i)] += r.time[i], r.time[i] = 0;
+      }
   }
 
   // Session time rule (ISS-119, ISS-199): errors.shape when the field repeats; component 1 of the first repetition.
@@ -723,6 +773,7 @@ struct ParsePlanExtractor::SiteLayer {
   // supply: h holds the message's header segments (header()) and no tag repeats (!h.dup): the first segment's field is the first
   // non-empty occurrence, so the fields are handed over (store_message with fields) instead of searched again.
   void store_fixed(RecordBatch& b, const Message& m, const Header& h, std::int32_t ordinal, std::int64_t offset, bool trusted, bool supply) {
+    note_rows(b);   // frugal: ISS-465
     Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
     ParsePlanExtractor::RowMeta meta;
     meta.ordinal = ordinal;
@@ -929,6 +980,7 @@ struct ParsePlanExtractor::SiteLayer {
     const Separators& sp = m.separators();
     const KindSpec& k = *first->spec;
     RecordBatch& b = *outs_[first->bed];
+    note_rows(b);   // frugal: ISS-465
     Bind& bd = bind_[static_cast<std::size_t>(b.kind())];
     ParsePlanExtractor& ex = *bd.ex;
     const Table* ct = k.channel_type_table != kNone ? &prof_->tables[k.channel_type_table] : nullptr;
@@ -1171,15 +1223,39 @@ struct ParsePlanExtractor::SiteLayer {
   // frugal: ISS-267  a message that leaves add() by an exception (after begin_message) rolls the fold stream back: anchor, sender,
   // statistics as before the call
   // frugal: ISS-415  the returned reference is out_: valid until the next add()
+  // frugal: ISS-465  the marks of a message's start: empty logs and a copy of the report counters other than rows (no batch copy)
+  void mark() {
+    bmarks_.clear(), log_.clear();
+    RepMark& m = rmark_;
+    m.messages = rep_.messages, m.bad_utf8 = rep_.bad_utf8, m.errors = rep_.errors, m.numbers = rep_.numbers;
+    m.first_too_wide = rep_.first_too_wide, m.patient_to_bed = rep_.patient_to_bed;
+  }
+  // frugal: ISS-465  back to the marks: every output written cut to its row count at the start (open runs dropped), the counters restored
+  [[gnu::cold, gnu::noinline]] void roll_back() noexcept {
+    for (std::size_t i = bmarks_.n; i-- > 0;) bmarks_.v[i].b->truncate_rows(bmarks_.v[i].rows);   // the earliest mark last
+    for (std::size_t i = log_.n; i-- > 0;) {
+      const Undo& u = log_.v[i];
+      *u.cell -= u.n;
+      if (u.touched) *u.touched = u.was;
+    }
+    bmarks_.clear(), log_.clear();
+    const RepMark& m = rmark_;
+    rep_.messages = m.messages, rep_.bad_utf8 = m.bad_utf8, rep_.errors = m.errors, rep_.numbers = m.numbers;
+    rep_.first_too_wide = m.first_too_wide, rep_.patient_to_bed = m.patient_to_bed;
+  }
+  // frugal: ISS-465  ... and the rows and counters the message added (closed rows of any output, report counters) as at its start;
+  // the exception then goes to the caller as before
   Outcome& add(std::string_view msg, std::int64_t source_offset) {
     const TimeResolver::Mark mk = tres_.mark();
     const WarnSnap snap = WarnSnap::of(rep_);  // frugal: ISS-242
+    mark();
     Outcome& o = out_;
     o.kind.clear(), o.control_id.clear(), o.err = SessionErr::ok, o.rows = 0, o.patient_to_bed = 0, o.warn = {};
     try {
       add_impl(msg, source_offset);
     } catch (...) {
       tres_.rollback(mk);
+      roll_back();
       throw;
     }
     tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)

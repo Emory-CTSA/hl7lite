@@ -381,6 +381,12 @@ class RecordBatch {
   }
   // discard_open_rows for a writer that may have runs open (a failed call): the open rows cut back, the token cleared
   void discard_runs() noexcept { discard_open_rows(), run_token_ = 0, epoch_ = 0; }   // frugal: ISS-404
+  // frugal: ISS-465  cuts the batch back to its first n rows (n at most rows(); a failed message's closed rows), then as discard_runs.
+  // Only shrinks, so it does not allocate.
+  void truncate_rows(std::int64_t n) noexcept {
+    if (n < rows_) rows_ = n;
+    discard_runs();
+  }
 
  private:
   friend class BatchPool;
