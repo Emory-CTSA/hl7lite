@@ -267,7 +267,7 @@ Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0,
 names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
 "Kind" is the site's message kind; the Python batch class is `Records`.
 
-Schema after ISS-144 (record_version 2 of every bed kind; docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
+Schema after ISS-144 (record_version 2 of every bed kind, except adt_event (3, ISS-445 kind column) and numeric_sample (3, ISS-442 notes column); docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
 string column (O-8). The site name is batch metadata (`Outputs.site`), not a column.
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;

@@ -35,7 +35,7 @@ adds the engine's `ValueCount` with `add_values`. Parsing never stops; no input 
 A float32 target never widens: a too-wide token is stored as the nearest float (+-inf beyond range), counted and reported as above (REQ-053).
 Float64 targets come only from a parse_plan chosen by site `value_rules` (`nm_f64`); float32 exponent forms are `bad`, float64 accepts them (docs/ENGINES.md).
 
-## Digest changes (core/tests/digests.txt; adt_event and alarm unchanged)
+## Digest changes (core/tests/digests.txt; alarm unchanged; adt_event later changed by ISS-445: kind column, record_version 3)
 - lab_result 1/42, numeric_sample 1/42: value column float64 -> float32, fixture values drawn from the float32 edge set.
 - waveform_segment 1/42: samples list<float64> -> list<float32>, same reason.
 - Python bindings: the installed extension must be rebuilt (`pip install -e bindings/python`) before `eval/tests/bindings/python` pass.

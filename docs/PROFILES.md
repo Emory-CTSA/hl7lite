@@ -423,12 +423,12 @@ per defect class:
 
 ```cpp
 LoadResult lr = load_site(json);               // lr.site is shared_ptr<const Site>, immutable
-Resolver r(lr.site);                           // one per thread; memo of 4096 inputs per recipe set
+Resolver r(lr.site);                           // one per thread; memo sized from the site (derived_memo_entries; options.memo_entries overrides)
 const Result& res = r.resolve("pv1_3", field_text, msg.separators());
 if (res.ok()) use(res.get("unit"));               // res.code, res.rule_id: codes and ids only
 ```
 
-`resolve` memoizes by input text in a bounded per-set table (FIFO eviction): a hit allocates nothing and returns a
+`resolve` memoizes by input text in a bounded per-set table (least-recently-used eviction): a hit allocates nothing and returns a
 reference that stays valid until the next `resolve` on that Resolver. Memoized and unmemoized results are identical.
 The `Site` is immutable and shared by all threads; each thread owns its `Resolver`.
 

@@ -40,7 +40,7 @@ Resolution order for (message, segment, field):
 1. **OBX.5** is typed by the OBX.2 of its own segment, never by content, never by the field table (HAPI types it `Varies`). The OBX.2
    text is used as a data-type name and looked up in the same type-to-plan table as every other field. Empty, unknown or text types
    (ST, TX, FT, CWE ...) give no plan, counted `undecoded_obx`.
-2. **Generated tables** by HL7 version (MSH-12; unknown or empty reads as 2.5.1), segment tag and field number.
+2. **Generated tables** by HL7 version (MSH-12; unknown or empty reads as the site's default_version, else the latest generated version; ISS-410 L5), segment tag and field number.
 
 Implemented so far: `core/parse/dispatch/include/hl7core/parse/dispatch/router.hpp` (the first-generation `router_version_index`, `obx_engine` and `field_engine` are removed; use `routing_version_index`, `engine_plan`, `obx5_plan`), `value_rules` in the profile
 loader and YAML tool, `Resolver::engine_for`, `core/tests/router_test.cpp`. These use the first-generation tables described in 5.1.
