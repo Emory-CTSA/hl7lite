@@ -256,7 +256,8 @@ def _java_loads(cp):  # frugal: ISS-492  the Runner class loads from classpath c
     if cp not in _JAVA_LOADS:
         try:
             p = subprocess.run(["java", "-cp", cp, "Runner"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, cwd=ROOT)
-            _JAVA_LOADS[cp] = not any(m in p.stderr for m in ("Could not find or load main class", "ClassNotFoundException", "NoClassDefFoundError"))
+            _JAVA_LOADS[cp] = not any(m in p.stderr for m in ("Could not find or load main class", "ClassNotFoundException", "NoClassDefFoundError",
+                                                         "LinkageError", "ClassFormatError"))
         except (OSError, subprocess.SubprocessError):
             _JAVA_LOADS[cp] = False
     return _JAVA_LOADS[cp]
