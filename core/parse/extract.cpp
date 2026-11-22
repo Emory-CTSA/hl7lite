@@ -886,7 +886,10 @@ void ParsePlanExtractor::open_runs(RecordBatch& b) {
       keep = b.run_token() == run_token() && b.epoch() == p.epoch && static_cast<std::size_t>(b.rows()) == p.rows && p.shape == run_shape_;
       p = {};
     }
-  if (run_b_ && run_b_ != &b && run_epoch_ && run_b_->run_token() == run_token()) {
+  // frugal: ISS-468  run_b_ and p.b may point at a freed batch, or at a new one at the same address: they are compared, never
+  // dereferenced. (address, epoch) names one opening of runs (stamp_epoch is process-unique; a new, moved or trimmed batch has epoch
+  // 0), so a parked entry is kept only when the live b still carries the epoch we stamped; a stale entry is dropped there.
+  if (run_b_ && run_b_ != &b && run_epoch_) {
     std::size_t at = 0;
     for (std::size_t k = 0; k < kParked; ++k)
       if (!parked_[k].b) at = k;

@@ -600,7 +600,8 @@ TEST_CASE("find_segment: every from, first/last/absent/repeated names, after cop
           INFO("reps " << reps << " pad " << pad << " tail " << tail);
           string text = "MSH|^~\\&|" + string(pad, 'x');
           for (int r = 0; r < reps; ++r) text += "\rOBX|2\rNTE";
-          REQUIRE(detail::parse_as(k, text + tail, m).ok());
+          const string body = text + tail;   // m views the text it parsed: keep it alive past agree
+          REQUIRE(detail::parse_as(k, body, m).ok());
           agree(m);
         }
   }

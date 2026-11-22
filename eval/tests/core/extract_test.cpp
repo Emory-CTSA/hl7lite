@@ -11,6 +11,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -5070,6 +5071,67 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
     std::vector<RecordBatch*> wrong = ptrs;
     wrong[0] = &other;
     CHECK_THROWS_AS(x.store_named_outputs(msgs[0], 0, wrong), std::invalid_argument);
+  }
+}
+
+// frugal: verifies ISS-468
+// Every site output batch the extractor wrote (runs open on the last one, the others parked) is destroyed, then new batches (on the heap,
+// or in the same storage, so at the same addresses) are written by the same extractor: the destroyed batches are never read (ASan), and
+// the new batches equal those of an extractor that wrote the same messages into batches that stayed alive.
+TEST_CASE("site extractor: batches freed while runs are open on them (last or parked) are never read; new batches reopen", "[extract][site][iss468]") {
+  const LoadResult lr = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
+  REQUIRE(lr.ok());
+  const auto msgs = site_msgs();
+  const auto round = [&](ParsePlanExtractor& x, const std::vector<RecordBatch*>& ptrs) {
+    std::int64_t off = 0;
+    for (int r = 0; r < 3; ++r)   // a batch's first call appends; the later ones open, park and reopen runs
+      for (const string& m : msgs) (void)x.store_named_outputs(m, off += 100, ptrs);
+  };
+  for (const bool same_addr : {false, true}) {
+    INFO("same address " << same_addr);
+    ParsePlanExtractor x{EngineContext()}, y{EngineContext()};
+    x.open_site(lr.site, std::span<const string>());
+    y.open_site(lr.site, std::span<const string>());
+    const auto& outs = x.site_outputs();
+    std::vector<std::unique_ptr<RecordBatch>> heap;
+    std::vector<std::optional<RecordBatch>> slots(outs.size());
+    std::vector<RecordBatch*> ptrs;
+    const auto make = [&] {
+      heap.clear();   // the old batches (if any) are freed here, or destroyed in place below
+      ptrs.clear();
+      for (std::size_t i = 0; i < outs.size(); ++i) {
+        if (same_addr) {
+          slots[i].reset();
+          slots[i].emplace(outs[i].record);
+          ptrs.push_back(&*slots[i]);
+        } else {
+          heap.push_back(std::make_unique<RecordBatch>(outs[i].record));
+          ptrs.push_back(heap.back().get());
+        }
+      }
+    };
+    make();
+    const std::vector<RecordBatch*> old = ptrs;
+    round(x, ptrs);
+    make();
+    if (same_addr) REQUIRE(ptrs == old);
+    round(x, ptrs);
+    std::vector<RecordBatch> ra, rb;   // y: the same calls, its batches alive throughout
+    for (const auto& o : y.site_outputs()) ra.emplace_back(o.record), rb.emplace_back(o.record);
+    std::vector<RecordBatch*> pa, pb;
+    for (std::size_t i = 0; i < ra.size(); ++i) pa.push_back(&ra[i]), pb.push_back(&rb[i]);
+    round(y, pa);
+    round(y, pb);
+    std::size_t rows = 0;
+    for (std::size_t i = 0; i < outs.size(); ++i) {
+      INFO(outs[i].name);
+      string a, b;
+      write_canonical(rb[i], a);
+      write_canonical(*ptrs[i], b);
+      CHECK(a == b);
+      rows += static_cast<std::size_t>(rb[i].rows());
+    }
+    CHECK(rows > 0);
   }
 }
 
