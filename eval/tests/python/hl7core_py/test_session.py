@@ -331,6 +331,19 @@ def test_adt_event_rows_carry_their_own_kind(emory_json, prof):
     assert out.to_arrow()["adt_events"].column("kind").to_pylist() == ["adt", "adt_upd", "adt"]
 
 
+# frugal: verifies ISS-442
+def test_numeric_sample_notes_from_the_ntes_after_each_obx(prof):
+    segs = oru(obx=("147842^MDC_ECG_HEART_RATE^MDC||72|bpm", "150456^MDC_PRESS_BLD_NONINV_SYS^MDC||120|mmHg")).split("\r")
+    segs.insert(6, "NTE|1||second obx")   # after the second OBX (MSH PID PV1 OBR OBX OBX)
+    segs[5:5] = ["NTE|1||one", "NTE|2||two"]   # after the first OBX
+    s = hc.Session(prof)
+    assert s.add("\r".join(segs)).rows == 2
+    s.add(oru())   # no NTE: null
+    v = s.take().bed["vitals"]
+    assert v.columns[-1] == "notes" and ("notes", "string", True) in v.schema
+    assert [r["notes"] for r in v.to_row_dicts()] == ["one\ntwo", "second obx", None]
+
+
 # frugal: verifies ISS-132
 def test_rejects_are_values_not_exceptions(prof):
     s = hc.Session(prof)

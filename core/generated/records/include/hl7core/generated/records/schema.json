@@ -75,7 +75,7 @@
       {"name":"obx_seg","type":"int32","nullable":false,"doc":"0-based segment index of the OBX in the message","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
       {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 W (alarm text)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
-    {"name": "numeric_sample", "record_version": 2, "columns": [
+    {"name": "numeric_sample", "record_version": 3, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -109,7 +109,8 @@
       {"name":"status","type":"string","nullable":true,"doc":"OBX-11 W observation result status","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"obx_seg","type":"int32","nullable":false,"doc":"0-based segment index of the OBX in the message","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
       {"name":"value","type":"float32","nullable":true,"doc":"OBX-5 first number","unit":"","physical":{"encoding":"scalar","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
-      {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 W when value is null, inexact or OBX-5 has more than one token","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
+      {"name":"value_text","type":"string","nullable":true,"doc":"OBX-5 W when value is null, inexact or OBX-5 has more than one token","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"notes","type":"string","nullable":true,"doc":"NTE-3 W of the NTE segments right after the OBX, joined by a newline; null when none (ISS-442; appended in ABI 8)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
     {"name": "waveform_segment", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},

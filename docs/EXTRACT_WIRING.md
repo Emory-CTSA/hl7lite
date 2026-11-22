@@ -43,7 +43,12 @@
   them from its nearest preceding OBR (decoded once per OBR, repeated for its rows; a row before any OBR gets null). Items of other
   segments are message-level: their typed value is repeated in every row; the extras of the other segments (and unbound fields) are
   stored once, in the first row. No `row_tag` segment: one row (its parent: the first OBR). Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
-  Segments after an OBX (NTE, ...) are not attached to that OBX's row; they sit in row 0.
+  Child segments (ISS-442, HL7 grouping: the NTE segments right after an OBX; C ABI and Python store with a row segment alike) belong to
+  that OBX's row: their unbound fields and undecoded parts go to that row's extras, and an NTE item of default scope is row-level (the
+  row's first NTE fills it; a later NTE's field goes whole to that row's extras). An NTE before any OBX (e.g. after OBR) is no row's:
+  its fields sit in row 0's extras as before (a bound NTE field there is outside its row scope, kept whole). Other segments after an
+  OBX are not attached to it. The explicit row list (`store_rows(..., rows)`, Session) has no children. Session's numeric_sample
+  `notes` column holds the row OBX's NTE-3 texts (docs/HL7CORE_PY.md 3.3).
 - Row metadata (ISS-275; C ABI and Python ISS-283): items of kind row_ordinal, row_segment, record_offset, record_length (ncols 1) get
   the `RowMeta` of the store call on every row, in store_message and store_rows alike: row_ordinal = `RowMeta::ordinal` + the row's index
   (int32), row_segment = the row's segment index or -1 (int32), record_offset = `RowMeta::offset` (int64 column in the C ABI),

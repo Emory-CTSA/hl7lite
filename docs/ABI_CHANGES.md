@@ -91,6 +91,10 @@ skipped from ABI 8 on.
   `hl7c_session_create_limited(p, kinds, nkinds, flags, max_message_bytes, &out)`, as `hl7c_session_create` (now a wrapper with
   0) plus `SessionOptions::max_message_bytes`: a longer message is `errors.too_large` with one message_error row; 0: the site's
   `options.max_message_bytes` (new, PROFILES.md), absent: no limit. Python: `Session(..., max_message_bytes=N)`.
+- Added, numeric_sample column (ISS-442; additive within ABI 8, appended: no earlier column moves; `abi_surface.txt` unchanged):
+  `notes` (string, nullable), the NTE-3 of the NTE segments right after the row's OBX, joined by a newline. Record `numeric_sample`
+  record_version 2 -> 3; DDL regenerated. Behavior (no ABI change): a store with row segment OBX puts each OBX's following NTE
+  segments in that OBX's row (their extras in its extras; an NTE item of default scope is row-level, typed from the first NTE).
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 

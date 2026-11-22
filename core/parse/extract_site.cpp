@@ -138,7 +138,7 @@ Source parse_source(std::string_view s) {
 // frugal: ISS-234  what a fill item holds: the site layer's value for its scope instance (msg_time / msg_tz: MSH-7 decoded once per
 // message by the dt engine, ParsePlanExtractor::decode_time)
 enum class Fill : std::uint8_t {
-  none, channel, channel_type, period,   // row
+  none, channel, channel_type, period, notes,   // row (notes: frugal ISS-442)
   msg_time, msg_tz, hospital, bed_unit, bed_id,  // message
   // frugal: ISS-357  the derived cells of adt_event, patient_to_bed and message_* rows (FixedVals; one row per store call)
   event_code, event_time, event_tz, patient_id, visit_id, visit18, given, family, middle, prior_hospital, prior_unit, prior_bed,
@@ -277,6 +277,8 @@ struct ParsePlanExtractor::SiteLayer {
   const Bind* cur_ = nullptr;
   RecordBatch* curb_ = nullptr;
   const Header* curh_ = nullptr;
+  const Message* curm_ = nullptr;   // frugal: ISS-442  the message of the group in hand (notes)
+  std::string notes_;               // frugal: ISS-442  a notes cell of several NTE (reused)
   FixedVals fx_;          // frugal: ISS-357  the adt_event / patient_to_bed / message_* row in hand (store_fixed)
   std::string err_text_;  // frugal: ISS-401  backs fx_.text of a reject row (reused; the row is stored before the next put_message)
   std::array<std::string_view, schema::kMaxColumns> given_{};   // frugal: ISS-357  store_fixed's field texts
@@ -435,9 +437,10 @@ struct ParsePlanExtractor::SiteLayer {
           case f_truncated: w = Fill::truncated; break;
           case f_msg_time_ns: w = Fill::err_time; break;   // message_*: no source (the decode is rolled back, put_message)
           case f_kind: w = Fill::kind; break;   // frugal: ISS-445
+          case f_notes: w = Fill::notes; break;   // frugal: ISS-442
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
-        it.scope = w <= Fill::period ? SB::row : SB::message;
+        it.scope = w <= Fill::notes ? SB::row : SB::message;
       }
       if (direct && it.kind == SB::fill) {   // frugal: ISS-357  written by fixed_cell (MSH-7 included)
         bd.direct.emplace_back(c, w);
@@ -955,6 +958,7 @@ struct ParsePlanExtractor::SiteLayer {
     cur_ = &bd;
     curb_ = &b;
     curh_ = &h;
+    curm_ = &m;
     ParsePlanExtractor::RowMeta meta;   // frugal: ISS-275  the extractor writes seq, obx_seg and the source offset / length
     meta.ordinal = seq;
     meta.offset = h.offset;
@@ -1067,6 +1071,27 @@ struct ParsePlanExtractor::SiteLayer {
   }
   static std::optional<std::int64_t> tz(const Tm& t) { return t.off ? std::optional<std::int64_t>(*t.off) : std::nullopt; }
 
+  // frugal: ISS-442  numeric_sample notes: NTE-3 W of each NTE right after the row OBX (its children, ParsePlanExtractor::
+  // child_segment_tag) that has text, joined by '\n'; null when none. Message slices: trusted like the other row text (ISS-413).
+  [[gnu::noinline]] void notes(RecordBatch& b, std::size_t c, std::size_t seg) {
+    static constexpr std::uint32_t kChild = ParsePlanExtractor::child_segment_tag(kObx);
+    const Message& m = *curm_;
+    std::string_view first;
+    std::size_t k = 0;
+    for (std::size_t s = seg + 1; seg != ParsePlanExtractor::kNoSegment && s < m.segment_count() && m.tag(s) == kChild; ++s) {
+      const std::string_view t = nul(m.field(s, 3));
+      if (t.empty()) continue;
+      if (k++ == 0) {
+        first = t;
+        continue;
+      }
+      if (k == 2) notes_.assign(first);
+      notes_ += '\n';
+      notes_ += t;
+    }
+    slice(b, c, k > 1 ? std::string_view(notes_) : first);
+  }
+
   void fill(std::size_t item, std::size_t seg) {
     RecordBatch& b = *curb_;
     const std::size_t c = cur_->sb.items[item].col;
@@ -1093,6 +1118,9 @@ struct ParsePlanExtractor::SiteLayer {
         else b.append_null(c);
         return;
       }
+      case Fill::notes:   // frugal: ISS-442  no NTE after the OBX (the common case): null without the call
+        if (seg + 1 >= curm_->segment_count() || curm_->tag(seg + 1) != ParsePlanExtractor::child_segment_tag(kObx)) return b.append_null(c);
+        return notes(b, c, seg);
       case Fill::msg_time: return int_n(b, c, h.msh_time.ns, n);
       case Fill::msg_tz: return int_n(b, c, h.msh_time.off ? std::optional<std::int64_t>(*h.msh_time.off) : std::nullopt, n);
       case Fill::hospital: return text_n(b, c, h.hospital, n, rep_.bad_utf8);

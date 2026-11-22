@@ -785,15 +785,22 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows(const Message& m,
   // frugal: ISS-440  each row's parent: the nearest preceding segment of the parent tag (kNoSegment before the first one); only for a
   // binding with a parent item (else no row has a parent: the same rows and cost as before)
   std::uint32_t ptag = parent_segment_tag(row_tag);
-  if (ptag) {
+  // frugal: ISS-442  each row's children (child_segment_tag): with an extras column (their extras move to the row) or a default-scope
+  // item of the child tag (it is row scope); else none (the same rows and cost as before)
+  std::uint32_t ctag = child_segment_tag(row_tag);
+  if (ptag || ctag) {
     // a versioned binding seen last at this address and version keeps its answer (the StoreBinding::version promise)
-    if (sb.version == 0 || &sb != par_sb_ || sb.version != par_ver_ || ptag != par_tag_) {
-      bool any = false;
-      for (const StoreBinding::Item& it : sb.items)
-        any |= it.scope == StoreBinding::parent || ((it.kind == StoreBinding::plan || it.kind == StoreBinding::text) && it.tag == ptag);
-      par_sb_ = &sb, par_ver_ = sb.version, par_tag_ = ptag, par_any_ = any;
+    if (sb.version == 0 || &sb != par_sb_ || sb.version != par_ver_ || row_tag != par_tag_) {
+      bool any = false, child = false;
+      for (const StoreBinding::Item& it : sb.items) {
+        const bool tagged = it.kind == StoreBinding::plan || it.kind == StoreBinding::text;
+        any |= it.scope == StoreBinding::parent || (ptag && tagged && it.tag == ptag);
+        child |= ctag && tagged && it.tag == ctag && it.scope == StoreBinding::row;
+      }
+      par_sb_ = &sb, par_ver_ = sb.version, par_tag_ = row_tag, par_any_ = any, chi_any_ = child;
     }
     if (!par_any_) ptag = 0;
+    if (!chi_any_ && sb.extras_col == StoreBinding::kNoExtras) ctag = 0;
   }
   std::size_t par = kNoSegment;
   for (std::size_t i = 0; i < m.segment_count(); ++i) {
@@ -801,7 +808,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows(const Message& m,
     if (t == row_tag) rowlist_.push_back({i, par});
     else if (ptag && t == ptag) par = i;
   }
-  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill, meta, false, ptag);
+  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill, meta, false, ptag, ctag);
 }
 
 // frugal: ISS-230
@@ -892,13 +899,14 @@ void ParsePlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std:
 
 // frugal: ISS-230
 // Three scopes, each decoded once. One pass over the segments in order (frugal: ISS-234: rows included, so the fold stream is in message
-// order; the extras of every non-row segment still land in row 0, as before), the message cells repeated after it. Parent items: reset at
+// order; the extras of every non-row segment still land in row 0, as before; ISS-442: a row's child segments are stored with the row,
+// their extras in its own), the message cells repeated after it. Parent items: reset at
 // each parent segment, settled (repeated for the group's rows, or null) right after it. Row items: per row. All columns are written
 // column-wise; the rows are closed once at the end, so no column is touched out of its own row order.
 ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
                                                           const ScopeFill& sfill, const RowMeta& meta, bool msg,
-                                                          std::uint32_t parent_tag) {
+                                                          std::uint32_t parent_tag, std::uint32_t child_tag) {
   record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
@@ -927,6 +935,9 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
     groups_.push_back({p, 0, 1});
     if (p != kNoSegment) role_[p] = 2;
   }
+  // frugal: ISS-442  a row's children: the child-tag segments right after it (a row is never a child: rows were marked above)
+  for (std::size_t j = 0; child_tag && j < rows.size(); ++j)
+    for (std::size_t s = rows[j].seg + 1; s < nseg && role_[s] == 0 && m.tag(s) == child_tag; ++s) role_[s] = 3;
 
   // frugal: ISS-267  own stream: begin(m) begins the message; a throw from here on (prepare, a fill callback, a column check) rolls
   // the anchor and the sender entry back to the mark (a message the caller had begun already stays begun: begin is idempotent)
@@ -935,9 +946,10 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag
-  if (!prepared(sb, msg ? 1 : parent_tag ? 3 : 2, row_tag)) {   // frugal: ISS-277  mode 1: store_message; ISS-440 3: with a parent tag
+  // frugal: ISS-277  mode 1: store_message; 2 store_rows, ISS-440 + 1 with a parent tag, ISS-442 + 2 with a child tag
+  if (!prepared(sb, msg ? 1 : 2 + (parent_tag ? 1 : 0) + (child_tag ? 2 : 0), row_tag)) {
     try {
-      prepare_rows(sb, row_tag, msg, parent_tag);
+      prepare_rows(sb, row_tag, msg, parent_tag, child_tag);
     } catch (...) {   // frugal: ISS-266  a failed prepare leaves nothing prepared
       prep_mode_ = 0;
       throw;
@@ -1032,7 +1044,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
     std::size_t nbuf = 0;   // rows buffered so far (a prefix: rows ascend)
     if constexpr (EX)
       for (std::size_t i = 0; i < nseg; ++i)
-        if (role_[i] != 1) last_nr = i;
+        if (role_[i] != 1 && role_[i] != 3) last_nr = i;   // frugal: ISS-442  a child is stored with its row
     const auto replay = [&] {
       xrow_.push_back(xbuf_.size());
       for (std::size_t q = 0; q < nbuf; ++q) {
@@ -1056,6 +1068,8 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       }
       if constexpr (!EX) {   // frugal: ISS-304  the row program: no done_ resets, by_scope_ holds the row fills only
         if (rp) {
+          // frugal: ISS-442  no children here: they need an extras column or a child-tag row item, which leaves no row program
+          assert(seg == kNoSegment || seg + 1 >= nseg || role_[seg + 1] != 3);
           scope_k_[StoreBinding::row] = run_k0_ + j;
           // a row segment of another tag has no row-scope plan / text item (they all bind the row tag): nothing to store
           if (seg != kNoSegment && m.tag(seg) == rp_tag_) r.typed += row_program(m, seg, b, sb, rep, record);
@@ -1075,6 +1089,13 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       if (seg != kNoSegment) {
         const TagIdx* ti = find_tag(m.tag(seg));
         if (visit_all || (ti && (ti->scopes & 1u))) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, EX, ti);
+        // frugal: ISS-442  the row's children, in message order: their row and message items, their extras in this row's
+        for (std::size_t s = seg + 1; s < nseg && role_[s] == 3; ++s) {
+          const TagIdx* tc = find_tag(m.tag(s));
+          if constexpr (EX)   // frugal: ISS-438  nothing bound: straight into the extras writer, as in the segment loop
+            if (!tc && sb.store_unbound && !xbuffer_ && unbound_segment(m, s, b, sb, rep)) continue;
+          if (visit_all || (tc && (tc->scopes & 3u))) r.typed += store_segment(m, s, b, sb, rep, record, 3u, EX, tc);
+        }
       }
       if constexpr (EX) xbuffer_ = false;
       for (const std::uint32_t k : by_scope_[StoreBinding::row]) {
@@ -1100,6 +1121,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
         row(j++, i);
         continue;
       }
+      if (role_[i] == 3) continue;   // frugal: ISS-442  stored with its row
       const bool par = role_[i] == 2;
       if (par) {
         for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;

@@ -104,6 +104,7 @@ CREATE TABLE numeric_sample (
   obx_seg INTEGER NOT NULL,
   value REAL,
   value_text TEXT,
+  notes TEXT,
   PRIMARY KEY (control_id, seq)
 );
 

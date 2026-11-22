@@ -93,6 +93,27 @@ def test_store_rows_obr_field_comes_from_each_rows_own_obr():
     assert b.data(1).view("float32").tolist() == [1.0, 2.0, 3.0]
 
 
+# MSH OBR OBX NTE NTE OBX NTE: synthetic
+OBX_NTE = (
+    "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\r"
+    "OBX|1|NM|X||1\rNTE|1||a\rNTE|2||b\rOBX|2|NM|X||2\rNTE|1||c\r"
+)
+
+
+# frugal: verifies ISS-442
+def test_store_rows_nte_belongs_to_the_obx_before_it():
+    e = hl7core.ParsePlanExtractor()
+    e.bind("NTE", 3, 0)
+    e.bind("OBX", 5, 1)
+    e.set_extras(2)
+    b = hl7core.new_batch([("n", "string", True), ("v", "float32", True), ("ex", "extras")])
+    e.store_rows(b, OBX_NTE.encode(), "OBX")
+    off, raw = b.offsets(0), b.data(0).tobytes()
+    assert [raw[off[i]:off[i + 1]] for i in range(2)] == [b"a", b"c"]
+    xo = b.offsets(2)
+    assert xo[2] - xo[1] == 3 + 1  # row 1: OBX-1..3 and its own NTE-1
+
+
 # frugal: verifies ISS-441
 @pytest.mark.parametrize("rows", [False, True])
 def test_no_extras_counts_what_an_extras_column_would_take(rows):

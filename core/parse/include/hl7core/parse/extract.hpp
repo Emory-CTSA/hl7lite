@@ -288,7 +288,7 @@ class ParsePlanExtractor {
       bool first_rep = false;
       std::uint8_t comp = 0;
       // ISS-230, store_rows only (store_message has one row, so every scope is the same). row (default): decoded per row; an item whose
-      // tag is not the row tag is message level (ISS-440: parent level for the row tag's parent tag in store_rows(row_tag)). message: the first occurrence in the message is decoded ONCE and its
+      // tag is not the row tag is message level (ISS-440: parent level for the row tag's parent tag in store_rows(row_tag); ISS-442: row level for its child tag). message: the first occurrence in the message is decoded ONCE and its
       // cell repeated down every row. parent: the item's segment is the parent (OBR) of the row; decoded once per parent and repeated
       // for the rows of that parent (rows with no parent get null). Kind items (dict_*, partition_key) keep their kind's scope.
       std::uint8_t scope = 0;
@@ -374,6 +374,14 @@ class ParsePlanExtractor {
   // the nearest preceding segment of that tag, and a default-scope item of the parent tag is PARENT scope (decoded per parent, repeated
   // for that parent's rows; a row before any parent gets null). With no row segment the one row's parent is the first parent segment.
   // Rows get parents only when sb has an item of the parent tag or of parent scope.
+  // frugal: ISS-442  Child segments by HL7 grouping: when row_tag has a child tag (child_segment_tag: OBX -> NTE), the child segments
+  // right after a row segment belong to that row: their unbound fields and undecoded parts go to that row's extras, and a default-scope
+  // item of the child tag is ROW scope (the row's first child fills it; a later child's field goes whole to that row's extras). A child
+  // segment before any row segment (e.g. NTE after OBR) is no row's: its fields go to the first row's extras, as before. Rows get
+  // children only with an extras column or a default-scope item of the child tag (else nothing changes).
+  static constexpr std::uint32_t child_segment_tag(std::uint32_t row_tag) {
+    return row_tag == segment_tag("OBX") ? segment_tag("NTE") : 0;
+  }
   static constexpr std::size_t kNoSegment = static_cast<std::size_t>(-1);
   // frugal: ISS-230  ScopeFill: called once per scope instance and `fill` item (item = index into sb.items; segment = the row segment for
   // row scope, the parent segment for parent scope, kNoSegment for message scope or a row with no parent). It appends exactly ONE value
@@ -437,9 +445,12 @@ class ParsePlanExtractor {
   // frugal: ISS-277  msg: store_message (no row list, every item message scope, the row left open)
   // frugal: ISS-440  parent_tag (store_rows(row_tag) only): default-scope items of this tag are parent scope; with no row the first
   // segment of the tag is the one row's parent
+  // frugal: ISS-442  child_tag (store_rows(row_tag) only): the segments of this tag right after a row segment (and after each other)
+  // are that row's children: stored with the row (row and message items), their extras in the row's extras; default-scope items of
+  // this tag are row scope
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
                               BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false,
-                              std::uint32_t parent_tag = 0);
+                              std::uint32_t parent_tag = 0, std::uint32_t child_tag = 0);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
   // frugal: ISS-357  the lean store_message: a kNoExtras binding of text items (when = always) and row metadata only (Session's
   // adt_event / patient_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
@@ -591,12 +602,13 @@ class ParsePlanExtractor {
                                             std::size_t record);
   void index_items(const StoreBinding& sb);
   bool prepared(const StoreBinding& sb, std::uint8_t mode, std::uint32_t row_tag);
-  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg, std::uint32_t parent_tag);
+  void prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg, std::uint32_t parent_tag, std::uint32_t child_tag);
   std::vector<StoreBinding::Item> prep_;   // the key of the prepared binding (every item, whole, and the extras column)
   std::size_t prep_x_ = 0;
   const StoreBinding* prep_sb_ = nullptr;  // frugal: ISS-234  the binding object last seen and its version (StoreBinding::version)
   std::uint64_t prep_ver_ = 0;
-  std::uint8_t prep_mode_ = 0;             // 0 none, 1 store_message, 2 store_rows, 3 store_rows(row_tag) with a parent tag (ISS-440)
+  // 0 none, 1 store_message, 2 store_rows; store_rows(row_tag): + 1 with a parent tag (ISS-440), + 2 with a child tag (ISS-442)
+  std::uint8_t prep_mode_ = 0;
   std::uint32_t prep_row_tag_ = 0;
   int tshape_kind_ = -1;                   // frugal: ISS-234  TItem::shape holds the shapes of this generated record kind (-1: none)
   std::size_t tshape_prep_ = 0;            // ... for the prepare of this prepares_ count
@@ -619,12 +631,13 @@ class ParsePlanExtractor {
   std::vector<std::uint32_t> by_scope_[3];   // store_rows: item indexes per effective scope (row, message, parent)
   bool last_exact_ = false; // put(): the last call stored a value with no bad, rounded, too wide or undecoded part
   std::vector<RowRef> rowlist_;          // store_rows(row_tag): the row list built per message (member: no per-message allocation)
-  // frugal: ISS-440  store_rows(row_tag): the binding (address, version) whose parent-item answer par_any_ is for parent tag par_tag_
+  // frugal: ISS-440  store_rows(row_tag): the binding (address, version) whose parent-item answer par_any_ is for row tag par_tag_
   const StoreBinding* par_sb_ = nullptr;
   std::uint64_t par_ver_ = 0;
   std::uint32_t par_tag_ = 0;
   bool par_any_ = false;
-  std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent
+  bool chi_any_ = false;   // frugal: ISS-442  ... and whether it has a default-scope plan / text item of the row tag's child tag
+  std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent, 3 a row's child (ISS-442)
   std::vector<unsigned char> esc_;       // per item: effective scope
   const StoreBinding* chk_sb_ = nullptr;   // frugal: ISS-416  store_record: the binding object, version and batch last checked OK
   std::uint64_t chk_ver_ = 0, chk_batch_ = 0;

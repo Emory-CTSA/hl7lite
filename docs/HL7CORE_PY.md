@@ -282,9 +282,10 @@ OBR-4 c1 (dispatch key); `obr_start_ns ts?` OBR-7; `obr_end_ns ts?` OBR-8 (empty
 OBX-3 W, `obx_subid str?` OBX-4 W, `obx_instance_id str?` OBX-21 W (DV-16); `channel str?` OBX-3 recipe `obx_3`; `channel_type str?`
 profile table; `value_type str?` OBX-2; `unit str?` OBX-6 W; `ref_range str?` OBX-7 W; `abnormal_flag str?` OBX-8 W; `status str?`
 OBX-11 W; `obx_seg int32` 0-based segment index of the OBX in the message; `value float32?` OBX-5 first number (empty OBX-5 ->
-null); `value_text str?` OBX-5 W when the value is null, inexact or OBX-5 has more than one token (Q17, DV-19).
-3.4 `alarm`: numeric_sample columns minus `value`; `value_text str?` = OBX-5 W (the alarm text) whenever non-empty.
-3.5 `waveform_segment` (one row per sample OBX, Q16): numeric_sample columns minus `value`/`value_text`, plus
+null); `value_text str?` OBX-5 W when the value is null, inexact or OBX-5 has more than one token (Q17, DV-19); `notes str?` the
+NTE-3 W of the NTE segments right after the OBX that have text, joined by a newline, null when none (record_version 3, ISS-442).
+3.4 `alarm`: numeric_sample columns minus `value` and `notes`; `value_text str?` = OBX-5 W (the alarm text) whenever non-empty.
+3.5 `waveform_segment` (one row per sample OBX, Q16): numeric_sample columns minus `value`/`value_text`/`notes`, plus
 `sample_period_ms float32?` (OBX-5 of a period OBX in ms by its OBX-6 unit ms/s/us/Hz; it applies to the sample OBX since the previous
 period OBX; samples after the last one: null, `errors.no_period`; unknown unit: null, `errors.period_unit`; other OBX skipped, `errors.skipped_obx`;
 ISS-143); `samples list<float32>` (non-numeric -> NaN); `samples_text str?` OBX-5 W when a token is non-numeric or inexact.

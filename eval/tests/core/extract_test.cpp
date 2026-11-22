@@ -1986,6 +1986,65 @@ TEST_CASE("store_rows(row_tag OBX): default-scope OBR items take the row's own O
   CHECK_FALSE(valid(b, 4, 1));
 }
 
+// frugal: verifies ISS-442
+TEST_CASE("store_rows(row_tag OBX): NTE after an OBX belongs to that row (typed per row, extras in the row); NTE before any OBX: row 0") {
+  // MSH OBR NTE(set 1, before any OBX) OBX NTE(2) NTE(3) OBX NTE(4): synthetic
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\rNTE|1||pre\rOBX|1|NM|X||1\rNTE|1||a\r"
+                      "NTE|2||b\rOBX|2|NM|X||2\rNTE|1||c\r";
+  constexpr ColumnDesc cols[] = {kF32[0], {"n", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+  SBk typed;
+  typed.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = segment_tag("NTE"), .field = 3, .col = 1, .ncols = 1, .kind = SBk::text}};
+  typed.extras_col = 2;
+  SBk unbound;
+  unbound.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = 0, .field = 0, .col = 1, .ncols = 1, .kind = SBk::fill}};
+  unbound.extras_col = 2;
+  for (const bool bound : {true, false}) {
+    INFO(bound);
+    Rig r;
+    r.load(text);
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    BatchReport rep;
+    r.ex.store_rows(r.m, b, bound ? typed : unbound, kObx, rep);
+    REQUIRE(b.rows() == 2);
+    const std::vector<Ex> x0 = extras_of(b, 2, 0), x1 = extras_of(b, 2, 1);
+    CHECK(at(x0, "NTE", 1, 3).size() == 1);   // before any OBX: row 0, as before (bound: outside its row scope)
+    CHECK(at(x0, "NTE", 3, 1).size() == 1);   // NTE-1 of row 0's second NTE
+    CHECK(at(x1, "NTE", 4, 1).size() == 1);   // row 1's NTE in row 1, not row 0
+    CHECK(at(x0, "NTE", 4, 1).empty());
+    CHECK(at(x0, "NTE", 3, 3).size() == 1);   // row 0's second NTE-3: typed takes the first only
+    if (bound) {
+      CHECK(str_at(b, 1, 0) == "a");
+      CHECK(str_at(b, 1, 1) == "c");
+      CHECK(at(x0, "NTE", 2, 3).empty());
+      CHECK(at(x1, "NTE", 4, 3).empty());
+    } else {
+      CHECK(at(x0, "NTE", 2, 3).size() == 1);
+      CHECK(at(x1, "NTE", 4, 3).size() == 1);
+    }
+  }
+  // no extras column: the NTE item typed per row all the same
+  SBk lean = typed;
+  lean.extras_col = SBk::kNoExtras;
+  constexpr ColumnDesc lcols[] = {kF32[0], {"n", HL7C_T_STRING, HL7C_T_STRING, true}};
+  Rig r;
+  r.load(text);
+  RecordBatch b{std::span<const ColumnDesc>(lcols)};
+  BatchReport rep;
+  r.ex.store_rows(r.m, b, lean, kObx, rep);
+  REQUIRE(b.rows() == 2);
+  CHECK(str_at(b, 1, 0) == "a");
+  CHECK(str_at(b, 1, 1) == "c");
+  // no NTE: the same rows as before (row 0 keeps the message's other extras)
+  Rig q;
+  q.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\rOBX|1|NM|X||1\rOBX|2|NM|X||2\r");
+  RecordBatch c{std::span<const ColumnDesc>(cols)};
+  q.ex.store_rows(q.m, c, typed, kObx, rep);
+  REQUIRE(c.rows() == 2);
+  CHECK_FALSE(valid(c, 1, 0));
+  CHECK_FALSE(valid(c, 1, 1));
+  CHECK(at(extras_of(c, 2, 0), "OBR", 1, 4).size() == 1);
+}
+
 // frugal: verifies ISS-230
 TEST_CASE("store_rows scopes: fill items run once per scope instance and their cell is repeated; no callback gives null") {
   const SBk sb = scoped_binding(SBk::message, SBk::parent);
@@ -4853,7 +4912,7 @@ TEST_CASE("store: extras of the fixtures equal the appender path and the digests
                             {"corpus_crlf.hl7", 0xf9604eb2b8e1d1d5ull}, {"corpus_lf.hl7", 0xf9604eb2b8e1d1d5ull},
                             {"lab.hl7", 0x2d443df22194897dull},      {"repeats.hl7", 0xbe9db75f4a9dc429ull},
                             {"vitals.hl7", 0xc7f926839dc8ab2dull},   {"waveform.hl7", 0x5fd27eb3fc79a95dull},
-                            {"large", 0x11fedff6a1e223edull}};
+                            {"large", 0x234f2c5d65239a11ull}};   // ISS-442: large's NTEs now in their OBX's row (was 0x11fedff6a1e223ed)
   for (const Gold& g : kGold) {
     INFO(g.name);
     const std::vector<string> recs = string(g.name) == "large" ? std::vector<string>{large_oru(200), large_oru(3), large_oru(200)}

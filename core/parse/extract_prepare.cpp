@@ -134,7 +134,8 @@ void ParsePlanExtractor::text_shapes(const RecordBatch& b, const StoreBinding& s
 
 // frugal: ISS-230
 // frugal: ISS-231
-void ParsePlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg, std::uint32_t parent_tag) {
+void ParsePlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_tag, bool msg, std::uint32_t parent_tag,
+                                      std::uint32_t child_tag) {
   const std::size_t ni = sb.items.size();
   esc_.resize(ni);
   meta_.clear();
@@ -160,7 +161,10 @@ void ParsePlanExtractor::prepare_rows(const StoreBinding& sb, std::uint32_t row_
     const std::uint32_t tag = it.kind == StoreBinding::plan || it.kind == StoreBinding::text ? it.tag
                               : it.kind == StoreBinding::fill ? row_tag : segment_tag(msh ? "MSH" : "OBX");
     // frugal: ISS-440  ... and a parent item when bound to the row tag's parent tag (store_rows(row_tag))
-    esc_[k] = tag == row_tag ? StoreBinding::row : parent_tag && tag == parent_tag ? StoreBinding::parent : StoreBinding::message;
+    // frugal: ISS-442  ... and a row item when bound to its child tag (the row's first child fills it)
+    esc_[k] = tag == row_tag || (child_tag && tag == child_tag) ? StoreBinding::row
+              : parent_tag && tag == parent_tag                 ? StoreBinding::parent
+                                                                 : StoreBinding::message;
   }
   index_items(sb);
   for (auto& v : by_scope_) v.clear();   // the items of each scope, so the per-row and per-parent loops skip the others

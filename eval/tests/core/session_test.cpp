@@ -190,6 +190,26 @@ TEST_CASE("bed rows: a profile without kinds is rejected, kinds map to the gener
     for (std::size_t c = 0; c < b.column_count(); ++c) CHECK(string(b.column(c).desc.name).find("patient") == string::npos);
 }
 
+// frugal: verifies ISS-442
+TEST_CASE("bed rows: numeric_sample notes hold the NTE-3 of the NTEs right after each OBX, joined by a newline", "[bed_rows][iss442]") {
+  Session rb(emory());
+  // NTE before any OBX: no row's; an NTE with an empty NTE-3 adds nothing; the last OBX has no NTE
+  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "NTE|1||before\r" +
+                   "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC|1|72|264864^bpm^MDC\rNTE|1||first\rNTE|2||second\r"
+                   "OBX|2|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||120|mmHg\rNTE|1\r"
+                   "OBX|3|NM|150456^MDC_PRESS_BLD_NONINV_SYS^MDC||121|mmHg\r";
+  for (std::size_t k = 0; k < 2; ++k) REQUIRE(rb.add(m, k).err == SessionErr::ok);   // append mode, then the runs view
+  const RecordBatch& v = *bed_of(rb.outputs(), "vitals");
+  REQUIRE(v.rows() == 6);
+  for (std::size_t r = 0; r < 6; r += 3) {
+    CHECK(str(v, "notes", r) == "first\nsecond");
+    CHECK(str(v, "notes", r + 1) == std::nullopt);
+    CHECK(str(v, "notes", r + 2) == std::nullopt);
+    CHECK(f32(v, "value", r + 2) == 121.0f);
+  }
+  CHECK(col(v, "notes") == schema::kinds[HL7C_RECORD_NUMERIC_SAMPLE].column_count - 1);   // appended: no earlier column moves
+}
+
 // frugal: verifies ISS-407
 TEST_CASE("bed rows: bed_kinds() between adds leaves the open runs open; outputs() closes them", "[bed_rows]") {
   Session rb(emory());

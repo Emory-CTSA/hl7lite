@@ -1326,6 +1326,32 @@ TEST_CASE("c abi extractor: row segment OBX takes a bound OBR field from each ro
   hl7c_parse_plan_extractor_free(e);
 }
 
+// frugal: verifies ISS-442
+TEST_CASE("c abi extractor: row segment OBX takes NTE-3 from each row's own NTE; later NTEs in that row's extras", "[capi]") {
+  // MSH OBR OBX NTE NTE OBX NTE: synthetic
+  const std::string t = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\rOBX|1|NM|X||1\rNTE|1||a\rNTE|2||b\r"
+                        "OBX|2|NM|X||2\rNTE|1||c\r";
+  const hl7c_column_spec cols[] = {{"n", HL7C_T_STRING, HL7C_T_STRING, 1}, {"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1},
+                                   {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "NTE", 3, 0, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 1, 1).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_extras(e, 2).code == HL7C_OK);
+  hl7c_batch* b = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 3, &b).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, b, t.data(), static_cast<int64_t>(t.size()), "OBX", 0).code == HL7C_OK);
+  REQUIRE(hl7c_batch_row_count(b) == 2);
+  CHECK(str_cell(b, 0, 0) == "a");
+  CHECK(str_cell(b, 0, 1) == "c");
+  hl7c_span off{};
+  REQUIRE(hl7c_column_offsets(b, 2, -1, &off).code == HL7C_OK);
+  const auto* o = static_cast<const int64_t*>(off.ptr);
+  CHECK(o[2] - o[1] == 3 + 1);   // row 1: OBX-1..3 and its NTE-1 (before ISS-442 the NTE-1 sat in row 0)
+  hl7c_batch_free(b);
+  hl7c_parse_plan_extractor_free(e);
+}
+
 // frugal: verifies ISS-441
 TEST_CASE("c abi extractor: HL7C_NO_EXTRAS counts what an extras column would take whole (repeats of a used binding, unbound fields)", "[capi]") {
   const hl7c_column_spec cols[] = {{"v", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}};
