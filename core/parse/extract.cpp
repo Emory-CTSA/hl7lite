@@ -216,11 +216,18 @@ ParsePlanExtractor::StoreStatus ParsePlanExtractor::store_record(std::string_vie
   rm.length = static_cast<std::int32_t>(text.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) ? 0 : text.size());   // unbound above INT32_MAX
   const std::int64_t row0 = b.rows();
   StoreResult r;
-  if (row_tag != kNoRowTag) {
-    r = store_rows(m, b, sb, row_tag, rep, static_cast<std::size_t>(row0), {}, rm);
-  } else {
-    r = store_message(m, b, sb, rep, static_cast<std::size_t>(row0), rm);
-    b.end_row();
+  // frugal: ISS-465  the record's counts reach rep only when its store returns: a throw restores rep as it was
+  const BatchReport saved = rep;
+  try {
+    if (row_tag != kNoRowTag) {
+      r = store_rows(m, b, sb, row_tag, rep, static_cast<std::size_t>(row0), {}, rm);
+    } else {
+      r = store_message(m, b, sb, rep, static_cast<std::size_t>(row0), rm);
+      b.end_row();
+    }
+  } catch (...) {
+    rep = saved;
+    throw;
   }
   counts.records += 1;
   counts.rows += b.rows() - row0;
@@ -1225,6 +1232,12 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
   };
   if (ex) run(std::true_type{});
   else run(std::false_type{});
+  // frugal: ISS-269  own stream: the message's successful end (a throw above rolled back: nothing counted)
+  // frugal: ISS-465  before the rows close: a throw here (the debug sink) still cuts this call's rows back
+  if (fguard.r) {
+    tres_->take_counts(rep.time, record);
+    counted_ = true, counted_epoch_ = tres_->mark().epoch;
+  }
   if (!msg) {   // frugal: ISS-277  store_message leaves its row open: the caller's end_row() closes it
     if (runs_view_)
       for (RunCol& c : rc_) RecordBatch::close_rows(c, nrows);   // frugal: ISS-273  empty with extras
@@ -1233,10 +1246,6 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
   }
   guard.done = true;
   fguard.done = true;
-  if (fguard.r) {   // frugal: ISS-269  own stream: the message's successful end (a throw above rolled back: nothing counted)
-    tres_->take_counts(rep.time, record);
-    counted_ = true, counted_epoch_ = tres_->mark().epoch;
-  }
   r.extras = pushed_ - before;
   return r;
 }

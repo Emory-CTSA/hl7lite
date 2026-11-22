@@ -4768,6 +4768,40 @@ TEST_CASE("dt fold counters: the own stream's debug sink gets one line per count
   CHECK(lines.empty());
 }
 
+// frugal: verifies ISS-465
+// A store_record call that throws (here: the debug sink, at the message's end, after its values were counted) leaves the report as it
+// was; the next record counts as usual.
+TEST_CASE("store_record: a store that throws leaves the BatchReport unchanged", "[extract][fold]") {
+  constexpr ColumnDesc cols[] = {kTimes[2], kTimes[3], kTimes[4]};
+  SBk sb = time_binding(false, 2);
+  const auto prof = zone_profile("America/New_York");
+  const TimeParser tp{prof->tz};
+  const auto all = [](const BatchReport& r) {
+    std::vector<std::int64_t> v;
+    for_each_counter(r, [&](std::string_view, std::string_view, std::int64_t x) { v.push_back(x); });
+    return v;
+  };
+  ParsePlanExtractor x{EngineContext(tp)}, y{EngineContext(tp)};
+  RecordBatch b{std::span<const ColumnDesc>(cols)}, c{std::span<const ColumnDesc>(cols)};
+  BatchReport rep;
+  ParsePlanExtractor::StoreCounts n;
+  Message m;
+  const string ok = anomaly_text("A", "202011010030", "C0", "202011010031", "", {"202011010032"});
+  REQUIRE(y.store_record(ok, m, c, sb, kObx, rep, n).error == ParsePlanExtractor::StoreError::none);   // the report holds counts
+  const auto before = all(rep);
+  const auto parsed = rep.values.parsed;
+  REQUIRE(parsed > 0);
+  // x's first message: MSH-7 01:50 then OBX-14 01:30 (fold_unresolved, rule 6): the sink throws at the message's end
+  x.set_debug_log([](void*, const char*) { throw std::runtime_error("injected"); }, nullptr);
+  const string bad = anomaly_text("A", "202011010150", "C1", "", "", {"202011010030"});
+  CHECK_THROWS_AS(x.store_record(bad, m, b, sb, kObx, rep, n), std::runtime_error);
+  CHECK(all(rep) == before);
+  CHECK(b.rows() == 0);   // the record's rows cut back too
+  x.set_debug_log(nullptr, nullptr);
+  REQUIRE(x.store_record(ok, m, b, sb, kObx, rep, n).error == ParsePlanExtractor::StoreError::none);
+  CHECK(rep.values.parsed > parsed);   // counted again
+}
+
 // frugal: verifies ISS-416
 TEST_CASE("store_record: a versioned binding is checked once per (version, batch_id); a bind or batch change is re-checked") {
   using SB = ParsePlanExtractor::StoreBinding;
