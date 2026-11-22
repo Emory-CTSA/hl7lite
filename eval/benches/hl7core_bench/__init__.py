@@ -17,10 +17,11 @@ scan_one = _bench.scan_one
 #       core TimeParser (no tz: offset-less = UTC); status 1 parsed, 0 error (also an instant beyond int64 ns).
 extras_numbers = _bench.extras_numbers
 extras_epoch_ns = _bench.extras_epoch_ns
-# frugal: ISS-206 - EqExtract(profile_json).run(message) -> (touched, tokens, [ndarray per decoded OBX-5]): the C++ runner's process_eq route
-#   (core parse, ParsePlanExtractor::plan with the profile's value_rules for OBX-5 of OBX-2 NM/NA, the plan's engine: f32 decode_numbers ->
-#   float32 array, f64 for_each_number_f64 -> float64 array). touched = PID/PV1/OBR field bytes; tokens = 1 + '~'/'^' bytes per non-empty
-#   OBX-5. The caller only sums the arrays in order. ValueError when the message does not parse.
+# frugal: ISS-206, ISS-485 - EqExtract(profile_json).run(message) -> (touched, tokens, float64 array or None): the C++ runner's process_eq
+#   route (core parse, ParsePlanExtractor::plan with the profile's value_rules for OBX-5 of OBX-2 NM/NA, the plan's engine: f32
+#   decode_numbers or f64 for_each_number_f64). One array per message: every decoded number in message then token order (f32 widened,
+#   exact); None when none decoded. touched = PID/PV1/OBR field bytes; tokens = 1 + '~'/'^' bytes per non-empty OBX-5. The caller only
+#   sums the values in order. ValueError when the message does not parse.
 EqExtract = _bench.EqExtract
 # frugal: ISS-241 - segment_field_table(batch, col, segment, fields=None, row=-1) -> (set_ids int32[R], fields int32[F], columns
 #   list[F] of list[R] of str): one segment's extras entries pivoted into a set_id x field table of raw texts ("" = no entry; formerly

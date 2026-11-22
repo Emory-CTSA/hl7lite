@@ -117,8 +117,10 @@ is per group (p50/p99 are per call, not per message). A rejected message in a gr
   independent lexical oracle. The `values` equivalence count of an extract record is not a separate timed pass: Go and Java take it
   lexically after the timer, Rust and hl7core count the tokens of the split they do anyway. hl7core-py's `extract` (ISS-206, `extract/4`) wraps the core route of the C++ runner: one call per message to
   `hl7core_bench.EqExtract.run` (core parse, `ParsePlanExtractor::plan` with the benchmark profile per OBX, the plan's f32 / f64 decode engine over OBX-5 of OBX-2
-  NM/NA; returns `touched`, the token count and a float32 / float64 array per decoded field); the Python glue only sums the arrays in order and keeps
-  `touched`; segments/obx are counted lexically after the timer. The row measures the core route plus the call and array hand-off (`RESULTS_NOTES.md`). The legacy scan stays as the separately labelled task `extract-scan` (`extract-scan/1`, not comparable).
+  NM/NA; returns `touched`, the token count and one float64 array per message holding every decoded number in order, f32 values widened
+  exactly, or None; ISS-485); the Python glue only sums the values in order (one in-place `cumsum`, bit-identical to the C++ runner's sum) and keeps
+  `touched`; segments/obx are counted lexically after the timer. Its records are loaded untimed as the file's bytes (ISS-485), the bytes the C++
+  runner reads, not latin-1 text that the binding would re-encode as UTF-8. The row measures the core route plus the call and array hand-off (`RESULTS_NOTES.md`). The legacy scan stays as the separately labelled task `extract-scan` (`extract-scan/1`, not comparable).
 - Equivalence checks (all contestants must agree per file, else the run is flagged): `segments`, `obx`, `values`.
   `values` is defined lexically on the raw OBX.5 text so every runner can compute it identically: 0 if OBX.5 is
   empty, else 1 + (number of `~` plus number of `^` characters in it) (a waveform OBX.5 with k samples counts k;
@@ -251,7 +253,8 @@ reports from separate runs can be merged by `summarize.py REPORT [REPORT ...]`.
   contestants that only ran a time-budget prefix (python-hl7, hl7apy) be checked against everyone else.
 
 ### Record splitting (canonical; every runner, Python and external, must implement exactly this)
-A file's bytes are read raw (latin-1 for Python; no decoding or normalisation; a UTF-8 BOM is not removed) and split:
+A file's bytes are read raw (latin-1 for Python, or bytes for a contestant that takes bytes, e.g. hl7core-py `extract`; no decoding or
+normalisation; a UTF-8 BOM is not removed) and split:
 1. Separator = a run of two or more line terminators, a line terminator being `\n` or `\r\n`. So `\n\n`, `\r\n\r\n`,
    `\r\n\n`, `\n\r\n` and any longer run all separate records (regex `(?:\r?\n){2,}`). A lone `\r`, `\r\r` or a single
    newline is NOT a separator.
@@ -271,7 +274,13 @@ recorded no failure (a time-cut pass) omits `error_positions` (never an empty li
 ## Report (JSON list of rows; whitelist, schema `hl7bench/1`)
 `schema, contestant, version, task, class, messages, bytes, passes, seconds, msgs_per_s, mb_per_s, p50_us, p99_us,
 peak_rss_kb, threads, stream_files, stream_bytes, errors, checks{segments,obx,values}, prefix_checks{segments,obx,values},
-error_positions, machine{cpu_model, cores, os}, group, semantics, records_checksum, layer`. `records_checksum` (task `records` only) =
+error_positions, machine{cpu_model, cores, os}, group, semantics, records_checksum, layer, rss_floor_kb, rss_above_floor_kb`.
+`peak_rss_kb` is the raw peak RSS of the row's process (Python rows with workers: plus the largest worker's). For a Python row the
+orchestrator also runs, once per (stream, threads, record type str/bytes) per run, a no-op harness child: the same child process
+(interpreter, run_bench imports, equivalence prefix, record loading, worker pool) with a contestant that imports nothing and does no
+work per record, one pass. Its peak is `rss_floor_kb`; `rss_above_floor_kb` = max(0, `peak_rss_kb` - `rss_floor_kb`) is the share of the
+library (its imports, objects and work). Native runner rows have neither (their process holds no harness). ISS-485.
+`records_checksum` (task `records` only) =
 `{prefix, full}`, canonical strings `messages:rows:num_sum_bits:epoch_sum:str_len` of the equivalence prefix and of the whole stream
 (`full` null for a cut pass); the definition and its shared code are in `eval/benches/records.py`. `group` = messages per contestant call (default 1),
 `semantics` = the task's version tag (see Tasks); both are set by the orchestrator/runner on new rows only. Rows

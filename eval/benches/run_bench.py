@@ -32,7 +32,7 @@ ROW_KEYS = ("schema", "contestant", "version", "task", "class", "messages", "byt
             "mb_per_s", "p50_us", "p99_us", "peak_rss_kb", "threads", "errors", "checks", "prefix_checks", "machine",
             "skipped", "skip_reason", "skip_detail", "msgs_subset", "stream_files", "stream_bytes", "error_positions",
             "capped_bytes", "warmup_skipped", "group", "semantics", "records_checksum", "layer",
-            "store_unbound", "wall_capped", "reuse_parsed")  # frugal: ISS-352  wall_capped: the row deadline cut the work  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
+            "store_unbound", "wall_capped", "reuse_parsed", "rss_floor_kb", "rss_above_floor_kb")  # frugal: ISS-352  wall_capped: the row deadline cut the work  # frugal: ISS-296  extract-bed rows: 0 or 1, part of the ledger key (others: absent)
 # frugal: ISS-165  per-task semantics version tag (bump when a task's work/output definition changes: SPEC.md) and the
 # messages per contestant call for the contestants that group calls (everything else: 1). Rows only compare within a tag.
 # Owner rule 2026-11-17 (bf3ec28, SPEC.md "Timer footprint"): parse/2, get/2, tree/2, render/2, tokenize/5 and extract/5 replace
@@ -143,12 +143,23 @@ _ACC = [0.0]  # keeps numeric work observable
 
 
 # ---------------------------------------------------------------- corpus
-def load_records(path):
-    with open(path, "r", newline="", encoding="latin-1") as f:
-        text = f.read()
+MSG_SEP_B = re.compile(rb"(?:\r?\n){2,}")
+_RAW = [False]  # frugal: ISS-485  this child's contestant takes bytes records (fn.raw_input): the stream is loaded as bytes
+
+
+def load_records(path, raw=False):
+    """The records of one file: latin-1 str, or with `raw` the file's bytes (same split, same lengths)."""
+    if raw:  # frugal: ISS-485
+        with open(path, "rb") as f:
+            text = f.read()
+        sep, trim = MSG_SEP_B, b"\r\n"
+    else:
+        with open(path, "r", newline="", encoding="latin-1") as f:
+            text = f.read()
+        sep, trim = MSG_SEP, "\r\n"
     out = []
-    for piece in MSG_SEP.split(text):
-        piece = piece.strip("\r\n")  # only CR/LF are trimmed; a piece of other whitespace is still a record
+    for piece in sep.split(text):
+        piece = piece.strip(trim)  # only CR/LF are trimmed; a piece of other whitespace is still a record
         if piece:
             out.append(piece)
     return out
@@ -331,6 +342,8 @@ _NO_COUNTS = (0, 0, None)  # `full` contestants report no counts from the timed 
 
 def _lexical_counts(m):
     """frugal: ISS-150  lexical (segments, obx, None) of one raw record, as the SPEC.md equivalence checks define them."""
+    if m.__class__ is bytes:  # frugal: ISS-485  a raw_input contestant's record
+        m = m.decode("latin-1")
     t = m.replace("\n", "\r")
     parts = t.split("\r")
     return len(parts) - parts.count(""), t.count("\rOBX|") + t.startswith("OBX|"), None
@@ -652,30 +665,36 @@ def _make_hl7apy(task):
 def _make_hl7core_py_extract():
     """frugal: ISS-206, ISS-201  extract/4 for hl7core-py: one call per message to hl7core_bench.EqExtract (bindings/python/src/bench.cpp), which
     runs the core route of the C++ runner's process_eq (parse, ParsePlanExtractor::plan with eval/benches/profiles/extract4.profile.json per OBX,
-    the plan's f32 / f64 decode engine over OBX-5 of OBX-2 NM/NA) and returns (touched, tokens, [float32 / float64 array per decoded
-    field, message and token order]). This glue only keeps `touched` and sums the arrays in order from the running total (float32
-    widens to double exactly; np.cumsum is strictly sequential, not sum()). Returns (0, 0, tokens): segments/obx are counted lexically
-    outside the timer (_COUNT_FN). None when the installed hl7core_bench has no EqExtract."""
+    the plan's f32 / f64 decode engine over OBX-5 of OBX-2 NM/NA) and returns (touched, tokens, one float64 array of the message's numbers
+    in message and token order, or None; ISS-485). This glue only keeps `touched` and sums the values in order from the running total: the
+    total is added to the first value, then one in-place np.cumsum (strictly sequential, not sum()), so the double sum is bit-identical
+    to the C++ runner's. Returns (0, 0, tokens): segments/obx are counted lexically outside the timer (_COUNT_FN). `raw_input`: the child
+    loads the records as bytes (untimed), the bytes the C++ runner reads; a str record (an audit or test caller) is encoded back to its
+    latin-1 bytes, never to UTF-8 (ISS-485). None when the installed hl7core_bench has no EqExtract."""
     try:
         import hl7core_bench as hb
     except ImportError:
         return None
     if not getattr(hb, "HAS_EQ_EXTRACT", False):
         return None
-    from numpy import concatenate as concat, cumsum
+    from numpy import cumsum
     eq = hb.EqExtract((Path(__file__).resolve().parent / "profiles" / "extract4.profile.json").read_text(encoding="utf-8"))
     run = eq.run
 
     def fn(m):
-        touched, tokens, arrs = run(m)
+        if m.__class__ is str:
+            m = m.encode("latin-1")
+        touched, tokens, vals = run(m)
         total = _ACC[0]
         numeric = 0
-        if arrs:
-            total = float(cumsum(concat([[total], *arrs]))[-1])
-            numeric = sum(map(len, arrs))
+        if vals is not None:
+            vals[0] += total
+            total = float(cumsum(vals, out=vals)[-1])
+            numeric = len(vals)
         _commit(numeric, total, touched)
         return 0, 0, tokens
 
+    fn.raw_input = True
     return fn
 
 
@@ -1082,7 +1101,7 @@ def _work_groups(recs, a, b, deadline=None, fail=None, pre=None):
 def iter_stream(paths):
     """Lazily yield (records, nbytes) per file in order; only the file being consumed is held in memory."""
     for p in paths:
-        recs = load_records(p)
+        recs = load_records(p, _RAW[0])
         yield recs, sum(len(r) for r in recs)
 
 
@@ -1120,7 +1139,7 @@ def read_list(path):
 
 
 def _seg_count(rec):
-    return sum(1 for p in re.split(r"[\r\n]", rec) if p)
+    return sum(1 for p in re.split(rb"[\r\n]" if rec.__class__ is bytes else r"[\r\n]", rec) if p)
 
 
 def _file_job(job):
@@ -1136,12 +1155,12 @@ def _file_job(job):
     pre = None
     if _REUSE[0]:  # frugal: ISS-372  parse once per row: the first pass that needs the file parses it (untimed), later passes reuse it
         if path not in _PARSED:
-            recs = load_records(path)
+            recs = load_records(path, _RAW[0])
             prep = getattr(_FN, "prep", None)
             _PARSED[path] = (recs, [_prep_one(prep, r) for r in recs] if prep else None)
         recs, pre = _PARSED[path]
     else:
-        recs = load_records(path)
+        recs = load_records(path, _RAW[0])
     n = len(recs)
     fail = []
     t0 = time.perf_counter()
@@ -1222,6 +1241,7 @@ def child_run(a):
     finally:
         _GROUP[0], _GROUP_GIVEN[0] = old, old_given
         _REUSE[0] = False  # frugal: ISS-372
+        _RAW[0] = False  # frugal: ISS-485
         _PARSED.clear()
 
 
@@ -1233,7 +1253,9 @@ def _child_run(a):
     _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in REUSABLE  # frugal: ISS-372
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
     _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
-    if a.task == "records":  # frugal: ISS-167  equal-work records: glue in eval/benches/records_glue.py (None = cannot meet it)
+    if a.contestant == FLOOR:  # frugal: ISS-485  the no-op harness floor (rss_floor)
+        fn = _noop_fn(bool(getattr(a, "floor_raw", False)))
+    elif a.task == "records":  # frugal: ISS-167  equal-work records: glue in eval/benches/records_glue.py (None = cannot meet it)
         records_glue = _records_glue()
         if a.contestant in BASELINES:
             _check_ref()
@@ -1249,6 +1271,7 @@ def _child_run(a):
             raise SystemExit(4)
     if fn is None:
         raise SystemExit(3)
+    _RAW[0] = bool(getattr(fn, "raw_input", False))  # frugal: ISS-485  bytes records, loaded untimed
     _FLUSH_FN = getattr(fn, "flush", None)
     row_t0 = time.perf_counter()  # frugal: ISS-352  row deadline starts after the library is built
     row_deadline = float("inf") if a.budget <= 0 else row_t0 + max(a.budget, 2.0) * WALL_CAP_FACTOR
@@ -1357,7 +1380,7 @@ def _child_run(a):
         row["records_checksum"] = {"prefix": rec_prefix, "full": full}
     if errs and first_pos:
         row["error_positions"] = [list(p) for p in first_pos]
-    Path(a.out).write_text(json.dumps({"row": row}))
+    Path(a.out).write_text(json.dumps({"row": row, "raw_input": _RAW[0]}))  # frugal: ISS-485  raw_input: picks the rss floor
 
 
 # ---------------------------------------------------------------- orchestrator
@@ -1494,6 +1517,39 @@ def run_child(args, contestant, task, group, threads, tmpdir, per_call=None, reu
         return None, skipped_row(contestant, task, label, "failed", failure_detail(p) if p.returncode != 0 else "no output")
     d = json.loads(out.read_text())
     return d, None
+
+
+FLOOR = "_floor"  # frugal: ISS-485  the no-op contestant of the rss floor child (never a planned row)
+_FLOORS = {}  # frugal: ISS-485  (stream files, threads, raw_input) -> floor peak RSS (kB) or None; once per orchestrator run
+
+
+def _noop_fn(raw):
+    """frugal: ISS-485  the floor child's contestant: no import, no work per record."""
+    def fn(m):
+        return 0, 0, 0
+    fn.raw_input = raw
+    return fn
+
+
+# frugal: ISS-485
+def rss_floor(a, group, threads, raw, tmpdir):
+    """Peak RSS (kB) of the no-op harness child over this stream: the same child (interpreter, run_bench imports, prefix, record
+    loading, pool) with a contestant that imports and does nothing, one pass (budget 0, no warm-up). Measured once per (stream,
+    threads, raw_input) per run and cached; None when the child fails."""
+    label, lst, files = group
+    key = (tuple(files), threads, raw)
+    if key not in _FLOORS:
+        out = Path(tmpdir) / f"{FLOOR}.{label}.{threads}.{int(raw)}.json"
+        cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--contestant", FLOOR, "--task", "extract",
+               "--corpus-list", str(lst), "--label", label, "--threads", str(threads), "--budget", "0", "--min-passes", "1",
+               "--no-warmup", "--out", str(out)] + (["--floor-raw"] if raw else [])
+        try:
+            p = _launch(cmd, capture_output=True, timeout=600)
+            ok = p.returncode == 0 and out.exists()
+        except subprocess.TimeoutExpired:
+            ok = False
+        _FLOORS[key] = json.loads(out.read_text())["row"]["peak_rss_kb"] if ok else None
+    return _FLOORS[key]
 
 
 def load_manifest():
@@ -1982,6 +2038,11 @@ def run_one(a, manifest, name, task, c, th, tmp):
         elif name in PY_CONTESTANTS:
             d, skip = run_child(a, name, task, c, th, tmp, *extra, reuse=reuse)
             new.append(skip if skip else d["row"])
+            if not skip:  # frugal: ISS-485  the raw peak stays; the floor and the peak above it are added
+                fl = rss_floor(a, c, th, bool(d.get("raw_input")), tmp)
+                if fl is not None and d["row"].get("peak_rss_kb") is not None:
+                    d["row"]["rss_floor_kb"] = fl
+                    d["row"]["rss_above_floor_kb"] = max(0, d["row"]["peak_rss_kb"] - fl)
         else:
             new += run_external(a, name, manifest[name], task, c, th, tmp, *extra, reuse=reuse)
         for r in new:
@@ -2324,6 +2385,7 @@ def main(argv=None):
                     "per value (default: 1 100 = per message and batched; see eval/benches/SPEC.md 'Call modes')")
     ap.add_argument("--child-group", dest="child_group", type=int, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--reuse-parsed", dest="reuse_parsed", action="store_true", help=argparse.SUPPRESS)  # frugal: ISS-372  child: parse once per row
+    ap.add_argument("--floor-raw", dest="floor_raw", action="store_true", help=argparse.SUPPRESS)  # frugal: ISS-485  floor child: bytes records
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--contestant", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

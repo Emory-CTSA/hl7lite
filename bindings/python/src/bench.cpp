@@ -154,10 +154,11 @@ nb::tuple extras_epoch_ns(nb::handle self, int col, const std::string& segment, 
   return nb::make_tuple(hl7py::owned_array(std::move(ids)), hl7py::owned_array(std::move(ns)), hl7py::owned_array(std::move(st)));
 }
 
-// frugal: ISS-206, ISS-289
-// EqExtract(profile_json).run(message) -> (touched, tokens, [values ndarray per decoded OBX-5, in message order])
+// frugal: ISS-206, ISS-289, ISS-485
+// EqExtract(profile_json).run(message) -> (touched, tokens, values float64[N] or None when the message decoded no number)
 // Over hl7cb_eq_*: the route of the C++ runner's process_eq (core parse, the site's value_rules plan per OBX-5 of an OBX whose OBX-2
-// is NM or NA, the plan's engine: f32 -> float32 array, f64 -> float64 array). touched = bytes of every PID/PV1/OBR field; tokens = 1 +
+// is NM or NA, the plan's engine f32 or f64). `values` = every decoded number of the message in message then token order, one array
+// per message (an f32 value widened to double, which is exact). touched = bytes of every PID/PV1/OBR field; tokens = 1 +
 // count of '~' and '^' bytes per non-empty OBX-5. No rule, type decision or number parser lives here. A message that does not parse
 // raises ValueError.
 class EqExtract {
@@ -176,24 +177,35 @@ class EqExtract {
     const hl7c_status s = hl7cb_eq_run(h_, text.data(), text.size(), &touched, &tokens, &na);
     if (s.code == HL7C_E_PARSE) throw nb::value_error("message does not parse");
     check(s, "eq_run");
-    nb::list arrays;
+    int64_t total = 0;
+    for (int64_t i = 0; i < na; ++i) total += array(i).n;
+    if (total == 0) return nb::make_tuple(touched, tokens, nb::none());
+    std::vector<double> vals;
+    vals.reserve(static_cast<std::size_t>(total));
     for (int64_t i = 0; i < na; ++i) {
-      int32_t kind = 0;
-      const void* data = nullptr;
-      int64_t n = 0;
-      check(hl7cb_eq_array(h_, i, &kind, &data, &n), "eq_array");
-      if (kind == HL7CB_EQ_F32) {
-        const auto* p = static_cast<const float*>(data);
-        arrays.append(hl7py::owned_array(std::vector<float>(p, p + n)));
+      const Arr a = array(i);
+      if (a.kind == HL7CB_EQ_F32) {
+        const auto* p = static_cast<const float*>(a.data);
+        vals.insert(vals.end(), p, p + a.n);   // float -> double is exact
       } else {
-        const auto* p = static_cast<const double*>(data);
-        arrays.append(hl7py::owned_array(std::vector<double>(p, p + n)));
+        const auto* p = static_cast<const double*>(a.data);
+        vals.insert(vals.end(), p, p + a.n);
       }
     }
-    return nb::make_tuple(touched, tokens, arrays);
+    return nb::make_tuple(touched, tokens, hl7py::owned_array(std::move(vals)));
   }
 
  private:
+  struct Arr {
+    int32_t kind = 0;
+    const void* data = nullptr;
+    int64_t n = 0;
+  };
+  Arr array(int64_t i) const {
+    Arr a;
+    check(hl7cb_eq_array(h_, i, &a.kind, &a.data, &a.n), "eq_array");
+    return a;
+  }
   hl7cb_eq* h_ = nullptr;
 };
 

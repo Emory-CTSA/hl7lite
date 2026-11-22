@@ -24,8 +24,6 @@ inline hl7c_status st(int32_t code, int64_t pos = 0) { return hl7c_status{code, 
 struct hl7cb_eq {
   std::unique_ptr<hl7core::ParsePlanExtractor> ex;
   hl7core::Message msg;
-  std::vector<float> f32;  // scratch
-  std::vector<double> f64;  // scratch
   struct Arr {
     int32_t kind;
     std::size_t off, n;  // into pool32 / pool64
@@ -114,17 +112,18 @@ hl7c_status hl7cb_eq_run(hl7cb_eq* h, const char* msg, int64_t len, uint64_t* to
         const hl7core::ParsePlanRef& plan = h->ex->plan(m, i, 5);
         if (plan.n != 1 || plan.e[0].comp != 0) continue;
         const std::uint8_t eng = plan.e[0].engine;
+        // frugal: ISS-485  decoded straight into the pools (no scratch copy)
         if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f32)) {
-          h->f32.resize(v.size() / 2 + 1);
+          const std::size_t off = h->pool32.size();
+          h->pool32.resize(off + v.size() / 2 + 1);
           hl7core::NumberCounts nc;
-          const std::size_t k = hl7core::decode_numbers(v, sp, h->f32.data(), h->f32.size(), nc);
-          h->arrs.push_back({HL7CB_EQ_F32, h->pool32.size(), k});
-          h->pool32.insert(h->pool32.end(), h->f32.begin(), h->f32.begin() + static_cast<std::ptrdiff_t>(k));
+          const std::size_t k = hl7core::decode_numbers(v, sp, h->pool32.data() + off, v.size() / 2 + 1, nc);
+          h->pool32.resize(off + k);
+          h->arrs.push_back({HL7CB_EQ_F32, off, k});
         } else if (eng == static_cast<std::uint8_t>(hl7core::EngineId::f64)) {
-          h->f64.clear();
-          hl7core::for_each_number_f64(v, sp, [&](double d) { h->f64.push_back(d); });
-          h->arrs.push_back({HL7CB_EQ_F64, h->pool64.size(), h->f64.size()});
-          h->pool64.insert(h->pool64.end(), h->f64.begin(), h->f64.end());
+          const std::size_t off = h->pool64.size();
+          hl7core::for_each_number_f64(v, sp, [&](double d) { h->pool64.push_back(d); });
+          h->arrs.push_back({HL7CB_EQ_F64, off, h->pool64.size() - off});
         }
       } else if ((tg == kPid || tg == kPv1 || tg == kObr) && m.is_segment(i, tg)) {
         m.for_each_field(i, [&](std::size_t, std::string_view f) { t += f.size(); });

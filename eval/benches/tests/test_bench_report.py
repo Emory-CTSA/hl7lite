@@ -111,6 +111,30 @@ def test_report_whitelist_schema(run):
         assert all(isinstance(v, str) and SAFE_MACHINE.match(v) or isinstance(v, int) for v in r["machine"].values())
 
 
+def test_python_rows_carry_the_rss_floor(run):
+    """frugal: verifies ISS-485  every measured Python row keeps its raw peak RSS and gets the no-op harness floor (one floor child per
+    stream, threads and record type, shared by the rows) and the peak above it."""
+    _, out = run
+    rows = [r for r in json.loads(out.read_text()) if not r.get("skipped")]
+    assert rows
+    for r in rows:
+        assert r["rss_floor_kb"] > 0 and r["rss_above_floor_kb"] == max(0, r["peak_rss_kb"] - r["rss_floor_kb"]), r["contestant"]
+    assert len({r["rss_floor_kb"] for r in rows}) == 1  # str records, one stream, threads 1: one floor
+
+
+def test_rss_floor_is_measured_once_and_cached(tmp_path, monkeypatch, corpus):
+    """frugal: verifies ISS-485  rss_floor runs the no-op child once per (stream, threads, raw) and then answers from the cache."""
+    f, _ = corpus
+    lst = tmp_path / "list.txt"
+    lst.write_text(f"{f}\n")
+    monkeypatch.setattr(run_bench, "_FLOORS", {})
+    group = ("c", lst, [str(f)])
+    kb = run_bench.rss_floor(None, group, 1, True, tmp_path)
+    assert isinstance(kb, int) and kb > 0
+    monkeypatch.setattr(run_bench, "_launch", lambda *a, **k: pytest.fail("floor child launched twice"))
+    assert run_bench.rss_floor(None, group, 1, True, tmp_path) == kb
+
+
 # frugal: verifies REQ-031
 # frugal: verifies REQ-030
 def test_canary_markers_never_leak(run, corpus):
@@ -320,7 +344,7 @@ def test_stream_iterator_is_lazy_one_file_at_a_time(tmp_path, monkeypatch):
         files.append(f)
     opened = []
     real = run_bench.load_records
-    monkeypatch.setattr(run_bench, "load_records", lambda p: (opened.append(Path(p).name), real(p))[1])
+    monkeypatch.setattr(run_bench, "load_records", lambda p, *raw: (opened.append(Path(p).name), real(p, *raw))[1])
     it = run_bench.iter_stream(files)
     assert opened == []
     next(it)

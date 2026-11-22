@@ -2,6 +2,7 @@
 records against the oracle / eval/benches/records.py reference, the scan task, group sweeps and the batched row. Thin where a body is shared
 (eval/benches/tests/bench_support.py `check_*`). frugal: verifies ISS-172, verifies ISS-167, verifies ISS-206, verifies ISS-181, verifies ISS-189
 """
+import argparse
 import json
 
 import pytest
@@ -349,3 +350,66 @@ def test_glue_built_but_not_loading_fails_not_skips(tmp_path, monkeypatch):
     (tmp_path / "build" / "glue" / "libhl7core_c.so").unlink()
     with pytest.raises(pytest.skip.Exception, match="not built"):
         S.glue_rows(tmp_path, tmp_path / "list.txt", "glue-x")
+
+
+# ---------------------------------------------------------------- bytes >= 0x80 (ISS-485)
+_HI = (b"MSH|^~\\&|A|B|C|D|20250101120000||ORU^R01|C1|P|2.5\r"
+       b"PID|1||123||M\xfcller^J\xe9r\xf4me\rPV1|1|I|ICU^B\xe92\r"
+       b"OBR|1|||8867-4^HR\xb0\r"
+       b"OBX|1|NM|8867-4^HR||72~7\xb03^74|bpm\r"
+       b"OBX|2|NM|8310-5^T\xb0||36.6|\xb0C\r",
+       b"MSH|^~\\&|A|B|C|D|20250101120001||ORU^R01|C2|P|2.5\r"
+       b"PID|1||456||\xc5str\xf6m\r"
+       b"OBR|1|||69121^MDC_OBS_WAVE_ECG^MDC\r"
+       b"OBX|1|NA|w\xe9||0.1~0.2~\xff~0.3\r")
+
+
+def _hi_corpus(tmp_path):
+    p = tmp_path / "hi.hl7"
+    p.write_bytes(b"\n\n".join(_HI) + b"\n\n")
+    return p
+
+
+def _eq_fn():
+    pytest.importorskip("hl7core")
+    fn = run_bench.MAKERS["hl7core-py"]("extract")
+    if fn is None:
+        pytest.skip("hl7core_bench.EqExtract not installed")
+    return fn
+
+
+def test_hl7core_py_extract_checksum_equals_cpp_on_bytes_above_0x7f(tmp_path):
+    """frugal: verifies ISS-485  records holding bytes >= 0x80 (in PID/PV1/OBR, i.e. `touched`, and in OBX-5): hl7core-py extract over the
+    bytes records the child loads equals hl7core_runner --extract-checksum; a latin-1 str record (an audit caller) gives the same, not
+    its UTF-8 re-encoding."""
+    fn = _eq_fn()
+    p = _hi_corpus(tmp_path)
+    cpp = S._checksums("cpp", S._cmd("cpp"), [p])[p.name]
+    raw = run_bench.load_records(str(p), raw=True)
+    assert all(isinstance(r, bytes) for r in raw) and [len(r) for r in raw] == [len(r) for r in run_bench.load_records(str(p))]
+    assert run_bench.extract_checksum(fn, raw) == cpp
+    assert run_bench.extract_checksum(fn, run_bench.load_records(str(p))) == cpp
+
+
+def test_hl7core_py_extract_child_times_bytes_records(tmp_path, monkeypatch):
+    """frugal: verifies ISS-485  the hl7core-py extract child loads its records as bytes (untimed) and hands bytes to the timed call; the
+    load mode is reset after the row."""
+    real = _eq_fn()
+    seen = set()
+
+    def maker(task):
+        def fn(m):
+            seen.add(type(m))
+            return real(m)
+        fn.raw_input = real.raw_input
+        return fn
+
+    monkeypatch.setitem(run_bench.MAKERS, "hl7core-py", maker)
+    lst = tmp_path / "list.txt"
+    lst.write_text(f"{_hi_corpus(tmp_path)}\n")
+    out = tmp_path / "row.json"
+    run_bench.child_run(argparse.Namespace(contestant="hl7core-py", task="extract", corpus=None, corpus_list=str(lst), label="hi",
+                                           threads=1, budget=0, min_passes=1, child_group=None, out=str(out)))
+    d = json.loads(out.read_text())
+    assert seen == {bytes} and d["raw_input"] is True and run_bench._RAW[0] is False
+    assert d["row"]["errors"] == 0 and d["row"]["messages"] == 2 and d["row"]["bytes"] == sum(len(r.strip(b"\r\n")) for r in _HI)
