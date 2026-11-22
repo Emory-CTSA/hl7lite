@@ -276,6 +276,9 @@ void ParsePlanExtractor::build_row_program(const StoreBinding& sb) {
   rp_.clear();
   const TagIdx* t = find_tag(prep_row_tag_);
   if (!t || t->wide || t->op_count == kNoProg) return;
+  // frugal: ISS-466  a message / parent item of the row tag: the row segment is stored by the field program, which fills it
+  for (std::uint32_t j = t->first; j < t->first + t->count; ++j)
+    if (titems_[j].esc != StoreBinding::row) return;
   std::size_t want = 0, got = 0;
   for (std::size_t k = 0; k < sb.items.size(); ++k) {
     if (esc_[k] != StoreBinding::row || sb.items[k].kind == StoreBinding::fill) continue;

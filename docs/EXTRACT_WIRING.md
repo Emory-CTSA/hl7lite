@@ -45,10 +45,20 @@
   stored once, in the first row. No `row_tag` segment: one row (its parent: the first OBR). Counters count each value once (repeats are not recounted). Default `store_message` is unchanged.
   Child segments (ISS-442, HL7 grouping: the NTE segments right after an OBX; C ABI and Python store with a row segment alike) belong to
   that OBX's row: their unbound fields and undecoded parts go to that row's extras, and an NTE item of default scope is row-level (the
-  row's first NTE fills it; a later NTE's field goes whole to that row's extras). An NTE before any OBX (e.g. after OBR) is no row's:
-  its fields sit in row 0's extras as before (a bound NTE field there is outside its row scope, kept whole). Other segments after an
-  OBX are not attached to it. The explicit row list (`store_rows(..., rows)`, Session) has no children. Session's numeric_sample
-  `notes` column holds the row OBX's NTE-3 texts (docs/HL7CORE_PY.md 3.3).
+  row's first NTE fills it; a later NTE's field goes whole to that row's extras). Other segments after an OBX are not attached to it.
+  Where an NTE goes (ISS-459; the rule follows the segment just before the NTE run):
+
+  | NTE right after | belongs to | NTE item of default scope | NTE item of scope `parent` | its unbound fields / undecoded parts |
+  |---|---|---|---|---|
+  | a row segment (OBX) | that row | row level: the row's first NTE | not filled | that row's extras |
+  | the row's parent (OBR) with rows | that parent | not filled (kept whole) | the parent's first NTE | the parent's first row's extras |
+  | anything else (PID, an OBR with no OBX, ...) | the message | not filled (kept whole) | not filled | row 0's extras |
+
+  The parent rule applies with an extras column or an NTE item of scope `parent`; the OBR's own unbound fields stay in row 0's extras.
+  An NTE item of scope `message` takes the message's first NTE wherever it is. The explicit row list (`store_rows(..., rows)`, Session)
+  has no children. Session's numeric_sample `notes` column holds the row OBX's NTE-3 texts (docs/HL7CORE_PY.md 3.3).
+- An item of scope `message` bound to the row tag (e.g. OBX-14 with OBX rows, ISS-466) takes the first row segment's field, repeated in
+  every row; the later rows' field goes whole to their extras.
 - Row metadata (ISS-275; C ABI and Python ISS-283): items of kind row_ordinal, row_segment, record_offset, record_length (ncols 1) get
   the `RowMeta` of the store call on every row, in store_message and store_rows alike: row_ordinal = `RowMeta::ordinal` + the row's index
   (int32), row_segment = the row's segment index or -1 (int32), record_offset = `RowMeta::offset` (int64 column in the C ABI),

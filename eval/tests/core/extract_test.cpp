@@ -699,6 +699,19 @@ TEST_CASE("store: a segment name with an invalid UTF-8 byte is stored escaped as
   }
 }
 
+// frugal: verifies ISS-469
+TEST_CASE("store: an escaped segment name keeps its valid 4-byte UTF-8 sequence") {
+  Rig r;
+  RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+  const string text = msg("2.6", string("\xF0\x9F\x98\x80\xFF") + "|a");   // U+1F600 and a stray 0xFF
+  Stored s;
+  REQUIRE_NOTHROW(s = store(r, text, kF32X, {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}}, b));
+  const auto e = at(s.ex, "\xF0\x9F\x98\x80\\xFF", 1, 1);
+  REQUIRE(e.size() == 1);
+  CHECK(e[0].raw == "a");
+  CHECK(r.rep.escaped_names == 1);
+}
+
 // frugal: verifies REQ-054
 // frugal: verifies ISS-098
 TEST_CASE("extract: dec is exact, signs and scale kept; 19+ digits are rounded, counted too_wide and kept as text; int64 is exact") {
@@ -959,6 +972,39 @@ TEST_CASE("store: a closed-table field fills a code group (index, raw only when 
   const Stored n = store(r2, msg99("AL", "Y", "ADT^A01"), narrow, {{.tag = kMshTag, .field = 9, .col = 0, .ncols = 2}}, nb);
   CHECK(n.res.typed == 0);
   CHECK_FALSE(valid(nb, 0, 0));
+}
+
+// frugal: verifies ISS-464
+TEST_CASE("store: a code token outside its table with invalid UTF-8 stores a null code cell and counts bad_utf8 (plan item, partition key)") {
+  const std::uint32_t kMshTag = segment_tag("MSH");
+  constexpr ColumnDesc cols[] = {kCode[0], kCode[1], kCode[0], kCode[1], kCode16[0], kCode16[1], kExtras};
+  for (const bool ex : {true, false}) {
+    INFO(ex);
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(cols, ex ? 7 : 6)};
+    ParsePlanExtractor::StoreBinding sb;
+    sb.items = {{.tag = kMshTag, .field = 15, .col = 0, .ncols = 2},
+                {.tag = 0, .field = 0, .col = 2, .ncols = 4, .kind = ParsePlanExtractor::StoreBinding::partition_key}};
+    sb.extras_col = ex ? 6 : ParsePlanExtractor::StoreBinding::kNoExtras;
+    r.load(msg99("Q\xff", "Y", "\xfe" "AD^A01"));
+    BatchReport rep;
+    REQUIRE_NOTHROW(r.ex.store_message(r.m, b, sb, rep));
+    b.end_row();
+    REQUIRE(b.rows() == 1);
+    CHECK(rep.bad_utf8 == 2);
+    CHECK_FALSE(valid(b, 0, 0));
+    CHECK_FALSE(valid(b, 1, 0));
+    CHECK_FALSE(valid(b, 2, 0));   // MSH-9.1
+    CHECK_FALSE(valid(b, 3, 0));
+    CHECK(valid(b, 4, 0));         // MSH-9.2 stays
+    // trusted text: the caller's promise, nothing checked here
+    r.load(msg99("QQ", "Y", "XX^A01"));
+    r.ex.set_trusted_text(true);
+    r.ex.store_message(r.m, b, sb, rep);
+    b.end_row();
+    CHECK(scell(b, 1, 1) == "QQ");
+    CHECK(rep.bad_utf8 == 2);
+  }
 }
 
 // frugal: verifies REQ-055
@@ -2043,6 +2089,97 @@ TEST_CASE("store_rows(row_tag OBX): NTE after an OBX belongs to that row (typed 
   CHECK_FALSE(valid(c, 1, 0));
   CHECK_FALSE(valid(c, 1, 1));
   CHECK(at(extras_of(c, 2, 0), "OBR", 1, 4).size() == 1);
+}
+
+// frugal: verifies ISS-459
+TEST_CASE("store_rows(row_tag OBX): NTE right after an OBR is that OBR's (parent item, extras in its first row); after PID: row 0") {
+  // MSH PID NTE(a, set 1) OBR(1) OBX NTE(b, set 2) OBR(2) NTE(c, set 3) OBX [ZZZ: a non-row segment after the rows, rows buffered]
+  constexpr std::uint32_t kNte = segment_tag("NTE");
+  const string head = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\rNTE|1||a\rOBR|1|||P0\rOBX|1|NM|X||1\r"
+                      "NTE|2||b\rOBR|2|||P1\rNTE|3||c\rOBX|2|NM|X||2\r";
+  constexpr ColumnDesc cols[] = {kF32[0], {"n", HL7C_T_STRING, HL7C_T_STRING, true}, {"pn", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+  SBk sb;
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+              {.tag = kNte, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text},
+              {.tag = kNte, .field = 3, .col = 2, .ncols = 1, .kind = SBk::text, .scope = SBk::parent}};
+  sb.extras_col = 3;
+  for (const bool tail : {false, true}) {
+    INFO(tail);
+    Rig r;
+    r.load(tail ? head + "ZZZ|z\r" : head);
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    BatchReport rep;
+    r.ex.store_rows(r.m, b, sb, kObx, rep);
+    REQUIRE(b.rows() == 2);
+    CHECK(str_at(b, 1, 0) == "b");   // default scope: row level (ISS-442), NTE(c) is no row's child
+    CHECK_FALSE(valid(b, 1, 1));
+    CHECK_FALSE(valid(b, 2, 0));     // parent scope: order 1 has no NTE of its own
+    CHECK(str_at(b, 2, 1) == "c");
+    const std::vector<Ex> x0 = extras_of(b, 3, 0), x1 = extras_of(b, 3, 1);
+    CHECK(at(x0, "NTE", 1, 3).size() == 1);   // after PID: message level, row 0
+    CHECK(at(x0, "NTE", 2, 1).size() == 1);   // OBX 1's child
+    CHECK(at(x1, "NTE", 3, 1).size() == 1);   // order 2's note: its first row
+    CHECK(at(x0, "NTE", 3, 1).empty());
+    CHECK(at(x0, "OBR", 2, 1).size() == 1);   // narrow: the OBR's own fields stay in row 0
+    REQUIRE_FALSE(x1.empty());
+    CHECK(x1.front().seg == "NTE");           // before the row's own extras
+    if (tail) CHECK(at(x0, "ZZZ", 1, 1).size() == 1);
+  }
+  // no NTE item: NTE(c) whole in row 1
+  SBk ub;
+  ub.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.col = 1, .ncols = 2, .kind = SBk::fill}};
+  ub.extras_col = 3;
+  Rig u;
+  u.load(head);
+  RecordBatch ubat{std::span<const ColumnDesc>(cols)};
+  BatchReport urep;
+  u.ex.store_rows(u.m, ubat, ub, kObx, urep);
+  REQUIRE(ubat.rows() == 2);
+  CHECK(at(extras_of(ubat, 3, 1), "NTE", 3, 3).size() == 1);
+  CHECK(at(extras_of(ubat, 3, 0), "NTE", 3, 3).empty());
+  // no extras column, the parent-scope item alone; and a message with no OBX (the one row's parent is the OBR)
+  SBk pn;
+  pn.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}, {.tag = kNte, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::parent}};
+  pn.extras_col = SBk::kNoExtras;
+  constexpr ColumnDesc pcols[] = {kF32[0], {"pn", HL7C_T_STRING, HL7C_T_STRING, true}};
+  Rig p;
+  RecordBatch pb{std::span<const ColumnDesc>(pcols)};
+  BatchReport prep;
+  for (int k = 0; k < 2; ++k) {   // the second call writes through the runs
+    p.load(head);
+    p.ex.store_rows(p.m, pb, pn, kObx, prep);
+  }
+  p.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\rNTE|1||d\r");
+  p.ex.store_rows(p.m, pb, pn, kObx, prep);
+  pb.trim_runs();
+  REQUIRE(pb.rows() == 5);
+  for (std::size_t row : {0u, 2u}) CHECK_FALSE(valid(pb, 1, row));
+  for (std::size_t row : {1u, 3u}) CHECK(str_at(pb, 1, row) == "c");
+  CHECK(str_at(pb, 1, 4) == "d");
+}
+
+// frugal: verifies ISS-466
+TEST_CASE("store_rows(row_tag OBX): an explicit message-scope item of the row tag takes the first OBX's field for every row") {
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||P0\rOBX|1|NM|first||1\rOBX|2|NM|second||2\r";
+  for (const bool ex : {false, true}) {
+    INFO(ex);
+    constexpr ColumnDesc cols[] = {kF32[0], {"m", HL7C_T_STRING, HL7C_T_STRING, true}, kExtras};
+    SBk sb;
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1},
+                {.tag = kObx, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text, .scope = SBk::message}};
+    sb.extras_col = ex ? 2 : SBk::kNoExtras;
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(cols, ex ? 3 : 2)};
+    BatchReport rep;
+    for (int k = 0; k < 2; ++k) {   // the second call writes through the runs (kNoExtras)
+      r.load(text);
+      r.ex.store_rows(r.m, b, sb, kObx, rep);
+    }
+    b.trim_runs();
+    REQUIRE(b.rows() == 4);
+    for (std::size_t row = 0; row < 4; ++row) CHECK(str_at(b, 1, row) == "first");
+    CHECK(cell<float>(b, 0, 3) == 2.0f);
+  }
 }
 
 // frugal: verifies ISS-230
@@ -3723,6 +3860,78 @@ TEST_CASE("text runs: a kNoExtras binding stores the cells of the same binding w
   }
 }
 
+// frugal: verifies ISS-461
+TEST_CASE("text runs: a store_rows call that appends (store_unbound flipped: the append view) trims the batch's open runs first") {
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}};
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObx, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  SBk counted = sb;
+  counted.store_unbound = true;
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\rOBR|1\rOBX|1|NM|A||1\rOBX|2|NM|B||2\r";
+  Rig r, q;
+  RecordBatch b{std::span<const ColumnDesc>(cols)}, ref{std::span<const ColumnDesc>(cols)};
+  BatchReport rep, qrep;
+  for (int call = 0; call < 3; ++call) {
+    r.load(text);
+    r.ex.store_rows(r.m, b, call < 2 ? sb : counted, kObx, rep);   // calls 0, 1 open the runs; call 2 appends
+    if (call == 1) CHECK(b.run_token() != 0);
+    q.load(text);
+    q.ex.store_rows(q.m, ref, counted, kObx, qrep);
+  }
+  CHECK(b.run_token() == 0);   // trimmed by the appending call
+  check_closed(b);
+  REQUIRE(b.rows() == 6);
+  for (std::size_t c = 0; c < 2; ++c) CHECK(same_cells(b.column(c), ref.column(c)));
+  CHECK(str_at(b, 0, 5) == "123");
+  CHECK(str_at(b, 1, 5) == "B");
+}
+
+// frugal: verifies ISS-468
+TEST_CASE("text runs: one extractor alternating between two batches keeps both batches' runs; cells and trimmed buffers equal one extractor each") {
+  constexpr ColumnDesc cols[] = {{"pid3", HL7C_T_STRING, HL7C_T_STRING, true}, {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, kF32[0]};
+  SBk sb;
+  sb.items = {{.tag = kPid, .field = 3, .col = 0, .ncols = 1, .kind = SBk::text, .scope = SBk::message},
+              {.tag = kObx, .field = 3, .col = 1, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 5, .col = 2, .ncols = 1}};
+  sb.extras_col = SBk::kNoExtras;
+  sb.store_unbound = false;
+  const string msh = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\r";
+  const string t[] = {msh + "PID|1||123\rOBR|1\rOBX|1|NM|A||1\rOBX|2|NM|B||2.5\r", msh + "PID|1||\xff\rOBR|1\rOBX|1|NM|C\xfe||\rOBX|2|NM|||7\r",
+                      msh + "PID|1||9\rOBR|1\rOBX|1|NM|D||x\r"};
+  Rig shared, own[2];
+  RecordBatch b[2] = {RecordBatch{std::span<const ColumnDesc>(cols)}, RecordBatch{std::span<const ColumnDesc>(cols)}};
+  RecordBatch ref[2] = {RecordBatch{std::span<const ColumnDesc>(cols)}, RecordBatch{std::span<const ColumnDesc>(cols)}};
+  BatchReport rep, orep;
+  for (int call = 0; call < 200; ++call) {
+    INFO("call " << call);
+    const int w = call % 3 == 1 && call % 7 == 3 ? 1 - call % 2 : call % 2;   // mostly alternating, now and then twice in a row
+    const string& text = t[call % 5 == 4 ? 1 : call % 11 == 6 ? 2 : 0];
+    shared.load(text);
+    shared.ex.store_rows(shared.m, b[w], sb, kObx, rep);
+    own[w].load(text);
+    own[w].ex.store_rows(own[w].m, ref[w], sb, kObx, orep);
+    if (call > 2) CHECK(b[1 - w].run_token() != 0);   // the other batch's runs stay open
+    for (std::size_t c = 0; c < std::size(cols); ++c) CHECK(same_cells(b[w].column(c), ref[w].column(c)));
+  }
+  CHECK(rep.bad_utf8 == orep.bad_utf8);
+  for (int w = 0; w < 2; ++w) {
+    b[w].trim_runs();
+    ref[w].trim_runs();
+    check_closed(b[w]);
+    for (std::size_t c = 0; c < std::size(cols); ++c) {
+      const Column& x = b[w].column(c);
+      const Column& y = ref[w].column(c);
+      CHECK(x.length == y.length);
+      CHECK(x.validity == y.validity);
+      CHECK(x.offsets == y.offsets);
+      CHECK(x.data == y.data);
+    }
+  }
+}
+
 // frugal: verifies ISS-404
 // The runs an extractor holds open on a batch are valid only for that batch's epoch: a batch move-assigned from another batch the same
 // extractor wrote (same row count, the extractor's run token copied along) reopens its runs instead of writing through the old buffers.
@@ -4591,6 +4800,28 @@ TEST_CASE("store_record: a versioned binding is checked once per (version, batch
   ++sb.version;
   CHECK(put(b) == SE::none);
   CHECK(b.rows() == 4);
+}
+
+// frugal: verifies ISS-462
+TEST_CASE("store_record: the bind check rejects an item with no column and one whose column range wraps") {
+  using SB = ParsePlanExtractor::StoreBinding;
+  using SE = ParsePlanExtractor::StoreError;
+  constexpr ColumnDesc kI32 = {"i", HL7C_T_INT32, HL7C_T_INT32, false};
+  const ColumnDesc cols[] = {kF32[0], kI32, kI32, kI32, kExtras};
+  const string text = msg("2.6", "OBX|1|NM|X^Y||12.5");
+  for (const auto& [col, ncols] : {std::pair<std::size_t, std::size_t>{1000, 0}, {1, 0}, {2, SIZE_MAX}}) {
+    INFO(col << " " << ncols);
+    SB sb;
+    sb.items = {{kObx, 5, 0, 1}, {0, 0, 1, 1, SB::row_ordinal}, {0, 0, 2, 1, SB::row_ordinal}, {0, 0, 3, 1, SB::row_ordinal}};
+    sb.items.push_back({0, 0, col, ncols, SB::row_ordinal});
+    sb.extras_col = 4;
+    Rig r;
+    RecordBatch b{std::span<const ColumnDesc>(cols)};
+    ParsePlanExtractor::StoreCounts n;
+    const auto s = r.ex.store_record(text, r.m, b, sb, ParsePlanExtractor::kNoRowTag, r.rep, n);
+    CHECK(s.error == SE::binding);
+    CHECK(b.rows() == 0);
+  }
 }
 
 // frugal: verifies ISS-310

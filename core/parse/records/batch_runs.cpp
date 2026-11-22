@@ -31,8 +31,9 @@ void fixed_to_capacity(Column& col) {
 RunCol RecordBatch::open_run(std::size_t c) {
   Column& col = cols_[c];
   assert(col.length == rows_ && col.desc.type != HL7C_T_LIST && col.desc.type != HL7C_T_EXTRAS);
-  assert(is_varlen(col.desc.type) ? col.offsets.size() == static_cast<std::size_t>(rows_) + 1 && col.data.size() == static_cast<std::size_t>(col.offsets.back())
-                                  : col.data.size() == static_cast<std::size_t>(rows_) * fixed_width(col.desc.type));
+  // exact buffers, or (frugal: ISS-468) runs still open from the same writer, reopened as they are: the resizes below change nothing
+  assert(run_token_ || (is_varlen(col.desc.type) ? col.offsets.size() == static_cast<std::size_t>(rows_) + 1 && col.data.size() == static_cast<std::size_t>(col.offsets.back())
+                                                 : col.data.size() == static_cast<std::size_t>(rows_) * fixed_width(col.desc.type)));
   RunCol r;
   r.col = &col;
   r.index = c;

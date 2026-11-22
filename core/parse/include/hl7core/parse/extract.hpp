@@ -376,9 +376,13 @@ class ParsePlanExtractor {
   // Rows get parents only when sb has an item of the parent tag or of parent scope.
   // frugal: ISS-442  Child segments by HL7 grouping: when row_tag has a child tag (child_segment_tag: OBX -> NTE), the child segments
   // right after a row segment belong to that row: their unbound fields and undecoded parts go to that row's extras, and a default-scope
-  // item of the child tag is ROW scope (the row's first child fills it; a later child's field goes whole to that row's extras). A child
-  // segment before any row segment (e.g. NTE after OBR) is no row's: its fields go to the first row's extras, as before. Rows get
+  // item of the child tag is ROW scope (the row's first child fills it; a later child's field goes whole to that row's extras). Rows get
   // children only with an extras column or a default-scope item of the child tag (else nothing changes).
+  // frugal: ISS-459  The child segments right after a parent segment (e.g. NTE after OBR, before its first OBX) are the parent's: stored
+  // with the parent's scopes (parent and message: a parent-scope item of the child tag fills from the first of them; a default-scope one,
+  // row scope, does not), their unbound fields and undecoded parts in the extras of the FIRST row of that parent. Only with an extras
+  // column or a parent-scope item of the child tag. A child segment after any other segment (e.g. NTE after PID) is message level: its
+  // extras go to the first row's.
   static constexpr std::uint32_t child_segment_tag(std::uint32_t row_tag) {
     return row_tag == segment_tag("OBX") ? segment_tag("NTE") : 0;
   }
@@ -447,10 +451,10 @@ class ParsePlanExtractor {
   // segment of the tag is the one row's parent
   // frugal: ISS-442  child_tag (store_rows(row_tag) only): the segments of this tag right after a row segment (and after each other)
   // are that row's children: stored with the row (row and message items), their extras in the row's extras; default-scope items of
-  // this tag are row scope
+  // this tag are row scope. frugal: ISS-459  row_children false: no row gets children (only the parents do, see the public comment)
   StoreResult store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag, std::span<const RowRef> rows,
                               BatchReport& rep, std::size_t record, const ScopeFill& sfill, const RowMeta& meta, bool msg = false,
-                              std::uint32_t parent_tag = 0, std::uint32_t child_tag = 0);
+                              std::uint32_t parent_tag = 0, std::uint32_t child_tag = 0, bool row_children = true);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
   // frugal: ISS-357  the lean store_message: a kNoExtras binding of text items (when = always) and row metadata only (Session's
   // adt_event / patient_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
@@ -637,6 +641,7 @@ class ParsePlanExtractor {
   std::uint32_t par_tag_ = 0;
   bool par_any_ = false;
   bool chi_any_ = false;   // frugal: ISS-442  ... and whether it has a default-scope plan / text item of the row tag's child tag
+  bool chi_par_ = false;   // frugal: ISS-459  ... and a parent-scope plan / text item of the child tag
   std::vector<unsigned char> role_;      // per segment: 0 other, 1 row, 2 parent, 3 a row's child (ISS-442)
   std::vector<unsigned char> esc_;       // per item: effective scope
   const StoreBinding* chk_sb_ = nullptr;   // frugal: ISS-416  store_record: the binding object, version and batch last checked OK
@@ -746,6 +751,17 @@ class ParsePlanExtractor {
   const RecordBatch* run_b_ = nullptr;        // the batch the runs are open on
   std::uint64_t run_epoch_ = 0;               // frugal: ISS-404  its RecordBatch::epoch() when they were opened (0: never; epochs start at 1)
   std::size_t run_base_ = 0, run_cap_ = 0, rows_seen_ = 0;   // rows() at open; rows every run column holds from it; rows() after the last call
+  // frugal: ISS-468  batches whose runs this extractor left open when it moved to another batch (e.g. two bed kinds of one record):
+  // back on one of them with the same epoch, rows and run layout, its runs are reopened as they are (no trim, no zeroing of the spare
+  // capacity). A few entries; the oldest is dropped (that batch is then trimmed as before).
+  struct ParkedRuns {
+    const RecordBatch* b = nullptr;
+    std::uint64_t epoch = 0;
+    std::size_t rows = 0;
+    std::uint32_t shape = 0;
+  };
+  static constexpr std::size_t kParked = 4;
+  std::array<ParkedRuns, kParked> parked_{};
   // The append view of the same binding (no run item: irun_ all 0, by_scope_ every item, rscope_ empty), swapped in for a call into a
   // batch with no rows yet: one call cannot amortize opening runs (a one-message batch stays in append mode, as before runs).
   std::vector<std::uint32_t> alt_irun_;

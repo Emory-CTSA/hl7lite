@@ -168,7 +168,10 @@ ParsePlanExtractor::StoreStatus check_binding(const ParsePlanExtractor::StoreBin
     return {SE::binding, static_cast<std::int64_t>(sb.extras_col)};
   bool has_length = false;
   for (const auto& it : sb.items) {
-    for (std::size_t c = it.col; c < it.col + it.ncols; ++c)
+    // frugal: ISS-462  an item covers at least one column, all in range (no ncols 0, no col + ncols wrap)
+    if (it.ncols == 0 || it.col >= n) return {SE::binding, static_cast<std::int64_t>(it.col)};
+    const std::size_t end = it.ncols > n - it.col ? n + 1 : it.col + it.ncols;
+    for (std::size_t c = it.col; c < end; ++c)
       if (!mark(c)) return {SE::binding, static_cast<std::int64_t>(c)};
     // frugal: ISS-283  row metadata: int64 for record_offset, else int32
     if (it.kind >= SB::row_ordinal && b.column(it.col).desc.type != (it.kind == SB::record_offset ? HL7C_T_INT64 : HL7C_T_INT32))
@@ -271,6 +274,11 @@ bool ParsePlanExtractor::store_special(const Message& m, const StoreBinding::Ite
       b.append_null(at), b.append_null(at + 1);
     } else {
       const std::size_t ix = tv[c].empty() ? kCodeUnknown : code_engine(tv[c]).index(part[c]);
+      if (ix == kCodeUnknown && !trusted_text_ && !valid_utf8(part[c])) [[unlikely]] {   // frugal: ISS-464  counted, the cell null
+        bad_utf8_run(m, part[c], rep, record_);
+        b.append_null(at), b.append_null(at + 1);
+        continue;
+      }
       b.append_code(at, static_cast<std::uint32_t>(ix), ix == kCodeUnknown ? part[c] : std::string_view{});
     }
   }
@@ -389,9 +397,9 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
     static const char hex[] = "0123456789ABCDEF";
     std::size_t k = 0;
     while (k < name.size()) {   // copy valid sequences, escape bytes that start no valid sequence
-      std::size_t len = 1;
-      while (len < 4 && k + len <= name.size() && !valid_utf8(name.substr(k, len))) ++len;
-      if (len < 4 && k + len <= name.size()) {
+      std::size_t len = 1;   // frugal: ISS-469  up to 4 bytes: a valid 4-byte sequence is kept
+      while (len <= 4 && k + len <= name.size() && !valid_utf8(name.substr(k, len))) ++len;
+      if (len <= 4 && k + len <= name.size()) {
         esc.append(name.substr(k, len));
         k += len;
       } else {
@@ -791,24 +799,44 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows(const Message& m,
   if (ptag || ctag) {
     // a versioned binding seen last at this address and version keeps its answer (the StoreBinding::version promise)
     if (sb.version == 0 || &sb != par_sb_ || sb.version != par_ver_ || row_tag != par_tag_) {
-      bool any = false, child = false;
+      bool any = false, child = false, cpar = false;
       for (const StoreBinding::Item& it : sb.items) {
         const bool tagged = it.kind == StoreBinding::plan || it.kind == StoreBinding::text;
         any |= it.scope == StoreBinding::parent || (ptag && tagged && it.tag == ptag);
         child |= ctag && tagged && it.tag == ctag && it.scope == StoreBinding::row;
+        cpar |= ctag && tagged && it.tag == ctag && it.scope == StoreBinding::parent;   // frugal: ISS-459
       }
-      par_sb_ = &sb, par_ver_ = sb.version, par_tag_ = row_tag, par_any_ = any, chi_any_ = child;
+      par_sb_ = &sb, par_ver_ = sb.version, par_tag_ = row_tag, par_any_ = any, chi_any_ = child, chi_par_ = cpar;
     }
-    if (!par_any_) ptag = 0;
-    if (!chi_any_ && sb.extras_col == StoreBinding::kNoExtras) ctag = 0;
+    const bool ex = sb.extras_col != StoreBinding::kNoExtras;
+    if (!chi_any_ && !chi_par_ && !ex) ctag = 0;
+    if (!par_any_ && !(ctag && ex)) ptag = 0;
   }
+  // frugal: ISS-459  with only an extras column wanting them, the rows get parents only in a message with a child segment right
+  // after a parent segment (else the same rows and cost as before)
+  std::uint32_t xtag = 0;
+  if (ptag && !par_any_) xtag = ptag, ptag = 0;
   std::size_t par = kNoSegment;
+  bool kids = false;
   for (std::size_t i = 0; i < m.segment_count(); ++i) {
     const std::uint32_t t = m.tag(i);
     if (t == row_tag) rowlist_.push_back({i, par});
     else if (ptag && t == ptag) par = i;
+    else if (xtag && t == ctag && i && m.tag(i - 1) == xtag) kids = true;
   }
-  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill, meta, false, ptag, ctag);
+  if (kids) {
+    ptag = xtag;
+    par = kNoSegment;
+    rowlist_.clear();
+    for (std::size_t i = 0; i < m.segment_count(); ++i) {
+      const std::uint32_t t = m.tag(i);
+      if (t == row_tag) rowlist_.push_back({i, par});
+      else if (t == ptag) par = i;
+    }
+  }
+  // frugal: ISS-459  a parent-scope child item alone gives the parents children, not the rows
+  return store_rows_impl(m, b, sb, row_tag, rowlist_, rep, record, sfill, meta, false, ptag, ctag,
+                         chi_any_ || sb.extras_col != StoreBinding::kNoExtras);
 }
 
 // frugal: ISS-230
@@ -844,7 +872,24 @@ bool ParsePlanExtractor::prepared(const StoreBinding& sb, std::uint8_t mode, std
 
 // frugal: ISS-273  every run column opened on b (a trim first when runs are open on it: ours or another writer's)
 void ParsePlanExtractor::open_runs(RecordBatch& b) {
-  b.trim_runs();
+  // frugal: ISS-468  the runs left open on the previous batch are parked; b's own parked runs, still as we left them, are kept
+  bool keep = false;
+  for (ParkedRuns& p : parked_)
+    if (p.b == &b) {
+      keep = b.run_token() == run_token() && b.epoch() == p.epoch && static_cast<std::size_t>(b.rows()) == p.rows && p.shape == run_shape_;
+      p = {};
+    }
+  if (run_b_ && run_b_ != &b && run_epoch_ && run_b_->run_token() == run_token()) {
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < kParked; ++k)
+      if (!parked_[k].b) at = k;
+    if (parked_[at].b) {   // full: drop the oldest (entry 0), shift the rest
+      std::move(parked_.begin() + 1, parked_.end(), parked_.begin());
+      at = kParked - 1;
+    }
+    parked_[at] = {run_b_, run_epoch_, rows_seen_, run_shape_};
+  }
+  if (!keep) b.trim_runs();
   run_base_ = b.rows();
   run_cap_ = static_cast<std::size_t>(-1);
   for (RunCol& r : rc_) {
@@ -859,7 +904,9 @@ void ParsePlanExtractor::open_runs(RecordBatch& b) {
 
 // frugal: ISS-273  room for `rows` rows from run_base_ in every run column (at least doubling: amortized as push_back growth)
 void ParsePlanExtractor::grow_runs(RecordBatch& b, std::size_t rows) {
-  rows = std::max(rows, 2 * run_cap_);
+  // frugal: ISS-468  doubling the column, not only the room since the open: runs reopened at the batch's end (e.g. one extractor
+  // alternating between two batches) would otherwise reallocate and copy the whole column every few calls
+  rows = std::max(rows, run_base_ + 2 * run_cap_);
   run_cap_ = static_cast<std::size_t>(-1);
   for (RunCol& r : rc_) {
     b.grow_run(r, rows);
@@ -906,7 +953,7 @@ void ParsePlanExtractor::write_meta(RecordBatch& b, const StoreBinding& sb, std:
 ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Message& m, RecordBatch& b, const StoreBinding& sb, std::uint32_t row_tag,
                                                           std::span<const RowRef> rows, BatchReport& rep, std::size_t record,
                                                           const ScopeFill& sfill, const RowMeta& meta, bool msg,
-                                                          std::uint32_t parent_tag, std::uint32_t child_tag) {
+                                                          std::uint32_t parent_tag, std::uint32_t child_tag, bool row_children) {
   record_ = record;   // frugal: ISS-271
   const std::size_t nseg = m.segment_count();
   const std::size_t nrows = rows.empty() ? 1 : rows.size();
@@ -936,8 +983,13 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
     if (p != kNoSegment) role_[p] = 2;
   }
   // frugal: ISS-442  a row's children: the child-tag segments right after it (a row is never a child: rows were marked above)
-  for (std::size_t j = 0; child_tag && j < rows.size(); ++j)
+  for (std::size_t j = 0; child_tag && row_children && j < rows.size(); ++j)
     for (std::size_t s = rows[j].seg + 1; s < nseg && role_[s] == 0 && m.tag(s) == child_tag; ++s) role_[s] = 3;
+  // frugal: ISS-459  a parent's children: the child-tag segments right after a parent segment (before its first row)
+  const bool kids = child_tag && parent_tag;
+  for (std::size_t g = 0; kids && g < groups_.size(); ++g)
+    if (groups_[g].seg != kNoSegment)
+      for (std::size_t s = groups_[g].seg + 1; s < nseg && role_[s] == 0 && m.tag(s) == child_tag; ++s) role_[s] = 4;
 
   // frugal: ISS-267  own stream: begin(m) begins the message; a throw from here on (prepare, a fill callback, a column check) rolls
   // the anchor and the sender entry back to the mark (a message the caller had begun already stays begun: begin is idempotent)
@@ -980,6 +1032,9 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       }
     }
   }
+  // frugal: ISS-461  a call that does not write through the runs (extras, the append view, no run item, store_message) appends: a
+  // batch's open runs (another writer's, or ours from a call of another shape) are trimmed first, so no appender meets a run column
+  if (b.run_token() && !(!ex && !msg && runs_view_ && !rc_.empty())) [[unlikely]] b.trim_runs();
   // frugal: ISS-234  every segment is visited when its unbound fields go to extras or its name may be escaped (counted); otherwise
   // only the segments whose tag has items of the scopes in hand (store_segment does nothing for the others)
   // frugal: ISS-441  kNoExtras with store_unbound: every segment is visited too, its whole fields counted (count_whole_)
@@ -1042,15 +1097,21 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
     constexpr bool EX = decltype(kx)::value;
     std::size_t last_nr = 0;
     std::size_t nbuf = 0;   // rows buffered so far (a prefix: rows ascend)
+    // frugal: ISS-459  the extras of a parent's children, buffered from xbuf_[pend] until the parent's first row takes them
+    constexpr std::size_t kNoPend = static_cast<std::size_t>(-1);
+    std::size_t pend = kNoPend;
+    std::size_t cur_par = kNoSegment;   // the parent segment of the group in hand
     if constexpr (EX)
       for (std::size_t i = 0; i < nseg; ++i)
-        if (role_[i] != 1 && role_[i] != 3) last_nr = i;   // frugal: ISS-442  a child is stored with its row
+        if (role_[i] == 0 || role_[i] == 2) last_nr = i;   // frugal: ISS-442, ISS-459  a child is stored with its row / parent's row
     const auto replay = [&] {
-      xrow_.push_back(xbuf_.size());
+      xrow_.push_back(pend != kNoPend ? pend : xbuf_.size());
       for (std::size_t q = 0; q < nbuf; ++q) {
         replay_extras(b, xrow_[q], xrow_[q + 1]);   // frugal: ISS-438
         end_extras(b, sb.extras_col);
       }
+      if (pend != kNoPend) replay_extras(b, pend, xbuf_.size());   // frugal: ISS-459  into the open row: the parent's first
+      pend = kNoPend;
       nbuf = 0;
       xbuf_.clear();
       xrow_.clear();
@@ -1059,9 +1120,10 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       [[maybe_unused]] bool buf = false;
       if constexpr (EX) {
         buf = seg != kNoSegment && seg < last_nr;
-        if (!buf && nbuf) replay();
+        if (!buf && (nbuf || pend != kNoPend)) replay();
         if (buf) {
-          xrow_.push_back(xbuf_.size());
+          xrow_.push_back(pend != kNoPend ? pend : xbuf_.size());   // frugal: ISS-459  the parent's children's extras first
+          pend = kNoPend;
           ++nbuf;
         }
         xbuffer_ = buf;
@@ -1088,7 +1150,8 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       }
       if (seg != kNoSegment) {
         const TagIdx* ti = find_tag(m.tag(seg));
-        if (visit_all || (ti && (ti->scopes & 1u))) r.typed += store_segment(m, seg, b, sb, rep, record, 1u, EX, ti);
+        // frugal: ISS-466  row and message items: a message-scope item of the row tag takes the first row's field
+        if (visit_all || (ti && (ti->scopes & 3u))) r.typed += store_segment(m, seg, b, sb, rep, record, 3u, EX, ti);
         // frugal: ISS-442  the row's children, in message order: their row and message items, their extras in this row's
         for (std::size_t s = seg + 1; s < nseg && role_[s] == 3; ++s) {
           const TagIdx* tc = find_tag(m.tag(s));
@@ -1123,7 +1186,11 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       }
       if (role_[i] == 3) continue;   // frugal: ISS-442  stored with its row
       const bool par = role_[i] == 2;
+      const bool pchild = kids && role_[i] == 4;   // frugal: ISS-459  a parent's child: the parent's scopes, extras to its first row
+      // the parent's items settle after its last child (a parent-scope child item fills first)
+      const bool pend_settle = (par || pchild) && (!kids || i + 1 >= nseg || role_[i + 1] != 4);
       if (par) {
+        cur_par = i;
         for (const std::uint32_t k : by_scope_[StoreBinding::parent]) done_[k] = 0;
         scope_n_[StoreBinding::parent] = groups_[gi].count;   // frugal: ISS-234  this parent's rows
         if constexpr (!EX) {   // frugal: ISS-273
@@ -1133,15 +1200,23 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
       }
       // frugal: ISS-234  only a segment with items of this mask's scopes (B1: a row-tag segment outside the row list with only row
       // items, a segment of a tag with no item, ... is not visited), unless unbound fields or escaped names are kept (visit_all)
-      const unsigned mask = par ? 6u : 2u;
+      const unsigned mask = par || pchild ? 6u : 2u;
       const TagIdx* ti = find_tag(m.tag(i));
+      if constexpr (EX)
+        if (pchild) {   // frugal: ISS-459  buffered (xbuf_ from pend) for the parent's first row
+          if (pend == kNoPend) pend = xbuf_.size();
+          xbuffer_ = true;
+        }
       if constexpr (EX)   // frugal: ISS-438  a segment with nothing bound: its fields straight into the extras writer
         if (!ti && sb.store_unbound && !xbuffer_ && unbound_segment(m, i, b, sb, rep)) {
-          if (par) settle(StoreBinding::parent, i, groups_[gi++].count);   // frugal: ISS-440  e.g. an OBR with no item, rows of OBX
+          // frugal: ISS-440  e.g. an OBR with no item, rows of OBX
+          if (pend_settle) settle(StoreBinding::parent, cur_par, groups_[gi++].count);
           continue;
         }
       if (visit_all || (ti && (ti->scopes & mask))) r.typed += store_segment(m, i, b, sb, rep, record, mask, EX, ti);
-      if (par) settle(StoreBinding::parent, i, groups_[gi++].count);
+      if constexpr (EX)
+        if (pchild) xbuffer_ = false;
+      if (pend_settle) settle(StoreBinding::parent, cur_par, groups_[gi++].count);
     }
     if constexpr (EX)
       if (nbuf) replay();   // the last non-row segment came after every row

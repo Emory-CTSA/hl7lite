@@ -594,8 +594,15 @@ std::size_t ParsePlanExtractor::put_general(ParsePlanRef plan, std::string_view 
       case t_i64: if (s.have) b.append_i64(g.at, s.l); else b.append_null(g.at); break;
       case t_dec: if (s.have) b.append_dec(g.at, s.l, s.scale); else for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j); break;
       case t_code:
-        if (s.have) b.append_code(g.at, s.idx, s.idx == kCodeUnknown ? s.raw : std::string_view{});
-        else for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j);
+        // frugal: ISS-464  a token outside the table with invalid UTF-8: counted (bad_utf8), the cell null
+        if (s.have && s.idx == kCodeUnknown && !trusted_text_ && !valid_utf8(s.raw)) [[unlikely]] {
+          bad_utf8_run(m, s.raw, rep, record);
+          for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j);
+        } else if (s.have) {
+          b.append_code(g.at, s.idx, s.idx == kCodeUnknown ? s.raw : std::string_view{});
+        } else {
+          for (unsigned j = 0; j < 2; ++j) b.append_null(g.at + j);
+        }
         break;
       case t_tri:   // Tri: no -> 0, yes -> 1, anything else (token outside the table) -> 2 unknown
         if (s.have) b.append_tri(g.at, s.idx == static_cast<std::uint32_t>(Tri::no) ? 0 : s.idx == static_cast<std::uint32_t>(Tri::yes) ? 1 : 2);
