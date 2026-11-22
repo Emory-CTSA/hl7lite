@@ -387,6 +387,23 @@ void ParsePlanExtractor::set_ids(const Message& m) {
   return true;
 }
 
+// frugal: ISS-481
+// unbound_segment for a child of a buffered row (ISS-442): the same entries straight into the row buffer (xbuf_), as store_segment's
+// whole() buffers them, without store_segment's field scan. false = nothing done (a name that needs escaping). A function of its own:
+// unbound_segment's and store_segment's code (the inlined ExtrasRun::push) stay as they were.
+[[gnu::noinline]] bool ParsePlanExtractor::unbound_buffered(const Message& m, std::size_t i, const StoreBinding& sb, BatchReport& rep) {
+  const std::string_view name = m.segment_name(i);
+  if (!trusted_text_ && !valid_utf8(name)) return false;   // store_segment escapes it
+  const std::int32_t set_id = sets_[i];
+  const std::size_t n0 = xbuf_.size();
+  m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+    if (!f.empty()) xbuf_.push_back({name, f, sb.extras_col, set_id, static_cast<std::int32_t>(n), -1, -1, -1, true});
+  });
+  pushed_ += xbuf_.size() - n0;
+  rep.undecoded += xbuf_.size() - n0;
+  return true;
+}
+
 // frugal: ISS-231
 // Only items whose effective scope bit is set in `mask` may take a field (ISS-230; esc_ holds each item's scope). With !extras a field
 // that no eligible binding takes is skipped (its text is stored elsewhere) and put() runs without ExtraCtx.
@@ -1165,8 +1182,10 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
         // frugal: ISS-442  the row's children, in message order: their row and message items, their extras in this row's
         for (std::size_t s = seg + 1; s < nseg && role_[s] == 3; ++s) {
           const TagIdx* tc = find_tag(m.tag(s));
-          if constexpr (EX)   // frugal: ISS-438  nothing bound: straight into the extras writer, as in the segment loop
-            if (!tc && sb.store_unbound && !xbuffer_ && unbound_segment(m, s, b, sb, rep)) continue;
+          // frugal: ISS-438  nothing bound: straight into the extras writer, as in the segment loop (frugal: ISS-481: or, in a
+          // buffered row, the row buffer)
+          if constexpr (EX)
+            if (!tc && sb.store_unbound && (xbuffer_ ? unbound_buffered(m, s, sb, rep) : unbound_segment(m, s, b, sb, rep))) continue;
           if (visit_all || (tc && (tc->scopes & 3u))) r.typed += store_segment(m, s, b, sb, rep, record, 3u, EX, tc);
         }
       }

@@ -486,6 +486,7 @@ class ParsePlanExtractor {
                         std::int32_t comp0, std::int32_t sub0, std::string_view raw, bool trusted);
   void replay_extras(RecordBatch& b, std::size_t lo, std::size_t hi);   // frugal: ISS-438  buffered entries [lo, hi) (xbuf_)
   bool unbound_segment(const Message& m, std::size_t i, RecordBatch& b, const StoreBinding& sb, BatchReport& rep);   // frugal: ISS-438
+  bool unbound_buffered(const Message& m, std::size_t i, const StoreBinding& sb, BatchReport& rep);   // frugal: ISS-481
   // frugal: ISS-438  opening and closing the writer (about 300 instructions) pays off over about as many entries again: a call with fewer
   // entries (a bed row's) writes them through the batch's appender
   static constexpr std::uint32_t kXOpenAt = 8;

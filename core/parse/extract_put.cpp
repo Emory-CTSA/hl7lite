@@ -729,10 +729,26 @@ void ParsePlanExtractor::replay_extras(RecordBatch& b, std::size_t lo, std::size
     }
     return;
   }
+  // frugal: ISS-481  the writer for b (opened as write_extra opens it) written through a local copy, as unbound_segment does: its fields
+  // stay in registers across the entries; an entry for another batch or column goes through write_extra
+  if (lo == hi) return;
+  if (!xw_.col) xw_ = b.extras_open(xbuf_[lo].col), xw_b_ = &b;
+  ExtrasRun w = xw_;
   for (std::size_t e = lo; e < hi; ++e) {
     const XEntry& x = xbuf_[e];
-    write_extra(b, x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw, x.trusted);
+    if (xw_b_ != &b || x.col != w.index) [[unlikely]] {
+      xw_ = w;
+      write_extra(b, x.col, x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw, x.trusted);
+      w = xw_;
+      continue;
+    }
+    if (!x.trusted && !valid_utf8(x.seg)) {
+      xw_ = w;
+      extras_bad_utf8(x.col);
+    }
+    w.push(x.seg, x.set_id, x.field, x.rep0, x.comp0, x.sub0, x.raw);
   }
+  xw_ = w;
 }
 
 }  // namespace hl7core

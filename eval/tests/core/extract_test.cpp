@@ -5229,6 +5229,8 @@ std::uint64_t noextras_digest(const std::vector<string>& recs) {
 }  // namespace
 
 // frugal: verifies ISS-438
+// frugal: verifies ISS-481  large: each NTE is a buffered OBX row's child with nothing bound; its fields go straight into the row
+// buffer (unbound_buffered), not through store_segment: the digest is unchanged
 TEST_CASE("store: extras of the fixtures equal the appender path and the digests before the inline extras writer") {
   struct Gold {
     const char* name;
