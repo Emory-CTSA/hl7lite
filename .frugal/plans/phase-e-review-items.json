@@ -1,0 +1,22 @@
+[
+ {"ref": "$s1", "type": "issue", "title": "E-S1: Message index arrays share one capacity; Message not copyable", "tags": ["bug"],
+  "body": "Phase E review (docs/reviews/2026-11-22-phase-e-code-review.md). Separate reserves of seg_begin_/first_/seg_end_/seg_term_ let a re-parse into a copied Message overflow first_ by ~30 uint32 (C++ API only). Owner 2026-11-21: reserve all four to one capacity (scap = minimum) and delete Message copy; ASan regression test with a capacity sweep.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$s2", "type": "issue", "title": "E-S2: regex rewrite keeps dead-state pruning past the budget (sliding window)", "tags": ["bug"],
+  "body": "Phase E review. replace_all drops pruning when (len+1)*dw*8 exceeds the budget; a crafted long field can cost ~1e11 steps. Owner 2026-11-21: sliding window of rows; test: steps linear in text length past the budget.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$s3", "type": "issue", "title": "E-S3: max_message_bytes settable from the site profile, Python and the C ABI", "tags": ["bug"],
+  "body": "Phase E review. SessionOptions::max_message_bytes (ISS-397) is C++-only. Owner 2026-11-21: options.max_message_bytes in the site profile, a Python Session keyword overriding it, and an additive ABI 8 session option call; docs and tests (longer message -> errors.too_large + one message_error row).", "links": {"part_of": ["$rv"]}},
+ {"ref": "$s4", "type": "issue", "title": "E-S4: dispatch rules reuse the per-message first index on a memo miss", "tags": ["bug"],
+  "body": "Phase E review. On a memo miss Resolver::kind_for scans every segment per rule field (O(OBRs x rules x segments)). Fix: pass the resolved first indexes or cache them per Message::generation(); test cost linear in OBRs.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$s5", "type": "issue", "title": "E-S5: size_t arithmetic in the segment-head tail check", "tags": ["bug"],
+  "body": "Phase E review. message.cpp:159 `sb[hc-1] + 4 > n` wraps in uint32 for bodies >= 2^32-3 bytes; read up to 3 bytes past the buffer. Fix: std::size_t{sb[hc-1]} + 4 > n.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$i1", "type": "issue", "title": "E-I1: A17 pairs a PV1 with the PID before it, not by ordinal", "tags": ["bug"],
+  "body": "Phase E review, follow-up to ISS-439. MSH EVN PID PID PV1 gives patient 1 patient 2's bed. Fix: a PV1 belongs to a pair only between that pair's PID and the next PID; else null bed + missing_segment; test.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$i2", "type": "issue", "title": "E-I2: rowmap: C++ test-only changes time no gate rows", "tags": ["bug"],
+  "body": "Phase E review. eval/tests/core/ matches no rowmap rule and classifies as all. Fix: add it to the not-timed rule; test classify(extract_test.cpp) -> no class.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$i3", "type": "issue", "title": "E-I3: pstat exits with one line when an event is not counted", "tags": ["bug"],
+  "body": "Phase E review. <not counted>/<not supported> perf lines lead to KeyError mid-gate. Fix: check once before sizing and exit with one line naming the event; test.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$i4", "type": "issue", "title": "E-I4: Validator sizes its issue array to the message, counts names once", "tags": ["bug"],
+  "body": "Phase E review. Validator.validate allocates and zero-fills max_issues entries per call and recounts code names. Fix: size to min(max_issues, body bytes/2+1); count names once.", "links": {"part_of": ["$rv"]}},
+ {"ref": "$rv", "type": "issue", "title": "Phase E code review 2026-11-22 (Fable) findings", "tags": ["task"],
+  "body": "docs/reviews/2026-11-22-phase-e-code-review.md: 5 security, 4 implementation findings; owner walkthrough 2026-11-21: all fixed in phase E before the gates.", "links": {"part_of": ["DES-053"]}}
+]
