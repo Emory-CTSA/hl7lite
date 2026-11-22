@@ -80,6 +80,7 @@ def test_outputs_dropped_on_another_thread_while_the_session_takes(prof):
 
     def add_all():
         s.reset_stream()
+        s.reset_adt_state()   # ISS-476: each pass from no state, so each gives the same patient_to_bed rows
         for m in msgs:
             s.add(m)
 

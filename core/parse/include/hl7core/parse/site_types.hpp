@@ -42,7 +42,7 @@ namespace hl7core {
   X(period_unit, 0) /* counted (ISS-143): a period OBX whose OBX-6 unit is unknown or whose value is not a positive period (null) */ \
   X(skipped_obx, 0) /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */ \
   X(too_large, 1) /* reject (ISS-397): a message over SessionOptions::max_message_bytes (opt-in), before any parse */ \
-  X(duplicate_segment, 0) /* counted (ISS-439): a repeated MSH, PID, PV1 or EVN whose values are not extracted (an A17's second PID/PV1 pair is), per segment */ \
+  X(duplicate_segment, 0) /* counted (ISS-439), per segment: a bed message's repeated MSH, PID, PV1 or EVN (values not extracted); an ADT message's repeated MSH or a pair's second MRG (ISS-478: a repeated PID/PV1/EVN of an ADT message is a pair or event of its own) */ \
   X(mrg_ignored, 0) /* counted (ISS-439): an MRG segment of an ADT message (A34/A40 merges are not applied), per segment */
 // frugal: ISS-225
 enum class SessionErr : int {
@@ -110,18 +110,25 @@ struct SessionReport {
     // null_pid: 0 since ISS-145 (an observation without a pid is dropped, counted dropped_no_pid); kept for ABI 5
     std::uint64_t obs = 0, null_pid = 0, null_time = 0;
     std::uint64_t dropped_no_pid = 0, pid_conflict = 0;  // frugal: ISS-145
+    // frugal: ISS-476  obs counts observations seen; rows the change rows stored (REQ-079); unchanged: an observation that repeats
+    // the current mapping (or has no bed, or ends no stay); stale: older than the entry of the same source; displaced: an occupant
+    // ended by another patient in its bed; merge_conflict (ISS-477): a merge whose survivor has a bed of its own
+    std::uint64_t rows = 0, unchanged = 0, stale = 0, displaced = 0, merge_conflict = 0;
   } patient_to_bed;
+  // frugal: ISS-476  gauges of the ADT state after the last message (3.3): patients in a bed, alias entries
+  std::uint64_t adt_patients = 0, adt_aliases = 0;
 };
 
 // frugal: ISS-242  the counters a SessionOutcome reports, read before and after one message: WarnSnap::of(r) before add(), then
 // diff(r, o.err, o.warn, o.patient_to_bed) after it.
 // frugal: ISS-294  four counters only: a reject raises its own counter by exactly 1 and sets o.err, so `errors` comes from the outcome
 struct WarnSnap {
-  static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, patient_to_bed.obs
+  // ISS-476: patient_to_bed = the rows stored (patient_to_bed.rows; the batch's rows), no longer the observations (obs)
+  static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, patient_to_bed.rows
   std::array<std::uint64_t, kN> v{};
   static WarnSnap of(const SessionReport& r) {
     return {{r.patient_to_bed.dropped_no_pid, r.patient_to_bed.pid_conflict, r.errors[static_cast<std::size_t>(SessionErr::no_period)],
-             r.errors[static_cast<std::size_t>(SessionErr::unknown_kind)], r.patient_to_bed.obs}};
+             r.errors[static_cast<std::size_t>(SessionErr::unknown_kind)], r.patient_to_bed.rows}};
   }
   // The deltas since *this, into warn[kWarnCount] and p2b; a reject (err) counts 1 in errors.
   void diff(const SessionReport& r, SessionErr err, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& p2b) const {
@@ -160,12 +167,19 @@ void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
     if (r.time[static_cast<std::size_t>(i)]) t.emplace_back(time_counter_name(i), v(r.time[static_cast<std::size_t>(i)]));
   flush("time");
   const auto& p = r.patient_to_bed;
+  fn("patient_to_bed", std::string_view("displaced"), v(p.displaced));   // frugal: ISS-476  displaced, merge_conflict, rows, stale, unchanged
   fn("patient_to_bed", std::string_view("dropped_no_pid"), v(p.dropped_no_pid));
+  fn("patient_to_bed", std::string_view("merge_conflict"), v(p.merge_conflict));
   fn("patient_to_bed", std::string_view("null_pid"), v(p.null_pid));
   fn("patient_to_bed", std::string_view("null_time"), v(p.null_time));
   fn("patient_to_bed", std::string_view("obs"), v(p.obs));
   fn("patient_to_bed", std::string_view("pid_conflict"), v(p.pid_conflict));
-  fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321  appended last: earlier counter indexes unchanged
+  fn("patient_to_bed", std::string_view("rows"), v(p.rows));
+  fn("patient_to_bed", std::string_view("stale"), v(p.stale));
+  fn("patient_to_bed", std::string_view("unchanged"), v(p.unchanged));
+  fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321
+  fn("adt_state", std::string_view("aliases"), v(r.adt_aliases));   // frugal: ISS-476  gauges, a group of its own, last
+  fn("adt_state", std::string_view("patients"), v(r.adt_patients));
 }
 
 // The batches of take(): bed kinds in site `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
@@ -199,7 +213,7 @@ struct SessionOutcome {
   std::size_t rows = 0;  // bed and adt_event rows stored (patient_to_bed rows not included)
   std::string control_id;
   // frugal: ISS-242  this message's counts (deltas of the report counters around add(); a reject counts 1 in errors)
-  std::int64_t patient_to_bed = 0;                    // patient_to_bed rows stored
+  std::int64_t patient_to_bed = 0;                    // patient_to_bed rows stored (ISS-476: one per change; report patient_to_bed.rows)
   std::array<std::int64_t, kWarnCount> warn{};        // by WarnKind
 };
 

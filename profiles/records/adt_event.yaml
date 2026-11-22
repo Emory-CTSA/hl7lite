@@ -1,8 +1,8 @@
 schema_version: 1
 kind: adt_event
 common: bed_common
-record_version: 3
-fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)
+record_version: 4
+fields:   # one row per PID/PV1 pair of an ADT message, one per EVN without a pair (ISS-474; docs/HL7CORE_PY.md 3.6)
   - {name: event_code, type: string, doc: "MSH-9 component 2, else EVN-1 (DV-24)"}
   - {name: event_time_ns, type: timestamp_ns, nullable: true, unit: ns, doc: "EVN-2 event time, UTC"}
   - {name: event_tz_offset_min, type: int16, nullable: true, unit: min, doc: "source UTC offset of event_time_ns"}
@@ -15,3 +15,14 @@ fields:   # one row per ADT message (docs/HL7CORE_PY.md 3.6)
   - {name: prior_bed_id, type: string, nullable: true, doc: "PV1-6 bed (recipe pv1_3)"}
   - {name: prior_bed_raw, type: string, nullable: true, source: PV1-6, doc: "PV1-6 W"}
   - {name: kind, type: string, doc: "the site message kind (dispatch) of the row, e.g. adt (ISS-445; appended in ABI 8)"}
+  # ISS-475 (REQ-078; appended in ABI 8, record_version 4): the MRG of the row's pair, PV1-50, the EVN ordinal
+  - {name: mrg_patient_id, type: string, nullable: true, doc: "MRG-1 prior patient identifier (recipe pid_3): the key a merge uses"}
+  - {name: mrg_patient_id_raw, type: string, nullable: true, source: MRG-1, doc: "MRG-1 W prior patient identifier list"}
+  - {name: mrg_account, type: string, nullable: true, source: MRG-3, doc: "MRG-3 W prior patient account number"}
+  - {name: mrg_visit, type: string, nullable: true, source: MRG-5, doc: "MRG-5 W prior visit number"}
+  - {name: mrg_alt_visit, type: string, nullable: true, source: MRG-6, doc: "MRG-6 W prior alternate visit ID"}
+  - {name: mrg_alt_patient_id, type: string, nullable: true, source: MRG-2, doc: "MRG-2 W prior alternate patient ID (withdrawn 2.7+)"}
+  - {name: mrg_ext_patient_id, type: string, nullable: true, source: MRG-4, doc: "MRG-4 W prior patient ID, external (withdrawn 2.7+)"}
+  - {name: mrg_name, type: string, nullable: true, source: MRG-7, doc: "MRG-7 W prior patient name"}
+  - {name: alt_visit_id, type: string, nullable: true, source: PV1-50, doc: "PV1-50 W alternate visit ID"}
+  - {name: evn_seq, type: int32, doc: "ordinal of the row's EVN in the message, 0-based (0 when one EVN or none)"}

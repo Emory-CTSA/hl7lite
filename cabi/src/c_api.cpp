@@ -746,6 +746,15 @@ void hl7c_session_reset_stream(hl7c_session* s) {
   });
 }
 
+// frugal: ISS-479
+void hl7c_session_reset_adt_state(hl7c_session* s) {
+  guard([&]() -> void {
+  if (!s) return;
+  s->rb.reset_adt_state();
+  s->counters_stale = true;   // the adt_state gauges change
+  });
+}
+
 // frugal: ISS-132
 hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_t n) {
   return guard([&]() -> hl7c_status {

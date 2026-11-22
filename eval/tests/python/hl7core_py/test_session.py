@@ -93,8 +93,10 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
     a = out.adt_events.to_row_dicts()[0]
     assert (a["event_code"], a["patient_id"]) == ("A01", "MRN0000001")
     p2b = out.patient_to_bed.to_row_dicts()
-    assert [r["source"] for r in p2b] == [1, 1, 1, 0]
-    assert p2b[-1]["control_id"] == "SYNADT1"
+    # frugal: verifies ISS-476  one patient in one bed: the first observation starts the stay, the other three are unchanged
+    assert [(r["source"], r["change"], r["prior_bed_raw"]) for r in p2b] == [(1, 0, None)]
+    p = s.report().patient_to_bed
+    assert (p["obs"], p["rows"], p["unchanged"]) == (4, 1, 3)
 
 
 # frugal: verifies ISS-132
@@ -140,7 +142,8 @@ def test_pid_conflict_counts_and_warns_both_observations_kept(prof):
     out = s.take()
     p = out.patient_to_bed.to_row_dicts()
     assert [(r["source"], r["patient_id"]) for r in p] == [(1, "MRN7"), (2, "OBXMRN")]
-    # no PID segment: the OBX-code observation stands on its own id
+    # no PID segment: the OBX-code observation stands on its own id (a new session: in this one it is unchanged, ISS-476)
+    s = hc.Session(prof)
     with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
         s.add(oru(obx=codes, pid=False))
     out = s.take()
@@ -264,10 +267,43 @@ def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
     out = s.take()
     assert [r["patient_id"] for r in out.adt_events.to_row_dicts()] == ["MRN7", "MRN8"]
     assert [r["bed_id"] for r in out.patient_to_bed.to_row_dicts()] == ["T434-01", "T435-01"]
-    s.add("\r".join([adt("A01"), *second]))   # not an A17: PID and PV1 repeated, ignored
-    s.add(adt("A40") + "\rMRG|OLD9")
+    o = s.add("\r".join([adt("A01"), *second]))   # frugal: verifies ISS-478  not an A17: the repeat is a pair of its own (REQ-082)
+    assert o.rows == 2
+    s.add(adt("A40") + "\rMRG|OLD9")   # frugal: verifies ISS-477  a merge event: the MRG is applied, not counted
+    s.add(adt("A39") + "\rMRG|OLD8")   # not applied (Q5): counted
     e = s.report().errors
-    assert (e["duplicate_segment"], e["mrg_ignored"]) == (2, 1)
+    assert (e.get("duplicate_segment", 0), e["mrg_ignored"]) == (0, 1)
+
+
+# frugal: verifies ISS-476
+# frugal: verifies ISS-477
+# frugal: verifies ISS-479
+def test_patient_to_bed_changes_merges_and_reset_adt_state(prof):
+    s = hc.Session(prof)
+
+    def rows(m):   # the patient_to_bed rows the message stores
+        before = s.report().patient_to_bed["rows"]
+        assert s.add(m).error is None
+        return s.report().patient_to_bed["rows"] - before
+
+    assert rows(adt("A01")) == 1   # start
+    assert rows(adt("A08")) == 0   # the same bed: no row
+    assert rows(adt("A02", bed="EUH-4TN-T435", ts="20240102040405-0500")) == 1   # move
+    merge = adt("A40", mrn="MRN9", ts="20240102050405-0500").replace("PV1|1|I|EUH-4TN-T434", "MRG|MRN7")
+    assert rows(merge) == 1   # MRN7's stay is MRN9's now
+    out = s.take()
+    p = out.patient_to_bed.to_row_dicts()
+    assert [(r["change"], r["patient_id"], r["prior_patient_id"], r["prior_bed_raw"]) for r in p] == [
+        (0, "MRN7", None, None), (1, "MRN7", None, "EUH-4TN-T434"), (3, "MRN9", "MRN7", None)]
+    a = out.adt_events.to_row_dicts()
+    assert (a[-1]["mrg_patient_id"], a[-1]["mrg_patient_id_raw"], a[-1]["evn_seq"]) == ("MRN7", "MRN7", 0)
+    r = s.report()
+    assert (r.patient_to_bed["rows"], r.patient_to_bed["unchanged"]) == (3, 2)   # the A40's own PV1-less pair: no bed
+    assert (r["adt_state"]["patients"], r["adt_state"]["aliases"]) == (1, 1)
+    assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102060405-0500")) == 0   # MRN7 is MRN9: unchanged
+    s.reset_adt_state()
+    assert s.report()["adt_state"]["patients"] == 0
+    assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102070405-0500")) == 1
 
 
 # frugal: verifies ISS-453
@@ -690,15 +726,17 @@ def test_batch_path_per_message_overhead_guard(prof):
 
 # frugal: verifies ISS-142
 def test_pid_recipes_are_total_and_pid5_selects_the_legal_name(prof):
-    s = hc.Session(prof)
     base = adt()
-    s.add(base.replace("MRN7", "123^^^HOSP^MR^FAC").replace("DOE^JANE", "DOE^JANE^Q"))  # CX 6 comps, XPN 3 comps
-    s.add(base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN^Z^^^^L"))                      # L repetition wins
-    s.add(base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN"))                             # no L: the first
-    r = s.take().patient_to_bed.to_row_dicts()
+    r = []
+    for m in (base.replace("MRN7", "123^^^HOSP^MR^FAC").replace("DOE^JANE", "DOE^JANE^Q"),  # CX 6 comps, XPN 3 comps
+              base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN^Z^^^^L"),                      # L repetition wins
+              base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN")):                            # no L: the first
+        s = hc.Session(prof)   # a session each: in one, the same patient and bed again is no change (ISS-476)
+        s.add(m)
+        r += s.take().patient_to_bed.to_row_dicts()
+        assert s.report().errors.get("recipe", 0) == 0
     assert [(x["patient_id"], x["family_name"], x["given_name"], x["middle_initial"]) for x in r] == [
         ("123", "DOE", "JANE", "Q"), ("MRN7", "LEE", "ANN", "Z"), ("MRN7", "ALIAS", "A", None)]
-    assert s.report().errors.get("recipe", 0) == 0
 
 
 # frugal: verifies ISS-143

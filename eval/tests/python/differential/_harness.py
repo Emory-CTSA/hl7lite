@@ -143,6 +143,32 @@ PAT_MAP = {"hospital": "hospital", "bed_unit": "bed_unit", "bed_id": "bed_id", "
            "middle_initial": "middle_initial", "start_t": "time_ns", "end_t": None}
 
 
+_END, _PLANNED = {"A03", "A11"}, {"A05", "A14", "A15", "A16", "A25", "A26", "A27", "A38"}
+
+
+def _event(r):
+    """The ADT event (MSH-9 component 2) of a baseline result, else None."""
+    t = r["rows"][0].get("hl7_type") if r.get("rows") else None
+    return t[1] if isinstance(t, (list, tuple)) and len(t) > 1 else None
+
+
+# frugal: ISS-476
+def collapse(pats, event=None):
+    """A baseline's patient observations of ONE message under hl7core's change rule (ISS-476, Q6), as a fresh Session sees them:
+    an end (A03, A11) or a planned event has no stay to change; an observation without a bed is no change; a patient seen
+    again in the same bed is unchanged. What is left is comparable with hl7core's patient_to_bed rows (one per change)."""
+    if event in _END or event in _PLANNED:
+        return []
+    cur, out = {}, []
+    for p in pats:
+        bed = (p.get("hospital"), p.get("bed_unit"), p.get("bed_id"))
+        if not any(bed) or cur.get(p.get("pid")) == bed:
+            continue
+        cur[p.get("pid")] = bed
+        out.append(p)
+    return out
+
+
 def service_name(service):
     """OBR-4 component 2 of the first repetition (the baselines' msg_type) from the hl7core `service` whole field."""
     parts = (service or "").split("~", 1)[0].split("^")
@@ -183,7 +209,7 @@ def diff(r, c):
                 out.append((k, v, b.get("samples", b.get("value", "<absent>"))))
             else:
                 out.append((k, v, "<unmapped>"))
-    pats = r["pats"] or []
+    pats = collapse(r["pats"] or [], _event(r))
     if len(pats) != len(c["p2b"]):
         out.append(("n_pats", len(pats), len(c["p2b"])))
     for a, b in zip(pats, c["p2b"]):

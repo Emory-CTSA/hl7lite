@@ -29,6 +29,16 @@ CREATE TABLE adt_event (
   prior_bed_id text,
   prior_bed_raw text,
   kind text,
+  mrg_patient_id text,
+  mrg_patient_id_raw text,
+  mrg_account text,
+  mrg_visit text,
+  mrg_alt_visit text,
+  mrg_alt_patient_id text,
+  mrg_ext_patient_id text,
+  mrg_name text,
+  alt_visit_id text,
+  evn_seq int,
   PRIMARY KEY (control_id, seq)
 );
 
@@ -170,6 +180,9 @@ CREATE TABLE patient_to_bed (
   event_code text,
   patient_id_pid text,
   patient_id_obx text,
+  change smallint,
+  prior_patient_id text,
+  prior_bed_raw text,
   PRIMARY KEY (control_id, seq)
 );
 

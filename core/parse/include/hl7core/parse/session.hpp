@@ -76,6 +76,10 @@ class Session {
   // to keep it. frugal: ISS-415
   const Outcome& add(std::string_view msg, std::int64_t source_offset = 0);
   void reset_stream();     // a new fold-resolution stream (a new file); the session starts with none. frugal: REQ-020
+  // frugal: ISS-476  a new ADT state (patient_to_bed change detection, merges): the current patient-to-bed map and the alias maps are
+  // cleared, so each patient's next observation is a start row. take(), reset_stream() and reset_report() keep the state: it
+  // belongs to one ordered stream of messages (one Session per stream; plan adt-mrg 3.4, 3.5)
+  void reset_adt_state();
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
   void set_debug_log(void (*fn)(void* user, const char* line), void* user);
   SessionOutputs take();       // the batches so far; the session starts new ones

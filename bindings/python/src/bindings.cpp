@@ -735,6 +735,7 @@ NB_MODULE(_core, m) {
                               hl7py::owned_array<int64_t>(std::move(warn), {n, static_cast<size_t>(HL7C_WARN_COUNT)}));
       }, nb::arg("messages"), nb::arg("source_offsets") = nb::none(), nb::arg("base") = 0)
       .def("reset_stream", [](Session& s) { s.check_idle(); hl7c_session_reset_stream(s.s); })
+      .def("reset_adt_state", [](Session& s) { s.check_idle(); hl7c_session_reset_adt_state(s.s); })   // frugal: ISS-479
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
         s.check_idle();   // frugal: ISS-463

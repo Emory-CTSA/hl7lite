@@ -240,7 +240,8 @@ static void flow_session(const char* profile, int64_t plen, const char* dir) {
   EXPECT(o.error == HL7C_SESSION_PARSE);
   int32_t ncounters = 0;
   EXPECT(counter(s, "messages", &ncounters) == 6 && ncounters > 10);
-  EXPECT(counter(s, "patient_to_bed.obs", NULL) == p2b && p2b >= 2);
+  /* ISS-476 (a behavior change inside ABI 8, docs/ABI_CHANGES.md): patient_to_bed rows are changes; outcome.patient_to_bed = rows */
+  EXPECT(counter(s, "patient_to_bed.rows", NULL) == p2b && p2b >= 1 && counter(s, "patient_to_bed.obs", NULL) >= 2);
   EXPECT(counter(s, "errors.parse", NULL) == 1);
   EXPECT(counter(s, "rows.adt", NULL) == 1 && counter(s, "rows.vitals", NULL) > 0);
   { const char* cn = NULL; int64_t val = 0;

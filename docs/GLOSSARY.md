@@ -19,6 +19,9 @@ Status: `decided` (owner, 2026-10-31), `proposed` (from docs/API_REVIEW.md, awai
 | `hl7c_code` | `hl7c_result` | the enum of `hl7c_status.code` (R9) | decided (owner, 2026-11-07; ABI 6, ISS-208) |
 | extras_table (Batch method) | segment_field_table | returns the selected (segment, field) raw-text entries of the `extras` column as one row per set_id and one column per field | done (ISS-241: `hl7core_bench.segment_field_table`; not product API) |
 | `KindSpec::output`, `kKindOutputKey`, `bed_schema_kind` | `KindSpec::record`, `kKindRecordKey`, `record_id_for_name` | the record a kind writes; the generated record id of a record name (-1 if none) | decided (owner, 2026-11-17; ISS-360) |
+| (new) | pair | one PID of an ADT message with the MRG and PV1 that follow it (before the next PID); one adt_event row each (ISS-474) | decided (owner, 2026-11-22; ISS-470) |
+| (new) | ADT state | a Session's current patient-to-bed map and the alias maps of merged identifiers, kept across messages (ISS-476) | decided (owner, 2026-11-22; ISS-470) |
+| patient_to_bed observation (as a row) | change row | one patient_to_bed row: a start, move, end or merge of the patient-to-bed mapping (ISS-476); "observation" stays the input counted `patient_to_bed.obs` | decided (owner, 2026-11-22; ISS-470) |
 
 ## Identifier forms (owner, 2026-11-17; ISS-200, ISS-359)
 - parse_plan: C++ and Python identifiers spell `ParsePlan*` / `parse_plan_*` (`PlanEntry` -> `ParsePlanEntry`, `PlanRef` ->

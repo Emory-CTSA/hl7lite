@@ -287,8 +287,9 @@ typedef struct hl7c_outcome {
   const char* control_id;  /* MSH-10, same lifetime */
   int64_t control_id_len;
   int32_t error;           /* HL7C_SESSION_OK or a reject code */
-  int64_t rows;            /* bed and adt_event rows stored (patient_to_bed observations not included) */
-  int64_t patient_to_bed;  /* patient_to_bed observations stored */
+  int64_t rows;            /* bed and adt_event rows stored (patient_to_bed rows not included) */
+  int64_t patient_to_bed;  /* patient_to_bed rows stored (ISS-476: one per change of the patient-to-bed mapping, counter
+                              patient_to_bed.rows; the observations are counter patient_to_bed.obs) */
   int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
 } hl7c_outcome;
 
@@ -304,6 +305,10 @@ HL7C_API hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* m
  * (hl7core/io/split.h, hl7io_split_buffer, in the source tree under tools/io). */
 /* Starts a new DST fold-resolution stream (a new file); a session starts with none. */
 HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
+/* frugal: ISS-479  Clears the ADT state (ISS-476, ABI 8 addition): the current patient-to-bed map and the merge aliases, so each
+ * patient's next observation is a patient_to_bed start row. take, reset_stream and reset_report keep the state: it belongs to one
+ * ordered stream of messages (one session per stream). NULL s: nothing. */
+HL7C_API void hl7c_session_reset_adt_state(hl7c_session* s);
 /* Moves the batches out: n must be bed_count + HL7C_SESSION_TAKE_FIXED, else HL7C_E_RANGE. out[i] for i < bed_count = the
  * batch of bed kind i, then adt_event, patient_to_bed, message_unrouted, message_error. Each is a new batch the caller
  * frees; the session starts new, empty ones. A freed batch's buffers go back to its session for a later take to reuse
@@ -317,10 +322,12 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
  *   none: ISS-223, ABI 6 additive); rows.<site kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
- *   patient_to_bed.{dropped_no_pid,null_pid,null_time,obs,pid_conflict} (null_pid is 0 since ISS-145; dropped_no_pid: an
- *   observation without a patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and
- *   different); bad_utf8 (no group, last: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive).
- *   *name is valid until the next add, take or reset_report. */
+ *   patient_to_bed.{displaced,dropped_no_pid,merge_conflict,null_pid,null_time,obs,pid_conflict,rows,stale,unchanged} (null_pid
+ *   is 0 since ISS-145; dropped_no_pid: an observation without a patient id from its own source, not stored; pid_conflict: PID-3
+ *   and OBX mrn both non-empty and different; ISS-476, ABI 8 additive: obs counts the observations seen, rows the rows stored,
+ *   one per change of the patient-to-bed mapping, unchanged/stale/displaced/merge_conflict as docs/HL7CORE_PY.md 3.7);
+ *   bad_utf8 (no group: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive); adt_state.{aliases,patients}
+ *   (ISS-476, last: gauges of the ADT state after the last message). *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 /* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that

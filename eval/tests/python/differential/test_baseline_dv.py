@@ -296,7 +296,7 @@ PINS = {
         '0.2.0': ('vitals', 2, ['P1', 'OBXMRN'], {'pid': 'P1'}),
         # ISS-145 (DV-11 done): both observations kept with their source; the disagreement is counted (and warned)
         'core': ('vitals', None, 2, ['P1', 'OBXMRN'], {'patient_id': 'P1', 'patient_id_obx': 'OBXMRN', 'patient_id_pid': 'P1', 'source': 1},
- {'patient_to_bed': {'obs': 2, 'pid_conflict': 1}}),
+ {'patient_to_bed': {'obs': 2, 'pid_conflict': 1, 'rows': 2}}),
     },
     # DV-12
     'empty_pid_only': {
@@ -313,7 +313,7 @@ PINS = {
         '0.2.0': ('vitals', 2, ['', 'OBXMRN'], {'pid': ''}),
         # ISS-145 (DV-12 done, O-5): the PID observation is dropped, the OBX-code one stands on its own id
         'core': ('vitals', None, 2, ['OBXMRN'], {'patient_id': 'OBXMRN', 'patient_id_obx': 'OBXMRN', 'patient_id_pid': None},
- {'patient_to_bed': {'dropped_no_pid': 1, 'obs': 1}}),
+ {'patient_to_bed': {'dropped_no_pid': 1, 'obs': 1, 'rows': 1}}),
     },
     # DV-13
     'profile_names': {
@@ -476,14 +476,15 @@ PINS = {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('vitals', None, 1, ['P1'], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
+        # ISS-476: no bed is no change of the patient-to-bed mapping: no patient_to_bed row (counted unchanged)
+        'core': ('vitals', None, 1, [], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
     },
     # DV-23
     'adt_missing_pv1': {
         '0.1.0': ('err', 'ValueError'),
         '0.1.5': ('err', 'ValueError'),
         '0.2.0': ('err', 'ValueError'),
-        'core': ('adt', None, 1, ['P1'], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
+        'core': ('adt', None, 1, [], {'bed_id': None}, {'errors': {'missing_segment': 1}}),
     },
     # DV-24
     'event_msh_vs_evn': {
@@ -509,15 +510,16 @@ PINS = {
         '0.2.0': ('vitals', 1, ['P1', ''], {'pid': 'P1', 'visit_id': 'VPV'}),
         'core': ('vitals', None, 1, ['P1'], {'patient_id': 'P1', 'patient_id_raw': 'P1', 'visit_id': 'VPV', 'visit_id_pv119': 'VPV',
                                              'patient_name': 'LEE^ANN', 'event_code': None, 'bed_raw': 'EUH-4TN-T434'},
-                 {'patient_to_bed': {'obs': 1}}),
+                 {'patient_to_bed': {'obs': 1, 'rows': 1}}),
     },
     # DV-25
     'p2b_adt_event_code': {  # ISS-144 (F11): the ADT event code on the patient_to_bed row (a discharge is distinguishable)
         '0.1.0': ('adt', 1, ['P1'], {'pid': 'P1', 'hl7_type': ['ADT', 'A03']}),
         '0.1.5': ('adt', 1, ['P1'], {'pid': 'P1', 'hl7_type': ['ADT', 'A03']}),
         '0.2.0': ('adt', 1, ['P1'], {'pid': 'P1', 'hl7_type': ['ADT', 'A03']}),
-        'core': ('adt', None, 1, ['P1'], {'event_code': 'A03', 'patient_id_raw': 'P1', 'patient_name': 'LEE^ANN'},
-                 {'patient_to_bed': {'obs': 1}}),
+        # ISS-476: an A03 alone has no stay to end (no row, unchanged); after a start it is an end row with event_code A03
+        'core': ('adt', None, 1, [], {'event_code': 'A03', 'patient_id_raw': '<absent>', 'patient_name': '<absent>'},
+                 {'patient_to_bed': {'obs': 1, 'unchanged': 1}}),
     },
     # DV-26
     'bed_raw_patient_class': {
@@ -567,7 +569,7 @@ PINS = {
         '0.1.0': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
         '0.1.5': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
         '0.2.0': ('vitals', 1, ['P1', ''], {'pid': 'P1'}),
-        'core': ('vitals', None, 1, ['P1'], {'patient_id': 'P1'}, {'patient_to_bed': {'obs': 1}}),
+        'core': ('vitals', None, 1, ['P1'], {'patient_id': 'P1'}, {'patient_to_bed': {'obs': 1, 'rows': 1}}),
     },
     # DV-37
     'orm_message': {
@@ -623,9 +625,22 @@ def test_dv09_dv10_dv25_baseline_stays(v):
 
 # frugal: verifies ISS-133
 def test_dv09_dv10_dv25_core_has_no_stays():
-    """DV-09/10/25: hl7core keeps one patient_to_bed row per ADT, each with its own visit_id and time."""
-    assert H.core_seq(*STAY_SEQ) == [("P1", "V1", "T434-01", E0), ("P2", "V1", "T434-01", E0 + 600 * 10**9),
-                                     ("P1", "V1", "T434-01", E0 + 1200 * 10**9), ("P1", "V2", "T434-01", E0 + 1800 * 10**9)]
+    """DV-09/10/25: hl7core keeps no stays, one patient_to_bed row per change (ISS-476): P1 starts; P2 in the bed ends P1 (displaced)
+    and starts; P1 back ends P2 and starts; a new visit_id alone is no change."""
+    assert H.core_seq(*STAY_SEQ) == [("P1", "V1", "T434-01", E0), ("P1", "V1", "T434-01", E0 + 600 * 10**9),
+                                     ("P2", "V1", "T434-01", E0 + 600 * 10**9), ("P2", "V1", "T434-01", E0 + 1200 * 10**9),
+                                     ("P1", "V1", "T434-01", E0 + 1200 * 10**9)]
+
+
+# frugal: verifies ISS-476
+def test_collapse_applies_the_change_rule_to_baseline_observations():
+    """Q6: the baseline's per-observation rows of one message, collapsed as hl7core's patient_to_bed (no bed, repeats, ends)."""
+    bed = {"hospital": "EUH", "bed_unit": "4TN", "bed_id": "T434-01"}
+    p1, p2, nobed = dict(bed, pid="P1"), dict(bed, pid="P2"), {"pid": "P1", "hospital": "", "bed_unit": "", "bed_id": ""}
+    assert H.collapse([p1, p1, nobed, p2], "A01") == [p1, p2]
+    assert H.collapse([p1], "A03") == [] and H.collapse([p1], "A05") == []
+    assert H.collapse([p1, dict(p1, pid="")]) == [p1, dict(p1, pid="")]   # DV-12: an empty pid stays a difference
+    assert H._event({"rows": [{"hl7_type": ["ADT", "A11"]}]}) == "A11" and H._event({"rows": []}) is None
 
 
 _VERIFY = ("from hl7lite.hl7_io import read_hl7_file\n"

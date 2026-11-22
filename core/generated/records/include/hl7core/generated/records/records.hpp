@@ -81,6 +81,16 @@ inline constexpr ColumnDesc adt_event_columns[] = {
     {"prior_bed_id", HL7C_T_STRING, HL7C_T_STRING, true},
     {"prior_bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
     {"kind", HL7C_T_STRING, HL7C_T_STRING, false},
+    {"mrg_patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_patient_id_raw", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_account", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_visit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_alt_visit", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_alt_patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_ext_patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"mrg_name", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"alt_visit_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"evn_seq", HL7C_T_INT32, HL7C_T_INT32, false},
 };
 
 inline constexpr ColumnDesc alarm_columns[] = {
@@ -218,6 +228,9 @@ inline constexpr ColumnDesc patient_to_bed_columns[] = {
     {"event_code", HL7C_T_STRING, HL7C_T_STRING, true},
     {"patient_id_pid", HL7C_T_STRING, HL7C_T_STRING, true},
     {"patient_id_obx", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"change", HL7C_T_UINT8, HL7C_T_UINT8, false},
+    {"prior_patient_id", HL7C_T_STRING, HL7C_T_STRING, true},
+    {"prior_bed_raw", HL7C_T_STRING, HL7C_T_STRING, true},
 };
 
 inline constexpr ColumnDesc message_error_columns[] = {
@@ -243,11 +256,11 @@ inline constexpr ColumnDesc message_unrouted_columns[] = {
 };
 
 inline constexpr KindDesc kinds[] = {
-    {"adt_event", 3, adt_event_columns, sizeof adt_event_columns / sizeof adt_event_columns[0]},
+    {"adt_event", 4, adt_event_columns, sizeof adt_event_columns / sizeof adt_event_columns[0]},
     {"alarm", 2, alarm_columns, sizeof alarm_columns / sizeof alarm_columns[0]},
     {"numeric_sample", 3, numeric_sample_columns, sizeof numeric_sample_columns / sizeof numeric_sample_columns[0]},
     {"waveform_segment", 2, waveform_segment_columns, sizeof waveform_segment_columns / sizeof waveform_segment_columns[0]},
-    {"patient_to_bed", 2, patient_to_bed_columns, sizeof patient_to_bed_columns / sizeof patient_to_bed_columns[0]},
+    {"patient_to_bed", 3, patient_to_bed_columns, sizeof patient_to_bed_columns / sizeof patient_to_bed_columns[0]},
     {"message_error", 1, message_error_columns, sizeof message_error_columns / sizeof message_error_columns[0]},
     {"message_unrouted", 1, message_unrouted_columns, sizeof message_unrouted_columns / sizeof message_unrouted_columns[0]},
 };
@@ -283,6 +296,16 @@ inline constexpr std::size_t prior_bed_unit = 23;
 inline constexpr std::size_t prior_bed_id = 24;
 inline constexpr std::size_t prior_bed_raw = 25;
 inline constexpr std::size_t kind = 26;
+inline constexpr std::size_t mrg_patient_id = 27;
+inline constexpr std::size_t mrg_patient_id_raw = 28;
+inline constexpr std::size_t mrg_account = 29;
+inline constexpr std::size_t mrg_visit = 30;
+inline constexpr std::size_t mrg_alt_visit = 31;
+inline constexpr std::size_t mrg_alt_patient_id = 32;
+inline constexpr std::size_t mrg_ext_patient_id = 33;
+inline constexpr std::size_t mrg_name = 34;
+inline constexpr std::size_t alt_visit_id = 35;
+inline constexpr std::size_t evn_seq = 36;
 }  // namespace adt_event
 namespace alarm {
 inline constexpr std::size_t msg_time_ns = 0;
@@ -416,6 +439,9 @@ inline constexpr std::size_t source_offset = 18;
 inline constexpr std::size_t event_code = 19;
 inline constexpr std::size_t patient_id_pid = 20;
 inline constexpr std::size_t patient_id_obx = 21;
+inline constexpr std::size_t change = 22;
+inline constexpr std::size_t prior_patient_id = 23;
+inline constexpr std::size_t prior_bed_raw = 24;
 }  // namespace patient_to_bed
 namespace message_error {
 inline constexpr std::size_t control_id = 0;
@@ -468,6 +494,16 @@ enum Field : std::size_t {
   f_prior_bed_id,
   f_prior_bed_raw,
   f_kind,
+  f_mrg_patient_id,
+  f_mrg_patient_id_raw,
+  f_mrg_account,
+  f_mrg_visit,
+  f_mrg_alt_visit,
+  f_mrg_alt_patient_id,
+  f_mrg_ext_patient_id,
+  f_mrg_name,
+  f_alt_visit_id,
+  f_evn_seq,
   f_src,
   f_service,
   f_service_code,
@@ -501,44 +537,46 @@ enum Field : std::size_t {
   f_source,
   f_patient_id_pid,
   f_patient_id_obx,
+  f_change,
+  f_prior_patient_id,
   f_code,
   f_text,
   f_truncated,
   kFieldCount
 };
 inline constexpr std::size_t kNoCol = static_cast<std::size_t>(-1);
-inline constexpr const char* field_names[kFieldCount] = {"msg_time_ns", "msg_tz_offset_min", "control_id", "seq", "hl7_type", "sending_app", "sending_facility", "processing_id", "msg_profile", "hospital", "bed_unit", "bed_id", "bed_raw", "source_offset", "source_length", "event_code", "event_time_ns", "event_tz_offset_min", "patient_id", "visit_id", "visit_id_pid18", "visit_id_pv119", "prior_hospital", "prior_bed_unit", "prior_bed_id", "prior_bed_raw", "kind", "src", "service", "service_code", "obr_start_ns", "obr_end_ns", "obx_time_ns", "obx_id", "obx_subid", "obx_instance_id", "channel", "channel_type", "value_type", "unit", "ref_range", "abnormal_flag", "status", "obx_seg", "value_text", "value", "notes", "sample_period_ms", "samples", "samples_text", "patient_id_raw", "patient_name", "given_name", "family_name", "middle_initial", "patient_class", "time_ns", "source", "patient_id_pid", "patient_id_obx", "code", "text", "truncated"};
+inline constexpr const char* field_names[kFieldCount] = {"msg_time_ns", "msg_tz_offset_min", "control_id", "seq", "hl7_type", "sending_app", "sending_facility", "processing_id", "msg_profile", "hospital", "bed_unit", "bed_id", "bed_raw", "source_offset", "source_length", "event_code", "event_time_ns", "event_tz_offset_min", "patient_id", "visit_id", "visit_id_pid18", "visit_id_pv119", "prior_hospital", "prior_bed_unit", "prior_bed_id", "prior_bed_raw", "kind", "mrg_patient_id", "mrg_patient_id_raw", "mrg_account", "mrg_visit", "mrg_alt_visit", "mrg_alt_patient_id", "mrg_ext_patient_id", "mrg_name", "alt_visit_id", "evn_seq", "src", "service", "service_code", "obr_start_ns", "obr_end_ns", "obx_time_ns", "obx_id", "obx_subid", "obx_instance_id", "channel", "channel_type", "value_type", "unit", "ref_range", "abnormal_flag", "status", "obx_seg", "value_text", "value", "notes", "sample_period_ms", "samples", "samples_text", "patient_id_raw", "patient_name", "given_name", "family_name", "middle_initial", "patient_class", "time_ns", "source", "patient_id_pid", "patient_id_obx", "change", "prior_patient_id", "code", "text", "truncated"};
 // field_pos[record][field] = the column index in that record, kNoCol when the record has no such column;
 // field_of[record][column] = its field (kNoCol past the record's last column).
 inline constexpr std::array<std::array<std::size_t, kFieldCount>, kRecordCount> field_pos = {{
-    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 32, 34, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, kNoCol, kNoCol, kNoCol, 32, 33, 34, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{kNoCol, kNoCol, 16, 17, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 10, 11, 12, 13, 18, kNoCol, 19, kNoCol, kNoCol, 0, 2, 3, 4, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 1, 5, 6, 7, 8, 9, 14, 15, 20, 21, kNoCol, kNoCol, kNoCol}},
-    {{1, kNoCol, 0, kNoCol, 2, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 4, 5, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 3, 6, 7}},
-    {{1, kNoCol, 0, kNoCol, 2, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 4, 5, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 3, 6, 7}},
+    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 32, 34, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, kNoCol, kNoCol, kNoCol, 32, 33, 34, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{kNoCol, kNoCol, 16, 17, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 10, 11, 12, 13, 18, kNoCol, 19, kNoCol, kNoCol, 0, 2, 3, 4, kNoCol, kNoCol, kNoCol, 24, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 1, 5, 6, 7, 8, 9, 14, 15, 20, 21, 22, 23, kNoCol, kNoCol, kNoCol}},
+    {{1, kNoCol, 0, kNoCol, 2, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 4, 5, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 3, 6, 7}},
+    {{1, kNoCol, 0, kNoCol, 2, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 4, 5, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, 3, 6, 7}},
 }};
 inline constexpr std::array<std::array<std::size_t, kFieldCount>, kRecordCount> field_of = {{
-    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_event_code, f_event_time_ns, f_event_tz_offset_min, f_patient_id, f_visit_id, f_visit_id_pid18, f_visit_id_pv119, f_prior_hospital, f_prior_bed_unit, f_prior_bed_id, f_prior_bed_raw, f_kind, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_value_text, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_value, f_value_text, f_notes, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_sample_period_ms, f_samples, f_samples_text, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_patient_id, f_patient_id_raw, f_visit_id, f_visit_id_pid18, f_visit_id_pv119, f_patient_name, f_given_name, f_family_name, f_middle_initial, f_patient_class, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_time_ns, f_source, f_control_id, f_seq, f_source_offset, f_event_code, f_patient_id_pid, f_patient_id_obx, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_control_id, f_msg_time_ns, f_hl7_type, f_code, f_source_offset, f_source_length, f_text, f_truncated, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
-    {{f_control_id, f_msg_time_ns, f_hl7_type, f_code, f_source_offset, f_source_length, f_text, f_truncated, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_event_code, f_event_time_ns, f_event_tz_offset_min, f_patient_id, f_visit_id, f_visit_id_pid18, f_visit_id_pv119, f_prior_hospital, f_prior_bed_unit, f_prior_bed_id, f_prior_bed_raw, f_kind, f_mrg_patient_id, f_mrg_patient_id_raw, f_mrg_account, f_mrg_visit, f_mrg_alt_visit, f_mrg_alt_patient_id, f_mrg_ext_patient_id, f_mrg_name, f_alt_visit_id, f_evn_seq, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_value_text, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_value, f_value_text, f_notes, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_msg_time_ns, f_msg_tz_offset_min, f_control_id, f_seq, f_hl7_type, f_sending_app, f_sending_facility, f_processing_id, f_msg_profile, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_source_offset, f_source_length, f_src, f_service, f_service_code, f_obr_start_ns, f_obr_end_ns, f_obx_time_ns, f_obx_id, f_obx_subid, f_obx_instance_id, f_channel, f_channel_type, f_value_type, f_unit, f_ref_range, f_abnormal_flag, f_status, f_obx_seg, f_sample_period_ms, f_samples, f_samples_text, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_patient_id, f_patient_id_raw, f_visit_id, f_visit_id_pid18, f_visit_id_pv119, f_patient_name, f_given_name, f_family_name, f_middle_initial, f_patient_class, f_hospital, f_bed_unit, f_bed_id, f_bed_raw, f_time_ns, f_source, f_control_id, f_seq, f_source_offset, f_event_code, f_patient_id_pid, f_patient_id_obx, f_change, f_prior_patient_id, f_prior_bed_raw, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_control_id, f_msg_time_ns, f_hl7_type, f_code, f_source_offset, f_source_length, f_text, f_truncated, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
+    {{f_control_id, f_msg_time_ns, f_hl7_type, f_code, f_source_offset, f_source_length, f_text, f_truncated, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol, kNoCol}},
 }};
 // column_source[record][column] = the column's `source:` in its record YAML (grammar: profiles/records/common.yaml), nullptr when
 // it has none (the site layer derives the value) or past the record's last column.
-inline constexpr std::size_t kMaxColumns = 35;
+inline constexpr std::size_t kMaxColumns = 37;
 inline constexpr std::array<std::array<const char*, kMaxColumns>, kRecordCount> column_source = {{
-    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "PV1-19.1", nullptr, nullptr, nullptr, "PV1-6", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
-    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, "OBX-5", nullptr, nullptr}},
-    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, "OBX-5", "OBX-5 inexact", nullptr}},
-    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, nullptr, "OBX-5", "OBX-5 inexact"}},
-    {{nullptr, "PID-3", nullptr, nullptr, "PV1-19.1", "PID-5", nullptr, nullptr, nullptr, "PV1-2.1", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "MSH-10[1]", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
-    {{"MSH-10[1]", nullptr, "MSH-9", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
-    {{"MSH-10[1]", nullptr, "MSH-9", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
+    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, "PV1-19.1", nullptr, nullptr, nullptr, "PV1-6", nullptr, nullptr, "MRG-1", "MRG-3", "MRG-5", "MRG-6", "MRG-2", "MRG-4", "MRG-7", "PV1-50", nullptr}},
+    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, "OBX-5", nullptr, nullptr, nullptr, nullptr}},
+    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, "OBX-5", "OBX-5 inexact", nullptr, nullptr, nullptr}},
+    {{"MSH-7", nullptr, "MSH-10[1]", nullptr, "MSH-9", "MSH-3", "MSH-4", "MSH-11.1", "MSH-21", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "OBR-21[1]", "OBR-4", "OBR-4.1", "OBR-7", "OBR-8", "OBX-14", "OBX-3", "OBX-4", "OBX-21", nullptr, nullptr, "OBX-2[1]", "OBX-6", "OBX-7", "OBX-8", "OBX-11", nullptr, nullptr, "OBX-5", "OBX-5 inexact", nullptr, nullptr}},
+    {{nullptr, "PID-3", nullptr, nullptr, "PV1-19.1", "PID-5", nullptr, nullptr, nullptr, "PV1-2.1", nullptr, nullptr, nullptr, "PV1-3", nullptr, nullptr, "MSH-10[1]", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
+    {{"MSH-10[1]", nullptr, "MSH-9", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
+    {{"MSH-10[1]", nullptr, "MSH-9", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
 }};
 
 struct AdtEventRow {
@@ -569,6 +607,16 @@ struct AdtEventRow {
   std::optional<std::string> prior_bed_id{};
   std::optional<std::string> prior_bed_raw{};
   std::string kind{};
+  std::optional<std::string> mrg_patient_id{};
+  std::optional<std::string> mrg_patient_id_raw{};
+  std::optional<std::string> mrg_account{};
+  std::optional<std::string> mrg_visit{};
+  std::optional<std::string> mrg_alt_visit{};
+  std::optional<std::string> mrg_alt_patient_id{};
+  std::optional<std::string> mrg_ext_patient_id{};
+  std::optional<std::string> mrg_name{};
+  std::optional<std::string> alt_visit_id{};
+  int32_t evn_seq{};
 };
 
 struct AlarmRow {
@@ -706,6 +754,9 @@ struct PatientToBedRow {
   std::optional<std::string> event_code{};
   std::optional<std::string> patient_id_pid{};
   std::optional<std::string> patient_id_obx{};
+  uint8_t change{};
+  std::optional<std::string> prior_patient_id{};
+  std::optional<std::string> prior_bed_raw{};
 };
 
 struct MessageErrorRow {
@@ -744,7 +795,7 @@ inline constexpr char schema_json[] = R"hl7json({
     {"name":"raw","type":"bytes","nullable":false,"doc":"","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"","hdf5":"vlen(H5T_STD_U8LE)"}}
   ],
   "kinds": [
-    {"name": "adt_event", "record_version": 3, "columns": [
+    {"name": "adt_event", "record_version": 4, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"msg_tz_offset_min","type":"int16","nullable":true,"doc":"source UTC offset of msg_time_ns","unit":"min","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(16,true)","hdf5":"H5T_STD_I16LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -771,7 +822,17 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"prior_bed_unit","type":"string","nullable":true,"doc":"PV1-6 unit (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"prior_bed_id","type":"string","nullable":true,"doc":"PV1-6 bed (recipe pv1_3)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"prior_bed_raw","type":"string","nullable":true,"doc":"PV1-6 W","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"kind","type":"string","nullable":false,"doc":"the site message kind (dispatch) of the row, e.g. adt (ISS-445; appended in ABI 8)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
+      {"name":"kind","type":"string","nullable":false,"doc":"the site message kind (dispatch) of the row, e.g. adt (ISS-445; appended in ABI 8)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_patient_id","type":"string","nullable":true,"doc":"MRG-1 prior patient identifier (recipe pid_3): the key a merge uses","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_patient_id_raw","type":"string","nullable":true,"doc":"MRG-1 W prior patient identifier list","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_account","type":"string","nullable":true,"doc":"MRG-3 W prior patient account number","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_visit","type":"string","nullable":true,"doc":"MRG-5 W prior visit number","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_alt_visit","type":"string","nullable":true,"doc":"MRG-6 W prior alternate visit ID","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_alt_patient_id","type":"string","nullable":true,"doc":"MRG-2 W prior alternate patient ID (withdrawn 2.7+)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_ext_patient_id","type":"string","nullable":true,"doc":"MRG-4 W prior patient ID, external (withdrawn 2.7+)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"mrg_name","type":"string","nullable":true,"doc":"MRG-7 W prior patient name","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"alt_visit_id","type":"string","nullable":true,"doc":"PV1-50 W alternate visit ID","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"evn_seq","type":"int32","nullable":false,"doc":"ordinal of the row's EVN in the message, 0-based (0 when one EVN or none)","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}}
     ]},
     {"name": "alarm", "record_version": 2, "columns": [
       {"name":"msg_time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7 message time, UTC","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
@@ -882,7 +943,7 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"samples","type":"list<float32>","nullable":false,"doc":"OBX-5 samples; non-numeric -> NaN","unit":"","physical":{"encoding":"list","parquet":"FLOAT","parquet_logical":"","hdf5":"H5T_IEEE_F32LE"}},
       {"name":"samples_text","type":"string","nullable":true,"doc":"OBX-5 W when a sample token is non-numeric or inexact","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
-    {"name": "patient_to_bed", "record_version": 2, "columns": [
+    {"name": "patient_to_bed", "record_version": 3, "columns": [
       {"name":"patient_id","type":"string","nullable":true,"doc":"PID-3 (recipe pid_3) or the OBX patient code; never null on patient_to_bed (DV-12: no pid, no row)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"patient_id_raw","type":"string","nullable":true,"doc":"PID-3 W of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"visit_id","type":"string","nullable":true,"doc":"PID-18 (recipe pid_18), else PV1-19","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
@@ -900,11 +961,14 @@ inline constexpr char schema_json[] = R"hl7json({
       {"name":"time_ns","type":"timestamp_ns","nullable":true,"doc":"MSH-7, or OBR-7 for OBX codes; null kept (Q34)","unit":"ns","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"TIMESTAMP(NANOS,UTC)","hdf5":"H5T_STD_I64LE"}},
       {"name":"source","type":"uint8","nullable":false,"doc":"0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient codes","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(8,false)","hdf5":"H5T_STD_U8LE"}},
       {"name":"control_id","type":"string","nullable":false,"doc":"MSH-10 message control id","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"seq","type":"int32","nullable":false,"doc":"observation ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
+      {"name":"seq","type":"int32","nullable":false,"doc":"row ordinal within the message, 0-based","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"","hdf5":"H5T_STD_I32LE"}},
       {"name":"source_offset","type":"int64","nullable":false,"doc":"message byte offset in the source (joins to the other kinds)","unit":"byte","physical":{"encoding":"scalar","parquet":"INT64","parquet_logical":"","hdf5":"H5T_STD_I64LE"}},
       {"name":"event_code","type":"string","nullable":true,"doc":"ADT rows: MSH-9 component 2, else EVN-1; null on bed messages","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
       {"name":"patient_id_pid","type":"string","nullable":true,"doc":"candidate: PID-3 (recipe pid_3) of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
-      {"name":"patient_id_obx","type":"string","nullable":true,"doc":"candidate: the OBX mrn code value of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
+      {"name":"patient_id_obx","type":"string","nullable":true,"doc":"candidate: the OBX mrn code value of the message","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"change","type":"uint8","nullable":false,"doc":"0 start, 1 move, 2 end, 3 merge","unit":"","physical":{"encoding":"scalar","parquet":"INT32","parquet_logical":"INT(8,false)","hdf5":"H5T_STD_U8LE"}},
+      {"name":"prior_patient_id","type":"string","nullable":true,"doc":"merge rows: the identifier the mapping came from (MRG-1)","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},
+      {"name":"prior_bed_raw","type":"string","nullable":true,"doc":"move and end rows (and a merge whose survivor kept its bed): the bed left, PV1-3 W as stored","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}}
     ]},
     {"name": "message_error", "record_version": 1, "primary_key": ["source_offset"], "columns": [
       {"name":"control_id","type":"string","nullable":true,"doc":"MSH-10 rep 1, when the message parsed","unit":"","physical":{"encoding":"scalar","parquet":"BYTE_ARRAY","parquet_logical":"STRING","hdf5":"H5T_C_S1(UTF-8,variable)"}},

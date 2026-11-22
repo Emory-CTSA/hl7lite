@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "adt_state.hpp"
 #include "text_memo.hpp"
 #include "hl7core/parse/parsers/text.hpp"
 
@@ -143,8 +144,48 @@ enum class Fill : std::uint8_t {
   // frugal: ISS-357  the derived cells of adt_event, patient_to_bed and message_* rows (FixedVals; one row per store call)
   event_code, event_time, event_tz, patient_id, visit_id, visit18, given, family, middle, prior_hospital, prior_unit, prior_bed,
   time, source, pid_pid, pid_obx, code, text, truncated, err_time,
-  kind   // frugal: ISS-445  adt_event: the site message kind of the row
+  kind,   // frugal: ISS-445  adt_event: the site message kind of the row
+  mrg_pid, evn_seq,   // frugal: ISS-475  adt_event: MRG-1 through recipe pid_3, the EVN ordinal
+  change, prior_pid, prior_bed_raw   // frugal: ISS-476  patient_to_bed: the change row (AdtState::Row)
 };
+
+// frugal: REQ-079
+// frugal: REQ-080
+// frugal: ISS-476  what an ADT event does to the ADT state (plan 3.2, the hand table of chapter 3; event = MSH-9.2, else EVN-1)
+enum class AdtAction : std::uint8_t {
+  observe,         // A01 A02 A04 A08 A12 A13 and any other event with a bed: a changed bed is a start or move row
+  end,             // A03 discharge, A11 cancel admit: the stay ends
+  planned,         // A05 A14 A15 A16 and their cancels A38 A27 A25 A26: planned beds, no state step (Q3)
+  swap,            // A17: two pairs observed without displacing each other
+  merge_patient,   // frugal: ISS-477  A34 A40 A47: MRG-1 -> PID-3
+  merge_both,      // A36: MRG-1 -> PID-3 and MRG-3 -> PID-18
+  merge_account,   // A35 A41: MRG-3 -> PID-18
+  merge_visit,     // A42 A50: MRG-5 -> PV1-19
+  move_account,    // A44: account MRG-3 leaves patient MRG-1 for patient PID-3
+};
+// frugal: ISS-478  owner 2026-11-22: a missing PV1 counts missing_segment only when the event's structure has a PV1. Hand table (to be
+// cross-checked by the ISS-480 generated structures): ADT_A30 (A30 A34 A35 A36 A46 A47 A48 A49) and ADT_A43 (A43 A44) have none.
+bool structure_has_pv1(std::string_view e) {
+  if (e.size() != 3 || e[0] != 'A' || e[1] < '0' || e[1] > '9' || e[2] < '0' || e[2] > '9') return true;
+  switch ((e[1] - '0') * 10 + (e[2] - '0')) {
+    case 30: case 34: case 35: case 36: case 43: case 44: case 46: case 47: case 48: case 49: return false;
+    default: return true;
+  }
+}
+AdtAction adt_action(std::string_view e) {
+  if (e.size() != 3 || e[0] != 'A' || e[1] < '0' || e[1] > '9' || e[2] < '0' || e[2] > '9') return AdtAction::observe;
+  switch ((e[1] - '0') * 10 + (e[2] - '0')) {
+    case 3: case 11: return AdtAction::end;
+    case 5: case 14: case 15: case 16: case 25: case 26: case 27: case 38: return AdtAction::planned;
+    case 17: return AdtAction::swap;
+    case 34: case 40: case 47: return AdtAction::merge_patient;
+    case 36: return AdtAction::merge_both;
+    case 35: case 41: return AdtAction::merge_account;
+    case 42: case 50: return AdtAction::merge_visit;
+    case 44: return AdtAction::move_account;
+    default: return AdtAction::observe;   // A39, A51 and the others: MRG logged, not applied (mrg_ignored; Q5)
+  }
+}
 
 // The timestamp_ns cell at row r of column c (nullopt: null)
 std::optional<std::int64_t> ts_at(const Column& c, std::size_t r) {
@@ -194,13 +235,20 @@ struct Obr {
   std::size_t bed;
 };
 struct Header {
-  std::size_t pid = kNoCol, pv1 = kNoCol, evn = kNoCol;
+  std::size_t pid = kNoCol, pv1 = kNoCol, evn = kNoCol, mrg = kNoCol;   // mrg: an ADT pair's MRG (ISS-475)
   bool dup = false;   // frugal: ISS-357  a second MSH, PID, PV1 or EVN: a field empty in the first one may be in a later one
   std::int64_t offset = 0;
   Tm msh_time;
   std::string_view hl7_type, control_id, processing_id, bed_raw, patient_class, pv119, pid3_raw, pid5_raw, event_code;
   std::string_view hospital, unit, bed;
   std::string_view mrn, last, first, middle, visit18;
+  std::string_view mrg_mrn;   // frugal: ISS-475  MRG-1 through the pid_3 header recipe (an ADT pair's MRG)
+  const std::string* bed_over = nullptr;   // frugal: ISS-476  a change row's bed_raw text from the ADT state (not PV1-3)
+};
+// frugal: ISS-474  one entry of an ADT message's pair list (segment indexes, kNoCol: none); evn_only: an EVN with no pair
+struct Pair {
+  std::size_t evn = kNoCol, pid = kNoCol, mrg = kNoCol, pv1 = kNoCol;
+  bool evn_only = false;
 };
 struct ObxPat {
   bool found = false;
@@ -212,9 +260,13 @@ struct FixedVals {
   Tm event, time;
   std::optional<std::int64_t> err_time;
   std::string_view event_code, patient_id, visit_id, visit18, given, family, middle, pid_pid, pid_obx, code, text, kind;
+  std::string_view mrg_pid;   // frugal: ISS-475
+  std::string_view prior_pid, prior_bed_raw;   // frugal: ISS-476
+  std::uint8_t change = 0;
   std::array<std::string_view, 3> prior;
   bool pat_slice = false;   // patient_id .. middle are message slices (the OBX codes), not derived text
   std::uint8_t source = 0;
+  std::int32_t evn_seq = 0;   // frugal: ISS-475
   bool truncated = false;
 };
 
@@ -270,6 +322,11 @@ struct ParsePlanExtractor::SiteLayer {
   detail::TextMemo<Disp> disp_;
   std::string disp_key_;
   std::vector<Obr> obrs_;
+  std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
+  detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
+  std::string bed_key_;       // frugal: ISS-476  bed_of's key (reused)
+  std::int32_t p2b_seq_ = 0;  // frugal: ISS-476  the next patient_to_bed row ordinal of the message in hand
+  std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   std::vector<std::size_t> obr_rows_;
   std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX)
   std::vector<ParsePlanExtractor::RowRef> refs_;       // the group's row list
@@ -473,6 +530,11 @@ struct ParsePlanExtractor::SiteLayer {
           case f_msg_time_ns: w = Fill::err_time; break;   // message_*: no source (the decode is rolled back, put_message)
           case f_kind: w = Fill::kind; break;   // frugal: ISS-445
           case f_notes: w = Fill::notes; break;   // frugal: ISS-442
+          case f_mrg_patient_id: w = Fill::mrg_pid; break;   // frugal: ISS-475
+          case f_evn_seq: w = Fill::evn_seq; break;
+          case f_change: w = Fill::change; break;   // frugal: ISS-476  patient_to_bed
+          case f_prior_patient_id: w = Fill::prior_pid; break;
+          case f_prior_bed_raw: w = Fill::prior_bed_raw; break;   // patient_to_bed (adt_event's is the PV1-6 text item)
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
         it.scope = w <= Fill::notes ? SB::row : SB::message;
@@ -482,7 +544,7 @@ struct ParsePlanExtractor::SiteLayer {
         continue;
       }
       if (direct && it.kind < SB::row_ordinal) {
-        if (it.kind != SB::text || (it.tag != kMsh && it.tag != kPid && it.tag != kPv1 && it.tag != kEvn))
+        if (it.kind != SB::text || (it.tag != kMsh && it.tag != kPid && it.tag != kPv1 && it.tag != kEvn && it.tag != kMrg))
           throw std::logic_error(std::string("session: a site-written column with no header source: ") + d.name);
         bd.given.emplace_back(it.tag, it.field);
       }
@@ -786,8 +848,9 @@ struct ParsePlanExtractor::SiteLayer {
       const std::size_t n = bd.given.size();
       for (std::size_t j = 0; j < n; ++j) {
         const auto [tag, fno] = bd.given[j];
-        const std::size_t seg = tag == kMsh ? 0 : tag == kPid ? h.pid : tag == kPv1 ? h.pv1 : h.evn;
+        const std::size_t seg = tag == kMsh ? 0 : tag == kPid ? h.pid : tag == kPv1 ? h.pv1 : tag == kEvn ? h.evn : h.mrg;
         given_[j] = seg == kNoCol ? std::string_view() : m.field(seg, fno);
+        if (h.bed_over && tag == kPv1 && fno == 3) [[unlikely]] given_[j] = *h.bed_over;   // frugal: ISS-476  a bed from the ADT state
       }
       bd.ex->store_message(m, b, bd.sb, xrep_, rec, meta, std::span<const std::string_view>(given_.data(), n));
     } else {
@@ -798,39 +861,77 @@ struct ParsePlanExtractor::SiteLayer {
     b.end_row();
   }
 
-  void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, int seq) {
+  // frugal: ISS-476  the compared bed of h (AdtState::BedView): the recipe triple when it gave one, else the raw PV1-3 text; none
+  // when both are empty. The key is built in bed_key_ (reused).
+  detail::AdtState::BedView bed_of(const Header& h) {
+    detail::AdtState::BedView v{{}, nul(h.bed_raw), h.hospital, h.unit, h.bed};
+    bed_key_.clear();
+    if (!h.hospital.empty() || !h.unit.empty() || !h.bed.empty()) {
+      bed_key_.push_back('d');
+      bed_key_.append(h.hospital).push_back('\x1f');
+      bed_key_.append(h.unit).push_back('\x1f');
+      bed_key_.append(h.bed);
+    } else if (!v.raw.empty()) {
+      bed_key_.push_back('r');
+      bed_key_.append(v.raw);
+    }
+    v.key = bed_key_;
+    return v;
+  }
+
+  // frugal: REQ-079
+  // frugal: ISS-476  one patient_to_bed observation (the patient is not empty: the callers drop the others) through the ADT state:
+  // the change rows it gives (none when the mapping is unchanged)
+  void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, AdtAction act = AdtAction::observe,
+               bool displace = true) {
+    SessionReport::P2b& c = rep_.patient_to_bed;
+    ++c.obs;
+    if (!t.ns) ++c.null_time;
+    detail::AdtState::Obs o;
+    o.patient = pat ? pat->mrn.value_or(std::string_view()) : h.mrn;
+    o.bed = bed_of(h);
+    o.account = pat ? std::string_view() : h.visit18;
+    o.visit = pat ? pat->visit.value_or(std::string_view()) : h.pv119;
+    o.time = t.ns;
+    o.source = static_cast<std::uint8_t>(src);
+    const auto rows = act == AdtAction::end ? state_.end(o, c) : state_.observe(o, c, displace && act != AdtAction::swap);
+    for (const detail::AdtState::Row& r : rows) p2b_row(h, src, pat, cand, t, r);
+  }
+  void p2b_row(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, const detail::AdtState::Row& r) {
+    Header hs = h;   // the message's segments, unless the row's bed or patient comes from the state
+    if (r.no_pid) hs.pid = hs.pv1 = kNoCol;
+    if (r.own_bed) hs.hospital = r.bed.hospital, hs.unit = r.bed.unit, hs.bed = r.bed.id, hs.bed_over = &r.bed.raw;
     fx_ = {};
     fx_.event_code = h.event_code;
-    fx_.visit18 = h.visit18;
-    std::string_view pid;
-    if (pat) {
-      pid = pat->mrn.value_or(std::string_view());
-      fx_.pat_slice = true;
-      fx_.patient_id = pid;
-      fx_.visit_id = pat->visit.value_or(std::string_view());
-      fx_.given = pat->first.value_or(std::string_view());
-      fx_.family = pat->last.value_or(std::string_view());
-      fx_.middle = pat->middle.value_or(std::string_view());
-    } else {
-      pid = h.mrn;
-      fx_.patient_id = pid;
-      fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
-      fx_.given = h.first;
-      fx_.family = h.last;
-      fx_.middle = h.middle;
+    fx_.patient_id = r.patient;
+    fx_.visit_id = !r.account.empty() ? std::string_view(r.account) : std::string_view(r.visit);
+    if (!r.no_pid) {
+      fx_.visit18 = h.visit18;
+      fx_.pid_pid = h.mrn;
+      fx_.pid_obx = cand.mrn.value_or(std::string_view());
+      if (pat) {
+        fx_.pat_slice = true;
+        fx_.given = pat->first.value_or(std::string_view());
+        fx_.family = pat->last.value_or(std::string_view());
+        fx_.middle = pat->middle.value_or(std::string_view());
+      } else {
+        fx_.given = h.first, fx_.family = h.last, fx_.middle = h.middle;
+      }
     }
     fx_.time = t;
     fx_.source = static_cast<std::uint8_t>(src);
-    fx_.pid_pid = h.mrn;
-    fx_.pid_obx = cand.mrn.value_or(std::string_view());
-    store_fixed(fixed_out(kOutP2b), msg_, h, seq, h.offset, true, true);
-    ++rep_.patient_to_bed.obs;
-    if (nul(pid).empty()) ++rep_.patient_to_bed.null_pid;
-    if (!t.ns) ++rep_.patient_to_bed.null_time;
+    fx_.change = static_cast<std::uint8_t>(r.change);
+    if (r.has_prior_patient) fx_.prior_pid = r.prior_patient;
+    if (r.has_prior_bed) fx_.prior_bed_raw = r.prior_bed_raw;
+    store_fixed(fixed_out(kOutP2b), msg_, hs, p2b_seq_++, h.offset, true, true);
+    ++rep_.patient_to_bed.rows;
   }
 
-  // frugal: ISS-439  the adt_event row (ordinal 0) and patient_to_bed observation (seq `pair`) of one PID/PV1 pair (header h)
-  void adt_rows(const Header& h, const Tm& et, const KindSpec* mspec, int pair) {
+  // frugal: ISS-439  the adt_event row and patient_to_bed observation of one PID/PV1 pair (header h);
+  // frugal: ISS-474  p2b false: an EVN with no pair (its adt_event row only)
+  // frugal: ISS-475  the adt_event row's seq is its ordinal in the message (`row`), evn_seq its EVN's ordinal; MRG cells from h.mrg
+  // frugal: ISS-476  the observation goes through the ADT state by the event's action (planned events: none)
+  void adt_rows(const Header& h, const Tm& et, const KindSpec* mspec, int row, AdtAction act, std::int32_t evn_seq, bool p2b) {
     const Message& m = msg_;
     if (opt_.adt) {   // frugal: ISS-357  through the adt_event binding (store_fixed)
       fx_ = {};
@@ -840,17 +941,143 @@ struct ParsePlanExtractor::SiteLayer {
       fx_.patient_id = h.mrn;
       fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
       fx_.visit18 = h.visit18;
+      fx_.mrg_pid = h.mrg_mrn;
+      fx_.evn_seq = evn_seq;
       if (h.pv1 != kNoCol)   // errors.shape and the recipe of PV1-6 (prior_bed_raw is its text item)
         if (const std::string_view p6 = nul(first_rep(m.has_rep(h.pv1), m.field(h.pv1, 6))); !p6.empty())
           if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, p6, o)) fx_.prior = o;
-      store_fixed(fixed_out(kOutAdt), m, h, 0, h.offset, true, true);
+      store_fixed(fixed_out(kOutAdt), m, h, row, h.offset, true, true);
       ++out_.rows;
       add_rows(*mspec, 1);
     }
-    if (opt_.patient_to_bed && mspec->map_header) {
-      if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, pair);
+    if (p2b && act != AdtAction::planned && opt_.patient_to_bed && mspec->map_header) {
+      if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, act);
       else ++rep_.patient_to_bed.dropped_no_pid;
     }
+  }
+
+  // frugal: REQ-080
+  // frugal: ISS-477  the merge of an ADT pair with an MRG (plan 3.2): MRG-1 / MRG-3 / MRG-5 as their PID-3 / PID-18 / PV1-19
+  // counterparts are read (recipes pid_3, pid_18; PV1-19 component 1); a moved stay is a merge row (before the pair's observation)
+  void merge(const Header& h, AdtAction act) {
+    const Message& m = msg_;
+    const bool rep = m.has_rep(h.mrg);
+    std::string_view acc;
+    if (act == AdtAction::merge_both || act == AdtAction::merge_account || act == AdtAction::move_account)
+      if (const std::string_view in = nul(first_rep(rep, m.field(h.mrg, 3))); !in.empty())
+        if (std::array<std::string_view, 3> o; hrecipe(kHdrPid18, in, o)) acc = nul(o[0]);
+    SessionReport::P2b& c = rep_.patient_to_bed;
+    std::span<const detail::AdtState::Row> rows;
+    switch (act) {
+      case AdtAction::merge_both: state_.merge_account(acc, h.visit18); [[fallthrough]];
+      case AdtAction::merge_patient: rows = state_.merge_patient(h.mrg_mrn, h.mrn, c); break;
+      case AdtAction::merge_account: state_.merge_account(acc, h.visit18); break;
+      case AdtAction::merge_visit:
+        state_.merge_visit(nul(comp(first_rep(rep, m.field(h.mrg, 5)), 1, m.separators().comp)), h.pv119);
+        break;
+      case AdtAction::move_account:   // the patients are live ids: their surviving forms
+        rows = state_.move_account(state_.patient(h.mrg_mrn), acc, state_.patient(h.mrn), h.visit18, c);
+        break;
+      default: break;
+    }
+    for (const detail::AdtState::Row& r : rows) p2b_row(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, r);
+  }
+
+  // frugal: REQ-081
+  // frugal: REQ-082
+  // frugal: ISS-474  the pair list of an ADT message (pairs_, message order): a PID opens a pair; an MRG and a PV1 join the open pair
+  // (before any PID: the first pair); a second PV1 opens a new pair with the same PID (Q4); a pair belongs to the EVN before it (pairs
+  // before any EVN: the first EVN, evn0); an EVN with no pair is an entry of its own (evn_only). No PID at all: one pair with no PID.
+  // frugal: ISS-478  returns the MRGs dropped as a pair's second MRG (duplicate_segment)
+  std::uint64_t adt_pairs(std::size_t nseg, std::size_t evn0) {
+    pairs_.clear();
+    std::uint64_t dup = 0;
+    std::size_t evn = evn0, open = kNoCol;
+    bool used = false, any_pid = false;   // used: the EVN block in hand has a pair
+    Pair pend;                            // an MRG / PV1 before any PID
+    pend.evn = evn0;
+    for (std::size_t i = 1; i < nseg; ++i) {
+      const std::uint32_t t = tags_[i];
+      if (t == kEvn) {
+        if (i == evn0) continue;
+        if (!used) pairs_.push_back({evn, kNoCol, kNoCol, kNoCol, true});
+        evn = i, used = false;
+      } else if (t == kPid) {
+        Pair p{evn, i, kNoCol, kNoCol, false};
+        if (!any_pid) p.mrg = pend.mrg, p.pv1 = pend.pv1, any_pid = true;
+        open = pairs_.size();
+        pairs_.push_back(p);
+        used = true;
+      } else if (t == kMrg) {
+        Pair& p = open == kNoCol ? pend : pairs_[open];
+        if (p.mrg != kNoCol) ++dup;
+        else p.mrg = i;
+      } else if (t == kPv1) {
+        if (open == kNoCol) {
+          if (pend.pv1 == kNoCol) pend.pv1 = i;
+        } else if (pairs_[open].pv1 == kNoCol) {
+          pairs_[open].pv1 = i;
+        } else {   // Q4: PID PV1 PV1 is a new pair with the same PID
+          const std::size_t pid = pairs_[open].pid;
+          open = pairs_.size();
+          pairs_.push_back({evn, pid, kNoCol, i, false});
+          used = true;
+        }
+      }
+    }
+    if (!any_pid) pend.evn = evn, pairs_.push_back(pend);
+    else if (!used) pairs_.push_back({evn, kNoCol, kNoCol, kNoCol, true});
+    return dup;
+  }
+
+  // frugal: REQ-078
+  // frugal: REQ-081
+  // frugal: ISS-474  an ADT message: one adt_event row (and patient_to_bed observation) per pair, each read from its own segments only
+  // (F6: dup off, no value from another pair); EVN-2 and the EVN-1 event code per EVN block.
+  // frugal: ISS-478  duplicate_segment: a repeated MSH (where the site does not reject it) and a pair's second MRG; each pair without a
+  // PV1 counts missing_segment
+  Outcome& adt_message(Header& h, const KindSpec* mspec, std::size_t nseg, std::uint64_t mshx, std::int64_t off) {
+    const Message& m = msg_;
+    const std::uint64_t dup = mshx + adt_pairs(nseg, h.evn);
+    if (dup) count(SessionErr::duplicate_segment, dup);
+    h.pid = h.pv1 = h.evn = kNoCol;
+    header(h);   // the MSH values, once
+    h.offset = off;
+    h.dup = false;
+    const char cs = m.separators().comp;
+    const std::string_view msh = nul(comp(first_rep(m.has_rep(0), m.field(0, 9)), 2, cs));
+    std::size_t evn = 0;   // the EVN block in hand (0: none yet; segment 0 is MSH)
+    Tm et;
+    std::string_view code;
+    AdtAction act = AdtAction::observe;
+    std::int32_t evn_seq = -1;   // frugal: ISS-475  the EVN blocks are contiguous in pairs_: a change of evn is the next EVN
+    swapped_.clear();
+    for (std::size_t k = 0; k < pairs_.size(); ++k) {
+      const Pair& p = pairs_[k];
+      if (p.evn != evn) {
+        evn = p.evn;
+        ++evn_seq;
+        et = evn != kNoCol ? dtime(evn, 2) : Tm{};
+        code = !msh.empty() ? msh : evn != kNoCol ? nul(comp(first_rep(m.has_rep(evn), m.field(evn, 1)), 1, cs)) : std::string_view();
+        act = adt_action(code);
+      }
+      Header hp = h;
+      hp.pid = p.pid, hp.pv1 = p.pv1, hp.evn = p.evn, hp.mrg = p.mrg, hp.event_code = code;
+      if (!p.evn_only && p.pv1 == kNoCol && structure_has_pv1(code)) count(SessionErr::missing_segment);
+      header_pair(hp);
+      if (p.mrg != kNoCol) {   // frugal: ISS-475  MRG-1 through the PID-3 recipe (and its repetition rule)
+        const std::string_view f = m.field(p.mrg, 1);
+        const std::string_view in = nul(m.has_rep(p.mrg) ? select_rep(prof_->header[kHdrPid3].recipe, f) : f);
+        if (std::array<std::string_view, 3> o; !in.empty() && hrecipe(kHdrPid3, in, o)) hp.mrg_mrn = o[0];
+        // frugal: ISS-477  an MRG no merge applies is logged only (adt_event cells), counted
+        if (act < AdtAction::merge_patient) count(SessionErr::mrg_ignored);
+        else if (opt_.patient_to_bed && mspec->map_header) merge(hp, act);
+      }
+      adt_rows(hp, et, mspec, static_cast<int>(k), act, evn_seq, !p.evn_only);
+      if (act == AdtAction::swap && !p.evn_only && !nul(hp.mrn).empty()) swapped_.emplace_back(hp.mrn);
+    }
+    for (const std::string& s : swapped_) state_.reindex(s);   // frugal: ISS-476  A17: after both pairs
+    return out_;
   }
 
   // One message_unrouted / message_error row. frugal: ISS-351  MSH-7 through the dt engine (decode_time), as an accepted row's msg_time:
@@ -1198,8 +1425,8 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::event_code: return slice(b, c, fx_.event_code);
       case Fill::event_time: return int1(b, c, fx_.event.ns);
       case Fill::event_tz: return int1(b, c, tz(fx_.event));
-      case Fill::patient_id: return pat_text(b, c, fx_.patient_id);
-      case Fill::visit_id: return pat_text(b, c, fx_.visit_id);
+      case Fill::patient_id: return derived(b, c, fx_.patient_id);   // frugal: ISS-476  patient_to_bed: the surviving id (ADT state)
+      case Fill::visit_id: return derived(b, c, fx_.visit_id);
       case Fill::given: return pat_text(b, c, fx_.given);
       case Fill::family: return pat_text(b, c, fx_.family);
       case Fill::middle: return pat_text(b, c, fx_.middle);
@@ -1216,6 +1443,11 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::truncated: return b.append_int(c, fx_.truncated ? 1 : 0);
       case Fill::err_time: return int1(b, c, fx_.err_time);
       case Fill::kind: return derived(b, c, fx_.kind);   // frugal: ISS-445  the site kind name
+      case Fill::mrg_pid: return derived(b, c, fx_.mrg_pid);   // frugal: ISS-475
+      case Fill::evn_seq: return b.append_int(c, fx_.evn_seq);
+      case Fill::change: return b.append_u8(c, fx_.change);   // frugal: ISS-476
+      case Fill::prior_pid: return derived(b, c, fx_.prior_pid);
+      case Fill::prior_bed_raw: return derived(b, c, fx_.prior_bed_raw);
       default: return b.append_null(c);
     }
   }
@@ -1226,6 +1458,8 @@ struct ParsePlanExtractor::SiteLayer {
   // frugal: ISS-465  the marks of a message's start: empty logs and a copy of the report counters other than rows (no batch copy)
   void mark() {
     bmarks_.clear(), log_.clear();
+    state_.mark();   // frugal: ISS-476  the ADT state's undo log
+    p2b_seq_ = 0;
     RepMark& m = rmark_;
     m.messages = rep_.messages, m.bad_utf8 = rep_.bad_utf8, m.errors = rep_.errors, m.numbers = rep_.numbers;
     m.first_too_wide = rep_.first_too_wide, m.patient_to_bed = rep_.patient_to_bed;
@@ -1239,6 +1473,7 @@ struct ParsePlanExtractor::SiteLayer {
       if (u.touched) *u.touched = u.was;
     }
     bmarks_.clear(), log_.clear();
+    state_.roll_back();   // frugal: ISS-476
     const RepMark& m = rmark_;
     rep_.messages = m.messages, rep_.bad_utf8 = m.bad_utf8, rep_.errors = m.errors, rep_.numbers = m.numbers;
     rep_.first_too_wide = m.first_too_wide, rep_.patient_to_bed = m.patient_to_bed;
@@ -1259,8 +1494,13 @@ struct ParsePlanExtractor::SiteLayer {
       throw;
     }
     tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)
+    gauges();
     snap.diff(rep_, o.err, o.warn, o.patient_to_bed);  // frugal: ISS-242 ISS-294
     return o;
+  }
+  void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
+    rep_.adt_patients = state_.patients();
+    rep_.adt_aliases = state_.aliases();
   }
   // frugal: ISS-397  a message over SessionOptions::max_message_bytes: a counted reject before any parse (a cold path, kept out of add_impl)
   [[gnu::noinline]] Outcome& reject_too_large(std::string_view msg, std::int64_t source_offset) {
@@ -1295,8 +1535,8 @@ struct ParsePlanExtractor::SiteLayer {
     }
     Header h;
     std::size_t first_obr = kNoCol;
-    std::size_t pid2 = kNoCol, pv12 = kNoCol;   // frugal: ISS-439  the second PID / its PV1 (an A17's second pair; ISS-453)
-    std::uint64_t extra = 0;                    // frugal: ISS-439  MSH, PID, PV1, EVN after the first of its tag
+    std::uint64_t extra = 0;   // frugal: ISS-439  MSH, PID, PV1, EVN after the first of its tag (a bed message's duplicate_segment)
+    std::uint64_t mshx = 0;    // frugal: ISS-478  MSH after the first (an ADT message's duplicate_segment)
     bool obx_early = false;
     const std::size_t nseg = m.segment_count();
     if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
@@ -1307,10 +1547,10 @@ struct ParsePlanExtractor::SiteLayer {
       if (t == kMsh) {
         if (reject_on(Reject::multiple_msh)) return reject(SessionErr::multiple_msh);   // frugal: DES-056
         h.dup = true;
-        ++extra;
+        ++extra, ++mshx;
       } else if (t == kPid) {
         if (h.pid == kNoCol) h.pid = i;
-        else h.dup = true, ++extra, pid2 = pid2 == kNoCol ? i : pid2;
+        else h.dup = true, ++extra;
       } else if (t == kPv1) {
         if (h.pv1 == kNoCol) h.pv1 = i;
         else h.dup = true, ++extra;
@@ -1363,53 +1603,10 @@ struct ParsePlanExtractor::SiteLayer {
     tres_.begin_message(m);   // frugal: ISS-267  after the last reject: every accepted message advances its sender
     if (!want_adt && obrs.empty()) return o;
     if (obx_early) count(SessionErr::obx_before_obr);
-    std::string_view event_code;
-    bool swap = false;
-    std::uint64_t paired = 0;   // PV1s an A17's pairs use
-    if (adt) {
-      const char cs = m.separators().comp;
-      const std::string_view msh = nul(comp(first_rep(m.has_rep(0), m.field(0, 9)), 2, cs));
-      const std::string_view evn =
-          h.evn != kNoCol ? nul(comp(first_rep(m.has_rep(h.evn), m.field(h.evn, 1)), 1, cs)) : std::string_view();
-      event_code = !msh.empty() ? msh : evn;
-      swap = pid2 != kNoCol && event_code == "A17";
-      // frugal: ISS-453  a PV1 belongs to a pair only after that pair's PID and before the next PID; else the pair has no bed
-      if (swap) {
-        h.pv1 = kNoCol;
-        for (std::size_t i = h.pid + 1; i < nseg; ++i) {
-          if (tags_[i] == kPid && i > pid2) break;
-          if (tags_[i] != kPv1) continue;
-          std::size_t& p = i < pid2 ? h.pv1 : pv12;
-          if (p == kNoCol) p = i, ++paired;
-        }
-      }
-    }
+    if (adt) return adt_message(h, mspec, nseg, mshx, source_offset);
     if (h.pv1 == kNoCol) count(SessionErr::missing_segment);
     header(h);
     h.offset = source_offset;
-
-    if (adt) {
-      const Tm et = h.evn != kNoCol ? dtime(h.evn, 2) : Tm{};
-      h.event_code = event_code;
-      // frugal: ISS-439  A17 (swap): one adt_event / patient_to_bed row per PID/PV1 pair, in message order; each row's text items
-      // from its own pair (supply). Any other repeated MSH/PID/PV1/EVN is ignored and counted (duplicate_segment), MRG too.
-      // An extra PV1 is a duplicate unless a pair uses it (ISS-453).
-      if (extra) count(SessionErr::duplicate_segment, extra - (swap ? 1 + (paired ? paired - 1 : 0) : 0));
-      std::uint64_t mrg = 0;
-      for (std::size_t i = 1; i < nseg; ++i) mrg += tags_[i] == kMrg;
-      if (mrg) count(SessionErr::mrg_ignored, mrg);
-      if (swap) h.dup = false;
-      adt_rows(h, et, mspec, 0);
-      if (swap) {
-        Header h2;
-        h2.pid = pid2, h2.pv1 = pv12, h2.evn = h.evn, h2.offset = h.offset, h2.msh_time = h.msh_time;
-        h2.hl7_type = h.hl7_type, h2.control_id = h.control_id, h2.processing_id = h.processing_id, h2.event_code = h.event_code;
-        if (pv12 == kNoCol) count(SessionErr::missing_segment);
-        header_pair(h2);
-        adt_rows(h2, et, mspec, 1);
-      }
-      return o;
-    }
 
     if (extra) count(SessionErr::duplicate_segment, extra);   // frugal: ISS-439
     ObxPat pat;
@@ -1429,13 +1626,13 @@ struct ParsePlanExtractor::SiteLayer {
     if (opt_.patient_to_bed) {
       const std::string_view pid_id = h.pid != kNoCol ? nul(h.mrn) : std::string_view();
       const std::string_view obx_id = pat.mrn ? nul(*pat.mrn) : std::string_view();
-      int pseq = 0;
+      const bool by_pid = header_obs && !pid_id.empty();
       if (header_obs) {
-        if (!pid_id.empty()) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time, pseq++);
+        if (by_pid) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time);
         else ++rep_.patient_to_bed.dropped_no_pid;
       }
-      if (pat.found) {
-        if (!obx_id.empty()) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, pseq++);
+      if (pat.found) {   // frugal: ISS-476  next to a PID observation: no displacement (two ids of one patient, pid_conflict)
+        if (!obx_id.empty()) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, AdtAction::observe, !by_pid);
         else ++rep_.patient_to_bed.dropped_no_pid;
       }
       if (!pid_id.empty() && !obx_id.empty() && pid_id != obx_id) ++rep_.patient_to_bed.pid_conflict;
@@ -1463,6 +1660,12 @@ const SessionReport& ParsePlanExtractor::site_report() const { return site_->rep
 void ParsePlanExtractor::reset_site_report() {
   site_->rep_ = {};
   site_->rep_.init_kinds(site_->prof_->kinds.size());
+  site_->gauges();   // frugal: ISS-476  gauges, not counters: the state is kept
+}
+// frugal: ISS-476  ISS-479  a new ADT state (3.4): the maps are cleared; take, reset_stream and reset_report keep them
+void ParsePlanExtractor::reset_adt_state() {
+  site_->state_.clear();
+  site_->gauges();
 }
 const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
 void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }

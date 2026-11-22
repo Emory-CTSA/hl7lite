@@ -846,6 +846,7 @@ class ParsePlanExtractor {
   void reset_site_report();
   const Site& site() const;
   void reset_stream();
+  void reset_adt_state();       // frugal: ISS-476  clear the ADT state (patient-to-bed map, aliases)
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)
   void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };

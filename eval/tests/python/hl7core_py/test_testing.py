@@ -117,11 +117,25 @@ def test_assign_patients_on_session_outputs(prof):
     s.add(oru(pid=False, ts="20240101030000-0500", bed="EUH-4TN-T999", cid="V3"))  # other bed: none
     out = s.take()
     # frugal: ISS-137 (Q36): the no-PID vitals messages add no patient_to_bed row, so the ADT mapping stands
-    assert out.patient_to_bed.rows == 2
+    # ISS-476: P2 in P1's bed ends P1's stay (an end row at the same time, before P2's start row)
+    assert out.patient_to_bed.rows == 3
     r = ht.assign_patients(out.bed["vitals"], out.patient_to_bed)
     ids = dict(zip(r["control_id"].tolist(), r["patient_id"].tolist()))
     assert ids == {"V1": "P1", "V2": "P2", "V3": None}
     assert r["family_name"].tolist()[:2] == ["DOE", "DOE"]
+
+
+# frugal: verifies ISS-476
+def test_assign_patients_an_end_row_means_no_patient(prof):
+    """A01 bed X, A03, then a vitals row on bed X: no patient (the stay ended)."""
+    s = hc.Session(prof)
+    s.add(adt(mrn="P1", ts="20240101000000-0500", cid="A1"))
+    s.add(adt("A03", mrn="P1", ts="20240101010000-0500", cid="A2"))
+    s.add(oru(pid=False, ts="20240101020000-0500", cid="V1"))
+    out = s.take()
+    assert out.patient_to_bed.to_columns()["change"].tolist() == [0, 2]
+    r = ht.assign_patients(out.bed["vitals"], out.patient_to_bed)
+    assert r["patient_id"].tolist() == [None] and r["patient_to_bed_row"].tolist() == [-1]
 
 
 # frugal: verifies ISS-409

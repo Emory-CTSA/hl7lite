@@ -670,8 +670,9 @@ TEST_CASE("c abi 6: session add_many, take, counters and resets", "[capi][bed]")
   int32_t ncounters = 0;
   CHECK(counter(s, "messages", &ncounters) == 6);
   CHECK(ncounters > 10);
-  CHECK(counter(s, "patient_to_bed.obs") == p2b);
-  CHECK(p2b >= 2);
+  CHECK(counter(s, "patient_to_bed.rows") == p2b);   // frugal: verifies ISS-476  outcome.patient_to_bed: the rows stored
+  CHECK(counter(s, "patient_to_bed.obs") >= 2);
+  CHECK(p2b >= 1);
   CHECK(counter(s, "errors.parse") == 1);
   CHECK(counter(s, "rows.adt") == 1);
   CHECK(counter(s, "rows.vitals") > 0);
@@ -957,13 +958,19 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and patient_to_bed
   CHECK(counter(s, "patient_to_bed.obs") == 0);
   CHECK(counter(s, "patient_to_bed.null_pid") == 0);
   CHECK(counter(s, "errors." + bed_error_name(HL7C_SESSION_UNKNOWN_KIND)) == 1);
-  {  // frugal: verifies ISS-321  bad_utf8 is the last counter (appended, no group)
+  {  // frugal: verifies ISS-321  bad_utf8 (no group) after patient_to_bed; frugal: verifies ISS-476  the adt_state gauges follow it
     int32_t nc = 0;
     CHECK(counter(s, "bad_utf8", &nc) == 0);
-    const char* last = nullptr;
+    const char* name = nullptr;
     int64_t v = -1;
-    REQUIRE(hl7c_session_counter(s, nc - 1, &last, &v).code == HL7C_OK);
-    CHECK(std::string(last) == "bad_utf8");
+    REQUIRE(hl7c_session_counter(s, nc - 3, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "bad_utf8");
+    REQUIRE(hl7c_session_counter(s, nc - 4, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "patient_to_bed.unchanged");
+    REQUIRE(hl7c_session_counter(s, nc - 1, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "adt_state.patients");
+    CHECK(counter(s, "patient_to_bed.rows") == 0);
+    CHECK(counter(s, "adt_state.aliases") == 0);
   }
   for (const int32_t wrong_n : {nb + 2, nb + 3, nb + 5}) {  // the ABI 5 dual form (nb + 2) is gone
     std::vector<hl7c_batch*> wrong(static_cast<std::size_t>(wrong_n), nullptr);
@@ -1008,9 +1015,10 @@ TEST_CASE("c abi: adt_event rows carry their site kind in the appended kind colu
   take_all(s, t);
   const hl7c_batch* adt = t.b[static_cast<std::size_t>(hl7c_session_bed_count(s))];
   REQUIRE(hl7c_batch_row_count(adt) == 2);
-  const int32_t nc = hl7c_batch_column_count(adt);
+  const int32_t nc = 27;   // kind: appended at 26; the ISS-475 MRG columns follow it (frugal: verifies ISS-475)
+  CHECK(hl7c_batch_column_count(adt) == nc + 10);
   hl7c_column_desc cd;
-  REQUIRE(hl7c_column_info(adt, nc - 1, -1, &cd).code == HL7C_OK);   // appended: the last column
+  REQUIRE(hl7c_column_info(adt, nc - 1, -1, &cd).code == HL7C_OK);
   CHECK(std::string(cd.name) == "kind");
   CHECK(cd.type == HL7C_T_STRING);
   CHECK(cd.nullable == 0);
@@ -1448,6 +1456,7 @@ TEST_CASE("c abi: freed batches are reused; kept batches stay equal; free after 
   const int64_t nmsg = core_split(corpus, off, len);
   REQUIRE(nmsg == 5);
   auto add_all = [&] {
+    hl7c_session_reset_adt_state(s);   // frugal: verifies ISS-479  each pass from no ADT state: the same patient_to_bed rows
     for (std::size_t i = 0; i < 5; ++i)
       REQUIRE(hl7c_session_add(s, corpus.data() + off[i], len[i], off[i], &o).code == HL7C_OK);
   };

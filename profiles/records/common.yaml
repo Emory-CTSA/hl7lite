@@ -38,7 +38,8 @@ trailer:   # appended to the `common` kinds only; the named groups below carry n
 # A column with no source is derived by the site layer (recipes, row ordinals, offsets). The scope follows the segment:
 # MSH/PID/PV1/EVN once per message, OBR once per OBR, OBX per row. A message-level source reads the first non-empty occurrence
 # of its field: when a message repeats PID or PV1 and the first one leaves the field empty, a later one's value is taken
-# (owner 2026-11-18, ISS-357; the bed rows and the site-written records alike).
+# (owner 2026-11-18, ISS-357; the bed rows, patient_to_bed and message_* rows). adt_event and the patient_to_bed rows of an ADT
+# message read PID/PV1/EVN/MRG per pair instead: each pair's own segments only (ISS-474, F6; MRG: adt_event only, ISS-475).
 groups:
   bed_common:   # msg_header: bed-centric rows and adt_event: bed identity, no patient columns (3.1)
     - {name: msg_time_ns, type: timestamp_ns, nullable: true, unit: ns, source: MSH-7, doc: "MSH-7 message time, UTC"}

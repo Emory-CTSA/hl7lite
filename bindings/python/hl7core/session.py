@@ -55,7 +55,7 @@ _NEW = tuple.__new__
 class Outcome(NamedTuple):
     kind: str
     error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
-    rows: int          # bed and adt_event rows stored (patient_to_bed observations not included)
+    rows: int          # bed and adt_event rows stored (patient_to_bed rows not included)
     control_id: str
     warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors)
 
@@ -75,10 +75,13 @@ class Outcomes(NamedTuple):
 
 class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
-    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321). Attribute access
+    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict,
+    rows, unchanged, stale, displaced, merge_conflict}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321),
+    adt_state{patients, aliases} (gauges of the ADT state, ISS-476). Attribute access
     mirrors the keys. patient_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
     gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
-    mrn that are both present and differ count pid_conflict (both observations kept, DV-11)."""
+    mrn that are both present and differ count pid_conflict (DV-11). ISS-476: obs counts the observations, rows the
+    patient_to_bed rows stored (one per change; docs/HL7CORE_PY.md 3.7)."""
 
     def __getattr__(self, k):
         try:
@@ -188,6 +191,12 @@ class Session:
     def reset_stream(self):
         """A new DST fold-resolution stream (a new file); a Session starts with none."""
         self._s.reset_stream()
+
+    # frugal: ISS-479
+    def reset_adt_state(self):
+        """A new ADT state: the patient-to-bed map and the merge aliases are cleared, so each patient's next observation is a
+        patient_to_bed start row. take(), reset_stream() and reset_report() keep the state (one Session per ordered stream)."""
+        self._s.reset_adt_state()
 
     # frugal: ISS-145
     # frugal: ISS-146

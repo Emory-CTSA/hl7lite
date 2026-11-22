@@ -28,7 +28,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNTH = ROOT / "eval/benches/data/synth"
+# HL7CORE_SYNTH_DIR: another synthetic corpus set (e.g. a worktree's regenerated eval/benches/gen_synth_corpus.py output)
+SYNTH = Path(os.environ.get("HL7CORE_SYNTH_DIR") or ROOT / "eval/benches/data/synth")
 if str(ROOT / "eval/benches") not in sys.path:  # appended: must not shadow other modules
     sys.path.append(str(ROOT / "eval/benches"))
 import gen_repro_corpus  # noqa: E402  frugal: ISS-435  the hl7-2-large message

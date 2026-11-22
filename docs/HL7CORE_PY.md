@@ -272,7 +272,7 @@ Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0,
 names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
 "Kind" is the site's message kind; the Python batch class is `Records`.
 
-Schema after ISS-144 (record_version 2 of every bed kind, except adt_event (3, ISS-445 kind column) and numeric_sample (3, ISS-442 notes column); docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
+Schema after ISS-144 (record_version 2 of every bed kind, except adt_event (4: ISS-445 kind column, ISS-475 MRG columns), patient_to_bed (3, ISS-476 change columns) and numeric_sample (3, ISS-442 notes column); docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
 string column (O-8). The site name is batch metadata (`Outputs.site`), not a column.
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;
@@ -294,18 +294,42 @@ NTE-3 W of the NTE segments right after the OBX that have text, joined by a newl
 `sample_period_ms float32?` (OBX-5 of a period OBX in ms by its OBX-6 unit ms/s/us/Hz; it applies to the sample OBX since the previous
 period OBX; samples after the last one: null, `errors.no_period`; unknown unit: null, `errors.period_unit`; other OBX skipped, `errors.skipped_obx`;
 ISS-143); `samples list<float32>` (non-numeric -> NaN); `samples_text str?` OBX-5 W when a token is non-numeric or inexact.
-3.6 `adt_event`: bed_common + `event_code str` (MSH-9 c2, else EVN-1; Q22, DV-24); `event_time_ns ts?` EVN-2;
-`event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys); `prior_hospital`, `prior_bed_unit`,
+3.6 `adt_event` (a faithful log of the ADT messages, REQ-078; one row per PID/PV1 pair, one per EVN without a pair, ISS-474):
+bed_common + `event_code str` (MSH-9 c2, else the row's EVN-1; Q22, DV-24); `event_time_ns ts?` the row's EVN-2;
+`event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys, as sent); `prior_hospital`, `prior_bed_unit`,
 `prior_bed_id str?` PV1-6 via `pv1_3` (Q23); `prior_bed_raw str?` PV1-6 W; `kind str` the site message kind of the row (record_version
 3, ISS-445: a site with several adt-family kinds labels each row with its own; `Outputs.adt_events.kind` is the record name
-`adt_event`, and `MessageRecords.to_row_dicts` takes `kind` from this column).
-3.7 `patient_to_bed` (association 1; one row per observation, nothing merged, no run/stay/start/end): patient_common + `hospital`,
+`adt_event`, and `MessageRecords.to_row_dicts` takes `kind` from this column). Record_version 4 (ISS-475) appends the pair's MRG:
+`mrg_patient_id str?` MRG-1 via `pid_3` (the key a merge uses), `mrg_patient_id_raw` MRG-1 W, `mrg_alt_patient_id` MRG-2 W,
+`mrg_account` MRG-3 W, `mrg_ext_patient_id` MRG-4 W, `mrg_visit` MRG-5 W, `mrg_alt_visit` MRG-6 W, `mrg_name` MRG-7 W (all `str?`);
+`alt_visit_id str?` PV1-50 W; `evn_seq int32` the ordinal of the row's EVN in the message (0 with one EVN or none); `seq` is the
+row's ordinal in the message. Pairing (REQ-081, REQ-082): a PID opens a pair; an MRG and a PV1 join the open pair (before any PID:
+the first pair); a second PV1 opens a new pair with the same PID; each pair reads only its own segments (an A17 is two pairs). A
+repeated MSH (where the site keeps the message) and a pair's second MRG count `errors.duplicate_segment`; a pair without PV1
+`errors.missing_segment` when its event's structure has a PV1 (not A30, A34-A36, A43, A44, A46-A49).
+3.7 `patient_to_bed` (association 1; one row per change of the patient-to-bed mapping, record_version 3, ISS-476, REQ-079):
+patient_common + `hospital`,
 `bed_unit`, `bed_id str?` (the bed keys); `bed_raw str?` PV1-3 W; `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
 null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient code);
-`control_id str`, `seq int32` (message id/ordinal); `source_offset int64` (the message key, joins to the other kinds); `event_code str?`
+`control_id str`, `seq int32` (message id, row ordinal); `source_offset int64` (the message key, joins to the other kinds); `event_code str?`
 (ADT rows: as 3.6; null on bed messages, F11); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
-message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source value, Q9). One row per ADT message and per PID-bearing bed message,
-plus one per vitals message from OBX codes. No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
+message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source
+value, after merges the surviving id, Q9); `change uint8` (0 start, 1 move, 2 end, 3 merge); `prior_patient_id str?` (merge rows:
+the identifier the mapping came from); `prior_bed_raw str?` (move and end rows: the bed left).
+The Session keeps an ADT state across messages (one Session per ordered stream; `take()`, `reset_stream()` and `reset_report()`
+keep it, `reset_adt_state()` clears it): the current bed of each patient. An observation whose bed equals the current one adds no
+row (`patient_to_bed.unchanged`; also an observation without a bed: unknown is not a change); another bed is a `start` or `move`
+row; A03/A11 end the stay (`end`, the bed of PV1-3, else the stored one); planned events (A05, A14-A16 and their cancels) change
+nothing; another patient in an occupied bed ends the occupant's stay (an `end` row with the stored bed and no PID text of the
+message, `patient_to_bed.displaced`), except a bed message's OBX-code id next to its PID id (two ids of one patient,
+`pid_conflict`); an observation older than the stored one from the same source changes nothing (`patient_to_bed.stale`). Merges
+(ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3 to PID-18, A42/A50 MRG-5 to PV1-19, A44
+moves the account's stay from patient MRG-1 to PID-3; a stay of the prior id becomes the survivor's (`merge` row; a survivor
+with a stay of its own keeps its bed, `patient_to_bed.merge_conflict`), and later rows carry the surviving ids. A39, A51 and
+the MRG of other events are logged in adt_event only (`errors.mrg_ignored`). `patient_to_bed.obs` counts the observations,
+`patient_to_bed.rows` the rows stored (as `Outcome.patient_to_bed`); `adt_state.patients` and `adt_state.aliases` are gauges
+of the state after the last message.
+No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
 segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted
 `patient_to_bed.dropped_no_pid`; the bed rows and the adt_event row stay, the message is never skipped. So `patient_id` is
@@ -361,7 +385,7 @@ binding can be reconsidered later.
 - Join rule: for each bed observation, the patient of the latest `patient_to_bed` row on the same bed
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
-  never match. `patient_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
+  never match. Since ISS-476 the rows are changes: a matched `end` row (`change` 2) means no patient. `patient_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
   that source (an ADT message without PID is rejected, `missing_pid`; a bed message keeps its bed rows), so the earlier
   mapping stands. No expiry: the match persists indefinitely (open question Q36).
 - Implementation: sort `patient_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time

@@ -95,6 +95,24 @@ skipped from ABI 8 on.
   `notes` (string, nullable), the NTE-3 of the NTE segments right after the row's OBX, joined by a newline. Record `numeric_sample`
   record_version 2 -> 3; DDL regenerated. Behavior (no ABI change): a store with row segment OBX puts each OBX's following NTE
   segments in that OBX's row (their extras in its extras; an NTE item of default scope is row-level, typed from the first NTE).
+- ADT log, patient-to-bed changes, merges (ISS-474..479, REQ-078..082; plan `.frugal/plans/adt-mrg.md`; additive within ABI 8,
+  `abi_surface.txt` gains one line). Added: `hl7c_session_reset_adt_state(s)` (clears the ADT state; take, reset_stream and
+  reset_report keep it); adt_event columns appended after `kind` (`mrg_patient_id`, `mrg_patient_id_raw`, `mrg_account`,
+  `mrg_visit`, `mrg_alt_visit`, `mrg_alt_patient_id`, `mrg_ext_patient_id`, `mrg_name`, `alt_visit_id`, `evn_seq`; record_version
+  3 -> 4); patient_to_bed columns appended (`change`, `prior_patient_id`, `prior_bed_raw`; record_version 2 -> 3); counters
+  `patient_to_bed.{displaced,merge_conflict,rows,stale,unchanged}` (sorted into their group, so `bad_utf8` moves 5 places) and
+  `adt_state.{aliases,patients}` (last). DDL regenerated. Behavior changes inside ABI 8 (as ISS-439): patient_to_bed holds one row
+  per change of the patient-to-bed mapping, not one per observation, so far fewer rows; `hl7c_outcome.patient_to_bed` counts
+  those rows (`patient_to_bed.rows`), no longer the observations (`patient_to_bed.obs`; the compat client `compat/abi8` now checks
+  `rows`); an ADT message's repeated PID/PV1/EVN are pairs or events of their own (adt_event rows), not `duplicate_segment`, which
+  keeps a repeated MSH and a pair's second MRG; `mrg_ignored` counts only an MRG that no merge applies (A39, A51, other events).
+  Python: `Session.reset_adt_state()`, the columns and counters through the generated schema and the report dict.
+  Accepted by the owner 2026-11-22: (1) `hl7c_outcome.patient_to_bed` / `Outcome.patient_to_bed` count the rows stored, so the
+  sum over messages equals the patient_to_bed batch rows (was: observations, now counter `patient_to_bed.obs`); (2) counter
+  order: the five new `patient_to_bed.*` keys are sorted into their group, so `bad_utf8` is no longer last (its index moves by 5;
+  look counters up by name), then `adt_state.*`; (3) within one bed message the OBX-code patient id never displaces the PID id
+  (two ids of one patient: `pid_conflict` counts it, no end row). `missing_segment` (owner 2026-11-22): a missing PV1 counts only
+  for an event whose structure has one (none: A30, A34-A36, A43, A44, A46-A49).
 - Python: `_core.split_buffer`, `split_names` and `Session.add_buffer` are removed (use `hl7core_testing`); `Message`, `Validator`,
   `set_extras(None)` and the BufferError rule on live views follow in the binding (docs/HL7CORE_PY.md).
 

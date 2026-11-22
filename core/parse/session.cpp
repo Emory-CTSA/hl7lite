@@ -123,6 +123,7 @@ const Session::Outcome& Session::add(std::string_view msg, std::int64_t source_o
   return o;
 }
 void Session::reset_stream() { s_->ex.reset_stream(); }
+void Session::reset_adt_state() { s_->ex.reset_adt_state(); }   // frugal: ISS-476  a forwarder (Session is a thin wrapper)
 // frugal: ISS-269
 void Session::set_debug_log(void (*fn)(void* user, const char* line), void* user) { s_->ex.site_debug_log(fn, user); }
 SessionOutputs Session::take() { return s_->take(); }

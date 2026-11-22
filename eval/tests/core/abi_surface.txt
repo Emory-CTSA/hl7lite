@@ -160,6 +160,7 @@ func hl7c_session_counter = hl7c_status (const hl7c_session*, int32_t, const cha
 func hl7c_session_create = hl7c_status (const hl7c_site*, const char* const*, int32_t, int32_t, hl7c_session**)
 func hl7c_session_create_limited = hl7c_status (const hl7c_site*, const char* const*, int32_t, int32_t, uint64_t, hl7c_session**)
 func hl7c_session_free = void (hl7c_session*)
+func hl7c_session_reset_adt_state = void (hl7c_session*)
 func hl7c_session_reset_report = void (hl7c_session*)
 func hl7c_session_reset_stream = void (hl7c_session*)
 func hl7c_session_set_debug_log = hl7c_status (hl7c_session*, void (*)(void*, const char*), void*)

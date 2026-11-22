@@ -3,6 +3,7 @@ joins. Rule: for each bed observation, the patient of the latest patient_to_bed 
 bed_id, all non-null) with time_ns <= t (t = column `at`); null if none. Ties on equal time_ns: the later row (input order)
 wins. Null t, null bed key or null time_ns rows never match. patient_to_bed has no null-patient_id rows (ISS-145, DV-12:
 an observation without a pid is not stored), so a message without a pid never blanks an earlier mapping. No expiry (Q36).
+ISS-476: patient_to_bed rows are changes; a matched end row (change 2) means no patient.
 """
 from __future__ import annotations
 
@@ -61,6 +62,11 @@ def assign_patients(bed_batch, patient_to_bed, *, at: str = "obr_start_ns") -> d
         ok = j >= 0
         match[rows[ok]] = sp[lo + j[ok]]
 
+    # frugal: ISS-476  the rows are changes: a matched end row (change 2) means the bed has no patient
+    if "change" in p:
+        ended = match >= 0
+        ended[ended] = np.asarray(p["change"])[match[ended]] == 2
+        match[ended] = -1
     out = dict(b)
     hit = match >= 0
     for c in PATIENT_COLUMNS:
