@@ -1,0 +1,133 @@
+[
+ {
+  "ref": "$log",
+  "type": "req",
+  "title": "adt_event rows are a faithful log of each ADT message, including MRG",
+  "body": "Owner 2026-11-22: adt_events serves as a parsed logging table and reproduces the ADT messages faithfully: one row per EVN (EVN may repeat: one row each), every PID/PV1 pair, and the MRG segments (prior identifiers: MRG-1 patient id list, MRG-3 prior patient number, MRG-5 prior visit number, MRG-6 prior account; per version), nothing dropped uncounted.\n\nAcceptance: A17 (two pairs), A40/A34/A35/A36/A39/A41/A42/A44/A47/A50/A51 fixtures (with MRG) and a message with two EVN give the expected adt_event rows; no MRG content is lost.",
+  "needs": [
+   "impl",
+   "test"
+  ],
+  "links": {
+   "part_of": [
+    "CAP-003"
+   ]
+  }
+ },
+ {
+  "ref": "$p2b",
+  "type": "req",
+  "title": "patient_to_bed rows record only real changes to the patient-to-bed mapping",
+  "body": "Owner 2026-11-22: patient_to_bed holds every real change of the patient-to-bed mapping, so the start and end of a patient in a bed can be detected. A message whose PID and PV1 data repeat the current mapping adds no patient_to_bed row. Needs state across messages (per stream/session).\n\nAcceptance: A01 bed X, A08 same bed -> one row; A02 to bed Y -> a row; A03 -> a row ending the stay; replay of the same message -> no row.",
+  "needs": [
+   "impl",
+   "test"
+  ],
+  "links": {
+   "part_of": [
+    "CAP-003"
+   ]
+  }
+ },
+ {
+  "ref": "$mrg",
+  "type": "req",
+  "title": "MRG merges patient identifiers, accounts and visits",
+  "body": "Owner 2026-11-22: MRG handling is required: merge multiple accounts, MRNs, visits (A34/A35/A36/A39/A40/A41/A42/A44/A47/A50/A51 per the HL7 definition of each event), so later rows and the patient-to-bed mapping follow the surviving identifier. Replaces the ISS-439 'no merge semantics' decision.\n\nAcceptance: per merge event, a fixture sequence shows the prior identifier's mapping moved to the surviving one, and the merge itself logged.",
+  "needs": [
+   "impl",
+   "test"
+  ],
+  "links": {
+   "part_of": [
+    "CAP-003"
+   ]
+  }
+ },
+ {
+  "ref": "$pair",
+  "type": "req",
+  "title": "PID/PV1 pairing follows the HL7 message structure; position rule as fallback",
+  "body": "Owner 2026-11-22: pair PID and PV1 as the HL7 message structure of each event defines; where the standard does not define it, the ISS-453 position rule (a PV1 belongs to the PID before it and before the next PID).\n\nAcceptance: per event structure (A17, merge events with PATIENT groups; other events: each repeated PID/PV1 is a new pair, REQ $dup), fixtures pair as the standard says.",
+  "needs": [
+   "impl",
+   "test"
+  ],
+  "links": {
+   "part_of": [
+    "CAP-003"
+   ]
+  }
+ },
+ {
+  "ref": "$dup",
+  "type": "req",
+  "title": "Repeated ADT segments: A17 and MRG per the HL7 definition; other repeats are new PID/PV1 pairs",
+  "body": "Owner 2026-11-22: A17 and the MRG (merge) events are handled as the HL7 spec defines them. Outside those, a repeated PID/PV1 is assumed intended (vendor concatenated updates and interface-engine wrapping cannot be told apart): each repeat is a new PID/PV1 pair with its own rows, not a duplicate. MSH must not repeat (counted duplicate_segment). EVN may repeat: one adt_event row per EVN.\n\nAcceptance: fixtures: A01 with two PID/PV1 pairs -> two pairs of rows, no duplicate count; two MSH -> duplicate_segment; two EVN -> two adt_event rows; A17 and A40 per spec.",
+  "needs": [
+   "impl",
+   "test"
+  ],
+  "links": {
+   "part_of": [
+    "CAP-003"
+   ]
+  }
+ },
+ {
+  "ref": "$des",
+  "type": "issue",
+  "title": "Design: ADT log, patient-to-bed changes and MRG merges (state, schema, spec structures)",
+  "tags": [
+   "task"
+  ],
+  "body": "Design before code: per-event HL7 structures (pairing, repeats, MRG fields by version), the cross-message state for patient_to_bed change detection and merges (where it lives: Session/PlanExtractor per feedback 'Session is a thin wrapper'), schema changes (adt_event MRG columns, record_version), C ABI/Python impact (additive in ABI 8?), and test fixtures. Relates to ISS-460 (structures from the standard). Planner (strongest model), plan in .frugal/plans/adt-mrg.md. Owner 2026-11-22: implement in phase E; re-run the mixed gate rows after it lands.",
+  "links": {
+   "part_of": [
+    "$log"
+   ]
+  }
+ },
+ {
+  "ref": "$glue",
+  "type": "issue",
+  "title": "Delete core_nb.cpp prototype; move the glue to hl7io (phase E)",
+  "tags": [
+   "task"
+  ],
+  "body": "Section 7 point 14 (docs/reviews/2026-11-22-abi8-nanobind-review-sheet.md). Owner 2026-11-22: delete eval/benches/glue/nb/core_nb.cpp; move the glue directory to hl7io in this phase.",
+  "links": {
+   "part_of": [
+    "REQ-077"
+   ]
+  }
+ },
+ {
+  "ref": "$code",
+  "type": "issue",
+  "title": "MessageError carries an int .code attribute",
+  "tags": [
+   "feature"
+  ],
+  "body": "Section 7 point 9. Owner 2026-11-22: yes. Keep the code-name payload; add .code (the HL7C error code int). Test and docs/HL7CORE_PY.md.",
+  "links": {
+   "part_of": [
+    "REQ-077"
+   ]
+  }
+ },
+ {
+  "ref": "$fp",
+  "type": "issue",
+  "title": "Python Message is empty after a failed parse, as in C",
+  "tags": [
+   "bug"
+  ],
+  "body": "Section 7 point 5. Owner 2026-11-22: after a failed Message.parse(new_data), the Message holds neither buffer and has no parse result (matches hl7c_message_parse). Test pins it.",
+  "links": {
+   "part_of": [
+    "REQ-077"
+   ]
+  }
+ }
+]

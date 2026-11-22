@@ -1,0 +1,9 @@
+[
+ {"ref":"$pairs","type":"issue","title":"ADT pair list: pairing, EVN blocks, repeat counting","tags":["task"],"body":"Plan .frugal/plans/adt-mrg.md step 3.","links":{"part_of":["REQ-081"]}},
+ {"ref":"$mrgcols","type":"issue","title":"adt_event MRG columns, alt_visit_id, evn_seq; record_version 4","tags":["task"],"body":"Plan step 4.","links":{"part_of":["REQ-078"]}},
+ {"ref":"$state","type":"issue","title":"ADT state: current map, undo log, change rows, counters; patient_to_bed record_version 3","tags":["task"],"body":"Plan step 5 (one Session per ordered stream; stale rule within one source; one map for ADT and bed sources; displacement gives an end row).","links":{"part_of":["REQ-079"]}},
+ {"ref":"$merge","type":"issue","title":"Merge and move actions per event; alias maps","tags":["task"],"body":"Plan step 6 (A18/A30/A43/A45/A46/A48/A49 logged now, applied later).","links":{"part_of":["REQ-080"]}},
+ {"ref":"$repeat","type":"issue","title":"ADT repeats: new pairs, MRG and MSH counting, tests","tags":["task"],"body":"Plan step 3 (PID PV1 PV1 = new pair; second MSH keeps the default reject).","links":{"part_of":["REQ-082"]}},
+ {"ref":"$abi","type":"issue","title":"reset_adt_state (and save/load if Sessions are re-created per file) in C, Python, docs","tags":["task"],"body":"Plan step 7.","links":{"part_of":["REQ-079"]}},
+ {"ref":"$struct","type":"issue","title":"ADT message structures from HAPI and hl7apy, cross-checked; YAML kept for the spec comparison","tags":["task"],"body":"Plan step 8; owner 2026-11-22: use both HAPI structure jars (download) and hl7apy, cross-check, keep the generated YAML for comparison with the hl7 spec YAML later (stage 12).","links":{"part_of":["ISS-460"]}}
+]
