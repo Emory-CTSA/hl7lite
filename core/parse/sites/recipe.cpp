@@ -308,26 +308,38 @@ const Result& Resolver::resolve(std::uint32_t id, std::string_view text, const S
 std::string_view Resolver::kind_for(const Message& m) { return kind_for(m, m.segment_count()); }
 
 // seg == segment_count(): every rule reads the first segment with its tag.
+// frugal: ISS-451  the first segment of a rule field's tag is looked up once per message, not per call
 std::string_view Resolver::kind_for(const Message& m, std::size_t seg) {
   Frame& f = frames_[0];
-  const std::uint32_t own = seg < m.segment_count() ? m.tag(seg) : 0;
-  auto holds = [&](const FieldRef& fr, const Cond& when) {
-    std::size_t at = m.segment_count();
-    if (own && fr.tag == own) {
-      at = seg;
-    } else {
-      for (std::size_t i = 0; i < m.segment_count(); ++i)
-        if (m.is_segment(i, fr.tag)) {
-          at = i;
-          break;
-        }
+  const std::size_t ns = m.segment_count();
+  const std::uint32_t own = seg < ns ? m.tag(seg) : 0;
+  if (kind_msg_ != &m || kind_gen_ != m.generation()) {
+    kind_first_.assign(2 * prof_->dispatch.size(), kNoParent);
+    kind_msg_ = &m;
+    kind_gen_ = m.generation();
+  }
+  auto holds = [&](const FieldRef& fr, const Cond& when, std::size_t& first) {
+    std::size_t at = seg;
+    if (!(own && fr.tag == own)) {
+      if (first == kNoParent) {
+        first = ns;
+        for (std::size_t i = 0; i < ns; ++i)
+          if (m.is_segment(i, fr.tag)) {
+            first = i;
+            break;
+          }
+      }
+      at = first;
     }
-    if (at == m.segment_count()) return false;
+    if (at == ns) return false;
     split(f, m.field(at, fr.field), m.separators().comp);
     return f.ncomp <= kMaxComponents && eval(when, f, false);
   };
-  for (const DispatchRule& d : prof_->dispatch)
-    if (holds(d.field, d.when) && (!d.has_requires || holds(d.req_field, d.req_when))) return d.kind;
+  std::size_t* first = kind_first_.data();
+  for (const DispatchRule& d : prof_->dispatch) {
+    if (holds(d.field, d.when, first[0]) && (!d.has_requires || holds(d.req_field, d.req_when, first[1]))) return d.kind;
+    first += 2;
+  }
   return {};
 }
 
@@ -395,6 +407,7 @@ void Resolver::begin_message(const Message& m) {
   cache_msg_ = &m;
   cache_gen_ = m.generation();
   ptest_par_ = kNoParent, par_q_ = 0, par_at_ = kNoParent, par_tag_ = 0;   // frugal: ISS-443
+  kind_msg_ = nullptr;   // frugal: ISS-451  another Message at the same address may share its generation
 }
 
 // frugal: ISS-443

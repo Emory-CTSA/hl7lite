@@ -16,6 +16,12 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if defined(__linux__)
+#include <linux/perf_event.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/sites/site.hpp"
@@ -592,6 +598,63 @@ TEST_CASE("profile selects the message kind and vendor code table from message c
   REQUIRE(parse(alpha, m).ok());
   CHECK(r.vendor_for(m)->code("mrn") == "SCH:101");
 }
+
+#if defined(__linux__)
+// frugal: verifies ISS-451
+TEST_CASE("kind_for per OBR: a rule on an absent tag costs linear in the OBR count, kinds unchanged", "[iss451]") {
+  // a first rule on PV1 (absent): before, every kind_for call scanned all segments for PV1 (OBRs x segments)
+  string j = read_profile_fixture("site_a.json");
+  const string d = "\"dispatch\": [";
+  const auto dp = j.find(d);
+  REQUIRE(dp != string::npos);
+  j.insert(dp + d.size(), R"({"id": "pv1", "field": "PV1.2", "when": {"c1": "X"}, "kind": "adt"},)");
+  const auto p = must_load(j);
+  Resolver r(p, 8);
+  Message m;
+  const char* const codes[] = {"MDC_OBS_WAVE_CTS", "MDC_EVT_ALARM", "other"};
+  const char* const kinds[] = {"waveform", "alarm", ""};
+  auto msg = [&](int n, bool pv1) {
+    string t = "MSH|^~\\&|A|B|C|D|20240101||ORU^R01|1|P|2.3\r";
+    if (pv1) t += "PV1|1|X\r";
+    for (int i = 0; i < n; ++i) t += "OBR|" + std::to_string(i + 1) + "|||" + std::to_string(i) + "^" + codes[i % 3] + "^MDC\r";
+    return t;
+  };
+  auto instr = [&](int n) -> std::uint64_t {   // user-mode instructions of kind_for over every OBR (distinct OBR-4: no memo)
+    const string text = msg(n, false);
+    REQUIRE(parse(text, m).ok());
+    perf_event_attr a{};
+    a.type = PERF_TYPE_HARDWARE;
+    a.size = sizeof a;
+    a.config = PERF_COUNT_HW_INSTRUCTIONS;
+    a.disabled = 1;
+    a.exclude_kernel = 1;
+    a.exclude_hv = 1;
+    const int fd = static_cast<int>(syscall(SYS_perf_event_open, &a, 0, -1, -1, 0));
+    std::vector<std::string_view> got;
+    got.reserve(static_cast<std::size_t>(n));
+    if (fd >= 0) ioctl(fd, PERF_EVENT_IOC_RESET, 0), ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+    for (std::size_t s = 1; s < m.segment_count(); ++s) got.push_back(r.kind_for(m, s));
+    std::uint64_t c = 0;
+    if (fd >= 0) {
+      ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
+      if (read(fd, &c, sizeof c) != static_cast<ssize_t>(sizeof c)) c = 0;
+      close(fd);
+    }
+    REQUIRE(got.size() == static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) CHECK(string(got[static_cast<std::size_t>(i)]) == kinds[i % 3]);
+    return c;
+  };
+  const std::uint64_t c1 = instr(400), c2 = instr(800), c3 = instr(1600);
+  // a re-parse into the same Message with PV1 present: the first-segment cache follows the new message
+  const string with_pv1 = msg(3, true);
+  REQUIRE(parse(with_pv1, m).ok());
+  CHECK(string(r.kind_for(m, 2)) == "adt");
+  CHECK(string(r.kind_for(m)) == "adt");
+  if (c1 == 0 || c2 == 0 || c3 == 0) SKIP("perf_event_open unavailable");
+  INFO(c1 << " " << c2 << " " << c3);
+  CHECK(c3 - c2 < 3 * (c2 - c1));   // linear: about 2x; quadratic: about 4x
+}
+#endif
 
 // frugal: verifies CON-009
 TEST_CASE("recipe timing report prints per-resolve cost when HL7CORE_TIMING is set") {

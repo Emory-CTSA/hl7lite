@@ -338,11 +338,11 @@ TEST_CASE("matcher replace_all: the dead-bit budget caps the pruning memory and 
   rx::Scratch s;
   rx::replace_all(s, 0, *p, f, in, with);
   CHECK(s.dead.size() >= (in.size() + 1) * dw);   // within the policy default: pruned
-  // the same input over a budget one word short: no pruning memory is grown, the result is the same
+  // the same input over a budget one word short: the pruning memory stays within the budget (a window of rows), the result is the same
   rx::Scratch capped;
   capped.dead_budget = ((in.size() + 1) * dw - 1) * sizeof(std::uint64_t);
   rx::replace_all(capped, 0, *p, f, in, without);
-  CHECK(capped.dead.empty());
+  CHECK(capped.dead.size() * sizeof(std::uint64_t) <= capped.dead_budget);
   CHECK(without == with);
   // at exactly the budget the input is pruned again
   capped.dead_budget = (in.size() + 1) * dw * sizeof(std::uint64_t);
@@ -354,6 +354,33 @@ TEST_CASE("matcher replace_all: the dead-bit budget caps the pruning memory and 
   CHECK(s.dead.capacity() == 0);
   rx::replace_all(s, 0, *p, f, in, out);   // and a later call regrows it
   CHECK(out == with);
+}
+
+// frugal: verifies ISS-449
+TEST_CASE("matcher replace_all past the dead-bit budget: steps stay linear, results unchanged", "[matcher][iss449]") {
+  // the budget below the full need keeps a window of rows: 4x the text (and budget) costs about 4x the steps
+  const rx::Format f = rx::parse_format("x");
+  struct Case { const char* pattern; std::size_t den; };  // budget = need / den, one byte short
+  for (const Case& c : {Case{"a.*b|a", 1}, Case{"a.*b|a", 8}, Case{"a*b|a", 1}, Case{"(a|ab)*c|a", 3}}) {
+    INFO(c.pattern << " budget 1/" << c.den);
+    const auto p = rx::compile(c.pattern, false);
+    REQUIRE(p);
+    const std::size_t dw = (p->size() + 63) / 64;
+    const auto steps = [&](std::size_t bytes) {
+      const string in(bytes, 'a');
+      string free_out, capped_out;
+      rx::Scratch free_s;
+      rx::replace_all(free_s, 0, *p, f, in, free_out);
+      rx::Scratch s;
+      s.dead_budget = (in.size() + 1) * dw * sizeof(std::uint64_t) / c.den - 1;
+      rx::replace_all(s, 0, *p, f, in, capped_out);
+      CHECK(capped_out == free_out);
+      CHECK(s.dead.size() * sizeof(std::uint64_t) <= s.dead_budget);
+      return static_cast<double>(s.steps);
+    };
+    const double small = steps(16 << 10), big = steps(64 << 10);
+    CHECK(big / small <= 4.5);
+  }
 }
 
 // frugal: verifies DES-021

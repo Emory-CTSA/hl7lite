@@ -156,7 +156,12 @@ class Resolver {
   std::size_t ptest_par_ = kNoParent;
   std::size_t par_q_ = 0, par_at_ = kNoParent;   // segments [0, par_q_) scanned; the last ptag segment among them
   std::uint32_t par_tag_ = 0;
-  std::vector<ParsePlanEntry> rule_single_;      // [value rule]: the single-stream plan of an `engine` rule
+  // frugal: ISS-451  kind_for: the first segment of each dispatch rule's field ([2 * rule]) and `requires` field ([2 * rule + 1]),
+  // found once per message (kind_msg_, kind_gen_); kNoParent: not looked up yet
+  std::vector<std::size_t> kind_first_;
+  const Message* kind_msg_ = nullptr;
+  std::uint64_t kind_gen_ = 0;
+  std::vector<ParsePlanEntry> rule_single_;     // [value rule]: the single-stream plan of an `engine` rule
   std::deque<Frame> frames_;                  // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
   std::unique_ptr<rx::Scratch> rx_;              // regex matcher state for this thread (frugal: ISS-392)

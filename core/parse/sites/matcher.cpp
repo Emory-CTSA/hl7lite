@@ -559,6 +559,16 @@ struct Run {
   // search at those positions, so a later search skips them. Rows begin..end are cleared (their states may be alive).
   std::uint64_t* dead = nullptr;
   std::size_t dw = 0;
+  // frugal: ISS-449  the bits hold a window of `rows` rows from begin (a ring: row pos is at slot (pos - begin + slot0) mod rows);
+  // a position past the window is not pruned. Searches only move forward, so the window advances with begin: the slots it
+  // leaves behind hold rows begin..end of earlier searches, already cleared.
+  std::size_t rows = 0;
+  std::size_t slot0 = 0;  // slot of row begin
+  // Slot of row pos (begin <= pos < begin + rows).
+  std::size_t slot(std::size_t pos) const {
+    const std::size_t i = pos - begin + slot0;
+    return i >= rows ? i - rows : i;
+  }
 };
 
 bool holds(Op op, const Run& r, std::size_t pos) {
@@ -587,8 +597,8 @@ void add(Scratch& s, Scratch::List& l, const Run& r, std::uint32_t pc0, std::siz
       continue;
     }
     const std::uint32_t pc = e.pc;
-    if (r.dead) {  // frugal: ISS-392
-      std::uint64_t& w = r.dead[pos * r.dw + (pc >> 6)];
+    if (r.dead && pos - r.begin < r.rows) {  // frugal: ISS-392, ISS-449
+      std::uint64_t& w = r.dead[r.slot(pos) * r.dw + (pc >> 6)];
       const std::uint64_t bit = std::uint64_t{1} << (pc & 63);
       if (w & bit) continue;
       w |= bit;
@@ -657,9 +667,12 @@ bool pike(Scratch& s, const Run& r, bool continuous, bool not_null) {
     }
     std::swap(cl, nl);
   }
-  if (r.dead) {  // frugal: ISS-392
+  if (r.dead) {  // frugal: ISS-392, ISS-449  clear rows begin..end that lie in the window (a ring: up to two spans)
     const std::size_t end = matched ? s.best[1] : r.begin;
-    std::fill(r.dead + r.begin * r.dw, r.dead + (end + 1) * r.dw, std::uint64_t{0});
+    const std::size_t cnt = std::min(end - r.begin + 1, r.rows);
+    const std::size_t first = std::min(cnt, r.rows - r.slot0);
+    std::fill(r.dead + r.slot0 * r.dw, r.dead + (r.slot0 + first) * r.dw, std::uint64_t{0});
+    std::fill(r.dead, r.dead + (cnt - first) * r.dw, std::uint64_t{0});
   }
   return matched;
 }
@@ -940,17 +953,20 @@ void replace_all(Scratch& s, std::uint32_t id, const Prog& p, const Format& f, s
     return;
   }
   // frugal: ISS-392
-  // Dead-state bits cost (n + 1) * program size bits; a field past the budget runs without pruning.
+  // Dead-state bits cost (n + 1) * program size bits; a field past the budget keeps a window of the rows the budget holds
+  // (frugal: ISS-449).
   const std::size_t max_words = (s.dead_budget ? s.dead_budget : kDeadBudgetPolicy) / sizeof(std::uint64_t);
   const std::size_t dw = (p.size() + 63) / 64;
-  const bool prune = (in.size() + 1) * dw <= max_words;
+  const std::size_t rows = std::min(in.size() + 1, max_words / dw);
+  const bool prune = rows > 0;
   if (prune) {
-    if (s.dead.size() < (in.size() + 1) * dw) s.dead.resize((in.size() + 1) * dw, 0);
+    if (s.dead.size() < rows * dw) s.dead.resize(rows * dw, 0);
     s.dead_hi = 0;
   }
   std::uint64_t* const dead = prune ? s.dead.data() : nullptr;
+  const auto run = [&](std::size_t begin, bool pa) { return Run{p, in, begin, pa, dead, dw, rows, prune ? begin % rows : 0}; };
   bool prev_avail = false;
-  bool found = pike(s, Run{p, in, 0, false, dead, dw}, false, false);
+  bool found = pike(s, run(0, false), false, false);
   std::size_t prefix_first = 0, last = 0;
   while (found) {
     const std::size_t ms = s.best[0], me = s.best[1];
@@ -970,13 +986,17 @@ void replace_all(Scratch& s, std::uint32_t id, const Prog& p, const Format& f, s
     std::size_t start = me;
     if (ms == me) {
       if (me == in.size()) break;
-      if (pike(s, Run{p, in, start, prev_avail, dead, dw}, true, true)) continue;
+      if (pike(s, run(start, prev_avail), true, true)) continue;
       ++start;
     }
     prev_avail = true;
-    found = pike(s, Run{p, in, start, true, dead, dw}, false, false);
+    found = pike(s, run(start, true), false, false);
   }
-  if (prune) std::fill(s.dead.begin(), s.dead.begin() + static_cast<std::ptrdiff_t>((s.dead_hi + 1) * dw), std::uint64_t{0});
+  // Rows 0..dead_hi sit in slots 0..dead_hi until the window wraps; then any slot may hold bits.
+  if (prune) {
+    const std::size_t used = std::min(s.dead_hi + 1, rows);
+    std::fill(s.dead.begin(), s.dead.begin() + static_cast<std::ptrdiff_t>(used * dw), std::uint64_t{0});
+  }
   out.append(in.substr(last));
 }
 

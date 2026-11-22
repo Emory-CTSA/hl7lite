@@ -104,7 +104,8 @@ struct Scratch {
   // replace_all pruning (ISS-392): bit (pos, pc) set = that NFA state at that position cannot reach a match; all zero between calls.
   std::vector<std::uint64_t> dead;
   std::size_t dead_hi = 0;  // highest row a bit was set in
-  // frugal: ISS-392  the most bytes the dead bits may take; a field needing more runs without pruning. 0: kDeadBudgetPolicy (no
+  // frugal: ISS-392  the most bytes the dead bits may take; a field needing more prunes within a window of the rows that fit
+  // (ISS-449). 0: kDeadBudgetPolicy (no
   // Session limit). A Session with max_message_bytes sets it to that: a field is no longer than a message, so the bits stay within one
   // message's worth of memory (a 1x factor, the owner's decision of 2026-11-20, not a tuned value).
   std::size_t dead_budget = 0;
