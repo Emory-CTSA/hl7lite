@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "hl7core/testing/source_root.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -1959,4 +1960,30 @@ TEST_CASE("c abi 8: hl7c_validate_message equals the C++ Validator: counts, boun
   hl7c_message_free(m);
   hl7c_validate_free(v);
   hl7c_validate_free(nullptr);
+}
+
+// frugal: verifies ISS-436
+TEST_CASE("c abi: concurrent hl7c_message_find_segment on one parsed 600-segment message (absent and present names)", "[capi][threads]") {
+  std::string text = "MSH|^~\\&|A|B";
+  for (int s = 1; s < 600; ++s) text += s % 2 ? "\rOBX|1|NM|X||72.5" : "\rNTE|ab";
+  hl7c_message* m = nullptr;
+  REQUIRE(hl7c_message_create(&m).code == HL7C_OK);
+  REQUIRE(hl7c_message_parse(m, text.data(), static_cast<int64_t>(text.size()), 0).code == HL7C_OK);
+  REQUIRE(hl7c_message_segment_count(m) == 600);
+  std::atomic<int> bad{0};
+  const auto work = [&] {
+    for (int i = 0; i < 2000; ++i) {
+      int64_t idx = 0;
+      if (hl7c_message_find_segment(m, "PID", 0, &idx).code != HL7C_OK || idx != -1) ++bad;
+      idx = 0;
+      if (hl7c_message_find_segment(m, "NTE", 0, &idx).code != HL7C_OK || idx != 2) ++bad;
+      idx = 0;
+      if (hl7c_message_find_segment(m, "OBX", 598, &idx).code != HL7C_OK || idx != 599) ++bad;
+    }
+  };
+  std::thread t1(work), t2(work);
+  t1.join();
+  t2.join();
+  CHECK(bad.load() == 0);
+  hl7c_message_free(m);
 }

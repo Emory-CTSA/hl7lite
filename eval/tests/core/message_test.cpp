@@ -607,6 +607,51 @@ TEST_CASE("find_segment: every from, first/last/absent/repeated names, after cop
   }
 }
 
+// frugal: verifies ISS-436
+TEST_CASE("seg_head: every scan kernel stores the same heads, empty up to one cache line of segments, short last segment") {
+  using A = detail::MessageAccess;
+  const auto expect = [](const Message& m) {  // first four body bytes of each segment, zero past the end
+    std::vector<std::uint32_t> h;
+    const std::string_view b = m.body();
+    for (const std::uint32_t p : A::seg_begin(m)) {
+      std::uint32_t w = 0;
+      for (std::size_t j = 0; j < 4 && p + j < b.size(); ++j) w |= std::uint32_t(static_cast<unsigned char>(b[p + j])) << (8 * j);
+      h.push_back(w);
+    }
+    return h;
+  };
+  for (const int nseg : {1, 15, 16, 17, 18, 600})
+    for (std::size_t pad = 0; pad < 70; ++pad)  // segment 17 at every offset of a vector block
+      for (const char* tail : {"", "\rPV1|1", "\rPV1", "\rOB", "\rO"}) {
+        const int extra = *tail ? 1 : 0;
+        if (nseg == 1 && extra) continue;  // MSH alone
+        string text = "MSH|^~\\&|" + string(pad, 'x');
+        for (int s = 1; s + extra < nseg; ++s) text += s % 2 ? "\rOBX|1" : "\rNTE|ab";
+        text += tail;
+        INFO("nseg " << nseg << " pad " << pad << " tail '" << tail << "'");
+        std::vector<std::uint32_t> first;
+        bool have = false;
+        for (const detail::Scan k : {detail::Scan::scalar, detail::Scan::sse2, detail::Scan::avx2}) {
+          if (!detail::scan_available(k)) continue;
+          INFO("scan " << static_cast<int>(k));
+          Message m;
+          REQUIRE(detail::parse_as(k, text, m).ok());
+          REQUIRE(m.segment_count() == std::size_t(nseg));
+          const auto sh = A::seg_head(m);
+          const std::vector<std::uint32_t> got(sh.begin(), sh.end());
+          if (nseg <= 16) CHECK(got.empty());  // kHeadMin is 16 for a 64-byte cache line
+          else CHECK(got == expect(m));        // filled for more than kHeadMin segments
+          if (have) CHECK(got == first);
+          first = got;
+          have = true;
+          Message r;  // a reused Message (index capacity from a long parse) gives the same heads
+          REQUIRE(detail::parse_as(k, string(text) + string(4000, 'y') + "\rOBX|1\rOBX|2", r).ok());
+          REQUIRE(detail::parse_as(k, text, r).ok());
+          CHECK(std::vector<std::uint32_t>(A::seg_head(r).begin(), A::seg_head(r).end()) == got);
+        }
+      }
+}
+
 // frugal: verifies ISS-382
 TEST_CASE("find_segment agrees with a scan using segment_name on fixtures, in every scan kernel") {
   const char* const names[] = {"MSH", "PID", "PV1", "OBX", "OBR", "NTE", "EVN", "ZZZ"};

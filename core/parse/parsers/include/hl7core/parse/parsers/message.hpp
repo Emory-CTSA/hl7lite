@@ -396,6 +396,7 @@ struct MessageAccess {
   static std::span<const std::uint32_t> seg_term(const Message& m) { return m.seg_term_; }
   static std::span<const std::uint32_t> first(const Message& m) { return m.first_; }
   static std::span<const std::uint32_t> field_begin(const Message& m) { return m.field_begin_; }
+  static std::span<const std::uint32_t> seg_head(const Message& m) { return m.seg_head_; }
 };
 }  // namespace detail
 
