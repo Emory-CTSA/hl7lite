@@ -79,8 +79,9 @@ def test_ledger_appended_after_each_combination(env):
     assert len(ledger.read(env.st["path"])) == 6
 
 
-# frugal: verifies REQ-040
+# frugal: verifies REQ-040, ISS-491  (SYNTH_DIRS resolved: eval/benches/corpus is a symlink in a worktree)
 def test_default_ledger_path_phi_for_real_data_in_results_dir(env):
+    assert all(d == d.resolve() for d in run_bench.SYNTH_DIRS)
     env(ledger_arg=False)
     assert env.st["path"].exists() and not (env.res / "ledger.jsonl").exists()
     synth = run_bench.SYNTH_DIR / "adt.hl7"

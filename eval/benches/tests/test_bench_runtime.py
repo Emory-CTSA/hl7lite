@@ -773,3 +773,33 @@ def test_hl7core_py_found_in_the_runner_build_tree_without_pythonpath(tmp_path):
     # the repo's own manifest points at build/release: its python dir, when staged
     real = run_bench.hl7core_py_dir()
     assert real is None or real == run_bench.ROOT / "build" / "release" / "python"
+
+
+def test_pass_keeps_percentiles_not_per_message_times():
+    """frugal: verifies ISS-490  a kept pass holds (p50, p99), equal to the sorted-array indices the row used, and no per-message array.
+    Structural check, not an RSS bound (RSS of a fast row is too noisy to pin)."""
+    import random
+    rng = random.Random(1)
+    for n in (1, 2, 7, 100, 1001):
+        t = array("d", (rng.random() for _ in range(n)))
+        s = sorted(t)
+        want = (s[n // 2], s[min(n - 1, int(n * 0.99))])
+        r = ("w", 1, 2, 3, 0, t, n, 99, True, [], "timed")
+        out = run_bench._slim_pass(r)
+        assert out[5] == want
+        assert out[:5] == r[:5] and out[6:] == r[6:]
+        assert not any(isinstance(x, array) for x in out)
+
+
+def test_java_skip_check_requires_a_loadable_runner(tmp_path, monkeypatch):
+    """frugal: verifies ISS-492  an existing but empty classpath does not load Runner: no runner command (skip); the answer is cached."""
+    import bench_support as S
+    if not S.shutil.which("java"):
+        pytest.skip("java not installed")
+    monkeypatch.setattr(S, "_JAVA_LOADS", {})
+    cp = str(tmp_path)
+    assert S._java_loads(cp) is False
+    assert S._JAVA_LOADS == {cp: False}
+    (tmp_path / "Runner.class").write_bytes(b"")  # exists, does not load
+    monkeypatch.setenv("HL7BENCH_JAVA_CLASSES", str(tmp_path))
+    assert S._java() is None

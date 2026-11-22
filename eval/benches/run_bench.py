@@ -1245,6 +1245,17 @@ def child_run(a):
         _PARSED.clear()
 
 
+def _pass_pcts(times):  # frugal: ISS-490  (p50, p99) of one pass's per-message times, by the indices the row always used
+    if not len(times):
+        return (0.0, 0.0)
+    t = sorted(times)
+    return (t[len(t) // 2], t[min(len(t) - 1, int(len(t) * 0.99))])
+
+
+def _slim_pass(r):  # frugal: ISS-490  a pass keeps (p50, p99) in place of its per-message times (about 43 MB per adt pass)
+    return r[:5] + (_pass_pcts(r[5]),) + r[6:]
+
+
 def _child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
@@ -1326,7 +1337,7 @@ def _child_run(a):
 
         if not warm_skipped:
             dl, rb = pass_deadline()
-            w = stream_pass(paths, pool, dl)  # warm-up
+            w = _slim_pass(stream_pass(paths, pool, dl))  # warm-up
             if not w[8]:  # cut by the budget: it is the only measured pass, no second one
                 results, passes, total, subset, warm_skipped = [w], 1, w[0], True, True
                 wall_capped = wall_capped or rb
@@ -1334,7 +1345,7 @@ def _child_run(a):
         loop_t0 = time.perf_counter()  # wall cap: stop once passes >= min_passes and wall time (untimed prep included) reaches the cap
         while not done:
             dl, rb = pass_deadline()
-            r = stream_pass(paths, pool, dl)
+            r = _slim_pass(stream_pass(paths, pool, dl))
             results.append(r)
             total += r[0]
             passes += 1
@@ -1351,11 +1362,9 @@ def _child_run(a):
             pool.join()
     first_pos = results[0][9]  # positions come from the first measured pass only
     results.sort(key=lambda x: x[0])
-    w, seg, obx, vals, errs, times, n, nbytes = results[len(results) // 2][:8]
+    w, seg, obx, vals, errs, (p50, p99), n, nbytes = results[len(results) // 2][:8]
     del results
-    times = sorted(times)
-    p50 = times[len(times) // 2] * 1e6
-    p99 = times[min(len(times) - 1, int(len(times) * 0.99))] * 1e6
+    p50, p99 = p50 * 1e6, p99 * 1e6
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if workers > 1:
         rss += resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
@@ -1672,7 +1681,7 @@ DEFAULT_GLOB = "*.hl7"  # files a directory contributes unless --glob says other
 LABEL_OK = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")
 SYNTH_DIR = ROOT / "eval" / "benches" / "corpus"
 REPRO_DIR = ROOT / "eval" / "benches" / "corpus_repro"  # frugal: ISS-335  library benchmark reproduction classes (eval/benches/gen_repro_corpus.py)
-SYNTH_DIRS = (SYNTH_DIR, ROOT / "eval" / "benches" / "data" / "synth", REPRO_DIR)  # frugal: ISS-297  the synthetic sets (default ledger choice)
+SYNTH_DIRS = tuple(d.resolve() for d in (SYNTH_DIR, ROOT / "eval" / "benches" / "data" / "synth", REPRO_DIR))  # frugal: ISS-491 resolved like the files (a worktree's corpus is a symlink)  # frugal: ISS-297  the synthetic sets (default ledger choice)
 
 
 def build_groups(a):

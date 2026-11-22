@@ -245,7 +245,21 @@ def _java():
     d = Path(os.environ.get("HL7BENCH_JAVA_CLASSES", BENCH / "runners" / "java" / "build"))
     if not shutil.which("java") or not (d / "Runner.class").exists() or not HAPI.is_dir():
         return None
-    return ["java", "-cp", f"{d}{os.pathsep}{HAPI}/*", "Runner"]
+    cp = f"{d}{os.pathsep}{HAPI}/*"
+    return ["java", "-cp", cp, "Runner"] if _java_loads(cp) else None  # frugal: ISS-492
+
+
+_JAVA_LOADS = {}
+
+
+def _java_loads(cp):  # frugal: ISS-492  the Runner class loads from classpath cp (no args: it exits at once); cached per classpath
+    if cp not in _JAVA_LOADS:
+        try:
+            p = subprocess.run(["java", "-cp", cp, "Runner"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, cwd=ROOT)
+            _JAVA_LOADS[cp] = not any(m in p.stderr for m in ("Could not find or load main class", "ClassNotFoundException", "NoClassDefFoundError"))
+        except (OSError, subprocess.SubprocessError):
+            _JAVA_LOADS[cp] = False
+    return _JAVA_LOADS[cp]
 
 
 RUNNERS = {"cpp": _cpp, "go": _go, "rust": _rust, "java": _java}
@@ -273,6 +287,8 @@ def _manifest_prefix(name):
         if not (ROOT / cmd[0]).exists():
             return None
     elif not shutil.which(cmd[0]):
+        return None
+    if cmd[0] == "java" and "-cp" in cmd and not _java_loads(cmd[cmd.index("-cp") + 1]):  # frugal: ISS-492
         return None
     return [str(ROOT / t) if "/" in t and (ROOT / t).exists() else t for t in cmd]
 
@@ -739,6 +755,8 @@ def _args():
 
 def run_rows(d, contestant, task, threads):
     """-> row dict, or None if an external runner is not built. Fails the test on a runner failure."""
+    if contestant.startswith("java") and _manifest_prefix(contestant) is None:  # frugal: ISS-492  Runner class does not load: not built
+        return None
     files = sorted(Path(d).glob("*.hl7"), key=lambda p: p.name)
     tmp = Path(d).parent / f"{Path(d).name}_tmp"
     tmp.mkdir(exist_ok=True)
@@ -911,7 +929,9 @@ def runner_cmd(name, task, lst, out, budget="0"):
     if name in NEW:  # frugal: ISS-314  PATH commands (node) and `requires`
         pre = _manifest_prefix(name)
         return None if pre is None else pre + cmd[len(shlex.split(spec["cmd"].split(" --task ")[0])):]
-    return cmd if (ROOT / cmd[0]).exists() or name.startswith("java") else None
+    if name.startswith("java"):  # frugal: ISS-492  the manifest classpath must load Runner, not merely exist
+        return cmd if shutil.which("java") and _java_loads(cmd[cmd.index("-cp") + 1]) else None
+    return cmd if (ROOT / cmd[0]).exists() else None
 
 
 def check_cpp_runner_group_sweep_same_counts(tmp_path):
