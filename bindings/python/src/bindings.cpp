@@ -112,6 +112,17 @@ struct ParsePlanExtractor {
   ParsePlanExtractor(const ParsePlanExtractor&) = delete;
   ParsePlanExtractor& operator=(const ParsePlanExtractor&) = delete;
   ~ParsePlanExtractor() { hl7c_parse_plan_extractor_free(e); }
+  bool busy = false;  // ISS-463: inside a store_*; a logging handler (the debug sink) re-entering this extractor raises
+  struct Busy {       // frugal: ISS-463  RAII busy flag; the constructor raises if already busy
+    ParsePlanExtractor& x;
+    explicit Busy(ParsePlanExtractor& p) : x(p) { x.check_idle(); x.busy = true; }
+    ~Busy() { x.busy = false; }
+    Busy(const Busy&) = delete;
+    Busy& operator=(const Busy&) = delete;
+  };
+  void check_idle() const {
+    if (busy) throw std::runtime_error("ParsePlanExtractor is busy: no call on it from inside store (e.g. a logging handler)");
+  }
   void install_debug(const char* what) {   // frugal: ISS-269
     debug = debug_logger();
     check(hl7c_parse_plan_extractor_set_debug_log(e, debug_sink, &debug), what);
@@ -172,7 +183,7 @@ nb::list column_strings(const Batch& self, int col, int child, bool text) {
     } else {
       const char* p = (base && o[i + 1] > o[i]) ? base + o[i] : "";
       const Py_ssize_t len = static_cast<Py_ssize_t>(o[i + 1] - o[i]);
-      s = as_bytes ? PyBytes_FromStringAndSize(p, len) : PyUnicode_DecodeUTF8(p, len, "strict");
+      s = as_bytes ? PyBytes_FromStringAndSize(p, len) : PyUnicode_DecodeUTF8(p, len, "replace");   // frugal: ISS-467
       if (!s) throw nb::python_error();
     }
     PyList_SetItem(l.ptr(), static_cast<Py_ssize_t>(i), s);   // steals s (limited API: no PyList_SET_ITEM)
@@ -197,10 +208,22 @@ struct Site {
 struct Session {
   hl7c_session* s = nullptr;
   nb::object debug;   // ISS-269: debug_sink's target
+  bool busy = false;  // ISS-463: inside add / add_list; a logging handler (the debug sink) re-entering this Session raises
   Session() = default;
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
   ~Session() { hl7c_session_free(s); }
+  // frugal: ISS-463  RAII busy flag; the constructor raises if the Session is already busy
+  struct Busy {
+    Session& s;
+    explicit Busy(Session& x) : s(x) { s.check_idle(); s.busy = true; }
+    ~Busy() { s.busy = false; }
+    Busy(const Busy&) = delete;
+    Busy& operator=(const Busy&) = delete;
+  };
+  void check_idle() const {
+    if (busy) throw std::runtime_error("Session is busy: no call on it from inside add (e.g. a logging handler)");
+  }
 };
 
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
@@ -476,6 +499,7 @@ NB_MODULE(_core, m) {
       })
       // batches: one Batch per output, in outputs() order, each of the output's record (new_batch("<record>")); -> Session.add's tuple
       .def("store_outputs", [](ParsePlanExtractor& s, nb::handle msg, nb::handle batches, int64_t source_offset) {
+        const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
         const PyInput v(msg);
         std::vector<hl7c_batch*> bs;
         for (nb::handle h : batches) {
@@ -489,11 +513,13 @@ NB_MODULE(_core, m) {
         check(hl7c_parse_plan_extractor_store_outputs(s.e, v.data(), v.size(), source_offset, bs.data(), &o), "store_outputs");
         return outcome_tuple(o);
       }, nb::arg("message"), nb::arg("batches"), nb::arg("source_offset") = 0)
-      .def("reset_stream", [](ParsePlanExtractor& s) { check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
+      .def("reset_stream", [](ParsePlanExtractor& s) { s.check_idle(); check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
       .def("bind", [](ParsePlanExtractor& s, const std::string& segment, int field, int col, int ncols) {
+        s.check_idle();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, nb::arg("segment"), nb::arg("field"), nb::arg("col"), nb::arg("ncols") = 1)
       .def("bind_kind", [](ParsePlanExtractor& s, const std::string& kind, int col) {
+        s.check_idle();   // frugal: ISS-463
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, kind);  // frugal: ISS-225  0 is "none": not bindable
         if (k > 0) {
           check(hl7c_parse_plan_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
@@ -502,36 +528,45 @@ NB_MODULE(_core, m) {
         throw std::invalid_argument("unknown item kind: " + kind);
       }, nb::arg("kind"), nb::arg("col"))
       .def("set_dictionaries", [](ParsePlanExtractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
+        s.check_idle();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
       }, nb::arg("obx3") = false, nb::arg("obx6") = false, nb::arg("msh3") = false, nb::arg("msh4") = false)
-      .def("clear_dictionaries", [](ParsePlanExtractor& s) { hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
+      .def("clear_dictionaries", [](ParsePlanExtractor& s) { s.check_idle(); hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
       .def("dictionary_text", [](ParsePlanExtractor& s, const std::string& kind, uint32_t index) {
+        s.check_idle();   // frugal: ISS-463
         // "obx3" .. "msh4" = the dict_* item kinds without the prefix (frugal: ISS-225)
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, "dict_" + kind);
         if (k > 0) {
           const char* t = nullptr;
           int64_t n = 0;
           check(hl7c_parse_plan_extractor_dictionary_text(s.e, k, index, &t, &n), "dictionary_text");
-          return std::string(t ? t : "", static_cast<size_t>(n));
+          // frugal: ISS-467  unvalidated bytes: invalid UTF-8 becomes U+FFFD, never an exception
+          nb::object s = nb::steal(PyUnicode_DecodeUTF8(t ? t : "", static_cast<Py_ssize_t>(n), "replace"));
+          if (!s.is_valid()) throw nb::python_error();
+          return s;
         }
         throw std::invalid_argument("unknown dictionary: " + kind);
       }, nb::arg("kind"), nb::arg("index"))
       // frugal: ISS-405  None = HL7C_NO_EXTRAS: no extras column (every batch column must be covered by an item)
       .def("set_extras", [](ParsePlanExtractor& s, nb::handle col) {
+        s.check_idle();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_set_extras(s.e, col.is_none() ? HL7C_NO_EXTRAS : nb::cast<int>(col)), "set_extras");
       }, nb::arg("col").none())
       // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
       .def("store_message", [](ParsePlanExtractor& s, Batch& b, nb::handle text, int64_t source_offset) {
+        const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
         check_no_exports(b);
         const PyInput v(text);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), v.size(), nullptr, source_offset), "store_message");
       }, nb::arg("batch"), nb::arg("message"), nb::arg("source_offset") = 0)
       .def("store_rows", [](ParsePlanExtractor& s, Batch& b, nb::handle text, const std::string& row_segment, int64_t source_offset) {
+        const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
         check_no_exports(b);
         const PyInput v(text);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), v.size(), row_segment.c_str(), source_offset), "store_rows");
       }, nb::arg("batch"), nb::arg("message"), nb::arg("row_segment") = "OBX", nb::arg("source_offset") = 0)
       .def("report", [](ParsePlanExtractor& s) -> nb::dict {
+        s.check_idle();   // frugal: ISS-463
         if (s.site) {   // frugal: ISS-358  the Session.report shape
           const hl7c_parse_plan_extractor* e = s.e;
           return report_of([e](int32_t i, const char** n, int64_t* v) { return hl7c_parse_plan_extractor_counter(e, i, n, v); });
@@ -560,7 +595,7 @@ NB_MODULE(_core, m) {
         d["error"] = too_wide > 0;
         return d;
       })
-      .def("reset_report", [](ParsePlanExtractor& s) { hl7c_parse_plan_extractor_reset_report(s.e); });
+      .def("reset_report", [](ParsePlanExtractor& s) { s.check_idle(); hl7c_parse_plan_extractor_reset_report(s.e); });
 
   // frugal: ISS-132
   // ABI 5 (bed-centric outputs). site_load(json) -> (Site | None, error name, path, offset); the Python layer
@@ -650,6 +685,7 @@ NB_MODULE(_core, m) {
       })
       // -> outcome_tuple
       .def("add", [](Session& s, nb::handle msg, int64_t source_offset) {
+        const Session::Busy busy(s);   // frugal: ISS-463
         const PyInput v(msg);
         hl7c_outcome o;
         check(hl7c_session_add(s.s, v.data(), v.size(), source_offset, &o), "add");
@@ -660,6 +696,7 @@ NB_MODULE(_core, m) {
       // (kinds [str], errors [int], rows [int], patient_to_bed rows [int], control_ids [str], warn counts int64 (n, 5)); one C++ loop, no per-message
       // Python call; the patient_to_bed count comes from each hl7c_outcome (ABI 6), so a caller can split taken rows by message.
       .def("add_list", [](Session& s, nb::sequence msgs, nb::handle offsets, int64_t base) {
+        const Session::Busy busy(s);   // frugal: ISS-463
         const size_t n = nb::len(msgs);
         const bool have_offs = !offsets.is_none();
         if (have_offs && nb::len(offsets) != n) throw std::invalid_argument("add_list: one source offset per message");
@@ -693,9 +730,10 @@ NB_MODULE(_core, m) {
         return nb::make_tuple(kinds, errors, rows, p2b, cids,
                               hl7py::owned_array<int64_t>(std::move(warn), {n, static_cast<size_t>(HL7C_WARN_COUNT)}));
       }, nb::arg("messages"), nb::arg("source_offsets") = nb::none(), nb::arg("base") = 0)
-      .def("reset_stream", [](Session& s) { hl7c_session_reset_stream(s.s); })
+      .def("reset_stream", [](Session& s) { s.check_idle(); hl7c_session_reset_stream(s.s); })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
+        s.check_idle();   // frugal: ISS-463
         const int32_t n = hl7c_session_bed_count(s.s) + HL7C_SESSION_TAKE_FIXED;  // frugal: ISS-208
         std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
         check(hl7c_session_take(s.s, out.data(), n), "take");
@@ -712,8 +750,8 @@ NB_MODULE(_core, m) {
         return l;
       })
       // frugal: ISS-145: patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
-      .def("report", [](const Session& s) { return report(s.s); })
-      .def("reset_report", [](Session& s) { hl7c_session_reset_report(s.s); });
+      .def("report", [](const Session& s) { s.check_idle(); return report(s.s); })
+      .def("reset_report", [](Session& s) { s.check_idle(); hl7c_session_reset_report(s.s); });
 
   // frugal: ISS-433  REQ-077: message-level parse and get over hl7c_message_*; positions are HL7's (1-based, 0 = whole at that level)
   nb::class_<Message>(m, "Message")

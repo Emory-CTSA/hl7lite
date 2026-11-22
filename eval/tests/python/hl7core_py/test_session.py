@@ -832,3 +832,33 @@ def test_site_extractor_some_outputs_and_errors(prof):
     with pytest.raises(ValueError, match="code 1 position 0"):
         plan.reset_stream()
     assert plan.outputs() == []
+
+
+# frugal: verifies ISS-463
+def test_logging_handler_reentering_the_session_during_add_raises_runtime_error(prof):
+    import logging
+    s = hc.Session(prof)
+    seen = []
+
+    class Reenter(logging.Handler):
+        def emit(self, record):
+            for call in (lambda: s.add(oru()), s.take, s.reset_report):
+                try:
+                    call()
+                except RuntimeError as e:
+                    seen.append(str(e))
+
+    h = Reenter(logging.DEBUG)
+    lg = logging.getLogger("hl7core")
+    old = lg.level
+    lg.addHandler(h)
+    lg.setLevel(logging.DEBUG)
+    try:
+        s.add(_fold_msg("F1", "202011010150"))   # one fold_unresolved debug line during this add
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(old)
+    assert len(seen) == 3 and all("busy" in x for x in seen)
+    assert s.report()["messages"] == 1   # the outer add completed; the busy flag is cleared
+    s.add(oru(cid="C2"))
+    assert s.take().bed   # no busy error after the failed re-entries

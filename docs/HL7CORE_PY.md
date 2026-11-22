@@ -147,6 +147,9 @@ Batch (extends the current `_core.Batch`): `.kind`, `.rows`, `.columns` (names),
 `column(name) -> np.ndarray` (zero-copy view tied to the batch's lifetime; timestamps int64 ns, nulls masked by
 `validity(name) -> np.ndarray[bool]`), `strings(name) -> np.ndarray[object]`, `list_column(name) -> (offsets, values)`,
 `to_row_dicts(time="ns")` (None for null), `to_pandas()` / `to_arrow()` when pandas / pyarrow are importable.
+Text decodes (`strings(..., text=True)`, `ParsePlanExtractor.dictionary_text`) replace invalid UTF-8 bytes with U+FFFD instead of raising
+(ISS-467); the exact bytes stay available with `text=False`.
+`Session` calls made from inside `add` / `add_list` (e.g. a logging handler on the `hl7core` logger) raise `RuntimeError` (ISS-463).
 
 Bulk field selection over extras: no product API (ISS-241 removed `Batch.extras_table` and `HAS_EXTRAS_TABLE`). With a generic
 `ParsePlanExtractor` that stores everything in an extras column (`set_extras(0)`, `store_rows`/`store_message`), read the entries back with

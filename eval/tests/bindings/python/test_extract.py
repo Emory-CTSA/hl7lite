@@ -332,3 +332,50 @@ def test_extractor_report_time_and_fold_debug_lines(caplog):
     t = e.report()["time"]
     assert (t["fold_unresolved"], t["fold_out_of_order"]) == (1, 1) and "fold_ambiguous" not in t
     assert not any(k.startswith("time.") for k in e.report())
+
+
+# frugal: verifies ISS-467
+def test_text_decodes_of_unvalidated_bytes_replace_invalid_utf8():
+    bad = b"MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|ST|X\xffY||bad\xfe\r"
+    b = hl7core.new_batch([("d_obx3", "uint16", True), ("ex", "extras")])
+    e = hl7core.ParsePlanExtractor()
+    e.bind_kind("dict_obx3", 0)
+    e.set_extras(1)
+    e.set_dictionaries(obx3=True)
+    e.store_rows(b, bad, "OBX")
+    assert any("bad�" in t for t in b.strings(1, 6, text=True))   # the extras `raw` child: invalid byte -> U+FFFD
+    assert any(b"bad\xfe" in x for x in b.strings(1, 6, text=False))   # bytes stay available
+    assert "X�Y" in [e.dictionary_text("obx3", i) for i in range(0, 4)]
+
+
+# frugal: verifies ISS-463
+def test_logging_handler_reentering_the_extractor_during_store_raises_runtime_error():
+    import logging
+    prof = '{"profile_format":1,"name":"c","tz":{"zone":"America/New_York"}}'
+    e = hl7core.ParsePlanExtractor(prof)
+    e.bind("MSH", 7, 0, 3)
+    e.set_extras(3)
+    b = hl7core.new_batch([("t", "timestamp_ns", True), ("p", "uint8", True), ("z", "int16", True), ("ex", "extras")])
+    msg = "MSH|^~\\&|APP|FAC|A|B|202011010150||ORU^R01|F1|P|2.6\r"
+    seen = []
+
+    class Reenter(logging.Handler):
+        def emit(self, record):
+            for call in (lambda: e.store_message(b, msg), e.report, e.reset_report, e.reset_stream):
+                try:
+                    call()
+                except RuntimeError as x:
+                    seen.append(str(x))
+
+    h = Reenter(logging.DEBUG)
+    lg = logging.getLogger("hl7core")
+    old = lg.level
+    lg.addHandler(h)
+    lg.setLevel(logging.DEBUG)
+    try:
+        e.store_message(b, msg)   # one fold_unresolved debug line during this store
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(old)
+    assert len(seen) == 4 and all("busy" in x for x in seen)
+    assert b.rows == 1 and e.report()["time"]["fold_unresolved"] == 1   # the outer store completed; the flag is cleared
