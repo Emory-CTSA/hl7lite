@@ -12,12 +12,18 @@ path on the command line by the user; reports contain only the whitelisted field
 - Message count per file chosen so each file is >= ~20 MB but total corpus <= ~200 MB.
 
 ### Synthetic corpus (ISS-221)
-`python eval/benches/gen_synth_corpus.py [--seed 20260101] [--per-kind 10000] [--mixed 50000] [--out eval/benches/data/synth]` writes
-`vitals`, `alarm`, `waveform`, `adt` (10000 messages each: vitals 1-4 NM OBX, alarm 1-3 ST OBX, waveform one sample-period OBX
-plus 1-4 NA OBX of 125-500 integer samples, ADT A01/A02/A03/A08) and `mixed` (50000 at waveform 60%, vitals 30%, alarm 5%,
-adt 5%) as `.hl7` (CR segments, `\n\n` separator) into `eval/benches/data/synth/` (gitignored). Deterministic from the seed; every
-timestamp has an explicit offset; waveform tokens are float32-exact integers (ISS-206). For the R2/R23 benches (plan
-`.frugal/plans/r2-r23-bench.md`).
+`python eval/benches/gen_synth_corpus.py [--visits] [--seed 20260101] [--per-kind 10000] [--mixed 50000] --out DIR` (`--out`
+required: no default run overwrites a set) writes `vitals`, `alarm`, `waveform`, `adt` (10000 messages each: vitals 1-4 NM OBX,
+alarm 1-3 ST OBX, waveform one sample-period OBX plus 1-4 NA OBX of 125-500 integer samples, ADT A01/A02/A03/A08) and `mixed`
+(50000 at waveform 60%, vitals 30%, alarm 5%, adt 5%) as `.hl7` (CR segments, `\n\n` separator) into DIR. Deterministic from the
+seed; every timestamp has an explicit offset; waveform tokens are float32-exact integers (ISS-206). For the R2/R23 benches (plan
+`.frugal/plans/r2-r23-bench.md`). The sets:
+- `eval/benches/data/synth/` (gitignored): frozen. Made by the generator before a293b8a (no stay model); it cannot be
+  regenerated.
+- `eval/benches/data/synth_stays/`: `gen_synth_corpus.py --out eval/benches/data/synth_stays` (the stay model, ISS-476).
+- `eval/benches/data/synth_visits/`: `gen_synth_corpus.py --visits --out eval/benches/data/synth_visits`: the stay model plus a
+  visit number per stay in PID-18 / PV1-19 (some messages visit-less), readmissions, concurrent visits, a unit-only location and
+  rare merges (A40, A41, A42, A47 with MRG) (prototype finding F2; rates in the generator's docstring).
 
 ### Library benchmark reproduction corpus (ISS-335)
 `python eval/benches/gen_repro_corpus.py [--out eval/benches/corpus_repro] [--min-bytes 1048576]` writes each library's own published benchmark
