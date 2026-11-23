@@ -1,0 +1,137 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "mixed",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "hl7-2-small",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "hl7-2-large",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "mixed",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "hl7-2-small",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "hl7-2-large",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": null
+   }
+  }
+ ]
+}

@@ -1,0 +1,71 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7apy",
+   "class": "adt",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "hl7-2-small",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "adt",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "hl7-2-small",
+   "task": "render",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "adt",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "hl7-2-small",
+   "task": "validate",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  }
+ ]
+}

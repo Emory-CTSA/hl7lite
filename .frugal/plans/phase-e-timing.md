@@ -105,7 +105,7 @@ eval/benches/results/operations_class_t3_<name>.json (+ .equiv.json, must show 0
 - 11b validate: --task validate --contestants hl7core hl7core-py. ~3-5 min.   11c get: --task get --contestants hl7core-py. ~2-3 min.
 - 11d hl7core get on hl7-2-large only (ISS-436): --task get --contestants hl7core --group hl7-2-large <repro-hl7-2-large.hl7>. ~1 min.
 - 11e (only if step 7 needs it) hl7core extract on adt and mixed.
-- AMBIGUOUS: the head runner is the OFF release tree of 0a; the product default is calibrate ON. Owner to say which build publishes rows.
+- Decided (owner 2026-11-22): publish the rows as measured, calibration OFF (the head runner is the OFF release tree of 0a; the product default is ON; the report says so).
 
 ## 12. ISS-220 kernel record (ISS-220, plan iss220-kernel-bench.md, docs/KERNEL_SELECTION.md)
 - A record exists (2026-11-17, a207a66, this CPU, v2 and v3). By Q4 a second run on the same machine adds no selection entry. Re-measure

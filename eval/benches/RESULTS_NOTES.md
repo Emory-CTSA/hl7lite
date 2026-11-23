@@ -196,7 +196,7 @@ work as possible; re-escaping and text rendering for the checksum run after the 
 its tree (`tree_in_parse`: rust-er7, rust-hl7-parser 0.2/0.3, rust-rusthl7, rust-hl7v2, rust-hl7v2-parser, node-hl7, node-hl7-parser,
 node-health-level-seven-parser, go-esequiel378-hl7, python-hl7, hl7apy) the tree row times parse + visit together; HL7-V2 /
 HL7.Dotnetcore validate times `ParseMessage(false)` (eval/benches/SPEC.md "Parse inside the timer"). ISS-437 (owner 2026-11-21): tree rows before `tree/4` are superseded; `tree/4` times parse + visit for every contestant. Timed results: one quiet run per size class,
-`eval/benches/results/operations_class_t1.md` (2026-11-17; its "Rerun list" names the rows this rule changed). The checksums are untimed
+`eval/benches/results/operations_class_t1.md` (2026-11-17; its "Rerun list" names the rows this rule changed), `operations_class_t2.md` (2026-11-17/18) and `operations_class_t3.md` (2026-11-22, changed rows only). The checksums are untimed
 (`--op-checksum`, `run_bench.op_checksum`) and are compared with the lexical oracle by `eval/benches/tests/test_bench_operations.py`.
 Tags: this rule bumped `parse/1`, `get/1`, `tree/1`, `render/1`, `tokenize/4` and `extract/4` to `parse/2`, `get/2`, `tree/2`, `render/2`,
 `tokenize/5` and `extract/5` (`validate/1` kept); rows measured before it keep the old tag and show as superseded until rerun.
@@ -204,6 +204,28 @@ ISS-372 (parse reuse, SPEC.md "Parse reuse") then bumped `get/2`, `tree/2`, `ren
 `validate/2`: a row parses once and every pass runs the operation on the cold parsed message (rows record `reuse_parsed`); `go-bugs5382-hl7`
 and `hl7apy` parse again every pass (reuse would time a warm cache). Rows of the older tags show as superseded until rerun. The measured
 parse amplification (`amp`, eval/benches/measure_amp.py) of each contestant is in `eval/benches/runners/manifest.json` / `PY_META`.
+
+### Operation results t3 (2026-11-22; full report `eval/benches/results/operations_class_t3.md`)
+Phase E timing round 1: only changed rows rerun; a t3 row supersedes the t2 row of the same (contestant, class, operation) and nothing else.
+Release head c7f329c, `HL7CORE_CALIBRATE=OFF` (the product default is ON; owner 2026-11-22: published as measured). msg/s; `w` = wall_capped,
+`p` = prefix of the class sample. hl7core rows predate ISS-481 (91b02a5, store rows -11% on hl7-2-large/store), ISS-300 (6e97056) and ADT/MRG (a293b8a).
+Equivalence: `.equiv.json` 0 mismatches except tree (4, the known hl7lite hl7-2-large PV1 rejection, as t2).
+- tree/4, all contestants, six classes (ISS-437; 126 measured rows): per-class tables in `operations_class_t3.md` (source `operations_class_t3_tree.json`).
+- validate (source `operations_class_t3_validate.json`, `validate/2`; non-comparable):
+
+| class | hl7core | hl7core-py |
+|---|--:|--:|
+| adt | 468,085 | 309,959 w p |
+| vitals | 32,638 | 32,084 w p |
+| waveform | 343,342 | 231,657 w p |
+| mixed | 132,770 | 117,555 w p |
+| hl7-2-small | 1,297,765 | 578,591 w p |
+| hl7-2-large | 12,625 | 12,803 w p |
+
+- get, hl7core-py (source `operations_class_t3_get_py.json`, `get/3`): adt 397,298; vitals 337,251; waveform 265,616; mixed 364,896; hl7-2-small 402,092; hl7-2-large 303,376 (all w p).
+- get, hl7core hl7-2-large (source `operations_class_t3_get_large.json`, ISS-436): 2,289,887 (t2 774,691).
+- extract, hl7core (source `operations_class_t3_extract_l1.json`, L1): adt 1,366,419 (t2 1,350,140); mixed 207,735 (t2 208,035).
+- req034 Python rows: separate report, `req034_py_2026-11-22.json`.
 
 Checksum relations to the oracle (fixtures and corpus heads); every pair not listed is exact:
 - `len_le` (decoded text, length shorter where escapes are present): rust-hl7-2 get (its `get` decodes).

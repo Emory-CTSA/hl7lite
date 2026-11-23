@@ -1,0 +1,1469 @@
+{
+ "mismatches": [
+  {
+   "scope": "full",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "check": "segments",
+   "values": {
+    "hl7lite": 0,
+    "hl7lite-0.1.5": 0,
+    "hl7lite-0.2.0": 0,
+    "python-hl7": 22274,
+    "go-esequiel378-hl7": 22274,
+    "rust-hl7-parser": 22274,
+    "java-hapi-hl7v2": 22274,
+    "rust-hl7-parser-0.3": 22274,
+    "rust-hl7-2": 22274,
+    "rust-rusthl7": 22274,
+    "rust-er7": 22274,
+    "rust-hl7v2": 22274,
+    "rust-hl7v2-parser": 22274,
+    "go-bugs5382-hl7": 22274,
+    "node-hl7": 22274,
+    "node-hl7-parser": 22274,
+    "node-health-level-seven-parser": 22274,
+    "dotnet-hl7-v2": 22274,
+    "dotnet-hl7-dotnetcore": 22274
+   }
+  },
+  {
+   "scope": "full",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "check": "obx",
+   "values": {
+    "hl7lite": 0,
+    "hl7lite-0.1.5": 0,
+    "hl7lite-0.2.0": 0,
+    "python-hl7": 7400,
+    "go-esequiel378-hl7": 7400,
+    "rust-hl7-parser": 7400,
+    "java-hapi-hl7v2": 7400,
+    "rust-hl7-parser-0.3": 7400,
+    "rust-hl7-2": 7400,
+    "rust-rusthl7": 7400,
+    "rust-er7": 7400,
+    "rust-hl7v2": 7400,
+    "rust-hl7v2-parser": 7400,
+    "go-bugs5382-hl7": 7400,
+    "node-hl7": 7400,
+    "node-hl7-parser": 7400,
+    "node-health-level-seven-parser": 7400,
+    "dotnet-hl7-v2": 7400,
+    "dotnet-hl7-dotnetcore": 7400
+   }
+  },
+  {
+   "scope": "prefix100",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "check": "segments",
+   "values": {
+    "hl7lite": 0,
+    "hl7lite-0.1.5": 0,
+    "hl7lite-0.2.0": 0,
+    "python-hl7": 22274,
+    "go-esequiel378-hl7": 22274,
+    "rust-hl7-parser": 22274,
+    "java-hapi-hl7v2": 22274,
+    "rust-hl7-parser-0.3": 22274,
+    "rust-hl7-2": 22274,
+    "rust-rusthl7": 22274,
+    "rust-er7": 22274,
+    "rust-hl7v2": 22274,
+    "rust-hl7v2-parser": 22274,
+    "go-bugs5382-hl7": 22274,
+    "node-hl7": 22274,
+    "node-hl7-parser": 22274,
+    "node-health-level-seven-parser": 22274,
+    "dotnet-nhapi": 22274,
+    "dotnet-hl7-v2": 22274,
+    "dotnet-hl7-dotnetcore": 22274
+   }
+  },
+  {
+   "scope": "prefix100",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "check": "obx",
+   "values": {
+    "hl7lite": 0,
+    "hl7lite-0.1.5": 0,
+    "hl7lite-0.2.0": 0,
+    "python-hl7": 7400,
+    "go-esequiel378-hl7": 7400,
+    "rust-hl7-parser": 7400,
+    "java-hapi-hl7v2": 7400,
+    "rust-hl7-parser-0.3": 7400,
+    "rust-hl7-2": 7400,
+    "rust-rusthl7": 7400,
+    "rust-er7": 7400,
+    "rust-hl7v2": 7400,
+    "rust-hl7v2-parser": 7400,
+    "go-bugs5382-hl7": 7400,
+    "node-hl7": 7400,
+    "node-hl7-parser": 7400,
+    "node-health-level-seven-parser": 7400,
+    "dotnet-nhapi": 7400,
+    "dotnet-hl7-v2": 7400,
+    "dotnet-hl7-dotnetcore": 7400
+   }
+  }
+ ],
+ "prefix_checks": [
+  {
+   "contestant": "hl7lite",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 0,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.1.5",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 0,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7lite-0.2.0",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 0,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "python-hl7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": null
+   }
+  },
+  {
+   "contestant": "hl7apy",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": null
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-esequiel378-hl7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "java-hapi-hl7v2",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-parser-0.3",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7-2",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-rusthl7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-er7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "rust-hl7v2-parser",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "go-bugs5382-hl7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-hl7-parser",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "node-health-level-seven-parser",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-nhapi",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-v2",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "adt",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "vitals",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "waveform",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "mixed",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3186,
+    "obx": 1906,
+    "values": 43940
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-small",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 400,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "dotnet-hl7-dotnetcore",
+   "class": "hl7-2-large",
+   "task": "tree",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  }
+ ]
+}
