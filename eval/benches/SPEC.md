@@ -338,7 +338,7 @@ and `stream_bytes`; a rerun refuses (unless `--force-rerun`) if these differ fro
 rows lack them. A skipped class label with no matching group is an error. `--plan` lists targets and the kept-row count.
 
 ## Results ledger
-`eval/benches/results/ledger.jsonl` (every group under `eval/benches/corpus` or `eval/benches/data/synth`, ISS-297) or `eval/benches/results/phi_ledger.jsonl` (real data; git-ignored,
+`eval/benches/results/ledger.jsonl` (every group under `eval/benches/corpus`, `eval/benches/corpus_repro` or `eval/benches/data/{synth,synth_stays,synth_visits}`, ISS-297, ISS-498) or `eval/benches/results/phi_ledger.jsonl` (real data; git-ignored,
 numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger PATH` picks a file; `--no-ledger` (needs
 `--out`) writes none. A run with no `--out` uses the default ledger; `--out` alone keeps the report-only behaviour.
 - One JSON line per finished combination, appended and fsynced after each (contestant, task, class, threads) finishes,

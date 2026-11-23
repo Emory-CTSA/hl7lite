@@ -339,3 +339,11 @@ def test_default_ledger_counts_bench_data_synth_as_synthetic(env):
     mixed = [("a", [run_bench.SYNTH_DIRS[0] / "adt.hl7"]), ("b", [run_bench.SYNTH_DIRS[1] / "mixed.hl7"])]
     assert run_bench.default_ledger(mixed).name == "ledger.jsonl"
     assert run_bench.default_ledger(mixed + [("g", [env.dir / "f0.hl7"])]).name == "phi_ledger.jsonl"
+
+
+# frugal: verifies ISS-498
+def test_default_ledger_counts_synth_stays_and_visits_as_synthetic(env):
+    env(ledger_arg=False)
+    data = run_bench.SYNTH_DATA.resolve()
+    for name in ("synth_stays", "synth_visits"):
+        assert run_bench.default_ledger([("c", [data / name / "mixed.hl7"])]) == env.res / "ledger.jsonl"
