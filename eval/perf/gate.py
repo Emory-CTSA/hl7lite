@@ -54,7 +54,6 @@ import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
-SYNTH = ROOT / "eval/benches/data/synth"
 CORPORA = ("mixed", "vitals", "waveform")  # eval/benches/data/synth/<name>.hl7 (frugal: ISS-377)
 KEEP_TARGET = 0.99  # G-keep: target row cycles -1% (step5-refactor.md)
 NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
@@ -71,7 +70,7 @@ class Row:
     def __init__(self, corpus, name, args, side_args=([], [])):
         self.corpus, self.name, self.args, self.side_args = corpus, name, args, side_args
         self.key = f"{corpus}/{name}"
-        self.path = SYNTH / f"{corpus}.hl7"
+        self.path = pstat.SYNTH / f"{corpus}.hl7"   # frugal: HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH)
         self.limit, self.target = NO_ROW, False
         self.instr, self.cycles, self.ratios = ([], []), ([], []), []
         self.decision, self.reason, self.quiet = None, "", None

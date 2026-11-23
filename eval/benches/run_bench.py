@@ -950,7 +950,7 @@ def contestant_version(name):
             return f"{v} hl7lite-v{v} {sha}"
         if name == "hl7core-py":
             import hl7core
-            return f"hl7core-py {metadata.version('hl7core')} abi{hl7core.ABI_VERSION}"
+            return f"hl7core-py {hl7core.__version__} abi{hl7core.ABI_VERSION}"
         if name in GLUE_CONTESTANTS:  # frugal: ISS-296  the C library the glue loads
             import ctypes
             lib = ctypes.CDLL(os.environ.get("HL7CORE_C_LIB") or str(ROOT / "build" / "glue" / "libhl7core_c.so"))

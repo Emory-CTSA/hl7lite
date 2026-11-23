@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.append(str(ROOT / "eval" / "perf"))  # appended: eval/perf/ must not shadow other modules
 import rowmap  # noqa: E402  frugal: ISS-349
 import gate_base  # noqa: E402  frugal: ISS-376
+import pstat  # noqa: E402  SYNTH (HL7CORE_SYNTH_DIR)
 from pstat import Quiet  # noqa: E402  frugal: ISS-323  derived busy limit, bounded waits
 CFG = [(f"session g{g}", ["--task", "full-take", "--group", str(g)]) for g in (1, 100)] + \
       [(f"extract g{g} u{u}", ["--task", "extract", "--extract-bed", "--group", str(g), f"--store-unbound={u}"])
@@ -117,12 +118,24 @@ def auto_cfg(cfg, python, classes):
     return [c for c in cfg if c[0].startswith("session")] if "session" in classes else []
 
 
-def command(a, side, args, corpus, out):
-    """The pinned command for one run of one side (base or head)."""
+def corpus_path(name):
+    """The synthetic corpus file of a corpus name; HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH)."""
+    return pstat.SYNTH / f"{name}.hl7"
+
+
+def harness_root(tree):
+    """The source tree whose run_bench.py and profiles run with build tree `tree` (--python): the reused base tree's own
+    <sha>/src (gate_base.base_tree), else this checkout. An older package rejects a newer tree's site profile."""
+    src = Path(tree).resolve().parent / "src"
+    return src if (src / "eval/benches/run_bench.py").exists() else ROOT
+
+
+def command(a, side, args, corpus, out, root=ROOT):
+    """The pinned command for one run of one side (base or head); root: the source tree of that side's harness (--python)."""
     pin = ["taskset", "-c", a.core]
     common = ["--threads", "1", "--corpus", str(corpus), "--budget", "0", "--out", str(out)]
     if a.python:
-        return pin + [sys.executable, str(ROOT / "eval/benches/run_bench.py"), "--contestants", "hl7core-py", "--no-ledger",
+        return pin + [sys.executable, str(root / "eval/benches/run_bench.py"), "--contestants", "hl7core-py", "--no-ledger",
                       *args, *common]
     return pin + [str(side), *args, *common]
 
@@ -163,17 +176,18 @@ def main(argv=None):
                                                             python=a.python))
     stack.enter_context(gate_base.timing_lock())
     bins = {"base": cps[0].parent if a.python else cps[0], "head": cps[1].parent if a.python else cps[1]}
+    roots = {"base": harness_root(srcs[0]), "head": harness_root(srcs[1])}  # frugal: each side runs its own tree's harness
     out = Path(tempfile.mkdtemp()) / "r.json"
     q = Quiet(os.sched_getaffinity(0), a.core)
     print(f"core {a.core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs", flush=True)
     tmp = tempfile.TemporaryDirectory()  # the g1 prefix files; removed at exit
     for c in a.corpus:
-        corpus = ROOT / f"eval/benches/data/synth/{c}.hl7"
+        corpus = corpus_path(c)
         res = {(n, b): [] for n, _ in cfg for b in bins}
         g1 = corpus
         if a.python:  # frugal: ISS-295  g1 on a prefix sized to ~PASS_S s per pass
             def measure(path):
-                subprocess.run(command(a, bins["base"], PY_CFG[0][1], path, out), env=run_env(a, bins["base"]),
+                subprocess.run(command(a, bins["base"], PY_CFG[0][1], path, out, roots["base"]), env=run_env(a, bins["base"]),
                                capture_output=True, check=True)
                 return row_rate(json.loads(out.read_text())[0]) or 1.0
             total = count_records(corpus)
@@ -187,7 +201,7 @@ def main(argv=None):
             for n, args in cfg:
                 for b in bins:
                     src = g1 if (a.python and n == PY_CFG[0][0]) else corpus
-                    subprocess.run(command(a, bins[b], args, src, out), env=run_env(a, bins[b]),
+                    subprocess.run(command(a, bins[b], args, src, out, roots[b]), env=run_env(a, bins[b]),
                                    capture_output=True, check=True)
                     r = row_rate(json.loads(out.read_text())[0])
                     if r is not None:

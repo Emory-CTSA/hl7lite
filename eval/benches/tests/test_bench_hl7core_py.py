@@ -413,3 +413,12 @@ def test_hl7core_py_extract_child_times_bytes_records(tmp_path, monkeypatch):
     d = json.loads(out.read_text())
     assert seen == {bytes} and d["raw_input"] is True and run_bench._RAW[0] is False
     assert d["row"]["errors"] == 0 and d["row"]["messages"] == 2 and d["row"]["bytes"] == sum(len(r.strip(b"\r\n")) for r in _HI)
+
+
+def test_version_probe_reads_package_version(monkeypatch):  # frugal: verifies ISS-246  not dist metadata (absent on PYTHONPATH)
+    import sys
+    import types
+    fake = types.ModuleType("hl7core")
+    fake.__version__, fake.ABI_VERSION = "9.8.7", 7
+    monkeypatch.setitem(sys.modules, "hl7core", fake)
+    assert run_bench.contestant_version("hl7core-py") == "hl7core-py 9.8.7 abi7"

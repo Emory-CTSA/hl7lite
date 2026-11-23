@@ -94,3 +94,20 @@ def test_gate_ab_base_sha_form_needs_head_only():  # frugal: verifies ISS-376
         gate_ab.main(["--base-sha", "abc", "a", "b"])
     with pytest.raises(SystemExit):
         gate_ab.main(["only_one"])
+
+
+def test_base_side_uses_its_own_tree_harness(tmp_path):  # frugal: verifies ISS-246  base harness and profile come from the base tree
+    base = tmp_path / "cmp" / "abc" / "build"
+    (tmp_path / "cmp" / "abc" / "src" / "eval/benches").mkdir(parents=True)
+    (tmp_path / "cmp" / "abc" / "src" / "eval/benches/run_bench.py").write_text("")
+    root = gate_ab.harness_root(base)
+    assert root == (tmp_path / "cmp" / "abc" / "src").resolve()
+    cmd = gate_ab.command(_args("--python"), tmp_path / "t", ["--task", "full-rows"], Path("c.hl7"), Path("o.json"), root)
+    assert cmd[4] == str(root / "eval/benches/run_bench.py")  # its profiles/sites/emory.profile.json is read relative to that file
+    assert gate_ab.harness_root(tmp_path / "build" / "release") == gate_ab.ROOT  # no <sha>/src beside it: this checkout
+
+
+def test_corpus_dir_follows_synth_env(tmp_path, monkeypatch):  # frugal: verifies ISS-246  HL7CORE_SYNTH_DIR selects the set
+    import pstat
+    monkeypatch.setattr(pstat, "SYNTH", tmp_path)
+    assert gate_ab.corpus_path("mixed") == tmp_path / "mixed.hl7"

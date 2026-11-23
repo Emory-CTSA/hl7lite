@@ -330,7 +330,12 @@ def test_hl7_2_large_corpus_is_generated_synthetic_data(tmp_path):  # frugal: ve
     assert len(recs) == 1 and recs[0].startswith("MSH|") and recs[0].count("OBX|") == 200
     big = pstat.corpus_file("hl7-2-large", tmp_path, 10 * len(recs[0]))
     assert big.read_bytes().count(b"MSH|") == 10
-    assert pstat.corpus_file("mixed", tmp_path) == gate.SYNTH / "mixed.hl7"
+    assert pstat.corpus_file("mixed", tmp_path) == pstat.SYNTH / "mixed.hl7"
+
+
+def test_row_corpus_follows_synth_dir(tmp_path, monkeypatch):  # frugal: verifies DES-053  HL7CORE_SYNTH_DIR (pstat.SYNTH)
+    monkeypatch.setattr(pstat, "SYNTH", tmp_path)
+    assert gate.Row("mixed", "r", []).path == tmp_path / "mixed.hl7"
 
 
 def test_auto_rows_validate_files_reach_only_validate_rows():  # frugal: verifies ISS-435
