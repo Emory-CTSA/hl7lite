@@ -1,0 +1,10 @@
+[
+ {
+  "ref": "$rebuild",
+  "type": "issue",
+  "title": "ADT state starts empty after a process restart: rebuild it from persisted data at start-up",
+  "tags": ["bug"],
+  "body": "Owner 2026-11-23: troubling gap; must be addressed. The ADT state (core/parse/adt_state.hpp: current patient -> bed entries, bed index, patient/account/visit alias maps) lives only in memory; only reset_adt_state exists (C hl7c_session_reset_adt_state, Python Session.reset_adt_state), no save/load. After a restart the first message for an already occupied bed can emit a second start row for a patient who never left and miss the previous occupant's end; merges made before the restart are forgotten (aliases). Requirement: at process start-up the state is rebuildable from persisted data when available (e.g. the stored patient_to_bed / adt_event rows or a saved state). Design and scheduling to be discussed with the owner before work starts.\n\nAcceptance (draft, to settle in the design): a session restarted from persisted data emits the same patient_to_bed rows for the following messages as an uninterrupted session.",
+  "links": {"part_of": ["REQ-079"]}
+ }
+]
