@@ -377,6 +377,7 @@ NB_MODULE(_core, m) {
   }
 
   m.attr("ABI_VERSION") = HL7C_ABI_VERSION;  // frugal: REQ-069
+  m.attr("VERSION") = HL7CORE_VERSION;  // frugal: ISS-495  CMake PROJECT_VERSION, for a build without dist metadata
   m.def("abi_version", [] { return hl7c_abi_version(); });
 
   m.def("schema_json", [] {

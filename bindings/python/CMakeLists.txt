@@ -27,6 +27,7 @@ endfunction()
 
 hl7core_nb_module(_core src/bindings.cpp)
 target_link_libraries(_core PRIVATE hl7core_c)
+target_compile_definitions(_core PRIVATE HL7CORE_VERSION="${PROJECT_VERSION}")  # frugal: ISS-495
 install(TARGETS _core DESTINATION hl7core)
 # ISS-182: fixture_batch lives in hl7core._testing (wrapped by hl7core_testing), built only with the tests; not installed.
 if(HL7CORE_BUILD_TESTS)

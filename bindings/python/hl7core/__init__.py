@@ -22,5 +22,5 @@ ABI_VERSION = _core.ABI_VERSION
 try:
     from importlib.metadata import version as _v
     __version__ = _v("hl7core")
-except Exception:  # not installed (source tree)
-    __version__ = "0+unknown"
+except Exception:  # not installed (source tree): the version the build was configured with (ISS-495)
+    __version__ = _core.VERSION
