@@ -1,0 +1,26 @@
+[
+ {
+  "ref": "$mono",
+  "type": "issue",
+  "title": "Synthetic set with per-stream increasing times, so constant displacement is measured under the stale rule",
+  "tags": ["task"],
+  "body": "Found 2026-11-24 by stage 2 (ISS-511, G4): gen_synth_corpus.py writes random message times per bed, so 99.6% of displacements in eval/benches/data/synth/ are older than the occupant's start and are ignored as stale; synth row counts collapse (vitals 76 rows, stale 9,959) and the constant-displacement worst case (ISS-489) is no longer exercised. Owner 2026-11-24 (option b): synth/ stays frozen; add a new set whose message times only increase per stream, made by the generator (eval/benches/gen_synth_corpus.py, eval/benches/SPEC.md, eval/benches/run_bench.py SYNTH_DIRS); the gate and benchmark rows that measure constant displacement (eval/perf/pstat.py, eval/perf/gate.py corpora) move to the new set, with a new gate baseline. Acceptance: on the new set the stale counter is 0 and displaced is about one per message, as on synth/ before G4; generator tests cover monotonic times per stream.",
+  "links": {"part_of": ["ISS-489"]}
+ },
+ {
+  "ref": "$v20",
+  "type": "issue",
+  "title": "vitals20 replays one file into one Session: shift each copy's times",
+  "tags": ["task"],
+  "body": "Found 2026-11-24 by the stage 2 instruction screen: vitals20 (20 copies of vitals.hl7 in one Session, eval/perf/pstat.py:379-381 and the ADT measurement driver mstat.py) replays older message times from copy 2 on; under the stale rule (ISS-511) every such message is stale, misses the no-change path and costs +0.4-0.8% instr/msg, a replay artefact. Owner 2026-11-24 (option b): build the corpus so it reads like a continuous feed: copy k gets its MSH-7 (and other message times the ADT state reads) shifted by k x the file's time span, outside the timer; one Session. Acceptance: on vitals20 the stale counter is 0; the stage 2 screen rows are within +0.2% of E2 measured on the same shifted corpus; a bench-harness test checks the shift.",
+  "links": {"part_of": ["ISS-489"]}
+ },
+ {
+  "ref": "$parity",
+  "type": "issue",
+  "title": "test_app_parity reads visit_to_bed rows as observations; since ISS-476 they are changes",
+  "tags": ["bug"],
+  "body": "Found 2026-11-24 by stage 2: the slow test test_app_parity fails at HEAD for baselines 0.1.5 and 0.2.0 on eval/benches/corpus/adt.hl7 stays. Root cause: compat.get_pid_loc_mapping (eval/tests/python/hl7core_py/compat.py) treats every visit_to_bed row as an observation, but rows are changes since ISS-476. Fix: build the stays from start (0) and move (1) rows and their closing rows (2, 4) and merge rows (3, prior_visit_id). Regression test: the slow test itself, plus a fast unit test of the stay builder in eval/tests/python/hl7core_py/. Owner 2026-11-24: fix now.",
+  "links": {"part_of": ["REQ-079"]}
+ }
+]

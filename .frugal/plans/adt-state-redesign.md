@@ -287,3 +287,10 @@ for ISS-495 and ISS-500..517 only; `frugal plan reconcile --apply` pre-approved 
 one env-prefixed update command if `digests.txt` / `session.canon` lack a target; failed gate = fix in scope, rerun once, then stop
 that stage; the run stops at the phase review walk-through (ASan, timing, close-out after it); timing overnight, driver waits for
 idle; source identity (CX authority / site in the hashed text) deferred to ISS-496.
+
+## 9. Stage 2 follow-ups (owner 2026-11-24)
+
+Stage 2 committed (c2e1753). G4 (stale) empties `synth/` (random times per bed): owner chose a new synthetic set with per-stream
+increasing times; constant-displacement gate/bench rows move to it, `synth/` stays frozen (ISS-518). vitals20 screen (+0.4-0.8%,
+replay artefact): shift each copy's times so the corpus reads as one continuous feed (ISS-519). `test_app_parity` fails at HEAD
+(compat reads change rows as observations): fix now (ISS-520). Stage 3 adds ISS-518..520 to its agents.
