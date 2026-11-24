@@ -139,7 +139,8 @@ bool Loader::fields(Value obj, std::initializer_list<Fld> fs) {
 // frugal: ISS-146
 bool Loader::options(Value v) {
   bool has_ver = false;
-  if (!object_with(v, {"error_text_max_bytes", "default_version", "memo_entries", "period_units", "max_message_bytes"}) ||
+  if (!object_with(v, {"error_text_max_bytes", "default_version", "memo_entries", "period_units", "max_message_bytes",
+                       "visit_id_sources"}) ||
       !fields(v, {Fld::whole("error_text_max_bytes", p_.error_text_max_bytes, 0, 0x7fffffff),
                   Fld::text("default_version", p_.default_version, false, &has_ver),
                   Fld::whole("memo_entries", p_.memo_entries, 2, 0x7fffffff),   // frugal: ISS-410
@@ -148,6 +149,23 @@ bool Loader::options(Value v) {
   if (has_ver && PlanRoutingTable::builtin().version_find(p_.default_version) < 0) {   // frugal: ISS-410
     Seg s(*this, "default_version");
     return fail(SiteErr::bad_value);
+  }
+  // frugal: ISS-502  visit_id_sources: a non-empty list of distinct "PV1-19" / "PID-18" (owner 2026-11-23)
+  if (const Value vs = v.find("visit_id_sources")) {
+    Seg s(*this, "visit_id_sources");
+    if (!want(vs, Kind::array)) return false;
+    p_.visit_id_sources.clear();
+    if (!each_item(vs, [&](Value e) {
+          if (!e.is_string()) return fail(SiteErr::wrong_type);
+          const std::string_view t = e.as_string();
+          const std::uint8_t k = t == "PV1-19" ? 0 : t == "PID-18" ? 1 : 2;
+          if (k == 2 || std::find(p_.visit_id_sources.begin(), p_.visit_id_sources.end(), k) != p_.visit_id_sources.end())
+            return fail(SiteErr::bad_value);
+          p_.visit_id_sources.push_back(k);
+          return true;
+        }))
+      return false;
+    if (p_.visit_id_sources.empty()) return fail(SiteErr::bad_value);
   }
   // frugal: ISS-410  period_units: name -> ms per unit (a number > 0), or {"frequency": n} (ms = n / v, n > 0)
   if (const Value pu = v.find("period_units")) {

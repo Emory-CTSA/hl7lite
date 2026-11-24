@@ -1,311 +1,613 @@
-// The ADT state (adt_state.hpp; plan .frugal/plans/adt-mrg.md section 3). Every edit of a map is logged first (undo_), so a message
-// that throws leaves the state as at its start (ISS-465 rule). Edits happen on changes only: an unchanged observation is one alias
-// probe (none while no merge happened) and one lookup.
+// The ADT state (adt_state.hpp; plan .frugal/plans/adt-state-redesign.md, stage 1). Every edit of keys_, place_, occ_ and of a name's
+// link is logged first (one record per touched key: the undo copy), so a message that throws leaves the state as at its start
+// (ISS-465 rule); interning a new name or bed is a memo and stays.
 // frugal: ISS-476
 #include "adt_state.hpp"
 
+#include <cstring>
 #include <utility>
 
 namespace hl7core::detail {
 
-// frugal: ISS-477  the chain prior -> survivor is followed to its root (the survivor of a merge is always unaliased, so the chain has
-// no cycle; the hop bound only guards that rule)
-std::string_view AdtState::root(const StrMap<std::string>& m, std::string_view id) {
-  if (m.empty() || id.empty()) return id;
-  for (std::size_t hops = 0; hops <= m.size(); ++hops) {
-    const auto it = m.find(id);
-    if (it == m.end()) return id;
-    id = it->second;
-  }
-  return id;
+namespace {
+const std::string kEmpty;
+constexpr std::uint64_t kBedMemoSeed = 0x6265646d656d6f31ULL;   // "bedmemo1"
+std::uint64_t pack(const std::array<char, 5>& s) {
+  std::uint64_t v = 0;
+  for (const char ch : s) v = (v << 8) | static_cast<unsigned char>(ch);
+  return v;
 }
-
-StrMap<std::string>& AdtState::smap(Map m) {
-  switch (m) {
-    case Map::beds: return beds_;
-    case Map::palias: return palias_;
-    case Map::aalias: return aalias_;
-    default: return valias_;
-  }
-}
+}  // namespace
 
 AdtState::Row& AdtState::next() {
   if (nrows_ == rows_.size()) rows_.emplace_back();
   Row& r = rows_[nrows_++];
-  r.change = Change::start;
-  r.patient.clear(), r.prior_patient.clear(), r.prior_bed_raw.clear(), r.account.clear(), r.visit.clear();
-  r.has_prior_patient = r.has_prior_bed = r.own_bed = r.no_pid = false;
+  r = Row{};
   return r;
 }
 
-// frugal: ISS-476  storage reuse (owner 2026-11-22: no allocation per change in steady state): the undo log keeps its elements
-// (their strings keep their capacity; n_undo_ counts the live ones), and an erased map node goes to a free list from which the
-// next insert takes it (node handles: key and value strings keep their capacity), so a displacement (one erase, one insert)
-// allocates nothing once the pools are warm.
-// The next undo slot, filled by the caller and then committed (++n_undo_): a copy that throws leaves no half-written entry live.
-AdtState::Undo& AdtState::push_undo(Map m, std::string_view k) {
-  if (n_undo_ == undo_.size()) undo_.emplace_back();
-  Undo& u = undo_[n_undo_];
-  u.map = m;
-  u.key.assign(k);
-  u.had = false;
-  return u;
-}
-void AdtState::save_cur(std::string_view k) {
-  Undo& u = push_undo(Map::cur, k);
-  if (const auto it = cur_.find(k); it != cur_.end()) u.entry = it->second, u.had = true;
-  ++n_undo_;
-}
-void AdtState::save(Map m, std::string_view k) {
-  const StrMap<std::string>& s = smap(m);
-  Undo& u = push_undo(m, k);
-  if (const auto it = s.find(k); it != s.end()) u.value = it->second, u.had = true;
-  ++n_undo_;
-}
-AdtState::Entry& AdtState::upsert_cur(std::string_view k) {
-  save_cur(k);
-  if (const auto it = cur_.find(k); it != cur_.end()) return it->second;
-  if (free_cur_.empty()) return cur_.emplace(std::string(k), Entry{}).first->second;
-  auto nh = std::move(free_cur_.back());
-  free_cur_.pop_back();
-  nh.key().assign(k);
-  return cur_.insert(std::move(nh)).position->second;
-}
-void AdtState::set_cur(std::string_view k, const Entry& e) { upsert_cur(k) = e; }
-void AdtState::erase_cur(std::string_view k) {
-  if (const auto it = cur_.find(k); it != cur_.end()) {
-    save_cur(k);
-    free_cur_.push_back(cur_.extract(it));
+// ---- name tables
+
+// frugal: ISS-501  a name's table slot: its hash, else (a collision: another text there) the next one
+const AdtState::Name* AdtState::find_name(KeyKind kind, std::string_view t, K128* slot) const {
+  K128 h = key_of(kind, t);
+  for (;;) {
+    const auto it = names_.find(h);
+    if (it == names_.end()) {
+      if (slot) *slot = h;
+      return nullptr;
+    }
+    if (it->second.text == t) return &it->second;
+    ++h.lo;   // a collision: the next slot
   }
-}
-void AdtState::set(Map m, std::string_view k, std::string_view v) {
-  save(m, k);
-  StrMap<std::string>& s = smap(m);
-  if (const auto it = s.find(k); it != s.end()) {
-    it->second.assign(v);
-    return;
-  }
-  if (free_str_.empty()) {
-    s.emplace(std::string(k), std::string(v));
-    return;
-  }
-  auto nh = std::move(free_str_.back());
-  free_str_.pop_back();
-  nh.key().assign(k);
-  nh.mapped().assign(v);
-  s.insert(std::move(nh));
-}
-void AdtState::erase(Map m, std::string_view k) {
-  StrMap<std::string>& s = smap(m);
-  const auto it = s.find(k);
-  if (it == s.end()) return;
-  save(m, k);
-  free_str_.push_back(s.extract(it));
 }
 
-void AdtState::roll_back() noexcept {
-  for (std::size_t i = n_undo_; i-- > 0;) {   // cold: may allocate (a failure here is fatal, as in SiteLayer::roll_back)
-    const Undo& u = undo_[i];
-    if (u.map == Map::cur) {
-      if (u.had) cur_.insert_or_assign(u.key, u.entry);
-      else if (const auto it = cur_.find(u.key); it != cur_.end()) cur_.erase(it);
-    } else {
-      StrMap<std::string>& s = smap(u.map);
-      if (u.had) s.insert_or_assign(u.key, u.value);
-      else if (const auto it = s.find(u.key); it != s.end()) s.erase(it);
+// frugal: ISS-501  a name, interned when new: a new entity (a slot of its kind, its identity the hash of this first ID), its
+// surviving and only name
+AdtState::Name& AdtState::intern(KeyKind kind, std::string_view t) {
+  K128 h;
+  if (const Name* n = find_name(kind, t, &h)) return const_cast<Name&>(*n);
+  const K128 ident = key_of(kind, t);
+  if (!(h == ident)) ++collisions_;
+  Name& n = names_.emplace(h, Name{std::string(t), Link{}}).first->second;
+  if (kind != KeyKind::raw) {
+    try {
+      n.link.key = (static_cast<AdtId>(kind) << 30) | new_slot(kind, Key{&n, &n, 0, {}, ident});
+    } catch (...) {
+      names_.erase(h);
+      throw;
     }
   }
-  n_undo_ = 0;
-  nrows_ = 0;
+  return n;
 }
 
-void AdtState::clear() {
-  cur_.clear(), beds_.clear(), palias_.clear(), aalias_.clear(), valias_.clear();
-  free_cur_.clear(), free_str_.clear();
-  n_undo_ = 0;
-  nrows_ = 0;
+// frugal: ISS-501  a slot for a new id of a kind: a freed one when there is one, else the next (memo: not logged)
+std::uint32_t AdtState::new_slot(KeyKind kind, const Key& k) {
+  UndoVec<Key>& kv = keys_[static_cast<std::size_t>(kind)];
+  std::vector<std::uint32_t>& fl = free_[static_cast<std::size_t>(kind)];
+  if (fl.empty()) return kv.push(k);
+  const std::uint32_t s = fl.back();
+  kv.raw_set(s, k);
+  fl.pop_back();
+  return s;
 }
 
-// the bed index entry of `bed`, when it names `patient`
-void AdtState::unindex(std::string_view bed, std::string_view patient) {
-  if (const auto b = beds_.find(bed); b != beds_.end() && b->second == patient) erase(Map::beds, bed);
-}
-
-// Q2: another patient mapped to `bed` is displaced: its entry ends (an end row with its own bed and no text of the message)
-void AdtState::displace(std::string_view bed, std::string_view patient, Counts& c) {
-  const auto b = beds_.find(bed);
-  if (b == beds_.end() || b->second == patient) return;
-  std::string& occ = occ_;
-  occ.assign(b->second);
-  if (const auto oc = cur_.find(occ); oc != cur_.end()) {
-    Row& r = next();
-    r.change = Change::end;
-    r.patient = occ;
-    r.own_bed = r.no_pid = true;
-    r.bed = oc->second.bed;
-    r.has_prior_bed = true;
-    r.prior_bed_raw = oc->second.bed.raw;
-    r.account = oc->second.account;
-    r.visit = oc->second.visit;
-    erase_cur(occ);
-    ++c.displaced;
+void AdtState::set_link(Name& n, const Link& l) {
+  bool logged = false;
+  for (std::size_t i = 0; i < nl_ && !logged; ++i) logged = lrec_[i].n == &n;
+  if (!logged) {
+    if (nl_ == lrec_.size()) lrec_.emplace_back();
+    lrec_[nl_++] = {&n, n.link};
   }
-  erase(Map::beds, bed);
+  n.link = l;
+}
+
+std::string_view AdtState::cur_text(AdtId k) const {
+  const Key* K = kget(k);
+  return K && K->cur ? std::string_view(K->cur->text) : std::string_view();
+}
+
+std::string_view AdtState::patient(std::string_view id) const {
+  const Name* n = find_name(KeyKind::patient, id);
+  return n ? cur_text(key_of_name(*n)) : id;
+}
+
+void AdtState::set_cur(AdtId k, const Name* n) {
+  Key K = key(k);
+  if (K.cur == n) return;
+  K.cur = n;
+  kput(k, K);
+}
+
+// frugal: ISS-503  every name of `from` maps to `to` (one table lookup per ID afterwards, no chain); `to`'s surviving name is `survivor`
+void AdtState::remap(AdtId from, AdtId to, const Name* survivor) {
+  if (from == to) {
+    set_cur(to, survivor);
+    return;
+  }
+  Key F = key(from), T = key(to);
+  Name* last = nullptr;
+  for (Name* n = F.head; n;) {
+    Link l = link(*n);
+    Name* nx = l.next;
+    l.key = to;
+    set_link(*n, l);
+    last = n, n = nx;
+    ++st_.aliases;
+  }
+  if (last) {
+    Link l = link(*last);
+    l.next = T.head;
+    set_link(*last, l);
+    T.head = F.head;
+  }
+  T.n_open += F.n_open, T.xo = id_xor(T.xo, F.xo), T.cur = survivor;
+  F = Key{};
+  kput(from, F);
+  kput(to, T);
+}
+
+// frugal: ISS-501  F1 (owner 2026-11-23): the bed of a location. A recipe result is cached under its input text and the message's
+// separators (the same text under other separators, or another recipe input field, is another entry); the bed itself is found by its
+// compared text (the recipe triple, a missing bed component as "0": a unit-only location is one bed; else "r" + PV1-3).
+const AdtState::Bed3* AdtState::bed_lookup(const BedView& v) {
+  const bool comps = !v.hospital.empty() || !v.unit.empty() || !v.id.empty();
+  K128 ch{};
+  if (comps && !v.input.empty()) {
+    const K128 c0 = murmur3_128(v.input.data(), v.input.size(), kBedMemoSeed ^ pack(v.seps));
+    ch = c0;
+    for (;;) {
+      const auto it = bmemo_.find(ch);
+      if (it == bmemo_.end()) break;
+      if (it->second.input == v.input && it->second.seps == v.seps) return it->second.b3;
+      ++ch.lo;
+    }
+    if (!(ch == c0)) ++collisions_;
+  }
+  bkey_.clear();
+  if (comps) {
+    bkey_.push_back('d');
+    bkey_.append(v.hospital).push_back('\x1f');
+    bkey_.append(v.unit).push_back('\x1f');
+    bkey_.append(v.id.empty() ? std::string_view("0") : v.id);   // no bed component: the unit is bed "0"
+  } else {
+    bkey_.push_back('r');
+    bkey_.append(v.raw);
+  }
+  const K128 h0 = key_of(KeyKind::bed, bkey_);
+  K128 h = h0;
+  const Bed3* b3 = nullptr;
+  for (;;) {
+    const auto it = beds_.find(h);
+    if (it == beds_.end()) break;
+    if (it->second.key == bkey_) {
+      b3 = &it->second;
+      break;
+    }
+    ++h.lo;
+  }
+  if (!b3) {
+    if (!(h == h0)) ++collisions_;
+    const AdtId bid = nbeds_ + 1;
+    b3 = &beds_.emplace(h, Bed3{bkey_, std::string(v.hospital), std::string(v.unit), std::string(v.id), bid}).first->second;
+    ++nbeds_;
+  }
+  if (ch) bmemo_.emplace(ch, BedMemo{std::string(v.input), v.seps, b3});
+  return b3;
+}
+
+// frugal: ISS-502  a patient's placeholder visit: a visit id with no name (memo)
+AdtId AdtState::placeholder_of(AdtId pk) {
+  const std::uint32_t i = pk & kSeqMask;
+  if (i >= ph_.size()) ph_.resize(i + 1, 0);
+  if (!ph_[i]) ph_[i] = (2u << 30) | new_slot(KeyKind::visit, Key{});
+  return ph_[i];
+}
+
+// ---- placements
+
+void AdtState::open(AdtId pk, AdtId vk) {
+  Key K = key(pk);
+  ++K.n_open, K.xo = id_xor(K.xo, vk);
+  kput(pk, K);
+}
+void AdtState::close(AdtId vk, const Entry& e) {
+  place_.del(vk);
+  Key K = key(e.patient);
+  --K.n_open, K.xo = id_xor(K.xo, vk);
+  kput(e.patient, K);
+}
+// the placement of visit vk goes to patient `to`; returns its visit id afterwards.
+// frugal: ISS-503  F4 (owner 2026-11-23): a placeholder visit belongs to its patient, so a moved placeholder placement becomes `to`'s
+// placeholder (same bed); when `to` already has a placeholder placement, the moved one ends (its bed freed) and the result is none.
+AdtId AdtState::repoint(AdtId vk, Entry e, AdtId to) {
+  if (e.patient == to) return vk;
+  if (!e.placeholder) {
+    close(vk, e);
+    e.patient = to;
+    place_.put(vk, e);
+    open(to, vk);
+    return vk;
+  }
+  const AdtId nk = placeholder_of(to);
+  const AdtId* ov = occ_.get(e.bed);
+  const bool indexed = ov && *ov == vk;
+  if (indexed) occ_.del(e.bed);
+  close(vk, e);
+  if (place_.get(nk)) return AdtId{};
+  e.patient = to;
+  place_.put(nk, e);
+  if (indexed) occ_.put(e.bed, nk);
+  open(to, nk);
+  return nk;
+}
+void AdtState::unindex(AdtId bk, AdtId vk) {
+  if (const AdtId* v = occ_.get(bk); v && *v == vk) occ_.del(bk);
+}
+
+// the open visits of a patient into scratch_
+void AdtState::visits_of(AdtId pk) {
+  scratch_.clear();
+  const Key& K = key(pk);
+  if (K.n_open == 0) return;
+  if (K.n_open == 1) {
+    scratch_.push_back(K.xo);
+    return;
+  }
+  place_.each([&](AdtId k, const Entry& e) {
+    if (e.patient == pk) scratch_.push_back(k);
+  });
+}
+
+// frugal: ISS-502  a message with no visit ID: the patient's placement in this bed, else its only placement, else its placeholder visit
+AdtId AdtState::visit_less(AdtId pk, AdtId bk) {
+  if (has_id(bk))
+    if (const AdtId* ov = occ_.get(bk))
+      if (const Entry* e = place_.get(*ov); e && e->patient == pk) return *ov;
+  const Key& K = key(pk);
+  if (K.n_open == 1) return K.xo;
+  return placeholder_of(pk);
+}
+
+void AdtState::end_row(AdtId vk, const Entry& e, Change ch, bool no_pid) {
+  Row& r = next();
+  r.change = ch;
+  r.patient = cur_text(e.patient);
+  r.own_bed = true, r.no_pid = no_pid;
+  r.bed = {e.bed3->hospital, e.bed3->unit, e.bed3->id, e.raw ? &e.raw->text : &kEmpty};
+  r.has_prior_bed = true;
+  r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
+  r.visit_id = vid(vk, e);
+}
+
+void AdtState::merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior) {
+  Row& r = next();
+  r.change = Change::merge;
+  r.patient = patient;
+  r.has_prior_patient = !prior.empty();
+  r.prior_patient = prior;
+  r.own_bed = true;
+  r.bed = {e.bed3->hospital, e.bed3->unit, e.bed3->id, e.raw ? &e.raw->text : &kEmpty};
+  r.visit_id = vid(vk, e);
+}
+
+// Q2: another visit mapped to `bk` is displaced: its placement ends (an end row with its own bed and no text of the message)
+void AdtState::displace(AdtId bk, AdtId vk, Counts& c) {
+  const AdtId* ov = occ_.get(bk);
+  if (!ov || *ov == vk) return;
+  const AdtId o = *ov;
+  if (const Entry* oe = place_.get(o)) {
+    const Entry e = *oe;
+    end_row(o, e, Change::end, true);
+    close(o, e);
+    ++c.displaced;
+    if (e.bed3->id.empty() && e.bed3->key[0] == 'd') ++st_.unit_displaced;
+  }
+  occ_.del(bk);
 }
 
 // frugal: REQ-079
 // frugal: ISS-476
+// frugal: ISS-502  placements keyed by visit: one visit, one bed
 std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool displace_on) {
   nrows_ = 0;
-  if (o.bed.key.empty()) {
+  if (o.bed.none()) {
     ++c.unchanged;
     return rows();
   }
-  const std::string_view p = patient(o.patient);
-  const auto it = cur_.find(p);
-  if (it != cur_.end()) {
-    const Entry& e = it->second;
-    if (e.bed.key == o.bed.key) {
+  const Bed3* b3 = bed_lookup(o.bed);
+  const AdtId bk = b3->bid;
+  const std::string_view sel = visit_id(o);
+  // frugal: ISS-505  no change: the bed's occupant is this patient (its surviving ID is the text sent) under this visit (its surviving
+  // ID is the text sent; none sent: the occupant's visit is the one the no-visit rule picks). Any merge, ID change, new visit or other
+  // patient makes a text differ and takes the full path.
+  if (shortcut_)
+    if (const AdtId* ov = occ_.get(bk))
+      if (const Entry* e = place_.get(*ov); e && cur_text(e->patient) == o.patient &&
+                                            (sel.empty() || (!e->placeholder && cur_text(*ov) == sel))) {
+        ++c.unchanged;
+        ++st_.shortcut;
+        return rows();
+      }
+  const AdtId pk = key_of_name(intern(KeyKind::patient, o.patient));
+  AdtId vk{};
+  bool ph = false;
+  if (!sel.empty()) {
+    vk = key_of_name(intern(KeyKind::visit, sel));
+    if (!place_.get(vk) && key(pk).n_open > 0) {   // a real visit for a patient placed under its placeholder: re-key it
+      const AdtId pv = placeholder_of(pk);
+      if (const Entry* pe = place_.get(pv)) {
+        Entry e = *pe;
+        e.placeholder = false;
+        place_.del(pv);
+        place_.put(vk, e);
+        if (const AdtId* ov = occ_.get(e.bed); ov && *ov == pv) occ_.put(e.bed, vk);
+        Key K = key(pk);
+        K.xo = id_xor(id_xor(K.xo, pv), vk);
+        kput(pk, K);
+        ++st_.rekeys;
+      }
+    }
+  } else {
+    vk = visit_less(pk, bk);
+    ph = vk == placeholder_of(pk);
+  }
+  std::optional<Entry> cur;
+  if (const Entry* ep = place_.get(vk)) cur = *ep;
+  if (cur && cur->patient != pk) {   // the visit was another patient's: its placement ends
+    end_row(vk, *cur, Change::end, true);
+    unindex(cur->bed, vk);
+    close(vk, *cur);
+    ++st_.repatient;
+    cur.reset();
+  }
+  if (cur) {
+    if (cur->bed == bk) {
       ++c.unchanged;
       return rows();
     }
-    if (e.source == o.source && o.time && e.time && *o.time < *e.time) {   // a late message of the same source
+    if (cur->source == o.source && o.time && cur->time && *o.time < *cur->time) {   // a late message of the same source
       ++c.stale;
       return rows();
     }
   }
-  pid_.assign(p);
-  const bool moved = it != cur_.end();
-  if (moved) {
-    prior_raw_.assign(it->second.bed.raw);
-    unindex(it->second.bed.key, pid_);
+  const bool moved = cur.has_value();
+  Entry ne = moved ? *cur : Entry{};
+  if (moved) unindex(cur->bed, vk);
+  if (displace_on) displace(bk, vk, c);
+  if (!o.account.empty()) ne.account = key_of_name(intern(KeyKind::account, o.account));
+  ne.patient = pk;
+  ne.bed = bk;
+  ne.bed3 = b3;
+  ne.raw = o.bed.raw.empty() ? nullptr : &intern(KeyKind::raw, o.bed.raw);
+  ne.time = o.time;
+  ne.source = o.source;
+  if (!moved) ne.placeholder = ph;
+  place_.put(vk, ne);
+  if (!moved) {
+    open(pk, vk);
+    if (ph) ++st_.placeholders;
   }
-  if (displace_on) displace(o.bed.key, pid_, c);
-  Entry& e = upsert_cur(pid_);   // in place: the strings keep their capacity
-  e.bed.key.assign(o.bed.key), e.bed.raw.assign(o.bed.raw), e.bed.hospital.assign(o.bed.hospital);
-  e.bed.unit.assign(o.bed.unit), e.bed.id.assign(o.bed.id);
-  e.account.assign(account(o.account));
-  e.visit.assign(visit(o.visit));
-  e.time = o.time;
-  e.source = o.source;
+  occ_.put(bk, vk);
   Row& r = next();
   r.change = moved ? Change::move : Change::start;
-  r.patient = pid_;
+  r.patient = cur_text(pk);
   r.has_prior_bed = moved;
-  if (moved) r.prior_bed_raw = prior_raw_;
-  r.account = e.account;
-  r.visit = e.visit;
-  set(Map::beds, o.bed.key, pid_);
+  if (moved && cur->raw) r.prior_bed_raw = cur->raw->text;
+  r.visit_id = vid(vk, ne);
   return rows();
 }
 
-// frugal: ISS-476  A03 / A11: the bed is PV1-3, else the stored one (own_bed)
+// frugal: ISS-476  A03 / A11: the visit's placement ends; the bed is PV1-3, else the stored one (own_bed)
 std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
   nrows_ = 0;
-  pid_.assign(patient(o.patient));
-  const auto it = cur_.find(pid_);
-  if (it == cur_.end()) {
+  const Name* pn = find_name(KeyKind::patient, o.patient);
+  const std::string_view sel = visit_id(o);
+  AdtId vk{};
+  if (pn && !sel.empty()) {
+    if (const Name* vn = find_name(KeyKind::visit, sel)) vk = key_of_name(*vn);
+  } else if (pn) {
+    AdtId bk{};
+    if (!o.bed.none()) bk = bed_lookup(o.bed)->bid;
+    vk = visit_less(key_of_name(*pn), bk);
+  }
+  const Entry* ep = has_id(vk) ? place_.get(vk) : nullptr;
+  if (!ep) {
     ++c.unchanged;
     return rows();
   }
-  const Entry& e = it->second;
+  const Entry e = *ep;
   if (e.source == o.source && o.time && e.time && *o.time < *e.time) {
     ++c.stale;
     return rows();
   }
   Row& r = next();
   r.change = Change::end;
-  r.patient = pid_;
+  r.patient = cur_text(e.patient);
   r.has_prior_bed = true;
-  r.prior_bed_raw = e.bed.raw;
-  if (o.bed.key.empty()) r.own_bed = true, r.bed = e.bed;
-  const bool sent = !o.account.empty() || !o.visit.empty();
-  r.account.assign(sent ? account(o.account) : std::string_view(e.account));
-  r.visit.assign(sent ? visit(o.visit) : std::string_view(e.visit));
-  unindex(e.bed.key, pid_);
-  erase_cur(pid_);
+  r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
+  if (o.bed.none()) r.own_bed = true, r.bed = {e.bed3->hospital, e.bed3->unit, e.bed3->id, e.raw ? &e.raw->text : &kEmpty};
+  r.visit_id = vid(vk, e);   // the placement's visit (owner 2026-11-23: never the account)
+  unindex(e.bed, vk);
+  close(vk, e);
   return rows();
 }
 
 void AdtState::reindex(std::string_view patient) {
-  pid_.assign(this->patient(patient));
-  if (const auto it = cur_.find(pid_); it != cur_.end() && beds_.find(it->second.bed.key) == beds_.end())
-    set(Map::beds, it->second.bed.key, pid_);
+  const Name* pn = find_name(KeyKind::patient, patient);
+  if (!pn) return;
+  visits_of(key_of_name(*pn));
+  for (const AdtId v : scratch_)
+    if (const Entry* e = place_.get(v); e && !occ_.get(e->bed)) occ_.put(e->bed, v);
 }
 
-// frugal: ISS-477  prior -> survivor in an alias map: the survivor is active again (its own alias, if any, is dropped: a merge back
-// re-roots), the prior points at it
-void AdtState::alias(Map m, std::string_view prior, std::string_view survivor) {
-  const std::string pr(prior), sv(survivor);
-  erase(m, sv);
-  set(m, pr, sv);
-}
+// ---- merges (owner 2026-11-23: the surviving record wins)
 
 // frugal: REQ-080
 // frugal: ISS-477
+// frugal: ISS-503  only the prior patient placed: its visits go to the survivor, placements stay in their beds, a merge row each. Both
+// placed (owner correction 2026-11-23): the survivor keeps its bed(s), the prior's placements end (beds freed), one merge row each with
+// the survivor's bed and the prior bed's raw text, merge_conflict.
 std::span<const AdtState::Row> AdtState::merge_patient(std::string_view prior, std::string_view survivor, Counts& c) {
   nrows_ = 0;
   if (prior.empty() || survivor.empty() || prior == survivor) return rows();
-  const std::string pr(prior), sv(survivor);
-  alias(Map::palias, pr, sv);
-  return move_account(pr, {}, sv, {}, c);
+  const Name& pn = intern(KeyKind::patient, prior);
+  const Name& sn = intern(KeyKind::patient, survivor);
+  const AdtId k0 = key_of_name(pn), k1 = key_of_name(sn);
+  if (k0 == k1 && key(k0).cur == &sn) return rows();   // merged already
+  ++st_.merges;
+  if (k0 != k1 && key(k0).n_open > 0 && key(k1).n_open > 0) {
+    visits_of(k1);
+    const AdtId sv = scratch_.front();
+    const Entry se = *place_.get(sv);
+    visits_of(k0);
+    for (const AdtId v : scratch_) {
+      const Entry e = *place_.get(v);
+      ++c.merge_conflict;
+      unindex(e.bed, v);
+      close(v, e);
+      merge_row(sv, se, sn.text, prior);
+      Row& r = rows_[nrows_ - 1];
+      r.has_prior_bed = true;
+      r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
+    }
+    remap(k0, k1, &sn);
+    return rows();
+  }
+  visits_of(k0);
+  if (k0 == k1) {
+    set_cur(k0, &sn);
+  } else if (key(k0).n_open > 0 && key(k1).n_open == 0) {
+    remap(k1, k0, &sn);   // the survivor's names join the prior id: no placement changes
+  } else {
+    remap(k0, k1, &sn);   // the prior has no placement here (both placed: the conflict rule above)
+  }
+  for (const AdtId v : scratch_) merge_row(v, *place_.get(v), sn.text, prior);
+  return rows();
 }
 
+// frugal: REQ-080
+// frugal: ISS-503  an account merge follows MRG's surviving account; placements stay (their account is re-pointed)
 void AdtState::merge_account(std::string_view prior, std::string_view survivor) {
   if (prior.empty() || survivor.empty() || prior == survivor) return;
-  const std::string pr(prior), sv(survivor);
-  alias(Map::aalias, pr, sv);
-  std::vector<std::string> keys;
-  for (const auto& [k, e] : cur_)
-    if (e.account == pr) keys.push_back(k);
-  for (const std::string& k : keys) upsert_cur(k).account = sv;   // an existing key: logged, changed in place
+  const Name& pn = intern(KeyKind::account, prior);
+  const Name& sn = intern(KeyKind::account, survivor);
+  const AdtId k0 = key_of_name(pn), k1 = key_of_name(sn);
+  ++st_.account_merges;
+  remap(k0, k1, &sn);
+  if (k0 != k1) {
+    scratch_.clear();
+    place_.each([&](AdtId k, const Entry& e) {
+      if (e.account == k0) scratch_.push_back(k);
+    });
+    for (const AdtId v : scratch_) {
+      Entry e = *place_.get(v);
+      e.account = k1;
+      place_.put(v, e);
+    }
+  }
+  // D15: a visit whose ID came from PID-18 (PV1-19 empty: the fallback) follows the surviving account: its names are merged with no
+  // row and its placement stays (otherwise the next message would be a new visit in the same bed, F6)
+  if (const Name* vp = find_name(KeyKind::visit, prior)) {
+    const Name& vs = intern(KeyKind::visit, survivor);
+    const AdtId v0 = key_of_name(*vp), v1 = key_of_name(vs);
+    const bool p0 = place_.get(v0) != nullptr, p1 = place_.get(v1) != nullptr;
+    if (v0 == v1) set_cur(v0, &vs);
+    else if (p0 && !p1) remap(v1, v0, &vs);
+    else if (!p0) remap(v0, v1, &vs);
+    // both placed: two open visits, left as they are
+  }
 }
 
-void AdtState::merge_visit(std::string_view prior, std::string_view survivor) {
-  if (prior.empty() || survivor.empty() || prior == survivor) return;
-  const std::string pr(prior), sv(survivor);
-  alias(Map::valias, pr, sv);
-  std::vector<std::string> keys;
-  for (const auto& [k, e] : cur_)
-    if (e.visit == pr) keys.push_back(k);
-  for (const std::string& k : keys) upsert_cur(k).visit = sv;
+// frugal: REQ-080
+// frugal: ISS-503  the prior visit merges into the surviving one: only the prior placed: its placement becomes the survivor's (same
+// bed); both placed: the survivor keeps its bed, the prior's placement ends (merge_conflict, prior_bed_raw). A merge row.
+std::span<const AdtState::Row> AdtState::merge_visit(std::string_view prior, std::string_view survivor, Counts& c) {
+  nrows_ = 0;
+  if (prior.empty() || survivor.empty() || prior == survivor) return rows();
+  const Name& pn = intern(KeyKind::visit, prior);
+  const Name& sn = intern(KeyKind::visit, survivor);
+  const AdtId k0 = key_of_name(pn), k1 = key_of_name(sn);
+  if (k0 == k1 && key(k0).cur == &sn) return rows();
+  ++st_.visit_merges;
+  std::optional<Entry> e0, e1;
+  if (const Entry* e = place_.get(k0)) e0 = *e;
+  if (const Entry* e = place_.get(k1)) e1 = *e;
+  if (k0 == k1) {
+    set_cur(k0, &sn);
+    if (e0) merge_row(k0, *e0, cur_text(e0->patient), {});
+  } else if (e0 && !e1) {
+    remap(k1, k0, &sn);
+    merge_row(k0, *e0, cur_text(e0->patient), {});
+  } else if (e0 && e1) {
+    ++c.merge_conflict;
+    unindex(e0->bed, k0);
+    close(k0, *e0);
+    remap(k0, k1, &sn);
+    merge_row(k1, *e1, cur_text(e1->patient), {});
+    Row& r = rows_[nrows_ - 1];
+    r.has_prior_bed = true;
+    r.prior_bed_raw = e0->raw ? std::string_view(e0->raw->text) : std::string_view();
+  } else {
+    remap(k0, k1, &sn);
+  }
+  return rows();
 }
 
-// frugal: ISS-477  the prior patient's entry moves to the survivor (A44: only when its account is `account`; empty: any). A merge row;
-// a survivor with an entry of its own keeps its bed (merge_conflict) and the prior's bed is left (prior_bed_raw).
+// frugal: ISS-477  A44: the prior patient's placements with account `account` (empty: any) go to the survivor (merge rows)
+// frugal: ISS-503  the one event that selects placements by account (owner 2026-11-24, X8)
 std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_patient, std::string_view account, std::string_view survivor,
                                                      std::string_view new_account, Counts& c) {
   nrows_ = 0;
   if (prior_patient.empty() || survivor.empty() || prior_patient == survivor) return rows();
-  const std::string pr(prior_patient), sv(survivor);
   if (!account.empty() && !new_account.empty()) merge_account(account, new_account);
-  const auto pit = cur_.find(pr);
-  if (pit == cur_.end()) return rows();
-  if (!account.empty() && pit->second.account != this->account(account)) return rows();
-  Entry pe = pit->second;
-  unindex(pe.bed.key, pr);
-  erase_cur(pr);
-  Row& r = next();
-  r.change = Change::merge;
-  r.patient = sv;
-  r.has_prior_patient = true;
-  r.prior_patient = pr;
-  r.own_bed = true;
-  if (const auto sit = cur_.find(sv); sit != cur_.end()) {
-    ++c.merge_conflict;
-    r.bed = sit->second.bed;
-    r.has_prior_bed = true;
-    r.prior_bed_raw = pe.bed.raw;
-    r.account = sit->second.account;
-    r.visit = sit->second.visit;
-    return rows();
+  const Name* pn = find_name(KeyKind::patient, prior_patient);
+  if (!pn) return rows();
+  const AdtId k0 = key_of_name(*pn);
+  const AdtId k1 = key_of_name(intern(KeyKind::patient, survivor));
+  if (k0 == k1) return rows();
+  AdtId ak{};
+  if (!account.empty()) {
+    const Name* an = find_name(KeyKind::account, account);
+    if (!an) return rows();
+    ak = key_of_name(*an);
   }
-  r.bed = pe.bed;
-  r.account = pe.account;
-  r.visit = pe.visit;
-  if (beds_.find(pe.bed.key) == beds_.end()) set(Map::beds, pe.bed.key, sv);
-  set_cur(sv, std::move(pe));
+  visits_of(k0);
+  for (const AdtId v : scratch_) {
+    const Entry e = *place_.get(v);
+    if (has_id(ak) && !(e.account == ak)) continue;
+    ++st_.account_moves;
+    const AdtId nv = repoint(v, e, k1);
+    if (has_id(nv)) {
+      merge_row(nv, *place_.get(nv), survivor, prior_patient);
+      continue;
+    }
+    // F4: the survivor's own placeholder placement stays; the moved one ended (merge_conflict, prior_bed_raw)
+    ++c.merge_conflict;
+    const AdtId sv = placeholder_of(k1);
+    merge_row(sv, *place_.get(sv), survivor, prior_patient);
+    Row& r = rows_[nrows_ - 1];
+    r.has_prior_bed = true;
+    r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
+  }
   return rows();
+}
+
+// ---- message marks
+
+// frugal: ISS-504
+void AdtState::mark() {
+  commit();   // the previous message's records are dropped here too
+  st_mark_ = st_;
+  nrows_ = 0;
+}
+
+// frugal: ISS-504
+void AdtState::commit() {
+  for (UndoVec<Key>& k : keys_) k.commit();
+  place_.commit(), occ_.commit();
+  nl_ = 0;
+}
+
+// frugal: ISS-504  allocates nothing and cannot throw
+void AdtState::roll_back() noexcept {
+  for (std::size_t i = nl_; i-- > 0;) lrec_[i].n->link = lrec_[i].l;
+  nl_ = 0;
+  for (UndoVec<Key>& k : keys_) k.revert();
+  place_.revert(), occ_.revert();
+  st_ = st_mark_;
+  nrows_ = 0;
+}
+
+void AdtState::clear() {
+  for (UndoVec<Key>& k : keys_) k.clear();
+  for (auto& f : free_) f.clear();
+  ph_.clear(), nbeds_ = 0;
+  place_.clear(), occ_.clear();
+  names_.clear(), beds_.clear(), bmemo_.clear();
+  lrec_.clear(), nl_ = 0;
+  st_ = st_mark_ = {};
+  nrows_ = 0;
 }
 
 }  // namespace hl7core::detail

@@ -339,6 +339,10 @@ struct Site {
   // options.max_message_bytes (ISS-450): a longer message is rejected as errors.too_large (SessionOptions::max_message_bytes, which
   // overrides it when set); 0 (absent): no limit. frugal: ISS-450
   std::int64_t max_message_bytes = 0;
+  // options.visit_id_sources (owner 2026-11-23): the ordered sources of the visit ID of the ADT state (patient_to_bed): 0 "PV1-19"
+  // (the visit number), 1 "PID-18" (the account); the first one a message sends names its visit. Empty (absent): PV1-19, then
+  // PID-18. frugal: ISS-502
+  std::vector<std::uint8_t> visit_id_sources;
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block
   std::uint8_t rejects = kRejectsAll;                              // frugal: DES-056  bit per Reject

@@ -241,6 +241,7 @@ struct Header {
   Tm msh_time;
   std::string_view hl7_type, control_id, processing_id, bed_raw, patient_class, pv119, pid3_raw, pid5_raw, event_code;
   std::string_view hospital, unit, bed;
+  std::string_view bed_in;   // frugal: ISS-501  the PV1-3 recipe's input text (the ADT state's bed cache key, with the separators)
   std::string_view mrn, last, first, middle, visit18;
   std::string_view mrg_mrn;   // frugal: ISS-475  MRG-1 through the pid_3 header recipe (an ADT pair's MRG)
   const std::string* bed_over = nullptr;   // frugal: ISS-476  a change row's bed_raw text from the ADT state (not PV1-3)
@@ -324,7 +325,6 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<Obr> obrs_;
   std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
-  std::string bed_key_;       // frugal: ISS-476  bed_of's key (reused)
   std::int32_t p2b_seq_ = 0;  // frugal: ISS-476  the next patient_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   std::vector<std::size_t> obr_rows_;
@@ -401,6 +401,7 @@ struct ParsePlanExtractor::SiteLayer {
     // frugal: ISS-450  the effective limit: the session's own, else the site's options.max_message_bytes, else none
     if (!opt_.max_message_bytes) opt_.max_message_bytes = static_cast<std::uint64_t>(prof_->max_message_bytes);
     res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
+    state_.set_visit_id_sources(prof_->visit_id_sources);   // frugal: ISS-502  options.visit_id_sources
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (opt_.no_bed) continue;   // frugal: ISS-358
@@ -801,6 +802,7 @@ struct ParsePlanExtractor::SiteLayer {
       h.bed_raw = m.field(h.pv1, 3);
       if (const std::string_view b = nul(first_rep(rv, hin(h.pv1, kHdrPv13, 3, h.bed_raw))); !b.empty())
         if (std::array<std::string_view, 3> o; hrecipe(kHdrPv13, b, o)) {
+          h.bed_in = b;
           h.hospital = o[0];
           h.unit = o[1];
           h.bed = o[2];
@@ -863,21 +865,11 @@ struct ParsePlanExtractor::SiteLayer {
     b.end_row();
   }
 
-  // frugal: ISS-476  the compared bed of h (AdtState::BedView): the recipe triple when it gave one, else the raw PV1-3 text; none
-  // when both are empty. The key is built in bed_key_ (reused).
+  // frugal: ISS-476  the bed of h (AdtState::BedView): PV1-3 as sent, the recipe triple, and the recipe input text and the message's
+  // separators (frugal: ISS-501  the bed cache's key); the state builds the compared text only on a cache miss
   detail::AdtState::BedView bed_of(const Header& h) {
-    detail::AdtState::BedView v{{}, nul(h.bed_raw), h.hospital, h.unit, h.bed};
-    bed_key_.clear();
-    if (!h.hospital.empty() || !h.unit.empty() || !h.bed.empty()) {
-      bed_key_.push_back('d');
-      bed_key_.append(h.hospital).push_back('\x1f');
-      bed_key_.append(h.unit).push_back('\x1f');
-      bed_key_.append(h.bed);
-    } else if (!v.raw.empty()) {
-      bed_key_.push_back('r');
-      bed_key_.append(v.raw);
-    }
-    v.key = bed_key_;
+    const Separators& s = msg_.separators();
+    detail::AdtState::BedView v{nul(h.bed_raw), h.hospital, h.unit, h.bed, h.bed_in, {s.field, s.comp, s.rep, s.esc, s.sub}};
     return v;
   }
 
@@ -902,11 +894,11 @@ struct ParsePlanExtractor::SiteLayer {
   void p2b_row(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, const detail::AdtState::Row& r) {
     Header hs = h;   // the message's segments, unless the row's bed or patient comes from the state
     if (r.no_pid) hs.pid = hs.pv1 = kNoCol;
-    if (r.own_bed) hs.hospital = r.bed.hospital, hs.unit = r.bed.unit, hs.bed = r.bed.id, hs.bed_over = &r.bed.raw;
+    if (r.own_bed) hs.hospital = r.bed.hospital, hs.unit = r.bed.unit, hs.bed = r.bed.id, hs.bed_over = r.bed.raw;
     fx_ = {};
     fx_.event_code = h.event_code;
     fx_.patient_id = r.patient;
-    fx_.visit_id = !r.account.empty() ? std::string_view(r.account) : std::string_view(r.visit);
+    fx_.visit_id = r.visit_id;
     if (!r.no_pid) {
       fx_.visit18 = h.visit18;
       fx_.pid_pid = h.mrn;
@@ -975,7 +967,7 @@ struct ParsePlanExtractor::SiteLayer {
       case AdtAction::merge_patient: rows = state_.merge_patient(h.mrg_mrn, h.mrn, c); break;
       case AdtAction::merge_account: state_.merge_account(acc, h.visit18); break;
       case AdtAction::merge_visit:
-        state_.merge_visit(nul(comp(first_rep(rep, m.field(h.mrg, 5)), 1, m.separators().comp)), h.pv119);
+        rows = state_.merge_visit(nul(comp(first_rep(rep, m.field(h.mrg, 5)), 1, m.separators().comp)), h.pv119, c);
         break;
       case AdtAction::move_account:   // the patients are live ids: their surviving forms
         rows = state_.move_account(state_.patient(h.mrg_mrn), acc, state_.patient(h.mrn), h.visit18, c);
@@ -1494,6 +1486,7 @@ struct ParsePlanExtractor::SiteLayer {
       add_impl(msg, source_offset);
       // frugal: ISS-269  the message's end (a reject: nothing); frugal: ISS-499  inside the try: a throwing debug sink rolls the message back
       tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));
+      state_.commit();   // frugal: ISS-504  the message's end: after its last step that may throw
     } catch (...) {
       tres_.rollback(mk);
       roll_back();

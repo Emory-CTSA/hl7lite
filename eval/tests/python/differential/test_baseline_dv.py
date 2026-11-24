@@ -626,10 +626,12 @@ def test_dv09_dv10_dv25_baseline_stays(v):
 # frugal: verifies ISS-133
 def test_dv09_dv10_dv25_core_has_no_stays():
     """DV-09/10/25: hl7core keeps no stays, one patient_to_bed row per change (ISS-476): P1 starts; P2 in the bed ends P1 (displaced)
-    and starts; P1 back ends P2 and starts; a new visit_id alone is no change."""
+    and starts; P1 back ends P2 and starts; P1's new visit V2 in the bed its visit V1 holds ends V1 and starts V2 (owner decision
+    2026-11-23: placements are keyed on the visit, ISS-502)."""
     assert H.core_seq(*STAY_SEQ) == [("P1", "V1", "T434-01", E0), ("P1", "V1", "T434-01", E0 + 600 * 10**9),
                                      ("P2", "V1", "T434-01", E0 + 600 * 10**9), ("P2", "V1", "T434-01", E0 + 1200 * 10**9),
-                                     ("P1", "V1", "T434-01", E0 + 1200 * 10**9)]
+                                     ("P1", "V1", "T434-01", E0 + 1200 * 10**9), ("P1", "V1", "T434-01", E0 + 1800 * 10**9),
+                                     ("P1", "V2", "T434-01", E0 + 1800 * 10**9)]
 
 
 # frugal: verifies ISS-476

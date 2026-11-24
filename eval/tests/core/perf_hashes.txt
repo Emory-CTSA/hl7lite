@@ -37,6 +37,6 @@ edge alarm 0 e7672f815225a8a3
 edge vitals 0 a0cfeb1d22362dc2
 edge waveform 0 a9b5d04d6690a4e3
 edge adt_event 1 52d3e40f960003c3
-edge patient_to_bed 1 fce7d3574c2ae196
+edge patient_to_bed 1 0277eaf611af94ad
 edge message_error 4 1a7dcb3577451711
 edge message_unrouted 1 bfc70e715f0d5461
