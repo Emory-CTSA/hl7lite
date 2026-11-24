@@ -1496,6 +1496,18 @@ struct hl7core::detail::AdtStateTest {
     const auto it = st.names_.find(key_of(kind, at));
     return it == st.names_.end() ? nullptr : &it->second;
   }
+  // frugal: ISS-515  a sweep now (as between two messages); the table sizes
+  static void sweep(AdtState& st) { st.sweep(); }
+  static std::size_t names(const AdtState& st) { return st.names_.size(); }
+  static std::size_t keys(const AdtState& st, KeyKind kind) { return st.keys_[static_cast<std::size_t>(kind)].size(); }
+  static std::size_t slots(const AdtState& st, KeyKind kind) { return st.keys_[static_cast<std::size_t>(kind)].slots(); }
+  static string sizes(const AdtState& st) {
+    const auto n = [](std::size_t v) { return std::to_string(v); };
+    const auto kv = [&](std::size_t k) { return n(st.keys_[k].size()) + "/" + n(st.keys_[k].slots()); };
+    return "names " + n(st.names_.size()) + " keys p " + kv(1) + " v " + kv(2) + " a " + kv(3) + " place " + n(st.place_.size()) +
+           " beds " + n(st.beds_.size()) + " bmemo " + n(st.bmemo_.size()) + " ph " + n(st.ph_.size()) + " sweeps " +
+           n(st.st_.sweeps) + " swept " + n(st.st_.swept) + " longest_sweep_us " + n(st.st_.sweep_ns_max / 1000);
+  }
   // frugal: ISS-514  the open placements, one sorted "<key>|<patient>" each: the key is the visit ID, "ph:<patient>" for a placeholder
   static std::vector<string> open_keys(const AdtState& st) {
     std::vector<string> l;
@@ -1539,6 +1551,18 @@ struct hl7core::detail::AdtStateTest {
   }
 };
 using detail::AdtStateTest;
+using detail::SweepMode;
+
+namespace {
+// ISS-515: the sweep's test hook for the states built in its scope (a Session's state takes it at construction)
+struct SweepHook {
+  SweepMode old = detail::adt_sweep_default;
+  explicit SweepHook(SweepMode m) { detail::adt_sweep_default = m; }
+  ~SweepHook() { detail::adt_sweep_default = old; }
+  SweepHook(const SweepHook&) = delete;
+  SweepHook& operator=(const SweepHook&) = delete;
+};
+}  // namespace
 
 // ISS-502 (owner 2026-11-23): placements are keyed on the visit (PV1-19, else PID-18): two open visits of one patient hold two beds;
 // a message with no visit ID uses the patient's placement in that bed, else its only one, else a placeholder visit, re-keyed when a
@@ -1912,10 +1936,12 @@ struct NoShortcut {
   NoShortcut(const NoShortcut&) = delete;
   NoShortcut& operator=(const NoShortcut&) = delete;
 };
-// the visit_to_bed rows (canonical JSON) and the counters of a message list, with or without the shortcut
-string v2b_run(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, bool shortcut) {
+// the visit_to_bed rows (canonical JSON) and the counters of a message list, with or without the shortcut; the sweep mode (ISS-515)
+string v2b_run(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, bool shortcut,
+               SweepMode sweep = SweepMode::doubled) {
   std::optional<NoShortcut> off;
   if (!shortcut) off.emplace();
+  const SweepHook sw(sweep);
   Session rb(site);
   for (const string& m : msgs) rb.add(m);
   string s;
@@ -1960,11 +1986,174 @@ TEST_CASE("adt state: corpus rows are the same with and without the no-change sh
   if (n == 0) SKIP("no corpus present");
 }
 
+// ISS-515: the 9 corpus files give the same rows and counters with no sweep, with the sweep (the default) and with a sweep before
+// every message; after each file (default sweep) the table sizes are printed and the name table is bounded: at most twice what a
+// sweep keeps (pinned and group names) plus one message's names. Slow: hidden, ctest core:adt_corpus_rows.
+// frugal: verifies ISS-515
+TEST_CASE("adt state: corpus rows are the same with no sweep, the sweep and a sweep before every message", "[.][adt_corpus][iss515]") {
+  const auto site = emory();
+  std::size_t n = 0;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* corpus : {"vitals", "adt", "mixed"}) {
+      const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + corpus + ".hl7";
+      if (!std::ifstream(file).good()) continue;
+      INFO(file);
+      const string text = golden::slurp(file);
+      std::vector<string> msgs;
+      RecordSplitter sp(text);
+      for (std::string_view r; sp.next(r);) msgs.emplace_back(r);
+      const string off = v2b_run(site, msgs, true, SweepMode::off);
+      CHECK(v2b_run(site, msgs, true, SweepMode::doubled) == off);
+      CHECK(v2b_run(site, msgs, true, SweepMode::always) == off);
+      Session rb(site);
+      for (const string& m : msgs) rb.add(m);
+      auto& st = const_cast<detail::AdtState&>(detail::adt_state_of(rb));   // the session ends here: a test-only sweep
+      const string sz = AdtStateTest::sizes(st);
+      const std::size_t names = AdtStateTest::names(st);
+      AdtStateTest::sweep(st);
+      const std::size_t kept = AdtStateTest::names(st);
+      std::printf("sweep %s/%s: %s; kept by a sweep now %zu\n", set, corpus, sz.c_str(), kept);
+      CHECK(names <= 2 * kept + 16);   // 16: more than one message's names (patient, visit, account, raw location; a merge's two)
+      ++n;
+    }
+  if (n == 0) SKIP("no corpus present");
+}
+
+// ISS-515: a single entity the sweep dropped and seen again gives the rows it would have given if kept (a new message for it, a late
+// merge naming it as the prior ID, an A03 for a visit closed long ago); a group survives every sweep, and a late message naming its
+// prior ID still resolves to the surviving ID.
+// frugal: verifies ISS-515
+TEST_CASE("adt state: rows are the same when the sweep drops single entities and keeps groups", "[bed_rows][iss515]") {
+  const std::vector<string> msgs = {
+      adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "01"), adt_mrg("A03", "P1", "ACC1", "", kBedX, "V1", "02"),
+      adt_mrg("A01", "P2", "ACC2", "", kBedY, "V2", "03"),   // P1, V1, ACC1, kBedX's text: unpinned, dropped by a sweep
+      adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "04"),   // seen again: a start row
+      adt_mrg("A03", "P1", "ACC1", "", kBedX, "V1", "05"),
+      adt_mrg("A03", "P1", "ACC1", "", kBedX, "V1", "06"),   // a visit closed long ago: unchanged
+      adt_mrg("A40", "P3", "", "P1^^^^MR", "", "", "07"),    // a late merge naming a dropped ID as the prior: a group {P1, P3}
+      adt_mrg("A01", "P1", "ACC1", "", kBedZ, "V3", "08"),   // the prior ID: rows carry P3
+      adt_mrg("A42", "P2", "", "P2^^^^MR||||V2", "", "V4", "09"),   // a visit group {V2, V4}
+      adt_mrg("A03", "P3", "", "", kBedZ, "V3", "10"),
+      adt_mrg("A08", "P2", "ACC2", "", kBedY, "V2", "11"),   // the prior visit ID resolves to V4: unchanged
+      adt_mrg("A41", "P2", "ACC9", "P2^^^^MR||ACC2", "", "", "12"),
+      adt_mrg("A08", "P2", "ACC2", "", kBedX, "V4", "13"),
+      adt_msg("A01", "P5", kBedY, "14"), adt_msg("A03", "P5", kBedY, "15"),   // a placeholder visit, dropped with P5
+      adt_msg("A01", "P5", kBedZ, "16"), adt_mrg("A01", "P1", "", "", kBedY, "", "17")};
+  const auto site = emory();
+  const string off = v2b_run(site, msgs, true, SweepMode::off);
+  CHECK(v2b_run(site, msgs, true, SweepMode::doubled) == off);
+  CHECK(v2b_run(site, msgs, true, SweepMode::always) == off);
+  CHECK(v2b_run(site, msgs, false, SweepMode::always) == off);
+}
+
+// ISS-515 (P3): a merge leaves the merged-away key empty (remap); the sweep frees it, the group stays, and a later message for the
+// prior ID gives the surviving ID's rows.
+// frugal: verifies ISS-515
+TEST_CASE("adt state: the sweep frees the key a merge emptied and keeps the group (P3)", "[bed_rows][iss515]") {
+  using detail::KeyKind;
+  const SweepHook manual(SweepMode::off);
+  detail::AdtState st;
+  SessionReport::V2b c;
+  st.mark();
+  CHECK(st.merge_patient("A", "B", c).empty());   // neither placed: no row
+  st.commit();
+  CHECK(AdtStateTest::keys(st, KeyKind::patient) == 2);   // B's, and A's emptied by the merge
+  AdtStateTest::sweep(st);
+  CHECK(AdtStateTest::keys(st, KeyKind::patient) == 1);   // the group {A, B}
+  CHECK(AdtStateTest::names(st) == 2);
+  detail::AdtState::Obs o;
+  o.patient = "A";
+  o.bed = {"X1", "H", "U", "X1", "X1"};
+  st.mark();
+  std::vector<string> rows;
+  for (const auto& r : st.observe(o, c)) rows.emplace_back(r.patient);
+  st.commit();
+  CHECK(rows == std::vector<string>{"B"});
+  st.mark();
+  CHECK(st.end(o, c).size() == 1);
+  st.commit();
+  AdtStateTest::sweep(st);   // unplaced again: the group stays, the raw location text goes
+  CHECK(AdtStateTest::keys(st, KeyKind::patient) == 1);
+  CHECK(AdtStateTest::names(st) == 2);
+  CHECK(st.patient("A") == "B");
+}
+
+// ISS-515 (P2): a collision chain has no tombstone; the sweep keeps a name that is not in its own hash slot or whose next slot is
+// taken, so a name past a collision is never hidden.
+// frugal: verifies ISS-515
+TEST_CASE("adt state: the sweep keeps both names of a collision chain (P2)", "[bed_rows][iss515]") {
+  using detail::KeyKind;
+  const SweepHook manual(SweepMode::off);
+  detail::AdtState st;
+  SessionReport::V2b c;
+  AdtStateTest::plant(st, KeyKind::patient, "PX", "P2");   // "PX" holds P2's table slot: P2 takes the next one
+  const auto visit = [&](const char* p, const char* b) {
+    detail::AdtState::Obs o;
+    o.patient = p;
+    o.bed = {b, "H", "U", b, b};
+    st.mark();
+    const std::size_t n = st.observe(o, c).size();
+    st.commit();
+    st.mark();
+    st.end(o, c);
+    st.commit();
+    return n;
+  };
+  CHECK(visit("P2", "X1") == 1);
+  CHECK(visit("P3", "X2") == 1);   // a plain single entity
+  const long s2 = AdtStateTest::slot(st, KeyKind::patient, "P2");
+  REQUIRE(s2 >= 0);
+  AdtStateTest::sweep(st);
+  CHECK(AdtStateTest::slot(st, KeyKind::patient, "P3") == -1);   // dropped: the sweep ran
+  const detail::AdtState::Name* planted = AdtStateTest::name_at(st, KeyKind::patient, "P2");
+  REQUIRE(planted);
+  CHECK(planted->text == "PX");
+  CHECK(AdtStateTest::slot(st, KeyKind::patient, "P2") == s2);   // still found past the collision
+  CHECK(visit("P2", "X1") == 1);
+  CHECK(AdtStateTest::slot(st, KeyKind::patient, "P2") == s2);   // the same entity, not a second one
+  CHECK(AdtStateTest::keys(st, KeyKind::patient) == 2);
+  CHECK(AdtStateTest::collisions(st) == 1);
+}
+
+// ISS-515 (X6): on a stream of new patients (constant displacement; every other one with a new visit and account, the rest under a
+// placeholder visit) the slot vectors and the name table stay bounded: dropped slots and placeholder memos are reused.
+// frugal: verifies ISS-515
+TEST_CASE("adt state: slot vectors and the name table stay bounded on a stream of new patients", "[bed_rows][iss515]") {
+  using detail::KeyKind;
+  const SweepHook sw(SweepMode::doubled);
+  detail::AdtState st;
+  SessionReport::V2b c;
+  char p[16], v[16], a[16];
+  detail::AdtState::Obs o;
+  for (int i = 0; i < 20000; ++i) {
+    std::snprintf(p, sizeof p, "P%07d", i), std::snprintf(v, sizeof v, "V%07d", i), std::snprintf(a, sizeof a, "A%07d", i);
+    o = {};
+    o.patient = p;
+    if (i % 2) o.visit = v, o.account = a;
+    o.bed = {kBedX, "EUH", "4TN", "T434-01", kBedX};
+    o.time = i;
+    st.mark();
+    REQUIRE(st.observe(o, c).size() == (i ? 2u : 1u));   // the occupant's end row, the new patient's start row
+    st.commit();
+  }
+  INFO(AdtStateTest::sizes(st));
+  CHECK(AdtStateTest::stats(st).sweeps > 5);
+  CHECK(AdtStateTest::names(st) <= 16);
+  for (const KeyKind k : {KeyKind::patient, KeyKind::visit, KeyKind::account}) CHECK(AdtStateTest::slots(st, k) <= 16);
+  st.mark();
+  CHECK(st.end(o, c).size() == 1);
+  st.commit();
+  AdtStateTest::sweep(st);
+  CHECK(AdtStateTest::names(st) == 0);
+  for (const KeyKind k : {KeyKind::patient, KeyKind::visit, KeyKind::account}) CHECK(AdtStateTest::keys(st, k) == 0);
+}
+
 // ISS-476 (owner 2026-11-22): the worst case, constant displacement (every observation a new patient in the same bed: an end row and a
 // start row), keeps working and allocates nothing in the ADT state once its pools are warm.
 // frugal: verifies ISS-476
 // frugal: verifies ISS-504
 TEST_CASE("adt state: constant displacement gives end and start rows and allocates nothing when warm", "[bed_rows][iss476][iss504]") {
+  const SweepHook no_sweep(SweepMode::off);   // ISS-515: a swept ID seen again is a new name (allocates); its own test below
   detail::AdtState st;
   SessionReport::V2b c;
   const auto obs = [&](int i) {
@@ -2094,8 +2283,11 @@ TEST_CASE("visit_to_bed: a message failing after its ADT state change leaves sta
   for (const string& bed : {kBedX, kBedY, kBedZ, kBedW}) probes.push_back(adt_msg("A01", "PROBE" + std::to_string(i++), bed, "10"));
   for (const char* p : {"MRN7", "MRN8", "MRN9", "OBXMRN", "OLD1", "NEW1", "P1", "P2"}) probes.push_back(adt_msg("A03", p, "", "11"));
   probes.push_back(adt_mrg("A01", "OLD1", "ACC_OLD", "", kBedW, "", "12"));   // an alias shows as the survivor's ID, an account alias too
+  // frugal: verifies ISS-515  also with a sweep before every message (a failed allocation in the sweep skips it)
+  for (const SweepMode mode : {SweepMode::doubled, SweepMode::always})
   for (const Case& tc : cases) {
-    INFO(tc.name);
+    const SweepHook sw(mode);
+    INFO(tc.name << (mode == SweepMode::always ? " (sweep before every message)" : ""));
     Session ref(emory());
     for (const string& m : tc.prefix) REQUIRE(ref.add(m).err == SessionErr::ok);
     REQUIRE(ref.add(tc.msg).err == SessionErr::ok);
@@ -2188,8 +2380,11 @@ TEST_CASE("adt state: roll_back after every edit kind restores the tables exactl
        }},
   };
   const auto dump = [](const detail::AdtState& s) { return AdtStateTest::dump(s); };
+  // frugal: verifies ISS-515  also with a sweep before every message: the dump (entity view) is the same, roll_back allocates nothing
+  for (const SweepMode mode : {SweepMode::doubled, SweepMode::always})
   for (const auto& [name, edit] : edits) {
-    INFO(name);
+    const SweepHook sw(mode);
+    INFO(name << (mode == SweepMode::always ? " (sweep before every message)" : ""));
     detail::AdtState ref;
     setup(ref);
     ref.mark();

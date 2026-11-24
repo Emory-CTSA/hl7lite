@@ -4,7 +4,10 @@
 // frugal: ISS-476
 #include "adt_state.hpp"
 
+#include <chrono>
 #include <cstring>
+#include <functional>
+#include <new>
 #include <utility>
 
 namespace hl7core::detail {
@@ -631,10 +634,96 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
 // ---- message marks
 
 // frugal: ISS-504
+// frugal: ISS-515  the sweep runs here, after commit(): between messages, with no undo record live
 void AdtState::mark() {
   commit();   // the previous message's records are dropped here too
+  if (names_.size() >= sweep_at_) sweep();
   st_mark_ = st_;
   nrows_ = 0;
+}
+
+// ---- the sweep (design .frugal/plans/adt-prune.md)
+
+// frugal: ISS-515  drops what an ID text re-derives: a single entity (one name, its own identity) that no open placement holds (a
+// patient with none, a visit with none, an account on none), a raw-location name no placement points to, an emptied key (a merge
+// moved its names: P3) and a placeholder visit with no placement (X6). Never a group's name. Freed slots go on the free lists. A
+// dropped ID seen again is interned again with the same identity and no placement, so the rows are the same. Every allocation comes
+// first: a failed one skips the sweep (never needed for correctness). The next sweep starts when the name table has doubled.
+void AdtState::sweep() {
+  const auto t0 = std::chrono::steady_clock::now();
+  try {
+    sweep_pass();
+  } catch (const std::bad_alloc&) {
+  }
+  sweep_at_ = sweep_ == SweepMode::always ? 0 : std::max<std::size_t>(1, 2 * names_.size());
+  ++st_.sweeps;
+  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+  st_.sweep_ns_max = std::max<std::uint64_t>(st_.sweep_ns_max, static_cast<std::uint64_t>(ns));
+}
+
+// frugal: ISS-515  an entity slot back on its kind's free list (room reserved by sweep_pass: no allocation)
+void AdtState::free_slot(AdtId k) {
+  free_[k >> 30].push_back(k & kSeqMask);
+  keys_[k >> 30].raw_free(k);
+  ++st_.swept;
+}
+
+void AdtState::sweep_pass() {
+  for (std::size_t kind = 1; kind < 4; ++kind) {   // every allocation first
+    free_[kind].reserve(free_[kind].size() + keys_[kind].size());
+    pin_[kind].assign(keys_[kind].slots(), 0);
+  }
+  rawpin_.clear();
+  rawpin_.reserve(place_.size());
+  place_.each([&](AdtId v, const Entry& e) {
+    pin_[2][v & kSeqMask] = 1;
+    if (has_id(e.account)) pin_[3][e.account & kSeqMask] = 1;
+    if (e.raw) rawpin_.push_back(e.raw);
+  });
+  occ_.each([&](AdtId, const AdtId& v) { pin_[2][v & kSeqMask] = 1; });
+  const std::less<const Name*> lt;
+  std::sort(rawpin_.begin(), rawpin_.end(), lt);
+  // nothing below allocates or throws
+  for (auto it = names_.begin(); it != names_.end();) {
+    const Name& n = it->second;
+    const AdtId k = n.link.key;
+    K128 own{};
+    bool keep;
+    if (!has_id(k)) {   // a raw location text
+      keep = std::binary_search(rawpin_.begin(), rawpin_.end(), &n, lt);
+      if (!keep) own = key_of(KeyKind::raw, n.text);
+    } else {
+      const Key* K = kget(k);
+      const std::size_t kind = k >> 30, s = k & kSeqMask;
+      keep = !K || K->head != &n || n.link.next ||                // a group's name
+             (kind == 1 ? K->n_open != 0 || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask])
+                        : pin_[kind][s] != 0);                     // held by an open placement
+      if (!keep) own = K->ident;
+    }
+    // P2: a collision chain has no tombstone: only a name in its own hash slot, with the next slot free, leaves
+    if (!keep) {
+      K128 nx = it->first;
+      ++nx.lo;
+      keep = !(it->first == own) || names_.find(nx) != names_.end();
+    }
+    if (keep) {
+      ++it;
+      continue;
+    }
+    if (has_id(k)) free_slot(k);
+    else ++st_.swept;
+    it = names_.erase(it);
+  }
+  for (AdtId& pv : ph_)   // X6: a placeholder visit with no placement (a memo: placeholder_of makes another)
+    if (pv && !pin_[2][pv & kSeqMask]) free_slot(pv), pv = 0;
+  for (std::uint32_t kind = 1; kind < 4; ++kind) {   // P3: an emptied key (no name maps to it), and nothing holds it
+    const UndoVec<Key>& kv = keys_[kind];
+    for (std::uint32_t s = 0; s < kv.slots(); ++s) {
+      const Key* K = kv.get(s);
+      if (!K || K->head || K->n_open || pin_[kind][s] || (kind == 1 && s < ph_.size() && ph_[s])) continue;
+      free_slot((kind << 30) | s);
+    }
+  }
 }
 
 // frugal: ISS-504
@@ -663,6 +752,7 @@ void AdtState::clear() {
   lrec_.clear(), nl_ = 0;
   st_ = st_mark_ = {};
   nrows_ = 0;
+  sweep_at_ = sweep_start();
 }
 
 }  // namespace hl7core::detail

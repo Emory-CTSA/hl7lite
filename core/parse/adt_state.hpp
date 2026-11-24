@@ -6,6 +6,7 @@
 //   entity id, the next name of that entity), beds_ (compared bed text -> bed), bmemo_ (recipe input + separators -> bed), keys_
 //   (entity slot -> its surviving name, its names, a patient's open placements), place_ (visit id -> placement), occ_ (bed id ->
 //   visit id). Strings only in names_, beds_ and bmemo_. Interning a new name or bed is a memo: not rolled back.
+//   The sweep (ISS-515, between messages) drops what an ID text re-derives: unpinned single entities, raw names, emptied keys.
 // frugal: ISS-476
 #pragma once
 
@@ -36,6 +37,11 @@ inline bool has_id(AdtId a) { return a != 0; }
 
 // frugal: ISS-505  test hook: a state built while this is false never takes the no-change shortcut (the rows must be the same)
 inline bool adt_shortcut_default = true;
+
+// frugal: ISS-515  test hook: the sweep of a state built while this is set (off: never; doubled: when the name table has doubled since
+// the last sweep, the default; always: before every message). The rows are the same in every mode.
+enum class SweepMode : std::uint8_t { off, doubled, always };
+inline SweepMode adt_sweep_default = SweepMode::doubled;
 
 // frugal: ISS-504  the undo copy over a hash map: one record per touched key per message (its value at the start, or absent).
 // revert() allocates nothing and cannot throw: an erased node is kept (spare_), room for every node revert takes out is reserved
@@ -196,6 +202,7 @@ class UndoVec {
       if (has_[i]) f(tag_ | i, v_[i]);
   }
   std::size_t size() const { return live_; }
+  std::size_t slots() const { return has_.size(); }   // live and free
 
  private:
   struct Rec {
@@ -330,6 +337,7 @@ class AdtState {
   struct Stats {   // test access (AdtStateTest)
     std::uint64_t placeholders = 0, rekeys = 0, merges = 0, visit_merges = 0, repatient = 0, aliases = 0, shortcut = 0;
     std::uint64_t account_merges = 0, account_moves = 0;
+    std::uint64_t sweeps = 0, swept = 0, sweep_ns_max = 0;   // frugal: ISS-515  sweeps, entries dropped, the longest sweep
   };
   struct BedMemo {
     std::string input;
@@ -358,6 +366,18 @@ class AdtState {
   std::size_t nrows_ = 0;
   std::vector<AdtId> scratch_;
   std::string bkey_;
+  // frugal: ISS-515  the sweep: its mode (test hook), the name count that starts the next one, its marks (visit and account slots an
+  // open placement holds; the raw names placements point to)
+  SweepMode sweep_ = adt_sweep_default;
+  std::size_t sweep_at_ = sweep_start();
+  std::array<std::vector<std::uint8_t>, 4> pin_;
+  std::vector<const Name*> rawpin_;
+  std::size_t sweep_start() const {
+    return sweep_ == SweepMode::off ? SIZE_MAX : sweep_ == SweepMode::always ? 0 : 1;
+  }
+  void sweep();
+  void sweep_pass();
+  void free_slot(AdtId k);
 
   const Key* kget(AdtId k) const { return keys_[k >> 30].get(k); }
   void kput(AdtId k, const Key& v) { keys_[k >> 30].put(k, v); }
