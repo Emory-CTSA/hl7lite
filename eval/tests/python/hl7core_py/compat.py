@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from hl7core.session import INT64_MIN, Site, Session, load_site, parse_message
+from hl7core.session import INT64_MIN, Outcomes, Site, Session, load_site, parse_message
 
 log = logging.getLogger(__name__)
 
@@ -129,6 +129,40 @@ def _uom(unit) -> str:
     return parts[1] if len(parts) > 1 and parts[1] else parts[0]
 
 
+# frugal: ISS-520
+def build_stays(rows: list) -> list:
+    """Stays (hl7lite pat_infos entries) from visit_to_bed row dicts in stored order. Rows are changes: a start (0) or move
+    (1) row opens a stay (a move first closes the visit's open stay at its time), a closing row (2 end, 4 inferred end)
+    sets `end_t` of the open stay it names (same ids, `start_time_ns`), a merge row (3) renames the open stay's ids
+    (`prior_patient_id`, `prior_visit_id`) and opens nothing. An unclosed stay keeps `end_t` open."""
+    stays, open_ = [], {}  # open_: (patient_id, visit_id) -> stay entry; the entry keeps the ids of its start row
+
+    def close(key, at, start=None):
+        st = open_.get(key)
+        if st is not None and (start is None or start == INT64_MIN or st["start_t"] == start):
+            st["end_t"] = INT64_MIN if at is None else at
+            del open_[key]
+
+    for p in rows:
+        ch, key = p["change"], (p["patient_id"], p["visit_id"])
+        if ch in (0, 1):
+            if ch == 1:
+                close(key, p["time_ns"])
+            st = {"hospital": _s(p["hospital"]), "bed_unit": _s(p["bed_unit"]), "bed_id": _s(p["bed_id"]),
+                  "pid": _s(p["patient_id"]), "visit_id": _s(p["visit_id"]), "first_name": _s(p["given_name"]),
+                  "last_name": _s(p["family_name"]), "middle_initial": _s(p["middle_initial"]),
+                  "start_t": INT64_MIN if p["time_ns"] is None else p["time_ns"], "end_t": _OPEN_END}
+            stays.append(st)
+            open_[key] = st
+        elif ch in (2, 4):
+            close(key, p["time_ns"], p.get("start_time_ns"))
+        elif ch == 3:
+            old = (p.get("prior_patient_id") or p["patient_id"], p.get("prior_visit_id") or p["visit_id"])
+            if old in open_ and old != key:
+                open_[key] = open_.pop(old)
+    return stays
+
+
 class _Rec:
     """One parsed message in hl7lite shape (HL7ORUData / HL7ADTData stand-in)."""
     is_adt = False
@@ -199,10 +233,7 @@ class _Rec:
         return json.dumps(rows) if rows else ""
 
     def get_pid_loc_mapping(self) -> list:
-        return [{"hospital": _s(p["hospital"]), "bed_unit": _s(p["bed_unit"]), "bed_id": _s(p["bed_id"]),
-                 "pid": _s(p["patient_id"]), "visit_id": _s(p["visit_id"]), "first_name": _s(p["given_name"]),
-                 "last_name": _s(p["family_name"]), "middle_initial": _s(p["middle_initial"]),
-                 "start_t": INT64_MIN if p["time_ns"] is None else p["time_ns"], "end_t": _OPEN_END} for p in self._v2b]
+        return build_stays(self._v2b)
 
 
 def _alarm_channel(code) -> str:
@@ -335,11 +366,17 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
     with open(hl7_file, "r") as f:
         text = f.read()
     s = Session(prof)
-    converted, pat_infos = [], []
+    converted, all_v2b = [], []
     adt_kinds = {k.name for k in prof.kinds() if k.family == "adt"}
     msgs = [m for m in _chunks(text) if m.strip()]
     for lo in range(0, len(msgs), _TAKE_EVERY):  # frugal: ISS-138  batch add + one take per chunk, rows split by message
-        oc = s.add_list(msgs[lo:lo + _TAKE_EVERY], base=lo)
+        # frugal: ISS-520  hl7lite reads each message alone: a fresh ADT state per message (a file out of time order would
+        # otherwise lose its older messages as stale, ISS-511); the stays still come from the change rows (build_stays)
+        ocs = []
+        for j, m in enumerate(msgs[lo:lo + _TAKE_EVERY]):
+            ocs.append(s.add_list([m], base=lo + j))
+            s.reset_adt_state()
+        oc = Outcomes(*(sum((list(getattr(o, f)) for o in ocs), []) for f in Outcomes._fields[:5]))
         for j, rows in enumerate(_split_rows(s.take(), oc, lo)):
             if oc.errors[j]:
                 log.error(f"in file {hl7_file}, message {lo + j}: hl7core {oc.errors[j]}")
@@ -347,7 +384,8 @@ def read_hl7_file(hl7_file: str, history_fn: str, current_fn: str, verify_messag
             cls = HL7ADTData if oc.kinds[j] in adt_kinds else HL7ORUData
             r = cls(None, prof, rows)
             converted.append(r)
-            pat_infos.extend(r.get_pid_loc_mapping())
+            all_v2b.extend(r._v2b)
+    pat_infos = build_stays(all_v2b)  # frugal: ISS-520  stays span messages: a closing row sits in a later one
 
     history_df = pd.read_parquet(history_fn, engine="fastparquet") if os.path.exists(history_fn) else None
     current_df = pd.read_parquet(current_fn, engine="fastparquet") if os.path.exists(current_fn) else None

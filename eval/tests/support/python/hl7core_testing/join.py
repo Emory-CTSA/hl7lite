@@ -3,7 +3,9 @@ joins. Rule: for each bed observation, the patient of the latest visit_to_bed ro
 bed_id, all non-null) with time_ns <= t (t = column `at`); null if none. Ties on equal time_ns: the later row (input order)
 wins. Null t, null bed key or null time_ns rows never match. visit_to_bed has no null-patient_id rows (ISS-145, DV-12:
 an observation without a pid is not stored), so a message without a pid never blanks an earlier mapping. No expiry (Q36).
-ISS-476: visit_to_bed rows are changes; a matched end row (change 2) means no patient.
+ISS-476: visit_to_bed rows are changes; a matched end row (change 2 or 4) means no patient. ISS-516: a matched row is also
+dropped when a later row of its stay (visit_id; merge rows join the old key through prior_visit_id) at or before t moves the
+stay to another bed or ends it.
 """
 from __future__ import annotations
 
@@ -30,6 +32,56 @@ def _codes(cols: dict, n: int, table: dict) -> np.ndarray:
         if None in key:
             continue
         out[i] = table.setdefault(key, len(table))
+    return out
+
+
+def _stay_keys(p: dict, m: int) -> list:
+    """Stay key per row: the visit_id, else "p:" + patient_id; a merge row that names prior_visit_id (or, with no visit, a
+    prior_patient_id) joins the old key to the new one, so the stay keeps one key across merges."""
+    def key(v, pid):
+        return v if v is not None else (None if pid is None else "p:" + pid)
+
+    vid, pid = p.get("visit_id"), p["patient_id"]
+    if vid is None:
+        vid = [None] * m
+    pv, pp = p.get("prior_visit_id"), p.get("prior_patient_id")
+    parent: dict = {}
+
+    def find(k):
+        while parent.get(k, k) != k:
+            parent[k] = parent.get(parent[k], parent[k])
+            k = parent[k]
+        return k
+
+    keys = [key(vid[i], pid[i]) for i in range(m)]
+    for i in range(m):
+        if int(p["change"][i]) != 3 or keys[i] is None:
+            continue
+        old = pv[i] if pv is not None and pv[i] is not None else \
+            (None if pp is None or pp[i] is None or vid[i] is not None else "p:" + pp[i])
+        if old is not None and find(old) != find(keys[i]):
+            parent[find(old)] = find(keys[i])
+    return [None if k is None else find(k) for k in keys]
+
+
+# frugal: ISS-516
+def _close_times(p: dict, pc, pt, cand) -> np.ndarray:
+    """Per visit_to_bed row: the time_ns of the first later row (time, then input order) of the same stay that ends it (change
+    2, 4) or places it on another bed; INT64 max when none. Only rows with a bed key and a time count."""
+    m = len(pt)
+    out = np.full(m, np.iinfo(np.int64).max, dtype=np.int64)
+    chg = np.asarray(p["change"])
+    sk = _stay_keys(p, m)
+    groups: dict = {}
+    for i in sorted(cand.tolist(), key=lambda i: (pt[i], i)):
+        if sk[i] is not None:
+            groups.setdefault(sk[i], []).append(i)
+    for rows in groups.values():
+        for a, i in enumerate(rows):
+            for j in rows[a + 1:]:
+                if chg[j] in (2, 4) or pc[j] != pc[i]:
+                    out[i] = pt[j]
+                    break
     return out
 
 
@@ -62,11 +114,16 @@ def assign_patients(bed_batch, visit_to_bed, *, at: str = "obr_start_ns") -> dic
         ok = j >= 0
         match[rows[ok]] = sp[lo + j[ok]]
 
-    # frugal: ISS-476  the rows are changes: a matched end row (change 2) means the bed has no patient
+    # frugal: ISS-476  the rows are changes: a matched end row (change 2 or 4) means the bed has no patient
     if "change" in p:
         ended = match >= 0
-        ended[ended] = np.asarray(p["change"])[match[ended]] == 2
+        ended[ended] = np.isin(np.asarray(p["change"])[match[ended]], (2, 4))
         match[ended] = -1
+        # frugal: ISS-516  a matched row is current only until a later row of its stay moves it or ends it
+        closed = _close_times(p, pc, pt, cand)
+        live = match >= 0
+        live[live] = closed[match[live]] > t[live]
+        match[~live] = -1
     out = dict(b)
     hit = match >= 0
     for c in PATIENT_COLUMNS:

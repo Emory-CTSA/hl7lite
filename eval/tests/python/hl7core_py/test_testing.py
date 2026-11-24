@@ -138,6 +138,77 @@ def test_assign_patients_an_end_row_means_no_patient(prof):
     assert r["patient_id"].tolist() == [None] and r["visit_to_bed_row"].tolist() == [-1]
 
 
+def _changes(rows):
+    """rows: (time, bed_id, patient_id, visit_id, change[, prior_visit_id])"""
+    d = _v2b([(r[0], ("H", "U", r[1]), r[2]) for r in rows])
+    d["visit_id"] = np.array([r[3] for r in rows], dtype=object)
+    d["change"] = np.array([r[4] for r in rows], dtype=np.uint8)
+    d["prior_visit_id"] = np.array([r[5] if len(r) > 5 else None for r in rows], dtype=object)
+    return d
+
+
+def _at(times, bed):
+    return _bed(times, [("H", "U", bed)] * len(times))
+
+
+# frugal: verifies ISS-516
+def test_assign_patients_a_moved_visit_leaves_its_old_bed():
+    p = _changes([(100, "X", "p1", "v1", 0), (200, "Y", "p1", "v1", 1)])
+    assert ht.assign_patients(_at([150, 250], "X"), p)["patient_id"].tolist() == ["p1", None]
+    assert ht.assign_patients(_at([150, 250], "Y"), p)["patient_id"].tolist() == [None, "p1"]
+
+
+# frugal: verifies ISS-516
+def test_assign_patients_an_inferred_end_clears_the_bed():
+    p = _changes([(100, "X", "p1", "v1", 0), (200, "X", "p1", "v1", 4)])
+    assert ht.assign_patients(_at([150, 250], "X"), p)["patient_id"].tolist() == ["p1", None]
+
+
+# frugal: verifies ISS-516
+def test_assign_patients_a_displacement_then_a_bed_row_gives_no_patient():
+    p = _changes([(100, "X", "p1", "v1", 0), (200, "X", "p1", "v1", 4)])  # p1 displaced, nobody placed after
+    assert ht.assign_patients(_at([300], "X"), p)["patient_id"].tolist() == [None]
+    q = _changes([(100, "X", "p1", "v1", 0), (200, "X", "p1", "v1", 4), (200, "X", "p2", "v2", 0)])
+    assert ht.assign_patients(_at([150, 300], "X"), q)["patient_id"].tolist() == ["p1", "p2"]
+
+
+# frugal: verifies ISS-516
+def test_assign_patients_a_merge_row_keeps_the_stay_under_the_surviving_id():
+    p = _changes([(100, "X", "p1", "v1", 0), (150, "X", "p1", "v2", 3, "v1"), (300, "Y", "p1", "v2", 1)])
+    r = ht.assign_patients(_at([120, 200, 400], "X"), p)
+    assert r["patient_id"].tolist() == ["p1", "p1", None]  # the move (new ID v2) closes the stay that began as v1
+
+
+# frugal: verifies ISS-516
+def test_assign_patients_displacement_on_session_outputs(prof):
+    s = hc.Session(prof)
+    s.add(adt(mrn="P1", ts="20240101000000-0500", cid="A1"))
+    s.add(adt(mrn="P2", ts="20240101010000-0500", cid="A2"))   # displaces P1 from the bed
+    s.add(adt("A03", mrn="P2", ts="20240101020000-0500", cid="A3"))
+    s.add(oru(pid=False, ts="20240101030000-0500", cid="V1"))
+    out = s.take()
+    assert out.visit_to_bed.to_columns()["change"].tolist() == [0, 4, 0, 2]
+    r = ht.assign_patients(out.bed["vitals"], out.visit_to_bed)
+    assert r["patient_id"].tolist() == [None]
+
+
+# frugal: verifies ISS-520
+def test_build_stays_from_change_rows():
+    from tests.python.hl7core_py.compat import build_stays
+    z = {"hospital": "H", "bed_unit": "U", "given_name": None, "family_name": None, "middle_initial": None,
+         "prior_patient_id": None, "prior_visit_id": None, "start_time_ns": None}
+
+    def row(t, bed, pid, vid, ch, **kw):
+        return {**z, "time_ns": t, "bed_id": bed, "patient_id": pid, "visit_id": vid, "change": ch, **kw}
+
+    rows = [row(100, "X", "p1", "v1", 0), row(200, "Y", "p1", "v1", 1), row(250, "Y", "p1", "v2", 3, prior_visit_id="v1"),
+            row(300, "Y", "p1", "v2", 2, start_time_ns=200), row(400, "Z", "p2", None, 0),
+            row(500, "Z", "p2", None, 4, start_time_ns=400), row(600, "Z", "p3", None, 0)]
+    st = build_stays(rows)
+    assert [(s["bed_id"], s["pid"], s["start_t"], s["end_t"]) for s in st] == [
+        ("X", "p1", 100, 200), ("Y", "p1", 200, 300), ("Z", "p2", 400, 500), ("Z", "p3", 600, hc.INT64_MIN)]
+
+
 # frugal: verifies ISS-409
 def test_split_buffer_spans_and_stats_per_mode():
     """hl7core_testing.split_buffer (hl7io_split_buffer): the records of eval/tests/core/corpus_test.cpp, with the mllp stats."""

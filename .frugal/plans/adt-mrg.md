@@ -101,6 +101,9 @@ Pair rules (REQ-081, REQ-082), ADT messages only:
 
 ## 3. ADT state
 
+> Superseded (X10, ISS-517): 3.1 and 3.2 are replaced by `.frugal/plans/adt-state-redesign.md` (hash identities, slots, name
+> tables, one visit in one bed; stages 1-2, committed). Read them as history; the code and docs/HL7CORE_PY.md 3.7 hold the rules.
+
 ### 3.1 Content and key
 | Map | Key | Value |
 |---|---|---|

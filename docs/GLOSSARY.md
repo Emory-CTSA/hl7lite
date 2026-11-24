@@ -24,6 +24,8 @@ Status: `decided` (owner, 2026-10-31), `proposed` (from docs/API_REVIEW.md, awai
 | patient_to_bed observation (as a row) | change row | one visit_to_bed row: a start, move, end, merge or inferred end of the visit-to-bed mapping (ISS-476, ISS-508); "observation" stays the input counted `visit_to_bed.obs` | decided (owner, 2026-11-22; ISS-470) |
 | `patient_to_bed` (record, take output, counter group, `HL7C_SESSION_NO_PATIENT_TO_BED`, `hl7c_outcome.patient_to_bed`) | `visit_to_bed` (`HL7C_SESSION_NO_VISIT_TO_BED`, `hl7c_outcome.visit_to_bed`) | placements are keyed by visit (ISS-502): one row per change of the visit-to-bed mapping | decided (owner, 2026-11-24; ABI 9, ISS-506) |
 | (new) | closing row | a `visit_to_bed` row with change 2 (end) or 4 (end, inferred); every stay that ends gets exactly one, with its start row's `visit_id` (ISS-514) | decided (owner, 2026-11-24; ISS-508) |
+| (new) | stay | one visit's time in one bed: opened by a start (0) or move (1) row, ended by its closing row; a merge row (3) renames it and opens none (ISS-517) | decided (owner, 2026-11-24; adt-state-redesign) |
+| (new) | visit_to_bed join key | the stay's `visit_id` (it follows `options.visit_id_sources`); after a merge, a row's earlier IDs are in `prior_visit_id` (ISS-517) | decided (owner, 2026-11-24; adt-state-redesign) |
 
 ## Identifier forms (owner, 2026-11-17; ISS-200, ISS-359)
 - parse_plan: C++ and Python identifiers spell `ParsePlan*` / `parse_plan_*` (`PlanEntry` -> `ParsePlanEntry`, `PlanRef` ->

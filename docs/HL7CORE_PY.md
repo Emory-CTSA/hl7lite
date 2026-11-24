@@ -343,7 +343,13 @@ stay ends first (a change 4 row with the IDs its start row carried, its own bed)
 `visit_to_bed.merge_conflict` (ISS-509). A stay whose visit ID changes writes a merge row naming the old one in `prior_visit_id`:
 a placeholder named by its first real visit ID, a PID-18 visit following an account merge (D15), a visit merge (ISS-510). So
 every stay that ends gets exactly one closing row with its start row's `visit_id`, read through the merge rows (ISS-514). A39,
-A51 and the MRG of other events are logged in adt_event only (`errors.mrg_ignored`). `visit_to_bed.obs` counts the
+A51 and the MRG of other events are logged in adt_event only (`errors.mrg_ignored`). Cancels (ISS-517, owner 2026-11-24): the
+binding treats a cancel as an observation; an A13 (cancel discharge) writes a start row and leaves the earlier closing row, so
+one real stay shows as two with a false end at the A03 time; A12 (cancel transfer) likewise for the first bed. The consumer
+rule, on `event_code`: a start row with event A13 for a visit whose latest row is a closing row reopens that stay (drop the
+closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. Join key:
+`visit_id` follows `options.visit_id_sources` (null for a stay with no visit ID); after a merge, join a row's earlier IDs
+through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). `visit_to_bed.obs` counts the
 observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.patients` and `adt_state.aliases`
 are gauges of the state after the last message.
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
@@ -402,7 +408,9 @@ binding can be reconsidered later.
 - Join rule: for each bed observation, the patient of the latest `visit_to_bed` row on the same bed
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
-  never match. Since ISS-476 the rows are changes: a matched `end` row (`change` 2) means no patient. `visit_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
+  never match. Since ISS-476 the rows are changes: a matched closing row (`change` 2 or 4) means no patient. A matched
+  row is also dropped when a later row of its stay (same `visit_id`, joined through `prior_visit_id` after merges) at or before
+  `t` moves the stay to another bed or ends it (ISS-516). `visit_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
   that source (an ADT message without PID is rejected, `missing_pid`; a bed message keeps its bed rows), so the earlier
   mapping stands. No expiry: the match persists indefinitely (open question Q36).
 - Implementation: sort `visit_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
