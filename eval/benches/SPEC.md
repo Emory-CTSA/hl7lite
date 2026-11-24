@@ -21,6 +21,12 @@ seed; every timestamp has an explicit offset; waveform tokens are float32-exact 
 - `eval/benches/data/synth/` (gitignored): frozen. Made by the generator before a293b8a (no stay model); it cannot be
   regenerated.
 - `eval/benches/data/synth_stays/`: `gen_synth_corpus.py --out eval/benches/data/synth_stays` (the stay model, ISS-476).
+- `eval/benches/data/synth_churn/` (ISS-518): `gen_synth_corpus.py --churn --out eval/benches/data/synth_churn`: the constant-displacement
+  worst case of the frozen `synth/` (no stays: each message a new patient, MRN by message index, in a random bed) with message
+  times that only increase per stream, so the ADT state's stale rule (ISS-511) ignores nothing (`stale` 0, about one `displaced`
+  per message). The gate and screen rows (`eval/perf/pstat.py`, `gate.py`, `gate_ab.py`: `pstat.SYNTH`) read this set; the frozen
+  `synth/` stays for history. `pstat.py`'s vitals20 row replays `vitals.hl7` 20 times as one continuous feed (copy k's times
+  shifted by k x the file's time span, ISS-519).
 - `eval/benches/data/synth_visits/`: `gen_synth_corpus.py --visits --out eval/benches/data/synth_visits`: the stay model plus a
   visit number per stay in PID-18 / PV1-19 (some messages visit-less), readmissions, concurrent visits, a unit-only location and
   rare merges (A40, A41, A42, A47 with MRG) (prototype finding F2; rates in the generator's docstring).
@@ -338,7 +344,7 @@ and `stream_bytes`; a rerun refuses (unless `--force-rerun`) if these differ fro
 rows lack them. A skipped class label with no matching group is an error. `--plan` lists targets and the kept-row count.
 
 ## Results ledger
-`eval/benches/results/ledger.jsonl` (every group under `eval/benches/corpus`, `eval/benches/corpus_repro` or `eval/benches/data/{synth,synth_stays,synth_visits}`, ISS-297, ISS-498) or `eval/benches/results/phi_ledger.jsonl` (real data; git-ignored,
+`eval/benches/results/ledger.jsonl` (every group under `eval/benches/corpus`, `eval/benches/corpus_repro` or `eval/benches/data/{synth,synth_stays,synth_visits,synth_churn}`, ISS-297, ISS-498, ISS-518) or `eval/benches/results/phi_ledger.jsonl` (real data; git-ignored,
 numbers only); `HL7BENCH_RESULTS_DIR` replaces the directory (tests). `--ledger PATH` picks a file; `--no-ledger` (needs
 `--out`) writes none. A run with no `--out` uses the default ledger; `--out` alone keeps the report-only behaviour.
 - One JSON line per finished combination, appended and fsynced after each (contestant, task, class, threads) finishes,

@@ -189,3 +189,29 @@ def test_visits_rare_cases_hold_at_high_rates(gen, tmp_path, monkeypatch):
     assert all(c.get(k) for k in ("concurrent", "A42_both", "A40_both", "unit_only", "readmit")), c
     _, outs = _route(path)
     assert [o for o in outs if o.error] == []
+
+
+# The churn model (--churn, ISS-518): a new patient per message in a random bed, message time increasing per stream.
+
+def _utc(ts):
+    import datetime as dt
+    off = dt.timedelta(hours=int(ts[15:17]), minutes=int(ts[17:19])) * (1 if ts[14] == "+" else -1)
+    return dt.datetime.strptime(ts[:14], "%Y%m%d%H%M%S") - off
+
+
+# frugal: verifies ISS-518
+@pytest.mark.parametrize("name", ("vitals", "adt", "mixed"))
+def test_churn_times_increase_per_stream_and_nothing_is_stale(gen, tmp_path, name):
+    path = tmp_path / f"{name}.hl7"
+    gen.gen_file(path, name, 20260101, 300, gen.ChurnWard)
+    times = [_utc(_f(s, "MSH", 7)) for s in _msgs(path)]
+    assert len(times) == 300 and all(a < b for a, b in zip(times, times[1:]))
+    mrns = [_f(s, "PID", 3) for s in _msgs(path)]
+    assert len(set(mrns)) == 300   # a new patient per message
+    s = hl7core.Session(hl7core.load_site(str(PROFILE)))
+    with open(path, newline="", encoding="ascii") as f:
+        msgs = [m.strip("\r\n") for m in f.read().split("\n\n") if m.strip()]
+    for i, m in enumerate(msgs):
+        s.add(m.encode("ascii"), i)
+    v = s.report().visit_to_bed
+    assert v["stale"] == 0 and v["displaced"] >= 0.6 * len(msgs), v   # about one per message (A03 ends a stay instead: about 3 in 4 on adt)

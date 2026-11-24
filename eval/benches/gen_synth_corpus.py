@@ -34,6 +34,10 @@ stays are shorter (VISIT_STAY_OBS) so a file has enough admissions for the rare 
   the prior visit's stay ends. A47 patient identifier change (MRG-1 -> PID-3, a new MRN; ADT_A30: no PV1, PID-18 always). A41
   carries PID-18 always. A `both` case the ward cannot show yet (no patient with two open visits) waits and is the first ADT
   message once it can. A stay ended by a merge frees its bed for a waiting admission. Later messages carry the surviving ids.
+
+Churn model (--churn, ISS-518): the displacement worst case of the frozen synth/ set (no stays: each message is a new patient,
+MRN by message index, in a random bed, a random name), but message time runs forward per stream (as the stay model), so the
+ADT state's stale rule (ISS-511) ignores nothing. The set eval/benches/data/synth_churn/. Not combined with --visits.
 """
 import argparse
 import datetime as dt
@@ -57,6 +61,7 @@ VITALS = [("147842^MDC_ECG_HEART_RATE^MDC", "bpm", 40, 180), ("150456^MDC_PRESS_
 ALARMS = ["196616^MDC_EVT_ALARM^MDC", "196672^MDC_EVT_LO_VAL^MDC", "196688^MDC_EVT_HI_VAL^MDC"]
 LEADS = ["MDC_ECG_LEAD_I", "MDC_ECG_LEAD_II", "MDC_ECG_LEAD_III", "MDC_ECG_LEAD_V1", "MDC_PULS_OXIM_PLETH", "MDC_RESP_WAVE"]
 RATIO = {"waveform": 60, "vitals": 30, "alarm": 5, "adt": 5}
+ADT_EVENTS = ["A01", "A02", "A03", "A08"]   # the churn model's ADT events (uniform)
 
 
 STAY_OBS = (200, 2000)   # observations per stay (uniform), the stay model of the module doc
@@ -346,6 +351,28 @@ class VisitWard(Ward):
         return super().adt_msg(i, t)
 
 
+class ChurnWard(Ward):
+    """The churn model (module doc, --churn; ISS-518): no stays. Each message is a new patient (MRN by message index) in a
+    random bed, as the frozen synth/ set; its time only increases (Ward.ts), so no message is stale."""
+
+    def observe(self):
+        return self.rng.choice(BEDS)
+
+    def change(self):
+        return None
+
+    def segs(self, tag, i, mtype, bed, t, prior=None):
+        mrn = f"SYN{i % 99999 + 1:07d}"
+        pid = f"PID|1|{mrn}|{mrn}||{self.rng.choice(NAMES)}||19000101|M"
+        return [_msh(tag, i, mtype, t), pid, f"PV1|1|I|{bed}"]
+
+    def adt_msg(self, i, t):
+        ev = ADT_EVENTS[self.rng.randrange(len(ADT_EVENTS))]
+        segs = self.segs("ADT", i, f"ADT^{ev}", self.observe(), t)
+        segs.insert(1, f"EVN|{ev}|{t}")
+        return segs
+
+
 def _head(ward, i, tag, mtype, has_adt):
     """MSH, PID, PV1 of an ORU message: one observation of the ward; a file without ADT applies a due change here."""
     if not has_adt:
@@ -430,6 +457,8 @@ def main():
     ap.add_argument("--out", required=True, help="the set's directory (no default: no run overwrites a set by accident), e.g. "
                     "eval/benches/data/synth_stays or eval/benches/data/synth_visits (--visits)")
     ap.add_argument("--visits", action="store_true", help="the visit model (visit numbers, readmissions, merges)")
+    ap.add_argument("--churn", action="store_true", help="the churn model (a new patient per message in a random bed, times "
+                    "increasing; the set synth_churn)")
     ap.add_argument("--seed", type=int, default=20260101)
     ap.add_argument("--per-kind", type=int, default=10000)
     ap.add_argument("--mixed", type=int, default=50000)
@@ -437,7 +466,7 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, count in [*((k, a.per_kind) for k in GENS), ("mixed", a.mixed)]:
-        size, ward = gen_file(out / f"{name}.hl7", name, a.seed, count, VisitWard if a.visits else Ward)
+        size, ward = gen_file(out / f"{name}.hl7", name, a.seed, count, VisitWard if a.visits else ChurnWard if a.churn else Ward)
         stats = " ".join(f"{k}={v}" for k, v in sorted(getattr(ward, "stats", {}).items()))
         print(f"{name}: {count} msgs {size / 1e6:.1f} MB {stats}".rstrip())
 

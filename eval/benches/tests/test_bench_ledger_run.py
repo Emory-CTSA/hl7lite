@@ -345,5 +345,5 @@ def test_default_ledger_counts_bench_data_synth_as_synthetic(env):
 def test_default_ledger_counts_synth_stays_and_visits_as_synthetic(env):
     env(ledger_arg=False)
     data = run_bench.SYNTH_DATA.resolve()
-    for name in ("synth_stays", "synth_visits"):
+    for name in ("synth_stays", "synth_visits", "synth_churn"):
         assert run_bench.default_ledger([("c", [data / name / "mixed.hl7"])]) == env.res / "ledger.jsonl"

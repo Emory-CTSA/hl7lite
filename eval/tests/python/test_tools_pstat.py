@@ -2,7 +2,9 @@
 
 frugal: verifies ISS-301
 """
+import datetime
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -246,3 +248,39 @@ def test_busy_sibling_makes_the_pre_pair_wait_name_it_and_no_smt_falls_back():
     seen.clear()
     q = pstat.Quiet({0, 1, 6, 7}, 7, topo=_NO_SMT, max_wait=3.0, sample=sample, clock=clock, log=lambda *a, **k: None)
     assert q.sibs == set() and q.wait() is True and {6} not in seen
+
+
+# frugal: verifies ISS-519
+def test_continuous_feed_shifts_each_copy_by_the_time_span(tmp_path):
+    data = (b"MSH|^~\\&|S|H|R|H|20300101000010-0500||ORU^R01|1|P|2.3\rPID|1|M1|M1\rOBR|1||O|C|||20300101000010-0500|20300101000010-0500\r"
+            b"OBX|1|NM|C||5|u||N|||F|||20300101000010-0500\n\n"
+            b"MSH|^~\\&|S|H|R|H|20300101010039-0400||ORU^R01|2|P|2.3\rPID|1|M2|M2\rOBX|1|NM|C||6|u||N|||F|||20300101010039-0400")
+    assert pstat.time_span(data) == 30   # 050010 UTC to 050039 UTC, plus one
+    feed = pstat.continuous_feed(data, 3)
+    recs = feed.split(b"\n\n")
+    assert len(recs) == 6 and recs[0] == data.split(b"\n\n")[0]
+    msh = [re.search(rb"MSH\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|(\d{14})([+-]\d{4})", r).groups() for r in recs]
+    assert [m[1] for m in msh] == [b"-0500", b"-0400"] * 3   # the offsets stay
+    utc = [pstat._wall(t) - datetime.timedelta(hours=int(o[:3])) for t, o in msh]
+    assert all(a < b for a, b in zip(utc, utc[1:]))   # one increasing feed
+    assert (utc[2] - utc[0]).total_seconds() == 30 and (utc[4] - utc[0]).total_seconds() == 60   # copy k: k x span
+    assert recs[2].count(b"20300101000040-0500") == 4   # MSH-7, OBR-7, OBR-8, OBX-14 all shifted
+
+
+# frugal: verifies ISS-519
+def test_vitals20_feed_has_no_stale_message(tmp_path):
+    hl7core = pytest.importorskip("hl7core")
+    spec = importlib.util.spec_from_file_location("gen_synth_corpus", ROOT / "eval/benches/gen_synth_corpus.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    gen.gen_file(tmp_path / "vitals.hl7", "vitals", 1, 200, gen.ChurnWard)
+    data = (tmp_path / "vitals.hl7").read_bytes()
+
+    def stale(feed):
+        s = hl7core.Session(hl7core.load_site(str(ROOT / "profiles/sites/emory.profile.json")))
+        for i, m in enumerate(r for r in feed.split(b"\n\n") if r.strip()):
+            s.add(m.strip(b"\r\n"), i)
+        return s.report().visit_to_bed["stale"]
+
+    assert stale(pstat.continuous_feed(data, 20)) == 0
+    assert stale(b"\n\n".join([data] * 20)) > 0   # the plain replay: every copy after the first is stale

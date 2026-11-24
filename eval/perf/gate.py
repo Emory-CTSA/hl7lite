@@ -54,7 +54,7 @@ import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
-CORPORA = ("mixed", "vitals", "waveform")  # eval/benches/data/synth/<name>.hl7 (frugal: ISS-377)
+CORPORA = ("mixed", "vitals", "waveform")  # pstat.SYNTH/<name>.hl7: eval/benches/data/synth_churn (frugal: ISS-377, ISS-518)
 KEEP_TARGET = 0.99  # G-keep: target row cycles -1% (step5-refactor.md)
 NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
 REG_INSTR = 1.002  # screen for a correctness item: instructions rise at most 0.2%

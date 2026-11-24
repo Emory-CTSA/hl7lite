@@ -1682,7 +1682,7 @@ LABEL_OK = re.compile(r"^[A-Za-z0-9._+-]{1,40}$")
 SYNTH_DIR = ROOT / "eval" / "benches" / "corpus"
 REPRO_DIR = ROOT / "eval" / "benches" / "corpus_repro"  # frugal: ISS-335  library benchmark reproduction classes (eval/benches/gen_repro_corpus.py)
 SYNTH_DATA = ROOT / "eval" / "benches" / "data"
-SYNTH_DIRS = tuple(d.resolve() for d in (SYNTH_DIR, SYNTH_DATA / "synth", REPRO_DIR, SYNTH_DATA / "synth_stays", SYNTH_DATA / "synth_visits"))  # frugal: ISS-491 resolved like the files (a worktree's corpus is a symlink)  # frugal: ISS-297 ISS-498  the synthetic sets (default ledger choice)
+SYNTH_DIRS = tuple(d.resolve() for d in (SYNTH_DIR, SYNTH_DATA / "synth", REPRO_DIR, SYNTH_DATA / "synth_stays", SYNTH_DATA / "synth_visits", SYNTH_DATA / "synth_churn"))  # frugal: ISS-491 resolved like the files (a worktree's corpus is a symlink)  # frugal: ISS-297 ISS-498 ISS-518  the synthetic sets (default ledger choice)
 
 
 def build_groups(a):

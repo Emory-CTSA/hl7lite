@@ -6,8 +6,9 @@ Rows: new (ParsePlanExtractor) and old (BedRowBuilder) Session full-take g100 / 
 Engine flags per runner come from engines() (step 5 A made the new Session the default); the old rows run only when both
 runners still hold the old engine, else they are skipped with a note.
 Before each repeat, waits (bounded, printed) until the other allowed CPUs are quiet: their instantaneous busy CPUs over a
-short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 x
-eval/benches/data/synth/vitals.hl7, built in a temp dir), mixed, waveform. Synthetic data only.
+short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 copies of
+vitals.hl7 as one continuous feed, copy k shifted by k x the file's time span, ISS-519; built in a temp dir), mixed, waveform, all from
+eval/benches/data/synth_churn/ (ISS-518: a new patient per message, times increasing, so the stale rule ignores nothing). Synthetic data only.
 ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); eval/perf/gate.py
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
@@ -15,11 +16,13 @@ in-run check also need those siblings idle (busy_limit of the sibling set), and 
 ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
-frugal: ISS-301, ISS-323, ISS-367, ISS-378, ISS-435, ISS-438
+frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438
 """
+import datetime
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # HL7CORE_SYNTH_DIR: another synthetic corpus set (e.g. a worktree's regenerated eval/benches/gen_synth_corpus.py output)
-SYNTH = Path(os.environ.get("HL7CORE_SYNTH_DIR") or ROOT / "eval/benches/data/synth")
+SYNTH = Path(os.environ.get("HL7CORE_SYNTH_DIR") or ROOT / "eval/benches/data/synth_churn")  # frugal: ISS-518  was data/synth (frozen: its random times are stale under ISS-511)
 if str(ROOT / "eval/benches") not in sys.path:  # appended: must not shadow other modules
     sys.path.append(str(ROOT / "eval/benches"))
 import gen_repro_corpus  # noqa: E402  frugal: ISS-435  the hl7-2-large message
@@ -279,8 +282,38 @@ def has_flag(runner, flag=STORE_FLAG):
     return flag in Path(runner).read_bytes()
 
 
+# frugal: ISS-519  the continuous feed: a timestamp of the synthetic generator (YYYYMMDDHHMMSS+-ZZZZ, a whole field: MSH-7, EVN-2, OBR-7/8, OBX-14)
+TS = re.compile(rb"(?<=\|)(\d{14})([+-]\d{4})(?=[|\r\n]|$)")
+
+
+def _wall(ts):
+    return datetime.datetime(int(ts[:4]), int(ts[4:6]), int(ts[6:8]), int(ts[8:10]), int(ts[10:12]), int(ts[12:14]))
+
+
+def time_span(data):
+    """Seconds from the earliest to the latest message time (UTC instants) of `data`, plus one: the next copy then starts after the last message."""
+    def instant(m):
+        off = datetime.timedelta(hours=int(m[2][1:3]), minutes=int(m[2][3:5])) * (1 if m[2][:1] == b"+" else -1)
+        return _wall(m[1]) - off
+    utc = [instant(m) for m in TS.finditer(data)]
+    return int((max(utc) - min(utc)).total_seconds()) + 1
+
+
+def shift_times(data, seconds):
+    """`data` with every timestamp moved by `seconds` (wall-clock time moves; the offset stays, so the instant moves by `seconds`)."""
+    d = datetime.timedelta(seconds=seconds)
+    return TS.sub(lambda m: (_wall(m[1]) + d).strftime("%Y%m%d%H%M%S").encode() + m[2], data)
+
+
+def continuous_feed(data, copies):
+    """frugal: ISS-519  `copies` copies of `data` as one continuous feed: copy k shifted by k x the file's time span, so the ADT state
+    (stale rule, ISS-511) never sees a message older than the one before it. Copies are joined by a blank line (the file has no trailing one)."""
+    span = time_span(data)
+    return b"\n\n".join(shift_times(data, k * span) for k in range(copies))
+
+
 def corpus_file(name, tmp, nbytes=0):
-    """frugal: ISS-435  The corpus file of a row corpus: eval/benches/data/synth/<name>.hl7, or (hl7-2-large) the generator's message
+    """frugal: ISS-435  The corpus file of a row corpus: SYNTH/<name>.hl7 (eval/benches/data/synth_churn), or (hl7-2-large) the generator's message
     repeated to at least nbytes (one message when 0) in tmp. Synthetic data only."""
     if name not in REPRO:
         return SYNTH / f"{name}.hl7"
@@ -377,7 +410,7 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         vitals20 = tmp / "vitals20.hl7"
-        vitals20.write_bytes((SYNTH / "vitals.hl7").read_bytes() * 20)
+        vitals20.write_bytes(continuous_feed((SYNTH / "vitals.hl7").read_bytes(), 20))   # frugal: ISS-519
         corp = {"vitals20": vitals20, "mixed": SYNTH / "mixed.hl7", "waveform": SYNTH / "waveform.hl7"}
         # frugal: ISS-435  hl7-2-large repeated to the size of mixed (the same bytes per row, from the same synthetic source)
         corp["hl7-2-large"] = corpus_file("hl7-2-large", tmp, corp["mixed"].stat().st_size)
