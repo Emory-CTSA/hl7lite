@@ -130,6 +130,7 @@ struct CStore {
 // frugal: ISS-228  Session (full / full-take): messages added and rows stored per profile kind index, summed from each worker's SessionReport when it ends
 constexpr std::size_t kSessKinds = 16;
 std::atomic<unsigned long long> g_sess_msgs{0}, g_sess_rows[kSessKinds];
+std::atomic<unsigned long long> g_sess_vtb_rows{0}, g_sess_vtb_stale{0};   // frugal: ISS-534  visit_to_bed rows stored / observations dropped as stale, all passes
 std::atomic<unsigned long long> g_bed_rows_shape[2];   // frugal: ISS-228  extract-bed rows by batch shape: [0] float column, [1] float list
 bool g_plan_routing = false;         // --router: the extract task types OBX.5 through the router plan (P6b); default off = the NM/NA test
 
@@ -364,6 +365,8 @@ struct Hl7coreRunner {
             if (sess) {   // frugal: ISS-228, ISS-234
                 const auto& r = sess->report();
                 g_sess_msgs.fetch_add(r.messages, std::memory_order_relaxed);
+                g_sess_vtb_rows.fetch_add(r.visit_to_bed.rows, std::memory_order_relaxed);   // frugal: ISS-534
+                g_sess_vtb_stale.fetch_add(r.visit_to_bed.stale, std::memory_order_relaxed);
                 for (std::size_t i = 0; i < r.rows.size() && i < kSessKinds; ++i) g_sess_rows[i].fetch_add(r.rows[i], std::memory_order_relaxed);
             }
             if constexpr (hl7core::kNumberStats) {
@@ -657,6 +660,31 @@ struct Hl7coreRunner {
         }
         g_sink = g_sink + acc;  // frugal: ISS-150  lexical counts: untimed_counts, after the timer
         return true;
+    }
+
+    // frugal: ISS-534  harness hook, untimed, at each pass start (warm-up included): a pass replays the corpus as a new stream, so it must not meet
+    // the end state of the pass before (under the stale rule every displacing message would be dropped). full: no ADT state, no fold stream, no
+    // rows pending from the pass before. extract-bed: its extractors have no site layer (no ADT state, no stream); the pending batches go.
+    static void begin_pass(State& st) {
+#if !HL7CORE_RUNNER_LEGACY_LIB
+        if (st.sess) {
+            st.sess->reset_adt_state();
+            st.sess->reset_stream();
+            (void)st.sess->take();
+        }
+        st.bed_pending = 0;
+        st.bed_n = 0;
+        for (auto* b : {&st.bed_num, &st.bed_wave})
+            if (*b) {
+                auto next = std::make_unique<hl7core::RecordBatch>(std::span<const hl7core::schema::ColumnDesc>(bed_cols(b == &st.bed_wave)));
+                next->reserve_like(**b);
+                *b = std::move(next);
+            }
+        for (auto& e : st.bed_ex)
+            if (e) e->clear_dictionaries();
+#else
+        (void)st;
+#endif
     }
 
     // frugal: ISS-218
@@ -1008,6 +1036,7 @@ int main(int argc, char** argv) {
         for (auto& r : g_sess_rows) tot += r.load();
         const double msgs = double(g_sess_msgs.load());
         std::fprintf(stderr, "session: all-pass msgs=%llu rows=%llu rows/msg=%.3f\n", g_sess_msgs.load(), tot, double(tot) / msgs);
+        std::fprintf(stderr, "session visit_to_bed: all-pass rows=%llu stale=%llu\n", g_sess_vtb_rows.load(), g_sess_vtb_stale.load());   // frugal: ISS-534
         const auto& kinds = full_site()->kinds;
         for (std::size_t i = 0; i < kinds.size() && i < kSessKinds; ++i)
             if (g_sess_rows[i]) std::fprintf(stderr, "session kind %s: all-pass rows=%llu rows/msg=%.3f\n", kinds[i].name.c_str(), g_sess_rows[i].load(), double(g_sess_rows[i]) / msgs);

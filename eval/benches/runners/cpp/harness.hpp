@@ -78,6 +78,8 @@ template <class R> struct has_untimed<R, std::void_t<decltype(R::untimed_counts(
 
 // frugal: ISS-168  optional equal-work `records` task: R::kHasRecords and R::rec_string(const State&) = canonical checksum of the
 // messages that State's process() accepted (eval/benches/records.py format); the harness takes the prefix and whole-stream strings untimed.
+template <class R, class = void> struct has_begin_pass : std::false_type {};   // frugal: ISS-534  optional untimed per-pass hook R::begin_pass(State&)
+template <class R> struct has_begin_pass<R, std::void_t<decltype(R::begin_pass(std::declval<typename R::State&>()))>> : std::true_type {};
 template <class R, class = void> struct has_records : std::false_type {};
 template <class R> struct has_records<R, std::void_t<decltype(R::kHasRecords)>> : std::bool_constant<R::kHasRecords> {};
 
@@ -326,6 +328,7 @@ int run_op(int argc, char** argv) {
         for (;;) {
             { std::unique_lock<std::mutex> lk(mu); cv_start.wait(lk, [&] { return gen != seen; }); seen = gen; }
             if (stop_flag) return;
+            if constexpr (has_begin_pass<R>::value) R::begin_pass(st);   // frugal: ISS-534  untimed, before any file of the pass (warm-up included)
             bool keep_lat = keep_flag;
             Pass p; Checks c;
             for (size_t fi; !cut_flag && (fi = next.fetch_add(1)) < files.size(); ) {

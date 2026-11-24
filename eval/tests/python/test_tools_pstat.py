@@ -161,6 +161,27 @@ def test_stat_counts_per_message_per_pass_warm_up_included(tmp_path, monkeypatch
     assert pstat.stat(3, "runner", ["--task", "get"], "c.hl7", tmp_path) == (40.0, 20.0)
 
 
+# frugal: verifies ISS-534
+@pytest.mark.parametrize("passes", [1, 3, 9])
+def test_stat_per_message_count_does_not_depend_on_the_pass_count(tmp_path, monkeypatch, passes):
+    def fake_run(cmd, **kw):   # every pass (warm-up included) costs the same: 100 instructions per message, 50 cycles
+        Path(cmd[cmd.index("-o") + 1]).write_text(f"{10 * 100 * (passes + 1)},,instructions:u,1,100.00,,\n{10 * 50 * (passes + 1)},,cycles:u,1,100.00,,\n")
+        Path(cmd[cmd.index("--out") + 1]).write_text('[{"messages": 10, "passes": %d}]' % passes)
+    monkeypatch.setattr(pstat.subprocess, "run", fake_run)
+    assert pstat.stat(3, "runner", ["--task", "full-take"], "c.hl7", tmp_path) == (100.0, 50.0)
+
+
+# frugal: verifies ISS-534
+def test_shift_times_exits_when_a_message_time_keeps_another_shape():
+    ok = b"MSH|^~\\&|S|H|R|H|20300101000010-0500||ORU^R01|1|P|2.3\rPID|1|M1\r"
+    assert pstat.shift_times(ok, 5).startswith(b"MSH|^~\\&|S|H|R|H|20300101000015-0500|")
+    for bad in (b"MSH|^~\\&|S|H|R|H|20300101000010.5-0500||ORU^R01|1|P|2.3\r",   # fractional seconds
+                b"MSH|^~\\&|S|H|R|H|20300101000010||ORU^R01|1|P|2.3\r"):         # no offset
+        with pytest.raises(SystemExit) as e:
+            pstat.shift_times(ok + b"\n\n" + bad, 5)
+        assert str(e.value.code).startswith("pstat: shift_times: 1 of 2 messages") and "\n" not in e.value.code
+
+
 # frugal: verifies ISS-455
 def test_stat_uncounted_event_exits_with_one_line(tmp_path, monkeypatch):
     def fake_run(cmd, **kw):

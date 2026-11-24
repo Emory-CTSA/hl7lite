@@ -920,6 +920,10 @@ def _make_hl7core_py(task):
             full_rows.group, full_rows.batch = _GROUP[0], batch
         return full_rows
 
+    def begin_pass():  # frugal: ISS-534  untimed, at each pass start: each pass is a new stream (no ADT state, no fold stream) as the first
+        sess.reset_adt_state()
+        sess.reset_stream()
+
     if task in ("tokenize-scan", "extract-scan") and hb is None:
         return None
     if task == "tokenize-scan":  # frugal: ISS-180  HL7C_SCAN_TOKENIZE counts OBX-5 values in C++: NON-COMPARABLE (tokenize-scan/1)
@@ -929,10 +933,14 @@ def _make_hl7core_py(task):
     if task == "extract":  # frugal: ISS-206  extract/4 through hl7core_bench.EqExtract (the core plan route)
         return _make_hl7core_py_extract()
     if task == "full-take":  # frugal: ISS-183
-        return make_full_take()
-    if task == "full-rows":  # frugal: ISS-296
-        return make_full_rows()
-    return {"full": full}.get(task)
+        fn = make_full_take()
+    elif task == "full-rows":  # frugal: ISS-296
+        fn = make_full_rows()
+    else:
+        fn = {"full": full}.get(task)
+    if fn is not None:
+        fn.begin_pass = begin_pass
+    return fn
 
 
 MAKERS = {**{n: _make_hl7lite for n in HL7LITE_NAMES}, "python-hl7": _make_python_hl7, "hl7apy": _make_hl7apy,
@@ -974,6 +982,9 @@ def machine_info():
 
 # ---------------------------------------------------------------- timing core
 _FN = None  # inherited by forked workers
+_BEGIN_FN = None  # frugal: ISS-534  the contestant's untimed per-pass reset (fn.begin_pass), or None
+_PASS_ID = [0]  # frugal: ISS-534  parent: the pass counter sent with each job
+_SEEN_PASS = [None]  # frugal: ISS-534  per process: the last pass id its reset ran for
 
 
 def _work(recs, a, b, deadline=None, fail=None, pre=None):
@@ -1147,8 +1158,11 @@ def _file_job(job):
     force, file_index). -> (pid, busy, seg, obx, vals, errs, times, done, nbytes, complete, positions) where positions
     = [(file_index, record_index, bytes, segments)] of the first failing records (<= 20, untimed). Runs in a pool
     worker or in-process."""
-    path, deadline, force, fidx = job
+    path, deadline, force, fidx = job[:4]
     pid = os.getpid()
+    if _BEGIN_FN is not None and len(job) > 4 and _SEEN_PASS[0] != job[4]:  # frugal: ISS-534  first job of a pass in this process: untimed reset
+        _SEEN_PASS[0] = job[4]
+        _BEGIN_FN()
     if not force and time.perf_counter() > deadline:
         return pid, 0.0, 0, 0, 0, 0, array("d"), 0, 0, False, [], 0.0
     t_read = time.perf_counter()
@@ -1200,6 +1214,8 @@ def stream_pass(paths, pool, deadline):
     busy = {}
     complete = True
     pos = []
+    _PASS_ID[0] += 1
+    pid_ = _PASS_ID[0]
 
     def add(r):
         nonlocal seg, obx, vals, errs, msgs, nbytes, complete
@@ -1217,13 +1233,13 @@ def stream_pass(paths, pool, deadline):
     if pool is None:
         for fi, p in enumerate(paths):
             t = time.perf_counter()
-            r = _file_job((p, deadline, msgs == 0, fi))
+            r = _file_job((p, deadline, msgs == 0, fi, pid_))
             deadline += time.perf_counter() - t - r[1]  # frugal: ISS-157  a file's untimed read and counts, not the budget
             add(r)
             if not complete:
                 break
     else:
-        for r in pool.imap_unordered(_file_job, [(p, deadline, False, fi) for fi, p in enumerate(paths)], 1):
+        for r in pool.imap_unordered(_file_job, [(p, deadline, False, fi, pid_) for fi, p in enumerate(paths)], 1):
             add(r)
     pos.sort()
     return (max(busy.values(), default=0.0), seg, obx, vals, errs, times, msgs, nbytes, complete,
@@ -1243,6 +1259,7 @@ def child_run(a):
         _REUSE[0] = False  # frugal: ISS-372
         _RAW[0] = False  # frugal: ISS-485
         _PARSED.clear()
+        globals()["_BEGIN_FN"] = None  # frugal: ISS-534
 
 
 def _pass_pcts(times):  # frugal: ISS-490  (p50, p99) of one pass's per-message times, by the indices the row always used
@@ -1260,7 +1277,7 @@ def _child_run(a):
     """Run one (contestant, task, class, threads) over a stream of files; write {row} to a.out. a.no_warmup: no separate
     warm-up pass; a warm-up pass cut by the budget is the single measured pass. a.min_passes: the early-stop rule is
     passes >= min_passes and >= 2 s of timed processing."""
-    global _FN, _COUNT_FN, _FLUSH_FN
+    global _FN, _COUNT_FN, _FLUSH_FN, _BEGIN_FN
     _REUSE[0] = bool(getattr(a, "reuse_parsed", False)) and a.task in REUSABLE  # frugal: ISS-372
     _GROUP[0] = max(1, int(getattr(a, "child_group", None) or 1))  # frugal: ISS-166
     _GROUP_GIVEN[0] = bool(getattr(a, "child_group", None))  # frugal: ISS-296
@@ -1284,6 +1301,8 @@ def _child_run(a):
         raise SystemExit(3)
     _RAW[0] = bool(getattr(fn, "raw_input", False))  # frugal: ISS-485  bytes records, loaded untimed
     _FLUSH_FN = getattr(fn, "flush", None)
+    _BEGIN_FN = getattr(fn, "begin_pass", None)  # frugal: ISS-534
+    _SEEN_PASS[0] = None
     row_t0 = time.perf_counter()  # frugal: ISS-352  row deadline starts after the library is built
     row_deadline = float("inf") if a.budget <= 0 else row_t0 + max(a.budget, 2.0) * WALL_CAP_FACTOR
     paths = read_list(a.corpus_list) if a.corpus_list else [a.corpus]
@@ -1294,6 +1313,8 @@ def _child_run(a):
     skip_prefix = a.task != "records" and _stream_bytes_below(paths, EQUIV_PREFIX_BYTES)  # frugal: ISS-366  compare() never reads it
     head = [] if skip_prefix else select_prefix(paths)
     head_bad = []
+    if _BEGIN_FN is not None:
+        _BEGIN_FN()  # frugal: ISS-534  the prefix pass starts from no state, as every pass
     eq = _work(head, 0, len(head), row_deadline, fail=head_bad)
     prefix_cut = eq[5] < len(head)  # frugal: ISS-352
     if _FLUSH_FN is not None:

@@ -586,6 +586,50 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     assert re.search(r"^extract-bed shape: all-pass float rows=\d+ list rows=\d+$", errs["bed"], re.M)
 
 
+# frugal: verifies ISS-534
+def test_cpp_hl7core_full_passes_each_start_from_no_adt_state(tmp_path):
+    """F-T1: the worker's Session is reset at each pass start (warm-up included), so every pass stores the first pass's visit_to_bed rows
+    and none is stale: all-pass rows = (passes + 1) x the rows of a 1-pass run's (1 + 1) passes / 2."""
+    root = BENCH.parent.parent
+    exe = next((p for p in (root / "build" / "release" / "eval" / "benches" / "runners" / "hl7core" / "hl7core_runner",
+                            root / "build" / "eval" / "benches" / "runners" / "hl7core" / "hl7core_runner") if p.exists()), None)
+    src = BENCH / "data" / "synth_churn" / "vitals.hl7"
+    if exe is None or not src.exists():
+        pytest.skip("hl7core_runner or the synth_churn set not available")
+    f = tmp_path / "v.hl7"
+    head = src.read_bytes()[:200_000]
+    f.write_bytes(head[:head.rfind(b"MSH|")])  # whole records only
+
+    def vtb(passes):
+        p = subprocess.run([str(exe), "--task", "full", "--corpus", str(f), "--budget", "0", "--min-passes", str(passes), "--no-check",
+                            "--threads", "1", "--out", str(tmp_path / "o.json")], capture_output=True, text=True, timeout=120)
+        m = re.search(r"^session visit_to_bed: all-pass rows=(\d+) stale=(\d+)$", p.stderr, re.M)
+        assert m, p.stderr[-300:]
+        return int(m[1]), int(m[2])
+
+    (r1, s1), (r3, s3) = vtb(1), vtb(3)   # each run: one warm-up pass + `passes` measured ones
+    assert r1 > 0 and r1 % 2 == 0 and s1 == 0 and s3 == 0
+    assert r3 == 4 * (r1 // 2)
+
+
+# frugal: verifies ISS-534
+def test_file_job_runs_the_contestant_reset_once_per_pass_and_process(tmp_path, monkeypatch):
+    f = tmp_path / "a.hl7"
+    f.write_bytes(b"MSH|^~\\&|S|H|R|H|20300101000010-0500||ORU^R01|1|P|2.3\rPID|1|M1\r")
+    calls = []
+    monkeypatch.setattr(run_bench, "_BEGIN_FN", lambda: calls.append(1))
+    monkeypatch.setattr(run_bench, "_FN", lambda m: (1, 0, 0))
+    monkeypatch.setattr(run_bench, "_COUNT_FN", None)
+    monkeypatch.setattr(run_bench, "_FLUSH_FN", None)
+    monkeypatch.setattr(run_bench, "_SEEN_PASS", [None])
+    for pid in (1, 1, 2, 2, 3):
+        run_bench._file_job((str(f), float("inf"), False, 0, pid))
+    run_bench._file_job((str(f), float("inf"), False, 0))   # no pass id: no reset
+    assert len(calls) == 3
+    _hl7core_py_ready()
+    assert callable(run_bench._make_hl7core_py("full").begin_pass)
+
+
 def _hl7core_py_ready():
     hc = pytest.importorskip("hl7core")
     if not hasattr(getattr(hc, "Session", None), "add_list"):

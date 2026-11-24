@@ -299,10 +299,19 @@ def time_span(data):
     return int((max(utc) - min(utc)).total_seconds()) + 1
 
 
+MSH = re.compile(rb"(?<![^\r\n])MSH\|")   # frugal: ISS-534  a message start (line start)
+MSH7 = re.compile(rb"(?<![^\r\n])MSH\|(?:[^|\r\n]*\|){5}\d{14}[+-]\d{4}(?=[|\r\n]|$)")   # ... whose MSH-7 has the TS shape
+
+
 def shift_times(data, seconds):
-    """`data` with every timestamp moved by `seconds` (wall-clock time moves; the offset stays, so the instant moves by `seconds`)."""
+    """`data` with every timestamp moved by `seconds` (wall-clock time moves; the offset stays, so the instant moves by `seconds`).
+    frugal: ISS-534  Exits with one line when a message's MSH-7 has another shape (it would stay unshifted: the copy stale)."""
     d = datetime.timedelta(seconds=seconds)
-    return TS.sub(lambda m: (_wall(m[1]) + d).strftime("%Y%m%d%H%M%S").encode() + m[2], data)
+    out, nfields = TS.subn(lambda m: (_wall(m[1]) + d).strftime("%Y%m%d%H%M%S").encode() + m[2], data)
+    msgs, shifted = len(MSH.findall(data)), len(MSH7.findall(data))
+    if shifted != msgs:
+        sys.exit(f"pstat: shift_times: {msgs - shifted} of {msgs} messages have an MSH-7 that is not YYYYMMDDHHMMSS+ZZZZ (not shifted; {nfields} fields shifted)")
+    return out
 
 
 def continuous_feed(data, copies):
