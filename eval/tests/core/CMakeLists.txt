@@ -230,6 +230,14 @@ if(HL7CORE_BUILD_PROFILE_TOOL)
     endforeach()
 endif()
 
+# ISS-500: the pinned patient_to_bed / adt_event rows over the 9 corpus files (hidden test, slow); a missing corpus skips it.
+# adt_pins_update regenerates its pin file and perf_hashes.txt (the update variable is set here, no environment prefix needed).
+add_test(NAME core:adt_corpus_rows COMMAND hl7core_tests "[adt_corpus]")
+set_tests_properties(core:adt_corpus_rows PROPERTIES LABELS "slow" TIMEOUT 900 SKIP_RETURN_CODE 4)
+add_custom_target(adt_pins_update COMMAND ${CMAKE_COMMAND} -E env HL7CORE_UPDATE_HASHES=1 $<TARGET_FILE:hl7core_tests> "[adt_corpus],[perf_hash]"
+                  DEPENDS hl7core_tests
+                  COMMENT "Rewrite eval/tests/core/adt_corpus_hashes.txt and perf_hashes.txt (review the diff)")
+
 # The glue's core tree (everything optional OFF) builds hl7core_split; a scratch tree under the build tree, incremental on rerun.
 add_test(NAME glue_core_tree_builds_split
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DBLD=${PROJECT_BINARY_DIR}/glue-core-tree

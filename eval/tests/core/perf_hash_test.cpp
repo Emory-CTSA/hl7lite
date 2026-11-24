@@ -6,15 +6,18 @@
 #include "hl7core/testing/source_root.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "golden_replay.hpp"
+#include "hl7core/canonical.hpp"
 #include "hl7core/io/split.hpp"
 #include "hl7core/parse/session.hpp"
 
@@ -86,6 +89,51 @@ string edge_text() {
   return t;
 }
 
+// frugal: ISS-500  "<set> <corpus> <corpus hash> <kind> <rows> <hash>" lines of one corpus file: patient_to_bed and adt_event, every
+// column buffer, hashed per take of kTake messages (a fixed boundary), and the patient_to_bed counters
+void run_corpus(const string& set, const string& corpus, const string& text, std::vector<string>& out) {
+  constexpr std::size_t kTake = 20000;
+  Fnv ch;
+  ch.bytes(text.data(), text.size());
+  char id[32];
+  std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(ch.h));
+  const LoadResult lr = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
+  REQUIRE(lr.ok());
+  Session rb(lr.site);
+  Fnv p2b, adt;
+  std::uint64_t np2b = 0, nadt = 0;
+  const auto take = [&] {
+    const SessionOutputs o = rb.take();
+    for (auto [f, n, b] : {std::tuple{&p2b, &np2b, &o.patient_to_bed}, std::tuple{&adt, &nadt, &o.adt_events}}) {
+      *n += static_cast<std::uint64_t>(b->rows());
+      f->num(static_cast<std::uint64_t>(b->rows()));
+      for (std::size_t i = 0; i < b->column_count(); ++i) hash_column(*f, b->column(i));
+    }
+  };
+  RecordSplitter sp(text);
+  std::string_view r;
+  for (std::size_t k = 1; sp.next(r); ++k) {
+    rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
+    if (k % kTake == 0) take();
+  }
+  take();
+  const SessionReport& rep = rb.report();
+  const auto& c = rep.patient_to_bed;
+  Fnv cf;
+  for (const std::uint64_t v : {c.obs, c.null_pid, c.null_time, c.dropped_no_pid, c.pid_conflict, c.rows, c.unchanged, c.stale, c.displaced,
+                                c.merge_conflict, rep.adt_patients, rep.adt_aliases, rep.bad_utf8})
+    cf.num(v);
+  const auto hex = [](std::uint64_t h) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
+    return string(buf);
+  };
+  const string head = set + " " + corpus + " " + id + " ";
+  out.push_back(head + "patient_to_bed " + std::to_string(np2b) + " " + hex(p2b.h));
+  out.push_back(head + "adt_event " + std::to_string(nadt) + " " + hex(adt.h));
+  out.push_back(head + "counters " + std::to_string(c.displaced) + " " + hex(cf.h));
+}
+
 }  // namespace
 
 // frugal: ISS-150
@@ -110,4 +158,81 @@ TEST_CASE("perf hash pin: every output buffer of every kind over a slice of each
     if (!l.empty()) want.push_back(l);
   REQUIRE(got.size() == want.size());
   for (std::size_t i = 0; i < got.size(); ++i) CHECK(got[i] == want[i]);
+}
+
+// ISS-500: the patient_to_bed and adt_event rows and the counters over the 9 corpus files (eval/benches/data/{synth,synth_stays,
+// synth_visits}/{vitals,adt,mixed}.hl7), pinned at HEAD before the ADT state redesign so a state change is checked for no row change.
+// The corpora are generated (not committed): a corpus that is absent or whose bytes hash differently from the pinned lines is skipped
+// (a regenerated corpus: re-pin). Slow: hidden from the default run, ctest label slow (core:adt_corpus_rows).
+// Regenerate: cmake --build build --target adt_pins_update.
+// frugal: verifies REQ-079
+// frugal: verifies REQ-078
+TEST_CASE("perf hash pin: patient_to_bed and adt_event over the whole synthetic corpora", "[.][adt_corpus]") {
+  const string path = HL7CORE_SRC_PATH_("/eval/tests/core/adt_corpus_hashes.txt");
+  std::vector<string> got;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"vitals", "adt", "mixed"}) {
+      const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
+      if (!std::ifstream(file).good()) continue;
+      run_corpus(set, c, golden::slurp(file), got);
+    }
+  if (const char* u = std::getenv("HL7CORE_UPDATE_HASHES"); u && string(u) == "1") {
+    std::ofstream f(path, std::ios::binary);
+    for (const string& l : got) f << l << "\n";
+    SUCCEED("regenerated " << path);
+    return;
+  }
+  std::ifstream f(path);
+  REQUIRE(f.good());
+  std::map<string, string> want;   // "<set> <corpus> <corpus hash> <kind>" -> the rest
+  for (string l; std::getline(f, l);)
+    if (const std::size_t k = l.find(' ', l.find(' ', l.find(' ', l.find(' ') + 1) + 1) + 1); !l.empty() && k != string::npos)
+      want[l.substr(0, k)] = l.substr(k + 1);
+  std::size_t checked = 0;
+  for (const string& g : got) {
+    const std::size_t k = g.find(' ', g.find(' ', g.find(' ', g.find(' ') + 1) + 1) + 1);
+    const auto it = want.find(g.substr(0, k));
+    if (it == want.end()) continue;   // another corpus than the pinned one
+    INFO(g);
+    CHECK(g.substr(k + 1) == it->second);
+    ++checked;
+  }
+  if (checked == 0) SKIP("no pinned corpus present (" << got.size() / 3 << " corpora read)");
+}
+
+// ISS-500 (measurement only): the patient_to_bed rows of the 9 corpus files as canonical JSON lines, one file per corpus in
+// $HL7CORE_ADT_DUMP_DIR (<set>-<corpus>.jsonl), and the counters (<set>-<corpus>.stats). Diffed between two builds to review a row change.
+// frugal: verifies REQ-079
+TEST_CASE("adt dump: patient_to_bed rows of the whole synthetic corpora", "[.][adt_dump]") {
+  const char* dir = std::getenv("HL7CORE_ADT_DUMP_DIR");
+  if (!dir) SKIP("HL7CORE_ADT_DUMP_DIR not set");
+  const LoadResult lr = load_site(golden::slurp(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json"));
+  REQUIRE(lr.ok());
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"vitals", "adt", "mixed"}) {
+      const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
+      if (!std::ifstream(file).good()) continue;
+      const string text = golden::slurp(file);
+      Session rb(lr.site);
+      std::ofstream rows(string(dir) + "/" + set + "-" + c + ".jsonl", std::ios::binary);
+      const auto take = [&] {
+        string s;
+        write_canonical(rb.take().patient_to_bed, s);
+        rows << s;
+      };
+      RecordSplitter sp(text);
+      std::string_view r;
+      std::uint64_t n = 0;
+      for (std::size_t k = 1; sp.next(r); ++k, ++n) {
+        rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
+        if (k % 20000 == 0) take();
+      }
+      take();
+      const SessionReport& rep = rb.report();
+      const auto& p = rep.patient_to_bed;
+      std::ofstream st(string(dir) + "/" + set + "-" + c + ".stats");
+      st << "messages " << n << "\nobs " << p.obs << "\nrows " << p.rows << "\nunchanged " << p.unchanged << "\nstale " << p.stale
+         << "\ndisplaced " << p.displaced << "\nmerge_conflict " << p.merge_conflict << "\nadt_patients " << rep.adt_patients
+         << "\nadt_aliases " << rep.adt_aliases << "\n";
+    }
 }
