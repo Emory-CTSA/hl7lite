@@ -13,7 +13,7 @@ ctest = "slow"     # ctest label of slow tests (packaging_clean_install); `fruga
 pytest = "slow"    # the pytest marker (eval/perf/slow_tests.cmd runs `pytest -m slow`)
 
 [permit]
-agent_status_branches = ["batch/*"]  # owner 2026-11-16 (frugal ISS-368): agents may set implemented on batch/* branches
+agent_status_branches = ["batch/*", "phase-e"]  # owner 2026-11-16 (frugal ISS-368): agents may set implemented on batch/* branches; owner 2026-11-24: phase-e, for ISS-495 and ISS-500..517 only (ISS-489, REQ-078..082 stay the owner's)
 
 [select]
 include_dirs = ["tools/io/include", "tools/codegen/profile", "core/generated/records/include", "core/generated/hl7/include"]  # eval/benches/glue/CMakeLists.txt HL7_INC (glue has no compile command)

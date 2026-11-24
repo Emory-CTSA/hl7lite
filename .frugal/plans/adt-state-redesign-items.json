@@ -1,0 +1,254 @@
+[
+ {
+  "ref": "$pin",
+  "type": "issue",
+  "title": "ADT rows: pin the patient_to_bed and adt_event rows of the 9 corpus files at HEAD",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 0. The state redesign needs a row baseline in the suite before any state change. Port from the prototype (worktree agent-a4fb60c65e4e5ca57, eval/tests/core/perf_hash_test.cpp:145-232): test [adt_corpus] (hash of the patient_to_bed rows, the adt_event rows and the counters per corpus file: synth, synth_stays, synth_visits x vitals, adt, mixed), the row dump [adt_dump], ctest core:adt_corpus_rows (label slow), a command file so an agent can run it, and the build target `adt_pins_update` (as `abi_surface_update`), which regenerates the [adt_corpus] and [perf_hash] pin files without an environment prefix on the command line (plan N6).\n\nEdit scope: `eval/tests/core/perf_hash_test.cpp`, `eval/tests/core/CMakeLists.txt`, `eval/tests/core/adt_corpus_hashes.txt` (new), `eval/perf/adt_corpus.cmd` (new), `.frugal/impact.json`.\n\nTests added: [adt_corpus] (hidden, slow), [adt_dump] (hidden).\n\nAcceptance: `frugal test --cmd-file eval/perf/adt_corpus.cmd` passes at HEAD with 18 pinned lines (9 files x rows of two records; counters lines as in the prototype file); a changed row in any file fails it; `cmake --build build --target adt_pins_update` regenerates the file.",
+  "links": {
+   "part_of": [
+    "ISS-489"
+   ]
+  }
+ },
+ {
+  "ref": "$keys",
+  "type": "issue",
+  "title": "ADT state: 128-bit identities, 32-bit slots, name tables per kind, bed cache",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 1 (one commit with $visits, $merges, $undo, $shortcut). Owner 2026-11-23 (round 4): each entity's identity is the MurmurHash3 x64-128 of its first ID; it is persisted and shared across feeds, so the rule is frozen (owner 2026-11-24, plan X7): identity = MurmurHash3_x64_128(the bytes of the ID text, seed), seed = 0x686c37636f726531 (\"hl7core1\") + kind for both h1 and h2, kind: patient 1, visit 2, account 3, bed 4, raw location 5, placeholder 6; 8-byte blocks read little-endian on every platform; the key is (lo = h1, hi = h2); the ID text is the one the state interns (PID-3 after recipe pid_3, PID-18 after pid_18, PV1-19.1). The rule is written in the header comment of hash128.hpp; internally each entity has a 32-bit slot: slot-indexed vectors with a free list per kind. Name tables per kind (patient, visit, account): ID text -> key, key -> current HL7 surviving ID; they replace the alias chains and root(). Beds: a cache from recipe input + separators -> bed key; a unit-only location gets default bed \"0\" and displaces like any bed. Port prototype E0 (e0.patch) with the build switches HL7CORE_ADT_SEQ / HL7CORE_ADT_HYB / HL7CORE_ADT_SC and the prototype-only members removed.\n\nEdit scope: `core/parse/hash128.hpp` (new), `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`, `.frugal/impact.json`.\n\nTests added (session_test.cpp, [bed_rows]): the identity of an ID is the same in two Sessions and equals a fixed test vector (platform-independent); a freed slot is reused by the next new entity of its kind; a hash collision in the name table keeps both names; the bed cache key is the recipe input text plus the separators; a unit-only location is bed \"0\" and displaces.\n\nAcceptance: those cases pass; no alias map or root() remains in core/parse; with $visits and $merges, the [adt_corpus] pins of the 6 synth and synth_stays files are unchanged from $pin (byte-identical rows).",
+  "links": {
+   "part_of": [
+    "ISS-489"
+   ]
+  }
+ },
+ {
+  "ref": "$visits",
+  "type": "issue",
+  "title": "ADT state: placements keyed by visit, options.visit_id_sources, placeholder visits",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 1. Placements: visit -> Entry, plus a bed -> visit index; one visit, one bed; the account is tracked on the Entry. Visit ID: site profile `options.visit_id_sources`, a non-empty list of distinct \"PV1-19\" / \"PID-18\", default [\"PV1-19\",\"PID-18\"]. A visit-less message uses the patient's placement in that bed, else its only open placement, else a placeholder visit. Fixes G5 of adt-end-row.md (readmission to the same bed without an A03 gave no row). Rows keep today's format (patient_to_bed, record_version 3, change 0-3).\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `core/parse/sites/include/hl7core/parse/sites/site.hpp`, `core/parse/sites/site.cpp`, `docs/PROFILES.md`, `eval/tests/core/session_test.cpp`, `eval/tests/python/differential/test_baseline_dv.py`, `eval/tests/core/adt_corpus_hashes.txt`, `eval/tests/core/perf_hashes.txt`.\n\nTests added (session_test.cpp): visit-keyed placements, placeholders (same bed, only open placement, new placeholder); same patient, new visit, same bed -> end row + start row; a visit ID seen under another patient ends the old patient's placement; `visit_id_sources` default, reversed, single source, and a rejected profile (empty list, unknown name, a name twice).\n\nAcceptance: those cases pass; the patient_to_bed row dumps of the 3 synth_visits files equal the prototype's dump/E0 (193 / 721 / 142 rows for adt / mixed / vitals), their difference to HEAD reviewed by class by the lead, then re-pinned; the 6 other files unchanged.",
+  "links": {
+   "part_of": [
+    "ISS-489"
+   ]
+  }
+ },
+ {
+  "ref": "$merges",
+  "type": "issue",
+  "title": "ADT merges on the name tables: MRG direction, survivor keeps its bed, D15",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 1. Merges follow the MRG direction (prior -> survivor). Patient merge with both in beds: the survivor keeps its bed, counted merge_conflict. Only the prior in a bed: its visits move to the survivor. Visit merge: the survivor keeps its bed. An account merge (A35/A41) never touches placements. D15: when the visit ID came from PID-18, an account merge also merges the visit names. A placeholder visit is dropped or moved at merges. Rows carry the surviving ID. A44 (move account) stays as prototyped: it is the one event that selects placements by account (owner 2026-11-24, plan X8). Row format unchanged in this item (the conflict end row and the new merge rows are $conflict and $mergerows).\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, extending the ISS-477 case): each rule above as one case (both in beds, only the prior, neither; visit merge both / only the prior; account merge with open placements leaves them; D15 with a PID-18 visit; placeholder at a patient merge; a merge back B -> A after A -> B); a later message naming the prior ID gives rows with the surviving ID.\n\nAcceptance: those cases pass; the 11 merge-event fixtures of ISS-477 give the rows of the prototype E0; no lookup follows a chain (one table lookup per ID).",
+  "links": {
+   "part_of": [
+    "REQ-080"
+   ]
+  }
+ },
+ {
+  "ref": "$undo",
+  "type": "issue",
+  "title": "ADT state rollback: an undo copy of the entries a message touches, no allocation in rollback",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 1. ISS-465 rule: a throwing message leaves the state as at its start. One record per touched key, slot, placement and name link per message (its value at the start, or absent); roll_back() allocates nothing and cannot throw (room is reserved before the edit that needs it); commit() is the last step of a message that succeeds. Interning a new name or bed is a memo and is not rolled back.\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, [iss465]): roll_back after every edit kind (start, move, end, displacement, each merge kind, placeholder re-key) restores the tables exactly; commit keeps them; fault injection: a throw at every edit point of a message leaves rows, counters and state equal to those before it; an allocation counter reads 0 inside roll_back; constant displacement allocates nothing when warm.\n\nAcceptance: those cases pass, also under ASan at the stage end; the existing throwing-message and time-debug-sink cases (ISS-465, ISS-499) pass unchanged.",
+  "links": {
+   "part_of": [
+    "ISS-489"
+   ]
+  }
+ },
+ {
+  "ref": "$shortcut",
+  "type": "issue",
+  "title": "ADT state: a message that changes nothing skips the name-table lookups",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 1. No-change shortcut (prototype SC): an observation equal to the bed's current placement (same patient text, visit text, bed, source rules) returns before any name-table lookup. It must never hide a merge, an ID change, a new visit or a stale decision. Always on; no option.\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp): the shortcut never hides a merge, an ID change or a new visit (after each, the next equal-looking message is resolved through the tables); a repeated message takes the shortcut (test-access counter).\n\nAcceptance: those cases pass; rows with and without the shortcut are byte-identical on the 9 corpus files (test hook that disables it); instruction screen after stage 1: every one of the 12 rows within +0.2% of the round-4 NU-hyb+SC column (e.g. synth vitals20 new g100 39,027 instr/msg, HEAD 41,764).",
+  "links": {
+   "part_of": [
+    "ISS-489"
+   ]
+  }
+ },
+ {
+  "ref": "$rowschema",
+  "type": "issue",
+  "title": "Rename patient_to_bed to visit_to_bed; record_version 4 with start_time_ns and prior_visit_id (one ABI step)",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2, first item (owner 2026-11-24, adt-end-row.md Q9). One ABI step for all row changes: record `patient_to_bed` v3 -> `visit_to_bed` v4; two nullable columns appended, `start_time_ns` (timestamp_ns) and `prior_visit_id` (string), 27 columns; the `change` doc gains 4 = end, inferred; one regeneration (schema header, records.hpp, schema.json, DDL), one ABI surface update, one docs/ABI_CHANGES.md entry. Rename extent (owner 2026-11-24, plan X2): everywhere, C API included: record and take name, counter group, HL7C_SESSION_NO_VISIT_TO_BED, hl7c_outcome.visit_to_bed, Python names, docs, DDL table, C++ identifiers. It is a BREAKING surface change: HL7C_ABI_VERSION 8 -> 9 with a new compat/abi9 baseline, in the same ABI step. Frozen compat/abi5..abi8, review documents and history keep the old name. This item writes no pin; $invariant re-pins once.\n\nEdit scope: the list \"Stage 2, rename and schema\" in plan section 5 (`profiles/records/patient_to_bed.yaml` moved to `profiles/records/visit_to_bed.yaml`, `profiles/records/common.yaml`, the generated record files, `tools/pipeline/ddl/postgres.sql`, `tools/pipeline/ddl/cql.cql`, `cabi/include/hl7core/cabi/hl7core_c.h`, `cabi/src/c_api.cpp`, `bindings/python/src/bindings.cpp`, `bindings/python/hl7core/session.py`, `eval/tests/core/abi_surface.txt`, `docs/ABI_CHANGES.md`, `docs/HL7CORE_PY.md`, and the other files listed there).\n\nTests added: none new; the schema test (generated column indexes), abi_surface and the compat test for the live ABI cover it. Rename completeness check: a repository search for the old name finds only the frozen and history files named above; report what was found and fixed.\n\nAcceptance: build and precheck green (generated files and ABI snapshot current); non-pinned tests pass; packaging test passes (`frugal test --cmd-file eval/perf/packaging_test.cmd`); the two new columns are present and null on every row.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$visitid",
+  "type": "issue",
+  "title": "Every record's visit_id follows options.visit_id_sources (adt_event, bed records, visit_to_bed)",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2, after $rowschema (owner 2026-11-24, plan X3 option a). Finding: `visit_id` would mean two things: visit_to_bed takes the state's visit ID (first source of the site's `options.visit_id_sources` the message sends; default PV1-19, then PID-18), while `adt_event.visit_id` is PID-18 else PV1-19 (profiles/records/adt_event.yaml:10, core/parse/extract_site.cpp:944) and the bed records' `visit_id` is PV1-19 only (profiles/records/common.yaml:20); a join on visit_id mismatches. Root cause: a per-record rule next to a per-site option. Fix: one selection in the message header, used by every record (adt_event, numeric_sample, alarm, waveform_segment, visit_to_bed); the column docs state the rule; `visit_id_pid18` / `visit_id_pv119` keep the candidates as sent. Under the default a bed row with an empty PV1-19 gains PID-18, and an adt_event row that sends both flips to PV1-19 (plan N1). adt_event and the bed records carry the selected ID as sent (REQ-078 faithful log); only visit_to_bed carries the surviving ID after merges (plan N2). Meaning changes without a layout change, so record_version is bumped in the same ABI step: adt_event 4 -> 5, numeric_sample 3 -> 4, alarm 2 -> 3, waveform_segment 2 -> 3 (plan N4). Legacy parity (hl7lite: PID-18 else PV1-19): the differential harness sets visit_id_sources [\"PID-18\",\"PV1-19\"] in the site it builds where it checks parity; where it uses a shipped site, a divergence entry (plan N3). profiles/sites/emory.yaml is not changed.\n\nEdit scope: `core/parse/extract_site.cpp`, `core/parse/sites/include/hl7core/parse/sites/site.hpp`, `profiles/records/common.yaml`, `profiles/records/adt_event.yaml`, `profiles/records/numeric_sample.yaml`, `profiles/records/alarm.yaml`, `profiles/records/waveform_segment.yaml`, the generated record files and DDL (`core/generated/records/include/hl7core/generated/records/hl7core_schema.h`, `records.hpp`, `schema.json`, `tools/pipeline/ddl/postgres.sql`, `tools/pipeline/ddl/cql.cql`), `eval/tests/core/session_test.cpp`, `eval/tests/python/hl7core_py/test_session.py`, `eval/tests/python/hl7core_py/compat.py`, `eval/tests/python/differential/_harness.py`, `eval/tests/python/differential/_ref_runner.py`, `eval/tests/python/differential/test_app_parity.py`, `eval/tests/python/differential/test_baseline_dv.py`, `docs/PROFILES.md`, `docs/HL7CORE_PY.md`, `docs/HL7LITE_HL7CORE_DIVERGENCES.md`, `docs/MIGRATION.md`, `docs/ABI_CHANGES.md`.\n\nGolden files and counts it changes (values only, re-pinned once by $invariant): `eval/tests/core/digests.txt` (adt_event, numeric_sample, alarm, waveform_segment lines), `eval/tests/core/perf_hashes.txt` (the same kinds), `eval/tests/core/adt_corpus_hashes.txt` (the 9 adt_event lines), `eval/tests/fixtures/conformance/expected/session.canon`. Row counts and benchmark / gate counts: none (no row is added or removed); a pinned content hash of hl7core rows in a ledger test, if one exists, is re-pinned and reported.\n\nTests added (session_test.cpp): one table-driven case over the sources [default], [\"PID-18\",\"PV1-19\"], [\"PV1-19\"], [\"PID-18\"] x a message with both IDs, only PV1-19, only PID-18, neither: the same visit_id in the adt_event row, the bed row (numeric_sample) and the visit_to_bed row of that message; visit_id_pid18 / visit_id_pv119 unchanged. test_session.py: the same for one bed message through Python.\n\nAcceptance: those cases pass; no record fills visit_id by another rule (one selection site in extract_site.cpp); differential tests green with the harness setting or the divergence entry; instruction screen after stage 2 within +0.2% of the E2 column on the bed rows.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$end4",
+  "type": "issue",
+  "title": "visit_to_bed: change code 4 for an inferred end; start_time_ns on closing rows",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2 (owner 2026-11-24: adt-end-row.md option 3, Q1, Q3 = keep E2, Q7). Change 4 = end, inferred, for every end no message states: displacement (unit-only bed \"0\" included), a visit seen under another patient, and merge conflicts ($conflict). A03 / A11 stay change 2. `start_time_ns` is filled on closing rows (change 2 and 4) from the placement's time (the time of the row that opened or last moved the stay), null on all other rows. Finding G3. New counter `visit_to_bed.unit_displaced` (displacements in a unit-only bed), so the owner can watch it on the real feed (plan X13; additive counter name).\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `core/parse/include/hl7core/parse/site_types.hpp`, `eval/tests/core/session_test.cpp`, `eval/tests/core/capi_test.cpp`, `eval/tests/python/hl7core_py/test_session.py`, `eval/tests/python/differential/test_baseline_dv.py`.\n\nTests added (session_test.cpp): displacement and visit-under-another-patient rows have change 4, A03 / A11 change 2; start_time_ns equals the start row's time_ns, and the last move row's after a move; null on start, move and merge rows; unit_displaced counted. test_session.py: the columns and the counter by name.\n\nAcceptance: those cases pass; on the corpus the rows by change code equal the prototype E2 table (e.g. synth vitals 10,000 start / 9,994 code 4 / 0 code 2; stays adt 7 / 4 / 2 / 0 / 0); no closing row has a null start_time_ns on the 9 files.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$conflict",
+  "type": "issue",
+  "title": "A merge conflict writes an end row for the prior's stay, then the merge row",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2. Finding G1 of adt-end-row.md (owner 2026-11-24: option 4, Q2): a merge conflict ended a stay with no end row. Root cause: the conflict was folded into the merge row (prior_bed_raw). Fix: each conflict (patient merge with both in beds, visit merge with both in beds, A44 onto a patient that keeps its own stay / the placeholder conflict) writes the end row first (change 4, the patient and visit IDs its start row carried, its own stored bed, no PID text of the message, time of the merge message), then the merge row with `prior_bed_raw` null. merge_conflict is counted as before (not in displaced).\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, regression): the three conflict cases each give 2 rows in this order: end row with the old IDs, merge row with prior_bed_raw null; a merge with only the prior in a bed gives one merge row and no end row.\n\nAcceptance: those cases pass; synth_visits adt has 202 rows with 9 code-4 rows and mixed 725 with 4 (one per merge_conflict), as the prototype E1/E2 before $mergerows adds its rows.",
+  "links": {
+   "part_of": [
+    "REQ-080"
+   ]
+  }
+ },
+ {
+  "ref": "$mergerows",
+  "type": "issue",
+  "title": "Merge rows name the prior visit: prior_visit_id; rows for a placeholder re-key (G11) and the D15 rename (G12)",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2 (owner 2026-11-24). Findings of the prototype report: G11, a placeholder visit re-keyed to a real visit writes no row, so the stay's closing row does not carry its start row's visit_id (null); G12, an account merge that renames a PID-18-named visit (D15) writes no row; and a visit merge with only the prior placed writes a merge row that does not name the prior visit. Root cause: these renames change the visit_id of an open stay without a row. Fix: every such rename writes a merge row (change 3) with the new column `prior_visit_id` = the visit ID the stay's earlier rows carried (null for a placeholder) and visit_id = the surviving one; visit-merge rows carry prior_visit_id too.\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, regression): placeholder stay, then a message with the real visit -> a merge row with prior_visit_id null and the real visit_id, and the later closing row carries that visit_id; D15: a PID-18 visit, an account merge -> a merge row with prior_visit_id; visit merge with only the prior placed -> prior_visit_id set; prior_visit_id null on every non-merge row and on patient-merge rows that rename no visit.\n\nAcceptance: those cases pass; $invariant runs with 0 implicit re-keys and 0 implicit renames (the prototype needed 3 and 4+1).",
+  "links": {
+   "part_of": [
+    "REQ-080"
+   ]
+  }
+ },
+ {
+  "ref": "$stale",
+  "type": "issue",
+  "title": "A displacing message older than the occupant's start, from the same source, is stale",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2. Finding G4 of adt-end-row.md (owner 2026-11-24, Q4): a late message for another patient displaces the occupant with a time before the occupant's start, so the stay's end is before its start. Root cause: `displace` has no time check; the stale check covers only the same patient. Fix: a displacing observation whose time is older than the occupant's placement time and whose source equals the placement's source is stale: no row, no state change, counted `stale`; adt_event still logs it. Across sources no time test; a null time follows arrival order.\n\nEdit scope: `core/parse/adt_state.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, regression): the late displacing message from the same source -> no rows, stale + 1, the occupant stays; the same message from another source -> displaces; a null-time message -> displaces.\n\nAcceptance: those cases pass; no closing row on the 9 corpus files has time_ns < start_time_ns from the same source.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$a03",
+  "type": "issue",
+  "title": "An A03 for a visit with no placement ends the patient's placement in the PV1-3 bed",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2. Finding G7 of adt-end-row.md (owner 2026-11-24, Q6: yes, counted): an A03 / A11 whose visit ID has no placement (another visit ID than the placement's, or a placeholder) leaves the stay open until displaced. Root cause: `end` looks the visit up by ID only. Fix: when the visit has no placement, end the patient's placement in the bed of PV1-3 if there is one: an end row (change 2) with that placement's visit_id, counted in a new counter `visit_to_bed.end_by_bed`; otherwise no row, `unchanged` as today.\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/include/hl7core/parse/site_types.hpp`, `eval/tests/core/session_test.cpp`, `eval/tests/core/capi_test.cpp`.\n\nTests added (session_test.cpp, regression): A01 with visit V1 in bed X, A03 with visit V2 and PV1-3 = X -> one end row carrying V1, end_by_bed + 1; A03 with V2 and another bed, or an unknown patient -> no row, unchanged + 1; a placeholder stay ended by an A03 with a visit ID. capi_test.cpp: the counter by name.\n\nAcceptance: those cases pass; the end row carries the start row's visit_id (the row rule).",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$twoids",
+  "type": "issue",
+  "title": "A bed message whose PID ID and OBX ID differ makes one placement, not two",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2. Finding G9 of adt-end-row.md (owner 2026-11-24, Q8: one placement): both IDs get a placement in the bed and the bed index keeps the later one, so a displacement ends only the indexed ID; the other placement never ends and the patient's later return to that bed gives no start row. Root cause: the second observation of the message skips displacement and takes over the bed index. Fix: the two IDs of one message are one patient under two names: one placement; pid_conflict is counted as today and both ID texts stay on the row (patient_id_pid, patient_id_obx).\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `core/parse/extract_site.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp, regression): PID ID + OBX ID in bed X -> one start row; then a third patient in X -> exactly one end row (change 4) and one start row; the first patient back in X -> a start row; pid_conflict counted.\n\nAcceptance: those cases pass; after the sequence the state holds one open placement per bed.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$invariant",
+  "type": "issue",
+  "title": "Replay invariant: the visit_to_bed rows alone give the open placements, on all 9 corpus files; the one re-pin",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 2, last item. The rule: every stay that ends gets exactly one closing row (change 2 or 4) carrying its start row's visit_id (after the merge rows that renamed it, read from prior_visit_id / prior_patient_id). Test [adt_replay] (port of the prototype's [endrow], hidden, ctest core:adt_replay, label slow): replay the emitted rows of each of the 9 corpus files and compare the stays left open with the state's open placements (test access); the replay has no fallback (no implicit re-key, no implicit rename, no match by bed text or patient + bed); each closing row's start_time_ns equals the time_ns of the row that opened or last moved the stay. This is the acceptance check of the redesign and of the ISS-496 rebuild from rows. Then the single re-pin of the stage (build target `adt_pins_update` and the existing update targets; it also carries the value changes of $visitid): `adt_corpus_hashes.txt`, `perf_hashes.txt`, `digests.txt`, the conformance golden `session.canon`, Python expectations, benchmark and gate row counts.\n\nEdit scope: `eval/tests/core/session_test.cpp`, `eval/tests/core/CMakeLists.txt`, `eval/perf/adt_corpus.cmd`, `eval/tests/core/adt_corpus_hashes.txt`, `eval/tests/core/perf_hashes.txt`, `eval/tests/core/digests.txt`, `eval/tests/fixtures/conformance/expected/session.canon`, `eval/tests/python/hl7core_py/test_session.py`, `eval/tests/python/differential/test_baseline_dv.py`, `eval/tests/python/differential/_harness.py`, `eval/benches/run_bench.py`, `eval/benches/tests/test_bench_group.py`, `eval/benches/tests/test_bench_ledger_run.py`, `.frugal/impact.json`.\n\nTests added: [adt_replay] over the 9 files; a negative case: with one closing row removed from a small synthetic stream the replay reports the stay.\n\nAcceptance: [adt_replay] passes on all 9 files with the fallback counters absent; precheck and `frugal test --changed` green after the re-pin; the lead has reviewed the row diff to the prototype's dump/E2 by class (only rows of $mergerows, $stale, $a03, $twoids differ); instruction screen: every one of the 12 rows within +0.2% of the E2 column.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$prune",
+  "type": "issue",
+  "title": "ADT state: sweep of unpinned single entities, emptied keys and raw-location names",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 3; design .frugal/plans/adt-prune.md (owner 2026-11-23: Q1, Q4, Q5, Q6). A sweep between messages (in mark(), after commit(); never inside a message) drops single entities with no open placement (patient with no open placement, visit with no placement, account on no placement), emptied keys, and raw-location names no placement points to. Merge groups are never dropped. Trigger: the name table has doubled since the last sweep (factor 2, fixed; no option, no size limit). With slots: a dropped entity's slot goes on the free list, and a dropped patient's placeholder visit slot and placeholder memo are freed too (plan X6). Fixes P2 (collision chains have no tombstone: the sweep skips a name whose slot is not its own hash or whose next slot is taken) and P3 (`remap` leaves an empty key under the merged-away key: erased by the sweep). Needs an erase that is not logged. Persisted later (ISS-496, not here): only merge groups and open placements.\n\nEdit scope: `core/parse/adt_state.hpp`, `core/parse/adt_state.cpp`, `eval/tests/core/session_test.cpp`.\n\nTests added (session_test.cpp): a dropped single entity seen again gives the same rows as if kept (new message, late merge naming it as prior, A03 for a long-closed visit); a group survives sweeps and a late message naming a prior ID still resolves; P3 regression: merge A -> B, force a sweep, check the key count and the rows of a later message for A; P2 regression: two names in one collision chain, sweep, both still found; test hook `sweep before every message` gives byte-identical rows on the 9 corpus files; fault injection with sweeps on (0 allocations in roll_back).\n\nAcceptance: those cases pass; after each corpus the name count is at most 2 x (pinned + group names) plus one message's names, and slot vectors do not grow on a stream of new patients (synthetic set); instruction screen within +0.2% of the stage-2 numbers; longest single sweep and table sizes reported.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$join",
+  "type": "issue",
+  "title": "Bed join ignores move rows: a moved visit stays in its old bed; accept change 4",
+  "tags": [
+   "bug"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 3. Finding G2 of adt-end-row.md: `join.py` matches a bed row to the latest row on that bed and treats only change 2 as an end, so a patient who moved away stays joined to the old bed, and an inferred end (change 4) is not an end. Root cause: a move row is keyed on the new bed only. Fix: a matched row is current only if it is the visit's latest row at or before the bed row's time; a later row of the same visit (move, end 2, end 4, or a merge row that names it in prior_visit_id) closes it; change 4 ends a stay like change 2.\n\nEdit scope: `eval/tests/support/python/hl7core_testing/join.py`, `eval/tests/python/hl7core_py/test_testing.py`.\n\nTests added (test_testing.py, regression): a visit moves from bed X to Y -> bed rows of X after the move have no patient; an inferred end (change 4) clears the bed; a merge row renaming the visit keeps the stay joined under the surviving ID.\n\nAcceptance: those cases pass; the existing join cases pass with the visit_to_bed column names.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ },
+ {
+  "ref": "$a13doc",
+  "type": "issue",
+  "title": "Document the consumer rule for cancels: A13 / A12 on event_code, and the visit_to_bed join key",
+  "tags": [
+   "task"
+  ],
+  "body": "Plan .frugal/plans/adt-state-redesign.md, stage 3. Finding G6 / case A13 of adt-end-row.md (owner 2026-11-24, Q5: consumer rule now, documented only; revisit with real A13 counts): a cancel discharge A13 is an observation and writes a new start row, the earlier end row stays, so one real stay shows as two with a false end at the A03 time; A12 likewise for the first bed. No code. Document in docs/HL7CORE_PY.md (visit_to_bed section): the rule a consumer applies on `event_code` (a start row with event A13 for the visit whose latest row is an end reopens that stay; A12 likewise for a move); the row rule (one closing row per stay, change 2 vs 4, start_time_ns, prior_visit_id); and the visit_id note of plan N2 (every record selects visit_id by options.visit_id_sources; visit_to_bed carries the surviving ID, adt_event and the bed records the ID as sent, so after a visit merge or rename a join goes through the merge rows' prior_visit_id). Add the note at the top of .frugal/plans/adt-mrg.md that its sections 3.1 and 3.2 are superseded by this plan.\n\nEdit scope: `docs/HL7CORE_PY.md`, `docs/GLOSSARY.md`, `.frugal/plans/adt-mrg.md`.\n\nTests added: none (documentation; precheck covers generated doc tables).\n\nAcceptance: the three texts are present; one term per concept (stay, placement, closing row) as in the plan; precheck green.",
+  "links": {
+   "part_of": [
+    "REQ-079"
+   ]
+  }
+ }
+]
